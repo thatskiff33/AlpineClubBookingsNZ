@@ -97,11 +97,11 @@ async function clean(): Promise<void> {
  * booking's charge to the member-money journal as its settle would, so an edit's
  * card refund payable (R05) posts too.
  */
-async function seed(shape: "STRIPE" | "INTERNET_BANKING" | "NO_STRIPE_RECORD" = "STRIPE", { journaled = false, intentlessCapture = false, unpaidAsk = false } = {}): Promise<void> {
+async function seed(shape: "STRIPE" | "INTERNET_BANKING" | "NO_STRIPE_RECORD" | "UNPAID" = "STRIPE", { journaled = false, intentlessCapture = false, unpaidAsk = false } = {}): Promise<void> {
   const source = shape === "NO_STRIPE_RECORD" ? "STRIPE" : shape;
   await prisma.booking.create({ data: {
     id: BOOKING, memberId: OWNER, lodgeId: LODGE, checkIn: N1, checkOut: END,
-    status: "PAID", totalPriceCents: 20_000, finalPriceCents: 20_000, hasNonMembers: true,
+    status: shape === "UNPAID" ? "CONFIRMED" : "PAID", totalPriceCents: 20_000, finalPriceCents: 20_000, hasNonMembers: true,
   } });
   for (const id of [STAYING, LEAVING]) {
     await prisma.bookingGuest.create({ data: {
@@ -110,6 +110,7 @@ async function seed(shape: "STRIPE" | "INTERNET_BANKING" | "NO_STRIPE_RECORD" = 
       nights: { create: [N1, N2].map((stayDate) => ({ stayDate, priceCents: 5_000, priceSource: "SOLD" })) },
     } });
   }
+  if (source === "UNPAID") return;
   await prisma.payment.create({ data: {
     id: PAYMENT, bookingId: BOOKING, amountCents: 20_000, source, status: "SUCCEEDED",
     ...(shape === "STRIPE" ? { stripePaymentIntentId: "pi_race_4992_primary" } : {}),
@@ -258,9 +259,9 @@ function batchArgs() {
 
 function remove(settlementMethod?: "card" | "credit", consentAuthority?: {
   kind: "CONSENT_DECLINE" | "CONSENT_EXPIRY"; guestId: string; targetMemberId: string;
-}) {
+}, actorMemberId = OFFICER) {
   return prisma.$transaction((tx) => removal.removeBookingGuestInTransaction({
-    tx, bookingId: BOOKING, guestId: LEAVING, actorMemberId: OFFICER, actorRole: "ADMIN",
+    tx, bookingId: BOOKING, guestId: LEAVING, actorMemberId, actorRole: actorMemberId === OFFICER ? "ADMIN" : "USER",
     today: TODAY, format: CLUB_FORMAT_TEST, journal: JOURNAL, settlementMethod, consentAuthority,
     yearEndMonth: 3,
   }), { maxWait: 10_000, timeout: 20_000 });
@@ -890,6 +891,43 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
     ]);
     expect(await prisma.manualRefundTask.count({ where: { bookingId: BOOKING } })).toBe(0);
     expect(await prisma.memberMoneyObligation.count({ where: { obligationKey: { contains: "|hand-back|" }, lines: { some: { bookingId: BOOKING } } } })).toBe(0);
+  });
+
+  async function linkLeavingGuest(memberId: string) {
+    await prisma.bookingGuest.update({ where: { id: LEAVING }, data: { memberId, isMember: true, consentStatus: "CONFIRMED" } });
+  }
+
+  it.each(["card", "credit"] as const)("reserves the paid booking's %s choice for its owner or an officer", async (method) => {
+    await seed();
+    await linkLeavingGuest(GUEST_MEMBER);
+    const snapshot = () => prisma.$transaction([
+      prisma.bookingGuest.findUniqueOrThrow({ where: { id: LEAVING }, include: { nights: { orderBy: { stayDate: "asc" } } } }),
+      prisma.booking.findUniqueOrThrow({ where: { id: BOOKING } }),
+      prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT } }),
+      prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT }, orderBy: { id: "asc" } }),
+      prisma.memberCredit.findMany({ where: { memberId: OWNER } }),
+      prisma.bookingModification.findMany({ where: { bookingId: BOOKING } }),
+      prisma.paymentRecoveryOperation.findMany({ where: { bookingId: BOOKING } }),
+      prisma.xeroSyncOperation.findMany({ where: { localId: { in: [BOOKING, PAYMENT] } } }),
+    ]);
+    const before = await snapshot();
+    await expect(remove(method, undefined, GUEST_MEMBER)).rejects.toMatchObject({
+      status: 400, message: expect.stringContaining("Ask the booking owner or an admin"),
+    });
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("lets a linked guest leave an unpaid booking without a settlement", async () => {
+    await seed("UNPAID");
+    await linkLeavingGuest(GUEST_MEMBER);
+    expect(await remove("credit", undefined, GUEST_MEMBER)).toMatchObject({ settlementMethod: null });
+    expect(await prisma.bookingGuest.findUnique({ where: { id: LEAVING } })).toBeNull();
+  });
+
+  it.each([OWNER, OFFICER])("honours the credit choice by %s when the owner leaves", async (actor) => {
+    await seed();
+    await linkLeavingGuest(OWNER);
+    expect(await remove("credit", undefined, actor)).toMatchObject({ accountCreditAmountCents: 10_000 });
   });
 
   it.each(["CONSENT_DECLINE", "CONSENT_EXPIRY"] as const)("%s cannot silently commit an own-card refund debt", async (kind) => {

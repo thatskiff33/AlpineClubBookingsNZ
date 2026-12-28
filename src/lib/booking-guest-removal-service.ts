@@ -768,12 +768,12 @@ export async function removeBookingGuestInTransaction({
     // #3123 — the refund tier for this reduction, on the club's day.
     todayAtClub,
   });
-  if (settlementOptions?.requiresSettlementMethod && !settlementMethod) {
-    // A settled booking needs an explicit card/credit election. The only
-    // body-less caller is a linked guest self-removing to resolve a night
-    // conflict; for an already-paid target the owner's funds must not be
-    // settled without their choice, so block and defer to the owner/admin
-    // (who edit through the batch flow's chooser).
+  // The card/credit choice is the owner's or an officer's, or on a lapsed consent
+  // the club's (D-15). One sent with a self-removal counts as not sent (`INV-MOD-011`).
+  const electedMethod =
+    isOwnerOrAdmin || (consentAuthorityApplies && consentAuthority?.kind === "CONSENT_EXPIRY")
+      ? settlementMethod : undefined;
+  if (settlementOptions?.requiresSettlementMethod && !electedMethod) {
     throw new BookingGuestRemovalError(
       "This booking has a settled payment, so a refund or account credit must be chosen. Ask the booking owner or an admin to remove this guest.",
       400,
@@ -785,7 +785,7 @@ export async function removeBookingGuestInTransaction({
     changeFeeCents: 0,
     reduction,
     settlementOptions,
-    settlementMethod,
+    settlementMethod: electedMethod,
     todayAtClub,
     format, journal,
   });
