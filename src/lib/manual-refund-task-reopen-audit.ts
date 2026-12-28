@@ -43,7 +43,11 @@ export const MANUAL_REFUND_TASK_REOPEN_ACTION = "booking-payment.manual-refund-t
  *
  * An older server ignores `requestTook`, so during a deploy or after a rollback it
  * can raise a named part again. The next transfer is then measured against that
- * task too, and may raise less than its own cents: the total raised stays right.
+ * task too, and may raise less than its own cents, so the total raised stays
+ * right. One case is short for a while: that server raised the part on a payment
+ * typed in Xero by mistake, and the task is then closed as never arrived. While the
+ * mistake is still listed, the next transfer can be owed less by the named part.
+ * Once it leaves the invoice, the next reading owes the rest.
  *
  * Not `server-only`, because the inbound sync also runs from scripts.
  */
