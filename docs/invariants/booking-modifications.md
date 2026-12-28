@@ -637,9 +637,10 @@ payment makes a settlement returnable. No reduction path refunds the full price
 delta outside the policy (after [INV-PAY-120]). Not an edit, a guest's acceptance re-pricing promo
 codes returns its whole reduction as paid, credit included, untiered and
 unasked (`INV-MONEY-038`, D-3813-5; by hand via `INV-PAY-117`). A request against a booking with a captured payment
-that omits the settlement election is rejected rather than defaulted, so a
-body-less self-removal cannot silently settle the booking owner's money; the
-owner or an admin makes the election through the batch edit flow.
+that omits the settlement election is rejected rather than defaulted. A
+self-removal's request never carries one, whatever it sends, so no self-removal
+settles the booking owner's money; the owner or an admin makes the election
+through the batch edit flow.
 
 Applied credit is held to the same tier (#3809, owner decision A). On a PAID
 or COMPLETED booking, the part of the reduction the captured money's basis
