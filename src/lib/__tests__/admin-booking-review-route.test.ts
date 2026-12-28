@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
   executeRaw: vi.fn(),
   acquireLodgeCapacityLock: vi.fn(),
+  checkCapacityForGuestRanges: vi.fn(),
   bookingFindUnique: vi.fn(),
   bookingUpdateMany: vi.fn(),
   cancelBooking: vi.fn(),
@@ -39,6 +40,7 @@ vi.mock("@/lib/promo", () => ({
 
 vi.mock("@/lib/capacity", () => ({
   acquireLodgeCapacityLock: mocks.acquireLodgeCapacityLock,
+  checkCapacityForGuestRanges: mocks.checkCapacityForGuestRanges,
 }));
 
 vi.mock("@/lib/booking-cancel", () => ({
@@ -106,6 +108,7 @@ beforeEach(() => {
     }),
   );
   mocks.requireAdmin.mockResolvedValue(adminSession);
+  mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: true });
   mocks.sendApprovedEmail.mockResolvedValue(undefined);
   mocks.sendRejectedEmail.mockResolvedValue(undefined);
 });
@@ -203,6 +206,82 @@ describe("PATCH /api/admin/bookings/[id]/review", () => {
     expect(mocks.cancelBooking).not.toHaveBeenCalled();
     // Approval moves toward payment, so the member keeps the code (#4909).
     expect(mocks.releaseBookingPromoRedemptions).not.toHaveBeenCalled();
+  });
+
+  // ALP-1255 (`INV-MOD-013`): PENDING is the status that keeps its beds.
+  it.each([
+    ["an approved request's booking to PENDING", "AWAITING_REVIEW", { originBookingRequest: { id: "request_1" } }, "PENDING"],
+    ["any other parked booking to PAYMENT_PENDING", "AWAITING_REVIEW", {}, "PAYMENT_PENDING"],
+    ["a request booking with no deadline left to PAYMENT_PENDING", "AWAITING_REVIEW", { originBookingRequest: { id: "request_1" }, nonMemberHoldUntil: null }, "PAYMENT_PENDING"],
+    ["a request booking with credit to spend to PAYMENT_PENDING", "AWAITING_REVIEW", { originBookingRequest: { id: "request_1" }, creditElectionCents: 1_000 }, "PAYMENT_PENDING"],
+    ["a paid request booking nowhere", "PAID", { originBookingRequest: { id: "request_1" } }, undefined],
+  ])("releases %s, leaving any deadline alone", async (_what, status, row, released) => {
+    mocks.bookingFindUnique.mockResolvedValue({
+      id: "b1",
+      memberId: "m1",
+      adminReviewStatus: "PENDING",
+      status,
+      originBookingRequest: null,
+      nonMemberHoldUntil: new Date("2026-07-10"),
+      creditElectionCents: null,
+      ...row,
+      member: { email: "member@example.com", firstName: "Alex" },
+      checkIn: new Date("2026-07-01"),
+      checkOut: new Date("2026-07-03"),
+    });
+    mocks.bookingUpdateMany.mockResolvedValue({ count: 1 });
+
+    const res = await PATCH(makeRequest({ status: "APPROVED" }), { params });
+
+    expect(res.status).toBe(200);
+    const { data } = mocks.bookingUpdateMany.mock.calls[0][0];
+    expect(data.status).toBe(released);
+    expect(data).not.toHaveProperty("nonMemberHoldUntil");
+  });
+
+  // ALP-1255 (`INV-MOD-013`): a booking parked before the fix was deployed can
+  // carry a deadline although its beds were sold, so its nights are checked.
+  const officerAct = new Date("2026-06-30");
+  it.each([
+    ["to PAYMENT_PENDING, and tells the officer, when its beds are taken", {}, "PAYMENT_PENDING", true],
+    ["to PAYMENT_PENDING, saying nothing, when an admin capacity hold keeps its beds", { adminCapacityHoldAt: officerAct }, "PAYMENT_PENDING", undefined],
+    ["to PENDING when an officer let it in over capacity", { capacityOverriddenAt: officerAct }, "PENDING", undefined],
+  ])("releases an approved request's booking on full nights %s", async (_what, officerSet, released, bedsNotGivenBack) => {
+    const guests = [{ id: "g1", nights: [] }];
+    const [checkIn, checkOut] = [new Date("2026-07-01"), new Date("2026-07-03")];
+    mocks.bookingFindUnique.mockResolvedValue({
+      id: "b1",
+      memberId: "m1",
+      lodgeId: "lodge-1",
+      adminReviewStatus: "PENDING",
+      status: "AWAITING_REVIEW",
+      originBookingRequest: { id: "request_1" },
+      nonMemberHoldUntil: new Date("2026-07-10"),
+      creditElectionCents: null,
+      capacityOverriddenAt: null,
+      adminCapacityHoldAt: null,
+      ...officerSet,
+      guests,
+      member: { email: "member@example.com", firstName: "Alex" },
+      checkIn,
+      checkOut,
+    });
+    mocks.bookingUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: false });
+
+    const res = await PATCH(makeRequest({ status: "APPROVED" }), { params });
+
+    expect(res.status).toBe(200);
+    expect(mocks.bookingUpdateMany.mock.calls[0][0].data.status).toBe(released);
+    expect(mocks.logAudit.mock.calls[0][0].metadata.bedsNotGivenBack).toBe(bedsNotGivenBack);
+    expect(await res.json()).toEqual({ success: true, decision: "APPROVED", ...(bedsNotGivenBack && { bedsNotGivenBack }) });
+    if (bedsNotGivenBack) {
+      // Its own nights, leaving the booking itself out, under the lodge lock.
+      expect(mocks.checkCapacityForGuestRanges).toHaveBeenCalledWith("lodge-1", checkIn, checkOut, guests, "b1", expect.anything());
+      expect(mocks.acquireLodgeCapacityLock.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.checkCapacityForGuestRanges.mock.invocationCallOrder[0],
+      );
+    }
   });
 
   it("claims approval in global then lodge order before the authoritative re-read", async () => {

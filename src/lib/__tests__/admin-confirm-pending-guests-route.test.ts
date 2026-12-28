@@ -1780,7 +1780,34 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     expect(mocks.chargePaymentMethod).not.toHaveBeenCalled();
   });
 
-  it("moves a no-card (request-origin) booking to payment-owed without charging or capacity gate", async () => {
+  // ALP-1255: moving it would release the beds its approval holds.
+  it.each([
+    ["with no card", { payment: null }],
+    ["whose only card came from a one-off checkout", { payment: { stripePaymentMethodId: "pm_1", stripeCustomerId: "cus_1", stripeSetupIntentId: null } }],
+  ])("refuses an unpaid approved request booking %s, writing nothing", async (_card, card) => {
+    mocks.bookingFindUnique.mockResolvedValue(makeBooking({ originBookingRequest: { id: "request_1" }, ...card }));
+
+    const res = await POST(makeRequest(), { params });
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "This booking's beds are already held until it is paid, expires or is cancelled." });
+    expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.reconcile).not.toHaveBeenCalled();
+    expect(mocks.createStructuredAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("still confirms an approved request booking with nothing owing", async () => {
+    mocks.bookingFindUnique.mockResolvedValue(
+      makeBooking({ originBookingRequest: { id: "request_1" }, finalPriceCents: 0, payment: null }),
+    );
+
+    const res = await POST(makeRequest(), { params });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: "PAID", charged: false });
+  });
+
+  it("moves a no-card booking to payment-owed without charging or capacity gate", async () => {
     mocks.bookingFindUnique.mockResolvedValue(makeBooking({ payment: null }));
 
     const res = await POST(makeRequest(), { params });
