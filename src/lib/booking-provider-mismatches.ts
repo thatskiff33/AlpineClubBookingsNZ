@@ -244,7 +244,7 @@ function describeFaultKind(
     case "PAYMENT_NOT_RECORDED":
       return {
         label: "Xero has the invoice, but not the payment",
-        state: `${invoice} was raised in Xero, but recording the club's payment against it did not finish. Xero still shows it as awaiting payment for money the club already holds. Do not raise a second invoice.`,
+        state: `${invoice} was raised in Xero, but recording the club's payment against it did not finish. Xero may still show it as awaiting payment for money the club already holds, or it may hold a payment it never confirmed. Check the invoice in Xero first: if the payment is on it, resolve the operation instead of retrying it, or the payment could be recorded twice. Do not raise a second invoice.`,
       };
     case "MEMBER_NOT_SENT_INVOICE":
       return describeUnsentInvoice(fault.emailFailureCause, invoice);

@@ -48,6 +48,8 @@ export interface XeroFailureInput {
   extraInvoice?: boolean;
   /** ALP-1154: that extra invoice is in Xero, with only its payment still to record. */
   invoiceInXero?: boolean;
+  /** ALP-1198: the row is PARTIAL, so its document is in Xero and only a later step of it did not finish. */
+  documentInXero?: boolean;
   /** ALP-1154: Xero never answered a send of that invoice, on this row or the one its Retry repeats, whatever this failure says. */
   earlierSendUnanswered?: boolean;
   /** ALP-1154: nothing of that invoice is in Xero by this row: no send of it is unanswered, and it repeats none that is. A later Retry's own row may differ. Left out where the row cannot say. */
@@ -188,6 +190,11 @@ const ONLY_A_LOOKUP_FAILED =
  */
 const ONLY_THE_PAYMENT_IS_LEFT =
   "This invoice is already in Xero. What did not finish is recording its payment there. Check the invoice in Xero: if the payment is on it, use “Resolve (fixed in Xero)”; if not, press Retry in background.";
+
+/** ALP-1198: the same for any other part-finished document, whose row does not say here which step is left. */
+function onlyALaterStepIsLeft(noun: string): string {
+  return `This ${noun} is already in Xero. What did not finish is a later step, such as recording its payment or applying it. Check the ${noun} in Xero: if that step is done there, use “Resolve (fixed in Xero)”; if not, press Retry in background. Do not retry without checking, because the step could be done twice.`;
+}
 
 /** ALP-1154: added to any other failure where Xero never answered an earlier send of the invoice. A Retry's own row is another operation, so it names the invoice. */
 const EARLIER_SEND_UNANSWERED = "Before you retry or raise anything: Xero never answered an earlier try of this invoice, so it may already be in Xero.";
@@ -395,7 +402,9 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
   const row: ExtraInvoice = { extraInvoice, nothingOfItInXero };
   /** ALP-1154: whatever failed this time, an earlier send may have raised the invoice, and the steps for that are added once. */
   const done = (template: Template): XeroFailureExplanation => {
-    if (invoiceInXero && (template.kind === "TIMED_OUT" || template.kind === "LOST_TRACK")) return { ...template, nextStep: ONLY_THE_PAYMENT_IS_LEFT, technicalDetail };
+    if ((invoiceInXero || input.documentInXero) && (template.kind === "TIMED_OUT" || template.kind === "LOST_TRACK")) {
+      return { ...template, nextStep: invoiceInXero ? ONLY_THE_PAYMENT_IS_LEFT : onlyALaterStepIsLeft(noun), technicalDetail };
+    }
     const addSteps = extraInvoice && input.earlierSendUnanswered === true && template.kind !== "INVOICE_STOPPED" && !template.nextStep.includes(EXTRA_INVOICE_STEPS);
     return { ...template, nextStep: addSteps ? `${template.nextStep} ${EARLIER_SEND_UNANSWERED} ${EXTRA_INVOICE_STEPS}` : template.nextStep, technicalDetail };
   };

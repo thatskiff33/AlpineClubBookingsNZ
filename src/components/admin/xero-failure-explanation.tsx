@@ -6,6 +6,8 @@ interface XeroFailureExplanationProps {
   entityType?: string | null;
   /** What the row says of an extra invoice for a booking change (`extraInvoiceFailureOf`). */
   extraInvoice?: Pick<XeroFailureInput, "extraInvoice" | "invoiceInXero" | "earlierSendUnanswered" | "nothingOfItInXero">;
+  /** The row's status: a PARTIAL row's document is in Xero. */
+  status: string;
   /** The tone class for the headline; the two Xero panels colour errors differently. */
   headlineClassName?: string;
 }
@@ -21,9 +23,10 @@ export function XeroFailureExplanation({
   message,
   entityType,
   extraInvoice,
+  status,
   headlineClassName = "text-danger",
 }: XeroFailureExplanationProps) {
-  const explanation = explainXeroFailure({ code, message, entityType, ...extraInvoice });
+  const explanation = explainXeroFailure({ code, message, entityType, documentInXero: status === "PARTIAL", ...extraInvoice });
   return (
     <div className="space-y-1" data-xero-failure-kind={explanation.kind}>
       <p className={`text-sm font-medium ${headlineClassName}`}>{explanation.headline}</p>

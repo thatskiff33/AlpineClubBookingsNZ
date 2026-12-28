@@ -587,6 +587,8 @@ describe("the screen never contradicts the guidance printed beside it (#3001)", 
     );
 
     expect(mismatch.description).toContain("Do not raise a second invoice");
+    // ALP-1198: Xero may hold a payment it never confirmed, so it is looked for before a retry.
+    expect(mismatch.description).toContain("Check the invoice in Xero first: if the payment is on it, resolve the operation instead of retrying it");
     expect(mismatch.description).toContain("You can retry it");
     expect(mismatch.linkLabel).toBe("Retry from Xero activity");
   });

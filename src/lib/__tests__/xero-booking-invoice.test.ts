@@ -1540,7 +1540,8 @@ describe("createXeroInvoiceForBooking", () => {
               ],
             },
           });
-          mocks.xeroClientInstance.accountingApi.createPayment.mockRejectedValue(new Error("Xero rejected the payment"));
+          const paymentError = new Error("Xero rejected the payment");
+          mocks.xeroClientInstance.accountingApi.createPayment.mockRejectedValue(paymentError);
 
           await expect(createXeroInvoiceForBooking("booking_1")).resolves.toBe("inv_1");
           expect(mocks.xeroClientInstance.accountingApi.createPayment).toHaveBeenCalledWith(
@@ -1561,7 +1562,8 @@ describe("createXeroInvoiceForBooking", () => {
           });
           expect(mocks.completeXeroSyncOperation).toHaveBeenLastCalledWith(
             expect.objectContaining({ id: "op_1" }),
-            expect.objectContaining({ status: "PARTIAL" }),
+            // As thrown: the completion reads whether Xero answered it (`unansweredStepErrorFields`, ALP-1198).
+            expect.objectContaining({ status: "PARTIAL", responsePayload: expect.objectContaining({ paymentError }) }),
           );
         },
       );

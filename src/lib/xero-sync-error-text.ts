@@ -40,6 +40,16 @@ export function namedXeroErrorCode(error: unknown): string | null {
 }
 
 /**
+ * ALP-1198 (`INV-INT-058`): what a PARTIAL row records when a later step of a
+ * document Xero made, such as its payment, was ended without an answer. The
+ * payload holds each step's error as thrown. Null where no step ended that way.
+ */
+export function unansweredStepErrorFields(responsePayload: unknown): ReturnType<typeof xeroSyncErrorFields> | null {
+  const unanswered = Object.values(responsePayload ?? {}).find((value) => value instanceof XeroRequestTimedOutError && value.code);
+  return unanswered ? xeroSyncErrorFields(unanswered) : null;
+}
+
+/**
  * #4256: the `lastErrorCode` and redacted `lastErrorMessage` a failure records.
  * One home for `failXeroSyncOperation` and the PARTIAL claim's give-back in
  * `xero-operation-retry`, so the two never record the same throw differently.
