@@ -9,7 +9,7 @@
 // declared not-a-recovery-key, so a new recovery key cannot land unlabelled.
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { BOOKING_MODIFICATION_REFUND_DOORS } from "@/lib/booking-modification-refund-doors";
-import { CARD_REFUND_STILL_OWED_RECOVERY_PREFIX as STILL_OWED_PREFIX, CARD_REFUND_STILL_OWED_REASON as STILL_OWED_REASON } from "@/lib/card-refund-still-owed-keys";
+import { CARD_REFUND_STILL_OWED_RECOVERY_PREFIX as STILL_OWED_PREFIX, CARD_REFUND_STILL_OWED_REASON as STILL_OWED_REASON, cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
 export const BOOKING_CANCELLATION_REFUND_RECOVERY_PREFIX = "booking_cancel_refund_recovery_";
 export const CAPACITY_CLAIM_FAILED_REFUND_RECOVERY_PREFIX = "capacity_claim_failed_refund_recovery_";
 export const DUPLICATE_CAPTURE_REFUND_RECOVERY_PREFIX = "duplicate_capture_";
@@ -49,6 +49,8 @@ export function cardRefundFailedLaterRefundId(key: string): string | null {
 }
 /** Whether a row, open or closed, was raised to owe this failed refund: its key names it. */
 export const isRowOfFailedCardRefund = (row: { idempotencyKey: string }, stripeRefundId: string) => cardRefundFailedLaterRefundId(row.idempotencyKey) === stripeRefundId;
+/** A failed-later row or a still-owed one (a part close's rest, or a closed match undone, #5535): raised dead for a person, never sent by the app. */
+export const isRowRaisedForAPerson = (idempotencyKey: string) => cardRefundFailedLaterRefundId(idempotencyKey) !== null || cardRefundStillOwedSource(idempotencyKey) !== null;
 /** The Stripe `reason` metadata of that retry; a failed refund carrying it was itself a retry. */
 export const CARD_REFUND_FAILED_LATER_REASON = "card_refund_failed_later";
 export { CARD_REFUND_STILL_OWED_RECOVERY_PREFIX, CARD_REFUND_STILL_OWED_REASON, buildCardRefundStillOwedRecoveryKey, buildCardRefundOwedAfterUndoRecoveryKey, cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys"; // #4516: a part close's still-owed rest; #5535: a closed match's debt after its Undo

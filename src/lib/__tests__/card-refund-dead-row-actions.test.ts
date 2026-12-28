@@ -90,7 +90,7 @@ import {
   tryDeadCardRefundAgain,
 } from "@/lib/card-refund-dead-row-actions";
 import { deadCardRefundOperationWhere, paidAnotherWayRefusal, laterStripeRefundsCovering, supersededCloseFillsItsCharge, tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
-import { cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
+import { buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 import { APP_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
 import { isOwnUnstampedCardRefund } from "@/lib/open-card-refund-owed";
 import { rearmedPaymentRecoveryOperationData } from "@/lib/payment-recovery-constants";
@@ -244,6 +244,15 @@ describe("Nothing left owed", () => {
         { ...PLAN[0], madeRefundId: "re_later_1" },
         { ...PLAN[0], madeRefundId: "re_later_2" },
       ]);
+    });
+    it("MUTATION: each debt of a row raised for a person with the one refund that paid them in one sum (ALP-1203)", async () => {
+      const plan = [{ ...PLAN[0], amountCents: 9_000 }, { ...PLAN[0], amountCents: 6_000 }];
+      const operation = deadOperation({ idempotencyKey: buildCardRefundStillOwedRecoveryKey("rec-1"), allocationPlan: plan });
+      mocks.findOperation.mockResolvedValue(operation);
+      mocks.findPayment.mockResolvedValue(payment([operation], { refundedAmountCents: 15_000, status: "PARTIALLY_REFUNDED", refunds: [LATER_REFUND] }));
+      const { coveredBy } = await nothingLeftOwed();
+      expect(coveredBy).toEqual([{ stripeRefundId: "re_later_1", amountCents: 15_000, madeAt: "2026-06-25T00:00:00.000Z" }]);
+      expect((mocks.claim.mock.calls[0]![0] as { data: { allocationPlan?: unknown } }).data.allocationPlan).toEqual(plan.map((slice) => ({ ...slice, madeRefundId: "re_later_1" })));
     });
     it("never with a refund that fills another row", async () => {
       const other = deadOperation({ id: "op-2", idempotencyKey: "booking_cancel_refund_recovery_b-2", allocationPlan: [{ ...PLAN[0], madeRefundId: "re_later_2" }] });

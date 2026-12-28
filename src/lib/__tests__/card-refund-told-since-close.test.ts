@@ -149,6 +149,13 @@ describe("a card refund a bank payment closed, once the refund counted on it has
     });
   });
 
+  it("MUTATION: an equal refund made in the row's own time, that the close did not count, does not hide the debt left unpaid", () => {
+    const rows = [row("closed", [onX(7_000), slice(2_000)]), row("older", [slice(7_000)], { status: "FAILED", attempts: 5, createdAt: at(-72), succeededAt: null })];
+    const refunds = [X, refund("re_E", 7_000, -12), refund("re_Y", 7_000, 1, "failed")];
+    expect(debtsUnpaidSinceClose(payment(rows, refunds, []), rows[0]! as never, "re_Y")).toEqual([{ amountCents: 7_000, carriedDebt: debt(7_000) }]);
+    expect(told(rows, [X, refund("re_E", 7_000, -12), refund("re_Y", 7_000)], [namedFor("re_Y")])).toEqual([[7_000, "re_Y"], [2_000, null]]);
+  });
+
   it("MUTATION: a piece whose refund failed takes no other refund, and one a standing refund pays is still filled by it", () => {
     const rows = [row("closed", [onX(9_500), slice(500)]), raisedFor("re_X", [slice(8_000, { madeByOperationId: "closed" })])];
     const older = row("older", [slice(1_500)], { status: "FAILED", attempts: 5, createdAt: at(-72), succeededAt: null });

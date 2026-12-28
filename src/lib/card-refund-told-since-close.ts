@@ -4,7 +4,8 @@
  * The close names that refund on the slice, which the bank did not pay (`countedAtClose`). Once it has failed, or an officer has said it
  * paid elsewhere, another refund they named the card refund for pays the slice, and no plan says so. So the booking page and the appeal
  * reader read a copy of the plans that does, or they would tell the debt as paid by nobody. The nightly ledger check, the payment link and
- * the kept-charge alert read what those two say. No plan here is stored, and what is owed, held or sent is read from the stored ones.
+ * the kept-charge alert read what those two say, and the amount an appeal is shown as still owed is worked out from the copy. No plan here
+ * is stored, and what the app holds, sends or settles is read from the stored ones.
  *
  * Where that second refund fails too, the failed-later writer asks here which of the row's debts it was paying (`debtsUnpaidSinceClose`),
  * and records it on the row it raises. How much is owed is not worked out here (`readFailedAfterAnswer`). Pure.
@@ -65,6 +66,7 @@ function sinceClose(payment: CardRefundOwedPaymentRow, row: CardRefundOperationR
     for (const refund of refunds) pays(refund, open.indexOf(refund.left));
     for (const refund of refunds) open.forEach((_, sliceIndex) => pays(refund, sliceIndex));
   };
+  // By its mark or by the close: either says which slice it paid, so not `slicesCountedAtClose`.
   const isOnPlan = (refundId: string) => plan.some((slice) => slice.madeRefundId === refundId || slice.countedAtClose === refundId);
   // One no officer named, of exactly a slice the bank paid, was that slice's by the amounts.
   const isTheBanks = (refundId: string) => payment.refunds.some((refund) => refund.stripeRefundId === refundId && plan.some((slice) => !slice.countedAtClose && !slice.madeRefundId && sameCardDebt(slice, refund)));

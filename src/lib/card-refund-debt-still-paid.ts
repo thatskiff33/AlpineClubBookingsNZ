@@ -142,8 +142,7 @@ export function centsClosedUnexplained(
   }
   const namedDebts = debtsNamedByAnswers(answers);
   attributeRecordedRefunds(payment, (refund, operation, sliceIndex, cents) => {
-    // A slice whose counted refund pays there no longer was never another's: an equal refund that fills it now was made for another debt.
-    if (operation.id !== row.id || explained(plan?.[sliceIndex]) || plan?.[sliceIndex]?.countedAtClose) return;
+    if (operation.id !== row.id || explained(plan?.[sliceIndex])) return;
     if (namedDebts.get(refund.stripeRefundId) !== row.id && !paidSince(refund.stripeRefundId)) left -= cents;
   });
   return Math.max(0, left);
@@ -271,7 +270,7 @@ export function failedRefundDebtStillPaid({
     attributeRecordedRefunds(of, (each, operation, _sliceIndex, paid) => {
       if (!closed.has(operation.id)) return;
       cents += paid;
-      if (paid > 0 && each.stripeRefundId === refund.id) byThis.set(operation.id, paid);
+      if (paid > 0 && each.stripeRefundId === refund.id) byThis.set(operation.id, (byThis.get(operation.id) ?? 0) + paid);
     });
     return { cents, byThis };
   };

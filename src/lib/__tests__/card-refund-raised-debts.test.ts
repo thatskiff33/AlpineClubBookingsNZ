@@ -192,7 +192,10 @@ describe("the debts a row owes and the rows each came through", () => {
 
     it("MUTATION: a refund first recorded after the close pays only a debt the bank did not", () => {
       const late = (charge: string, amountCents: number) => refund(charge, amountCents, "succeeded", { stripeRefundId: `re_late_${charge}`, createdAt: LATE });
-      expect(find([on("bank", 1_000), on("asked", 800, counted("asked"))], [refund("asked", 800), late("bank", 1_000), late("asked", 800)])).toEqual({ madeCents: 800, lapsedCents: 0, debts: [[800, "made"], [1_000, "unpaid"]] });
+      const withLate = (over: object) => find([on("bank", 1_000), on("asked", 800, { ...counted("asked"), ...over })], [refund("asked", 800), late("bank", 1_000), late("asked", 800)]);
+      expect(withLate({ madeRefundId: "re_late_asked" })).toEqual({ madeCents: 800, lapsedCents: 0, debts: [[800, "made"], [1_000, "unpaid"]] });
+      // By its amount alone it does not say that it paid what the refund the close counted has left.
+      expect(withLate({})).toEqual({ madeCents: 0, lapsedCents: 800, debts: [[800, "lapsed"], [1_000, "unpaid"]] });
     });
   });
 

@@ -254,7 +254,8 @@ async function readSinceClosed(
   })).map(withRefundsNamedSinceClose);
   const paymentOf = (row: CancelCardRefundRow) => payments.find((each) => each.id === row.paymentId);
   const asTold = (row: CancelCardRefundRow): CancelCardRefundRow => ({ ...row, allocationPlan: paymentOf(row)?.recoveryOperations.find(({ id }) => id === row.id)?.allocationPlan ?? row.allocationPlan });
-  // A refund that paid what a bank payment left unpaid as it closed the row, whenever it was recorded (`withRefundsNamedSinceClose`).
+  // A refund that paid what a bank payment left unpaid as it closed the row, whenever it was recorded (`withRefundsNamedSinceClose`). A mark
+  // with that same refund since changes nothing here, so this is not `slicesCountedAtClose`, which leaves such a slice to its mark.
   const paidBesideBank = (row: CancelCardRefundRow, refundId: string | null) => parseRefundAllocationPlan(asTold(row).allocationPlan)?.some((slice) => slice.countedAtClose === refundId) ?? false;
   // What a row's slices took from the refunds recorded on its payment, by the close's own rule.
   const madeOf = (row: CancelCardRefundRow) => {

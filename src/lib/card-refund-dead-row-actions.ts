@@ -167,8 +167,9 @@ export async function closeCardRefundNothingLeftOwed(input: NothingLeftOwedInput
  * #5535 (`INV-PAY-147`): the row's plan with each unmarked slice marked with the
  * refund that fills it, or null when none is to be marked. The mark is what tells
  * a later reader of that refund that this debt has used it. The attribution fills
- * a planned slice with one refund of exactly its cents or not at all
- * (`sliceTakes`), so the match is one to one. Left as they are: a row with no
+ * a planned slice whole or not at all, with one refund of exactly its cents
+ * (`sliceTakes`) or of all that a raised row owes (`slicesPaidInOneSum`), which
+ * then marks each slice it paid. Left as they are: a row with no
  * plan, and a slice sent again for a refund Stripe failed, whose mark would make
  * that failure's note cover this refund (`sliceResendsAFailure`, #4312).
  */

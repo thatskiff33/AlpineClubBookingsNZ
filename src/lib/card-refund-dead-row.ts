@@ -19,9 +19,9 @@ import { getNetCollectedCashParts } from "@/lib/payment-net-collected";
 import { PAYMENT_RECOVERY_EXHAUSTED_WHERE } from "@/lib/payment-recovery-constants";
 import {
   cardRefundFailedLaterRefundId,
-  cardRefundStillOwedSource,
   isGroupSettlementRefundRecoveryKey,
   isOrganiserChildRefundKey,
+  isRowRaisedForAPerson,
 } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
@@ -229,14 +229,9 @@ export function deadCardRefundToSettle(payment: DeadCardRefundPayment, operation
   return owed.owedCents <= 0 && later.length === 0 ? null : { owed, later };
 }
 
-/** A failed-later row or a still-owed one (a part close's rest, or a closed match undone, #5535): raised dead for a person (`tryCardAgainRefusal`). */
-function raisedForAPerson(idempotencyKey: string): boolean {
-  return cardRefundFailedLaterRefundId(idempotencyKey) !== null || cardRefundStillOwedSource(idempotencyKey) !== null;
-}
-
 /** `INV-SSOT` (ALP-1203): which debt of its row a slice is carried off as, by a part close or an Undo. Nothing where the row owed only one. */
 export function carriedDebtOf(rowKey: string, plan: readonly RefundAllocationSlice[], slice: RefundAllocationSlice | undefined): { carriedDebt?: string } {
-  return slice && plan.length > 1 && raisedForAPerson(rowKey) ? { carriedDebt: raisedDebtKey(rowKey, slice) } : {};
+  return slice && plan.length > 1 && isRowRaisedForAPerson(rowKey) ? { carriedDebt: raisedDebtKey(rowKey, slice) } : {};
 }
 
 /**
@@ -311,7 +306,7 @@ export function tryCardAgainRefusal(
   }
   // Review S1: where "Paid another way" cannot close it either, the refusal says so and names the written repair (#5268).
   const settle = deadRowSettleHint(operation, owed, bankCloseRefusal);
-  if (raisedForAPerson(operation.idempotencyKey)) {
+  if (isRowRaisedForAPerson(operation.idempotencyKey)) {
     return `The app raised this refund for a person to settle, not to send to the card again. Check what the member is owed. ${settle}`;
   }
   if (lastErrorSuggestsStripeMayHaveRefunded(operation.lastError)) {

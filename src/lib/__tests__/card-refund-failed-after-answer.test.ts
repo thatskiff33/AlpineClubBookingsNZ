@@ -135,7 +135,7 @@ describe("what the failed-later writer reads for it", () => {
 
   it("MUTATION: owes again what the close counted the refund as paying, though an equal one was made for another debt or marked there since", async () => {
     expect((await reads({ rows: [names()] })).owed).toEqual(owes(7_000, ofDebt(7_000)));
-    expect((await reads({ rows: [names()], refunds: [recorded(X, 7_000), recorded(Y, 7_000)] })).owed).toEqual(owes(7_000));
+    expect((await reads({ rows: [names()], refunds: [recorded(X, 7_000), recorded(Y, 7_000)] })).owed).toEqual(owes(7_000, ofDebt(7_000)));
     expect((await reads({ rows: [names({ madeRefundId: Y })], refunds: [recorded(X, 7_000), recorded(Y, 7_000, "succeeded", 30)] })).owed).toEqual(owes(7_000));
   });
 

@@ -98,6 +98,15 @@ describe("whether the debt a failed refund was made for is still paid without it
     expect(still(payment([row()], [failed("re_own", 5)]), { amountCents: 1_000 })).toBeNull(); // no slice of its amount
   });
 
+  it("MUTATION: owes all it paid of a closed row in one sum, so an equal refund for one of its two debts leaves an officer to check", () => {
+    // The edit's own 40.00, made last, paid the 30.00 and the 10.00 a failed refund's row owed, and that row closed on it.
+    const both = [slice(undefined, { amountCents: 3_000 }), slice(undefined, { amountCents: 1_000 })];
+    const paidInOne = raisedFor("re_first", { status: "SUCCEEDED", createdAt: at(2), succeededAt: at(30), allocationPlan: both });
+    const of = (...others: Payment["refunds"]) => payment([open({ allocationPlan: [slice("re_dash")] }), paidInOne], [failed("re_own", 5), refund("re_dash", 3), ...others]);
+    expect(still(of())).toBeNull();
+    expect(still(of(refund("re_30", 7, { amountCents: 3_000 })))).toBe("unclear");
+  });
+
   it("MUTATION: is a person's when another refund only by its amount takes the place of the one that failed", () => {
     expect(still(payment([row()], [failed("re_own", 5), refund("re_dash", 6)]))).toBe("unclear");
     expect(still(payment([row()], [failed("re_own", 31), refund("re_dash", 6)]), { recordedAt: at(31) })).toBe("unclear");
