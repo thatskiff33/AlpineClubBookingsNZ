@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { ADMIN_GRANT_CREDIT_NOTE_ROLE } from "@/lib/admin-grant-credit-note";
 import { readAdminGrantCreditNotePayload } from "@/lib/admin-grant-credit-note-payload";
-import { bookingOwnerXeroContactId, readPaymentHandMadeNoteExpectation, reconcileHandMadeNoteAfterRecording, verifyHandMadeRefundNote } from "@/lib/bank-refund-void-answer";
+import { readPaymentHandMadeNoteExpectation, reconcileHandMadeNoteAfterRecording, verifyHandMadeRefundNote } from "@/lib/bank-refund-void-answer";
 import { EXAMPLE_CREDIT_NOTE_NUMBER, handMadeNoteAlreadyRecordedMessage, offeredHandMadeNoteNumber } from "@/lib/bank-refund-void-follow-up-copy";
 import { bookingOwner } from "@/lib/booking-owner";
 import { clubFormatValues } from "@/lib/club-format-server";
@@ -90,17 +90,23 @@ const CHANGED = "This Xero operation changed while it was being resolved. Reload
 
 type Reader = Pick<Prisma.TransactionClient, "memberCredit" | "payment">;
 
-/** The member whose credit the note backs, with their Xero contact and booking. Null for an organisation's booking, which holds no member credit. */
-async function creditOwner(record: NoteRecord, db: Reader): Promise<{ memberId: string; xeroContactId: string | null; bookingId: string | null } | null> {
+/** The member whose credit the note backs, with their booking. Null for an organisation's booking, which holds no member credit. */
+async function creditOwner(record: NoteRecord, db: Reader): Promise<{ memberId: string; bookingId: string | null } | null> {
   if (record.backs === "grant") {
-    const credit = await db.memberCredit.findUnique({ where: { id: record.localId }, select: { memberId: true, member: { select: { xeroContactId: true } } } });
-    return credit && { memberId: credit.memberId, xeroContactId: credit.member.xeroContactId, bookingId: null };
+    const credit = await db.memberCredit.findUnique({ where: { id: record.localId }, select: { memberId: true } });
+    return credit && { memberId: credit.memberId, bookingId: null };
   }
   const payment = record.paymentId
-    ? await db.payment.findUnique({ where: { id: record.paymentId }, select: { booking: { include: { member: true, organisation: { select: { name: true, xeroContactId: true } } } } } })
+    ? await db.payment.findUnique({ where: { id: record.paymentId }, select: { booking: { select: { id: true, memberId: true } } } })
     : null;
   const memberId = payment ? bookingOwner(payment.booking).memberId : null;
-  return payment && memberId ? { memberId, xeroContactId: bookingOwnerXeroContactId(payment.booking), bookingId: payment.booking.id } : null;
+  return payment && memberId ? { memberId, bookingId: payment.booking.id } : null;
+}
+
+/** The Xero contact of the member a grant credits, which its create sends the note to. */
+async function grantContactId(creditId: string): Promise<string | null> {
+  const credit = await prisma.memberCredit.findUnique({ where: { id: creditId }, select: { member: { select: { xeroContactId: true } } } });
+  return credit?.member.xeroContactId ?? null;
 }
 
 /** The note as Xero holds it, checked: the amount, the currency and the contact this row's create sent it to. */
@@ -109,7 +115,7 @@ async function checkedNote(record: NoteRecord, creditNoteNumber: string): Promis
   const payment = record.paymentId ? await readPaymentHandMadeNoteExpectation(record.paymentId) : null;
   const target =
     record.backs === "grant"
-      ? { xeroInvoiceId: null, ownerXeroContactId: (await creditOwner(record, prisma))?.xeroContactId ?? null }
+      ? { xeroInvoiceId: null, ownerXeroContactId: await grantContactId(record.localId) }
       : payment && (record.backs === "remainder" ? payment : { ...payment, xeroInvoiceId: null });
   if (!target) throw new ManualBookingPaymentError("The booking this credit note belongs to no longer exists, so there is nothing to check the note against.", 409);
   return verifyHandMadeRefundNote({ creditNoteNumber, format: await clubFormatValues(), expectedAmountCents: record.amountCents, records: "credit", ...target });

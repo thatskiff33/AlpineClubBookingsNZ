@@ -108,9 +108,9 @@ async function recordAnswer(
       if (!(await claimResolvedInXeroMark(mark, tx))) return false;
       if (!found) return true;
       const { invoiceId, invoiceNumber } = found.invoice;
-      const document = { xeroObjectType: "INVOICE", xeroObjectId: invoiceId, xeroObjectNumber: invoiceNumber, xeroObjectUrl: stripXeroOrgShortCode(buildXeroInvoiceUrl(invoiceId)) };
-      await tx.xeroSyncOperation.update({ where: { id: operation.id }, data: document });
-      await upsertXeroObjectLink({ ...anchor, ...document, role: "SUPPLEMENTARY_INVOICE", metadata: found.linkMetadata }, { store: tx });
+      const url = buildXeroInvoiceUrl(invoiceId);
+      await tx.xeroSyncOperation.update({ where: { id: operation.id }, data: { xeroObjectType: "INVOICE", xeroObjectId: invoiceId, xeroObjectNumber: invoiceNumber, xeroObjectUrl: stripXeroOrgShortCode(url) } });
+      await upsertXeroObjectLink({ ...anchor, xeroObjectType: "INVOICE", xeroObjectId: invoiceId, xeroObjectNumber: invoiceNumber, xeroObjectUrl: url, role: "SUPPLEMENTARY_INVOICE", metadata: found.linkMetadata }, { store: tx });
       return true;
     },
   });

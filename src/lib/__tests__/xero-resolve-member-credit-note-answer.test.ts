@@ -23,7 +23,7 @@ const m = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: m.prisma }));
 vi.mock("@/lib/bank-refund-void-answer", () => ({
-  bookingOwnerXeroContactId: () => "contact-1", readPaymentHandMadeNoteExpectation: m.expectation,
+  readPaymentHandMadeNoteExpectation: m.expectation,
   verifyHandMadeRefundNote: m.verify, reconcileHandMadeNoteAfterRecording: m.recheck,
 }));
 vi.mock("@/lib/member-credit-ledger-lock", () => ({ lockMemberCreditLedger: async (memberId: string) => void m.order.push(`credit ledger of ${memberId}`) }));
