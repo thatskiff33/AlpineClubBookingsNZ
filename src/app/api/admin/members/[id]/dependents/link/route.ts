@@ -20,6 +20,7 @@ import {
   dependentParentStateBlocker,
 } from "@/lib/dependent-link-eligibility";
 import { prisma } from "@/lib/prisma";
+import { ensureFamilyGroupMember } from "@/lib/family-group-membership";
 import {
   reconcileEmailInheritanceForMemberChange,
   validateInheritEmailSource,
@@ -41,6 +42,7 @@ import {
   acquireMemberParentPartnerPairLocks,
   isMemberParentPartnerExclusionViolation,
 } from "@/lib/member-parent-partner-exclusivity";
+import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { linkDependentSchema } from "@/lib/admin-membership-api/members";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { DEPENDENT_LINKED_CONNECTION_SHAPE } from "@/lib/connection-shapes/membership-members";
@@ -358,6 +360,13 @@ export async function POST(
         updateData.canLogin = false;
       }
 
+      // Before the member's own row is written, never after: this can wait for
+      // a family edit that goes on to update that row (ALP-1253). One at a
+      // time in id order, as `leaveEveryFamilyGroup` takes the same rows.
+      for (const familyGroupId of [...addToFamilyGroupIds].sort()) {
+        await ensureFamilyGroupMember(tx, { familyGroupId, memberId: target.id });
+      }
+
       const updated = await tx.member.update({
         where: { id: target.id },
         data: updateData,
@@ -386,26 +395,6 @@ export async function POST(
         trigger: "family-link-change",
         actorMemberId: session.user.id,
       });
-
-      await Promise.all(
-        addToFamilyGroupIds.map((familyGroupId) =>
-          tx.familyGroupMember.upsert({
-            where: {
-              familyGroupId_memberId: {
-                familyGroupId,
-                memberId: target.id,
-              },
-            },
-            create: {
-              familyGroupId,
-              memberId: target.id,
-            },
-            update: {},
-            // Result discarded — narrow the implicit RETURNING (#2130 house rule).
-            select: { id: true },
-          })
-        )
-      );
 
       // Through `createAuditLog` rather than `tx.auditLog.create` (#2581) —
       // same reason as the unlink route: the hand-built literal bypassed
@@ -454,6 +443,9 @@ export async function POST(
         { status: error.statusCode },
       );
     }
+
+    const contended = transactionContendedResponse(error, "Dependant link lost a write conflict");
+    if (contended) return contended;
 
     logger.error({ err: error }, "Failed to link dependant");
     return NextResponse.json({ error: "Failed to link dependant" }, { status: 500 });

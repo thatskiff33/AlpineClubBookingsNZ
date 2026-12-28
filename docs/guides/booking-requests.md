@@ -107,6 +107,13 @@ then Save or Cancel.
    member in the dialog. A rejection always sends the member the standard
    cancellation notice.
 
+   A warning that the lodge no longer has enough beds stays on screen until you
+   close it. The booking is approved but holds no beds, so payment will be
+   refused. Choose **Open booking** in the warning, then cancel it, or hold
+   capacity once beds are free. Choose **Hold and overbook** only if every other
+   party on those nights has paid and the lodge can sleep everyone: a party that
+   has not paid would be refused when it pays, then cancelled.
+
 ### Changes — decide a locked-period change request
 
 1. Switch to the **Changes** tab. Filter by **Requested**, **Approved**,

@@ -384,7 +384,10 @@ export class CreditElectionNotAllowedError extends Error {
  *
  * `status` must be the POST-lifecycle status of this edit, so an edit that
  * parks the booking for review stores the election on `AWAITING_REVIEW` (the
- * create flow's exact behaviour) and an edit of a settled booking refuses.
+ * create flow's exact behaviour) and an edit of a settled booking refuses. One
+ * exception (ALP-1255, `INV-PAY-003`): an unpaid approved request booking passes
+ * its status BEFORE the edit, `PENDING`, even when the edit parks it, because its
+ * release can put it back there (`INV-MOD-013`), where no election is consumed.
  */
 export function resolveCreditElectionUpdate({
   requestedCents,

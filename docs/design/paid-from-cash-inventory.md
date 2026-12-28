@@ -337,7 +337,7 @@ these treats it as money. 43 rows.
 | `app/api/admin/bookings/[id]/capacity-hold/route.ts` — `POST` | hold placed on a `PAYMENT_PENDING` booking |
 | `app/api/admin/bookings/[id]/exclusive-hold/route.ts` — `POST` | whole-lodge hold refused unless the booking holds beds |
 | `app/api/admin/bookings/[id]/return-to-waitlist/route.ts` — `POST` | only a `PAYMENT_PENDING` offer returns to the waitlist |
-| `app/api/admin/bookings/[id]/review/route.ts` — `claim` | review release to `PAYMENT_PENDING` |
+| `app/api/admin/bookings/[id]/review/route.ts` — `claim` | review release to `PAYMENT_PENDING`, or to `PENDING` for an unpaid approved request |
 | `app/api/admin/deletion-requests/[id]/route.ts` — `CANCELLABLE_DELETION_BOOKING_STATUSES` | bookings cancelled on anonymisation |
 | `app/api/booking-calendar/[id]/route.ts` — `SERVABLE_BOOKING_STATUS` | calendar file served for a live booking |
 | `app/api/bookings/[id]/arrival-time/route.ts` — `PUT`, `DELETE` | editable until cancelled or completed |

@@ -180,6 +180,7 @@ import { GET as getMembers, POST as createMember } from "@/app/api/admin/members
 import { GET as exportMembers } from "@/app/api/admin/members/export/route";
 import { POST as importMembers } from "@/app/api/admin/members/import/route";
 import { POST as bulkUpdate } from "@/app/api/admin/members/bulk-update/route";
+import { familyLockOrder } from "./support/family-lock-order";
 import { GET as getMemberDetail } from "@/app/api/admin/members/[id]/route";
 import { GET as getSubscriptions } from "@/app/api/admin/subscriptions/route";
 import { matchesWhere } from "@/lib/__tests__/support/prisma-where";
@@ -2821,6 +2822,7 @@ describe("Phase 3: Admin Member Management", () => {
 
     it("performs bulk deactivation in a transaction with audit logs", async () => {
       const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+      const $executeRaw = vi.fn().mockResolvedValue(1);
       mockedAuth.mockResolvedValue(adminSession);
       vi.mocked(prisma.member.findMany).mockResolvedValue([
         { id: "m2", firstName: "Bob", lastName: "Smith", email: "bob@test.com" },
@@ -2828,7 +2830,7 @@ describe("Phase 3: Admin Member Management", () => {
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => {
         const tx = {
           $queryRaw: vi.fn().mockResolvedValue([{ held: true }]),
-          $executeRaw: vi.fn().mockResolvedValue(1),
+          $executeRaw,
           member: {
             updateMany,
             // #1604 last-admin end-state guard counts active Full Admins
@@ -2859,6 +2861,7 @@ describe("Phase 3: Admin Member Management", () => {
         where: { id: { in: ["m2"] }, OR: [{ active: true }, { leavingDate: null }] },
         data: { active: false, leavingDate: new Date("2026-07-01T00:00:00.000Z") },
       });
+      expect(familyLockOrder($executeRaw)).toBeLessThan(updateMany.mock.invocationCallOrder[0]);
       expect(prisma.$transaction).toHaveBeenCalled();
       expect(logAudit).toHaveBeenCalledWith(expect.objectContaining({
         action: "member.bulk-deactivate",

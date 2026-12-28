@@ -1130,7 +1130,8 @@ modules split out in issue #1138 — `booking-modify-validation.ts`
 (edit-eligibility gates and shared loaded types), `booking-modify-plan.ts`
 (the in-transaction guest/pricing/promo pipeline), and
 `booking-modify-settlement.ts` (settlement handoff and lifecycle
-transitions) — so importers keep using `@/lib/booking-modify` unchanged.
+transitions, which asks `booking-modify-hold.ts` for the status and hold
+deadline an edit leaves) — so importers keep using `@/lib/booking-modify` unchanged.
 `booking-modify-quote-priced.ts` (#4924) holds the booking-request-origin
 fences (the quote-priced edit block and the member whole-lodge test) behind
 the same barrel.
