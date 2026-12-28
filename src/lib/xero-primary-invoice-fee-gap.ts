@@ -657,12 +657,13 @@ export async function queuePrimaryInvoiceWorthGap(input: {
   };
   // ALP-1125: another invoice may have got there while the anchor's key was waited for. One this gap
   // queued itself, for at least the gap, is the gap's; any other leaves a remainder the treasurer is told of.
-  if (queued.outcome === "short-sent" || queued.outcome === "short-in-flight") {
+  // ALP-1225: nor beside an attempt an officer marked, whose part of the change is theirs.
+  if (queued.outcome === "short-sent" || queued.outcome === "short-in-flight" || queued.outcome === "officer-marked") {
     const standing = await readQueuedGapInvoiceCovering(anchorIds, gapCents);
     if (standing) return { ...NO_GAP, gapCents, ...standing };
     return raiseReview(
       "UNDERBILLED",
-      "The booking's primary Xero invoice bills less than the booking was worth when its link was saved, and another invoice for an edit that would carry the remainder is being sent or was sent, so the remainder was not queued; a Xero Operations task asks the treasurer to bill what is still due (#3980, ALP-1125)",
+      "The booking's primary Xero invoice bills less than the booking was worth when its link was saved, and another invoice for an edit that would carry the remainder is being sent, was sent or was marked by an officer, so the remainder was not queued; a Xero Operations task asks the treasurer to bill what is still due (#3980, ALP-1125, ALP-1225)",
       undefined, undefined, true,
     );
   }

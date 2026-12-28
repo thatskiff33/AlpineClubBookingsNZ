@@ -381,9 +381,9 @@ async function enqueueSupplementaryInvoiceForAnchor(
     const attempts = await readSupplementaryInvoiceAttempts(tx, { localModel, changeIds: billedChangeIds });
     // ALP-1225: read under the keys a mark is written under, so one is seen here or waits for this.
     const marked = await readOfficerMarkedMoney(tx, { localModel, changeIds: billedChangeIds }, attempts);
-    const officerMarked = (operationId: string) => {
+    const officerMarkedMessage = (operationId: string) => {
       logger.warn({ bookingId, localModel, localId, operationId, priceDiffCents, changeFeeCents }, "No supplementary Xero invoice was queued: an officer marked an earlier attempt for this booking change, so that part is theirs (ALP-1225)");
-      return { queueOperationId: null, outcome: "officer-marked" as XeroSupplementaryInvoiceEnqueueOutcome, message: OFFICER_MARKED_REASON(operationId) };
+      return OFFICER_MARKED_REASON(operationId);
     };
 
     // ALP-1125: read before the links, because a send writes its row's outcome
@@ -399,7 +399,7 @@ async function enqueueSupplementaryInvoiceForAnchor(
         active.queueType === XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE &&
         sameChanges(attempts.billedChangeIds(active), billedChangeIds);
       const covering = [active, ...otherActive].find((row) => attempts.covers(row, { localId, changeIds: billedChangeIds, cents: priceDiffCents + changeFeeCents }));
-      if (marked && !covering) return officerMarked(marked.operationId);
+      if (marked && !covering) return { queueOperationId: null, outcome: "officer-marked" as XeroSupplementaryInvoiceEnqueueOutcome, message: officerMarkedMessage(marked.operationId) };
       const raised =
         raisable && !covering
           ? await restatePendingSupplementaryInvoiceAmount({
@@ -444,7 +444,7 @@ async function enqueueSupplementaryInvoiceForAnchor(
     }
 
     // ALP-1225: before the links and an unanswered send. Once a part is the officer's, neither says this money may be queued.
-    if (marked) return officerMarked(marked.operationId);
+    if (marked) return { queueOperationId: null, outcome: "officer-marked" as XeroSupplementaryInvoiceEnqueueOutcome, message: officerMarkedMessage(marked.operationId) };
 
     if (attempts.links.length > 0) {
       // `short-sent`, not `covers-total`, and the caller acts on the difference.
@@ -481,7 +481,9 @@ async function enqueueSupplementaryInvoiceForAnchor(
     if (shortfallReviewTaskId && bookingModificationId) {
       const beside = await readOfficerMarkedMoney(tx, { localModel: "BookingModification", changeIds: [bookingModificationId] });
       const settledTotalCents = options?.settledTotalCents ?? null;
-      if (beside && (settledTotalCents === null || beside.accountedCents !== settledTotalCents - (priceDiffCents + changeFeeCents))) return officerMarked(beside.operationId);
+      if (beside && (settledTotalCents === null || beside.accountedCents !== settledTotalCents - (priceDiffCents + changeFeeCents))) {
+        return { queueOperationId: null, outcome: "officer-marked" as XeroSupplementaryInvoiceEnqueueOutcome, message: officerMarkedMessage(beside.operationId) };
+      }
     }
 
     // #4324 (`INV-PAY-144`): a change its kept late capture's own invoice bills gets no second invoice, paid or unpaid.
