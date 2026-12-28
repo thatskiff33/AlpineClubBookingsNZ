@@ -3,10 +3,12 @@ import { parseJsonRequestBody } from "@/lib/api-json";
 import { requireAdmin } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
+import { lockFamilyGroup } from "@/lib/family-group-membership";
 import logger from "@/lib/logger";
 import { hasMemberCompletedAccountSetup } from "@/lib/password-reset";
 import { formatMemberIdentityAge } from "@/lib/member-age";
 import { clubTime } from "@/lib/club-time/server";
+import { recordContendedOrThrow } from "@/lib/transaction-contended-response";
 import { updateFamilyGroupSchema } from "@/lib/admin-membership-api/family-groups";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import {
@@ -89,9 +91,7 @@ export async function GET(
     },
   });
 
-  if (!group) {
-    return NextResponse.json({ error: "Family group not found" }, { status: 404 });
-  }
+  if (!group) return NextResponse.json({ error: "Family group not found" }, { status: 404 });
 
   // #3123: one club "today" for the whole payload, resolved once. Asking per
   // member would let two rows of the SAME group be aged against different days
@@ -161,9 +161,7 @@ export async function PUT(
     include: { memberships: { select: { memberId: true } } },
   });
 
-  if (!existing) {
-    return NextResponse.json({ error: "Family group not found" }, { status: 404 });
-  }
+  if (!existing) return NextResponse.json({ error: "Family group not found" }, { status: 404 });
 
   const { name, memberIds } = parsed.data;
 
@@ -190,7 +188,8 @@ export async function PUT(
     const toRemove = currentMemberIds.filter((mid) => !uniqueIds.includes(mid));
     const toAdd = uniqueIds.filter((mid) => !currentMemberIds.includes(mid));
 
-    await prisma.$transaction(async (tx) => {
+    const saved = await prisma.$transaction(async (tx) => {
+      if (!(await lockFamilyGroup(tx, id))) return false;
       if (name !== undefined) {
         await tx.familyGroup.update({ where: { id }, data: { name: name.trim() } });
       }
@@ -208,13 +207,16 @@ export async function PUT(
       }
       if (toAdd.length > 0) {
         await tx.familyGroupMember.createMany({
-          data: toAdd.map((mid) => ({ familyGroupId: id, memberId: mid })),
-          skipDuplicates: true,
+          data: toAdd.map((mid) => ({ familyGroupId: id, memberId: mid })), skipDuplicates: true,
         });
       }
-    });
+      return true;
+    }).catch((error: unknown) => recordContendedOrThrow(error, "Family group edit contended", { groupId: id }));
+    if (saved !== true) return saved || NextResponse.json({ error: "Family group not found" }, { status: 404 });
   } else if (name !== undefined) {
-    await prisma.familyGroup.update({ where: { id }, data: { name: name.trim() } });
+    // `updateMany`, so a family deleted since the read above is a 404, not a P2025.
+    const renamed = await prisma.familyGroup.updateMany({ where: { id }, data: { name: name.trim() } });
+    if (renamed.count === 0) return NextResponse.json({ error: "Family group not found" }, { status: 404 });
   }
 
   const updated = await prisma.familyGroup.findUnique({
@@ -267,24 +269,21 @@ export async function DELETE(
     select: { id: true },
   });
 
-  if (!existing) {
-    return NextResponse.json({ error: "Family group not found" }, { status: 404 });
-  }
+  if (!existing) return NextResponse.json({ error: "Family group not found" }, { status: 404 });
 
-  await prisma.$transaction(async (tx) => {
-    // Delete join table rows (cascade would also handle this, but be explicit)
+  const deleted = await prisma.$transaction(async (tx) => {
+    // Another officer's delete may have finished while this waited for the row.
+    if (!(await lockFamilyGroup(tx, id))) return false;
+    // Memberships by hand: the group's cascade reaches the join requests first, which an approval and a merge write last (ALP-1253).
     await tx.familyGroupMember.deleteMany({ where: { familyGroupId: id } });
-    // Billing-family removal sweep (#1932, E6): clear any selection pointing at
-    // this group in-transaction. The onDelete:SetNull FK would also cover this
-    // on the delete below, but we NULL explicitly so the sweep is visible and
-    // does not depend solely on the FK.
-    await tx.member.updateMany({
-      where: { billingFamilyGroupId: id },
-      data: { billingFamilyGroupId: null },
-    });
+    // Billing-family removal sweep (#1932, E6), explicit so it is visible and
+    // does not depend solely on the onDelete:SetNull FK.
+    await tx.member.updateMany({ where: { billingFamilyGroupId: id }, data: { billingFamilyGroupId: null } });
     // Delete the group (cascades to join requests)
     await tx.familyGroup.delete({ where: { id } });
-  });
+    return true;
+  }).catch((error: unknown) => recordContendedOrThrow(error, "Family group delete contended", { groupId: id }));
+  if (deleted !== true) return deleted || NextResponse.json({ error: "Family group not found" }, { status: 404 });
 
   logAudit({
     action: "FAMILY_GROUP_DELETED",

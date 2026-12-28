@@ -28,6 +28,7 @@ import {
   sendMemberArchiveRejectedEmail,
 } from "@/lib/email";
 import logger from "@/lib/logger";
+import { leaveEveryFamilyGroup } from "@/lib/family-group-membership";
 import { journalRowsNamingDebtor } from "@/lib/member-money";
 import { prisma } from "@/lib/prisma";
 import { adminListPage, adminQueueCreatedOrder } from "@/lib/admin-list-page";
@@ -853,9 +854,7 @@ async function cleanupArchivedMemberLinks(
   // rather than only a row count in the audit metadata.
   const orphanedLinks = await readFamilyLinkOrphans(tx, memberId);
 
-  const familyGroupMembers = await tx.familyGroupMember.deleteMany({
-    where: { memberId },
-  });
+  const cleanedFamilyGroupMembers = await leaveEveryFamilyGroup(tx, [memberId]);
   const children = await tx.member.updateMany({
     where: { parentMemberId: memberId },
     data: { parentMemberId: null },
@@ -900,7 +899,7 @@ async function cleanupArchivedMemberLinks(
   });
 
   return {
-    cleanedFamilyGroupMembers: familyGroupMembers.count,
+    cleanedFamilyGroupMembers,
     nulledChildren: children.count,
     nulledSecondaryParents: secondaryParents.count,
     nulledInheritance: inheritance.count,

@@ -22,6 +22,7 @@ import { deleteOwnedMemberPhotoBlobs } from "@/lib/member-photo";
 import { memberDisplayName } from "@/lib/member-serialization";
 import { isBookingJournalInactive, postMemberCreditMergeTransfer, postMemberMergeTransfer, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { MemberCreditLedgerBusyError, tryLockMemberCreditLedgers } from "@/lib/member-credit-ledger-lock";
+import { lockFamilyGroupsOf } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
 import { getAuthSecret, requireAuthSecret } from "@/lib/runtime-config";
 import { findMemberContactChangeMergeBlocker } from "@/lib/xero-contact-create-recovery";
@@ -60,10 +61,7 @@ import {
   mergeMemberFields,
   type FieldMergeRow,
 } from "@/lib/member-merge-field-rules";
-import {
-  attachMergeDietaryRequirements,
-  isDietaryFieldEnabled,
-} from "@/lib/member-dietary";
+import { attachMergeDietaryRequirements, isDietaryFieldEnabled } from "@/lib/member-dietary";
 import { redactDietaryMergeRow } from "@/lib/member-dietary-field";
 
 /**
@@ -1727,9 +1725,9 @@ export async function executeMemberMerge(params: {
     // Taken here, LAST, exactly as the reviewed move takes it
     // (`bed-allocation-move.ts` -> `acquireMemberLifecycleLocks` then
     // `acquireMemberPartnerLinkLocks`), so this adds no new EDGE to the wait
-    // graph — only a second holder of one that already exists. It cannot cycle:
-    // the partner-link service takes this key and no other tier, so a holder of
-    // it never waits on anything merge holds. Sorted inside the helper.
+    // graph — only a second holder of one that already exists. It cannot cycle: a
+    // partner claim holding this key waits only for rows after it (the family, its
+    // members, the token), and merge takes no row before this point. Sorted inside.
     await acquireMemberPartnerLinkLocks(
       tx,
       exclusivityTopologyBeforeLocks.participantIds,
@@ -1885,12 +1883,7 @@ export async function executeMemberMerge(params: {
       const prepared = await withMemberMergeParticipantRows(tx, async () => {
         let lodgeIdsThisAttempt = coveredPartnerShareLodgeIds;
         try {
-          const widened = await lockPartnerShareLodgesAppearedSincePrefix(
-            tx,
-            [masterId, loserId],
-            clubTodayForMerge,
-            coveredPartnerShareLodgeIds,
-          );
+          const widened = await lockPartnerShareLodgesAppearedSincePrefix(tx, [masterId, loserId], clubTodayForMerge, coveredPartnerShareLodgeIds);
           if (retryAdoptsWidenedLodges) lodgeIdsThisAttempt = widened;
         } catch (error) {
           if (error instanceof UnlockedPartnerShareLodgeError) {
@@ -1900,6 +1893,7 @@ export async function executeMemberMerge(params: {
         }
         await tryLockMemberCreditLedgers([masterId, loserId], tx); // #4517: after the lodge keys, before any move; busy retries
         retryAdoptsWidenedLodges = true;
+        await lockFamilyGroupsOf(tx, [loserId]); // ALP-1253: before the first Member write below, as a cancellation does
         const nulled = await nullSelfRelationCycles(tx, masterFull, loserId);
         const resolved = await resolveAllCollisions(tx, masterId, loserId);
         const moves = await applyMoves(
