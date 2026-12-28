@@ -6,6 +6,7 @@ import { readUnrowedReservedCentsByPayment } from "@/lib/card-plan-held-back";
 import { dashboardMatchUndoStanding } from "@/lib/card-refund-closed-match-undo";
 import { DEAD_CARD_REFUND_PAYMENT_SELECT } from "@/lib/card-refund-dead-row";
 import { cardRefundCameOffRowIds } from "@/lib/card-refund-still-owed-origin";
+import { getClubFormat } from "@/lib/club-format-settings";
 import { DASHBOARD_REFUND_MATCH_DAYS } from "@/lib/dashboard-refund-match-note";
 import { isOpenCardRefundOperationStatus } from "@/lib/open-card-refund-owed";
 import { prisma } from "@/lib/prisma";
@@ -86,12 +87,13 @@ export interface DashboardRefundMatch {
 
 async function describeMatches(records: readonly MatchRecord[], now: Date): Promise<DashboardRefundMatch[]> {
   if (records.length === 0) return [];
-  const [recorded, reserved] = await Promise.all([
+  const [recorded, reserved, format] = await Promise.all([
     prisma.paymentRefund.findMany({
       where: { stripeRefundId: { in: records.map((record) => record.stripeRefundId) } },
       select: { stripeRefundId: true, stripeCreatedAt: true },
     }),
     readUnrowedReservedCentsByPayment(prisma, records.map((record) => record.payment)),
+    getClubFormat(),
   ]);
   const madeAt = new Map(recorded.map((refund) => [refund.stripeRefundId, refund.stripeCreatedAt]));
   // Only a row an Undo or a part close raised came off another, so nearly every match reads nothing here.
@@ -104,7 +106,7 @@ async function describeMatches(records: readonly MatchRecord[], now: Date): Prom
     const undo = dashboardMatchUndoStanding(
       record.payment,
       { answerId: record.id, operationId: operation.id, stripeRefundId: record.stripeRefundId },
-      { now, reservedCents: reserved.get(record.payment.id) ?? 0, cameOff: cameOff.get(operation.id) ?? [] },
+      { now, reservedCents: reserved.get(record.payment.id) ?? 0, cameOff: cameOff.get(operation.id) ?? [], format },
     );
     return [{
       answerId: record.id,

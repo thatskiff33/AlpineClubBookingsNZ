@@ -8,11 +8,13 @@
  * `dashboardMatchUndoStanding` is what the list and the email say of any match, its card refund open or closed. Pure.
  */
 import { refundPlanWithoutMark } from "@/lib/card-refund-dashboard-answer-release";
+import { restByItsRow } from "@/lib/card-refund-answer-undo";
 import { deadCardRefundRowKind, deadCardRefundStillOwed, deadCardRefundToSettle, paidAnotherWayRefusal, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { planWithoutRefund, slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { buildCardRefundOwedAfterUndoRecoveryKey } from "@/lib/card-refund-still-owed-keys";
 import { getRemainingRefundableCents } from "@/lib/booking-payment-state";
 import { attributeRecordedRefunds, isCountedCardRefund, isOpenCardRefundOperationStatus, isOwedCardRefundOperation, openRowsOwingMore, operationWindowTakes, parseRefundAllocationPlan, recordedAfterClose } from "@/lib/open-card-refund-owed";
+import type { ClubFormat } from "@/lib/club-format";
 import { getNetCollectedCashParts, refundsOwedOfCashParts } from "@/lib/payment-net-collected";
 import { ALSO_PAID_TWICE_NOTE } from "@/lib/dashboard-refund-match-note";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
@@ -199,7 +201,8 @@ export const paidOneWholeSlice = (allocationPlan: unknown, stripeRefundId: strin
 
 /**
  * A closed row's slices once a refund that cut one, or paid several, is taken off it: each is owed again whole, as it was first asked
- * for. Null where the cents owed again are not the cents that refund paid: the app has sent the rest.
+ * for. Null where the cents owed again are not the cents that refund paid: the row closed with the rest never sent. A rest that was sent
+ * is refused before this (`restByItsRow`).
  */
 function closedCutFolded(operation: DeadCardRefundPayment["recoveryOperations"][number], stripeRefundId: string): { closed: RefundAllocationSlice[]; owed: RefundAllocationSlice[] } | null {
   const paid = slicesPaidBy(operation.allocationPlan, stripeRefundId);
@@ -331,15 +334,19 @@ export function hasEqualDebt(payment: DeadCardRefundPayment, match: { operationI
  * row, so it is refused only where that row would leave the list with nothing to settle (`openMatchUndoRefusal`), not for
  * a payment that holds only part of it (`holdsLess`). That row was
  * there before the match and keeps the exits it had, so a refund Stripe failed later (`notClosable`) is said, not refused:
- * the Undo is also how an officer puts a refund recorded on the wrong open debt right.
+ * the Undo is also how an officer puts a refund recorded on the wrong open debt right. Either is refused first where the app
+ * has sent the rest of a slice the refund paid part of, or may have (`restByItsRow`); only the Undo asks Stripe too.
  */
 export function dashboardMatchUndoStanding(
   payment: DeadCardRefundPayment,
   match: { answerId: string; operationId: string; stripeRefundId: string },
-  reading: UndoReading,
+  reading: UndoReading & { format: ClubFormat },
 ): DashboardMatchUndoStanding {
   const operation = payment.recoveryOperations.find((row) => row.id === match.operationId);
   const said = { refusal: null, holdsLess: false, alsoPaidBy: null, owedElsewhereCents: 0, alsoPaidLate: false, notClosable: false, equalDebt: hasEqualDebt(payment, match, reading.cameOff) };
+  const madeByHand = new Set(payment.dashboardRefundAnswers.map((answer) => answer.stripeRefundId));
+  const rest = operation ? restByItsRow(operation, match.stripeRefundId, { madeByHand, format: reading.format }).refusal : null;
+  if (rest !== null) return { ...said, refusal: rest };
   if (!operation || !isOpenCardRefundOperationStatus(operation.status)) {
     const undo = closedMatchUndo(payment, match, reading);
     return { ...said, refusal: undo.refusal, ...(undo.refusal === null && undo.paidBy ? { alsoPaidBy: undo.paidBy.stripeRefundId, owedElsewhereCents: owedElsewhereCents(undo.paidBy) } : {}) };
