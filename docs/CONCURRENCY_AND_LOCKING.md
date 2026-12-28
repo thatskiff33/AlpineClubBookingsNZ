@@ -2915,15 +2915,18 @@ Counterpart analysis — no cycles are possible:
   (`family-group-membership.ts`), one `INSERT ... ON CONFLICT DO NOTHING`. It
   waits for a removal already under way and then adds the member. If it finds the
   member already there it writes nothing, so a removal that follows takes them
-  out, whichever commits first. Row order for every writer that touches these:
-  partner invite token, then membership, then `Member`, then the group row. The
-  group edit writes both its membership changes before it clears
-  `billingFamilyGroupId`, the group delete removes the group's invite tokens
-  first, and a caller that also writes the `Member` row inserts first; the other
-  orders deadlock. A caller may hold `member-lifecycle` keys while it waits,
+  out, whichever commits first. That wait fixes the row order of these four
+  callers: the membership insert comes before the caller's `Member` row and
+  before the claimed invite token, because a group edit or delete already holding
+  the membership goes on to those. The group edit makes its own adds before it
+  clears a removed member's `billingFamilyGroupId`, for the same reason. This
+  covers those callers only: a group edit that also renames the group, and an
+  approved cancellation, take their rows in another order and can still deadlock
+  with a group delete or edit (ALP-1267). A caller may hold `member-lifecycle` keys while it waits,
   because every remover that takes one takes it before its delete. A partner
-  claim that also forms the partner link takes both partner keys before its first
-  row, since a dependant link holds them while it waits here. An approved
+  claim takes both partner keys before its first row, whether or not it forms a
+  partner link, since a dependant link or a member merge holds them while it
+  reaches for the rows a claim writes. An approved
   cancellation takes no such key: landing between a caller's insert and its
   commit, its hosting `Member FOR UPDATE NOWAIT` can be refused, and the officer
   tries again. `family-membership-removal-races.realdb.test.ts` proves the orders.

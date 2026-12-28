@@ -194,20 +194,16 @@ export async function PUT(
       if (name !== undefined) {
         await tx.familyGroup.update({ where: { id }, data: { name: name.trim() } });
       }
+      // Adds first (ALP-1253): this can wait for a dependant link that goes on to write `Member` rows.
+      if (toAdd.length > 0) {
+        await tx.familyGroupMember.createMany({
+          data: toAdd.map((mid) => ({ familyGroupId: id, memberId: mid })), skipDuplicates: true,
+        });
+      }
       if (toRemove.length > 0) {
         await tx.familyGroupMember.deleteMany({
           where: { familyGroupId: id, memberId: { in: toRemove } },
         });
-      }
-      // Memberships first, `Member` rows second (ALP-1253): the doors that add
-      // a member keep that order, and this insert can wait for one of them.
-      if (toAdd.length > 0) {
-        await tx.familyGroupMember.createMany({
-          data: toAdd.map((mid) => ({ familyGroupId: id, memberId: mid })),
-          skipDuplicates: true,
-        });
-      }
-      if (toRemove.length > 0) {
         // Billing-family removal sweep (#1932, E6): a removed member who had
         // chosen THIS group as their billing family loses that selection in the
         // same transaction, so it can never point at a family they left.
@@ -276,9 +272,6 @@ export async function DELETE(
   }
 
   await prisma.$transaction(async (tx) => {
-    // Invites before memberships (ALP-1253): a partner claiming one holds its
-    // row while they join, so leaving these to the cascade could deadlock.
-    await tx.partnerInviteToken.deleteMany({ where: { familyGroupId: id } });
     // Delete join table rows (cascade would also handle this, but be explicit)
     await tx.familyGroupMember.deleteMany({ where: { familyGroupId: id } });
     // Billing-family removal sweep (#1932, E6): clear any selection pointing at

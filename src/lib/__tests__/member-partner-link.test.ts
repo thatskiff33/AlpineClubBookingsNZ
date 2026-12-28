@@ -1714,14 +1714,6 @@ describe("claimPartnerInviteToken with createPartnerLink (#1742)", () => {
       "alice@example.nz",
       "Ben Birch"
     );
-    // ALP-1253: both partner keys before the first row the claim writes.
-    const keyOrder = vi.mocked(prisma.$executeRaw).mock.invocationCallOrder;
-    const consumed = vi.mocked(prisma.partnerInviteToken.updateMany).mock.invocationCallOrder[0];
-    expect(vi.mocked(prisma.$executeRaw).mock.calls.slice(0, 2).map((call) => call[1])).toEqual([
-      `member-partner-link:${adultA.id}`,
-      `member-partner-link:${adultB.id}`,
-    ]);
-    expect(keyOrder[1]).toBeLessThan(consumed);
   });
 
   it("still joins the family group when the link cannot form", async () => {

@@ -299,8 +299,37 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     deleting.release();
 
     expect(await deleted).toBe("saved");
-    expect(await claimed).toMatchObject({ ok: false, status: 409 });
+    expect(await claimed).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/family group is not available/) });
     expect(await inFamily(ADULT)).toBe(false);
+  });
+
+  it("a member already in the family claims, and it is deleted before the invitation is spent: the claim says the family is gone", async () => {
+    const claim = await preparePartnerClaim();
+    const joined = gates.hold("after", ({ text, values }) =>
+      text.startsWith("INSERT") && text.includes('"FamilyGroupMember"') && values.includes(ADULT));
+    const claimed = claim();
+    await joined.reached;
+
+    await deleteFamily();
+    joined.release();
+
+    expect(await claimed).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/family group is not available/) });
+  });
+
+  it("two claims of one invitation at once: one saves, the other is told it was used", async () => {
+    await prisma.familyGroupMember.deleteMany({ where: { memberId: ADULT } });
+    const claim = await preparePartnerClaim();
+    const joined = gates.hold("after", ({ text, values }) =>
+      text.startsWith("INSERT") && text.includes('"FamilyGroupMember"') && values.includes(ADULT));
+    const first = claim();
+    const firstPid = await joined.reached;
+    const second = claim();
+    await waitsBehind(firstPid, second);
+    joined.release();
+
+    expect(await first).toMatchObject({ ok: true, alreadyMember: false });
+    expect(await second).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/already been used/) });
+    expect(await inFamily(ADULT)).toBe(true);
   });
 
   it("a dependant link adds a member while an edit swaps them in for someone who gets their email: both save", async () => {
