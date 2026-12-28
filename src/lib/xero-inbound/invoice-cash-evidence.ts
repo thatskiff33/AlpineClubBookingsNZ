@@ -91,14 +91,14 @@ function readDirectPayments(invoice: Invoice): { cents: number; complete: boolea
 //     allocation of overpayment-backed member credit: that is credit the
 //     member spent, the same zero-cash echo as a clearing note, so a listed
 //     document counts only for what it applies beyond the app's own cents.
+//     A document that comes to $0 is evidence only when everything was read
+//     (ALP-1224): cash that quantifies to nothing and is incomplete would be
+//     credited at the payment's own amount, on no proof of any.
 //  2. `amountPaid` is authoritative when present as a finite number — an
 //     explicit 0 means Xero says no cash arrived, and the payments fallback
 //     must NOT override it (stale entries could linger there).
 //  3. The invoice's actual payment records are the fallback, ignoring
 //     DELETED (reversed) payments.
-//     A document that comes to $0 is evidence only when everything was read
-//     (ALP-1224): cash that quantifies to nothing and is incomplete would be
-//     credited at the payment's own amount, on no proof of any.
 //  4. A payload with neither cash field, and no document that counts, is
 //     "indeterminate". Both callers read a fresh getInvoice (this module's
 //     reconcile, and the hold-expiry payment check and cancel-time

@@ -1835,7 +1835,7 @@ export async function syncGroupSettlementForPaidInvoice(invoice: Invoice, format
 
   if (alreadySettled) {
     // Settled by THIS invoice, a re-fetch of the same payment: nothing to do. Settled by a
-    // card, the organiser has paid twice, once kept without a word (#3642).
+    // card: the organiser has paid twice, and an operator refunds one payment (#3642).
     if (settledByCard && cashEvidence === "cash") {
       logger.error(
         { invoiceId, settlementId },
