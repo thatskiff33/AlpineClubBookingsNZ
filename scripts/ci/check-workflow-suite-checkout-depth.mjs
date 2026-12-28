@@ -1,5 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+// The `.ts` extension is deliberate: Node runs this file directly, before the
+// install, and strips the types itself. The stripper imports nothing.
+import { stripComments } from "../../src/lib/__tests__/support/strip-comments.ts";
 import { isMainModule } from "../lib/is-main-module.mjs";
 import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
 import { realdbFilesToRun } from "./realdb-files.mjs";
@@ -358,10 +361,13 @@ const HISTORY_REVISION =
  * no — rule 1 (the whole suite always needs full history) is what carries this
  * gate, and a false positive here would fail `migration-drift`, which is correct
  * as it stands.
+ *
+ * Comments are removed first (ALP-1240): a commented-out example runs no git.
  */
 export function readsRepositoryHistory(source) {
-  if (!HISTORY_REVISION.test(source)) return false;
-  return source
+  const code = stripComments(source);
+  if (!HISTORY_REVISION.test(code)) return false;
+  return code
     .split(/\r?\n/)
     .some((line) => GIT_CALL.test(line) && REPO_ROOT_TARGET.test(line));
 }
