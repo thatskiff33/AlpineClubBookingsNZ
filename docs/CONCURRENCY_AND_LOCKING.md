@@ -3681,6 +3681,14 @@ mispricing a booking.
   entry is the site's registration (INV-LOCK-003). The provider call stays
   after the commit, outside the transaction.
 
+  A late transfer's stored reading has one such claim for two writers
+  (`neverArrivedRereadToldKey`, ALP-1223): the inbound cron's alert takes it
+  before it sends, and the door that tells its officer to sync takes it with no
+  mark, so the sweep never gives that one back. Each is one autocommit write
+  after the event's own commit. A cron that finds it held sends nothing; the door
+  answers its officer whether or not it won, and the cron leaves a reading to it
+  for ten minutes after it finished.
+
   Reconciled with #4709's give-back of an uncertain claim and the takeover
   callers (`admin-alert-once-takeover.ts`): both delete only a row under their
   own exact stamp, as before; a sweep delete and either one can at worst both

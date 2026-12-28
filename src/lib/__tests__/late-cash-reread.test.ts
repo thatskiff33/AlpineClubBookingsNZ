@@ -6,13 +6,14 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ paymentFind: vi.fn(), eventCreate: vi.fn(), eventFind: vi.fn(), processStored: vi.fn(), readInFull: vi.fn(), warn: vi.fn() }));
+const mocks = vi.hoisted(() => ({ paymentFind: vi.fn(), eventCreate: vi.fn(), eventFind: vi.fn(), processStored: vi.fn(), readInFull: vi.fn(), claim: vi.fn(), warn: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { xeroInboundEvent: { findUnique: mocks.eventFind } } }));
 vi.mock("@/lib/logger", () => ({ default: { warn: mocks.warn } }));
 vi.mock("@/lib/xero-inbound/event-processing", () => ({ processStoredXeroInboundEvents: mocks.processStored }));
 vi.mock("@/lib/xero-inbound/reconcile-operation", () => ({ inboundInvoiceCashReadInFull: mocks.readInFull }));
+vi.mock("@/lib/alert-cooldown", () => ({ ALERT_ONCE_EVER_WINDOW_MS: 1, claimAlertCooldown: mocks.claim }));
 
-import { NEVER_ARRIVED_REREAD_SOURCE, queueNeverArrivedReread, rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
+import { NEVER_ARRIVED_REREAD_SOURCE, neverArrivedRereadToldKey, queueNeverArrivedReread, rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
 import { HAND_MADE_DOCUMENT_READ } from "@/lib/xero-hand-made-document";
 
 const TASK = { id: "task-1", paymentId: "payment-1", lateCashXeroPaymentIds: ["xero-1", "xero-2"] };
@@ -89,6 +90,18 @@ describe("running the stored reading after the commit", () => {
     mocks.processStored.mockResolvedValue({ found, processed: found, succeeded: found, failed: 0, skipped: 0 });
     mocks.readInFull.mockResolvedValue(false);
     await expect(rereadInvoiceOfNeverArrivedTask(QUEUED)).resolves.toBe("not-read");
+    // ALP-1223: recorded, so the cron's email does not tell it again.
+    expect(mocks.claim).toHaveBeenCalledExactlyOnceWith({ key: neverArrivedRereadToldKey("event-1"), windowMs: 1 });
+  });
+
+  it.each<[string, () => unknown]>([
+    ["read in full", () => undefined],
+    ["left for the job", () => mocks.eventFind.mockResolvedValue({ status: "FAILED", correlationKey: "key-1" })],
+    ["failed", () => mocks.processStored.mockRejectedValue(new Error("Xero is not connected"))],
+  ])("MUTATION: ALP-1223: %s: nobody was told to sync, and nothing says they were", async (_how, arrange) => {
+    arrange();
+    await rereadInvoiceOfNeverArrivedTask(QUEUED);
+    expect(mocks.claim).not.toHaveBeenCalled();
   });
 
   it("MUTATION: ALP-1202: finished, but its answer can't be looked up: the officer is told to sync, never that the app will try again", async () => {

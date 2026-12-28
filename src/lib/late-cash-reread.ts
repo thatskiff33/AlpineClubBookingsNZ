@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
+import { ALERT_ONCE_EVER_WINDOW_MS, claimAlertCooldown } from "@/lib/alert-cooldown";
 import logger from "@/lib/logger";
 import type { NeverArrivedReread } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { prisma } from "@/lib/prisma";
@@ -27,6 +28,15 @@ export type QueuedReread = { taskId: string; eventId: string | null };
 
 /** What the stored event is, wherever inbound events are listed. */
 export const NEVER_ARRIVED_REREAD_SOURCE = "late-transfer-never-arrived";
+
+/** The one claim on telling somebody to sync after a stored reading: the door's to its officer, or the inbound cron's alert (ALP-1223). */
+export const neverArrivedRereadToldKey = (eventId: string): string => `${NEVER_ARRIVED_REREAD_SOURCE}-told:${eventId}`;
+
+/** The payment a stored reading's event names, as `queueNeverArrivedReread` writes it. */
+export function paymentIdOfReread(payload: Prisma.JsonValue): string | null {
+  const paymentId = payload && typeof payload === "object" && !Array.isArray(payload) ? payload.paymentId : null;
+  return typeof paymentId === "string" ? paymentId : null;
+}
 
 /** After the close's claim, in its transaction: one event for each close that won. Takes no lock. */
 export async function queueNeverArrivedReread(tx: Prisma.TransactionClient, task: ClosedTask): Promise<QueuedReread> {
@@ -57,7 +67,8 @@ export async function queueNeverArrivedReread(tx: Prisma.TransactionClient, task
  * READ IS READ IN FULL (ALP-1202). Xero can answer without the invoice's cash being
  * readable in full: the settle then decides nothing, and nothing reads it again by
  * itself. The officer is told what they are told when the app cannot make the reading.
- * Only the door says so: one the inbound job finishes later, and only in part, tells nobody.
+ * That is recorded, because one a later run finishes, and only in part, is told to the
+ * finance admins by email instead (ALP-1223, `xero-inbound/never-arrived-reread-alert.ts`).
  */
 export async function rereadInvoiceOfNeverArrivedTask({ taskId, eventId }: QueuedReread): Promise<NeverArrivedReread> {
   if (eventId === null) return "not-read";
@@ -67,7 +78,9 @@ export async function rereadInvoiceOfNeverArrivedTask({ taskId, eventId }: Queue
     // Asked of the event, not of this run: the inbound job may have taken it first.
     const event = await prisma.xeroInboundEvent.findUnique({ where: { id: eventId }, select: { status: true, correlationKey: true } });
     if (event?.status !== "PROCESSED") return "retrying";
-    return (await finishedReadingWasInFull(taskId, event.correlationKey)) ? "read" : "not-read";
+    if (await finishedReadingWasInFull(taskId, event.correlationKey)) return "read";
+    await recordToldToSync(taskId, eventId);
+    return "not-read";
   } catch (error) {
     logger.warn({ err: error, taskId, eventId }, "Could not re-read the invoice of a late bank transfer closed as never arrived; the inbound job reads it (ALP-1136)");
     return "retrying";
@@ -82,5 +95,14 @@ async function finishedReadingWasInFull(taskId: string, correlationKey: string):
   } catch (error) {
     logger.warn({ err: error, taskId, correlationKey }, "Could not look up whether the invoice of a late bank transfer closed as never arrived was read in full; the officer is asked to sync (ALP-1202)");
     return false;
+  }
+}
+
+/** The door's officer is told to sync, so no alert is owed for this reading. Lost, the alert goes as well: told twice, never not at all. */
+async function recordToldToSync(taskId: string, eventId: string): Promise<void> {
+  try {
+    await claimAlertCooldown({ key: neverArrivedRereadToldKey(eventId), windowMs: ALERT_ONCE_EVER_WINDOW_MS });
+  } catch (error) {
+    logger.warn({ err: error, taskId, eventId }, "Could not record that the officer was told to sync a late bank transfer's booking; an alert may say so as well (ALP-1223)");
   }
 }
