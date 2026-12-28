@@ -30,7 +30,7 @@ park it for review, and officer approval releases a parked one to `PENDING`, not
 `PAYMENT_PENDING`, so it keeps its beds and payment deadline (`INV-MOD-013`,
 `INV-MOD-018`; ALP-1255). That release first checks, under the lodge lock, that
 the party still fits its own nights or carries an overbooking stamp
-(`requestBedsAtRelease`). If others now hold the beds it is released to
+(`requestBedsAtRelease`). If the lodge no longer has the beds it is released to
 `PAYMENT_PENDING`, which holds none. The officer is told on screen and the audit
 entry records it, unless an admin capacity hold still holds the beds. One an
 older edit had already moved to

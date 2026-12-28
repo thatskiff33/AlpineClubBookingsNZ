@@ -688,7 +688,7 @@ clamp runs. One exception: a booking parked as an unpaid approved request
 (`wasParkedAsUnpaidApprovedRequest`) is released to PENDING, keeping its beds
 and payment deadline, if under the lodge lock its party still fits its own
 nights, itself left out of the count, or carries an overbooking stamp
-(`requestBedsAtRelease`). Otherwise others hold those beds: it lands
+(`requestBedsAtRelease`). Otherwise the lodge lacks those beds: it lands
 PAYMENT_PENDING, and the reply and audit entry say so unless an admin capacity
 hold keeps them (`INV-MOD-018`; owner decision 28 Dec 2026, [recorded on #4480](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8147652151)).
 That release has ONE writer, the officer review route. Every edit

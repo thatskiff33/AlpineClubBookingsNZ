@@ -5,8 +5,8 @@
   payment deadline stopped. The booking now stays **Pending**, keeps its beds
   and its deadline, and can still be paid. A bed is given up only when the
   change removes a guest or a night. The same now holds when an officer approves
-  such a booking after its changes were sent for review, unless other bookings
-  have taken its beds, as could happen before this release. It then becomes
+  such a booking after its changes were sent for review, unless the lodge
+  no longer has the beds, as could happen before this release. It then becomes
   **Payment Pending** and holds none. The officer sees a warning that stays on
   screen until closed, with a link to the booking, and the audit log records it.
 

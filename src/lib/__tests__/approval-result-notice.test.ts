@@ -149,7 +149,7 @@ describe("bookingReviewNotice", () => {
   ])("warns that the booking holds no beds, and claims the email only when it was sent: %o", (over, told) => {
     const notice = bookingReviewNotice({ ...review, ...over, bedsNotGivenBack: true });
     expect(notice.tone).toBe("warning");
-    expect(notice.message).toContain("other bookings have taken its beds, so it holds none.");
-    expect(notice.message.includes("The requester has been told they can pay")).toBe(told);
+    expect(notice.message).toContain("the lodge no longer has enough beds for it, so it holds none.");
+    expect(notice.message.includes("The approval email says they can pay")).toBe(told);
   });
 });

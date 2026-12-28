@@ -184,9 +184,9 @@ describe("BookingApprovalsPanel action error attention (#2597)", () => {
 
 describe("BookingApprovalsPanel when approval gives no beds back (ALP-1255)", () => {
   const TOLD =
-    "Booking approved, but other bookings have taken its beds, so it holds none. The requester has been told they can pay, and payment will be refused until it has beds. Open the booking to hold capacity or cancel it."
+    "Booking approved, but the lodge no longer has enough beds for it, so it holds none. The approval email says they can pay, but payment will be refused until it has beds. Open the booking to cancel it, or hold capacity once beds are free. Overbook only if every other party on those nights has paid and the lodge can sleep everyone."
   const NOT_TOLD =
-    "Booking approved, but other bookings have taken its beds, so it holds none. Payment will be refused until it has beds. Open the booking to hold capacity or cancel it."
+    "Booking approved, but the lodge no longer has enough beds for it, so it holds none. Payment will be refused until it has beds. Open the booking to cancel it, or hold capacity once beds are free. Overbook only if every other party on those nights has paid and the lodge can sleep everyone."
 
   function stubReview(answer: object, noEmails = false) {
     global.fetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) =>

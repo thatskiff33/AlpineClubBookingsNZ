@@ -389,7 +389,7 @@ async function expectBedsKept(booking: Approved): Promise<void> {
     const stayEnd = new Date(day(nights.at(-1)!).getTime() + 86_400_000);
     const trimmed = await prisma.bookingGuest.update({ where: { id: ann.id }, data: { stayEnd }, include: { nights: true } });
     expect(trimmed.nights).toHaveLength(nights.length);
-    expect(await approve(await pricedRequest(away, "ADULT", 1))).not.toMatchObject({ type: "capacityExceeded" });
+    expect(await approve(await pricedRequest(away, "ADULT", 1))).toMatchObject({ type: "approved" });
 
     const released = await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false }), params(booking));
     expect(await released.json()).toEqual({ success: true, decision: "APPROVED" });

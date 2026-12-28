@@ -40,17 +40,17 @@ export function bookingReviewNotice(review: {
   emailed: boolean;
   /** The booking's own "No emails" switch, which withholds everything. */
   noEmails: boolean;
-  /** Approved, but other bookings have its beds (ALP-1255). */
+  /** Approved, but the lodge no longer has enough beds for it (ALP-1255). */
   bedsNotGivenBack: boolean;
 }): ApprovalResultNotice {
   const suppressed = suppressedEmailSentence(review);
   if (review.decision === "APPROVED" && review.bedsNotGivenBack) {
     const refused = suppressed
       ? "Payment will be refused until it has beds."
-      : "The requester has been told they can pay, and payment will be refused until it has beds.";
+      : "The approval email says they can pay, but payment will be refused until it has beds.";
     return {
       tone: "warning",
-      message: `Booking approved, but other bookings have taken its beds, so it holds none. ${refused} Open the booking to hold capacity or cancel it.${suppressed}`,
+      message: `Booking approved, but the lodge no longer has enough beds for it, so it holds none. ${refused} Open the booking to cancel it, or hold capacity once beds are free. Overbook only if every other party on those nights has paid and the lodge can sleep everyone.${suppressed}`,
     };
   }
   return {

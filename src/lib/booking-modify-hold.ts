@@ -1,6 +1,6 @@
 // Split out of src/lib/booking-modify-settlement.ts (ALP-1255, to keep that file
 // within its size budget): where an edit leaves the booking's status and its
-// non-member hold. `applyLifecycleTransitions` is the only caller.
+// non-member hold, and what an officer's review release gives back.
 
 import { BookingStatus, type Prisma } from "@prisma/client";
 
