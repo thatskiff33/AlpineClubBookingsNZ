@@ -69,6 +69,11 @@ export const DEAD_CARD_REFUND_CLOSED = "This card refund has already been closed
 export const DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING =
   "This card refund changed while you were settling it. The list has been refreshed: check it and try again.";
 
+/** Refuses with it where a guarded write found the row, or the answer, moved since it was read. */
+export function claimed(written: boolean): void {
+  if (!written) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+}
+
 /** The dead row, as each action reads it. */
 export const DEAD_CARD_REFUND_OPERATION_SELECT = {
   id: true,
@@ -95,7 +100,7 @@ export const DEAD_CARD_REFUND_PAYMENT_SELECT = {
   ...netCollectedPaymentSelect,
   recoveryOperations: {
     ...netCollectedPaymentSelect.recoveryOperations,
-    select: { ...netCollectedPaymentSelect.recoveryOperations.select, lastError: true, paymentIntentId: true, bookingId: true, stripeKeyPrefix: true },
+    select: { ...netCollectedPaymentSelect.recoveryOperations.select, attempts: true, lastError: true, paymentIntentId: true, bookingId: true, stripeKeyPrefix: true },
   },
 } as const satisfies Prisma.PaymentSelect;
 

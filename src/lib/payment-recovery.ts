@@ -1270,7 +1270,8 @@ export async function markPaymentRecoveryOperationFailed({
    * cannot write FAILED over the row once it is reaped (`processingStartedAt`
    * null) or claimed again (`attempts` moved on). Not the claim time itself: an
    * attempt may re-stamp that on its own row (`holdAdditionalIntentRecoveryClaim`,
-   * the superseded hand-off), and its own failure must still land.
+   * the superseded hand-off), and its own failure must still land. With
+   * `fromProcessingStartedAt: null`, a row no worker holds, the count alone.
    */
   fromAttempts?: number;
   /** The club's format (#3565), resolved before any transaction by the caller. */
@@ -1291,7 +1292,7 @@ export async function markPaymentRecoveryOperationFailed({
   // Both fences apply when both are given: each is its own clause, so neither
   // can overwrite the other's `processingStartedAt`.
   const claimFence = fromProcessingStartedAt === undefined ? undefined : { processingStartedAt: fromProcessingStartedAt };
-  const attemptFence = fromAttempts === undefined ? undefined : { attempts: fromAttempts, processingStartedAt: { not: null } };
+  const attemptFence = fromAttempts === undefined ? undefined : fromProcessingStartedAt === null ? { attempts: fromAttempts } : { attempts: fromAttempts, processingStartedAt: { not: null } };
   const marked = await (client ?? prisma).paymentRecoveryOperation.updateMany({
     where: {
       id: operation.id,

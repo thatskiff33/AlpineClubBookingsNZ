@@ -90,6 +90,7 @@ function txFor(rows: ReturnType<typeof operation>[], answers: unknown[] = []) {
     paymentRefund: { findUnique: refundFindUnique, findMany: refundFindMany },
     paymentTransaction: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
     auditLog: {
+      findMany: vi.fn(async () => []),
       create: vi.fn(async (args: unknown) => {
         audits.push(args);
         return {};

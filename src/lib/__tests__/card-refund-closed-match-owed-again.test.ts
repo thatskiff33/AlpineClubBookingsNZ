@@ -65,7 +65,7 @@ function harness({ row = operation(), others = [] as Array<ReturnType<typeof ope
     bookingEvent: { findFirst: vi.fn(async () => null) },
     // A booking with no journal: what the journal records is card-refund-dashboard-answer-journal.realdb.test.ts.
     memberMoneyEvent: { findUnique: vi.fn(async () => null) },
-    auditLog: { create: vi.fn(async ({ data }: { data: { metadata: Record<string, unknown> } }) => (writes.audits.push(data), {})) },
+    auditLog: { findMany: vi.fn(async () => []), create: vi.fn(async ({ data }: { data: { metadata: Record<string, unknown> } }) => (writes.audits.push(data), {})) },
   };
   vi.spyOn(prisma, "$transaction").mockImplementation(((run: (client: object) => Promise<unknown>) => run(tx)) as never);
   return writes;

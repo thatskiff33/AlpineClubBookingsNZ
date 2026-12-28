@@ -6,8 +6,11 @@
  * States alike, not left to take another one for it. Pure.
  */
 
+/** How that sentence starts, for one refund and for several. */
+const TO_CHECK = { one: "Stripe refund to check: ", several: "Stripe refunds to check: " } as const;
+
 export function refundsToCheckSentence(stripeRefundIds: readonly string[]): string {
-  return `Stripe ${stripeRefundIds.length === 1 ? "refund" : "refunds"} to check: ${stripeRefundIds.join(", ")}.`;
+  return `${stripeRefundIds.length === 1 ? TO_CHECK.one : TO_CHECK.several}${stripeRefundIds.join(", ")}.`;
 }
 
 /** #5535: what only the hold for the app's own refund says; its message carries it, and `heldOnAppRefund` reads it back. */
@@ -33,6 +36,9 @@ function idsListedAfter(words: string, text: string): string[] {
   const named = at < 0 ? null : /^([\w-]+(?:, [\w-]+)*)\./.exec(text.slice(at + words.length));
   return named ? named[1]!.split(", ") : [];
 }
+
+/** The same, only where the text begins with those words. */
+const idsListedFirst = (words: string, text: string | null): string[] => (text?.startsWith(words) ? idsListedAfter(words, text) : []);
 
 /** Of the refunds a held row names, the ones an officer can say what they were for: a hold for the app's own refund, or for a payment's debts taken together, says which it did not make. */
 export function handMadeRefundsToCheckIn(lastError: string | null): string[] {
@@ -119,16 +125,15 @@ export function alsoHeldOn(lastError: string | null, stripeRefundId: string): st
 /** How the words of a card refund an answer put back in the queue begin, for the list of those still waiting to be sent. */
 export const RELEASED_BY_ANSWERS = "Released by an officer's answer about Stripe: ";
 
-/** What a card refund an officer's answers put back in the queue says until the runner takes it (`INV-PAY-190`): which refunds they were about, so an Undo finds it. */
+/** What a card refund an officer's answers put back in the queue says until the runner takes it (`INV-PAY-190`): which refunds they were about, for that list. An Undo reads the audit entry instead, which outlives a try (`releasedByAnswerAbout`). */
 export const releasedByAnswersAbout = (stripeRefundIds: readonly string[]): string => `${RELEASED_BY_ANSWERS}${stripeRefundIds.join(", ")}.`;
 
 /** Those refunds, or none where no answer released it. */
 export function releasedByAnswersIn(lastError: string | null): string[] {
-  return lastError?.startsWith(RELEASED_BY_ANSWERS) ? idsListedAfter(RELEASED_BY_ANSWERS, lastError) : [];
+  return idsListedFirst(RELEASED_BY_ANSWERS, lastError);
 }
 
 /** The refunds a held row's last failure names, and so it still does once closed (`closedAfterHold`); none when it failed any other way, or an older release held it. */
 export function refundsToCheckIn(lastError: string | null): string[] {
-  const named = /^Stripe refunds? to check: ([\w-]+(?:, [\w-]+)*)\./.exec(lastError ?? "");
-  return named ? named[1]!.split(", ") : [];
+  return [...idsListedFirst(TO_CHECK.one, lastError), ...idsListedFirst(TO_CHECK.several, lastError)];
 }

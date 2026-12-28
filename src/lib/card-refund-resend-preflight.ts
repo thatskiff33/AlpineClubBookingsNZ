@@ -88,6 +88,10 @@ export class RefundsBeyondDebtsBeforeResendError extends UnattributedCardRefundB
   }
 }
 
+/** `INV-SSOT`: that hold on these refunds, saying which of them Stripe lists as made outside the app. */
+export const holdOnRefundsBeyondDebts = (stripeRefundIds: readonly string[], listed: readonly Pick<Stripe.Refund, "id" | "metadata">[]) =>
+  new RefundsBeyondDebtsBeforeResendError([...stripeRefundIds], listed.filter((refund) => stripeRefundIds.includes(refund.id) && madeOutsideApp(refund)).map((refund) => refund.id));
+
 /**
  * The slice's captured charge, read straight from its ledger row. The row
  * stores no Stripe charge id: an intent has at most one succeeded charge, and
@@ -282,7 +286,7 @@ async function holdRowCoveredByRefundsOfOtherDebts(operation: PreflightInput["op
     if (!debts) throw new Error("Refund preflight could not read the payment (INV-PAY-186)");
     const holding = [...refundsBeyondDebtsOn({ ...debts, operationId: operation.id, plan, listed: new Map(listed.map((refund) => [refund.id, refund])) }).keys()];
     if (holding.length === 0) return null;
-    const hold = new RefundsBeyondDebtsBeforeResendError(holding, listed.filter((refund) => holding.includes(refund.id) && madeOutsideApp(refund)).map((refund) => refund.id));
+    const hold = holdOnRefundsBeyondDebts(holding, listed);
     if (!(await holdRow(tx, hold.message))) throw new Error(CLAIM_CHANGED);
     return hold;
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);

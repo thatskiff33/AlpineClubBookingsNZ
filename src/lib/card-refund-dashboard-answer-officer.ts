@@ -22,11 +22,12 @@ import {
   settleListedDashboardRefunds,
   type StoredAnswer,
 } from "@/lib/card-refund-dashboard-answer-store";
-import { STRIPE_UNREADABLE } from "@/lib/card-refund-dead-row-actions";
-import { alsoHeldOn, lastErrorSuggestsStripeMayHaveRefunded, releasedByAnswersIn, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
+import { releasedByAnswerAbout, STRIPE_UNREADABLE } from "@/lib/card-refund-dead-row-actions";
+import { alsoHeldOn, lastErrorSuggestsStripeMayHaveRefunded, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
 import { otherPiecesOfCut, planWithoutRefund, slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import {
+  claimed,
   DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING,
   DEAD_CARD_REFUND_PAYMENT_SELECT,
   DeadCardRefundActionError,
@@ -63,11 +64,6 @@ const UNDONE_ROW_SELECT = {
   bookingId: true, paymentId: true, paymentIntentId: true, paymentTransactionId: true, lastError: true,
 } as const satisfies Prisma.PaymentRecoveryOperationSelect;
 const CLOSED = "This card refund is already closed, so no Stripe refund can be recorded against it. Refresh the list.";
-
-/** Another writer moved the row since it was read. */
-function claimed(written: boolean): void {
-  if (!written) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
-}
 
 async function paymentUnderLock(tx: Prisma.TransactionClient, paymentId: string): Promise<DeadCardRefundPayment> {
   const payment = await tx.payment.findUnique({ where: { id: paymentId }, select: DEAD_CARD_REFUND_PAYMENT_SELECT });
@@ -228,7 +224,7 @@ async function oweOpenRowAgain(tx: Prisma.TransactionClient, prior: StoredAnswer
   return isPaymentRecoveryOperationNotTried(operation) ? holdRowAgain(tx, prior, operation, format) : null;
 }
 
-/** A card refund the app would still send by itself is held again on the refund whose answer let it go. */
+/** A card refund the app would still send by itself is held again on the refund whose answer let it go, unless the runner had it since it was read. */
 async function holdRowAgain(tx: Prisma.TransactionClient, prior: StoredAnswer, operation: AnsweredOperation, format: ClubFormat): Promise<DashboardAnswerExhaustionAlert> {
   const full = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id } });
   if (!full) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
@@ -241,6 +237,8 @@ async function holdRowAgain(tx: Prisma.TransactionClient, prior: StoredAnswer, o
     terminal: true,
     nextRetryAt: full.nextRetryAt ?? new Date(0),
     fromStatuses: [operation.status],
+    fromProcessingStartedAt: null,
+    fromAttempts: operation.attempts,
     format,
     client: tx,
     deferAlert: true,
@@ -321,12 +319,13 @@ export async function undoDashboardRefundAnswer(input: {
     // queue, or the one the answer names. An answer recorded on no slice paid
     // none: the URL's debt must still be one this charge can show.
     const operation = rows.find((row) => row.id === input.operationId);
-    const isAbout = (row: { id: string; lastError: string | null }) => prior.paymentRecoveryOperationId === row.id || releasedByAnswersIn(row.lastError).includes(prior.stripeRefundId);
+    const letGo = await releasedByAnswerAbout(tx, rows.map((row) => row.id), prior.stripeRefundId);
+    const isAbout = (row: { id: string }) => prior.paymentRecoveryOperationId === row.id || letGo.has(row.id);
     if (!operation || ((paid.length > 0 || prior.sliceIndex !== null) && !paid.includes(operation) && !isAbout(operation))) {
       throw new DeadCardRefundActionError(NOTHING_TO_UNDO, 409);
     }
     const saidItPaidNoDebt = prior.paymentRecoveryOperationId !== null || (await saidToPayADebtBefore(tx, prior.stripeRefundId));
-    const released = rows.filter((row) => !paid.includes(row) && (row === operation || releasedByAnswersIn(row.lastError).includes(prior.stripeRefundId)));
+    const released = rows.filter((row) => !paid.includes(row) && (row === operation || letGo.has(row.id)));
     if ([...paid, ...released].some((row) => row.status === "PROCESSING")) throw new DeadCardRefundActionError(DASHBOARD_REFUND_BEING_SENT, 409);
     // An answer that paid no debt has none to owe again, and the URL's row must be one its charge can still show.
     if (paid.length === 0 && operation.status === "SUCCEEDED") {
@@ -356,7 +355,7 @@ export async function undoDashboardRefundAnswer(input: {
       if (isPaymentRecoveryOperationInFlight(row)) exhaustion.push(await holdRowAgain(tx, prior, row, format));
     }
     const undone = await table.updateMany({ where: { id: prior.id, undoneAt: null }, data: { undoneAt: new Date() } });
-    if (undone.count !== 1) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+    claimed(undone.count === 1);
     // An open question, so the next listing keeps this refund as a question
     // instead of adopting the same debt again. The live-row index allows it
     // once the answer above is undone. An undone match says the refund did not

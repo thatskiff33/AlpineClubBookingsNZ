@@ -17,18 +17,17 @@ import { createAuditLog } from "@/lib/audit";
 import { answerRecordedOn, heldOnNamedRefunds, planAnswer, type AnsweredRow, type AnswerPlan, type AnswerRefusal, type GivenAnswer, type ListedRefund } from "@/lib/card-refund-answer-plan";
 import { dashboardAnswerDelegate } from "@/lib/card-refund-dashboard-answer-release";
 import { paysNoneRefusal } from "@/lib/card-refund-closed-match-undo";
-import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DeadCardRefundActionError, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
+import { claimed, DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DeadCardRefundActionError, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { rearmDeadCardRefundRow, STRIPE_UNREADABLE } from "@/lib/card-refund-dead-row-actions";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
-import { madeOutsideApp } from "@/lib/card-refund-earlier-key-refund";
-import { closedAfterHold, lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, releasedByAnswersAbout, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
+import { closedAfterHold, lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import { NOTHING_LEFT_OWED_MARKER } from "@/lib/card-refund-repair-copy";
-import { AppRefundBeforeResendError, RefundsBeyondDebtsBeforeResendError } from "@/lib/card-refund-resend-preflight";
+import { AppRefundBeforeResendError, holdOnRefundsBeyondDebts } from "@/lib/card-refund-resend-preflight";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
 import type { ClubFormat } from "@/lib/club-format";
-import { dashboardRefundRefusedAdvice } from "@/lib/dashboard-refund-match-note";
+import { DASHBOARD_REFUND_BEING_SENT, dashboardRefundRefusedAdvice } from "@/lib/dashboard-refund-match-note";
 import logger from "@/lib/logger";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { runPaymentRecoveryOperationNow } from "@/lib/payment-recovery";
@@ -77,7 +76,7 @@ const REFUSED: Record<Exclude<AnswerRefusal, "resends-failure">, string> = {
   "debt-changed": DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING,
   "made-before-debt": "This Stripe refund was made before that card refund was owed, so it cannot have repaid it. Choose another card refund, or record that it paid none of them.",
   "still-trying": "The app is still trying that card refund by itself, so part of it cannot be recorded as repaid yet. Wait until it is sent or the app stops trying it, then refresh the list.",
-  "being-sent": "This card refund is being sent. Wait until that finishes, then refresh the list.",
+  "being-sent": DASHBOARD_REFUND_BEING_SENT,
   "whole-only": "The app cannot send the rest of that card refund by itself, so only a Stripe refund of its exact amount, on its own card payment, can be recorded as repaying it.",
 };
 /** A row that still owes can't be closed with Nothing left owed, and Paid another way would pay the member twice. */
@@ -138,9 +137,6 @@ export async function settleAnsweredRows(
   const now = new Date();
   for (const outcome of plan.rows) {
     const row = debts.payment.recoveryOperations.find((each) => each.id === outcome.operationId)!;
-    const claimed = (written: boolean) => {
-      if (!written) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
-    };
     const kept = { operationId: row.id, kind: outcome.kind, sendCents: 0, sendAt: null, on: answeredRowHeldOn(outcome), reason: null };
     if (outcome.kind === "close") {
       claimed(await writeAnsweredPlan(tx, row, outcome.plan!, {
@@ -152,8 +148,7 @@ export async function settleAnsweredRows(
       }));
       await auditSettled(tx, row, stripeRefundId, actingMemberId, `Card refund closed with nothing left owed, after an officer's answer about Stripe refund ${stripeRefundId}`);
     } else if (outcome.kind === "held" || outcome.kind === "late") {
-      const outside = outcome.on.filter((id) => (listed ?? []).some((refund) => refund.id === id && madeOutsideApp(refund)));
-      const hold = outcome.kind === "late" ? new AppRefundBeforeResendError(outcome.on) : new RefundsBeyondDebtsBeforeResendError([...outcome.on], outside);
+      const hold = outcome.kind === "late" ? new AppRefundBeforeResendError(outcome.on) : holdOnRefundsBeyondDebts(outcome.on, listed ?? []);
       const words = lastErrorSuggestsStripeMayHaveRefunded(row.lastError) ? `${hold.message} ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : hold.message;
       if (outcome.kind === "late" || !sameIds(refundsToCheckIn(row.lastError), outcome.on)) {
         // Its own time is kept (`updatedAt`): what a cut slice's rest waits out is counted from when the runner last had the row.
@@ -178,7 +173,7 @@ export async function settleAnsweredRows(
         expectedOwedCents: outcome.sendCents,
         actingMemberId,
         read: { allocationPlan, listed: listed ?? [] },
-        releasedBy: releasedByAnswersAbout([...new Set([stripeRefundId, ...refundsToCheckIn(row.lastError)])]),
+        releasedBy: [...new Set([stripeRefundId, ...refundsToCheckIn(row.lastError)])],
         summary: `Card refund released by an officer's answer about Stripe refund ${stripeRefundId}. Stripe is checked before anything is sent.`,
       });
       settled.push({ ...kept, sendCents: owedCents, sendAt });
@@ -228,7 +223,7 @@ export async function recordAnswersOnTheirSlices(tx: Prisma.TransactionClient, {
       where: { stripeRefundId: answer.stripeRefundId, undoneAt: null, answered: true, paymentRecoveryOperationId: debtId },
       data: { paymentRecoveryOperationId: on.operationId, sliceIndex: on.sliceIndex },
     });
-    if (written.count !== 1) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+    claimed(written.count === 1);
     moved.push(answer.stripeRefundId);
   }
   return moved;

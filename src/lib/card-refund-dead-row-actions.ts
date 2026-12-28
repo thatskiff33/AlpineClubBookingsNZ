@@ -21,6 +21,7 @@ import {
   DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING,
   DEAD_CARD_REFUND_CLOSED,
 } from "@/lib/card-refund-dead-row";
+import { releasedByAnswersAbout } from "@/lib/card-refund-hold-refunds";
 import { sliceResendsAFailure } from "@/lib/card-refund-dashboard-answer-store";
 import { markSlice } from "@/lib/card-refund-plan-write";
 import { deadRowClaimWhere, lockDeadCardRefundRow, type DeadCardRefundRowRefusals } from "@/lib/card-refund-dead-row-lock";
@@ -234,6 +235,9 @@ export async function tryDeadCardRefundAgain(input: TryCardAgainInput): Promise<
   return prisma.$transaction((tx) => rearmDeadCardRefundRow(tx, { ...input, read }), LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
+/** The audit entry of a dead card refund put back in the queue. `releasedByAnswerAbout` reads it back. */
+const TRY_CARD_AGAIN_ACTION = "booking-payment.card-refund.try-card-again";
+
 /**
  * The half of that under the locks, which an officer's answer about a hand-made refund runs too (ALP-1203,
  * `card-refund-answer-settlement.ts`): every refusal and the claim are one rule for whoever puts a dead card refund back in the queue
@@ -245,8 +249,8 @@ export async function rearmDeadCardRefundRow(
     /** Stripe's refunds on the row's charges, with the plan they were read for. */
     read: { allocationPlan: unknown; listed: readonly ListedStripeRefund[] } | null;
     summary?: string;
-    /** What the queued row says of why it was released (`releasedByAnswersAbout`). */
-    releasedBy?: string;
+    /** The Stripe refunds whose answers put it back: the queued row says so (`releasedByAnswersAbout`), and so does the audit entry. */
+    releasedBy?: readonly string[];
   },
 ): Promise<TryCardAgainResult> {
   const { read } = input;
@@ -304,13 +308,13 @@ export async function rearmDeadCardRefundRow(
   const sendAt = answeredRowDueAt(operation, parseRefundAllocationPlan(operation.allocationPlan), new Date());
   const claimed = await tx.paymentRecoveryOperation.updateMany({
     where: deadRowClaimWhere(operation),
-    data: { ...rearmedPaymentRecoveryOperationData(sendAt), lastError: input.releasedBy ?? null },
+    data: { ...rearmedPaymentRecoveryOperationData(sendAt), lastError: input.releasedBy ? releasedByAnswersAbout(input.releasedBy) : null },
   });
   if (claimed.count === 0) throw new DeadCardRefundActionError(CHANGED_WHILE_SETTLING, 409);
 
   await createAuditLog(
     {
-      action: "booking-payment.card-refund.try-card-again",
+      action: TRY_CARD_AGAIN_ACTION,
       memberId: input.actingMemberId,
       actorMemberId: input.actingMemberId,
       subjectMemberId: bookingOwner(booking).memberId,
@@ -330,11 +334,30 @@ export async function rearmDeadCardRefundRow(
         previousAttempts: operation.attempts,
         previousStatus: operation.status,
         previousLastError: operation.lastError?.slice(0, 500) ?? null,
+        ...(input.releasedBy ? { releasedByStripeRefundIds: [...input.releasedBy] } : {}),
       },
     },
     tx,
   );
   return { operationId: operation.id, bookingId: operation.bookingId, paymentId: payment.id, owedCents: owed.owedCents, sendAt };
+}
+
+/**
+ * ALP-1203 (`INV-PAY-190`): which of these rows an officer's answer about this refund last put back in the queue. Read from the audit
+ * entry the re-arm writes in its own transaction: the row's own words go as soon as the runner takes it, and a row waiting to be tried
+ * again must still be found. A row put back again since, for another reason, is not this answer's.
+ */
+export async function releasedByAnswerAbout(tx: Prisma.TransactionClient, operationIds: readonly string[], stripeRefundId: string): Promise<Set<string>> {
+  const entries = await tx.auditLog.findMany({
+    where: { action: TRY_CARD_AGAIN_ACTION, entityType: "PaymentRecoveryOperation", entityId: { in: [...operationIds] } },
+    select: { entityId: true, metadata: true },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  const last = new Map(entries.map(({ entityId, metadata }) => [entityId, metadata as { releasedByStripeRefundIds?: unknown } | null]));
+  return new Set(operationIds.filter((id) => {
+    const names = last.get(id)?.releasedByStripeRefundIds;
+    return Array.isArray(names) && names.includes(stripeRefundId);
+  }));
 }
 
 export const STRIPE_UNREADABLE =

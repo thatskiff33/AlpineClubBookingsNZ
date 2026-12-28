@@ -503,6 +503,40 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       expect([provider.asked, provider.out(), await stillOwed(paid, a.id)]).toEqual([[keyOf(a, OWED)], OWED + HAND, 0]);
     });
 
+    it("goodwill for two card refunds, one tried since: undone from the other, both are held again and nothing is sent", async () => {
+      const { paid, provider, a, b, x } = await bothHeldOn(HAND);
+      stopsAfterCommit();
+      stopsAfterCommit();
+      await answer(paid, a, x, { paysNone: true });
+      provider.answers.down = true;
+      expect(await run(b)).toBe("failed");
+      expect(await rowOf(b.id)).toMatchObject({ status: "FAILED", lastError: expect.not.stringContaining(x.id) }); // the try took the words that named the refund
+      await undo(a, x);
+      provider.answers.down = false;
+      for (const debt of [a, b]) {
+        expect(refundsToCheckIn((await rowOf(debt.id)).lastError)).toEqual([x.id]);
+        expect(await run(debt)).toBe("not-claimed");
+      }
+      expect([provider.asked, await owedOnPayment(paid)]).toEqual([[], 2 * OWED]);
+    });
+
+    it("a try that begins and ends as the Undo is written: the Undo is refused, and the try's own words stand", async () => {
+      const { paid, provider, a, x } = await heldOnFifty();
+      stopsAfterCommit();
+      await answer(paid, a, x, { paysNone: true });
+      provider.answers.down = true;
+      expect(await run(a)).toBe("failed");
+      const hold = recovery.markPaymentRecoveryOperationFailed;
+      vi.spyOn(recovery, "markPaymentRecoveryOperationFailed").mockImplementationOnce(async (args) => {
+        await db.paymentRecoveryOperation.update({ where: { id: a.id }, data: { attempts: { increment: 1 }, lastError: "socket hang up" } });
+        return hold(args);
+      });
+      await expect(undo(a, x)).rejects.toMatchObject({ status: 409 });
+      expect([(await rowOf(a.id)).lastError, await questions(x)]).toEqual(["socket hang up", [expect.objectContaining({ answered: true })]]);
+      await undo(a, x);
+      expect(refundsToCheckIn((await rowOf(a.id)).lastError)).toEqual([x.id]);
+    });
+
     it("goodwill, after a try whose reply was lost: it is held again, still says Stripe may have made it, and is never sent twice", async () => {
       const { paid, provider, a, x } = await heldOnFifty();
       stopsAfterCommit();

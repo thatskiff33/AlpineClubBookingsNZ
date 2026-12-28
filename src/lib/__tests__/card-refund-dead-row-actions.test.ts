@@ -86,6 +86,7 @@ import {
   closeCardRefundNothingLeftOwed,
   DeadCardRefundActionError,
   NOTHING_LEFT_OWED_MARKER,
+  releasedByAnswerAbout,
   tryDeadCardRefundAgain,
 } from "@/lib/card-refund-dead-row-actions";
 import { deadCardRefundOperationWhere, paidAnotherWayRefusal, laterStripeRefundsCovering, supersededCloseFillsItsCharge, tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
@@ -390,6 +391,17 @@ describe("Try the card again (decision 5)", () => {
       }),
       expect.anything(),
     );
+  });
+
+  // ALP-1203 (`INV-PAY-190`): the Undo of an answer finds what it let go by this entry, tried since or not.
+  it("MUTATION: finds the rows an answer put back by their last such entry, and no other row", async () => {
+    const entry = (entityId: string, ...ids: string[]) => ({ entityId, metadata: ids.length > 0 ? { releasedByStripeRefundIds: ids } : { owedCents: 1 } });
+    const findMany = vi.fn(async () => [entry("op-1", "re_x", "re_y"), entry("op-2", "re_x"), entry("op-3", "re_z"), entry("op-2"), { entityId: "op-4", metadata: null }]);
+    expect(await releasedByAnswerAbout({ auditLog: { findMany } } as never, ["op-1", "op-2", "op-3", "op-4", "op-5"], "re_x")).toEqual(new Set(["op-1"]));
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { action: "booking-payment.card-refund.try-card-again", entityType: "PaymentRecoveryOperation", entityId: { in: ["op-1", "op-2", "op-3", "op-4", "op-5"] } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    }));
   });
 
   it("MUTATION: a closed row is never re-armed - and neither is one already being tried", async () => {

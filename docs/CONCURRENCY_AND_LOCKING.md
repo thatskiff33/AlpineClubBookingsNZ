@@ -9836,9 +9836,11 @@ makes every check it makes for any row. No new advisory key, tier or order
   was sent or asked for (`restNotUndoable`), which it reads under the locks from the
   row and, where an earlier try may have asked, from a list Stripe gave before them. A
   row the answer released goes back on hold wherever the app would still send it by
-  itself, queued or waiting to retry, on a guard of the status read. So a runner that claims it first makes the Undo lose. The rest of
-  a cut refund goes back on hold only while it was never tried; after a try the Undo
-  is refused until the tries have stopped and Stripe shows no refund for it.
+  itself, queued or waiting to retry. It is found by the audit entry that released it
+  (`releasedByAnswerAbout`), and held on a guard of the status and attempts read, so a
+  runner that claims it first makes the Undo lose, even if its try has ended. The rest
+  of a cut refund goes back on hold only while it was never tried; after a try the
+  Undo is refused until the tries have stopped and Stripe shows no refund for it.
 
 `card-refund-part-repaid.realdb.test.ts` overlaps an answer with a second one and
 with the runner on real PostgreSQL.
