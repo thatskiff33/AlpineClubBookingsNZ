@@ -38,9 +38,9 @@ const said = (stripeRefundId: string, over: Rec = {}): Rec => ({
 });
 const listing = (id: string, amount: number, over: Rec = {}) => ({ id, amount, status: "succeeded", created: MADE.getTime() / 1000, metadata: {}, paymentTransactionId: "txn-1", ...over });
 
-/** The payment in memory: what a write changes, the next read sees. `lost` makes one table's guarded writes find their row changed. */
+/** The payment in memory: what a write changes, the next read sees. `lost`: whose guarded writes find their row changed. */
 function payment(rows: Rec[], refunds: Rec[], answers: Rec[] = []) {
-  const lost = { rows: false, answers: false };
+  const lost: { rows: boolean; answerAbout?: string } = { rows: false };
   const audits: Rec[] = [];
   const byId = (id: unknown) => rows.find((each) => each.id === id) ?? null;
   const read = async () => ({
@@ -63,7 +63,7 @@ function payment(rows: Rec[], refunds: Rec[], answers: Rec[] = []) {
       findMany: vi.fn(async ({ where }: { where: Rec }) => answers.filter((each) => !each.undoneAt && (where.stripeRefundId === undefined || each.stripeRefundId === where.stripeRefundId) && (where.answered === undefined || each.answered === where.answered))),
       create: vi.fn(async ({ data }: { data: Rec }) => { answers.push({ id: `new-${answers.length}`, sliceIndex: null, paymentRecoveryOperationId: null, ...data }); return { id: `new-${answers.length}` }; }),
       updateMany: vi.fn(async ({ where, data }: { where: Rec; data: Rec }) => {
-        if (lost.answers) return { count: 0 };
+        if (lost.answerAbout !== undefined && where.stripeRefundId === lost.answerAbout) return { count: 0 };
         const found = answers.filter((each) => !each.undoneAt && (each.id === where.id || each.stripeRefundId === where.stripeRefundId));
         for (const each of found) Object.assign(each, data);
         return { count: found.length };
@@ -193,7 +193,7 @@ describe("undoing an answer that cut a card refund", () => {
 
     it("and where that answer was changed by someone else, the Undo is refused", async () => {
       const { lost, audits } = twice();
-      lost.answers = true;
+      lost.answerAbout = "re_y";
       await expect(undo()).rejects.toMatchObject({ status: 409 });
       expect(audits).toEqual([]);
     });
