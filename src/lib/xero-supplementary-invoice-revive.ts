@@ -11,6 +11,7 @@ import { asRecord } from "@/lib/xero-json";
 import { readQueuedOutboxRequestFor, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { isActiveAttempt, readSupplementaryInvoiceAttempts, unansweredSend } from "@/lib/xero-supplementary-invoice-attempts";
 import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
+import { readOfficerMarkedMoney } from "@/lib/xero-supplementary-invoice-officer-marks";
 import {
   SUPPLEMENTARY_INVOICE_CREATE_WHERE,
   supplementaryInvoicesNamingIntentWhere,
@@ -120,6 +121,9 @@ export async function reviveRetiredSupplementaryInvoice(
     } else if (attempts.rows.some((row) => row.id !== operation.id && unansweredSend(row, attempts.rows) !== "none")) {
       // ALP-1154: a send Xero never answered may have raised that invoice, whatever became of its row. This row's own is asked as it is sent.
       refusal = "may-be-in-xero";
+    } else if (await readOfficerMarkedMoney(tx, { localModel: operation.localModel as XeroSupplementaryInvoiceAnchorModel, changeIds: [anchorId] }, attempts)) {
+      // ALP-1225: part of what this bills is the officer's.
+      refusal = "officer-marked";
     }
   }
 

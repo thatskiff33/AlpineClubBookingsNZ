@@ -122,7 +122,7 @@ import {
   type QueuedOutboxExpectedOperation,
 } from "@/lib/xero-operation-outbox-payload";
 import { honouredNoteScope, linkReviewTaskId, queuedReviewTaskId, reviewTaskKeyParts } from "@/lib/xero-review-task-key";
-import { supplementaryInvoicePayload } from "@/lib/xero-supplementary-invoice-enqueue";
+import { supplementaryInvoicePayload } from "@/lib/xero-supplementary-invoice-restate";
 import { stillWaitingOnIntentWhere, waitingSupplementaryInvoiceOperationsWhere } from "@/lib/xero-supplementary-invoice-statuses";
 import { formatDateOnly } from "@/lib/date-only";
 import { clubFormatValues } from "@/lib/club-format-server";

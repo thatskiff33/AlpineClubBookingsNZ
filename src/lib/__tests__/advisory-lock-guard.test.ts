@@ -1565,6 +1565,11 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // and resolve routes): the changes sorted, then the clicked row, then a last
   // look for a retry. Opened holding nothing, no Xero call inside. No new raw
   // site, no new key.
+  // ALP-1225 (`INV-PAY-183`): a share billed on its own invoice, and an officer's
+  // mark on one, take that share's change key beside the task's, sorted in the
+  // one helper call; and the review charge's post-commit restate, which held
+  // nothing, takes its change's key in a short transaction of its own. No Xero
+  // call inside. No new raw site, no new key.
 };
 
 // Every entry here is now a LOCK-ONLY statement (#2289): it selects a constant,

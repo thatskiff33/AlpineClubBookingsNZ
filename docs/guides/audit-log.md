@@ -992,9 +992,11 @@ card request finds its invoice held back (ALP-1154). Raise nothing by hand while
 an operation for that change is queued, running or waiting for a card payment in
 **Xero Operations**: the app may still send it. Then press **Mark non-replayable**
 on every failed operation for that change (ALP-1179), check the booking's invoices
-in Xero and bill by hand only what none of them bills. The mark does not stop an
-amount settled later on that change from being billed at its full total, so look
-for that one too. An invoice you find voided
+in Xero and bill by hand only what none of them bills. An amount settled
+after the mark is billed on an invoice of its own or left to an officer, never
+added to the part you marked, so look for that invoice too. The same entry is
+written, saying so, where an officer's mark on an earlier invoice for that change
+held this one back (ALP-1225). An invoice you find voided
 may have been voided on purpose: find out why before you bill it again. Only once
 everything owed for that change is billed, mark every failed operation for it
 resolved in **Xero Operations**.

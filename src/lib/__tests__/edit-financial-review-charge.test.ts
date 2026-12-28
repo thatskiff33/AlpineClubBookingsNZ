@@ -1959,7 +1959,7 @@ describe("a share that could not join the Xero invoice (#3170 fix round, F2)", (
       .map((call) => call[0] as { action: string; details: string })
       .find((entry) => entry.action === "booking.editFinancialReview.chargeShareUncollected")!;
     expect(details).toMatch(
-      /do not raise anything by hand while an operation for it is queued, running or waiting for a card payment in Xero Operations\. Before you raise anything by hand, press Mark non-replayable on every failed operation for this booking change .* Then check the Xero invoices for this booking against the total above, leaving out any invoice raised for a review share settled after this record: .* If they fall short, bill the difference by hand\. Only once the full total above is billed, mark every failed operation for this booking change resolved in Xero Operations: a failed one retried later would bill the member again, and one marked before then would stop a later share joining it\. Record what was done\.$/,
+      /do not raise anything by hand while an operation for it is queued, running or waiting for a card payment in Xero Operations\. Before you raise anything by hand, press Mark non-replayable on every failed operation for this booking change .* Then check the Xero invoices for this booking against the total above, leaving out any invoice raised for a review share settled after this record: .* If they fall short, bill the difference by hand\. Only once the full total above is billed, mark every failed operation for this booking change resolved in Xero Operations: a failed one retried later would bill the member again, and one marked before then says that part was billed by hand when it was not\. Record what was done\.$/,
     );
   });
 
@@ -1982,6 +1982,74 @@ describe("a share that could not join the Xero invoice (#3170 fix round, F2)", (
       expect(mocks.enqueueXeroSecondSupplementaryInvoiceOperation).not.toHaveBeenCalled();
       expect(recorded).toEqual([expect.objectContaining({ action: "booking.editFinancialReview.chargeShareUncollected", metadata: expect.objectContaining({ secondAsk: "withheld" }) })]);
     }
+  });
+
+  describe("an officer marked an earlier part of the change (ALP-1225)", () => {
+    type Entry = { action: string; summary: string; details: string; metadata: Record<string, unknown> };
+    /** A share settled after the $200.00 was marked, as each route's own caller records it. */
+    const recordShare = async (invoiceIsTheAsk: boolean, over: { shareCents?: number | null } = {}) => {
+      const { recordShortEditReviewChargeInvoice } = await import("@/lib/edit-financial-review-charge-request");
+      const recorded = await recordShortEditReviewChargeInvoice({
+        outcome: "officer-marked", invoiceIsTheAsk, bookingId: "booking-1", bookingModificationId: "mod-1", reviewTaskId: "task-2", shareCents: 3000, memberId: "member-1", totalCents: 23000, format: CLUB_FORMAT_TEST, ...over,
+      });
+      expect(recorded).toBe(true);
+      return mocks.createAuditLog.mock.calls.map(([entry]) => entry as Entry).filter(({ action }) => action.startsWith("booking.editFinancialReview.chargeShare"));
+    };
+    const saysLookFirst = /an officer marked an earlier Xero invoice for the change resolved or non-replayable in Xero Operations, so that part is theirs to bill.* Look in Xero first for what was billed by hand\./;
+
+    it("MUTATION: the invoice is the ask: this share is billed alone, held to the settled total, and the record says why", async () => {
+      const [record, ...others] = await recordShare(true);
+      expect(mocks.enqueueXeroSecondSupplementaryInvoiceOperation).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ bookingModificationId: "mod-1", reviewTaskId: "task-2", shareCents: 3000, settledTotalCents: 23000 }), expect.anything(),
+      );
+      expect(others).toEqual([]);
+      expect(record).toMatchObject({ action: "booking.editFinancialReview.chargeShareReinvoiced", metadata: { officerMarked: true } });
+      expect(record!.summary).toContain("$30.00 alone");
+      expect(record!.details).toMatch(saysLookFirst);
+      expect(mocks.repeatUnansweredInvoiceForShare).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: it could not be shown to be all that is missing: recorded for an officer, never as raised", async () => {
+      mocks.enqueueXeroSecondSupplementaryInvoiceOperation.mockResolvedValue({ queueOperationId: null, outcome: "officer-marked", message: "marked" });
+      const [record, ...others] = await recordShare(true);
+      expect(others).toEqual([]);
+      expect(record).toMatchObject({ action: "booking.editFinancialReview.chargeShareUncollected", metadata: { leg: "xero-invoice", secondAsk: "officer-marked" } });
+      expect(record!.summary).toMatch(/An officer marked an earlier Xero invoice for this booking change, .*\$230\.00/);
+      expect(record!.details).toMatch(saysLookFirst);
+      expect(record!.details).toContain("bill the difference by hand");
+    });
+
+    it.each([
+      ["the ask failed", () => mocks.enqueueXeroSecondSupplementaryInvoiceOperation.mockRejectedValue(new Error("lock wait ran out"))],
+      ["its own earlier request may be in Xero", () => mocks.enqueueXeroSecondSupplementaryInvoiceOperation.mockResolvedValue({ queueOperationId: null, outcome: "short-in-flight", message: "maybe" })],
+    ])("MUTATION: %s: the record still names the mark, and never says the app's invoice was sent", async (_why, arrange) => {
+      arrange();
+      const [record, ...others] = await recordShare(true);
+      expect(others).toEqual([]);
+      expect(record).toMatchObject({ action: "booking.editFinancialReview.chargeShareUncollected", metadata: { secondAsk: "officer-marked" } });
+      expect(record!.details).toMatch(saysLookFirst);
+      expect(record!.details).toContain("or an invoice for it could not be queued or may already be in Xero");
+      expect(record!.details).not.toMatch(/already been sent|on its way, or may already be in Xero/);
+    });
+
+    it.each([
+      ["a card request already asks for it", false, {}],
+      ["the caller holds no single share", true, { shareCents: null }],
+    ] as const)("MUTATION: %s: no invoice is asked for, and it is recorded", async (_why, invoiceIsTheAsk, over) => {
+      const [record, ...others] = await recordShare(invoiceIsTheAsk, over);
+      expect(mocks.enqueueXeroSecondSupplementaryInvoiceOperation).not.toHaveBeenCalled();
+      expect(mocks.repeatUnansweredInvoiceForShare).not.toHaveBeenCalled();
+      expect(others).toEqual([]);
+      expect(record).toMatchObject({ action: "booking.editFinancialReview.chargeShareUncollected", metadata: { secondAsk: "officer-marked" } });
+      expect(record!.details).toContain("do not ask for it again");
+    });
+
+    it("MUTATION: on the card route a share beside an invoice already sent carries no total, so a mark found there bills nothing", async () => {
+      mocks.queueXeroBookingEditSettlement.mockResolvedValue({ supplementaryInvoice: "short-sent" });
+      await settleSecondShare();
+      await flushDispatch();
+      expect(mocks.enqueueXeroSecondSupplementaryInvoiceOperation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ shareCents: 3000, settledTotalCents: null }), expect.anything());
+    });
   });
 
   it("MUTATION: an invoice known to be sent is never asked for again (ALP-1179)", async () => {

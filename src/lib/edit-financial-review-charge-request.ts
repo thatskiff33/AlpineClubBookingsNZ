@@ -17,10 +17,11 @@ import {
   enqueueXeroSecondSupplementaryInvoiceOperation,
   restatePendingSupplementaryInvoiceAmount,
 } from "@/lib/xero-supplementary-invoice-enqueue";
-import { MARK_BEFORE_RAISING, RAISE_NOTHING_WHILE_ONE_MAY_GO } from "@/lib/xero-supplementary-invoice-refusals";
+import { LOOK_IN_XERO_FIRST, MARK_BEFORE_RAISING, RAISE_NOTHING_WHILE_ONE_MAY_GO } from "@/lib/xero-supplementary-invoice-refusals";
 import { repeatUnansweredInvoiceForShare } from "@/lib/xero-supplementary-invoice-share-repeat";
 import type { XeroSupplementaryInvoiceEnqueueOutcome } from "@/lib/xero-supplementary-invoice-statuses";
 import type { ClubFormat } from "@/lib/club-format";
+import { recordSecondEditReviewChargeInvoice } from "@/lib/edit-financial-review-second-invoice-record";
 import type { UncollectedShareOverride } from "@/lib/edit-financial-review-charge-cancelled";
 import { LEDGER_ROWS_NEWEST_FIRST } from "@/lib/payment-ledger-order";
 
@@ -292,6 +293,9 @@ export type UncollectedEditReviewChargeCause = "ask-closed" | "ask-not-raised" |
  *     bill this share or could not be shown not to (#3193 fix round, ALP-1125;
  *     the cases are on `XeroSupplementaryInvoiceEnqueueOutcome`). Which way it went is not
  *     knowable here, so the record says what to check rather than what to do.
+ *   * `officer-marked` - an officer marked an earlier attempt for the change, so
+ *     that part is theirs (ALP-1225), and this share could not be shown to be the
+ *     one amount missing. Whoever reads it looks in Xero before billing it.
  *   * `unavailable` - the caller holds no single settled share to bill, so
  *     raising anything would mean inventing a figure. The recovery replay is the
  *     one caller in that position: it holds the edit's COMBINED total and cannot
@@ -305,6 +309,7 @@ export type EditReviewSecondAskOutcome =
   | "raised"
   | "failed"
   | "withheld"
+  | "officer-marked"
   | "unavailable"
   | "nothing-to-bill";
 
@@ -330,6 +335,13 @@ export type EditReviewSecondAskOutcome =
  * was stored it is a sent invoice like any other. Everything else takes the
  * recorded-shortfall path.
  *
+ * `officer-marked` (ALP-1225) is neither: the change's invoice is the officer's.
+ * Where the invoice IS the ask, this share is billed alone if what was billed and
+ * marked before it is exactly the rest of the settled total, which the second ask
+ * itself decides under the change's key. Where the member was asked by card, that
+ * request already holds this share, and an unpaid invoice would ask again, so it
+ * is recorded for an officer.
+ *
  * THE SHARE, NOT THE TOTAL, is the rest of the safety argument. `short-sent`
  * follows a restate that found nothing restatable and nothing already covering,
  * so this share is provably absent from the invoice that went out. Billing the
@@ -338,8 +350,8 @@ export type EditReviewSecondAskOutcome =
  * only a combined total, and that caller raises nothing.
  *
  * It lives HERE rather than at the dispatch site because the question and its
- * answer are one idea: `covers-total` and `none` are silence, either shortfall is
- * a record and one of them is also an ask, and a caller re-deriving that mapping
+ * answer are one idea: `covers-total` and `none` are silence, every other answer is
+ * a record and two of them may also be an ask, and a caller re-deriving that mapping
  * is how the two legs come to disagree about what counts as a shortfall.
  *
  * Returns whether this share needed anything doing about it, so a test can tell
@@ -347,6 +359,7 @@ export type EditReviewSecondAskOutcome =
  */
 export async function recordShortEditReviewChargeInvoice({
   outcome,
+  invoiceIsTheAsk,
   bookingId,
   bookingModificationId,
   reviewTaskId,
@@ -355,6 +368,8 @@ export async function recordShortEditReviewChargeInvoice({
   shareCents, createdByMemberId, format,
 }: {
   outcome: XeroSupplementaryInvoiceEnqueueOutcome;
+  /** ALP-1225: whether the invoice asks the member for the money, rather than a card request that already does. Required, so a new caller has to say. */
+  invoiceIsTheAsk: boolean;
   bookingId: string;
   bookingModificationId: string;
   /**
@@ -375,31 +390,35 @@ export async function recordShortEditReviewChargeInvoice({
   createdByMemberId?: string;
   format: ClubFormat; // #3565: resolved before any transaction by the caller
 }): Promise<boolean> {
-  if (outcome !== "short-sent" && outcome !== "short-in-flight") return false;
+  if (outcome !== "short-sent" && outcome !== "short-in-flight" && outcome !== "officer-marked") return false;
 
   // #3193 fix round: an in-flight ask is not evidence that this share went
   // unbilled, so it buys no second invoice, unless a repeat settles it. Docblock above.
   const share = { bookingModificationId, reviewTaskId, shareCents, createdByMemberId };
-  const knownSent = outcome === "short-sent" || (await repeatUnansweredInvoiceForShare({ ...share, totalCents, format }));
-  const secondAsk: EditReviewSecondAskOutcome = knownSent ? await raiseSecondEditReviewChargeInvoice({ ...share, bookingId }) : "withheld";
+  const officerMarked = outcome === "officer-marked";
+  const mayBillAlone = officerMarked ? invoiceIsTheAsk && shareCents !== null : outcome === "short-sent" || (await repeatUnansweredInvoiceForShare({ ...share, totalCents, format }));
+  const secondAsk: EditReviewSecondAskOutcome = mayBillAlone
+    ? await raiseSecondEditReviewChargeInvoice({ ...share, bookingId, settledTotalCents: invoiceIsTheAsk ? totalCents : null })
+    : officerMarked ? "officer-marked" : "withheld";
 
   if (secondAsk === "raised" && shareCents !== null) {
     await recordSecondEditReviewChargeInvoice({
       format, bookingId, bookingModificationId,
       memberId,
       derivedTotalCents: totalCents,
-      shareCents,
+      shareCents, officerMarked,
     });
     return true;
   }
 
   await recordUncollectedEditReviewChargeShare({
     format, leg: "xero-invoice",
-    // Both short outcomes are an ask that exists and could not be raised. Which
+    // Every such outcome is an ask that exists and could not be raised. Which
     // one travels in `secondAsk`, because that is what changes the officer's
     // next move rather than the shape of the fact.
     cause: "ask-closed",
-    secondAsk,
+    // ALP-1225: beside a mark every other record would say the change's own invoice went out, whatever stopped this share's.
+    secondAsk: officerMarked ? "officer-marked" : secondAsk,
     bookingId,
     bookingModificationId,
     memberId,
@@ -436,12 +455,14 @@ async function raiseSecondEditReviewChargeInvoice({
   bookingModificationId,
   reviewTaskId,
   shareCents,
+  settledTotalCents,
   createdByMemberId,
 }: {
   bookingId: string;
   bookingModificationId: string;
   reviewTaskId: string | null;
   shareCents: number | null;
+  settledTotalCents: number | null;
   createdByMemberId?: string;
 }): Promise<EditReviewSecondAskOutcome> {
   // Both or neither. A share with no anchor could not be made idempotent and an
@@ -459,10 +480,12 @@ async function raiseSecondEditReviewChargeInvoice({
         bookingModificationId,
         reviewTaskId,
         shareCents,
+        settledTotalCents,
       },
       { createdByMemberId },
     );
     if (queued.outcome === "short-in-flight" && !queued.queueOperationId) return "withheld";
+    if (queued.outcome === "officer-marked") return "officer-marked";
     return queued.outcome === "none" ? "failed" : "raised";
   } catch (err) {
     logger.error(
@@ -470,66 +493,6 @@ async function raiseSecondEditReviewChargeInvoice({
       "Failed to queue the second Xero supplementary invoice for a settled edit-financial-review share",
     );
     return "failed";
-  }
-}
-
-/**
- * The durable record that the difference IS being billed (#3193).
- *
- * A member receiving two invoices for one booking change will ask why, and the
- * booking's history is where an officer looks to answer them. It is also the
- * counterpart to `recordUncollectedEditReviewChargeShare` below: between them,
- * every settled share that could not join this edit's invoice leaves a trace
- * saying which happened, so "no record" is never read as "probably fine".
- *
- * `info` and `success`, not `important`/`failure`: nothing is owed outside the
- * system and nobody has to act. Best-effort and never rethrown, for the same
- * reason as its counterpart - the invoice is already queued, and an audit insert
- * failing must not undo a completion whose money question is settled.
- */
-async function recordSecondEditReviewChargeInvoice({
-  bookingId,
-  bookingModificationId,
-  memberId, derivedTotalCents, shareCents, format,
-}: {
-  bookingId: string;
-  bookingModificationId: string;
-  memberId: string | null;
-  derivedTotalCents: number;
-  shareCents: number;
-  format: ClubFormat; // #3565: resolved before any transaction by the caller
-}) {
-  logger.info(
-    { bookingId, bookingModificationId, derivedTotalCents, shareCents },
-    "Raised a second Xero supplementary invoice for an edit-financial-review share the change's invoice had already gone out without",
-  );
-  try {
-    await createAuditLog({
-      action: "booking.editFinancialReview.chargeShareReinvoiced",
-      subjectMemberId: memberId,
-      targetId: bookingId,
-      entityType: "Booking",
-      entityId: bookingId,
-      category: "payment",
-      severity: "info",
-      outcome: "success",
-      summary: `A second Xero invoice for ${formatCents(shareCents, format)} was raised for this booking change`,
-      // Written when the second invoice is QUEUED, not when it is sent, so it
-      // must not promise that it went out (#3193 fix round). A Xero rejection
-      // now leaves a findable, retryable row against this booking review.
-      details: `An admin settled a booking-change review as money the member owes the club, and the reviews for that change now total ${formatCents(derivedTotalCents, format)}. The Xero invoice for the change had already been sent, so it could not be raised to include this ${formatCents(shareCents, format)}. A second, separate invoice for that amount alone has been raised instead - the first invoice is unchanged and still stands. The member will receive two invoices for this one change, and the second one says why. Nothing needs collecting by hand, unless that second invoice fails to reach Xero: it is queued rather than sent, and a failure shows up in the Xero operations screen against this booking review, where it can be retried.`,
-      metadata: {
-        leg: "xero-invoice",
-        bookingModificationId,
-        derivedTotalCents,
-        shareCents,
-      },
-    });
-  } catch (err) {
-    logger.error(
-      { err, bookingId, bookingModificationId },
-      "Failed to record the audit trace for a second edit-financial-review supplementary invoice",
-    );
   }
 }
 
@@ -614,13 +577,16 @@ export async function recordUncollectedEditReviewChargeShare({
   // round) is the invoice that had not actually gone out yet, where billing
   // separately could bill the same money twice.
   const secondAskWithheld = secondAsk === "withheld";
+  const officerMarked = secondAsk === "officer-marked"; // ALP-1225
   const secondAskSentence =
     leg !== "xero-invoice" || cause !== "ask-closed"
       ? ""
       : secondAsk === "unavailable"
         ? " A second invoice for the difference was NOT raised: the difference cannot be worked out automatically. What the sent invoice bills is in Xero rather than in this record, so the two have to be compared by a person. Do not raise one for the full total - the member has already been invoiced for most of it. Run the booking-vs-Xero repair for this booking, which compares the booking against Xero, and record what was done. If that report shows nothing, compare this booking against Xero by hand: it cannot yet see a booking whose charge came from a review of this kind."
         : secondAskWithheld
-          ? ` No second invoice was raised, and that is deliberate rather than a failure. An invoice for this change was still on its way to Xero, or may already be there from an attempt Xero never answered, and it may yet bill the full amount - so raising a separate one now risks billing this amount twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} ${MARK_BEFORE_RAISING} Then check the Xero invoices for this booking against the total above, leaving out any invoice raised for a review share settled after this record: if they already come to that total, nothing is owed. If they fall short, bill the difference by hand. Only once the full total above is billed, mark every failed operation for this booking change resolved in Xero Operations: a failed one retried later would bill the member again, and one marked before then would stop a later share joining it. Record what was done.`
+          ? ` No second invoice was raised, and that is deliberate rather than a failure. An invoice for this change was still on its way to Xero, or may already be there from an attempt Xero never answered, and it may yet bill the full amount - so raising a separate one now risks billing this amount twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} ${MARK_BEFORE_RAISING} Then check the Xero invoices for this booking against the total above, leaving out any invoice raised for a review share settled after this record: if they already come to that total, nothing is owed. If they fall short, bill the difference by hand. Only once the full total above is billed, mark every failed operation for this booking change resolved in Xero Operations: a failed one retried later would bill the member again, and one marked before then says that part was billed by hand when it was not. Record what was done.`
+          : officerMarked
+            ? ` ${LOOK_IN_XERO_FIRST} ${RAISE_NOTHING_WHILE_ONE_MAY_GO} ${MARK_BEFORE_RAISING} Then add up the Xero invoices for this booking change, by hand or by the app, leaving out any invoice raised for a review share settled after this record. If they already come to the total above, nothing is owed. If they fall short, and the member is not paying the difference by card, bill the difference by hand. If they are paying by card, record that payment against the invoice that bills it, and do not ask for it again. Record what was done.`
           : secondAsk === "nothing-to-bill"
             ? " No second invoice was raised because this share is not a positive amount, so there is no difference for one to carry."
             : ` A second invoice for the difference should have been raised automatically and could not be. Raise one by hand for the difference only, and record what was done. ${MARK_BEFORE_RAISING}`;
@@ -641,6 +607,8 @@ export async function recordUncollectedEditReviewChargeShare({
         ? "Edit-financial-review charge carries no record of whether a supplementary Xero invoice was owed - none was raised, and only the booking-vs-Xero repair pass can say whether one is missing"
         : invoiceNeverRaised
           ? "Edit-financial-review supplementary invoice could not be queued at all - the whole settled total must be billed by hand"
+          : officerMarked
+            ? "Edit-financial-review share settled beside a Xero invoice an officer had marked, so nothing was queued for it - whether it is billed has to be checked against Xero (ALP-1225)"
           : secondAskWithheld
             ? "Edit-financial-review supplementary invoice was on its way, or may already be in Xero, when a further share settled, so no second invoice was raised for it - whether the invoice covers the settled total has to be checked against Xero"
             : "Edit-financial-review supplementary invoice had already left the queue before its combined total could be raised - the difference must be billed by hand"),
@@ -662,6 +630,8 @@ export async function recordUncollectedEditReviewChargeShare({
             ? `Whether a Xero invoice was owed for this booking change's settled total of ${formatCents(derivedTotalCents, format)} is not recorded`
             : invoiceNeverRaised
               ? `No Xero invoice was raised for this booking change's settled total of ${formatCents(derivedTotalCents, format)}`
+              : officerMarked
+                ? `An officer marked an earlier Xero invoice for this booking change, so nothing was billed towards its settled total of ${formatCents(derivedTotalCents, format)} when this share was settled`
               : secondAskWithheld
                 ? `This booking change's Xero invoice was already on its way, or may already be in Xero, and could not be raised to the settled total of ${formatCents(derivedTotalCents, format)}`
                 : `This booking change's Xero invoice could not be raised to the settled total of ${formatCents(derivedTotalCents, format)}`),
@@ -672,6 +642,8 @@ export async function recordUncollectedEditReviewChargeShare({
             ? `An admin settled a booking-change review as money the member owes the club, and the reviews for that change now total ${formatCents(derivedTotalCents, format)}. The member has been asked for it. Whether a Xero supplementary invoice was owed for the charge was never recorded, so none was raised - and one may not have been needed: if the booking's main Xero invoice had not yet been sent when the change was made, that invoice bills this charge itself, and adding a supplementary invoice on top would bill the member twice. Do not raise one by hand on the strength of this note. Run the booking-vs-Xero repair for this booking, which compares the booking against Xero and will say whether an invoice is actually missing, and record what was done.`
             : invoiceNeverRaised
               ? `An admin settled a booking-change review as money the member owes the club, and the reviews for that change now total ${formatCents(derivedTotalCents, format)}. The member has been asked for it, but no Xero supplementary invoice could be raised for the charge at all - so the club's accounts hold no record of it, rather than an out-of-date one. Raise the invoice by hand, or run the booking-vs-Xero repair for this booking, and record what was done. ${MARK_BEFORE_RAISING}`
+              : officerMarked
+                ? `An admin settled a booking-change review as money the member owes the club, and the reviews for that change now total ${formatCents(derivedTotalCents, format)}. Before that, an officer marked an earlier Xero invoice for the change resolved or non-replayable in Xero Operations, so that part is theirs to bill, and nothing was queued with it. No new invoice was queued for this share on its own either: the member may already have been asked for it by card, what was billed and marked before may not add up to the rest of the total, or an invoice for it could not be queued or may already be in Xero.${secondAskSentence}`
               : secondAskWithheld
                 ? `An admin settled a booking-change review as money the member owes the club, and the reviews for that change now total ${formatCents(derivedTotalCents, format)}. A Xero supplementary invoice for the change was already on its way, or may already be in Xero, so it could not be raised to include this. It may have gone out at the earlier, smaller figure, or it may have come back to the queue and been raised since - this record cannot tell which. If the member is paying by internet banking that invoice is the ask, so any shortfall is money the club has not asked for; if they are paying by card the card request is correct and it is the Xero invoice that would be short.${secondAskSentence}`
                 : `An admin settled a booking-change review as money the member owes the club, and the reviews for that change now total ${formatCents(derivedTotalCents, format)}. The Xero supplementary invoice for the change had already been sent, so it bills the earlier, smaller figure and could not be raised. If the member is paying by internet banking that invoice is the ask, so this is money the club has not asked for; if they are paying by card the card request is correct and it is the Xero invoice that is short.${secondAskSentence}`),

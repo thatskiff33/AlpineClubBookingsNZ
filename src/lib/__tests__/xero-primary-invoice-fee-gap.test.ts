@@ -436,7 +436,7 @@ describe("the primary invoice's change-fee gap (#3955 X4)", () => {
       expect.objectContaining({ kind: "UNDERBILLED", bookingId: "booking_1", xeroInvoiceId: "inv_1", gapCents: 6_500 }),
     );
 
-    for (const outcome of ["none", "short-sent", "short-in-flight"]) {
+    for (const outcome of ["none", "short-sent", "short-in-flight", "officer-marked"]) {
       mocks.logger.error.mockClear();
       mocks.enqueue.mockResolvedValueOnce({ queueOperationId: null, outcome });
       await queuePrimaryInvoiceWorthGap({
@@ -817,7 +817,7 @@ describe("the primary invoice's worth gap (#3980)", () => {
       });
     };
 
-    it.each(["short-in-flight", "short-sent"])("MUTATION: %s with no invoice for this gap is the treasurer's task, for the gap", async (outcome) => {
+    it.each(["short-in-flight", "short-sent", "officer-marked"])("MUTATION: %s with no invoice for this gap is the treasurer's task, for the gap", async (outcome) => {
       mocks.enqueue.mockResolvedValue({ queueOperationId: "op_other", outcome });
       await expect(run()).resolves.toMatchObject({ gapCents: 8_000, queueOperationId: null, alreadyQueued: false, reviewOperationId: "op_review" });
       expect(mocks.review).toHaveBeenCalledExactlyOnceWith(

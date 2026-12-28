@@ -6112,6 +6112,24 @@ describe("releaseXeroSupplementaryInvoiceForCapturedPaymentIntent (#3641)", () =
     expect(result.outcome).toBe("alerted");
   });
 
+  it.each([
+    ["non-replayable", { replayable: false }],
+    ["resolved", { manuallyResolvedAt: new Date("2026-06-20T00:00:00.000Z") }],
+  ])("MUTATION ALP-1225: alerts an officer once instead of re-issuing beside an attempt marked %s", async (_label, mark) => {
+    retired = [retiredOperation()];
+    otherAttempts = [attempt({ status: "FAILED", ...mark })];
+
+    const result = await releaseXeroSupplementaryInvoiceForCapturedPaymentIntent("pi_late");
+
+    expect(reviveCalls()).toEqual([]);
+    expect(capturedStamps().map((args) => args.where.id)).toEqual(["op_retired"]);
+    expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledTimes(1);
+    expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ errorType: "SUPPLEMENTARY_INVOICE_NOT_ISSUED_ON_CAPTURE", errorMessage: expect.stringMatching(/an officer marked an earlier invoice .*Look in Xero first/) }),
+    );
+    expect(result.outcome).toBe("alerted");
+  });
+
   it("ALP-1125: another attempt that is over does not stand in the way of the revival", async () => {
     retired = [retiredOperation()];
     otherAttempts = [attempt({ status: "CANCELLED" })];
@@ -6931,6 +6949,7 @@ describe("enqueueXeroSecondSupplementaryInvoiceOperation: the second ask (#3193)
       bookingModificationId: "mod_1",
       reviewTaskId,
       shareCents,
+      settledTotalCents: 28000,
     });
 
   it("queues one invoice anchored on the review task, for the share alone", async () => {
@@ -7149,16 +7168,15 @@ describe("enqueueXeroSecondSupplementaryInvoiceOperation: the second ask (#3193)
     ).resolves.toMatchObject({ outcome: "short-sent" });
   });
 
-  it("takes the advisory lock on the TASK, so two edits never contend", async () => {
+  it("takes the TASK's key and its change's, sorted, so a mark on either waits and two edits never contend", async () => {
     theChangesInvoiceHasGoneOut();
     await secondAsk(3000);
 
-    expect(mocks.executeRaw).toHaveBeenCalledTimes(1);
-    const [, ...values] = mocks.executeRaw.mock.calls[0] as [
-      TemplateStringsArray,
-      ...unknown[],
-    ];
-    expect(values).toEqual(["xero-supplementary-invoice", "task_2"]);
+    const keys = mocks.executeRaw.mock.calls.map((call) => (call as [TemplateStringsArray, ...unknown[]]).slice(1));
+    expect(keys).toEqual([
+      ["xero-supplementary-invoice", "mod_1"],
+      ["xero-supplementary-invoice", "task_2"],
+    ]);
   });
 
   /**
@@ -7217,6 +7235,7 @@ describe("enqueueXeroSecondSupplementaryInvoiceOperation: the second ask (#3193)
       await recordShortEditReviewChargeInvoice({
         format: CLUB_FORMAT_TEST,
         outcome: queued.outcome,
+        invoiceIsTheAsk: true,
         bookingId: "booking_1",
         bookingModificationId: "mod_1",
         reviewTaskId,
@@ -7433,6 +7452,7 @@ describe("enqueueXeroSecondSupplementaryInvoiceOperation: the second ask (#3193)
     await recordShortEditReviewChargeInvoice({
       format: CLUB_FORMAT_TEST,
       outcome: queued.outcome,
+      invoiceIsTheAsk: true,
       bookingId: "booking_1",
       bookingModificationId: "mod_1",
       reviewTaskId: "task_2",
@@ -7469,6 +7489,7 @@ describe("enqueueXeroSecondSupplementaryInvoiceOperation: the second ask (#3193)
     await recordShortEditReviewChargeInvoice({
       format: CLUB_FORMAT_TEST,
       outcome: "short-in-flight",
+      invoiceIsTheAsk: true,
       bookingId: "booking_1",
       bookingModificationId: "mod_1",
       reviewTaskId: "task_2",
@@ -7745,12 +7766,12 @@ describe("enqueueXeroSupplementaryInvoiceOperation: what already bills the chang
   it.each([
     ["was reset as stale", { lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, completedAt: SENT_AT }],
     ["ran for 14 minutes", { lastErrorCode: "TIMEOUT", completedAt: new Date(SENT_AT.getTime() + 14 * 60_000) }],
-    ["was resolved by hand since", { lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, completedAt: SENT_AT, manuallyResolvedAt: SENT_AT }],
-  ])("MUTATION: nothing is queued beside a send that got no answer and %s", async (_which, over) => {
+    ["was resolved by hand since", { lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, completedAt: SENT_AT, manuallyResolvedAt: SENT_AT }, "officer-marked"],
+  ])("MUTATION: nothing is queued beside a send that got no answer and %s", async (_which, over, outcome = "short-in-flight") => {
     const stamp = { claimStartedAt: SENT_AT.toISOString(), sentAt: SENT_AT.toISOString(), firstSentAt: SENT_AT.toISOString(), earlierSendUnanswered: false, key: "k", cents: 9000, billedChangeIds: ["mod_1"] };
     for (const requestPayload of [{ invoices: [{}], createSending: stamp }, { invoices: [{}] }]) {
       stageAttempts(attemptRow("op_slow", { status: "FAILED", startedAt: SENT_AT, requestPayload, ...over }));
-      await expect(ask("mod_1", 12000)).resolves.toMatchObject({ queueOperationId: null, outcome: "short-in-flight", message: expect.stringContaining("op_slow") });
+      await expect(ask("mod_1", 12000)).resolves.toMatchObject({ queueOperationId: null, outcome, message: expect.stringContaining("op_slow") });
     }
     expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
   });

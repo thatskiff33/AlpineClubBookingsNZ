@@ -297,6 +297,11 @@ export function restatableSupplementaryInvoiceOperationsWhere({
  *     (by the outbox or an officer's retry), it bills other changes too, or
  *     (ALP-1125) Xero never answered its send. None of these is known to be in
  *     Xero, and a queued row may still come back.
+ *   * `officer-marked` - an officer marked an earlier attempt for this change, so
+ *     that part is theirs (ALP-1225). Nothing was queued, and the change is never
+ *     billed at its full total again. A settled share may still go on an invoice
+ *     of its own, where everything billed or marked before it adds up exactly
+ *     (`xero-supplementary-invoice-officer-marks.ts`).
  *   * `none` - no supplementary invoice is involved at all: nothing positive to
  *     bill, or the booking has no primary Xero invoice to supplement. Not a
  *     shortfall, and not a success either.
@@ -339,6 +344,7 @@ export type XeroSupplementaryInvoiceEnqueueOutcome =
   | "covers-total"
   | "short-sent"
   | "short-in-flight"
+  | "officer-marked"
   | "none";
 
 /**

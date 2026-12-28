@@ -320,7 +320,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-126` | An invoice correction refunds nothing, except against a stored-figure receipt |
 | `INV-PAY-111` | A refund note's own operation completes only with its payment or skip |
 | `INV-PAY-070` | Xero leg bills the total on one invoice per edit, anchor-locked |
-| `INV-PAY-063` | Recorded shortfalls are billed on a second invoice; sent invoices only |
+| `INV-PAY-063` | Recorded shortfalls are billed on a second invoice; sent or officer-marked only |
 | `INV-PAY-071` | Both shortfall endings audited with opposite instructions; repair reads settled shares |
 | `INV-PAY-064` | Recovery replays close debt only when the ask exists; edit-time answer |
 | `INV-PAY-072` | Repair pass dates the primary invoice from operation history; unrequested shares traced |

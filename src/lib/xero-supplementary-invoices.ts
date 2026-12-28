@@ -301,7 +301,7 @@ export async function createXeroSupplementaryInvoice(params: {
        * policy is not a hard-coded string (`INV-CONFIG-001`).
        */
       description: shortfallReviewTaskId
-        ? `Further amount for a booking change (Booking ${storedShortBookingId(bookingId)}). The invoice for this change had already been sent when this part of it was finalised, so this covers the remainder rather than replacing it.`
+        ? `Further amount for a booking change (Booking ${storedShortBookingId(bookingId)}). This part of the change was finalised separately, so it has an invoice of its own. It does not replace any other invoice for this change.`
         : `Booking modification - price adjustment (Booking ${storedShortBookingId(bookingId)})`,
       quantity: 1,
       unitAmount: priceDiffCents / 100,
