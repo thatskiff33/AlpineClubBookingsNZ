@@ -9040,10 +9040,11 @@ the pending receipt and the duplicate are then looked for by, so one that commit
 meanwhile cannot come between them. It can move the app's receipt itself, and it
 never moves a used-up receipt off its old contact, so a receipt is found by its
 saved contact or by the contact now linked to its member. The way out is a
-refresh: the approval is then judged on the new contact. Rejecting needs none. A re-link or merge of members in the app changes only the member's
-contact, so it cannot make the two differ.
+refresh: the approval is then judged on the new contact. Rejecting needs none. A
+re-link or merge of members in the app writes neither contact, so it cannot make
+the two differ.
 
-The earlier grants have the same gap. What was deducted from a grant's own
+The earlier grants have the merge's gap too. What was deducted from a grant's own
 credit is found by the grant's member, and a grant that a deduction on the
 document names stays in the reading after the contact is re-linked, so its
 member's key may not be held. A merge that takes that member away leaves their
@@ -9056,11 +9057,14 @@ away (`earlierOwnMoneyGrantsByDocument`). So does any other new grant, or new
 credit row of those members, which costs one more read. Both reads give up
 after three attempts, and the officer is asked to try again.
 
-The loader's other reads need no second look. The document's deductions, its
-marks and its possible receipt duplicates are found by document. A receipt
-still being recorded is found through the contact's member, but a merge leaves
-the merged-away member's contact linked to nobody, so the reading is the one
-after the merge.
+The loader's other reads need no second look. The document's deductions and its
+marks are found by document. A receipt's possible duplicate is also found through
+the receipt's member, whose lot a merge can move. A conversion needs that only for
+the credited member's own receipt, and a merge of that member needs the key the
+approval holds; the finance page shows it at the next load. A receipt still
+being recorded is found through the contact's member, but a merge leaves the
+merged-away member's contact linked to nobody, so the reading is the one after
+the merge.
 
 Every reader of the backing gets both merge checks: conversions, marks and named
 deductions, each at request and approval, the finance page, and the adjustment

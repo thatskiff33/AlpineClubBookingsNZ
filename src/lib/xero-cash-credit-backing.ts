@@ -378,7 +378,8 @@ export async function loadXeroCashCreditBacking(
     const sameHolders = JSON.stringify(holdersBefore) === JSON.stringify(holdersAfter);
     return sameHolders && sliceStamp(before) === sliceStamp(after) ? { slices: after, lots } : null;
   });
-  // The deductions, marks, documents and receipt duplicates below are found by document, never by member.
+  // The deductions, marks and documents below are found by document, never by member. A receipt duplicate is also found by
+  // the receipt's member; the one a conversion turns on is the credited member's, whose key keeps a merge out.
   const [deductions, marks, documents] = await Promise.all([
     db.memberCredit.groupBy({
       by: ["xeroCashCreditId"],
