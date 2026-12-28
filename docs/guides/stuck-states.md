@@ -800,6 +800,12 @@ tried it, in case an earlier try is still going through. The app then says the t
 for example "The app will send $30.00 to the card at 2:35 pm." Until the first try, the
 card refund is under **Waiting to be sent after an answer**.
 
+If Stripe reports the old whole refund only after the split refund has been paid,
+officers get one warning that the member may have been paid back twice. It names
+the card refund row and Stripe refund IDs. Check them against the booking and
+agree how to recover any overpayment before paying anything else. The app sends
+no further refund; a failed warning is retried by the payments alert sweep.
+
 The row stays on the list, and the app says why, when:
 
 - the app cannot send it safely, for the same reasons that

@@ -119,7 +119,7 @@ async function fixture(sendRest = true) {
     found = new Date();
     clock(0);
     restoreBudget = raiseRaceTransactionBudget(db);
-    vi.spyOn(email, "sendAdminPaymentFailureAlert").mockResolvedValue({ deliveryAllowed: true, recipients: 1, sent: 1, queuedForRetry: 0, notDelivered: 0 });
+    vi.spyOn(email, "sendAdminPaymentFailureAlert").mockResolvedValue({ deliveryAllowed: true, recipients: 1, sent: 1, queuedForRetry: 0, notDelivered: 0, failedBeforeLogged: 0 });
   });
   afterEach(() => {
     restoreBudget();
@@ -163,6 +163,38 @@ async function fixture(sendRest = true) {
     made.refunds.push(made.whole);
     await made.deliver();
     expect(email.sendAdminPaymentFailureAlert).toHaveBeenCalledTimes(1);
+    expect(made.asked).toEqual([REST]);
+  });
+
+  it("still warns when another recorder already counted the whole, so this webhook has no new refund delta", async () => {
+    const made = await fixture();
+    made.refunds.push(made.whole);
+    const transactions = await import("@/lib/payment-transactions");
+    await transactions.recordStripeRefundsAgainstTransaction({ paymentId: made.paymentId, paymentTransactionId: made.charge.id, refunds: made.refunds });
+    vi.mocked(email.sendAdminPaymentFailureAlert).mockClear();
+    await made.deliver();
+    expect(email.sendAdminPaymentFailureAlert).toHaveBeenCalledTimes(1);
+    expect(made.asked).toEqual([REST]);
+  });
+
+  it("keeps a failed warning for the real alert sweep, which sends it once without another webhook", async () => {
+    const made = await fixture();
+    const send = vi.mocked(email.sendAdminPaymentFailureAlert);
+    send.mockClear();
+    send.mockRejectedValueOnce(new Error("Mail transport unavailable"));
+    made.refunds.push(made.whole);
+    const event = await made.deliver();
+    const owed = () => db.alertCooldown.count({ where: {
+      key: { startsWith: "once-ever-owed:" }, replayAlert: { path: ["alert", "bookingId"], equals: made.id },
+    } });
+    expect(await owed()).toBe(1);
+    const { sweepOnceEverAlerts } = await import("@/lib/admin-alert-once-sweep");
+    expect(await sweepOnceEverAlerts()).toMatchObject({ resent: 1, failed: 0 });
+    expect(await owed()).toBe(0);
+    expect(send).toHaveBeenCalledTimes(2);
+    await webhook.processStripeWebhookEvent(event);
+    await made.deliver();
+    expect(send).toHaveBeenCalledTimes(2);
     expect(made.asked).toEqual([REST]);
   });
 

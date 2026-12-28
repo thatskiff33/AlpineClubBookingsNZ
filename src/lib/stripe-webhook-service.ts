@@ -14,6 +14,7 @@ import { releaseXeroSupplementaryInvoiceForCapturedPaymentIntent } from "@/lib/x
 import { queueRecordedCardRefundNotes, RecordedCardRefundNoteEnqueueError } from "@/lib/recorded-card-refund-notes";
 import { settleListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
 import { sendDashboardRefundMatchedAlerts } from "@/lib/dashboard-refund-match-alert";
+import { alertLateWholeCardRefunds } from "@/lib/card-refund-late-whole-alert";
 import { isLateCaptureRefundedBookingStatus } from "@/lib/additional-payment-chase";
 import { reportWebhookError } from "@/lib/observability-bridge";
 import {
@@ -206,7 +207,7 @@ export async function processStripeWebhookEvent(
         break;
 
       case "charge.refunded":
-        await handleChargeRefunded(event.data.object as Stripe.Charge);
+        await handleChargeRefunded(event.data.object as Stripe.Charge, format);
         break;
 
       case "refund.failed": // #4104 (`INV-PAY-128`): a refund Stripe accepted and failed later is owed again.
@@ -981,7 +982,7 @@ async function handleSetupIntentCanceled(
 /**
  * Handle charge refund events (from Stripe dashboard or API refunds).
  */
-async function handleChargeRefunded(charge: Stripe.Charge) {
+async function handleChargeRefunded(charge: Stripe.Charge, format: ClubFormat) {
   const paymentIntentId =
     typeof charge.payment_intent === "string"
       ? charge.payment_intent
@@ -1075,8 +1076,9 @@ async function handleChargeRefunded(charge: Stripe.Charge) {
     );
   }
 
-  // #5535: last, so a slow mail provider never holds up the note. Anything that stops short of here leaves it to the payments cron's sweep.
+  // Alerts follow the note, so a slow mail provider never holds it up; stored warnings can also be sent by the payments sweep.
   if (settled) await sendDashboardRefundMatchedAlerts(settled.matchedAnswerIds);
+  await alertLateWholeCardRefunds({ paymentId: refundSync.paymentId, paymentTransactionId: refundSync.transactionId, paymentIntentId, refunds, format });
 }
 
 async function alertPaymentAmountMismatch(

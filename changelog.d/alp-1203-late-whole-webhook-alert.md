@@ -1,0 +1,1 @@
+- Warn officers once when Stripe reports an old whole card refund after an officer's answer split the debt and its pieces were paid. The warning names the refunds to check and is retried if delivery fails.
