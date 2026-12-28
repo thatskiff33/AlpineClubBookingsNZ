@@ -12,6 +12,7 @@ import {
   postBookingCreate,
 } from "./helpers/booking-create-client-ip";
 import { E2E_ADMIN, NOMINATOR_TWO, WAITLISTER } from "./helpers/fixtures";
+import { readSavedBooking } from "./helpers/saved-booking";
 import { stayWindow } from "./helpers/stay-dates";
 import { overrideModules, type ModuleSettings } from "./helpers/modules";
 import { clearMailbox, waitForEmail } from "./helpers/mailpit";
@@ -150,7 +151,8 @@ async function createdBookingFromResponse(
   res: APIResponse,
 ): Promise<CreatedBooking> {
   expect(res.status(), `POST /api/bookings (${res.status()})`).toBe(201);
-  return (await res.json()) as CreatedBooking;
+  const { id } = (await res.json()) as { id: string };
+  return { id, guests: (await readSavedBooking(id)).guests };
 }
 
 function pendingGuestOf(booking: CreatedBooking) {

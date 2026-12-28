@@ -705,7 +705,7 @@ Prefix `INV-LOCKOUT`.
 | `INV-LOCKOUT-063` | The acknowledgement is a two-button dialog, never a checkbox; `bookings:edit` |
 | `INV-LOCKOUT-064` | A persistent banner lists what was withheld, grouped per template with counts |
 | `INV-LOCKOUT-065` | Two consequences nothing can record are stated in the acknowledgement dialog |
-| `INV-LOCKOUT-066` | A member must never learn the switch exists, render or RSC |
+| `INV-LOCKOUT-066` | A member must never learn the switch exists: render, RSC or reply |
 | `INV-LOCKOUT-067` | The per-action notify prompts are not offered while the switch is on |
 | `INV-LOCKOUT-068` | The silenced path sends no `notifyMember` flag, never `false` |
 | `INV-LOCKOUT-040` | Creation is today-or-future except admin retroactive creates within 365 days |

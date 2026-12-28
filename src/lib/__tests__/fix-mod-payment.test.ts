@@ -2,7 +2,7 @@
  * Tests for Issue 2 fix: modification payment collection for price increases.
  *
  * Covers:
- * - modify-dates: price increase creates additional PaymentIntent, returns clientSecret
+ * - modify-dates: price increase creates additional PaymentIntent
  * - modify-dates: price decrease still processes refund (no regression)
  * - add-guests: price increase creates additional PaymentIntent, returns clientSecret
  * - stripe webhook: payment_intent.succeeded for additional PI updates payment record
@@ -800,7 +800,7 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
 
   // #3954 round 9: the door withholds the secret of an ask a reduction retired
   // before it was offered; its email must not name that ask as due either.
-  it("MUTATION (round 9): an increase whose ask a reduction retired is not named as due, and offers no secret", async () => {
+  it("MUTATION (round 9): an increase whose ask a reduction retired is not named as due", async () => {
     const tx = makeTx(makeBooking());
     mockedAuth.mockResolvedValue(makeSession() as any);
     mockTransaction.mockImplementation((fn: any) => fn(tx));
@@ -820,7 +820,7 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
 
     expect(res.status).toBe(200);
     expect(mockedCreatePaymentIntent).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 5000 }));
-    expect(data.additionalPaymentClientSecret).toBeNull();
+    expect(data).not.toHaveProperty("additionalPaymentClientSecret");
     const { sendBookingModifiedEmail } = await import("@/lib/email");
     expect(sendBookingModifiedEmail).toHaveBeenCalledWith(
       expect.objectContaining({ additionalAmountCents: 0, additionalPaymentMethod: undefined }),
@@ -847,7 +847,7 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
     const data = await res.json();
 
     expect(res.status).toBe(200);
-    expect(data.additionalPaymentClientSecret).toBeNull();
+    expect(data).not.toHaveProperty("additionalPaymentClientSecret");
     const { sendBookingModifiedEmail } = await import("@/lib/email");
     expect(sendBookingModifiedEmail).toHaveBeenCalledWith(
       expect.objectContaining({ additionalAmountCents: 5000, additionalPaymentMethod: "STRIPE" }),
@@ -920,7 +920,6 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
       // The edit re-issued $30 of the $50 ask, which R2 netted off before this door minted it.
       expect(data.additionalAmountCents).toBe(3000);
       expect(mockedCreatePaymentIntent).not.toHaveBeenCalled();
-      expect(data.additionalPaymentClientSecret).toBeNull();
       const { sendBookingModifiedEmail } = await import("@/lib/email");
       expect(sendBookingModifiedEmail).toHaveBeenCalledWith(
         expect.objectContaining({ additionalAmountCents: 0, additionalPaymentMethod: undefined }),
@@ -932,7 +931,7 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
     }
   });
 
-  it("creates additional PaymentIntent and returns clientSecret when price increases", async () => {
+  it("creates additional PaymentIntent, its secret left for the payment page, when price increases", async () => {
     const booking = makeBooking();
     const tx = makeTx(booking);
     mockedAuth.mockResolvedValue(makeSession() as any);
@@ -959,7 +958,7 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
 
     expect(res.status).toBe(200);
     expect(data.additionalAmountCents).toBe(5000);
-    expect(data.additionalPaymentClientSecret).toBe("pi_additional_secret_xxx");
+    expect(data).not.toHaveProperty("additionalPaymentClientSecret");
 
     // Verify PaymentIntent was created with correct amount
     expect(mockedCreatePaymentIntent).toHaveBeenCalledWith(
@@ -1139,7 +1138,7 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
     expect(res.status).toBe(200);
     // +$50 price and the $10 fee: the figure, not merely "some intent".
     expect(data.additionalAmountCents).toBe(6000);
-    expect(data.additionalPaymentClientSecret).toBe("zero_extra_secret");
+    expect(data).not.toHaveProperty("additionalPaymentClientSecret");
     // No original intent or customer to reuse: a fresh customer, a fresh intent.
     expect(mockedFindOrCreateCustomer).toHaveBeenCalled();
     expect(mockedCreatePaymentIntent).toHaveBeenCalledWith(
@@ -1198,7 +1197,6 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
     expect(res.status).toBe(200);
     expect(data.refundAmountCents).toBe(3000);
     expect(data.additionalAmountCents).toBe(0);
-    expect(data.additionalPaymentClientSecret).toBeNull();
 
     // Refund was processed
     expect(mockRefundPaymentTransactions).toHaveBeenCalledWith(
@@ -1406,7 +1404,6 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
 
     expect(res.status).toBe(200);
     expect(data.refundAmountCents).toBe(3000);
-    expect(data.additionalPaymentClientSecret).toBeNull();
     expect(mockRefundPaymentTransactions).not.toHaveBeenCalled();
     expect(mockedCreatePaymentIntent).not.toHaveBeenCalled();
     // #3827 (D-3813-6, `INV-PAY-117`): the treasurer is asked to send the
@@ -1489,7 +1486,6 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
     expect(res.status).toBe(200);
     // No additional payment for PENDING bookings - original payment not taken yet
     expect(data.additionalAmountCents).toBe(0);
-    expect(data.additionalPaymentClientSecret).toBeNull();
     expect(mockedCreatePaymentIntent).not.toHaveBeenCalled();
   });
 
@@ -1530,7 +1526,6 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
 
     expect(res.status).toBe(200);
     expect(data.additionalAmountCents).toBe(5000);
-    expect(data.additionalPaymentClientSecret).toBeNull();
     expect(mockedCreatePaymentIntent).not.toHaveBeenCalled();
 
     await Promise.resolve();

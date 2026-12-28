@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
 import { auth } from "@/lib/auth";
 import { requireActiveSessionUser } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
@@ -11,7 +11,6 @@ import {
 import { lodgeNullTolerantScope } from "@/lib/lodges";
 import { bookingRoomsQuerySchema } from "@/lib/booking-stay-check-query";
 import { LODGE_ROOMS_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
-import { connectionJson } from "@/lib/mcp-connection-request";
 
 /** Also the AI app action `list_lodge_rooms` (ALP-794). */
 export async function GET(request: NextRequest) {

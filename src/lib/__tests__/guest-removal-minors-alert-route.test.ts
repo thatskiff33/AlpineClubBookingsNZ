@@ -4,6 +4,10 @@ import { NO_ADDITIONAL_ASK } from "@/lib/additional-payment-ask";
 import { NextRequest } from "next/server";
 import { AdminReviewStatus, BookingStatus } from "@prisma/client";
 import { ADULT_SUPERVISION_REVIEW_REASON } from "@/lib/booking-review";
+import {
+  expectNoOfficerOnlyFields,
+  OFFICER_ONLY_BOOKING_VALUES,
+} from "@/lib/__tests__/support/officer-only-booking-fields";
 
 // F27 / #1372 — call-site integration. Drives the REAL DELETE route through the
 // REAL removeBookingGuestInTransaction so the guest composition (does an adult
@@ -868,5 +872,27 @@ describe("DELETE guest removal answers for the saved removal, not for its notice
       { err: expect.any(Error), bookingId: "b1", guestId: "g-member" },
       "Failed to dispatch a member-guest withdrawal notification",
     );
+  });
+});
+
+describe("DELETE guest removal reply (INV-LOCKOUT-066)", () => {
+  it("names the saved booking and carries no officer-only field", async () => {
+    const tx = buildTx([ADULT, CHILD], OFFICER_ONLY_BOOKING_VALUES);
+    const written = tx.booking.update.getMockImplementation()!;
+    tx.booking.update.mockImplementation(async (args) => ({
+      ...OFFICER_ONLY_BOOKING_VALUES,
+      ...(await written(args)),
+    }));
+    mocks.transaction.mockImplementation((cb: (client: unknown) => unknown) => cb(tx));
+
+    const res = await DELETE(makeRequest(), {
+      params: Promise.resolve({ id: "b1", guestId: "g-child" }),
+    });
+
+    expect(res.status).toBe(200);
+    const reply = await res.json();
+    expect(reply.booking).toEqual({ id: "b1", status: expect.any(String) });
+    expect(reply.priceDiffCents).toEqual(expect.any(Number));
+    expectNoOfficerOnlyFields(reply);
   });
 });

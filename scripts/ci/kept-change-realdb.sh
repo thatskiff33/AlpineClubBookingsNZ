@@ -79,6 +79,8 @@ files=(
   src/lib/__tests__/xero-cash-credit-spend-race.realdb.test.ts
   # #5204: two approvals converting one overpayment, capped under its document key.
   src/lib/__tests__/xero-cash-credit-conversion-race.realdb.test.ts
+  # ALP-1212: a member merge committing while the holders of one overpayment's credit are read.
+  src/lib/__tests__/xero-cash-credit-holder-merge-race.realdb.test.ts
   src/lib/__tests__/xero-cash-credit-own-money-grant.realdb.test.ts
   # #5682: the queue's deduct advice cleared by a deduction or by an approved mark, and their races.
   src/lib/__tests__/xero-cash-credit-duplicate-warnings.realdb.test.ts

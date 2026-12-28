@@ -5,7 +5,9 @@ import {
   MEMBER_BOOKING_CHANGE_REQUEST_COLUMNS,
   MEMBER_BOOKING_CHANGE_REQUEST_EXCLUDED_COLUMNS,
   memberBookingChangeRequestSelect,
+  projectMemberBookingChangeRequest,
 } from "@/lib/booking-change-request-member-view";
+import { BOOKING_CHANGE_REQUEST_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
 
 /**
  * #2562 — the census behind the member-reachable `BookingChangeRequest` read.
@@ -66,4 +68,17 @@ describe("member BookingChangeRequest column manifest", () => {
       ),
     ).toBe(true);
   });
+});
+
+/*
+  The AI app shape is complete over these columns by type. What it keeps inside the
+  stored `requestedChanges` is not a column, so that part is compared here.
+*/
+it("sends an AI app the same parts of what was asked as the website", () => {
+  const sent = projectMemberBookingChangeRequest({ requestedChanges: { requested: {} } }) as {
+    requestedChanges: { requested: object };
+  };
+  const shape = BOOKING_CHANGE_REQUEST_CONNECTION_SHAPE as typeof sent;
+  expect(Object.keys(shape.requestedChanges)).toEqual(Object.keys(sent.requestedChanges));
+  expect(Object.keys(shape.requestedChanges.requested).sort()).toEqual(Object.keys(sent.requestedChanges.requested).sort());
 });

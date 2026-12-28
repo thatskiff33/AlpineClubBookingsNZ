@@ -325,6 +325,7 @@ const CONSTRUCTOR_EXEMPT: Readonly<Record<string, string>> = {
     "rehearsal against a scratch database with the OLD generated client; reads " +
     "take:1 per model only to prove the columns resolve, and records counts",
   "e2e/helpers/rate-limit-counter.ts": "E2E harness against the test database",
+  "e2e/helpers/saved-booking.ts": "E2E harness against the test database",
   "e2e/helpers/setup-state.ts": "E2E harness against the test database",
   "e2e/setup/enable-e2e-modules.ts": "E2E harness against the test database",
   "e2e/setup/relativize-seasons.ts": "E2E harness against the test database",

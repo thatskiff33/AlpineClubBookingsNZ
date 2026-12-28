@@ -82,8 +82,8 @@ beforeEach(() => {
   h.auth.mockResolvedValue({ user: { id: "u1" } });
   h.requireActiveSessionUser.mockResolvedValue(null);
   h.authorizationRole.mockReturnValue("USER");
-  h.modifyBookingBatch.mockResolvedValue({ ok: "batch" });
-  h.adminShiftBookingDates.mockResolvedValue({ ok: "shift" });
+  h.modifyBookingBatch.mockResolvedValue({ ok: "batch", booking: { id: "b1", status: "PAID" } });
+  h.adminShiftBookingDates.mockResolvedValue({ ok: "shift", booking: { id: "b1", status: "PAID" } });
 });
 afterEach(() => {
   vi.restoreAllMocks();

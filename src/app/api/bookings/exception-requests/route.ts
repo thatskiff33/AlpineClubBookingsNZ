@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
+import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
+import { createdExceptionRequestReply } from "@/lib/member-booking-reply";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { auth } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
@@ -25,7 +26,7 @@ import {
   CREATED_EXCEPTION_REQUEST_CONNECTION_SHAPE,
   MEMBER_EXCEPTION_REQUEST_LIST_CONNECTION_SHAPE,
 } from "@/lib/connection-shapes-bookings";
-import { arrivesAsMcpConnection, connectionJson } from "@/lib/mcp-connection-request";
+import { arrivesAsMcpConnection } from "@/lib/mcp-connection-request";
 
 /*
  * The member's booking-policy exception requests. Also the AI app actions
@@ -158,7 +159,7 @@ export async function POST(req: NextRequest) {
       ),
     );
 
-    return connectionJson(req, created, CREATED_EXCEPTION_REQUEST_CONNECTION_SHAPE, { status: 201 });
+    return connectionJson(req, createdExceptionRequestReply(created), CREATED_EXCEPTION_REQUEST_CONNECTION_SHAPE, { status: 201 });
   } catch (error) {
     // #3770: a collapsed member-guest refusal owes the add paths' throttle unit,
     // audit row and timing floor; no boundary hook here, so it charges on exit.

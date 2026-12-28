@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { auth } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
@@ -8,7 +8,6 @@ import { cancelModificationExceptionRequest } from "@/lib/booking-exception-requ
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { exceptionRequestWithdrawSchema } from "@/lib/booking-exception-request-schemas";
 import { WITHDRAWN_EXCEPTION_REQUEST_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
-import { connectionJson } from "@/lib/mcp-connection-request";
 
 /**
  * Withdraw the member's own exception request on a booking. Also the AI app

@@ -30,7 +30,7 @@ const mocks = vi.hoisted(() => ({
   memberFindUnique: vi.fn(),
   setLodgeMaintenanceTokenActive: vi.fn(async () => true),
   sendAdminIssueReportAlert: vi.fn(async () => undefined),
-  modifyBookingWithLinkedMoveSupport: vi.fn(async () => ({ ok: true })),
+  modifyBookingWithLinkedMoveSupport: vi.fn(async () => ({ booking: { id: "bk1", status: "PAID" } })),
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
