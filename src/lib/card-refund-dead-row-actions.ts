@@ -8,12 +8,8 @@ import { answeredRowDueAt } from "@/lib/card-refund-answer-plan";
 import {
   DeadCardRefundActionError,
   deadCardRefundStillOwed,
-  deadRowSettleHint,
-  foreignRefundsSizingSupersededRow,
   laterStripeRefundsCovering,
-  tryCardAgainRefusal,
-  paidAnotherWayRefusal,
-  unadoptedOwnStripeRefunds,
+  rearmRefusal,
   type DeadCardRefundOperation,
   type DeadCardRefundPayment,
   type LaterStripeRefund,
@@ -255,7 +251,6 @@ export async function rearmDeadCardRefundRow(
 ): Promise<TryCardAgainResult> {
   const { read } = input;
   const { operation, payment, booking } = await lockDeadCardRefundRow(tx, input.operationId, REFUSALS);
-  const owed = deadCardRefundStillOwed(payment, operation.id);
   // Review S1: a superseded intent's charge, read under the Payment row its refund writers take: its runner sizes
   // one request on it, and "Paid another way" closes it only while it holds exactly what the row owes.
   const charge =
@@ -265,7 +260,6 @@ export async function rearmDeadCardRefundRow(
           select: { paymentId: true, amountCents: true, refundedAmountCents: true },
         })
       : null;
-  const rowWithCharge = { ...operation, paymentTransaction: charge };
   // Case 3 reads the charge. The other two refusals do not, so an ordinary re-arm takes no extra read.
   const charges =
     cardRefundFailedLaterRefundId(operation.idempotencyKey) === null
@@ -275,35 +269,12 @@ export async function rearmDeadCardRefundRow(
           select: { id: true, amountCents: true, refundedAmountCents: true },
           orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
         });
-  const bankCloseRefusal = paidAnotherWayRefusal(payment, operation, owed, charges);
-  const refusal = tryCardAgainRefusal(payment, rowWithCharge, owed, bankCloseRefusal);
-  if (refusal) throw new DeadCardRefundActionError(refusal, 409);
   // Review F4: Stripe was read for the charges of the plan read then; a plan moved since is not the one checked.
   if (read !== null && JSON.stringify(read.allocationPlan ?? null) !== JSON.stringify(operation.allocationPlan ?? null)) {
     throw new DeadCardRefundActionError(CHANGED_WHILE_SETTLING, 409);
   }
-  // Review R1: a plan-less superseded row's ledger sizing is trusted only while every refund the owed figure gives
-  // it is one its own request made.
-  const foreign = foreignRefundsSizingSupersededRow(payment, operation, read?.listed ?? []);
-  if (foreign.length > 0) {
-    throw new DeadCardRefundActionError(
-      `This refund's card charge was part refunded by another refund (${foreign.join(", ")}), and if that refund failed later the app would owe it twice, so the card cannot be tried again. ${deadRowSettleHint(rowWithCharge, owed, bankCloseRefusal)}`,
-      409,
-    );
-  }
-  const unadopted = unadoptedOwnStripeRefunds(payment, operation, read?.listed ?? []);
-  if (unadopted.length > 0) {
-    throw new DeadCardRefundActionError(
-      `Stripe holds a refund made by this booking's same kind of refund (${unadopted.join(", ")}) that the app cannot match to what is owed, so a new request could pay the member twice and the card cannot be tried again. Check it in the Stripe dashboard, and settle anything still owed with Paid another way.`,
-      409,
-    );
-  }
-  if (owed.owedCents !== input.expectedOwedCents) {
-    throw new DeadCardRefundActionError(
-      "What is still owed on this card refund changed since you opened it. The list has been refreshed: check the amount and try again.",
-      409,
-    );
-  }
+  const refusal = rearmRefusal(payment, { ...operation, paymentTransaction: charge }, { charges, listed: read?.listed ?? [], expectedOwedCents: input.expectedOwedCents });
+  if (refusal !== null) throw new DeadCardRefundActionError(refusal, 409);
 
   const sendAt = answeredRowDueAt(operation, parseRefundAllocationPlan(operation.allocationPlan), new Date());
   const claimed = await tx.paymentRecoveryOperation.updateMany({
@@ -330,7 +301,7 @@ export async function rearmDeadCardRefundRow(
         bookingId: operation.bookingId,
         paymentId: payment.id,
         operationType: operation.type,
-        owedCents: owed.owedCents,
+        owedCents: input.expectedOwedCents,
         previousAttempts: operation.attempts,
         previousStatus: operation.status,
         previousLastError: operation.lastError?.slice(0, 500) ?? null,
@@ -339,7 +310,7 @@ export async function rearmDeadCardRefundRow(
     },
     tx,
   );
-  return { operationId: operation.id, bookingId: operation.bookingId, paymentId: payment.id, owedCents: owed.owedCents, sendAt };
+  return { operationId: operation.id, bookingId: operation.bookingId, paymentId: payment.id, owedCents: input.expectedOwedCents, sendAt };
 }
 
 /**

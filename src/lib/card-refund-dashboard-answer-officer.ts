@@ -44,9 +44,9 @@ import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
 import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
 import { sendDashboardRefundMatchedAlerts } from "@/lib/dashboard-refund-match-alert";
 import logger from "@/lib/logger";
-import { isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { markPaymentRecoveryOperationFailed } from "@/lib/payment-recovery";
-import { isPaymentRecoveryOperationInFlight, isPaymentRecoveryOperationNotTried } from "@/lib/payment-recovery-constants";
+import { isPaymentRecoveryOperationInFlight, isUntouchedPrePersistedRow } from "@/lib/payment-recovery-constants";
 import { isGroupSettlementRefundRecoveryKey } from "@/lib/payment-recovery-keys";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
@@ -221,7 +221,7 @@ async function oweOpenRowAgain(tx: Prisma.TransactionClient, prior: StoredAnswer
     const moved = await dashboardAnswerDelegate(tx)!.updateMany({ where: { stripeRefundId: answer.stripeRefundId, undoneAt: null, paymentRecoveryOperationId: operation.id }, data: { sliceIndex: at[0] } });
     claimed(moved.count === 1);
   }
-  return isPaymentRecoveryOperationNotTried(operation) ? holdRowAgain(tx, prior, operation, format) : null;
+  return isUntouchedPrePersistedRow(operation) ? holdRowAgain(tx, prior, operation, format) : null;
 }
 
 /** A card refund the app would still send by itself is held again on the refund whose answer let it go, unless the runner had it since it was read. */
@@ -313,7 +313,7 @@ export async function undoDashboardRefundAnswer(input: {
     const prior = live[0];
     if (!prior || prior.id !== input.answerId) throw new DeadCardRefundActionError(NOTHING_TO_UNDO, 409);
     await lockPaymentForRefundedTotal(tx, prior.paymentId);
-    const rows = await tx.paymentRecoveryOperation.findMany({ where: { paymentId: prior.paymentId }, select: UNDONE_ROW_SELECT, orderBy: CARD_REFUND_OPERATION_ORDER_BY });
+    const rows = await tx.paymentRecoveryOperation.findMany({ where: { paymentId: prior.paymentId, ...CARD_REFUND_OPERATION_WHERE }, select: UNDONE_ROW_SELECT, orderBy: CARD_REFUND_OPERATION_ORDER_BY });
     const paid = rows.filter((row) => slicesPaidBy(row.allocationPlan, prior.stripeRefundId).length > 0);
     // The URL's debt is one the refund paid, one its answer put back in the
     // queue, or the one the answer names. An answer recorded on no slice paid
@@ -325,7 +325,7 @@ export async function undoDashboardRefundAnswer(input: {
       throw new DeadCardRefundActionError(NOTHING_TO_UNDO, 409);
     }
     const saidItPaidNoDebt = prior.paymentRecoveryOperationId !== null || (await saidToPayADebtBefore(tx, prior.stripeRefundId));
-    const released = rows.filter((row) => !paid.includes(row) && (row === operation || letGo.has(row.id)));
+    const released = rows.filter((row) => !paid.includes(row) && isAbout(row));
     if ([...paid, ...released].some((row) => row.status === "PROCESSING")) throw new DeadCardRefundActionError(DASHBOARD_REFUND_BEING_SENT, 409);
     // An answer that paid no debt has none to owe again, and the URL's row must be one its charge can still show.
     if (paid.length === 0 && operation.status === "SUCCEEDED") {

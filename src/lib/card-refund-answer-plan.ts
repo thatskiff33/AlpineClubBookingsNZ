@@ -104,14 +104,17 @@ export function answeredRowDueAt(row: { updatedAt: Date }, plan: readonly Refund
   return new Date(Math.max(now.getTime(), row.updatedAt.getTime() + PAYMENT_RECOVERY_STALE_PROCESSING_MS));
 }
 
+/** The payment's live answers once this one is given: any earlier word on the same refund gives way to it. */
+export const answersOnceGiven = <T extends { stripeRefundId: string }>(answers: readonly T[], given: Pick<GivenAnswer, "stripeRefundId" | "debtId">) => [
+  ...answers.filter((answer) => answer.stripeRefundId !== given.stripeRefundId),
+  { stripeRefundId: given.stripeRefundId, answered: true, source: "officer" as const, paymentRecoveryOperationId: given.debtId, sliceIndex: null },
+];
+
 /** What the answer does, over the payment's debts as they stand. `listed` is every refund Stripe lists on the payment's charges. */
 export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed: readonly ListedRefund[]): AnswerPlan | { refusal: AnswerRefusal } {
   const rows = debts.payment.recoveryOperations;
   const refunds = new Map(debts.payment.refunds.map((refund) => [refund.stripeRefundId, refund]));
-  const answers = [
-    ...debts.payment.dashboardRefundAnswers.filter((answer) => answer.stripeRefundId !== given.stripeRefundId),
-    { stripeRefundId: given.stripeRefundId, answered: true, source: "officer" as const, paymentRecoveryOperationId: given.debtId, sliceIndex: null },
-  ];
+  const answers = answersOnceGiven(debts.payment.dashboardRefundAnswers, given);
   const named = given.debtId === null ? undefined : rows.find((row) => row.id === given.debtId);
   if (given.debtId !== null) {
     const refund = refunds.get(given.stripeRefundId);
@@ -140,7 +143,7 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
   const becomes = (id: string, over: Partial<Row>) => {
     now = now.map((row) => (row.id === id ? { ...row, ...over } : row));
   };
-  const listedById = new Map([...listed.map((refund) => [refund.id, refund] as const)]);
+  const listedById = new Map(listed.map((refund) => [refund.id, refund] as const));
   const outcomes: AnsweredRow[] = [];
 
   for (const row of rows) {

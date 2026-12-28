@@ -567,6 +567,24 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       expect(await questions(x)).toMatchObject([{ answered: false }]);
     });
 
+    it("goodwill, undone from another card refund that is queued: that one is not held, for the answer never let it go", async () => {
+      const { paid, provider, a, x } = await heldOnFifty();
+      const other = await owes(paid, "other", 50);
+      await answer(paid, a, x, { paysNone: true });
+      await db.paymentRecoveryOperation.update({ where: { id: other.id }, data: { nextRetryAt: new Date(seconds(600) * 1000) } });
+      await undo(other, x);
+      expect([(await rowOf(other.id)).status, (await rowOf(other.id)).lastError, provider.asked]).toEqual(["PENDING", null, [keyOf(a, OWED)]]);
+    });
+
+    it("a row of the payment that is no card refund is refused", async () => {
+      const { paid, a, x } = await heldOnFifty();
+      stopsAfterCommit();
+      await answer(paid, a, x, { paysNone: true });
+      const { id } = await db.paymentRecoveryOperation.create({ data: { type: "CANCEL_PAYMENT_INTENT", bookingId: paid.id, paymentId: paid.paymentId, paymentIntentId: paid.other.intentId, amountCents: 1, idempotencyKey: `cancel-${paid.id}`, nextRetryAt: new Date(seconds(600) * 1000) } });
+      await expect(undo({ id, cents: 0, charge: paid.other }, x)).rejects.toThrow("no recorded match");
+      expect(await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id }, select: { status: true, lastError: true } })).toEqual({ status: "PENDING", lastError: null });
+    });
+
     it("a superseded payment's refund that kept no plan keeps none again", async () => {
       const paid = await paidByCard();
       const provider = stripe(paid);
@@ -815,6 +833,52 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
     });
   });
 
+  describe("a superseded payment's $80.00, whose own charge gave cents another card refund took", () => {
+    /** The superseded payment was $80.00 in all, and the hand-made refunds were made on it. The edit owes on the payment's other charge. */
+    async function heldOnItsOwnCharge(editCents: number, byHand: Array<[name: string, cents: number]>) {
+      const paid = await paidByCard();
+      const provider = stripe(paid);
+      await db.paymentTransaction.update({ where: { id: paid.other.id }, data: { amountCents: OWED } });
+      const { s } = await owesSuperseded(paid);
+      const a = await owes(paid, "A", 1, editCents);
+      await waits(a);
+      const refunds = byHand.map(([name, cents], at) => provider.dashboard(name, 2 + at, cents, paid.other));
+      clock(6);
+      await webhook(paid, refunds, paid.other);
+      await heldAt(7, provider, s, refunds);
+      clock(60);
+      return { paid, provider, s, a, refunds };
+    }
+
+    it("the $50.00 repaid the edit: the $30.00 the charge has left does not close the $80.00", async () => {
+      const { paid, provider, s, a, refunds: [x] } = await heldOnItsOwnCharge(HAND, [["X", HAND]]);
+      await dead(a.id);
+      const settled = await answer(paid, s, x!, { debt: a });
+      expect(settled.find((row) => row.operationId === s.id)).toMatchObject({ sendCents: 0, reason: expect.stringContaining("holds less than") });
+      await dead(s.id);
+      await expect(deadRowActions.tryDeadCardRefundAgain({ operationId: s.id, expectedOwedCents: OWED, actingMemberId: names.officerId })).rejects.toThrow("holds less than");
+      expect([provider.asked, (await rowOf(s.id)).status, await stillOwed(paid, s.id)]).toEqual([[], "FAILED", OWED]);
+    });
+
+    it("$50.00 repaid it and $30.00 the edit: nothing is left to send its $30.00 from, so it stays owed", async () => {
+      const { paid, provider, s, a, refunds: [x, y] } = await heldOnItsOwnCharge(REST, [["X", HAND], ["Y", REST]]);
+      await dead(a.id);
+      await answer(paid, s, x!);
+      const settled = await answer(paid, s, y!, { debt: a });
+      expect(settled.find((row) => row.operationId === s.id)).toMatchObject({ sendCents: 0, reason: expect.stringContaining("holds less than") });
+      expect([provider.asked, (await rowOf(s.id)).status, await stillOwed(paid, s.id)]).toEqual([[], "FAILED", REST]);
+    });
+
+    it("the charge is emptied while the rest is queued: the runner leaves it owed instead of closing it", async () => {
+      const { paid, provider, s, refunds: [x] } = await heldOnItsOwnCharge(OWED, [["X", HAND]]);
+      stopsAfterCommit();
+      await answer(paid, s, x!);
+      await db.paymentTransaction.update({ where: { id: paid.other.id }, data: { refundedAmountCents: OWED } });
+      expect(await run(s)).toBe("failed");
+      expect([provider.asked, (await rowOf(s.id)).status, await stillOwed(paid, s.id)]).toEqual([[], "FAILED", REST]);
+    });
+  });
+
   describe("two rules for a rest, side by side", () => {
     it("the rest of a card refund part paid another way stays owed for an officer, and no run sends it", async () => {
       const { paid, provider, a } = await owedOne();
@@ -921,7 +985,9 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       const { paid, provider, a, x } = await heldOnFifty();
       await db.paymentRecoveryOperation.update({ where: { id: a.id }, data: { lastError: `${(await rowOf(a.id)).lastError} ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` } });
       await changedAt(a, 4);
-      expect(await answer(paid, a, x, { told: REST })).toMatchObject([{ kind: "part", sendCents: 0, sendAt: null, reason: expect.stringContaining("Stripe may have made this refund after all") }]);
+      // The dialog had said so, and an answer told anything else is refused.
+      await expect(answer(paid, a, x, { told: REST })).rejects.toThrow("changed");
+      expect(await answer(paid, a, x, { told: 0 })).toMatchObject([{ kind: "part", sendCents: 0, sendAt: null, reason: expect.stringContaining("Stripe may have made this refund after all") }]);
       // What its rest would wait out is still counted from when the runner last had it.
       expect((await rowOf(a.id)).updatedAt).toEqual(new Date(seconds(4) * 1000));
       expect([provider.asked, (await rowOf(a.id)).status, await stillOwed(paid, a.id)]).toEqual([[], "FAILED", REST]);

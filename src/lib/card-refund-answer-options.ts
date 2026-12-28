@@ -3,11 +3,11 @@
  * dialog on Stuck States. A held card refund is asked about every refund it names that the app did not make, whether or not a question was
  * stored for it: one that fits no debt by its amount and time was never asked about, and holds the row all the same.
  *
- * What an answer would do is `planAnswer`'s, over what the app has recorded and with no provider call. The answer itself reads Stripe, and is
+ * What an answer would do is `planCheckedAnswer`'s, over what the app has recorded and with no provider call. The answer itself reads Stripe, and is
  * refused where it would send more than the officer was told (`planAnswerUnderLock`). Reads only.
  */
-import { answeredRowDueAt, debtsRefundCouldRepay, heldOnNamedRefunds, planAnswer, type AnsweredRow, type GivenAnswer } from "@/lib/card-refund-answer-plan";
-import { answerCannotStand, answerRefusedBecause, answeredRowHeldOn, recordedAnsweredRefunds, type SettledRow } from "@/lib/card-refund-answer-settlement";
+import { answeredRowDueAt, debtsRefundCouldRepay, heldOnNamedRefunds, type AnsweredRow, type GivenAnswer } from "@/lib/card-refund-answer-plan";
+import { answerCannotStand, answerRefusedBecause, answeredRowHeldOn, planCheckedAnswer, recordedAnsweredRefunds, type SettledRow } from "@/lib/card-refund-answer-settlement";
 import { liveAnswersOnPayments, type DashboardRefundChoice, type DashboardRefundRowFacts, type StoredAnswer } from "@/lib/card-refund-dashboard-answer-store";
 import { DEAD_CARD_REFUND_PAYMENT_SELECT, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
@@ -79,27 +79,27 @@ function optionFor(debts: DebtsTakenTogether, payment: DeadCardRefundPayment, gi
   const debt = named ? debtOf(named) : null;
   const cannot = again ? null : answerCannotStand(payment, given.stripeRefundId, given.debtId);
   if (cannot !== null) return { debt, refusal: cannot, rows: [] };
-  const plan = planAnswer(debts, given, recordedAnsweredRefunds(debts, given.stripeRefundId));
+  const plan = planCheckedAnswer(debts, payment, given, recordedAnsweredRefunds(debts, given.stripeRefundId));
   if ("refusal" in plan) return { debt, refusal: answerRefusedBecause(plan.refusal, owedCents), rows: [] };
   return {
     debt,
     refusal: null,
     rows: plan.rows.map((outcome) => {
       const row = debts.payment.recoveryOperations.find((each) => each.id === outcome.operationId)!;
-      const sends = outcome.kind === "release" || outcome.kind === "part";
+      const sends = (outcome.kind === "release" || outcome.kind === "part") && outcome.reason === null;
       return {
         operationId: outcome.operationId,
         kind: outcome.kind,
         sendCents: outcome.sendCents,
         sendAt: sends ? sendAtForScreen(answeredRowDueAt(row, outcome.plan ?? parseRefundAllocationPlan(row.allocationPlan), now), now) : null,
         on: answeredRowHeldOn(outcome),
-        reason: null,
+        reason: outcome.reason,
       };
     }),
   };
 }
 
-const settles = (option: AnswerOption) => option.refusal === null && option.rows.some(({ kind }) => kind === "release" || kind === "part" || kind === "close");
+const settles = (option: AnswerOption) => option.refusal === null && option.rows.some(({ kind, reason }) => (kind === "release" && reason === null) || kind === "part" || kind === "close");
 
 /** Each listed row with the refunds to ask about, and what each answer would do. */
 export async function withAnswerOptions<T extends { operationId: string; owedCents: number } & DashboardRefundRowFacts>(

@@ -9,6 +9,7 @@ import {
   cardRefundSlicesByOperation,
   carriesCardRefundOperationMetadata,
   type CardRefundAttributionRow,
+  isCountedCardRefund,
   isOwnUnstampedCardRefund,
   parseRefundAllocationPlan,
   unsentSliceCents,
@@ -258,6 +259,11 @@ function raisedForAPerson(idempotencyKey: string): boolean {
  *   slices must add up to exactly the row's own unsent figure. A row with no
  *   stored plan cannot be checked, except a superseded intent's refund, whose
  *   runner sizes one request on its charge's ledger (review S1).
+ * - (`INV-PAY-190`) A superseded intent's own charge gave some of its cents to
+ *   another card refund: a refund made on it is marked on another row, so what
+ *   the charge still holds is less than the member is owed, and a send of that
+ *   much would close the row on the difference. The same goes for a stored plan
+ *   the charge can no longer cover.
  * Where "Paid another way" cannot close the row either, the refusal says so
  * (`deadRowSettleHint`): the three #4492 refusals do not ask a developer; a
  * superseded charge that does not hold exactly what the row owes names the
@@ -269,7 +275,7 @@ function raisedForAPerson(idempotencyKey: string): boolean {
  *   then would pay the member twice.
  */
 export function tryCardAgainRefusal(
-  payment: { recoveryOperations: ReadonlyArray<{ id: string; idempotencyKey: string }> },
+  payment: { recoveryOperations: ReadonlyArray<{ id: string; idempotencyKey: string; allocationPlan?: unknown }>; refunds: DeadCardRefundPayment["refunds"] },
   operation: ReArmedRow & { id: string; idempotencyKey: string; lastError: string | null },
   owed: Pick<DeadCardRefundStillOwed, "ownCents" | "owedCents">,
   bankCloseRefusal: string | null = null,
@@ -301,10 +307,30 @@ export function tryCardAgainRefusal(
   if (sizedOnLedger ? sends > owed.ownCents : sends !== owed.ownCents) {
     return `Part of this refund was already refunded without being marked on it, so trying the card again would send a different amount from what is owed. ${settle}`;
   }
+  if (ownChargeHoldsLessThanOwed(payment, operation, sends, owed.ownCents)) {
+    return `This refund's card charge holds less than what is still owed on it, so sending what is left would not settle it and the card cannot be tried again. ${settle}`;
+  }
   if (payment.recoveryOperations.some((other) => other.id !== operation.id && cardRefundFailedLaterRefundId(other.idempotencyKey) !== null)) {
     return `A refund Stripe failed later is on this payment, and it may be the same money as this one. Do not try the card again: check what the member is owed. ${settle}`;
   }
   return null;
+}
+
+/** Whether a superseded intent's charge can no longer pay what its row owes, though the runner would close the row on what it can (`INV-PAY-190`). */
+function ownChargeHoldsLessThanOwed(
+  payment: Parameters<typeof tryCardAgainRefusal>[0],
+  operation: ReArmedRow,
+  sends: number,
+  ownCents: number,
+): boolean {
+  if (operation.type !== "REFUND_SUPERSEDED_PAYMENT") return false;
+  if (!isSizedOnLedger(operation)) {
+    const charge = ownCharge(operation);
+    return charge !== null && refundHeadroomIncrementCents(charge, sends) < sends;
+  }
+  if (sends >= ownCents) return false;
+  const marked = refundIdsMarkedOnRows(payment.recoveryOperations);
+  return payment.refunds.some((refund) => refund.paymentTransactionId === operation.paymentTransactionId && isCountedCardRefund(refund) && marked.has(refund.stripeRefundId));
 }
 
 /** Charge figures read separately from Net Collected's additional-only transactions. */
@@ -366,6 +392,7 @@ export interface ReArmedRow {
   paymentId: string;
   amountCents: number;
   allocationPlan: unknown;
+  paymentTransactionId?: string | null;
   /** A superseded intent's charge, as its runner reads it; null or absent where unknown. Another payment's is ignored. */
   paymentTransaction?: SupersededCharge | null;
 }
@@ -520,6 +547,35 @@ export function unadoptedOwnStripeRefunds(
         isRecordedRefundStatus(refund.status ?? "unknown") && isOwnUnstampedCardRefund(operation, refund.metadata) && !marked.has(refund.id),
     )
     .map((refund) => refund.id);
+}
+
+/**
+ * `INV-SSOT`: every reason a dead row, as it stands, is not put back in the queue, or null. The re-arm asks it under the locks, and an
+ * officer's answer asks it beforehand of the row as the answer would leave it (`INV-PAY-190`), so what the dialog says will be sent is
+ * what is sent. `listed` is what Stripe lists on the row's charges.
+ */
+export function rearmRefusal(
+  payment: DeadCardRefundPayment,
+  operation: DeadCardRefundOperation & Pick<ReArmedRow, "paymentTransaction">,
+  { charges, listed, expectedOwedCents }: { charges: readonly DeadCardRefundCharge[]; listed: readonly ListedStripeRefund[]; expectedOwedCents: number },
+): string | null {
+  const owed = deadCardRefundStillOwed(payment, operation.id);
+  const bankCloseRefusal = paidAnotherWayRefusal(payment, operation, owed, charges);
+  const refusal = tryCardAgainRefusal(payment, operation, owed, bankCloseRefusal);
+  if (refusal !== null) return refusal;
+  // Review R1: a plan-less superseded row's ledger sizing is trusted only while every refund the owed figure gives
+  // it is one its own request made.
+  const foreign = foreignRefundsSizingSupersededRow(payment, operation, listed);
+  if (foreign.length > 0) {
+    return `This refund's card charge was part refunded by another refund (${foreign.join(", ")}), and if that refund failed later the app would owe it twice, so the card cannot be tried again. ${deadRowSettleHint(operation, owed, bankCloseRefusal)}`;
+  }
+  const unadopted = unadoptedOwnStripeRefunds(payment, operation, listed);
+  if (unadopted.length > 0) {
+    return `Stripe holds a refund made by this booking's same kind of refund (${unadopted.join(", ")}) that the app cannot match to what is owed, so a new request could pay the member twice and the card cannot be tried again. Check it in the Stripe dashboard, and settle anything still owed with Paid another way.`;
+  }
+  return owed.owedCents === expectedOwedCents
+    ? null
+    : "What is still owed on this card refund changed since you opened it. The list has been refreshed: check the amount and try again.";
 }
 
 /**

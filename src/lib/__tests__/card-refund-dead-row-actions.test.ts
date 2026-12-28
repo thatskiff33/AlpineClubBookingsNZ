@@ -548,8 +548,9 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
     lastError: "Stripe: card_declined",
     allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 15_000 }] as unknown,
   };
-  const others = (...rows: Array<{ id: string; idempotencyKey: string; status: string }>) => ({
+  const others = (...rows: Array<{ id: string; idempotencyKey: string; status: string; allocationPlan?: unknown }>) => ({
     dashboardRefundAnswers: [],
+    refunds: [],
     recoveryOperations: rows.map((row) => ({ type: "REFUND_BOOKING_MODIFICATION", ...row })),
   });
 
@@ -600,6 +601,25 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
       expect(tryCardAgainRefusal(others(), superseded({ amountCents: 15_000, refundedAmountCents: 4_000 }), owed)).toBeNull();
     });
 
+    it("MUTATION: refused when a refund made on its charge paid another card refund - what the charge has left is not what is owed", () => {
+      const row = { ...superseded({ amountCents: 15_000, refundedAmountCents: 4_000 }), paymentTransactionId: "txn-old" };
+      const refund = { stripeRefundId: "re_x", paymentTransactionId: "txn-old", amountCents: 4_000, status: "succeeded", createdAt: new Date(0), stripeCreatedAt: new Date(0) };
+      const other = { id: "op-e", idempotencyKey: "booking_modification_refund_m2", status: "SUCCEEDED", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_x" }] };
+      const on = (over: Partial<typeof refund>, row2 = other) => ({ ...others(row2), refunds: [{ ...refund, ...over }] }) as never;
+      expect(tryCardAgainRefusal(on({}), row, owed)).toMatch(/holds less than what is still owed on it.*ask a developer/);
+      expect(tryCardAgainRefusal(on({ paymentTransactionId: "txn-1" }), row, owed)).toBeNull();
+      expect(tryCardAgainRefusal(on({ status: "failed" }), row, owed)).toBeNull();
+      expect(tryCardAgainRefusal(on({}, { ...other, allocationPlan: [] }), row, owed)).toBeNull();
+    });
+
+    it("MUTATION: refused when it keeps a plan its charge can no longer cover, and allowed when it can", () => {
+      const rest = (refundedAmountCents: number) => ({ ...superseded({ amountCents: 15_000, refundedAmountCents }), allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 5_000 }] });
+      const left = { ownCents: 5_000, owedCents: 5_000 };
+      expect(tryCardAgainRefusal(others(), rest(10_000), left)).toBeNull();
+      expect(tryCardAgainRefusal(others(), rest(10_001), left)).toMatch(/holds less than what is still owed on it/);
+      expect(tryCardAgainRefusal(others(), rest(15_000), left)).toMatch(/holds less than what is still owed on it/);
+    });
+
     it("MUTATION: refused when its charge holds nothing more, or is not known - and, as Paid another way cannot close it, points to a developer", () => {
       expect(tryCardAgainRefusal(others(), superseded({ amountCents: 15_000, refundedAmountCents: 15_000 }), owed)).toMatch(
         /holds nothing more to refund.*ask a developer/,
@@ -628,7 +648,7 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
         { id: "txn-1", amountCents: 15_000, refundedAmountCents: 0 },
       ]);
       expect(refusal).toMatch(/has not gone back to the card/);
-      const hint = tryCardAgainRefusal({ recoveryOperations: [unpaid] }, row, owed, refusal);
+      const hint = tryCardAgainRefusal({ refunds: [], recoveryOperations: [unpaid] }, row, owed, refusal);
       expect(hint).toMatch(/Paid another way cannot close it either/);
       expect(hint).not.toMatch(/Settle it with|ask a developer/);
       // Once that refund has gone back to the card, a charge that no longer holds exactly what the row owes still asks a developer.
@@ -639,7 +659,7 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
           { id: "txn-1", amountCents: 15_000, refundedAmountCents: 4_000 },
         ]),
       ).toBeNull();
-      expect(tryCardAgainRefusal({ recoveryOperations: [paid] }, part, owed)).toMatch(/ask a developer/);
+      expect(tryCardAgainRefusal({ refunds: [], recoveryOperations: [paid] }, part, owed)).toMatch(/ask a developer/);
     });
 
     it("MUTATION (review R2): another payment's charge is never the row's - for its size or for Paid another way", () => {

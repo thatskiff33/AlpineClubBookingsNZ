@@ -13,7 +13,7 @@ import { otherPiecesOfCut, requestOfSlice, type CutRow } from "@/lib/card-refund
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import { type ClubFormat } from "@/lib/club-format";
 import { isOpenCardRefundOperationStatus } from "@/lib/open-card-refund-owed";
-import { isPaymentRecoveryOperationExhausted, isPaymentRecoveryOperationNotTried } from "@/lib/payment-recovery-constants";
+import { isPaymentRecoveryOperationExhausted, isUntouchedPrePersistedRow } from "@/lib/payment-recovery-constants";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { formatCents } from "@/lib/utils";
@@ -38,7 +38,7 @@ export function restByItsRow(row: AnsweredRow, stripeRefundId: string, { madeByH
   const sent = rest.filter((slice) => slice.madeRefundId);
   if (!isOpenCardRefundOperationStatus(row.status)) return says(sent.length < rest.length && closedMarkerOf(row.lastError) ? CLOSED_ANOTHER_WAY : alreadyGone(centsOf(rest), format));
   if (sent.length > 0) return says(alreadyGone(centsOf(sent), format));
-  if (isPaymentRecoveryOperationNotTried(row)) return says(null);
+  if (isUntouchedPrePersistedRow(row)) return says(null);
   if (!isPaymentRecoveryOperationExhausted(row)) return says(RESULT_UNKNOWN); // another try is coming, and will say
   // Stopped, so no try is coming: an earlier one may have asked, its reply lost.
   return { refusal: null, askStripe: rest };

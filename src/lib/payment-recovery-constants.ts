@@ -30,7 +30,9 @@ export const PAYMENT_RECOVERY_STALE_PROCESSING_MS = 30 * 60 * 1000;
  * PENDING, never attempted. The runner's claim (PENDING -> PROCESSING, attempts
  * + 1) ends it, and from then the runner owns the row. The door's
  * compare-and-set (`untouchedPrePersistedRowWhere`) and the reads
- * (`isUntouchedPrePersistedRow`) both spell it from here.
+ * (`isUntouchedPrePersistedRow`) both spell it from here. A card refund put back
+ * in the queue starts there again: on these attempts its provider was asked for
+ * nothing (`INV-PAY-190`).
  */
 export const UNTOUCHED_PRE_PERSISTED_ROW = { status: "PENDING", attempts: 0 } as const satisfies {
   status: PaymentRecoveryOperationStatus;
@@ -179,11 +181,6 @@ export function rearmedPaymentRecoveryOperationData(now: Date) {
  * `FAILED` row with no retry time has its attempts spent too: the worker's
  * failure is terminal exactly at the ceiling (`failPaymentRecoveryOperation`).
  */
-/** A row queued to be sent that no worker has taken yet: on these attempts its provider was asked for nothing. A Prisma filter too. */
-export const PAYMENT_RECOVERY_OPERATION_NOT_TRIED = { status: "PENDING", attempts: 0 } as const;
-export const isPaymentRecoveryOperationNotTried = (operation: { status: PaymentRecoveryOperationStatus; attempts: number }): boolean =>
-  operation.status === PAYMENT_RECOVERY_OPERATION_NOT_TRIED.status && operation.attempts === PAYMENT_RECOVERY_OPERATION_NOT_TRIED.attempts;
-
 export function isPaymentRecoveryOperationExhausted(operation: {
   status: PaymentRecoveryOperationStatus | string;
   attempts: number;
