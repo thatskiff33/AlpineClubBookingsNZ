@@ -5,7 +5,8 @@
   invoice, credit note or credit allocation cut off this way may already be in
   Xero. The failed operation says so, and the app sends no other copy until an
   officer checks Xero, then retries that operation or resolves it. Meanwhile the
-  same payment's other refund credit notes wait, **Retry all** leaves the
+  same payment's other refund credit notes wait, a group's replacement invoice
+  waits for the one before it, **Retry all** leaves the
   operation out, and the nightly check raises no replacement refund credit note.
 - **The daily card payment check no longer records a second payment in Xero**
   after one Xero never answered for. It asks an officer to look instead.

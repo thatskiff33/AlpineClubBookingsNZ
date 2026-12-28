@@ -60,7 +60,7 @@ import {
 import { createXeroCreditNoteForModification } from "@/lib/xero-modification-credit-notes";
 import { allocateAppliedCreditForBooking } from "@/lib/xero-applied-credit-allocation";
 import { isCreditLotOutboxPayload, runCreditLotOutboxOperation, scanSpacesCreditLotWaits } from "@/lib/xero-credit-lot-outbox";
-import { scanSpacesGroupInvoiceEmailsDeferred } from "@/lib/xero-group-settlement-invoice-outbox";
+import { scanSpacesGroupInvoiceEmailsDeferred, scanSpacesGroupInvoicesAwaitingEarlier } from "@/lib/xero-group-settlement-invoice-outbox";
 import { unallocatedAppliedCreditCentsByBooking } from "@/lib/xero-applied-credit-ledger-state";
 import { isAppliedCreditRemovalPayload, runAppliedCreditRemovalOperation } from "@/lib/xero-applied-credit-removal-outbox";
 import { outboxScanLeavesAwaitingOwnNote, OWN_NOTE_EXPECTED_KEY } from "@/lib/unpaid-ask-billed-offset-order";
@@ -2097,7 +2097,7 @@ export async function processQueuedXeroOutboxOperations(options?: {
     where: {
       ...OUTBOX_PENDING_WHERE,
       // Rows waiting their turn are looked at only every few minutes, not on every kick (#3954, #3953, #4692 `INV-INT-035`); an owed group invoice email every minute (#4919); a line whose tax category is not mapped yet, every five (#4988).
-      AND: [outboxScanLeavesAwaitingOwnNote(new Date()), outboxScanSpacesWaitingReceipts(new Date()), scanSpacesRefundNotesAwaitingResolve(new Date()), scanSpacesCreditLotWaits(new Date()), scanSpacesGroupInvoiceEmailsDeferred(new Date()), scanSpacesTaxCategoriesAwaitingMapping(new Date())],
+      AND: [outboxScanLeavesAwaitingOwnNote(new Date()), outboxScanSpacesWaitingReceipts(new Date()), scanSpacesRefundNotesAwaitingResolve(new Date()), scanSpacesCreditLotWaits(new Date()), scanSpacesGroupInvoiceEmailsDeferred(new Date()), scanSpacesGroupInvoicesAwaitingEarlier(new Date()), scanSpacesTaxCategoriesAwaitingMapping(new Date())],
       // #5228: never a row whose request names no queue type - it is not sent
       // from a guess, and must not fill the batch ahead of the work behind it.
       NOT: NAMES_NO_QUEUE_TYPE,

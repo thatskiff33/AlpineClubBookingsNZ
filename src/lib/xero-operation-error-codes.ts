@@ -84,6 +84,14 @@ export const XERO_TAX_CATEGORY_AWAITING_MAPPING_CODE = "TAX_CATEGORY_AWAITING_MA
 export const GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE = "GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED";
 
 /**
+ * ALP-1198 (`INV-INT-058`): the code a group's replacement invoice carries while
+ * it waits in PENDING for an earlier invoice of the same settlement, which may
+ * be in Xero without the app knowing (`GroupInvoiceEarlierAttemptError`). Spaced
+ * by `scanSpacesGroupInvoicesAwaitingEarlier`: it can wait days for an officer.
+ */
+export const GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_CODE = "GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT";
+
+/**
  * #5228: the code the owner's release (`pnpm run xero:stuck-queued-report
  * --release`) stamps on a PENDING outbox row it fails because the stored
  * request was no queued request the outbox could claim. FAILED, so an officer

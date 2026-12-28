@@ -1595,8 +1595,9 @@ app does by itself raises that document a second time.
 - **Unanswered is its own outcome,** never a refusal: the operation fails under
   `XERO_WRITE_UNANSWERED`. A read ended so carries no code.
 - **What it holds** (`xero-unanswered-write.ts`). A queued copy of the same
-  document closes CANCELLED unsent. A payment's refund notes wait in PENDING,
-  since one may be sized from what the others leave. The nightly self-heal queues
+  document closes CANCELLED unsent. Two wait in PENDING: a payment's refund notes,
+  one being sized from what the others leave, and a group's replacement invoice,
+  while an earlier one is being sent or unanswered. The nightly self-heal queues
   no refund note, Retry all skips the row, and the booking repair never
   auto-applies its retry.
 - **Until it is settled:** a later run of that document that raised it, or an

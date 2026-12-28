@@ -167,6 +167,14 @@ describe("enqueueXeroSyncOperationRetry", () => {
       expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
     });
 
+    it("MUTATION: refuses a retry of a group's later invoice while an earlier one is unanswered, and says to void it", async () => {
+      const groupInvoice = (id: string, over: Record<string, unknown> = {}) =>
+        unanswered({ id, entityType: "INVOICE", operationType: "CREATE", queueType: "GROUP_SETTLEMENT_INVOICE", localModel: "GroupBookingSettlement", localId: "settle_1", correlationKey: `group:${id}`, requestPayload: { invoices: [{}] }, ...over });
+      stage(groupInvoice("op_second", { lastErrorCode: "400" }), groupInvoice("op_first"));
+      await expect(enqueueXeroSyncOperationRetry("op_second")).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/op_first, another invoice for this group.*void it/) });
+      expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    });
+
     it("lets an officer retry the unanswered refund note itself", async () => {
       stage(refundNote("op_first"), refundNote("op_second", { lastErrorCode: "400" }));
       await expect(enqueueXeroSyncOperationRetry("op_first")).resolves.toMatchObject({ queueOperationId: "queue_1" });

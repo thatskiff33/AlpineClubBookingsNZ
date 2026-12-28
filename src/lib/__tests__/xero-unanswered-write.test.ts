@@ -43,13 +43,14 @@ describe("a create Xero never answered (ALP-1198)", () => {
 
   it.each([
     ["a booking invoice", {}],
-    ["a group invoice", { queueType: "GROUP_SETTLEMENT_INVOICE", correlationKey: "group:1" }],
+    ["a group invoice", { queueType: "GROUP_SETTLEMENT_INVOICE", localModel: "GroupBookingSettlement", localId: "settle_1", correlationKey: "group:1" }],
     ["a joining fee invoice", { queueType: "ENTRANCE_FEE_INVOICE", correlationKey: "fee:1" }],
     ["an account credit note", { entityType: "CREDIT_NOTE", queueType: "ACCOUNT_CREDIT_NOTE", correlationKey: "note:1" }],
     ["an allocation", { entityType: "ALLOCATION", operationType: "ALLOCATE", queueType: "APPLIED_CREDIT_ALLOCATION", correlationKey: "allocation:1" }],
   ])("MUTATION: holds a later copy of %s", async (_which, over) => {
-    db.rows = [unanswered("first", over)];
-    expect(await findUnansweredCreateHolding(row("copy", { ...over, createdAt: at(10) }))).toEqual({ id: "first", sameDocument: true, refundNoteOf: null });
+    const later = row("copy", { ...over, createdAt: at(10) });
+    db.rows = [unanswered("first", over), later];
+    expect(await findUnansweredCreateHolding(later)).toEqual({ id: "first", sameDocument: true, refundNoteOf: null });
   });
 
   it.each([
@@ -93,6 +94,17 @@ describe("a create Xero never answered (ALP-1198)", () => {
     expect(await findUnansweredCreateHolding(row("other", { ...NOTE, correlationKey: "note:2" }))).toEqual({ id: "first", sameDocument: false, refundNoteOf: "payment_1" });
     expect(await findUnansweredCreateHolding(db.rows[0] as Row)).toMatchObject({ sameDocument: true });
     expect(await findUnansweredCreateHolding(row("elsewhere", { ...NOTE, localId: "payment_2" }))).toBeNull();
+  });
+
+  it("MUTATION: a group settlement's invoices hold each other, whatever their keys, until the earlier one is settled", async () => {
+    const GROUP = { queueType: "GROUP_SETTLEMENT_INVOICE", localModel: "GroupBookingSettlement", localId: "settle_1" };
+    const next = row("next", { ...GROUP, correlationKey: "group:2", createdAt: at(10) });
+    db.rows = [unanswered("first", { ...GROUP, correlationKey: "group:1" })];
+    expect(await findUnansweredCreateHolding(next)).toEqual({ id: "first", sameDocument: false, refundNoteOf: null });
+    expect(await findUnansweredCreateHolding(row("elsewhere", { ...GROUP, localId: "settle_2", correlationKey: "group:3" }))).toBeNull();
+    // An officer found nothing in Xero and retried it: it finds itself replaced, raises nothing and ends SUCCEEDED.
+    db.rows = [row("first", { ...GROUP, correlationKey: "group:1", status: "SUCCEEDED", completedAt: at(12) })];
+    expect(await findUnansweredCreateHolding(next)).toBeNull();
   });
 
   it("MUTATION: a refund note Xero made, whose later step went unanswered, holds nothing; nor does an account credit note", async () => {

@@ -757,7 +757,11 @@ same way until an officer settles it, and is asked straight after the in-flight
 check, so a note that fails between the two is seen by the second. The outbox
 asks the same thing at its claim (`findUnansweredCreateHolding`), before its
 resolved-sibling read, so a copy whose row is resolved between the two reads
-still closes. Classified under `INV-LOCK-001`: plain reads, no advisory key, no
+still closes. A group's replacement invoice waits at the same claim for an
+earlier one of its settlement: `findEarlierGroupInvoiceSending` (RUNNING) is read
+before the unanswered ones, so one that times out between the two is seen by the
+second. Only an earlier row holds a later one, so two never wait for each other
+while they run. Classified under `INV-LOCK-001`: plain reads, no advisory key, no
 row lock, no global cohort.
 
 The stale threshold ends that hold, so a row whose note Xero made but whose

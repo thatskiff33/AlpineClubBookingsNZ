@@ -5,10 +5,11 @@ import { prisma } from "@/lib/prisma";
 import { refundNoteRetryGroups } from "@/lib/refund-note-retry-group";
 import { STRIPE_XERO_QUEUE_TYPES } from "@/lib/stripe-xero-posting-payload";
 import { XeroRefundCreditNoteUnansweredError } from "@/lib/xero-applied-credit-operation-serialization";
+import { groupSettlementInvoiceCreateRowsWhere } from "@/lib/xero-group-settlement-invoice-outbox";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { holdsRecordedXeroSuccess } from "@/lib/xero-operation-outcome-guard";
-import { XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_TYPE, XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { buildXeroOperationRequeueCorrelationKey, parseXeroOperationRequeueOriginalId } from "@/lib/xero-requeue-key";
 import { isPaymentRefundNoteCreateRow } from "@/lib/xero-refund-note-in-flight";
 import { paymentRefundNoteCreateRowsWhere } from "@/lib/xero-resolved-in-xero-fences";
@@ -105,13 +106,14 @@ async function firstUnsettled(
   return null;
 }
 
-type HeldOperation = Parameters<typeof isPaymentRefundNoteCreateRow>[0] & { id: string; correlationKey: string | null };
+type HeldOperation = Parameters<typeof isPaymentRefundNoteCreateRow>[0] & { id: string; correlationKey: string | null; createdAt: Date };
 
 /**
  * The unanswered create that holds `operation` back, or null. The same document
  * holds a copy of itself. A payment's refund notes hold each other, because one
- * note may be sized from what the others leave uncovered: `sameDocument` says
- * which of the two it is.
+ * note may be sized from what the others leave uncovered. So do a group
+ * settlement's invoices: each replaces the one before under a key of its own, and
+ * one the app never recorded is never voided. `sameDocument` says which it is.
  */
 export async function findUnansweredCreateHolding(
   operation: HeldOperation,
@@ -122,10 +124,31 @@ export async function findUnansweredCreateHolding(
     const note = await findUnansweredRefundNote(operation.localId, db);
     return note && { id: note.id, sameDocument: note.group.has(operation.id), refundNoteOf: operation.localId };
   }
+  if (isGroupInvoice(operation)) {
+    const invoice = await firstUnsettled(groupSettlementInvoiceCreateRowsWhere(operation.localId), db, (row) => row.xeroObjectId === null);
+    return invoice && { id: invoice.id, sameDocument: invoice.group.has(operation.id), refundNoteOf: null };
+  }
   if (!operation.correlationKey) return null;
   const { correlationKey, entityType, operationType } = operation;
   const copy = await firstUnsettled({ correlationKey, entityType, operationType }, db);
   return copy && { id: copy.id, sameDocument: true, refundNoteOf: null };
+}
+
+function isGroupInvoice<Row extends Pick<HeldOperation, "queueType" | "localId">>(operation: Row): operation is Row & { localId: string } {
+  return operation.queueType === XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_TYPE && operation.localId !== null;
+}
+
+/**
+ * An earlier invoice of the same group settlement that is being sent now, or
+ * null. It may yet go unanswered, so the next one waits to learn. The earlier one
+ * asks nothing: one still queued finds itself superseded and raises nothing.
+ */
+export async function findEarlierGroupInvoiceSending(operation: HeldOperation, db: OperationReader = prisma): Promise<{ id: string } | null> {
+  if (!isGroupInvoice(operation)) return null;
+  return db.xeroSyncOperation.findFirst({
+    where: { ...groupSettlementInvoiceCreateRowsWhere(operation.localId), id: { not: operation.id }, status: "RUNNING", createdAt: { lt: operation.createdAt } },
+    select: { id: true },
+  });
 }
 
 /** The payment's oldest refund note Xero never answered for and nobody has settled, or null. */
@@ -163,13 +186,16 @@ export function unansweredCopySkippedPayload(unansweredOperationId: string) {
  * Why a retry must not be queued now, or null. Nobody has looked in Xero for
  * this row when `unattended` (Retry all), so that never repeats an unanswered
  * create; an officer who retries the one row has been told to look. Neither may
- * raise a payment's refund note while another of its notes is unanswered.
+ * raise a payment's refund note, or a group's invoice, while another is unanswered.
  */
 export async function unansweredCreateRetryRefusal(
   operation: HeldOperation & Parameters<typeof isUnansweredXeroCreate>[0],
   options: { unattended: boolean },
 ): Promise<string | null> {
   const holding = await findUnansweredCreateHolding(operation);
+  if (holding && !holding.sameDocument && !holding.refundNoteOf) {
+    return `Xero did not answer operation ${holding.id}, another invoice for this group, so that invoice may already be there. Check Xero and void it if it is there, then retry or resolve operation ${holding.id} first.`;
+  }
   if (holding && !holding.sameDocument) {
     return `Xero did not answer refund credit note operation ${holding.id} on this payment, so that note may already be there. Check Xero, then retry or resolve operation ${holding.id} first.`;
   }

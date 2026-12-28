@@ -6011,7 +6011,9 @@ CREATE or ALLOCATE RUNNING -> request ended at its time limit -> FAILED,
   XERO_WRITE_UNANSWERED (ALP-1198, `INV-INT-058`). Until a later run or an
   officer settles it, a queued copy of the same document -> CANCELLED
   (`earlier-send-unanswered`), and the payment's refund notes -> back to PENDING
-  (REFUND_NOTE_AWAITING_RESOLVE), with no Xero call. Retry all refuses it; Retry
+  (REFUND_NOTE_AWAITING_RESOLVE), with no Xero call. A group's replacement
+  invoice -> back to PENDING (GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT) while an
+  earlier invoice of the same settlement is so, or is RUNNING. Retry all refuses it; Retry
   on the row itself runs it
 card refund note RUNNING -> CANCELLED (`skippedAwaitingOfficer`) when its run
   finds all it would raise held by a voided or retired note (#6010,

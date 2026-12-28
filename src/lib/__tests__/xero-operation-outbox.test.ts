@@ -3019,13 +3019,14 @@ describe("processQueuedXeroOutboxOperations", () => {
       status: "PENDING",
       direction: "OUTBOUND",
       queueType: { in: [...XERO_OUTBOX_QUEUE_TYPES] },
-      // #3954 round 8, #3953 round 3, #4692 review, #4431, #4919 and #4988: rows waiting their turn are spaced out.
+      // #3954 round 8, #3953 round 3, #4692 review, #4431, #4919, ALP-1198 and #4988: rows waiting their turn are spaced out.
       AND: [
         expect.objectContaining({ OR: expect.any(Array) }),
         expect.objectContaining({ OR: expect.any(Array) }),
         expect.objectContaining({ OR: expect.any(Array) }),
         // #4431 and #5190 PR 3: the two credit-lot waits share one arm.
         { AND: [expect.objectContaining({ OR: expect.any(Array) }), expect.objectContaining({ OR: expect.any(Array) })] },
+        expect.objectContaining({ OR: expect.any(Array) }),
         expect.objectContaining({ OR: expect.any(Array) }),
         expect.objectContaining({ OR: expect.any(Array) }),
       ],
@@ -3145,6 +3146,50 @@ describe("processQueuedXeroOutboxOperations", () => {
       });
     });
 
+    /** One attempt at a group settlement's combined invoice; each attempt has a key of its own. */
+    const groupInvoice = (id: string, minute: number, over: Record<string, unknown> = {}) =>
+      copy({ id, entityType: "INVOICE", queueType: "GROUP_SETTLEMENT_INVOICE", localModel: "GroupBookingSettlement", localId: "settle_1", correlationKey: `group-invoice:${id}`, createdAt: new Date(AT.getTime() + minute * 60_000), requestPayload: { queueType: "GROUP_SETTLEMENT_INVOICE", settlementId: "settle_1" }, ...over });
+
+    it.each([
+      ["Xero never answered for", UNANSWERED, "voids the earlier invoice if it is there"],
+      ["that is still being sent", { status: "RUNNING" }, "is still being sent"],
+    ])("MUTATION: holds a group's replacement invoice in PENDING behind an earlier one %s", async (_which, earlier, says) => {
+      const { GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_CODE } = await import("@/lib/xero-operation-error-codes");
+      stage(groupInvoice("op_next", 5), [groupInvoice("op_first", 0, earlier)]);
+      expect(await processQueuedXeroOutboxOperations({ limit: 1 })).toMatchObject({ processed: 1, skipped: 1, succeeded: 0, failed: 0 });
+      expect(mocks.createXeroInvoiceForGroupSettlement).not.toHaveBeenCalled();
+      expect(mocks.failXeroSyncOperation).not.toHaveBeenCalled();
+      const wait = mocks.updateManyOperation.mock.calls.map(([args]) => args.data).find((data) => data.status === "PENDING");
+      expect(wait).toMatchObject({ startedAt: null, lastErrorCode: GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_CODE, lastErrorMessage: expect.stringContaining(says) });
+      expect(wait.lastErrorMessage).toContain("op_first");
+    });
+
+    it.each([
+      ["the earlier one, sent again by an officer, while a later one waits", groupInvoice("op_first", 0), groupInvoice("op_next", 5)],
+      ["one whose earlier invoice an officer settled", groupInvoice("op_next", 5), groupInvoice("op_first", 0, { ...UNANSWERED, manuallyResolvedAt: AT })],
+      ["another group's", groupInvoice("op_next", 5), groupInvoice("op_first", 0, { ...UNANSWERED, localId: "settle_2" })],
+      ["the earlier one while the later is being sent", groupInvoice("op_first", 0), groupInvoice("op_next", 5, { status: "RUNNING" })],
+    ])("sends a group invoice: %s", async (_which, queued, other) => {
+      stage(queued, [other]);
+      await processQueuedXeroOutboxOperations({ limit: 1 });
+      expect(mocks.createXeroInvoiceForGroupSettlement).toHaveBeenCalledWith("settle_1", expect.objectContaining({ syncOperation: expect.objectContaining({ id: queued.id }) }));
+    });
+
+    it("MUTATION: looks for an earlier group invoice being sent before one unanswered, so one that times out between the two reads still holds the next", async () => {
+      const first = groupInvoice("op_first", 0, { status: "RUNNING" });
+      stage(groupInvoice("op_next", 5), [first]);
+      const answer = mocks.findFirstOperation.getMockImplementation()!;
+      // The earlier send reaches its time limit as soon as either read has been answered.
+      mocks.findFirstOperation.mockImplementation(async (args: ListRead) => {
+        const found = await answer(args);
+        const seen = found && { ...found };
+        Object.assign(first, UNANSWERED);
+        return seen;
+      });
+      await processQueuedXeroOutboxOperations({ limit: 1 });
+      expect(mocks.createXeroInvoiceForGroupSettlement).not.toHaveBeenCalled();
+    });
+
     it("MUTATION: reads the unanswered row before the resolve, so a note resolved between the two reads still closes its queued copy", async () => {
       const first = refundNote("op_first", { ...UNANSWERED, correlationKey: "refund-note:same" });
       const queued = refundNote("op_copy", { correlationKey: "refund-note:same" });
@@ -3223,9 +3268,9 @@ describe("processQueuedXeroOutboxOperations", () => {
     const { BILLED_OFFSET_AWAITING_OWN_NOTE_CODE, BILLED_OFFSET_OWN_NOTE_RECHECK_MS } = await import("@/lib/unpaid-ask-billed-offset-order");
     const { ADDITIONAL_CAPTURE_RECEIPT_RECHECK_MS, ADDITIONAL_CAPTURE_RECEIPT_WAITING_CODE } = await import("@/lib/additional-capture-receipt-gate");
     const { ADMIN_GRANT_NOTE_AWAITING_RETRY_RECHECK_MS } = await import("@/lib/admin-grant-credit-note");
-    const { ADMIN_GRANT_NOTE_AWAITING_RETRY_CODE, AGE_UP_CREDIT_AWAITING_SEASON_INVOICE_CODE, GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE } = await import("@/lib/xero-operation-error-codes");
+    const { ADMIN_GRANT_NOTE_AWAITING_RETRY_CODE, AGE_UP_CREDIT_AWAITING_SEASON_INVOICE_CODE, GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_CODE, GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE } = await import("@/lib/xero-operation-error-codes");
     const { AGE_UP_CREDIT_SEASON_INVOICE_RECHECK_MS } = await import("@/lib/subscription-age-up-credit");
-    const { GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_RECHECK_MS } = await import("@/lib/xero-group-settlement-invoice-outbox");
+    const { GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_RECHECK_MS, GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_RECHECK_MS } = await import("@/lib/xero-group-settlement-invoice-outbox");
     const { XERO_TAX_CATEGORY_AWAITING_MAPPING_CODE } = await import("@/lib/xero-operation-error-codes");
     const { XERO_TAX_CATEGORY_AWAITING_MAPPING_RECHECK_MS } = await import("@/lib/xero-tax-category-hold");
     mocks.findManyOperations.mockResolvedValue([
@@ -3300,6 +3345,14 @@ describe("processQueuedXeroOutboxOperations", () => {
           { lastErrorCode: null },
           { lastErrorCode: { not: GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE } },
           { updatedAt: { lte: new Date(Date.now() - GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_RECHECK_MS) } },
+        ],
+      },
+      // ALP-1198: a group invoice waiting for an earlier one the app never recorded.
+      {
+        OR: [
+          { lastErrorCode: null },
+          { lastErrorCode: { not: GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_CODE } },
+          { updatedAt: { lte: new Date(Date.now() - GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_RECHECK_MS) } },
         ],
       },
       // #4988: an operation held for a tax category Xero cannot carry yet.

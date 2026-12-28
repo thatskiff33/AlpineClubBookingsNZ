@@ -7,6 +7,7 @@ import {
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { asRecord, readString } from "./xero-json";
 import {
+  GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_CODE,
   GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE,
   XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE,
 } from "./xero-operation-error-codes";
@@ -159,6 +160,25 @@ export class GroupSettlementInvoiceEmailDeferredError extends XeroAppliedCreditO
       GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE,
     );
     this.name = "GroupSettlementInvoiceEmailDeferredError";
+  }
+}
+
+/**
+ * ALP-1198 (`INV-INT-058`): an earlier invoice of this group settlement is being
+ * sent, or Xero never answered for it. The settlement points at neither, so
+ * nothing would void it once this one is raised. The outbox returns the row to
+ * PENDING until the earlier one is recorded or an officer settles it.
+ */
+export class GroupInvoiceEarlierAttemptError extends XeroAppliedCreditOperationBusyError {
+  constructor(settlementId: string | null, earlierOperationId: string, earlier: "sending" | "unanswered") {
+    super(
+      earlier === "sending"
+        ? `Group invoice operation ${earlierOperationId}, an earlier invoice for group settlement ${settlementId}, is still being sent; this invoice waits for it to finish`
+        : `Xero did not answer group invoice operation ${earlierOperationId}, an earlier invoice for group settlement ${settlementId}, so that invoice may already be in Xero; this invoice waits until an officer checks Xero, voids the earlier invoice if it is there, then retries or resolves ${earlierOperationId}`,
+      null,
+      GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_CODE,
+    );
+    this.name = "GroupInvoiceEarlierAttemptError";
   }
 }
 
