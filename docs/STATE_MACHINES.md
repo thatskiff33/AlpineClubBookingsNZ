@@ -6185,14 +6185,15 @@ primary booking invoice create saves its link -> worth gap check (#3980,
   moved money, with no review
     -> supplementary invoice operation queued PENDING (once per anchor set:
        the gap's own is left alone while queued, sent or FAILED and unmarked;
-       CANCELLED, it is queued afresh; marked by an officer, the REVIEW
-       operation below is raised instead, ALP-1257),
+       CANCELLED, SKIPPED or SUCCEEDED with no invoice, it is queued afresh;
+       marked by an officer, or once the REVIEW operation below was ever
+       raised, that operation answers instead, ALP-1257),
        paid from cash the primary left, else unpaid; a later card capture of
        the anchor's own ask is recorded against it by its own receipt (below)
   overcharge, or a shortfall no marked edit anchors -> REVIEW operation
     PRIMARY_INVOICE_WORTH_GAP written FAILED, replayable false (Retry
     refused) -> treasurer acts in Xero, then Resolve (fixed in Xero); one per
-    booking, invoice and direction
+    booking, invoice and direction, and a further one for a larger gap
 change's card capture kept, nothing parked on its intent, primary invoice
   linked (#3953, INV-PAY-139), or the primary's link save for every captured
   change its recorded cash does not cover (before its gap check) ->
