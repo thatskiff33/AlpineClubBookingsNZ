@@ -584,11 +584,13 @@ export async function queuePrimaryInvoiceWorthGap(input: {
 
   // ALP-1257: a treasurer once told of this shortfall may have billed it by hand, which the app cannot see, so it is never
   // queued after that. The same task answers for it.
-  if (await findPrimaryInvoiceReviewTask({ kind: "UNDERBILLED", bookingId, xeroInvoiceId: atLink.xeroInvoiceId })) {
-    return raiseReview(
-      "UNDERBILLED",
+  const task = await findPrimaryInvoiceReviewTask({ kind: "UNDERBILLED", bookingId, xeroInvoiceId: atLink.xeroInvoiceId });
+  if (task) {
+    logger.error(
+      { ...context, gapCents, reviewOperationId: task.id },
       "The booking's primary Xero invoice bills less than the booking was worth when its link was saved, and a Xero Operations task was already raised for it, so nothing was queued: the treasurer may have billed it by hand (ALP-1257)",
     );
+    return { ...NO_GAP, gapCents, reviewOperationId: task.id };
   }
 
   // Raised UNPAID like any edit's supplementary invoice, unless a captured

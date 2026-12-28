@@ -922,12 +922,10 @@ describe("the primary invoice's worth gap (#3980)", () => {
 
     it("MUTATION: a treasurer once told of this shortfall may have billed it by hand: it is never queued after that", async () => {
       mocks.taskRaised.mockResolvedValue({ id: "op_first" });
-      mocks.review.mockResolvedValue({ operationId: "op_first", alreadyRaised: true });
       await expect(run()).resolves.toEqual({ gapCents: 8_000, queueOperationId: null, alreadyQueued: false, cashTakenCents: 0, reviewOperationId: "op_first" });
       expect(mocks.taskRaised).toHaveBeenCalledExactlyOnceWith({ kind: "UNDERBILLED", bookingId: "booking_1", xeroInvoiceId: "inv_1" });
       expect(mocks.enqueue).not.toHaveBeenCalled();
-      // The raise finds that same task again.
-      expect(mocks.review).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "UNDERBILLED", gapCents: 8_000, anotherInvoiceForChange: false }));
+      expect(mocks.review).not.toHaveBeenCalled();
     });
 
     it("the gap's own invoice still going is the gap's, whatever task was raised before it", async () => {
