@@ -34,7 +34,9 @@ import {
   type PrimaryInvoiceFeeAtLink,
 } from "@/lib/xero-primary-invoice-fee-at-link";
 import { isPrimaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
-import { readQueuedOutboxPayload, supplementaryInvoiceBilledCents, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { readQueuedOutboxPayload, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { isActiveAttempt, readSupplementaryInvoiceAttempts, sharesKey } from "@/lib/xero-supplementary-invoice-attempts";
+import { readOfficerMarkedMoney } from "@/lib/xero-supplementary-invoice-officer-marks";
 
 export type MarkedPrimaryInvoiceEdit = {
   id: string;
@@ -174,10 +176,10 @@ export async function readPrimaryInvoiceFeeAtLink(
 
 /**
  * The gap's supplementary invoice on these anchors: its newest outbox
- * operation and any `SUPPLEMENTARY_INVOICE` link, active or not. A racing
- * edit raised no document of its own, so an invoice on one is the gap's
- * (`queuePrimaryInvoiceWorthGap`). #3953: the gap check and the late
- * capture's receipt ask this one question.
+ * operation and any `SUPPLEMENTARY_INVOICE` link, active or not, whatever became
+ * of it. #3953: the late capture's receipt asks this. The gap check asks
+ * {@link readQueuedGapInvoiceCovering}, which says whether it still bills the gap
+ * (ALP-1257).
  */
 export async function readGapInvoiceOnAnchors(
   anchorIds: readonly string[],
@@ -211,12 +213,27 @@ export async function readGapInvoiceOnAnchors(
   return { operation, link };
 }
 
-/** ALP-1125: the invoice this gap queued itself on these anchors, not withdrawn, that bills at least the gap; null where another invoice stands there. */
+/**
+ * ALP-1125, ALP-1257 (`INV-PAY-136`, `INV-PAY-183`): THE GAP'S OWN INVOICE THAT
+ * BILLS AT LEAST THE GAP; null where it has none, and then the enqueue decides
+ * under the anchors' keys. Asked before the enqueue, and again where that queued
+ * nothing. Not one billing something else, one withdrawn, or one an officer
+ * marked, on its own row or its Retry's: that one goes no further, so calling it
+ * queued left the gap unbilled with nobody told. One Xero refused and nobody
+ * marked is still the gap's: its Retry may yet bill it. One voided in Xero after
+ * it was sent stays the gap's too, as it was before.
+ */
 export async function readQueuedGapInvoiceCovering(anchorIds: readonly string[], gapCents: number) {
-  const { operation } = await readGapInvoiceOnAnchors(anchorIds);
-  if (!operation || operation.status === "CANCELLED" || !isPrimaryInvoiceGapPayload(asRecord(operation.requestPayload))) return null;
-  if ((supplementaryInvoiceBilledCents(operation.requestPayload) ?? 0) < gapCents) return null;
-  return { queueOperationId: operation.id, alreadyQueued: true as const, cashTakenCents: cashTakenByQueuedInvoice(operation.requestPayload) };
+  const asked = { localModel: "BookingModification", changeIds: anchorIds } as const;
+  const attempts = await readSupplementaryInvoiceAttempts(prisma, asked);
+  const own = attempts.rows
+    .filter((row) => row.status !== "CANCELLED" && isPrimaryInvoiceGapPayload(asRecord(row.requestPayload)) && (attempts.cents(row) ?? 0) >= gapCents)
+    .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
+  // One on its way or in Xero, by its own row or its Retry's, bills the gap whatever is marked beside it.
+  const standing =
+    own.find((row) => attempts.rows.some((other) => sharesKey(row, other) && (isActiveAttempt(other) || attempts.standsInXero(other)))) ??
+    ((await readOfficerMarkedMoney(prisma, asked, attempts)) ? undefined : own[0]);
+  return standing ? { queueOperationId: standing.id, alreadyQueued: true as const, cashTakenCents: cashTakenByQueuedInvoice(standing.requestPayload) } : null;
 }
 
 /** What the invoice a gap run queued takes of the captured cash: all it bills where it records a payment, else nothing. */

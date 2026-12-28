@@ -16,8 +16,9 @@ import { Prisma } from "@prisma/client";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { buildXeroSupplementaryInvoiceKey, type XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
+import { asRecord } from "@/lib/xero-json";
 import { startXeroSyncOperation } from "@/lib/xero-sync";
-import { primaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
+import { isPrimaryInvoiceGapPayload, primaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { anchorCaptureHasReceipt, bookingHasUnattributedCaptures, keptInvoiceBillsChangeCapture } from "@/lib/additional-capture-receipt-link";
 import { XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { isActiveAttempt, queuedRowMayHaveBeenSent, queuedRowMayStillGo, readSupplementaryInvoiceAttempts, sameChanges, unansweredSend } from "@/lib/xero-supplementary-invoice-attempts";
@@ -395,12 +396,15 @@ async function enqueueSupplementaryInvoiceForAnchor(
       // Raised only where this row is the one attempt there is, was queued for
       // exactly these changes and has not been claimed. Anything else is left as
       // it is, and covers the request only where it already asks for all of it.
+      // ALP-1257: a gap is billed only by its own invoice, so no other row covers it or is raised to it.
+      const mayCarry = (row: (typeof attempts.rows)[number]) => !options?.primaryInvoiceGap || isPrimaryInvoiceGapPayload(asRecord(row.requestPayload));
       const raisable =
         otherActive.length === 0 &&
+        mayCarry(active) &&
         active.localId === localId &&
         active.queueType === XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE &&
         sameChanges(attempts.billedChangeIds(active), billedChangeIds);
-      const covering = [active, ...otherActive].find((row) => attempts.covers(row, { localId, changeIds: billedChangeIds, cents: priceDiffCents + changeFeeCents }));
+      const covering = [active, ...otherActive].find((row) => mayCarry(row) && attempts.covers(row, { localId, changeIds: billedChangeIds, cents: priceDiffCents + changeFeeCents }));
       if (marked && !covering) return { queueOperationId: null, outcome: "officer-marked" as XeroSupplementaryInvoiceEnqueueOutcome, message: officerMarkedMessage(marked.operationId) };
       const raised =
         raisable && !covering
@@ -475,6 +479,17 @@ async function enqueueSupplementaryInvoiceForAnchor(
         queueOperationId: null,
         outcome: "short-in-flight" as XeroSupplementaryInvoiceEnqueueOutcome,
         message: NOT_QUEUED_MAY_BE_IN_XERO_REASON(maybeSent.id),
+      };
+    }
+
+    // ALP-1257: a refused invoice nobody marked may still be retried, so no gap invoice goes beside it: both would bill the gap.
+    const mayBeRetried = options?.primaryInvoiceGap ? attempts.rows.find((row) => row.status === "FAILED") : undefined;
+    if (mayBeRetried) {
+      logger.warn({ bookingId, localModel, localId, operationId: mayBeRetried.id, priceDiffCents, changeFeeCents }, "No supplementary Xero invoice was queued for the primary invoice's gap: an earlier attempt for this booking change failed and may still be retried (ALP-1257)");
+      return {
+        queueOperationId: null,
+        outcome: "short-in-flight" as XeroSupplementaryInvoiceEnqueueOutcome,
+        message: `Xero operation ${mayBeRetried.id} for this booking change failed and may still be retried, so nothing more was queued beside it.`,
       };
     }
 

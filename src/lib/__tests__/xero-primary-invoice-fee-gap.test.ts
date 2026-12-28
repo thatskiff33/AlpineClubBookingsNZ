@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   enqueue: vi.fn(),
   review: vi.fn(),
   manualRefundTask: { findMany: vi.fn() },
+  paymentTransaction: { findMany: vi.fn(async () => []) },
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => {
@@ -22,6 +23,7 @@ vi.mock("@/lib/prisma", () => {
     xeroObjectLink: mocks.xeroObjectLink,
     booking: mocks.booking,
     manualRefundTask: mocks.manualRefundTask,
+    paymentTransaction: mocks.paymentTransaction,
   };
   // One interactive transaction: the same delegates, so a test sees what it wrote.
   return { prisma: { ...client, $transaction: vi.fn(async (run: (tx: typeof client) => unknown) => run(client)) } };

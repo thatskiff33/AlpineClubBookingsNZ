@@ -654,11 +654,10 @@ async function reviewTasks() {
     /** What each supplementary invoice Xero took bills. */
     const billedCents = () => sent.map((document) => document.cents);
 
-    /** Every attempt at the change's invoice, an officer's Retry included, oldest first. */
+    /** Every attempt at the change's invoice, an officer's Retry included. */
     const attempts = async () =>
       prisma.xeroSyncOperation.findMany({
         where: { localModel: "BookingModification", localId: { in: await modificationIds() }, entityType: "INVOICE", operationType: "CREATE" },
-        orderBy: { createdAt: "asc" },
       });
 
     /** The racing edit's $100.00 gap, queued by the create and refused by Xero. */
@@ -755,7 +754,7 @@ async function reviewTasks() {
       await prisma.xeroSyncOperation.update({ where: { id: withdrawn.id }, data: { status: "CANCELLED", completedAt: new Date() } });
 
       await driveAgain();
-      const [, fresh, ...others] = await attempts();
+      const [fresh, ...others] = (await attempts()).filter((row) => row.id !== withdrawn.id);
       expect(others).toEqual([]);
       expect(fresh).toMatchObject({ status: "PENDING", localId: withdrawn.localId, requestPayload: expect.objectContaining({ primaryInvoiceGap: true, priceDiffCents: GUEST_CENTS, changeFeeCents: 0 }) });
       expect(await reviewTasks()).toHaveLength(0);
