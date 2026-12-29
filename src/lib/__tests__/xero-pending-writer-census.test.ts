@@ -98,6 +98,10 @@ const UNREAD_STATUS_WRITERS: Readonly<Record<string, { writes: number; why: stri
     writes: 2,
     why: "both spread namingTheInvoice, an error code, a message and the response payload, and no status (ALP-1102). The record's stand-down adds none, so a resolved row keeps its status; the look after a failed record spells FAILED in its other spread, and only for a row nobody resolved",
   },
+  "src/lib/xero-primary-invoice-review-task.ts": {
+    writes: 1,
+    why: "raisePrimaryInvoiceReviewTask rewords the FAILED tasks it finds and may open them again: the spreads are the task's error code, message and request, and the cleared resolution columns, and no status (ALP-1257)",
+  },
 };
 
 /**
