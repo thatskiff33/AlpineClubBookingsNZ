@@ -1331,8 +1331,8 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   re-drives the same allocation engine (gated the same way, plus
   `creditAppliedCents > 0`) so the invoice settles to PAID via effective cash +
   credit-note allocation. Allocation failure means FAILED, or PARTIAL if payment
-  also failed. Retry repeats allocation on the linked invoice before repairing
-  missing cash, and never closes a row whose link records a refused payment. A LEGACY full-price card
+  also failed. Retry repeats allocation, then records the cash before the
+  row closes. A LEGACY full-price card
   capture (`creditAppliedCents = 0`) is settled in full by cash and does NOT
   allocate; an operator-reviewed LOCAL credit restore, enumerated read-only by
   `auditCardAppliedCreditDoublePays`, repairs its historical double-pay.
