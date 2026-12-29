@@ -290,9 +290,9 @@ export function InboundEventsPanel({
           </ul>
         </details>
         <div className="flex flex-col gap-3 md:flex-row md:items-center">
-          <FilterSelect label="Status" value={statusFilter} onValueChange={(value) => { setStatusFilter(value); resetPage() }} values={["all", "FAILED", "RECEIVED", "PROCESSING", "PROCESSED"]} />
-          <FilterSelect label="Category" value={categoryFilter} onValueChange={(value) => { setCategoryFilter(value); resetPage() }} values={[...XERO_INBOUND_EVENT_CATEGORY_FILTERS]} />
-          <FilterSelect label="Local Model" value={localModelFilter} onValueChange={(value) => { setLocalModelFilter(value); resetPage() }} values={["all", "Member", "Booking", "Payment", "BookingModification", "MemberSubscription"]} />
+          <FilterSelect label="Status" plural="statuses" value={statusFilter} onValueChange={(value) => { setStatusFilter(value); resetPage() }} values={["all", "FAILED", "RECEIVED", "PROCESSING", "PROCESSED"]} />
+          <FilterSelect label="Category" plural="categories" value={categoryFilter} onValueChange={(value) => { setCategoryFilter(value); resetPage() }} values={[...XERO_INBOUND_EVENT_CATEGORY_FILTERS]} />
+          <FilterSelect label="Local Model" plural="local models" value={localModelFilter} onValueChange={(value) => { setLocalModelFilter(value); resetPage() }} values={["all", "Member", "Booking", "Payment", "BookingModification", "MemberSubscription"]} />
           <DatasetResetButton disabled={isDatasetDefault} onReset={resetDataset} />
         </div>
         <div className="grid gap-3 md:grid-cols-5">

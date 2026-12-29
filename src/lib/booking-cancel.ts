@@ -23,13 +23,7 @@ import {
   writePaidCancellationEvent,
 } from "./paid-cancellation-event";
 import { formatCents } from "./utils";
-import {
-  BookingEventType,
-  BookingStatus,
-  ManualRefundTaskKind,
-  type Payment,
-  type Prisma,
-} from "@prisma/client";
+import { BookingEventType, BookingStatus, ManualRefundTaskKind, type Payment, type Prisma } from "@prisma/client";
 import {
   createCancellationCredit,
   deriveBookingAppliedCreditCents,
@@ -37,6 +31,7 @@ import {
   restoreCreditFromBooking,
 } from "./member-credit";
 import { processWaitlistForDates } from "./waitlist";
+import { waitlistOfferLodgeId } from "./waitlist-queue";
 import {
   enqueueXeroAccountCreditNoteOperation,
   enqueueXeroModificationCreditNoteOperation,
@@ -896,9 +891,10 @@ async function cancelUnpaidBooking(ctx: CancellationContext): Promise<CancelBook
     ).catch((err) => logger.error({ err, bookingId }, "Failed to send cancellation email for no-payment booking"));
   }
 
-  // If the booking was WAITLIST_OFFERED, re-process waitlist for these dates
+  // If the booking was WAITLIST_OFFERED, re-process waitlist for these dates at
+  // the lodge that made the offer, which may not be the booking's own (ALP-1261).
   if (wasOffered) {
-    processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: fresh.lodgeId }, format)
+    processWaitlistForDates({ checkIn: fresh.checkIn, checkOut: fresh.checkOut, lodgeId: waitlistOfferLodgeId(fresh) }, format)
       .catch((err) => logger.error({ err, bookingId }, "Failed to process waitlist after offer cancellation"));
   }
 

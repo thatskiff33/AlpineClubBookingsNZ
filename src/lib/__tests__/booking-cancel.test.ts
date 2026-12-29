@@ -5194,6 +5194,7 @@ describe("cancelBooking no-payment claim-first (issue #1311)", () => {
       checkIn: freshCheckIn,
       checkOut: freshCheckOut,
       lodgeId: "lodge-fresh",
+      waitlistOfferedLodgeId: null,
       member: { id: "owner-1", email: "fresh@example.com", firstName: "Fresh" },
       payment: null,
     });
@@ -5248,7 +5249,7 @@ describe("cancelBooking no-payment claim-first (issue #1311)", () => {
   // Low fix (ADR-004): cancelling a WAITLIST_OFFERED booking must clear ALL
   // FOUR offer fields, including the cross-lodge offered lodge and price —
   // otherwise the cancelled row keeps stale offered-lodge residue.
-  it("clears all four offer fields when cancelling a cross-lodge WAITLIST_OFFERED booking", async () => {
+  it("clears all four offer fields and re-offers at the offered lodge when cancelling a cross-lodge WAITLIST_OFFERED booking", async () => {
     const offered = {
       id: "held-1",
       memberId: "owner-1",
@@ -5287,6 +5288,13 @@ describe("cancelBooking no-payment claim-first (issue #1311)", () => {
         waitlistOfferedPriceCents: null,
       },
     });
+    // ALP-1261: the place given up was at lodge B, so the pass runs there, read
+    // from the row before the update above cleared it.
+    expect(mocks.processWaitlistForDates).toHaveBeenCalledTimes(1);
+    expect(mocks.processWaitlistForDates).toHaveBeenCalledWith(
+      { checkIn: offered.checkIn, checkOut: offered.checkOut, lodgeId: "lodge-b" },
+      CLUB_FORMAT_TEST,
+    );
   });
 });
 

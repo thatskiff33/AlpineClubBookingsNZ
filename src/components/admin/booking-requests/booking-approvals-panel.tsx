@@ -3,6 +3,7 @@ import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { adminHref } from "@/lib/admin-hubs";
 import { refusalMessageOr } from "@/lib/api-error-message";
+import { bookingReviewNotice, STAYS_UNTIL_CLOSED } from "@/components/admin/booking-requests/approval-result-notice";
 import * as refusals from "@/components/admin/booking-requests/booking-request-refusals";
 
 import Link from "next/link";
@@ -329,26 +330,24 @@ export function BookingApprovalsPanel({
         delete next[bookingId];
         return next;
       });
-      // #1790 honesty: approve sends only the review-approved email, so
-      // suppressing it means no email at all. Reject also triggers the shared
-      // cancellation flow, whose cancellation notice is deliberately
-      // always-notify (#1730, DOMAIN_INVARIANTS), so a suppressed reject only
-      // withholds the review-declined explainer — the member is still emailed.
-      //
-      // #2259: with the switch on, the cancellation notice the reject branch
-      // above relies on is withheld too, so "the member is still emailed" is
-      // false — say nothing was sent at all.
-      const suppressedNote = noEmails
-        ? " Emails are off for this booking, so nothing was sent — the withheld messages are listed on the booking."
-        : notifyMember === false
-          ? decision === "APPROVED"
-            ? " The member was not emailed."
-            : " The review-declined email was not sent."
-          : "";
-      toast.success(
-        (decision === "APPROVED" ? "Booking approved." : "Booking rejected and cancelled.") +
-          suppressedNote,
-      );
+      const notice = bookingReviewNotice({
+        decision,
+        emailed: notifyMember !== false,
+        noEmails,
+        bedsNotGivenBack: data?.bedsNotGivenBack === true,
+      });
+      if (notice.tone === "warning") {
+        toast.warning(notice.message, {
+          ...STAYS_UNTIL_CLOSED,
+          description: (
+            <Link className="underline" href={buildHrefWithReturnTo(`/bookings/${encodeURIComponent(bookingId)}`, currentPath)}>
+              Open booking
+            </Link>
+          ),
+        });
+      } else {
+        toast.success(notice.message);
+      }
       notifyAdminQueueChanged();
       await fetchBookings();
     } catch (err) {

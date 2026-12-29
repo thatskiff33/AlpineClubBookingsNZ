@@ -86,11 +86,13 @@ const mocks = vi.hoisted(() => ({
   refuseIfNewerLateCashTask: vi.fn(),
   newerLateCashTaskMayHoldMoneyOf: vi.fn(),
   rereadInvoiceOfNeverArrivedTask: vi.fn(),
+  logError: vi.fn(),
   queueNeverArrivedReread: vi.fn(),
   withdrawRefundObligation: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/logger", () => ({ default: { error: mocks.logError, warn: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/prisma", () => ({
   prisma: { $transaction: (...a: unknown[]) => mocks.transaction(...a) },
 }));
@@ -1725,6 +1727,38 @@ describe("finishing a reopen an older server left unfinished (#5355)", () => {
 
     expect(door).toHaveBeenCalledTimes(2);
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("MUTATION: ALP-1223: the app closed it again and read its invoice in part, then an older server put it back once more: the 409 still says to sync, as no email will", async () => {
+    mocks.findUnique.mockResolvedValue({ ...UNFINISHED, dismissalOutcome: null, lateCashReceiptId: "receipt-2", neverArrivedReceiptCents: 18_000 });
+    mocks.newerLateCashTaskMayHoldMoneyOf.mockResolvedValueOnce(true);
+    mocks.rereadInvoiceOfNeverArrivedTask.mockResolvedValueOnce("not-read");
+
+    await expect(finishing(closureDoor(2))).rejects.toMatchObject({ message: `${UNFINISHED_REOPEN_RACED_MESSAGE} ${HAND_BACK_NEVER_ARRIVED_NOT_READ}`, status: 409 });
+  });
+
+  it("MUTATION: ALP-1223: the same when the door itself breaks after the app closed the task again: the officer still reads what the invoice needs, and the failure is logged", async () => {
+    mocks.findUnique.mockResolvedValue({ ...UNFINISHED, dismissalOutcome: null, lateCashReceiptId: "receipt-2", neverArrivedReceiptCents: 18_000 });
+    mocks.newerLateCashTaskMayHoldMoneyOf.mockResolvedValueOnce(true);
+    mocks.rereadInvoiceOfNeverArrivedTask.mockResolvedValueOnce("not-read");
+    const broken = new Error("connection dropped");
+    const door = closureDoor();
+    door.mockImplementationOnce(async () => { throw broken; });
+
+    await expect(finishing(door)).rejects.toMatchObject({ message: `${UNFINISHED_REOPEN_RACED_MESSAGE} ${HAND_BACK_NEVER_ARRIVED_NOT_READ}`, status: 409 });
+    expect(mocks.logError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ err: broken, taskId: "task-1" }), expect.any(String));
+  });
+
+  it("MUTATION: ALP-1223: the invoice was read in full, so there is nothing to add: the door's own failure is passed on, not turned into a 409", async () => {
+    mocks.findUnique.mockResolvedValue({ ...UNFINISHED, dismissalOutcome: null, lateCashReceiptId: "receipt-2", neverArrivedReceiptCents: 18_000 });
+    mocks.newerLateCashTaskMayHoldMoneyOf.mockResolvedValueOnce(true);
+    mocks.rereadInvoiceOfNeverArrivedTask.mockResolvedValueOnce("read");
+    const broken = new Error("connection dropped");
+    const door = closureDoor();
+    door.mockImplementationOnce(async () => { throw broken; });
+
+    await expect(finishing(door)).rejects.toBe(broken);
+    expect(mocks.logError).not.toHaveBeenCalled();
   });
 
   it("the retry's own refusal is passed through unchanged", async () => {

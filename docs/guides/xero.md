@@ -682,6 +682,12 @@ member's account credit, so the member can spend it on bookings in the app:
    already in Xero. When the member spends the credit, the app applies the
    overpayment to the booking's invoice.
 
+If approval says the document **now belongs to another contact** or **has a
+different date or total** in Xero, click **Refresh from Xero**. Check the
+revised amount available before approving again. The new details may match
+credit already granted or a receipt the app recorded. You can reject the
+request without refreshing.
+
 A row whose contact is not linked to a member says **Link the contact to a
 member to convert** instead; link the member's Xero contact first. A document
 in another currency cannot be converted. While credit from a document is
@@ -728,10 +734,11 @@ credit on a booking.
   the reference or the amount). Never create a new overpayment or receive
   money transaction for it: that would record the money twice. The page
   flags an app receipt Xero still shows unreconciled 30 days after its date,
-  and holds back and flags another overpayment on the same contact for the
-  same amount within 14 days of one, as possibly the same money recorded
-  twice. That is a likeness, not proof: check it in Xero, remove the
-  duplicate there if it is one, and do not deduct the member's credit for it.
+  and holds back and flags another overpayment on the same contact, or on the
+  contact now linked to the same member, for the same amount within 14 days of
+  one, as possibly the same money recorded twice. That is a likeness, not
+  proof: check it in Xero, remove the duplicate there if it is one, and do not
+  deduct the member's credit for it.
   The app keeps checking a receipt after the member has spent it, and stops
   once it is reconciled, once its bank transaction is deleted in Xero, or 90
   days after the app first recorded it. A receipt the app could not read from

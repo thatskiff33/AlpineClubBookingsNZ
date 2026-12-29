@@ -62,6 +62,7 @@ import {
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { offerSnapshotAcrossWindowRestart } from "@/lib/waitlist-offer-epoch";
+import { revertOfferToWaitlisted } from "@/lib/waitlist-offer-revert";
 import { canOfferAtAnotherLodge } from "@/lib/waitlist-queue";
 
 // Cross-lodge waitlist support (ADR-004). The processor consults these
@@ -223,47 +224,6 @@ type CrossLodgeOfferEntry = Prisma.BookingGetPayload<{
     promoRedemptions: { select: { id: true } };
   };
 }>;
-
-async function revertOfferToWaitlisted(
-  tx: Prisma.TransactionClient,
-  entry: {
-    id: string;
-    checkIn: Date;
-    checkOut: Date;
-    lodgeId: string;
-    updatedAt: Date;
-    waitlistOfferedAt: Date | null;
-    waitlistOfferExpiresAt: Date | null;
-    waitlistOfferedLodgeId: string | null;
-    waitlistOfferedPriceCents: number | null;
-  },
-): Promise<boolean> {
-  const reverted = await tx.booking.updateMany({
-    where: {
-      id: entry.id,
-      status: BookingStatus.WAITLIST_OFFERED,
-      updatedAt: entry.updatedAt,
-      waitlistOfferedAt: entry.waitlistOfferedAt,
-      waitlistOfferExpiresAt: entry.waitlistOfferExpiresAt,
-      waitlistOfferedLodgeId: entry.waitlistOfferedLodgeId,
-      waitlistOfferedPriceCents: entry.waitlistOfferedPriceCents,
-    },
-    data: {
-      status: BookingStatus.WAITLISTED,
-      waitlistOfferedAt: null,
-      waitlistOfferExpiresAt: null,
-      waitlistOfferedLodgeId: null,
-      waitlistOfferedPriceCents: null,
-    },
-  });
-  if (reverted.count === 0) return false;
-  await reconcileBedAllocationsForBookingWithLodgeLockHeld({
-    bookingId: entry.id,
-    db: tx,
-    previousRange: { checkIn: entry.checkIn, checkOut: entry.checkOut },
-  });
-  return true;
-}
 
 /**
  * The member-facing sentence for a cross-lodge offer the OFFERED lodge's

@@ -595,7 +595,9 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - The EDIT path may write the election too (#2266), and only onto the statuses
   whose election a consumer will later honour: `DRAFT`, `AWAITING_REVIEW`, and
   `PAYMENT_PENDING` (`resolveCreditElectionUpdate`, evaluated against the
-  POST-lifecycle status of the edit). `PENDING` is deliberately refused even
+  POST-lifecycle status of the edit, except that an unpaid approved request
+  counts as `PENDING` even when parked: `INV-MOD-013` releases it there).
+  `PENDING` is deliberately refused even
   though members can edit PENDING bookings — `charge-saved-method` requires
   `PENDING` and consumes no election, so "no election-bearing booking is ever
   in PENDING" must stay true; the hold release lands the booking in
@@ -1414,8 +1416,8 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - **"The money never arrived"** closes one raised by a Xero mistake. In one
   transaction, after the claim: debt withdrawn, receipt 0 (kept captured),
   payment and journal recounted, re-read stored if ids kept. No ids, or part
-  read: officer told to sync. Failed: retried. Refused on other tasks, or a
-  receipt part repaid or unknown.
+  read: officer told to sync. Failed: retried; if part read, finance
+  emailed once. Refused on other tasks, or a receipt part repaid or unknown.
 - **The next full reading** takes the task's cents, or its receipt's if more, off
   the cash while its payments are all listed. Then all is owed, the key gaining
   `:after:` and the task closed last, or that key's holder if never arrived too;
@@ -1428,14 +1430,14 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - **Reopening** restores the receipt before reading free cash; refused when
   another task may hold its money (`mayHoldMoneyOf`). For less: a refund
   request's part stays dealt with (`requestTook`), even if closed unpaid: the
-  rest needs a further refund appeal.
+  rest needs another refund appeal.
 - **Older servers**: `late-cash-older-server.ts`,
   `BLUE_GREEN_MIGRATION_SAFETY.tsv`.
 - **Limits.** No backfill. Lowered cents no request took are owed again beside a
   stored figure. A retired clearing note stays unsent. Changed overpayments
   keep their id. Without ids, a reading owes a listed mistake again or hides a
   LATER payment. A receipt above its task leaves a real payment beside the
-  mistake short until it goes. A part-read retry tells nobody.
+  mistake short until it goes.
 - Pinned by `late-cash-*.test.ts`, `listed-cash-ids.test.ts`,
   `xero-inbound-reconcile-operation.test.ts`.
 
@@ -1459,12 +1461,17 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   payments, and it alerts the admins when the affected booking is still live
   (an operator cleared the invoice Xero-side while the app still awaits
   payment — nothing else would ever settle or expire that booking). A
-  payload carrying NEITHER cash field fails the inbound event instead of
+  payload with NEITHER cash field, or an unreadable `amountPaid` and no
+  payment left to count (ALP-1287), fails the inbound event instead of
   settling blind or skipping terminally (owner-approved default): the
   FAILED-retry sweep re-fetches the invoice fresh, so transient payload
   degradation self-heals and persistent degradation stays loud and
-  operator-replayable. Canonical single-payment identifier backfill remains
-  with `syncLinkedPaymentInvoiceMetadata`, which runs before the loop.
+  operator-replayable. An overpayment or prepayment listed beside neither
+  field still counts as cash, but the reading is incomplete (ALP-1224); with
+  no readable amount, [INV-PAY-025] sizes the credit. One that comes to $0
+  counts only when everything was read. The rule covers a group invoice its
+  settlement stopped using, or a card settled. Canonical identifier backfill
+  remains with `syncLinkedPaymentInvoiceMetadata`, before the loop.
 
 ## INV-PAY-027
 
@@ -5216,17 +5223,17 @@ call in a transaction).
 - **The request** names the document (`xeroCashCreditId`), no grant account.
   Finance edit; the document's contact must be the member's, its currency
   the club's.
-- **Approval** needs a different admin and reads Xero first; a failed read
-  changes nothing. Under the member's credit key, then the
-  document's (`lockXeroCashCreditDocument`), it refuses more than
+- **Approval** by another admin reads Xero first; a failed read or
+  outdated saved contact, date or total changes nothing. Under the member's credit key,
+  then the document's (`lockXeroCashCreditDocument`), it refuses more than
   `conversionRoom`: Xero's balance, less converted credit Xero still holds,
   less earlier own-money grants; none while credit is returning. It writes one
   backed lot, queuing nothing.
 - **Earlier grants** (`xero-cash-credit-earlier-grants.ts`): every approved or
   pending own-money grant (receipt and legacy account-less included) to the
   contact's member on or after the document's date counts net of deductions of
-  its own credit ([INV-PAY-187]). Legacy own-money requests are no
-  longer approved. The app's own receipts are [INV-PAY-174]'s: never
+  its own credit ([INV-PAY-187]). Legacy own-money requests cannot
+  be approved. The app's own receipts are [INV-PAY-174]'s: never
   converted, and nothing on the contact converts while one is unrecorded.
 - **A deduction may take backed credit** (owner decision 3): last, or only the
   document it names ([INV-PAY-187]), as a document-stamped row; nothing goes to
@@ -5234,7 +5241,7 @@ call in a transaction).
   deductible; no request both corrects a note and takes backed credit.
 - **Out of step is shown, never fixed** (`xero-cash-credit-mismatches.ts`,
   from `conversionRoom`): app less than Xero after a deduction beyond a
-  grant's excess; Xero less than the app, zero included; credit on another
+  grant's excess; Xero less, zero included; credit on another
   contact after a merge; an earlier grant, in hold-back and possible-duplicate
   parts, pending first as duplicate, worded apart.
 - **No expiry, no pay-out**: backed credit leaves only by spend, deduction or
@@ -5243,7 +5250,7 @@ call in a transaction).
   `xero-cash-credit-mismatches.test.ts`,
   `xero-cash-credit-backing.test.ts`,
   `xero-cash-credit-conversion-race.realdb.test.ts`,
-  `xero-cash-credit-holder-merge-race.realdb.test.ts` and
+  `xero-cash-credit-holder-merge-race.realdb.test.ts`,
   `xero-cash-credit-own-money-grant.realdb.test.ts`.
 
 ## INV-PAY-174
@@ -5274,7 +5281,8 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 - **Spent like converted credit** ([INV-PAY-167]); no income at the grant.
   Never converted, even after a deduction; finance resolves that in Xero.
 - **Flagged, not fixed**: a receipt unreconciled 30 days after its date; a
-  like overpayment on the contact, same total, within 14 days, held back.
+  like overpayment on its contact or its member's, same total, within 14 days,
+  held back.
 - Pinned by `xero-own-money-receipt.realdb.test.ts`,
   `xero-cash-credit-own-money-grant.realdb.test.ts`,
   `own-money-overpayment-payload.test.ts`, `member-credit.test.ts` and

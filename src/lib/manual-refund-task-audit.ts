@@ -143,7 +143,8 @@ export async function recordManualRefundTaskClosureAudit({
         ...(bankRefundVoidAnswer
           ? {
               bankRefundVoidAnswer: bankRefundVoidAnswer.answer,
-              ...(bankRefundVoidAnswer.answer === "recorded-in-xero"
+              // Every answer that settles on a note names it: one made by hand, or one whose retirement was undone (ALP-1208).
+              ...("note" in bankRefundVoidAnswer
                 ? { handMadeCreditNoteId: bankRefundVoidAnswer.note.creditNoteId, handMadeCreditNoteNumber: bankRefundVoidAnswer.note.creditNoteNumber }
                 : {}),
             }

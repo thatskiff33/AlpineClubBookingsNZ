@@ -954,7 +954,10 @@ so they re-stamp when the new nights are still an admin-confirmed overbook and
 **clear** any prior stamp when the modification moved the booking back within
 capacity. Without that clear, a booking overbooked on its old nights and then
 modified to an in-capacity range would keep a stale flag that wrongly suppressed
-a legitimate cancel once the new nights filled. The marker is **not** cleared on
+a legitimate cancel once the new nights filled. One exception: a batch edit that
+only corrects a name or saves another price-preserving choice on an unpaid
+approved request booking checks no capacity, so it leaves that booking's stamp
+alone (ALP-1255). The marker is **not** cleared on
 cancel — a cancelled booking never re-enters a re-check, so the audit fact is
 preserved. For a **mixed-party split** create whose member guests alone overflow,
 the provisional non-member child booking (#738) inherits the same override as
@@ -968,7 +971,10 @@ the non-member-hold cron (`cron-confirm-pending`), `charge-saved-method`,
 `switch-to-internet-banking`, the Internet Banking invoice-paid reconcile
 (`xero-inbound/invoice-paid-effects`), and group settlement (defensive). Each
 falls through to the booking's correct terminal state (PAID / CONFIRMED /
-payment proceeds) and logs the skip.
+payment proceeds) and logs the skip. The officer review release of an unpaid
+approved request (`requestBedsAtRelease`) honours it too, but settles nothing: it
+releases the stamped booking to PENDING without checking capacity, and logs
+nothing.
 
 **DRAFT-scoped exemptions** (documented, no code): the capacity re-checks in
 `create-payment-intent` and `confirm-draft` run only while the booking is DRAFT,

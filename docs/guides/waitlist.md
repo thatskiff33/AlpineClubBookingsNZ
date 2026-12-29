@@ -62,7 +62,10 @@ which by definition that booking is not. See
    paused. They pause when the member chose no other open lodge, and when the
    entry has a promo code or a working-bee discount, because such an entry is
    never offered at another lodge. **No emails** pauses all offers. The original
-   join time still counts when the lodge reopens.
+   join time still counts when the lodge reopens. An offer made just before the
+   lodge was deactivated, whose email the app had not started on, is not sent:
+   the entry goes back to its original place
+   ([with three exceptions](lodges.md#deactivate-a-lodge)).
 
    "May" is deliberate: when a bed frees at the other lodge, the member is
    offered it only if they are allowed to book there and that lodge has rates
@@ -138,6 +141,8 @@ is free on its new dates. Check the queue after you move one.
 The search covers the whole club. An older entry at another lodge can get the
 one offer at its own lodge if it has room. An offer **away** from the member's
 chosen lodge requires their opt-in to the lodge where the bed came free.
+When an offer at another lodge lapses or is cancelled, the place came free at
+that lodge.
 An entry can still get an offer after its first night if it overlaps a freed
 night. The waitlist job removes past stays on their checkout day, not on arrival.
 

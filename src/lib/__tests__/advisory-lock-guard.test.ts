@@ -1025,7 +1025,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "restartWaitlistOfferWindow#1",
     tier: "GLOBAL",
     reason:
-      "#5433 owner decision D2: the owed offer notice's sweep restarts an offer's window just before it sends the offer email the first attempt never sent. It moves only waitlistOfferExpiresAt, and must exclude every writer of the offer's lifecycle - expireStaleOffers' revert, the confirm, the revert after a refused confirm, the past-date cancel, the offer pass and the admin force-confirm and return to the waitlist - all of which take this key, so it joins them, then takes the booking's own lodge key as the expiry and the confirm do. It re-reads under both and claims with an updateMany guarded on WAITLIST_OFFERED, the offer's waitlistOfferedAt and its original deadline (the window it was offered with), so each offer restarts at most once; a lost claim sends nothing. No settings read, no provider call, no new key.",
+      "#5433 owner decision D2: the owed offer notice's sweep restarts an offer's window just before it sends the offer email the first attempt never sent. It moves only waitlistOfferExpiresAt, or puts an offer at a lodge switched off since back on the waitlist (ALP-1221), and must exclude every writer of the offer's lifecycle - expireStaleOffers' revert, the confirm, the revert after a refused confirm, the past-date cancel, the offer pass and the admin force-confirm and return to the waitlist - all of which take this key, so it joins them, then takes, in sorted order, the booking's own lodge key as the expiry and the confirm do and the offered lodge's key, which switching that lodge off holds. It re-reads under them and claims with an updateMany guarded on WAITLIST_OFFERED, the offer's waitlistOfferedAt and its original deadline (the window it was offered with), so each offer restarts at most once; a lost claim sends nothing. No provider call, no new key; the one settings read is the put-back's bed reconciliation asking, through this transaction, whether bed allocation is on.",
     invariant: "INV-LOCK-002",
   },
   {
@@ -1884,6 +1884,24 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // and an ordinary rejection. See docs/CONCURRENCY_AND_LOCKING.md ->
   // "Approve, reject and release of one `DeletionRequest`".
   "src/lib/deletion-request-decision.ts": 1,
+  // ALP-1253: one family group's own row, first of the rows its holder writes.
+  // `lockFamilyGroup` (`SELECT 1 … FOR NO KEY UPDATE`) for the admin edit and
+  // delete and an approved removal; `ensureFamilyGroupMember` (`… FOR SHARE`)
+  // for the four doors that add a member, after any member-lifecycle and
+  // partner-link keys and before their membership, `Member` and invite rows.
+  // `leaveEveryFamilyGroup` (`… FOR UPDATE`, in id order) for the four writers
+  // that take a member out of every family, on the groups billed to them;
+  // `lockFamilyGroupsOf` takes EVERY group the member is in, FOR NO KEY UPDATE,
+  // before the first Member write in cancellation, bulk deactivation, account
+  // deletion and (the duplicate's groups) member merge. `lockFamilyJoiner`
+  // (ALP-1279) follows the insert: any other named member FOR KEY SHARE, then
+  // the joiner FOR SHARE, against those removers' writes of `active`.
+  // Keyed on an immutable cuid; no advisory key. Counterparts that write the
+  // row itself, through `billingMembershipId`: fee configuration, which takes
+  // `lockFamilyGroup` first, and merge.
+  // See docs/CONCURRENCY_AND_LOCKING.md -> "Adding a member who may already be
+  // in the group".
+  "src/lib/family-group-membership.ts": 6,
   // #4618: `lockMemberFactorRow`, one `SELECT 1 FROM "Member" … FOR UPDATE` on the
   // member whose second factors are written. Taken first by the officer factor
   // reset (route and break-glass command), by every enrolment writer
@@ -2331,13 +2349,6 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
   // completion shapes take a Payment row; every other keeps its transaction.
   it("keeps a Payment-first completion (refund-note adoption, a note's own allocation) on Payment rows -> guarded claim -> pointer -> links -> decision", () => {
     const text = (rel: string) => stripComments(sources.find((source) => source.rel === rel)?.text ?? "");
-    const inOrder = (body: string, markers: string[]) => {
-      const at = markers.map((marker) => body.indexOf(marker));
-      markers.forEach((marker, i) => expect(at[i], `${marker} is missing`).toBeGreaterThanOrEqual(0));
-      for (let i = 1; i < at.length; i += 1) {
-        expect(at[i], `${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]);
-      }
-    };
     const firstModule = text("src/lib/xero-payment-first-completion.ts");
     const first = firstModule.slice(firstModule.indexOf("export async function completeUnderPaymentRows<"));
     inOrder(first, [
@@ -2352,7 +2363,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       "decideBankTransferRefundedTotal(tx,",
       "}, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);",
       "sendFloorAlerts(",
-    ]);
+    ], "Payment-first claim");
     expect(first).not.toMatch(/pg_advisory|acquireLodgeCapacityLock|lockMemberCreditLedger/);
     const sync = text("src/lib/xero-sync.ts");
     const complete = sync.slice(sync.indexOf("export async function completeXeroSyncOperation("));
@@ -2364,7 +2375,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       "noteAllocationIntentOf(completion.extraLinks)",
       "completeUnderPaymentRows(prisma, { adoption: completion.canonicalRefundNote, allocation }, options, completeWithClient, () => linksRecorded)",
       ": await prisma.$transaction(completeWithClient)",
-    ]);
+    ], "Payment-first completion");
     // #5289 B: a total is decided only after the links are written, on a won claim or a late success's own record.
     expect(complete.match(/upsertXeroObjectLinkWithClient\(tx, link\);?\s*\}?\s*linksRecorded = true;/g)).toHaveLength(2);
   });
@@ -2416,18 +2427,13 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
   // reading only after the member key: each a plain read under the lock it holds.
   it("keeps an account-credit link write on its own row, and its re-reads under the Payment row and member key", () => {
     const text = (rel: string) => stripComments(sources.find((source) => source.rel === rel)?.text ?? "");
-    const inOrder = (body: string, markers: string[]) => {
-      const at = markers.map((marker) => body.indexOf(marker));
-      markers.forEach((marker, i) => expect(at[i], `${marker} is missing`).toBeGreaterThanOrEqual(0));
-      for (let i = 1; i < at.length; i += 1) expect(at[i], `${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]);
-    };
     const sync = text("src/lib/xero-sync.ts");
     const normalise = sync.slice(sync.indexOf("async function normalizePaymentRefundLinkWithClient("), sync.indexOf("function isSingleActiveCanonicalLinkScope("));
-    inOrder(normalise, ["if (isAccountCreditNoteLinkOf(link)) return keepStoredRefundNoteVoid(client, link);", "REFUND_NOTE_LINK_ROLES.some(", "client.payment.findUnique("]);
+    inOrder(normalise, ["if (isAccountCreditNoteLinkOf(link)) return keepStoredRefundNoteVoid(client, link);", "REFUND_NOTE_LINK_ROLES.some(", "client.payment.findUnique("], "refund link normalising");
     expect(sync).toContain("return isRefundNoteLinkOf(link) && isRefundCreditNoteLinkCancelledInXero(link.metadata);");
     const repairs = text("src/lib/xero-inbound/credit-note-repairs.ts");
     // The re-read of the note's rows is one closure (`noteStoppedCounting`), run only under a Payment row lock by both transactions that take it.
-    inOrder(repairs, ["readCountedNoteRows(input.creditNoteId, [payment.id], tx)", "await lockPaymentForRefundedTotal(tx, payment.id);", "if (hasNoteRows && (await noteStoppedCounting(tx))) return \"recount\" as const;", "tx.payment.updateMany({ where: asRead, data: updates })).count !== 1) return \"lost\" as const;", "if (mayLeaveExcess) await recordUncountedNoteExcess(tx, {"]);
+    inOrder(repairs, ["readCountedNoteRows(input.creditNoteId, [payment.id], tx)", "await lockPaymentForRefundedTotal(tx, payment.id);", "if (hasNoteRows && (await noteStoppedCounting(tx))) return \"recount\" as const;", "tx.payment.updateMany({ where: asRead, data: updates })).count !== 1) return \"lost\" as const;", "if (mayLeaveExcess) await recordUncountedNoteExcess(tx, {"], "credit note repairs");
     expect(repairs.match(/noteStoppedCounting\(tx\)/g)).toHaveLength(1);
     // #3911: the un-refund with no proof of capture takes lock(1), then the Payment row, and only then re-reads the note's rows,
     // the payment (the claim), the capture rule and the organiser's settlement, before its one guarded write.
@@ -2439,8 +2445,8 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       "unrefundedStatus(",
       "tx.groupBookingSettlement.findFirst(",
       "tx.payment.updateMany({ where: asRead, data })",
-    ]);
-    inOrder(repairs, ["await lockMemberCreditLedger(creditLedgerMemberId, tx);", "accountCreditNoteReadingIsCurrent(creditNoteId, readingMetadata, tx)", "assertNoAppliedCreditDeallocationFence(payment.id, tx)"]);
+    ], "unproven un-refund");
+    inOrder(repairs, ["await lockMemberCreditLedger(creditLedgerMemberId, tx);", "accountCreditNoteReadingIsCurrent(creditNoteId, readingMetadata, tx)", "assertNoAppliedCreditDeallocationFence(payment.id, tx)"], "account-credit note repairs");
   });
 
   // #5682 (INV-LOCK-001, INV-LOCK-002, INV-LOCK-003): a mark that an overlap was
@@ -2449,11 +2455,6 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
   // it reads the backing, and only then claims; Xero is read before the
   // transaction. A withdrawal takes the member key alone, then a guarded claim.
   it("keeps a mark's approval on Xero read -> member key -> document key -> pending deduction -> backing -> claim -> audit", () => {
-    const inOrder = (body: string, markers: string[]) => {
-      const at = markers.map((marker) => body.indexOf(marker));
-      markers.forEach((marker, i) => expect(at[i], `${marker} is missing`).toBeGreaterThanOrEqual(0));
-      for (let i = 1; i < at.length; i += 1) expect(at[i], `${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]);
-    };
     const credit = stripComments(sources.find(({ rel }) => rel === "src/lib/member-credit.ts")?.text ?? "");
     inOrder(credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest(")), [
       "await readConversionBeforeApproval(",
@@ -2462,23 +2463,28 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       "await assertOverlapMarkApprovable(tx,",
       "tx.adminCreditAdjustmentRequest.updateMany(",
       "await recordOverlapMark(tx,",
-    ]);
+    ], "adjustment review");
     const text = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-cash-credit-overlap-mark.ts")?.text ?? "");
     expect(text).not.toMatch(/pg_advisory|acquireLodgeCapacityLock|lockGlobal/);
     const at = (name: string) => text.indexOf(`async function ${name}(`);
     inOrder(text.slice(at("assertOverlapMarkFits"), at("assertOverlapMarkRequestable")), [
       "await duplicateDeductionWaits(tx,", "await overlapAdvice(tx, document)",
-    ]);
+    ], "overlap mark fit");
     expect(text.slice(at("duplicateDeductionWaits"), at("overlapAdvice"))).toContain("tx.adminCreditAdjustmentRequest.findFirst(");
-    expect(text.slice(at("overlapAdvice"), at("assertOverlapMarkFits"))).toContain("await documentBackingForOfficer(tx,");
-    // The document is read under its key, and that call is evaluated before the check it is passed to.
+    expect(text.slice(at("overlapAdvice"), at("assertOverlapMarkFits"))).toContain("await documentBackingForOfficer(tx, document.id, document.reading)");
+    // The key is taken first: that call is evaluated before the check it is passed to, which reads the saved row in the
+    // backing and refuses one whose contact, date or total is not what Xero showed (ALP-1278, ALP-1292).
     inOrder(text.slice(at("lockedOverlapDocument"), at("duplicateDeductionWaits")), [
-      "await lockXeroCashCreditDocument(tx, xeroCashCreditId);", "await xeroCashCreditRow(tx, xeroCashCreditId)",
-    ]);
+      "await lockXeroCashCreditDocument(tx, xeroCashCreditId);", "reading: document,",
+    ], "locked overlap document");
+    const conversion = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-cash-credit-conversion.ts")?.text ?? "");
+    const conversionAt = (name: string) => conversion.indexOf(`async function ${name}(`);
+    inOrder(conversion.slice(conversionAt("assertConversionApprovable")), ["await lockXeroCashCreditDocument(tx,", "await assertConversionFits("], "conversion approval");
+    expect(conversion.slice(conversionAt("assertConversionFits"), conversionAt("documentBackingForOfficer"))).toContain("await documentBackingForOfficer(tx, input.xeroCashCreditId, input.reading,");
     expect(text.slice(at("assertOverlapMarkApprovable"), at("recordOverlapMark"))).toContain("await assertOverlapMarkFits(tx, mark, await lockedOverlapDocument(tx,");
     inOrder(text.slice(at("withdrawOverlapMark")), [
       "prisma.$transaction(", "await lockMemberCreditLedger(input.memberId, tx);", "tx.adminCreditAdjustmentRequest.updateMany(", "await recordOverlapMark(tx,",
-    ]);
+    ], "overlap mark withdrawal");
   });
 
   // ALP-1205 (INV-LOCK-001, INV-LOCK-002, INV-LOCK-003): a deduction that names
@@ -2487,30 +2493,25 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
   // with its own, sorted, then the document's, and under them looks for a
   // waiting mark and a waiting deduction before it reads the backing.
   it("keeps a named deduction on grant's member -> both member keys, sorted -> document key -> waiting requests -> backing -> claim -> credit", () => {
-    const inOrder = (body: string, markers: string[]) => {
-      const at = markers.map((marker) => body.indexOf(marker));
-      markers.forEach((marker, i) => expect(at[i], `${marker} is missing`).toBeGreaterThanOrEqual(0));
-      for (let i = 1; i < at.length; i += 1) expect(at[i], `${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]);
-    };
     const read = (rel: string) => stripComments(sources.find((source) => source.rel === rel)?.text ?? "");
     const credit = read("src/lib/member-credit.ts");
     inOrder(credit.slice(credit.indexOf("export async function createAdminAdjustmentRequest(")), [
       "await namedGrantMemberId(prisma,", "prisma.$transaction(", "await lockAdjustmentLedgers(tx, memberId, grantMemberId);",
       // So is the request's own key, which makes a copy sent at the same time a replay.
       "await findAdminAdjustmentRequestByIdempotencyKey(adminId, idempotencyKey, tx)", "await assertNamedDeductionRequestable(tx,", "tx.adminCreditAdjustmentRequest.create(",
-    ]);
+    ], "adjustment request");
     inOrder(credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest(")), [
       "await namedGrantMemberIdOfRequest(prisma,", "prisma.$transaction(", "await lockAdjustmentLedgers(tx, memberId, grantMemberId);",
       // The request is read again under the keys: whether it still waits, and what it names.
       "await tx.adminCreditAdjustmentRequest.findUnique(", "await assertNamedDeductionApprovable(tx,", "tx.adminCreditAdjustmentRequest.updateMany(", "await reserveNotedCreditDeduction(",
-    ]);
+    ], "adjustment review");
     const text = read("src/lib/xero-cash-credit-named-deduction.ts");
     expect(text).not.toMatch(/pg_advisory|acquireLodgeCapacityLock|lockGlobal/);
     const at = (name: string) => text.indexOf(`async function ${name}(`);
     expect(text.slice(at("lockAdjustmentLedgers"), at("assertNamedDeductionFits"))).toContain("await lockMemberCreditLedgers(");
     inOrder(text.slice(at("assertNamedDeductionFits"), at("assertNamedDeductionRequestable")), [
       "await namedGrantMemberId(tx, deduction)", "OVERLAP_MARK_WHERE, status: \"PENDING\"", "await duplicateDeductionWaits(tx,", "await overlapAdvice(tx, document)",
-    ]);
+    ], "named deduction fit");
     expect(text.slice(at("assertNamedDeductionApprovable"))).toContain("await assertNamedDeductionFits(tx, deduction, await lockedOverlapDocument(tx,");
     const keys = read("src/lib/member-credit-ledger-lock.ts");
     expect(keys.slice(keys.indexOf("export async function lockMemberCreditLedgers("))).toContain(".sort(compareOrdinal)");
@@ -2524,11 +2525,6 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
   // transaction, so no row write lock is carried into the keys.
   it("keeps the own-money receipt stamp on claim -> member key -> document key -> re-read -> guarded stamp -> completion", () => {
     const text = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-own-money-overpayment.ts")?.text ?? "");
-    const inOrder = (body: string, markers: string[]) => {
-      const at = markers.map((marker) => body.indexOf(marker));
-      markers.forEach((marker, i) => expect(at[i], `${marker} is missing`).toBeGreaterThanOrEqual(0));
-      for (let i = 1; i < at.length; i += 1) expect(at[i], `${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]);
-    };
     expect(text).not.toMatch(/pg_advisory|acquireLodgeCapacityLock|lockGlobal/);
     const stamp = text.slice(text.indexOf("async function stampReceipt("), text.indexOf("async function leaveForFinance("));
     inOrder(stamp, [
@@ -2539,17 +2535,17 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       "tx.memberCredit.findUnique(",
       "tx.memberCredit.updateMany({ where: { id: payload.memberCreditId, xeroCashCreditId: null }",
       "completeXeroSyncOperation(claim,",
-    ]);
+    ], "receipt stamp");
     const run = text.slice(text.indexOf("export async function createOwnMoneyOverpayment("));
-    inOrder(run, ["findReceiptsInXero(reference)", "createReceiptInXero(", "receiptDocumentRow(", "stampReceipt("]);
+    inOrder(run, ["findReceiptsInXero(reference)", "createReceiptInXero(", "receiptDocumentRow(", "stampReceipt("], "overpayment run");
     // Approval queues the receipt only after its guarded PENDING -> APPROVED claim, under the member key it took first.
     const credit = stripComments(sources.find(({ rel }) => rel === "src/lib/member-credit.ts")?.text ?? "");
     const review = credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest("));
-    inOrder(review, ["await lockAdjustmentLedgers(tx, memberId, grantMemberId);", "await confirmOwnMoneyGrant(tx,", "status: AdminCreditAdjustmentRequestStatus.PENDING,", "await enqueueOwnMoneyOverpayment(tx,"]);
+    inOrder(review, ["await lockAdjustmentLedgers(tx, memberId, grantMemberId);", "await confirmOwnMoneyGrant(tx,", "status: AdminCreditAdjustmentRequestStatus.PENDING,", "await enqueueOwnMoneyOverpayment(tx,"], "own-money review");
     const recovery = stripComments(sources.find(({ rel }) => rel === "src/lib/own-money-receipt-recovery.ts")?.text ?? "");
     const [take = "", finish = ""] = recovery.split("await assertNoLiveOwnMoneyReceipts(payload);");
-    inOrder(take, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "tx.xeroSyncOperation.updateMany("]);
-    inOrder(finish, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "tx.memberCredit.updateMany(", "ownRunningClaim(claim)", "await writeNotelessCreditDeduction(tx,", "await createAuditLog("]);
+    inOrder(take, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "tx.xeroSyncOperation.updateMany("], "claim take");
+    inOrder(finish, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "tx.memberCredit.updateMany(", "ownRunningClaim(claim)", "await writeNotelessCreditDeduction(tx,", "await createAuditLog("], "claim finish");
   });
 
   // #4449 (INV-LOCK-002, INV-LOCK-003): the credit-note allocation write is a
@@ -2567,13 +2563,6 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       expect(to, `${end} is missing after ${start}`).toBeGreaterThan(from);
       return text.slice(from, to);
     };
-    const inOrder = (body: string, markers: string[]) => {
-      const at = markers.map((marker) => body.indexOf(marker));
-      markers.forEach((marker, i) => expect(at[i], `${marker} is missing`).toBeGreaterThanOrEqual(0));
-      for (let i = 1; i < at.length; i += 1) {
-        expect(at[i], `${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]);
-      }
-    };
 
     expect(text).not.toMatch(/pg_advisory|acquireLodgeCapacityLock|lockMemberCreditLedger/);
     const write = between("export async function writeCurrentCreditNoteAllocation(", "async function writeLockedAllocation(");
@@ -2583,14 +2572,14 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       "writeLockedAllocation(tx, link, readingAt)",
       "decideBankTransferRefundedTotal(tx, payment, written)",
       "PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS",
-    ]);
+    ], "allocation write");
     expect(write).not.toMatch(/sendBankTransferFloorAlert|sendFloorAlerts|getClubFormat|notifyXeroSyncError/);
     inOrder(between("async function writeLockedAllocation(", "async function decideBankTransferRefundedTotal("), [
       "tx.xeroObjectLink.createMany(",
       "FOR UPDATE",
       "tx.xeroObjectLink.findUnique(",
       "upsertXeroObjectLink(link, { store: tx })",
-    ]);
+    ], "locked allocation write");
     // #4449 review: re-read under the lock, the one payment of the invoice re-counted there (#5289 C:
     // by the settle's own rule, on this transaction), the shared columns step, and a claim on the row
     // as re-read that also moves updatedAt.
@@ -2604,7 +2593,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       "claimed.count !== 1",
       // #5561: the officer's marker, only for a total this transaction wrote.
       "await recordUncountedNoteExcess(tx, {",
-    ]);
+    ], "refunded total decision");
     const excess = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-inbound/uncounted-note-excess.ts")?.text ?? "");
     expect(excess).toContain("tx.bookingEvent.create(");
     const recheckAt = excess.indexOf("export async function recheckUncountedNoteExcess(");
@@ -2612,22 +2601,22 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     expect(excess.slice(0, recheckAt), "it reads and writes on the caller's transaction, takes no lock and sends nothing").not.toMatch(/\bprisma\.|pg_advisory|FOR UPDATE|acquireLodgeCapacityLock|lockMemberCreditLedger|lockPaymentForRefundedTotal\(|sendAdmin|raiseCashSettlementAlert/);
     // Its recheck at the send takes the Payment row first and alone, reads under it, and writes only the marker, by a guarded claim.
     const recheck = excess.slice(recheckAt);
-    inOrder(recheck, ["prisma.$transaction(", "lockPaymentForRefundedTotal(tx, payment.id)", "readPaymentFacts(tx,", "readAboveBooking(tx,", "readStoppedNoteCapCents(tx,", "tx.bookingEvent.updateMany(", "PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS"]);
+    inOrder(recheck, ["prisma.$transaction(", "lockPaymentForRefundedTotal(tx, payment.id)", "readPaymentFacts(tx,", "readAboveBooking(tx,", "readStoppedNoteCapCents(tx,", "tx.bookingEvent.updateMany(", "PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS"], "refunded total recheck");
     expect(recheck).not.toMatch(/pg_advisory|FOR UPDATE|acquireLodgeCapacityLock|lockMemberCreditLedger|\.payment\.update|sendAdmin/);
     // The paid cancel's ask runs on the claim's own client, after the claim is won.
     const cancelAsk = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-inbound/uncounted-note-cancel.ts")?.text ?? "");
     expect(cancelAsk).toContain("writeUncountedNoteMarker(tx, {");
     // Its one update settles an ask not yet emailed, guarded by what it read: the sender stamps a sent alert without the row lock.
     expect(cancelAsk.match(/\.(?:update|upsert|delete|create)\w*\(/g)).toEqual([".updateMany("]);
-    inOrder(cancelAsk, ["await tx.bookingEvent.updateMany({", "where: { id, snapshot: { equals: snapshot as unknown as Prisma.InputJsonValue } },", "settled.count !== 1"]);
+    inOrder(cancelAsk, ["await tx.bookingEvent.updateMany({", "where: { id, snapshot: { equals: snapshot as unknown as Prisma.InputJsonValue } },", "settled.count !== 1"], "cancelled ask");
     expect(cancelAsk).not.toMatch(/\bprisma\.|pg_advisory|FOR UPDATE|acquireLodgeCapacityLock|lockMemberCreditLedger|lockPaymentForRefundedTotal|sendAdmin/);
     expect(decide).toContain("status: payment.status, refundedAmountCents: payment.refundedAmountCents, updatedAt: payment.updatedAt");
     expect(decide).not.toMatch(/tx\.payment\.update\(|sendBankTransferFloorAlert|notifyXeroSyncError/);
     // The floor alerts go out after every write's commit, outside any transaction: additions and removals.
     const afterTheWrites = ["writeCurrentCreditNoteAllocation(", "holdOrCollect(floorAlert, input.heldFloorAlerts, floorAlerts)", "sendFloorAlerts(floorAlerts)"];
-    inOrder(between("export async function writeCurrentCreditNoteAllocations(", "export type RetiredAllocations"), ["bankTransferPaymentIdsByInvoiceId(", "const target = decidedPaymentOf(link, byInvoiceId);", "writeCurrentCreditNoteAllocation(link, target)", ...afterTheWrites.slice(1)]);
+    inOrder(between("export async function writeCurrentCreditNoteAllocations(", "export type RetiredAllocations"), ["bankTransferPaymentIdsByInvoiceId(", "const target = decidedPaymentOf(link, byInvoiceId);", "writeCurrentCreditNoteAllocation(link, target)", ...afterTheWrites.slice(1)], "current allocations");
     // #5289 A, C: a removal (a cancelled reading's included) finds each link's payment by the settle's rule.
-    inOrder(text.slice(text.indexOf("export async function retireUnlistedCreditNoteAllocations(")), ["bankTransferPaymentsOfNoteAllocations(input.creditNoteId)", ...afterTheWrites]);
+    inOrder(text.slice(text.indexOf("export async function retireUnlistedCreditNoteAllocations(")), ["bankTransferPaymentsOfNoteAllocations(input.creditNoteId)", ...afterTheWrites], "unlisted allocations");
     // #4449 verify, low 2: the sync holds the writes' and removals' alerts and sends them after its recount, outside any transaction.
     // #5233: that tail is one function, which the sync and the operator's retirement of a note Xero cannot find both call
     // after their status writes (`writeCreditNoteLinks`), seeding it with those writes' held alerts.
@@ -2641,15 +2630,15 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       "held.recountedPaymentIds = new Set([...directPaymentIds, ...modificationRefundAmountsByPaymentId.keys()])",
       "repairRefundedPaymentBusinessState(",
       "}, input.statusFloorAlerts);",
-    ]);
+    ], "recount tail");
     for (const rel of ["src/lib/xero-inbound/credit-note.ts", "src/lib/xero-refund-note-not-found.ts"]) {
       const caller = stripComments(sources.find((source) => source.rel === rel)?.text ?? "");
       // #3911: the status writes' unproven payments are handed to the same recount.
-      inOrder(caller, ["writeCreditNoteLinks(", "recountAfterCreditNoteReading({", "  statusFloorAlerts, statusUnprovenPaymentIds,"]);
+      inOrder(caller, ["writeCreditNoteLinks(", "recountAfterCreditNoteReading({", "  statusFloorAlerts, statusUnprovenPaymentIds,"], rel);
       expect(caller, `${rel} must not hold or remove allocations itself`).not.toMatch(/withHeldFloorAlerts|retireUnlistedCreditNoteAllocations\(/);
     }
     // The held alerts are sent in a finally, so a failed sync still sends them.
-    inOrder(text, ["export async function withHeldFloorAlerts<T>(", "try {", "return await run(held);", "} finally {", "sendFloorAlertsNotRecounted(held.alerts, held.recountedPaymentIds)"]);
+    inOrder(text, ["export async function withHeldFloorAlerts<T>(", "try {", "return await run(held);", "} finally {", "sendFloorAlertsNotRecounted(held.alerts, held.recountedPaymentIds)"], "held floor alerts");
   });
 
   it("keeps school held-reuse on global -> lodge -> re-read -> guarded claim", () => {
@@ -2804,17 +2793,12 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       .filter(({ text }) => stripComments(text).includes('"member-credit-ledger"'))
       .map(({ rel }) => rel);
     expect(offenders, "the per-member credit key is derived only in its leaf; take lockMemberCreditLedger instead").toEqual([]);
-    const inOrder = (body: string, markers: string[]) => {
-      const at = markers.map((marker) => body.indexOf(marker));
-      markers.forEach((marker, i) => expect(at[i], `${marker} is missing`).toBeGreaterThanOrEqual(0));
-      for (let i = 1; i < at.length; i += 1) expect(at[i], `${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]);
-    };
     const caps = stripComments(sources.find(({ rel }) => rel === "src/lib/member-money/internal/credit-caps.ts")?.text ?? "");
     const check = caps.slice(caps.indexOf("export async function checkMemberCreditBatch("));
-    inOrder(check, ["await assertMemberCreditLedgerLockHeld(db, memberId,", "await postedCreditCents(", "throw new MemberMoneyPlanError("]);
+    inOrder(check, ["await assertMemberCreditLedgerLockHeld(db, memberId,", "await postedCreditCents(", "throw new MemberMoneyPlanError("], "credit batch check");
     const store = stripComments(sources.find(({ rel }) => rel === "src/lib/member-money/internal/store.ts")?.text ?? "");
     const write = store.slice(store.indexOf("export async function writeMemberMoneyBatch("));
-    inOrder(write, ["await replay(db, draft, false);", "await checkMemberCreditBatch(db, draft);", "await db.memberMoneyEvent.createMany("]);
+    inOrder(write, ["await replay(db, draft, false);", "await checkMemberCreditBatch(db, draft);", "await db.memberMoneyEvent.createMany("], "money batch write");
   });
 });
 

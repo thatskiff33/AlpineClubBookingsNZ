@@ -11,6 +11,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     member: { findUnique: vi.fn() },
     familyGroupMember: { count: vi.fn() },
+    familyGroup: { findUnique: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -173,33 +174,38 @@ describe("claimPartnerInviteToken", () => {
   // The transaction does the group-liveness count, the single-use consume, and
   // the membership/invite writes, so wire them all on the tx client.
   function wireClaimTransaction(
-    { updateCount = 1, alreadyMember = false, groupCount = 1 } = {}
+    { updateCount = 1, alreadyMember = false, groupCount = 1, groupStillThere = true } = {}
   ) {
+    // Read after a claim lost, to say whether the group went or the token did.
+    vi.mocked(prisma.familyGroup.findUnique).mockResolvedValue(
+      (groupStillThere ? { id: "fg1" } : null) as never
+    );
+    const txExecuteRaw = vi.fn().mockResolvedValue(0);
     const txGroupCount = vi.fn().mockResolvedValue(groupCount);
     const txUpdateMany = vi.fn().mockResolvedValue({ count: updateCount });
-    const txMemberFindUnique = vi
+    const txMemberCreateMany = vi
       .fn()
-      .mockResolvedValue(alreadyMember ? { id: "fgm1" } : null);
-    const txMemberUpsert = vi.fn().mockResolvedValue({});
+      .mockResolvedValue({ count: alreadyMember ? 0 : 1 });
     const txRequestCreate = vi.fn().mockResolvedValue({ id: "req1" });
     vi.mocked(prisma.$transaction).mockImplementation(async (fn: unknown) =>
       (fn as (tx: unknown) => Promise<unknown>)({
+        $executeRaw: txExecuteRaw,
+        member: { findUnique: vi.fn().mockResolvedValue(memberRow()) },
         partnerInviteToken: { updateMany: txUpdateMany },
         familyGroupMember: {
           count: txGroupCount,
-          findUnique: txMemberFindUnique,
-          upsert: txMemberUpsert,
+          createMany: txMemberCreateMany,
         },
         familyGroupJoinRequest: { create: txRequestCreate },
       })
     );
-    return { txGroupCount, txUpdateMany, txMemberUpsert, txRequestCreate };
+    return { txExecuteRaw, txGroupCount, txUpdateMany, txMemberCreateMany, txRequestCreate };
   }
 
   it("files and accepts an ADULT_INVITE and consumes the token", async () => {
     vi.mocked(prisma.partnerInviteToken.findUnique).mockResolvedValue(tokenRow() as never);
     vi.mocked(prisma.member.findUnique).mockResolvedValue(memberRow() as never);
-    const { txUpdateMany, txMemberUpsert, txRequestCreate } = wireClaimTransaction();
+    const { txExecuteRaw, txUpdateMany, txMemberCreateMany, txRequestCreate } = wireClaimTransaction();
 
     const result = await claimPartnerInviteToken({
       rawToken: RAW_TOKEN,
@@ -216,12 +222,23 @@ describe("claimPartnerInviteToken", () => {
       where: { id: "pit1", confirmedAt: null },
       data: { confirmedAt: NOW },
     });
-    expect(txMemberUpsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        // #2520: membership only — the retired `role` is not written.
-        create: { familyGroupId: "fg1", memberId: "member1" },
-      })
-    );
+    // ALP-1253: both partner keys, even with no partner link asked for, then
+    // the group's row and the join, then (ALP-1279) the inviter's row, the
+    // claimer's row and the token. Any other order can deadlock.
+    expect(txExecuteRaw.mock.calls.map((call) => call[1])).toEqual([
+      "member-partner-link:inviter1",
+      "member-partner-link:member1",
+      "fg1",
+      "inviter1",
+      "member1",
+    ]);
+    expect(txExecuteRaw).toHaveBeenCalledBefore(txMemberCreateMany);
+    expect(txMemberCreateMany).toHaveBeenCalledBefore(txUpdateMany);
+    expect(txMemberCreateMany).toHaveBeenCalledWith({
+      // #2520: membership only — the retired `role` is not written.
+      data: [{ familyGroupId: "fg1", memberId: "member1" }],
+      skipDuplicates: true,
+    });
     expect(txRequestCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
         familyGroupId: "fg1",
@@ -290,24 +307,44 @@ describe("claimPartnerInviteToken", () => {
   it("rejects a claim into a still-memberless (unapproved) group without consuming the token", async () => {
     vi.mocked(prisma.partnerInviteToken.findUnique).mockResolvedValue(tokenRow() as never);
     vi.mocked(prisma.member.findUnique).mockResolvedValue(memberRow() as never);
-    const { txUpdateMany, txMemberUpsert } = wireClaimTransaction({ groupCount: 0 });
+    const { txUpdateMany, txMemberCreateMany } = wireClaimTransaction({ groupCount: 0 });
 
     const result = await claimPartnerInviteToken({ rawToken: RAW_TOKEN, memberId: "member1" });
     expect(result).toMatchObject({ ok: false, status: 409 });
     // Liveness check is inside the tx and runs before the consume guard.
     expect(txUpdateMany).not.toHaveBeenCalled();
-    expect(txMemberUpsert).not.toHaveBeenCalled();
+    expect(txMemberCreateMany).not.toHaveBeenCalled();
   });
 
-  it("treats a lost single-use race as already used and writes nothing", async () => {
+  it.each([
+    { answer: "already used", groupStillThere: true, error: /already been used/ },
+    { answer: "the group being gone", groupStillThere: false, error: /family group is not available/ },
+  ])("treats a lost single-use race as $answer and rolls the join back", async ({ groupStillThere, error }) => {
     vi.mocked(prisma.partnerInviteToken.findUnique).mockResolvedValue(tokenRow() as never);
     vi.mocked(prisma.member.findUnique).mockResolvedValue(memberRow() as never);
-    const { txMemberUpsert, txRequestCreate } = wireClaimTransaction({ updateCount: 0 });
+    const { txRequestCreate } = wireClaimTransaction({ updateCount: 0, groupStillThere });
 
     const result = await claimPartnerInviteToken({ rawToken: RAW_TOKEN, memberId: "member1" });
-    expect(result).toMatchObject({ ok: false, status: 409 });
-    expect(txMemberUpsert).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(error) });
+    // The transaction itself rejected, so its membership insert is undone.
+    await expect(vi.mocked(prisma.$transaction).mock.results[0].value).rejects.toThrow();
     expect(txRequestCreate).not.toHaveBeenCalled();
+    expect(logAudit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { outcome: "says the group is gone when it is", groupStillThere: false },
+    { outcome: "passes the failure on when the group is still there", groupStillThere: true },
+  ])("a join refused because a row it points to is missing $outcome", async ({ groupStillThere }) => {
+    vi.mocked(prisma.partnerInviteToken.findUnique).mockResolvedValue(tokenRow() as never);
+    vi.mocked(prisma.member.findUnique).mockResolvedValue(memberRow() as never);
+    const { txMemberCreateMany } = wireClaimTransaction({ groupStillThere });
+    const refused = Object.assign(new Error("Foreign key constraint violated"), { code: "P2003" });
+    txMemberCreateMany.mockRejectedValue(refused);
+
+    const claim = claimPartnerInviteToken({ rawToken: RAW_TOKEN, memberId: "member1" });
+    if (groupStillThere) await expect(claim).rejects.toBe(refused);
+    else await expect(claim).resolves.toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/not available/) });
   });
 
   it("is idempotent and files no duplicate invite when the member is already in the group", async () => {

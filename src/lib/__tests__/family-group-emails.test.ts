@@ -179,11 +179,13 @@ findUnique: vi.fn(),
       update: vi.fn(),
     },
     familyGroupMember: {
-      upsert: vi.fn(),
+      createMany: vi.fn(),
     },
     $transaction: vi.fn((fn: (tx: any) => any) =>
       fn({
-        familyGroupMember: { upsert: vi.fn() },
+        $executeRaw: vi.fn(),
+        member: { findUnique: vi.fn().mockResolvedValue({ active: true, canLogin: true }) },
+        familyGroupMember: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
         familyGroupJoinRequest: { update: vi.fn() },
       })
     ),

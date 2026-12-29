@@ -25,6 +25,18 @@ WAITLISTED -> WAITLIST_OFFERED -> CONFIRMED/PAID or WAITLISTED/CANCELLED
 AWAITING_REVIEW -> PENDING or PAYMENT_PENDING (officer approval after quote acceptance, the only writer of this transition, #3415) or CONFIRMED/PAID or CANCELLED
 ```
 
+An unpaid approved request booking stays `PENDING` through an edit that does not
+park it for review, and officer approval releases a parked one to `PENDING`, not
+`PAYMENT_PENDING`, so it keeps its beds and payment deadline (`INV-MOD-013`,
+`INV-MOD-018`; ALP-1255). That release first checks, under the lodge lock, that
+the party still fits its own nights or carries an overbooking stamp
+(`requestBedsAtRelease`). If the lodge no longer has the beds it is released to
+`PAYMENT_PENDING`, which holds none. The officer is told on screen and the audit
+entry records it, unless an admin capacity hold still holds the beds. One an
+older edit had already moved to
+`PAYMENT_PENDING` has no deadline, or has an account-credit election, and is
+released to `PAYMENT_PENDING` as before (`wasParkedAsUnpaidApprovedRequest`).
+
 A status is the booking's lifecycle, never proof of payment (#4069,
 `INV-PAY-159`). `CONFIRMED` can owe a whole bank transfer: the bed-holding
 Internet Banking switch, a saved-card claim mid-charge, or an approved
@@ -232,7 +244,9 @@ review-parked creates, #2265) and the edit path (#2266) — a member editing a
 `DRAFT`, an actor editing an `AWAITING_REVIEW` or `PAYMENT_PENDING` booking.
 The edit refuses to write a positive election onto any other status (notably
 `PENDING`: `charge-saved-method` requires PENDING and consumes no election, so
-no election-bearing booking may ever sit there) and clears it when the edit
+no election-bearing booking may ever sit there; an unpaid approved request is
+refused even when the edit parks it, because its release returns it to
+`PENDING`) and clears it when the edit
 itself settles the booking at $0. Members may edit their own `DRAFT` bookings
 (#2266): a draft edit changes stored numbers only — no capacity claim, no hold
 stamp, no change fee — and the `DRAFT -> PAYMENT_PENDING` / `confirm-draft`
@@ -308,7 +322,10 @@ an accepted-but-unpaid hold is NOT protected against a *capacity reduction* — 
 an admin lowers the lodge capacity for those nights below what is booked, the
 `cron-confirm-pending` job bumps/cancels the still-unpaid hold at its hold
 deadline (no charge). Only an admin capacity cut can reclaim the bed; competing
-member bookings still cannot. The admin "Confirm pending guests" override
+member bookings still cannot. The admin "Confirm pending guests" override is
+hidden, and refused with a 409, on such a booking when money is owed and there is
+no saved card: its beds are already held, and the override would release them
+(ALP-1255). Otherwise the override
 (`/api/admin/bookings/[id]/confirm-pending-guests`) now runs the same
 global `pg_advisory_xact_lock(1)` -> per-lodge capacity-lock -> mutable re-read
 and capacity re-check before flipping a booking to a capacity-holding status on
@@ -3838,7 +3855,10 @@ standard creation path, and cancels the waitlist entry with audit links
 between the two (`WAITLIST_OFFERED -> CANCELLED` + new booking). Price
 drift at confirm refreshes the stored quote and asks the member to
 confirm the updated figure; every revert to `WAITLISTED` clears the
-offered-lodge fields.
+offered-lodge fields. When an offer lapses, or `cancelBooking` cancels the
+offered booking, the offer pass runs for the lodge that made the offer
+(`waitlistOfferLodgeId`), not the entry's own (ALP-1261). An accepted offer's
+entry and the past-date cancel start no pass.
 
 The admin waitlist view decorates active `WAITLIST_OFFERED` rows with the latest
 `waitlist-offer` EmailLog status, read by the same rule the owed notices use
@@ -3876,9 +3896,11 @@ Deactivation stops new offers at that lodge, including as an alternate
 Unless silenced, they may still receive and can accept offers at open lodges
 they named. With none open, or with a promo code (never offered at another
 lodge, `canOfferAtAnotherLodge`), offers pause. Deactivation does not withdraw
-a live offer. A same-lodge confirm does not read `Lodge.active`, so that offer
-can still be accepted until it expires. A cross-lodge confirm refuses a
-deactivated offered lodge and reverts the entry to `WAITLISTED`.
+a live offer whose email went. One whose email was never started is put back by
+the owed-notice sweep (ALP-1221, limits below). A same-lodge confirm does not
+read `Lodge.active`, so an offer left in place can still be accepted until it
+expires. A cross-lodge confirm refuses a deactivated offered lodge and reverts
+the entry to `WAITLISTED`.
 
 A waitlist position is never stored on a transition (#5402, `INV-CAP-041`). It
 is read from the live queue whenever it is shown, so every transition out of
@@ -3887,8 +3909,9 @@ behind it up without writing anything to them. An offered entry is already out
 of the count, so its accept (same-lodge, or the cross-lodge
 `WAITLIST_OFFERED -> CANCELLED` replacement) changes no one's number, and a
 revert to `WAITLISTED` (an expired offer, a capacity-lost or failed confirm,
-return-to-waitlist) puts the entry back at its original join time. Exits still
-write `waitlistPosition: null` until that column is dropped.
+return-to-waitlist, an unsent offer at a switched-off lodge) puts the entry back
+at its original join time. Exits still write `waitlistPosition: null` until that
+column is dropped.
 
 **An expired offer's place goes on down the queue (#5410, `INV-CAP-042`).**
 `expireStaleOffers` reverts each stale `WAITLIST_OFFERED` entry to `WAITLISTED`,
@@ -3954,7 +3977,7 @@ that first attempt, sends the offer email (only when it was never sent), it
 restarts the window first: a full window from the sweep's own clock, capped
 at the start of the check-in date in the club's time zone (owner decision D6)
 and never earlier than the deadline in force, in its own lock(1) and
-lodge-key transaction whose claim is guarded on the status, the offer's
+lodge-keys transaction whose claim is guarded on the status, the offer's
 `waitlistOfferedAt` and its original deadline. So each offer is restarted at
 most once; a later sweep sends with the deadline then in force. Then it sends,
 stating that deadline. An offer whose deadline passed unread but which the
@@ -3968,6 +3991,23 @@ before the restart, outside its transaction), no offer email goes and the
 officers are alerted instead; with the booking's "No emails", the email is
 recorded as withheld, which counts as told.
 
+An offer never sent whose offered lodge has since been switched off is not
+sent either (ALP-1221). The offered lodge is the booking's own when the offer
+names no other; a closed own lodge does not stop an offer at an open one. The
+same transaction, which also holds the offered lodge's key, puts the entry back
+to `WAITLISTED` with the cross-lodge confirm's own revert
+(`revertOfferToWaitlisted`). It keeps `createdAt`, so its original place
+(`INV-CAP-041`), and leaves one audit row (`waitlist.offer_put_back`). It is
+not a lapse: no "offer expired" email, officers' alert
+or re-offer pass, and `INV-CAP-042` does not apply. Both owed notices clear, the
+officers' because the offer has moved on. If the row changed under the revert,
+it throws and the notice stays owed for the next sweep. **Stated limits:** the
+first attempt, right after the offer commits, does not read `Lodge.active`; nor
+does the retry job's replay of an offer email that was started and never went,
+whether the send failed or the app stopped before handing it to the mail server
+(ALP-1285); and an address that cannot be emailed is found before this check, so
+that offer stays as it is and the officers are alerted.
+
 ```text
 WAITLIST_OFFERED, offer email owed -> first attempt sends -> window unchanged
 WAITLIST_OFFERED, offer email owed -> sweep: email told -> cleared, window unchanged
@@ -3975,7 +4015,8 @@ WAITLIST_OFFERED, offer email owed -> sweep: email the retry cron's -> kept, win
 WAITLIST_OFFERED, offer email owed -> any reading, past the cut-off too: email never handed over -> kept, window unchanged
 WAITLIST_OFFERED, offer email owed -> sweep: email undeliverable, or the address cannot be emailed -> officers alerted once, window unchanged
 WAITLIST_OFFERED, offer email owed -> any send returns, row not told -> officers alerted once (or kept while the retry cron has it)
-WAITLIST_OFFERED, offer email owed -> sweep: never sent -> restart once (lock(1) + lodge, guarded) -> send with the deadline in force
+WAITLIST_OFFERED, offer email owed -> sweep: never sent -> restart once (lock(1) + own and offered lodges, guarded) -> send with the deadline in force
+WAITLIST_OFFERED, offer email owed -> sweep: never sent, offered lodge switched off -> WAITLISTED in its original place, nothing sent, both notices cleared
 WAITLIST_OFFERED, offer email owed -> sweep: under the waitlist wait left -> officers alerted once, nothing sent
 WAITLIST_OFFERED, offer email owed -> sweep: restart claim lost (confirmed, expired, re-offered) -> nothing sent
 WAITLIST_OFFERED, offer email never told -> expires -> WAITLISTED, no "offer expired" email, one officers' alert

@@ -40,7 +40,8 @@
  * 1. restart the window in its own locked transaction
  *    (`restartWaitlistOfferWindow`): once per offer, and not at all when too
  *    little window would be left (the officers are alerted instead); a lost
- *    claim sends nothing;
+ *    claim sends nothing, and an offer at a lodge switched off since goes back
+ *    on the waitlist there and sends nothing either (ALP-1221);
  * 2. send, stating the deadline in force.
  * A stop between 1 and 2 leaves the window restarted and the marker claimed;
  * the next sweep finds the restarted deadline and sends with it as it stands,
@@ -108,6 +109,7 @@ import {
 } from "@/lib/waitlist-offer-email-state";
 import { WAITLIST_NOTICE_SWEEP_AFTER_MS, waitlistOfferRestartCap } from "@/lib/waitlist-offer-window";
 import { restartWaitlistOfferWindow } from "@/lib/waitlist-offer-window-restart";
+import { waitlistOfferLodgeId } from "@/lib/waitlist-queue";
 
 /** A member's waitlist notice older than this is past its cut-off, whatever its own cut-off says. */
 export const WAITLIST_MEMBER_NOTICE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -230,6 +232,10 @@ async function loadWaitlistOfferNotice(marker: OwedNoticeMarker): Promise<Waitli
   };
 }
 
+/** The lodge that made the offer (`waitlistOfferLodgeId`, the one rule). */
+const offerLodgeIdOf = (notice: WaitlistOfferNotice): string =>
+  waitlistOfferLodgeId({ lodgeId: notice.lodgeId, waitlistOfferedLodgeId: notice.offeredLodgeId });
+
 /** Null to send; otherwise why the offer moved on (`waitlistOfferMovedOn`, the one rule). */
 const offerMovedOn = (notice: WaitlistOfferNotice, marker: OwedNoticeMarker): string | null =>
   waitlistOfferMovedOn({ status: notice.status, waitlistOfferedAt: notice.offeredAt }, marker.eventAt);
@@ -256,7 +262,7 @@ async function offerRateNotice(notice: WaitlistOfferNotice, mode: SubscriptionLo
   try {
     const nonMemberPricing = await evaluateNonMemberPricingRequirements(prisma, {
       mode,
-      lodgeId: notice.offeredLodgeId ?? notice.lodgeId ?? "",
+      lodgeId: offerLodgeIdOf(notice),
       ...(await clubSeasonOfStoredDate(notice.checkIn)),
       checkIn: notice.checkIn,
       checkOut: notice.checkOut,
@@ -311,7 +317,7 @@ async function sendOfferEmail(
       notice.format,
       // A cross-lodge offer speaks with the offered lodge's identity and names
       // it (ADR-004 owner decision 2).
-      notice.offeredLodgeId ?? notice.lodgeId,
+      offerLodgeIdOf(notice),
       notice.offeredLodgeId ? { lodgeName: notice.offeredLodgeName } : null,
       rateNotice,
     );
@@ -373,13 +379,34 @@ function auditWindowRestart(notice: WaitlistOfferNotice, previousExpiresAt: Date
 }
 
 /**
+ * ALP-1221: nobody is emailed when an unsent offer is put back because its lodge
+ * was switched off, so the change leaves an audit row. Written once it has committed.
+ */
+function auditOfferPutBack(notice: WaitlistOfferNotice, offeredLodgeId: string): void {
+  logAudit({
+    action: "waitlist.offer_put_back",
+    memberId: null,
+    targetId: notice.bookingId,
+    subjectMemberId: notice.recipientMemberId,
+    entityType: "Booking",
+    entityId: notice.bookingId,
+    category: "booking",
+    outcome: "success",
+    summary: "Unsent waitlist offer put back on the waitlist",
+    details:
+      "The offered lodge was switched off before the offer email was sent, so nothing was sent and the booking went back to its original place on the waitlist (ALP-1221)",
+    metadata: { offeredLodgeId },
+  });
+}
+
+/**
  * The sweep's send (D2), by the offer email's state: told, nothing to do; the
  * retry cron's, or never handed over (the app stopped before the hand-over;
  * that cron's own sweep settles the row, and this one runs first: ALP-1141),
  * wait for it, with no restart and no second send; undeliverable, or the address cannot be emailed,
  * tell the officers; never sent, restart the window (once per offer) and send
  * with the deadline in force, or tell the officers when too little window is
- * left. Never throws.
+ * left; or, at a lodge switched off since, send nothing (ALP-1221). Never throws.
  */
 async function sendOfferEmailFromSweep(
   notice: WaitlistOfferNotice,
@@ -409,7 +436,8 @@ async function sendOfferEmailFromSweep(
       zone: notice.zone,
       now: context.now,
     });
-    if (restart.kind === "moved-on") {
+    if (restart.kind === "put-back") auditOfferPutBack(notice, restart.offeredLodgeId);
+    if (restart.kind === "moved-on" || restart.kind === "put-back") {
       logger.warn({ ...log, why: restart.why }, "The waitlist offer moved on before its window could restart; nothing sent");
       await retireOfferEmailIfReplayable(marker.subjectId, marker.eventAt, restart.why);
       return "settled";

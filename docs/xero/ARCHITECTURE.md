@@ -2515,9 +2515,10 @@ whenever that cash is this payment's alone (#3979, `INV-PAY-125`). A PAID event 
 credit-note allocation — the app's own invoice-clearing notes do exactly that
 on every unpaid-IB cancellation — settles nothing (#1435): identifiers are
 stamped for linkage only, admins are alerted if the booking is still live,
-and a payload carrying neither cash field fails the event into the
-FAILED-retry sweep rather than settling blind. Both credit-minting arms —
-cash landing on an already-cancelled booking's stale invoice, and the
+and a payload with no readable cash field fails the event into the
+FAILED-retry sweep rather than settling blind (`INV-PAY-026`). An overpayment or
+prepayment it lists, unless known to be $0, is read as part of the cash instead.
+Both credit-minting arms — cash landing on an already-cancelled booking's stale invoice, and the
 late-capacity-failure cancel — mint member credit sized by the invoice's
 quantified cash, clamped to the receipt's figure (#1357/#1459, which since
 #3979 is that cash itself whenever it was recorded) and, across all payments
@@ -2564,8 +2565,18 @@ the booking once it is out of Xero. An answer that does not give the invoice's
 cash in full decides nothing and is not read again by itself, so the officer is
 told the same (ALP-1202): the settle's stored answer says so
 (`invoiceCashIncomplete`), whether the door's run or the inbound job finished it
-before the door looked. Stated limit: a reading the job finishes later, after the
-officer was told it will try again, tells nobody if it too is incomplete.
+before the door looked. A reading finished later, and still incomplete (or
+finished with no answer stored), is told to the finance contacts instead, in one
+**Xero Sync Error** email (`xero-inbound/never-arrived-reread-alert.ts`,
+ALP-1223). The inbound cron works out what is owed from the finished events, ten
+minutes after each finished and for a week; the door that tells its officer to
+sync takes the same once-ever claim first, so no email follows. Stated limits: if
+that claim could not be written, the email goes as well; if the app stops after
+it, before the officer's answer arrives, nobody is told; and the email still goes
+when the invoice was read in full by something else in the meantime. The release
+before this one told its officer but recorded no claim, so the first inbound run
+after the upgrade also sends one email for each reading of the past week that
+was incomplete or has no answer stored.
 While a deploy or a rollback overlaps, a server on the release before can leave such a task in ways this
 release reads for what they are (`late-cash-older-server.ts`; the migration's
 row in `BLUE_GREEN_MIGRATION_SAFETY.tsv` lists each). A payment that stays in Xero after such a close is left out of the next reading; once it is gone, all the cash
@@ -6602,7 +6613,20 @@ holds; an app receipt with no balance left is not listed, and one function
 builds the list and its snapshot. A grant to another member,
 such as a family member, not linked to the document's contact is not detected.
 The document's contact must still be the member's linked contact at
-conversion. Approval writes
+conversion. The saved contact and date determine which grants count. A possible
+second record of an app receipt also depends on the original total, not the
+remaining balance. Under the document key, `loadXeroCashCreditBacking` checks
+these three fields on the same row it uses for matching. Finance can edit all
+three in Xero. An allocation or refund locks an overpayment's date and amount;
+either of those, or reconciling it, locks a prepayment:
+[overpayments](https://central.xero.com/0/article/Edit-or-void-a-sales-overpayment),
+[prepayments](https://central.xero.com/0/article/Edit-or-void-a-sales-prepayment).
+So a difference from Xero stops approval until a refresh (ALP-1278, ALP-1292).
+A date on only one side differs. With neither date, no grant or receipt is
+excluded by date. The reader rejects a missing total. Requests use the last
+refresh, while approval uses the fresh balance without requiring the saved
+balance to match. The app's own receipts are still compared by the date and
+total last saved for them (ALP-1297). Approval writes
 one positive lot stamped with the document and queues nothing for Xero.
 
 **What a deduction takes off a grant** (#5682,
@@ -6735,8 +6759,9 @@ the invoice stays short by that amount and no substitute credit note is minted.
 after a deduction (`APP_RECEIPT`), none on a contact with a receipt not yet
 stamped (`RECEIPT_PENDING`), and none for another overpayment on the contact
 with the same total dated within 14 days of a receipt
-(`POSSIBLE_RECEIPT_DUPLICATE`), which the queue flags without advising a
-deduction. The refresh reads each receipt's reconciliation, open or spent in
+(`POSSIBLE_RECEIPT_DUPLICATE`; the receipt's own contact, or the one now linked
+to its member, because a used-up receipt keeps the contact it was saved on),
+which the queue flags without advising a deduction. The refresh reads each receipt's reconciliation, open or spent in
 full (PAID), until it is reconciled, its bank transaction reads DELETED
 (`bankTransactionDeletedAt`, final) or 90 days pass; one Xero still says is
 unreconciled 30 days after its date is flagged `RECEIPT_UNMATCHED`

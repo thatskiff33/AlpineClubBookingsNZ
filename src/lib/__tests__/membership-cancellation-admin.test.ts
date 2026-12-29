@@ -13,8 +13,10 @@ const mocks = vi.hoisted(() => {
       count: vi.fn(),
     },
     familyGroupMember: {
-      deleteMany: vi.fn(),
+      deleteMany: vi.fn(async () => ({ count: 1 })),
     },
+    // The family billing locks and pointer are raw SQL (ALP-1253).
+    $executeRaw: vi.fn(async () => 0),
     membershipCancellationRequestParticipant: {
       update: vi.fn(),
       findMany: vi.fn(),
@@ -145,6 +147,7 @@ import {
   PRIVILEGED_TARGET_GUARD_MESSAGE,
 } from "@/lib/admin-account-guards";
 import type { MembershipCancellationSubscriptionCreditPlan } from "@/lib/membership-cancellation-subscription-credit";
+import { familyLockOrder } from "./support/family-lock-order";
 
 const ADMIN_ACCESS_ROLES = [
   { role: "ADMIN", roleDefinitionId: null, roleDefinition: null },
@@ -363,8 +366,10 @@ describe("membership cancellation admin review", () => {
         inheritEmailChoiceId: null,
       }),
     });
+    expect(familyLockOrder(mocks.tx.$executeRaw)).toBeLessThan(mocks.tx.member.update.mock.invocationCallOrder[0]);
+    expect(mocks.tx.$executeRaw).toHaveBeenCalledBefore(mocks.tx.familyGroupMember.deleteMany);
     expect(mocks.tx.familyGroupMember.deleteMany).toHaveBeenCalledWith({
-      where: { memberId: "member-1" },
+      where: { memberId: { in: ["member-1"] } },
     });
     expect(mocks.tx.membershipCancellationRequestParticipant.update).toHaveBeenCalledWith({
       where: { id: "participant-1" },

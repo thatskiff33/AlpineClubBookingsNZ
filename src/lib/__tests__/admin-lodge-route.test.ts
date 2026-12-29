@@ -18,7 +18,8 @@ vi.mock("@/lib/prisma", () => ({
       createMany: vi.fn(),
     },
     memberSubscription: {
-      upsert: vi.fn(),
+      createMany: vi.fn(),
+      findUniqueOrThrow: vi.fn(),
     },
     memberLodgeAccess: {
       deleteMany: vi.fn(),
@@ -94,7 +95,6 @@ function stubGetWithGrants(
     },
   ] as never);
   vi.mocked(prisma.memberAccessRole.createMany).mockResolvedValue({ count: 1 } as never);
-  vi.mocked(prisma.memberSubscription.upsert).mockResolvedValue({} as never);
   // GET resolves the default lodge name for the unbound-account warning (#23).
   vi.mocked(prisma.lodge.findFirst).mockResolvedValue({ id: "default-lodge" } as never);
   vi.mocked(prisma.lodge.findUnique).mockResolvedValue({ name: "Default Lodge" } as never);
@@ -134,7 +134,6 @@ describe("admin lodge route", () => {
       .mockResolvedValueOnce([createdRow as never]);
     vi.mocked(prisma.member.create).mockResolvedValue(createdRow as never);
     vi.mocked(prisma.memberAccessRole.createMany).mockResolvedValue({ count: 1 } as never);
-    vi.mocked(prisma.memberSubscription.upsert).mockResolvedValue({} as never);
     vi.mocked(prisma.lodge.findFirst).mockResolvedValue({ id: "default-lodge" } as never);
     vi.mocked(prisma.lodge.findUnique).mockResolvedValue({ name: "Default Lodge" } as never);
 
@@ -182,7 +181,7 @@ describe("admin lodge route", () => {
     expect(body.accounts).toEqual([]);
     // Nothing was written: no account, no subscription seed, no audit row.
     expect(prisma.member.create).not.toHaveBeenCalled();
-    expect(prisma.memberSubscription.upsert).not.toHaveBeenCalled();
+    expect(prisma.memberSubscription.createMany).not.toHaveBeenCalled();
     expect(logAudit).not.toHaveBeenCalled();
   });
 
@@ -208,7 +207,6 @@ describe("admin lodge route", () => {
       .mockResolvedValueOnce([createdRow as never]);
     vi.mocked(prisma.member.create).mockResolvedValue(createdRow as never);
     vi.mocked(prisma.memberAccessRole.createMany).mockResolvedValue({ count: 1 } as never);
-    vi.mocked(prisma.memberSubscription.upsert).mockResolvedValue({} as never);
     vi.mocked(prisma.lodge.findFirst).mockResolvedValue({ id: "default-lodge" } as never);
     vi.mocked(prisma.lodge.findUnique).mockResolvedValue({ name: "Default Lodge" } as never);
 
@@ -365,7 +363,6 @@ describe("admin lodge route", () => {
     vi.mocked(prisma.$transaction).mockImplementation(
       (async (cb: (t: unknown) => Promise<unknown>) => cb(tx)) as unknown as typeof prisma.$transaction,
     );
-    vi.mocked(prisma.memberSubscription.upsert).mockResolvedValue({} as never);
     vi.mocked(prisma.memberAccessRole.createMany).mockResolvedValue({ count: 1 } as never);
     vi.mocked(prisma.member.findUniqueOrThrow).mockResolvedValue({
       ...memberFactory({ id: "kiosk-2", role: "LODGE", email: "turoa-kiosk@example.org" }),

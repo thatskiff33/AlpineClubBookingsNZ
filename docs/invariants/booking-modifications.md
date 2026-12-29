@@ -636,10 +636,11 @@ requires the member to elect a card refund or account credit whenever a captured
 payment makes a settlement returnable. No reduction path refunds the full price
 delta outside the policy (after [INV-PAY-120]). Not an edit, a guest's acceptance re-pricing promo
 codes returns its whole reduction as paid, credit included, untiered and
-unasked (`INV-MONEY-038`, D-3813-5; by hand via `INV-PAY-117`). A request against a booking with a captured payment
-that omits the settlement election is rejected rather than defaulted, so a
-body-less self-removal cannot silently settle the booking owner's money; the
-owner or an admin makes the election through the batch edit flow.
+unasked (`INV-MONEY-038`, D-3813-5; by hand via `INV-PAY-117`). A request against
+a booking with a captured payment that omits the settlement election is rejected
+rather than defaulted. A self-removal or consent decline never carries one,
+whatever it sends: the owner or an admin elects, or the expiry sweep takes
+account credit (D-15).
 
 Applied credit is held to the same tier (#3809, owner decision A). On a PAID
 or COMPLETED booking, the part of the reduction the captured money's basis
@@ -684,7 +685,14 @@ Because the clamp only fires in PENDING/PAYMENT_PENDING, a modification parked t
 AWAITING_REVIEW does NOT refund credit or auto-$0-pay before an admin approves it
 (F4, #1887), matching booking-create's under-review block on the zero-dollar
 path; the release-from-review transition lands PAYMENT_PENDING, at which point the
-clamp runs. That release has ONE writer, the officer review route. Every edit
+clamp runs. One exception: a booking parked as an unpaid approved request
+(`wasParkedAsUnpaidApprovedRequest`) is released to PENDING, keeping its beds
+and payment deadline, if under the lodge lock its party still fits its own
+nights, itself left out of the count, or carries an overbooking stamp
+(`requestBedsAtRelease`). Otherwise the lodge lacks those beds: it lands
+PAYMENT_PENDING, and the reply and audit entry say so unless an admin capacity
+hold keeps them (`INV-MOD-018`; owner decision 28 Dec 2026, [recorded on #4480](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8147652151)).
+That release has ONE writer, the officer review route. Every edit
 door refuses AWAITING_REVIEW; a linked guest's self-removal does reach a parked
 booking but cannot clear its review, because a no-adult park is all-minor (any
 survivor stays flagged) and a request hold is refused first as quote-priced.
@@ -810,8 +818,12 @@ Stripe webhook alerts admins before refusing a capture that mismatches the
 booking's current total), and the non-member
 hold is recalculated from the remaining guests (all-member bookings clear the
 hold; bookings inside the hold window or under a disabled hold policy move
-PENDING → PAYMENT_PENDING). The same
-change must produce the same booking state regardless of which endpoint made
+PENDING → PAYMENT_PENDING). One exception: an unpaid approved request booking
+(`isUnpaidApprovedRequestBooking`) keeps PENDING and its payment deadline,
+because PAYMENT_PENDING holds no beds (`INV-CAP-004`); a bed goes only with the
+guest or night an edit removes (owner decision 28 Dec 2026,
+[recorded on #4480](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8147652151)).
+The same change must produce the same booking state regardless of which endpoint made
 it. That includes who is asked for an increase: every door (batch edit, date
 change, guest add, guest removal) asks `canAskCardForIncrease`, so a booking
 paid wholly with credit (a $0 captured payment) is asked by card for the extra,
