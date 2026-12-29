@@ -699,6 +699,11 @@ survivor stays flagged) and a request hold is refused first as quote-priced.
 #3500 deleted the four unreachable `releaseFromReview` arms that said otherwise.
 A flagged PAID/CONFIRMED booking clears its review in place and keeps its
 status. Pin: `awaiting-review-release-one-writer.test.ts`.
+While the review is open an unpaid booking takes no new payment
+(`openReviewBlocksNewPayment`; unpaid CONFIRMED is outside it, #1100). A card
+payment already taken is different: it settles the parked booking to PAID, beds
+kept, and leaves the review for the officer. Pin:
+`parked-review-edit.realdb.test.ts`.
 
 ## INV-MOD-014
 
@@ -818,7 +823,8 @@ Stripe webhook alerts admins before refusing a capture that mismatches the
 booking's current total), and the non-member
 hold is recalculated from the remaining guests (all-member bookings clear the
 hold; bookings inside the hold window or under a disabled hold policy move
-PENDING → PAYMENT_PENDING). One exception: an unpaid approved request booking
+PENDING → PAYMENT_PENDING). Two exceptions. A booking the edit parks stays
+AWAITING_REVIEW, whatever the hold setting (`INV-MOD-013`). An unpaid approved request booking
 (`isUnpaidApprovedRequestBooking`) keeps PENDING and its payment deadline,
 because PAYMENT_PENDING holds no beds (`INV-CAP-004`); a bed goes only with the
 guest or night an edit removes (owner decision 28 Dec 2026,

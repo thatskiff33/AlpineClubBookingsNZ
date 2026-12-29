@@ -25,6 +25,11 @@ WAITLISTED -> WAITLIST_OFFERED -> CONFIRMED/PAID or WAITLISTED/CANCELLED
 AWAITING_REVIEW -> PENDING or PAYMENT_PENDING (officer approval after quote acceptance, the only writer of this transition, #3415) or CONFIRMED/PAID or CANCELLED
 ```
 
+A parked booking stays `AWAITING_REVIEW` until an officer decides, whatever the
+non-member hold setting. The one other way out is a card payment the member had
+already made, which settles it to `PAID` with the review still open
+(`INV-MOD-013`; ALP-1276).
+
 An unpaid approved request booking stays `PENDING` through an edit that does not
 park it for review, and officer approval releases a parked one to `PENDING`, not
 `PAYMENT_PENDING`, so it keeps its beds and payment deadline (`INV-MOD-013`,
@@ -2152,9 +2157,10 @@ whole is logged and recorded in the run's result while the owed alerts are
 still drained. A duplicate-capture refund the retry finishes records the settler then
 recorded on the payment in its history entry, as the inline refund does.
 
-Every other status the
-settle cannot pay from (CANCELLED, BUMPED, WAITLISTED, WAITLIST_OFFERED,
-AWAITING_REVIEW) still throws, and the webhook's stale-amount check (#1161)
+A card capture also settles a booking parked in `AWAITING_REVIEW`, and its review
+stays open (`INV-MOD-013`); an officer's "record as paid" still throws there.
+Every other status the settle cannot pay from (CANCELLED, BUMPED, WAITLISTED,
+WAITLIST_OFFERED) throws for both. The webhook's stale-amount check (#1161)
 still guards an unpaid booking; it skips a PAID or COMPLETED one, whose capture
 the settle only keeps or refunds.
 

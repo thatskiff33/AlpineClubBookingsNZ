@@ -7634,6 +7634,15 @@ switch-to-internet-banking hold, the officer's held-request conversion
 `xero-inbound/invoice-paid-effects.ts` is the in-tree precedent for this
 composition.
 
+An edit can park a booking for review while the member is paying for it
+(ALP-1276, `INV-MOD-013`). Every door that takes new money therefore reads
+`requiresAdminReview` and `adminReviewStatus` again under `lock(1)`, and refuses
+through `openReviewBlocksNewPayment`. The capture does not refuse: its
+status-guarded claim also accepts `AWAITING_REVIEW` for a card payment, and
+leaves both review fields alone. The two orders end the same: `PAID`, beds held,
+review open. No key, order or participant changed. Raced both ways in
+`parked-review-edit.realdb.test.ts`.
+
 The confirm-pending cron's capacity bump (`resolveHoldWindowUnderLock`) writes
 its `BUMPED` booking event inside its own transaction since #5433 PR 4: one
 direct, un-swallowed `bookingEvent.create` with `occurredAt` set to the bump's
@@ -7810,7 +7819,7 @@ dead before its transaction, and under the lock it refuses when the payment
 points at a different intent from the one it retired; each mint door attaches
 its freshly minted intent through `attachMintedCardIntent`, a global-only
 transaction that re-reads the payment's source and the booking's status and
-refuses an Internet Banking or no-longer-payable one.
+review, and refuses an Internet Banking, no-longer-payable or under-review one.
 Waitlist offer confirmation resolves only the immutable lodge key
 before locking, then re-reads status and expiry under the lodge lock and fuses
 those checks with its update. The expiry reaper returns side effects only for
