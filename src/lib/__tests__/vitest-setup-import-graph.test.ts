@@ -23,8 +23,7 @@ const SETUP_FILES = [
 ];
 
 const REACHED_BY_SETUP = [
-  "scripts/ci/realdb-files.mjs",
-  "scripts/lib/is-main-module.mjs",
+  "scripts/ci/realdb-file-pattern.mjs",
   "scripts/lib/vitest-temp-sweep.ts",
   "src/config/safe-default-config.ts",
   "src/lib/__tests__/helpers/clock.ts",
