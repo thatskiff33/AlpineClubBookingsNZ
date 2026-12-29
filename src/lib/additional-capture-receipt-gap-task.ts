@@ -8,6 +8,9 @@
  * a receipt that ends after recording a part is never brought back, so nothing
  * would record its rest. Any other payment is recorded as far as it fits, and
  * is refused only where nothing fits.
+ *
+ * A refusal here that an officer may answer by hand says how much of the payment
+ * another writer already records ({@link alreadyRecordedNote}).
  */
 import { clubFormatValues } from "@/lib/club-format-server";
 import { formatCents } from "@/lib/utils";
@@ -23,6 +26,22 @@ const GAP_TASK_APP_SENDS_NOTHING_TEXT =
 const GAP_TASK_NOT_THIS_CHANGE_TEXT =
   "no invoice the app knows of has room for it. A Xero Operations task has a shortfall on this booking's invoice with the treasurer, but this payment is not known to be for a change in that shortfall, so the app never records it on the shortfall's invoice. Retrying this operation does not help until another invoice has room. If an invoice raised by hand should take this payment, mark this operation resolved first, then record the payment on that invoice in Xero";
 
+/**
+ * For a refusal for want of the shortfall's invoice, whose words let an officer
+ * record the payment by hand: what another writer (the primary's payment, a
+ * paying invoice, the credit-release sweep) records of it, so nobody records
+ * that part twice. Nothing where no other writer records any. `restCents` is
+ * all this receipt could ever record.
+ */
+export async function alreadyRecordedNote(alreadyRecordedCents: number, restCents: number): Promise<{ recordedNote?: string }> {
+  if (alreadyRecordedCents <= 0) return {};
+  const format = await clubFormatValues();
+  const rest = formatCents(restCents, format);
+  return {
+    recordedNote: `${formatCents(alreadyRecordedCents, format)} of this payment is already recorded in Xero another way, or is set to be, so this is about the other ${rest} only: record no more than ${rest} by hand.`,
+  };
+}
+
 /** Why the receipt is refused beside the task, in the officer's words, or null where what fits is recorded. */
 export async function gapTaskRefusal(input: {
   reviewOperationId: string | null;
@@ -30,19 +49,14 @@ export async function gapTaskRefusal(input: {
   /** The booking's own invoice comes first, and no invoice has room for any of it. */
   nothingFits: boolean;
   alreadyRecordedCents: number;
-  /** What no other document records: all this receipt could ever record. */
+  /** What no other writer records: all this receipt could ever record. */
   restCents: number;
 }): Promise<{ text: string; details: Record<string, unknown> } | null> {
-  const { reviewOperationId, alreadyRecordedCents } = input;
+  const { reviewOperationId } = input;
   if (!reviewOperationId) return null;
   const mayBill = await appMayStillBillShortfall(reviewOperationId);
   const held = mayBill && input.gapBillsChange;
   if (!held && !input.nothingFits) return null;
-  const details: Record<string, unknown> = { reviewOperationId };
-  if (alreadyRecordedCents > 0) {
-    const format = await clubFormatValues();
-    const rest = formatCents(input.restCents, format);
-    details.recordedNote = `Another document already records ${formatCents(alreadyRecordedCents, format)} of this payment in Xero, or is set to, so this is about the other ${rest} only: record no more than ${rest} by hand.`;
-  }
+  const details = { reviewOperationId, ...(await alreadyRecordedNote(input.alreadyRecordedCents, input.restCents)) };
   return { text: held ? GAP_TASK_HELD_TEXT : mayBill ? GAP_TASK_NOT_THIS_CHANGE_TEXT : GAP_TASK_APP_SENDS_NOTHING_TEXT, details };
 }

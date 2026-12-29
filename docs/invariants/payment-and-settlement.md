@@ -1896,7 +1896,7 @@ refunded total it corrects).
   every other gets an `ADDITIONAL_CAPTURE_RECEIPT` row, at link save or
   late-success release. The gap invoice pays only from unclaimed cash, never
   the sweep's share (`INV-ADDPAY-046`), naming what it took. A receipt stands
-  down where the primary or a paying supplementary invoice (naming it,
+  down where the primary or a paying supplementary invoice (naming or
   covering it, or the change's own) records it (`readCaptureRecorder`).
 - **No stamp.** A review charge's change is read from its reason
   (`captureChangeId`). One with neither decides under the booking's key, which
@@ -1914,13 +1914,13 @@ refunded total it corrects).
   else sends on its key; a retry sends unlinked legs.
 - **Refused, never guessed.** Xero unreadable, nothing due, an uncertain
   recorder, changed figures: FAILED `ADDITIONAL_CAPTURE_RECEIPT_REFUSED`,
-  an officer told. A gap change's capture that would leave some over is
-  refused whole while the app may bill the gap (ALP-1257).
+  an officer told. A gap change's capture leaving some over is refused
+  whole while the app may bill the gap (ALP-1257).
 - **Refunds and repair.** A Stripe refund names leg 0's invoice. Repair
   queues missing receipts and flags unlinked legs; a missing or revived
   invoice a receipt records goes unpaid.
 - Pinned by `additional-capture-xero-receipt`, `additional-capture-recorder`,
-  `xero-booking-repair` and the `additional-capture-receipt*` realdb suites.
+  `xero-booking-repair`, `additional-capture-receipt*`.
 
 ## INV-PAY-183
 

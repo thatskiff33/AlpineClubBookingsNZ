@@ -1151,6 +1151,18 @@ describe("recordAdditionalCaptureReceipt", () => {
     expect(seam.createXeroPaymentForInvoice).toHaveBeenCalledWith(expect.objectContaining({ invoiceId: PRIMARY }));
   });
 
+  it.each([
+    ["the shortfall's invoice failed", {}],
+    ["no invoice to record it on is known", { targets: [] }],
+  ])("MUTATION: %s and another writer records part: an officer is told how much is left to record by hand (ALP-1257)", async (_name, overrides) => {
+    mocks.readCaptureRecorder.mockResolvedValue({ ...gapTarget("FAILED"), alreadyRecordedCents: 2000, ...overrides });
+    await run();
+    expectRefused("gap-invoice-not-in-xero");
+    expect(mocks.sendAdminXeroSyncErrorAlert.mock.calls[0]?.[0].errorMessage).toContain(
+      "$20.00 of this payment is already recorded in Xero another way, or is set to be, so this is about the other $60.00 only: record no more than $60.00 by hand.",
+    );
+  });
+
   it("refuses a gap invoice for its change that never reached Xero", async () => {
     mocks.readCaptureRecorder.mockResolvedValue(gapTarget("FAILED"));
     await run();
@@ -1189,7 +1201,7 @@ describe("recordAdditionalCaptureReceipt", () => {
     const told = mocks.sendAdminXeroSyncErrorAlert.mock.calls[0]?.[0].errorMessage;
     expect(told).toContain("this payment is for a change in it");
     expect(told).toContain("This operation recorded nothing, even if part of the payment would fit an invoice in Xero now");
-    expect(told).not.toContain("Another document already records");
+    expect(told).not.toContain("already recorded in Xero another way");
     expect(told).toContain("Once a person has resolved that task, the app sends no invoice for it: retry this operation, and any part that fits is recorded");
   });
 
@@ -1236,7 +1248,7 @@ describe("recordAdditionalCaptureReceipt", () => {
       await run();
       expectRefused("gap-review-task");
       expect(mocks.sendAdminXeroSyncErrorAlert.mock.calls[0]?.[0].errorMessage).toContain(
-        "Another document already records $20.00 of this payment in Xero, or is set to, so this is about the other $60.00 only: record no more than $60.00 by hand.",
+        "$20.00 of this payment is already recorded in Xero another way, or is set to be, so this is about the other $60.00 only: record no more than $60.00 by hand.",
       );
     });
 
