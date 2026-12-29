@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getNoticeForMember } from "@/lib/notices";
+import { ensureNoticeReceipt } from "@/lib/notice-receipts";
 import { prisma } from "@/lib/prisma";
 import { requireActiveSession } from "@/lib/session-guards";
 
@@ -33,16 +34,10 @@ export async function POST(
 
   const now = new Date();
   // Ensure a receipt exists (stamping both readAt and acknowledgedAt if brand
-  // new), then set acknowledgedAt exactly once via a null-guarded updateMany so
-  // a repeat POST never moves the first acknowledgement time.
-  // Double-click safety relies on Prisma compiling this compound-unique upsert
-  // (no nested writes) to a native INSERT ... ON CONFLICT; a nested-write
-  // refactor would fall back to find-then-write and reintroduce a P2002 race.
-  await prisma.noticeReadReceipt.upsert({
-    where: { noticeId_memberId: { noticeId: id, memberId } },
-    create: { noticeId: id, memberId, readAt: now, acknowledgedAt: now },
-    update: {},
-  });
+  // new), then set acknowledgedAt exactly once on one that was only opened, via
+  // a null-guarded updateMany, so a repeat POST never moves the first
+  // acknowledgement time.
+  await ensureNoticeReceipt({ noticeId: id, memberId, readAt: now, acknowledgedAt: now });
   await prisma.noticeReadReceipt.updateMany({
     where: { noticeId: id, memberId, acknowledgedAt: null },
     data: { acknowledgedAt: now },
