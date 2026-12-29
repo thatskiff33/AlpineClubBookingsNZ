@@ -105,7 +105,7 @@ describe("sync-now uses only the existing inbound entry points", () => {
 describe("an invoice whose cash Xero gave only in part (ALP-1222)", () => {
   /** What the reconcile of an invoice answers: whether its cash was read in full, and its number. */
   const answer = (invoiceNumber: string | null, invoiceCashIncomplete: boolean) => ({ handled: true, invoiceNumber, internetBankingPaymentSync: { invoiceCashIncomplete } });
-  const TOLD = "Xero did not give the payments in full for 1 invoice(s): INV-0042, so the app decided nothing about any further payment. Check each invoice in Xero and the bank statement, or try again later.";
+  const TOLD = "Xero did not give the payments in full for 1 invoice(s): INV-0042, so the app may not have dealt with every payment. Check each invoice in Xero and the bank statement, or try again later.";
   const syncs: [string, () => Promise<{ changed: number; message: string }>][] = [
     ["booking", () => syncBookingFromXeroNow("booking")],
     ["member", () => syncMemberFromXeroNow("member")],

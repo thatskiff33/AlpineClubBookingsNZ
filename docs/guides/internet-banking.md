@@ -120,7 +120,8 @@ says so. Take the mistake out of Xero, then open the
 booking and choose **Sync from Xero now**. If Xero answered but did not say in
 full how much has been paid, the app asks you to do the same. If that sync gets
 only part of the answer too, it says so and names the invoice: check the invoice
-in Xero and the bank statement, or try again later. If the first
+in Xero and the bank statement, or try again later. If the sync could not finish,
+try it again. If the first
 payment is also deleted and typed in again while the mistake is still in Xero, a
 new task for the mistake may appear: take the mistake out of Xero, then close
 that task the same way. The mistake may also have stopped the app clearing what

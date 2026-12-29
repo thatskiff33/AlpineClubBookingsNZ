@@ -160,9 +160,9 @@ function summary(
         ? [`Updated ${changed} financial record(s) and ${contactFields} contact field(s); checked ${invoices} invoice(s) and ${creditNotes} credit note(s).`]
         // Not known while an invoice's cash was read only in part.
         : partReadInvoices.length > 0 ? [] : ["Already in step."]),
-      // A first payment may still have been settled from such an answer (ALP-1224), so this speaks only of further ones.
+      // Such an answer may settle a first payment (ALP-1224) or none at all, so this claims neither.
       ...(partReadInvoices.length > 0
-        ? [`Xero did not give the payments in full for ${partReadInvoices.length} invoice(s): ${numbered("invoice", partReadInvoices)}, so the app decided nothing about any further payment. Check each invoice in Xero and the bank statement, or try again later.`]
+        ? [`Xero did not give the payments in full for ${partReadInvoices.length} invoice(s): ${numbered("invoice", partReadInvoices)}, so the app may not have dealt with every payment. Check each invoice in Xero and the bank statement, or try again later.`]
         : []),
       ...(toRetire.length > 0
         ? [`Xero has no such note for ${toRetire.length} refund-note link(s): ${numbered("refund note", toRetire.map((note) => note.number))}. Check the connected Xero organisation before retiring one.`]

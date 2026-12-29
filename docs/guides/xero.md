@@ -1641,9 +1641,10 @@ All scopes share an officer rate limit of three requests per minute and record
 an audit entry under Xero.
 
 If Xero did not give an invoice's payments in full, a member's or booking's sync
-names the invoice and never says **Already in step**. The app decided nothing
-about any further payment on it. Check the invoice in Xero and the bank
-statement, or try again later (ALP-1222).
+that finishes names the invoice and never says **Already in step**. The app may
+not have dealt with every payment on it. Check the invoice in Xero and the bank
+statement, or try again later (ALP-1222). A sync that could not finish names no
+invoice: try it again.
 
 On a booking, a refund note that Xero says does not exist (one raised in
 another Xero organisation before a reconnect, say) no longer fails the sync: it
