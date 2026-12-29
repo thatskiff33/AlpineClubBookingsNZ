@@ -27,5 +27,6 @@
   Where the app can tell that a card payment no invoice has recorded holds the whole
   shortfall, the task says not to ask the member to pay again, and Xero Operations
   now shows the task's whole message. **Before you upgrade**, resolve every open task
-  you have already billed by hand. Extra invoices marked before the upgrade get no
+  you have already billed by hand, and every failed card payment operation you have
+  already recorded in Xero. Extra invoices marked before the upgrade get no
   task on their own. The deploy step covers both (ALP-1257).

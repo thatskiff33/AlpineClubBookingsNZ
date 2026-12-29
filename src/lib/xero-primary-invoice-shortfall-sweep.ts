@@ -52,9 +52,9 @@ const SHORTFALL_ROW = z.object({ id: z.string(), bookingId: z.string(), xeroInvo
 
 /**
  * The tasks whose turn it is. Every open one, and every one the app closed whose
- * invoice is not on its way or in Xero (`isActiveAttempt`, `reachedXero`); a
- * refused one is asked about too, since its mark, or its Retry's, may be on
- * another row. Left out in the query itself, so none takes a place in the turn:
+ * invoice, or the Retry of a refused one, is not on its way or in Xero
+ * (`isActiveAttempt`, `reachedXero`); a refused one is asked about too, since an
+ * officer may have marked it or its Retry. Left out in the query itself, so none takes a place in the turn:
  * a person's Resolve (`resolvedByAPerson`), a cancelled or deleted booking, an
  * invoice the booking has since replaced, and a shortfall the app never bills -
  * one with no stored figures, or one no change can carry.
@@ -82,8 +82,10 @@ async function shortfallsWhoseTurnItIs() {
             task."manuallyResolvedById" IS NULL
             AND starts_with(task."manuallyResolvedReason", ${APP_SENDS_INVOICE_REASON_PREFIX})
             AND NOT EXISTS (
-              SELECT 1 FROM "XeroSyncOperation" invoice
-              WHERE invoice."id" = task."responsePayload"->>'queueOperationId'
+              SELECT 1 FROM "XeroSyncOperation" queued
+              JOIN "XeroSyncOperation" invoice ON invoice."id" = queued."id"
+                OR (queued."status" = 'FAILED' AND invoice."correlationKey" = queued."correlationKey" AND invoice."localId" = queued."localId")
+              WHERE queued."id" = task."responsePayload"->>'queueOperationId'
                 AND (
                   invoice."status" IN (${Prisma.join([...XERO_ACTIVE_OPERATION_STATUSES, "PARTIAL"])})
                   OR (invoice."status" = 'SUCCEEDED' AND COALESCE(invoice."xeroObjectId", '') <> '')

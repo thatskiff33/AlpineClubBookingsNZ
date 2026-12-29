@@ -8,7 +8,9 @@
  * receipt is recorded by its receipt only. Left refused, Xero would show the
  * member owing money the club holds, with nobody told. So the transaction that
  * queues the invoice puts such receipts back to PENDING, where the worker
- * already waits for an invoice on its way.
+ * already waits for an invoice on its way. One refused beside its own change's
+ * invoice goes back too, since the new one may take it; if not, it is refused
+ * once more, with its alert.
  *
  * ONCE PER CAPTURE STILL. The same row runs again, and only one that never
  * stored a decision, which is written before any Xero call. One an officer

@@ -154,7 +154,7 @@ const REFUSAL_TEXT = {
   "xero-unreadable":
     "Xero did not return the invoice it belongs to, so how much is still due could not be read; retry this once Xero answers",
   "gap-invoice-not-in-xero":
-    "the supplementary invoice that bills this change, which this payment belongs to, has not reached Xero (its operation failed or was resolved by hand). If the app queues it later, this payment is recorded then; if you record it by hand, mark this operation resolved first",
+    "the supplementary invoice that bills this change, which this payment belongs to, has not reached Xero (its operation failed or was resolved by hand). If you retry that operation and it succeeds, retry this one too; if the app queues the invoice afresh, this payment is recorded then. If you record it by hand, mark this operation resolved first",
   "gap-review-task":
     "the booking's Xero invoice bills less than the booking is worth, and a Xero Operations task has that shortfall with the treasurer. If the app queues its invoice later, this payment is recorded then; if you record it by hand, mark this operation resolved first",
   "own-payment-pending":

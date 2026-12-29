@@ -137,6 +137,22 @@ async function aRunAsks() {
     expect(asked).not.toContain("closed-SUCCEEDED-number");
   });
 
+  it("MUTATION: a refused invoice's Retry that is on its way or in Xero ends the turns; one refused again, another change's, or one beside a withdrawn invoice does not", async () => {
+    const besideIts = async (name: string, own: string, retry: Partial<Prisma.XeroSyncOperationUncheckedCreateInput>) => {
+      await closedFor(name, { status: own, xeroObjectId: null });
+      const key = { correlationKey: `${PREFIX}${name}-key`, localModel: "BookingModification", localId: `${PREFIX}${name}-change` };
+      await prisma.xeroSyncOperation.update({ where: { id: `${PREFIX}${name}-gap` }, data: key });
+      await prisma.xeroSyncOperation.create({ data: { id: `${PREFIX}${name}-retry`, direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", ...key, status: "SUCCEEDED", xeroObjectId: "in-xero", ...retry } });
+    };
+    await besideIts("retry-sent", "FAILED", {});
+    await besideIts("retry-running", "FAILED", { status: "RUNNING", xeroObjectId: null });
+    await besideIts("retry-refused", "FAILED", { status: "FAILED", xeroObjectId: null });
+    await besideIts("other-change", "FAILED", { localId: `${PREFIX}another-change` });
+    await besideIts("other-key", "FAILED", { correlationKey: `${PREFIX}another-key` });
+    await besideIts("withdrawn", "CANCELLED", {});
+    expect((await aRunAsks()).sort()).toEqual(["other-change", "other-key", "retry-refused", "withdrawn"]);
+  });
+
   it("MUTATION: a person's Resolve is never asked about, though it names no member or uses the app's own words", async () => {
     await shortfall("gone", { task: { manuallyResolvedAt: leftSince(0), manuallyResolvedReason: "Billed by hand" } });
     await shortfall("wordless", { task: { manuallyResolvedAt: leftSince(0) } });
