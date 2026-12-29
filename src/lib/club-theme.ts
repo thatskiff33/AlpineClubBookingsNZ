@@ -18,6 +18,7 @@ const READ_FAILED = Symbol("club-theme-read-failed");
 
 async function ensureClubTheme() {
   const where = { id: CLUB_THEME_ID };
+  // Read first: adding a row that exists would wait for an open import's update.
   const existing = await prisma.clubTheme.findUnique({ where });
   if (existing) return existing;
   await prisma.clubTheme.createMany({

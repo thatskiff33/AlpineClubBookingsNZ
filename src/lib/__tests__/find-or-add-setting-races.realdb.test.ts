@@ -2,10 +2,11 @@
  * Real-PostgreSQL proof of ALP-1299: two requests adding the same settings row,
  * or the same default categories, at the same moment.
  *
- * The theme import used a plain insert. Other sites used an empty-update `upsert`, which Prisma runs
- * as a read and then a separate insert. The second request read "no row" before
- * the first one's was saved, and its insert failed on the unique key (P2002): a
- * 500, a nightly job that did not run, or a whole configuration import undone.
+ * The theme import used a plain insert (ALP-1314). The other sites used an
+ * empty-update `upsert`, which Prisma runs as a read and then a separate insert.
+ * The second request read "no row" before the first one's was saved, and its
+ * insert failed on the unique key (P2002): a 500, a nightly job that did not
+ * run, or a whole configuration import undone.
  * Each "at once" case stops one request just before its insert, lets the other
  * finish, and then lets the first go on. The last case holds a save open and
  * shows that a page only reading the same row does not wait for it.

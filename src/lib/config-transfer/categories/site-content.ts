@@ -923,7 +923,8 @@ async function applySiteContent(ctx: ApplyContext): Promise<CategoryApplyResult>
     const where = { id: CLUB_THEME_ID };
     let current = batch.theme;
     if (!current) {
-      // Creates always take the bundle's full derived values.
+      // Creates take the bundle's full derived values, which must carry the three seed
+      // columns (no DB default). A row another request added first is updated below.
       const createData = deriveThemeWrite(theme, "overwrite", resolvedLogoUrl);
       const { count } = await ctx.tx.clubTheme.createMany({
         data: [{ ...where, ...createData } as Prisma.ClubThemeCreateManyInput],
