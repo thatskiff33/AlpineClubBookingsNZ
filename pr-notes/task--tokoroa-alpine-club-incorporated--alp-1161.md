@@ -4,9 +4,7 @@
 
 ## Plan Deviation
 
-None. The behaviour, doors, locks and journal lines are the approved plan's. The hand-back wording sits in one new pure module, `src/lib/cancel-hand-back-words.ts`, because `src/lib/booking-cancel.ts` may not grow.
-
-One defect in the way was fixed with it, as "Change discipline" asks: the **Approvals** tab could not show an organisation's booking (the page read a member who was not there), so an officer could not reach the rejection this plan repairs. The route now loads the organisation and the card names it.
+None
 
 ## Concurrency And Lock Impact
 
