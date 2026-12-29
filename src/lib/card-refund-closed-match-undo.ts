@@ -9,7 +9,7 @@
  */
 import { refundPlanWithoutMark } from "@/lib/card-refund-dashboard-answer-release";
 import { restByItsRow } from "@/lib/card-refund-answer-undo";
-import { carriedDebtOf, deadCardRefundRowKind, deadCardRefundStillOwed, deadCardRefundToSettle, paidAnotherWayRefusal, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
+import { carriedDebtOf, deadCardRefundRowKind, deadCardRefundStillOwed, deadCardRefundToSettle, failedLaterRefusal, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { planWithoutRefund, slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { buildCardRefundOwedAfterUndoRecoveryKey } from "@/lib/card-refund-still-owed-keys";
 import { getRemainingRefundableCents } from "@/lib/booking-payment-state";
@@ -27,7 +27,7 @@ export const MATCH_NOTHING_LEFT =
   "Everything this payment took has already gone back to the member, so no more can be owed from it.";
 export const MATCH_TOO_LITTLE_LEFT =
   "This payment has too little left to owe this amount as well as its other refunds, so the app cannot owe it to the member again.";
-/** A refund Stripe failed later stops the app closing any other card refund on the payment (`paidAnotherWayRefusal`). */
+/** A refund Stripe failed later stops the app closing any other card refund on the payment (`failedLaterRefusal`). */
 export const CLOSED_MATCH_NOT_CLOSABLE_AGAIN =
   "A refund that Stripe failed later is on this payment, so the app could not let you close the debt again.";
 
@@ -35,9 +35,12 @@ export function closedMatchPaidByAnother({ stripeRefundId, countedLate }: Pick<M
   return `Stripe refund ${stripeRefundId}, for the same amount on the same card payment, looks to have paid this card refund too, so the app will not owe it again. One refund can pay only one card refund: if another match names it too, count it for one of them.${countedLate ? ` ${ALSO_PAID_TWICE_NOTE} If it paid this one, mark the row on that list Resolved and say so in the note.` : ""}`;
 }
 
-/** Why no officer could close this row on the payment as paid another way, or null: the rule the close itself runs. */
+/**
+ * Why no officer could ever close this row on the payment as paid another way, or null: the rule the close itself runs. A bank payment that
+ * only waits for a Stripe refund's answer is no reason: once that is given, the row can be closed.
+ */
 function notClosableAgain(payment: DeadCardRefundPayment, row: DeadCardRefundPayment["recoveryOperations"][number]): string | null {
-  return paidAnotherWayRefusal(payment, row, deadCardRefundStillOwed(payment, row.id), []) === null ? null : CLOSED_MATCH_NOT_CLOSABLE_AGAIN;
+  return failedLaterRefusal(payment, row, deadCardRefundStillOwed(payment, row.id), []) === null ? null : CLOSED_MATCH_NOT_CLOSABLE_AGAIN;
 }
 
 /** As `notClosableAgain`, of the other rows that owe the money instead of the match's own. */

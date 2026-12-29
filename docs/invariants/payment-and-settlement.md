@@ -5665,8 +5665,8 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   carried balance, then others once, oldest first (`planAnswer`).
 - **None fall (goodwill):** sent whole, old key. **All:** closed. **Part:**
   the slice is cut (`cutFrom`) and the rest sent, under a key of its cents.
-- **It waits** for other answers. No bank close while a repayment awaits its mark, or
-  its excess may fall there.
+- **It waits** for other answers. No bank close while a repayment awaits marking or
+  answering pays more there; otherwise it warns.
 - **A bank close** names the refund counted on each unmarked slice
   (`countedAtClose`): the bank never paid it. Others fill it by amount only
   for what the row's known refunds leave unpaid (`slicesClosedToOthers`).

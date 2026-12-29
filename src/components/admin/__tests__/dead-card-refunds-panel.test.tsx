@@ -286,6 +286,22 @@ describe("the Paid another way dialog", () => {
     expect(within(screen.getByRole("dialog")).getByText(/re_own, re_other/)).toBe(named[1]);
   });
 
+  it("MUTATION: says how much a refund matched to another card refund may have paid, and what is left to pay (INV-PAY-190)", () => {
+    const said = (over: object, pattern: RegExp) => {
+      const { unmount } = render(<DeadCardRefundsPanel rows={[row(over)]} bankNoteWording="bank" />);
+      const count = screen.queryAllByText(pattern).length;
+      unmount();
+      return count;
+    };
+    const part = { owedCents: 8_000, refundsMayHavePaidCents: 6_000 };
+    expect(said({ ...part, tryCardAgainRefusal: "No." }, /may already have paid \$60\.00 of this\. If it did, pay the member only the other \$20\.00, and choose that the club keeps the rest\.$/)).toBe(1);
+    expect(said({ ...part, tryCardAgainRefusal: null }, /of this\. Use Try the card again if you can: the app checks that refund first\. If it did/)).toBe(1);
+    expect(said({ ...part, tryCardAgainRefusal: null, refundsToCheck: ["re_1"] }, /Use Try the card again if you can/)).toBe(0); // already held
+    expect(said({ ...part, wholeAmountOnly: true }, /If it did, do not pay the member again: tell whoever looks after the site\.$/)).toBe(1);
+    expect(said({ ...part, refundsMayHavePaidCents: 8_000 }, /If it did, do not pay the member again/)).toBe(1);
+    expect(said({ ...part, refundsMayHavePaidCents: 0 }, /matched to another card refund/)).toBe(0);
+  });
+
   it("warns of nothing on a row nothing held and no timeout stopped", () => {
     openDialog(row({ refundsToCheck: [] }));
     expect(screen.queryByText(/The app sent nothing/)).toBeNull();

@@ -373,7 +373,7 @@ function paidBackToTheCard(row: { status: string; lastError: string | null }): b
  * row once the last question is answered, and is on no plan yet, so the owed figure cannot show it. `unmarkedOnly`: only where that match
  * waits too, so undoing it takes back nothing the app has done.
  */
-function answeredRefundHasMoreThanItsDebt(payment: Parameters<typeof paidAnotherWayRefusal>[0], operationId: string, unmarkedOnly: boolean): boolean {
+function answeredRefundHasMoreThanItsDebt(payment: AnsweredPayment, operationId: string, unmarkedOnly: boolean): boolean {
   const rows = payment.recoveryOperations;
   const debtNamedFor = debtsNamedByAnswers(payment.dashboardRefundAnswers);
   return rows.some((named) => {
@@ -385,43 +385,84 @@ function answeredRefundHasMoreThanItsDebt(payment: Parameters<typeof paidAnother
   });
 }
 
-/** #4492: one bank-close refusal for the list and the locked close. No money or provider calls. */
-export function paidAnotherWayRefusal(
-  payment: Pick<DeadCardRefundPayment, "recoveryOperations" | "dashboardRefundAnswers" | "refunds">,
-  operation: Pick<DeadCardRefundOperation, "id" | "type" | "status" | "idempotencyKey" | "allocationPlan" | "paymentTransactionId" | "paymentIntentId" | "lastError">,
-  owed: DeadCardRefundStillOwed,
-  charges: ReadonlyArray<DeadCardRefundCharge>,
+/** What `readSpareOnDebt` found another card refund's hand-made refund could pay of this one, and whether an answer given again would pay it. */
+export interface SpareOnDebt {
+  cents: number;
+  paidByAnAnswer: boolean;
+}
+
+type AnsweredPayment = Pick<DeadCardRefundPayment, "recoveryOperations" | "dashboardRefundAnswers" | "refunds">;
+
+/** Whether an officer named this very debt for a counted refund that no slice of it is marked with. */
+function answerWaitsToPay(payment: AnsweredPayment, operation: Pick<DeadCardRefundOperation, "id" | "allocationPlan">): boolean {
+  const failed = failedRefundIds(payment);
+  const marked = refundIdsMarkedOnRows([operation]);
+  return payment.dashboardRefundAnswers.some((answer) => answer.answered && answer.paymentRecoveryOperationId === operation.id && answer.sliceIndex === null &&
+    !failed.has(answer.stripeRefundId) && !marked.has(answer.stripeRefundId));
+}
+
+/** One that has failed pays nothing, can be answered as nothing, and no answer waits for it. */
+const failedRefundIds = (payment: Pick<DeadCardRefundPayment, "refunds">) => new Set(payment.refunds.filter((refund) => !isCountedCardRefund(refund)).map((refund) => refund.stripeRefundId));
+
+/** Whether an answered refund may have money for this row at all: a quick look, before the debts are read together (`readSpareOnDebt`). */
+export function spareMayPay(payment: AnsweredPayment, operationId: string): boolean {
+  const operation = payment.recoveryOperations.find((row) => row.id === operationId);
+  return operation !== undefined && (answerWaitsToPay(payment, operation) || answeredRefundHasMoreThanItsDebt(payment, operationId, false));
+}
+
+/**
+ * `INV-PAY-190`: why an officer does not pay this row by bank while a recorded refund may pay it, or null. Only where something can still be
+ * done about it: a question to answer, an answer to undo, or one to give again (`spare`). Otherwise the list says how much, and refuses nothing.
+ */
+function spareRefundRefusal(
+  payment: AnsweredPayment,
+  operation: Pick<DeadCardRefundOperation, "id" | "idempotencyKey" | "allocationPlan" | "lastError">,
+  spare: SpareOnDebt | null,
 ): string | null {
-  // One that has failed pays nothing, can be answered as nothing, and no answer waits for it.
-  const failed = new Set(payment.refunds.filter((refund) => !isCountedCardRefund(refund)).map((refund) => refund.stripeRefundId));
-  const paysThis = payment.dashboardRefundAnswers.some((answer) => answer.answered && answer.paymentRecoveryOperationId === operation.id && answer.sliceIndex === null &&
-    !failed.has(answer.stripeRefundId) && !refundIdsMarkedOnRows([operation]).has(answer.stripeRefundId));
+  const failed = failedRefundIds(payment);
+  const paysThis = answerWaitsToPay(payment, operation);
   const isHeld = (row: { lastError: string | null }) => refundsToCheckIn(row.lastError).length > 0;
   // The rows whose questions decide this one: itself, or where it was raised for a person, those still held beside it.
   const held = paysThis || isHeld(operation) ? [operation]
     : isRowRaisedForAPerson(operation.idempotencyKey) ? payment.recoveryOperations.filter((row) => isOpenCardRefundOperationStatus(row.status) && isHeld(row)) : [];
-  const spare = "A Stripe refund matched to another card refund came to more than that one, and what is left may pay part of this debt";
-  const coveredPerhaps = "If not, do not pay it: that refund may already cover this debt. Tell whoever looks after the site.";
-  if (held.length > 0) {
-    const answers = new Map(payment.dashboardRefundAnswers.map((answer) => [answer.stripeRefundId, answer.answered]));
-    const isUnanswered = (stripeRefundId: string) => !answers.get(stripeRefundId) && !failed.has(stripeRefundId);
-    const canAnswerMore = [...answers.keys()].some(isUnanswered) || held.some((row) => handMadeRefundsToCheckIn(row.lastError).some(isUnanswered));
-    // Held on a refund of the app's own as well, which no officer is asked about, so no further answer can finish this one.
-    const isStuck = !canAnswerMore && held.some((row) => refundsToCheckIn(row.lastError).some(isUnanswered));
-    if (paysThis || answeredRefundHasMoreThanItsDebt(payment, operation.id, isStuck)) {
-      const why = paysThis ? "A Stripe refund already pays part of this debt" : spare;
-      return isStuck
-        ? `${why}, but a refund the app made itself still holds it, so no answer can finish it. Undo the recorded answer, then use Paid another way for only what the member is still short, counting every Stripe refund they have had.`
-        : canAnswerMore
-          ? `${why}. Finish answering the Stripe refund questions before recording a bank payment.`
-          // Nothing waits any more, as where the refund it waited for has failed. An answer already given settles a held row (`withAnswerOptions`),
-          // but not every one: a debt that re-sends a failed refund keeps its hold.
-          : `${why}. If Record the Stripe refund on ${held.includes(operation) ? "it" : "a card refund still on hold here"} offers Settle it by that answer, use that. ${coveredPerhaps}`;
-    }
-  } else if (isOpenCardRefundOperationStatus(operation.status) && !isRowRaisedForAPerson(operation.idempotencyKey) && answeredRefundHasMoreThanItsDebt(payment, operation.id, false)) {
-    // It ran out of retries before that refund was recorded, so nothing holds it yet: the next try does, and the answer given then settles it.
-    return `${spare}. If Try the card again is offered, use that: the app checks that refund before it sends anything. ${coveredPerhaps}`;
+  if (held.length === 0) return null;
+  const answers = new Map(payment.dashboardRefundAnswers.map((answer) => [answer.stripeRefundId, answer.answered]));
+  const isUnanswered = (stripeRefundId: string) => !answers.get(stripeRefundId) && !failed.has(stripeRefundId);
+  const canAnswerMore = [...answers.keys()].some(isUnanswered) || held.some((row) => handMadeRefundsToCheckIn(row.lastError).some(isUnanswered));
+  // Held on a refund of the app's own as well, which no officer is asked about, so no further answer can finish this one.
+  const isStuck = !canAnswerMore && held.some((row) => refundsToCheckIn(row.lastError).some(isUnanswered));
+  if (!paysThis && !answeredRefundHasMoreThanItsDebt(payment, operation.id, isStuck)) return null;
+  const why = paysThis ? "A Stripe refund already pays part of this debt"
+    : "A Stripe refund matched to another card refund came to more than that one, and what is left may pay part of this debt";
+  if (isStuck) {
+    return `${why}, but a refund the app made itself still holds it, so no answer can finish it. Undo the recorded answer, then use Paid another way for only what the member is still short, counting every Stripe refund they have had.`;
   }
+  if (canAnswerMore) return `${why}. Finish answering the Stripe refund questions before recording a bank payment.`;
+  // Nothing waits any more, as where the refund it waited for has failed.
+  return spare?.paidByAnAnswer ? `${why}. Use Record the Stripe refund on ${held.includes(operation) ? "it" : "the card refund still on hold here"}, then Settle it by that answer.` : null;
+}
+
+/**
+ * #4492: one bank-close refusal for the list and the locked close. No money or provider calls. Those two pass `spare` (`readSpareOnDebt`);
+ * where it is null, a card refund an answer given again would pay is not refused for that.
+ */
+export function paidAnotherWayRefusal(
+  payment: AnsweredPayment,
+  operation: Pick<DeadCardRefundOperation, "id" | "type" | "status" | "idempotencyKey" | "allocationPlan" | "paymentTransactionId" | "paymentIntentId" | "lastError">,
+  owed: DeadCardRefundStillOwed,
+  charges: ReadonlyArray<DeadCardRefundCharge>,
+  spare: SpareOnDebt | null = null,
+): string | null {
+  return spareRefundRefusal(payment, operation, spare) ?? failedLaterRefusal(payment, operation, owed, charges);
+}
+
+/** The half of it no officer can lift: another refund on the payment that Stripe failed later may be the same money. */
+export function failedLaterRefusal(
+  payment: Pick<DeadCardRefundPayment, "recoveryOperations">,
+  operation: Parameters<typeof paidAnotherWayRefusal>[1],
+  owed: DeadCardRefundStillOwed,
+  charges: ReadonlyArray<DeadCardRefundCharge>,
+): string | null {
   const siblings = payment.recoveryOperations.filter((other) => other.id !== operation.id);
   const failedLater = siblings.filter((other) => cardRefundFailedLaterRefundId(other.idempotencyKey) !== null);
   const onCharge = (other: (typeof siblings)[number], transactionId: string | null, intentId: string | null) =>

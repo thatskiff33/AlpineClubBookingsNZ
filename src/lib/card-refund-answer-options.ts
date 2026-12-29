@@ -13,8 +13,8 @@ import { answerCannotStand, answerRefusedBecause, answeredRowHeldOn, planChecked
 import { liveAnswersOnPayments, type DashboardRefundChoice, type DashboardRefundRowFacts, type StoredAnswer } from "@/lib/card-refund-dashboard-answer-store";
 import { DEAD_CARD_REFUND_PAYMENT_SELECT, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
-import { handMadeRefundsToCheckIn } from "@/lib/card-refund-hold-refunds";
-import { centsLeftFor } from "@/lib/card-refund-marks";
+import { handMadeRefundsToCheckIn, refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
+import { refundWithMoneyLeft } from "@/lib/card-refund-spare-on-debt";
 import { isCountedCardRefund, isOpenCardRefundOperationStatus } from "@/lib/open-card-refund-owed";
 import { prisma } from "@/lib/prisma";
 import { parseRefundAllocationPlan } from "@/lib/refund-allocation-plan";
@@ -111,7 +111,7 @@ export async function withAnswerOptions<T extends { operationId: string; owedCen
   rows: readonly T[],
 ): Promise<Array<Omit<T, "dashboardRefunds"> & AnswerableRowFacts>> {
   const operationById = new Map(operations.map((operation) => [operation.id, operation]));
-  const asksAbout = (row: T) => row.dashboardRefunds !== undefined || handMadeRefundsToCheckIn(operationById.get(row.operationId)?.lastError ?? null).length > 0;
+  const asksAbout = (row: T) => row.dashboardRefunds !== undefined || refundsToCheckIn(operationById.get(row.operationId)?.lastError ?? null).length > 0;
   const paymentIds = [...new Set(rows.filter(asksAbout).map((row) => operationById.get(row.operationId)!.paymentId))];
   const live = paymentIds.length === 0 ? null : await liveAnswersOnPayments(paymentIds);
   if (live === null) return [...rows];
@@ -147,9 +147,8 @@ function answerable(
   // Recorded since the hold was worded, or on another charge, so its words do not name it: what it has left can pay this one all the same.
   for (const { id: answerId, stripeRefundId, paymentRecoveryOperationId: debtId } of answers) {
     if (shown.some((choice) => choice.stripeRefundId === stripeRefundId)) continue;
-    const named = debts.payment.recoveryOperations.find((each) => each.id === debtId);
-    const recorded = counted.find((refund) => refund.stripeRefundId === stripeRefundId);
-    if (!named || !recorded || centsLeftFor(debts.payment.recoveryOperations, named, recorded) === 0) continue;
+    const recorded = refundWithMoneyLeft(debts, stripeRefundId, debtId);
+    if (!recorded) continue;
     shown.push({ answerId, stripeRefundId, amountCents: recorded.amountCents, state: "paid-another" });
   }
   return shown.flatMap((choice): AnswerableDashboardRefund[] => {

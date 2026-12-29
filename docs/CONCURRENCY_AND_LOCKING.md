@@ -10056,8 +10056,9 @@ makes every check it makes for any row. No new advisory key, tier or order
 - **"Paid another way", "Nothing left owed", "Try the card again"** claim the row on
   the same guard, so one of them and the answer wins. The locked bank close and
   the list both refuse an answered repayment still waiting for its mark, and a row
-  that what is left of another row's repayment may still fall on
-  (`paidAnotherWayRefusal`, read under those locks). A bank
+  that what is left of another row's repayment may still fall on, while a question
+  is open or an answer given again would pay it there (`paidAnotherWayRefusal` with
+  `readSpareOnDebt`, read under those locks). A bank
   close that won first keeps its share: the answer names the original debt even
   when the journal posts from marks on other rows. A balance carried by that
   close or by Undo is marked or closed under the same guard, never re-armed.

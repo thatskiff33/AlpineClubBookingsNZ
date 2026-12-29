@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { CLOSED_MATCH_NOT_CLOSABLE_AGAIN, MATCH_NOTHING_LEFT, CLOSED_MATCH_NOT_UNDOABLE, MATCH_TOO_LITTLE_LEFT, closedMatchPaidByAnother, closedMatchUndo, dashboardMatchUndoStanding, openMatchUndoRefusal, paysNoneRefusal } from "@/lib/card-refund-closed-match-undo";
-import { deadCardRefundToSettle, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
+import { deadCardRefundStillOwed, deadCardRefundToSettle, paidAnotherWayRefusal, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { planPaidBy } from "@/lib/card-refund-part-repaid";
 import { NOTHING_LEFT_OWED_MARKER } from "@/lib/card-refund-repair-copy";
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
@@ -235,6 +235,17 @@ describe("what the list and the email say of a match", () => {
   const refused = (refusal: string | null) => ({ refusal, holdsLess: false, alsoPaidBy: null, owedElsewhereCents: 0, alsoPaidLate: false, notClosable: false, equalDebt: false });
   const undoable = (holdsLess: boolean) => ({ refusal: null, holdsLess, alsoPaidBy: null, owedElsewhereCents: 0, alsoPaidLate: false, notClosable: false, equalDebt: false });
   const open = (over: Partial<DeadCardRefundPayment> = {}) => payment({ recoveryOperations: [row({ status: "FAILED", succeededAt: null })], ...over });
+
+  it("MUTATION: goes ahead where the bank payment would only wait for a Stripe refund's answer, which an officer can still give", () => {
+    const big = { stripeRefundId: "re_big", paymentTransactionId: "txn-1", amountCents: 9_000, status: "succeeded", createdAt: LATER, stripeCreatedAt: LATER };
+    const other = row({ id: "op-0", idempotencyKey: "payment_recovery_modification_refund_mod-0", amountCents: 3_000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 3_000, madeRefundId: "re_big" }] });
+    const waiting = row({ status: "FAILED", succeededAt: null, lastError: "Stripe refund to check: re_ask. " });
+    const from = payment({ amountCents: 40_000, refundedAmountCents: 17_000, recoveryOperations: [other, waiting], refunds: [...payment().refunds, big] as DeadCardRefundPayment["refunds"],
+      dashboardRefundAnswers: [...payment().dashboardRefundAnswers, { stripeRefundId: "re_big", answered: true, source: "officer", paymentRecoveryOperationId: "op-0", sliceIndex: 0 },
+        { stripeRefundId: "re_ask", answered: false, source: "automatic", paymentRecoveryOperationId: null, sliceIndex: null }] as DeadCardRefundPayment["dashboardRefundAnswers"] });
+    expect(paidAnotherWayRefusal(from, waiting, deadCardRefundStillOwed(from, "op-1"), [])).toMatch(/Finish answering/);
+    expect(standing(from)).toMatchObject({ refusal: null, notClosable: false });
+  });
 
   it("reads a closed card refund by the Undo's own rule", () => {
     expect(standing(payment())).toEqual(undoable(false));

@@ -793,9 +793,17 @@ part of this one, **Paid another way** waits for those answers too. Do not pay t
 full amount by bank transfer.
 
 **Paid another way** also waits where a refund you have answered came to more than the
-card refund you picked, and what is left may pay this one. The row says what to do. If
-it says to use **Try the card again** and the button is there, use it: the app checks
-that refund before it sends anything.
+card refund you picked, and settling this one by that answer would pay some of it. The
+row says to do that first.
+
+Sometimes no answer can settle it. **Paid another way** is then offered, and the row
+warns how much may already be paid. For example: "may already have paid $60.00 of
+this". Check that refund in Stripe before you pay. If it did pay that much of an
+$80.00 card refund, pay the member the other $20.00 and choose that the club keeps the
+rest. The app then owes that rest nowhere. If you are later told that refund failed, pay
+the rest to the member yourself. If the refund paid all of it, don't pay the member again: tell
+whoever looks after the site. If **Try the card again** is there and the row names no Stripe refund to check,
+use that first: the app checks the refund before it sends anything.
 
 After **Undo** or a part bank payment, the balance may have its own row. Choose
 the original debt. The app counts the Stripe refund against that balance and
@@ -827,9 +835,7 @@ If the app could not read Stripe, nothing is recorded. Try again in a few minute
 Where a card refund is still on hold and a Stripe refund you have already answered can
 pay some of it, the window says what that answer would do. Click **Settle it by that
 answer**. This can happen when Stripe later fails a refund the answer was waiting on.
-Until you click it, **Paid another way** may say to do this first. If the window does
-not offer it, don't pay the card refund: the Stripe refund may already cover it. Tell
-whoever looks after the site.
+Until you click it, **Paid another way** may say to do this first.
 
 **To take an answer back,** click **Undo**: on the row, or under **Waiting to be sent
 after an answer**. The card refund goes on hold again for the whole amount. You can do

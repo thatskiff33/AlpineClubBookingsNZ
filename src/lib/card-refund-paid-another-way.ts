@@ -60,6 +60,7 @@ import {
 import { groupCardRefundXeroPromise } from "@/lib/card-refund-group-paid-another-way-xero";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { withAnswerOptions, type AnswerableRowFacts } from "@/lib/card-refund-answer-options";
+import { readSpareOnDebt } from "@/lib/card-refund-spare-on-debt";
 import { withListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
 import { prisma } from "@/lib/prisma";
 import { LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-group-copy";
@@ -231,6 +232,11 @@ export interface DeadCardRefundRow extends AnswerableRowFacts, CardRefundLastFai
    * group kinds (#4851): their close reads the organiser's PaymentIntent and refuses at click time instead.
    */
   paidAnotherWayRefusal: string | null;
+  /**
+   * `INV-PAY-190`: how much of it a Stripe refund matched to another card refund may have paid with the money it had left, where no answer
+   * can settle that and "Paid another way" is offered; 0 for none. The officer takes it off what they pay.
+   */
+  refundsMayHavePaidCents: number;
 }
 
 /**
@@ -333,14 +339,16 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
           tryCardAgainRefusal: entry.kind === "legacy-group" ? LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL : null,
           settleKind: entry.kind,
           paidAnotherWayRefusal: null,
+          refundsMayHavePaidCents: 0,
         };
       }
       const xeroPlan = owedCents > 0
         ? await paidAnotherWayXeroPlan(prisma, operation, operation.payment, { lockApprovalTask: false })
         : null;
       const { owed } = entry;
+      const spare = owedCents > 0 ? await readSpareOnDebt(prisma, operation.payment, operation) : null;
       const bankCloseRefusal = paidAnotherWayRefusal(operation.payment, operation, owed,
-        charges.filter((charge) => charge.paymentId === operation.paymentId));
+        charges.filter((charge) => charge.paymentId === operation.paymentId), spare);
       return {
         operationId: operation.id,
         bookingId: operation.bookingId,
@@ -355,6 +363,8 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         tryCardAgainRefusal: tryCardAgainRefusal(operation.payment, operation, owed, bankCloseRefusal),
         settleKind: "charge" as const,
         paidAnotherWayRefusal: bankCloseRefusal,
+        // Only what the owed figure does not already leave out: it is capped at what the payment still holds.
+        refundsMayHavePaidCents: bankCloseRefusal === null && spare ? Math.max(0, owedCents - Math.max(0, owed.ownCents - spare.cents)) : 0,
       };
     }),
   )));
@@ -510,7 +520,7 @@ export async function closeCardRefundPaidAnotherWay(
       select: { id: true, amountCents: true, refundedAmountCents: true, source: true, stripePaymentIntentId: true, status: true, createdAt: true, insertionSeq: true },
       orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
     });
-    const refusal = paidAnotherWayRefusal(payment, operation, owed, charges);
+    const refusal = paidAnotherWayRefusal(payment, operation, owed, charges, await readSpareOnDebt(tx, payment, operation));
     if (refusal) throw new CardRefundPaidAnotherWayError(refusal, 409);
     if (input.amountCents > owedCents) {
       throw new CardRefundPaidAnotherWayError(

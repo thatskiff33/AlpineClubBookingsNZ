@@ -1,0 +1,70 @@
+/**
+ * ALP-1203 (`INV-PAY-190`): WHAT A HAND-MADE REFUND HAS LEFT AFTER THE DEBT AN OFFICER NAMED IT FOR, SEEN FROM ANOTHER STOPPED CARD REFUND
+ * AN OFFICER MAY BE ABOUT TO PAY BY BANK.
+ *
+ * Every figure is `refundsBeyondDebtsOn`'s and every answer `planCheckedAnswer`'s, so "Paid another way" says what the check before a send
+ * and "Settle it by that answer" would do. The list reads it, and the locked close again. Where giving an answer again pays some of the
+ * card refund, that comes first and the bank payment is refused. Where no answer can, as on a debt that re-sends a failed refund, or a
+ * card refund that ran out of retries and is held on nothing, a refusal could never be lifted: the officer is told how much instead.
+ * Reads only, and no provider call.
+ */
+import type { Prisma } from "@prisma/client";
+import { heldOnNamedRefunds } from "@/lib/card-refund-answer-plan";
+import { planCheckedAnswer, recordedAnsweredRefunds } from "@/lib/card-refund-answer-settlement";
+import { spareMayPay, type DeadCardRefundPayment, type SpareOnDebt } from "@/lib/card-refund-dead-row";
+import { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
+import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
+import { refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
+import { debtsNamedByAnswers } from "@/lib/card-refund-live-answers";
+import { centsLeftFor } from "@/lib/card-refund-marks";
+import { planToCut } from "@/lib/card-refund-part-repaid";
+import { isCountedCardRefund, isOpenCardRefundOperationStatus } from "@/lib/open-card-refund-owed";
+import { isRowRaisedForAPerson } from "@/lib/payment-recovery-keys";
+
+/** The refund, where it is counted and has money left once the debt named for it has had what is marked there. */
+export function refundWithMoneyLeft(debts: DebtsTakenTogether, stripeRefundId: string, debtId: string | null) {
+  const named = debts.payment.recoveryOperations.find((row) => row.id === debtId);
+  const refund = debts.payment.refunds.find((each) => each.stripeRefundId === stripeRefundId && isCountedCardRefund(each));
+  return named && refund && centsLeftFor(debts.payment.recoveryOperations, named, refund) > 0 ? refund : null;
+}
+
+/** What those refunds could pay of this row, once the rows already held have had theirs, in the order an answer settles them. */
+function centsFallingOn(debts: DebtsTakenTogether, operationId: string): number {
+  const listed = new Map([...debtsNamedByAnswers(debts.payment.dashboardRefundAnswers).keys()].map((id) => [id, { metadata: null }] as const));
+  const isHeld = (row: DebtsTakenTogether["payment"]["recoveryOperations"][number]) => isOpenCardRefundOperationStatus(row.status) && heldOnNamedRefunds(row);
+  const order = debts.payment.recoveryOperations;
+  const own = order.findIndex((row) => row.id === operationId);
+  const first = order.filter((row, index) => index !== own && isHeld(row) && (index < own || !isHeld(order[own]!)));
+  let now = order.map((row) => (row.id !== operationId && isHeld(row) ? { ...row, lastError: null } : row));
+  const falls = (row: (typeof order)[number]) =>
+    refundsBeyondDebtsOn({ ...debts, payment: { ...debts.payment, recoveryOperations: now }, operationId: row.id, plan: planToCut(row)?.plan ?? null, listed });
+  for (const row of first) {
+    const on = [...falls(row).keys()];
+    if (on.length > 0) now = now.map((each) => (each.id === row.id ? { ...each, lastError: refundsToCheckSentence(on) } : each));
+  }
+  return [...falls(order[own]!).values()].reduce((sum, cents) => sum + cents, 0);
+}
+
+/** Whether an officer's answer, given once more, pays some of this row, or of one still held beside it where it was raised for a person. */
+function paidByAnAnswer(debts: DebtsTakenTogether, payment: DeadCardRefundPayment, operationId: string): boolean {
+  const rows = debts.payment.recoveryOperations;
+  const own = rows.find((row) => row.id === operationId)!;
+  const held = new Set(rows.filter((row) => heldOnNamedRefunds(row) && (row === own || isRowRaisedForAPerson(own.idempotencyKey))).map(({ id }) => id));
+  return debts.payment.dashboardRefundAnswers.some(({ stripeRefundId, source, paymentRecoveryOperationId: debtId }) => {
+    const refund = source === "officer" ? refundWithMoneyLeft(debts, stripeRefundId, debtId) : null;
+    if (!refund) return false;
+    const plan = planCheckedAnswer(debts, payment, { stripeRefundId, amountCents: refund.amountCents, paymentTransactionId: refund.paymentTransactionId ?? "", debtId }, recordedAnsweredRefunds(debts, stripeRefundId));
+    return !("refusal" in plan) && plan.rows.some(({ operationId: id, kind }) => held.has(id) && (kind === "part" || kind === "close"));
+  });
+}
+
+/** Null where no refund an officer matched to another card refund has money left that could be this one's. The close holds the Payment row. */
+export async function readSpareOnDebt(
+  tx: Prisma.TransactionClient,
+  payment: DeadCardRefundPayment,
+  operation: { id: string; paymentId: string; bookingId: string },
+): Promise<SpareOnDebt | null> {
+  const debts = spareMayPay(payment, operation.id) ? await readDebtsTakenTogether(tx, operation) : null;
+  if (!debts?.payment.recoveryOperations.some((row) => row.id === operation.id)) return null;
+  return { cents: centsFallingOn(debts, operation.id), paidByAnAnswer: paidByAnAnswer(debts, payment, operation.id) };
+}
