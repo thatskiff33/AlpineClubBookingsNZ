@@ -28,7 +28,7 @@ const lateCapture = (id: string, intent: string, overrides: Partial<Task> = {}) 
   task(id, { kind: "DELETED_BOOKING_LATE_CAPTURE", lateCaptureApprovalIntentId: intent, status: "DISMISSED", completedAt: AFTER, amountCents: 2_500, ...overrides });
 
 function facts(overrides: Partial<BookingHandBackJournal> = {}): BookingHandBackJournal {
-  return { handBackSince: ERA, tasks: [], debts: new Map(), payments: new Map(), keeps: new Map(), openRefundPayableCents: 0, hasUnsettledRefundDebt: false, journalCardRefundKeys: new Set(),
+  return { handBackSince: ERA, m6bSince: ERA, tasks: [], debts: new Map(), payments: new Map(), keeps: new Map(), openRefundPayableCents: 0, hasUnsettledRefundDebt: false, journalCardRefundKeys: new Set(),
     captureReturnDebts: new Set(), captureReturnsWithRow: new Set(), ...overrides };
 }
 const kinds = (input: BookingHandBackJournal) => classifyHandBacks(B, input).map((finding) => `${finding.kind} ${finding.identity}`);
@@ -114,12 +114,51 @@ describe("the hand-back classes (#5185)", () => {
   });
 });
 
-/** One seeded bad booking per class: a sixth class without a case here fails the `it.each` below. */
+/** M6b (#4518): a group organiser's own task, and one joiner's share of it as its booking's census reads it. */
+const GROUP_KEY = "group-organiser-hand-back:settlement";
+const groupTask = (id: string, overrides: Partial<Task> = {}) => task(id, { paymentId: null, occurrenceKey: GROUP_KEY, groupSharesCents: 8_000, ...overrides });
+const share = (id: string, overrides: Partial<Task> = {}) => task(id, { paymentId: null, occurrenceKey: GROUP_KEY, isGroupShare: true, ...overrides });
+const raced = (id: string, overrides: Partial<Task> = {}) => task(id, { occurrenceKey: "edit-refund-hand-back:organiser-extra-cut-1", ...overrides });
+
+describe("M6b's hand-backs: a joiner's share, and raced cash (#4518)", () => {
+  it("a consistent share, group task and raced hand-back report none, open or paid", () => {
+    expect(kinds(facts({
+      tasks: [groupTask("own"), share("t:open"), share("t:paid", { status: "COMPLETED", completedAt: AFTER }), raced("raced"), raced("raced-paid", { status: "COMPLETED", completedAt: AFTER })],
+      debts: new Map([["t:open", 8_000], ["t:paid", 0], ["raced", 8_000], ["raced-paid", 0]]),
+      payments: new Map([["t:paid", { applied: true }], ["raced-paid", { applied: true }]]),
+    }))).toEqual([]);
+  });
+
+  it("does not list what was raised or paid before M6b: the first debt of either kind starts their era, not M4d's", () => {
+    const older = { createdAt: AFTER, completedAt: AFTER, status: "COMPLETED" as const };
+    const tasks = [groupTask("own", { ...older, groupSharesCents: 7_000 }), share("t:old", older), raced("raced", older), share("t:open", { createdAt: AFTER })];
+    expect(kinds(facts({ m6bSince: null, tasks }))).toEqual([]);
+    expect(kinds(facts({ m6bSince: new Date("2026-06-25T00:00:00.000Z"), tasks }))).toEqual([]);
+    // CONTROL: the same rows in the era are each listed.
+    expect(kinds(facts({ tasks }))).toEqual(["GROUP_HAND_BACK_SHARES_DRIFT own", "HAND_BACK_WITHOUT_EVENT t:old", "HAND_BACK_PAID_WITHOUT_EVENT t:old",
+      "HAND_BACK_WITHOUT_EVENT raced", "HAND_BACK_PAID_WITHOUT_EVENT raced", "HAND_BACK_WITHOUT_EVENT t:open"]);
+  });
+
+  it("GROUP_HAND_BACK_SHARES_DRIFT: shares that do not add up to the task, by how much; an open one whenever it was raised", () => {
+    const found = classifyHandBacks(B, facts({ m6bSince: null, tasks: [groupTask("short", { groupSharesCents: 7_500 }), groupTask("none", { groupSharesCents: 0 })] }));
+    expect(found.map((finding) => [finding.kind, finding.identity, finding.cents])).toEqual([["GROUP_HAND_BACK_SHARES_DRIFT", "short", -500], ["GROUP_HAND_BACK_SHARES_DRIFT", "none", -8_000]]);
+  });
+
+  it("HAND_BACK_OBLIGATION_DRIFT: dismissed raced cash is still owed, and a paid share's debt left open is listed", () => {
+    expect(kinds(facts({
+      tasks: [raced("raced", { status: "DISMISSED", completedAt: AFTER }), share("t:paid", { status: "COMPLETED", completedAt: AFTER })],
+      debts: new Map([["raced", 8_000], ["t:paid", 8_000]]), payments: new Map([["t:paid", { applied: false }]]),
+    }))).toEqual(["HAND_BACK_OBLIGATION_DRIFT raced", "HAND_BACK_OBLIGATION_DRIFT t:paid", "UNAPPLIED_HAND_BACK t:paid"]);
+  });
+});
+
+/** One seeded bad booking per class: a class without a case here fails the `it.each` below. */
 const SEEDED: Record<HandBackCensusClass, BookingHandBackJournal> = {
   HAND_BACK_WITHOUT_EVENT: facts({ tasks: [task("bad")] }),
   HAND_BACK_PAID_WITHOUT_EVENT: facts({ tasks: [paidTask("bad")], debts: new Map([["bad", 0]]) }),
   UNAPPLIED_HAND_BACK: facts({ tasks: [paidTask("bad")], debts: new Map([["bad", 0]]), payments: new Map([["bad", { applied: false }]]) }),
   HAND_BACK_OBLIGATION_DRIFT: facts({ tasks: [paidTask("bad")], debts: new Map([["bad", 8_000]]), payments: new Map([["bad", { applied: true }]]) }),
+  GROUP_HAND_BACK_SHARES_DRIFT: facts({ tasks: [groupTask("bad", { groupSharesCents: 7_000 })] }),
   KEEP_WITHOUT_EVENT: facts({ tasks: [lateCapture("bad", "pi_bad")], keeps: new Map([["pi_bad", false]]) }),
 };
 

@@ -40,7 +40,7 @@ const COLUMNS: Record<string, readonly string[]> = {
     "answeredByMemberId", "undoneAt", "createdAt"],
   // #5185: and the columns the hand-back census reads of a booking's tasks.
   manualRefundTask: ["id", "bookingId", "paymentId", "occurrenceKey", "kind", "status", "amountCents", "raisedAmountCents", "partPaymentReviewPaymentId", "reason",
-    "lateCaptureApprovalIntentId", "createdAt", "completedAt"],
+    "lateCaptureApprovalIntentId", "createdAt", "completedAt", "settledAsCreditId", "reviewContext"],
 };
 
 /** Column defaults the schema declares (`@default`), which a seed that omits the column gets, as an insert would. */

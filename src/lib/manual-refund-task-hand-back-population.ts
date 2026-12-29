@@ -6,6 +6,7 @@ import { isLateCaptureHandBackTask } from "@/lib/late-capture-hand-back-task";
 import {
   cancelCardShortfallPart, editRefundHandBackOccurrenceKey, isCardRefundPaidAnotherWayTask, isNonCancellationHandBackTask, isPartPaymentReviewTask,
 } from "@/lib/manual-refund-task-settlement-rules";
+import { exactPrefix } from "@/lib/prisma-exact-prefix";
 
 /**
  * #4516 (Ledger M4d): WHICH MANUAL REFUND TASKS THE MEMBER-MONEY JOURNAL RECORDS AS A HAND-BACK DEBT. A plain module
@@ -27,6 +28,8 @@ export type HandBackFacts = {
  * the group's organiser, so it is dismissed by its own rule. The prefix is the key `organiser-extra-raced-cash.ts` builds.
  */
 const ORGANISER_EXTRA_HAND_BACK_PREFIX = editRefundHandBackOccurrenceKey("organiser-extra-");
+/** Every organiser-extra raced-cash hand-back, by its key, as a where fragment. */
+export const ORGANISER_EXTRA_RACED_HAND_BACK_WHERE = { occurrenceKey: exactPrefix(ORGANISER_EXTRA_HAND_BACK_PREFIX) };
 export function isOrganiserExtraRacedHandBackTask(task: Pick<HandBackFacts, "kind" | "occurrenceKey">): boolean {
   return task.kind === "CANCELLED_BOOKING_HAND_BACK" && (task.occurrenceKey?.startsWith(ORGANISER_EXTRA_HAND_BACK_PREFIX) ?? false);
 }

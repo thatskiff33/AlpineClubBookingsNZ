@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
-import { memberMoneyEventKeys as keys } from "@/lib/member-money";
+import { classifyHandBacks, heldHandBackOwedCents, memberMoneyEventKeys as keys, readBookingHandBackJournal } from "@/lib/member-money";
 import { groupHandBackShareId, postHandBackObligation } from "@/lib/member-money/doors";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
 import { postHandBackCompletion, takesHandBackJournalLocksFirst } from "@/lib/manual-refund-task-hand-back-journal";
@@ -33,6 +33,10 @@ async function bankGroup(children: Record<string, GroupTestChild>) {
       postHandBackCompletion(g.db.tx, context, { task, route: route as EditReviewSettlementRoute | null, settled: true, inCash: false, fundingTransactionIds: [], actingMemberId: "officer", ...extra }),
     family: (bookingId: string, taskId = groupHandBackShareId(TASK, bookingId)) =>
       memberMoneyApplicationTotals(g.db.applicationState(bookingId)).families.get(keys.refundObligation("hand-back", taskId)) ?? null,
+    census: async (bookingId: string) => {
+      const facts = (await readBookingHandBackJournal(g.db.tx, [bookingId])).get(bookingId)!;
+      return { findings: classifyHandBacks(bookingId, facts).map((finding) => `${finding.kind} ${finding.identity}`), openCents: facts.openRefundPayableCents, owedCents: heldHandBackOwedCents(facts) };
+    },
     problems: (bookingId: string) => memberMoneyConservationProblems(g.db.applicationState(bookingId)),
   };
 }
@@ -120,5 +124,43 @@ describe("M6b: a joiner's own hand-back repaid to the organiser", () => {
     expect(g.legs(keys.handBackPaid(TASK))).toEqual([["BANK", "CREDIT", 1_500, null, "a"], ["REFUND_PAYABLE", "DEBIT", 1_500, "member-a", "a"]]);
     expect(g.family("a", TASK)).toMatchObject({ funded: 1_500, paid: 1_500 });
     expect(g.problems("a")).toEqual([]);
+  });
+});
+
+describe("M6b: the hand-back census reads a joiner's share as its own booking's", () => {
+  const HOUR = new Date("2026-07-01T01:00:00.000Z");
+  const seedTask = (g: Awaited<ReturnType<typeof bankGroup>>, task: ReturnType<typeof groupTask> | ReturnType<typeof joinerTask>, extra: Record<string, unknown> = {}) =>
+    g.db.seed("manualRefundTask", { ...task, status: "OPEN", createdAt: HOUR, ...extra })[0]!;
+
+  it("owed, then paid, it agrees with the journal; a share never booked, paid with no payment, or left open is listed", async () => {
+    const g = await bankGroup({ a: { cents: 6_000 }, b: { cents: 4_000 } });
+    const task = groupTask(7_500, [["a", 4_500], ["b", 3_000]]);
+    const row = seedTask(g, task);
+    await g.owe("a", 4_500);
+    expect(await g.census("a")).toEqual({ findings: [], openCents: 4_500, owedCents: 4_500 });
+    // The other joiner's claim skipped the journal.
+    expect((await g.census("b")).findings).toEqual([`HAND_BACK_WITHOUT_EVENT ${TASK}:b`]);
+    await g.owe("b", 3_000);
+    Object.assign(row, { status: "COMPLETED", completedAt: HOUR });
+    expect((await g.census("a")).findings).toEqual([`HAND_BACK_OBLIGATION_DRIFT ${TASK}:a`, `HAND_BACK_PAID_WITHOUT_EVENT ${TASK}:a`]);
+    await g.complete(task);
+    for (const child of ["a", "b"]) expect(await g.census(child)).toEqual({ findings: [], openCents: 0, owedCents: 0 });
+  });
+
+  it("a joiner no longer linked to the organiser's booking keeps its share, found by the debt the journal holds", async () => {
+    const g = await bankGroup({ a: { cents: 6_000 } });
+    seedTask(g, groupTask(4_500, [["a", 4_500]]));
+    await g.owe("a", 4_500);
+    for (const booking of g.db.tables.booking!) booking.parentBookingId = null;
+    expect(await g.census("a")).toEqual({ findings: [], openCents: 4_500, owedCents: 4_500 });
+  });
+
+  it("raced cash dismissed in place of being repaid is still owed", async () => {
+    const g = await bankGroup({ a: { cents: 6_000 } });
+    const row = seedTask(g, joinerTask("a", 1_500, "edit-refund-hand-back:organiser-extra-cut-extra"));
+    await g.owe("a", 1_500, TASK);
+    expect(await g.census("a")).toEqual({ findings: [], openCents: 1_500, owedCents: 1_500 });
+    Object.assign(row, { status: "DISMISSED", completedAt: HOUR });
+    expect(await g.census("a")).toEqual({ findings: [`HAND_BACK_OBLIGATION_DRIFT ${TASK}`], openCents: 1_500, owedCents: 0 });
   });
 });
