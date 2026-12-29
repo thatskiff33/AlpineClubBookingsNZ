@@ -115,11 +115,12 @@ then Save or Cancel.
      payment can be started until you approve. A card payment the member had
      already opened at the same price can still go through. The card then says
      `PAID` and stays on this tab.
-   - `PAYMENT_PENDING`: not paid, and it holds no beds unless an officer has
-     placed a hold on it. It got here through an edit made before this was
-     fixed, or by accepting a waitlist offer with the review still open. It
-     cannot be paid until you decide, so decide it as usual. Once approved it
-     can be paid if the lodge still has the beds.
+   - `PAYMENT_PENDING` or `PENDING`: not paid, and it usually holds no beds
+     unless an officer has placed a hold on it. It got here through an edit made
+     before this was fixed, by accepting a waitlist offer with the review still
+     open, or when an organiser's unpaid group payment was released. It cannot
+     be paid until you decide, so decide it as usual. Once approved it can be
+     paid if the lodge still has the beds.
    - `PAID` or `CONFIRMED`: approving it keeps that status. Approving a `PAID`
      one asks the member for nothing more.
 4. Click **Approve** or **Reject and cancel**. Choose whether to email the
@@ -980,7 +981,7 @@ cannot, so that is an ordinary bit of tidying rather than something to report.
 | A change I "approved" did not change the booking | For a stay that is still running, approving only acknowledges the review | Open the booking and apply the change on the booking page. A finished stay's approval applies the change itself |
 | **Approve and apply** says the request is still pending | The booking changed since the member asked, the season for those nights is switched off, a guest has no nightly rate, a guest cannot be booked, the dates of an unpaid invoiced booking would move into a Xero-locked period, or the lodge was full | Nothing was changed. Read the reason on the card: confirm the overbooking, switch the season back on, set the missing rate, or reject the request with a note |
 | A new public request is not on the Approvals tab | Public requests live only on the Public Requests tab | Switch to **Public Requests** and check the **Queue** filter |
-| A member says they cannot pay, and the booking page says an admin must approve first | The booking is waiting on the Approvals tab. No payment can start until it is decided | Open **Approvals**, **Pending**, and decide it. If the card's status is `PAYMENT_PENDING` it usually holds no beds, so decide it soon |
+| A member says they cannot pay, and the booking page says an admin must approve first | The booking is waiting on the Approvals tab. No payment can start until it is decided | Open **Approvals**, **Pending**, and decide it. If the card's status is `PAYMENT_PENDING` or `PENDING` it usually holds no beds, so decide it soon |
 | Approve fails with a capacity message | The lodge is full for one or more nights | The dialog lists the full dates; free capacity or adjust the request |
 | Approving a policy exception says the request "stays pending" | The lodge filled up between the member asking and you deciding | Nothing was created. The queue has already refreshed, so approve it again once beds free up, or refuse it with a reason |
 | Approving a policy exception asks you where a refund should go | The change reduces the price of a booking that is already paid, so the money has to go somewhere | Pick **Refund to the card** or **Account credit** on the decision form, then approve again |
