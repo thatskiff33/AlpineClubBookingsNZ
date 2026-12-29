@@ -1608,6 +1608,7 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
 // statement whose result IS read (`rate-limit.ts`) takes no lock and goes
 // through `decodeRawRows`. `raw-sql-shape-guard.test.ts` holds that line.
 const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
+  "src/lib/school-organisations.ts": 1,
   // The room bunk-group writer and #2594 allocation approval each use one
   // lock-only row statement. Reviewed removal locks its selected/causal rows,
   // and requested-room editing locks the booking before its authoritative

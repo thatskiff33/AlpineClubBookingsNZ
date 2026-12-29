@@ -534,11 +534,11 @@ the club's record of the school changed while your form was open, the save is
 refused and names the school rather than guessing.
 
 **Correcting the teachers changes who the club is shown as the school's contact
-people.** Approving makes the booking's teachers the school's contact people,
-replacing whoever is there — so the teachers you leave on a corrected request are
-the ones a treasurer will see in Xero. Where the club already has the school on
-record, the form names its contacts today and says plainly that approving will
-replace them; the audit log records who they were.
+people.** For an existing school, the form shows the current teachers, not
+everyone on the school's contact list. The audit log records that preview.
+When the request names teachers, approval replaces the previous teachers with
+those on the request. It keeps other contacts, including anyone you chose as
+the school's contact who taught last year.
 
 Nothing here creates or changes a school record on its own. A correction changes
 what approval will resolve, not what it has already resolved.
@@ -860,18 +860,13 @@ approval**. Approving a booking for the school records that booking's teacher
 against the school and then raises the invoice, and raising the invoice is what
 pushes the current teacher to Xero. If nothing has changed, nothing is sent.
 
-So a school whose teacher left is corrected by its next booking, and needs no
-action from you. Approving a booking makes **that booking's teachers** the
-school's current contact people — the ones it names are replaced, not added to —
-which is what stops a school that has been coming for years from naming five
-people who have all moved on.
+Approval replaces the previous teachers, not the whole contact list. If you
+choose a former teacher as the school's contact, they stay on the list even
+when someone else teaches this time. The club sends up to five people to
+Xero, with current teachers first.
 
-**One case it does not cover, so you know where the edge is.** If a teacher
-leaves and the next request names *nobody* in their place, nothing is sent: the
-club will not tell Xero "this school has no contact person", because on a
-contact the club adopted rather than created that would wipe out anyone a
-treasurer had entered by hand. A departure with a replacement — the ordinary
-case — is corrected as described.
+**If the request names no teachers**, approval leaves the previous teachers
+on the list. An empty list on a request does not tell the club who has left.
 
 If you need it corrected sooner than the next booking, edit the contact person
 in Xero directly; the club will not overwrite it again until the recorded
