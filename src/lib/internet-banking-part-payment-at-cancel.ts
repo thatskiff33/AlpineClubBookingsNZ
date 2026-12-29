@@ -116,8 +116,9 @@ async function decide(booking: {
   }
   const evidence = await readHoldPaymentEvidence(payment);
   if (evidence.kind !== "paid") return null;
-  // An organisation has no member account to credit (#3369): the paid path
-  // would refuse its credit refund, so it is handled by hand instead.
+  // An organisation has no member account to credit (#3369), so money the app
+  // has not recorded yet is the treasurer's to settle by hand. Once a payment
+  // is recorded, the paid path owes it back as a task (ALP-1161).
   if (!bookingOwner(booking).memberId) {
     return { kind: "manual", why: "organisation", evidence };
   }

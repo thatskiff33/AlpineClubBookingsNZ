@@ -135,6 +135,8 @@ export async function readCancelPreviewCardPlan(client: Pick<PrismaClient, "$tra
 export async function cancelPreviewCardShortfall(
   params: {
     payment: { id: string; source: PaymentSource | string | null; manuallyMarkedPaidAt: Date | null };
+    /** ALP-1161: the member who owns the booking, or null when an organisation does. */
+    ownerMemberId: string | null;
     /** The joiner's booking the group organiser paid by card (`organiserChildCancelBasis` answered). */
     organiserCard: boolean;
     /** #3949: the joiner's booking the group organiser paid by Internet Banking (`paidByOrganiserInternetBanking`). */
@@ -151,6 +153,7 @@ export async function cancelPreviewCardShortfall(
   // The cancel's own method and disposition (`cancelRefundDisposition`, #3949), so the preview asks this only where
   // the cancel raises the card's parts. The card is the method a preview asks about.
   const { refundMethod, manualDisposition } = cancelRefundDisposition({
+    ownerMemberId: params.ownerMemberId,
     paymentSource: payment.source,
     organiserCard,
     organiserByBank: params.organiserByBank,

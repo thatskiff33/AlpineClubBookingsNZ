@@ -150,8 +150,8 @@ helpers and count each obligation once. The deduction order is:
 
    1. a member's own cancellation, forced to account credit
       (`forcedCancelRefundMethod`, `createCancellationCredit`);
-   2. a cancellation of an organiser-paid, hand-marked or disputed booking:
-      a hand-back paid by bank transfer or in cash when its task completes
+   2. a cancellation of an organiser-paid, hand-marked or disputed booking, or
+      of an organisation's (ALP-1161): a hand-back paid by bank transfer or in cash when its task completes
       (`resolveManualRefundTask`, `applyLocalRefundAllocation`);
    3. an edit's reduction: a hand-back (`raiseEditRefundHandBackIfOwed`) or
       account credit (`createBookingModificationCredit`), whose

@@ -117,7 +117,8 @@ import {
 import type { ClubFormat } from "@/lib/club-format";
 import { loadBookingClearingCoverage, unpaidInvoiceClearingAmountCents, type InvoiceClearingCoverage } from "@/lib/invoice-clearing-amount";
 import { cancelRefundDisposition, type CancelRefundMethod } from "@/lib/cancel-refund-method";
-import { disputedRefundSentence, ownCardRefundWithShortfallSentence } from "@/lib/booking-modified-email-copy";
+import { cancelHandBackWords, cancelledCardWhose } from "@/lib/cancel-hand-back-words";
+import { ownCardRefundWithShortfallSentence } from "@/lib/booking-modified-email-copy";
 import { alertCancelCardShortfall, cancelRaisesCardShortfall, raiseCancelCardShortfallHandBack, type CancelCardShortfall } from "@/lib/cancel-card-refund-shortfall";
 import { foldRefundedTransferCorrection, readRefundedTransferHeldBack, writeMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold-write";
 import {
@@ -1607,6 +1608,7 @@ type PaidCancellationClaim = Pick<
   cardShortfall: CancelCardShortfall | null;
   clearingOperationId: string | null;
   branch: PaidCancellationBranch;
+  organisationByHand: boolean; // ALP-1161
   disputes: HoldingDispute[];
 };
 
@@ -1711,7 +1713,7 @@ async function claimPaidCancellation(
       return { claimed: false as const };
     }
     const payment = lockedPayment;
-    const { organiserCard, disputeHold, disputed, disposition, organiserByHand, refundMethod } =
+    const { organiserCard, disputeHold, disputed, disposition, organiserByHand, organisationByHand, refundMethod } =
       await readPaidCancellationDisposition({ tx, fresh, payment, requestedRefundMethod: ctx.refundMethod });
 
     // #1491 (review): materialize any folded (mirror-only) refund into the
@@ -1794,9 +1796,9 @@ async function claimPaidCancellation(
       refundMethod,
       refundAmountCents,
     });
-    const { manualRefundTaskId, cancellationCreditId, organiserName } = await writePaidCancellationRoute({
+    const { manualRefundTaskId, cancellationCreditId, payeeName } = await writePaidCancellationRoute({
       tx, journal, bookingId, sessionUserId, fresh, payment, branch, refundMethod, refundAmountCents, refundableBaseCents, refundPercentage,
-      days, policy, organiserByHand, organiserExtraState, disputed, disputeHold, cardPlanHeldBack,
+      days, policy, organiserByHand, organisationByHand, organiserExtraState, disputed, disputeHold, cardPlanHeldBack,
     });
 
     // Card-path refund debt, ATOMIC with the claim (F2, #1349): persist the
@@ -1889,7 +1891,7 @@ async function claimPaidCancellation(
       branch,
       days,
       refundPercentage,
-      refundAmountCents, paidAmountCents,
+      refundAmountCents, paidAmountCents, handBackToOrganisation: organisationByHand,
       tier: { refundMethod, refundableBaseCents }, // #3835: what the tier ran on
       ...(cardShortfall ? { cardShortfall: { cardCents: cardShortfall.cardCents, bankCents: cardShortfall.bank?.cents ?? 0, checkCents: cardShortfall.check?.cents ?? 0 } } : {}),
       changeFeeCents: payment.changeFeeCents,
@@ -1918,7 +1920,7 @@ async function claimPaidCancellation(
       plannedCardRefundCents,
       cardShortfall,
       manualRefundTaskId, cancellationCreditId,
-      organiserName,
+      payeeName, organisationByHand,
       clearingOperationId,
       branch,
       disputes: disputed ? disputeHold.disputes : [],
@@ -1939,14 +1941,17 @@ type PaidCancellationDisposition = {
   disputed: boolean;
   disposition: ReturnType<typeof cancelRefundDisposition>;
   organiserByHand: boolean;
+  /** ALP-1161: an organisation's own bank transfer, repaid to it by hand - never one the treasurer checks for a dispute first. */
+  organisationByHand: boolean;
   refundMethod: CancelRefundMethod;
 };
 
 // #1491 (review): a captured Internet Banking payment has no Stripe intent
 // to refund — "card" would plan zero Stripe slices yet still record a
 // REFUNDED event, email "refund processed", and book a Xero cash-refund
-// credit note for money that never moved. Bank-transfer money always
-// refunds as account credit, so the method is coerced BEFORE the tier is
+// credit note for money that never moved. A member's bank-transfer money always
+// refunds as account credit, and an organisation's, which has no account, goes
+// back by hand (ALP-1161), so the method is coerced BEFORE the tier is
 // computed (credit and card tiers can differ) and everything downstream —
 // policy math, branches, events, emails, audit — sees one consistent
 // method. The cancel-preview surface returns both methods' figures, so
@@ -1971,10 +1976,11 @@ async function readPaidCancellationDisposition(
   // the bank has taken back is handed to the treasurer, never refunded to the card or held as credit.
   const disputeHold = await paymentDisputedCaptureCents(tx, payment);
   const disputed = disputeHold.cents > 0;
-  const disposition = cancelRefundDisposition({ paymentSource: payment.source, organiserCard: organiserCard !== null,
+  const disposition = cancelRefundDisposition({ ownerMemberId: bookingOwner(fresh).memberId, paymentSource: payment.source, organiserCard: organiserCard !== null,
     organiserByBank: paidByOrganiserInternetBanking({ ...fresh, payment }), manuallyMarkedPaid: Boolean(payment.manuallyMarkedPaidAt), disputed, requested: requestedRefundMethod });
   const organiserByHand = disposition.forced === "organiser_by_hand";
-  return { organiserCard, disputeHold, disputed, disposition, organiserByHand, refundMethod: disposition.refundMethod };
+  const organisationByHand = disposition.forced === "organisation_by_hand" && !disputed;
+  return { organiserCard, disputeHold, disputed, disposition, organiserByHand, organisationByHand, refundMethod: disposition.refundMethod };
 }
 
 type PaidCancellationFrozenMoney = {
@@ -2182,7 +2188,7 @@ async function finalisePaidCancellationRefund(
   return { organiserChildDebtId, groupCancellationDebt, retainedAmountCents, refundAmountCents, refundPercentage, ledgerKeptCents };
 }
 
-type PaidCancellationRouteWrites = { manualRefundTaskId: string | null; cancellationCreditId: string | undefined; organiserName: string | null };
+type PaidCancellationRouteWrites = { manualRefundTaskId: string | null; cancellationCreditId: string | undefined; payeeName: string | null };
 
 // Credit-path ledger writes, ATOMIC with the claim (fixes hazard #3):
 // consumed refundable value and the credit entry commit together with the
@@ -2195,25 +2201,27 @@ type PaidCancellationRouteWrites = { manualRefundTaskId: string | null; cancella
 // Deliberately NOT applyLocalRefundAllocation here: the ledger must not
 // claim money was returned before it was. The allocation is written when
 // the task is COMPLETED. Deliberately NOT createCancellationCredit either:
-// minting credit alongside a cash payout is a double refund. The policy
+// minting credit alongside a cash payout is a double refund. ALP-1161: an
+// organisation's bank transfer comes this way too, with no account to credit. The policy
 // MATH is unchanged — refundMethod is already coerced to "credit" for an
 // internet-banking payment above, which is the owner-decided tier (28 Jul).
 async function writePaidCancellationRoute(
   {
     tx, journal, bookingId, sessionUserId, fresh, payment, branch, refundMethod, refundAmountCents, refundableBaseCents, refundPercentage,
-    days, policy, organiserByHand, organiserExtraState, disputed, disputeHold, cardPlanHeldBack,
+    days, policy, organiserByHand, organisationByHand, organiserExtraState, disputed, disputeHold, cardPlanHeldBack,
   }: {
     tx: Prisma.TransactionClient; journal: CancellationContext["journal"]; bookingId: string; sessionUserId: string;
     fresh: PaidCancellationBooking; payment: Payment; branch: PaidCancellationBranch; refundMethod: CancelRefundMethod;
     refundAmountCents: number; refundableBaseCents: number; refundPercentage: number;
-    days: number; policy: PaidCancellationFrozenMoney["policy"]; organiserByHand: boolean; organiserExtraState: OrganiserExtraState | null;
+    days: number; policy: PaidCancellationFrozenMoney["policy"]; organiserByHand: boolean; organisationByHand: boolean; organiserExtraState: OrganiserExtraState | null;
     disputed: boolean; disputeHold: CaptureDisputeHold; cardPlanHeldBack: CardPlanHeldBack;
   },
 ): Promise<PaidCancellationRouteWrites> {
   let manualRefundTaskId: string | null = null;
   let cancellationCreditId: string | undefined;
-  // #3949 review round 4: the organiser it is repaid to, named in the task's reason and the admins' alert.
-  const organiserName = branch === "manual" && organiserByHand && fresh.parentBookingId
+  // #3949 review round 4: the organiser it is repaid to, named in the task's reason and the admins' alert. ALP-1161: or
+  // the organisation that owns the booking, by its own name, never the person who asked for it.
+  const payeeName = branch !== "manual" ? null : organisationByHand ? bookingOwnerName(fresh) : organiserByHand && fresh.parentBookingId
     ? bookingOwnerName(await tx.booking.findUniqueOrThrow({ where: { id: fresh.parentBookingId }, select: BOOKING_OWNER_NAME_SELECT })) : null;
   if (organiserExtraState && organiserExtraState.invoices.length > 0) {
     // N1: the tier's fee for this refund method, frozen with the plan for cash that races its waivers.
@@ -2234,7 +2242,7 @@ async function writePaidCancellationRoute(
         raisedAmountCents: refundAmountCents, reviewContext: await bookingNoCardRefundAtRaiseContext(tx, bookingId),
         reason: (disputed && !organiserByHand
           ? disputedCancellationHandBackReason({ bookingId, refundPercentage, disputes: disputeHold.disputes })
-          : cancellationHandBackReason({ bookingId, refundPercentage, payee: organiserByHand ? "organiser" : "member", organiserName })).slice(0, MANUAL_REFUND_TASK_REASON_MAX),
+          : cancellationHandBackReason({ bookingId, refundPercentage, payee: organisationByHand ? "organisation" : organiserByHand ? "organiser" : "member", payeeName })).slice(0, MANUAL_REFUND_TASK_REASON_MAX),
       },
       select: { id: true },
     });
@@ -2245,9 +2253,9 @@ async function writePaidCancellationRoute(
   } else if (branch === "credit") {
     await applyLocalRefundAllocation({ paymentId: payment.id, amountCents: refundAmountCents, store: tx, heldBackByTransaction: cardPlanHeldBack.byTransaction }); // #4866, ALP-1048: past cash open card refunds owe
     // #3369: a refund AS CREDIT credits a member's account, and an
-    // organisation has none. The officer refunds a school by the money path
-    // instead; this branch is unreachable for one, and saying so beats
-    // minting a credit note against nobody.
+    // organisation has none. `cancelRefundDisposition` never answers credit for
+    // a booking one owns (ALP-1161: by hand, or to its card), so this throw is a
+    // backstop, and saying so beats minting a credit note against nobody.
     const creditRecipientMemberId = bookingOwner(fresh).memberId;
     if (!creditRecipientMemberId) {
       throw new Error(
@@ -2257,7 +2265,7 @@ async function writePaidCancellationRoute(
     // #4685: the credit's id rides the account-credit note's row, whose stamp writes it by id.
     cancellationCreditId = await createCancellationCredit(tx, creditRecipientMemberId, refundAmountCents, bookingId, undefined, journal);
   }
-  return { manualRefundTaskId, cancellationCreditId, organiserName };
+  return { manualRefundTaskId, cancellationCreditId, payeeName };
 }
 
 /** After the paid claim committed, whatever the route: the shortfall alert, the clearing-note kick and the additional intent's cancel. Winners only. */
@@ -2318,26 +2326,25 @@ async function runPaidCancellationAfterCommit({ ctx, claim }: { ctx: Cancellatio
 // refund is planned — a cash settlement has no card slice to plan against.
 function settleManual({ ctx, claim }: { ctx: CancellationContext; claim: PaidCancellationClaim }): CancelBookingResponse {
   const { bookingId, sessionUserId, ipAddress, format, notifyMember, notifyAuditFields } = ctx;
-  const { fresh, payment, creditRestoredCents, refundAmountCents, refundPercentage, refundableBaseCents, days, manualRefundTaskId, organiserName, disputes } = claim;
+  const { fresh, payment, creditRestoredCents, refundAmountCents, refundPercentage, refundableBaseCents, days, manualRefundTaskId, payeeName, organisationByHand, disputes } = claim;
   // #3949 (owner decision, 22 Oct 2026): a joiner's place the organiser paid for by Internet Banking - the hand-back is the organiser's.
   const toOrganiser = paidByOrganiserInternetBanking({ ...fresh, payment });
   // #4911 (`INV-PAY-154`): handed to the treasurer because the cardholder disputes the card payment.
   const disputed = disputes.length > 0 && !toOrganiser;
   const disputeIds = disputes.map((dispute) => dispute.stripeDisputeId);
+  const ownerName = bookingOwnerName(fresh);
+  const words = cancelHandBackWords({ handBackFor: toOrganiser ? "organiser" : disputed ? "treasurer" : organisationByHand ? "organisation" : "member",
+    whose: cancelledCardWhose(bookingOwner(fresh).memberId, sessionUserId), ownerName, disputeIds, days, refundPercentage, refundAmountCents, refundableBaseCents, changeFeeCents: payment.changeFeeCents }, format);
 
   logBookingCancellationAudit({
     booking: fresh,
     bookingId,
     sessionUserId,
-    details: disputed
-      ? `Card payment disputed (${disputeIds.join(", ")}): no card refund or account credit; manual refund task for ${refundPercentage}% = ${formatCents(refundAmountCents, format)} handed to the treasurer`
-      : payment.changeFeeCents > 0
-        ? `Manual refund task for ${refundPercentage}% of ${formatCents(refundableBaseCents, format)} (excluding ${formatCents(payment.changeFeeCents, format)} change fee) = ${formatCents(refundAmountCents, format)}`
-        : `Manual refund task for ${refundPercentage}% = ${formatCents(refundAmountCents, format)}`,
+    details: words.auditDetails,
     ipAddress,
     metadata: {
       refundMethod: "manual",
-      ...(toOrganiser ? { refundTo: "organiser" } : {}),
+      ...(toOrganiser ? { refundTo: "organiser" } : organisationByHand ? { refundTo: "organisation" } : {}),
       ...(disputed ? { stripeDisputeIds: disputeIds } : {}),
       refundAmountCents,
       refundPercentage,
@@ -2373,19 +2380,13 @@ function settleManual({ ctx, claim }: { ctx: CancellationContext; claim: PaidCan
   // told there is cash to hand back. #3949: a joiner's own cancel of a place
   // the organiser paid for by Internet Banking names the organiser it repays
   // in the Organiser row, as #4042's alert does, and the joiner in the reason.
-  const joinerName = `${bookingOwner(fresh).member.firstName} ${bookingOwner(fresh).member.lastName}`;
   sendAdminManualRefundTaskAlert({
-    memberName: toOrganiser ? organiserName ?? "the group organiser" : joinerName,
+    memberName: toOrganiser ? payeeName ?? "the group organiser" : ownerName,
     checkIn: fresh.checkIn,
     checkOut: fresh.checkOut,
     refundAmountCents,
     bookingId,
-    reason: toOrganiser
-      ? `${joinerName} cancelled their own place in the group ${days} day(s) before check-in; ${refundPercentage}% on the card refund tiers goes back to the group organiser by bank transfer.`
-      : disputed
-        ? `Booking cancelled ${days} day(s) before check-in while its card payment is disputed by the cardholder (Stripe dispute ${disputeIds.join(", ")}). No card refund or account credit was issued: check the dispute in Stripe before refunding any of the ${refundPercentage}% due.`
-        : `Cash/manual settlement cancelled ${days} day(s) before check-in (${refundPercentage}% under the policy in effect at the time).`,
-    ...(toOrganiser ? { situation: "joiner-cancel-organiser" as const } : disputed ? { situation: "disputed-card-cancellation" as const } : {}),
+    reason: words.alertReason, situation: words.alertSituation,
   }, format).catch((err) =>
     logger.error(
       { err, bookingId, manualRefundTaskId },
@@ -2407,11 +2408,7 @@ function settleManual({ ctx, claim }: { ctx: CancellationContext; claim: PaidCan
       creditRestoredCents: creditRestoredCents || undefined,
       manualRefundTaskId: manualRefundTaskId ?? undefined,
       ...(disputed ? { refundDisputed: true as const } : {}),
-      message: toOrganiser
-        ? `Booking cancelled. The group organiser paid for this booking, so the club will refund ${formatCents(refundAmountCents, format)} to the organiser by bank transfer.`
-        : disputed
-        ? `Booking cancelled. ${disputedRefundSentence(formatCents(refundAmountCents, format))}`
-        : `Booking cancelled. This booking was settled in cash, so a manual refund task for ${formatCents(refundAmountCents, format)} has been raised for an admin to pay back by hand.`,
+      message: words.message,
     },
   };
 }
@@ -2722,7 +2719,7 @@ async function settleCard({ ctx, claim }: { ctx: CancellationContext; claim: Pai
       stripeRefundId,
       // #4097: whose card, as the confirmation screen says it.
       message: cardShortfall
-        ? `Booking cancelled. ${refundPercentage}% refund of ${formatCents(refundAmountCents, format)}: ${ownCardRefundWithShortfallSentence(plannedCardRefundCents, { ...shortfallParts, formatAmount: (cents) => formatCents(cents, format) }, !refundMade, sessionUserId === bookingOwner(fresh).memberId ? "your" : "the member's")}`
+        ? `Booking cancelled. ${refundPercentage}% refund of ${formatCents(refundAmountCents, format)}: ${ownCardRefundWithShortfallSentence(plannedCardRefundCents, { ...shortfallParts, formatAmount: (cents) => formatCents(cents, format) }, !refundMade, cancelledCardWhose(bookingOwner(fresh).memberId, sessionUserId))}`
         : `Booking cancelled. ${refundPercentage}% refund of ${formatCents(refundAmountCents, format)} ${refundMade ? "processed" : "on its way"}.`,
     },
   };

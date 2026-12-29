@@ -141,6 +141,16 @@ describe("GET /api/admin/booking-reviews paging and order", () => {
     );
   });
 
+  it("MUTATION: loads the organisation that owns a booking no member does, on every filter (ALP-1161)", async () => {
+    mocks.bookingCount.mockResolvedValue(10);
+    for (const status of ["REJECTED", "ALL"]) await GET(request(`/api/admin/booking-reviews?status=${status}`));
+
+    expect(mocks.bookingFindMany.mock.calls.length).toBeGreaterThan(1);
+    for (const [query] of mocks.bookingFindMany.mock.calls) {
+      expect(query.include).toMatchObject({ organisation: { select: { name: true, email: true } } });
+    }
+  });
+
   it("reads one focused booking inside the review scope", async () => {
     await GET(
       request("/api/admin/booking-reviews?status=PENDING&bookingId=booking-77"),

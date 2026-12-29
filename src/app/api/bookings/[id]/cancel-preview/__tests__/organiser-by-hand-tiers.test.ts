@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   modifications: vi.fn(),
   receipts: vi.fn(),
   extraLinks: vi.fn(),
+  hasAdminAccess: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
@@ -65,7 +66,7 @@ vi.mock("@/lib/internet-banking-part-payment-at-cancel", async (importOriginal) 
 }));
 vi.mock("@/lib/access-roles", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/access-roles")),
-  hasAdminAccess: () => false,
+  hasAdminAccess: mocks.hasAdminAccess,
 }));
 vi.mock("@/lib/admin-permissions", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/admin-permissions")),
@@ -120,6 +121,7 @@ async function preview() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.hasAdminAccess.mockReturnValue(false);
   mocks.modifications.mockResolvedValue([]);
   mocks.receipts.mockResolvedValue([]);
   mocks.extraLinks.mockResolvedValue([{ localId: "increase", xeroObjectId: "extra", metadata: { organiserBilling: true, priceDiffCents: 5_000, changeFeeCents: 1_000 } }]);
@@ -157,6 +159,31 @@ describe("#3949: the cancel preview for a joiner the organiser paid for by inter
   });
 });
 
+describe("ALP-1161: the cancel preview for a booking an organisation owns", () => {
+  const organisationBooking = (source: string) => {
+    const booking = joinerBooking(false);
+    return { ...booking, memberId: null, organisationId: "org-1", organisation: { id: "org-1", name: "Hill School", email: "office@hill.example" }, payment: { ...booking.payment, source } };
+  };
+
+  beforeEach(() => mocks.hasAdminAccess.mockReturnValue(true));
+
+  it("MUTATION: its bank transfer is handed back by hand on the credit tier's $300, never promised as credit", async () => {
+    mocks.bookingFindUnique.mockResolvedValue(organisationBooking("INTERNET_BANKING"));
+
+    const { status, body } = await preview();
+
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ refundMethodForced: "organisation_by_hand", manualRefund: true, creditRefundAmountCents: 30_000, creditRefundPercentage: 75 });
+  });
+
+  it("MUTATION: its card payment is forced to the card tier's $200", async () => {
+    mocks.bookingFindUnique.mockResolvedValue(organisationBooking("STRIPE"));
+
+    const { body } = await preview();
+
+    expect(body).toMatchObject({ refundMethodForced: "organisation_card", manualRefund: false, refundAmountCents: 20_000, refundPercentage: 50 });
+  });
+});
 
 describe("#4299: preview only withholds extra-invoice fees actually paid", () => {
   it.each([
