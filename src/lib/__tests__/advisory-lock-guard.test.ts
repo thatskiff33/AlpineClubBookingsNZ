@@ -1934,6 +1934,10 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // docs/CONCURRENCY_AND_LOCKING.md -> "Adding a member who may already be in
   // the group".
   "src/app/api/admin/members/[id]/dependents/[dependentId]/route.ts": 1,
+  // ALP-1306: a dependant link takes the dependant's row the same way, after
+  // whoever its write newly names and before the read that decides whose email
+  // they get, so that one write saves both. Same counterparts, same section.
+  "src/lib/member-email-inheritance-write.ts": 1,
   // #4618: `lockMemberFactorRow`, one `SELECT 1 FROM "Member" … FOR UPDATE` on the
   // member whose second factors are written. Taken first by the officer factor
   // reset (route and break-glass command), by every enrolment writer

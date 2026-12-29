@@ -1469,7 +1469,9 @@ It runs **inside the transaction that made the change**, so a rolled-back addres
 write rolls the re-resolution back with it and a committed one cannot commit
 without it. Age-up is one of these events rather than the only one: it moves a
 member across the usable-source line in the helpful direction, and it now uses
-the same call as every other writer instead of a sweep of its own.
+the same call as every other writer instead of a sweep of its own. A dependant
+link settles its own member by the same rule in the one write it makes
+(`writeMemberWithSettledEmail`).
 
 ## INV-LIFE-054
 
