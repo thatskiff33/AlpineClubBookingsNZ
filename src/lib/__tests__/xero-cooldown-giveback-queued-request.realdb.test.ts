@@ -63,6 +63,7 @@ import {
   queueRefundNote,
   recordCardRefund,
   runOutboxRow,
+  type FakeCreditNotes,
   type SentDocument,
   type SentPayment,
 } from "./support/xero-queued-request-fixtures";
@@ -111,12 +112,14 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     const sent: SentDocument[] = [];
     const refuse = new Map<string, () => Error>();
     const paid: SentPayment[] = [];
+    const notes: FakeCreditNotes = new Map();
     beforeEach(async () => {
       vi.setSystemTime(new Date(FROZEN_TEST_CLOCK_BASE_ISO));
       sent.length = 0;
       paid.length = 0;
       refuse.clear();
-      await fakeXero(PREFIX, sent, refuse, paid);
+      notes.clear();
+      await fakeXero(PREFIX, sent, refuse, paid, false, notes);
     });
 
     afterEach(async () => {
@@ -126,6 +129,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       vi.setSystemTime(new Date(FROZEN_TEST_CLOCK_BASE_ISO));
       // Each case's rows, so a row one case left stuck is never the next case's oldest.
       await deleteCreditSlices();
+      await prisma.memberCredit.deleteMany({ where: { memberId: names.memberId } });
       await prisma.xeroObjectLink.deleteMany({ where: { localId: { startsWith: PREFIX } } });
       await prisma.xeroSyncOperation.deleteMany({ where: { localId: { startsWith: PREFIX } } });
     });
@@ -279,12 +283,20 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
         .toEqual({ status: "SUCCEEDED", lastErrorMessage: null });
     });
 
+    async function expectAllocation(creditNoteId: string, invoiceId: string | null, amountCents: number) {
+      const allocations = await prisma.xeroObjectLink.findMany({
+        where: { localModel: "MemberCreditNoteAllocation", role: "APPLIED_CREDIT_ALLOCATION", xeroObjectId: { contains: creditNoteId } },
+        select: { metadata: true },
+      });
+      expect(allocations).toEqual([{ metadata: { creditNoteId, invoiceId, amountCents } }]);
+    }
+
     // The one cooldown give-back after a create that landed (#5368): the invoice and its card payment are in Xero when the
     // breaker refuses the applied-credit allocation, and that refusal is thrown, not caught. The row returns to PENDING
     // with its queued request, so the next pass claims it; that pass must find the invoice the first one raised.
     it("a booking invoice whose applied-credit allocation the breaker refuses after the invoice's create landed is given back with its queued request, and the second pass allocates the credit and closes the row - one invoice, one allocation", async () => {
       const CREDIT = 2_000;
-      const { bookingId, paymentId, invoiceRow, creditNoteId } = await paidCardBookingWithAppliedCredit(prisma, names, `${PREFIX}b${++sequence}`, PRICE, CREDIT);
+      const { bookingId, paymentId, invoiceRow, creditNoteId } = await paidCardBookingWithAppliedCredit(prisma, names, `${PREFIX}b${++sequence}`, PRICE, CREDIT, notes);
       refuse.set("createCreditNoteAllocation", await breakerRefusal());
       const oneInvoice: SentDocument[] = [{ operation: "createInvoices", cents: PRICE }];
       const allocations = (status: "SUCCEEDED" | "FAILED") =>
@@ -322,8 +334,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       const leftover = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { entityType: "ALLOCATION", status: "FAILED", requestPayload: { path: ["appliedCreditContext", "bookingId"], equals: bookingId } } });
       const { resolveFailedXeroOperationStates } = await import("@/lib/xero-admin-failures");
       expect((await resolveFailedXeroOperationStates([leftover])).get(leftover.id)?.state).toBe("REPAIRED");
-      expect(await prisma.xeroObjectLink.findMany({ where: { localModel: "MemberCreditNoteAllocation", role: "APPLIED_CREDIT_ALLOCATION", xeroObjectId: { contains: creditNoteId } }, select: { metadata: true } }))
-        .toEqual([{ metadata: { creditNoteId, invoiceId, amountCents: CREDIT } }]);
+      await expectAllocation(creditNoteId, invoiceId, CREDIT);
       expect(await prisma.memberCredit.findMany({ where: { appliedToBookingId: bookingId, type: "BOOKING_APPLIED" }, select: { amountCents: true, xeroCreditNoteId: true } }))
         .toEqual([{ amountCents: -CREDIT, xeroCreditNoteId: creditNoteId }]);
 
@@ -345,7 +356,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     // officer's Retry finds no payment on the row; it links the one the first run's capture receipt recorded.
     it("a booking invoice whose applied-credit allocation Xero refuses for good ends FAILED holding no payment, and the officer's Retry allocates the credit and writes the card payment's link once - from the capture receipt, never asking Xero", async () => {
       const CREDIT = 2_000;
-      const { paymentId, invoiceRow } = await paidCardBookingWithAppliedCredit(prisma, names, `${PREFIX}b${++sequence}`, PRICE, CREDIT);
+      const { paymentId, invoiceRow, creditNoteId } = await paidCardBookingWithAppliedCredit(prisma, names, `${PREFIX}b${++sequence}`, PRICE, CREDIT, notes);
       refuse.set("createCreditNoteAllocation", () => new Error("Xero refused the allocation"));
       const oneInvoice: SentDocument[] = [{ operation: "createInvoices", cents: PRICE }];
       const cardPayment: SentPayment[] = [{ operation: "createPayment", cents: PRICE - CREDIT, paymentID: expect.any(String) }];
@@ -366,6 +377,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       refuse.set("createPayment", await breakerRefusal());
       expect(await officerRetry(invoiceRow, names.officerId)).toMatchObject({ succeeded: 1, failed: 0 });
       expect(refuse.size, "the retry reached for a second card payment").toBe(1);
+      await expectAllocation(creditNoteId, invoiceId, CREDIT);
       expect(sent).toEqual(oneInvoice);
       expect(paid, "no second card payment").toEqual(cardPayment);
       expect((await fullRow(invoiceRow)).status).toBe("SUCCEEDED");

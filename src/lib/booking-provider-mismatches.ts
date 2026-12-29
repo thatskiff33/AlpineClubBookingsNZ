@@ -14,6 +14,7 @@ import { findResolvedBookingInvoiceCreate } from "@/lib/xero-resolved-in-xero-fe
 import { readRefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
 import { isRefundNoteGapPayment, refundNoteGapStanding } from "@/lib/xero-refund-note-gap-standing";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
+import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 
 /**
  * Issue #1089: per-booking provider-mismatch surfacing. The aggregate views
@@ -196,7 +197,10 @@ function describeBookingInvoiceSyncFault(
     fault.action.type === "RETRY"
       ? "You can retry it from this booking's Xero activity."
       : [
-          "Resolve it from this booking's Xero activity once you have checked Xero.",
+          // ALP-1198: nobody knows whether it was made, so the officer is told what to do for either answer.
+          fault.reasonCode === XERO_WRITE_UNANSWERED_ERROR_CODE && fault.kind === "INVOICE_STATE_UNKNOWN"
+            ? "If the invoice is in Xero, resolve it from this booking's Xero activity. If it is not, retry it there."
+            : "Resolve it from this booking's Xero activity once you have checked Xero.",
           fault.action.engineReason,
         ]
           .filter(Boolean)
@@ -244,7 +248,7 @@ function describeFaultKind(
     case "PAYMENT_NOT_RECORDED":
       return {
         label: "Xero has the invoice, but not the payment",
-        state: `${invoice} was raised in Xero, but recording the club's payment against it did not finish. Xero still shows it as awaiting payment for money the club already holds. Do not raise a second invoice.`,
+        state: `${invoice} was raised in Xero, but recording the club's payment against it did not finish. Xero may still show it as awaiting payment for money the club already holds, or it may hold a payment it never confirmed. Check the invoice in Xero first: if the payment is on it, resolve the operation instead of retrying it, or the payment could be recorded twice. Do not raise a second invoice.`,
       };
     case "MEMBER_NOT_SENT_INVOICE":
       return describeUnsentInvoice(fault.emailFailureCause, invoice);

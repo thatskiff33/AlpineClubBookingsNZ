@@ -10,6 +10,7 @@ import {
   readXeroInvoiceOperationOutcome,
   type XeroInvoiceEmailFailureCause,
 } from "@/lib/xero-booking-invoice-outcome";
+import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { getXeroOperationRetryMeta } from "@/lib/xero-operation-retry";
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
 import {
@@ -395,9 +396,11 @@ export function classifyBookingInvoiceSyncFault(
       refusal: the row was abandoned mid-flight and its stored message says only
       that. Whether Xero was reached is unknown for the same reason it is unknown
       above, so it is reported as unknown rather than as "no invoice was raised".
+      A create ended at the time limit is the same: Xero may have made it (ALP-1198).
     */
     const abandoned =
-      operation.lastErrorCode === XERO_ORPHANED_STALE_RUNNING_ERROR_CODE;
+      operation.lastErrorCode === XERO_ORPHANED_STALE_RUNNING_ERROR_CODE ||
+      operation.lastErrorCode === XERO_WRITE_UNANSWERED_ERROR_CODE;
 
     if (invoiceReachedXero) {
       // It failed AFTER Xero accepted the invoice. Calling that "no invoice was
@@ -469,6 +472,8 @@ export async function getBookingInvoiceSyncFault(
       direction: "OUTBOUND",
       entityType: "INVOICE",
       operationType: "CREATE",
+      // ALP-1198: a copy closed CANCELLED raised nothing, so the row it was a copy of still speaks for the invoice.
+      status: { not: "CANCELLED" },
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     select: OPERATION_SELECT,

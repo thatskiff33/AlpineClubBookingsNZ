@@ -201,6 +201,7 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
         expect(resolveCreditNotePrompt(await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: operationId } }))).toMatchObject({
           resolveAsksCreditNoteNumber: true,
           resolveCreditNoteAmountCents: 20_000,
+          resolveCreditNoteBacksCredit: false,
         });
       }
       const claim = await claimResolveRecordingRefundNote({

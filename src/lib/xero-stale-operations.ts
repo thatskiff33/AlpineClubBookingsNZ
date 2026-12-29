@@ -14,7 +14,9 @@ export { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE };
 // escapes the per-operation failure helper) the row can stay RUNNING forever.
 // The outbox worker runs every ~15 minutes, so a RUNNING row older than this
 // threshold is almost certainly stuck rather than genuinely in flight, and
-// should be surfaced to operators.
+// should be surfaced to operators. Almost: since ALP-1198 no single Xero call
+// can last this long (`XERO_REQUEST_TIME_LIMIT_MS`), but an operation that makes
+// several slow or rate-limited ones can, and is then marked while still running.
 export const STALE_RUNNING_XERO_OPERATION_MINUTES = 15;
 
 /**

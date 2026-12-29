@@ -1,5 +1,5 @@
 import { prisma } from "./prisma";
-import { APPLIED_CREDIT_ALLOCATION_ROLE } from "./xero-applied-credit-link-roles";
+import { APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE, APPLIED_CREDIT_ALLOCATION_ROLE } from "./xero-applied-credit-link-roles";
 import { deriveBookingAppliedCreditCents, lockMemberCreditLedger } from "./member-credit";
 import { callXeroApi, getAuthenticatedXeroClient } from "./xero-api-client";
 import { bookingOwner } from "@/lib/booking-owner";
@@ -25,9 +25,6 @@ import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { compareOrdinal } from "@/lib/ordinal-order";
-
-const APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE =
-  "APPLIED_CREDIT_REMAINDER_ALLOCATION";
 
 // Bounded backstop for the eventual-consistency requeue path (#1924). Xero's
 // read-after-write is not guaranteed, so a stale re-GET immediately after a
@@ -900,7 +897,7 @@ export async function deallocateExcessAppliedCreditForBooking(
         // deallocation operation. Two distinct operations on the same
         // note/invoice with the same currentCents->targetCents transition
         // (e.g. reprice down -> re-allocate on reprice up -> reprice down
-        // again, all within Xero's ~24h idempotency-key retention) would
+        // again, all while Xero still remembers a key, about 6 minutes) would
         // otherwise share a key: the second op's recreate would return the
         // first op's cached response and create nothing, under-clearing the
         // invoice by targetCents and fencing cancellation/IB expiry until the

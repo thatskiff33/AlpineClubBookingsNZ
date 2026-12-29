@@ -456,6 +456,20 @@ describe("ALP-1125: the next step where a retry could bill twice", () => {
     expect(explainXeroFailure({ ...input, extraInvoice: false })).toEqual(explainXeroFailure({ code, message, entityType: "INVOICE" }));
   });
 
+  it("MUTATION: a part-finished document whose later step got no answer is not to be resolved because the document is there (ALP-1198)", () => {
+    for (const [entityType, noun] of [["INVOICE", "invoice"], ["CREDIT_NOTE", "credit note"]] as const) {
+      for (const input of [{ code: "XERO_WRITE_UNANSWERED", message: "The request to Xero timed out: no answer within 60 seconds, so it was ended. Xero may have received it.", entityType }, { code: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, message: null, entityType }]) {
+        const { nextStep } = explainXeroFailure({ ...input, documentInXero: true });
+        expect(nextStep.startsWith(`This ${noun} is already in Xero. What did not finish is a later step`)).toBe(true);
+        expect(nextStep).toContain("if that step is done there, use “Resolve (fixed in Xero)”");
+        expect(explainXeroFailure({ ...input, documentInXero: false })).toEqual(explainXeroFailure(input));
+      }
+    }
+    // Any other cause keeps its own steps.
+    const refused = { code: "429", message: "Too many requests", entityType: "INVOICE" };
+    expect(explainXeroFailure({ ...refused, documentInXero: true })).toEqual(explainXeroFailure(refused));
+  });
+
   it("a stopped extra invoice keeps its own instructions, whatever its row holds (ALP-1154, item 8)", () => {
     const stopped = { code: "SUPPLEMENTARY_INVOICE_STOPPED", message: "Wait for it to finish.", entityType: "INVOICE", extraInvoice: true };
     expect(explainXeroFailure({ ...stopped, earlierSendUnanswered: true })).toEqual(explainXeroFailure(stopped));

@@ -70,7 +70,7 @@ import {
 import { SupplementaryInvoiceSendStoppedError } from "@/lib/xero-supplementary-invoice-send-gate";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { matchesWhere } from "./support/prisma-where";
-import { XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE } from "@/lib/xero-operation-error-codes";
+import { XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 
 function makeOperation(overrides: Record<string, unknown> = {}) {
   return {
@@ -134,6 +134,58 @@ describe("enqueueXeroSyncOperationRetry", () => {
         },
       })
     );
+  });
+
+  describe("a create Xero never answered (ALP-1198, `INV-INT-058`)", () => {
+    const unanswered = (over: Record<string, unknown> = {}) =>
+      makeOperation({ queueType: "BOOKING_INVOICE", correlationKey: "booking-invoice:1", lastErrorCode: XERO_WRITE_UNANSWERED_ERROR_CODE, xeroObjectId: null, createdAt: AT, completedAt: AT, ...over });
+    const refundNote = (id: string, over: Record<string, unknown> = {}) =>
+      unanswered({ id, entityType: "CREDIT_NOTE", queueType: "REFUND_CREDIT_NOTE", correlationKey: `note:${id}`, requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5000 }, ...over });
+    const AT = new Date("2026-06-10T00:00:00.000Z");
+    /** The operation asked for is the first row; every other read is answered from `rows`. */
+    function stage(...rows: Array<Record<string, unknown>>) {
+      const matching = ({ where }: { where: Record<string, unknown> }) => rows.filter((row) => matchesWhere(row, where));
+      mocks.findUniqueOperation.mockResolvedValue(rows[0]);
+      mocks.findManyQueued.mockImplementation(async (args) => matching(args));
+      mocks.findFirstQueued.mockImplementation(async (args) => matching(args)[0] ?? null);
+    }
+
+    it("MUTATION: Retry all leaves it for an officer to look at in Xero", async () => {
+      stage(unanswered());
+      await expect(enqueueXeroSyncOperationRetry("op_123", { unattended: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Retry all never sends it again") });
+      expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: Retry all leaves a made document whose payment went unanswered, and an officer may still retry it", async () => {
+      stage(unanswered({ status: "PARTIAL" }));
+      await expect(enqueueXeroSyncOperationRetry("op_123", { unattended: true })).rejects.toMatchObject({ status: 409 });
+      expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+      await expect(enqueueXeroSyncOperationRetry("op_123")).resolves.toMatchObject({ queueOperationId: "queue_1" });
+    });
+
+    it("lets an officer retry that one operation, having looked", async () => {
+      stage(unanswered());
+      await expect(enqueueXeroSyncOperationRetry("op_123")).resolves.toMatchObject({ queueOperationId: "queue_1" });
+    });
+
+    it("MUTATION: refuses a retry of another refund note on the payment, naming the one to settle first", async () => {
+      stage(refundNote("op_second", { lastErrorCode: "400" }), refundNote("op_first"));
+      await expect(enqueueXeroSyncOperationRetry("op_second")).rejects.toMatchObject({ status: 409, message: expect.stringContaining("op_first") });
+      expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: refuses a retry of a group's later invoice while an earlier one is unanswered, and says to void it", async () => {
+      const groupInvoice = (id: string, over: Record<string, unknown> = {}) =>
+        unanswered({ id, entityType: "INVOICE", operationType: "CREATE", queueType: "GROUP_SETTLEMENT_INVOICE", localModel: "GroupBookingSettlement", localId: "settle_1", correlationKey: `group:${id}`, requestPayload: { invoices: [{}] }, ...over });
+      stage(groupInvoice("op_second", { lastErrorCode: "400" }), groupInvoice("op_first"));
+      await expect(enqueueXeroSyncOperationRetry("op_second")).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/op_first, another invoice for this group.*void it/) });
+      expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    });
+
+    it("lets an officer retry the unanswered refund note itself", async () => {
+      stage(refundNote("op_first"), refundNote("op_second", { lastErrorCode: "400" }));
+      await expect(enqueueXeroSyncOperationRetry("op_first")).resolves.toMatchObject({ queueOperationId: "queue_1" });
+    });
   });
 
   it("rejects duplicate queued retries while one is pending", async () => {

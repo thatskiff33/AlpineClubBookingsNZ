@@ -6048,6 +6048,33 @@ RUNNING payment refund-note create -> Xero returns its note -> the record
   kept out, or already records, closes it CANCELLED (`resolved-in-xero-after-run`);
   never SUCCEEDED. A record that committed but answered P2028 finishes as
   recorded
+CREATE or ALLOCATE RUNNING -> request ended at its time limit -> FAILED,
+  XERO_WRITE_UNANSWERED (ALP-1198, `INV-INT-058`). Until a later run or an
+  officer settles it, a queued copy of the same document -> CANCELLED
+  (`earlier-send-unanswered`), and the payment's refund notes -> back to PENDING
+  (REFUND_NOTE_AWAITING_RESOLVE), with no Xero call. A group's replacement
+  invoice -> back to PENDING (GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT) while an
+  earlier invoice of the same settlement is so, or is RUNNING. Retry all refuses
+  it; Retry on the row itself runs it, and a group's invoice only 10 minutes
+  after it failed. A copy queued after an officer resolved the row -> CANCELLED
+  too, so a credit note's or an invoice's second copy never goes out
+the same row -> resolved: a note that backs a member's credit takes its number,
+  and a booking change's extra invoice its number or "billed another way". A
+  group's, an entrance fee's and a subscription's invoice, and an age-group
+  change's credit, refuse Resolve
+a booking's own invoice, unanswered -> an officer gives its number -> stays
+  FAILED, the invoice named on the row, and its own Retry is queued -> RUNNING
+  -> SUCCEEDED: the worker links the invoice it was given and sends none, then
+  takes up any payment on it. Never marked resolved. A task finance needs is
+  saved with the link; one that cannot be saved -> FAILED, not linked, and Retry
+  runs the whole path again. The invoice voided in Xero
+  before it is linked -> FAILED, naming none; the next Retry makes a new one
+an applied credit's remainder note, unanswered -> CANCELLED
+  (`made-by-the-allocation`) by an officer's Retry: nothing is sent, and the
+  allocation makes the note once on its next run
+a row whose document Xero made and whose later payment or allocation went
+  unanswered -> PARTIAL, XERO_WRITE_UNANSWERED: it holds no copy, and neither
+  Retry all nor the booking repair repeats it
 card refund note RUNNING -> CANCELLED (`skippedAwaitingOfficer`) when its run
   finds all it would raise held by a voided or retired note (#6010,
   `INV-ADDPAY-069`): no Xero call, Retry refused (409), shown as "Waiting for an

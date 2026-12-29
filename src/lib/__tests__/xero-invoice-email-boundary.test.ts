@@ -43,6 +43,7 @@ import {
   declareEnvironmentRole,
   undeclareEnvironmentRole,
 } from "@/lib/__tests__/helpers/environment-role";
+import { neverAnsweredXeroWrite } from "@/lib/__tests__/support/unanswered-xero-request";
 
 function declareCaptureTransport() {
   vi.stubEnv("USE_AWS_SES", "");
@@ -226,10 +227,10 @@ describe("the in-lock email budget (#4919)", () => {
     );
   });
 
-  it("rejects a request Xero never answers at the deadline", async () => {
+  it("MUTATION: ends on the wire a request Xero never answers, at the deadline (ALP-1198)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      mocks.emailInvoice.mockImplementation(() => new Promise(() => {}));
+      mocks.emailInvoice.mockImplementation(neverAnsweredXeroWrite);
       const settled = call({ deadlineMs: 3_000 }).catch((error: unknown) => error);
       await vi.advanceTimersByTimeAsync(3_000);
       expect(await settled).toBeInstanceOf(XeroCallDeadlineError);
