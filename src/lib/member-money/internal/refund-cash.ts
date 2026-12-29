@@ -12,7 +12,7 @@ import { memberMoneyApplicationKeys, memberMoneyEventKeys } from "./keys";
 import { MemberMoneyPlanError, type MemberMoneyPostingContext, type MemberMoneySource } from "./plan";
 import { postMemberMoneyEvent, releaseMemberMoneyRefundReservation, reverseMemberMoneyJournal } from "./post";
 import { refundAnswerChain, refundFamilyTip, stripeKeyOfReservation, type RefundBooking } from "./refund-family";
-import { refundDoorOfObligationKey, resolveCardRefundObligation } from "./refund-obligation-map";
+import { refundDoorOfObligationKey, resolveCardRefundSliceObligations } from "./refund-obligation-map";
 import { refundDebtor } from "./refund-obligations";
 import { claimCardRefundSlice, recoveryRowSlices, reserveCardRefundSlice, sliceOfUndoneDashboardAnswers, type CardRefundSliceReservation } from "./refund-reservations";
 
@@ -287,14 +287,15 @@ export async function dashboardAnswers(tx: Db, paymentId: string): Promise<Map<s
 async function markedSlices(tx: Db, paymentId: string, refund: Pick<RefundRow, "stripeRefundId" | "amountCents">, operation: NonNullable<DashboardAnswer["operation"]>): Promise<CardRefundSliceReservation[]> {
   const markedOn = (row: typeof operation) => {
     const { senderKeyPrefix, slices } = recoveryRowSlices(row);
-    return slices.filter(({ slice }) => slice.madeRefundId === refund.stripeRefundId).map(({ slice, attemptKey }) => ({ row, slice, attemptKey, senderKeyPrefix, planAttemptKeys: slices.map((each) => each.attemptKey),
+    return slices.flatMap((each, sliceIndex) => (each.slice.madeRefundId === refund.stripeRefundId ? [{ ...each, sliceIndex }] : [])).map(({ slice, attemptKey, sliceIndex }) => ({ row, slice, sliceIndex, attemptKey, senderKeyPrefix, planAttemptKeys: slices.map((each) => each.attemptKey),
       cutFromAttemptKeys: slice.cutFrom?.map(({ stripeKey }) => stripeKey) }));
   };
   const [named] = markedOn(operation);
   const rows = named?.slice.amountCents === refund.amountCents ? [] : await tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...CARD_REFUND_OPERATION_WHERE }, select: DASHBOARD_ANSWER_SELECT.operation.select, orderBy: CARD_REFUND_OPERATION_ORDER_BY });
   const claims: CardRefundSliceReservation[] = [];
-  for (const { row, slice, ...claim } of rows.length === 0 ? (named ? [named] : []) : rows.flatMap(markedOn)) {
-    const obligation = await resolveCardRefundObligation(tx, row);
+  for (const { row, slice, sliceIndex, ...claim } of rows.length === 0 ? (named ? [named] : []) : rows.flatMap(markedOn)) {
+    // A row left owing after a refund of several debts failed can owe them all, a slice each (ALP-1262).
+    const obligation = (await resolveCardRefundSliceObligations(tx, { ...row, paymentId }))[sliceIndex];
     if (!obligation) return [];
     claims.push({ paymentId, obligation, ...claim, paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents });
   }

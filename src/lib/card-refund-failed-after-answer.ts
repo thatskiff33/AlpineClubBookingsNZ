@@ -11,8 +11,8 @@
  *
  * A closed one it is marked on may have been repaid twice by hand: an officer named it for another refund too, whose cents had nothing
  * left to pay there. Those cents pay it now, so before anything is read as owed they take over the failed refund's marks
- * (`handMarksToOthersNamed`): only what they leave is owed again, and the rest is once that refund fails too. Limit: on the row they were
- * named for only. Whether what they have over repaid another debt too, nobody has said, so that one is owed again and an officer settles it.
+ * (`handMarksToOthersNamed`): only what they leave is owed again, and the rest is once that refund fails too. So does what one named for
+ * another row has to spare, once nothing else needs it (`card-refund-failed-spare.ts`).
  */
 import type { PaymentRecoveryOperation, Prisma } from "@prisma/client";
 
@@ -21,7 +21,7 @@ import { centsClosedUnexplained } from "@/lib/card-refund-debt-still-paid";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { debtsNamedByAnswers, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { centsLeftFor } from "@/lib/card-refund-marks";
-import { planPaidBy, slicesPaidBy } from "@/lib/card-refund-part-repaid";
+import { planPaidBy, slicesPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import { cardRefundCarriedTo, readCardRefundBankCloses } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
@@ -95,43 +95,56 @@ async function paymentSinceFailure<P extends { id: string }>(tx: Prisma.Transact
   return { ...payment, recoveryOperations, refunds: recorded.map((each) => (each.stripeRefundId === stripeRefundId ? { ...each, status: "failed" } : each)), dashboardRefundAnswers: answersBefore };
 }
 
+/** Stands on a slice for a refund that takes no mark, only while its plan is worked out. */
+const LATE = "late";
+
 /** The refunds an officer named the row for that still count, and the cents of each that pay nothing yet (`centsLeftFor`). */
 function othersNamedFor(payment: CardRefundOwedPaymentRow, row: { id: string; allocationPlan: unknown }) {
   const debtsNamed = debtsNamedByAnswers(payment.dashboardRefundAnswers);
   return payment.refunds.filter((each) => isCountedCardRefund(each) && debtsNamed.get(each.stripeRefundId) === row.id).map((refund) => ({ refund, cents: centsLeftFor(payment.recoveryOperations, row, refund) }));
 }
 
+/** A slice the failed refund paid, which another can pay instead. One the close counted another refund on is that one's to pay, whatever was marked there since. */
+const isHandedOver = (slice: RefundAllocationSlice, failedRefundId: string) =>
+  slice.madeRefundId === failedRefundId && !slice.owedAgain && (slice.countedAtClose ?? failedRefundId) === failedRefundId;
+
+const unmarked = (slice: RefundAllocationSlice): RefundAllocationSlice => {
+  const rest = { ...slice };
+  delete rest.madeRefundId;
+  return rest;
+};
+
 /**
- * A closed row's plan once the cents those others have left pay what the failed refund is marked as paying there, oldest first; null
+ * A row's plan once these cents pay what the failed refund is marked as paying there, oldest first; what they do not reach keeps its mark.
+ * Cut as an answer cuts it, and null where they pay none of it. Every other slice is as it was. Pure.
+ */
+export function planPaidInstead(row: PaymentRecoveryOperation, failedRefundId: string, paying: readonly RepaidCents[]): RefundAllocationSlice[] | null {
+  const plan = parseRefundAllocationPlan(row.allocationPlan) ?? [];
+  if (paying.length === 0 || !plan.some((slice) => isHandedOver(slice, failedRefundId))) return null;
+  // Every other slice, which these cents do not pay, is marked so that they pass it by.
+  const paid = planPaidBy({ ...row, allocationPlan: plan.map((slice) => (isHandedOver(slice, failedRefundId) ? unmarked(slice) : { ...slice, madeRefundId: slice.madeRefundId ?? row.id })) }, paying) ?? [];
+  return paid.map((slice, index) => {
+    const before = plan[index];
+    if (before && !isHandedOver(before, failedRefundId)) return before;
+    return isUnmadeSlice(slice) ? { ...slice, madeRefundId: failedRefundId } : slice;
+  });
+}
+
+/**
+ * A closed row's plan once the cents those others have left pay what the failed refund is marked as paying there; null
  * where they have none for it. What nothing explains of the row takes them first. One recorded after a bank payment closed the row takes
  * no mark, which would read as the member paid twice (`markedSincePaidByBank`): what it pays becomes what that close counted the failed
  * refund on, which another refund named for the row pays without one (`centsClosedUnexplained`).
  */
 function planHandedToOthers(payment: Parameters<typeof centsClosedUnexplained>[0], row: PaymentRecoveryOperation, stripeRefundId: string, closes: Parameters<typeof centsClosedUnexplained>[2]): RefundAllocationSlice[] | null {
-  const plan = parseRefundAllocationPlan(row.allocationPlan) ?? [];
-  // A slice the close counted another refund on is that one's to pay, whatever was marked there since.
-  const isHanded = (slice: RefundAllocationSlice) => slice.madeRefundId === stripeRefundId && !slice.owedAgain && (slice.countedAtClose ?? stripeRefundId) === stripeRefundId;
   let unexplained = centsClosedUnexplained(payment, row, closes);
   const paying = othersNamedFor(payment, row).flatMap(({ refund, cents }) => {
     const left = Math.max(0, cents - unexplained);
     unexplained = Math.max(0, unexplained - cents);
     const isLate = closes.bankCloses.has(row.id) && recordedAfterClose(row, refund.createdAt);
-    return left > 0 && refund.paymentTransactionId ? [{ stripeRefundId: isLate ? stripeRefundId : refund.stripeRefundId, paymentTransactionId: refund.paymentTransactionId, cents: left }] : [];
+    return left > 0 && refund.paymentTransactionId ? [{ stripeRefundId: isLate ? LATE : refund.stripeRefundId, paymentTransactionId: refund.paymentTransactionId, cents: left }] : [];
   });
-  if (paying.length === 0 || !plan.some(isHanded)) return null;
-  const unmarked = (slice: RefundAllocationSlice) => {
-    const rest = { ...slice };
-    delete rest.madeRefundId;
-    return rest;
-  };
-  // Cut as an answer cuts it, with every other slice of the row, which these cents do not pay, marked so that they pass it by.
-  const paid = planPaidBy({ ...row, allocationPlan: plan.map((slice) => (isHanded(slice) ? unmarked(slice) : { ...slice, madeRefundId: slice.madeRefundId ?? row.id })) }, paying) ?? [];
-  return paid.map((slice, index) => {
-    const before = plan[index];
-    if (before && !isHanded(before)) return before;
-    if (isUnmadeSlice(slice)) return { ...slice, madeRefundId: stripeRefundId };
-    return slice.madeRefundId === stripeRefundId ? { ...unmarked(slice), countedAtClose: stripeRefundId } : slice;
-  });
+  return planPaidInstead(row, stripeRefundId, paying)?.map((slice) => (slice.madeRefundId === LATE ? { ...unmarked(slice), countedAtClose: stripeRefundId } : slice)) ?? null;
 }
 
 /**

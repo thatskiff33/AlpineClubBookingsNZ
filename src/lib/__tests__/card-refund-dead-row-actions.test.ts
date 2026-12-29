@@ -772,7 +772,7 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
   const charge = { id: "txn-1", amountCents: 15_000, refundedAmountCents: 15_000 };
   const later = (overrides = {}) => deadOperation({ id: "later", idempotencyKey: "card_refund_failed_later_re_x", lastError: null, ...overrides });
   const refuse = (operation = own, siblings = [later()], charges = [charge]) =>
-    paidAnotherWayRefusal({ dashboardRefundAnswers: [], recoveryOperations: siblings } as never, operation as never, owed, charges);
+    paidAnotherWayRefusal({ dashboardRefundAnswers: [], recoveryOperations: siblings, refunds: [] } as never, operation as never, owed, charges);
 
   it.each(["PENDING", "FAILED", "SUCCEEDED"])("refuses a given-up row beside a %s failed-later sibling, even after card success", (status) => {
     expect(refuse(own, [later({ status })])).toMatch(/may be the same money/);
@@ -784,7 +784,7 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
   // ALP-1203: re_hand was made by hand and answered; re_own, which the app made, holds the row as well.
   it("MUTATION: beside a recorded answer, says to undo it only where no question is left that could finish it", () => {
     const refused = (ids: string[], byHand: string[], answers: object[]) => paidAnotherWayRefusal(
-      { dashboardRefundAnswers: answers, recoveryOperations: [] } as never,
+      { dashboardRefundAnswers: answers, recoveryOperations: [], refunds: [] } as never,
       { ...own, lastError: `Stripe refunds to check: ${ids.join(", ")}. ${APP_REFUND_HOLD_REASON}${madeOutsideAppSentence(byHand)}` } as never, owed, [charge]);
     const answered = { stripeRefundId: "re_hand", answered: true, source: "officer", paymentRecoveryOperationId: own.id, sliceIndex: null };
     expect(refused(["re_hand", "re_own"], ["re_hand"], [answered])).toMatch(/no answer can finish it\. Undo the recorded answer/);
@@ -792,6 +792,37 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
     expect(refused(["re_hand", "re_own"], ["re_hand"], [answered, { ...answered, stripeRefundId: "re_two", answered: false, paymentRecoveryOperationId: null }])).toMatch(/Finish answering/);
     expect(refused(["re_hand"], ["re_hand"], [answered])).toMatch(/Finish answering/);
     expect(refused(["re_hand", "re_own"], ["re_hand"], [])).toBeNull();
+  });
+  // ALP-1203: re_hand is matched to `named` and comes to more than it needs; `own` is another card refund it can fall on.
+  describe("a refund matched to another card refund, with cents to spare", () => {
+    const answered = { stripeRefundId: "re_hand", answered: true, source: "officer", paymentRecoveryOperationId: "named", sliceIndex: null };
+    const asks = (ids: string[], byHand = ids) => `Stripe refunds to check: ${ids.join(", ")}. ${APP_REFUND_HOLD_REASON}${madeOutsideAppSentence(byHand)}`;
+    const named = (over = {}) => deadOperation({ id: "named", idempotencyKey: "card_refund_named", amountCents: 8_000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 }], lastError: asks(["re_hand", "re_two"]), ...over });
+    const refused = (operation: object, siblings: object[], { cents = 10_000, status = "succeeded", answers = [answered] as object[] } = {}) => paidAnotherWayRefusal(
+      { dashboardRefundAnswers: answers, recoveryOperations: [operation, ...siblings], refunds: [{ stripeRefundId: "re_hand", paymentTransactionId: "txn-1", amountCents: cents, status, createdAt: new Date(), stripeCreatedAt: new Date() }] } as never,
+      operation as never, owed, [charge]);
+    const waiting = { ...own, lastError: asks(["re_hand", "re_two"]) };
+
+    it("MUTATION: refuses a bank payment while a question is open, and only for what is over", () => {
+      expect(refused(waiting, [named()])).toMatch(/came to more than that one, and what is left may pay part of this debt\. Finish answering/);
+      expect(refused(waiting, [named({ status: "SUCCEEDED" })], { cents: 500 })).toMatch(/Finish answering/); // it needs nothing any more
+      expect(refused(waiting, [named()], { cents: 8_000 })).toBeNull();
+      expect(refused(waiting, [named()], { status: "failed" })).toBeNull();
+      expect(refused(own, [named()])).toBeNull(); // no answer settles a row held on nothing
+    });
+    it("MUTATION: every question answered: nothing more can fall here, so it is not refused", () => {
+      expect(refused(waiting, [named()], { answers: [answered, { ...answered, stripeRefundId: "re_two", paymentRecoveryOperationId: null }] })).toBeNull();
+    });
+    it("MUTATION: held on a refund of the app's own: says to undo a match that waits, never one the app has acted on", () => {
+      const stuck = { ...own, lastError: asks(["re_hand", "re_own"], ["re_hand"]) };
+      expect(refused(stuck, [named({ lastError: stuck.lastError })])).toMatch(/no answer can finish it\. Undo the recorded answer/);
+      expect(refused(stuck, [named({ status: "SUCCEEDED", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_hand" }] })])).toBeNull();
+    });
+    it("MUTATION: refuses one raised for a person while a card refund beside it still waits", () => {
+      const raised = deadOperation({ id: "raised", idempotencyKey: "card_refund_still_owed_rec-1", lastError: null });
+      expect(refused(raised, [named()])).toMatch(/Finish answering/);
+      expect(refused(raised, [named({ lastError: null })])).toBeNull();
+    });
   });
   it("allows a failed-later row alone, or beside a superseded bank close", () => {
     expect(refuse(later(), [])).toBeNull();

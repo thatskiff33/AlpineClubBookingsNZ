@@ -68,7 +68,8 @@
  *
  * - **A refund an officer said repaid a debt** (ALP-1203, `card-refund-failed-after-answer.ts`): the app has acted on
  *   that answer, so what it had paid is owed again once, on a new row for a person as below, whatever its marked row is doing,
- *   less what another refund an officer named for that closed row pays there instead (`handMarksToOthersNamed`).
+ *   less what another refund pays there instead: one an officer named for that closed row (`handMarksToOthersNamed`), or one
+ *   they named for any other debt that came to more than it needed (`handMarksToSpare`). No row where that is all of it.
  *   So is one that paid the debts of a row a person had to pay in one sum (`card_refund_still_owed_…`) and was marked on
  *   them by "Nothing left owed": a slice for each.
  *
@@ -107,6 +108,7 @@ import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardA
 import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, openSliceMadeFor, raisedForSameDebt, rowSendingRefund, rowsRaisedFor, type DebtStanding } from "@/lib/card-refund-debt-still-paid";
 import { failedLaterCheckedBeforeSending, failedLaterLastError, failedLaterPaidByAnother, FAILED_REFUND_XERO_NOTE_MAY_STAY, stillHeldLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
 import { handMarksToOthersNamed, owedAgainByDebt, readFailedAfterAnswer, type FailedAfterAnswer } from "@/lib/card-refund-failed-after-answer";
+import { handMarksToSpare } from "@/lib/card-refund-failed-spare";
 import { raiseFailedLaterRow, type Failure } from "@/lib/card-refund-failed-later-row";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { paymentBeforeFailures, tellOfHeldRows, whyNoRowIsRaised, type FailureDecided } from "@/lib/card-refund-failed-later-held";
@@ -520,7 +522,7 @@ async function owedAfterAnswer(tx: Prisma.TransactionClient, failure: Failure, f
     const debt = await raiseFailedLaterRow(tx, { failure, slices: failed.slices, outcome: "raised-officer-answered" });
     return debt ? { debt } : {};
   }
-  await auditFailedLaterNotResent(tx, { ...failure, why: "an officer had recorded which card refund it repaid, but that one did not need it, so nothing is owed for it" });
+  await auditFailedLaterNotResent(tx, { ...failure, why: "an officer had recorded which card refund it repaid, but that one is paid without it, so nothing is owed for it" });
   const { bookingId, paymentIntentId, amountCents, stripeRefundId } = failure;
   return { debt: { outcome: "not-resent-answered", operationId: null, bookingId, paymentIntentId, amountCents, stripeRefundId } };
 }
@@ -567,7 +569,16 @@ export async function keepFailedLaterCardRefundOwed(
   const answeredDebtIds = await releaseDashboardAnswersForFailedRefunds(tx, [refund.id], { clearMark: false });
   // `INV-PAY-190`: the app acted on an officer's answer, so what that refund had paid is an officer's to settle, never sent again by itself.
   if (!(await handMarksToOthersNamed(tx, payment, answersBefore, failure))) throw new FailedLaterRefundHeldError(refund.id, answeredDebtIds[0] ?? "");
-  const answered = await readFailedAfterAnswer(tx, payment, answersBefore, failure, before);
+  let answered = await readFailedAfterAnswer(tx, payment, answersBefore, failure, before);
+  if (answered?.owes === "own-row") {
+    const spare = await handMarksToSpare(tx, { payment, answersBefore, stripeRefundId: refund.id, slices: answered.slices });
+    if (spare === "lost") throw new FailedLaterRefundHeldError(refund.id, answeredDebtIds[0] ?? "");
+    if (spare === "handed") {
+      answered = await readFailedAfterAnswer(tx, payment, answersBefore, failure, before);
+      // It pays nothing any more, so a card refund it was named for that is still open owes nothing by its failure.
+      if (answered?.owes === "named-row") answered = { owes: "nothing" };
+    }
+  }
   if (answered && answered.owes !== "its-slice") return owedAfterAnswer(tx, failure, answered);
   const found = await findOwner(tx, payment, refund, paymentTransactionId, answeredDebtIds, answersBefore, alsoFailing);
   if (found === "owed") return {};

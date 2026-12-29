@@ -11,6 +11,7 @@ import {
   carriesCardRefundOperationMetadata,
   type CardRefundAttributionRow,
   isCountedCardRefund,
+  isOpenCardRefundOperationStatus,
   isOwnUnstampedCardRefund,
   parseRefundAllocationPlan,
   unsentSliceCents,
@@ -25,9 +26,10 @@ import {
 } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
-import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
-import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
-import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
+import { isUnmadeSlice, refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { centsLeftFor, refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
+import { debtsNamedByAnswers } from "@/lib/card-refund-live-answers";
+import { planToCut, raisedDebtKey } from "@/lib/card-refund-part-repaid";
 import { handMadeRefundsToCheckIn, lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysWaitingWillNotHelp } from "@/lib/card-refund-hold-refunds";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
@@ -366,22 +368,48 @@ function paidBackToTheCard(row: { status: string; lastError: string | null }): b
   return row.status === "SUCCEEDED" && row.lastError === null;
 }
 
+/**
+ * `INV-PAY-190`: whether a refund an officer matched to another card refund came to more than that one needs. What is left falls on this
+ * row once the last question is answered, and is on no plan yet, so the owed figure cannot show it. `unmarkedOnly`: only where that match
+ * waits too, so undoing it takes back nothing the app has done.
+ */
+function answeredRefundHasMoreThanItsDebt(payment: Parameters<typeof paidAnotherWayRefusal>[0], operationId: string, unmarkedOnly: boolean): boolean {
+  const rows = payment.recoveryOperations;
+  const debtNamedFor = debtsNamedByAnswers(payment.dashboardRefundAnswers);
+  return rows.some((named) => {
+    if (named.id === operationId) return false;
+    const marked = refundIdsMarkedOnRows([named]);
+    const cents = payment.refunds.filter((refund) => isCountedCardRefund(refund) && debtNamedFor.get(refund.stripeRefundId) === named.id && !(unmarkedOnly && marked.has(refund.stripeRefundId)))
+      .reduce((sum, refund) => sum + centsLeftFor(rows, named, refund), 0);
+    return cents > (isOpenCardRefundOperationStatus(named.status) ? refundSliceCents((planToCut(named)?.plan ?? []).filter(isUnmadeSlice)) : 0);
+  });
+}
+
 /** #4492: one bank-close refusal for the list and the locked close. No money or provider calls. */
 export function paidAnotherWayRefusal(
-  payment: Pick<DeadCardRefundPayment, "recoveryOperations" | "dashboardRefundAnswers">,
+  payment: Pick<DeadCardRefundPayment, "recoveryOperations" | "dashboardRefundAnswers" | "refunds">,
   operation: Pick<DeadCardRefundOperation, "id" | "type" | "status" | "idempotencyKey" | "allocationPlan" | "paymentTransactionId" | "paymentIntentId" | "lastError">,
   owed: DeadCardRefundStillOwed,
   charges: ReadonlyArray<DeadCardRefundCharge>,
 ): string | null {
-  if (payment.dashboardRefundAnswers.some((answer) => answer.answered && answer.paymentRecoveryOperationId === operation.id && answer.sliceIndex === null &&
-    !refundIdsMarkedOnRows([operation]).has(answer.stripeRefundId))) {
+  const paysThis = payment.dashboardRefundAnswers.some((answer) => answer.answered && answer.paymentRecoveryOperationId === operation.id && answer.sliceIndex === null &&
+    !refundIdsMarkedOnRows([operation]).has(answer.stripeRefundId));
+  const isHeld = (row: { lastError: string | null }) => refundsToCheckIn(row.lastError).length > 0;
+  // The rows whose questions decide this one: itself, or where it was raised for a person, those still held beside it.
+  const held = paysThis || isHeld(operation) ? [operation]
+    : isRowRaisedForAPerson(operation.idempotencyKey) ? payment.recoveryOperations.filter((row) => isOpenCardRefundOperationStatus(row.status) && isHeld(row)) : [];
+  if (held.length > 0) {
     const answers = new Map(payment.dashboardRefundAnswers.map((answer) => [answer.stripeRefundId, answer.answered]));
     const isUnanswered = (stripeRefundId: string) => !answers.get(stripeRefundId);
-    const canAnswerMore = [...answers.values()].includes(false) || handMadeRefundsToCheckIn(operation.lastError).some(isUnanswered);
+    const canAnswerMore = [...answers.values()].includes(false) || held.some((row) => handMadeRefundsToCheckIn(row.lastError).some(isUnanswered));
     // Held on a refund of the app's own as well, which no officer is asked about, so no further answer can finish this one.
-    return canAnswerMore || !refundsToCheckIn(operation.lastError).some(isUnanswered)
-      ? "A Stripe refund already pays part of this debt. Finish answering the Stripe refund questions before recording a bank payment."
-      : "A Stripe refund already pays part of this debt, but a refund the app made itself still holds it, so no answer can finish it. Undo the recorded answer, then use Paid another way for only what the member is still short, counting every Stripe refund they have had.";
+    const isStuck = !canAnswerMore && held.some((row) => refundsToCheckIn(row.lastError).some(isUnanswered));
+    if (paysThis || ((canAnswerMore || isStuck) && answeredRefundHasMoreThanItsDebt(payment, operation.id, isStuck))) {
+      const why = paysThis ? "A Stripe refund already pays part of this debt" : "A Stripe refund matched to another card refund came to more than that one, and what is left may pay part of this debt";
+      return isStuck
+        ? `${why}, but a refund the app made itself still holds it, so no answer can finish it. Undo the recorded answer, then use Paid another way for only what the member is still short, counting every Stripe refund they have had.`
+        : `${why}. Finish answering the Stripe refund questions before recording a bank payment.`;
+    }
   }
   const siblings = payment.recoveryOperations.filter((other) => other.id !== operation.id);
   const failedLater = siblings.filter((other) => cardRefundFailedLaterRefundId(other.idempotencyKey) !== null);

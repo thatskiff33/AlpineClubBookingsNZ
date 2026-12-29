@@ -125,7 +125,7 @@ function fakeTx({
     },
     auditLog: { create: vi.fn<(args: unknown) => Promise<object>>(async () => ({})) },
     // #5535: nothing on the booking was sized while the refund counted (`moneySizedSince`).
-    bookingEvent: { findMany: vi.fn(async () => [] as object[]) },
+    bookingEvent: { findMany: vi.fn(async () => [] as object[]), findFirst: vi.fn(async () => null) },
     booking: { findUnique: vi.fn(async () => ({ status: "PAID" })) },
     bookingModification: { count: vi.fn(async () => 0) },
     memberCredit: { count: vi.fn(async () => 0) },
@@ -564,7 +564,7 @@ describe("the officers' alert", () => {
     // #4104 review (D2): which refund, and what to do about it.
     ["not-resent", /card refund re_1 of \$40\.00 .*did not make it for this booking .* not asked for again .*pay them another way and record it; never make a new refund in the Stripe dashboard\. Raise no refund note for it in Xero: the card refund credit note raised while Stripe counted it, if there is one, already records it/],
     // #5535: a debt it was once matched to is owed on its own, so this message never asks for it again.
-    ["not-resent-answered", /card refund re_1 of \$40\.00 .*paid none of this booking's card refunds, had undone its match to one, or had matched it to one that did not need it, .*settle that one under "Card refunds Stripe gave up on" in Stuck States if it is listed there \(if not, the app is still trying it, or it is settled\), and do not pay it a second time because of this message\. .*never make a new refund in the Stripe dashboard\. Raise no refund note for it in Xero/],
+    ["not-resent-answered", /card refund re_1 of \$40\.00 .*paid none of this booking's card refunds, had undone its match to one, or had matched it to one that is paid without it, .*settle that one under "Card refunds Stripe gave up on" in Stuck States if it is listed there \(if not, the app is still trying it, or it is settled\), and do not pay it a second time because of this message\. .*never make a new refund in the Stripe dashboard\. Raise no refund note for it in Xero/],
     // #5535: nobody else says the other card refund is owed, and it may still be one the app is trying.
     ["owed-where-counted", /card refund re_1 and later reported it failed, so no money went back\. The app had counted it on a card refund on this booking, which owes \$40\.00 again\. If that one is listed under "Card refunds Stripe gave up on" in Stuck States, do not pay it while the app is still trying another card refund on this booking, which may send the same money: wait until each of those has finished or is listed there too\. Then open its row before you pay\. If it offers Paid another way, pay the member another way and close it with that, never with a new refund in the Stripe dashboard\. If it does not, do what the row says first\. If it is not listed, the app is still trying it: do not pay it as well\./],
     // #5535: told to wait on this refund, and it has failed; an officer may have paid already.
@@ -1025,7 +1025,8 @@ describe("#5535: a debt refunded twice", () => {
       const answers = Object.keys(cents).map((stripeRefundId) => ({ stripeRefundId, answered: true, source: "officer", paymentRecoveryOperationId: "op-c", sliceIndex: null }));
       const recorded = [...plan.map((amountCents) => ({ ...refundRow(`re_${amountCents}`, "failed"), amountCents })), ...Object.entries(cents).map(([id, amountCents], index) => ({ ...refundRow(id, "failed", 20 + index), amountCents }))];
       const tx = twiceTx(rows, recorded, { closedRowIds: ["op-c"] });
-      tx.payment.findUniqueOrThrow = vi.fn(async () => ({ ...figures(rows, recorded), dashboardRefundAnswers: answers }) as never);
+      const payment = vi.fn(async () => ({ ...figures(rows, recorded), dashboardRefundAnswers: answers }) as never);
+      Object.assign(tx.payment, { findUniqueOrThrow: payment, findUnique: payment });
       Object.assign(tx.cardRefundDashboardAnswer, { create: vi.fn(), findMany: vi.fn(async ({ where }: { where: { stripeRefundId?: { in: string[] } } }) => answers.filter((each) => where.stripeRefundId?.in.includes(each.stripeRefundId) ?? true)) });
       Object.assign(tx.paymentRecoveryOperation, { findUnique: vi.fn(async () => rows[0]) });
       tx.manualRefundTask = { ...tx.manualRefundTask, findMany: vi.fn(async () => [close]) } as never;

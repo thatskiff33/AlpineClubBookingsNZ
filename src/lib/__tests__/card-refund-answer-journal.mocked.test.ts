@@ -16,7 +16,7 @@ vi.mock("@/lib/member-money/internal/refund-reservations", async (original) => (
 }));
 vi.mock("@/lib/member-money/internal/refund-obligation-map", async (original) => ({
   ...((await original()) as typeof import("@/lib/member-money/internal/refund-obligation-map")),
-  resolveCardRefundObligation: vi.fn(),
+  resolveCardRefundSliceObligations: vi.fn(),
 }));
 vi.mock("@/lib/member-money/internal/refund-obligations", () => ({ refundDebtor: vi.fn() }));
 
@@ -24,7 +24,7 @@ import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "@/lib/m
 import { dashboardAnswers, postCardRefundCash } from "@/lib/member-money/internal/refund-cash";
 import { refundAnswerChain, refundFamilyTip } from "@/lib/member-money/internal/refund-family";
 import { claimCardRefundSlice } from "@/lib/member-money/internal/refund-reservations";
-import { resolveCardRefundObligation } from "@/lib/member-money/internal/refund-obligation-map";
+import { resolveCardRefundSliceObligations } from "@/lib/member-money/internal/refund-obligation-map";
 import { refundDebtor } from "@/lib/member-money/internal/refund-obligations";
 import { MemberMoneyPlanError, type MemberMoneyPostingContext } from "@/lib/member-money/internal/plan";
 import { reverseMemberMoneyJournal, postMemberMoneyEvent } from "@/lib/member-money/internal/post";
@@ -147,7 +147,7 @@ describe("one dashboard refund answering several marked slices", () => {
     vi.mocked(readMemberMoneyApplicationState).mockResolvedValue({
       reservations, obligations: reservations.map((r, index) => ({ id: r.obligationId, key: `refund-obligation:${index}` })),
     } as never);
-    vi.mocked(resolveCardRefundObligation).mockResolvedValue({ door: "MODIFICATION", id: "edit-1" } as never);
+    vi.mocked(resolveCardRefundSliceObligations).mockResolvedValue(["edit-0", "edit-1"].map((id) => ({ scope: "modification", id })) as never);
     vi.mocked(refundDebtor).mockResolvedValue({ kind: "MEMBER", memberId: "member-1" });
     vi.mocked(refundFamilyTip).mockImplementation(async (_tx, _context, _booking, rootKey) => ({ key: rootKey, debtorKind: "MEMBER", memberId: "member-1", organisationId: null }) as never);
     return { db, tx, reservations };
@@ -170,6 +170,8 @@ describe("one dashboard refund answering several marked slices", () => {
       ],
     }));
     expect(claimCardRefundSlice).toHaveBeenCalledTimes(2);
+    // Each marked slice is its row's second, so each claims under that slice's debt and not its row's first (ALP-1262).
+    for (const [, , claim] of vi.mocked(claimCardRefundSlice).mock.calls) expect(claim.obligation).toEqual({ scope: "modification", id: "edit-1" });
     expect(reverseMemberMoneyJournal).not.toHaveBeenCalled();
   });
 
@@ -183,7 +185,7 @@ describe("one dashboard refund answering several marked slices", () => {
 
   it("leaves the answer unapplied when one marked debt is not journalled", async () => {
     const { tx } = splitFixture();
-    vi.mocked(resolveCardRefundObligation).mockResolvedValueOnce(null);
+    vi.mocked(resolveCardRefundSliceObligations).mockResolvedValueOnce([{ scope: "modification", id: "edit-0" }, null] as never);
     await expect(postCardRefundCash(tx, context, input)).resolves.toBe(0);
     expect(claimCardRefundSlice).not.toHaveBeenCalled();
     expect(postMemberMoneyEvent).not.toHaveBeenCalled();

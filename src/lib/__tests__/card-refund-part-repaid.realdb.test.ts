@@ -782,6 +782,149 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       expect([provider.asked, provider.out(), await owedOnPayment(paid)]).toEqual([[keyOf(b, 6_000)], 6_000, 10_000]);
     });
 
+    describe("another refund, named for another card refund, has cents to spare", () => {
+      const cents = (rows: { amountCents: number }[]) => rows.map((row) => row.amountCents);
+      /** The cents a row's plan says each of these refunds paid of it. */
+      const marks = async (id: string, refunds: Stripe.Refund[]) => {
+        const plan = (await planOf(id)) as { amountCents: number; madeRefundId?: string }[];
+        return refunds.map((refund) => plan.reduce((sum, slice) => (slice.madeRefundId === refund.id ? sum + slice.amountCents : sum), 0));
+      };
+      /** $50.00 the app paid, and $30.00 that waits for its retry. */
+      async function paidAndWaiting(raisedAt = 1) {
+        const paid = await paidByCard();
+        const provider = stripe(paid);
+        const a = await owes(paid, "A", 0, HAND);
+        expect(await run(a)).toBe("succeeded");
+        const b = await owes(paid, "B", raisedAt, REST);
+        await waits(b);
+        return { paid, provider, a, b, sent: [...provider.asked] };
+      }
+      /** H0, $20.00, is answered as the $30.00 and H1, $50.00, as the $50.00: the $30.00 closes on H0 and $10.00 of H1. */
+      async function closedOnBoth() {
+        const made = await paidAndWaiting();
+        const { paid, provider, a, b } = made;
+        const [h0, h1] = [provider.dashboard("H0", 2, 2_000), provider.dashboard("H1", 3, HAND)];
+        clock(4);
+        await webhook(paid, [h0, h1]);
+        await heldAt(5, provider, b, [h0, h1]);
+        clock(60);
+        await answer(paid, b, h0);
+        await answer(paid, b, h1, { debt: a });
+        expect([(await rowOf(b.id)).status, await marks(b.id, [h0, h1]), await owedOnPayment(paid)]).toEqual(["SUCCEEDED", [2_000, 1_000], 0]);
+        return { ...made, h0, h1 };
+      }
+
+      it("MUTATION: the first fails: the second pays its $20.00, no row is raised, and Stripe saying so twice changes nothing", async () => {
+        const { paid, provider, b, h0, h1, sent } = await closedOnBoth();
+        clock(90);
+        for (let told = 0; told < 2; told++) {
+          await fails(paid, provider, h0.id);
+          expect([await raised(paid), await owedOnPayment(paid), await marks(b.id, [h0, h1])]).toEqual([[], 0, [0, REST]]);
+        }
+        clock(120);
+        await fails(paid, provider, h1.id);
+        expect([cents(await raised(paid)), await owedOnPayment(paid), provider.asked]).toEqual([[REST], REST, sent]);
+      });
+
+      it("MUTATION: the second's answer is undone after that: the $30.00 is owed again, once", async () => {
+        const { paid, provider, b, h0, h1 } = await closedOnBoth();
+        clock(90);
+        await fails(paid, provider, h0.id);
+        await undo(b, h1);
+        expect(await owedOnPayment(paid)).toBe(REST);
+      });
+
+      it("the second was made before the $30.00 was owed: it pays there all the same, as its $10.00 did on the answer", async () => {
+        const { paid, provider, a, b } = await paidAndWaiting(3);
+        const [h1, h0] = [provider.dashboard("H1", 2, HAND), provider.dashboard("H0", 4, 2_000)];
+        clock(5);
+        await webhook(paid, [h0, h1]);
+        await heldAt(6, provider, b, [h0]);
+        clock(60);
+        await answer(paid, b, h0);
+        await answer(paid, b, h1, { debt: a });
+        expect(await marks(b.id, [h0, h1])).toEqual([2_000, 1_000]);
+        await fails(paid, provider, h0.id);
+        expect([await raised(paid), await owedOnPayment(paid), await marks(b.id, [h0, h1])]).toEqual([[], 0, [0, REST]]);
+      });
+
+      /** The $30.00 is $20.00 paid by H0 and $10.00 as `settles` leaves it. Then H1, $50.00, is answered as the $50.00 while $5.00 more is held on it. */
+      async function namedLater(settles: (made: { paid: Paid; b: Owed }) => Promise<unknown>) {
+        const made = await paidAndWaiting();
+        const { paid, provider, a, b } = made;
+        const h0 = provider.dashboard("H0", 2, 2_000);
+        clock(3);
+        await webhook(paid, [h0]);
+        await heldAt(4, provider, b, [h0]);
+        clock(5);
+        await answer(paid, b, h0);
+        await settles(made);
+        const c = await owes(paid, "C", 20, 500);
+        await waits(c);
+        const h1 = provider.dashboard("H1", 21, HAND);
+        clock(22);
+        await webhook(paid, [h1]);
+        await heldAt(23, provider, c, [h1]);
+        clock(60);
+        await answer(paid, c, h1, { debt: a });
+        expect([await marks(b.id, [h0, h1]), await marks(c.id, [h1])]).toEqual([[2_000, 0], [500]]);
+        return { ...made, h0, h1 };
+      }
+
+      it("MUTATION: the $10.00 left of the $30.00 is still to send: it is all that is still owed", async () => {
+        const { paid, provider, b, h0, h1 } = await namedLater(async () => undefined);
+        await fails(paid, provider, h0.id);
+        expect([await raised(paid), await owedOnPayment(paid), await marks(b.id, [h0, h1])]).toEqual([[], 1_000, [0, 2_000]]);
+        expect(await db.auditLog.count({ where: { entityId: h0.id, action: "booking-payment.card-refund.failed-later-not-resent" } })).toBe(1);
+      });
+
+      it("MUTATION: the first had paid two card refunds: the second's cents pay once between them", async () => {
+        const { paid, provider, a, b } = await paidAndWaiting();
+        const c = await owes(paid, "C", 2, REST);
+        await waits(c);
+        const [h0, h1] = [provider.dashboard("H0", 3, 2 * REST), provider.dashboard("H1", 4, 4_000)];
+        clock(5);
+        await webhook(paid, [h0, h1]);
+        await heldAt(6, provider, b, [h0, h1]);
+        await heldAt(7, provider, c, [h0, h1]);
+        clock(60);
+        await answer(paid, b, h0);
+        await answer(paid, b, h1, { debt: a });
+        expect([await owedOnPayment(paid), await marks(b.id, [h0, h1]), await marks(c.id, [h0, h1])]).toEqual([0, [REST, 0], [REST, 0]]);
+        await fails(paid, provider, h0.id);
+        expect([cents(await raised(paid)), await owedOnPayment(paid), await marks(b.id, [h0, h1]), await marks(c.id, [h0, h1])]).toEqual([[2_000], 2_000, [0, REST], [2_000, 1_000]]);
+      });
+
+      it("MUTATION: a refund no officer has named a card refund for pays none of it", async () => {
+        const { paid, provider, b } = await paidAndWaiting();
+        const [h0, h1] = [provider.dashboard("H0", 2, 2_000), provider.dashboard("H1", 3, 1_000)];
+        clock(4);
+        await webhook(paid, [h0, h1]);
+        await heldAt(5, provider, b, [h0, h1]);
+        clock(60);
+        await answer(paid, b, h0);
+        await answer(paid, b, h1);
+        const y = provider.dashboard("Y", 61, 1_000);
+        clock(62);
+        await webhook(paid, [y]);
+        await fails(paid, provider, h0.id);
+        expect([cents(await raised(paid)), await marks(b.id, [h0, h1, y])]).toEqual([[2_000], [2_000, 1_000, 0]]);
+      });
+
+      it("MUTATION: the app is sending that $10.00 now: its row is left as it is, and the $20.00 is owed again for an officer", async () => {
+        const { paid, provider, b, h0, h1 } = await namedLater(async () => undefined);
+        await db.paymentRecoveryOperation.update({ where: { id: b.id }, data: { status: "PROCESSING" } });
+        await fails(paid, provider, h0.id);
+        expect([cents(await raised(paid)), await marks(b.id, [h0, h1])]).toEqual([[2_000], [2_000, 0]]);
+      });
+
+      it("MUTATION: the bank had paid that $10.00 before the second was recorded: the $20.00 is owed again for an officer, and nothing reads as paid twice", async () => {
+        const { paid, provider, b, h0, h1 } = await namedLater(({ paid: on, b: debt }) => paidByBank(on, debt, 1_000));
+        await fails(paid, provider, h0.id);
+        expect([await raised(paid), await owedOnPayment(paid), await marks(b.id, [h0, h1])]).toEqual([[expect.objectContaining({ amountCents: 2_000, attempts: 5 })], 2_000, [2_000, 0]]);
+      });
+    });
+
     it("goodwill: nothing is owed for it", async () => {
       const { paid, provider, a, x } = await heldOnFifty();
       await answer(paid, a, x, { paysNone: true });
@@ -843,6 +986,42 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       const { paid, provider, a, b, x } = await bothHeldOn(10_000);
       expect(await answer(paid, a, x, { told: 6_000 })).toMatchObject([{ operationId: a.id, kind: "close" }, { operationId: b.id, kind: "part", sendCents: 6_000 }]);
       await expectSettled(paid, provider, [a, b], { sent: [keyOf(b, 6_000)], out: 2 * OWED });
+    });
+
+    /** Three $80.00 card refunds held on $X and $10.00 by hand; X is answered as the first, which goes on waiting for the other. */
+    async function threeWaiting(ofX: number) {
+      const paid = await paidByCard();
+      const provider = stripe(paid);
+      const [a, b, c] = [await owes(paid, "A", 0), await owes(paid, "B", 1), await owes(paid, "C", 1)];
+      for (const debt of [a, b, c]) await waits(debt);
+      const [x, y] = [provider.dashboard("X", 2, ofX), provider.dashboard("Y", 3, 1_000)];
+      clock(4);
+      await webhook(paid, [x, y]);
+      for (const debt of [a, b, c]) await heldAt(5, provider, debt, [x, y]);
+      clock(60);
+      expect((await answer(paid, a, x)).map(({ kind }) => kind)).toEqual(["waits", "waits", "waits"]);
+      const refusalOf = async (debt: Owed) => (await anotherWay.listDeadCardRefunds()).find((row) => row.operationId === debt.id)!.paidAnotherWayRefusal;
+      return { paid, provider, a, b, c, x, y, refusalOf };
+    }
+
+    it("MUTATION: $100.00 answered as the first of three and still waiting: no bank payment of another is taken until every question is answered", async () => {
+      const { paid, provider, a, b, c, y, refusalOf } = await threeWaiting(10_000);
+      expect(await refusalOf(a)).toMatch(/^A Stripe refund already pays part of this debt\. Finish answering/);
+      for (const debt of [b, c]) {
+        const refusal = await refusalOf(debt);
+        expect(refusal).toMatch(/came to more than that one, and what is left may pay part of this debt\. Finish answering/);
+        await expect(paidByBank(paid, debt)).rejects.toMatchObject({ status: 409, message: refusal });
+        await changedAt(debt, 5); // the bank payment's own step wrote it
+      }
+      expect(await answer(paid, a, y, { paysNone: true })).toMatchObject([{ operationId: a.id, kind: "close" }, { operationId: b.id, kind: "part", sendCents: 6_000 }, { operationId: c.id, kind: "release", sendCents: OWED }]);
+      await expectSettled(paid, provider, [a, b, c], { sent: [keyOf(b, 6_000), keyOf(c, OWED)], out: 3 * OWED + 1_000 });
+    });
+
+    it("MUTATION: $70.00 answered as the first of three: it leaves nothing for the others, and either can be paid by bank", async () => {
+      const { paid, b, c, refusalOf } = await threeWaiting(7_000);
+      expect([await refusalOf(b), await refusalOf(c)]).toEqual([null, null]);
+      await paidByBank(paid, b);
+      expect((await rowOf(b.id)).status).toBe("SUCCEEDED");
     });
 
     it("$50.00 for a superseded payment's refund that keeps no plan and waits for another answer: none of it stops a card refund owed since", async () => {
