@@ -72,6 +72,9 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
     await harness.retry(first.id);
     expect(await row()).toMatchObject({ status: "PARTIAL", lastErrorMessage: expect.stringMatching(/card payment was not recorded/), xeroObjectId: first.xeroObjectId });
     expect(harness.paymentCents()).toEqual([]);
+    // Nor is the officer's own request told as if nothing were left.
+    const asked = await harness.prisma.xeroSyncOperation.findFirstOrThrow({ where: { responsePayload: { path: ["originalOperationId"], equals: first.id } } });
+    expect(asked.responsePayload).toMatchObject({ result: { message: expect.stringMatching(/card payment is still not recorded/) } });
     await harness.retry(first.id);
     expect(await row()).toMatchObject({ status: "SUCCEEDED" });
     expect(harness.invoiceCents()).toEqual([20_000]);

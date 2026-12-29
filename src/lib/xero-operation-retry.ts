@@ -76,7 +76,7 @@ import {
   readCashRefundMethod,
 } from "@/lib/xero-payment-credit-note-payload";
 import { partialInvoiceNotRepairableReason, partialInvoiceOperationHasPaymentFault } from "@/lib/xero-partial-invoice-retry";
-import { resumeUnfinishedCardInvoice } from "@/lib/xero-unfinished-card-invoice";
+import { bookingInvoiceRetryMessage, resumeUnfinishedCardInvoice } from "@/lib/xero-unfinished-card-invoice";
 import { readAdditionalCaptureReceiptPayload } from "@/lib/additional-capture-receipt-payload";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import {
@@ -1717,7 +1717,7 @@ export async function retryXeroSyncOperation(
             "No invoice was created: this booking's payment was manually marked paid (cash / off-Xero), so no Xero invoice is expected. The operation was closed.",
         };
       }
-      return { message: "Retried Xero booking invoice creation." };
+      return { message: await bookingInvoiceRetryMessage(operation.id) };
     }
 
     if (operation.localModel === "Member") {

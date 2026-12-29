@@ -107,3 +107,11 @@ export async function resumeUnfinishedCardInvoice(
     throw error;
   }
 }
+
+/** What a replayed booking invoice's Retry reports: a row it left PARTIAL for the payment is not told as finished. */
+export async function bookingInvoiceRetryMessage(syncOperationId: string): Promise<string> {
+  const row = await prisma.xeroSyncOperation.findUnique({ where: { id: syncOperationId }, select: { status: true, responsePayload: true } });
+  return row?.status === "PARTIAL" && asRecord(row.responsePayload)?.paymentError
+    ? "The booking invoice is in Xero, but its card payment is still not recorded. The operation stays open until it is."
+    : "Retried Xero booking invoice creation.";
+}
