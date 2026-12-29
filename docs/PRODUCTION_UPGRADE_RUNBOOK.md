@@ -2343,6 +2343,8 @@ Write them under "Notable findings / deviations", record PASS only when every
 broken model is one of them, and treat any other broken model as a real
 failure. The rehearsal reads only, so it says nothing about the writes the old
 release makes during a window; the windowed section covers those.
+A windowed migration that only adds a value drops and renames nothing, so the
+rehearsal can pass across it. That does not remove the need for the window.
 
 A staging run against a copy of your own data adds the evidence that the
 migrate step behaves on your data shape.
