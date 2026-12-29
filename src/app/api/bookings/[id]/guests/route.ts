@@ -964,8 +964,8 @@ export async function POST(
           finalPriceCents: newFinalPriceCents,
           hasNonMembers,
           nonMemberHoldUntil,
-          status: holdAdjustedStatus,
           ...reviewFields,
+          status: holdAdjustedStatus,
         },
         include: { guests: true, payment: true },
       });

@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { BookingStatus } from "@prisma/client";
+import { AdminReviewStatus, BookingStatus, type Role } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 
 import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { activeLifecycleEditRefusal } from "@/lib/booking-edit-policy";
+import { resolveGuestAddReviewFields } from "@/lib/booking-modify-review";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 /**
@@ -136,17 +137,45 @@ describe("#3500: AWAITING_REVIEW -> PAYMENT_PENDING has one writer (INV-MOD-013)
   });
 
   it("the guest-add route still clears a flagged review in place, without touching the status", () => {
+    // The clearing lives in `resolveGuestAddReviewFields`, shared with the batch
+    // edit (ALP-1276): an add that clears the rule wipes every review column.
+    type ReviewedBooking = Parameters<typeof resolveGuestAddReviewFields>[0]["booking"];
+    const flagged: ReviewedBooking = {
+      requiresAdminReview: true,
+      memberReviewJustification: "Their parent joins on Saturday.",
+      adminReviewStatus: AdminReviewStatus.PENDING,
+      adminReviewNotes: "Asked the member",
+      adminReviewedById: "officer-1",
+      adminReviewedAt: new Date("2026-06-30T00:00:00.000Z"),
+    };
+    const fields = (role: Role, booking: ReviewedBooking, nowFlagged: boolean) =>
+      resolveGuestAddReviewFields({ booking, role, actorId: "actor-1", nowFlagged });
+    const cleared = {
+      requiresAdminReview: false,
+      adminReviewReason: null,
+      memberReviewJustification: null,
+      adminReviewStatus: null,
+      adminReviewNotes: null,
+      adminReviewedById: null,
+      adminReviewedAt: null,
+    };
+    expect(fields("MEMBER", flagged, false), "in-place review clearing survives (INV-ADDPAY-003)").toEqual(cleared);
+
+    // No answer it gives carries a status: still flagged, or an officer's own add.
+    const unflagged: ReviewedBooking = { ...flagged, requiresAdminReview: false, adminReviewStatus: null };
+    for (const answer of [fields("MEMBER", flagged, true), fields("ADMIN", unflagged, true)]) {
+      expect(Object.keys(answer).sort()).toEqual(Object.keys(cleared).sort());
+    }
+
+    // The route writes that answer, and the status it writes last is the
+    // hold-adjusted one, never a review release.
     const source = stripComments(read(GUEST_ADD_ROUTE));
-    const clearing = source.indexOf(
-      "const reviewCleared = booking.requiresAdminReview && !requiresAdminReview;",
-    );
-    expect(clearing, "in-place review clearing survives (INV-ADDPAY-003)").toBeGreaterThan(-1);
-    const block = source.slice(clearing, clearing + 1200);
-    expect(block).toContain("requiresAdminReview: false");
-    expect(block).toContain("adminReviewStatus: null");
-    // The status written is the hold-adjusted one, never a review release.
-    expect(block).toContain("status: holdAdjustedStatus");
-    expect(block).not.toMatch(/AWAITING_REVIEW/);
+    expect(source).toMatch(/const reviewFields = resolveGuestAddReviewFields\(\{[^}]*nowFlagged: requiresAdminReview,\s*\}\);/);
+    const start = source.indexOf("const updatedBooking = await tx.booking.update({");
+    expect(start, "the route's booking write").toBeGreaterThan(-1);
+    const write = source.slice(start, source.indexOf("include:", start));
+    expect(write).toMatch(/\.\.\.reviewFields,\s*status: holdAdjustedStatus,\s*\}/);
+    expect(source).not.toMatch(/AWAITING_REVIEW/);
   });
 
   it("no module outside the officer review route writes PAYMENT_PENDING conditioned on AWAITING_REVIEW", () => {
