@@ -4,7 +4,7 @@ import type { Ref } from "react";
 import { formatCents } from "@/lib/utils";
 import type { OrganiserRefundMethod, OwnCardRefundMethod } from "@/lib/booking-modified-email-copy";
 import type { useClubFormat } from "@/components/club-format-provider";
-import { HandBackRefundConfirmation, OrganiserRefundConfirmation, OwnCardRefundConfirmation } from "@/components/cancel-booking-payment-notes";
+import { type CancelOnBehalfOf, cancelWhose, HandBackRefundConfirmation, OrganiserRefundConfirmation, OwnCardRefundConfirmation } from "@/components/cancel-booking-payment-notes";
 
 export interface CancelResult {
   refundAmountCents: number;
@@ -27,7 +27,7 @@ export function CancelBookingSuccessPanel({
   idPrefix,
   headingRef,
   result,
-  onBehalfOfMember,
+  onBehalfOf,
   notifiedMember,
   noEmailsSuppressesChoice,
   format,
@@ -35,7 +35,7 @@ export function CancelBookingSuccessPanel({
   idPrefix: string;
   headingRef: Ref<HTMLParagraphElement>;
   result: CancelResult | null;
-  onBehalfOfMember: boolean;
+  onBehalfOf: CancelOnBehalfOf;
   notifiedMember: boolean | null;
   noEmailsSuppressesChoice: boolean;
   format: ReturnType<typeof useClubFormat>;
@@ -52,7 +52,8 @@ export function CancelBookingSuccessPanel({
   // this disjunct the panel would promise a confirmation email for the one
   // booking guaranteed not to get one.
   const emailSuppressed = notifiedMember === false || noEmailsSuppressesChoice;
-  const emailNote = emailSuppressed ? "" : onBehalfOfMember ? " They will receive a confirmation email shortly." : " You will receive a confirmation email shortly.";
+  const emailNote = emailSuppressed ? "" : onBehalfOf ? " They will receive a confirmation email shortly." : " You will receive a confirmation email shortly.";
+  const notEmailed = `The ${onBehalfOf ?? "member"} was not emailed`;
   return (
     <div className="rounded-md border border-success-6 bg-success-3 p-4 space-y-1">
       <p
@@ -61,14 +62,14 @@ export function CancelBookingSuccessPanel({
         aria-describedby={detailId}
         className="text-sm font-medium text-success-11 outline-none"
       >
-        {onBehalfOfMember
-          ? "Booking cancelled on behalf of the member"
+        {onBehalfOf
+          ? `Booking cancelled on behalf of the ${onBehalfOf}`
           : "Booking cancelled successfully"}
       </p>
       <div id={detailId} className="space-y-1">
         {result?.creditRestoredCents && result.creditRestoredCents > 0 && (
           <p className="text-sm text-success-11">
-            {formatCents(result.creditRestoredCents, format)} of previously applied credit has been returned to {onBehalfOfMember ? "the member's" : "your"} account.
+            {formatCents(result.creditRestoredCents, format)} of previously applied credit has been returned to {cancelWhose(onBehalfOf)} account.
           </p>
         )}
         {/* B5 (#2262): a manual (cash / off-Xero) settlement has no card to
@@ -78,19 +79,19 @@ export function CancelBookingSuccessPanel({
             #4911: a disputed card payment is handed to the treasurer the same
             way, and says so, even when an organiser would otherwise be refunded. */}
         {refund > 0 && result?.refundMethod === "manual" && (result.refundDisputed || !result.organiserRefund) ? (
-          <HandBackRefundConfirmation disputed={result.refundDisputed === true} amountCents={refund} format={format} onBehalfOfMember={onBehalfOfMember} />
+          <HandBackRefundConfirmation disputed={result.refundDisputed === true} amountCents={refund} format={format} onBehalfOf={onBehalfOf} />
         ) : result?.organiserRefund ? (
           <OrganiserRefundConfirmation organiserRefund={result.organiserRefund} format={format} emailNote={emailNote} />
         ) : refund > 0 && isCredit ? (
           <p className="text-sm text-success-11">
-            A credit of {formatCents(refund, format)} has been added to {onBehalfOfMember ? "the member's" : "your"} account for future bookings.
+            A credit of {formatCents(refund, format)} has been added to {cancelWhose(onBehalfOf)} account for future bookings.
           </p>
         ) : refund > 0 ? (
-          <OwnCardRefundConfirmation amountCents={result?.ownCardRefund?.amountCents ?? refund} byHandCents={result?.ownCardRefund?.byHandCents} toCheckCents={result?.ownCardRefund?.toCheckCents} pending={result?.ownCardRefund?.method === "card_pending"} format={format} emailNote={emailNote} onBehalfOfMember={onBehalfOfMember} />
+          <OwnCardRefundConfirmation amountCents={result?.ownCardRefund?.amountCents ?? refund} byHandCents={result?.ownCardRefund?.byHandCents} toCheckCents={result?.ownCardRefund?.toCheckCents} pending={result?.ownCardRefund?.method === "card_pending"} format={format} emailNote={emailNote} onBehalfOf={onBehalfOf} />
         ) : emailSuppressed ? null : (
           <p className="text-sm text-success-11">
-            {onBehalfOfMember
-              ? "The member will receive a confirmation email shortly."
+            {onBehalfOf
+              ? `The ${onBehalfOf} will receive a confirmation email shortly.`
               : "You will receive a confirmation email shortly."}
           </p>
         )}
@@ -105,8 +106,8 @@ export function CancelBookingSuccessPanel({
         {emailSuppressed && (
           <p className="text-sm text-success-11">
             {noEmailsSuppressesChoice
-              ? "The member was not emailed: emails are off for this booking. The withheld cancellation notice is listed on the booking — tell the member yourself."
-              : "The member was not emailed about this cancellation — your choice is recorded in the audit log."}
+              ? `${notEmailed}: emails are off for this booking. The withheld cancellation notice is listed on the booking — tell the ${onBehalfOf ?? "member"} yourself.`
+              : `${notEmailed} about this cancellation — your choice is recorded in the audit log.`}
           </p>
         )}
       </div>

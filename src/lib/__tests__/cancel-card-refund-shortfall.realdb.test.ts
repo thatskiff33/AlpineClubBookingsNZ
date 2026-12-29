@@ -531,7 +531,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
 
         const { cancelPreviewCardShortfall, readCancelPreviewCardPlan } = await import("@/lib/cancel-card-refund-shortfall-preview");
         const fresh = await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { id: true, source: true, manuallyMarkedPaidAt: true } });
-        const quoted = await cancelPreviewCardShortfall({ payment: fresh, organiserCard: false, organiserByBank: false, disputed: false, refundAmountCents: due, cardPlan: await readCancelPreviewCardPlan(prisma, PAYMENT_ID) });
+        const quoted = await cancelPreviewCardShortfall({ ownerMemberId: MEMBER_ID, payment: fresh, organiserCard: false, organiserByBank: false, disputed: false, refundAmountCents: due, cardPlan: await readCancelPreviewCardPlan(prisma, PAYMENT_ID) });
         expect(quoted.cardShortfall ?? null).toEqual(split);
         // The preview wrote nothing: no backfill, no fold.
         expect(await ledgerNow()).toEqual(before);

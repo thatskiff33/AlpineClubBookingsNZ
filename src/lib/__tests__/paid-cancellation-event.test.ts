@@ -52,6 +52,7 @@ describe("writePaidCancellationEvent", () => {
       retainedAmountCents: 4000,
       ledger: { keptCents: 4000, policyKeptCents: 4000, keptBeyondPolicyCents: 0, appliedCreditCents: 0, creditRestoredCents: 0 },
       tier: { refundMethod: "credit", refundableBaseCents: 8000 },
+      handBackToOrganisation: false,
     });
 
     expect(create).toHaveBeenCalledWith({
@@ -83,6 +84,33 @@ describe("writePaidCancellationEvent", () => {
     }));
   });
 
+  it("MUTATION: an organisation's hand-back says the club pays the organisation by bank transfer, never cash (ALP-1161)", async () => {
+    const create = vi.fn().mockResolvedValue({});
+    const tx = { bookingEvent: { create }, manualRefundTask: { findMany: vi.fn().mockResolvedValue([]) } } as never;
+
+    await writePaidCancellationEvent(tx, {
+      bookingId: "booking_1",
+      actorMemberId: "admin_1",
+      branch: "manual",
+      days: 10,
+      refundPercentage: 50,
+      refundAmountCents: 4000,
+      paidAmountCents: 8000,
+      changeFeeCents: 0,
+      retainedAmountCents: 4000,
+      ledger: { keptCents: 4000, policyKeptCents: 4000, keptBeyondPolicyCents: 0, appliedCreditCents: 0, creditRestoredCents: 0 },
+      tier: { refundMethod: "credit", refundableBaseCents: 8000 },
+      handBackToOrganisation: true,
+    });
+
+    expect(create.mock.calls[0]![0].data.snapshot).toMatchObject({
+      policySummary:
+        "Cancelled 10 day(s) before check-in: 50% refund under the policy in effect at the time, to be paid back to the organisation by the club by bank transfer.",
+      refundMethod: "manual",
+      settledAmountCents: 4000,
+    });
+  });
+
   it("lets a failed write throw, so the claim rolls back", async () => {
     const tx = {
       bookingEvent: { create: vi.fn().mockRejectedValue(new Error("insert failed")) },
@@ -102,6 +130,7 @@ describe("writePaidCancellationEvent", () => {
         retainedAmountCents: 8000,
         ledger: { keptCents: 8000, policyKeptCents: 8000, keptBeyondPolicyCents: 0, appliedCreditCents: 0, creditRestoredCents: 0 },
         tier: { refundMethod: "card", refundableBaseCents: 8000 },
+        handBackToOrganisation: false,
       })
     ).rejects.toThrow("insert failed");
   });

@@ -71,7 +71,9 @@ interface BookingReviewData {
     firstName: string;
     lastName: string;
     email: string;
-  };
+  } | null;
+  /** The owner where no member is (ALP-1161), as `bookingOwner` reads it. */
+  organisation: { name: string; email: string | null } | null;
   adminReviewedBy: {
     id: string;
     firstName: string;

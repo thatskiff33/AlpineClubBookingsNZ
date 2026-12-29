@@ -339,7 +339,7 @@ function resolutionDescription({
   }
   if (task.paidToGroupOrganiser === true) return "Only do this once the money has actually gone back to the group organiser, who paid for this booking. It writes the refund into the payment ledger and records a refund on the booking's history; admins are then emailed to raise its Xero credit note by hand."; // #3949
   if (task.cardShortfallCheck === true) return "Only do this once you have checked the member really is owed it. The app first checks it can record this; pay straight after it accepts. It writes the refund into the payment ledger and records a refund on the booking's history. If it refuses, follow what it says."; // #4154 review (M3): mark first, then pay
-  return "Only do this once the money has actually gone back to the member. It writes the refund into the payment ledger and records a refund on the booking's history.";
+  return "Only do this once the money has actually gone back. It writes the refund into the payment ledger and records a refund on the booking's history.";
 }
 
 /** The confirm button names what pressing it does, per row kind. */
@@ -589,8 +589,8 @@ export function ManualRefundTaskQueue() {
   /*
     #3033: which SENTENCES the card is entitled to print.
 
-    The standing paragraph said every row in this queue "was paid in cash or by a
-    bank transfer that never reached Xero, and have since been cancelled". That
+    The standing paragraph said every row in this queue "was paid in cash or by
+    bank transfer, and has since been cancelled". That
     was true of every row this card could hold until #3030 added the
     EDIT_FINANCIAL_REVIEW kind, and it is false of one: a review row is a LIVE
     booking whose stay change saved and whose adjustment the club has not been
@@ -604,8 +604,8 @@ export function ManualRefundTaskQueue() {
   /*
     #3213: a withheld share is neither a hand-back nor a review, so it must fall
     out of the hand-back sentence rather than into it by default. That sentence
-    says the booking "was paid in cash or by a bank transfer that never reached
-    Xero, and [has] since been cancelled" - three claims, none of them true of a
+    says the booking was "paid in cash or by bank transfer, and [has] since been
+    cancelled" - and the second claim is not true of a
     live booking whose change invoice was mid-send. The default arm is what made
     the same sentence wrong about reviews before #3033, and this is the same
     mistake waiting one kind along.
@@ -681,11 +681,11 @@ export function ManualRefundTaskQueue() {
                 className="text-sm text-muted-foreground"
                 data-testid="manual-refund-task-hand-back-intro"
               >
-                Some of these bookings were paid in cash or by a bank transfer
-                that never reached Xero, and have since been cancelled. There is
-                no card payment to reverse, so the club has to pay the member
-                back directly. Mark a refund as paid back once the money has
-                actually gone — that is when the ledger records it.
+                Some of these bookings were paid in cash or by bank transfer, and
+                have since been cancelled. There is no card payment to reverse,
+                so the club has to pay the money back directly. Mark a refund as
+                paid back once the money has actually gone — that is when the
+                ledger records it.
               </p>
             ) : null}
             {hasBankRefundVoidRows ? (

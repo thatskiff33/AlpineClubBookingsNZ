@@ -24,6 +24,7 @@ import type {
   BookingStatus,
   Lodge,
   Member,
+  Organisation,
   PolicyExceptionCapacityMode,
   Prisma,
   PromoCode,
@@ -317,6 +318,8 @@ export const ADMIN_EXCEPTION_REQUEST_DETAIL_CONNECTION_SHAPE = connectionShapeFo
 /** One row of `GET /api/admin/booking-reviews`: the booking with its review facts. */
 export type AdminBookingReviewRow = Booking & {
   member: Pick<Member, "id" | "firstName" | "lastName" | "email"> | null;
+  /** The owner where no member is (ALP-1161). */
+  organisation: Pick<Organisation, "name" | "email"> | null;
   adminReviewedBy: Pick<Member, "id" | "firstName" | "lastName"> | null;
   guests: QueueGuest[];
   reviewReasonCodes: BookingReviewReasonCode[];
@@ -343,6 +346,7 @@ export const ADMIN_BOOKING_REVIEW_QUEUE_CONNECTION_SHAPE = connectionShapeFor<Ad
     adultMemberHostingReviewStatus: true,
     adultMemberHostingReviewReason: true,
     member: { id: true, ...PERSON_NAME_FIELDS },
+    organisation: { name: true },
     adminReviewedBy: PERSON_NAME_FIELDS,
     guests: QUEUE_GUEST_FIELDS,
     reviewReasonCodes: true,
