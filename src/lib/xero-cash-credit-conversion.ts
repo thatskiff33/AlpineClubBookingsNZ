@@ -10,9 +10,9 @@
  * (`conversionRoom`, `xero-cash-credit-backing.ts`): the document's balance in
  * Xero less the credit already converted from it that Xero still holds, less
  * ordinary "member's own money" grants that may already be the same money
- * (`xero-cash-credit-earlier-grants.ts`). Those grants are found through the contact the
- * last refresh saved, so a document read on another contact is refused until the list is
- * refreshed (ALP-1278). A request is checked against the last refresh when
+ * (`xero-cash-credit-earlier-grants.ts`). Those grants are found through the contact and
+ * date the last refresh saved, and an app receipt's second record through its total too, so a
+ * document that reads differently is refused until a refresh (ALP-1278, ALP-1292). A request is checked against the last refresh when
  * it is made. Approval reads the document fresh from Xero, before its
  * transaction, then re-checks under the DOCUMENT'S advisory key
  * ({@link lockXeroCashCreditDocument}), so two approvals of conversions of one
@@ -56,8 +56,8 @@ export async function lockXeroCashCreditDocument(tx: Prisma.TransactionClient, x
   `;
 }
 
-/** A document reading as the cap uses it: the balance, and the contact and currency it belongs to. */
-type DocumentReading = Pick<XeroCashCreditDocument, "xeroContactId" | "currencyCode" | "remainingCents">;
+/** A document reading as the cap uses it: its balance and currency, and the three facts the saved row must agree with. */
+export type DocumentReading = Pick<XeroCashCreditDocument, "xeroContactId" | "documentDate" | "totalCents" | "currencyCode" | "remainingCents">;
 
 /**
  * Refuse a conversion of `amountCents` the reading does not allow: another
@@ -81,25 +81,25 @@ async function assertConversionFits(
       `This ${word} is in ${input.reading.currencyCode}, not the club's currency, so it cannot become credit.`,
     );
   }
-  const backing = await documentBackingForOfficer(tx, input.xeroCashCreditId, input.reading.xeroContactId, { allocatedSince: input.allocatedSince });
+  const backing = await documentBackingForOfficer(tx, input.xeroCashCreditId, input.reading, { allocatedSince: input.allocatedSince });
   const room = conversionRoom(input.reading.remainingCents, backing);
   if (input.amountCents <= room.cents) return;
   throw new MemberCreditValidationError(conversionRefusal(word, room, format));
 }
 
 /**
- * One document's backing for an officer's request or approval. `xeroContactId` is the contact the document was read on, and
- * null only when Xero no longer holds it open: its contact is not kept then, and no credit can come from it. A saved contact that is not that one, or credit
- * that kept moving while it was read, is the officer's refusal, with what to do next.
+ * One document's backing for an officer's request or approval, checked against `reading`, the document as the caller saw it.
+ * `reading` is null only when Xero no longer holds the document open: there is nothing to compare, and no credit can come from
+ * it. A saved row that disagrees, or credit that kept moving while it was read, is the officer's refusal, with what to do next.
  */
 export async function documentBackingForOfficer(
   tx: Prisma.TransactionClient,
   xeroCashCreditId: string,
-  xeroContactId: string | null,
+  reading: DocumentReading | null,
   options: { allocatedSince?: Date } = {},
 ): Promise<XeroCashCreditBacking | undefined> {
   try {
-    return (await loadXeroCashCreditBacking(tx, [xeroCashCreditId], { ...options, xeroContactId: xeroContactId ?? undefined })).get(xeroCashCreditId);
+    return (await loadXeroCashCreditBacking(tx, [xeroCashCreditId], { ...options, reading: reading ?? undefined })).get(xeroCashCreditId);
   } catch (error) {
     if (error instanceof XeroCashCreditBackingChangedError) throw new MemberCreditValidationError(error.message);
     throw error;
@@ -130,7 +130,7 @@ function conversionRefusal(word: string, room: ReturnType<typeof conversionRoom>
 export async function xeroCashCreditRow(db: Pick<Prisma.TransactionClient, "xeroCashCredit">, xeroCashCreditId: string) {
   const row = await db.xeroCashCredit.findUnique({
     where: { id: xeroCashCreditId },
-    select: { id: true, kind: true, xeroDocumentId: true, xeroContactId: true, currencyCode: true, remainingCents: true, syncedAt: true },
+    select: { id: true, kind: true, xeroDocumentId: true, xeroContactId: true, documentDate: true, totalCents: true, currencyCode: true, remainingCents: true, syncedAt: true },
   });
   if (!row) throw new MemberCreditValidationError("That Xero overpayment or prepayment was not found. Refresh the list and try again.");
   return row;

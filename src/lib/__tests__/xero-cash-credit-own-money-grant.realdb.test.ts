@@ -235,9 +235,41 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(await balance()).toBe(CENTS);
   });
 
-  it("a used-up receipt keeps its old contact: a second record of the same money, moved to another contact in Xero, stays held back after the refresh", async () => {
-    // The member's 300.00 was recorded as the app's receipt and spent. The treasurer then recorded the bank line again, two days later.
-    const moved = await contactMergedInXero("2026-07-03");
+  it("a corrected date brings the legacy grant into scope: refresh first, then refuse for the grant", async () => {
+    await seedOverpayment();
+    await legacyApprovedGrant();
+    await db.xeroCashCredit.update({ where: { id: CASH_ROW_ID }, data: { documentDate: new Date("2026-07-01T00:00:00Z") } });
+    await pending(CONVERSION_ID, { xeroCashCreditId: CASH_ROW_ID });
+    const before = await written();
+    expect((await flags()).convertibleCents).toBe(CENTS);
+    await expect(approve(CONVERSION_ID)).rejects.toThrow(/Refresh the list from Xero/);
+    expect(await written()).toEqual(before);
+    await refresh();
+    const refreshed = await written();
+    expect(refreshed.document.documentDate).toEqual(new Date("2026-06-01T00:00:00Z"));
+    await expect(approve(CONVERSION_ID)).rejects.toThrow(/None of this overpayment can be converted/);
+    expect(await written()).toEqual(refreshed);
+    await credit.reviewAdminAdjustmentRequest(MEMBER_ID, CONVERSION_ID, "REJECT", APPROVER_ID);
+    expect((await written()).request.status).toBe("REJECTED");
+  });
+
+  it("a missing saved date allows a request, which can be rejected without a refresh but approved only after one", async () => {
+    await seedOverpayment();
+    await db.xeroCashCredit.update({ where: { id: CASH_ROW_ID }, data: { documentDate: null } });
+    const requested = async (key: string) =>
+      (await credit.createAdminAdjustmentRequest(MEMBER_ID, CENTS, "Overpayment", REQUESTER_ID, `${P}-missing-date-${key}`, { xeroCashCreditId: CASH_ROW_ID })).request;
+    const rejected = await requested("rejected");
+    await expect(approve(rejected.id)).rejects.toThrow(/Refresh the list from Xero/);
+    await credit.reviewAdminAdjustmentRequest(MEMBER_ID, rejected.id, "REJECT", APPROVER_ID);
+    expect((await db.adminCreditAdjustmentRequest.findUniqueOrThrow({ where: { id: rejected.id } })).status).toBe("REJECTED");
+    const request = await requested("approved");
+    await expect(approve(request.id)).rejects.toThrow(/Refresh the list from Xero/);
+    await refresh();
+    await approve(request.id);
+    expect(await balance()).toBe(CENTS);
+  });
+
+  async function usedReceipt() {
     const lot = await db.memberCredit.create({ data: { memberId: MEMBER_ID, amountCents: CENTS, type: "ADMIN_ADJUSTMENT", description: "Receipt" } });
     await db.xeroCashCredit.create({
       data: {
@@ -245,6 +277,30 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
         totalCents: CENTS, remainingCents: 0, syncedAt: new Date("2026-07-01T00:00:00.000Z"), appReceiptMemberCreditId: lot.id, xeroBankTransactionId: `${P}-bank`, bankReconciled: true,
       },
     });
+    return lot;
+  }
+
+  it("a corrected total matches a receipt: refresh first, then hold back the duplicate", async () => {
+    await seedOverpayment(MEMBER_ID, "2026-07-01");
+    await usedReceipt();
+    await db.xeroCashCredit.update({ where: { id: CASH_ROW_ID }, data: { totalCents: CENTS + 100 } });
+    await pending(CONVERSION_ID, { xeroCashCreditId: CASH_ROW_ID });
+    const before = await written();
+    expect((await flags()).convertibleCents).toBe(CENTS);
+    await expect(approve(CONVERSION_ID)).rejects.toThrow(/Refresh the list from Xero/);
+    expect(await written()).toEqual(before);
+    await refresh();
+    const refreshed = await written();
+    expect(refreshed.document.totalCents).toBe(CENTS);
+    expect((await flags()).convertLimitedBy).toBe("POSSIBLE_RECEIPT_DUPLICATE");
+    await expect(approve(CONVERSION_ID)).rejects.toThrow(/Nothing of this overpayment is left to convert/);
+    expect(await written()).toEqual(refreshed);
+  });
+
+  it("a used-up receipt keeps its old contact: a second record of the same money, moved to another contact in Xero, stays held back after the refresh", async () => {
+    // The member's 300.00 was recorded as the app's receipt and spent. The treasurer then recorded the bank line again, two days later.
+    const moved = await contactMergedInXero("2026-07-03");
+    const lot = await usedReceipt();
     await refresh();
     expect((await written()).document.xeroContactId).toBe(moved);
     expect((await db.xeroCashCredit.findFirstOrThrow({ where: { appReceiptMemberCreditId: lot.id } })).xeroContactId).toBe(`${P}-old-contact`);
