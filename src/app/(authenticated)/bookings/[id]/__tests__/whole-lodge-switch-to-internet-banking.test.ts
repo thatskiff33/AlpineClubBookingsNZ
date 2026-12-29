@@ -99,10 +99,11 @@ describe("the booking page's pay doors while a review is open", () => {
     expect(approved.canSwitchToInternetBanking).toBe(true);
   });
 
-  it("does not ask a member to save a card for it", () => {
+  it("neither asks a member to save a card for it nor says the card waits for the hold", () => {
     const held = { status: "PENDING", hasNonMembers: true, nonMemberHoldUntil: new Date("2026-08-01") };
     expect(pageOf({ ...held, ...noReview }, "payable").showSavePaymentMethodCard).toBe(true);
     expect(pageOf({ ...held, ...underReview }, "payable").showSavePaymentMethodCard).toBe(false);
+    expect(pageOf({ ...held, ...underReview }, "payable").showPaymentOnHoldNotice).toBe(false);
   });
 
   it("leaves a confirmed booking payable (#1100)", () => {

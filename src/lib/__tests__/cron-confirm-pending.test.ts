@@ -888,11 +888,12 @@ describe("Cron: Confirm Pending Bookings", () => {
   it("leaves a booking alone while an officer still has to decide its review", async () => {
     mockPendingBookings([{ ...makePendingBooking("b1"), requiresAdminReview: true, adminReviewStatus: "PENDING" }]);
 
-    await confirmPendingBookings();
+    const result = await confirmPendingBookings();
 
+    expect(result.failedBookingIds).toEqual([]);
+    expect(mockCheckCapacityForGuestRanges).not.toHaveBeenCalled();
     expect(mockBookingUpdateMany).not.toHaveBeenCalled();
     expect(mockChargePaymentMethod).not.toHaveBeenCalled();
-    expect(mockSendAdminBookingBumpedAlert).not.toHaveBeenCalled();
   });
 
   /*
