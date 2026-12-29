@@ -1044,20 +1044,17 @@ export async function reviewAdminFamilyGroupRequest(params: {
 
           await tx.member.update({
             where: { id: childMemberForParentLink.id },
+            // Plain columns, so that one UPDATE goes out: the dependant unlink route says why (ALP-1267).
             data: {
               ...(!requesterAlreadyLinked
                 ? linkAsSecondary
-                  ? { secondaryParent: { connect: { id: request.requesterId } } }
-                  : { parent: { connect: { id: request.requesterId } } }
+                  ? { secondaryParentId: request.requesterId }
+                  : { parentMemberId: request.requesterId }
                 : {}),
               inheritParentEmail: Boolean(resolvedInheritEmailFromId),
-              inheritEmailFrom: resolvedInheritEmailFromId
-                ? { connect: { id: resolvedInheritEmailFromId } }
-                : { disconnect: true },
+              inheritEmailFromId: resolvedInheritEmailFromId,
               // #2716: the CHOICE travels with the pointer on every write.
-              inheritEmailChoice: resolvedInheritEmailFromId
-                ? { connect: { id: resolvedInheritEmailFromId } }
-                : { disconnect: true },
+              inheritEmailChoiceId: resolvedInheritEmailFromId,
             },
           });
         }

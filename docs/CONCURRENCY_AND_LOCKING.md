@@ -2953,15 +2953,41 @@ Counterpart analysis — no cycles are possible:
     invite token, because the edit goes on to the first and the delete to both.
   - The strength is `NO KEY UPDATE` because a transaction that writes one
     `Member` row twice re-checks its `billingFamilyGroupId` foreign key against
-    the group row. Unlinking a dependant does. Behind a full `UPDATE` lock it
-    would wait for a delete that is waiting for that `Member` row.
+    the group row. A dependant link does, when it also moves whose email the
+    dependant gets. Behind a full `UPDATE` lock it would wait for a delete that
+    is waiting for that `Member` row.
+  - A save that changes a dependant's parents or their email contact writes
+    plain columns, never Prisma's `connect` or `disconnect` (ALP-1267). Prisma
+    sends each `disconnect` as its own `UPDATE`, which made the row be written
+    twice, and the second write needs the group's row and the parents'. That
+    deadlocked an unlink, a link and an approved child request, the last two
+    when they gave the child their own email, with a group edit or delete, an
+    approved removal, the parent's archive, cancellation or account deletion,
+    and the dependant's archive.
+  - An unlink can leave the dependant with their other parent. It takes that
+    parent's `Member` row with `lockNamedMember`, `FOR KEY SHARE`, then the
+    dependant's `FOR NO KEY UPDATE`, then reads the dependant and writes them:
+    the named parent before the dependant, as an account deletion takes them.
+    If that parent is leaving the club, the unlink waits from the moment their
+    removal holds their row in full, its hosting `Member FOR UPDATE NOWAIT`,
+    and then sees what it saved. Before that moment the unlink holds the row,
+    so the removal can be refused there, and that officer tries again.
+  - Two officers can unlink a dependant from both parents at once. The second
+    waits at the dependant's row, so it does not put back the parent the first
+    took off. An unlink that waited there and then finds a remaining parent it
+    does not hold answers 409 and writes nothing.
   - The delete removes the memberships and clears `billingFamilyGroupId` before
     it deletes the group. The group's own cascade would reach the join requests
     first, and a request approval and a member merge write those last.
-  - Still open (ALP-1267), where PostgreSQL can end one side: an edit, delete or
-    approved removal that takes out the billed membership is back to the
-    `UPDATE` strength above, so it can deadlock with an unlink of a dependant
-    billed through that group.
+  - Still open (ALP-1306), where PostgreSQL can end one side: a dependant link
+    that moves the dependant's email off a parent still writes their row twice.
+    It can deadlock with a writer that takes the group row in full, such as the
+    archive of the parent the group is billed to.
+  - Also open (ALP-1308), by reading only: an approved child request for a dependant
+    already linked to the requester takes the pair's
+    `MemberParentPartnerExclusion` row and then the dependant's `Member` row. An
+    unlink, archive or cancellation that clears that link takes them the other
+    way round, the pair row by trigger.
   - Removing the membership a group is billed to makes the foreign key write the
     group row in full. An approved cancellation, a bulk deactivation, an
     approved account deletion and an approved archive take members out of every
@@ -2974,9 +3000,9 @@ Counterpart analysis — no cycles are possible:
     a `Member` row. So before their first `Member` write they take the row of
     every group the member is in with `lockFamilyGroupsOf`, `FOR NO KEY UPDATE`
     in the same order. `leaveEveryFamilyGroup` stays where it is: its full lock,
-    taken that early, would make an unlink that holds a dependant's `Member` row
-    wait on its `billingFamilyGroupId` check while the cancellation waits for
-    that row.
+    taken that early, would make that same link, holding a dependant's `Member`
+    row, wait on its `billingFamilyGroupId` check while the cancellation waits
+    for that row.
   - Every group, not only those billed to them, because the fee screen can bill
     one to them later. It takes `lockFamilyGroup` before it reads the
     membership, so it waits for the removal and then answers that the member
@@ -2993,12 +3019,14 @@ Counterpart analysis — no cycles are possible:
   - That also closes the first case of ALP-1280, proved in both orders: a claim
     of an invitation the leaving member sent, against their bulk deactivation or
     account deletion.
-  - Still open (ALP-1280): an approved cancellation or archive can deadlock with
-    an unlink from the billed parent it takes out. An approved account deletion
-    can too when the dependant uses that parent's email, whoever the group is
-    billed to, because the two write the `Member` rows in opposite orders.
-  - Also there, by reading only: a group the member joins after the early lock,
-    and that is then billed to them before the removal saves, is not covered.
+  - Still open (ALP-1307): an archive or cancellation clears its member from
+    `parentMemberId` and then from `secondaryParentId`. An unlink that moves
+    them from the second to the first in between leaves the dependant linked to
+    a member who has left.
+  - Also there (ALP-1305), by reading only: a group the member joins after the
+    early lock, and that is then billed to them before the removal saves, is not
+    covered. `lockFamilyJoiner` leaves only the time until the removal holds the
+    member's own row.
   - A second delete of one group, or a name-only edit of a group already
     deleted, finds no row and answers 404 with nothing written.
   - A caller may hold `member-lifecycle` keys while it waits, because every
