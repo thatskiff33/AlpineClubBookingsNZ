@@ -83,13 +83,13 @@ let approve: typeof import("@/lib/school-booking-request")["approveSchoolBooking
   });
 
   /** A school request ready to approve, at a school whose contact list holds only `listed`. */
-  async function requestForSchoolListing(listed: string) {
+  async function requestForSchoolListing(listed: string, role: "TEACHER" | "CONTACT" = "CONTACT") {
     const contact = { role: "SCHOOL", canLogin: false };
     await createRaceMember(prisma, MASTER, contact);
     await createRaceMember(prisma, LOSER, contact);
     await prisma.lodge.create({ data: { id: LODGE, name: LODGE, slug: LODGE } });
     await prisma.lodgeSettings.create({ data: { id: LODGE, lodgeId: LODGE, capacity: 20 } });
-    await prisma.organisation.create({ data: { id: SCHOOL, name: SCHOOL, contacts: { create: { memberId: listed } } } });
+    await prisma.organisation.create({ data: { id: SCHOOL, name: SCHOOL, contacts: { create: { memberId: listed, role } } } });
     await prisma.bookingRequest.create({
       data: {
         id: REQUEST, lodgeId: LODGE, type: "SCHOOL", status: "VERIFIED", schoolName: SCHOOL, priceCents: 600,
@@ -184,8 +184,7 @@ let approve: typeof import("@/lib/school-booking-request")["approveSchoolBooking
   });
 
   it("removes a former teacher while a merge moves them to the new contact without deadlocking", async () => {
-    await requestForSchoolListing(LOSER);
-    await prisma.organisationContact.updateMany({ where: { organisationId: SCHOOL }, data: { role: "TEACHER" } });
+    await requestForSchoolListing(LOSER, "TEACHER");
     const merge = await previewMerge(MASTER, LOSER, ADMIN);
     const added = gates.hold("after", ({ text }) => text.startsWith("INSERT") && text.includes('"OrganisationContact"'));
     const approving = approve({ requestId: REQUEST, adminMemberId: ADMIN, ownerContactMemberId: MASTER });
@@ -201,6 +200,25 @@ let approve: typeof import("@/lib/school-booking-request")["approveSchoolBooking
     expectFulfilled(merged);
     expect(await prisma.organisationContact.findMany({ where: { organisationId: SCHOOL, memberId: { in: [MASTER, LOSER] } } }))
       .toMatchObject([{ memberId: MASTER, role: "CONTACT" }]);
+  });
+
+  it("keeps the selected contact when a merge gives them a teacher's row before clean-up", async () => {
+    await requestForSchoolListing(LOSER, "TEACHER");
+    const merge = await previewMerge(MASTER, LOSER, ADMIN);
+    const moved = gates.hold("after", ({ text }) => text.startsWith("UPDATE") && text.includes('"OrganisationContact"'));
+    const merging = merge();
+    const pid = await moved.reached;
+    const approving = approve({ requestId: REQUEST, adminMemberId: ADMIN, ownerContactMemberId: MASTER });
+    try {
+      await untilBlockedChain(prisma, pid);
+    } finally {
+      moved.release();
+    }
+    const [merged, approved] = await Promise.allSettled([merging, approving]);
+    expectFulfilled(merged);
+    expectFulfilled(approved);
+    expect(await prisma.organisationContact.findMany({ where: { organisationId: SCHOOL, memberId: MASTER } }))
+      .toMatchObject([{ role: "CONTACT" }]);
   });
 
   it("reports a missing contact on the first approval when a merge deletes the unlisted member", async () => {

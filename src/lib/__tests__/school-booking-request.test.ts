@@ -1971,6 +1971,17 @@ describe("approveSchoolBookingRequest", () => {
     expect(seasonWhere.lodgeId).toBe("lodge-2");
   });
 
+  it("does not report an unrelated foreign key failure as a missing contact", async () => {
+    mockedFindUnique.mockResolvedValue(schoolRequest() as never);
+    vi.mocked(prisma.member.findUnique).mockResolvedValue({
+      id: "returning", canLogin: false, role: "SCHOOL", archivedAt: null, active: true,
+    } as never);
+    const failure = { code: "P2003", message: "OrganisationContact_organisationId_fkey" };
+    vi.mocked(prisma.organisationContact.createMany).mockRejectedValueOnce(failure);
+    await expect(approveSchoolBookingRequest({ requestId: "req-school", adminMemberId: "admin-1", ownerContactMemberId: "returning" }))
+      .rejects.toBe(failure);
+  });
+
   it("keeps a mapped former teacher on the school list when replacing last year's teachers", async () => {
     mockedFindUnique.mockResolvedValue(schoolRequest() as never);
     vi.mocked(prisma.member.findUnique).mockResolvedValue({
