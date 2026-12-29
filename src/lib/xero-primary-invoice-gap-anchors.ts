@@ -222,11 +222,12 @@ async function readGapInvoiceOnAnchors(
  * (SKIPPED, or SUCCEEDED naming none): such a row goes no further, so calling it
  * queued left the gap unbilled with nobody told. One Xero refused and nobody
  * marked is still the gap's: its Retry may yet bill it. One voided in Xero after
- * it was sent stays the gap's too, as it was before.
+ * it was sent stays the gap's too, as it was before. `store`: the caller's
+ * transaction, where it holds the anchors' keys.
  */
-export async function readQueuedGapInvoiceCovering(anchorIds: readonly string[], gapCents: number) {
+export async function readQueuedGapInvoiceCovering(anchorIds: readonly string[], gapCents: number, store: Prisma.TransactionClient = prisma) {
   const asked = { localModel: "BookingModification", changeIds: anchorIds } as const;
-  const attempts = await readSupplementaryInvoiceAttempts(prisma, asked);
+  const attempts = await readSupplementaryInvoiceAttempts(store, asked);
   // At most one: the enqueue queues a gap invoice only where no other of its own is waiting, sent or refused.
   const own = attempts.rows.filter(
     (row) => row.status !== "CANCELLED" && isPrimaryInvoiceGapPayload(asRecord(row.requestPayload)) && (attempts.cents(row) ?? 0) >= gapCents,
@@ -235,7 +236,7 @@ export async function readQueuedGapInvoiceCovering(anchorIds: readonly string[],
   // Standing by itself: refused with its Retry open, or in Xero. A SKIPPED row, or a SUCCEEDED one naming no invoice, billed nothing.
   const standing =
     own.find((row) => attempts.rows.some((other) => sharesKey(row, other) && (isActiveAttempt(other) || attempts.standsInXero(other)))) ??
-    ((await readOfficerMarkedMoney(prisma, asked, attempts)) ? undefined : own.find((row) => row.status === "FAILED" || reachedXero(row)));
+    ((await readOfficerMarkedMoney(store, asked, attempts)) ? undefined : own.find((row) => row.status === "FAILED" || reachedXero(row)));
   return standing ? { queueOperationId: standing.id, alreadyQueued: true as const, cashTakenCents: cashTakenByQueuedInvoice(standing.requestPayload) } : null;
 }
 

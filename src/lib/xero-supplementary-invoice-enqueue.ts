@@ -13,10 +13,12 @@
 import { resolveOrganiserBilling } from "@/lib/organiser-billing";
 import { organiserExtraWaivedBeforeRaised } from "@/lib/organiser-extra-state";
 import { Prisma } from "@prisma/client";
+import { getClubFormat } from "@/lib/club-format-settings";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { buildXeroSupplementaryInvoiceKey, type XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
 import { asRecord } from "@/lib/xero-json";
+import { closeShortfallTasksForInvoice, findPrimaryInvoiceReviewTasks, resolvedByAPerson } from "@/lib/xero-primary-invoice-review-task";
 import { startXeroSyncOperation } from "@/lib/xero-sync";
 import { isPrimaryInvoiceGapPayload, primaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { anchorCaptureHasReceipt, bookingHasUnattributedCaptures, keptInvoiceBillsChangeCapture } from "@/lib/additional-capture-receipt-link";
@@ -195,6 +197,8 @@ interface XeroSupplementaryInvoiceEnqueueOptions {
   primaryInvoiceGap?: {
     coveredCaptures: ReadonlyArray<{ paymentIntentId: string; cents: number }>;
     billedChangeIds?: readonly string[];
+    /** ALP-1257: the primary invoice that fell short. Its treasurer's task is closed for this invoice, or, resolved by a person, stops it. */
+    shortfallOfInvoiceId: string;
   };
 }
 
@@ -381,6 +385,11 @@ async function enqueueSupplementaryInvoiceForAnchor(
       return { queueOperationId: null, outcome: "none" as XeroSupplementaryInvoiceEnqueueOutcome, refusedBy: "organiser-extra-waived" as const, message: "This organiser extra was waived whole before it was raised, so no invoice is queued." };
     }
 
+    if (options?.primaryInvoiceGap) {
+      const standsDown = await shortfallTaskStopsInvoice(tx, bookingId, options.primaryInvoiceGap.shortfallOfInvoiceId);
+      if (standsDown) return shortfallLeftToTask(standsDown);
+    }
+
     const attempts = await readSupplementaryInvoiceAttempts(tx, { localModel, changeIds: billedChangeIds });
     // ALP-1225: read under the keys a mark is written under, so one is seen here or waits for this.
     const marked = await readOfficerMarkedMoney(tx, { localModel, changeIds: billedChangeIds }, attempts);
@@ -544,8 +553,66 @@ async function enqueueSupplementaryInvoiceForAnchor(
         : "Xero supplementary invoice queued for background processing.",
     };
   };
+  // ALP-1257: a gap's invoice and its task's close stand or fall together.
+  if (options?.primaryInvoiceGap) return queueForShortfallTask({ bookingId, xeroInvoiceId: options.primaryInvoiceGap.shortfallOfInvoiceId, gapCents: priceDiffCents + changeFeeCents }, decide);
   // #3947: a caller's transaction holds lock(1); this key comes after it, last.
   return store ? decide(store) : prisma.$transaction(decide);
+}
+
+const shortfallLeftToTask = (shortfallTaskId: string) => ({
+  queueOperationId: null,
+  outcome: "none" as XeroSupplementaryInvoiceEnqueueOutcome,
+  refusedBy: "shortfall-task" as const,
+  shortfallTaskId,
+  message: `Xero operation ${shortfallTaskId} asked a person to bill this shortfall, and it is theirs, so no invoice was queued.`,
+});
+
+/** Rolls the queued invoice back: a person resolved the shortfall's task first. */
+class ShortfallTaskResolvedError extends Error {
+  constructor(readonly taskId: string) {
+    super("A person resolved the shortfall's task, so its invoice is not queued");
+  }
+}
+
+/**
+ * ALP-1257 (`INV-PAY-136`): the shortfall's task that stops its invoice, or
+ * null. One a PERSON resolved always does. An open one, or one the app closed,
+ * does only on a cancelled booking, where nothing new is billed.
+ */
+async function shortfallTaskStopsInvoice(tx: Prisma.TransactionClient, bookingId: string, xeroInvoiceId: string): Promise<string | null> {
+  const tasks = await findPrimaryInvoiceReviewTasks({ kind: "UNDERBILLED", bookingId, xeroInvoiceId }, tx);
+  const [first] = tasks;
+  if (!first) return null;
+  const resolved = tasks.find(resolvedByAPerson);
+  if (resolved) return resolved.id;
+  const booking = await tx.booking.findUnique({ where: { id: bookingId }, select: { status: true } });
+  return booking?.status === "CANCELLED" ? first.id : null;
+}
+
+/**
+ * ALP-1257: THE GAP'S INVOICE AND ITS TASK'S CLOSE, ONE TRANSACTION. The close is
+ * a guarded `updateMany` that a person's Resolve races on the task's row. Where
+ * the Resolve won, the whole transaction rolls back and nothing is queued; where
+ * this won, the Resolve is refused and told the app is billing it.
+ */
+async function queueForShortfallTask<Answer extends { outcome: XeroSupplementaryInvoiceEnqueueOutcome; queueOperationId: string | null }>(
+  shortfall: { bookingId: string; xeroInvoiceId: string; gapCents: number },
+  decide: (tx: Prisma.TransactionClient) => Promise<Answer>,
+): Promise<Answer | ReturnType<typeof shortfallLeftToTask>> {
+  // Read before the transaction, so no second connection is asked for inside it.
+  const format = await getClubFormat();
+  return prisma
+    .$transaction(async (tx) => {
+      const answer = await decide(tx);
+      if (answer.outcome !== "covers-total" || !answer.queueOperationId) return answer;
+      const { resolvedTaskId } = await closeShortfallTasksForInvoice(tx, { ...shortfall, queueOperationId: answer.queueOperationId }, format);
+      if (resolvedTaskId) throw new ShortfallTaskResolvedError(resolvedTaskId);
+      return answer;
+    })
+    .catch((error: unknown) => {
+      if (error instanceof ShortfallTaskResolvedError) return shortfallLeftToTask(error.taskId);
+      throw error;
+    });
 }
 
 /**
