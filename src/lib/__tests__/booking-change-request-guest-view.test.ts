@@ -43,8 +43,9 @@ describe("a change request's summary for a member who is only a guest (ALP-1275)
     ).toBe("add 2 guests; remove 1 guest");
   });
 
-  it("counts guests an officer entered", () => {
-    const stored = withOfficerEnteredGuests({ requested: { summary: "x" } }, [guest("Ari")], officer);
+  it("counts guests an officer entered, and not the parts that only repeat the booking", () => {
+    const repeated = { checkOut: "2026-06-12", removeGuests: [{ id: "g3" }], guestStayRanges: [{ guestId: "g1" }] };
+    const stored = withOfficerEnteredGuests({ requested: { ...repeated, summary: "x" } }, [guest("Ari")], officer);
     expect(linkedGuestChangeRequestSummary(stored)).toBe("add 1 guest");
   });
 
@@ -66,6 +67,18 @@ describe("a change request's summary for a member who is only a guest (ALP-1275)
         delta: { checkIn: "2026-07-10", checkOut: null, addGuests: [], removeGuestIds: ["g1", "g2"] },
       }),
     ).toBe("check-in to 2026-07-10; remove 2 guests");
+  });
+
+  it("counts a guest to remove once", () => {
+    expect(linkedGuestChangeRequestSummary({ delta: { removeGuestIds: ["g1", "g1"] } })).toBe("remove 1 guest");
+  });
+
+  it("leaves out a part it cannot read and says the others", () => {
+    expect(
+      linkedGuestChangeRequestSummary({
+        requested: { checkIn: "", checkOut: "2026-06-12", addGuests: [guest("Ari")], guestStayRanges: "all" },
+      }),
+    ).toBe("check-out to 2026-06-12; add 1 guest");
   });
 
   it.each([

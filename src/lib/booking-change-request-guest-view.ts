@@ -18,8 +18,9 @@ import { dateOnlyStringSchema } from "@/lib/date-only-schema";
 /** Said where nothing more can be: an unreadable request, or one that names no change. */
 export const CHANGE_REQUEST_UNNAMED_SUMMARY = "Booking change request";
 
-const optionalDay = dateOnlyStringSchema.nullish();
-const optionalList = z.array(z.unknown()).nullish();
+// A part that cannot be read is left out, and the others are still said.
+const optionalDay = dateOnlyStringSchema.nullish().catch(null);
+const optionalList = z.array(z.unknown()).nullish().catch(null);
 
 /**
  * The parts either kind of request stores, counted and never read into: a
@@ -35,6 +36,7 @@ const askedForSchema = z.object({
   guestStayRanges: optionalList,
   requestedEffectiveDate: optionalDay,
   promoChange: z.unknown().optional(),
+  officerEntry: z.unknown().optional(),
 });
 
 const countOf = (count: number): string => `${count} guest${count === 1 ? "" : "s"}`;
@@ -43,13 +45,15 @@ export function linkedGuestChangeRequestSummary(requestedChanges: unknown): stri
   const stored = jsonObjectOrNull(requestedChanges);
   const asked = askedForSchema.safeParse(stored?.delta ?? stored?.requested);
   if (!asked.success) return CHANGE_REQUEST_UNNAMED_SUMMARY;
-  const { addGuests, removeGuests, removeGuestIds, promoChange, ...rest } = asked.data;
+  const { addGuests, removeGuests, removeGuestIds, promoChange, officerEntry, ...rest } = asked.data;
   const added = addGuests?.length ?? 0;
-  const removed = (removeGuests ?? removeGuestIds)?.length ?? 0;
+  const removed = new Set(removeGuests ?? removeGuestIds).size;
   const parts = changeRequestSummaryParts({
-    ...rest,
+    // An officer enters guests only on a request whose other parts repeat the
+    // booking as it stands (`withOfficerEnteredGuests`), so those are not said.
+    ...(officerEntry ? {} : rest),
     added: added > 0 ? countOf(added) : null,
-    removed: removed > 0 ? countOf(removed) : null,
+    removed: removed > 0 && !officerEntry ? countOf(removed) : null,
   });
   // A promo change on a request only ever adds a code (`promoChangeRefusal`).
   if (promoChange) parts.push("apply a promo code");
