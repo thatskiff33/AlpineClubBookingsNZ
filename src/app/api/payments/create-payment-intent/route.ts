@@ -64,6 +64,8 @@ import { BELOW_STRIPE_MINIMUM_MEMBER_BODY, BelowStripeMinimumError, chargeCurren
 import { intentCurrencyDiffers } from "@/lib/additional-intent-currency";
 import { handPaidConfirmationToMember, intentAwaitsMember } from "@/lib/paid-booking-confirmation-owed";
 import { staleIntentAction } from "@/lib/stale-intent-action";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
+import { openReviewPaymentRefusal } from "@/lib/open-review-payment-refusal";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import {
   TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
@@ -280,10 +282,7 @@ export async function POST(request: NextRequest) {
               // AWAITING_REVIEW and only an admin approval releases it toward
               // payment, so a DRAFT with an unresolved review must never
               // advance. Fail closed on any non-APPROVED review state.
-              if (
-                freshBooking.requiresAdminReview &&
-                freshBooking.adminReviewStatus !== "APPROVED"
-              ) {
+              if (openReviewBlocksNewPayment(freshBooking)) {
                 throw new PaymentIntentReviewPendingError();
               }
 
@@ -329,6 +328,10 @@ export async function POST(request: NextRequest) {
               // settling on trust.
               if (freshBooking.status !== BookingStatus.PAYMENT_PENDING) {
                 throw new PaymentIntentConflictError();
+              }
+              // ALP-1276 (`INV-MOD-013`): before any stored credit is spent.
+              if (openReviewBlocksNewPayment(freshBooking)) {
+                throw new PaymentIntentReviewPendingError();
               }
 
               const capacity = await checkCapacityForGuestRanges(
@@ -582,9 +585,15 @@ export async function POST(request: NextRequest) {
     // #4300: the pointed capture is the superseded machinery's (said beside the fresh secret).
     let supersededCapture = false;
     let reuseRefusal: "mint" | "wait" | null = null;
+    // ALP-1276 (`INV-MOD-013`): a card payment already taken is recorded below,
+    // but no intent is reused, replaced or minted while the review is open.
+    const reviewBlocksPayment = openReviewBlocksNewPayment(booking);
     if (booking.payment?.stripePaymentIntentId) {
       const existingIntent = await getPaymentIntent(booking.payment.stripePaymentIntentId);
 
+      if (reviewBlocksPayment && existingIntent.status !== "succeeded") {
+        return NextResponse.json({ ...openReviewPaymentRefusal(existingIntent, false), creditElection }, { status: 409 });
+      }
       if (existingIntent.status === "succeeded") {
         // Stripe has established a successful card transaction. Arm the
         // no-retry recovery before the fallible local refund discriminator;
@@ -716,6 +725,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    if (reviewBlocksPayment) return NextResponse.json({ ...openReviewPaymentRefusal(null, supersededCapture), creditElection }, { status: 409 });
     // #99: below the card minimum, refused before the customer lookup or any mint.
     if (localChargeRefusal(format, effectivePriceCents) instanceof BelowStripeMinimumError) return NextResponse.json({ ...BELOW_STRIPE_MINIMUM_MEMBER_BODY, creditElection }, { status: 409 });
     // Find or create Stripe customer

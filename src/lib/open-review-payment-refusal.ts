@@ -1,0 +1,23 @@
+import {
+  PAYMENT_PROCESSING_BODY,
+  SUPERSEDED_PAYMENT_PROCESSING_BODY,
+} from "@/lib/payment-recovery-contract";
+import { staleIntentAction } from "@/lib/stale-intent-action";
+
+/** ALP-1276: what every pay door answers while `openReviewBlocksNewPayment` (`INV-MOD-013`). */
+export const OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE =
+  "An officer needs to look at this booking before it can be paid. No money was taken.";
+
+/**
+ * A card door's 409 for a booking whose review is still open. "No money was
+ * taken" is never said over an earlier card payment that is still going through,
+ * or one that is on its way back to the card.
+ */
+export function openReviewPaymentRefusal(
+  existingIntent: { status: string } | null,
+  earlierPaymentGoingBack: boolean,
+): { error: string; code?: string } {
+  if (earlierPaymentGoingBack) return SUPERSEDED_PAYMENT_PROCESSING_BODY;
+  if (existingIntent && staleIntentAction(existingIntent) === "in_flight") return PAYMENT_PROCESSING_BODY;
+  return { error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE };
+}

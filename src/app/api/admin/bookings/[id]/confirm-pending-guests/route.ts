@@ -13,6 +13,8 @@ import {
   TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
   transactionContendedResponse,
 } from "@/lib/transaction-contended-response";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
+import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
 import { prisma } from "@/lib/prisma";
 import { stripeReferenceId } from "@/lib/stripe-references";
 import { readStripeErrorFields } from "@/lib/stripe-errors";
@@ -252,6 +254,10 @@ export async function POST(
         if (!locked || locked.status !== BookingStatus.PENDING) {
           return { error: "Booking is no longer pending" as const, status: 409 };
         }
+        // ALP-1276 (`INV-MOD-013`): an officer decides the review first.
+        if (openReviewBlocksNewPayment(locked)) {
+          return { error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE, status: 409 };
+        }
         if (savedCardChargeCents(locked) !== 0) {
           return {
             error: "This booking's amount changed while you were confirming it - refresh and try again." as const,
@@ -354,6 +360,8 @@ export async function POST(
     if (requestBedsAlreadyHeld(booking, savedPayment)) return NextResponse.json({ error: REQUEST_BEDS_ALREADY_HELD_MESSAGE }, { status: 409 });
     // No saved card: never charge — move to payment-owed; payment is arranged separately.
     if (!savedPayment) {
+      // An edit that opens a review also parks the booking, which the claim's PENDING guard then refuses.
+      if (openReviewBlocksNewPayment(booking)) return NextResponse.json({ error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE }, { status: 409 });
       const claimed = await prisma.booking.updateMany({
         where: { id: bookingId, status: BookingStatus.PENDING },
         data: {
@@ -428,6 +436,9 @@ export async function POST(
       });
       if (!locked || locked.status !== BookingStatus.PENDING) {
         return { error: "Booking is no longer pending" as const, status: 409 };
+      }
+      if (openReviewBlocksNewPayment(locked)) {
+        return { error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE, status: 409 };
       }
       const lockedCard = savedPaymentMethodForBooking({
         payment: locked.payment,

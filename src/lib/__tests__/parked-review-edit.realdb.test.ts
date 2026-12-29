@@ -1,0 +1,594 @@
+/**
+ * ALP-1276 (`INV-MOD-013`): a booking an edit parks for an officer's review stays
+ * AWAITING_REVIEW, holding its beds and refusing payment, until an officer
+ * decides, whatever the non-member hold setting; and a card payment already on
+ * its way when the edit parked it is still recorded. Against real PostgreSQL.
+ *
+ * What only a database can show: which bookings hold a bed is a database filter,
+ * the settle claims its booking with a status-guarded write, and an edit and a
+ * capture meet on the same locks.
+ *
+ * The doors are real: the batch edit, the pay step, the `/pay` link, Stripe's
+ * success event, the recovery worker, the review route and the officer's queue.
+ * Only Stripe, the session, the delivery policy (a harness is never the club's
+ * live site) and the mail transport are doubles. Runs only against the guarded,
+ * disposable realdb database.
+ */
+import { randomUUID } from "node:crypto";
+import { NextRequest } from "next/server";
+import { BookingStatus, PaymentRecoveryOperationStatus, Role, type Prisma, type PrismaClient } from "@prisma/client";
+import type Stripe from "stripe";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { BatchModifyInput } from "@/lib/booking-modify";
+import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
+import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
+import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { backendPid, raiseRaceTransactionBudget, untilBlockedBy, untilBlockedChain } from "./support/race-lock-waits";
+import { raceSession } from "./support/race-session-double";
+import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
+
+const { sendMail } = vi.hoisted(() => ({ sendMail: vi.fn() }));
+
+vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
+vi.mock("@/lib/stripe", async (importOriginal) =>
+  (await import("./support/stripe-race-double")).stripeRaceDouble(await importOriginal()),
+);
+vi.mock("@/lib/environment-delivery-policy", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/environment-delivery-policy")),
+  resolveDeliveryPolicy: vi.fn(async () => ({ kind: "allow", grounds: "production", clearance: {} })),
+}));
+vi.mock("@/lib/email/internal", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/email/internal")),
+  getEmailTransporter: vi.fn(async () => ({ transporter: { sendMail }, modeLabel: "alp1276 fake transport" })),
+}));
+
+const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
+const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
+const PREFIX = "pr1276";
+const OFFICER = `${PREFIX}officer`;
+const LODGE = `${PREFIX}lodge`;
+const SEASON = `${PREFIX}season`;
+const PERIOD = `${PREFIX}period`;
+const GUEST_CENTS = 15_000;
+const PARTY_CENTS = 2 * GUEST_CENTS;
+const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+type Stay = readonly [checkIn: string, checkOut: string];
+/** The nights of 1, 2 and 3 September, further out than any hold used here. */
+const SEPTEMBER: Stay = ["2026-09-01", "2026-09-04"];
+/** Three nights that start inside the seven hold days of the frozen 1 July. */
+const THIS_WEEK: Stay = ["2026-07-04", "2026-07-07"];
+type Hold = { enabled: boolean; days?: number };
+const HOLDS: ReadonlyArray<readonly [name: string, hold: Hold, stay: Stay]> = [
+  ["with the non-member hold off", { enabled: false }, SEPTEMBER],
+  ["with check-in inside the hold days", { enabled: true }, THIS_WEEK],
+  ["with the hold on and check-in further out", { enabled: true }, SEPTEMBER],
+];
+
+let prisma: PrismaClient;
+let batches: typeof import("@/lib/booking-batch-modification-service");
+let dates: typeof import("@/lib/booking-date-modification-service");
+let status: typeof import("@/lib/booking-status");
+let tokens: typeof import("@/lib/action-tokens");
+let clubTime: typeof import("@/lib/club-time");
+let webhook: typeof import("@/lib/stripe-webhook-service");
+let recovery: typeof import("@/lib/payment-recovery");
+let groupChildren: typeof import("@/lib/group-settlement-children");
+let chargeCurrency: typeof import("@/lib/stripe-charge-currency");
+let cron: typeof import("@/lib/cron-confirm-pending");
+let payRoute: typeof import("@/app/api/payments/create-payment-intent/route");
+let linkRoute: typeof import("@/app/api/pay/[token]/payment-intent/route");
+let switchRoute: typeof import("@/app/api/payments/switch-to-internet-banking/route");
+let chargeRoute: typeof import("@/app/api/payments/charge-saved-method/route");
+let confirmRoute: typeof import("@/app/api/admin/bookings/[id]/confirm-pending-guests/route");
+let guestsRoute: typeof import("@/app/api/bookings/[id]/guests/route");
+let reviewRoute: typeof import("@/app/api/admin/bookings/[id]/review/route");
+let queueRoute: typeof import("@/app/api/admin/booking-reviews/route");
+let role: SuiteEnvironmentRoleDeclaration | undefined;
+let restoreBudget: (() => void) | undefined;
+let priorModules: { xeroIntegration: boolean; internetBankingPayments: boolean } | null | undefined;
+
+type FakeIntent = {
+  id: string; object: "payment_intent"; amount: number; currency: string; status: Stripe.PaymentIntent.Status;
+  client_secret: string; payment_method: string | null; metadata: Record<string, string>; latest_charge: string | null;
+};
+
+/** Stripe, in memory. */
+const stripe = { intents: new Map<string, FakeIntent>(), refunds: [] as Array<{ paymentIntentId: string; amountCents?: number }>, charges: 0, events: 0 };
+
+function installStripe(): void {
+  stripe.intents.clear();
+  stripe.refunds = [];
+  stripe.charges = 0;
+  const known = (id: string) => {
+    const intent = stripe.intents.get(id);
+    if (!intent) throw new Error(`fake Stripe: no such intent ${id}`);
+    return intent;
+  };
+  stripeRaceHooks.customer = async () => ({ id: `cus_${PREFIX}`, object: "customer", metadata: {} });
+  stripeRaceHooks.create = async (args) => {
+    const id = `pi_${PREFIX}_${randomUUID().replaceAll("-", "")}`;
+    stripe.intents.set(id, {
+      id, object: "payment_intent", amount: args.amountCents, currency: chargeCurrency.stripeChargeCurrency(args.format),
+      status: "requires_payment_method", client_secret: `${id}_secret`, payment_method: null, metadata: args.metadata ?? {}, latest_charge: null,
+    });
+    return { ...known(id) };
+  };
+  stripeRaceHooks.get = async (id) => ({ ...known(id) });
+  stripeRaceHooks.cancel = async (id) => {
+    const intent = known(id);
+    if (intent.status === "succeeded" || intent.status === "canceled") return { paymentIntent: { ...intent }, canceled: false };
+    intent.status = "canceled";
+    return { paymentIntent: { ...intent }, canceled: true };
+  };
+  stripeRaceHooks.charge = async () => {
+    stripe.charges += 1;
+    throw new Error("fake Stripe: no saved card is charged in this suite");
+  };
+  stripeRaceHooks.refund = async (args) => {
+    stripe.refunds.push({ paymentIntentId: args.paymentIntentId, amountCents: args.amountCents });
+    return {
+      id: `re_${PREFIX}_${stripe.refunds.length}_${args.paymentIntentId}`, object: "refund", amount: args.amountCents, currency: "nzd", status: "succeeded",
+      reason: "requested_by_customer", created: Date.UTC(2026, 6, 1) / 1000, charge: `ch_${args.paymentIntentId}`,
+      payment_intent: args.paymentIntentId, metadata: args.metadata ?? {},
+    };
+  };
+}
+
+async function clean(): Promise<void> {
+  const bookings = await prisma.booking.findMany({ where: { lodgeId: LODGE }, select: { id: true } });
+  const ids = bookings.map((row) => row.id);
+  const bookingId = { in: ids };
+  const people = await prisma.member.findMany({ where: { email: { startsWith: PREFIX } }, select: { id: true } });
+  const memberId = { in: people.map((row) => row.id) };
+  const payments = await prisma.payment.findMany({ where: { bookingId }, select: { id: true } });
+  const paymentId = { in: payments.map((row) => row.id) };
+  const modifications = await prisma.bookingModification.findMany({ where: { bookingId }, select: { id: true } });
+  const localId = { in: [...ids, ...payments.map((row) => row.id), ...modifications.map((row) => row.id)] };
+  await prisma.xeroSyncOperation.deleteMany({ where: { localId } });
+  await prisma.xeroObjectLink.deleteMany({ where: { localId } });
+  await prisma.auditLog.deleteMany({ where: { OR: [{ targetId: bookingId }, { memberId }, { actorMemberId: memberId }, { subjectMemberId: memberId }] } });
+  await prisma.processedWebhookEvent.deleteMany({ where: { eventId: { startsWith: `evt_${PREFIX}_` } } });
+  await prisma.webhookLog.deleteMany({ where: { eventId: { startsWith: `evt_${PREFIX}_` } } });
+  await prisma.alertCooldown.deleteMany({ where: { OR: ids.map((id) => ({ key: { contains: id } })) } });
+  await prisma.owedNotice.deleteMany({ where: { subjectId: bookingId } });
+  await prisma.emailLog.deleteMany({ where: { OR: [{ bookingId }, { to: { startsWith: PREFIX } }] } });
+  await prisma.paymentLink.deleteMany({ where: { bookingId } });
+  await releaseBookingFinancialHistoryForTeardown(prisma, ids);
+  await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId } });
+  await prisma.manualRefundTask.deleteMany({ where: { bookingId } });
+  await prisma.bookingEvent.deleteMany({ where: { bookingId } });
+  await prisma.hostingCoverageReevaluation.deleteMany({ where: { memberId } });
+  await prisma.hostingCoverageIncident.deleteMany({ where: { bookingId } });
+  await prisma.bookingModification.deleteMany({ where: { bookingId } });
+  await prisma.memberCredit.deleteMany({ where: { memberId } });
+  await prisma.bedAllocation.deleteMany({ where: { bookingId } });
+  await prisma.paymentRefund.deleteMany({ where: { paymentId } });
+  await prisma.payment.updateMany({ where: { bookingId }, data: { settledByTransactionId: null } });
+  await prisma.paymentTransaction.deleteMany({ where: { paymentId } });
+  await prisma.payment.deleteMany({ where: { bookingId } });
+  await prisma.bookingGuestNightAdjustment.deleteMany({ where: { bookingId } });
+  await prisma.bookingGuest.deleteMany({ where: { bookingId } });
+  await prisma.booking.deleteMany({ where: { id: bookingId } });
+  await prisma.member.deleteMany({ where: { id: memberId, NOT: { id: OFFICER } } });
+}
+
+/** This lodge's non-member hold, and the share of a late cancellation it gives back. */
+async function setHold(hold: Hold): Promise<void> {
+  const data = { nonMemberHoldEnabled: hold.enabled, nonMemberHoldDays: hold.days ?? 7 };
+  await prisma.bookingPeriod.upsert({
+    where: { id: PERIOD },
+    create: { id: PERIOD, name: "Parked review proof", startDate: day("2026-06-01"), endDate: day("2026-10-31"), cancellationRules: [], lodgeId: LODGE, ...data },
+    update: data,
+  });
+}
+
+type Seed = { status?: BookingStatus; party?: Array<"ADULT" | "YOUTH">; data?: Partial<Prisma.BookingUncheckedCreateInput> };
+
+/** A member's booking for non-members only, $150 each for the three nights, nothing paid. */
+async function seed([checkIn, checkOut]: Stay, { status: at = "PENDING", party = ["ADULT", "YOUTH"], data = {} }: Seed = {}) {
+  const owner = await prisma.member.create({ data: {
+    email: `${PREFIX}${randomUUID()}@example.invalid`, passwordHash: "not-a-password", firstName: "Parked", lastName: "Owner", ageTier: "ADULT", role: Role.USER, canLogin: true,
+  } });
+  await prisma.memberAccessRole.create({ data: { memberId: owner.id, role: "USER" } });
+  const nights = [0, 1, 2].map((night) => new Date(day(checkIn).getTime() + night * 86_400_000));
+  const booking = await prisma.booking.create({
+    data: {
+      memberId: owner.id, lodgeId: LODGE, checkIn: day(checkIn), checkOut: day(checkOut), status: at, hasNonMembers: true,
+      nonMemberHoldUntil: at === "PENDING" ? day("2026-08-25") : null,
+      totalPriceCents: GUEST_CENTS * party.length, finalPriceCents: GUEST_CENTS * party.length, ...data,
+      guests: { create: party.map((ageTier, index) => ({
+        firstName: ageTier === "ADULT" ? "Grown" : "Young", lastName: `Guest${index}`, ageTier, isMember: false,
+        stayStart: day(checkIn), stayEnd: day(checkOut), priceCents: GUEST_CENTS,
+        nights: { create: nights.map((stayDate) => ({ stayDate, priceCents: GUEST_CENTS / 3, priceSource: "SOLD" as const })) },
+      })) },
+    },
+    include: { guests: true },
+  });
+  return { ...booking, ownerId: owner.id };
+}
+type Seeded = Awaited<ReturnType<typeof seed>>;
+
+const asOwner = (booking: Seeded) => { raceSession.current = { user: { id: booking.ownerId, role: "USER", accessRoles: [{ role: "USER" }], canLogin: true } }; };
+const asOfficer = () => { raceSession.current = { user: { id: OFFICER, role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } }; };
+
+const send = (method: string, body: unknown) =>
+  new NextRequest("http://localhost/api", { method, headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.76" }, body: JSON.stringify(body) });
+const params = (booking: Seeded) => ({ params: Promise.resolve({ id: booking.id }) });
+const answer = async (response: Response) => ({ http: response.status, body: (await response.json()) as Record<string, unknown> });
+
+const edit = (booking: Seeded, input: BatchModifyInput) =>
+  batches.modifyBookingBatch({
+    bookingId: booking.id, actor: { id: booking.ownerId, role: Role.USER }, ipAddress: "127.0.0.1",
+    input: { memberReviewJustification: "Their parents are next door.", ...input },
+    todayAtClub: clubTime.requireCalendarDate("2026-07-01"), format: CLUB_FORMAT_TEST,
+  });
+/** The member takes the only adult off: the price halves and an officer must look. */
+const removeAdult = (booking: Seeded) =>
+  edit(booking, { removeGuestIds: booking.guests.filter((guest) => guest.ageTier === "ADULT").map((guest) => guest.id) });
+/** The member corrects a spelling on a party with no adult: same price, and an officer must look. */
+const correctName = (booking: Seeded) =>
+  edit(booking, { guestUpdates: [{ guestId: booking.guests[0]!.id, firstName: "Yung", lastName: "Guest0" }] });
+
+const pay = async (booking: Seeded) => { asOwner(booking); return answer(await payRoute.POST(send("POST", { bookingId: booking.id }))); };
+async function payByLink(booking: Seeded) {
+  const { token, tokenHash } = tokens.issueActionToken();
+  await prisma.paymentLink.create({ data: { bookingId: booking.id, tokenHash, expiresAt: day("2027-01-01") } });
+  return answer(await linkRoute.POST(send("POST", {}), { params: Promise.resolve({ token }) }));
+}
+async function decide(booking: Seeded, decision: "APPROVED" | "REJECTED", notifyMember = false) {
+  asOfficer();
+  return answer(await reviewRoute.PATCH(send("PATCH", { status: decision, adminNotes: "Looked at it.", notifyMember }), params(booking)));
+}
+
+/** The card payment for the booking's price goes through at Stripe; nothing has told the app. */
+async function mintAndCapture(booking: Seeded): Promise<string> {
+  const minted = await pay(booking);
+  expect(minted.http, JSON.stringify(minted.body)).toBe(200);
+  return minted.body.paymentIntentId as string;
+}
+function capture(intentId: string): void {
+  Object.assign(stripe.intents.get(intentId)!, { status: "succeeded", payment_method: `pm_${PREFIX}`, latest_charge: `ch_${intentId}` });
+}
+/** Stripe's `payment_intent.succeeded`, through the real webhook processor. */
+async function deliverSucceeded(intentId: string) {
+  stripe.events += 1;
+  return webhook.processStripeWebhookEvent({
+    id: `evt_${PREFIX}_${stripe.events}`, object: "event", type: "payment_intent.succeeded", request: null,
+    data: { object: { ...stripe.intents.get(intentId)! } },
+  } as unknown as Stripe.Event);
+}
+/** The recovery worker, until none of the booking's rows is left to run. */
+async function drainRecovery(booking: Seeded): Promise<void> {
+  for (let pass = 0; pass < 6; pass += 1) {
+    const open = await prisma.paymentRecoveryOperation.findMany({
+      where: { bookingId: booking.id, status: { in: [PaymentRecoveryOperationStatus.PENDING, PaymentRecoveryOperationStatus.FAILED] } }, select: { id: true },
+    });
+    if (open.length === 0) return;
+    for (const row of open) await recovery.runPaymentRecoveryOperationNow(row.id, CLUB_FORMAT_TEST);
+  }
+  throw new Error("recovery did not settle in six passes");
+}
+
+const read = (booking: Seeded) => prisma.booking.findUniqueOrThrow({ where: { id: booking.id }, include: { payment: { include: { transactions: true } } } });
+const holdsBeds = async (booking: Seeded) =>
+  (await prisma.booking.count({ where: { AND: [{ id: booking.id }, status.capacityHoldingBookingFilter()] } })) === 1;
+const credits = (booking: Seeded) =>
+  prisma.memberCredit.findMany({ where: { memberId: booking.ownerId }, select: { amountCents: true, type: true }, orderBy: { amountCents: "asc" } });
+/** Everything a second delivery of one capture must not repeat. */
+async function sideEffects(booking: Seeded) {
+  const row = await read(booking);
+  return {
+    captures: row.payment!.transactions.filter((transaction) => transaction.status === "SUCCEEDED").map((transaction) => transaction.amountCents),
+    refunds: stripe.refunds.length,
+    invoices: await prisma.xeroSyncOperation.count({ where: { localId: { in: [booking.id, row.payment!.id] } } }),
+    emails: (await prisma.emailLog.findMany({ where: { bookingId: booking.id }, select: { templateName: true } })).map((email) => email.templateName).sort(),
+  };
+}
+
+async function expectParked(booking: Seeded): Promise<void> {
+  expect(await read(booking)).toMatchObject({ status: "AWAITING_REVIEW", requiresAdminReview: true, adminReviewStatus: "PENDING" });
+  expect(await holdsBeds(booking)).toBe(true);
+}
+/** Paid by card, its beds held, and an officer still to look. */
+async function expectPaidUnderReview(booking: Seeded, cents: number): Promise<void> {
+  expect(await read(booking)).toMatchObject({ status: "PAID", requiresAdminReview: true, adminReviewStatus: "PENDING", payment: { status: "SUCCEEDED", amountCents: cents } });
+  expect(await holdsBeds(booking)).toBe(true);
+}
+
+/** The officer's Approvals, Pending list. */
+async function pendingApprovals(): Promise<string[]> {
+  asOfficer();
+  const listed = await answer(await queueRoute.GET(new NextRequest("http://localhost/api/admin/booking-reviews?status=PENDING&pageSize=100")));
+  expect(listed.http, JSON.stringify(listed.body)).toBe(200);
+  return (JSON.stringify(listed.body).match(/"id":"([^"]+)"/g) ?? []).map((id) => id.slice(6, -1));
+}
+
+(RUN ? describe : describe.skip)("ALP-1276 a booking an edit parks for review waits for the officer, real PostgreSQL", { timeout: 60_000 }, () => {
+  beforeAll(async () => {
+    assertSafeRaceDbUrl(RACE_DB_URL, "ALP-1276 parked review edit");
+    process.env.DATABASE_URL = RACE_DB_URL;
+    const { declareEnvironmentRoleForSuite } = await import("./helpers/environment-role");
+    role = declareEnvironmentRoleForSuite("non-production");
+    ({ prisma } = await import("@/lib/prisma"));
+    batches = await import("@/lib/booking-batch-modification-service");
+    dates = await import("@/lib/booking-date-modification-service");
+    status = await import("@/lib/booking-status");
+    tokens = await import("@/lib/action-tokens");
+    clubTime = await import("@/lib/club-time");
+    webhook = await import("@/lib/stripe-webhook-service");
+    recovery = await import("@/lib/payment-recovery");
+    groupChildren = await import("@/lib/group-settlement-children");
+    chargeCurrency = await import("@/lib/stripe-charge-currency");
+    cron = await import("@/lib/cron-confirm-pending");
+    payRoute = await import("@/app/api/payments/create-payment-intent/route");
+    linkRoute = await import("@/app/api/pay/[token]/payment-intent/route");
+    switchRoute = await import("@/app/api/payments/switch-to-internet-banking/route");
+    chargeRoute = await import("@/app/api/payments/charge-saved-method/route");
+    confirmRoute = await import("@/app/api/admin/bookings/[id]/confirm-pending-guests/route");
+    guestsRoute = await import("@/app/api/bookings/[id]/guests/route");
+    reviewRoute = await import("@/app/api/admin/bookings/[id]/review/route");
+    queueRoute = await import("@/app/api/admin/booking-reviews/route");
+    await clean();
+    await prisma.member.upsert({ where: { id: OFFICER }, create: {
+      id: OFFICER, email: `${OFFICER}@example.invalid`, passwordHash: "not-a-password", firstName: "Review", lastName: "Officer", ageTier: "ADULT", role: Role.ADMIN, canLogin: true,
+    }, update: {} });
+    await prisma.memberAccessRole.upsert({ where: { memberId_role: { memberId: OFFICER, role: "ADMIN" } }, create: { memberId: OFFICER, role: "ADMIN" }, update: {} });
+    await prisma.lodge.upsert({ where: { id: LODGE }, create: { id: LODGE, name: "Parked review proof", slug: LODGE }, update: { active: true } });
+    await prisma.lodgeSettings.upsert({ where: { id: LODGE }, create: { id: LODGE, lodgeId: LODGE, capacity: 4 }, update: { capacity: 4 } });
+    await prisma.membershipTypeSeasonRate.deleteMany({ where: { seasonId: SEASON } });
+    await prisma.season.deleteMany({ where: { id: SEASON } });
+    const types = await prisma.membershipType.findMany({ select: { id: true } });
+    await prisma.season.create({ data: {
+      id: SEASON, lodgeId: LODGE, name: "Parked review proof", type: "WINTER", startDate: day("2026-06-01"), endDate: day("2026-10-31"), active: true,
+      membershipTypeRates: { create: types.map(({ id }) => ({ membershipTypeId: id, ageTier: null, pricePerNightCents: GUEST_CENTS / 3 })) },
+    } });
+    priorModules = await prisma.clubModuleSettings.findUnique({ where: { id: "default" }, select: { xeroIntegration: true, internetBankingPayments: true } });
+    const modules = { xeroIntegration: true, internetBankingPayments: true };
+    await prisma.clubModuleSettings.upsert({ where: { id: "default" }, create: { id: "default", ...modules }, update: modules, select: { id: true } });
+  }, 120_000);
+
+  beforeEach(async () => {
+    sendMail.mockReset();
+    sendMail.mockResolvedValue({ messageId: `${PREFIX}-message` });
+    installStripe();
+    await clean();
+    await setHold({ enabled: false });
+  });
+
+  afterEach(() => {
+    restoreBudget?.();
+    restoreBudget = undefined;
+    resetStripeRaceHooks();
+    raceSession.current = null;
+  });
+
+  afterAll(async () => {
+    try {
+      if (!prisma) return;
+      await clean();
+      if (priorModules) await prisma.clubModuleSettings.update({ where: { id: "default" }, data: priorModules, select: { id: true } });
+      else if (priorModules === null) await prisma.clubModuleSettings.deleteMany({ where: { id: "default" } });
+      await prisma.membershipTypeSeasonRate.deleteMany({ where: { seasonId: SEASON } });
+      await prisma.season.deleteMany({ where: { id: SEASON } });
+      await prisma.bookingPeriod.deleteMany({ where: { id: PERIOD } });
+      await prisma.lodgeSettings.deleteMany({ where: { id: LODGE } });
+      await prisma.lodge.deleteMany({ where: { id: LODGE } });
+      await prisma.memberAccessRole.deleteMany({ where: { memberId: OFFICER } });
+      await prisma.member.deleteMany({ where: { id: OFFICER } });
+    } finally {
+      role?.restore();
+    }
+  });
+
+  describe("an edit that needs an officer parks the booking until they decide", () => {
+    it.each(HOLDS)("%s: beds kept, no payment offered, then approved and payable", async (_name, hold, stay) => {
+      await setHold(hold);
+      const booking = await seed(stay);
+      await removeAdult(booking);
+      await expectParked(booking);
+      expect((await pay(booking)).http).toBe(400);
+      expect((await payByLink(booking)).http).toBe(410);
+      expect(stripe.intents.size).toBe(0);
+
+      expect((await decide(booking, "APPROVED")).http).toBe(200);
+      expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED" });
+      expect(await pay(booking)).toMatchObject({ http: 200, body: { chargedAmountCents: GUEST_CENTS } });
+    });
+
+    it.each(HOLDS)("%s: declined, it is cancelled and its beds go back", async (_name, hold, stay) => {
+      await setHold(hold);
+      const booking = await seed(stay);
+      await removeAdult(booking);
+      expect((await decide(booking, "REJECTED")).http).toBe(200);
+      expect(await read(booking)).toMatchObject({ status: "CANCELLED", adminReviewStatus: "REJECTED" });
+      expect(await holdsBeds(booking)).toBe(false);
+    });
+
+    it("neither spends nor returns credit that covers the new price", async () => {
+      const booking = await seed(SEPTEMBER);
+      await prisma.memberCredit.createMany({ data: [
+        { memberId: booking.ownerId, amountCents: 30_000, type: "ADMIN_ADJUSTMENT", description: "Credit for the proof" },
+        { memberId: booking.ownerId, amountCents: -20_000, type: "BOOKING_APPLIED", description: "Applied for the proof", appliedToBookingId: booking.id },
+      ] });
+      const before = await credits(booking);
+      await removeAdult(booking);
+      await expectParked(booking);
+      expect(await credits(booking)).toEqual(before);
+    });
+  });
+
+  describe("a card payment already taken when the booking was parked", () => {
+    /** Two under-18s, waiting for a payment the member has started. */
+    const awaitingPayment = () => seed(SEPTEMBER, { status: "PAYMENT_PENDING", party: ["YOUTH", "YOUTH"] });
+
+    it("settles once at the same price, and an officer's approval asks for nothing more", async () => {
+      const booking = await awaitingPayment();
+      const intent = await mintAndCapture(booking);
+      await correctName(booking);
+      await expectParked(booking);
+      capture(intent);
+
+      await deliverSucceeded(intent);
+      await expectPaidUnderReview(booking, PARTY_CENTS);
+      const settled = await sideEffects(booking);
+      expect(settled).toMatchObject({ captures: [PARTY_CENTS], refunds: 0 });
+      expect(settled.emails.filter((email) => email === "booking-confirmed")).toHaveLength(1);
+
+      await deliverSucceeded(intent);
+      await expectPaidUnderReview(booking, PARTY_CENTS);
+      expect(await sideEffects(booking)).toEqual(settled);
+
+      expect(await pendingApprovals()).toContain(booking.id);
+      sendMail.mockClear();
+      expect(await decide(booking, "APPROVED", true)).toMatchObject({ http: 200, body: { approvalEmail: "sent" } });
+      expect(await read(booking)).toMatchObject({ status: "PAID", adminReviewStatus: "APPROVED" });
+      const [approval] = sendMail.mock.calls.map(([mail]) => mail.html as string);
+      expect(approval).toContain(`/bookings/${booking.id}`);
+      expect(approval).not.toMatch(/\/pay\/|pay now|complete (the |your )?payment/i);
+    });
+
+    it("goes back to the member at the old price, and the booking stays parked", async () => {
+      const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING" });
+      const intent = await mintAndCapture(booking);
+      // Stripe is down for the edit's own cancel, so the open tab can still pay.
+      const cancel = stripeRaceHooks.cancel;
+      stripeRaceHooks.cancel = async () => { throw new Error("fake Stripe: connection reset"); };
+      await removeAdult(booking);
+      stripeRaceHooks.cancel = cancel;
+      capture(intent);
+
+      await deliverSucceeded(intent);
+      await prisma.paymentRecoveryOperation.updateMany({ where: { bookingId: booking.id }, data: { nextRetryAt: day("2026-06-30") } });
+      await drainRecovery(booking);
+      expect(stripe.refunds).toEqual([{ paymentIntentId: intent, amountCents: PARTY_CENTS }]);
+      await expectParked(booking);
+    });
+
+    /** Holds the global lock while two doors queue behind it, in this order. */
+    async function inOrder(first: () => Promise<unknown>, second: () => Promise<unknown>) {
+      restoreBudget = raiseRaceTransactionBudget(prisma);
+      const running: Array<Promise<unknown>> = [];
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        const pid = await backendPid(tx);
+        running.push(first());
+        const [ahead] = await untilBlockedChain(prisma, pid);
+        running.push(second());
+        await untilBlockedBy(prisma, [pid, ahead!], 2);
+      });
+      return Promise.all(running);
+    }
+
+    it("is recorded when the park commits first and the payment settles behind it", async () => {
+      const booking = await awaitingPayment();
+      const intent = await mintAndCapture(booking);
+      capture(intent);
+      await inOrder(() => correctName(booking), () => deliverSucceeded(intent));
+      await expectPaidUnderReview(booking, PARTY_CENTS);
+      expect(await sideEffects(booking)).toMatchObject({ captures: [PARTY_CENTS], refunds: 0 });
+    });
+
+    it("keeps the booking paid when it settles first and the edit lands behind it", async () => {
+      const booking = await awaitingPayment();
+      const intent = await mintAndCapture(booking);
+      capture(intent);
+      await inOrder(() => deliverSucceeded(intent), () => correctName(booking));
+      await expectPaidUnderReview(booking, PARTY_CENTS);
+      expect(await sideEffects(booking)).toMatchObject({ captures: [PARTY_CENTS], refunds: 0 });
+    });
+  });
+
+  describe("an old booking left payable with its review still open", () => {
+    const UNREVIEWED = { requiresAdminReview: true, adminReviewStatus: "PENDING" } as const;
+    const REFUSED = { http: 409, body: { error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } };
+    const SAVED_CARD = { status: "PENDING", stripeCustomerId: `cus_${PREFIX}`, stripePaymentMethodId: `pm_${PREFIX}`, stripeSetupIntentId: `seti_${PREFIX}` } as const;
+    const unreviewed = (stay = SEPTEMBER, seeded: Seed = {}) =>
+      seed(stay, { status: "PAYMENT_PENDING", party: ["YOUTH", "YOUTH"], ...seeded, data: { ...UNREVIEWED, ...seeded.data } });
+
+    it("is refused at the pay step, the payment link and the bank transfer switch", async () => {
+      const booking = await unreviewed();
+      expect(await pay(booking)).toMatchObject(REFUSED);
+      expect(await payByLink(booking)).toMatchObject(REFUSED);
+      asOwner(booking);
+      expect(await answer(await switchRoute.POST(send("POST", { bookingId: booking.id })))).toMatchObject(REFUSED);
+      expect(stripe.intents.size).toBe(0);
+      expect(await prisma.payment.count({ where: { bookingId: booking.id } })).toBe(0);
+      expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING" });
+    });
+
+    it("is refused before stored credit is spent", async () => {
+      const booking = await unreviewed(SEPTEMBER, { data: { creditElectionCents: PARTY_CENTS } });
+      await prisma.memberCredit.create({ data: { memberId: booking.ownerId, amountCents: PARTY_CENTS, type: "ADMIN_ADJUSTMENT", description: "Credit for the proof" } });
+      const before = await credits(booking);
+      expect(await pay(booking)).toMatchObject(REFUSED);
+      expect(await credits(booking)).toEqual(before);
+      expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING", creditElectionCents: PARTY_CENTS });
+    });
+
+    it("is refused at every saved-card door, and no card is charged", async () => {
+      const booking = await unreviewed(THIS_WEEK, { status: "PENDING", data: { nonMemberHoldUntil: day("2026-06-30") } });
+      await prisma.payment.create({ data: { bookingId: booking.id, amountCents: PARTY_CENTS, ...SAVED_CARD } });
+      asOfficer();
+      expect(await answer(await chargeRoute.POST(send("POST", { bookingId: booking.id })))).toMatchObject(REFUSED);
+      expect(await answer(await confirmRoute.POST(send("POST", {}), params(booking)))).toMatchObject(REFUSED);
+      await cron.confirmPendingBookings();
+      expect(await read(booking)).toMatchObject({ status: "PENDING", ...UNREVIEWED });
+      expect(stripe.charges).toBe(0);
+    });
+
+    it("is refused when there is nothing to charge, or no card to charge it to", async () => {
+      const free = await unreviewed(SEPTEMBER, { status: "PENDING", data: { totalPriceCents: 0, finalPriceCents: 0 } });
+      const cardless = await unreviewed(SEPTEMBER, { status: "PENDING" });
+      asOfficer();
+      expect(await answer(await confirmRoute.POST(send("POST", {}), params(free)))).toMatchObject(REFUSED);
+      expect(await answer(await confirmRoute.POST(send("POST", {}), params(cardless)))).toMatchObject(REFUSED);
+      expect(await read(free)).toMatchObject({ status: "PENDING" });
+      expect(await read(cardless)).toMatchObject({ status: "PENDING" });
+    });
+
+    it("is left out of the group its organiser pays for, and a confirmed joiner is not", async () => {
+      const organiser = await seed(SEPTEMBER, { status: "PAID", party: ["ADULT"] });
+      const joined = { organiserSettled: true, parentBookingId: organiser.id };
+      const waiting = await unreviewed(SEPTEMBER, { party: ["YOUTH"], data: joined });
+      const approved = await unreviewed(SEPTEMBER, { party: ["YOUTH"], data: { ...joined, adminReviewStatus: "APPROVED" } });
+      const confirmed = await unreviewed(SEPTEMBER, { party: ["YOUTH"], status: "CONFIRMED", data: joined });
+      const settleable = (await groupChildren.loadSettleableChildren(organiser.id)).map((child) => child.id);
+      expect(settleable.sort()).toEqual([approved.id, confirmed.id].sort());
+      expect(settleable).not.toContain(waiting.id);
+    });
+
+    it("still records a payment the member had already made", async () => {
+      const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING", party: ["YOUTH", "YOUTH"] });
+      const intent = await mintAndCapture(booking);
+      await prisma.booking.update({ where: { id: booking.id }, data: UNREVIEWED });
+      stripe.intents.get(intent)!.status = "processing";
+      const processing = { http: 409, body: { code: "PAYMENT_PROCESSING" } };
+      expect(await pay(booking)).toMatchObject(processing);
+      expect(await payByLink(booking)).toMatchObject(processing);
+      capture(intent);
+      expect(await pay(booking)).toMatchObject({ http: 200, body: { alreadyPaid: true } });
+      await expectPaidUnderReview(booking, PARTY_CENTS);
+    });
+  });
+
+  describe("the other edit doors leave a parked booking as it is", () => {
+    it.each(HOLDS)("a date change and an added guest, %s", async (_name, hold, stay) => {
+      await setHold(hold);
+      const booking = await seed(stay);
+      await removeAdult(booking);
+      const parked = await read(booking);
+      await expect(dates.modifyBookingDates({
+        bookingId: booking.id, actor: { id: booking.ownerId, role: Role.USER }, ipAddress: "127.0.0.1",
+        input: { checkIn: stay[0], checkOut: new Date(day(stay[1]).getTime() + 86_400_000).toISOString().slice(0, 10) },
+      })).rejects.toMatchObject({ status: 400 });
+      asOwner(booking);
+      const added = await guestsRoute.POST(send("POST", { guests: [{ firstName: "Late", lastName: "Adult", ageTier: "ADULT", isMember: false }] }), params(booking));
+      expect(added.status).toBe(400);
+      expect(await read(booking)).toEqual(parked);
+      expect(await holdsBeds(booking)).toBe(true);
+    });
+  });
+});

@@ -35,6 +35,7 @@ import {
 } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { prisma } from "@/lib/prisma";
 import { clubToday, dateOnlyInstantOf, type CalendarDate } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
@@ -851,7 +852,8 @@ async function commitChildrenToConfirmed(
         !fresh ||
         !SETTLEABLE_CHILD_STATUSES.includes(
           fresh.status as (typeof SETTLEABLE_CHILD_STATUSES)[number]
-        )
+        ) ||
+        openReviewBlocksNewPayment(fresh)
       ) {
         continue;
       }

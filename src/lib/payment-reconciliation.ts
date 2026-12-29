@@ -126,6 +126,17 @@ const PAYABLE_SUCCESS_STATUS_LIST = [
 
 const PAYABLE_SUCCESS_STATUSES = new Set<string>(PAYABLE_SUCCESS_STATUS_LIST);
 
+/**
+ * ALP-1276 (`INV-MOD-013`): the statuses a card payment already taken may settle
+ * from. An edit can park the booking for an officer while the member is paying;
+ * that payment is recorded, and the review stays open for the officer. An
+ * officer's own "record as paid" keeps the shorter list.
+ */
+const CARD_CAPTURE_SETTLEABLE_STATUS_LIST = [
+  ...PAYABLE_SUCCESS_STATUS_LIST,
+  BookingStatus.AWAITING_REVIEW,
+] as const;
+
 // #2397: the payment statuses a manual settlement may settle FROM, and the
 // refusal for everything else, live in the leaf `booking-payment-state` module
 // so the read-time refusal below, the fenced write's WHERE and the admin page's
@@ -881,7 +892,9 @@ async function settleBookingPaymentInTransaction(
       return { outcome: "superseded_capture" as const, booking, paymentId: payment.id, bumpedBookingIds: [] as string[] };
     }
 
-    if (!PAYABLE_SUCCESS_STATUSES.has(booking.status)) {
+    const settleableStatuses: readonly BookingStatus[] =
+      settlement.kind === "stripe" ? CARD_CAPTURE_SETTLEABLE_STATUS_LIST : PAYABLE_SUCCESS_STATUS_LIST;
+    if (!settleableStatuses.includes(booking.status)) {
       throw new Error(`Booking is not payable from status ${booking.status}`);
     }
 
@@ -969,7 +982,7 @@ async function settleBookingPaymentInTransaction(
       // happen" — but guarding the write means a concurrent status transition
       // that somehow slipped the lock can never be clobbered back to CANCELLED.
       const voided = await tx.booking.updateMany({
-        where: { id: booking.id, status: { in: [...PAYABLE_SUCCESS_STATUS_LIST] } },
+        where: { id: booking.id, status: { in: [...settleableStatuses] } },
         data: {
           status: BookingStatus.CANCELLED,
           draftExpiresAt: null,
@@ -1162,7 +1175,7 @@ async function settleBookingPaymentInTransaction(
     // (the re-read above already gated on this), but the guard means a cancel
     // that somehow raced past the lock cannot be resurrected to PAID.
     const claimed = await tx.booking.updateMany({
-      where: { id: booking.id, status: { in: [...PAYABLE_SUCCESS_STATUS_LIST] } },
+      where: { id: booking.id, status: { in: [...settleableStatuses] } },
       data: { status: BookingStatus.PAID, draftExpiresAt: null, savedCardClaimAt: null },
     });
     if (claimed.count === 0) {

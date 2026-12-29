@@ -2,6 +2,7 @@ import {
   CHANGE_REQUEST_UNNAMED_SUMMARY,
   linkedGuestChangeRequestSummary,
 } from "@/lib/booking-change-request-guest-view";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import type { BookingDetailViewer } from "./booking-detail-viewer";
 import type { BookingDetailRecord } from "./load-booking-detail";
 
@@ -26,6 +27,8 @@ export interface BookingReviewNoticesData
     | "adminReviewNotes"
     | "memberReviewJustification"
   > {
+  /** ALP-1276: an officer must decide before it can be paid, parked or not. */
+  paymentWaitsForReview: boolean;
   changeRequests: BookingChangeRequestNotice[];
 }
 
@@ -55,6 +58,8 @@ export function bookingReviewNoticesFor(
     adminReviewReason: booking.adminReviewReason,
     adminReviewNotes: readsAll ? booking.adminReviewNotes : null,
     memberReviewJustification: readsAll ? booking.memberReviewJustification : null,
+    paymentWaitsForReview:
+      booking.status === "AWAITING_REVIEW" || openReviewBlocksNewPayment(booking),
     changeRequests: booking.changeRequests.map((request) => ({
       id: request.id,
       status: request.status,

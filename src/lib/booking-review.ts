@@ -131,6 +131,41 @@ export function checkinNotBlockedByPendingReviewFilter(): Prisma.BookingWhereInp
   };
 }
 
+/** The unpaid statuses a review keeps from being paid: CONFIRMED and paid bookings never are (#1100). */
+const REVIEW_BLOCKED_PAYMENT_STATUSES: readonly BookingStatus[] = [
+  BookingStatus.DRAFT,
+  BookingStatus.PENDING,
+  BookingStatus.PAYMENT_PENDING,
+];
+
+/**
+ * ALP-1276 (`INV-MOD-013`): must an officer decide this booking's review before
+ * any NEW money is taken for it? A booking under review is parked in
+ * AWAITING_REVIEW, which no pay door accepts, so this catches one left payable
+ * with its review still open. Every pay door asks it. Only an explicit approval
+ * clears it. A payment already captured is still recorded: no settle asks this.
+ */
+export function openReviewBlocksNewPayment(
+  booking: Pick<ReviewGate, "requiresAdminReview" | "adminReviewStatus"> & { status: string },
+): boolean {
+  return (
+    booking.requiresAdminReview &&
+    booking.adminReviewStatus !== AdminReviewStatus.APPROVED &&
+    REVIEW_BLOCKED_PAYMENT_STATUSES.some((status) => status === booking.status)
+  );
+}
+
+/** The bookings `openReviewBlocksNewPayment` does not block, as a query. */
+export function openReviewDoesNotBlockNewPaymentFilter(): Prisma.BookingWhereInput {
+  return {
+    OR: [
+      { status: { notIn: [...REVIEW_BLOCKED_PAYMENT_STATUSES] } },
+      { requiresAdminReview: false },
+      { adminReviewStatus: AdminReviewStatus.APPROVED },
+    ],
+  };
+}
+
 /**
  * Should an admin alert fire because an edit NEWLY dropped a capacity-holding
  * (paid) booking into the minors-only blocked state (#1372)? True only when:

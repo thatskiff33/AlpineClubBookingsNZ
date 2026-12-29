@@ -9,6 +9,8 @@ import {
 import { bookingOwner } from "@/lib/booking-owner";
 import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import { getDefaultLodgeId } from "@/lib/lodges";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
+import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
@@ -178,6 +180,11 @@ export async function POST(request: NextRequest) {
       },
       { status: 400 },
     );
+  }
+
+  // ALP-1276 (`INV-MOD-013`): refused before the card intent is retired.
+  if (openReviewBlocksNewPayment(booking)) {
+    return NextResponse.json({ error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE }, { status: 409 });
   }
 
   // Only an immediately-payable (charge-now) booking can switch; a saved-card

@@ -167,7 +167,9 @@ export async function resolveEditedBookingHold(
       newNonMemberHoldUntil = nonMemberHoldEnd(newCheckIn, holdPolicy.holdDays);
     } else {
       newNonMemberHoldUntil = null;
-      if (booking.status === "PENDING") {
+      // ALP-1276 (`INV-MOD-013`): the status this edit is writing, so a booking
+      // parked for review above stays parked, whatever the hold says.
+      if (newStatus === "PENDING") {
         newStatus = "PAYMENT_PENDING";
       }
     }
