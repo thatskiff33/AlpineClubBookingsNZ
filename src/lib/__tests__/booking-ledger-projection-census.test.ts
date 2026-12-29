@@ -27,7 +27,8 @@ import {
   draftBookingLedgerAcknowledgements,
   summarizeBookingLedgerCensus,
 } from "@/lib/booking-ledger-projection-census-report";
-import { evaluateBookingLedgerPages, parseCancelledEventSnapshot } from "@/lib/booking-ledger-projection-census-store";
+import { evaluateBookingLedgerPages } from "@/lib/booking-ledger-projection-census-store";
+import { parseCancelledEventSnapshot } from "@/lib/cancelled-event-snapshot";
 import { BOOKING_LEDGER_CENSUS_GATE_POLICY, cancelledOwedComponents } from "@/lib/booking-ledger-projection-census-classes";
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
 import { planSettlementLines, type PostedSettlementLine } from "@/lib/booking-ledger-settlement-posting";

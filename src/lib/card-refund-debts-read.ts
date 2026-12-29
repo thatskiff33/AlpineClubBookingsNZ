@@ -4,7 +4,7 @@
  * Both hand it to `refundsBeyondDebtsOn`, under the Payment row's lock, so what holds a row and what releases it are one figure.
  */
 import type { Prisma } from "@prisma/client";
-import { parseCancelledEventSnapshot } from "@/lib/booking-ledger-projection-census-store";
+import { parseCancelledEventSnapshot } from "@/lib/cancelled-event-snapshot";
 import { isSizedOnLedger, reArmWouldSendCents } from "@/lib/card-refund-dead-row";
 import type { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import { LIVE_DASHBOARD_ANSWERS_READ } from "@/lib/card-refund-live-answers";
