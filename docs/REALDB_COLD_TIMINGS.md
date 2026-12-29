@@ -38,6 +38,9 @@ are in [`TESTING.md`](TESTING.md#realdb-timeout-policy). Issue: #5351.
 - **After merging `main` (`05fcbe6395`):** 270 matching files. The new
   `xero-own-money-receipt` passed cold (slowest test 1.8 s against its own
   60 s, `beforeAll` 2.3 s); its row is the table's last.
+- **After ALP-1321 (29 Dec 2026):** `load-volume-seed` no longer waits five
+  minutes for an idle database connection when its seeder ends. The whole file
+  took 27 s in a sandbox, not cold; its two rows below are the older figures.
 
 <!-- realdb-cold-max test-ms=6028 hook-ms=4823 -->
 
