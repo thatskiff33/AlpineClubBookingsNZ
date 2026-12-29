@@ -120,7 +120,9 @@ One place: `getClubTimeZone()` (CT-1, `INV-CONFIG-002`), the persisted
   moves code and does not change which client reads the club's zone, because
   that is an `INV-CONFIG-002` decision and would be its own change, not a
   refactor. Where such a module also runs under a lock, it resolves the zone
-  before the transaction and threads it in as a value; see
+  before the transaction and threads it in as a value; so does the review
+  approval's mint (`payment-link-review-approved.ts`, ALP-1281), reached from the
+  review route only; see
   `docs/CONCURRENCY_AND_LOCKING.md` -> "Which client reads the club's timezone".
 - **Client component** — `useClubTime()`, from `@/components/club-time-provider`.
   The zone is resolved on the server and delivered through a context mounted by

@@ -16,6 +16,7 @@ import type { PrismaClient } from "@prisma/client";
 import { cache } from "react";
 import { isConnectedTenant, readXeroConnection } from "@/lib/xero-connection";
 
+import { answerWithin } from "@/lib/answer-within";
 import type { ClubClock, ClubTimeZone } from "@/lib/club-time";
 import {
   DEFAULT_FINANCIAL_YEAR_END_MONTH,
@@ -86,15 +87,9 @@ export async function clubFinancialYearEndMonthForLayout(
   waitMs: number = LAYOUT_YEAR_END_WAIT_MS,
 ): Promise<number> {
   const live = clubFinancialYearEndMonth();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<typeof TIMED_OUT>((resolve) => {
-    timer = setTimeout(() => resolve(TIMED_OUT), waitMs);
-  });
   try {
-    const month = await Promise.race([live, timeout]);
+    const month = await answerWithin(live, waitMs, (): typeof TIMED_OUT => TIMED_OUT);
     if (month !== TIMED_OUT) return month;
-    // Keep the abandoned read from surfacing as an unhandled rejection.
-    live.catch(() => undefined);
     const fallback = getFinancialYearEndMonth();
     logger.warn(
       { waitMs, fallbackMonth: fallback },
@@ -108,8 +103,6 @@ export async function clubFinancialYearEndMonthForLayout(
       "Financial year-end resolution failed for the admin layout; using this process's last resolved month",
     );
     return fallback;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

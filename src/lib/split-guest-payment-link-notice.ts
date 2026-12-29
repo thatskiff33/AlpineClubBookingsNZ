@@ -91,6 +91,7 @@ import { sendSplitGuestPaymentLinkEmail } from "@/lib/email";
 import { durableEmailLogId } from "@/lib/email/attempt-log";
 import { isToldKeyedEmailState } from "@/lib/email/keyed-email-state";
 import { SPLIT_GUEST_PAYMENT_LINK_TEMPLATE } from "@/lib/email/owed-notice-templates";
+import { isWithheldByNoEmails } from "@/lib/email/send-outcome";
 import logger from "@/lib/logger";
 import { revokePaymentLinkById } from "@/lib/payment-link";
 import {
@@ -245,7 +246,7 @@ async function sendLinkEmail({ booking, link, format }: SplitGuestPaymentLinkSub
     // must not be reported as a retryable delivery failure. The else-branch
     // names NO cause: it said "(suppressed recipient)", false for an
     // environment withhold (#3035).
-    const withheld = emailOutcome.status === "withheld_for_booking" && emailOutcome.reason === "booking_no_emails";
+    const withheld = isWithheldByNoEmails(emailOutcome);
     if (!delivered) {
       logger.warn(
         { bookingId: booking.id, emailStatus: emailOutcome.status, job },
