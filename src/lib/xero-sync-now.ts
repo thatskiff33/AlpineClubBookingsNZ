@@ -14,7 +14,9 @@ import { getXeroApiErrorInfo } from "@/lib/xero-api-errors";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { failIfRecountLeftUnsettled } from "@/lib/xero-inbound/recount-left-unsettled";
 import { invoiceCashReadInPart } from "@/lib/xero-inbound/reconcile-operation";
+import type { RunXeroInboundReconciliationCycleResult } from "@/lib/xero-inbound/types";
 import { runXeroInboundCronCycle } from "@/lib/xero-cron-runner";
+import { SETTLEMENT_MARKER_EVENT_REASONS } from "@/lib/manual-settlement-reversal-event";
 import type { CreditNote, Invoice } from "xero-node";
 import { REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
 import { getRefundContributionCentsFromCreditNoteMetadata } from "@/lib/xero-inbound/amounts";
@@ -41,9 +43,12 @@ export async function requireConnection() {
   }
 }
 
-/** Business fields only: a refreshed cache/link timestamp is not a financial change. */
+/**
+ * Business fields only: a refreshed cache/link timestamp is not a financial change. ALP-1342: a part-payment review
+ * put back on the queue or told of later cash, and a settlement notice recorded, are changes though no money moved.
+ */
 async function businessSnapshot(memberId: string | null, bookingIds: string[]) {
-  const [payments, credits, bookings, slices, subscriptions] = await Promise.all([
+  const [payments, credits, bookings, slices, subscriptions, tasks, notices] = await Promise.all([
     prisma.payment.findMany({
       where: { bookingId: { in: bookingIds } }, orderBy: { id: "asc" },
       select: { id: true, status: true, amountCents: true, refundedAmountCents: true, creditAppliedCents: true, xeroInvoiceId: true, xeroRefundCreditNoteId: true },
@@ -64,8 +69,17 @@ async function businessSnapshot(memberId: string | null, bookingIds: string[]) {
       where: memberId ? { memberId } : { id: { in: [] } }, orderBy: { id: "asc" },
       select: { id: true, seasonYear: true, status: true, paidAt: true, xeroInvoiceId: true, voidGeneration: true },
     }),
+    prisma.manualRefundTask.findMany({
+      where: { bookingId: { in: bookingIds } }, orderBy: { id: "asc" },
+      select: { id: true, status: true, amountCents: true, partPaymentReviewXeroPaidAt: true },
+    }),
+    // The id alone: a notice's snapshot also says when its alert was claimed and sent, which is no change.
+    prisma.bookingEvent.findMany({
+      where: { bookingId: { in: bookingIds }, reason: { in: [...SETTLEMENT_MARKER_EVENT_REASONS] } }, orderBy: { id: "asc" },
+      select: { id: true },
+    }),
   ]);
-  return new Map<string, string>([payments, credits, bookings, slices, subscriptions].flatMap((rows, kind) =>
+  return new Map<string, string>([payments, credits, bookings, slices, subscriptions, tasks, notices].flatMap((rows, kind) =>
     rows.map((row): [string, string] => [`${kind}:${row.id}`, JSON.stringify(row)]),
   ));
 }
@@ -146,6 +160,13 @@ function numbered(kind: "refund note" | "invoice", numbers: readonly (string | n
   return [...named, ...(unnamed > 0 ? [`${unnamed === 1 ? (kind === "invoice" ? "an" : "a") : unnamed} ${kind}${unnamed === 1 ? "" : "s"} with no number`] : [])].join(", ");
 }
 
+/** The invoices whose cash Xero gave only in part. Such an answer may settle a first payment (ALP-1224) or none at all, so this claims neither. */
+function partReadSentence(partReadInvoices: readonly (string | null)[]): string[] {
+  return partReadInvoices.length > 0
+    ? [`Xero did not give the payments in full for ${partReadInvoices.length} invoice(s): ${numbered("invoice", partReadInvoices)}, so the app may not have dealt with every payment. Check each invoice in Xero and the bank statement, or try again later.`]
+    : [];
+}
+
 function summary(
   changed: number, invoices: number, creditNotes: number, partReadInvoices: (string | null)[], contactFields = 0,
   missingRefundNotes: MissingRefundNote[] = [], missingInvoices: { id: string; number: string | null }[] = [],
@@ -160,10 +181,7 @@ function summary(
         ? [`Updated ${changed} financial record(s) and ${contactFields} contact field(s); checked ${invoices} invoice(s) and ${creditNotes} credit note(s).`]
         // Not known while an invoice's cash was read only in part.
         : partReadInvoices.length > 0 ? [] : ["Already in step."]),
-      // Such an answer may settle a first payment (ALP-1224) or none at all, so this claims neither.
-      ...(partReadInvoices.length > 0
-        ? [`Xero did not give the payments in full for ${partReadInvoices.length} invoice(s): ${numbered("invoice", partReadInvoices)}, so the app may not have dealt with every payment. Check each invoice in Xero and the bank statement, or try again later.`]
-        : []),
+      ...partReadSentence(partReadInvoices),
       ...(toRetire.length > 0
         ? [`Xero has no such note for ${toRetire.length} refund-note link(s): ${numbered("refund note", toRetire.map((note) => note.number))}. Check the connected Xero organisation before retiring one.`]
         : []),
@@ -315,7 +333,10 @@ export async function syncClubFromXeroNow() {
   const invoices = count(inbound.invoiceReconciliation, "succeeded");
   const writtenDown = count(mirror, "writtenDown");
   const restored = count(mirror, "restored");
-  const message = events + records + invoices + writtenDown + restored === 0 ? "Already in step."
+  // ALP-1342: typed, so renaming the field fails the type check rather than losing the sentence.
+  const { partReadInvoiceNumbers = [] } = (result.inboundReconciliation ?? {}) as Partial<RunXeroInboundReconciliationCycleResult>;
+  const reconciled = events + records + invoices + writtenDown + restored === 0 ? "Already in step."
     : `Reconciled ${events} event(s), updated ${records} contact or membership record(s), checked ${invoices} invoice(s), and mirrored ${writtenDown + restored} credit note(s).`;
+  const message = [reconciled, ...partReadSentence(partReadInvoiceNumbers)].join(" ");
   return { message, events, records, invoices, writtenDown, restored, result };
 }

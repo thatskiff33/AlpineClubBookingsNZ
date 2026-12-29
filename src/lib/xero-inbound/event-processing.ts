@@ -18,7 +18,7 @@ import { reconcileXeroInvoice, runIncrementalInvoiceReconciliation, type XeroInv
 import { reconcileXeroCreditNote } from "./credit-note";
 import { recheckPendingDeletedPaymentLinks } from "./deleted-payment-links";
 import { failIfRecountLeftUnsettled } from "./recount-left-unsettled";
-import { startInboundReconcileOperation } from "./reconcile-operation";
+import { type InboundInvoiceAnswerListener, invoiceCashReadInPart, startInboundReconcileOperation } from "./reconcile-operation";
 import { xeroInboundDedupMarkerWhere } from "./dedup-marker";
 import { takeOverStaleProcessingXeroInboundEvent, takeOverStaleProcessingXeroInboundEvents } from "./stale-event-takeover";
 import type { ClubFormat } from "@/lib/club-format";
@@ -69,6 +69,7 @@ async function processXeroInboundEvent(
   event: StoredXeroInboundEvent,
   format: ClubFormat,
   options: XeroInvoiceReconcileOptions & { yearEndMonth: number },
+  onInvoiceAnswer?: InboundInvoiceAnswerListener,
 ) {
   if (!event.resourceId) {
     return {
@@ -84,8 +85,11 @@ async function processXeroInboundEvent(
   switch (canonicalXeroWebhookEventCategory(event.eventCategory)) {
     case "CONTACT":
       return reconcileXeroContact(event.resourceId);
-    case "INVOICE":
-      return failIfRecountLeftUnsettled(await reconcileXeroInvoice(event.resourceId, format, options));
+    case "INVOICE": {
+      const answer = failIfRecountLeftUnsettled(await reconcileXeroInvoice(event.resourceId, format, options));
+      onInvoiceAnswer?.(answer);
+      return answer;
+    }
     case "PAYMENT":
       return reconcileXeroPayment(event.resourceId, options.yearEndMonth);
     case "CREDITNOTE":
@@ -185,6 +189,7 @@ export async function processStoredXeroInboundEvents(options?: {
   yearEndMonth?: number;
   /** ALP-1136: how long to keep asking Xero for an invoice, when an officer waits on the answer. */
   read?: XeroInvoiceReconcileOptions["read"];
+  onInvoiceAnswer?: InboundInvoiceAnswerListener;
 }): Promise<ProcessStoredXeroInboundEventsResult> {
   // The club's format (#3565), resolved once, before any transaction or
   // lock below — never per amount and never inside a transaction.
@@ -276,7 +281,7 @@ export async function processStoredXeroInboundEvents(options?: {
       });
       claim = operation;
 
-      const reconcileResult = await processXeroInboundEvent(event, format, { yearEndMonth, ...(options?.read ? { read: options.read } : {}) });
+      const reconcileResult = await processXeroInboundEvent(event, format, { yearEndMonth, ...(options?.read ? { read: options.read } : {}) }, options?.onInvoiceAnswer);
       await completeXeroSyncOperation(operation, {
         responsePayload: reconcileResult,
         xeroObjectType: buildInboundXeroObjectType(event.eventCategory),
@@ -320,6 +325,7 @@ export async function processStoredXeroInboundEventBatches(options?: {
   batchSize?: number;
   maxBatches?: number;
   yearEndMonth?: number;
+  onInvoiceAnswer?: InboundInvoiceAnswerListener;
 }): Promise<RunXeroInboundReconciliationCycleResult["inbound"]> {
   const yearEndMonth = options?.yearEndMonth ?? await refreshFinancialYearConfig();
   const batchSize = Math.min(
@@ -337,7 +343,7 @@ export async function processStoredXeroInboundEventBatches(options?: {
   };
 
   for (let batch = 0; batch < maxBatches; batch += 1) {
-    const result = await processStoredXeroInboundEvents({ limit: batchSize, yearEndMonth });
+    const result = await processStoredXeroInboundEvents({ limit: batchSize, yearEndMonth, onInvoiceAnswer: options?.onInvoiceAnswer });
     totals.batches += 1;
     totals.found += result.found;
     totals.processed += result.processed;
@@ -367,8 +373,16 @@ export async function runXeroInboundReconciliationCycle(options?: {
   includeDeletedPaymentRecheck?: boolean;
 }): Promise<RunXeroInboundReconciliationCycleResult> {
   const yearEndMonth = options?.yearEndMonth ?? await refreshFinancialYearConfig();
+  // ALP-1342: by Xero id, so an invoice read more than once counts once, as its last reading left it.
+  const partRead = new Map<string, string | null>();
+  const onInvoiceAnswer: InboundInvoiceAnswerListener = (answer) => {
+    if (!answer.resourceId) return;
+    if (invoiceCashReadInPart(answer)) partRead.set(answer.resourceId, answer.invoiceNumber ?? null);
+    else partRead.delete(answer.resourceId);
+  };
   const totals = await processStoredXeroInboundEventBatches({
     yearEndMonth,
+    onInvoiceAnswer,
     batchSize: options?.batchSize,
     maxBatches: options?.maxBatches,
   });
@@ -393,6 +407,7 @@ export async function runXeroInboundReconciliationCycle(options?: {
       : await runIncrementalInvoiceReconciliation({
           membershipReconciliation,
           yearEndMonth,
+          onInvoiceAnswer,
         });
 
   // #4531: links whose deleted-payment check was deferred or unanswered. Never
@@ -413,6 +428,7 @@ export async function runXeroInboundReconciliationCycle(options?: {
     membershipReconciliation,
     invoiceReconciliation,
     deletedPaymentRecheck,
+    partReadInvoiceNumbers: [...partRead.values()],
   };
 }
 

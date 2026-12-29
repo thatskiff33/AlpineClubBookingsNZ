@@ -5281,6 +5281,51 @@ describe("processStoredXeroInboundEvents", () => {
       });
     });
 
+    describe("the invoices a cycle read only in part, by number (ALP-1342)", () => {
+      const event = (id: string) => ({
+        id, source: "webhook", eventCategory: "INVOICE", eventType: "UPDATE", resourceId: "inv_ib_gate", correlationKey: `corr_${id}`, payload: { resourceId: "inv_ib_gate" },
+      });
+      const cycle = () => runXeroInboundReconciliationCycle({ yearEndMonth: 3, seasonYear: 2026, includeContactReconciliation: false, includeDeletedPaymentRecheck: false });
+      /** Xero's reading of the invoice, cleared by credit the app spent, whose applied amount it gives or leaves out. */
+      const reading = (appliedAmount?: number) => ({
+        body: { invoices: [{
+          invoiceID: "inv_ib_gate", invoiceNumber: "INV-IB-GATE", date: "2026-07-01", status: "PAID", fullyPaidOnDate: "2026-07-02", contact: { contactID: "contact_1" },
+          amountPaid: 0, payments: [], overpayments: [{ overpaymentID: "xover_1", total: 500, ...(appliedAmount === undefined ? {} : { appliedAmount }) }],
+        }] },
+      });
+      const arrange = (events: string[], changedInvoiceIds: string[], readings: ReturnType<typeof reading>[]) => {
+        spentCredit(12345);
+        mocks.processedCreate.mockResolvedValue({ id: "processed" });
+        mocks.inboundFindMany.mockResolvedValue(events.map(event));
+        mocks.linkFindMany.mockResolvedValue([]);
+        mocks.paymentFindMany.mockResolvedValue([]);
+        mocks.subscriptionFindMany.mockResolvedValue([]);
+        mocks.refreshAllMembershipStatuses.mockResolvedValue({ changedInvoiceIds, updated: 0, errors: 0 });
+        const getInvoice = vi.fn();
+        for (const next of readings) getInvoice.mockResolvedValueOnce(next);
+        mocks.getAuthenticatedXeroClient.mockResolvedValue({ xero: { accountingApi: { getInvoice } }, tenantId: "tenant_1" });
+      };
+
+      it.each([
+        { name: "a stored event", events: ["evt_1"], changed: [] },
+        { name: "the incremental invoice check", events: [], changed: ["inv_ib_gate"] },
+      ])("MUTATION: names the invoice $name read in part, and not one it read in full", async ({ events, changed }) => {
+        arrange(events, changed, [reading()]);
+        await expect(cycle()).resolves.toMatchObject({ partReadInvoiceNumbers: ["INV-IB-GATE"] });
+
+        arrange(events, changed, [reading(123.45)]);
+        await expect(cycle()).resolves.toMatchObject({ partReadInvoiceNumbers: [] });
+      });
+
+      it("MUTATION: counts an invoice read in part twice once, and its last reading is the one that stands", async () => {
+        arrange(["evt_1", "evt_2"], [], [reading(), reading()]);
+        await expect(cycle()).resolves.toMatchObject({ inbound: { succeeded: 2 }, partReadInvoiceNumbers: ["INV-IB-GATE"] });
+
+        arrange(["evt_1"], ["inv_ib_gate"], [reading(), reading(123.45)]);
+        await expect(cycle()).resolves.toMatchObject({ inbound: { succeeded: 1 }, invoiceReconciliation: { succeeded: 1 }, partReadInvoiceNumbers: [] });
+      });
+    });
+
     it("records the transfer alone as the receipt when spent credit covers the rest of the invoice", async () => {
       // $123.45 booking: $23.45 of overpayment-backed credit spent, $100.00 transferred.
       spentCredit(2345);
@@ -8657,6 +8702,7 @@ describe("runXeroInboundReconciliationCycle", () => {
       })
     ).resolves.toEqual({
       deletedPaymentRecheck: null,
+      partReadInvoiceNumbers: [],
       inbound: {
         batches: 2,
         found: 1,
@@ -8749,6 +8795,7 @@ describe("runXeroInboundReconciliationCycle", () => {
       })
     ).resolves.toEqual({
       deletedPaymentRecheck: null,
+      partReadInvoiceNumbers: [],
       inbound: {
         batches: 1,
         found: 0,
@@ -8866,6 +8913,7 @@ describe("runXeroInboundReconciliationCycle", () => {
       })
     ).resolves.toEqual({
       deletedPaymentRecheck: null,
+      partReadInvoiceNumbers: [],
       inbound: {
         batches: 1,
         found: 0,
