@@ -4315,9 +4315,9 @@ retirement rule ([`UPGRADING.md` → Principles](UPGRADING.md#principles), #5425
 It remains in the `v0.14.0` and `v0.15.0` tags, with its instructions in this
 file there under "Audit organiser-settled children's refunded mirrors (#3653)";
 it was not tested against any schema after `v0.15.0`. Check each
-`joiner-account-credit` row it lists by hand: the tagged copies count a
-cancellation's credit restore written before 8 Jul 2026 as credit given to the
-joiner, which hides a figure nothing backs.
+`joiner-account-credit` row, and the amount on each `unbacked` row, by hand: the
+tagged copies count a cancellation's credit restore written before 8 Jul 2026 as
+credit given to the joiner, which hides or understates a figure nothing backs.
 
 ### Audit mid-stay edits made before the #2743 and #2744 fixes (#5242)
 
