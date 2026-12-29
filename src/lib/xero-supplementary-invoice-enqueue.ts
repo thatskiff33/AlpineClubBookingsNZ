@@ -20,6 +20,7 @@ import { buildXeroSupplementaryInvoiceKey, type XeroSupplementaryInvoiceAnchorMo
 import { asRecord } from "@/lib/xero-json";
 import { closeShortfallTasksForInvoice, findPrimaryInvoiceReviewTasks, resolvedByAPerson, SHORTFALL_BILLABLE_BOOKING } from "@/lib/xero-primary-invoice-review-task";
 import { startXeroSyncOperation } from "@/lib/xero-sync";
+import { returnReceiptsWaitingForGapInvoice } from "@/lib/additional-capture-receipt-requeue";
 import { isPrimaryInvoiceGapPayload, primaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { anchorCaptureHasReceipt, bookingHasUnattributedCaptures, keptInvoiceBillsChangeCapture } from "@/lib/additional-capture-receipt-link";
 import { XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
@@ -595,7 +596,8 @@ async function shortfallTaskStopsInvoice(tx: Prisma.TransactionClient, bookingId
  * ALP-1257: THE GAP'S INVOICE AND ITS TASK'S CLOSE, ONE TRANSACTION. The close is
  * a guarded `updateMany` that a person's Resolve races on the task's row. Where
  * the Resolve won, the whole transaction rolls back and nothing is queued; where
- * this won, the Resolve is refused and told the app is billing it.
+ * this won, the Resolve is refused and told the app is billing it. Card receipts
+ * refused for want of this invoice go back to wait for it here too.
  */
 async function queueForShortfallTask<Answer extends { outcome: XeroSupplementaryInvoiceEnqueueOutcome; queueOperationId: string | null }>(
   shortfall: { bookingId: string; xeroInvoiceId: string; gapCents: number },
@@ -609,6 +611,7 @@ async function queueForShortfallTask<Answer extends { outcome: XeroSupplementary
       if (answer.outcome !== "covers-total" || !answer.queueOperationId) return answer;
       const { resolvedTaskId } = await closeShortfallTasksForInvoice(tx, { ...shortfall, queueOperationId: answer.queueOperationId }, format);
       if (resolvedTaskId) throw new ShortfallTaskResolvedError(resolvedTaskId);
+      await returnReceiptsWaitingForGapInvoice(tx, shortfall);
       return answer;
     })
     .catch((error: unknown) => {
