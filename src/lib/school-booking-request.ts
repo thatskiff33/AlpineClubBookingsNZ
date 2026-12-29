@@ -1569,8 +1569,9 @@ export async function approveSchoolBookingRequest(input: {
       // saying "this person is who we deal with at that school". Until this
       // stage that statement was expressed by making them the booking's owner,
       // which is the school-as-person model. It is kept as what it actually is:
-      // a contact OF the organisation, unless they are already on the school's
-      // list from an earlier approval, whose row this leaves as it is.
+      // a contact OF the organisation. If they are already on the school's list,
+      // this leaves that row as it is. A row that lists them as a TEACHER is
+      // then removed by the teacher step below, as before (ALP-1313).
       if (schoolMember.id) await addSchoolContactOnce(tx, { organisationId: organisation.id, memberId: schoolMember.id });
 
       const teacherAssignments: Array<{

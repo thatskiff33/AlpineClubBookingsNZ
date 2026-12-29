@@ -5414,9 +5414,11 @@ Xero worker can finish the survivor's own invoice without touching a Member row.
 The writer has its own side of it. A school approval adding its mapped contact
 holds `lock(1)`, which merge does not take. It reads the school's list first and
 adds the contact with `skipDuplicates`, so a merge that puts the survivor on the
-list in between does not undo it, and it does not wait for a merge that is moving
-the duplicate's place. Proved against real PostgreSQL by
-`member-merge-late-key-races.realdb.test.ts`.
+list in between does not undo it, and adding the contact does not wait for a merge
+that is moving the duplicate's place. Proved against real PostgreSQL by
+`member-merge-late-key-races.realdb.test.ts`. Still open (ALP-1313): where that
+place is as a teacher, the approval's later clear-out of old teachers may deadlock
+with the merge (seen by reading, not reproduced).
 
 #### Merge never holds one of the duplicate's bookings while waiting for another (#4860)
 

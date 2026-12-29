@@ -191,8 +191,9 @@ let approve: typeof import("@/lib/school-booking-request")["approveSchoolBooking
     await merge();
     adding.release();
 
-    const { bookingId } = await approving;
-    expect(await prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true, organisationId: true } }))
+    const approved = await approving;
+    if (approved.type !== "approved") throw new Error(`the school request was not approved: ${approved.type}`);
+    expect(await prisma.booking.findUniqueOrThrow({ where: { id: approved.bookingId }, select: { status: true, organisationId: true } }))
       .toEqual({ status: "CONFIRMED", organisationId: SCHOOL });
     expect(await prisma.organisationContact.findMany({ where: { organisationId: SCHOOL, role: "CONTACT" }, select: { memberId: true } }))
       .toEqual([{ memberId: MASTER }]);

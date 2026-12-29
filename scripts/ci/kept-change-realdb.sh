@@ -191,11 +191,27 @@ run_shard() {
   pnpm exec vitest run --shard="$index/2" --maxWorkers=1 --no-cache --reporter=json --outputFile="$reports/$index.json" "${files[@]}"
 }
 
-run_shard 1 & first=$!
-run_shard 2 & second=$!
+# The gate may signal only this shell, so it takes both halves with it. Each
+# half's running command goes first, then the half, whose EXIT trap stops its
+# server.
+halves=()
+stop_halves() {
+  local half
+  for half in "${halves[@]}"; do
+    pkill -TERM -P "$half" 2>/dev/null || true
+    kill -TERM "$half" 2>/dev/null || true
+  done
+  wait
+}
+trap stop_halves EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+run_shard 1 & halves+=("$!")
+run_shard 2 & halves+=("$!")
 status=0
-wait "$first" || status=1
-wait "$second" || status=1
+for half in "${halves[@]}"; do wait "$half" || status=1; done
+halves=()
 if (( status )); then exit 1; fi
 
 # Check both reports against the original list, not just what Vitest collected.

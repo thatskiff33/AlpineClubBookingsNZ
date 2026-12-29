@@ -307,7 +307,8 @@ export async function resolveOrCreateSchoolOrganisation(
 
 /**
  * Put a member on a school's contact list unless they are already on it, in the
- * approval's transaction. A row already there is left as it is.
+ * approval's transaction. A row already there is left as it is, whatever its
+ * role: one as a TEACHER is not made a CONTACT (ALP-1313).
  *
  * `skipDuplicates`, because a member merge can put them on the list after the
  * read: it does not take the lock(1) an approval holds (ALP-1299, "Adding a row
