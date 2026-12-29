@@ -5,7 +5,8 @@
   withdrawn, the next check still counted it as on its way, so the money was
   neither billed nor put in front of the treasurer. Now, when that check runs, a
   marked one raises the usual `PRIMARY_INVOICE_UNDERBILLED` task in **Admin > Xero >
-  Operations**, and one that was withdrawn, or ended with no invoice in Xero, is
+  Operations** (not where the officer gave the number of an invoice Xero never
+  answered for, since that invoice bills it), and one that was withdrawn, or ended with no invoice in Xero, is
   queued again. A failed one that can still be retried is left for its **Retry**,
   and no second invoice is queued beside it. Marking raises nothing by itself: a
   task the app had closed opens again at the next scheduled run, and otherwise one

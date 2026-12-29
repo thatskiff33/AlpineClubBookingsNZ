@@ -77,7 +77,7 @@ import {
 } from "@/lib/xero-primary-invoice-fee-gap";
 
 /** ALP-1257: a task that another invoice stands behind is raised in the transaction holding the changes' keys. */
-const UNDER_KEYS = expect.objectContaining({ store: expect.anything() });
+const UNDER_KEYS = expect.objectContaining({ tx: expect.anything() });
 
 const guestLine = { description: "Jordan - (ADULT, Member) - 2 nights", quantity: 1, unitAmount: 200 };
 const feeLine = (dollars: number) => ({ description: CHANGE_FEE_LINE_DESCRIPTION, quantity: 1, unitAmount: dollars });

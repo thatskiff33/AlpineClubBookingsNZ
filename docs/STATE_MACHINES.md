@@ -6254,7 +6254,8 @@ primary booking invoice create saves its link -> worth gap check (#3980,
     -> supplementary invoice operation queued PENDING (once per anchor set:
        the gap's own is left alone while queued, sent or FAILED and unmarked;
        CANCELLED, SKIPPED or SUCCEEDED with no invoice, it is queued afresh;
-       marked by an officer, the REVIEW operation below answers instead;
+       marked by an officer, the REVIEW operation below answers instead,
+       unless the mark gave its number and it stands in Xero (ALP-1198);
        one a person resolved bars the invoice, ALP-1257),
        paid from cash the primary left, else unpaid; a later card capture of
        the anchor's own ask is recorded against it by its own receipt (below)
@@ -6269,7 +6270,8 @@ primary booking invoice create saves its link -> worth gap check (#3980,
     shortfall, open -> treasurer chooses Resolve FIRST, then bills by hand;
       terminal: the app never queues that shortfall
     shortfall, closed by the app -> Resolve refused (409); its invoice refused
-      -> stays closed, Retry sends it; that invoice marked -> open again
+      -> stays closed, Retry sends it; that invoice marked without giving its
+      number -> open again
       (never on a cancelled or deleted booking);
       withdrawn, skipped or ended with no invoice -> queued afresh
 change's card capture kept, nothing parked on its intent, primary invoice

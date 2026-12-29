@@ -5116,8 +5116,10 @@ recorded fee), not its fee alone:
   the create's "invoice already exists" exit, which re-runs the check from the
   stored figures alone (`recheckPrimaryInvoiceWorthGap`). A shortfall whose own
   invoice is queued, sent, or refused and unmarked is not queued again. One an
-  officer marked raises the task instead, and one withdrawn, or that ended with
-  no invoice, is queued afresh (`readQueuedGapInvoiceCovering`, ALP-1257). No
+  officer marked raises the task instead, unless the mark gave the number of an
+  invoice Xero never answered for (ALP-1198) and it still stands in Xero, since
+  that invoice bills the shortfall. One withdrawn, or that ended with no invoice,
+  is queued afresh (`readQueuedGapInvoiceCovering`, ALP-1257). No
   other edit's queued figure is raised. A task already raised is found, not
   raised again. Where a card payment the primary did not record holds the whole shortfall, the
   task says not to ask the member again (`readPrimaryInvoiceGapCash`). `explainXeroFailure` shows the task's message
@@ -5147,8 +5149,8 @@ recorded fee), not its fee alone:
     The panel labels it "Closed by the app, not by a person", and Resolve on it
     is refused 409.
   - **If that invoice then fails**, it waits for its Retry and the task stays
-    closed. If an officer marks it, or its Retry, the next run opens the task
-    again. If it was withdrawn, skipped, or ended with no invoice, the next run
+    closed. If an officer marks it, or its Retry, without giving its number, the
+    next run opens the task again. If it was withdrawn, skipped, or ended with no invoice, the next run
     queues it afresh and the task names the new operation.
   - **By hand:** Resolve first, then bill.
 - **Repaired at the attempted payment.** When the Stripe payment write fails,
