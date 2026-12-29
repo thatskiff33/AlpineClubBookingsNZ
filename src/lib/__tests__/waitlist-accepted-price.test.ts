@@ -252,7 +252,7 @@ describe("chargeNightsLeftAtAcceptedPrice", () => {
   });
 
   // Pat was asked before the stay was accepted, and agreed while it waited for approval.
-  const pat = guest("pat", { 1: 5000, 2: 5000 }, { memberId: KID, consentStatus: "CONFIRMED", consentRespondedAt: day(2) });
+  const pat = guest("pat", { 1: 5000, 2: 5000 }, { memberId: KID, consentStatus: "CONFIRMED", consentRequestedAt: day(1), consentRespondedAt: day(2) });
   it.each([
     ["open to anyone", used([SAM], 1, [spent("g1", SAM)]), [], true],
     ["given to its members' own nights", used([SAM], 1, [spent("g1", SAM)]), [SAM, KID], true],
@@ -281,6 +281,14 @@ describe("chargeNightsLeftAtAcceptedPrice", () => {
     const accepted = code(used([SAM], 2, rows), { assignments: [{ memberId: "member-new" }] });
     await charge(sam({ promoRedemptions: [accepted], totalPriceCents: 10000 * guests.length, finalPriceCents: 9000, guests }), 2);
     expect(store.price.mock.calls[0]![1].redemptions[0].promoCode.assignments).toEqual([]);
+  });
+
+  it("knows a guest an officer added, who was never asked, was there", async () => {
+    codesTakeOff(5000);
+    // Kept to Sam's own nights when it was accepted, and opened to anyone since.
+    const accepted = code(used([SAM], 1, [spent("g1", SAM)]), { assignments: [] });
+    await charge(sam({ promoRedemptions: [accepted], totalPriceCents: 20000, finalPriceCents: 9000, guests: [samStays[0]!, { ...pat, consentRequestedAt: null }] }), 2);
+    expect(store.price.mock.calls[0]![1].redemptions[0].promoCode.assignments).toEqual([{ memberId: SAM }]);
   });
 
   it("leaves the guests picked as they are stored, one still awaiting consent included", async () => {

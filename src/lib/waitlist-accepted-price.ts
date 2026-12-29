@@ -100,7 +100,7 @@ function termsAsAccepted(
   // A guest who had yet to agree was not shown to the code (D-3813-4). When each did, against
   // when it was priced, is not reliably stored: so as they are now, then as if still to agree.
   const parties = [held, held.map((strand, index) =>
-    booking.guests[index]!.consentRespondedAt && !rows.some((row) => row.guestIndex === index)
+    booking.guests[index]!.consentRequestedAt && !rows.some((row) => row.guestIndex === index)
       ? { ...strand, consentStatus: "PENDING" as const }
       : strand)].map((guests) => promotionView(guests, claims));
   const picked = new Set(redemption.guestTargets.map(({ bookingGuestId }) => bookingGuestId));
