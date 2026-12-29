@@ -91,7 +91,7 @@ import {
 } from "@/lib/card-refund-dead-row-actions";
 import { deadCardRefundOperationWhere, paidAnotherWayRefusal, laterStripeRefundsCovering, supersededCloseFillsItsCharge, tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
 import { buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
-import { APP_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, madeOutsideAppSentence } from "@/lib/card-refund-hold-refunds";
 import { isOwnUnstampedCardRefund } from "@/lib/open-card-refund-owed";
 import { rearmedPaymentRecoveryOperationData } from "@/lib/payment-recovery-constants";
 
@@ -780,6 +780,18 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
   it("allows an ordinary row alone, and never lifts its refusal after a sibling's bank close", () => {
     expect(refuse(own, [])).toBeNull();
     expect(refuse(own, [later({ status: "SUCCEEDED", lastError: "Closed as paid another way (#3372)." })])).not.toBeNull();
+  });
+  // ALP-1203: re_hand was made by hand and answered; re_own, which the app made, holds the row as well.
+  it("MUTATION: beside a recorded answer, says to undo it only where no question is left that could finish it", () => {
+    const refused = (ids: string[], byHand: string[], answers: object[]) => paidAnotherWayRefusal(
+      { dashboardRefundAnswers: answers, recoveryOperations: [] } as never,
+      { ...own, lastError: `Stripe refunds to check: ${ids.join(", ")}. ${APP_REFUND_HOLD_REASON}${madeOutsideAppSentence(byHand)}` } as never, owed, [charge]);
+    const answered = { stripeRefundId: "re_hand", answered: true, source: "officer", paymentRecoveryOperationId: own.id, sliceIndex: null };
+    expect(refused(["re_hand", "re_own"], ["re_hand"], [answered])).toMatch(/no answer can finish it\. Undo the recorded answer/);
+    expect(refused(["re_hand", "re_two", "re_own"], ["re_hand", "re_two"], [answered])).toMatch(/Finish answering/);
+    expect(refused(["re_hand", "re_own"], ["re_hand"], [answered, { ...answered, stripeRefundId: "re_two", answered: false, paymentRecoveryOperationId: null }])).toMatch(/Finish answering/);
+    expect(refused(["re_hand"], ["re_hand"], [answered])).toMatch(/Finish answering/);
+    expect(refused(["re_hand", "re_own"], ["re_hand"], [])).toBeNull();
   });
   it("allows a failed-later row alone, or beside a superseded bank close", () => {
     expect(refuse(later(), [])).toBeNull();

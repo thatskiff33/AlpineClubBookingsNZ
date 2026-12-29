@@ -93,6 +93,7 @@ import {
 import { paidAnotherWayCloseCents } from "@/lib/paid-another-way-close-cents";
 import { isPaymentRecoveryOperationInFlight } from "@/lib/payment-recovery-constants";
 import { buildOrganiserChildAppealRefundKey, buildRefundRequestRefundRecoveryIdempotencyKey, cardRefundFailedLaterRefundId } from "@/lib/payment-recovery-keys";
+import { refundSliceCents } from "@/lib/refund-allocation-plan";
 import { memberAppealOutcome, type ApprovedAppealOutcome, type MemberAppealOutcome } from "@/lib/refund-request-card-refund-copy";
 
 const NOTHING_OWED: ApprovedAppealOutcome = {
@@ -122,7 +123,7 @@ function unqueuedOperation(requestId: string, metadata: unknown): CardRefundOper
     type: "REFUND_BOOKING_MODIFICATION",
     status: "FAILED",
     idempotencyKey: `unqueued:${requestId}`,
-    amountCents: plan.reduce((sum, slice) => sum + slice.amountCents, 0),
+    amountCents: refundSliceCents(plan),
     allocationPlan: plan,
     paymentTransactionId: null,
     createdAt: attemptedAt,
@@ -185,7 +186,7 @@ function inlineCardRefunds<T extends RecordedCardRefundRow>(
   }
   const plan = parseRefundAllocationPlan(recorded?.allocationPlan);
   const planned = plan ?? [];
-  let shortCents = recorded && plan ? recorded.amountCents - plan.reduce((sum, slice) => sum + slice.amountCents, 0) : 0;
+  let shortCents = recorded && plan ? recorded.amountCents - refundSliceCents(plan) : 0;
   let besideCents = amountCents - (recorded?.amountCents ?? 0) - (bankCents ?? 0);
   const unsent = slices.map((slice) => ({ ...slice, leftCents: unsentSliceCents(slice) }));
   const beside: T[] = [];

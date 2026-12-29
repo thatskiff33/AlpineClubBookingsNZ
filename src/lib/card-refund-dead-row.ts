@@ -28,7 +28,7 @@ import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
-import { lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysWaitingWillNotHelp } from "@/lib/card-refund-hold-refunds";
+import { handMadeRefundsToCheckIn, lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysWaitingWillNotHelp } from "@/lib/card-refund-hold-refunds";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
@@ -375,7 +375,13 @@ export function paidAnotherWayRefusal(
 ): string | null {
   if (payment.dashboardRefundAnswers.some((answer) => answer.answered && answer.paymentRecoveryOperationId === operation.id && answer.sliceIndex === null &&
     !refundIdsMarkedOnRows([operation]).has(answer.stripeRefundId))) {
-    return "A Stripe refund already pays part of this debt. Finish answering the Stripe refund questions before recording a bank payment.";
+    const answers = new Map(payment.dashboardRefundAnswers.map((answer) => [answer.stripeRefundId, answer.answered]));
+    const isUnanswered = (stripeRefundId: string) => !answers.get(stripeRefundId);
+    const canAnswerMore = [...answers.values()].includes(false) || handMadeRefundsToCheckIn(operation.lastError).some(isUnanswered);
+    // Held on a refund of the app's own as well, which no officer is asked about, so no further answer can finish this one.
+    return canAnswerMore || !refundsToCheckIn(operation.lastError).some(isUnanswered)
+      ? "A Stripe refund already pays part of this debt. Finish answering the Stripe refund questions before recording a bank payment."
+      : "A Stripe refund already pays part of this debt, but a refund the app made itself still holds it, so no answer can finish it. Undo the recorded answer, then use Paid another way for only what the member is still short, counting every Stripe refund they have had.";
   }
   const siblings = payment.recoveryOperations.filter((other) => other.id !== operation.id);
   const failedLater = siblings.filter((other) => cardRefundFailedLaterRefundId(other.idempotencyKey) !== null);

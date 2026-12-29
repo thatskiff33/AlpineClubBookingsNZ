@@ -165,6 +165,11 @@ describe("a card refund a bank payment closed, once the refund counted on it has
     expect(told([row("closed", [onX(1_000), onX(9_000)]), owing("closed")], refunds, [namedFor("re_Y")])).toEqual([[1_000, "re_X"], [9_000, "re_Y"]]);
   });
 
+  it("MUTATION: what the failed refund owes for a slice it is marked on is not taken off the slice the close counted it on", () => {
+    const rows = [row("closed", [slice(3_000, { madeRefundId: "re_X" }), onX(4_000), slice(2_000)]), raisedFor("re_X", [slice(3_000, { madeByOperationId: "closed" })])];
+    expect(told(rows, [X, refund("re_Y", 4_000)], [namedFor("re_Y")])).toEqual([[3_000, null], [4_000, "re_Y"], [2_000, null]]);
+  });
+
   it("MUTATION: touches no slice marked or owed again on its own row", () => {
     const refunds = [X, refund("re_Y", 7_000), refund("re_Z", 7_000, -24, "failed")];
     for (const own of [{ madeRefundId: "re_Z" }, { owedAgain: true as const }]) {

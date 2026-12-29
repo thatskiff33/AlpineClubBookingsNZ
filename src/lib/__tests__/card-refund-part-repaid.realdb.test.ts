@@ -743,6 +743,32 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       expect(await owedOnPayment(paid)).toBe(HAND);
     });
 
+    // The first pays all of the $80.00 and the second, named for it too, has nothing left to pay there until the first fails.
+    it.each([["all", OWED], ["$20.00", 2_000]] as const)("MUTATION: an officer said a second refund repaid it as well: while that stands it pays %s of it, and the $80.00 is owed once after both fail", async (_what, second) => {
+      const { paid, provider, a } = await owedOne();
+      const [x, y] = [provider.dashboard("X", 2, OWED), provider.dashboard("Y", 3, second)];
+      clock(4);
+      await webhook(paid, [x, y]);
+      await heldAt(5, provider, a, [x, y]);
+      clock(60);
+      await answer(paid, a, x);
+      await answer(paid, a, y);
+      expect([(await rowOf(a.id)).status, provider.asked, await owedOnPayment(paid)]).toEqual(["SUCCEEDED", [], 0]);
+
+      clock(90);
+      await fails(paid, provider, x.id);
+      await fails(paid, provider, x.id);
+      expect([await owedOnPayment(paid), (await raised(paid)).map((row) => row.amountCents)]).toEqual([OWED - second, second === OWED ? [] : [OWED - second]]);
+      const plan = (await planOf(a.id)) as { amountCents: number; madeRefundId?: string }[];
+      expect(plan.map((slice) => [slice.amountCents, slice.madeRefundId])).toEqual(second === OWED ? [[OWED, y.id]] : [[OWED - second, x.id], [second, y.id]]);
+      expect(await db.cardRefundDashboardAnswer.findMany({ where: { stripeRefundId: { in: [x.id, y.id] }, undoneAt: null }, select: { stripeRefundId: true, sliceIndex: true } })).toEqual([{ stripeRefundId: y.id, sliceIndex: plan.length - 1 }]);
+
+      clock(120);
+      await fails(paid, provider, y.id);
+      await fails(paid, provider, y.id);
+      expect([await owedOnPayment(paid), (await raised(paid)).reduce((cents, row) => cents + row.amountCents, 0), provider.asked]).toEqual([OWED, OWED, []]);
+    });
+
     it("it paid two card refunds: what it paid of both is owed again once, and the second's rest still goes", async () => {
       const { paid, provider, a, b, x } = await bothHeldOn(10_000);
       stopsAfterCommit();
