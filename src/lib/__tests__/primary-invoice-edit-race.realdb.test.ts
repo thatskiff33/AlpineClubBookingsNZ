@@ -801,7 +801,6 @@ async function reviewTasks() {
       await driveAgain();
       await theTreasurerIsToldOnce();
       const [task] = await reviewTasks();
-      expect(task.lastErrorMessage).toContain("choose Resolve (fixed in Xero) FIRST and bill it after that");
       return { task: task.id, ordinary: ordinary.queueOperationId!, changeId: gapRow.localId! };
     }
 
@@ -888,6 +887,7 @@ async function reviewTasks() {
         await scheduledRun();
         expect(await standing()).toEqual([]);
         await theTaskIsOpen(task);
+        expect((await reviewTasks())[0].lastErrorMessage).toContain("choose Resolve (fixed in Xero) FIRST and bill it after that");
       }, 60_000);
 
       it("MUTATION: another invoice billed $30.00 of it: the app cannot tell what is left, sends nothing, and the task stays open", async () => {
