@@ -82,7 +82,11 @@ const turnsTen = (overrides: Partial<Member> = {}) => member("tom", "2016-06-15"
 const NO_SEASON_RECORD = { seasonalMembershipAssignments: [], subscriptions: [] } satisfies Partial<Member>;
 
 type Fee = { id: string; amountCents: number; billingBasis: "PER_MEMBER" | "PER_FAMILY" | "NO_INVOICE" };
-let fees: Partial<Record<AgeTier, Fee>>;
+/** By tier; FLAT is the type's fee for every tier without its own. */
+let fees: Partial<Record<AgeTier | "FLAT", Fee>>;
+const tierOfFee = (id: string) => (id === "fee-FLAT" ? null : id.replace("fee-", "") as AgeTier);
+/** A stored charge whose fee an officer has since deleted. */
+const DELETED_FEE = "fee-DELETED";
 
 /** The season charge this app already holds for a member, as the planner reads it. */
 type StoredRow = {
@@ -157,7 +161,7 @@ function planner(options: {
     },
     membershipAnnualFee: {
       findMany: vi.fn(async (args: { where: { id: { in: string[] } } }) =>
-        args.where.id.in.map((id) => ({ id, ageTier: id.replace("fee-", "") as AgeTier }))),
+        args.where.id.in.filter((id) => id !== DELETED_FEE).map((id) => ({ id, ageTier: tierOfFee(id) }))),
     },
   };
   const built = createAgeUpPlanner({
@@ -169,7 +173,10 @@ function planner(options: {
     scoped: options.scoped ?? false,
     xeroInvoicingOff: options.xeroInvoicingOff ?? false,
     ageTierSettings: async () => options.ageTierSettings ?? AGE_TIER_DEFAULTS,
-    feeFor: async (_typeId, tier) => (tier ? fees[tier] ?? null : null) as never,
+    feeFor: async (_typeId, tier) => {
+      const fee = (tier && fees[tier]) ?? fees.FLAT;
+      return (fee ? { ...fee, ageTier: tierOfFee(fee.id) } : null) as never;
+    },
     warn: (warning) => warnings.push(warning),
   });
   const plan = (members: Member[], entries: SubscriptionBillingPlanEntry[] = []) =>
@@ -741,6 +748,19 @@ describe("a later run recognises the part-season charge an earlier one raised (I
     expect(await laterWarnings(later, "2026-07-01")).toEqual([]);
   });
 
+  it("knows one billed at a flat fee, while the new age group has none of its own", async () => {
+    fees = { FLAT: { id: "fee-FLAT", amountCents: 6_000, billingBasis: "PER_MEMBER" } };
+    const { later } = await billed(assignedAfterBirthday());
+    stored[0]!.chargeCoverage[0]!.charge.membershipAnnualFeeId = "fee-FLAT";
+    expect(await laterWarnings(later)).toEqual([]);
+  });
+
+  it("knows one billed at the new age group's own fee, after that fee has ended", async () => {
+    const { later } = await billed(assignedAfterBirthday());
+    delete fees.YOUTH;
+    expect(await laterWarnings(later)).toEqual([]);
+  });
+
   it("knows one whose new tier is billed no invoice", async () => {
     fees.YOUTH = { id: "fee-YOUTH", amountCents: 0, billingBasis: "NO_INVOICE" };
     const { later } = await billed(assignedAfterBirthday());
@@ -768,12 +788,22 @@ describe("a later run recognises the part-season charge an earlier one raised (I
     ["a charge for the whole season", { prorationRule: "NONE" }],
     ["a charge priced for the age group they left", { membershipAnnualFeeId: "fee-CHILD" }],
     ["a charge for another membership type", { membershipTypeId: "type-other" }],
+    ["a flat charge, when the new age group has its own fee,", { membershipAnnualFeeId: "fee-FLAT" }],
+    ["a charge whose fee has since been deleted", { membershipAnnualFeeId: DELETED_FEE }],
+    ["a charge that names no fee", { membershipAnnualFeeId: null }],
   ])("still warns when %s was decided on the day of their first season record", async (_what, charge) => {
     const { later } = await billed(assignedAfterBirthday());
     Object.assign(stored[0]!.chargeCoverage[0]!.charge, charge);
     expect(await laterWarnings(later)).toEqual([
       expect.stringContaining("their season subscription is already on an invoice this app cannot add to"),
     ]);
+  });
+
+  it("still warns when neither the charge's fee nor the new age group's exists any more", async () => {
+    const { later } = await billed(assignedAfterBirthday());
+    stored[0]!.chargeCoverage[0]!.charge.membershipAnnualFeeId = DELETED_FEE;
+    delete fees.YOUTH;
+    expect(await laterWarnings(later)).toHaveLength(1);
   });
 
   // A top-up or credit is still counted from the birthday, whatever day the

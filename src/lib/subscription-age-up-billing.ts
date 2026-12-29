@@ -309,7 +309,7 @@ export function createAgeUpPlanner(input: {
   // The day a member exempt at the season's start moved into owing, with their
   // join day counted ({@link partSeasonJoin}), and what that is priced at. The
   // run that raises the part-season charge and a later one that finds it both
-  // ask here, so they cannot date it differently (INV-SSOT).
+  // ask here (INV-SSOT).
   const partSeasonMove = async (member: AgeUpPlanMember, type: MembershipTypeRef, on = asOf) => {
     const join = await partSeasonJoin(member, input.seasonYear, input.yearEndMonth, clubZone);
     return { move: await moveIntoOwing(member, type, join.joinedDate, on), inSeason: join.inSeason };
@@ -418,7 +418,8 @@ export function createAgeUpPlanner(input: {
       for (const { member, type, event } of candidates) {
         const row = rowByMember.get(member.id);
         const seasonCharge = row?.chargeCoverage[0]?.charge ?? null;
-        const pricedTier = (seasonCharge?.membershipAnnualFeeId && feeTierById.get(seasonCharge.membershipAnnualFeeId)) || null;
+        // Null when that fee is flat, undefined when it no longer exists.
+        const pricedTier = seasonCharge?.membershipAnnualFeeId ? feeTierById.get(seasonCharge.membershipAnnualFeeId) : undefined;
         // One per member and season, whatever day it was raised for.
         const raised = row?.ageUpAdjustments[0];
         if (raised) {

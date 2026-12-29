@@ -33,7 +33,7 @@ export function ageUpPricing(
     rule: SubscriptionLiabilityRule;
     ageTierSettings: () => Promise<AgeTierSettingData[]>;
     /** The preview's memoised fee on its decision date. */
-    feeFor: (membershipTypeId: string, ageTier: AgeTier | null) => Promise<{ billingBasis: MembershipFeeBillingBasis } | null>;
+    feeFor: (membershipTypeId: string, ageTier: AgeTier | null) => Promise<{ billingBasis: MembershipFeeBillingBasis; ageTier: AgeTier | null } | null>;
   },
   asOf: CalendarDate,
 ) {
@@ -62,11 +62,12 @@ export function ageUpPricing(
     if (!event || event.fromOwes || !event.toOwes) return null;
     const fromFee = await input.feeFor(type.id, feeTierOf(member, type, event.fromTier));
     const feeTier = feeTierOf(member, type, event.toTier);
-    const billingBasis = (await input.feeFor(type.id, feeTier))?.billingBasis ?? null;
+    const toFee = await input.feeFor(type.id, feeTier);
+    const billingBasis = toFee?.billingBasis ?? null;
     // A family fee covers the member on the family's one invoice (the
     // tier-exempt child stays in its coverage, #2148 Q5): never a second.
     const billedToFamily = fromFee?.billingBasis === "PER_FAMILY" || billingBasis === "PER_FAMILY";
-    return { event, feeTier, billingBasis, billedToFamily };
+    return { event, feeTier, toFee, billingBasis, billedToFamily };
   };
 
   return { eventFor, moveIntoOwing };
@@ -78,15 +79,16 @@ export function ageUpPricing(
  * (ALP-1344). The day alone does not say so. An approval makes a member's first
  * season record and bills on that same day, so a family's charge, a whole
  * season's or another tier's can carry it, and none of them settles the age-up.
+ * A flat fee says so only while the new tier has no fee of its own.
  */
 export function isOwnPartSeasonCharge(
   charge: Pick<MembershipSubscriptionCharge, "billingBasis" | "prorationRule" | "membershipTypeId" | "decisionDate"> & {
     _count: { coverage: number };
   },
-  /** The tier the charge's fee is for: null when the fee is flat. */
-  pricedTier: AgeTier | null,
+  /** The tier the charge's fee is for: null when it is flat, undefined when the fee no longer exists. */
+  pricedTier: AgeTier | null | undefined,
   membershipTypeId: string,
-  move: { event: Pick<AgeUpEvent, "ageUpDate">; feeTier: AgeTier | null } | null,
+  move: { event: Pick<AgeUpEvent, "ageUpDate">; feeTier: AgeTier | null; toFee: { ageTier: AgeTier | null } | null } | null,
 ): boolean {
   return move !== null &&
     compareCalendarDates(calendarDateOfDateOnlyInstant(charge.decisionDate), move.event.ageUpDate) === 0 &&
@@ -94,5 +96,6 @@ export function isOwnPartSeasonCharge(
     charge._count.coverage === 1 &&
     charge.prorationRule === "REMAINING_MONTHS_INCLUSIVE" &&
     charge.membershipTypeId === membershipTypeId &&
-    (pricedTier === null || pricedTier === move.feeTier);
+    pricedTier !== undefined &&
+    (pricedTier === move.feeTier || pricedTier === move.toFee?.ageTier);
 }
