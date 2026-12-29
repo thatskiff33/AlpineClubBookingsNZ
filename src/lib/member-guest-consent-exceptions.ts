@@ -2,7 +2,6 @@ import { BookingStatus, type Prisma } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { isQuotePricedBooking } from "@/lib/booking-modify-quote-priced";
 import { hasCapturedPayment } from "@/lib/booking-payment-state";
-import { UNPAID_REVIEWABLE_STATUSES } from "@/lib/booking-review";
 import { checkCapacityForGuestRanges } from "@/lib/capacity";
 import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import type { MemberGuestConsentBlockedReason } from "@/lib/member-guest-consent-service";
@@ -111,14 +110,13 @@ export async function loadMemberGuestConsentQueueCounts(
 }
 
 /**
- * What the exception list reports, which is D-15's five reasons PLUS two the
+ * What the exception list reports, which is D-15's five reasons PLUS three the
  * removal path itself never reports.
  *
- * `LODGE_FULL` (ALP-1276): the booking is unpaid and the lodge has no room for
- * whoever would be left. A decline is refused for it only when it would send the
- * booking to an officer (`INV-MOD-013`), and is stored as `OTHER`. But Edit
- * Booking, the officer's only screen for taking the guest off, checks beds on
- * every such change, so this asks what that screen asks.
+ * `AWAITING_REVIEW` and `LODGE_FULL` (ALP-1276): Edit Booking, the officer's
+ * only screen for taking the guest off, refuses a booking parked for review, and
+ * any change the lodge has no room for. A decline itself is refused for beds
+ * only when it would park the booking (`INV-MOD-013`), stored as `OTHER`.
  *
  * `NO_LONGER_BLOCKED` exists because this column is re-derived from the live
  * booking (see the module docblock) and the booking moves on. A row refused as
@@ -131,6 +129,7 @@ export async function loadMemberGuestConsentQueueCounts(
  */
 export type LiveConsentExceptionReason =
   | MemberGuestConsentBlockedReason
+  | "AWAITING_REVIEW"
   | "LODGE_FULL"
   | "NO_LONGER_BLOCKED";
 
@@ -160,8 +159,8 @@ export interface MemberGuestConsentExceptionRow {
  * LAST_GUEST and QUOTE_PRICED sentences are the mockup's table copy verbatim;
  * BOOKING_STATUS, STAY_NOT_FUTURE and OTHER restate
  * `describeConsentBlockedRemedy`'s wording split into the same why/fix shape;
- * LODGE_FULL and NO_LONGER_BLOCKED are composed in the same voice for
- * the cases only the live re-derivation can find (see `LiveConsentExceptionReason`).
+ * AWAITING_REVIEW, LODGE_FULL and NO_LONGER_BLOCKED are composed in the same
+ * voice for the cases only the live re-derivation can find (see `LiveConsentExceptionReason`).
  *
  * Every pair is pinned word for word by the tests, both ways round. Two of
  * these sentences swapped would read perfectly and send an operator to
@@ -193,6 +192,11 @@ export function describeConsentExceptionColumns(params: {
       return {
         why: "This stay has already started, so the place cannot be released.",
         fix: "Check who actually arrived and adjust the booking directly.",
+      };
+    case "AWAITING_REVIEW":
+      return {
+        why: "This booking is waiting for an officer's review, and cannot be changed until that is decided.",
+        fix: `Decide the review first, then take ${guestFirstName} off.`,
       };
     case "LODGE_FULL":
       return {
@@ -234,8 +238,8 @@ export function describeConsentExceptionColumns(params: {
  * `booking-guest-removal-exact-credit.test.ts`, has no consent-authority case in
  * it at all — a citation is a claim, and that one was never true.
  *
- * WHEN NO PREDICTABLE BLOCKER APPLIES, `lodgeHasRoom` is asked next, since
- * the edit checks beds before it settles money (ALP-1276).
+ * WHEN NO PREDICTABLE BLOCKER APPLIES, Edit Booking's own two refusals come
+ * next: a booking parked for review, then `lodgeHasRoom` (ALP-1276).
  *
  * THEN `hasSettledPayment` DECIDES, and it is the honest divider rather than a
  * guess. The other refusal the prediction cannot see is the settled-payment
@@ -261,6 +265,7 @@ export function classifyLiveConsentExceptionReason(params: {
   const { hasSettledPayment, lodgeHasRoom, ...prediction } = params;
   const blocker = predictConsentDeclineRefusal(prediction);
   if (blocker) return blocker;
+  if (params.bookingStatus === BookingStatus.AWAITING_REVIEW) return "AWAITING_REVIEW";
   if (!lodgeHasRoom) return "LODGE_FULL";
   return hasSettledPayment ? "OTHER" : "NO_LONGER_BLOCKED";
 }
@@ -332,7 +337,8 @@ export async function listMemberGuestConsentExceptions(
         bookingGuestCount: row.booking.guests.length,
         isQuotePriced: await isQuotePricedBooking(db, row.booking.id),
         lodgeHasRoom:
-          !UNPAID_REVIEWABLE_STATUSES.includes(row.booking.status) ||
+          // A stay already begun is STAY_NOT_FUTURE whatever the answer.
+          row.booking.checkIn < today ||
           (
             await checkCapacityForGuestRanges(
               row.booking.lodgeId, row.booking.checkIn, row.booking.checkOut, remainingGuests, row.booking.id, db,

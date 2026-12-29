@@ -22,8 +22,9 @@
     booking holds no beds yet and the lodge has no room for the party. This now
     covers taking the only adult off, and a change that keeps the price, such as
     correcting a name. An officer can free some beds first, or cancel the booking.
-  - **Consent needs attention** now says when a full lodge is why a guest who said
-    no is still on the booking. It used to say nothing was blocking it.
+  - **Consent needs attention** now says when a guest who said no cannot be taken
+    off because the lodge is full or a review is still open. It used to say
+    nothing was blocking it.
   - Adding a child when the only adult has not agreed to come yet could leave a
     booking that needed a review no officer could see. Edit Booking still accepts
     the change and asks the member why. The older way of adding guests, which has
