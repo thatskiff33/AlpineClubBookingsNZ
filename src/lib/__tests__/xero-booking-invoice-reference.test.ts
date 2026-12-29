@@ -5,11 +5,11 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const m = vi.hoisted(() => ({ booking: vi.fn(), groupBooking: vi.fn() }));
-vi.mock("@/lib/prisma", () => ({ prisma: { booking: { findFirst: m.booking }, groupBooking: { findFirst: m.groupBooking } } }));
+const m = vi.hoisted(() => ({ booking: vi.fn(), groupBooking: vi.fn(), charge: vi.fn() }));
+vi.mock("@/lib/prisma", () => ({ prisma: { booking: { findFirst: m.booking }, groupBooking: { findFirst: m.groupBooking }, membershipSubscriptionCharge: { findFirst: m.charge } } }));
 
 import {
-  bookingInvoiceReference, extraInvoiceReference, furtherExtraInvoiceReference, groupInvoiceReference, keptLatePaymentInvoiceReference,
+  billsAMembershipFee, bookingInvoiceReference, extraInvoiceReference, furtherExtraInvoiceReference, groupInvoiceReference, joiningFeeInvoiceReference, keptLatePaymentInvoiceReference,
   namesAnotherBooking, organiserExtraInvoiceReference, refundReversalInvoiceReference,
 } from "@/lib/xero-booking-invoice-reference";
 
@@ -55,5 +55,13 @@ describe("the reference on a booking's Xero invoice", () => {
 
   it.each([undefined, null, "", "Winter stay", "clxbbbbb", "Booking transfer", "Booking clxbbbbb2222", "Rebooking clxbbbbb", "Booking deposit for July"])("%j names no other booking", async (text) => {
     expect(await namesAnotherBooking(text, OURS)).toBe(false);
+  });
+
+  it("MUTATION: a joining fee's and a subscription's are never a booking's, and a person's own words are neither", async () => {
+    m.charge.mockImplementation(async ({ where }: { where: { invoiceReference: string } }) => (where.invoiceReference === "MEMSUB-ours" ? { id: "charge-1" } : null));
+    expect(joiningFeeInvoiceReference("Adult", "clxmember1")).toBe("Entrance fee (Adult) - clxmember1");
+    expect(await billsAMembershipFee(joiningFeeInvoiceReference("Adult", "clxmember1"))).toBe(true);
+    expect(await billsAMembershipFee("MEMSUB-ours")).toBe(true);
+    for (const text of [undefined, null, "", "MEMSUB-of-another-club", "Entrance fee refund", bookingInvoiceReference(OURS)]) expect(await billsAMembershipFee(text), String(text)).toBe(false);
   });
 });

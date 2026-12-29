@@ -6,7 +6,8 @@
  * It is read where an officer gives an invoice by number: two $200.00 invoices of
  * one member look the same by contact and amount, and the reference is all that
  * says whose each is. The words are on invoices already in Xero, so a form that
- * is no longer written stays here to be read.
+ * is no longer written stays here to be read. The reference of a member's joining
+ * fee is here for the same reading, and a subscription's is on its charge.
  */
 import { SHORT_BOOKING_ID_LENGTH, storedShortBookingId } from "@/lib/booking-reference";
 import { prisma } from "@/lib/prisma";
@@ -52,4 +53,15 @@ export async function namesAnotherBooking(reference: string | null | undefined, 
   if (before.toLowerCase() === BEFORE_GROUP.toLowerCase()) return (await prisma.groupBooking.findFirst({ where: held, select: { id: true } })) !== null;
   if (id.toLowerCase() === storedShortBookingId(bookingId).toLowerCase()) return false;
   return (await prisma.booking.findFirst({ where: held, select: { id: true } })) !== null;
+}
+
+const BEFORE_JOINING_FEE = "Entrance fee (";
+/** The FULL member id, not a short one: another member's joining fee is found by this reference (#1886). */
+export const joiningFeeInvoiceReference = (categoryLabel: string, memberId: string) => `${BEFORE_JOINING_FEE}${categoryLabel}) - ${memberId}`;
+
+/** Whether an invoice's reference is one the app gives a member's joining fee or subscription. Their own Retry looks it up by that reference, so it is never a booking's. */
+export async function billsAMembershipFee(reference: string | null | undefined): Promise<boolean> {
+  if (!reference) return false;
+  if (reference.startsWith(BEFORE_JOINING_FEE)) return true;
+  return (await prisma.membershipSubscriptionCharge.findFirst({ where: { invoiceReference: reference }, select: { id: true } })) !== null;
 }

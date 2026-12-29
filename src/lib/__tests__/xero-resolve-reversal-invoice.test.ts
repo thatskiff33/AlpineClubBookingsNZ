@@ -57,6 +57,7 @@ vi.mock("@/lib/prisma", () => {
     payment: { findFirst: usedBy("payment"), findUniqueOrThrow: async () => ({ id: "pay-1", bookingId: "booking-1", refundedAmountCents: 5_000 }) },
     paymentTransaction: { findFirst: usedBy("transaction") },
     memberSubscription: { findFirst: usedBy("subscription") },
+    membershipSubscriptionCharge: { findFirst: async () => null },
   };
   return {
     prisma: {

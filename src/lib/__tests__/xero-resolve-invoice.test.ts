@@ -15,6 +15,7 @@ const m = vi.hoisted(() => ({
     xeroObjectLink: { findFirst: vi.fn() },
     paymentTransaction: { findFirst: vi.fn() },
     memberSubscription: { findFirst: vi.fn() },
+    membershipSubscriptionCharge: { findFirst: vi.fn() },
     $executeRaw: vi.fn(),
     $transaction: vi.fn(),
   },
@@ -110,7 +111,7 @@ beforeEach(() => {
   m.prisma.payment.findUniqueOrThrow.mockResolvedValue(payment());
   m.prisma.xeroSyncOperation.findUnique.mockImplementation(async () => row());
   m.prisma.xeroSyncOperation.updateMany.mockImplementation(async () => (m.order.push("claim"), { count: 1 }));
-  for (const table of [m.prisma.payment, m.prisma.xeroSyncOperation, m.prisma.xeroObjectLink, m.prisma.paymentTransaction, m.prisma.memberSubscription]) table.findFirst.mockResolvedValue(null);
+  for (const table of [m.prisma.payment, m.prisma.xeroSyncOperation, m.prisma.xeroObjectLink, m.prisma.paymentTransaction, m.prisma.memberSubscription, m.prisma.membershipSubscriptionCharge]) table.findFirst.mockResolvedValue(null);
   m.owner.mockResolvedValue({ xeroInvoiceId: null, ownerXeroContactId: "contact-1" });
   m.precheck.mockResolvedValue(null);
   m.retrySince.mockResolvedValue(null);
@@ -202,6 +203,17 @@ describe("an invoice whose reference names another booking", () => {
   ])("is refused for %s invoice, and nothing is recorded", async (_name, operation, purpose) => {
     inXero(found({ reference: "Booking clxbbbbb" }));
     expect(await answer(operation, { invoiceNumber: "INV-0042" })).toEqual(refused(409, anothers("INV-0042", "Booking clxbbbbb", purpose)));
+    nothingWritten();
+  });
+
+  it.each([
+    ["a booking's own", row(), "match this request"],
+    ["an extra", extra(), "bill this change"],
+  ])("MUTATION: nor is a membership fee's taken for %s invoice", async (_name, operation, purpose) => {
+    m.prisma.booking.findFirst.mockResolvedValue(null);
+    m.prisma.membershipSubscriptionCharge.findFirst.mockResolvedValue({ id: "charge-1" });
+    inXero(found({ reference: "MEMSUB-charge-1" }));
+    expect(await answer(operation, { invoiceNumber: "INV-0042" })).toEqual(refused(409, anothers("INV-0042", "MEMSUB-charge-1", purpose).replace("another booking", "a membership fee")));
     nothingWritten();
   });
 

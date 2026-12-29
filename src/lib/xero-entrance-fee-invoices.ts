@@ -47,6 +47,7 @@ import {
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { requireInstant } from "@/lib/club-time";
 import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
+import { joiningFeeInvoiceReference } from "@/lib/xero-booking-invoice-reference";
 import { applyHutFeeLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import { BASELINE_XERO_TAX_RENDERING, xeroLineTax, type XeroTaxRendering } from "@/lib/xero-tax-rendering";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
@@ -237,7 +238,7 @@ async function searchableEntranceFeeLegacyReference(
 ): Promise<string | null> {
   const legacyCategoryLabel = await deriveLegacyEntranceFeeCategoryLabel(memberId);
   const legacyReference =
-    legacyCategoryLabel !== categoryLabel ? `Entrance fee (${legacyCategoryLabel}) - ${memberId}` : null;
+    legacyCategoryLabel !== categoryLabel ? joiningFeeInvoiceReference(legacyCategoryLabel, memberId) : null;
   assertXeroWhereValue("Reference", reference);
   if (legacyReference) assertXeroWhereValue("Reference", legacyReference);
   return legacyReference;
@@ -352,7 +353,7 @@ export async function createXeroEntranceFeeInvoice(
   // 8-char slice let guard 2 adopt a DIFFERENT member's invoice by reference
   // (victim left unbilled, link cross-wired). Xero's Reference field tolerates
   // the full length, so the full id makes the reference member-unique.
-  const reference = `Entrance fee (${categoryLabel}) - ${memberId}`;
+  const reference = joiningFeeInvoiceReference(categoryLabel, memberId);
   // Outbox correlation/dedupe key (amount + category scoped) — unchanged.
   const idempotencyKey = buildEntranceFeeInvoiceIdempotencyKey(
     memberId,

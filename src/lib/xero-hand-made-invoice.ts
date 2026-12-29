@@ -1,8 +1,9 @@
 /**
  * THE CHECK OF AN INVOICE AN OFFICER GIVES BY NUMBER (`INV-SSOT-001`), shared by
  * a failed card refund's reversal (`verifyHandMadeReversalInvoice`, ALP-1102)
- * and a booking invoice Xero never answered for
- * (`xero-resolve-booking-invoice.ts`, ALP-1198). Each caller says what the
+ * and, where Xero never answered (ALP-1198), a booking invoice
+ * (`xero-resolve-booking-invoice.ts`) and an extra invoice
+ * (`xero-resolve-extra-invoice.ts`). Each caller says what the
  * invoice is for, whose contact it may carry and what it must come to.
  */
 import type { Prisma } from "@prisma/client";
@@ -14,7 +15,7 @@ import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { formatCents } from "@/lib/utils";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
-import { namesAnotherBooking } from "@/lib/xero-booking-invoice-reference";
+import { billsAMembershipFee, namesAnotherBooking } from "@/lib/xero-booking-invoice-reference";
 import {
   HAND_MADE_DOCUMENT_READ,
   handMadeDocumentNumberWhere,
@@ -45,7 +46,8 @@ export interface VerifiedHandMadeInvoice {
  * It must be one sales invoice, approved or paid, for exactly the expected
  * cents, in the right currency, for one of `contactIds` or the contact of the
  * booking's own invoice, which it must not itself be. Its reference may be blank
- * or a person's own words, but may not name another booking of the same member.
+ * or a person's own words, but may not name another booking of the same member,
+ * nor be the one the app gives a joining fee or a subscription.
  * Refuses with a 400/409 the officer reads.
  */
 export async function verifyHandMadeInvoice(input: {
@@ -96,7 +98,8 @@ export async function verifyHandMadeInvoice(input: {
   if (invoice.invoiceID === bookingInvoiceId) throw refuse(`Invoice ${number} is the booking's own invoice, so it does not ${purpose}.`);
   if (contactIds.size === 0) throw refuse(`Invoice ${number} cannot be checked: ${input.noContact}`);
   if (!invoice.contact?.contactID || !contactIds.has(invoice.contact.contactID)) throw refuse(`Invoice ${number} is for a different contact in Xero than this booking, so it does not ${purpose}.`);
-  if (await namesAnotherBooking(invoice.reference, input.bookingId)) throw refuse(`Invoice ${number} is for another booking: its reference in Xero is "${invoice.reference}". So it does not ${purpose}. Check the number. If it is the right invoice, correct its reference in Xero first.`);
+  const other = (await namesAnotherBooking(invoice.reference, input.bookingId)) ? "another booking" : (await billsAMembershipFee(invoice.reference)) ? "a membership fee" : null;
+  if (other) throw refuse(`Invoice ${number} is for ${other}: its reference in Xero is "${invoice.reference}". So it does not ${purpose}. Check the number. If it is the right invoice, correct its reference in Xero first.`);
   await refuseHandMadeDocumentInAnotherCurrency(asked, invoice, bookingInvoice);
   const amountCents = providerAmountToCents(invoice.total);
   if (amountCents !== input.expectedAmountCents) throw refuse(wrongHandMadeAmountMessage(asked, amountCents, formatCents(input.expectedAmountCents, input.format), input.format));
