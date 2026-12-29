@@ -57,7 +57,7 @@ function store() {
       ? Object.fromEntries(Object.keys(args.select).filter(key => args.select![key]).map(key => [key, row[key]]))
       : row ?? null;
     return [name, {
-      upsert: vi.fn(async () => data[name][0]),
+      createMany: vi.fn(async () => ({ count: 0 })),
       findUnique: vi.fn(async (args: Args) => project(selected(args)[0], args)),
       findFirst: vi.fn(async (args: Args) => project(selected(args)[0], args)),
       findMany: vi.fn(async (args: Args = {}) => selected(args).sort((a, b) => a.id.localeCompare(b.id)).slice(args.skip ?? 0, (args.skip ?? 0) + (args.take ?? Infinity)).map(row => project(row, args))),
