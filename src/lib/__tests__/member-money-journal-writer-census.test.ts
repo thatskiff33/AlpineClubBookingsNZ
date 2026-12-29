@@ -182,6 +182,10 @@ const DOORS: Record<string, string> = {
   "src/lib/manual-refund-task-hand-back-journal.ts": "R14 for a hand-back paid by hand (and a by-hand review's R05); an allowed dismissal (a part to check, a disputed hand-back once lost) withdraws its R05, and a reduction withdraws part of it; a dispute-loss hand-back's reopen restores it (#5197)",
   "src/lib/late-cash-never-arrived.ts": "R07 for a late bank transfer's receipt set to 0 because its money never arrived, and put back by the reopen (ALP-1136)",
   "src/lib/late-capture-refund-approval.ts": "R05 for a treasurer-approved late capture's return",
+  // #4518 (M6b): a group joiner's refund out of its organiser's combined card payment.
+  "src/lib/organiser-child-refund.ts": "R05 for a joiner's cancellation, edit or appeal refunded to the organiser's card, beside its row",
+  "src/lib/organiser-child-refund-executor.ts": "R12 and R13 for a joiner's refund made on the organiser's card, or failed since",
+  "src/lib/card-refund-group-paid-another-way.ts": "R14 for a joiner's dead card refund the club paid by bank",
   "src/lib/card-refund-paid-another-way-rest.ts": "R14 for a paid-another-way close, its reservations closed, a kept rest's close-out",
   // #5268 review: a dead card refund row's debt lowered with the row by the developer's repair, after its claim.
   "src/lib/card-refund-dead-row-repair.ts": "the developer's repair: a dead card refund row's debt lowered (part withdrawal) by what the row stops owing",

@@ -43,6 +43,12 @@ const state = vi.hoisted(() => ({
   settlementUpdates: [] as { data?: { status?: string } }[],
   paymentRefundCreates: 0,
   refundRecords: [] as { refund?: { id?: string } }[],
+  /** #4518: what each journal step was asked, and the order of the reservation and the Stripe send. */
+  steps: [] as string[],
+  reservations: [] as Record<string, unknown>[],
+  reservationRefusal: null as Error | null,
+  refundCash: [] as { paymentId: string; attemptKeys: ReadonlyMap<string, string> }[],
+  bankCloses: [] as Record<string, unknown>[],
   missingBookings: [] as string[],
   /** #5267: payments with no Xero invoice, whose close's plan is `none`. */
   uninvoiced: [] as string[],
@@ -74,6 +80,11 @@ function reset() {
   state.settlementUpdates = [];
   state.paymentRefundCreates = 0;
   state.refundRecords = [];
+  state.steps = [];
+  state.reservations = [];
+  state.reservationRefusal = null;
+  state.refundCash = [];
+  state.bankCloses = [];
   state.missingBookings = [];
   state.uninvoiced = [];
   state.xeroPlans = [];
@@ -107,8 +118,22 @@ vi.mock("@/lib/payment-transactions", async (importOriginal) => {
       state.refundRecords.push(input);
       return Promise.resolve({ created: true });
     },
+    reserveCardRefundAttempt: (_journal: unknown, input: Record<string, unknown>) => {
+      if (state.reservationRefusal) return Promise.reject(state.reservationRefusal);
+      state.steps.push("reserve");
+      state.reservations.push(input);
+      return Promise.resolve();
+    },
   };
 });
+
+// #4518: the journal's own suites own what these post (`member-money-group-refunds.test.ts`); here, what each is asked.
+vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
+  resolveBookingMoneyPostingContext: async () => ({ inactive: "unusable-currency", detail: "test" }),
+  postCardRefundCash: async (_tx: unknown, _journal: unknown, input: (typeof state.refundCash)[number]) => { state.refundCash.push(input); },
+  postPaidAnotherWayClose: async (_tx: unknown, _journal: unknown, input: Record<string, unknown>) => { state.bankCloses.push(input); return 0; },
+}));
 
 vi.mock("@/lib/organiser-child-refund", async (importOriginal) => {
   const actual = (await importOriginal()) as typeof import("@/lib/organiser-child-refund");
@@ -474,6 +499,22 @@ describe("paid another way for a per-joiner refund", () => {
     expect(state.tasks).toHaveLength(0);
     expect(state.alerts).toHaveLength(0);
     expect(state.events.map((event) => event.type)).toEqual(["REFUNDED"]);
+    // #4518: the recorder's R12 for Stripe's refund, answering the row's own key; no bank payment is posted.
+    expect(state.refundCash).toEqual([{ paymentId: "pay-1", attemptKeys: new Map([["re_1", CHILD_ROW]]) }]);
+    expect(state.bankCloses).toEqual([]);
+  });
+
+  it.each([
+    [CHILD_ROW, { scope: "cancellation", id: "child-1" }],
+    [APPEAL_ROW, { scope: "refund-request", id: "req-1" }],
+  ])("#4518 (R14): a bank payment of %s pays that debt in the journal, funded from the settlement's receipt", async (idempotencyKey, obligation) => {
+    state.operation = dead({ idempotencyKey });
+    await closeGroupCardRefundPaidAnotherWay(closeInput);
+    expect(state.bankCloses).toEqual([expect.objectContaining({
+      bookingId: "child-1", debts: [{ obligation, amountCents: 4_500, restCents: 0 }], amountCents: 4_500, restCents: 0,
+      attemptKeys: [idempotencyKey], transactionIds: [], groupSettlementId: "settle1", actorMemberId: "officer-1",
+    })]);
+    expect(state.refundCash).toEqual([]);
   });
 
   it("a bank payment raises the mirror and the hand-back, queues the joiner's bank refund note, and writes no card refund", async () => {
@@ -674,10 +715,14 @@ describe("try the card again", () => {
 });
 
 describe("the executor reads Stripe before every send", () => {
+  const requests: unknown[] = [];
+  beforeEach(() => { requests.length = 0; });
   const seam = {
     listRefundsForPaymentIntent: async () => state.refunds,
-    processRefund: async () => {
+    processRefund: async (request: unknown) => {
       state.processRefunds += 1;
+      state.steps.push("send");
+      requests.push(request);
       return { id: "re_sent", amount: 4_500, status: "succeeded", metadata: { organiserChildRefundKey: CHILD_ROW } };
     },
   };
@@ -688,6 +733,37 @@ describe("the executor reads Stripe before every send", () => {
     await processOrganiserChildRefundOperation(state.operation as unknown as PaymentRecoveryOperation, { currencyCode: "NZD", locale: "en-NZ" }, seam as never);
     expect(state.processRefunds).toBe(0);
     expect(state.refundRecords).toHaveLength(1);
+    // #4518: nothing is sent, so nothing new is held; the recorded refund answers what the lost request reserved.
+    expect(state.reservations).toEqual([]);
+    expect(state.refundCash).toEqual([{ paymentId: "pay-1", attemptKeys: new Map([["re_1", CHILD_ROW]]) }]);
+  });
+
+  it("#4518: holds the refund against the organiser's payment before Stripe is asked, and asks it for exactly what it always did", async () => {
+    state.operation = dead({ attempts: 1 });
+    state.refunds = [];
+    await processOrganiserChildRefundOperation(state.operation as unknown as PaymentRecoveryOperation, { currencyCode: "NZD", locale: "en-NZ" }, seam as never);
+    // MUTATION: skipping the reservation, or sending first, fails here.
+    expect(state.steps).toEqual(["reserve", "send"]);
+    expect(state.reservations).toEqual([{
+      paymentId: "pay-1", obligation: { scope: "cancellation", id: "child-1" }, attemptKey: CHILD_ROW, senderKeyPrefix: CHILD_ROW,
+      paymentTransactionId: null, heldByIntent: "pi_1", amountCents: 4_500, planAttemptKeys: [CHILD_ROW], failedRefundFreesKey: true,
+    }]);
+    expect(requests).toEqual([{
+      paymentIntentId: "pi_1", amountCents: 4_500, idempotencyKey: "organiser_child_refund_cancel_settle_child-1",
+      metadata: { bookingId: "child-1", groupBookingSettlementId: "settle1", organiserChildRefundKey: "organiser_child_refund_cancel_settle_child-1", reason: "organiser_cancellation" },
+    }]);
+    expect(state.refundCash).toEqual([{ paymentId: "pay-1", attemptKeys: new Map([["re_sent", CHILD_ROW]]) }]);
+  });
+
+  it("#4518: a refund the journal will not hold is never sent and records nothing", async () => {
+    state.operation = dead({ attempts: 1 });
+    state.refunds = [];
+    state.reservationRefusal = new Error("over the cap");
+    await expect(processOrganiserChildRefundOperation(state.operation as unknown as PaymentRecoveryOperation, { currencyCode: "NZD", locale: "en-NZ" }, seam as never))
+      .rejects.toThrow("over the cap");
+    expect(requests).toEqual([]);
+    expect(state.refundRecords).toEqual([]);
+    expect(state.claims).toEqual([]);
   });
 
   it("the first attempt, finding no refund for the key, still sends", async () => {

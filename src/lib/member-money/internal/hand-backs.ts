@@ -15,6 +15,7 @@ import { reverseMemberMoneyJournal } from "./post";
 import {
   cardReceiptLine,
   fundRefundFromReceipt,
+  groupReceiptFunding,
   memberMoneyChainTip,
   receiptCreditLine,
   refundFamilyOpenCents,
@@ -213,7 +214,8 @@ async function receiptOfTransaction(tx: Db, transactionId: string, bookingId: st
 
 /**
  * R14 when the treasurer marks a hand-back paid. `fundingTransactionIds` are the receipts the completion's
- * allocation consumed, and no others. Returns the batches posted.
+ * allocation consumed, and no others. A joiner's money came by its group's one payment, not a transaction of its own,
+ * so `groupSettlementId` names the settlement whose receipt funds what those do not (#4518). Returns the batches posted.
  */
 export async function postHandBackPayment(tx: Db, context: BookingJournalContext, input: {
   bookingId: string;
@@ -221,6 +223,7 @@ export async function postHandBackPayment(tx: Db, context: BookingJournalContext
   cents: number;
   account: Account;
   fundingTransactionIds: readonly string[];
+  groupSettlementId?: string | null;
   actorMemberId: string | null;
   debtorRead: "booking-row" | "plain";
 }): Promise<number> {
@@ -255,10 +258,9 @@ export async function postHandBackPayment(tx: Db, context: BookingJournalContext
   }
   const state = await readMemberMoneyApplicationState(tx, input.bookingId);
   const applied = Math.min(input.cents, Math.max(0, refundFamilyOpenCents(state, live)));
-  const receipts = (await Promise.all(input.fundingTransactionIds.map(async (id) => {
-    const found = await receiptOfTransaction(tx, id, input.bookingId);
-    return found && ownedBy(tip, lineDebtor(found.line)) ? [found] : [];
-  }))).flat();
+  const consumed = (await Promise.all(input.fundingTransactionIds.map((id) => receiptOfTransaction(tx, id, input.bookingId)))).flatMap((found) => (found ? [found] : []));
+  const receipts = [...consumed, ...await groupReceiptFunding(tx, input.groupSettlementId, input.bookingId)]
+    .filter((receipt) => ownedBy(tip, lineDebtor(receipt.line)));
   let needed = applied;
   let posted = 0;
   for (const { transactionId, line } of receipts) {

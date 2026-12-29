@@ -47,7 +47,8 @@ import {
 } from "@/lib/payment-recovery-keys";
 import { EXCLUDED_LEDGER_REFUND_STATUSES, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { syncBookingLedgerSettlements } from "@/lib/booking-ledger-settlement-sync";
-import { lockPaymentForRefundedTotal, recordStripeRefundLedgerEntry } from "@/lib/payment-transactions";
+import { cardRefundObligationOfRecoveryKey, postCardRefundCash, resolveBookingMoneyPostingContext, type BookingJournalContext, type CardRefundRecoveryRow } from "@/lib/member-money/doors";
+import { lockPaymentForRefundedTotal, recordStripeRefundLedgerEntry, reserveCardRefundAttempt } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { listRefundsForPaymentIntent, processRefund, STRIPE_IDEMPOTENCY_KEY_LIFETIME_MS } from "@/lib/stripe";
 import { stripeReferenceId } from "@/lib/stripe-references";
@@ -106,7 +107,8 @@ function settlementStatusForRefunds(refundedCents: number, capturedCents: number
  * The record half of an organiser child's refund, inside the caller's
  * transaction. The caller already holds `lock(1)` and the child payment row;
  * this writes the `PaymentRefund`, the mirror, the settlement status, the card
- * note and the `SUCCEEDED` claim, and opens no transaction of its own. A lost
+ * note, the journal's cash refund (M6b, #4518) and the `SUCCEEDED` claim, and
+ * opens no transaction of its own. A lost
  * claim (`claimed === 0`) has still written those rows in this transaction:
  * the caller throws to roll them back, or, as the executor does, leaves a
  * repeated Stripe id as the unique refund row's no-op.
@@ -114,15 +116,17 @@ function settlementStatusForRefunds(refundedCents: number, capturedCents: number
 export async function recordOrganiserChildRefundInTransaction(
   tx: Prisma.TransactionClient,
   input: {
-    operation: { id: string; paymentIntentId: string };
+    operation: { id: string; paymentIntentId: string; idempotencyKey: string };
     paymentId: string;
     settlement: { id: string; amountCents: number };
     refund: Stripe.Refund;
+    /** The journal's context, resolved before the caller's transaction (`INV-LOCK-004`). */
+    journal: BookingJournalContext;
     /** Defaults to the executor's claim: not yet SUCCEEDED. A close passes `deadRowClaimWhere`. */
     claimWhere?: Prisma.PaymentRecoveryOperationWhereInput;
   },
 ): Promise<{ created: boolean; queuedCreditNoteId: string | null; claimed: number }> {
-  const { operation, paymentId, settlement, refund } = input;
+  const { operation, paymentId, settlement, refund, journal } = input;
   const entry = await recordStripeRefundLedgerEntry({
     paymentId,
     paymentTransactionId: null,
@@ -175,6 +179,8 @@ export async function recordOrganiserChildRefundInTransaction(
   // recorder never reaches, since the child has no transaction row to derive
   // a mirror from. Keyed by the refund row, so a replay posts nothing more.
   await syncBookingLedgerSettlements({ paymentId, store: tx });
+  // M6b (#4518, `INV-MONEY-058`): R12, paying the debt the sender's key reserved. Keyed by Stripe's refund id.
+  await postCardRefundCash(tx, journal, { paymentId, attemptKeys: new Map([[refund.id, operation.idempotencyKey]]) });
   const combined = await tx.paymentRefund.aggregate({
     where: { stripePaymentIntentId: operation.paymentIntentId, status: { notIn: EXCLUDED_LEDGER_REFUND_STATUSES } },
     _sum: { amountCents: true },
@@ -200,6 +206,32 @@ export async function recordOrganiserChildRefundInTransaction(
     },
   });
   return { created: entry.created, queuedCreditNoteId, claimed: claimed.count };
+}
+
+/**
+ * M6b (#4518, `INV-MONEY-058`): THE ONE STEP before each group sender asks Stripe for money out of the organiser's
+ * combined card payment. The refund is reserved in the journal against the child's share of that receipt. A broken
+ * cap throws, so nothing is sent and the recovery runner stops the row for the treasurer. Asked only once Stripe
+ * has shown no live refund under the key, so a generation whose refund Stripe has since failed frees it
+ * (`failedRefundFreesKey`): a reopened debt re-sends the same key. A combined refund frozen before #3653
+ * (`group-cancel.ts`) pays no one child's debt, so it reserves nothing and is sent as it always was (M9, #4521).
+ */
+export async function reserveGroupCardRefundAttempt(journal: BookingJournalContext,
+  operation: CardRefundRecoveryRow & { paymentId: string | null }): Promise<void> {
+  const mapped = cardRefundObligationOfRecoveryKey(operation);
+  if (mapped?.kind !== "door" || operation.paymentId === null) return;
+  const key = operation.idempotencyKey;
+  await reserveCardRefundAttempt(journal, {
+    paymentId: operation.paymentId,
+    obligation: mapped.ref,
+    attemptKey: key,
+    senderKeyPrefix: key,
+    paymentTransactionId: null,
+    heldByIntent: operation.paymentIntentId,
+    amountCents: operation.amountCents,
+    planAttemptKeys: [key],
+    failedRefundFreesKey: true,
+  });
 }
 
 /**
@@ -241,16 +273,19 @@ export async function processOrganiserChildRefundOperation(
     organiserChildRefundKey: key,
     reason: organiserChildRefundReasonForKey(key),
   };
+  const journal = await resolveBookingMoneyPostingContext();
   // Every attempt, including the first. A refused match is ignored, and the
   // send follows; a live match is recorded and not sent again.
-  const refund: Stripe.Refund =
-    (await findProviderRefundForKey(stripe, operation.paymentIntentId, key)) ??
-    (await stripe.processRefund({
+  let refund: Stripe.Refund | null = await findProviderRefundForKey(stripe, operation.paymentIntentId, key);
+  if (!refund) {
+    await reserveGroupCardRefundAttempt(journal, operation);
+    refund = await stripe.processRefund({
       paymentIntentId: operation.paymentIntentId,
       amountCents: operation.amountCents,
       metadata,
       idempotencyKey: key,
-    }));
+    });
+  }
   if (isRefusedRefundStatus(refund.status)) {
     throw new Error(`Stripe reported organiser child refund ${refund.id} as ${refund.status}`);
   }
@@ -263,6 +298,7 @@ export async function processOrganiserChildRefundOperation(
       paymentId: payment.id,
       settlement,
       refund,
+      journal,
     });
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 
@@ -434,6 +470,8 @@ export async function recordOrganiserChildRefundStatus(
   // Only the dead route's alert reads it. Resolved before the transaction and
   // its locks (#3565), and only for a refusal that names a debt.
   const format = key && isRefusedRefundStatus(refund.status) ? await getClubFormat() : null;
+  const journal = await resolveBookingMoneyPostingContext();
+  const attemptKeys = new Map(key ? [[refund.id, key]] : []);
   const { reversedCents, debt } = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     await lockPaymentForRefundedTotal(tx, row.paymentId);
@@ -465,6 +503,8 @@ export async function recordOrganiserChildRefundStatus(
         fallbackPaymentIntentId: row.stripePaymentIntentId,
         store: tx,
       });
+      // M6b (#4518): nothing left Stripe, so what the key reserved is free again.
+      await postCardRefundCash(tx, journal, { paymentId: row.paymentId, attemptKeys, firstRecorded: new Set([refund.id]) });
       return { reversedCents: 0, debt: { kind: "refused-before-its-row" } as const };
     }
     const entry = await recordStripeRefundLedgerEntry({
@@ -485,6 +525,8 @@ export async function recordOrganiserChildRefundStatus(
     });
     // #3854: the refund's ledger line is reversed with its row.
     await syncBookingLedgerSettlements({ paymentId: current.id, store: tx });
+    // M6b (#4518, `INV-MONEY-058`): R13, the failed refund's cash and its answer reversed once: the debt is owed again.
+    await postCardRefundCash(tx, journal, { paymentId: current.id, attemptKeys });
     const settlement = await findCombinedCardSettlementForChild(tx, current.booking);
     if (settlement) {
       const combined = await tx.paymentRefund.aggregate({

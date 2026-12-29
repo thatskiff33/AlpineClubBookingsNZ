@@ -115,7 +115,8 @@ import {
   markGroupSettlementRefundRecoverySucceeded,
 } from "@/lib/payment-recovery";
 import { deserializeRefundPlan, isMirrorRefundPlan, mirrorPlanRefundedCents, organiserCancelJoinerEmailRefund } from "@/lib/group-settlement-refund-plan";
-import { refundOrganiserCancelChildren } from "@/lib/organiser-child-refund-executor";
+import { refundOrganiserCancelChildren, reserveGroupCardRefundAttempt } from "@/lib/organiser-child-refund-executor";
+import { buildGroupSettlementRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { readGroupChildMirrorForPlanReplay } from "@/lib/group-settlement-mirror-hand-back";
 import { alertUnsentGroupOrganiserHandBacks, recordGroupOrganiserHandBackShare, type GroupOrganiserHandBack } from "@/lib/group-organiser-hand-back";
 import { enqueueXeroGroupSettlementInvoiceVoidOperation } from "@/lib/xero-group-settlement-void-outbox";
@@ -469,6 +470,8 @@ export async function settleGroupBookingOnOrganiserCancel(
   // #3854: the plan as frozen, which a failed card refund below does not clear.
   const plannedMirrorRefunds = new Map(refundByChildId);
 
+  // #4627: the journal's posting context, resolved before any child's transaction (`INV-LOCK-004`).
+  const journal = await resolveBookingMoneyPostingContext();
   // Refund + settlement flip, guarded on SUCCEEDED so it fires exactly once
   // across re-drives: the plan survives this flip, so a re-drive after the flip
   // skips this block and only applies the reconstructed mirror below (crash after
@@ -516,6 +519,7 @@ export async function settleGroupBookingOnOrganiserCancel(
     }
 
     try {
+      await reserveGroupCardRefundAttempt(journal, combinedRefundRow(settlement.id, settlement.stripePaymentIntentId, organiserBookingId, totalRefundCents));
       const refund = await processRefund({
         paymentIntentId: settlement.stripePaymentIntentId,
         amountCents: totalRefundCents,
@@ -600,8 +604,6 @@ export async function settleGroupBookingOnOrganiserCancel(
     }
   }
 
-  // #4627: the journal's posting context, resolved before any child's transaction (`INV-LOCK-004`).
-  const journal = await resolveBookingMoneyPostingContext();
   // #4042 (`INV-PAY-124`): the organiser's hand-back is alerted once the loop ends (finally), at least once.
   try {
   for (const child of children) {
@@ -1017,6 +1019,12 @@ export async function recordLegacyGroupChildRefundRecovered(input: {
   );
 }
 
+/** The combined refund as its recovery row names it (`enqueueGroupSettlementRefundRecovery`), for the journal's step before Stripe. */
+function combinedRefundRow(settlementId: string, paymentIntentId: string, organiserBookingId: string, amountCents: number) {
+  return { type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: buildGroupSettlementRefundRecoveryIdempotencyKey(settlementId),
+    bookingId: organiserBookingId, paymentId: null, paymentIntentId, amountCents };
+}
+
 export async function executeGroupSettlementRefundPlan(
   settlementId: string,
   format: ClubFormat,
@@ -1053,6 +1061,8 @@ export async function executeGroupSettlementRefundPlan(
       groupBookingId: settlement.groupBookingId,
       reason: "organiser_cancellation",
     };
+    await reserveGroupCardRefundAttempt(await resolveBookingMoneyPostingContext(),
+      combinedRefundRow(settlement.id, settlement.stripePaymentIntentId, settlement.groupBooking.organiserBookingId, totalRefundCents));
     const refund = await processRefund({
       paymentIntentId: settlement.stripePaymentIntentId,
       amountCents: totalRefundCents,

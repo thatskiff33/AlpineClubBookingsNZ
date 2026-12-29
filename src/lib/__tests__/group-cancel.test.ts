@@ -124,6 +124,31 @@ const handBack = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/group-organiser-hand-back", () => handBack);
 
+// M6b (#4518): the journal's one step before each group sender, run for real so what it decides is seen here.
+const journalStep = vi.hoisted(() => ({
+  reserveGroupCardRefundAttempt: vi.fn<(journal: unknown, operation: unknown) => Promise<void>>(),
+  reserveCardRefundAttempt: vi.fn(async () => {}),
+}));
+vi.mock("@/lib/organiser-child-refund-executor", async (importOriginal) => {
+  const original = (await importOriginal()) as typeof import("@/lib/organiser-child-refund-executor");
+  journalStep.reserveGroupCardRefundAttempt.mockImplementation((journal, operation) => original.reserveGroupCardRefundAttempt(journal as never, operation as never));
+  return { ...original, reserveGroupCardRefundAttempt: journalStep.reserveGroupCardRefundAttempt };
+});
+vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/payment-transactions")),
+  reserveCardRefundAttempt: journalStep.reserveCardRefundAttempt,
+}));
+
+/** #4518: the step was asked for this combined refund, before Stripe was, and held nothing: it pays no one child's debt. */
+function expectCombinedRefundPassedTheJournalStep(amountCents: number) {
+  expect(journalStep.reserveGroupCardRefundAttempt.mock.calls.map(([, operation]) => operation)).toEqual([{
+    type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: "group_settlement_refund_recovery_settle-1", bookingId: ORG_BOOKING,
+    paymentId: null, paymentIntentId: "pi_settle_1", amountCents,
+  }]);
+  expect(journalStep.reserveGroupCardRefundAttempt.mock.invocationCallOrder[0]).toBeLessThan(mocks.processRefund.mock.invocationCallOrder[0]);
+  expect(journalStep.reserveCardRefundAttempt).not.toHaveBeenCalled();
+}
+
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     groupBooking: {
@@ -1119,12 +1144,13 @@ describe("settleGroupBookingOnOrganiserCancel re-drivability (#1236)", () => {
     expect(mocks.calculateRefundAmount).not.toHaveBeenCalled();
     // The refund runs exactly once (Stripe dedups the retried key upstream).
     expect(mocks.processRefund).toHaveBeenCalledTimes(1);
-    expect(mocks.processRefund).toHaveBeenCalledWith(
-      expect.objectContaining({
-        amountCents: 4500,
-        idempotencyKey: "group_cancel_refund_settle-1",
-      })
-    );
+    expect(mocks.processRefund.mock.calls).toEqual([[{
+      paymentIntentId: "pi_settle_1",
+      amountCents: 4500,
+      metadata: { groupBookingId: GROUP_ID, reason: "organiser_cancellation" },
+      idempotencyKey: "group_cancel_refund_settle-1",
+    }]]);
+    expectCombinedRefundPassedTheJournalStep(4500);
     // Settlement flips, mirror applied.
     expect(mocks.settlementUpdate).toHaveBeenCalledWith({
       where: { id: "settle-1" },
@@ -1410,7 +1436,7 @@ describe("executeGroupSettlementRefundPlan (#1351)", () => {
       amountCents: 9000,
       stripePaymentIntentId: "pi_settle_1",
       refundPlan: { "child-1": 4500, "child-2": 4500 },
-      groupBooking: { id: GROUP_ID, status: GroupBookingStatus.CANCELLED },
+      groupBooking: { id: GROUP_ID, status: GroupBookingStatus.CANCELLED, organiserBookingId: ORG_BOOKING },
       ...overrides,
     };
   }
@@ -1449,6 +1475,7 @@ describe("executeGroupSettlementRefundPlan (#1351)", () => {
       // refunded, response lost) is replayed, never repeated.
       idempotencyKey: "group_cancel_refund_settle-1",
     });
+    expectCombinedRefundPassedTheJournalStep(9000);
     expect(mocks.settlementUpdate).toHaveBeenCalledWith({
       where: { id: "settle-1" },
       data: { status: PaymentStatus.REFUNDED },

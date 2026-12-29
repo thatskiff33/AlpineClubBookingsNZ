@@ -230,6 +230,16 @@ export async function cardReceiptLine(tx: Db, paymentIntentId: string, bookingId
 }
 
 /**
+ * A joiner's part of the receipt its group's settlement posted (R15), as a receipt a hand-back or a close is funded
+ * from: a joiner's payment has no `PaymentTransaction` of its own, so the settlement names it. Empty when the
+ * settlement has no receipt in the journal: one settled before M6a, or none.
+ */
+export async function groupReceiptFunding(tx: Db, settlementId: string | null | undefined, bookingId: string) {
+  const line = settlementId ? await receiptCreditLine(tx, memberMoneyEventKeys.groupReceipt(settlementId), bookingId) : null;
+  return settlementId && line ? [{ transactionId: settlementId, line }] : [];
+}
+
+/**
  * A RESERVATION'S ATTEMPT KEY (#4516 review F4). A Stripe key's first reservation is that key, verbatim. One made
  * after every earlier reservation of the key was released without a refund answering it (an appeal re-approved
  * after `release_claim` before ALP-921, a re-send of a refused or superseded key) is the key's next generation, `<key>#<n>`: the
