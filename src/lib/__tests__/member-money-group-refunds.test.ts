@@ -1,0 +1,135 @@
+/**
+ * Unit witnesses for M6b (#4518): a joiner's card refund out of the group organiser's one combined payment, in exact
+ * cents. The real reservation step, cash writer, closes and census run against an in-memory journal; the realdb suites
+ * prove the same flows against PostgreSQL's deferred checks and locks.
+ */
+import { describe, expect, it } from "vitest";
+import { memberMoneyEventKeys as keys, MemberMoneyReservationRefused } from "@/lib/member-money";
+import { postCardRefundCash, postRefundObligation, reserveCardRefundSlice, type CardRefundSliceReservation } from "@/lib/member-money/doors";
+import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
+import { readBookingRefundCensus, releaseReservationByOperator } from "@/lib/member-money/internal/refund-census";
+import { buildOrganiserChildCancellationRefundKey } from "@/lib/payment-recovery-keys";
+import { FROZEN_TEST_CLOCK_BASE_ISO } from "./helpers/clock";
+import { GROUP_TEST_CONTEXT as context, GROUP_TEST_SETTLEMENT as SETTLEMENT, groupJournal, type GroupTestChild } from "./support/member-money-group-fixture";
+
+const AT = new Date(FROZEN_TEST_CLOCK_BASE_ISO);
+const RECEIPT = keys.groupReceipt(SETTLEMENT);
+
+/** A settled card group with, per joiner, its cancellation's refund debt and the one sender's steps for it. */
+async function cardGroup(children: Record<string, GroupTestChild>) {
+  const g = await groupJournal(Object.fromEntries(Object.entries(children).map(([id, child]) => [id, { kind: "CARD_CAPTURE" as const, ...child }])));
+  await g.settle();
+  const key = (child: string) => buildOrganiserChildCancellationRefundKey(SETTLEMENT, child);
+  const root = (child: string) => keys.refundObligation("cancellation", child);
+  return {
+    ...g, key, root,
+    owe: (child: string, amountCents: number) =>
+      postRefundObligation(g.db.tx, context, { bookingId: child, scope: "cancellation", id: child, amountCents, origin: "APP", debtorRead: "booking-row" }),
+    reserve: (child: string, amountCents: number, extra: Partial<CardRefundSliceReservation> = {}) =>
+      reserveCardRefundSlice(g.db.tx, context, { paymentId: `${child}-payment`, obligation: { scope: "cancellation", id: child }, attemptKey: key(child), senderKeyPrefix: key(child),
+        paymentTransactionId: null, heldByIntent: "pi_group", amountCents, planAttemptKeys: [key(child)], failedRefundFreesKey: true, ...extra }),
+    /** The refund row the organiser-child recorder writes, which no transaction of the joiner's holds, then the cash step. */
+    refund(child: string, refundId: string, amountCents: number, status = "succeeded", input: { keyed?: boolean; first?: boolean } = {}) {
+      const existing = g.db.rows("paymentRefund", { stripeRefundId: refundId })[0];
+      if (existing) existing.status = status;
+      else g.db.seed("paymentRefund", { id: refundId, paymentId: `${child}-payment`, paymentTransactionId: null, stripeRefundId: refundId, stripePaymentIntentId: "pi_group",
+        amountCents, status, stripeCreatedAt: AT, createdAt: AT, updatedAt: AT });
+      return postCardRefundCash(g.db.tx, context, { paymentId: `${child}-payment`, attemptKeys: new Map(input.keyed === false ? [] : [[refundId, key(child)]]),
+        firstRecorded: new Set(existing || input.first === false ? [] : [refundId]) });
+    },
+    family: (child: string) => memberMoneyApplicationTotals(g.db.applicationState(child)).families.get(root(child)) ?? { funded: 0, paid: 0, reserved: 0 },
+    problems: (child: string) => memberMoneyConservationProblems(g.db.applicationState(child)),
+    refunds: (child: string) => readBookingRefundCensus(g.db.tx, `${child}-payment`),
+    reservations: () => g.db.rows("memberMoneyRefundReservation"),
+  };
+}
+
+describe("M6b: a joiner's card refund out of the organiser's combined payment", () => {
+  it("reserves against the joiner's own line of the group receipt before Stripe, then pays its debt from it once", async () => {
+    const g = await cardGroup({ a: { cents: 6_000 }, b: { cents: 4_000 } });
+    await g.owe("a", 4_500);
+    expect(await g.reserve("a", 4_500)).toMatchObject({ outcome: "reserved", replayed: false, attemptKey: g.key("a") });
+    // The reservation keeps the receipt's own source id, the settlement's: no PaymentTransaction holds this capture.
+    expect(g.reservations()).toEqual([expect.objectContaining({ stripePaymentIntentId: "pi_group", paymentTransactionId: SETTLEMENT, amountCents: 4_500 })]);
+    expect(g.family("a")).toMatchObject({ funded: 4_500, paid: 0, reserved: 4_500 });
+    expect(await g.reserve("a", 4_500)).toMatchObject({ outcome: "reserved", replayed: true });
+    expect(await g.refund("a", "re_a", 4_500)).toBeGreaterThan(0);
+    expect(g.legs(keys.refund("re_a"))).toEqual([["REFUND_PAYABLE", "DEBIT", 4_500, "member-a", "a"], ["STRIPE_CLEARING", "CREDIT", 4_500, null, "a"]]);
+    expect(g.family("a")).toMatchObject({ funded: 4_500, paid: 4_500, reserved: 0 });
+    expect(await g.refunds("a")).toEqual([]);
+    const writes = g.db.writes.length;
+    expect(await g.refund("a", "re_a", 4_500)).toBe(0);
+    expect(g.db.writes.length).toBe(writes);
+    // Nothing of the other joiner's moved.
+    expect(g.collected("b")).toBe(4_000);
+    expect([g.problems("a"), g.problems("b")]).toEqual([[], []]);
+  });
+
+  it("MUTATION: funds each joiner only from its own line, and refuses what that line cannot hold", async () => {
+    const g = await cardGroup({ a: { cents: 6_000 }, b: { cents: 4_000 } });
+    // The receipt holds 10000; joiner b's share of it is 4000, so a debt of 4500 is refused before Stripe is asked.
+    await g.owe("b", 4_500);
+    await expect(g.reserve("b", 4_500)).rejects.toBeInstanceOf(MemberMoneyReservationRefused);
+    expect(g.reservations()).toEqual([]);
+    await g.owe("a", 4_500);
+    await g.reserve("a", 4_500);
+    const [line] = g.db.rows("memberMoneyLine", { bookingId: "a", journalId: g.journalOf(RECEIPT)!.id, account: "MEMBER_RECEIVABLE" });
+    const [funding] = g.db.rows("memberMoneyApplication", { journalId: g.reservations()[0]!.fundingJournalId });
+    expect(funding).toMatchObject({ sourceLineId: line!.id, amountCents: 4_500 });
+  });
+
+  it("MUTATION: a second refund of the same debt is refused at the cap", async () => {
+    const g = await cardGroup({ a: { cents: 6_000 } });
+    await g.owe("a", 4_500);
+    await g.reserve("a", 4_500);
+    await g.refund("a", "re_a", 4_500);
+    await expect(g.reserve("a", 1_000, { attemptKey: "other", senderKeyPrefix: "other", planAttemptKeys: ["other"] })).rejects.toBeInstanceOf(MemberMoneyReservationRefused);
+  });
+
+  it("sends with no reservation where the settlement has no receipt, and records the refund on no debt", async () => {
+    const g = await groupJournal({ a: { cents: 6_000, kind: "CARD_CAPTURE" } });
+    await postRefundObligation(g.db.tx, context, { bookingId: "a", scope: "cancellation", id: "a", amountCents: 4_500, origin: "APP", debtorRead: "booking-row" });
+    const key = buildOrganiserChildCancellationRefundKey(SETTLEMENT, "a");
+    expect(await reserveCardRefundSlice(g.db.tx, context, { paymentId: "a-payment", obligation: { scope: "cancellation", id: "a" }, attemptKey: key, senderKeyPrefix: key,
+      paymentTransactionId: null, heldByIntent: "pi_group", amountCents: 4_500, planAttemptKeys: [key] })).toEqual({ outcome: "skipped", reason: "no-receipt" });
+    g.db.seed("paymentRefund", { id: "re_a", paymentId: "a-payment", paymentTransactionId: null, stripeRefundId: "re_a", stripePaymentIntentId: "pi_group", amountCents: 4_500, status: "succeeded",
+      stripeCreatedAt: AT, createdAt: AT, updatedAt: AT });
+    await postCardRefundCash(g.db.tx, context, { paymentId: "a-payment", attemptKeys: new Map([["re_a", key]]) });
+    expect(g.legs(keys.refund("re_a"))).toEqual([["MEMBER_RECEIVABLE", "DEBIT", 4_500, "member-a", "a"], ["STRIPE_CLEARING", "CREDIT", 4_500, null, "a"]]);
+  });
+
+  it("reverses a refund Stripe failed later, and reserves the same key again only for the sender that asked Stripe", async () => {
+    const g = await cardGroup({ a: { cents: 6_000 } });
+    await g.owe("a", 4_500);
+    await g.reserve("a", 4_500);
+    await g.refund("a", "re_a", 4_500);
+    await g.refund("a", "re_a", 4_500, "failed");
+    expect(g.reversed(keys.refund("re_a"))).toBe(true);
+    expect(g.family("a")).toMatchObject({ paid: 0, reserved: 0 });
+    // CONTROL: any other sender's key stays spent by the refund Stripe made under it.
+    expect(await g.reserve("a", 4_500, { failedRefundFreesKey: false })).toEqual({ outcome: "skipped", reason: "key-already-decided" });
+    expect(await g.reserve("a", 4_500)).toMatchObject({ outcome: "reserved", replayed: false, attemptKey: `${g.key("a")}#2` });
+    await g.refund("a", "re_a2", 4_500);
+    expect(g.family("a")).toMatchObject({ paid: 4_500, reserved: 0 });
+    expect(await g.refunds("a")).toEqual([]);
+  });
+
+  it("a refund Stripe refused before its row was kept frees its reservation, and the re-send reserves again", async () => {
+    const g = await cardGroup({ a: { cents: 6_000 } });
+    await g.owe("a", 4_500);
+    await g.reserve("a", 4_500);
+    await g.refund("a", "re_a", 4_500, "failed");
+    expect(g.event(keys.refund("re_a"))).toBeNull();
+    expect(g.family("a")).toMatchObject({ paid: 0, reserved: 0 });
+    expect(await g.reserve("a", 4_500)).toMatchObject({ outcome: "reserved", attemptKey: `${g.key("a")}#2` });
+  });
+
+  it("the operator's release reads the joiner from the debt, as no PaymentTransaction names it", async () => {
+    const g = await cardGroup({ a: { cents: 6_000 } });
+    await g.owe("a", 4_500);
+    await g.reserve("a", 4_500);
+    const [reservation] = g.reservations();
+    await releaseReservationByOperator(g.db.tx, context, { reservationId: reservation!.id as string });
+    expect(g.family("a")).toMatchObject({ paid: 0, reserved: 0 });
+  });
+});

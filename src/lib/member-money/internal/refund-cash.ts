@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { CARD_REFUND_OPERATION_ORDER_BY } from "../../card-refund-tie-order";
 import logger from "../../logger";
 import { CARD_REFUND_OPERATION_WHERE } from "../../open-card-refund-owed";
+import { ORGANISER_CHILD_REFUND_ROW_WHERE } from "../../organiser-child-refund-row";
 import { isRecordedRefundStatus } from "../../payment-transaction-status";
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { refundFamilyKey } from "./application-state";
@@ -18,7 +19,7 @@ import { claimCardRefundSlice, recoveryRowSlices, reserveCardRefundSlice, sliceO
 
 /**
  * R12 AND R13 IN THE ONE CASH WRITER (#4516, Ledger M4c; design R12/R13). `recordStripeRefundsAgainstTransaction`
- * calls this after its payment aggregate, under the Payment row it took first, in its own transaction, for every
+ * (and, for an organiser-settled child's refund, its recorder in `organiser-child-refund-executor.ts`, M6b) calls this after its payment aggregate, under the Payment row it took first, in its own transaction, for every
  * card refund row of the payment, so a run that missed one (an old colour, an inactive journal) is caught up by the
  * next run on that payment.
  *
@@ -50,6 +51,15 @@ import { claimCardRefundSlice, recoveryRowSlices, reserveCardRefundSlice, sliceO
 
 type Db = Prisma.TransactionClient;
 type RefundRow = { stripeRefundId: string; stripePaymentIntentId: string | null; amountCents: number; status: string; stripeCreatedAt: Date | null; createdAt: Date; updatedAt: Date };
+
+/**
+ * THE CARD REFUND ROWS THE JOURNAL FOLLOWS (`INV-SSOT`), for the writer below and the census: a refund of one of the
+ * payment's own charges, and (M6b, #4518) an organiser-settled child's, made out of its group's combined card payment
+ * and so on no charge of the child's own.
+ */
+export function journalCardRefundRowsWhere(paymentId: string) {
+  return { paymentId, OR: [{ paymentTransactionId: { not: null } }, ORGANISER_CHILD_REFUND_ROW_WHERE] } satisfies Prisma.PaymentRefundWhereInput;
+}
 
 type PostedJournal = NonNullable<Awaited<ReturnType<typeof journalOf>>>;
 
@@ -128,7 +138,7 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
   if (!payment || !(await eventPosted(tx, memberMoneyEventKeys.bookingCharge(payment.bookingId)))) return 0;
   const booking: RefundBooking = { bookingId: payment.bookingId, lodgeId: payment.booking.lodgeId };
   await lockMemberMoneyPayment(tx, booking.bookingId);
-  const rows: RefundRow[] = await tx.paymentRefund.findMany({ where: { paymentId: input.paymentId, paymentTransactionId: { not: null } },
+  const rows: RefundRow[] = await tx.paymentRefund.findMany({ where: journalCardRefundRowsWhere(input.paymentId),
     orderBy: { stripeRefundId: "asc" },
     select: { stripeRefundId: true, stripePaymentIntentId: true, amountCents: true, status: true, stripeCreatedAt: true, createdAt: true, updatedAt: true } });
   const dashboard = await dashboardAnswers(tx, input.paymentId);

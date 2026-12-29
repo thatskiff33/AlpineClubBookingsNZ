@@ -179,7 +179,7 @@ async function liveHandBackDebt(tx: Db, taskId: string): Promise<MemberMoneyEven
  * The receipt credit of one allocated transaction: its card capture, else the bank or cash receipt anchored on it.
  * A receipt's settlement line names its charge by `anchorId`, the pairing `bookingReceiptRow` makes for every receipt.
  */
-async function receiptOfTransaction(tx: Db, transactionId: string) {
+async function receiptOfTransaction(tx: Db, transactionId: string, bookingId: string) {
   const row = await tx.paymentTransaction.findUnique({
     where: { id: transactionId },
     select: { id: true, stripePaymentIntentId: true, reason: true },
@@ -188,13 +188,13 @@ async function receiptOfTransaction(tx: Db, transactionId: string) {
   if (row.reason === ORGANISER_EXTRA_RECEIPT_REASON) {
     const events = await extraReceiptEvents(tx, transactionId);
     for (const { eventKey } of events) {
-      const line = await receiptCreditLine(tx, eventKey);
+      const line = await receiptCreditLine(tx, eventKey, bookingId);
       if (line) return { transactionId, line };
     }
     return null;
   }
   if (row.stripePaymentIntentId) {
-    const line = await cardReceiptLine(tx, row.stripePaymentIntentId);
+    const line = await cardReceiptLine(tx, row.stripePaymentIntentId, bookingId);
     if (line) return { transactionId, line };
   }
   const settlements = await tx.bookingLedgerLine.findMany({
@@ -205,7 +205,7 @@ async function receiptOfTransaction(tx: Db, transactionId: string) {
   });
   for (const settlement of settlements) {
     if (!bookingReceiptRow(settlement, [row])) continue;
-    const line = await receiptCreditLine(tx, bookingReceiptEventKey(row, settlement));
+    const line = await receiptCreditLine(tx, bookingReceiptEventKey(row, settlement), bookingId);
     if (line) return { transactionId, line };
   }
   return null;
@@ -256,7 +256,7 @@ export async function postHandBackPayment(tx: Db, context: BookingJournalContext
   const state = await readMemberMoneyApplicationState(tx, input.bookingId);
   const applied = Math.min(input.cents, Math.max(0, refundFamilyOpenCents(state, live)));
   const receipts = (await Promise.all(input.fundingTransactionIds.map(async (id) => {
-    const found = await receiptOfTransaction(tx, id);
+    const found = await receiptOfTransaction(tx, id, input.bookingId);
     return found && ownedBy(tip, lineDebtor(found.line)) ? [found] : [];
   }))).flat();
   let needed = applied;
@@ -340,7 +340,7 @@ export async function postHandBackCloseOut(tx: Db, context: BookingJournalContex
   const rows = input.paymentId === null ? [] : await tx.paymentTransaction.findMany({ where: { paymentId: input.paymentId, amountCents: { gt: 0 } },
     orderBy: [...LEDGER_ROWS_OLDEST_FIRST], select: { id: true } });
   const receipts = (await Promise.all(rows.map(async ({ id }) => {
-    const found = await receiptOfTransaction(tx, id);
+    const found = await receiptOfTransaction(tx, id, input.bookingId);
     return found && ownedBy(tip, lineDebtor(found.line)) ? [found] : [];
   }))).flat();
   return (await postCloseOut(tx, context, { booking, debts: [{ rootKey: live, tip, restCents: input.amountCents }], receipts, recordId: input.taskId, eventKey,
@@ -395,7 +395,7 @@ export async function postKeptCapture(tx: Db, context: BookingJournalContext, in
   const { lodgeId } = await tx.booking.findUniqueOrThrow({ where: { id: input.bookingId }, select: { lodgeId: true } });
   const booking = { bookingId: input.bookingId, lodgeId };
   const owner = await refundDebtor(tx, input.bookingId, input.debtorRead);
-  const receipt = await cardReceiptLine(tx, input.paymentIntentId);
+  const receipt = await cardReceiptLine(tx, input.paymentIntentId, input.bookingId);
   const receiptOwned = receipt && ownedBy(receipt, owner) ? receipt : null;
   if (receipt && !receiptOwned) {
     logger.warn({ bookingId: input.bookingId, paymentIntentId: input.paymentIntentId },

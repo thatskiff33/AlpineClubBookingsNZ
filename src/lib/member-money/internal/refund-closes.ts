@@ -128,7 +128,7 @@ export async function postPaidAnotherWayClose(tx: Db, context: BookingJournalCon
   }
   const receipts = (await Promise.all(input.transactionIds.map(async (id) => {
     const row = await tx.paymentTransaction.findUnique({ where: { id }, select: { stripePaymentIntentId: true } });
-    const line = row?.stripePaymentIntentId ? await cardReceiptLine(tx, row.stripePaymentIntentId) : null;
+    const line = row?.stripePaymentIntentId ? await cardReceiptLine(tx, row.stripePaymentIntentId, input.bookingId) : null;
     return line ? [{ transactionId: id, line }] : [];
   }))).flat();
 

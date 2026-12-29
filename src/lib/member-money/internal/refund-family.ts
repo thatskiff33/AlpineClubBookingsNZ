@@ -23,6 +23,7 @@ import {
   type MemberMoneySource,
 } from "./plan";
 import { postMemberMoneyEvent } from "./post";
+import { readStripeGroupReceiptKeys } from "./stripe-clearing-read";
 import { MemberMoneyReservationRefused, writeMemberMoneyBatch, type ApplicationCheck } from "./store";
 
 /**
@@ -205,18 +206,27 @@ export function refundPayableOpenCents(lines: Iterable<{ side: MemberMoneySide; 
   return open;
 }
 
-/** The live receivable credit of one receipt event, or null when that event is missing or reversed. */
-export async function receiptCreditLine(tx: Db, eventKey: string) {
+/**
+ * One receipt event's live receivable credit on this booking, with the source it was posted for; null when the event is
+ * missing or reversed, or credits another booking (a group receipt has one credit a joiner, #4518).
+ */
+export async function receiptCreditLine(tx: Db, eventKey: string, bookingId: string) {
   const event = await tx.memberMoneyEvent.findUnique({ where: { eventKey },
-    select: { journal: { select: { reversedBy: { select: { id: true } }, lines: { where: { account: "MEMBER_RECEIVABLE", side: "CREDIT" },
-      select: { id: true, amountCents: true, debtorKind: true, memberId: true, organisationId: true } } } } } });
+    select: { journal: { select: { reversedBy: { select: { id: true } }, lines: { where: { account: "MEMBER_RECEIVABLE", side: "CREDIT", bookingId },
+      select: { id: true, amountCents: true, debtorKind: true, memberId: true, organisationId: true, source: { select: { sourceKind: true, sourceId: true } } } } } } } });
   if (!event?.journal || event.journal.reversedBy) return null;
   return event.journal.lines[0] ?? null;
 }
 
-/** The R06 receipt's credit leg for a card capture, or null when the capture has no live receipt in the journal. */
-export async function cardReceiptLine(tx: Db, paymentIntentId: string) {
-  return receiptCreditLine(tx, memberMoneyEventKeys.capture(paymentIntentId));
+/**
+ * A card capture's live receipt credit on this booking: its own R06, else the booking's line of the group receipt its
+ * organiser's payment posted (R15, #4518). Null when the capture has no live receipt here in the journal.
+ */
+export async function cardReceiptLine(tx: Db, paymentIntentId: string, bookingId: string) {
+  const own = await receiptCreditLine(tx, memberMoneyEventKeys.capture(paymentIntentId), bookingId);
+  if (own) return own;
+  const groupReceipt = (await readStripeGroupReceiptKeys(tx, [paymentIntentId])).get(paymentIntentId);
+  return groupReceipt ? receiptCreditLine(tx, groupReceipt, bookingId) : null;
 }
 
 /**

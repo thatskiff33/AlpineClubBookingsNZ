@@ -1812,7 +1812,8 @@ async function reportCardRefundReservationRefused(input: CardRefundSliceReservat
       outcome: "failure",
       summary: "A card refund was not sent: the refund it would pay is already reserved or paid from that card payment. Check the booking's refunds before paying anything by hand.",
       metadata: { attemptKey: input.attemptKey, obligation: { scope: input.obligation.scope, id: input.obligation.id },
-        paymentTransactionId: input.paymentTransactionId, amountCents: input.amountCents, problems: [...error.problems] },
+        paymentTransactionId: input.paymentTransactionId, ...(input.heldByIntent ? { paymentIntentId: input.heldByIntent } : {}),
+        amountCents: input.amountCents, problems: [...error.problems] },
     });
   } catch (auditError) {
     logger.error({ err: auditError, paymentId: input.paymentId }, "Could not audit a refused card refund reservation (#4516)");
