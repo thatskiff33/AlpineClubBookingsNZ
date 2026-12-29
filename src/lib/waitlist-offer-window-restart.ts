@@ -77,6 +77,7 @@ import {
   WAITLIST_NOTICE_SWEEP_AFTER_MS,
   waitlistOfferExpiresAt,
 } from "@/lib/waitlist-offer-window";
+import { waitlistOfferLodgeId } from "@/lib/waitlist-queue";
 
 export type WaitlistOfferWindowRestart =
   /** The deadline in force, and whether this call moved it (and from what). */
@@ -125,7 +126,7 @@ export async function restartWaitlistOfferWindow({
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const key = await tx.booking.findUnique({ where: { id: bookingId }, select: { lodgeId: true, waitlistOfferedLodgeId: true } });
     if (!key) return { kind: "moved-on", why: "the booking is gone" };
-    const lodgeIds = new Set([key.lodgeId, key.waitlistOfferedLodgeId ?? key.lodgeId]);
+    const lodgeIds = new Set([key.lodgeId, waitlistOfferLodgeId(key)]);
     for (const lodgeId of [...lodgeIds].sort()) {
       await acquireLodgeCapacityLock(tx, lodgeId);
     }
@@ -134,6 +135,7 @@ export async function restartWaitlistOfferWindow({
     if (!offer) return { kind: "moved-on", why: "the booking is gone" };
     const movedOn = waitlistOfferMovedOn(offer, offeredAt); // the one rule (round 5, F3)
     if (movedOn !== null) return { kind: "moved-on", why: movedOn };
+    // The joined row of `waitlistOfferLodgeId(offer)`, read for its `active`.
     if (!(offer.waitlistOfferedLodge ?? offer.lodge).active) {
       if (!(await revertOfferToWaitlisted(tx, offer))) {
         throw new Error("The waitlist offer changed while it was being put back on the waitlist");
@@ -141,7 +143,7 @@ export async function restartWaitlistOfferWindow({
       return {
         kind: "put-back",
         why: "the offered lodge is switched off; the booking is back on the waitlist",
-        offeredLodgeId: offer.waitlistOfferedLodgeId ?? offer.lodgeId,
+        offeredLodgeId: waitlistOfferLodgeId(offer),
       };
     }
 

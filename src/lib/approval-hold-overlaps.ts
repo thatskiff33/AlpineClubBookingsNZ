@@ -29,3 +29,14 @@ export async function readApprovalHoldOverlaps(
     return null;
   }
 }
+
+/**
+ * What the approval's audit entry says about those bookings. A check that failed
+ * writes no count and no list, because "0 overlaps" would tell a later reader
+ * the lodge was clear when nobody knows (ALP-1156). Entries written before that
+ * recorded a failed check as 0 and are left as they are (`INV-OPS-012`).
+ */
+export const approvalHoldOverlapsAudit = (overlaps: HoldConflictBooking[] | null) =>
+  overlaps
+    ? { overlappingConflictCount: overlaps.length, overlappingConflictBookingIds: overlaps.map((booking) => booking.id) }
+    : { overlappingConflictCheckFailed: true };

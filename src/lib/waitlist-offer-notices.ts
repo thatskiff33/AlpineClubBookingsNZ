@@ -109,6 +109,7 @@ import {
 } from "@/lib/waitlist-offer-email-state";
 import { WAITLIST_NOTICE_SWEEP_AFTER_MS, waitlistOfferRestartCap } from "@/lib/waitlist-offer-window";
 import { restartWaitlistOfferWindow } from "@/lib/waitlist-offer-window-restart";
+import { waitlistOfferLodgeId } from "@/lib/waitlist-queue";
 
 /** A member's waitlist notice older than this is past its cut-off, whatever its own cut-off says. */
 export const WAITLIST_MEMBER_NOTICE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -231,6 +232,10 @@ async function loadWaitlistOfferNotice(marker: OwedNoticeMarker): Promise<Waitli
   };
 }
 
+/** The lodge that made the offer (`waitlistOfferLodgeId`, the one rule). */
+const offerLodgeIdOf = (notice: WaitlistOfferNotice): string =>
+  waitlistOfferLodgeId({ lodgeId: notice.lodgeId, waitlistOfferedLodgeId: notice.offeredLodgeId });
+
 /** Null to send; otherwise why the offer moved on (`waitlistOfferMovedOn`, the one rule). */
 const offerMovedOn = (notice: WaitlistOfferNotice, marker: OwedNoticeMarker): string | null =>
   waitlistOfferMovedOn({ status: notice.status, waitlistOfferedAt: notice.offeredAt }, marker.eventAt);
@@ -257,7 +262,7 @@ async function offerRateNotice(notice: WaitlistOfferNotice, mode: SubscriptionLo
   try {
     const nonMemberPricing = await evaluateNonMemberPricingRequirements(prisma, {
       mode,
-      lodgeId: notice.offeredLodgeId ?? notice.lodgeId ?? "",
+      lodgeId: offerLodgeIdOf(notice),
       ...(await clubSeasonOfStoredDate(notice.checkIn)),
       checkIn: notice.checkIn,
       checkOut: notice.checkOut,
@@ -312,7 +317,7 @@ async function sendOfferEmail(
       notice.format,
       // A cross-lodge offer speaks with the offered lodge's identity and names
       // it (ADR-004 owner decision 2).
-      notice.offeredLodgeId ?? notice.lodgeId,
+      offerLodgeIdOf(notice),
       notice.offeredLodgeId ? { lodgeName: notice.offeredLodgeName } : null,
       rateNotice,
     );

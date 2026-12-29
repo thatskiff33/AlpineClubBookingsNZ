@@ -108,7 +108,7 @@ interface WriteDownLine {
   memberId: string;
   creditLotId: string;
   amountCents: number;
-  evidence: { rule: string };
+  evidence: { rule: string; deduction?: boolean; approval?: { requestId: string } };
   journal: { id: string; reversedBy: null | { id: string }; event: { kind: string; eventKey: string; recordedAt: Date }; lines: Array<{ id: string }> };
 }
 
@@ -638,6 +638,25 @@ describe("M5c credit doors (#4517)", () => {
     state.events[0] = { ...state.events[0]!, journal: { id: "j-down-1", reversedBy: null, applications: [],
       lines: [{ id: "d1", account: "MEMBER_CREDIT", side: "DEBIT", bookingId: "", memberId: "m-loser" }] } };
     expect(await postMemberCreditWriteDownReversal(db, journal, { ...input, writeDowns: { memberId: "m1", rowIds: ["down-1"] } })).toBe("merged member");
+    expect(reversed).not.toHaveBeenCalled();
+  });
+
+  it("finds a cancelled request's other write-downs, and says when a merge left them on the merged-away member", async () => {
+    const row = (id: string, memberId: string, requestId: string): WriteDownLine => ({
+      account: "MEMBER_CREDIT", side: "DEBIT", memberId, creditLotId: `lot-${id}`, amountCents: 300,
+      evidence: { rule: "R11", deduction: true, approval: { requestId } },
+      journal: { id: `j-${id}`, reversedBy: null, event: { kind: "ADJUSTMENT", eventKey: memberMoneyEventKeys.credit(id), recordedAt: new Date("2026-07-01T00:00:00.000Z") }, lines: [{ id: `${id}-line` }] },
+    });
+    const undo = (requestId: string) => postMemberCreditWriteDownReversal(db, journal, { restoreRowId: "restore", reason: "cancelled", origin: "OFFICER",
+      writeDowns: { memberId: "m1", approvalRequestId: requestId, exceptRowIds: [`${requestId}-noted`], cents: 300 } });
+    state.writeDowns.push(row("own", "m1", "own"), row("moved", "m-loser", "moved"), row("noted-only-noted", "m-loser", "noted-only"));
+    expect(await undo("own")).toBeNull();
+    expect(reversed.mock.calls.map(([, , plan]) => plan.reversesJournalId)).toEqual(["j-own"]);
+    reversed.mockClear();
+    expect(await undo("moved")).toBe("merged member");
+    // Never posted at all, and a noted row, which the caller undoes by name, does not count as one of the others.
+    expect(await undo("never")).toBe("unposted write-down");
+    expect(await undo("noted-only")).toBe("unposted write-down");
     expect(reversed).not.toHaveBeenCalled();
   });
 
