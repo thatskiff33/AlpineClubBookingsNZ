@@ -6,13 +6,16 @@ import logger from "@/lib/logger";
 import { requireAdmin } from "@/lib/session-guards";
 import { nonNegativeCentsSchema } from "@/lib/cents-schema";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
+import { answerOutcomes, type AnswerOutcome } from "@/lib/card-refund-answer-options";
 import { answerDashboardRefund, undoDashboardRefundAnswer } from "@/lib/card-refund-dashboard-answer-officer";
 import { DeadCardRefundActionError } from "@/lib/card-refund-dead-row";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 
 const answerFields = { confirmed: z.literal(true), stripeRefundId: z.string().min(1) };
 const bodySchema = z.discriminatedUnion("answer", [
-  z.object({ ...answerFields, answer: z.enum(["this-debt", "pays-none"]), expectedOwedCents: nonNegativeCentsSchema }).strict(),
+  // What the officer was told the app would send goes with the answer, so a stale page never sends more or other money (INV-PAY-190).
+  z.object({ ...answerFields, answer: z.literal("this-debt"), debtOperationId: z.string().min(1), expectedOwedCents: nonNegativeCentsSchema, expectedSendCents: nonNegativeCentsSchema }).strict(),
+  z.object({ ...answerFields, answer: z.literal("pays-none"), expectedOwedCents: nonNegativeCentsSchema, expectedSendCents: nonNegativeCentsSchema }).strict(),
   // An Undo names the record shown, so a later one is never undone from a stale page; it needs no owed figure: the list of automatic matches (#5535) shows none.
   z.object({ ...answerFields, answer: z.literal("undo"), answerId: z.string().min(1), expectedOwedCents: nonNegativeCentsSchema.optional() }).strict(),
 ]);
@@ -20,8 +23,10 @@ const bodySchema = z.discriminatedUnion("answer", [
 /**
  * POST /api/admin/payments/card-refunds/[id]/dashboard-answer
  *
- * An officer records which Stripe dashboard refund paid this card-refund debt,
- * or that it paid none, or undoes that record (INV-PAY-176). Sends nothing.
+ * An officer records which card refund a Stripe dashboard refund paid, or that
+ * it paid none, or undoes that record (INV-PAY-176). An answer settles every
+ * card refund held on that refund, and sends to the card what it leaves owed
+ * (INV-PAY-190); the response says what became of each. An Undo sends nothing.
  * Gated `finance:edit`, the same as Try the card again.
  */
 export async function POST(
@@ -44,6 +49,7 @@ export async function POST(
   }
 
   try {
+    let rows: AnswerOutcome[] = [];
     if (parsed.data.answer === "undo") {
       await undoDashboardRefundAnswer({
         operationId: id,
@@ -52,18 +58,20 @@ export async function POST(
         actingMemberId: guard.session.user.id,
       });
     } else {
-      await answerDashboardRefund({
+      rows = answerOutcomes(await answerDashboardRefund({
         operationId: id,
         stripeRefundId: parsed.data.stripeRefundId,
         actingMemberId: guard.session.user.id,
         expectedOwedCents: parsed.data.expectedOwedCents,
+        expectedSendCents: parsed.data.expectedSendCents,
         paysNone: parsed.data.answer === "pays-none",
-      });
+        ...(parsed.data.answer === "this-debt" ? { debtOperationId: parsed.data.debtOperationId } : {}),
+      }), new Date());
     }
     revalidateAdminPage("stuck-states");
     revalidateAdminPage("payments");
     revalidateAdminPage("dashboard");
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, rows });
   } catch (error) {
     if (error instanceof DeadCardRefundActionError) {
       return NextResponse.json({ error: error.message }, { status: error.status });

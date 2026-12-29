@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import type Stripe from "stripe";
 import { describe, expect, it } from "vitest";
-import { earlierKeyRefundsToHold, type CardRefundSenderRow } from "@/lib/card-refund-earlier-key-refund";
+import { earlierKeyRefundsToHold, refundSpentOnAnotherRow, type CardRefundSenderRow } from "@/lib/card-refund-earlier-key-refund";
 import { buildCardRefundOwedAfterUndoRecoveryKey, buildCardRefundStillOwedRecoveryKey } from "@/lib/card-refund-still-owed-keys";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import { buildCardRefundFailedLaterRecoveryKey, cardRefundOperationRefundMetadata, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
@@ -152,5 +152,36 @@ describe("a debt owed again on a row of its own", () => {
     const rest = owedAgain(PART, "rest", [slice({ amountCents: 1_500 })]);
     const closed = cancellation([slice({ madeRefundId: "re_app" }), slice({ amountCents: 2_500 })]);
     expect(holds(rest, [closed], [stamped("re_app", closed)], [], { [PART]: "cancel" })).toEqual([]);
+  });
+});
+
+describe("a request the slice stood for before an answer cut it (ALP-1203)", () => {
+  const whole = { paymentTransactionId: "charge", amountCents: 9_000, stripeKey: "modify_dates_refund_cut_charge_9000" };
+  const cut = row("cut", { allocationPlan: [slice({ cutFrom: [whole] })] });
+  const late = (key: string, amount = 9_000) => refund("re_late", { [REFUND_SLICE_KEY_METADATA]: key }, amount);
+
+  it("MUTATION: holds on a refund made under it, in any generation, though its cents are not the slice's", () => {
+    expect(holds(cut, [], [late(whole.stripeKey)])).toEqual(["re_late"]);
+    expect(holds(cut, [], [late(`${whole.stripeKey}_refused1`)])).toEqual(["re_late"]);
+    expect(holds(cut, [], [refund("re_late", cardRefundOperationRefundMetadata(cut), 9_000)])).toEqual(["re_late"]);
+  });
+
+  it("sends on another debt's refund, and on one of other cents that carries no key", () => {
+    expect(holds(cut, [], [late("modify_dates_refund_other_charge_9000")])).toEqual([]);
+    expect(holds(cut, [], [refund("re_late", cardRefundOperationRefundMetadata(cut), 8_000)])).toEqual([]);
+  });
+});
+
+describe("a refund another row has already used (ALP-1203)", () => {
+  const dated = (id: string, over: object = {}) => ({ ...row(id), createdAt: new Date("2026-06-20T00:00:00.000Z"), status: "SUCCEEDED", amountCents: OWED, ...over });
+  const spent = (other: RefundAllocationSlice) => refundSpentOnAnotherRow({
+    payment: { id: "pay", refundedAmountCents: OWED, refunds: [], transactions: [], dashboardRefundAnswers: [], recoveryOperations: [dated("sending", { status: "PROCESSING" }), dated("closed", { allocationPlan: [other] })] } as never,
+    operationId: "sending", plan: [slice()], markedPlan: [slice({ madeRefundId: "re_app" })], refundId: "re_app",
+  });
+
+  it("MUTATION: is one a bank payment's close counted there, as it says on the slice, whatever is recorded since", () => {
+    expect(spent(slice({ countedAtClose: "re_app" }))).toBe(true);
+    expect(spent(slice({ countedAtClose: "re_app", madeRefundId: "re_late" }))).toBe(true);
+    expect(spent(slice({ countedAtClose: "re_other" }))).toBe(false);
   });
 });

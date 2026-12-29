@@ -3,12 +3,14 @@ import type { Prisma } from "@prisma/client";
 import { netCollectedPaymentSelect } from "@/lib/additional-ledger-gap";
 import { SUPERSEDED_CHARGE_GAP_HINT, SUPERSEDED_PAYMENT_SHORT_HINT } from "@/lib/card-refund-repair-copy";
 import {
+  attributeRecordedRefunds,
   CARD_REFUND_OPERATION_WHERE,
   cardRefundsAttributedByOperation,
   isOwedCardRefundOperation,
   cardRefundSlicesByOperation,
   carriesCardRefundOperationMetadata,
   type CardRefundAttributionRow,
+  isCountedCardRefund,
   isOwnUnstampedCardRefund,
   parseRefundAllocationPlan,
   unsentSliceCents,
@@ -17,14 +19,17 @@ import { getNetCollectedCashParts } from "@/lib/payment-net-collected";
 import { PAYMENT_RECOVERY_EXHAUSTED_WHERE } from "@/lib/payment-recovery-constants";
 import {
   cardRefundFailedLaterRefundId,
-  cardRefundStillOwedSource,
   isGroupSettlementRefundRecoveryKey,
   isOrganiserChildRefundKey,
+  isRowRaisedForAPerson,
 } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
+import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
+import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
 import { lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysWaitingWillNotHelp } from "@/lib/card-refund-hold-refunds";
+import { spareRefundRefusal, type AnsweredPayment, type SpareOnDebt } from "@/lib/card-refund-spare-refusal";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
@@ -69,6 +74,11 @@ export const DEAD_CARD_REFUND_CLOSED = "This card refund has already been closed
 export const DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING =
   "This card refund changed while you were settling it. The list has been refreshed: check it and try again.";
 
+/** Refuses with it where a guarded write found the row, or the answer, moved since it was read. */
+export function claimed(written: boolean): void {
+  if (!written) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+}
+
 /** The dead row, as each action reads it. */
 export const DEAD_CARD_REFUND_OPERATION_SELECT = {
   id: true,
@@ -83,6 +93,7 @@ export const DEAD_CARD_REFUND_OPERATION_SELECT = {
   allocationPlan: true,
   amountCents: true,
   createdAt: true,
+  updatedAt: true,
   lastError: true,
   stripeKeyPrefix: true,
 } as const satisfies Prisma.PaymentRecoveryOperationSelect;
@@ -94,7 +105,7 @@ export const DEAD_CARD_REFUND_PAYMENT_SELECT = {
   ...netCollectedPaymentSelect,
   recoveryOperations: {
     ...netCollectedPaymentSelect.recoveryOperations,
-    select: { ...netCollectedPaymentSelect.recoveryOperations.select, lastError: true, paymentIntentId: true },
+    select: { ...netCollectedPaymentSelect.recoveryOperations.select, attempts: true, lastError: true, paymentIntentId: true, bookingId: true, stripeKeyPrefix: true },
   },
 } as const satisfies Prisma.PaymentSelect;
 
@@ -104,7 +115,8 @@ export type DeadCardRefundOperation = Prisma.PaymentRecoveryOperationGetPayload<
 }>;
 
 /** #5535: `undoneRefundId` goes with what is left of an undone match's debt, so its cash stays held (`owedBesideSetAsideRefundsByTransaction`). */
-export type UnsentCardRefundSlice = { paymentTransactionId: string; amountCents: number; undoneRefundId?: string };
+/** ALP-1203: `carriedDebt` goes with it off a row that owes several debts, so what pays the rest is told as paying that debt. */
+export type UnsentCardRefundSlice = { paymentTransactionId: string; amountCents: number; undoneRefundId?: string; carriedDebt?: string };
 
 /** What one dead card refund still has to send: its own unsent slices, and what the figures say is owed. */
 export interface DeadCardRefundStillOwed {
@@ -143,7 +155,8 @@ export function deadCardRefundRowKind(operation: { type: string; idempotencyKey:
  */
 export function deadCardRefundStillOwed(payment: DeadCardRefundPayment, operationId: string): DeadCardRefundStillOwed {
   const own = cardRefundSlicesByOperation(payment).find(({ operation }) => operation.id === operationId);
-  const unsent = (own?.slices ?? []).filter((slice) => unsentSliceCents(slice) > 0);
+  const plan = own ? parseRefundAllocationPlan(own.operation.allocationPlan) : null;
+  const unsent = (own?.slices ?? []).map((slice, index) => ({ ...slice, carried: own && plan ? carriedDebtOf(own.operation.idempotencyKey, plan, plan[index]) : {} })).filter((slice) => unsentSliceCents(slice) > 0);
   const ownCents = unsent.reduce((sum, slice) => sum + unsentSliceCents(slice), 0);
   return {
     ownCents,
@@ -157,6 +170,7 @@ export function deadCardRefundStillOwed(payment: DeadCardRefundPayment, operatio
       paymentTransactionId: slice.paymentTransactionId,
       amountCents: unsentSliceCents(slice),
       ...(slice.undoneRefundId ? { undoneRefundId: slice.undoneRefundId } : {}),
+      ...slice.carried,
     })),
   };
 }
@@ -216,9 +230,38 @@ export function deadCardRefundToSettle(payment: DeadCardRefundPayment, operation
   return owed.owedCents <= 0 && later.length === 0 ? null : { owed, later };
 }
 
-/** A failed-later row or a still-owed one (a part close's rest, or a closed match undone, #5535): raised dead for a person (`tryCardAgainRefusal`). */
-function raisedForAPerson(idempotencyKey: string): boolean {
-  return cardRefundFailedLaterRefundId(idempotencyKey) !== null || cardRefundStillOwedSource(idempotencyKey) !== null;
+/** `INV-SSOT` (ALP-1203): which debt of its row a slice is carried off as, by a part close or an Undo. Nothing where the row owed only one. */
+export function carriedDebtOf(rowKey: string, plan: readonly RefundAllocationSlice[], slice: RefundAllocationSlice | undefined): { carriedDebt?: string } {
+  return slice && plan.length > 1 && isRowRaisedForAPerson(rowKey) ? { carriedDebt: raisedDebtKey(rowKey, slice) } : {};
+}
+
+/** The refund the owed figure counts by amount on each slice no refund is marked on: a bank payment that closes the row is for less by that much. */
+function refundsCountedUnmarked(payment: DeadCardRefundPayment, operation: Pick<DeadCardRefundOperation, "id" | "allocationPlan">): ReadonlyMap<number, string> {
+  const plan = parseRefundAllocationPlan(operation.allocationPlan);
+  const counted = new Map<number, string>();
+  attributeRecordedRefunds(payment, (refund, { id }, sliceIndex, cents) => {
+    if (id === operation.id && cents > 0 && plan?.[sliceIndex] && !plan[sliceIndex].madeRefundId) counted.set(sliceIndex, refund.stripeRefundId);
+  });
+  return counted;
+}
+
+/**
+ * ALP-1203 (`INV-PAY-190`): the refunds that paid what such a close leaves out: those the officer was warned of, and those it counted. An
+ * answer can still say one of these was for another debt: what it has left over is then this row's first, and holds no later one.
+ */
+export const refundsBesideBankClose = (payment: DeadCardRefundPayment, operation: Pick<DeadCardRefundOperation, "id" | "allocationPlan">, spare: SpareOnDebt | null): string[] =>
+  [...(spare?.refundIds ?? []), ...refundsCountedUnmarked(payment, operation).values()];
+
+/**
+ * ALP-1203 (`INV-PAY-190`): the plan a bank payment closes the row with, naming the refund the owed figure counts on each slice that no
+ * refund is marked on (`countedAtClose`): the close is for less by that much, and what is said of the refund later does not change it.
+ * Undefined where there is none, so the plan stays as it was.
+ */
+export function planAtBankClose(payment: DeadCardRefundPayment, operation: Pick<DeadCardRefundOperation, "id" | "allocationPlan">): Prisma.InputJsonValue | undefined {
+  const plan = parseRefundAllocationPlan(operation.allocationPlan);
+  const counted = refundsCountedUnmarked(payment, operation);
+  if (!plan || counted.size === 0) return undefined;
+  return plan.map((slice, index) => (counted.has(index) ? { ...slice, countedAtClose: counted.get(index)! } : slice)) as unknown as Prisma.InputJsonValue;
 }
 
 /**
@@ -252,6 +295,11 @@ function raisedForAPerson(idempotencyKey: string): boolean {
  *   slices must add up to exactly the row's own unsent figure. A row with no
  *   stored plan cannot be checked, except a superseded intent's refund, whose
  *   runner sizes one request on its charge's ledger (review S1).
+ * - (`INV-PAY-190`) A superseded intent's own charge gave some of its cents to
+ *   another card refund: a refund made on it is marked on another row, so what
+ *   the charge still holds is less than the member is owed, and a send of that
+ *   much would close the row on the difference. The same goes for a stored plan
+ *   the charge can no longer cover.
  * Where "Paid another way" cannot close the row either, the refusal says so
  * (`deadRowSettleHint`): the three #4492 refusals do not ask a developer; a
  * superseded charge that does not hold exactly what the row owes names the
@@ -263,7 +311,7 @@ function raisedForAPerson(idempotencyKey: string): boolean {
  *   then would pay the member twice.
  */
 export function tryCardAgainRefusal(
-  payment: { recoveryOperations: ReadonlyArray<{ id: string; idempotencyKey: string }> },
+  payment: { recoveryOperations: ReadonlyArray<{ id: string; idempotencyKey: string; allocationPlan?: unknown }>; refunds: DeadCardRefundPayment["refunds"] },
   operation: ReArmedRow & { id: string; idempotencyKey: string; lastError: string | null },
   owed: Pick<DeadCardRefundStillOwed, "ownCents" | "owedCents">,
   bankCloseRefusal: string | null = null,
@@ -273,7 +321,7 @@ export function tryCardAgainRefusal(
   }
   // Review S1: where "Paid another way" cannot close it either, the refusal says so and names the written repair (#5268).
   const settle = deadRowSettleHint(operation, owed, bankCloseRefusal);
-  if (raisedForAPerson(operation.idempotencyKey)) {
+  if (isRowRaisedForAPerson(operation.idempotencyKey)) {
     return `The app raised this refund for a person to settle, not to send to the card again. Check what the member is owed. ${settle}`;
   }
   if (lastErrorSuggestsStripeMayHaveRefunded(operation.lastError)) {
@@ -295,10 +343,30 @@ export function tryCardAgainRefusal(
   if (sizedOnLedger ? sends > owed.ownCents : sends !== owed.ownCents) {
     return `Part of this refund was already refunded without being marked on it, so trying the card again would send a different amount from what is owed. ${settle}`;
   }
+  if (ownChargeHoldsLessThanOwed(payment, operation, sends, owed.ownCents)) {
+    return `This refund's card charge holds less than what is still owed on it, so sending what is left would not settle it and the card cannot be tried again. ${settle}`;
+  }
   if (payment.recoveryOperations.some((other) => other.id !== operation.id && cardRefundFailedLaterRefundId(other.idempotencyKey) !== null)) {
     return `A refund Stripe failed later is on this payment, and it may be the same money as this one. Do not try the card again: check what the member is owed. ${settle}`;
   }
   return null;
+}
+
+/** Whether a superseded intent's charge can no longer pay what its row owes, though the runner would close the row on what it can (`INV-PAY-190`). */
+function ownChargeHoldsLessThanOwed(
+  payment: Parameters<typeof tryCardAgainRefusal>[0],
+  operation: ReArmedRow,
+  sends: number,
+  ownCents: number,
+): boolean {
+  if (operation.type !== "REFUND_SUPERSEDED_PAYMENT") return false;
+  if (!isSizedOnLedger(operation)) {
+    const charge = ownCharge(operation);
+    return charge !== null && refundHeadroomIncrementCents(charge, sends) < sends;
+  }
+  if (sends >= ownCents) return false;
+  const marked = refundIdsMarkedOnRows(payment.recoveryOperations);
+  return payment.refunds.some((refund) => refund.paymentTransactionId === operation.paymentTransactionId && isCountedCardRefund(refund) && marked.has(refund.stripeRefundId));
 }
 
 /** Charge figures read separately from Net Collected's additional-only transactions. */
@@ -313,10 +381,24 @@ function paidBackToTheCard(row: { status: string; lastError: string | null }): b
   return row.status === "SUCCEEDED" && row.lastError === null;
 }
 
-/** #4492: one bank-close refusal for the list and the locked close. No money or provider calls. */
+/**
+ * #4492: one bank-close refusal for the list and the locked close. No money or provider calls. Those two pass `spare` (`readSpareOnDebt`);
+ * where it is null, a card refund an answer given again would pay is not refused for that.
+ */
 export function paidAnotherWayRefusal(
-  payment: Pick<DeadCardRefundPayment, "recoveryOperations">,
+  payment: AnsweredPayment,
   operation: Pick<DeadCardRefundOperation, "id" | "type" | "status" | "idempotencyKey" | "allocationPlan" | "paymentTransactionId" | "paymentIntentId" | "lastError">,
+  owed: DeadCardRefundStillOwed,
+  charges: ReadonlyArray<DeadCardRefundCharge>,
+  spare: SpareOnDebt | null = null,
+): string | null {
+  return spareRefundRefusal(payment, operation, spare) ?? failedLaterRefusal(payment, operation, owed, charges);
+}
+
+/** The half of it no officer can lift: another refund on the payment that Stripe failed later may be the same money. */
+export function failedLaterRefusal(
+  payment: Pick<DeadCardRefundPayment, "recoveryOperations">,
+  operation: Parameters<typeof paidAnotherWayRefusal>[1],
   owed: DeadCardRefundStillOwed,
   charges: ReadonlyArray<DeadCardRefundCharge>,
 ): string | null {
@@ -360,6 +442,7 @@ export interface ReArmedRow {
   paymentId: string;
   amountCents: number;
   allocationPlan: unknown;
+  paymentTransactionId?: string | null;
   /** A superseded intent's charge, as its runner reads it; null or absent where unknown. Another payment's is ignored. */
   paymentTransaction?: SupersededCharge | null;
 }
@@ -514,6 +597,35 @@ export function unadoptedOwnStripeRefunds(
         isRecordedRefundStatus(refund.status ?? "unknown") && isOwnUnstampedCardRefund(operation, refund.metadata) && !marked.has(refund.id),
     )
     .map((refund) => refund.id);
+}
+
+/**
+ * `INV-SSOT`: every reason a dead row, as it stands, is not put back in the queue, or null. The re-arm asks it under the locks, and an
+ * officer's answer asks it beforehand of the row as the answer would leave it (`INV-PAY-190`), so what the dialog says will be sent is
+ * what is sent. `listed` is what Stripe lists on the row's charges.
+ */
+export function rearmRefusal(
+  payment: DeadCardRefundPayment,
+  operation: DeadCardRefundOperation & Pick<ReArmedRow, "paymentTransaction">,
+  { charges, listed, expectedOwedCents }: { charges: readonly DeadCardRefundCharge[]; listed: readonly ListedStripeRefund[]; expectedOwedCents: number },
+): string | null {
+  const owed = deadCardRefundStillOwed(payment, operation.id);
+  const bankCloseRefusal = paidAnotherWayRefusal(payment, operation, owed, charges);
+  const refusal = tryCardAgainRefusal(payment, operation, owed, bankCloseRefusal);
+  if (refusal !== null) return refusal;
+  // Review R1: a plan-less superseded row's ledger sizing is trusted only while every refund the owed figure gives
+  // it is one its own request made.
+  const foreign = foreignRefundsSizingSupersededRow(payment, operation, listed);
+  if (foreign.length > 0) {
+    return `This refund's card charge was part refunded by another refund (${foreign.join(", ")}), and if that refund failed later the app would owe it twice, so the card cannot be tried again. ${deadRowSettleHint(operation, owed, bankCloseRefusal)}`;
+  }
+  const unadopted = unadoptedOwnStripeRefunds(payment, operation, listed);
+  if (unadopted.length > 0) {
+    return `Stripe holds a refund made by this booking's same kind of refund (${unadopted.join(", ")}) that the app cannot match to what is owed, so a new request could pay the member twice and the card cannot be tried again. Check it in the Stripe dashboard, and settle anything still owed with Paid another way.`;
+  }
+  return owed.owedCents === expectedOwedCents
+    ? null
+    : "What is still owed on this card refund changed since you opened it. The list has been refreshed: check the amount and try again.";
 }
 
 /**

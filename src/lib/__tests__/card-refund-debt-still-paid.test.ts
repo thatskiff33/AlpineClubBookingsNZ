@@ -59,6 +59,20 @@ describe("whether the debt a failed refund was made for is still paid without it
     expect(still(payment([marked, settled("re_dash")], refunds))).toBe("unclear");
   });
 
+  it("MUTATION: follows each debt the marked refund had paid to its own slice of the row raised, and every piece of one cut since", () => {
+    const marked = [row({ allocationPlan: [slice("re_dash")] }), row({ id: "op-other", idempotencyKey: "payment_recovery_modification_refund_mod-2", allocationPlan: [slice("re_dash")] })];
+    const refunds = [failed("re_own", 5), failed("re_dash", 6), refund("re_again", 45)];
+    const both = (...allocationPlan: object[]) => raisedFor("re_dash", { status: "SUCCEEDED", succeededAt: at(50), amountCents: 2 * OWED, allocationPlan: allocationPlan as unknown as Prisma.JsonArray });
+    const [again, unsaid] = [slice("re_again", { madeByOperationId: "op-other" }), slice(undefined, { madeByOperationId: "op-edit" })];
+    for (const raised of [both(again, unsaid), both(unsaid, again)]) {
+      expect(still(payment([...marked, raised], refunds), { senderIds: ["op-other"] })).toBe("paid");
+      expect(still(payment([...marked, raised], refunds))).toBe("unclear"); // closed with no refund that says so
+    }
+    const cutFrom = [{ ...DEBT, stripeKey: "cut" }];
+    const pieces = [slice("re_again", { amountCents: 1_000, cutFrom }), slice(undefined, { amountCents: 3_000, cutFrom })].map((each) => ({ ...each, madeByOperationId: "op-edit" }));
+    expect(still(payment([...marked, both(again, ...pieces)], refunds))).toBe("unclear");
+  });
+
   it("MUTATION: an open row it could have been made for owes what is owed on it by itself", () => {
     expect(still(payment([open()], [failed("re_own", 5)]))).toBe("paid");
   });
@@ -82,6 +96,15 @@ describe("whether the debt a failed refund was made for is still paid without it
     expect(still(payment([row()], [failed("re_own", 5)]))).toBeNull(); // the row closed on it
     expect(still(payment([row()], [failed("re_own", 5)]), { senderIds: [] })).toBeNull(); // no row sent it
     expect(still(payment([row()], [failed("re_own", 5)]), { amountCents: 1_000 })).toBeNull(); // no slice of its amount
+  });
+
+  it("MUTATION: owes all it paid of a closed row in one sum, so an equal refund for one of its two debts leaves an officer to check", () => {
+    // The edit's own 40.00, made last, paid the 30.00 and the 10.00 a failed refund's row owed, and that row closed on it.
+    const both = [slice(undefined, { amountCents: 3_000 }), slice(undefined, { amountCents: 1_000 })];
+    const paidInOne = raisedFor("re_first", { status: "SUCCEEDED", createdAt: at(2), succeededAt: at(30), allocationPlan: both });
+    const of = (...others: Payment["refunds"]) => payment([open({ allocationPlan: [slice("re_dash")] }), paidInOne], [failed("re_own", 5), refund("re_dash", 3), ...others]);
+    expect(still(of())).toBeNull();
+    expect(still(of(refund("re_30", 7, { amountCents: 3_000 })))).toBe("unclear");
   });
 
   it("MUTATION: is a person's when another refund only by its amount takes the place of the one that failed", () => {
@@ -173,7 +196,7 @@ describe("an equal refund that pays nothing the app knows of", () => {
     ["it is of another amount", refund("re_dash", 6, { amountCents: 1_000 }), [], []],
     ["it is of another charge", refund("re_dash", 6, { paymentTransactionId: "txn-2" }), [], []],
     ["Stripe made it before the debt was raised", refund("re_dash", -5), [], []],
-    ["an officer said it paid none of the debts here", refund("re_dash", 6), [{ stripeRefundId: "re_dash", answered: true, source: "officer", paymentRecoveryOperationId: null }], []],
+    ["an officer said it paid none of the debts here", refund("re_dash", 6), [{ stripeRefundId: "re_dash", answered: true, source: "officer", paymentRecoveryOperationId: null, sliceIndex: null }], []],
   ] as const)("MUTATION: not when %s", (_why, other, answers, alsoFailing) => {
     expect(stands(payment([closedOnOwn], [failed("re_own", 5), other], [...answers]), [...alsoFailing])).toBe(false);
   });

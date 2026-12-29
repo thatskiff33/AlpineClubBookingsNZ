@@ -5,9 +5,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-const db = vi.hoisted(() => ({ findMany: vi.fn(), findFirst: vi.fn(), refunds: vi.fn(), reserved: vi.fn(), cameOff: vi.fn(async (): Promise<string[]> => []) }));
+const db = vi.hoisted(() => ({ findMany: vi.fn(), answered: vi.fn(async (): Promise<{ stripeRefundId: string }[]> => []), findFirst: vi.fn(), refunds: vi.fn(), reserved: vi.fn(), cameOff: vi.fn(async (): Promise<string[]> => []) }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { cardRefundDashboardAnswer: { findMany: db.findMany, findFirst: db.findFirst }, paymentRefund: { findMany: db.refunds } },
+  prisma: {
+    cardRefundDashboardAnswer: { findMany: (args: { where: { paymentId?: object } }) => (args.where.paymentId ? db.answered : db.findMany)(args), findFirst: db.findFirst, create: vi.fn(), updateMany: vi.fn() },
+    paymentRefund: { findMany: db.refunds } },
 }));
 vi.mock("@/lib/card-plan-held-back", () => ({ readUnrowedReservedCentsByPayment: db.reserved }));
 vi.mock("@/lib/card-refund-still-owed-origin", () => ({ cardRefundCameOffRowIds: db.cameOff }));
@@ -106,6 +108,23 @@ describe("the refunds matched automatically", () => {
     db.cameOff.mockResolvedValue([]);
     db.reserved.mockResolvedValue(new Map([["pay-1", 5_000]]));
     expect(await readDashboardRefundMatch("ans-1", NOW)).toMatchObject({ equalDebt: true, undoRefusal: MATCH_TOO_LITTLE_LEFT });
+  });
+
+  // The match paid what another hand-made refund had left. Stripe failed that one since, so its answer is no longer live; its mark stays.
+  it("MUTATION: can be undone where the rest of its cut was a hand-made refund Stripe has failed since, and not where the app sent it", async () => {
+    const cutFrom = [{ paymentTransactionId: "txn-1", amountCents: 13_000, stripeKey: "whole" }];
+    const cut = record();
+    cut.payment.recoveryOperations[0]!.amountCents = 13_000;
+    cut.payment.recoveryOperations[0]!.allocationPlan = [
+      { paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_dash", cutFrom } as never,
+      { paymentTransactionId: "txn-1", amountCents: 5_000, madeRefundId: "re_failed", cutFrom } as never,
+    ];
+    db.findFirst.mockResolvedValue(cut);
+    db.answered.mockResolvedValue([{ stripeRefundId: "re_dash" }, { stripeRefundId: "re_failed" }]);
+    expect(await readDashboardRefundMatch("ans-1", NOW)).toMatchObject({ undoRefusal: null });
+    expect(db.answered).toHaveBeenCalledWith(expect.objectContaining({ where: { paymentId: { in: ["pay-1"] } } })); // undone answers too
+    db.answered.mockResolvedValue([{ stripeRefundId: "re_dash" }]);
+    expect(await readDashboardRefundMatch("ans-1", NOW)).toMatchObject({ undoRefusal: expect.stringContaining("$50.00 has already gone back to the card") });
   });
 
   it("reads nothing more when there is no match", async () => {

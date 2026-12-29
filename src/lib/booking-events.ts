@@ -234,14 +234,15 @@ type CancelEventStore = Pick<Prisma.TransactionClient, "bookingEvent">;
  * the figures the cancel's CANCELLED snapshot froze (`writePaidCancellationEvent`),
  * said as a part on a card refund shortfall's card part, or for the slices made
  * before the rest was paid another way (`madeBeforePaidAnotherWay`: dated by
- * Stripe's refund and marked so). A cancel with no such snapshot
+ * Stripe's refund and marked so), or where a person refunded the rest by hand in
+ * Stripe (`part`, `INV-PAY-190`). A cancel with no such snapshot
  * (one made before #3639) is named by its amount. Writes nothing - and says so -
  * when the booking already has one: a cancel made before #4145 wrote its event
  * up front, whatever became of the refund (the deploy boundary).
  */
 export async function recordCancelCardRefundEvent(
   store: CancelEventStore,
-  input: { bookingId: string; amountCents: number; actorMemberId: string | null; madeBeforePaidAnotherWay: boolean; format: ClubFormat; occurredAt?: Date },
+  input: { bookingId: string; amountCents: number; actorMemberId: string | null; madeBeforePaidAnotherWay: boolean; part?: boolean; format: ClubFormat; occurredAt?: Date },
 ): Promise<boolean> {
   const events = await store.bookingEvent.findMany({
     where: { bookingId: input.bookingId, type: { in: [BookingEventType.CANCELLED, BookingEventType.REFUNDED] } },
@@ -255,7 +256,7 @@ export async function recordCancelCardRefundEvent(
   const reason = cancelCardRefundEventReason({
     cardRefundCents: input.amountCents,
     policy: snapshot ? { refundPercentage: snapshot.refundPercentage, refundAmountCents: snapshot.settledAmountCents } : null,
-    shortfall: input.madeBeforePaidAnotherWay || Boolean(snapshot?.cardShortfall),
+    shortfall: input.madeBeforePaidAnotherWay || Boolean(input.part) || Boolean(snapshot?.cardShortfall),
     format: input.format,
   });
   await recordRefundRowEvent(store, { ...input, reason });
@@ -269,12 +270,12 @@ export async function recordCancelCardRefundEvent(
  * The row closes whether or not the event is written.
  */
 export async function closeCancellationRefundAfterReplay(
-  { bookingId, amountCents, format }: { bookingId: string; amountCents: number; format: ClubFormat },
+  { bookingId, amountCents, part, format }: { bookingId: string; amountCents: number; part: boolean; format: ClubFormat },
   close: (tx: Prisma.TransactionClient) => Promise<boolean>
 ): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     if (!(await close(tx))) return false;
-    await recordCancelCardRefundEvent(tx, { bookingId, amountCents, actorMemberId: null, madeBeforePaidAnotherWay: false, format });
+    await recordCancelCardRefundEvent(tx, { bookingId, amountCents, actorMemberId: null, madeBeforePaidAnotherWay: false, part, format });
     return true;
   });
 }

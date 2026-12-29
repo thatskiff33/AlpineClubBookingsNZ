@@ -884,7 +884,7 @@ describe("the journal follows a dashboard refund's answer (#5535, INV-PAY-176)",
 
 describe("a Paid another way close", () => {
   const close = (t: Awaited<ReturnType<typeof cancelled>>, recordId: string, amountCents: number, restCents: number, rest: "club-keeps" | "still-owed" | null) =>
-    postPaidAnotherWayClose(t.db.tx, context, { bookingId: t.id, obligation: { scope: "cancellation", id: t.id }, recordId, amountCents, restCents, rest,
+    postPaidAnotherWayClose(t.db.tx, context, { bookingId: t.id, debts: [{ obligation: { scope: "cancellation", id: t.id }, amountCents, restCents }], recordId, amountCents, restCents, rest,
       attemptKeys: [t.key], transactionIds: [t.row.id], closedAt: new Date(context.effectiveAt), actorMemberId: OFFICER });
 
   it("club keeps the rest: closes the reservation without a refund, pays the bank cash, retains and collects the rest", async () => {
@@ -924,7 +924,7 @@ describe("a Paid another way close", () => {
     await t.reserve(t.row, { scope: "cancellation", id: t.id }, t.key, 8_000);
     await t.refund(t.row, "re_cancel", 8_000, "succeeded", t.key); // the capture's 8000 refunded; 2000 left collected
     await t.r05("refund-request", "appeal", 3_000, { concession: true });
-    const posted = await postPaidAnotherWayClose(t.db.tx, context, { bookingId: t.id, obligation: { scope: "refund-request", id: "appeal" }, recordId: "appeal-close",
+    const posted = await postPaidAnotherWayClose(t.db.tx, context, { bookingId: t.id, debts: [{ obligation: { scope: "refund-request", id: "appeal" }, amountCents: 3_000, restCents: 0 }], recordId: "appeal-close",
       amountCents: 3_000, restCents: 0, rest: null, attemptKeys: [], transactionIds: [t.row.id], closedAt: new Date(context.effectiveAt), actorMemberId: OFFICER });
     expect(posted).toBeGreaterThan(0);
     expect(t.db.rows("memberMoneyLine", { journalId: t.journalOf(keys.paidAnotherWay("appeal-close"))!.id }).map((l) => `${l.side} ${l.account} ${l.amountCents}`).sort())
@@ -935,16 +935,16 @@ describe("a Paid another way close", () => {
 
   it("MUTATION (review M3): a debt not in the journal, or a row that maps to none, still posts its bank cash, unapplied; an inactive journal posts nothing", async () => {
     const t = await cancelled();
-    expect(await postPaidAnotherWayClose(t.db.tx, context, { bookingId: t.id, obligation: { scope: "modification", id: "missing" }, recordId: "r", amountCents: 100, restCents: 0, rest: null,
+    expect(await postPaidAnotherWayClose(t.db.tx, context, { bookingId: t.id, debts: [{ obligation: { scope: "modification", id: "missing" }, amountCents: 100, restCents: 0 }], recordId: "r", amountCents: 100, restCents: 0, rest: null,
       attemptKeys: [], transactionIds: [], closedAt: new Date(context.effectiveAt), actorMemberId: OFFICER })).toBe(1);
     expect(t.db.rows("memberMoneyLine", { journalId: t.journalOf(keys.paidAnotherWay("r"))!.id }).map((l) => `${l.side} ${l.account} ${l.amountCents} ${l.memberId ?? ""}`).sort())
       .toEqual(["CREDIT BANK 100 ", `DEBIT MEMBER_RECEIVABLE 100 ${A}`]);
     expect(t.db.rows("memberMoneyApplication", { journalId: t.journalOf(keys.paidAnotherWay("r"))!.id })).toEqual([]);
-    expect(await postPaidAnotherWayClose(t.db.tx, context, { bookingId: t.id, obligation: { scope: "modification", id: "missing" }, recordId: "r", amountCents: 100, restCents: 0, rest: null,
+    expect(await postPaidAnotherWayClose(t.db.tx, context, { bookingId: t.id, debts: [{ obligation: { scope: "modification", id: "missing" }, amountCents: 100, restCents: 0 }], recordId: "r", amountCents: 100, restCents: 0, rest: null,
       attemptKeys: [], transactionIds: [], closedAt: new Date(context.effectiveAt), actorMemberId: OFFICER })).toBe(0);
-    expect(await postPaidAnotherWayClose(t.db.tx, context, { bookingId: t.id, obligation: null, recordId: "r2", amountCents: 1, restCents: 0, rest: null,
+    expect(await postPaidAnotherWayClose(t.db.tx, context, { bookingId: t.id, debts: [{ obligation: null, amountCents: 1, restCents: 0 }], recordId: "r2", amountCents: 1, restCents: 0, rest: null,
       attemptKeys: [], transactionIds: [], closedAt: new Date(context.effectiveAt), actorMemberId: OFFICER })).toBe(1);
-    expect(await postPaidAnotherWayClose(t.db.tx, INACTIVE, { bookingId: t.id, obligation: { scope: "cancellation", id: t.id }, recordId: "r", amountCents: 1, restCents: 0, rest: null,
+    expect(await postPaidAnotherWayClose(t.db.tx, INACTIVE, { bookingId: t.id, debts: [{ obligation: { scope: "cancellation", id: t.id }, amountCents: 1, restCents: 0 }], recordId: "r", amountCents: 1, restCents: 0, rest: null,
       attemptKeys: [], transactionIds: [], closedAt: new Date(context.effectiveAt), actorMemberId: OFFICER })).toBe(0);
   });
 });
@@ -1181,7 +1181,7 @@ describe("the refund census and the rollback rules", () => {
     t.db.seed("manualRefundTask", { id: "before", occurrenceKey: "card-refund-paid-another-way:op", kind: "CANCELLED_BOOKING_HAND_BACK", status: "COMPLETED", amountCents: 3_000, raisedAmountCents: 8_000 });
     expect(await t.census()).toEqual([{ bookingId: t.id, identity: "before", kind: "PAID_ANOTHER_WAY_WITHOUT_EVENT", cents: 3_000 }]);
     // R14 posts, but nothing closes out the 5000 its record says the club kept.
-    await postPaidAnotherWayClose(t.db.tx, context, { bookingId: t.id, obligation: { scope: "cancellation", id: t.id }, recordId: "before", amountCents: 3_000, restCents: 5_000,
+    await postPaidAnotherWayClose(t.db.tx, context, { bookingId: t.id, debts: [{ obligation: { scope: "cancellation", id: t.id }, amountCents: 3_000, restCents: 5_000 }], recordId: "before", amountCents: 3_000, restCents: 5_000,
       rest: "still-owed", attemptKeys: [], transactionIds: [t.row.id], closedAt: new Date(context.effectiveAt), actorMemberId: OFFICER });
     expect(await t.census()).toEqual([{ bookingId: t.id, identity: "before", kind: "KEPT_REST_WITHOUT_CLOSE_OUT", cents: 5_000 }]);
   });
@@ -1191,7 +1191,7 @@ describe("the refund census and the rollback rules", () => {
     t.db.seed("paymentRecoveryOperation", { id: "op-old", type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: "payment_recovery_modification_refund_old", bookingId: t.id,
       paymentId: `${t.id}-payment`, paymentIntentId: t.row.stripePaymentIntentId, amountCents: 4_000 });
     t.db.seed("manualRefundTask", { id: "old-close", occurrenceKey: "card-refund-paid-another-way:op-old", kind: "CANCELLED_BOOKING_HAND_BACK", status: "COMPLETED", amountCents: 1_000, raisedAmountCents: 4_000 });
-    await postPaidAnotherWayClose(t.db.tx, context, { bookingId: t.id, obligation: { scope: "modification", id: "old" }, recordId: "old-close", amountCents: 1_000, restCents: 3_000,
+    await postPaidAnotherWayClose(t.db.tx, context, { bookingId: t.id, debts: [{ obligation: { scope: "modification", id: "old" }, amountCents: 1_000, restCents: 3_000 }], recordId: "old-close", amountCents: 1_000, restCents: 3_000,
       rest: "club-keeps", attemptKeys: [], transactionIds: [t.row.id], closedAt: new Date(context.effectiveAt), actorMemberId: OFFICER });
     expect(t.event(keys.paidAnotherWay("old-close"))).not.toBeNull();
     expect(await t.census()).toEqual([]);

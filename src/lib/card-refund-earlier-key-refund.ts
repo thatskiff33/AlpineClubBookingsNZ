@@ -18,7 +18,7 @@
  */
 import type { PaymentRecoveryOperation } from "@prisma/client";
 import type Stripe from "stripe";
-import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
+import { refundIdsMarkedOnRows, slicesCountedAtClose } from "@/lib/card-refund-marks";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
@@ -33,6 +33,7 @@ import {
 } from "@/lib/open-card-refund-owed";
 import { cardRefundFailedLaterRefundId, isRefundSliceKeyOfAnyGeneration } from "@/lib/payment-recovery-keys";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
+import type { FormerRefundRequest } from "@/lib/refund-allocation-plan";
 import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 
 export type CardRefundSenderRow = Pick<PaymentRecoveryOperation, "id" | "type" | "idempotencyKey" | "stripeKeyPrefix" | "bookingId" | "allocationPlan">;
@@ -121,6 +122,15 @@ function rowsThatSentSlice(
 }
 
 /**
+ * ALP-1203 (`INV-PAY-190`): whether the app made this refund by a request the row sent before its slice was cut: under that request's
+ * key, or with the row's own metadata, no slice key and exactly those cents. It paid the whole debt, so the rest is not owed.
+ */
+export const madeUnderFormerRequest = (row: CardRefundSenderRow, former: FormerRefundRequest, refund: Pick<Stripe.Refund, "metadata" | "amount">): boolean => {
+  const key = sliceKeyOf(refund);
+  return key === undefined ? refund.amount === former.amountCents && isOwnUnstampedCardRefund(row, refund.metadata) : key === former.stripeKey || buildsKey({ row, slice: former }, key);
+};
+
+/**
  * The refunds on one charge that hold this row: each counted refund that may
  * have paid an unmade slice of the plan before the debt moved to its present
  * key. For each such slice:
@@ -132,7 +142,9 @@ function rowsThatSentSlice(
  * - and, where a move of the debt is not proved, one of the slice's cents marked
  *   on no slice whose key no known row explains. A row explains a key it builds
  *   unless it may itself have made the refund that moved the debt: then its debt
- *   may be this one.
+ *   may be this one;
+ * - and one made under a request the slice was cut from (`cutFrom`, ALP-1203): the whole amount, sent before an officer
+ *   recorded that a hand-made refund had paid part of it (`madeUnderFormerRequest`).
  */
 export function earlierKeyRefundsToHold({
   operationId,
@@ -165,6 +177,7 @@ export function earlierKeyRefundsToHold({
   const marked = refundIdsMarkedOnRows(rows);
   const listedById = new Map(listed.map((refund) => [refund.id, refund]));
   const hold = new Set<string>();
+  const itself = byId.get(operationId);
   for (const slice of unmade) {
     const senders = rowsThatSentSlice(operationId, slice, byId, carriedFrom, listedById);
     // The row itself sent the slice before only once a failure moved it on.
@@ -176,6 +189,10 @@ export function earlierKeyRefundsToHold({
       });
     for (const refund of candidates) {
       const key = sliceKeyOf(refund);
+      if (itself && (slice.cutFrom ?? []).some((former) => madeUnderFormerRequest(itself, former, refund) && (key !== undefined || !marked.has(refund.id)))) {
+        hold.add(refund.id);
+        continue;
+      }
       if (key !== undefined && senders.sent.some((sender) => buildsKey(sender, key))) {
         hold.add(refund.id);
         continue;
@@ -195,8 +212,8 @@ export function earlierKeyRefundsToHold({
 /**
  * Whether marking this row's slice with a refund made under its own present key
  * would use money another debt has already used: another row's slice is marked
- * with it, or a closed row counted it when it closed and nothing else recorded
- * fills that row. An older release's "Nothing left owed" closed a row on such a
+ * with it, a bank payment's close names it (`countedAtClose`), or a closed row
+ * counted it when it closed and nothing else recorded fills that row. An older release's "Nothing left owed" closed a row on such a
  * refund and marked nothing. An OPEN row the attribution gives it to is not
  * asked: that row still owes, and the refund's own key says whose it is.
  */
@@ -216,19 +233,21 @@ export function refundSpentOnAnotherRow({
 }): boolean {
   const others = payment.recoveryOperations.filter((row) => row.id !== operationId);
   if (refundIdsMarkedOnRows(others).has(refundId)) return true;
+  // A bank payment closed that row for less by this refund, and says so (`planAtBankClose`); any other close is worked out below.
+  if (others.some((row) => slicesCountedAtClose(row, refundId).length > 0)) return true;
   const withPlan = (allocationPlan: readonly RefundAllocationSlice[]): CardRefundAttributionRow => ({
     ...payment,
     recoveryOperations: payment.recoveryOperations.map((row) => (row.id === operationId ? { ...row, allocationPlan } : row)),
   });
-  const countedAtClose = new Map<string, number>();
+  const countedOnClosed = new Map<string, number>();
   attributeRecordedRefunds(withPlan(plan), (refund, row, _sliceIndex, cents) => {
     if (row.id === operationId || isOpenCardRefundOperationStatus(row.status)) return;
     if (recordedAfterClose(row, refund.createdAt)) return;
-    countedAtClose.set(row.id, (countedAtClose.get(row.id) ?? 0) + cents);
+    countedOnClosed.set(row.id, (countedOnClosed.get(row.id) ?? 0) + cents);
   });
   const filledAfter = new Map<string, number>();
   attributeRecordedRefunds(withPlan(markedPlan), (_refund, row, _sliceIndex, cents) => {
     filledAfter.set(row.id, (filledAfter.get(row.id) ?? 0) + cents);
   });
-  return [...countedAtClose].some(([rowId, cents]) => (filledAfter.get(rowId) ?? 0) < cents);
+  return [...countedOnClosed].some(([rowId, cents]) => (filledAfter.get(rowId) ?? 0) < cents);
 }

@@ -47,12 +47,12 @@ import {
   recordPrePersistedRefundInlineError,
 } from "@/lib/pre-persisted-refund-close";
 import { prisma } from "@/lib/prisma";
+import { refundSliceCents } from "@/lib/refund-allocation-plan";
 import {
   keepRefusedPrePersistedRefundOwed,
   markPrePersistedRefundAttempt,
   type RefundAttempt,
   type RefusedCardRefundError,
-  refundSliceCents,
 } from "@/lib/refused-card-refund-retry";
 import { SETTLED_PRE_PERSISTED_DOORS, type SettledPrePersistedDoor } from "@/lib/settled-pre-persisted-doors";
 

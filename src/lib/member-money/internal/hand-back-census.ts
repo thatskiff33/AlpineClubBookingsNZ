@@ -5,7 +5,7 @@ import { isOwedCardRefundOperation, OPEN_CARD_REFUND_OPERATION_WHERE } from "../
 import { exactPrefix } from "../../prisma-exact-prefix";
 import { eventKeyPrefixOf, memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
 import { memberMoneyChainTip, refundPayableOpenCents } from "./refund-family";
-import { refundDoorOfObligationKey, resolveCardRefundObligation } from "./refund-obligation-map";
+import { refundDoorOfObligationKey, resolveCardRefundSliceObligations } from "./refund-obligation-map";
 import type { HandBackCensusClass } from "./refund-census";
 
 /**
@@ -115,21 +115,25 @@ export interface LiveDebtCardRefundRow {
 }
 
 /**
- * The bookings' open card refund rows whose debt is live in the journal: the live end of its chain, so a debt
+ * The bookings' open card refund rows whose debt is live in the journal, once for each such debt (one row can owe several, `INV-PAY-190`): the live end of its chain, so a debt
  * reversed since (a kept late capture's, `closeKeptCaptureReturn`; a withdrawal) no longer counts its row. One home
  * (`INV-SSOT`, #5268 delta review 5): report v3 reads it here, and the developer's repair of a dead card refund
  * (`planDeadCardRefundDebtLowering`) reads it to check a debt against its rows as the nightly money check does.
  */
 export async function openCardRefundRowsWithLiveDebt(db: Db, bookingIds: readonly string[]): Promise<LiveDebtCardRefundRow[]> {
   const operations = await db.paymentRecoveryOperation.findMany({ where: { bookingId: { in: [...bookingIds] }, ...OPEN_CARD_REFUND_OPERATION_WHERE },
-    orderBy: { id: "asc" }, select: { type: true, idempotencyKey: true, bookingId: true, paymentIntentId: true, amountCents: true, allocationPlan: true } });
+    orderBy: { id: "asc" }, select: { id: true, paymentId: true, type: true, idempotencyKey: true, bookingId: true, paymentIntentId: true, amountCents: true, allocationPlan: true } });
   const rows: LiveDebtCardRefundRow[] = [];
   for (const operation of operations.filter(isOwedCardRefundOperation)) {
-    const ref = await resolveCardRefundObligation(db, operation);
-    if (!ref) continue;
-    const live = await memberMoneyChainTip(db, memberMoneyEventKeys.refundObligation(ref.scope, ref.id));
-    if (!(await db.memberMoneyEvent.findUnique({ where: { eventKey: live }, select: { id: true } }))) continue;
-    rows.push({ operation, scope: ref.scope, id: ref.id, live });
+    const seen = new Set<MemberMoneyEventKey>();
+    for (const ref of await resolveCardRefundSliceObligations(db, operation)) {
+      const key = ref && memberMoneyEventKeys.refundObligation(ref.scope, ref.id);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const live = await memberMoneyChainTip(db, key);
+      if (!(await db.memberMoneyEvent.findUnique({ where: { eventKey: live }, select: { id: true } }))) continue;
+      rows.push({ operation, scope: ref.scope, id: ref.id, live });
+    }
   }
   return rows;
 }

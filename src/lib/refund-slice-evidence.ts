@@ -21,6 +21,11 @@ export function refundRequestStripeMetadata({ metadata, idempotencyKey, stampRef
   return { ...metadata, [REFUND_SLICE_KEY_METADATA]: idempotencyKey };
 }
 
+/** `INV-SSOT`: the refund that carries this request's key, of those given. */
+export function refundOfRequest<T extends { metadata?: Record<string, string> | null }>(refunds: readonly T[], stripeKey: string): T | undefined {
+  return refunds.find((refund) => refund.metadata?.[REFUND_SLICE_KEY_METADATA] === stripeKey);
+}
+
 /** `INV-SSOT`: the refunds a plan's slices are marked with (`madeRefundId`), in slice order; none for a row with no plan. */
 export function madeRefundIdsOfPlan(plan: ReadonlyArray<{ madeRefundId?: string }> | null): string[] {
   return (plan ?? []).flatMap((slice) => (slice.madeRefundId ? [slice.madeRefundId] : []));

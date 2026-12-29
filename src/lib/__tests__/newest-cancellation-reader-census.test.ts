@@ -44,7 +44,7 @@ describe("readers of a booking's newest cancellation event (#5289 review)", () =
     expect(readers.sort()).toEqual([
       "src/lib/booking-ledger-back-post.ts",
       "src/lib/booking-ledger-projection-census-store.ts",
-      "src/lib/card-refund-resend-preflight.ts",
+      "src/lib/card-refund-debts-read.ts",
       "src/lib/edit-financial-review-account-credit.ts",
       "src/lib/edit-financial-review-cancel-netting.ts",
       "src/lib/group-settlement-mirror-hand-back.ts",

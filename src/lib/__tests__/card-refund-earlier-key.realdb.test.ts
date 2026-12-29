@@ -491,8 +491,12 @@ async function resentTwice(debt: Debt) {
       }
       await fails(debt, provider, dashboard.id);
       const owed = first === "closed" ? (await raisedFor(dashboard.id)).id : paid.id;
-      if (first === "open") await actions.tryDeadCardRefundAgain({ operationId: paid.id, expectedOwedCents: OWED, actingMemberId: names.officerId });
-      await expectHeld(provider, owed, [own]);
+      // An officer had said that refund repaid the closed debt, so its row waits for one and no run sends it by itself (INV-PAY-190).
+      if (first === "closed") expect(await run(owed)).toBe("not-claimed");
+      else {
+        await actions.tryDeadCardRefundAgain({ operationId: owed, expectedOwedCents: OWED, actingMemberId: names.officerId });
+        await expectHeld(provider, owed, [own]);
+      }
       // 4,000 of the 8,000 has gone back. The rest still reads as owed, once, until an officer pays it.
       expect(await refundedCents(debt)).toBe(OWED);
       expect((await openRows(debt)).map(({ id }) => id)).toEqual([owed]);

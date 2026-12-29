@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { cardRefundStillOwedSource, type CardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
-import { paymentRecoveryOperationIdOfPaidAnotherWay } from "@/lib/manual-refund-task-settlement-rules";
+import { cardRefundPaidAnotherWayClosesWhere, paidAnotherWayUnpaidCents, paymentRecoveryOperationIdOfPaidAnotherWay } from "@/lib/manual-refund-task-settlement-rules";
 
 /**
  * #4516 review M4 (`INV-SSOT`): THE ROW A STILL-OWED REST WAS FIRST OWED ON. A part "Paid another way" close that
@@ -32,7 +32,7 @@ export type CardRefundCarriedFromStore = Pick<Prisma.TransactionClient, "manualR
 
 /**
  * THE ONE READING OF A LINK (`INV-SSOT`): for each still-owed row's key, the id of the row its debt came off - the one its
- * close closed, or the one its undone answer had paid. A key that names no such row, or whose record is gone, is left out.
+ * close closed, or the one its undone answer had paid (which the key names itself where that answer paid several). A key that names no such row, or whose record is gone, is left out.
  * One query for the answers and one for the closes, however many keys, and neither when none need it.
  */
 export async function readCardRefundCarriedFrom(store: CardRefundCarriedFromStore, idempotencyKeys: readonly string[]): Promise<Map<string, string>> {
@@ -40,7 +40,7 @@ export async function readCardRefundCarriedFrom(store: CardRefundCarriedFromStor
     const source = cardRefundStillOwedSource(key);
     return source ? [{ key, source }] : [];
   });
-  const answerIds = sources.flatMap(({ source }) => (source.kind === "undone-answer" ? [source.answerId] : []));
+  const answerIds = sources.flatMap(({ source }) => (source.kind === "undone-answer" && source.closedOperationId === undefined ? [source.answerId] : []));
   const recordIds = sources.flatMap(({ source }) => (source.kind === "part-close" ? [source.recordId] : []));
   const answers = answerIds.length
     ? await store.cardRefundDashboardAnswer.findMany({ where: { id: { in: answerIds } }, select: { id: true, paymentRecoveryOperationId: true } })
@@ -54,7 +54,7 @@ export async function readCardRefundCarriedFrom(store: CardRefundCarriedFromStor
   ]);
   return new Map(
     sources.flatMap(({ key, source }) => {
-      const from = fromByLink.get(source.kind === "undone-answer" ? source.answerId : source.recordId);
+      const from = source.kind === "part-close" ? fromByLink.get(source.recordId) : (source.closedOperationId ?? fromByLink.get(source.answerId));
       return from ? [[key, from] as const] : [];
     }),
   );
@@ -118,11 +118,32 @@ export async function undoneMatchRowIds(store: CardRefundCarriedFromStore, rows:
  * owed, and each undone match's. A link is read from the row it raised, so a row nothing was carried off has no entry.
  */
 export async function cardRefundCarriedTo<Row extends { id: string; idempotencyKey: string }>(store: CardRefundCarriedFromStore, rows: readonly Row[]): Promise<Map<string, Row[]>> {
-  const from = await readCardRefundCarriedFrom(store, rows.map((row) => row.idempotencyKey));
+  return carriedToOf(rows, await readCardRefundCarriedFrom(store, rows.map((row) => row.idempotencyKey)));
+}
+
+/** `INV-SSOT`: links already read (`readCardRefundCarriedFrom`), forward. */
+export function carriedToOf<Row extends { id: string; idempotencyKey: string }>(rows: readonly Row[], from: ReadonlyMap<string, string>): Map<string, Row[]> {
   const to = new Map<string, Row[]>();
   for (const row of rows) {
     const sourceId = from.get(row.idempotencyKey);
     if (sourceId) to.set(sourceId, [...(to.get(sourceId) ?? []), row]);
   }
   return to;
+}
+
+/** The bank payments that closed these rows "Paid another way", by row (`INV-SSOT`): when, what each paid, and what the club kept of the row. */
+export async function readCardRefundBankCloses(store: Pick<Prisma.TransactionClient, "manualRefundTask">, operationIds: readonly string[]) {
+  const closes = await store.manualRefundTask.findMany({
+    where: cardRefundPaidAnotherWayClosesWhere(operationIds),
+    select: { kind: true, occurrenceKey: true, createdAt: true, amountCents: true, raisedAmountCents: true },
+  });
+  const closed = closes.flatMap((close) => {
+    const operationId = paymentRecoveryOperationIdOfPaidAnotherWay(close);
+    return operationId ? [{ ...close, operationId }] : [];
+  });
+  return {
+    bankCloses: new Map(closed.map((close) => [close.operationId, { closedAt: close.createdAt, paidCents: close.amountCents ?? 0 }])),
+    // A close whose rest is still owed records only what it paid, so nothing reads as kept.
+    keptAtClose: new Map(closed.map((close) => [close.operationId, paidAnotherWayUnpaidCents(close)])),
+  };
 }

@@ -6896,24 +6896,43 @@ PENDING|FAILED -> same (#5535 automatic dashboard answer: one Stripe refund made
                        owed and sent after the commit, once the webhook has
                        queued its Xero note, or by the payments cron's sweep
                        for a match the runner makes; INV-PAY-176)
-PENDING|FAILED -> same (#5535 officer answer "This refund paid this debt":
-                       finance:edit, recent sign-in, lock(1), then the Payment
-                       row; refused (409) while PROCESSING, once closed, for a
-                       slice re-sending a failed refund, for a refund marked
-                       on another row, closed or open, or when the owed
-                       figure moved; marks the slice; no answer closes a row -
-                       "Nothing left owed" does; INV-PAY-176)
+FAILED -> PENDING     (ALP-1203 officer answer, goodwill or part repaid, on every
+                       row held on that refund: finance:edit, recent sign-in,
+                       Stripe listed first, then lock(1) and the Payment row.
+                       Goodwill: the row as it stood, due now. Part repaid: the
+                       slice is cut (cutFrom) and the rest is due 30 minutes
+                       after the runner last had the row, or now. Attempts
+                       reset, through the re-arm "Try the card again" uses; the
+                       runner is started after the commit. Refused (409) while
+                       PROCESSING, once closed, for a slice re-sending a failed
+                       refund, for a refund marked on another row, or when the
+                       owed figure or what would be sent moved; INV-PAY-190)
+PENDING|FAILED -> SUCCEEDED (ALP-1203, also a balance carried by Undo or a bank
+                       payment, where hand-made refunds paid
+                       all of the row: its slices are marked, nothing is sent;
+                       INV-PAY-190)
+FAILED -> same        (ALP-1203, the same answer: another refund the row is held on
+                       has no answer yet, or an unanswered one may still have paid
+                       it, or the app's own whole refund went through after all, or
+                       "Try the card again" would refuse the row. The answer
+                       stands and nothing is sent; INV-PAY-190)
+PENDING|FAILED -> same (ALP-1203, the debt the officer named, not held on that
+                       refund: its slice is marked and the row left as it is.
+                       A row the runner still tries takes only an exact amount;
+                       INV-PAY-190)
 PENDING|FAILED -> same (#5535 officer undo of an answer: the mark is cleared, or
                        replaced by another refund that also paid the debt,
                        compare-and-set as above, and the journal's answer is
                        reversed once; refused (409) while PROCESSING, and where
                        the row would then owe $0.00 with no later refund to
-                       close on, so be on no list. "Paid none of these debts"
+                       close on, so be on no list. "It paid none of them"
                        is refused for that last reason too. So is an undo where
                        marking that other refund here would leave a third,
                        already paid debt reading as owed. Works on an
-                       automatic match and on an officer's own answer;
-                       INV-PAY-176)
+                       automatic match and on an officer's own answer. A
+                       slice the answer cut is put back whole, and refused once
+                       its rest was sent or may have been; INV-PAY-176,
+                       INV-PAY-190)
 SUCCEEDED -> same     (#5535 officer undo of an answer after its row closed: the
                        row stays closed, whichever way it closed; its slice
                        gives up the mark and is marked owedAgain, under the same
@@ -6993,6 +7012,20 @@ PENDING|FAILED -> same (#5535 Stripe canceling an answered refund: the answer is
                        undone and the mark cleared, guarded on status alone;
                        left when another row already owes that failure, and on
                        a PROCESSING row; INV-PAY-176)
+(none) -> DEAD        (ALP-1203, a hand-made refund an officer said repaid a debt,
+                       failing later once counted: what it repaid is owed again
+                       once, on card_refund_failed_later_<refund>, born dead, so
+                       nothing sends it. A rest the app sent stays sent. Where an
+                       officer named another refund for the same closed row, that
+                       one takes over the mark for what it has left. Then so
+                       does any refund an officer named a debt for that has
+                       cents no other debt needs, open rows too, but not one
+                       PROCESSING. Only the difference is raised, and no row
+                       at $0.00. For an automatic match the same money
+                       pays first, and the app sends the difference. Goodwill:
+                       nothing is raised. While the row still waits for another
+                       answer, the row itself owes that difference and its
+                       words say so; INV-PAY-190)
 PENDING -> FAILED     (#5535 undo of an answer on a re-armed row (attempts 0):
                        markPaymentRecoveryOperationFailed, terminal, so the
                        re-send hold is back; the exhaustion email is sent after

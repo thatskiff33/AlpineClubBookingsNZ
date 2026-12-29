@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { AdminViewOnlySectionBanner, ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import { RefundListCard, useShownOnceItHadRows } from "@/components/admin/card-refund-list-card";
+import { PAID_NONE_OPTION } from "@/components/admin/dashboard-refund-answer-copy";
 import { useConfirmedAction } from "@/components/admin/dead-card-refund-row-actions";
 import { useClubFormat } from "@/components/club-format-provider";
 import { useClubTime } from "@/components/club-time-provider";
@@ -45,7 +46,7 @@ function whatIsOwedNext(target: DashboardRefundMatch): string {
     return `Stripe refund ${target.alsoPaidBy}, for the same amount on the same card payment, looks to have paid this card refund too. Check in Stripe that it was for this debt. If it was, nobody needs paying: once the row is listed under ${DEAD_CARD_REFUNDS_TITLE}, close it there with Nothing left owed. If it was for something else, tell whoever looks after the site: the member may still be owed this money.${target.alsoPaidLate ? ` ${ALSO_PAID_TWICE_NOTE} In that case, pay it to them another way, not in Stripe, and record it in your accounts, because the app will not record it.` : ""}`;
   }
   if (!target.closed) {
-    return `Its card refund stays open, and the app sends nothing for it for now. Once it is listed under ${DEAD_CARD_REFUNDS_TITLE}, open Record the Stripe refund on its row. If no Stripe refund paid this debt, choose This refund paid none of these debts. ${target.notClosable ? "A refund that Stripe failed later is on this payment, so the row will offer neither Try the card again nor Paid another way: tell whoever looks after the site before you pay this debt." : "Then use Try the card again or Paid another way."}`;
+    return `Its card refund stays open, and the app sends nothing for it for now. Once it is listed under ${DEAD_CARD_REFUNDS_TITLE}, open Record the Stripe refund on its row. If no Stripe refund paid this debt, choose ${PAID_NONE_OPTION}: the app says there whether it then sends this card refund. ${target.notClosable ? "A refund that Stripe failed later is on this payment, so if it is not sent, the row will offer neither Try the card again nor Paid another way: tell whoever looks after the site before you pay this debt." : "If it does not, use Try the card again or Paid another way."}`;
   }
   return `The debt will be listed under ${DEAD_CARD_REFUNDS_TITLE}. The app will not send it to the card. First check Stripe for another refund that paid it, and if there is one, record it there with Record the Stripe refund, then close the row with Nothing left owed. Otherwise pay the member another way, such as by bank transfer, not with a new refund in Stripe. Then close it there with Paid another way.`;
 }
