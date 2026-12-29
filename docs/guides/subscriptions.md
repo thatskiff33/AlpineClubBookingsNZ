@@ -186,7 +186,7 @@ listed — with their invoice number — under the collapsed **Already invoiced*
 panel below the preview, so you can see exactly who was suppressed and why, and
 they are never included in a confirmed batch.
 
-**Families are never double-billed — but a mixed-basis family still bills.** When
+**Which invoices stop a second family charge?** When
 a family is invoiced once for a **per-family** fee, the preview suppresses a
 second family charge if a family member already holds a live season invoice or an
 active per-family coverage claim. That suppression is deliberately narrow: it
@@ -223,14 +223,16 @@ the covering invoice number). A marked family is suppressed from billing — sho
 in the **Already invoiced** panel with an **Operator marked** indicator — until
 you **Unmark** it there, which restores it to the next billing run. Marking keeps
 an audit row even after you unmark. Use it only when you know a real invoice
-covers the family; to re-bill, unmark it. A marker created while a confirm run is
-mid-flight stops that run, which asks for a fresh preview, if it is saved before
-the run reaches the family. The same goes for a Xero invoice recorded for a
-relative at that moment. Saved later than that, the marker or invoice ends up
-alongside a family that the run billed. A late marker holds nothing back: the
-new charge already keeps the family out of every future preview. If that invoice
-is later voided, the marker becomes visible and unmarkable again. After a late
-invoice, check whether the family now has two, and void one in Xero if so.
+covers the family; to re-bill, unmark it.
+
+**If an invoice arrives during confirmation.** Just before billing each family,
+the run checks again for a marker and for invoices that would keep the family
+out of the preview. If it finds either, nobody is billed and you need a fresh
+preview. A marker or invoice saved after its own check can still arrive too
+late to stop the charge. Check what each invoice covers before voiding anything
+in Xero. Two invoices are not necessarily duplicates: a relative may owe a
+personal fee as well as the family owing its fee. Void only a confirmed duplicate
+of the same family fee for the same season.
 
 **Voided/deleted invoices re-open billing.** If you **void or delete** a
 member's subscription invoice in Xero, the next paid-status refresh clears the
