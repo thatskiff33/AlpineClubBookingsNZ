@@ -22,9 +22,9 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
 }));
 
 import { CardRefundsPaidTwiceList } from "@/components/admin/card-refunds-paid-twice-list";
+import { STRIPE_MAY_HAVE_REFUNDED_WARNING } from "@/components/admin/dead-card-refund-last-failure-warnings";
 import {
   DeadCardRefundsPanel,
-  STRIPE_MAY_HAVE_REFUNDED_WARNING,
   type DeadCardRefundPanelRow,
 } from "@/components/admin/dead-card-refunds-panel";
 import { xeroRefundNotePromise } from "@/components/admin/dead-card-refunds-xero-copy";

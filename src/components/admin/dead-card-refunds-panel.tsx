@@ -40,6 +40,7 @@ import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import type { ClubFormat } from "@/lib/club-format";
 import { formatCents, formatCentsPlain } from "@/lib/utils";
 import { groupXeroQueuedMessage, xeroQueuedMessage, xeroRefundNotePromise } from "@/components/admin/dead-card-refunds-xero-copy";
+import { LastFailureWarnings } from "@/components/admin/dead-card-refund-last-failure-warnings";
 import { AnsweredCardRefundsWaitingList } from "@/components/admin/answered-card-refunds-waiting-list";
 import { DashboardRefundAnswerDialog } from "@/components/admin/dashboard-refund-answer-dialog";
 import {
@@ -108,44 +109,6 @@ function DialogXeroPromise({ row, bankNoteWording, format }: { row: DeadCardRefu
     <p className="text-muted-foreground">
       {xeroRefundNotePromise(row.xeroRefundNote, bankNoteWording, formatCents(row.cardNoteCoversCents, format))}
     </p>
-  );
-}
-
-/** The warning a refund whose last failure may have reached Stripe carries, on its row and in its dialog. */
-export const STRIPE_MAY_HAVE_REFUNDED_WARNING =
-  "Stripe may have refunded: check the Stripe dashboard first.";
-
-/**
- * What a card refund's last failure warns of, on its row and in its dialog: that Stripe may have refunded after all, and
- * (#5535) which Stripe refunds the app stopped it on. Without those an officer can take another refund for the one
- * meant, and pay by bank a member who already has the money. And (`INV-PAY-190`) how much of it another card refund's
- * Stripe refund may have paid already, where nothing in the app can settle that.
- */
-function LastFailureWarnings({ row, className }: { row: DeadCardRefundPanelRow | null; className: string }) {
-  const format = useClubFormat();
-  const toCheck = row?.refundsToCheck ?? [];
-  const mayBePaidCents = row?.refundsMayHavePaidCents ?? 0;
-  const warning = `${className} font-medium break-words text-warning-11`;
-  return (
-    <>
-      {row?.stripeMayHaveRefunded ? <p className={warning}>{STRIPE_MAY_HAVE_REFUNDED_WARNING}</p> : null}
-      {toCheck.length > 0 ? (
-        <p className={warning}>
-          The app sent nothing. Check {toCheck.length === 1 ? "this Stripe refund" : "these Stripe refunds"} before
-          paying the member: {toCheck.join(", ")}
-        </p>
-      ) : null}
-      {row && mayBePaidCents > 0 ? (
-        <p className={warning}>
-          A Stripe refund matched to another card refund came to more than that one, and may already have paid{" "}
-          {formatCents(mayBePaidCents, format)} of this.{" "}
-          {row.tryCardAgainRefusal === null && toCheck.length === 0 ? "Use Try the card again if you can: the app checks that refund first. " : null}
-          {mayBePaidCents < row.owedCents && !row.wholeAmountOnly
-            ? `If it did, pay the member only the other ${formatCents(row.owedCents - mayBePaidCents, format)}, and choose that the club keeps the rest.`
-            : "If it did, do not pay the member again: tell whoever looks after the site."}
-        </p>
-      ) : null}
-    </>
   );
 }
 
@@ -261,6 +224,14 @@ function raisedLine(row: DeadCardRefundPanelRow, on: string): string {
   if (!row.undoneRefundId) return `Refund started ${on}`;
   const undone = `the match with Stripe refund ${row.undoneRefundId} was undone`;
   return row.owedCents === 0 ? `Raised on ${on}, when ${undone}. Nothing is owed on it now.` : `Owed again on ${on}: ${undone}. Nothing has been sent.`;
+}
+
+/** What a part close says of the rest, as the treasurer chose it. */
+function restOutcome(rest: PaidBackRestChoice | null, restCents: number | null, format: ClubFormat): string {
+  if (rest === null || restCents === null) return "";
+  return rest === "club-keeps"
+    ? `${formatCents(restCents, format)} will no longer be owed to the member: the club keeps it, as this close records.`
+    : `${formatCents(restCents, format)} stays owed to the member, on this list, until it is closed.`;
 }
 
 /** What the list holds and how each row is closed. */
@@ -654,11 +625,7 @@ export function DeadCardRefundsPanel({
                     error={amountTouched ? amountProblem : null}
                   />
                   <p id={warningId} role="status" className="text-xs font-medium text-warning-11 empty:hidden">
-                    {noLongerOwedCents !== null
-                      ? `${formatCents(noLongerOwedCents, format)} will no longer be owed to the member: the club keeps it, as this close records.`
-                      : rest === "still-owed" && restCents !== null
-                        ? `${formatCents(restCents, format)} stays owed to the member, on this list, until it is closed.`
-                        : ""}
+                    {restOutcome(rest, restCents, format)}
                   </p>
                 </div>
               ) : null}

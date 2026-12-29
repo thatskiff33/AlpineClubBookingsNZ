@@ -11,13 +11,14 @@
 import type { Prisma } from "@prisma/client";
 import { heldOnNamedRefunds } from "@/lib/card-refund-answer-plan";
 import { planCheckedAnswer, recordedAnsweredRefunds } from "@/lib/card-refund-answer-settlement";
-import { spareMayPay, type DeadCardRefundPayment, type SpareOnDebt } from "@/lib/card-refund-dead-row";
+import type { DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import { debtsNamedByAnswers } from "@/lib/card-refund-live-answers";
 import { centsLeftFor } from "@/lib/card-refund-marks";
 import { planToCut } from "@/lib/card-refund-part-repaid";
+import { spareMayPay, type SpareOnDebt } from "@/lib/card-refund-spare-refusal";
 import { attributeRecordedRefunds, isCountedCardRefund, isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { isRowRaisedForAPerson } from "@/lib/payment-recovery-keys";
 

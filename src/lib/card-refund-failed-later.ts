@@ -103,14 +103,13 @@ import {
   type Prisma,
 } from "@prisma/client";
 
-import { createAuditLog } from "@/lib/audit";
 import { freedSlicePaidAlready, moneySizedSince } from "@/lib/card-refund-counted-while-sized";
 import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
 import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, openSliceMadeFor, raisedForSameDebt, rowSendingRefund, rowsRaisedFor, type DebtStanding } from "@/lib/card-refund-debt-still-paid";
-import { failedLaterCheckedBeforeSending, failedLaterLastError, failedLaterPaidByAnother, FAILED_REFUND_XERO_NOTE_MAY_STAY, stillHeldLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
+import { failedLaterCheckedBeforeSending, failedLaterLastError, failedLaterPaidByAnother, stillHeldLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
 import { handMarksToOthersNamed, owedAgainByDebt, readFailedAfterAnswer, type FailedAfterAnswer } from "@/lib/card-refund-failed-after-answer";
 import { handMarksToSpare } from "@/lib/card-refund-failed-spare";
-import { raiseFailedLaterRow, type Failure } from "@/lib/card-refund-failed-later-row";
+import { auditFailedLaterNotResent, raiseFailedLaterRow, type Failure } from "@/lib/card-refund-failed-later-row";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { paymentBeforeFailures, tellOfHeldRows, whyNoRowIsRaised, type FailureDecided } from "@/lib/card-refund-failed-later-held";
 import { debtsNamedByAnswers, refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
@@ -180,27 +179,6 @@ export class FailedLaterRefundHeldError extends Error {
     );
     this.name = "FailedLaterRefundHeldError";
   }
-}
-
-/** The audit row of a refund that failed later and is not asked for again, on the transaction that decided it. */
-async function auditFailedLaterNotResent(
-  tx: Prisma.TransactionClient,
-  { bookingId, why, ...metadata }: { bookingId: string; stripeRefundId: string; paymentId: string; paymentTransactionId: string; paymentIntentId: string | null; amountCents: number; why: string },
-): Promise<void> {
-  await createAuditLog(
-    {
-      action: "booking-payment.card-refund.failed-later-not-resent",
-      targetId: bookingId,
-      entityType: "PaymentRefund",
-      entityId: metadata.stripeRefundId,
-      category: "payment",
-      severity: "important",
-      outcome: "failure",
-      summary: `Stripe reported card refund ${metadata.stripeRefundId} failed after accepting it; ${why}. ${FAILED_REFUND_XERO_NOTE_MAY_STAY}.`,
-      metadata,
-    },
-    tx,
-  );
 }
 
 /**

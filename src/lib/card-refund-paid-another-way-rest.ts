@@ -3,9 +3,10 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 
 import type { CardPlanHeldBack } from "@/lib/card-plan-held-back";
-import type { UnsentCardRefundSlice } from "@/lib/card-refund-dead-row";
+import { DeadCardRefundActionError, supersededCloseShortfall, supersededShortfallProcedure, type UnsentCardRefundSlice } from "@/lib/card-refund-dead-row";
 import type { PaidBackChoice, PaidBackRestChoice } from "@/lib/card-refund-paid-back";
 import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
+import { SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL, SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL } from "@/lib/card-refund-repair-copy";
 import { createStillOwedCardRefundRow } from "@/lib/card-refund-still-owed-row";
 import { postPaidAnotherWayClose, recoveryRowSlices, resolveCardRefundSliceObligations, type BookingJournalContext, type PaidAnotherWayJournalClose } from "@/lib/member-money/doors";
 import { buildCardRefundStillOwedRecoveryKey } from "@/lib/payment-recovery-keys";
@@ -149,5 +150,34 @@ export async function writePaidAnotherWay(
   } catch (error) {
     if (!(error instanceof RefundAllocationExceedsCapturedError)) throw error; // it is thrown before anything is written
     await allocatePaidAnotherWayCents(heldBack.superseded.byTransaction);
+  }
+}
+
+/**
+ * A superseded intent's refund closes only while what it owes is exactly what
+ * its transaction still holds, so the whole of it lands there and the
+ * transaction reads fully refunded (#3924 round 4, M7). Anything else is a
+ * state the close cannot make true: the written repair's procedure A, or C
+ * where the payment rather than the charge is short (#5268).
+ */
+export async function assertSupersededCloseFillsItsTransaction(
+  tx: Prisma.TransactionClient,
+  operation: { paymentTransactionId: string | null; paymentId: string },
+  owed: { ownCents: number; owedCents: number },
+): Promise<void> {
+  const transaction = operation.paymentTransactionId
+    ? await tx.paymentTransaction.findUnique({
+        where: { id: operation.paymentTransactionId },
+        select: { paymentId: true, amountCents: true, refundedAmountCents: true },
+      })
+    : null;
+  // #4368 review R2, #5268 delta review 1 (`INV-SSOT`): the one classification (`supersededCloseShortfall`),
+  // which the row's hint and procedure A read too, so the refusal names the procedure they name.
+  const procedure = supersededShortfallProcedure(supersededCloseShortfall(transaction, operation.paymentId, owed));
+  if (procedure !== null) {
+    throw new DeadCardRefundActionError(
+      procedure === "C" ? SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL : SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL,
+      409,
+    );
   }
 }

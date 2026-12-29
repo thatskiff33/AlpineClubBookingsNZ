@@ -1,8 +1,9 @@
 /** #4104: the row that owes a card refund Stripe failed later. Raised in the ledger writer's transaction, by `card-refund-failed-later.ts` alone. */
 import { PaymentRecoveryOperationStatus, PaymentRecoveryOperationType, type Prisma } from "@prisma/client";
 
+import { createAuditLog } from "@/lib/audit";
 import type { FailedAfterAnswer } from "@/lib/card-refund-failed-after-answer";
-import { failedLaterLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
+import { FAILED_REFUND_XERO_NOTE_MAY_STAY, failedLaterLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
 import logger from "@/lib/logger";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import { buildCardRefundFailedLaterRecoveryKey } from "@/lib/payment-recovery-keys";
@@ -55,4 +56,25 @@ export async function raiseFailedLaterRow(
   if (inserted.count !== 1) return null;
   const row = await tx.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey }, select: { id: true } });
   return { outcome, operationId: row.id, bookingId, paymentIntentId: intentId, amountCents, stripeRefundId };
+}
+
+/** The audit row of a refund that failed later and is not asked for again, on the transaction that decided it. */
+export async function auditFailedLaterNotResent(
+  tx: Prisma.TransactionClient,
+  { bookingId, why, ...metadata }: { bookingId: string; stripeRefundId: string; paymentId: string; paymentTransactionId: string; paymentIntentId: string | null; amountCents: number; why: string },
+): Promise<void> {
+  await createAuditLog(
+    {
+      action: "booking-payment.card-refund.failed-later-not-resent",
+      targetId: bookingId,
+      entityType: "PaymentRefund",
+      entityId: metadata.stripeRefundId,
+      category: "payment",
+      severity: "important",
+      outcome: "failure",
+      summary: `Stripe reported card refund ${metadata.stripeRefundId} failed after accepting it; ${why}. ${FAILED_REFUND_XERO_NOTE_MAY_STAY}.`,
+      metadata,
+    },
+    tx,
+  );
 }

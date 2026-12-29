@@ -21,7 +21,7 @@ import {
 import { closedAfterHold } from "@/lib/card-refund-hold-refunds";
 import { chargesForDebtPaidAnotherWay, readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { PAID_BACK_CHOICES, type PaidBackChoice, type PaidBackRestChoice } from "@/lib/card-refund-paid-back";
-import { closePaidAnotherWayRest, paidAnotherWayOutcome, paidBackChoiceRefusal, paidBackRestRefusal, writePaidAnotherWay } from "@/lib/card-refund-paid-another-way-rest";
+import { assertSupersededCloseFillsItsTransaction, closePaidAnotherWayRest, paidAnotherWayOutcome, paidBackChoiceRefusal, paidBackRestRefusal, writePaidAnotherWay } from "@/lib/card-refund-paid-another-way-rest";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { getClubFormat } from "@/lib/club-format-settings";
@@ -41,8 +41,6 @@ import {
   paidAnotherWayRefusal,
   planAtBankClose,
   refundsBesideBankClose,
-  supersededCloseShortfall,
-  supersededShortfallProcedure,
   tryCardAgainRefusal,
   cardRefundLastFailure,
   deadCardRefundRowKind,
@@ -55,8 +53,6 @@ import {
   DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,
   DEAD_CARD_REFUND_WRONG_BUTTON_REFUSAL,
   ORGANISER_CARD_REFUND_WRONG_BUTTON_REFUSAL,
-  SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL,
-  SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL,
 } from "@/lib/card-refund-repair-copy";
 import { groupCardRefundXeroPromise } from "@/lib/card-refund-group-paid-another-way-xero";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
@@ -407,35 +403,6 @@ export interface CardRefundPaidAnotherWayResult {
 function paidAnotherWayReason(bookingId: string, paidBack: PaidBackChoice, rest: PaidBackRestChoice | null): string {
   return `A card refund on booking ${formatBookingReference(bookingId)} that Stripe gave up on was ${paidAnotherWayOutcome(paidBack, rest, " by the treasurer")} (#3372).`
     .slice(0, MANUAL_REFUND_TASK_REASON_MAX);
-}
-
-/**
- * A superseded intent's refund closes only while what it owes is exactly what
- * its transaction still holds, so the whole of it lands there and the
- * transaction reads fully refunded (#3924 round 4, M7). Anything else is a
- * state the close cannot make true: the written repair's procedure A, or C
- * where the payment rather than the charge is short (#5268).
- */
-async function assertSupersededCloseFillsItsTransaction(
-  tx: Prisma.TransactionClient,
-  operation: { paymentTransactionId: string | null; paymentId: string },
-  owed: { ownCents: number; owedCents: number },
-): Promise<void> {
-  const transaction = operation.paymentTransactionId
-    ? await tx.paymentTransaction.findUnique({
-        where: { id: operation.paymentTransactionId },
-        select: { paymentId: true, amountCents: true, refundedAmountCents: true },
-      })
-    : null;
-  // #4368 review R2, #5268 delta review 1 (`INV-SSOT`): the one classification (`supersededCloseShortfall`),
-  // which the row's hint and procedure A read too, so the refusal names the procedure they name.
-  const procedure = supersededShortfallProcedure(supersededCloseShortfall(transaction, operation.paymentId, owed));
-  if (procedure !== null) {
-    throw new CardRefundPaidAnotherWayError(
-      procedure === "C" ? SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL : SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL,
-      409,
-    );
-  }
 }
 
 /**
