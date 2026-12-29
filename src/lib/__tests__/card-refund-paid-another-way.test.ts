@@ -66,12 +66,12 @@ vi.mock("@/lib/xero-card-refund-reversal-outbox", async (importOriginal) => ({
 // call, its order and what it is told.
 const journalDoors = vi.hoisted(() => ({
   postPaidAnotherWayClose: vi.fn<(...args: unknown[]) => Promise<number>>(async () => 0),
-  resolveCardRefundObligation: vi.fn(async () => ({ scope: "cancellation", id: "b-1" })),
+  resolveCardRefundSliceObligations: vi.fn(async () => [{ scope: "cancellation", id: "b-1" }]),
 }));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   recoveryRowSlices: ((await importOriginal()) as typeof import("@/lib/member-money/doors")).recoveryRowSlices,
   resolveBookingMoneyPostingContext: async () => ({ journal: "context" }),
-  resolveCardRefundObligation: journalDoors.resolveCardRefundObligation,
+  resolveCardRefundSliceObligations: journalDoors.resolveCardRefundSliceObligations,
   postPaidAnotherWayClose: (...args: unknown[]) => {
     calls.push("journal");
     return journalDoors.postPaidAnotherWayClose(...args);
@@ -790,7 +790,7 @@ describe("closing a dead card refund as paid another way", () => {
     it("MUTATION: the journal is told the bank cash, the exact choice, the row's keys and its charges, after the record and its line", async () => {
       await close(10_000, "Bank transfer", "partial", 15_000, "club-keeps");
       expect(journalDoors.postPaidAnotherWayClose).toHaveBeenCalledWith(expect.anything(), { journal: "context" }, expect.objectContaining({
-        bookingId: "b-1", obligation: { scope: "cancellation", id: "b-1" }, recordId: "task-1", amountCents: 10_000, restCents: 5_000, rest: "club-keeps",
+        bookingId: "b-1", debts: [{ obligation: { scope: "cancellation", id: "b-1" }, amountCents: 10_000, restCents: 5_000 }], recordId: "task-1", amountCents: 10_000, restCents: 5_000, rest: "club-keeps",
         attemptKeys: ["booking_cancel_refund_recovery_b-1", "booking_cancel_refund_b-1_txn-1_15000"], transactionIds: ["txn-1"], actorMemberId: "treasurer-1",
       }));
       expect(calls.indexOf("journal")).toBeGreaterThan(calls.indexOf("ledger-line"));

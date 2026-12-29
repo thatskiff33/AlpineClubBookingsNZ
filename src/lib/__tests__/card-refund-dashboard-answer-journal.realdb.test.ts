@@ -1916,6 +1916,67 @@ const unanswered = async (debt: Debt) => {
       expect(await runs(raised.id)).toBe("not-claimed");
       expect(kept.map((each) => each.amount)).toEqual([10_000, 6_000]);
     });
+    describe("$100.00 that repaid two $80.00 debts fails, and the bank pays the one row raised for both", () => {
+      type Close = { cents: number; of: number; rest: "still-owed" | "club-keeps" | null };
+      async function raisedForBoth() {
+        const { debt, rows, made } = await owing(["second"]);
+        await db.paymentRecoveryOperation.update({ where: { id: rows[1]!.operationId }, data: { createdAt: new Date(RAISED_AT.getTime() + 1_000) } });
+        const x = made("X", 10_000);
+        await held(debt, rows, [x]);
+        await says(debt, x);
+        x.status = "failed";
+        await statusSync.recordRefusedCardRefund({ ...x } as never);
+        const { id } = await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: `card_refund_failed_later_${x.id}` } });
+        expect(await paidOf(debt)).toEqual([0, 6_000]);
+        return { debt, raised: { ...debt, operationId: id } };
+      }
+      /** What each of the two debts has been paid in the journal. */
+      const paidOf = async (debt: Debt) => {
+        const { families } = memberMoneyApplicationTotals(await db.$transaction((tx) => readMemberMoneyApplicationState(tx, debt.id)));
+        return [memberMoneyEventKeys.refundObligation("cancellation", debt.id), memberMoneyEventKeys.refundObligation("modification", `${debt.id}_second`)].map((key) => families.get(key)?.paid ?? 0);
+      };
+      async function closes(operationId: string, { cents, of, rest }: Close) {
+        const { stillOwedOperationId } = await paidAnotherWay.closeCardRefundPaidAnotherWay({ operationId, amountCents: cents, paidBack: rest ? "partial" : "full", ...(rest ? { rest } : {}),
+          expectedOwedCents: of, note: "Paid by bank transfer", actingMemberId: names.officerId });
+        const record = await db.manualRefundTask.findFirstOrThrow({ where: { occurrenceKey: { startsWith: `card-refund-paid-another-way:${operationId}` } }, select: { id: true } });
+        return { recordId: record.id, stillOwedOperationId };
+      }
+      /** The rest's own close. The door refuses it while the payment holds a refund that failed later, so only what the close does with the rest and the journal runs here. */
+      async function closesRest(operationId: string, { cents, of, rest }: Close) {
+        const operation = await row(operationId);
+        const { unsent, unsentTransactionIds } = deadRow.deadCardRefundStillOwed(await db.payment.findUniqueOrThrow({ where: { id: operation.paymentId! }, select: deadRow.DEAD_CARD_REFUND_PAYMENT_SELECT }), operationId);
+        const { closePaidAnotherWayRest } = await import("@/lib/card-refund-paid-another-way-rest");
+        const { readClubTimeZoneOutsideRequest } = await import("@/lib/club-time-zone-runtime");
+        const journal = await doors.resolveBookingMoneyPostingContext({ zone: await readClubTimeZoneOutsideRequest() });
+        const { id: recordId } = await db.manualRefundTask.create({ select: { id: true }, data: { bookingId: operation.bookingId, paymentId: operation.paymentId, kind: "CANCELLED_BOOKING_HAND_BACK",
+          occurrenceKey: `card-refund-paid-another-way:${operationId}`, amountCents: cents, raisedAmountCents: cents, status: "COMPLETED", completedAt: new Date(), completedByMemberId: names.officerId, reason: "Paid" } });
+        const { stillOwedOperationId } = await db.$transaction((tx) => closePaidAnotherWayRest(tx, journal, { operation: operation as never, recordId, amountCents: cents, owedCents: of, paidBack: rest ? "partial" : "full", rest,
+          unsent, unsentTransactionIds, closedAt: new Date(), actingMemberId: names.officerId }));
+        await db.paymentRecoveryOperation.update({ where: { id: operationId }, data: { status: "SUCCEEDED", succeededAt: new Date() } });
+        return { recordId, stillOwedOperationId };
+      }
+
+      it.each<[string, Close[], number[][]]>([
+        ["all of it", [{ cents: 10_000, of: 10_000, rest: null }], [[OWED, OWED]]],
+        ["$90.00, then the $10.00 still owed", [{ cents: 9_000, of: 10_000, rest: "still-owed" }, { cents: 1_000, of: 1_000, rest: null }], [[OWED, 7_000], [OWED, OWED]]],
+        ["$50.00, then the $50.00 still owed of both", [{ cents: HAND, of: 10_000, rest: "still-owed" }, { cents: HAND, of: HAND, rest: null }], [[HAND, 6_000], [OWED, OWED]]],
+        ["$50.00, then $40.00 of the rest, then the last $10.00", [{ cents: HAND, of: 10_000, rest: "still-owed" }, { cents: 4_000, of: HAND, rest: "still-owed" }, { cents: 1_000, of: 1_000, rest: null }],
+          [[HAND, 6_000], [OWED, 7_000], [OWED, OWED]]],
+        ["$90.00, and the club keeps the $10.00", [{ cents: 9_000, of: 10_000, rest: "club-keeps" }], [[OWED, OWED]]],
+        ["$50.00, and the club keeps the $50.00 of both", [{ cents: HAND, of: 10_000, rest: "club-keeps" }], [[OWED, OWED]]],
+        ["$90.00, and the club then keeps $5.00 of the $10.00 still owed", [{ cents: 9_000, of: 10_000, rest: "still-owed" }, { cents: 500, of: 1_000, rest: "club-keeps" }], [[OWED, 7_000], [OWED, OWED]]],
+      ])("MUTATION: %s: each debt gets its own cents, and the census is empty after every close", async (_, steps, paid) => {
+        const { debt, raised } = await raisedForBoth();
+        let operationId = raised.operationId;
+        for (const [index, step] of steps.entries()) {
+          const { recordId, stillOwedOperationId } = await (index === 0 ? closes : closesRest)(operationId, step);
+          const bank = await db.memberMoneyLine.findMany({ where: { account: "BANK", journal: { event: { eventKey: memberMoneyEventKeys.paidAnotherWay(recordId) } } }, select: { side: true, amountCents: true } });
+          expect([bank, await paidOf(debt), await census(debt), (await total(debt)).reserved]).toEqual([[{ side: "CREDIT", amountCents: step.cents }], paid[index], [], 0]);
+          if (index === 0) expect(await appOwes(debt)).toBe(step.rest === "still-owed" ? step.of - step.cents : 0);
+          operationId = stillOwedOperationId ?? "";
+        }
+      });
+    });
     it("MUTATION: $80.00 that repaid a card refund of two parts, $60.00 and $20.00: a send of either part is refused", async () => {
       const { debt, rows, made } = await owing();
       const parts = [6_000, 2_000];

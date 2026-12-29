@@ -70,6 +70,30 @@ export function centsMadeBySlice(payment: CardRefundOwedPaymentRow | undefined, 
   return made;
 }
 
+/** The rows a debt came through, nearest first, so the last is the one it was first owed on; none where no row of the app's owed it. */
+export function makersOfSlice(from: RaisedRow, sliceIndex: number, links: RaisedRowLinks, through: readonly string[] = [from.id]): string[] {
+  const { rows, payment, carriedFrom } = links;
+  const slice = parseRefundAllocationPlan(from.allocationPlan)?.[sliceIndex];
+  const parentId = carriedFrom.get(from.idempotencyKey);
+  if (parentId !== undefined) {
+    const parent = rows.find((each) => each.id === parentId);
+    if (!parent || through.includes(parentId)) return [parentId];
+    // A rest that names none of its row's debts came off a row that owed one.
+    const cameOff = (parseRefundAllocationPlan(parent.allocationPlan) ?? []).findIndex((each) => raisedDebtKey(parent.idempotencyKey, each) === slice?.carriedDebt);
+    return [parentId, ...makersOfSlice(parent, Math.max(0, cameOff), links, [...through, parentId])];
+  }
+  const refundId = cardRefundFailedLaterRefundId(from.idempotencyKey);
+  if (refundId === null) return [];
+  const makerId = slice?.madeByOperationId !== undefined ? slice.madeByOperationId : failedLaterRefundMaker(payment, refundId, from.allocationPlan);
+  const maker = rows.find((each) => each.id === makerId);
+  if (makerId === null) return [];
+  if (!maker || through.includes(makerId)) return [makerId];
+  const cameOff = slicesPaidBy(maker.allocationPlan, refundId).find((paid) => slicesOwingAgain(from, maker, refundId, paid.sliceIndex).includes(sliceIndex));
+  // A slice for what no mark says the refund paid names the debt itself (`failedAfterAnswer`).
+  const counted = (parseRefundAllocationPlan(maker.allocationPlan) ?? []).findIndex((each) => (slice?.carriedDebt ? raisedDebtKey(maker.idempotencyKey, each) === slice.carriedDebt : each.countedAtClose === refundId));
+  return [makerId, ...makersOfSlice(maker, cameOff?.sliceIndex ?? Math.max(0, counted), links, [...through, makerId])];
+}
+
 /**
  * The debts a row owes: those a refund has paid since, then those that moved on with a refund that failed too, then any that lapsed,
  * then those still on it. So what card refunds made of the row counts from its front, and a bank payment from behind them all. What a part close or an
@@ -77,34 +101,14 @@ export function centsMadeBySlice(payment: CardRefundOwedPaymentRow | undefined, 
  * row is one debt that came through none. `made` says which are paid (`centsMadeBySlice`); `rowAtBankClose` reads
  * a row a bank payment closed.
  */
-export function debtsOfRaisedRow(row: RaisedRow, { rows, payment, carriedFrom }: RaisedRowLinks, made: ReadonlyMap<number, number>, closedByBank = false): RaisedDebt[] {
-  const makersOf = (from: RaisedRow, sliceIndex: number, through: readonly string[]): string[] => {
-    const slice = parseRefundAllocationPlan(from.allocationPlan)?.[sliceIndex];
-    const parentId = carriedFrom.get(from.idempotencyKey);
-    if (parentId !== undefined) {
-      const parent = rows.find((each) => each.id === parentId);
-      if (!parent || through.includes(parentId)) return [parentId];
-      // A rest that names none of its row's debts came off a row that owed one.
-      const cameOff = (parseRefundAllocationPlan(parent.allocationPlan) ?? []).findIndex((each) => raisedDebtKey(parent.idempotencyKey, each) === slice?.carriedDebt);
-      return [parentId, ...makersOf(parent, Math.max(0, cameOff), [...through, parentId])];
-    }
-    const refundId = cardRefundFailedLaterRefundId(from.idempotencyKey);
-    if (refundId === null) return [];
-    const makerId = slice?.madeByOperationId !== undefined ? slice.madeByOperationId : failedLaterRefundMaker(payment, refundId, from.allocationPlan);
-    const maker = rows.find((each) => each.id === makerId);
-    if (makerId === null) return [];
-    if (!maker || through.includes(makerId)) return [makerId];
-    const cameOff = slicesPaidBy(maker.allocationPlan, refundId).find((paid) => slicesOwingAgain(from, maker, refundId, paid.sliceIndex).includes(sliceIndex));
-    // A slice for what no mark says the refund paid names the debt itself (`failedAfterAnswer`).
-    const counted = (parseRefundAllocationPlan(maker.allocationPlan) ?? []).findIndex((each) => (slice?.carriedDebt ? raisedDebtKey(maker.idempotencyKey, each) === slice.carriedDebt : each.countedAtClose === refundId));
-    return [makerId, ...makersOf(maker, cameOff?.sliceIndex ?? Math.max(0, counted), [...through, makerId])];
-  };
+export function debtsOfRaisedRow(row: RaisedRow, links: RaisedRowLinks, made: ReadonlyMap<number, number>, closedByBank = false): RaisedDebt[] {
+  const { rows, payment, carriedFrom } = links;
   const isRaised = carriedFrom.has(row.idempotencyKey) || cardRefundFailedLaterRefundId(row.idempotencyKey) !== null;
   const plan = isRaised ? parseRefundAllocationPlan(row.allocationPlan) : null;
   const raisedFor = new Set(rows.map((each) => cardRefundFailedLaterRefundId(each.idempotencyKey)));
   const debts = (plan ?? [{ amountCents: row.amountCents, madeRefundId: undefined, countedAtClose: undefined }]).map(({ amountCents, madeRefundId, countedAtClose }, index): RaisedDebt => {
     const moved = madeRefundId !== undefined ? raisedFor.has(madeRefundId) && !(closedByBank && madeAfterClose(payment, row, madeRefundId)) : countedAtClose !== undefined && centsOwedAgainFor(rows, countedAtClose, row.id) > 0;
-    return { amountCents, makers: makersOf(row, index, [row.id]), ...(moved ? { moved } : made.has(index) ? { made: true } : countedAtClose ? { lapsed: true } : {}) };
+    return { amountCents, makers: makersOfSlice(row, index, links), ...(moved ? { moved } : made.has(index) ? { made: true } : countedAtClose ? { lapsed: true } : {}) };
   });
   const standing = ({ made: isMade, moved, lapsed: hasLapsed }: RaisedDebt) => (isMade ? 0 : moved ? 1 : hasLapsed ? 2 : 3);
   return debts.sort((left, right) => standing(left) - standing(right));
