@@ -1,0 +1,114 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+
+import { BookingReviewNotices } from "../_components/booking-review-notices";
+import type { BookingDetailEditAccess } from "../_lib/booking-detail-edit-access";
+import { bookingReviewNoticesFor } from "../_lib/booking-detail-review-notices";
+import { resolveBookingDetailViewer } from "../_lib/booking-detail-viewer";
+import type { BoundClubTime } from "@/lib/club-time";
+
+/**
+ * ALP-1275: the booking page shows a guest only what concerns their stay. The
+ * page's own viewer rule, builder and component run together, so what is read
+ * here is what reaches that viewer's browser.
+ */
+const OWNER_ID = "owner-1";
+const GUEST_ID = "guest-1";
+const REASON = "Words the owner wrote";
+const REPLY = "Words the club wrote";
+const REVIEW_REASON = "Words saved with the review";
+
+const CHANGE_REQUESTS = [
+  {
+    id: "locked",
+    status: "REJECTED",
+    reason: REASON,
+    adminNotes: REPLY,
+    createdAt: new Date("2026-06-20T00:00:00.000Z"),
+    reviewedAt: new Date("2026-06-21T00:00:00.000Z"),
+    requestedChanges: {
+      requested: {
+        checkOut: "2026-06-30",
+        addGuests: [{ firstName: "Nova", lastName: "Newcomer" }],
+        removeGuests: [{ id: "g-9", firstName: "Lee", lastName: "Leaver" }],
+        guestStayRanges: [],
+        requestedEffectiveDate: null,
+        summary: "check-out to 2026-06-30; add Nova Newcomer; remove Lee Leaver",
+      },
+    },
+  },
+];
+
+const booking = {
+  status: "PAID",
+  memberId: OWNER_ID,
+  member: { id: OWNER_ID, firstName: "Ada", lastName: "Owner" },
+  organisationId: null,
+  organisation: null,
+  // The owner stays on their own booking as a guest too.
+  guests: [{ memberId: OWNER_ID }, { memberId: GUEST_ID }, { memberId: "readonly-1" }],
+  createdBy: null,
+  requiresAdminReview: true,
+  adminReviewStatus: "APPROVED",
+  adminReviewReason: "No adult guest on the booking",
+  adminReviewNotes: null,
+  memberReviewJustification: REVIEW_REASON,
+  changeRequests: CHANGE_REQUESTS,
+} as never;
+
+const club = { instantDate: () => "20 Jun 2026" } as unknown as BoundClubTime;
+
+function pageFor(id: string, role = "USER") {
+  const session = {
+    user: { id, role: role === "ADMIN" ? "ADMIN" : "MEMBER", accessRoles: [{ role }] },
+  } as never;
+  const viewer = resolveBookingDetailViewer({ session, booking });
+  const notices = bookingReviewNoticesFor(booking, viewer);
+  const html = renderToStaticMarkup(
+    <BookingReviewNotices
+      booking={notices}
+      club={club}
+      viewer={viewer}
+      access={{ canCancel: false, canModify: false } as BookingDetailEditAccess}
+    />,
+  );
+  return { html, data: JSON.stringify(notices) };
+}
+
+describe("the booking page shows a guest only what concerns their stay (ALP-1275)", () => {
+  it("shows a linked guest what was asked for and its status", () => {
+    const { html } = pageFor(GUEST_ID);
+    expect(html).toContain("check-out to 2026-06-30; add 1 guest; remove 1 guest");
+    expect(html).toContain("Rejected");
+    expect(html).toContain("Submitted 20 Jun 2026");
+    expect(html).toContain("No adult guest on the booking");
+  });
+
+  it.each([REASON, REPLY, REVIEW_REASON, "Newcomer", "Leaver"])("gives a linked guest a page without: %s", (text) => {
+    const { html, data } = pageFor(GUEST_ID);
+    expect(data).not.toContain(text);
+    expect(html).not.toContain(text);
+  });
+
+  it.each([
+    ["the owner, who is also a guest on the booking", OWNER_ID, "USER"],
+    ["a Booking Officer", "officer-1", "ADMIN_BOOKINGS"],
+    ["a Full Admin", "admin-1", "ADMIN"],
+    ["a read-only admin who is also a guest", "readonly-1", "ADMIN_READONLY"],
+  ])("shows %s everything", (_label, id, role) => {
+    const { html } = pageFor(id, role);
+    for (const text of [
+      "check-out to 2026-06-30; add Nova Newcomer; remove Lee Leaver",
+      "Rejected",
+      REASON,
+      "What the club said",
+      REPLY,
+      REVIEW_REASON,
+    ]) {
+      expect(html).toContain(text);
+    }
+  });
+});
