@@ -3079,10 +3079,11 @@ async function teardownLoserXero(
       });
       entranceFee = "deactivated";
     } else {
+      // The Xero worker can finish the master's own invoice after the counts above (ALP-1299).
       await tx.xeroObjectLink.update({
         where: { id: entranceLink.id },
         data: { localId: masterId },
-      });
+      }).catch((error: unknown) => { throw lateKeyCollisionRefusal(error) ?? error; });
       entranceFee = "repointed";
     }
   }

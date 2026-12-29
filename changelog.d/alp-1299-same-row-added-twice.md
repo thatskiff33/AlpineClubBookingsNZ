@@ -9,6 +9,7 @@
   admin's other settings are kept.
 - **A member merge that is overtaken by a change now says so (ALP-1299).** If the
   member being kept gained a matching record while the merge was running, such as
-  opening a notice, the merge stopped with an unexplained error. Nothing was
-  saved. It still stops and saves nothing, but now asks you to run the preview
-  again and then retry. Nothing to do after upgrading.
+  opening a notice or their joining-fee invoice being finished in Xero, the merge
+  stopped with an unexplained error. Nothing was saved. It still stops and saves
+  nothing, but now asks you to run the preview again and then retry. Nothing to do
+  after upgrading.

@@ -7,12 +7,16 @@
  * for the kept member, so its move broke the unique key and came back as a raw
  * P2002 (a 500). It is now the merge's own 409, and nothing is saved.
  *
- * The second is the other side of one: a school request being approved for a
+ * The second is the one keyed row the merge moves later, on its own: the
+ * duplicate's joining-fee invoice link, while the Xero worker finishes the kept
+ * member's own invoice. A member may have only one active link.
+ *
+ * The third is the other side of one: a school request being approved for a
  * contact who, in the same moment, takes over the duplicate's place on that
  * school's contact list. The approval's empty-update `upsert` is a read and then
  * a separate insert in Prisma, so the whole approval was undone (P2002).
  *
- * The third is that request approved for the duplicate instead, who is already
+ * The fourth is that request approved for the duplicate instead, who is already
  * on the list. An insert without a read first would wait for the merge and then
  * fail, because the merge deletes the member it names.
  *
@@ -50,6 +54,7 @@ const FIRST = new Date("2026-07-01T00:00:00.000Z");
 const LATER = new Date("2026-07-01T00:05:00.000Z");
 
 let prisma: PrismaClient;
+let upsertXeroObjectLink: typeof import("@/lib/xero-sync")["upsertXeroObjectLink"];
 let ensureNoticeReceipt: typeof import("@/lib/notice-receipts")["ensureNoticeReceipt"];
 let approve: typeof import("@/lib/school-booking-request")["approveSchoolBookingRequest"];
 
@@ -60,6 +65,7 @@ let approve: typeof import("@/lib/school-booking-request")["approveSchoolBooking
     const bookings = await prisma.booking.findMany({ where: { lodgeId: LODGE }, select: { id: true } });
     const bookingIds = bookings.map(({ id }) => id);
     await prisma.notice.deleteMany({ where: { id: owned } });
+    await prisma.xeroObjectLink.deleteMany({ where: { xeroObjectId: owned } });
     await prisma.bookingRequest.deleteMany({ where: { id: owned } });
     await releaseBookingJournalForTeardown(prisma, bookingIds);
     await prisma.payment.deleteMany({ where: { bookingId: { in: bookingIds } } });
@@ -98,6 +104,7 @@ let approve: typeof import("@/lib/school-booking-request")["approveSchoolBooking
     assertSafeRaceDbUrl(RACE_DB_URL, "Member merge late key race");
     process.env.DATABASE_URL = RACE_DB_URL;
     ({ prisma } = await import("@/lib/prisma"));
+    ({ upsertXeroObjectLink } = await import("@/lib/xero-sync"));
     ({ ensureNoticeReceipt } = await import("@/lib/notice-receipts"));
     ({ approveSchoolBookingRequest: approve } = await import("@/lib/school-booking-request"));
   });
@@ -145,6 +152,34 @@ let approve: typeof import("@/lib/school-booking-request")["approveSchoolBooking
 
     await (await previewMerge(MASTER, LOSER, ADMIN))();
     expect(await receipts()).toEqual([{ memberId: MASTER, readAt: LATER }]);
+  });
+
+  it("the kept member's joining-fee invoice is finished while the merge moves the duplicate's: the merge is refused with its 409, and works when run again", async () => {
+    await createRaceMember(prisma, MASTER);
+    await createRaceMember(prisma, LOSER);
+    const finishInvoice = (localId: string) => upsertXeroObjectLink({
+      localModel: "Member", localId, xeroObjectType: "INVOICE", xeroObjectId: `${localId}-invoice`, role: "ENTRANCE_FEE_INVOICE",
+    });
+    const activeLinks = () => prisma.xeroObjectLink.findMany({
+      where: { xeroObjectId: owned, active: true }, select: { localId: true, xeroObjectId: true }, orderBy: { localId: "asc" },
+    });
+    const mastersLink = { localId: MASTER, xeroObjectId: `${MASTER}-invoice` };
+    await finishInvoice(LOSER);
+    const merge = await previewMerge(MASTER, LOSER, ADMIN);
+    const moving = gates.hold("before", ({ text }) => text.startsWith("UPDATE") && text.includes('"XeroObjectLink"'));
+    const merging = merge().catch((error: unknown) => error);
+    await Promise.race([moving.reached, merging.then((r) => { throw new Error(`the merge never moved the invoice link: ${String(r)}`); })]);
+    await finishInvoice(MASTER);
+    moving.release();
+
+    expect(await merging).toMatchObject({
+      statusCode: 409, code: "merge_drift_in_transaction", details: { driftFields: ["XeroObjectLink"] },
+    });
+    expect(await activeLinks()).toEqual([mastersLink, { localId: LOSER, xeroObjectId: `${LOSER}-invoice` }]);
+    expect(await prisma.member.count({ where: { id: LOSER } })).toBe(1);
+
+    await (await previewMerge(MASTER, LOSER, ADMIN))();
+    expect(await activeLinks()).toEqual([mastersLink]);
   });
 
   it("a school request approved for the kept member while the merge gives them the duplicate's place on that school's list: both are saved", async () => {
