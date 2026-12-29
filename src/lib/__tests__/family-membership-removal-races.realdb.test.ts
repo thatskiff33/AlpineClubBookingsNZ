@@ -61,6 +61,15 @@ const owned = { startsWith: PREFIX };
 
 let prisma: PrismaClient;
 
+/** Every audit insert sent outside a transaction, which is how `logAudit` sends one: it returns before the row lands. */
+const auditWrites: Array<PromiseLike<unknown>> = [];
+
+/** Counts audit rows once those inserts have landed, so neither a missing row nor an extra one is a matter of timing. */
+async function auditRows(where: Prisma.AuditLogWhereInput) {
+  await Promise.all(auditWrites);
+  return prisma.auditLog.count({ where });
+}
+
 async function deleteFixtures() {
   await prisma.auditLog.deleteMany({
     where: { OR: [{ memberId: owned }, { actorMemberId: owned }, { subjectMemberId: owned }, { targetId: owned }] },
@@ -357,11 +366,19 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
 
 (RUN ? describe : describe.skip)("adding a member while a family edit removes them — real PostgreSQL (ALP-1253)", () => {
   let gates: ReturnType<typeof gateStatements>;
+  let restoreAuditCreate: (() => void) | undefined;
 
   beforeAll(async () => {
     assertSafeRaceDbUrl(RACE_DB_URL, "Family membership removal race");
     process.env.DATABASE_URL = RACE_DB_URL;
     ({ prisma } = await import("@/lib/prisma"));
+    const createAudit = prisma.auditLog.create.bind(prisma.auditLog);
+    const auditCreate = vi.spyOn(prisma.auditLog, "create").mockImplementation((args) => {
+      const write = createAudit(args);
+      auditWrites.push(write);
+      return write;
+    });
+    restoreAuditCreate = () => auditCreate.mockRestore();
   });
 
   beforeEach(async () => {
@@ -370,12 +387,15 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     gates = gateStatements();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     gates.restore();
     raceSession.current = null;
+    // An insert still on its way would land after the next case has cleaned up.
+    await Promise.all(auditWrites.splice(0));
   });
 
   afterAll(async () => {
+    restoreAuditCreate?.();
     if (prisma) await deleteFixtures();
   });
 
@@ -795,7 +815,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       expect(await prisma.familyGroupMember.count({ where: { memberId: ADULT } })).toBe(0);
       expect(await prisma.familyGroupMember.count({ where: { memberId: PARENT } })).toBe(2);
       // Nor does it leave an entry of its own: clearing the pointer was never audited.
-      expect(await prisma.auditLog.count({ where: { OR: [{ entityType: "FamilyGroup" }, { targetId: { in: [GROUP, LATER_GROUP] } }], createdAt: { gte: billed!.createdAt } } })).toBe(0);
+      expect(await auditRows({ OR: [{ entityType: "FamilyGroup" }, { targetId: { in: [GROUP, LATER_GROUP] } }], createdAt: { gte: billed!.createdAt } })).toBe(0);
     });
   });
 
@@ -1129,7 +1149,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
 
     expect(await first).toBe("saved");
     expect(await second).toBe("saved");
-    expect(await prisma.auditLog.count({ where: { action: "FAMILY_GROUP_DELETED", targetId: GROUP } })).toBe(1);
+    expect(await auditRows({ action: "FAMILY_GROUP_DELETED", targetId: GROUP })).toBe(1);
   });
 
   it("the family is deleted as another officer renames it: the rename is told it is gone", async () => {
@@ -1142,7 +1162,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
 
     expect(await deleted).toBe("saved");
     expect(await renamed).toBe("saved");
-    expect(await prisma.auditLog.count({ where: { action: "FAMILY_GROUP_UPDATED", targetId: GROUP } })).toBe(0);
+    expect(await auditRows({ action: "FAMILY_GROUP_UPDATED", targetId: GROUP })).toBe(0);
   });
 
   it("two claims of one invitation at once: one saves, the other is told it was used", async () => {
