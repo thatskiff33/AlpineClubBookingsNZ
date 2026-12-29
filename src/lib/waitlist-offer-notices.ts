@@ -169,6 +169,8 @@ export interface WaitlistOfferNotice {
   expiresAt: Date | null;
   checkIn: Date;
   checkOut: Date;
+  /** The check-in asked for, once a night has passed (`INV-CAP-044`); null for a whole stay. */
+  requestedCheckIn: Date | null;
   guestCount: number;
   recipientMemberId: string | null;
   email: string;
@@ -198,6 +200,7 @@ const OFFER_NOTICE_SELECT = Prisma.validator<Prisma.BookingSelect>()({
   finalPriceCents: true,
   checkIn: true,
   checkOut: true,
+  waitlistRequestedCheckIn: true,
   lodgeId: true,
   memberId: true,
   member: { select: { id: true, email: true, firstName: true, lastName: true } },
@@ -217,6 +220,7 @@ async function loadWaitlistOfferNotice(marker: OwedNoticeMarker): Promise<Waitli
     expiresAt: booking.waitlistOfferExpiresAt,
     checkIn: booking.checkIn,
     checkOut: booking.checkOut,
+    requestedCheckIn: booking.waitlistRequestedCheckIn,
     guestCount: booking._count.guests,
     recipientMemberId: owner.memberId,
     email: owner.member.email,
@@ -320,6 +324,7 @@ async function sendOfferEmail(
       offerLodgeIdOf(notice),
       notice.offeredLodgeId ? { lodgeName: notice.offeredLodgeName } : null,
       rateNotice,
+      notice.requestedCheckIn,
     );
   } catch (err) {
     logger.error({ err, bookingId: notice.bookingId, job }, "Failed to send waitlist offer email");

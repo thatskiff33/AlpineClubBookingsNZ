@@ -66,7 +66,8 @@ import {
   heldBackByNoEmails,
   withheldOfferNextStep,
 } from "./offer-email-wording";
-import { formatWaitingContext } from "./waiting-wording";
+import { formatWaitingContext, type WaitlistStayFields } from "./waiting-wording";
+import { WaitlistPriceNote, WaitlistStay } from "./waitlist-stay";
 
 // #2668: a capacity write whose outcome is unknown says so once, in the shared builder's words.
 const FORCE_CONFIRM_UNCONFIRMED = unverifiedWriteMessage(
@@ -76,14 +77,12 @@ const FORCE_CONFIRM_UNCONFIRMED = unverifiedWriteMessage(
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
-interface WaitlistEntry {
+interface WaitlistEntry extends WaitlistStayFields {
   id: string;
   memberName: string;
   memberEmail: string;
   /** `null` for an organisation-owned entry, which has no member page (#3369). */
   memberId: string | null;
-  checkIn: string;
-  checkOut: string;
   guestCount: number;
   status: string;
   waitlistPosition: number | null;
@@ -807,12 +806,12 @@ export default function AdminWaitlistPage() {
                     )}
                   </TableCell>
                   <TableCell>
-                    <div>{entry.checkIn}</div>
-                    <div className="text-xs text-muted-foreground">to {entry.checkOut}</div>
+                    <WaitlistStay entry={entry} format={format} />
                   </TableCell>
                   <TableCell>{entry.guestCount}</TableCell>
                   <TableCell>
                     {formatCents(entry.finalPriceCents, format)}
+                    <WaitlistPriceNote entry={entry} />
                   </TableCell>
                   <TableCell>
                     <div className="space-y-1">

@@ -153,13 +153,14 @@ const PROMO_WRITERS: Record<string, (code: string) => void> = {
   "src/lib/waitlist-nights-left.ts": (code) => {
     // Promotion first, then nights, then the totals — all inside the
     // degrade-to-snapshot try — and the record AFTER the catch, so a refusal
-    // fails the sweep transaction instead of committing a half-reprice (C1).
+    // fails the sweep transaction instead of committing a half-reprice (C1). A
+    // shortened stay never degrades: part-written, it fails the transaction (INV-CAP-044).
     expect(precedes(code, /\bawait recalculateBookingPromo\(/, /bookingGuestNight\.createMany\(/)).toBe(true);
     expect(precedes(code, /bookingGuestNight\.createMany\(/, RECORD)).toBe(true);
     expect(
       precedes(
         code,
-        /\} catch \(err\) \{\s*logger\.error\(\s*\{ err, bookingId: candidate\.id \},\s*"Failed to reprice waitlisted booking/,
+        /\} catch \(err\) \{\s*if \(shortened\) \{\s*if \(writing\) throw err;[\s\S]{0,120}\}\s*logger\.error\(\s*\{ err, bookingId: candidate\.id \},\s*"Failed to reprice waitlisted booking/,
         RECORD,
       ),
     ).toBe(true);

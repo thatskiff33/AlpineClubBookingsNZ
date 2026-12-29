@@ -444,6 +444,30 @@ describe("admin query validation and pagination", () => {
       expect(queueRead.where).toMatchObject({ status: "WAITLISTED", noEmails: false });
     });
 
+    // ALP-1269 (`INV-CAP-044`): the frozen today is 1 July 2026.
+    it.each([
+      ["still to come", "2026-07-01", null, "2026-07-01", null],
+      ["partly passed", "2026-06-29", null, "2026-07-01", "2026-06-29"],
+      ["already shortened by an offer", "2026-07-01", "2026-06-29", "2026-07-01", "2026-06-29"],
+      ["finished", "2026-06-20", null, null, null],
+    ])("answers the first night left and the check-in asked for: %s", async (name, checkIn, asked, left, requested) => {
+      const checkOut = new Date(name === "finished" ? "2026-06-22" : "2026-07-03");
+      mocks.bookingFindMany.mockResolvedValue([
+        {
+          ...waitlistBooking("booking-1"),
+          checkIn: new Date(checkIn),
+          checkOut,
+          guests: [{ id: "guest-1", firstName: "Jane", nights: [], stayStart: new Date(checkIn), stayEnd: checkOut }],
+          waitlistRequestedCheckIn: asked && new Date(asked),
+        },
+      ]);
+      mocks.bookingCount.mockResolvedValue(1);
+
+      const body = await (await getWaitlist(request("/api/admin/waitlist"))).json();
+
+      expect(body.entries[0]).toMatchObject({ checkIn, firstNightLeft: left, requestedCheckIn: requested });
+    });
+
     it("decorates offered bookings with waitlist offer email recovery state", async () => {
       mocks.bookingFindMany.mockResolvedValue([
         {

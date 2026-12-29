@@ -1124,6 +1124,8 @@ const GENERATED_CASES: EmailRenderCase[] = [
     waitlistOfferTemplate("firstName-1", new Date("2026-03-03T00:00:00.000Z"), new Date("2026-03-04T00:00:00.000Z"), 104, new Date("2026-03-06T00:00:00.000Z"), "bookingId-6", 107, CLUB_FORMAT_TEST) },
   { id: "waitlistOfferTemplate:full", fn: "waitlistOfferTemplate", render: () =>
     waitlistOfferTemplate("firstName-1", new Date("2026-03-03T00:00:00.000Z"), new Date("2026-03-04T00:00:00.000Z"), 104, new Date("2026-03-06T00:00:00.000Z"), "bookingId-6", 107, CLUB_FORMAT_TEST, { lodgeName: "lodgeName-8" }, "subscriptionMemberRateNotice-9") },
+  { id: "waitlistOfferTemplate:nights-passed", fn: "waitlistOfferTemplate", render: () =>
+    waitlistOfferTemplate("firstName-1", new Date("2026-03-03T00:00:00.000Z"), new Date("2026-03-04T00:00:00.000Z"), 104, new Date("2026-03-06T00:00:00.000Z"), "bookingId-6", 107, CLUB_FORMAT_TEST, null, null, "nightsPassedNote-10 <b>") },
   { id: "waitlistOfferExpiredTemplate:minimal", fn: "waitlistOfferExpiredTemplate", render: () =>
     waitlistOfferExpiredTemplate("firstName-1", new Date("2026-03-03T00:00:00.000Z"), new Date("2026-03-04T00:00:00.000Z"), 104) },
   { id: "waitlistPlaceRestoredTemplate:minimal", fn: "waitlistPlaceRestoredTemplate", render: () =>

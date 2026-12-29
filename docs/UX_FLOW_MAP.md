@@ -307,8 +307,8 @@ Journey: Inspect a promotion’s dates and limits before creating or editing a c
 Screen: `/admin/rules/booking-policies`.
 
 Cancellation includes club-wide reminder and policy-exception hold timings.
-Choose Edit, adjust days, then Save; existing requests keep their stamped hold
-deadlines. Minimum Stay includes the waitlist's minimum-stay setting.
+Choose Edit, adjust days, then Save; existing requests keep stamped hold
+deadlines. Minimum Stay includes the waitlist setting.
 
 Shows: Booking rules and cancellation-policy settings.
 

@@ -40,6 +40,7 @@ import { bookingPromoCodeLabel, bookingPromoRedemptions } from "@/lib/booking-pr
 import {
   persistRepricedPromotions,
   priceStoredBookingPromotions,
+  promoArrivalDate,
 } from "@/lib/booking-promotions";
 import { isPaidLikeBookingStatus } from "@/lib/booking-status";
 import { valuedStrandNightPrices } from "@/lib/edit-night-valuation";
@@ -229,7 +230,7 @@ export async function repriceBookingAfterGuestAcceptance(
     bookingId,
     redemptions,
     memberId: bookingOwner(booking).memberId,
-    bookingCheckIn: booking.checkIn,
+    bookingCheckIn: promoArrivalDate(booking),
     totalPriceCents: booking.totalPriceCents,
     guests: strands.map((strand) => ({ ...strand, firstNight: booking.checkIn })),
     lodgeId,

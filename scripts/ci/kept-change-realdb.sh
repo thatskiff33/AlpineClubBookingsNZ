@@ -177,6 +177,8 @@ files=(
   src/lib/__tests__/find-or-add-setting-races.realdb.test.ts
   # ALP-1299: a member merge against a notice the kept member opens, and a school approval against that merge.
   src/lib/__tests__/member-merge-late-key-races.realdb.test.ts
+  # ALP-1269: a waiting member offered, accepting or confirmed by hand after a night has passed, and two accepts at once.
+  src/lib/__tests__/waitlist-nights-left.realdb.test.ts
 )
 
 # Each background shell owns its cluster and EXIT trap. Separate servers also

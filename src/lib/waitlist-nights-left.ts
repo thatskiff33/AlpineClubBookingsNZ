@@ -1,10 +1,14 @@
-import type { AgeTier, Prisma } from "@prisma/client";
-import { bookingFinalPriceCents } from "@/lib/booking-final-price";
+import { AdminReviewStatus, type AgeTier, type Prisma } from "@prisma/client";
+import { bookingDiscountCents, bookingFinalPriceCents } from "@/lib/booking-final-price";
 import {
   loadSeasonRateData,
   recalculateBookingPromo,
 } from "@/lib/booking-guest-removal-service";
 import { bookingOwner } from "@/lib/booking-owner";
+import {
+  ADULT_SUPERVISION_REVIEW_REASON,
+  requiresAdultSupervisionReview,
+} from "@/lib/booking-review";
 import type { ClubFormat } from "@/lib/club-format";
 import type { CalendarDate } from "@/lib/club-time";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
@@ -17,19 +21,225 @@ import {
 } from "@/lib/night-adjustment-write";
 import { toGroupDiscountConfig } from "@/lib/policies/booking-route-decisions";
 import { requiredNightPriceCents } from "@/lib/required-price-cents";
+import { deriveStayEnvelopeFromNights } from "@/lib/stay-envelope-from-nights";
 import { carriesUnvaluedStoredNight } from "@/lib/stored-night-price-write";
+import type { FreedNightRange } from "@/lib/waitlist-queue";
+import { firstNightLeft, waitlistStayHasEnded } from "@/lib/waitlist-stay-ended";
+
+/**
+ * What an offer reads to shorten and price a waitlist entry: its guests with
+ * their nights, and every promo code in the shape the re-price needs.
+ */
+export const WAITLIST_REPRICE_INCLUDE = {
+  guests: { include: { nights: true } }, // per-night sets (issue #713)
+  promoRedemptions: {
+    include: {
+      guestTargets: { select: { bookingGuestId: true } },
+      promoCode: {
+        include: {
+          assignments: { select: { memberId: true } },
+          lodges: { select: { lodgeId: true } },
+        },
+      },
+    },
+  },
+} satisfies Prisma.BookingInclude;
 
 export type WaitlistCandidateForReprice = Prisma.BookingGetPayload<{
-  include: {
-    guests: { include: { nights: true } };
-    promoRedemptions: {
-      include: {
-        guestTargets: { select: { bookingGuestId: true } };
-        promoCode: { include: { assignments: { select: { memberId: true } } } };
-      };
-    };
-  };
+  include: typeof WAITLIST_REPRICE_INCLUDE;
 }>;
+
+/** A guest's nights as the shortening rule reads them. */
+interface GuestNights {
+  stayStart: Date;
+  stayEnd: Date;
+  nights?: ReadonlyArray<{ stayDate: Date }> | null;
+}
+
+/** The nights of a waitlist entry that are still to come, and who is on them. */
+export interface WaitlistStayLeft<G> {
+  checkIn: Date;
+  checkOut: Date;
+  /** The guests with a night left, each trimmed to the nights left. */
+  guests: G[];
+  /** The guests whose nights have all passed. */
+  departed: G[];
+  /** The check-in asked for, once a night has passed; null for a whole stay. */
+  requestedCheckIn: Date | null;
+  /** A night has passed since the row was last written, so it is out of date. */
+  nightsGone: boolean;
+}
+
+/**
+ * THE rule for what a waitlist entry can still be offered or booked
+ * (`INV-CAP-044`): its nights from the club's own `today` on. Null when no night
+ * is left. Always a new value: one entry can be tried at two lodges in one pass,
+ * so the row it was read from is never changed in place.
+ */
+export function waitlistStayLeft<G extends GuestNights>(
+  entry: {
+    checkIn: Date;
+    checkOut: Date;
+    waitlistRequestedCheckIn: Date | null;
+    guests: readonly G[];
+  },
+  today: Date,
+): WaitlistStayLeft<G> | null {
+  if (waitlistStayHasEnded(entry.checkOut, today)) return null;
+  const nightsGone = firstNightLeft(entry.checkIn, today).getTime() !== entry.checkIn.getTime();
+  if (!nightsGone) {
+    return {
+      checkIn: entry.checkIn,
+      checkOut: entry.checkOut,
+      guests: [...entry.guests],
+      departed: [],
+      requestedCheckIn: entry.waitlistRequestedCheckIn ?? null,
+      nightsGone,
+    };
+  }
+
+  const guests: G[] = [];
+  const departed: G[] = [];
+  for (const guest of entry.guests) {
+    const left = guestNightsLeft(guest, today);
+    if (left) guests.push({ ...guest, ...left });
+    else departed.push(guest);
+  }
+  if (guests.length === 0) return null;
+  return {
+    // The first night somebody still has: a party with a gap in its nights may
+    // have nobody staying today.
+    checkIn: new Date(Math.min(...guests.map((guest) => guest.stayStart.getTime()))),
+    checkOut: entry.checkOut,
+    guests,
+    departed,
+    requestedCheckIn: entry.waitlistRequestedCheckIn ?? entry.checkIn,
+    nightsGone,
+  };
+}
+
+/** One guest's nights left, or null when they have all passed. */
+function guestNightsLeft(guest: GuestNights, today: Date): GuestNights | null {
+  if (!guest.nights || guest.nights.length === 0) {
+    // A row from before per-night sets (#713): the range is all there is.
+    if (waitlistStayHasEnded(guest.stayEnd, today)) return null;
+    return {
+      stayStart: firstNightLeft(guest.stayStart, today),
+      stayEnd: guest.stayEnd,
+      nights: guest.nights,
+    };
+  }
+  const nights = guest.nights.filter((night) => night.stayDate.getTime() >= today.getTime());
+  const range = deriveStayEnvelopeFromNights(nights.map((night) => night.stayDate));
+  return range && { ...range, nights };
+}
+
+/** The nights of a freed range still to come; null when it has all passed. */
+export function freedNightsLeft(range: FreedNightRange, today: Date): FreedNightRange | null {
+  const left = (nights: { checkIn: Date; checkOut: Date }) =>
+    waitlistStayHasEnded(nights.checkOut, today)
+      ? null
+      : { checkIn: firstNightLeft(nights.checkIn, today), checkOut: nights.checkOut };
+  const whole = left(range);
+  if (!whole || !range.runs) return whole;
+  const runs = range.runs.flatMap((run) => left(run) ?? []);
+  return runs.length > 0 ? { ...whole, runs } : null;
+}
+
+type ShorteningGuest = Prisma.BookingGuestGetPayload<{ include: { nights: true } }>;
+
+/**
+ * The entry's own columns once a night has passed, beside whatever price its
+ * writer sets. Nothing for a stay that is up to date. A party left without an
+ * adult is flagged for review exactly as a removal flags it (#1100); a review
+ * already recorded stands.
+ */
+function shortenedStayColumns(
+  entry: { requiresAdminReview: boolean; adminReviewStatus: AdminReviewStatus | null },
+  stay: WaitlistStayLeft<ShorteningGuest>,
+): Prisma.BookingUncheckedUpdateInput {
+  if (!stay.nightsGone) return {};
+  const reviewRecorded = entry.requiresAdminReview && entry.adminReviewStatus !== null;
+  return {
+    checkIn: stay.checkIn,
+    waitlistRequestedCheckIn: stay.requestedCheckIn,
+    hasNonMembers: stay.guests.some((guest) => !guest.isMember),
+    ...(requiresAdultSupervisionReview(stay.guests) && !reviewRecorded
+      ? {
+          requiresAdminReview: true,
+          adminReviewStatus: AdminReviewStatus.PENDING,
+          adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
+          memberReviewJustification: "Automatic: the nights that have passed left no adult on this booking.",
+        }
+      : {}),
+  };
+}
+
+/**
+ * Take the guests whose nights have all passed off the entry. Their nights go
+ * with them, and there are no chores to clear: only a paid stay is on a roster.
+ */
+async function removeDepartedGuests(
+  tx: Prisma.TransactionClient,
+  stay: WaitlistStayLeft<ShorteningGuest>,
+): Promise<void> {
+  if (stay.departed.length === 0) return;
+  const ids = stay.departed.map((guest) => guest.id);
+  await tx.bookingGuest.deleteMany({ where: { id: { in: ids } } });
+}
+
+/**
+ * Shorten an entry that is offered at ANOTHER lodge (ADR-004). Its own rows are
+ * not repriced: each keeps the price it was stored at, and the entry's total
+ * becomes the sum of what remains. The stored promo adjustment stays, capped so
+ * it never takes off more than the nights left cost. False, with nothing
+ * written, when a night left has no known price (`INV-MOD-028`), so there is no
+ * sum. The caller holds the entry's lodge key and has found the stay offerable.
+ */
+export async function dropPastNightsAtStoredPrices(
+  tx: Prisma.TransactionClient,
+  entry: Pick<
+    WaitlistCandidateForReprice,
+    "id" | "requiresAdminReview" | "adminReviewStatus" | "promoAdjustmentCents"
+  >,
+  stay: WaitlistStayLeft<ShorteningGuest>,
+): Promise<boolean> {
+  if (!stay.nightsGone) return true;
+  const priced: Array<{ guest: ShorteningGuest; priceCents: number }> = [];
+  for (const guest of stay.guests) {
+    let priceCents = 0;
+    for (const night of guest.nights) {
+      if (night.priceCents === null) return false;
+      priceCents += night.priceCents;
+    }
+    if (guest.nights.length === 0) return false;
+    priced.push({ guest, priceCents });
+  }
+
+  await removeDepartedGuests(tx, stay);
+  for (const { guest, priceCents } of priced) {
+    await tx.bookingGuestNight.deleteMany({
+      where: { bookingGuestId: guest.id, stayDate: { lt: stay.checkIn } },
+    });
+    await tx.bookingGuest.update({
+      where: { id: guest.id },
+      data: { stayStart: guest.stayStart, stayEnd: guest.stayEnd, priceCents },
+    });
+  }
+  const totalPriceCents = priced.reduce((sum, { priceCents }) => sum + priceCents, 0);
+  const promoAdjustmentCents = Math.max(entry.promoAdjustmentCents, -totalPriceCents);
+  await tx.booking.update({
+    where: { id: entry.id },
+    data: {
+      ...shortenedStayColumns(entry, stay),
+      totalPriceCents,
+      discountCents: bookingDiscountCents({ promoAdjustmentCents }),
+      promoAdjustmentCents,
+      finalPriceCents: bookingFinalPriceCents({ totalPriceCents, promoAdjustmentCents }),
+    },
+  });
+  return true;
+}
 
 /**
  * Reprice a waitlisted booking at current season rates, membership-type
@@ -40,10 +250,17 @@ export type WaitlistCandidateForReprice = Prisma.BookingGetPayload<{
  * the one reprice this DECLINES to do: a booking carrying a night whose sold
  * price is not known (#3166, `INV-MOD-028`) is offered at its stored snapshot
  * rather than having the blank rewritten as a guess.
+ *
+ * It prices `stay`, the nights left, and shortens the entry to them in the same
+ * write (`INV-CAP-044`). A shortened stay has no such fallback, because the
+ * snapshot covers nights that have passed: one that cannot be priced answers
+ * NULL, with nothing written, and the caller offers or books nothing.
  */
 export async function repriceWaitlistCandidate(
   tx: Prisma.TransactionClient,
   candidate: WaitlistCandidateForReprice,
+  // The nights left (`waitlistStayLeft`), at today as read under the caller's locks.
+  stay: WaitlistStayLeft<WaitlistCandidateForReprice["guests"][number]>,
   // Lodge whose seasons price this entry (multi-lodge): the candidate's
   // own lodge. Upstream #1035 priced club-wide; per-lodge seasons make
   // that a lodge-scoped read here.
@@ -67,7 +284,8 @@ export async function repriceWaitlistCandidate(
   // the offer the member is about to be sent and keeps a settings read out from
   // under the per-lodge capacity lock this transaction holds.
   subscriptionLockoutMode?: SubscriptionLockoutMode,
-): Promise<number> {
+): Promise<number | null> {
+  const shortened = stay.requestedCheckIn !== null;
   /**
    * #3166 (`INV-MOD-028`): A BLANK IS NEVER REPAIRED BY A REPRICE.
    *
@@ -89,7 +307,8 @@ export async function repriceWaitlistCandidate(
    * parked booking the snapshot is the last figure a person stood behind. Logged
    * at warn rather than error because nothing failed — a decision was declined.
    */
-  if (carriesUnvaluedStoredNight(candidate.guests)) {
+  if (carriesUnvaluedStoredNight(stay.guests)) {
+    if (shortened) return declineShortenedStay(candidate.id, "a night left has no known sold price (#3166)");
     logger.warn(
       { bookingId: candidate.id },
       "Waitlisted booking carries a night with no known sold price; offering at the stored snapshot rather than repricing over it (#3166)"
@@ -106,12 +325,13 @@ export async function repriceWaitlistCandidate(
     newFinalPriceCents: number;
     adjustmentTargets: PromoAdjustmentTarget[];
   } | null = null;
+  let writing = false;
   try {
     const seasonRateData = await loadSeasonRateData(tx, lodgeId);
     const groupDiscountSetting = await tx.groupDiscountSetting.findUnique({
       where: { id: "default" },
     });
-    const guestsForPricing = candidate.guests.map((guest) => ({
+    const guestsForPricing = stay.guests.map((guest) => ({
       bookingGuestId: guest.id,
       ageTier: guest.ageTier as AgeTier,
       isMember: guest.isMember,
@@ -123,12 +343,12 @@ export async function repriceWaitlistCandidate(
 
     const priceBreakdown = await priceBookingGuestsWithMembershipTypePolicy(tx, {
       ownerMemberId: bookingOwner(candidate).memberId,
-      checkIn: candidate.checkIn,
-      checkOut: candidate.checkOut,
+      checkIn: stay.checkIn,
+      checkOut: stay.checkOut,
       guests: guestsForPricing,
       seasons: seasonRateData,
       groupDiscount: toGroupDiscountConfig(groupDiscountSetting),
-      seasonYear: seasonYearOfStoredDate(candidate.checkIn, yearEndMonth), yearEndMonth,
+      seasonYear: seasonYearOfStoredDate(stay.checkIn, yearEndMonth), yearEndMonth,
       subscriptionLockoutMode,
       // Finding 2 (privacy re-review of MG3 #2308). An unattended sweep with no
       // member on the other end of the response: there is nobody to collapse the
@@ -153,24 +373,11 @@ export async function repriceWaitlistCandidate(
         isMember: guest.isMember,
         perNightRates: priced.perNightCents,
         nightDates: priced.nightDates,
-        firstNight: candidate.checkIn,
+        firstNight: stay.checkIn,
         // #3827 (D-3813-4): a guest still awaiting acceptance takes no code.
-        consentStatus: candidate.guests[index]!.consentStatus,
+        consentStatus: stay.guests[index]!.consentStatus,
       };
     });
-    const promoResult = await recalculateBookingPromo({
-      tx,
-      bookingId: candidate.id,
-      booking: candidate,
-      newTotalPriceCents,
-      guestNightRates,
-      todayAtClub,
-    });
-    const newFinalPriceCents =
-      bookingFinalPriceCents({
-        totalPriceCents: newTotalPriceCents,
-        promoAdjustmentCents: promoResult.newPromoAdjustmentCents,
-      });
 
     // #3031 (epic #2797): THE NIGHT ROWS THIS REPRICE PRICED, built and checked
     // BEFORE anything is written.
@@ -197,7 +404,7 @@ export async function repriceWaitlistCandidate(
     //
     // Each guest is paired with its own priced row here, so the writes below
     // read the pair rather than the breakdown by position again (#2800).
-    const repricedGuests = candidate.guests.map((guest, index) => {
+    const repricedGuests = stay.guests.map((guest, index) => {
       const priced = priceBreakdown.guests[index];
       if (priced === undefined) {
         throw new Error(
@@ -225,6 +432,23 @@ export async function repriceWaitlistCandidate(
       return { guest, priced, nightRows };
     });
 
+    // The promotion re-price writes, so everything that can refuse for a reason
+    // of this entry's own is above it. The departing guests' promo targets still
+    // stand here, as they do when a guest is removed.
+    writing = true;
+    const promoResult = await recalculateBookingPromo({
+      tx,
+      bookingId: candidate.id,
+      booking: candidate,
+      newTotalPriceCents,
+      guestNightRates,
+      todayAtClub,
+    });
+    const newFinalPriceCents = bookingFinalPriceCents({
+      totalPriceCents: newTotalPriceCents,
+      promoAdjustmentCents: promoResult.newPromoAdjustmentCents,
+    });
+
     await Promise.all(
       repricedGuests.map(async ({ guest, priced, nightRows }) => {
         await tx.bookingGuest.update({
@@ -235,6 +459,7 @@ export async function repriceWaitlistCandidate(
           data: {
             priceCents: priced.priceCents,
             rateMembershipTypeId: priced.rateMembershipTypeId,
+            ...(stay.nightsGone ? { stayStart: guest.stayStart, stayEnd: guest.stayEnd } : {}),
           },
         });
         // Delete-then-create, exactly as every other night writer does, because
@@ -247,9 +472,11 @@ export async function repriceWaitlistCandidate(
         }
       })
     );
+    await removeDepartedGuests(tx, stay);
     await tx.booking.update({
       where: { id: candidate.id },
       data: {
+        ...shortenedStayColumns(candidate, stay),
         totalPriceCents: newTotalPriceCents,
         discountCents: promoResult.newDiscountCents,
         promoAdjustmentCents: promoResult.newPromoAdjustmentCents,
@@ -276,6 +503,11 @@ export async function repriceWaitlistCandidate(
 
     repriced = { newFinalPriceCents, adjustmentTargets: promoResult.adjustmentTargets };
   } catch (err) {
+    if (shortened) {
+      // Part-written: the caller's transaction must not commit it.
+      if (writing) throw err;
+      return declineShortenedStay(candidate.id, "it could not be priced", err);
+    }
     logger.error(
       { err, bookingId: candidate.id },
       "Failed to reprice waitlisted booking at offer time; offering at the stored snapshot"
@@ -287,9 +519,17 @@ export async function repriceWaitlistCandidate(
   await recordBookingNightAdjustments(tx, {
     format,
     bookingId: candidate.id,
-    guestIds: candidate.guests.map((guest) => guest.id),
+    guestIds: stay.guests.map((guest) => guest.id),
     targets: repriced.adjustmentTargets,
     writer: "the waitlist offer reprice",
   });
   return repriced.newFinalPriceCents;
+}
+
+function declineShortenedStay(bookingId: string, reason: string, err?: unknown): null {
+  logger.error(
+    { err, bookingId },
+    `The nights left of a waitlisted booking are not offered: ${reason}`,
+  );
+  return null;
 }

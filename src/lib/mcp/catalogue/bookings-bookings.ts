@@ -251,7 +251,7 @@ const ONE_BOOKING_TOOLS: readonly McpAction[] = [
     id: "force_confirm_waitlisted_booking",
     title: "Confirm a waitlisted booking",
     summary:
-      "Officer: take a waitlisted booking off the waitlist now. It moves to payment pending, to paid when free (and emails the member unless `notifyMember` is false), or to awaiting review when it has no adult. Refused over capacity unless `allowOverbook` is true. Answers with the new status, whether it overbooked and the overbooked nights (`YYYY-MM-DD`), and whether it created an unpaid finished stay. Cannot be undone.",
+      "Officer: take a waitlisted booking off the waitlist now. Nights that have passed are dropped and it is priced for the nights left; a stay that has completely finished is confirmed whole. It moves to payment pending, to paid when free (and emails the member unless `notifyMember` is false), or to awaiting review when it has no adult. Refused over capacity unless `allowOverbook` is true. Answers with the new status, whether it overbooked and the overbooked nights (`YYYY-MM-DD`), and whether it created an unpaid finished stay. Cannot be undone.",
     method: "POST",
     path: "/api/admin/bookings/[id]/force-confirm",
     params: bookingIdParamsSchema,

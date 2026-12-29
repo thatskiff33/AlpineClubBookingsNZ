@@ -112,7 +112,7 @@ at all** — so a line you write as `Door code: {{doorCode}}` prints a bare
 
 That is why several tokens are **pre-composed whole lines** rather than bare
 values: `{{doorCodeNote}}`, `{{reasonNote}}`, `{{adminNoteLine}}`,
-`{{reviewNoteLine}}`, `{{committeeNote}}`, `{{amountRecordedNote}}`,
+`{{reviewNoteLine}}`, `{{committeeNote}}`, `{{nightsPassedNote}}`, `{{amountRecordedNote}}`,
 `{{promoSummary}}`, `{{creditNote}}`, `{{checkoutChoreNote}}`,
 `{{provisionalGuestsNote}}` and their
 siblings each render the **entire** line — label, value and the blank line after
@@ -672,6 +672,14 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > stay marked. During the switch, a server still running the version before it
 > marks every email to the address on a bounce or a complaint (a "not spam"
 > report included), as before, and sends no complaint alert.
+
+> **Upgrade note (ALP-1269, waitlist offers for the nights left).** When a night of
+> a waitlisted stay has passed, the **Waitlist Offer** email is for the nights
+> left and says so: "You asked for 1 to 4 September. The night of 1 September has
+> passed, so this offer is for the 2 nights left." The sentence is the new
+> `{{nightsPassedNote}}` token, which is empty on every other offer. If your club
+> saved its own wording for that email, the dates and price in it are already
+> right, but the sentence appears only once you add the token.
 
 > **Upgrade note (#5535, matched Stripe refunds).** A new alert,
 > **Admin Dashboard Refund Matched** (`admin-dashboard-refund-matched`), tells the

@@ -456,6 +456,31 @@ export interface BookingPromotionsReprice {
   remainingPromoCodeLabel: string | null;
 }
 
+/** A stored booking's check-in, and the one its waitlist entry asked for. */
+interface StoredArrival {
+  checkIn: Date;
+  waitlistRequestedCheckIn: Date | null;
+}
+
+/**
+ * The check-in a shortened waitlist stay asked for, after an edit
+ * (`INV-CAP-044`): kept while the check-in stays put, and gone once it moves,
+ * because the arrival is then the one the edit chose. Every writer of a
+ * booking's check-in stores this answer.
+ */
+export function requestedCheckInAfterEdit(booking: StoredArrival, newCheckIn: Date): Date | null {
+  return newCheckIn.getTime() === booking.checkIn.getTime() ? booking.waitlistRequestedCheckIn : null;
+}
+
+/**
+ * The arrival a code limited to arrival dates is judged on: the check-in asked
+ * for while a shortened waitlist stay keeps its check-in (`INV-CAP-044`), and
+ * the booking's own check-in otherwise.
+ */
+export function promoArrivalDate(booking: StoredArrival, newCheckIn: Date = booking.checkIn): Date {
+  return requestedCheckInAfterEdit(booking, newCheckIn) ?? newCheckIn;
+}
+
 /** The inputs of a re-price, as every re-price path holds them. */
 export interface RepriceBookingPromotionsParams {
   bookingId: string;

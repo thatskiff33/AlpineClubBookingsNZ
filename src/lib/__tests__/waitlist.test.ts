@@ -106,6 +106,8 @@ const fenceTxBookingFindMany = fenceBookingFindMany(
 
 const mockTx = {
   $executeRaw: mockExecuteRaw,
+  // ALP-1269: no row, so the minimum stay counts the nights asked for.
+  waitlistMinimumStayPolicy: { findMany: async () => [] },
   member: { findMany: fenceMemberFindMany() },
   lodge: {
     findFirst: vi.fn().mockResolvedValue({ id: "lodge-1" }),
@@ -468,12 +470,12 @@ describe("processWaitlistForDates", () => {
   });
 
   // #5259: the offer-time reprice places the stay in the season the club's
-  // RESOLVED year-end gives it. A stay from 15 June 2026 is in the 2026 season
-  // under a March or December year-end and the 2025 season under a June one.
+  // RESOLVED year-end gives it. A stay from 15 June 2027 is in the 2027 season
+  // under a March or December year-end and the 2026 season under a June one.
   it.each([
-    [3, 2026],
-    [6, 2025],
-    [12, 2026],
+    [3, 2027],
+    [6, 2026],
+    [12, 2027],
   ])("reprices an offer under a year-end of month %i in season %i", async (yearEndMonth, seasonYear) => {
     const { processWaitlistForDates } = await import("@/lib/waitlist");
     const { checkCapacityForGuestRanges: mockCheckCapacity } = await import("@/lib/capacity");
@@ -484,8 +486,8 @@ describe("processWaitlistForDates", () => {
         lodge: { active: true },
         id: "booking1",
         memberId: "m1",
-        checkIn: new Date("2026-06-15"),
-        checkOut: new Date("2026-06-17"),
+        checkIn: new Date("2027-06-15"),
+        checkOut: new Date("2027-06-17"),
         createdAt: new Date("2026-04-01"),
         totalPriceCents: 20000,
         finalPriceCents: 20000,
@@ -499,8 +501,8 @@ describe("processWaitlistForDates", () => {
     mockTx.booking.count.mockResolvedValue(0);
 
     await processWaitlistForDates({
-      checkIn: new Date("2026-06-15"),
-      checkOut: new Date("2026-06-17"),
+      checkIn: new Date("2027-06-15"),
+      checkOut: new Date("2027-06-17"),
     }, CLUB_FORMAT_TEST);
 
     expect(mockPriceWithPolicy).toHaveBeenCalledWith(
@@ -597,6 +599,8 @@ describe("processWaitlistForDates", () => {
       // explanation for it. NULL here, and for the right reason rather than by
       // accident: this party is not repriced for an unpaid subscription, so there
       // is nothing to explain.
+      null,
+      // ALP-1269: no night of the stay has passed.
       null
     );
     // ...and "for the right reason" is asserted, not asserted-about. The notice is
@@ -938,6 +942,8 @@ describe("processWaitlistForDates", () => {
       null,
       // #2543's twelfth argument — the unpaid-subscription rate reason. Null:
       // nobody on this party is repriced.
+      null,
+      // ALP-1269: no night of the stay has passed.
       null
     );
   });
@@ -1147,6 +1153,8 @@ describe("processWaitlistForDates", () => {
       null,
       // #2543's twelfth argument — the unpaid-subscription rate reason. Null:
       // nobody on this party is repriced.
+      null,
+      // ALP-1269: no night of the stay has passed.
       null
     );
   });
@@ -1536,6 +1544,8 @@ describe("confirmWaitlistOffer", () => {
         withNonMember: true,
       }),
     });
+    // The unlocked read sees the same dates, or the claim would ask for a retry.
+    mockBookingFindUnique.mockImplementation((args) => mockTxBookingFindUnique(args));
     (mockCheckCapacity as ReturnType<typeof vi.fn>).mockResolvedValue({ available: true });
     mockTx.booking.update.mockResolvedValue({});
 
@@ -1574,6 +1584,8 @@ describe("confirmWaitlistOffer", () => {
         withNonMember: true,
       }),
     });
+    // The unlocked read sees the same dates, or the claim would ask for a retry.
+    mockBookingFindUnique.mockImplementation((args) => mockTxBookingFindUnique(args));
     (mockCheckCapacity as ReturnType<typeof vi.fn>).mockResolvedValue({ available: true });
     mockTx.booking.update.mockResolvedValue({});
 

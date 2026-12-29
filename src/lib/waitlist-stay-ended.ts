@@ -20,6 +20,15 @@ export function waitlistStayHasEnded(checkOut: Date, today: Date): boolean {
   return checkOut.getTime() <= today.getTime();
 }
 
+/**
+ * The first night of a stay still to come: the later of its check-in and today
+ * (`INV-CAP-044`). Today's own night has not passed until the club's day moves
+ * on, however late in the evening it is (`INV-DATE-002`).
+ */
+export function firstNightLeft(checkIn: Date, today: Date): Date {
+  return checkIn.getTime() >= today.getTime() ? checkIn : today;
+}
+
 /** The same rule as a query filter. */
 export function waitlistStayEndedWhere(today: Date) {
   return { checkOut: { lte: today } } satisfies Prisma.BookingWhereInput;

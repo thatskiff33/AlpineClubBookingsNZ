@@ -1239,6 +1239,11 @@ capacity or double-booking violation.
   confirmation. The creation-time price snapshot is not a price lock — an
   identical booking made directly on the offer day pays the same. If repricing
   fails, the offer proceeds at the stored snapshot rather than being blocked.
+- Two exceptions once a night of the stay has passed (`INV-CAP-044`). A
+  shortened stay has no stored-price fallback, because that price covers nights
+  that have gone: if it cannot be priced it is not offered. And the lodge's
+  setting can let it through under a minimum stay that would refuse the same
+  nights booked directly.
 
 ### INV-CAP-013
 

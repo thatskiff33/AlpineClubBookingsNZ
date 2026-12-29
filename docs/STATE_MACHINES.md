@@ -3860,6 +3860,21 @@ offered booking, the offer pass runs for the lodge that made the offer
 (`waitlistOfferLodgeId`), not the entry's own (ALP-1261). An accepted offer's
 entry and the past-date cancel start no pass.
 
+A night that has passed changes the stay, never the status (`INV-CAP-044`):
+
+```text
+WAITLISTED, first night passed -> WAITLIST_OFFERED for the nights left, repriced, check-in asked for kept
+WAITLISTED, nights left cannot be priced or are too few for the lodge's setting -> unchanged, next candidate tried
+WAITLIST_OFFERED, a night passed since the offer, accept -> WAITLIST_OFFERED, shorter stay and price commit, same deadline (OFFER_NIGHTS_CHANGED)
+WAITLIST_OFFERED, accept from a page showing another check-in -> unchanged (OFFER_NIGHTS_CHANGED)
+WAITLIST_OFFERED stamped "nights left", nights now too few, accept -> WAITLISTED, place kept
+WAITLIST_OFFERED, every night passed, accept -> unchanged, refused
+WAITLISTED or WAITLIST_OFFERED, force-confirm -> the nights left only; whole once every night has passed
+```
+
+Every exit from an offer spreads `CLEARED_WAITLIST_OFFER`
+(`waitlist-offer-fields.ts`), so the setting stamped on it goes too.
+
 The admin waitlist view decorates active `WAITLIST_OFFERED` rows with the latest
 `waitlist-offer` EmailLog status, read by the same rule the owed notices use
 (`offerEmailRowState`, #5433), except that the notices and the lapse do not count

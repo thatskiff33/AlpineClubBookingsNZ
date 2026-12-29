@@ -1,5 +1,5 @@
 import { prisma } from "./prisma";
-import { BookingStatus } from "@prisma/client";
+import { BookingStatus, type Booking, type Prisma } from "@prisma/client";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "./capacity";
 import { bookingOwner } from "@/lib/booking-owner";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
@@ -37,7 +37,23 @@ import {
   recordWaitlistLapseNoticesOwed,
 } from "@/lib/waitlist-offer-expired-notice";
 import { waitlistOfferExpiresAt } from "@/lib/waitlist-offer-window";
-import { repriceWaitlistCandidate } from "@/lib/waitlist-nights-left";
+import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
+import {
+  WAITLIST_REPRICE_INCLUDE,
+  dropPastNightsAtStoredPrices,
+  freedNightsLeft,
+  repriceWaitlistCandidate,
+  waitlistStayLeft,
+} from "@/lib/waitlist-nights-left";
+import {
+  WAITLIST_STAY_FINISHED_REFUSAL,
+  auditOfferNightsChanged,
+  minimumStayForOfferPass,
+  offerMinimumStayRefusal,
+  offerNightsChanged,
+  shownNightsAreStale,
+} from "@/lib/waitlist-offer-checks";
+import { clubTodayAsStoredDate } from "@/lib/waitlist-stay-ended";
 import { retireReplayableOfferEmails } from "@/lib/waitlist-offer-email-state";
 import { logAudit } from "./audit";
 import logger from "@/lib/logger";
@@ -57,7 +73,7 @@ import { calculateBookingHoldDecision } from "@/lib/policies/booking-route-decis
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { resolveSubscriptionLockoutMode } from "@/lib/member-subscription-eligibility";
-import { clubToday } from "@/lib/club-time";
+import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import {
   buildPaidUpAdultRefusalBody,
@@ -74,7 +90,9 @@ export { WAITLIST_OFFER_HOURS } from "@/lib/waitlist-offer-window";
 
 /**
  * Main orchestrator: when capacity is freed, find the top FIFO candidate
- * whose full date range has capacity and offer them the spot.
+ * whose full date range has capacity and offer them the spot. Once a night of
+ * that range has passed, only the nights left are looked at, offered and priced,
+ * and the entry keeps its place (`INV-CAP-044`).
  *
  * Cross-lodge pass (ADR-004): pass the lodge where capacity actually freed
  * via `freedDates.lodgeId` and candidates from other lodges who opted into
@@ -105,13 +123,17 @@ export async function processWaitlistForDates(
   // promotion against it, and the club's persisted timezone must not be read
   // while every active lodge's capacity key is held (`INV-LOCK-004`). The
   // runtime reader, not `club-time/server`: this module is reachable from
-  // `src/instrumentation.node.ts` through `cron-waitlist.ts`.
+  // `src/instrumentation.node.ts` through `cron-waitlist.ts`. The day itself is
+  // worked out under the global lock: a pass can wait for it across midnight.
   const clubZone = await readClubTimeZoneOutsideRequest();
-  const todayAtClub = clubToday(clubZone);
 
   try {
     await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+      const todayAtClub = clubToday(clubZone);
+      const today = dateOnlyInstantOf(todayAtClub);
+      const freedNights = freedNightsLeft(freedDates, today);
+      if (!freedNights) return;
       const defaultLodgeId = await getDefaultLodgeId(tx);
       const freedLodgeId = freedDates.lodgeId ?? defaultLodgeId;
       // Include closed candidate homes before any booking row (ALP-1197).
@@ -125,7 +147,7 @@ export async function processWaitlistForDates(
       // lodges} only if real-world contention is ever observed, and only
       // with careful re-validation under lock to stay double-offer-safe.
       const lodgesToLock = await tx.lodge.findMany({
-        where: { OR: [{ active: true }, { bookings: { some: waitlistCandidateWhere(freedDates) } }] },
+        where: { OR: [{ active: true }, { bookings: { some: waitlistCandidateWhere(freedNights) } }] },
         select: { id: true },
         orderBy: { id: "asc" },
       });
@@ -141,24 +163,16 @@ export async function processWaitlistForDates(
         // `waitlist-queue.ts` (#5402), so the position members are shown is
         // read from the same queue this pass walks. #2258: it leaves out entries
         // with "No emails" on. Only at a lodge locked above: one can join meanwhile.
-        where: { ...waitlistCandidateWhere(freedDates), lodgeId: { in: lockLodgeIds } },
+        where: { ...waitlistCandidateWhere(freedNights), lodgeId: { in: lockLodgeIds } },
         include: {
-          guests: { include: { nights: true } }, // per-night sets (issue #713)
+          // The guests, and the full promo shape for the offer-time reprice
+          // (upstream #1035); the cross-lodge quote only needs its existence.
+          ...WAITLIST_REPRICE_INCLUDE,
           member: { select: { id: true, email: true, firstName: true, lastName: true } },
           // #3369: the owner may be an Organisation; bookingOwner() reads both.
           organisation: { select: { name: true, email: true } },
           lodge: { select: { active: true } },
           waitlistAlternateLodges: openWaitlistAlternates,
-          // Full promo shape for the offer-time reprice (upstream #1035);
-          // the cross-lodge quote only needs its existence.
-          promoRedemptions: {
-            include: {
-              guestTargets: { select: { bookingGuestId: true } },
-              promoCode: {
-                include: { assignments: { select: { memberId: true } } },
-              },
-            },
-          },
         },
         orderBy: WAITLIST_QUEUE_ORDER_BY,
       });
@@ -172,28 +186,34 @@ export async function processWaitlistForDates(
       });
       const crossOrder = waitlistOffersNeedCrossLodgeOrder(split, lapse) ? await getWaitlistCrossLodgeOrder(tx) : null;
       const opportunities = orderWaitlistOffers(split, crossOrder, lapse);
+      const minimumStayBasisFor = minimumStayForOfferPass(tx);
 
       for (const { candidate, offerLodgeId, cross } of opportunities) {
-        // Check if ALL nights in the candidate's range have capacity
+        const stay = waitlistStayLeft(candidate, today);
+        if (!stay) continue;
+        // Check if ALL the nights left in the candidate's range have capacity
         const { available } = await checkCapacityForGuestRanges(
           offerLodgeId,
-          candidate.checkIn,
-          candidate.checkOut,
-          candidate.guests,
+          stay.checkIn,
+          stay.checkOut,
+          stay.guests,
           undefined,
           tx
         );
         if (!available) continue;
+        const minimumStayBasis = await minimumStayBasisFor(stay, offerLodgeId);
+        if (!minimumStayBasis) continue;
 
         let offeredLodgeId: string | null = null;
         let offeredLodgeName: string | null = null;
         let offeredPriceCents: number | null = null;
-        let offerPriceCents: number;
+        let offerPriceCents: number | null;
         if (cross) {
           // Cross-lodge gates (ADR-004): the member must still be eligible
           // for the offered lodge and its seasons must price the dates. The
           // entry itself is NOT repriced — the quote is what a fresh
-          // booking at the offered lodge costs, re-checked at confirm.
+          // booking at the offered lodge costs, re-checked at confirm. It only
+          // loses its past nights, at the prices they were stored at.
           const eligible = await isMemberEligibleToBookLodge(
             tx,
             bookingOwner(candidate).memberId,
@@ -204,15 +224,16 @@ export async function processWaitlistForDates(
             tx,
             {
               memberId: bookingOwner(candidate).memberId,
-              checkIn: candidate.checkIn,
-              checkOut: candidate.checkOut,
-              guests: candidate.guests,
+              checkIn: stay.checkIn,
+              checkOut: stay.checkOut,
+              guests: stay.guests,
               promoRedemptions: candidate.promoRedemptions,
             },
             offerLodgeId,
             yearEndMonth,
           );
           if (!quote.offerable) continue;
+          if (!(await dropPastNightsAtStoredPrices(tx, candidate, stay))) continue;
           const offeredLodge = await tx.lodge.findUnique({
             where: { id: offerLodgeId },
             select: { name: true },
@@ -227,16 +248,19 @@ export async function processWaitlistForDates(
           // rates, membership types, or the promo's validity may have
           // changed while it waited; the offer email shows the price the
           // member will actually pay. A repricing failure falls back to
-          // the stored snapshot rather than blocking the offer.
+          // the stored snapshot rather than blocking the offer, except for a
+          // shortened stay: null, and the next candidate is tried.
           offerPriceCents = await repriceWaitlistCandidate(
             tx,
             candidate,
+            stay,
             offerLodgeId,
             todayAtClub,
             format,
             yearEndMonth,
             subscriptionLockoutMode,
           );
+          if (offerPriceCents === null) continue;
         }
 
         // One instant: the offer's identity, its owed markers' event time and
@@ -250,8 +274,8 @@ export async function processWaitlistForDates(
         const position = await getWaitlistPositionOf(tx, {
           id: candidate.id,
           lodgeId: candidate.lodgeId ?? defaultLodgeId,
-          checkIn: candidate.checkIn,
-          checkOut: candidate.checkOut,
+          checkIn: stay.checkIn,
+          checkOut: stay.checkOut,
           createdAt: candidate.createdAt,
         });
 
@@ -263,6 +287,7 @@ export async function processWaitlistForDates(
             waitlistOfferExpiresAt: expiresAt,
             waitlistOfferedLodgeId: offeredLodgeId,
             waitlistOfferedPriceCents: offeredPriceCents,
+            waitlistOfferMinimumStayBasis: minimumStayBasis,
           },
         });
         await reconcileBedAllocationsForBookingWithGlobalLockHeld({
@@ -285,9 +310,10 @@ export async function processWaitlistForDates(
             status: BookingStatus.WAITLIST_OFFERED,
             offeredAt,
             expiresAt,
-            checkIn: candidate.checkIn,
-            checkOut: candidate.checkOut,
-            guestCount: candidate.guests.length,
+            checkIn: stay.checkIn,
+            checkOut: stay.checkOut,
+            requestedCheckIn: stay.requestedCheckIn,
+            guestCount: stay.guests.length,
             recipientMemberId: owner.memberId ?? "",
             email: owner.member.email,
             firstName: owner.member.firstName,
@@ -332,6 +358,7 @@ export async function processWaitlistForDates(
       metadata: {
         checkIn: notice.checkIn.toISOString(),
         checkOut: notice.checkOut.toISOString(),
+        ...(notice.requestedCheckIn ? { requestedCheckIn: notice.requestedCheckIn.toISOString() } : {}),
         guestCount: notice.guestCount,
         position: owed.position,
         expiresAt: notice.expiresAt!.toISOString(),
@@ -349,6 +376,44 @@ export async function processWaitlistForDates(
 }
 
 /**
+ * An offer back to the waitlist under the caller's locks, status-guarded, so an
+ * offer something else has already moved on is left alone.
+ */
+async function returnOfferUnderLocks(
+  tx: Prisma.TransactionClient,
+  offer: { id: string; checkIn: Date; checkOut: Date },
+): Promise<void> {
+  const restored = await tx.booking.updateMany({
+    where: { id: offer.id, status: BookingStatus.WAITLIST_OFFERED },
+    data: {
+      status: BookingStatus.WAITLISTED,
+      ...CLEARED_WAITLIST_OFFER,
+    },
+  });
+  if (restored.count === 1) {
+    await reconcileBedAllocationsForBookingWithGlobalLockHeld({
+      bookingId: offer.id,
+      db: tx,
+      previousRange: { checkIn: offer.checkIn, checkOut: offer.checkOut },
+    });
+  }
+}
+
+/** Whether two reads of an offer agree on what its minimum-stay check counted. */
+function sameOfferTerms(read: OfferTerms, now: OfferTerms): boolean {
+  return (
+    read.checkIn.getTime() === now.checkIn.getTime() &&
+    read.checkOut.getTime() === now.checkOut.getTime() &&
+    read.waitlistRequestedCheckIn?.getTime() === now.waitlistRequestedCheckIn?.getTime() &&
+    read.waitlistOfferMinimumStayBasis === now.waitlistOfferMinimumStayBasis
+  );
+}
+type OfferTerms = Pick<
+  Booking,
+  "checkIn" | "checkOut" | "waitlistRequestedCheckIn" | "waitlistOfferMinimumStayBasis"
+>;
+
+/**
  * Put a same-lodge offer back on the waitlist, in its own short transaction
  * under the lodge's capacity lock. Same writes as the capacity-lost branch
  * inside `confirmWaitlistOffer`, status-guarded so it can never resurrect an
@@ -362,23 +427,7 @@ async function revertSameLodgeOfferToWaitlisted(
   await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     await acquireLodgeCapacityLock(tx, lodgeId);
-    const restored = await tx.booking.updateMany({
-      where: { id: bookingId, status: BookingStatus.WAITLIST_OFFERED },
-      data: {
-        status: BookingStatus.WAITLISTED,
-        waitlistOfferedAt: null,
-        waitlistOfferExpiresAt: null,
-        waitlistOfferedLodgeId: null,
-        waitlistOfferedPriceCents: null,
-      },
-    });
-    if (restored.count === 1) {
-      await reconcileBedAllocationsForBookingWithGlobalLockHeld({
-        bookingId,
-        db: tx,
-        previousRange,
-      });
-    }
+    await returnOfferUnderLocks(tx, { id: bookingId, ...previousRange });
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
@@ -405,6 +454,10 @@ const WAITLIST_MINIMUM_STAY_ERROR =
  */
 const WAITLIST_CONFIRM_RETRY_ERROR =
   "This offer was updated a moment ago. Please try confirming it again.";
+
+/** The nights left have no price, so nothing is booked at one that covers a past night. */
+const WAITLIST_NIGHTS_LEFT_UNPRICED_ERROR =
+  "The lodge can no longer price the nights left of your stay. You've been returned to the waitlist.";
 
 /** A connection's cross-lodge accept (`WAITLIST_CROSS_LODGE_WEBSITE_ONLY_CODE`). */
 const WAITLIST_CROSS_LODGE_WEBSITE_ONLY_REFUSAL = Object.freeze({
@@ -444,13 +497,19 @@ export async function confirmWaitlistOffer(
   memberId: string,
   /** The club's format (#3565), resolved once by the request, before any transaction. */
   format: ClubFormat,
-  options: { crossLodgeOnWebsiteOnly?: boolean } = {},
+  options: {
+    crossLodgeOnWebsiteOnly?: boolean;
+    /** The check-in the member was looking at; a different one is asked again. */
+    shownCheckIn?: Date;
+  } = {},
 ): Promise<{
   success: boolean;
   newStatus?: BookingStatus;
   error?: string;
   newBookingId?: string;
   updatedPriceCents?: number;
+  /** The nights and price to confirm again at, with "OFFER_NIGHTS_CHANGED" (`INV-CAP-044`). */
+  nightsChanged?: ReturnType<typeof offerNightsChanged>["nightsChanged"];
   // Machine-readable rejection code the API route surfaces to the client:
   // "DUPLICATE_STAY" forwarded from the cross-lodge path,
   // "MINIMUM_STAY_VIOLATION" from the policy re-check below, or
@@ -494,13 +553,15 @@ export async function confirmWaitlistOffer(
       checkIn: true,
       checkOut: true,
       waitlistOfferExpiresAt: true,
+      waitlistRequestedCheckIn: true,
+      waitlistOfferMinimumStayBasis: true,
     },
   });
   if (offerKind?.waitlistOfferedLodgeId) {
     if (options.crossLodgeOnWebsiteOnly && bookingOwner(offerKind).memberId === memberId) {
       return { ...WAITLIST_CROSS_LODGE_WEBSITE_ONLY_REFUSAL };
     }
-    return confirmCrossLodgeWaitlistOffer(bookingId, memberId, format);
+    return confirmCrossLodgeWaitlistOffer(bookingId, memberId, format, options.shownCheckIn);
   }
 
   // Did the same-lodge minimum-stay check below ACTUALLY run against this offer?
@@ -508,9 +569,11 @@ export async function confirmWaitlistOffer(
   // offer this member owns), and its inputs come from an unlocked read, so this flag,
   // not the check's presence in the source, is the claim's evidence it was evaluated.
   let minimumStayCheckedOffer = false;
+  const clubZone = await readClubTimeZoneOutsideRequest();
   const yearEndMonth = await refreshFinancialYearConfig(); // #5604: once, outside the transaction
   // #2543 — set by the pre-transaction check below and returned on success.
   let subscriptionMemberRateNotice: string | null = null;
+  const subscriptionLockoutMode = await resolveSubscriptionLockoutMode();
 
   // #2363, same-lodge offer: evaluate the booking's own lodge against the
   // current policy set. Deliberately OUTSIDE the transaction below, like every
@@ -531,29 +594,20 @@ export async function confirmWaitlistOffer(
       offerKind.waitlistOfferExpiresAt < new Date()
     )
   ) {
-    const { validateMinimumStay } = await import("@/lib/booking-policies");
-    const { aggregatePolicyExceptionViolations } = await import(
-      "@/lib/booking-policy-exceptions"
-    );
     const offerLodgeId = offerKind.lodgeId ?? (await getDefaultLodgeId(prisma));
-    const stay = await validateMinimumStay(
-      offerKind.checkIn,
-      offerKind.checkOut,
-      offerLodgeId
-    );
-    if (!stay.valid) {
-      const exceptionReview = aggregatePolicyExceptionViolations(stay.violations);
-      logger.warn(
-        {
-          bookingId,
-          offerLodgeId,
-          violations: exceptionReview.violations.map((violation) => ({
-            policyId: violation.policyId,
-            policyVersion: violation.policyVersion,
-          })),
-        },
-        "Waitlist confirm refused: minimum-stay policy no longer satisfied"
-      );
+    const offerGuests = await prisma.bookingGuest.findMany({ where: { bookingId }, include: { nights: true } });
+    // The nights left, as the transaction will find them (`INV-CAP-044`).
+    const stay = waitlistStayLeft({ ...offerKind, guests: offerGuests }, clubTodayAsStoredDate(clubZone));
+    if (!stay) return { ...WAITLIST_STAY_FINISHED_REFUSAL };
+    const minimumStayRefusal = await offerMinimumStayRefusal({
+      bookingId,
+      offer: offerKind,
+      stay,
+      lodgeId: offerLodgeId,
+      ruleError: WAITLIST_MINIMUM_STAY_ERROR,
+      logMessage: "Waitlist confirm refused: minimum-stay policy no longer satisfied",
+    });
+    if (minimumStayRefusal) {
       // Fail closed WITHOUT consuming the offer: put the entry back on the
       // waitlist exactly as the capacity-lost branch below does, so the member
       // keeps their place and the next sweep can re-offer these nights (or the
@@ -567,11 +621,7 @@ export async function confirmWaitlistOffer(
           "Failed to revert waitlist offer after minimum-stay refusal"
         )
       );
-      return {
-        success: false,
-        error: WAITLIST_MINIMUM_STAY_ERROR,
-        code: "MINIMUM_STAY_VIOLATION",
-      };
+      return minimumStayRefusal;
     }
     // #2543 — the paid-up-adult requirement, on the sixth money path.
     //
@@ -588,18 +638,16 @@ export async function confirmWaitlistOffer(
     // closed WITHOUT consuming the offer, so the member keeps their place and can
     // fix the party or ask a Booking Officer instead of the offer being burnt.
     const nonMemberPricing = await evaluateNonMemberPricingRequirements(prisma, {
-      mode: await resolveSubscriptionLockoutMode(),
+      mode: subscriptionLockoutMode,
       lodgeId: offerLodgeId,
-      seasonYear: seasonYearOfStoredDate(offerKind.checkIn, yearEndMonth), yearEndMonth,
-      checkIn: offerKind.checkIn,
-      checkOut: offerKind.checkOut,
+      seasonYear: seasonYearOfStoredDate(stay.checkIn, yearEndMonth), yearEndMonth,
+      checkIn: stay.checkIn,
+      checkOut: stay.checkOut,
       // Owner decision, 3 Aug 2026. The guard above has already established that
       // this offer belongs to `memberId`, so the booking's owner is the member
       // confirming it.
       bookingOwnerMemberId: bookingOwner(offerKind).memberId,
-      participants: toSubscriptionLockoutParticipants(
-        await prisma.bookingGuest.findMany({ where: { bookingId } }),
-      ),
+      participants: toSubscriptionLockoutParticipants(stay.guests),
     });
     if (nonMemberPricing?.violation) {
       logger.warn(
@@ -632,12 +680,7 @@ export async function confirmWaitlistOffer(
     minimumStayCheckedOffer = true;
   }
 
-  let result: {
-    success: boolean;
-    newStatus?: BookingStatus;
-    error?: string;
-    code?: string;
-  };
+  let result: Awaited<ReturnType<typeof confirmWaitlistOffer>>;
 
   try {
     result = await prisma.$transaction(async (tx) => {
@@ -657,7 +700,7 @@ export async function confirmWaitlistOffer(
       // WAITLIST_OFFERED snapshot.
       const booking = await tx.booking.findUnique({
         where: { id: bookingId },
-        include: { guests: { include: { nights: true } } }, // per-night sets (issue #713)
+        include: WAITLIST_REPRICE_INCLUDE,
       });
 
       if (!booking) {
@@ -691,10 +734,14 @@ export async function confirmWaitlistOffer(
       // this function must go back through that dispatch, not be claimed as a
       // same-lodge offer whose policy was checked at the wrong lodge.
       //
+      // The dates and the stamp are compared too: an accept beside this one can
+      // have shortened the stay, or a new offer been stamped with the other basis,
+      // since they decided what was checked (`INV-CAP-044`).
+      //
       // Refusing is retry-safe BY CONSTRUCTION: nothing is written, no status
       // moves, no allocation is touched and the offer is not consumed, so the
       // caller re-enters with a fresh pre-read and the guard evaluates for real.
-      if (!minimumStayCheckedOffer || booking.waitlistOfferedLodgeId) {
+      if (!minimumStayCheckedOffer || booking.waitlistOfferedLodgeId || !sameOfferTerms(offerKind!, booking)) {
         return {
           success: false,
           error: WAITLIST_CONFIRM_RETRY_ERROR,
@@ -702,37 +749,42 @@ export async function confirmWaitlistOffer(
         };
       }
 
+      // The day is worked out here, with the locks held (`INV-CAP-044`).
+      const todayAtClub = clubToday(clubZone);
+      const stay = waitlistStayLeft(booking, dateOnlyInstantOf(todayAtClub));
+      if (!stay) return { ...WAITLIST_STAY_FINISHED_REFUSAL };
+
       // Re-check capacity
       const { available } = await checkCapacityForGuestRanges(
         bookingLodgeId,
-        booking.checkIn,
-        booking.checkOut,
-        booking.guests,
+        stay.checkIn,
+        stay.checkOut,
+        stay.guests,
         undefined,
         tx
       );
 
       if (!available) {
-        // Revert to WAITLISTED
-        await tx.booking.updateMany({
-          where: { id: bookingId, status: BookingStatus.WAITLIST_OFFERED },
-          data: {
-            status: BookingStatus.WAITLISTED,
-            waitlistOfferedAt: null,
-            waitlistOfferExpiresAt: null,
-            waitlistOfferedLodgeId: null,
-            waitlistOfferedPriceCents: null,
-          },
-        });
-        await reconcileBedAllocationsForBookingWithGlobalLockHeld({
-          bookingId,
-          db: tx,
-          previousRange: {
-            checkIn: booking.checkIn,
-            checkOut: booking.checkOut,
-          },
-        });
+        await returnOfferUnderLocks(tx, booking);
         return { success: false, error: "Capacity is no longer available. You've been returned to the waitlist." };
+      }
+
+      // A night has passed since the offer, or since the page was opened: nothing
+      // is booked, and the member is asked again. Returning commits the shorter
+      // stay, so their next confirm finds it and books it at the price shown.
+      if (stay.nightsGone) {
+        const priceCents = await repriceWaitlistCandidate(
+          tx, booking, stay, bookingLodgeId, todayAtClub, format, yearEndMonth, subscriptionLockoutMode,
+        );
+        if (priceCents === null) {
+          await returnOfferUnderLocks(tx, booking);
+          return { success: false, error: WAITLIST_NIGHTS_LEFT_UNPRICED_ERROR };
+        }
+        await reconcileBedAllocationsForBookingWithGlobalLockHeld({ bookingId, db: tx, previousRange: { checkIn: booking.checkIn, checkOut: booking.checkOut } });
+        return offerNightsChanged(stay, priceCents);
+      }
+      if (shownNightsAreStale(options.shownCheckIn, stay.checkIn)) {
+        return offerNightsChanged(stay, booking.finalPriceCents);
       }
 
       // Determine new status using the same logic as booking creation.
@@ -753,8 +805,7 @@ export async function confirmWaitlistOffer(
       const updateData: Record<string, unknown> = {
         status: newStatus,
         waitlistPosition: null,
-        waitlistOfferedAt: null,
-        waitlistOfferExpiresAt: null,
+        ...CLEARED_WAITLIST_OFFER,
         nonMemberHoldUntil: null,
       };
 
@@ -852,6 +903,8 @@ export async function confirmWaitlistOffer(
     await settleHostingCoverageAfterCommit({ bookingId });
   }
 
+  auditOfferNightsChanged(bookingId, memberId, result.nightsChanged);
+
   if (result.success) {
     logAudit({
       action: "waitlist.offer_confirmed",
@@ -944,10 +997,7 @@ export async function expireStaleOffers(format: ClubFormat): Promise<{
         where: { id: candidate.id, status: BookingStatus.WAITLIST_OFFERED },
         data: {
           status: BookingStatus.WAITLISTED,
-          waitlistOfferedAt: null,
-          waitlistOfferExpiresAt: null,
-          waitlistOfferedLodgeId: null,
-          waitlistOfferedPriceCents: null,
+          ...CLEARED_WAITLIST_OFFER,
         },
       });
       if (releasedRows.count === 0) continue;

@@ -84,6 +84,8 @@ function waitlistEntry() {
     memberId: "member-1",
     checkIn: "2026-07-01",
     checkOut: "2026-07-03",
+    firstNightLeft: "2026-07-01" as string | null,
+    requestedCheckIn: null as string | null,
     guestCount: 3,
     status: "WAITLIST_OFFERED",
     waitlistPosition: 2,
@@ -186,6 +188,31 @@ describe("Admin waitlist page", () => {
     expect(await screen.findByText(text)).toBeInTheDocument();
     if (waitlistPausedReason !== "lodge_deactivated") expect(screen.queryByText(/Offers paused/)).toBeNull();
     if (waitlistPausedReason !== "silenced") expect(screen.queryByText(/Silenced . will not/)).toBeNull();
+  });
+
+  // ALP-1269 (`INV-CAP-044`)
+  it.each([
+    [
+      "the nights left beside the nights asked for",
+      { checkIn: "2026-06-30", firstNightLeft: "2026-07-01", requestedCheckIn: "2026-06-30" },
+      [/^Nights left: .*Jul/, /^Asked for: .*Jun/, "1 night has passed. An offer covers only the nights left."],
+    ],
+    [
+      "that a finished stay will not be offered",
+      { checkIn: "2026-06-20", checkOut: "2026-06-22", firstNightLeft: null },
+      [/^Asked for: .*Jun/, "Every night of this stay has passed. It will not be offered."],
+    ],
+  ])("shows %s", async (_name, stay, texts) => {
+    openAt("");
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ entries: [{ ...waitlistEntry(), ...stay }], page: 1, pageSize: 25, total: 1 }),
+    });
+
+    render(<AdminWaitlistPage />);
+
+    await screen.findByText("Jane Doe");
+    for (const text of texts) expect(screen.getByText(text)).toBeInTheDocument();
   });
 
   it("surfaces failed waitlist offer email recovery state", async () => {

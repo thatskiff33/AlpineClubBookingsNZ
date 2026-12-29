@@ -247,6 +247,8 @@ describe("adult-supervision callers: the declared set, and the shape each passes
     // produce (the wizard's preview) or carries (the edit panel's kept rows).
     "src/components/book/member-guest-preview.tsx":
       "memberGuestConsentPreviewColumns(guest)?.consentStatus",
+    // ALP-1269: stored rows, less the guests whose nights have all passed.
+    "src/lib/waitlist-nights-left.ts": "requiresAdultSupervisionReview(stay.guests)",
   };
 
   function productionFiles(dir: string): string[] {

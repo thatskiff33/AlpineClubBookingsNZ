@@ -689,10 +689,10 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
   // but the service re-checks the RESOLVED envelope (guest nights can expand
   // it before the requested check-in, #713) so no caller can persist a past
   // stay without either the admin override or the internal inherited-stay
-  // marker. `allowPastCheckIn` is set only by callers that join an existing,
-  // already-validated stay envelope — group join (whole-stay unit, #1387) and
-  // cross-lodge waitlist confirm, which legitimately reach a past check-in
-  // once the parent stay is in progress — and is never exposed via the API.
+  // marker. `allowPastCheckIn` is set only by a caller that joins an existing,
+  // already-validated stay envelope — group join (whole-stay unit, #1387),
+  // which legitimately reaches a past check-in once the parent stay is in
+  // progress — and is never exposed via the API.
   if (checkIn < todayDateOnly && !input.allowPastCheckIn) {
     if (!allowPastDates) {
       throw new ApiError("Cannot book in the past", 400);

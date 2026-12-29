@@ -733,6 +733,8 @@ describe("list_waitlist", () => {
           memberId: "member-1",
           checkIn: "2026-07-20",
           checkOut: "2026-07-22",
+          firstNightLeft: "2026-07-20",
+          requestedCheckIn: null,
           guestCount: 1,
           guests: [{ firstName: "Ana", lastName: "Reid", ageTier: "ADULT", isMember: true }],
           status: "WAITLIST_OFFERED",

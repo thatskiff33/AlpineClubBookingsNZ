@@ -361,6 +361,10 @@ export interface AdminWaitlistEntry {
   memberId: string | null;
   checkIn: string;
   checkOut: string;
+  /** The first night an offer would cover today; null once every night has passed (`INV-CAP-044`). */
+  firstNightLeft: string | null;
+  /** The check-in asked for, once a night has passed; null for a whole stay. */
+  requestedCheckIn: string | null;
   guestCount: number;
   guests: QueueGuest[];
   status: BookingStatus;
@@ -397,6 +401,8 @@ export const ADMIN_WAITLIST_CONNECTION_SHAPE = connectionShapeFor<AdminWaitlistA
     memberId: true,
     checkIn: true,
     checkOut: true,
+    firstNightLeft: true,
+    requestedCheckIn: true,
     guestCount: true,
     guests: QUEUE_GUEST_FIELDS,
     status: true,

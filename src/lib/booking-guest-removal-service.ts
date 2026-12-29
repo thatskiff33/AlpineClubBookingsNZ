@@ -9,7 +9,7 @@ import {
 } from "@prisma/client";
 import { raiseEditRefundHandBackIfOwed } from "@/lib/edit-refund-hand-back";
 import { bookingPromoCodeLabel, bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
-import { repriceBookingPromotions } from "@/lib/booking-promotions";
+import { promoArrivalDate, repriceBookingPromotions } from "@/lib/booking-promotions";
 import {
   type SeasonRateData,
 } from "@/lib/pricing";
@@ -1189,7 +1189,7 @@ export async function recalculateBookingPromo({
     bookingId,
     redemptions,
     memberId: bookingOwner(booking).memberId,
-    bookingCheckIn: booking.checkIn,
+    bookingCheckIn: promoArrivalDate(booking),
     totalPriceCents: newTotalPriceCents,
     guests: guestNightRates,
     lodgeId:

@@ -47,6 +47,8 @@ const REVIEWED_WRITERS = [
   "src/app/api/bookings/[id]/guests/route.ts|booking|update|discountCents,finalPriceCents,promoAdjustmentCents,totalPriceCents|1",
   "src/app/api/bookings/[id]/guests/route.ts|bookingGuest|create|priceCents|1",
   "src/app/api/bookings/[id]/guests/route.ts|bookingGuestNight|create||1",
+  // ALP-1269: the waitlist writers below spread `CLEARED_WAITLIST_OFFER`, which names no money column.
+  "src/app/api/bookings/[id]/waitlist-confirm/route.ts|booking|opaquePayload||2",
   "src/app/api/lodge/guests/[date]/arrive/route.ts|bookingGuest|opaquePayload||1",
   "src/instrumentation.node.ts|booking|deleteMany||1",
   "src/lib/booking-batch-modification-service.ts|booking|update|discountCents,finalPriceCents,promoAdjustmentCents,totalPriceCents|1",
@@ -79,6 +81,7 @@ const REVIEWED_WRITERS = [
   "src/lib/booking-request.ts|bookingGuestNight|deleteMany,opaquePayload||4",
   "src/lib/booking-review-price-rebase.ts|booking|updateMany|discountCents,finalPriceCents,promoAdjustmentCents,totalPriceCents|1",
   "src/lib/cron-group-settlement-reaper.ts|booking|opaquePayload||1",
+  "src/lib/cron-waitlist.ts|booking|opaquePayload||1",
   "src/lib/group-booking.ts|booking|create|finalPriceCents,totalPriceCents|1",
   "src/lib/group-booking.ts|bookingGuest|create||1",
   "src/lib/group-booking.ts|bookingGuestNight|opaquePayload||1",
@@ -103,9 +106,13 @@ const REVIEWED_WRITERS = [
   "src/lib/school-pending-adult-resolution.ts|bookingGuestNight|updateMany|priceCents,priceSource|1",
   "src/lib/stored-night-price-repair-store.ts|bookingGuest|updateMany|priceCents|1",
   "src/lib/stored-night-price-repair-store.ts|bookingGuestNight|create,updateMany|priceCents,priceSource|2",
-  "src/lib/waitlist-nights-left.ts|booking|update|discountCents,finalPriceCents,promoAdjustmentCents,totalPriceCents|1",
-  "src/lib/waitlist-nights-left.ts|bookingGuest|update|priceCents|1",
-  "src/lib/waitlist-nights-left.ts|bookingGuestNight|deleteMany,opaquePayload||2",
+  "src/lib/waitlist-cross-lodge.ts|booking|opaquePayload||1",
+  // ALP-1269: the reprice, then the stored-price shortening of an entry offered at another lodge.
+  "src/lib/waitlist-nights-left.ts|booking|update|discountCents,finalPriceCents,promoAdjustmentCents,totalPriceCents|2",
+  "src/lib/waitlist-nights-left.ts|bookingGuest|deleteMany,update|priceCents|3",
+  "src/lib/waitlist-nights-left.ts|bookingGuestNight|deleteMany,opaquePayload||3",
+  "src/lib/waitlist-offer-revert.ts|booking|opaquePayload||1",
+  "src/lib/waitlist.ts|booking|opaquePayload||3",
 ] as const;
 
 function writerKey(writer: BookingMoneyWriterSite): string {
@@ -254,6 +261,19 @@ const REVIEWED_NON_MONEY_OPAQUE_WRITERS = new Map<
         /data:\s*\{[\s\S]*?status:\s*(?:BookingStatus\.|restoredStatus)/,
     },
   ],
+  ...([
+    ["src/app/api/bookings/[id]/waitlist-confirm/route.ts", 2],
+    ["src/lib/cron-waitlist.ts", 1],
+    ["src/lib/waitlist-cross-lodge.ts", 1],
+    ["src/lib/waitlist-offer-revert.ts", 1],
+    ["src/lib/waitlist.ts", 3],
+  ] as const).map(([file, sites]) => [
+    `${file}|booking|opaquePayload||${sites}`,
+    {
+      reason: "waitlist lifecycle claim: a status and the closed offer's cleared columns only",
+      sourceShape: /status:\s*(?:BookingStatus\.|newStatus)[^{}]*\.\.\.CLEARED_WAITLIST_OFFER/,
+    },
+  ] as const),
 ]);
 
 const DISCOVERED_WRITERS = discoveredBookingMoneyWriterSites();
@@ -740,6 +760,16 @@ describe("INV-MONEY-031 booking money writer census", { timeout: CENSUS_TIMEOUT_
         "await database.booking.update({ data: { promoAdjustmentCents: promo, discountCents: Math.max(0, -promo) + 1 } });",
       ),
     ).toEqual(["bad-discount.ts:1|discountCents"]);
+    // The discount's one home certifies the write only when imported from there
+    // and fed this write's own adjustment.
+    const discountOf = (operand: string, module = "@/lib/booking-final-price") =>
+      scanBookingMoneyWriterEqualityEscapes(
+        "helper-discount.ts",
+        `import { bookingDiscountCents } from "${module}"; await database.booking.update({ data: { promoAdjustmentCents: promo, discountCents: bookingDiscountCents({ promoAdjustmentCents: ${operand} }) } });`,
+      );
+    expect(discountOf("promo")).toEqual([]);
+    expect(discountOf("staleBooking.promoAdjustmentCents")).toEqual(["helper-discount.ts:1|discountCents"]);
+    expect(discountOf("promo", "@/lib/other")).toEqual(["helper-discount.ts:1|discountCents"]);
     expect(
       scanBookingMoneyWriterEqualityEscapes(
         "partial-discount.ts",

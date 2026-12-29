@@ -2533,7 +2533,9 @@ against the **offered** lodge, whose policy set replaces rather than merges with
 the club-wide one. Both run outside any transaction and fail closed without
 consuming the offer — the entry reverts to `WAITLISTED` under the relevant
 lodge's capacity lock and the member gets a plain sentence with code
-`MINIMUM_STAY_VIOLATION`. On the batch modify path the check runs only when the
+`MINIMUM_STAY_VIOLATION`. Once a night of the stay has passed, both count the
+nights the offer was stamped with (`INV-CAP-044`), and the offer pass asks the
+same question first. On the batch modify path the check runs only when the
 edit actually moves a night (`resolveTargetDates().datesChanged`, the resolved
 envelope after any `guestStayRanges` widening); a guest add, removal, name fix
 or credit election leaves the nights alone, cannot admit a new violation, and is

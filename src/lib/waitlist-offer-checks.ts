@@ -1,0 +1,146 @@
+/**
+ * What the offer pass and both accept paths ask about a waitlist entry whose
+ * first night may have passed (`INV-CAP-044`): which nights the minimum stay
+ * counts, and what a member is told when the nights moved under their offer.
+ * The nights themselves are `waitlistStayLeft`'s (`waitlist-nights-left.ts`).
+ */
+import { WaitlistMinimumStayBasis, type Prisma } from "@prisma/client";
+
+import { logAudit } from "@/lib/audit";
+import logger from "@/lib/logger";
+import { WAITLIST_OFFER_NIGHTS_CHANGED_CODE } from "@/lib/waitlist-confirm-recovery-contract";
+import { readWaitlistMinimumStayBasis } from "@/lib/waitlist-minimum-stay-policy";
+import type { WaitlistStayLeft } from "@/lib/waitlist-nights-left";
+
+type StayRange = Pick<WaitlistStayLeft<unknown>, "checkIn" | "checkOut" | "requestedCheckIn" | "nightsGone">;
+
+/**
+ * One offer pass's minimum-stay question. Each lodge's setting is read once, on
+ * the pass's own connection, for the lodge being offered. Answers the basis to
+ * stamp on the offer, or null when the nights left are too few to offer there. A
+ * whole stay was checked when the member joined, and the accept checks it again.
+ */
+export function minimumStayForOfferPass(tx: Prisma.TransactionClient) {
+  const settings = new Map<string, WaitlistMinimumStayBasis>();
+  return async (stay: StayRange, lodgeId: string): Promise<WaitlistMinimumStayBasis | null> => {
+    const basis = settings.get(lodgeId) ?? (await readWaitlistMinimumStayBasis(tx, lodgeId));
+    settings.set(lodgeId, basis);
+    if (basis === WaitlistMinimumStayBasis.NIGHTS_ASKED_FOR || stay.requestedCheckIn === null) {
+      return basis;
+    }
+    const { validateMinimumStay } = await import("@/lib/booking-policies");
+    const { valid } = await validateMinimumStay(stay.checkIn, stay.checkOut, lodgeId, tx);
+    return valid ? basis : null;
+  };
+}
+
+/** The member's sentence when the nights left, not a changed rule, are too few. */
+const NIGHTS_LEFT_TOO_FEW_ERROR =
+  "A night of your stay has passed, and the nights left are fewer than the lodge's " +
+  "minimum stay, so this offer can no longer be confirmed. You've been returned to the waitlist.";
+
+/**
+ * The accept's minimum-stay check (#2363), run BEFORE its transaction opens. It
+ * counts the nights the offer's own stamp says, never the live setting; an offer
+ * from before the stamp existed counts the nights asked for. Null when it passes.
+ */
+export async function offerMinimumStayRefusal(args: {
+  bookingId: string;
+  offer: { waitlistOfferMinimumStayBasis: WaitlistMinimumStayBasis | null };
+  stay: StayRange;
+  lodgeId: string;
+  /** What the member is told when it is the rule that no longer allows the stay. */
+  ruleError: string;
+  logMessage: string;
+}): Promise<{ success: false; error: string; code: "MINIMUM_STAY_VIOLATION" } | null> {
+  const { bookingId, stay, lodgeId } = args;
+  const { validateMinimumStay } = await import("@/lib/booking-policies");
+  const { aggregatePolicyExceptionViolations } = await import("@/lib/booking-policy-exceptions");
+  const countsNightsLeft =
+    args.offer.waitlistOfferMinimumStayBasis === WaitlistMinimumStayBasis.NIGHTS_LEFT;
+  const checked = await validateMinimumStay(
+    countsNightsLeft ? stay.checkIn : (stay.requestedCheckIn ?? stay.checkIn),
+    stay.checkOut,
+    lodgeId,
+  );
+  if (checked.valid) return null;
+  logger.warn(
+    {
+      bookingId,
+      offerLodgeId: lodgeId,
+      violations: aggregatePolicyExceptionViolations(checked.violations).violations.map((violation) => ({
+        policyId: violation.policyId,
+        policyVersion: violation.policyVersion,
+      })),
+    },
+    args.logMessage,
+  );
+  return {
+    success: false,
+    error: countsNightsLeft && stay.nightsGone ? NIGHTS_LEFT_TOO_FEW_ERROR : args.ruleError,
+    code: "MINIMUM_STAY_VIOLATION",
+  };
+}
+
+/** The accept's answer when no night of the stay is left. Nothing is written. */
+export const WAITLIST_STAY_FINISHED_REFUSAL = Object.freeze({
+  success: false as const,
+  error: "Every night of this stay has passed, so this offer can no longer be confirmed.",
+});
+
+/**
+ * The accept's answer when the nights are not the ones the member was looking at:
+ * the offer stands on its own deadline, nothing is booked, and they are asked
+ * again at the nights and price here. Returned, never thrown, because the
+ * transaction that shortened the stay has to commit.
+ */
+export function offerNightsChanged(
+  stay: Pick<StayRange, "checkIn" | "checkOut" | "nightsGone">,
+  priceCents: number,
+) {
+  return {
+    success: false as const,
+    error:
+      "A night has passed since this offer was shown to you. Nothing is booked yet. " +
+      "Please check the new dates and price, then confirm.",
+    code: WAITLIST_OFFER_NIGHTS_CHANGED_CODE,
+    nightsChanged: {
+      checkIn: stay.checkIn,
+      checkOut: stay.checkOut,
+      priceCents,
+      /** False when only the page was out of date, so this answer wrote nothing. */
+      shortened: stay.nightsGone,
+    },
+  };
+}
+
+/** After the accept's commit: the record of a stay it shortened without booking it. */
+export function auditOfferNightsChanged(
+  bookingId: string,
+  memberId: string,
+  changed: ReturnType<typeof offerNightsChanged>["nightsChanged"] | undefined,
+): void {
+  if (!changed?.shortened) return;
+  logAudit({
+    action: "waitlist.offer_nights_changed",
+    memberId,
+    targetId: bookingId,
+    subjectMemberId: memberId,
+    entityType: "Booking",
+    entityId: bookingId,
+    category: "booking",
+    outcome: "success",
+    summary: "Waitlist offer changed to the nights left",
+    details: "A night had passed when the member confirmed, so nothing was booked and they were asked again",
+    metadata: {
+      checkIn: changed.checkIn.toISOString(),
+      checkOut: changed.checkOut.toISOString(),
+      priceCents: changed.priceCents,
+    },
+  });
+}
+
+/** Whether the page the member confirmed from showed a different first night. */
+export function shownNightsAreStale(shownCheckIn: Date | undefined, checkIn: Date): boolean {
+  return shownCheckIn !== undefined && shownCheckIn.getTime() !== checkIn.getTime();
+}

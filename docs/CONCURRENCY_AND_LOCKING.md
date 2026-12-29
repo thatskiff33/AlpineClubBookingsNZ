@@ -286,6 +286,29 @@ cancel or an expiry revert there; (c) two creates at the same lodge storing
 before #5402 as well). Screens are right on the next read, and nothing branches
 on the number. No writer's key, order, participant or transaction changed.
 
+**Offering only the nights left changes no lock** (ALP-1269, `INV-CAP-044`). The
+offer pass, both accept paths and the officer's force-confirm shorten and reprice
+the entry inside the transactions they already ran, under the same keys in the
+same order: `lock(1)`, then the sorted lodge keys, then the promo rows the
+reprice already locked. The club's time zone is read before the transaction
+(`INV-LOCK-004`) and the day is worked out after `lock(1)` is held, because a
+writer can wait for that key across midnight. The pass drops the nights that have
+passed from the freed range before it reads which lodges to lock, so the lock
+query and the candidate read still use one `waitlistCandidateWhere`. It reads
+each lodge's `WaitlistMinimumStayPolicy` and, for a shortened stay, the
+minimum-stay policies through its own `tx`.
+
+An accept that finds a night has passed writes the shorter stay, books nothing
+and RETURNS its answer, so the transaction commits. Its minimum-stay check runs
+before the transaction, on an unlocked read, as before; the locked read then
+compares the dates and the stamp with that read (`sameOfferTerms`) and answers
+`CONFIRM_RETRY` when another accept or a new offer has moved them. The
+cross-lodge accept books in a second transaction. If the club's day moves on
+between the two, it runs its first phase again rather than creating a past stay.
+Force-confirm reprices only after every check that can refuse, because a returned
+refusal commits what came before it. No key, tier, order, guarded claim or budget
+changed. Raced in `waitlist-nights-left.realdb.test.ts`.
+
 **The re-offer after a lapsed offer changes no lock** (#5410, `INV-CAP-042`).
 `expireStaleOffers` still reverts every stale offer in one `lock(1)` transaction
 under each offer's own lodge key, then, after that commit, runs the offer pass
@@ -2053,10 +2076,12 @@ second key during import DML.
 
 `validateMinimumStay` (`booking-policies.ts`) takes an optional trailing `db`
 that defaults to the module-level Prisma client. The rule is one line: **a
-caller already inside `prisma.$transaction` MUST pass its own `tx`.** Two
+caller already inside `prisma.$transaction` MUST pass its own `tx`.** Three
 callers are in that position — `modifyBookingBatch`
-(`booking-batch-modification-service.ts`) and `modifyBookingDates`
-(`booking-date-modification-service.ts`) — and both run the check while holding
+(`booking-batch-modification-service.ts`), `modifyBookingDates`
+(`booking-date-modification-service.ts`) and the waitlist offer pass
+(`minimumStayForOfferPass`, `waitlist-offer-checks.ts`, for a stay a night has
+passed on) — and all run the check while holding
 `pg_advisory_xact_lock(1)` **and** the per-lodge capacity lock. Reading through
 the module client there checks out a **second pool connection underneath both
 locks**, which is the pool-starvation shape the ordering rule at the top of

@@ -180,6 +180,7 @@ describe("restartWaitlistOfferWindow (D2)", () => {
         waitlistOfferExpiresAt: null,
         waitlistOfferedLodgeId: null,
         waitlistOfferedPriceCents: null,
+        waitlistOfferMinimumStayBasis: null,
       },
     });
     expect(reconcileBeds).toHaveBeenCalledWith(expect.objectContaining({ bookingId: "booking1", db: tx }));

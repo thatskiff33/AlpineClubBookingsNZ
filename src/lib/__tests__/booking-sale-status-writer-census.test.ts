@@ -42,6 +42,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { RELEASE_ADMIN_CAPACITY_HOLD_UPDATE, RELEASE_WHOLE_LODGE_HOLD_UPDATE } from "@/lib/booking-status";
 import { compareOrdinal } from "@/lib/ordinal-order";
+import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
 import { callsInOwnBody, delegateCallsInOwnBody, enclosingFunction } from "./support/function-scope";
 import { productionSourceFiles } from "./support/prisma-delegate-read-scan";
 import { type SingleFileProgram, singleFileProgram } from "./support/single-file-program";
@@ -97,6 +98,8 @@ const REVIEWED: Record<string, Classification> = {
   "src/app/api/admin/bookings/[id]/force-confirm/route.ts|computed:nextStatus{AWAITING_REVIEW,PAID,PAYMENT_PENDING}|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "PAID only for a $0 booking, which confirms (#4738); otherwise AWAITING_REVIEW or PAYMENT_PENDING" },
   "src/app/api/bookings/[id]/guests/route.ts|computed:holdAdjustedStatus{?,PAYMENT_PENDING}|1": { kind: "NO_SALE_STATUS", why: "unchanged, or PENDING to PAYMENT_PENDING" },
   "src/lib/booking-create.ts|computed:effectiveStatus{?,AWAITING_REVIEW,CONFIRMED,PAYMENT_PENDING,PENDING}|1": { kind: "NO_SALE_STATUS", why: "AWAITING_REVIEW or the requested PENDING, PAYMENT_PENDING or CONFIRMED" },
+  "src/lib/waitlist-nights-left.ts|spread:shortenedStayColumns(candidate, stay){?}|1": { kind: "NO_SALE_STATUS", why: "the nights left of a waitlist entry (ALP-1269): its dates and review columns, never its status" },
+  "src/lib/waitlist-nights-left.ts|spread:shortenedStayColumns(entry, stay){?}|1": { kind: "NO_SALE_STATUS", why: "the same columns, for an entry offered at another lodge" },
   "src/lib/payment-reconciliation.ts|computed:restoredStatus{?,PAYMENT_PENDING}|1": { kind: "NO_SALE_STATUS", why: "a mark-paid reversal restores the unpaid status" },
 };
 
@@ -153,6 +156,7 @@ function paymentRowCallsInOwnBody(scope: ts.Node, call: string): number {
 
 /** Spreads of an imported constant, checked here to hold no `status` at all. */
 const STATUS_FREE_CONSTANTS: Record<string, object> = {
+  CLEARED_WAITLIST_OFFER,
   RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
   RELEASE_WHOLE_LODGE_HOLD_UPDATE,
 };

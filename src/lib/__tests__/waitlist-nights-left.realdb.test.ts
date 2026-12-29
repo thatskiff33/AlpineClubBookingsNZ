@@ -1,0 +1,685 @@
+/**
+ * ALP-1269 (`INV-CAP-044`, `INV-CAP-012`): once a night of a waitlisted stay has
+ * passed, the offer, the price, the accept and an officer's confirm by hand cover
+ * only the nights left, and the lodge's setting says whether the minimum stay
+ * counts them. Against real PostgreSQL, because what matters is what COMMITS: the
+ * shorter stay is stored by a transaction that books nothing.
+ *
+ * Every night is $50.00 at both lodges and Sam asks for 1 to 4 September 2026.
+ * New Zealand is UTC+12 until 27 September 2026, so `2026-09-01T12:00Z` is
+ * midnight at the start of 2 September at the club.
+ *
+ * `expireStaleOffers` works across the whole database, so nothing here asserts
+ * its counts. The club-wide `WaitlistMinimumStayPolicy` row is put back after.
+ */
+import { NextRequest } from "next/server";
+import type { PrismaClient, WaitlistMinimumStayBasis } from "@prisma/client";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+
+vi.mock("@/lib/email", async (importOriginal) => {
+  // No mail leaves a test; every sender resolves as if sent.
+  const actual = (await importOriginal()) as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.entries(actual).map(([name, value]) => [
+      name,
+      name.startsWith("send") && typeof value === "function" ? vi.fn().mockResolvedValue(undefined) : value,
+    ]),
+  );
+});
+// A full factory: the real module imports next-auth, which plain Node cannot load.
+vi.mock("@/lib/session-guards", () => ({
+  requireAdmin: vi.fn(async () => ({ ok: true, session: { user: { id: "alp1269adminm" } } })),
+}));
+
+const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
+const URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
+const PREFIX = "alp1269";
+const LODGE_A = `${PREFIX}lodgea`;
+const LODGE_B = `${PREFIX}lodgeb`;
+const SAM = `${PREFIX}sam`;
+const PAT = `${PREFIX}pat`;
+const NIGHT_CENTS = 5000;
+
+let prisma: PrismaClient;
+let waitlist: typeof import("@/lib/waitlist");
+let email: typeof import("@/lib/email");
+let cancelBooking: (typeof import("@/lib/booking-cancel"))["cancelBooking"];
+let forceConfirmRoute: (typeof import("@/app/api/admin/bookings/[id]/force-confirm/route"))["POST"];
+let clubSetting: { basis: WaitlistMinimumStayBasis | null } | null = null;
+
+const day = (date: string) => new Date(`${date}T00:00:00.000Z`);
+const at = (instant: string) => vi.setSystemTime(new Date(instant));
+const FIRST_AFTERNOON = "2026-09-01T02:00:00Z";
+const SECOND_MORNING = "2026-09-01T22:00:00Z";
+const THIRD_MORNING = "2026-09-02T21:00:00Z";
+const FOURTH_MORNING = "2026-09-03T22:00:00Z";
+
+function nightsOf(checkIn: string, checkOut: string): Date[] {
+  const nights: Date[] = [];
+  for (let night = day(checkIn); night < day(checkOut); night = new Date(night.getTime() + 86_400_000)) nights.push(night);
+  return nights;
+}
+
+function guestRow(checkIn: string, checkOut: string, over: { ageTier?: "ADULT" | "CHILD"; unpriced?: boolean } = {}) {
+  const nights = nightsOf(checkIn, checkOut);
+  return {
+    firstName: "Guest",
+    lastName: "Test",
+    ageTier: over.ageTier ?? ("ADULT" as const),
+    isMember: false,
+    stayStart: day(checkIn),
+    stayEnd: day(checkOut),
+    priceCents: NIGHT_CENTS * nights.length,
+    nights: {
+      create: nights.map((stayDate) => ({
+        stayDate,
+        priceCents: over.unpriced ? null : NIGHT_CENTS,
+        priceSource: over.unpriced ? ("UNKNOWN" as const) : ("SOLD" as const),
+      })),
+    },
+  };
+}
+
+async function booking(
+  id: string,
+  over: {
+    checkIn?: string;
+    checkOut?: string;
+    status?: "WAITLISTED" | "WAITLIST_OFFERED" | "PAID";
+    lodgeId?: string;
+    alternate?: string;
+    minute?: number;
+    guests?: Array<ReturnType<typeof guestRow>>;
+  } = {},
+) {
+  const checkIn = over.checkIn ?? "2026-09-01";
+  const checkOut = over.checkOut ?? "2026-09-04";
+  const guests = over.guests ?? [guestRow(checkIn, checkOut)];
+  const total = guests.reduce((sum, guest) => sum + guest.priceCents, 0);
+  await prisma.member.upsert({
+    where: { id: `${id}m` },
+    create: { id: `${id}m`, email: `${id}@example.invalid`, passwordHash: "x", firstName: id, lastName: "Test", ageTier: "ADULT" },
+    update: {},
+  });
+  await prisma.booking.create({
+    data: {
+      id,
+      memberId: `${id}m`,
+      lodgeId: over.lodgeId ?? LODGE_A,
+      checkIn: day(checkIn),
+      checkOut: day(checkOut),
+      status: over.status ?? "WAITLISTED",
+      createdAt: new Date(Date.UTC(2026, 6, 1, 0, over.minute ?? 1)),
+      totalPriceCents: total,
+      finalPriceCents: total,
+      guests: { create: guests },
+      waitlistAlternateLodges: over.alternate ? { create: [{ lodgeId: over.alternate }] } : undefined,
+    },
+  });
+}
+
+/** What the database holds, in the words a failure should read. */
+async function stored(id: string) {
+  const row = await prisma.booking.findUniqueOrThrow({
+    where: { id },
+    include: { guests: { include: { nights: { orderBy: { stayDate: "asc" } } } } },
+  });
+  const date = (value: Date | null) => value && value.toISOString().slice(0, 10);
+  return {
+    status: row.status,
+    stay: `${date(row.checkIn)} to ${date(row.checkOut)}`,
+    askedFrom: date(row.waitlistRequestedCheckIn),
+    finalPriceCents: row.finalPriceCents,
+    nights: row.guests.map((guest) => guest.nights.map((night) => date(night.stayDate)!.slice(8)).join(",")).sort(),
+    nightCents: row.guests.flatMap((guest) => guest.nights).reduce((sum, night) => sum + (night.priceCents ?? 0), 0),
+  };
+}
+const row = (id: string) => prisma.booking.findUniqueOrThrow({ where: { id } });
+
+const SHORTENED = {
+  stay: "2026-09-02 to 2026-09-04",
+  askedFrom: "2026-09-01",
+  finalPriceCents: 10000,
+  nights: ["02,03"],
+  nightCents: 10000,
+};
+const WHOLE = {
+  stay: "2026-09-01 to 2026-09-04",
+  askedFrom: null,
+  finalPriceCents: 15000,
+  nights: ["01,02,03"],
+  nightCents: 15000,
+};
+
+const setCapacity = (lodgeId: string, capacity: number) =>
+  prisma.lodgeSettings.upsert({ where: { id: lodgeId }, create: { id: lodgeId, lodgeId, capacity }, update: { capacity } });
+
+/** A bed frees for the nights given; the passed ones are the pass's to drop. */
+const pass = (lodgeId = LODGE_A, checkIn = "2026-09-01") =>
+  waitlist.processWaitlistForDates({ checkIn: day(checkIn), checkOut: day("2026-09-04"), lodgeId }, CLUB_FORMAT_TEST);
+const accept = (shownCheckIn?: string, id = SAM) =>
+  waitlist.confirmWaitlistOffer(id, `${id}m`, CLUB_FORMAT_TEST, shownCheckIn ? { shownCheckIn: day(shownCheckIn) } : {});
+
+async function byHand(id = SAM, body: object = {}) {
+  const response = await forceConfirmRoute(
+    new NextRequest(`http://localhost/api/admin/bookings/${id}/force-confirm`, { method: "POST", body: JSON.stringify(body) }),
+    { params: Promise.resolve({ id }) },
+  );
+  return { httpStatus: response.status, body: await response.json() };
+}
+
+const threeNightMinimum = (lodgeId: string) =>
+  prisma.minimumStayPolicy.create({
+    data: {
+      id: `${lodgeId}min`,
+      name: "Three nights",
+      startDate: day("2026-08-01"),
+      endDate: day("2026-09-30"),
+      triggerDays: [0, 1, 2, 3, 4, 5, 6],
+      minimumNights: 3,
+      active: true,
+      lodgeId,
+    },
+  });
+
+/** `null` lodge is the club's row; an `undefined` basis removes the row. */
+async function minimumStayCounts(lodgeId: string | null, basis: WaitlistMinimumStayBasis | null | undefined) {
+  const scopeKey = lodgeId ?? "club-wide";
+  await prisma.waitlistMinimumStayPolicy.deleteMany({ where: { scopeKey } });
+  if (basis !== undefined) await prisma.waitlistMinimumStayPolicy.create({ data: { lodgeId, scopeKey, basis } });
+}
+
+async function usePromo(id: string, promo: object, adjustmentCents: number) {
+  const code = await prisma.promoCode.create({
+    data: { id: `${PREFIX}promo`, code: "ALP1269", type: "PERCENTAGE", percentOff: 50, ...promo },
+  });
+  await prisma.promoRedemption.create({
+    data: { promoCodeId: code.id, bookingId: id, memberId: `${id}m`, discountCents: -adjustmentCents, priceAdjustmentCents: adjustmentCents },
+  });
+  const { totalPriceCents } = await row(id);
+  await prisma.booking.update({
+    where: { id },
+    data: { discountCents: -adjustmentCents, promoAdjustmentCents: adjustmentCents, finalPriceCents: totalPriceCents + adjustmentCents },
+  });
+}
+
+async function clean() {
+  const mine = { startsWith: PREFIX };
+  const ids = { in: (await prisma.booking.findMany({ where: { memberId: mine }, select: { id: true } })).map((b) => b.id) };
+  await prisma.auditLog.deleteMany({ where: { targetId: ids } });
+  await prisma.owedNotice.deleteMany({ where: { subjectId: ids } });
+  await prisma.bookingEvent.deleteMany({ where: { bookingId: ids } });
+  await prisma.promoRedemption.deleteMany({ where: { bookingId: ids } });
+  await prisma.promoCode.deleteMany({ where: { id: mine } });
+  await prisma.bookingGuest.deleteMany({ where: { bookingId: ids } });
+  await prisma.bookingWaitlistAlternateLodge.deleteMany({ where: { bookingId: ids } });
+  await prisma.payment.deleteMany({ where: { bookingId: ids } });
+  await prisma.booking.deleteMany({ where: { id: ids } });
+  await prisma.minimumStayPolicy.deleteMany({ where: { lodgeId: mine } });
+  await prisma.waitlistMinimumStayPolicy.deleteMany({ where: { OR: [{ lodgeId: mine }, { lodgeId: null }] } });
+}
+
+(RUN ? describe : describe.skip)("a waitlisted stay with nights that have passed (real PostgreSQL)", () => {
+  beforeAll(async () => {
+    assertSafeRaceDbUrl(URL, "waitlist-nights-left.realdb.test.ts");
+    process.env.DATABASE_URL = URL;
+    ({ prisma } = await import("@/lib/prisma"));
+    waitlist = await import("@/lib/waitlist");
+    email = await import("@/lib/email");
+    ({ cancelBooking } = await import("@/lib/booking-cancel"));
+    ({ POST: forceConfirmRoute } = await import("@/app/api/admin/bookings/[id]/force-confirm/route"));
+    clubSetting = await prisma.waitlistMinimumStayPolicy.findFirst({ where: { lodgeId: null }, select: { basis: true } });
+    await clean();
+    const nonMember = await prisma.membershipType.findUniqueOrThrow({ where: { key: "NON_MEMBER" } });
+    for (const id of [LODGE_A, LODGE_B]) {
+      await prisma.lodge.upsert({ where: { id }, create: { id, name: id, slug: id, active: true }, update: { active: true } });
+      await prisma.season.deleteMany({ where: { lodgeId: id } });
+      await prisma.season.create({
+        data: {
+          id: `${id}season`, name: "Winter", type: "WINTER", active: true, lodgeId: id,
+          startDate: day("2026-08-01"), endDate: day("2026-09-30"),
+          membershipTypeRates: {
+            create: [
+              { membershipTypeId: nonMember.id, ageTier: "ADULT", pricePerNightCents: NIGHT_CENTS },
+              { membershipTypeId: nonMember.id, ageTier: null, pricePerNightCents: NIGHT_CENTS },
+            ],
+          },
+        },
+      });
+    }
+    await prisma.member.upsert({
+      where: { id: "alp1269adminm" },
+      create: { id: "alp1269adminm", email: "alp1269admin@example.invalid", passwordHash: "x", firstName: "Olive", lastName: "Officer", ageTier: "ADULT" },
+      update: {},
+    });
+  }, 120_000);
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    await clean();
+    await prisma.season.updateMany({ where: { lodgeId: LODGE_A }, data: { active: true } });
+    await setCapacity(LODGE_A, 1);
+    await setCapacity(LODGE_B, 0);
+  });
+
+  afterAll(async () => {
+    if (!prisma) return;
+    await clean();
+    if (clubSetting) await prisma.waitlistMinimumStayPolicy.create({ data: { scopeKey: "club-wide", basis: clubSetting.basis } });
+    for (const id of [LODGE_A, LODGE_B]) await setCapacity(id, 0);
+    await prisma.$disconnect();
+  });
+
+  describe("the offer", () => {
+    it("offers Sam the two nights left, at $100.00, and keeps the check-in asked for", async () => {
+      at(SECOND_MORNING);
+      await booking(SAM);
+      expect(await pass()).toEqual({ offeredBookingId: SAM });
+      expect(await stored(SAM)).toEqual({ status: "WAITLIST_OFFERED", ...SHORTENED });
+      expect((await row(SAM)).waitlistOfferMinimumStayBasis).toBe("NIGHTS_ASKED_FOR");
+      const sent = vi.mocked(email.sendWaitlistOfferEmail).mock.calls[0]!;
+      expect(sent).toContainEqual(day("2026-09-02"));
+      expect(sent).toContain(10000);
+      expect(sent.at(-1)).toEqual(day("2026-09-01"));
+
+      expect(await accept("2026-09-02")).toMatchObject({ success: true, newStatus: "PAYMENT_PENDING" });
+      expect(await stored(SAM)).toEqual({ status: "PAYMENT_PENDING", ...SHORTENED });
+      expect((await row(SAM)).waitlistOfferMinimumStayBasis).toBeNull();
+    });
+
+    it("keeps Sam ahead of Pat when the night that has passed was full", async () => {
+      at(SECOND_MORNING);
+      await booking(SAM);
+      await booking(PAT, { checkIn: "2026-09-02", minute: 5 });
+      await booking(`${PREFIX}full`, { checkOut: "2026-09-02", status: "PAID" });
+      await pass();
+      expect((await stored(SAM)).status).toBe("WAITLIST_OFFERED");
+      expect((await stored(PAT)).status).toBe("WAITLISTED");
+    });
+
+    it("offers nothing when the only night freed has passed", async () => {
+      at(SECOND_MORNING);
+      await booking(SAM);
+      const freed = { checkIn: day("2026-09-01"), checkOut: day("2026-09-02"), lodgeId: LODGE_A };
+      expect(await waitlist.processWaitlistForDates(freed, CLUB_FORMAT_TEST)).toEqual({ offeredBookingId: null });
+      expect(await stored(SAM)).toEqual({ status: "WAITLISTED", ...WHOLE });
+    });
+
+    it("offers nothing when every freed night has passed, and nothing to a finished stay", async () => {
+      at(FOURTH_MORNING);
+      await booking(SAM);
+      expect(await pass()).toEqual({ offeredBookingId: null });
+      await waitlist.processWaitlistForDates({ checkIn: day("2026-09-01"), checkOut: day("2026-09-09"), lodgeId: LODGE_A }, CLUB_FORMAT_TEST);
+      expect(await stored(SAM)).toEqual({ status: "WAITLISTED", ...WHOLE });
+    });
+
+    it("takes off a guest whose only night has passed", async () => {
+      at(SECOND_MORNING);
+      await booking(SAM, { guests: [guestRow("2026-09-01", "2026-09-04"), guestRow("2026-09-01", "2026-09-02")] });
+      await pass();
+      expect(await stored(SAM)).toEqual({ status: "WAITLIST_OFFERED", ...SHORTENED });
+    });
+
+    it("flags a party the passed night left without an adult for review", async () => {
+      at(SECOND_MORNING);
+      await booking(SAM, {
+        guests: [guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" }), guestRow("2026-09-01", "2026-09-02")],
+      });
+      await prisma.membershipTypeSeasonRate.createMany({
+        data: [{ seasonId: `${LODGE_A}season`, membershipTypeId: (await prisma.membershipType.findUniqueOrThrow({ where: { key: "NON_MEMBER" } })).id, ageTier: "CHILD", pricePerNightCents: NIGHT_CENTS }],
+        skipDuplicates: true,
+      });
+      await pass();
+      expect(await row(SAM)).toMatchObject({ requiresAdminReview: true, adminReviewStatus: "PENDING" });
+    });
+
+    it("tries the next person when the nights left cannot be priced, and leaves Sam's rows alone", async () => {
+      at(SECOND_MORNING);
+      await booking(SAM, { guests: [guestRow("2026-09-01", "2026-09-04", { unpriced: true })] });
+      await booking(PAT, { checkIn: "2026-09-02", minute: 5 });
+      expect(await pass()).toEqual({ offeredBookingId: PAT });
+      expect(await stored(SAM)).toMatchObject({ status: "WAITLISTED", stay: WHOLE.stay, nights: WHOLE.nights, finalPriceCents: 15000 });
+    });
+
+    it("still offers a whole stay at its stored price when that cannot be priced", async () => {
+      at(FIRST_AFTERNOON);
+      await booking(SAM, { guests: [guestRow("2026-09-01", "2026-09-04", { unpriced: true })] });
+      expect(await pass()).toEqual({ offeredBookingId: SAM });
+      expect(await stored(SAM)).toMatchObject({ stay: WHOLE.stay, finalPriceCents: 15000 });
+    });
+  });
+
+  describe("promo codes", () => {
+    /** For arrivals up to 1 September: the end of the window is exclusive. */
+    const FIRST_ONLY = { bookingStartUntil: day("2026-09-02") };
+
+    it("caps the discount on the nights left only", async () => {
+      at(SECOND_MORNING);
+      await booking(SAM);
+      await usePromo(SAM, { maxNightlyValueCents: 1000 }, -3000);
+      await pass();
+      expect(await stored(SAM)).toEqual({ status: "WAITLIST_OFFERED", ...SHORTENED, finalPriceCents: 8000 });
+    });
+
+    it.each(["NIGHTS_ASKED_FOR", "NIGHTS_LEFT"] as const)(
+      "judges a code limited to arrival dates on the check-in asked for, with %s",
+      async (basis) => {
+        at(SECOND_MORNING);
+        await minimumStayCounts(null, basis);
+        await booking(SAM);
+        await usePromo(SAM, FIRST_ONLY, -7500);
+        await pass();
+        expect(await stored(SAM)).toEqual({ status: "WAITLIST_OFFERED", ...SHORTENED, finalPriceCents: 5000 });
+        // And again a day later, when the stored check-in is already the second.
+        at(THIRD_MORNING);
+        expect(await accept("2026-09-02")).toMatchObject({ code: "OFFER_NIGHTS_CHANGED", nightsChanged: { priceCents: 2500 } });
+      },
+    );
+
+    it.each(["NIGHTS_ASKED_FOR", "NIGHTS_LEFT"] as const)("keeps that code when confirmed by hand, with %s", async (basis) => {
+      at(SECOND_MORNING);
+      await minimumStayCounts(LODGE_A, basis);
+      await booking(SAM);
+      await usePromo(SAM, FIRST_ONLY, -7500);
+      expect((await byHand()).httpStatus).toBe(200);
+      expect(await stored(SAM)).toEqual({ status: "PAYMENT_PENDING", ...SHORTENED, finalPriceCents: 5000 });
+    });
+  });
+
+  describe("the accept", () => {
+    it("books nothing when a night has passed since the offer, keeps it, then books the nights left", async () => {
+      at(FIRST_AFTERNOON);
+      await booking(SAM);
+      await pass();
+      const offer = await row(SAM);
+      expect(await stored(SAM)).toEqual({ status: "WAITLIST_OFFERED", ...WHOLE });
+
+      at(SECOND_MORNING);
+      expect(await accept("2026-09-01")).toEqual({
+        success: false,
+        error: expect.stringContaining("Nothing is booked yet"),
+        code: "OFFER_NIGHTS_CHANGED",
+        nightsChanged: { checkIn: day("2026-09-02"), checkOut: day("2026-09-04"), priceCents: 10000, shortened: true },
+      });
+      expect(await stored(SAM)).toEqual({ status: "WAITLIST_OFFERED", ...SHORTENED });
+      const kept = await row(SAM);
+      expect(kept.waitlistOfferExpiresAt).toEqual(offer.waitlistOfferExpiresAt);
+      expect(kept.waitlistOfferMinimumStayBasis).toBe(offer.waitlistOfferMinimumStayBasis);
+
+      expect(await accept("2026-09-02")).toMatchObject({ success: true, newStatus: "PAYMENT_PENDING" });
+      expect(await stored(SAM)).toEqual({ status: "PAYMENT_PENDING", ...SHORTENED });
+    });
+
+    it("asks again on the third, for one night at $50.00", async () => {
+      at(SECOND_MORNING);
+      await booking(SAM);
+      await pass();
+      at(THIRD_MORNING);
+      expect(await accept("2026-09-02")).toMatchObject({
+        code: "OFFER_NIGHTS_CHANGED",
+        nightsChanged: { checkIn: day("2026-09-03"), priceCents: 5000 },
+      });
+      expect(await accept("2026-09-03")).toMatchObject({ success: true });
+      expect(await stored(SAM)).toEqual({
+        status: "PAYMENT_PENDING", stay: "2026-09-03 to 2026-09-04", askedFrom: "2026-09-01",
+        finalPriceCents: 5000, nights: ["03"], nightCents: 5000,
+      });
+    });
+
+    it("books the whole stay at 11.59pm and asks again at midnight", async () => {
+      at(FIRST_AFTERNOON);
+      await booking(SAM);
+      await pass();
+      at("2026-09-01T11:59:00Z");
+      expect(await accept("2026-09-01")).toMatchObject({ success: true });
+      expect(await stored(SAM)).toEqual({ status: "PAYMENT_PENDING", ...WHOLE });
+
+      await clean();
+      at(FIRST_AFTERNOON);
+      await booking(SAM);
+      await pass();
+      at("2026-09-01T12:00:00Z");
+      expect(await accept("2026-09-01")).toMatchObject({ code: "OFFER_NIGHTS_CHANGED" });
+    });
+
+    it("asks a stale page again without writing, and a caller that names no night is not held up", async () => {
+      at(SECOND_MORNING);
+      await booking(SAM);
+      await pass();
+      const before = await row(SAM);
+      expect(await accept("2026-09-01")).toMatchObject({
+        code: "OFFER_NIGHTS_CHANGED",
+        nightsChanged: { checkIn: day("2026-09-02"), priceCents: 10000, shortened: false },
+      });
+      expect(await row(SAM)).toEqual(before);
+      expect(await accept()).toMatchObject({ success: true });
+    });
+
+    it("refuses once no night is left, and leaves the offer", async () => {
+      at(THIRD_MORNING);
+      await booking(SAM);
+      await pass();
+      at("2026-09-03T12:30:00Z");
+      expect(await accept("2026-09-03")).toMatchObject({ success: false, error: expect.stringContaining("Every night") });
+      expect((await stored(SAM)).status).toBe("WAITLIST_OFFERED");
+    });
+
+    it("books once when two accepts arrive together", async () => {
+      at(SECOND_MORNING);
+      await booking(SAM);
+      await pass();
+      const answers = await Promise.all([accept("2026-09-02"), accept("2026-09-02")]);
+      expect(answers.filter((answer) => answer.success)).toHaveLength(1);
+      expect(await stored(SAM)).toEqual({ status: "PAYMENT_PENDING", ...SHORTENED });
+    });
+
+    it("shortens once when two accepts arrive together after midnight", async () => {
+      at(FIRST_AFTERNOON);
+      await booking(SAM);
+      await pass();
+      at(SECOND_MORNING);
+      const answers = await Promise.all([accept("2026-09-01"), accept("2026-09-01")]);
+      expect(answers.some((answer) => answer.success)).toBe(false);
+      expect(answers.map((answer) => answer.code)).toContain("OFFER_NIGHTS_CHANGED");
+      expect(await stored(SAM)).toEqual({ status: "WAITLIST_OFFERED", ...SHORTENED });
+    });
+
+    it("leaves one outcome when it races a cancel", async () => {
+      at(SECOND_MORNING);
+      await booking(SAM);
+      await pass();
+      const [accepted, cancelled] = await Promise.all([
+        accept("2026-09-02"),
+        cancelBooking(SAM, `${SAM}m`, "MEMBER", "127.0.0.1", CLUB_FORMAT_TEST),
+      ]);
+      const { status } = await stored(SAM);
+      if (cancelled.status === 200) expect(status).toBe("CANCELLED");
+      else expect(accepted.success && status).toBe("PAYMENT_PENDING");
+    });
+
+    it("cannot book an offer that lapses beside it, and the lapse clears what the offer stamped", async () => {
+      at(FIRST_AFTERNOON);
+      await booking(SAM);
+      await pass();
+      at("2026-09-03T03:00:00Z");
+      await setCapacity(LODGE_A, 0);
+      const [accepted] = await Promise.all([accept("2026-09-01"), waitlist.expireStaleOffers(CLUB_FORMAT_TEST)]);
+      expect(accepted.success).toBe(false);
+      expect(await stored(SAM)).toMatchObject({ status: "WAITLISTED", stay: WHOLE.stay });
+      expect(await row(SAM)).toMatchObject({ waitlistOfferMinimumStayBasis: null, waitlistOfferedAt: null });
+    });
+  });
+
+  describe("an offer at another lodge", () => {
+    beforeEach(async () => {
+      await setCapacity(LODGE_A, 0);
+      await setCapacity(LODGE_B, 1);
+      await booking(SAM, { alternate: LODGE_B });
+    });
+
+    it("quotes the nights left there, and the entry keeps the stored prices of the nights that remain", async () => {
+      at(SECOND_MORNING);
+      await prisma.membershipTypeSeasonRate.updateMany({ where: { seasonId: `${LODGE_A}season` }, data: { pricePerNightCents: 9900 } });
+      try {
+        await pass(LODGE_B);
+        expect(await stored(SAM)).toEqual({ status: "WAITLIST_OFFERED", ...SHORTENED });
+        expect((await row(SAM)).waitlistOfferedPriceCents).toBe(10000);
+      } finally {
+        await prisma.membershipTypeSeasonRate.updateMany({ where: { seasonId: `${LODGE_A}season` }, data: { pricePerNightCents: NIGHT_CENTS } });
+      }
+      const answer = await accept("2026-09-02");
+      expect(answer).toMatchObject({ success: true });
+      expect(await stored(answer.newBookingId!)).toMatchObject({
+        stay: "2026-09-02 to 2026-09-04", finalPriceCents: 10000, nights: ["02,03"],
+      });
+    });
+
+    it("asks again when a night passes, then books the nights left there", async () => {
+      at(SECOND_MORNING);
+      await pass(LODGE_B);
+      at(THIRD_MORNING);
+      expect(await accept("2026-09-02")).toMatchObject({
+        success: false,
+        code: "OFFER_NIGHTS_CHANGED",
+        nightsChanged: { checkIn: day("2026-09-03"), priceCents: 5000, shortened: true },
+      });
+      expect(await stored(SAM)).toMatchObject({ status: "WAITLIST_OFFERED", stay: "2026-09-03 to 2026-09-04", finalPriceCents: 5000 });
+      expect((await row(SAM)).waitlistOfferedPriceCents).toBe(5000);
+      const answer = await accept("2026-09-03");
+      expect(await stored(answer.newBookingId!)).toMatchObject({ stay: "2026-09-03 to 2026-09-04", finalPriceCents: 5000 });
+    });
+
+    it("asks a caller that names no night again there too", async () => {
+      at(SECOND_MORNING);
+      await pass(LODGE_B);
+      at(THIRD_MORNING);
+      expect(await accept()).toMatchObject({ code: "OFFER_NIGHTS_CHANGED", nightsChanged: { priceCents: 5000 } });
+      expect((await stored(SAM)).status).toBe("WAITLIST_OFFERED");
+      expect(await accept()).toMatchObject({ success: true });
+    });
+
+    it("skips an entry with a night whose stored price is not known", async () => {
+      at(SECOND_MORNING);
+      await prisma.bookingGuestNight.updateMany({
+        where: { bookingGuest: { bookingId: SAM }, stayDate: day("2026-09-03") },
+        data: { priceCents: null, priceSource: "UNKNOWN" },
+      });
+      expect(await pass(LODGE_B)).toEqual({ offeredBookingId: null });
+      expect(await stored(SAM)).toMatchObject({ status: "WAITLISTED", stay: WHOLE.stay, nights: WHOLE.nights });
+    });
+
+    it("uses that lodge's setting and rule, not the home lodge's", async () => {
+      at(SECOND_MORNING);
+      await threeNightMinimum(LODGE_B);
+      await minimumStayCounts(LODGE_A, "NIGHTS_ASKED_FOR");
+      await minimumStayCounts(LODGE_B, "NIGHTS_LEFT");
+      expect(await pass(LODGE_B)).toEqual({ offeredBookingId: null });
+
+      await minimumStayCounts(LODGE_A, "NIGHTS_LEFT");
+      await minimumStayCounts(LODGE_B, "NIGHTS_ASKED_FOR");
+      expect(await pass(LODGE_B)).toEqual({ offeredBookingId: SAM });
+      expect((await row(SAM)).waitlistOfferMinimumStayBasis).toBe("NIGHTS_ASKED_FOR");
+      expect(await accept("2026-09-02")).toMatchObject({ success: true });
+    });
+  });
+
+  describe("the setting, under a three-night minimum", () => {
+    beforeEach(async () => {
+      at(SECOND_MORNING);
+      await threeNightMinimum(LODGE_A);
+      await booking(SAM);
+      await booking(PAT, { checkIn: "2026-09-02", minute: 5 });
+    });
+
+    it.each([
+      { club: undefined, lodge: undefined, counts: "NIGHTS_ASKED_FOR" },
+      { club: "NIGHTS_ASKED_FOR", lodge: undefined, counts: "NIGHTS_ASKED_FOR" },
+      { club: "NIGHTS_LEFT", lodge: undefined, counts: "NIGHTS_LEFT" },
+      { club: "NIGHTS_LEFT", lodge: "NIGHTS_ASKED_FOR", counts: "NIGHTS_ASKED_FOR" },
+      { club: "NIGHTS_ASKED_FOR", lodge: "NIGHTS_LEFT", counts: "NIGHTS_LEFT" },
+      { club: "NIGHTS_LEFT", lodge: null, counts: "NIGHTS_LEFT" },
+    ] as const)("club $club, lodge $lodge counts $counts", async ({ club, lodge, counts }) => {
+      await minimumStayCounts(null, club);
+      await minimumStayCounts(LODGE_A, lodge);
+      // Pat asked for two nights, so no night of Pat's stay has passed: a whole
+      // stay is not refused here, and is offered when Sam's is skipped.
+      expect(await pass()).toEqual({ offeredBookingId: counts === "NIGHTS_LEFT" ? PAT : SAM });
+      expect((await stored(SAM)).stay).toBe(counts === "NIGHTS_LEFT" ? WHOLE.stay : SHORTENED.stay);
+    });
+
+    it("keeps an open offer's answer when the setting changes to the nights left", async () => {
+      await pass();
+      await minimumStayCounts(LODGE_A, "NIGHTS_LEFT");
+      expect(await accept("2026-09-02")).toMatchObject({ success: true });
+    });
+
+    it("keeps an open offer's answer when the setting changes to the nights asked for", async () => {
+      await prisma.minimumStayPolicy.deleteMany({ where: { lodgeId: LODGE_A } });
+      await minimumStayCounts(LODGE_A, "NIGHTS_LEFT");
+      await pass();
+      await threeNightMinimum(LODGE_A);
+      await minimumStayCounts(LODGE_A, "NIGHTS_ASKED_FOR");
+      expect(await accept("2026-09-02")).toMatchObject({ success: false, code: "MINIMUM_STAY_VIOLATION" });
+    });
+
+    it("sends Sam back, place kept, when another night passes under the nights left", async () => {
+      await prisma.minimumStayPolicy.updateMany({ where: { lodgeId: LODGE_A }, data: { minimumNights: 2 } });
+      await minimumStayCounts(LODGE_A, "NIGHTS_LEFT");
+      const { createdAt } = await row(SAM);
+      await pass();
+      at(THIRD_MORNING);
+      expect(await accept("2026-09-02")).toMatchObject({
+        success: false,
+        code: "MINIMUM_STAY_VIOLATION",
+        error: expect.stringContaining("A night of your stay has passed"),
+      });
+      expect(await row(SAM)).toMatchObject({ status: "WAITLISTED", createdAt, waitlistOfferMinimumStayBasis: null });
+    });
+
+    it.each([
+      { loses: "a night", offered: FIRST_AFTERNOON, accepted: SECOND_MORNING, answer: { code: "OFFER_NIGHTS_CHANGED" } },
+      { loses: "no night", offered: FIRST_AFTERNOON, accepted: FIRST_AFTERNOON, answer: { success: true } },
+    ])("reads an offer from before the stamp as the nights asked for: it loses $loses", async ({ offered, accepted, answer }) => {
+      at(offered);
+      await minimumStayCounts(LODGE_A, "NIGHTS_LEFT");
+      await pass();
+      await prisma.booking.update({ where: { id: SAM }, data: { waitlistOfferMinimumStayBasis: null } });
+      at(accepted);
+      expect(await accept("2026-09-01")).toMatchObject(answer);
+      if ("code" in answer) expect(await accept("2026-09-02")).toMatchObject({ success: true });
+    });
+
+    it("never refuses an officer's confirm by hand", async () => {
+      await minimumStayCounts(LODGE_A, "NIGHTS_LEFT");
+      expect((await byHand()).httpStatus).toBe(200);
+      expect(await stored(SAM)).toEqual({ status: "PAYMENT_PENDING", ...SHORTENED });
+    });
+  });
+
+  describe("confirmed by hand", () => {
+    it("books only the nights left, at $100.00", async () => {
+      at(SECOND_MORNING);
+      await booking(SAM);
+      await booking(`${PREFIX}full`, { checkOut: "2026-09-02", status: "PAID" });
+      expect(await byHand()).toMatchObject({ httpStatus: 200, body: { status: "PAYMENT_PENDING", overbooked: false } });
+      expect(await stored(SAM)).toEqual({ status: "PAYMENT_PENDING", ...SHORTENED });
+    });
+
+    it("still confirms a stay that has finished, whole", async () => {
+      at(FOURTH_MORNING);
+      await booking(SAM);
+      expect(await byHand()).toMatchObject({ httpStatus: 200, body: { unpaidFinishedStay: true } });
+      expect(await stored(SAM)).toEqual({ status: "PAYMENT_PENDING", ...WHOLE });
+    });
+
+    it("changes nothing when the nights left have no price, and says so", async () => {
+      at(SECOND_MORNING);
+      await booking(SAM, { guests: [guestRow("2026-09-01", "2026-09-04", { unpriced: true })] });
+      expect(await byHand()).toMatchObject({ httpStatus: 409, body: { code: "NIGHTS_LEFT_UNPRICED" } });
+      expect(await stored(SAM)).toMatchObject({ status: "WAITLISTED", stay: WHOLE.stay, nights: WHOLE.nights });
+    });
+  });
+});

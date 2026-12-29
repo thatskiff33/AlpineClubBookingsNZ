@@ -265,10 +265,10 @@ interface ConfirmedBookingInputFields extends BaseInput {
    */
   waitlistIntent?: boolean;
   /**
-   * Internal inherited-stay marker (#1695 H1 fix): set ONLY by callers that
-   * join an existing, already-validated stay envelope — group join (whole-stay
-   * unit, #1387) and cross-lodge waitlist confirm — which legitimately reach a
-   * past check-in once the parent stay is in progress. Skips the service's
+   * Internal inherited-stay marker (#1695 H1 fix): set ONLY by a caller
+   * that joins an existing, already-validated stay envelope — group join
+   * (whole-stay unit, #1387) — which legitimately reaches a past check-in once
+   * the parent stay is in progress. Skips the service's
    * past-date rejection without any retroactive semantics (no capacity
    * warn-and-confirm, no email choice). Never exposed via the API.
    */
