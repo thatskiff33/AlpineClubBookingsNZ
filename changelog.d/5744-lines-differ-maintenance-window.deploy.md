@@ -13,10 +13,12 @@ https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5744#issuecomment-74524
 has the full sequence, and `docs/BLUE_GREEN_MIGRATION_POLICY.md` describes the
 flags. In order:
 
-1. Take a fresh database backup and verify that it restores.
+1. Before the window, take a fresh database backup and verify that it restores.
 2. Remove public traffic. Stop the old web colour and every old worker,
    scheduler and cron runner (the `app` cron leader included), prevent them
-   restarting, and confirm no old database session remains.
+   restarting, and confirm no old database session remains. Then take a second
+   backup and check that it completed: it holds every booking and payment made
+   since the first.
 3. In the shell that runs the deploy, set
    `ALLOW_BREAKING_BLUE_GREEN_MIGRATIONS=1`, a non-empty
    `BLUE_GREEN_MIGRATION_OVERRIDE_REASON` naming the migration, and, only once
@@ -29,7 +31,7 @@ Rollback: while no ledger row holds `LINES_DIFFER`, the previous release can
 be started again with the unused value left in place; the migration's
 `rollback.sql` changes nothing and passes. From the first `LINES_DIFFER` row
 on, `rollback.sql` raises and the previous release must not be started: stay on
-the new release and fix forward, or restore the backup taken in step 1.
+the new release and fix forward, or restore the backup taken in step 2.
 
 ## How to check it worked
 
