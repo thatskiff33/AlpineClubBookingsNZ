@@ -646,14 +646,16 @@ To add a row only if it is missing, use `createMany` with `skipDuplicates: true`
 then read the row if you need it. Never use an `upsert` with an empty `update`:
 Prisma (7.10.1) runs that as a read and then a separate insert, so two requests at
 the same moment can both miss the row. The second then fails on the unique key
-(P2002) and takes its whole transaction with it (ALP-1253, ALP-1265, ALP-1299). An
-`upsert` is safe only where a lock already keeps every other writer of that row
-out.
+(P2002) and takes its whole transaction with it (ALP-1253, ALP-1265, ALP-1299).
+That `upsert` is safe only where a lock already keeps every other writer of that
+row out.
 
 `createMany` is one `INSERT ... ON CONFLICT DO NOTHING`. It waits for another
-transaction that is changing the same row and has not committed. Where the row is
-usually there, or that wait could hold up a page, read first and add only what is
-missing. The read saves the wait; `skipDuplicates` is still what makes it safe.
+transaction that is changing the same row and has not committed. Where that wait
+could hold up a page or meet another lock, read first and add only what is missing.
+The read saves the wait; `skipDuplicates` is still what makes it safe. A caller
+whose next statement writes the same row would wait there anyway, so it needs no
+read.
 
 ### Status-guarded claims (defense in depth)
 
@@ -5376,8 +5378,10 @@ sides' rows and its move, and take the key one of the duplicate's rows is about 
 move to: a notice they open mid-merge. The move then breaks the unique key. Merge
 refuses that P2002 with the same 409, `merge_drift_in_transaction`, with the model
 in `driftFields`, and logs the database's error with the key's name. It does not
-try again: the preview counted the collisions, and a second try would drop a row
-the admin was never shown.
+try again: that would settle the clash by dropping or changing a row, and only a
+fresh preview puts that in front of the admin first. The duplicate's joining-fee
+invoice link moves later, under the Member rows, and is refused the same way: the
+Xero worker can finish the survivor's own invoice without touching a Member row.
 
 The writer has its own side of it. A school approval adding its mapped contact
 holds `lock(1)`, which merge does not take. It reads the school's list first and

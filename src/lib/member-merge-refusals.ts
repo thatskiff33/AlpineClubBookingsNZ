@@ -38,9 +38,9 @@ export function partnerShareLodgeDrift(lodgeIds: readonly string[]): MemberMerge
  * The refusal for a P2002 from a merge attempt, or null for any other error
  * (ALP-1299). The kept member gained a row, a notice they opened say, under the
  * same key as one of the duplicate's after the resolvers read both sides, so
- * the move broke the unique key. A refusal, never a second try: the preview
- * counted the collisions, and trying again would drop a row the admin was not
- * shown.
+ * the move broke the unique key. A refusal, never a second try: that would
+ * settle the clash by dropping or changing a row, and only a fresh preview puts
+ * that in front of the admin first.
  *
  * The database's own error is logged. A unique key no resolver knows about would
  * refuse the same two members every time, and only that error names the key.
