@@ -642,13 +642,14 @@ export async function reconcileEmailInheritanceAfterSourceChange(
  *
  * WHAT IS ACTUALLY WIRED, stated honestly because an earlier version of this
  * comment claimed the set was closed and it is not. Every address write, the
- * three departure sweeps, member merge, the dependant link and unlink routes,
- * the login-holder transfer and — as of #2821 — every age-tier writer call it
- * in the SAME transaction as the change. That last set is the admin member edit,
- * self-service profile, delegated family details, both seasonal-assignment
- * paths, the admin bulk update, the age-up cron and the nomination promotion:
- * each re-resolves at the moment it moves a member across the usable-source
- * line. Before #2821 only the admin member edit and the age-up cron did; the
+ * three departure sweeps, member merge, the login-holder transfer and — as of
+ * #2821 — every age-tier writer call it in the SAME transaction as the change.
+ * The dependant link and unlink routes settle the same columns inside their one
+ * write of the child's row instead (ALP-1306, ALP-1267). The age-tier set is
+ * the admin member edit, self-service profile, delegated family details, both
+ * seasonal-assignment paths, the admin bulk update, the age-up cron and the
+ * nomination promotion: each re-resolves at the moment it moves a member across
+ * the usable-source line. Before #2821 only the admin member edit and the age-up cron did; the
  * self-service profile, delegated family details, both seasonal paths, the admin
  * bulk update and the nomination promotion set a tier WITHOUT re-resolving, so a
  * source who dropped out of ADULT there kept live pointers until the daily sweep
