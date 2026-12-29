@@ -33,8 +33,11 @@
  * and an officer alert. A gap invoice being sent causes a wait. If the primary
  * cannot take the capture and no gap exists, `recheckPrimaryInvoiceWorthGap`
  * raises one (never a second) and the receipt waits. Where that gap is a
- * treasurer's task the receipt is refused, and goes back to wait once the app
- * queues the gap's invoice (ALP-1257, `additional-capture-receipt-requeue.ts`). Cancelled or internet-
+ * treasurer's task the receipt is refused WHOLE while the app may still bill the
+ * gap, and goes back to wait once the app queues that invoice (ALP-1257,
+ * `additional-capture-receipt-requeue.ts`): one part recorded would have ended,
+ * and nothing would have recorded its rest. Where the app never bills the gap,
+ * the part that fits is recorded and an officer is told of the rest. Cancelled or internet-
  * banking bookings close unsent, save a treasurer-kept capture whose change
  * the primary bills (#4324, `INV-PAY-144`, `kept-late-capture-change-receipt.ts`).
  *
@@ -98,6 +101,7 @@ import {
   type AdditionalCaptureReceiptPlan,
   type AdditionalCaptureReceiptTarget,
 } from "@/lib/additional-capture-receipt-payload";
+import { appMayStillBillShortfall } from "@/lib/xero-primary-invoice-review-task";
 import type { cardSettleAppliedCreditCents } from "@/lib/xero-primary-invoice-fee-gap";
 import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 
@@ -156,7 +160,7 @@ const REFUSAL_TEXT = {
   "gap-invoice-not-in-xero":
     "the supplementary invoice that bills this change, which this payment belongs to, has not reached Xero (its operation failed or was resolved by hand). If you retry that operation and it succeeds, retry this one too; if the app queues the invoice afresh, this payment is recorded then. If you record it by hand, mark this operation resolved first",
   "gap-review-task":
-    "the booking's Xero invoice bills less than the booking is worth, and a Xero Operations task has that shortfall with the treasurer. If the app queues its invoice later, this payment is recorded then; if you record it by hand, mark this operation resolved first",
+    "the booking's Xero invoice bills less than the booking is worth, and a Xero Operations task has that shortfall with the treasurer. None of this payment was recorded, even if part of it would fit an invoice in Xero now. If the app queues the shortfall's invoice later, this payment is recorded then. Once a person has resolved that task, the app sends no invoice for it: retry this operation, and any part that fits is recorded and you are told of the rest. If you record this payment by hand instead, mark this operation resolved first",
   "own-payment-pending":
     "the invoice's own card payment has not been recorded in Xero yet (its operation is PARTIAL); retry this once that is repaired",
   "nothing-due":
@@ -530,7 +534,8 @@ export async function recordAdditionalCaptureReceipt(
           `The supplementary invoice for this booking's gap (operation ${recheck.queueOperationId}) was queued; this card payment is recorded once it is in Xero`,
         );
       }
-      if (recheck.reviewOperationId && legs.length === 0) {
+      // ALP-1257: nor in part, while the app may still bill the shortfall: a receipt that ends is never brought back.
+      if (recheck.reviewOperationId && (legs.length === 0 || (await appMayStillBillShortfall(recheck.reviewOperationId)))) {
         return closeRefused("gap-review-task", { reviewOperationId: recheck.reviewOperationId }, { primaryInvoiceId, gap });
       }
     }

@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   lateCaptureRefundState: vi.fn(),
   cardSettleAppliedCreditCents: vi.fn(),
   recheckPrimaryInvoiceWorthGap: vi.fn(),
+  appMayStillBillShortfall: vi.fn(),
   lockSupplementaryInvoiceAnchor: vi.fn(),
   // Round 9: reads inside the switch's and the plan store's transactions.
   txFindFirstLink: vi.fn(),
@@ -99,6 +100,7 @@ vi.mock("@/lib/xero-primary-invoice-fee-gap", () => ({
       : Math.max(0, Math.min(input.netCapturedCents, input.amountDueCents - input.appliedCreditCents)),
   recheckPrimaryInvoiceWorthGap: mocks.recheckPrimaryInvoiceWorthGap,
 }));
+vi.mock("@/lib/xero-primary-invoice-review-task", () => ({ appMayStillBillShortfall: mocks.appMayStillBillShortfall }));
 vi.mock("@/lib/xero-supplementary-invoice-enqueue", () => ({
   lockSupplementaryInvoiceAnchor: mocks.lockSupplementaryInvoiceAnchor,
 }));
@@ -1169,6 +1171,34 @@ describe("recordAdditionalCaptureReceipt", () => {
     expect(mocks.recheckPrimaryInvoiceWorthGap).toHaveBeenCalledWith(expect.objectContaining({ bookingId: "booking_1", xeroInvoiceId: PRIMARY }));
     expectRefused("nothing-due");
     expect(seam.createXeroPaymentForInvoice).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: records none of it where part would fit and the app may still bill the shortfall, and says so (ALP-1257)", async () => {
+    invoices[PRIMARY] = { amountDue: 1000 };
+    mocks.recheckPrimaryInvoiceWorthGap.mockResolvedValue({ gapCents: 5000, queueOperationId: null, reviewOperationId: "op_review" });
+    mocks.appMayStillBillShortfall.mockResolvedValue(true);
+    const seam = providers();
+
+    await run(seam);
+
+    expectRefused("gap-review-task");
+    expect(mocks.appMayStillBillShortfall).toHaveBeenCalledWith("op_review");
+    expect(seam.createXeroPaymentForInvoice).not.toHaveBeenCalled();
+    const told = mocks.sendAdminXeroSyncErrorAlert.mock.calls[0]?.[0].errorMessage;
+    expect(told).toContain("None of this payment was recorded, even if part of it would fit an invoice in Xero now");
+    expect(told).toContain("Once a person has resolved that task, the app sends no invoice for it: retry this operation, and any part that fits is recorded");
+  });
+
+  it("MUTATION: records the part that fits where the app never bills what the task is for, an overcharge included (ALP-1257)", async () => {
+    invoices[PRIMARY] = { amountDue: 1000 };
+    mocks.recheckPrimaryInvoiceWorthGap.mockResolvedValue({ gapCents: -5000, queueOperationId: null, reviewOperationId: "op_review" });
+    mocks.appMayStillBillShortfall.mockResolvedValue(false);
+    const seam = providers();
+
+    await run(seam);
+
+    expect(seam.createXeroPaymentForInvoice).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ invoiceId: PRIMARY, amountCents: 1000 }));
+    expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledOnce();
   });
 
   it.each([0, 8000])(

@@ -40,7 +40,7 @@ import { APP_SENDS_INVOICE_REASON_PREFIX } from "@/lib/xero-operation-resolution
 export type ShortfallSweepResult = {
   /** Shortfalls whose invoice was asked for again. */
   asked: number;
-  /** Of those, how many had their invoice queued by this run. */
+  /** Of those, how many had their invoice queued. Two runs at once can each count one invoice; there is still only one. */
   queued: number;
   failed: number;
 };
@@ -58,7 +58,8 @@ const SHORTFALL_ROW = z.object({ id: z.string(), bookingId: z.string(), xeroInvo
  * for bills the shortfall only while that invoice stands in Xero. Left out in the query itself, so none takes a place in the turn:
  * a person's Resolve (`resolvedByAPerson`), a cancelled or deleted booking, an
  * invoice the booking has since replaced, and a shortfall the app never bills -
- * one with no stored figures, or one no change can carry.
+ * one with no stored figures, or one no change can carry. A card receipt asks the
+ * same of one task (`appMayStillBillShortfall`).
  */
 async function shortfallsWhoseTurnItIs() {
   return decodeRawRows(

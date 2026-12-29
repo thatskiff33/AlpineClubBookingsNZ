@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  xeroSyncOperation: { findMany: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
+  booking: { count: vi.fn() },
+  xeroSyncOperation: { findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
   payment: { findUnique: vi.fn() },
 }));
-vi.mock("@/lib/prisma", () => ({ prisma: { xeroSyncOperation: mocks.xeroSyncOperation, payment: mocks.payment } }));
+vi.mock("@/lib/prisma", () => ({ prisma: { booking: mocks.booking, xeroSyncOperation: mocks.xeroSyncOperation, payment: mocks.payment } }));
 vi.mock("@/lib/club-format-settings", async () => {
   const { CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture");
   return { getClubFormat: vi.fn(async () => CLUB_FORMAT_TEST) };
@@ -20,6 +21,7 @@ import { explainXeroFailure } from "@/lib/xero-failure-explanation";
 import { PRIMARY_INVOICE_REVIEW_CODES } from "@/lib/xero-operation-error-codes";
 import { APP_SENDS_INVOICE_REASON_PREFIX, isClosedByAppSendingInvoice, resolutionLabel } from "@/lib/xero-operation-resolution";
 import {
+  appMayStillBillShortfall,
   closeShortfallTasksForInvoice,
   PRIMARY_INVOICE_REVIEW_ENTITY_TYPE,
   primaryInvoiceReviewCorrelationKey,
@@ -40,6 +42,35 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
     mocks.xeroSyncOperation.findMany.mockResolvedValue([]);
     mocks.xeroSyncOperation.updateMany.mockResolvedValue({ count: 1 });
     mocks.xeroSyncOperation.create.mockResolvedValue({ id: "op_review" });
+  });
+
+  describe("whether the app may still bill the shortfall (ALP-1257)", () => {
+    const task = { localId: "booking_1", lastErrorCode: PRIMARY_INVOICE_REVIEW_CODES.UNDERBILLED, requestPayload: { measuredOn: "worth" }, manuallyResolvedAt: null, manuallyResolvedById: null, manuallyResolvedReason: null };
+    const asks = (over: object | null, billable = 1) => {
+      mocks.xeroSyncOperation.findUnique.mockResolvedValue(over && { ...task, ...over });
+      mocks.booking.count.mockResolvedValue(billable);
+      return appMayStillBillShortfall("op_review");
+    };
+
+    it("may while its task is open, or is closed by the app for the invoice it queued", async () => {
+      await expect(asks({})).resolves.toBe(true);
+      await expect(asks({ manuallyResolvedAt: new Date(), manuallyResolvedReason: `${APP_SENDS_INVOICE_REASON_PREFIX}, as Xero operation op_gap.` })).resolves.toBe(true);
+      expect(mocks.booking.count).toHaveBeenLastCalledWith({ where: { id: "booking_1", status: { not: "CANCELLED" }, deletedAt: null } });
+    });
+
+    it.each([
+      ["a person resolved its task", { manuallyResolvedAt: new Date(), manuallyResolvedById: "member_1", manuallyResolvedReason: "Billed by hand" }],
+      ["no change can carry it", { requestPayload: { noChangeCarriesShortfall: true } }],
+      ["it was measured on the worth of the day", { requestPayload: { measuredOn: "worth-now" } }],
+      ["the task is an overcharge's", { lastErrorCode: PRIMARY_INVOICE_REVIEW_CODES.OVERBILLED }],
+      ["the task is gone", null],
+    ])("MUTATION: never where %s", async (_which, over) => {
+      await expect(asks(over)).resolves.toBe(false);
+    });
+
+    it("MUTATION: never on a cancelled or deleted booking", async () => {
+      await expect(asks({}, 0)).resolves.toBe(false);
+    });
   });
 
   it("is a failed, non-replayable operation on the booking, with its own types and key", async () => {

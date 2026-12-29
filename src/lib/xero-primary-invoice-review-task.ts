@@ -212,6 +212,22 @@ export function resolvedByAPerson(task: Pick<ReviewTaskRow, "manuallyResolvedAt"
   return isResolvedInXero(task) && !isClosedByAppSendingInvoice(task);
 }
 
+/**
+ * ALP-1257: whether the app may still bill the shortfall this task is for. The
+ * scheduled run's query leaves out the same ones
+ * (`xero-primary-invoice-shortfall-sweep.ts`): a task a person resolved, one no
+ * change can carry, one measured on the worth of the day, and one on a cancelled
+ * or deleted booking. An overcharge's task is no shortfall. A person may resolve
+ * it, or the app close it, while its caller decides, so it is read afresh.
+ */
+export async function appMayStillBillShortfall(taskId: string): Promise<boolean> {
+  const task = await prisma.xeroSyncOperation.findUnique({ where: { id: taskId }, select: { ...REVIEW_TASK_SELECT, lastErrorCode: true, localId: true, requestPayload: true } });
+  if (!task?.localId || task.lastErrorCode !== PRIMARY_INVOICE_REVIEW_CODES.UNDERBILLED || resolvedByAPerson(task)) return false;
+  const figures = asRecord(task.requestPayload);
+  if (figures?.measuredOn === MEASURED_ON_WORTH_NOW || figures?.[NO_CHANGE_CARRIES_SHORTFALL] === true) return false;
+  return (await prisma.booking.count({ where: { id: task.localId, ...SHORTFALL_BILLABLE_BOOKING } })) > 0;
+}
+
 /** The invoice operation the app closed this task for, or null. */
 export function invoiceOperationSentForTask(task: Pick<ReviewTaskRow, "responsePayload">): string | null {
   const id = asRecord(task.responsePayload)?.queueOperationId;
