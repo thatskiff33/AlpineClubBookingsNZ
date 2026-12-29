@@ -4251,8 +4251,8 @@ part, a refund made in the Stripe dashboard and a late capture's refund each get
 a note of their own, keyed and sized on the card refund
 ([A card refund on a bank transfer gets its own note](#a-card-refund-on-a-bank-transfer-gets-its-own-note-4312)).
 No other writer card-refunds money Xero holds on a bank-transfer payment: a
-cancellation gives it account credit, never a card refund
-(`forcedCancelRefundMethod`); an edit's reduction goes back by hand, because
+cancellation gives a member account credit and pays an organisation back by
+hand (ALP-1161), never a card refund (`cancelRefundDisposition`); an edit's reduction goes back by hand, because
 its card refund needs a payment taken through Stripe (`hasSucceededPayment` in
 `applyPaymentAdjustments`, `editRefundGoesBackByHand`); and a group cancel
 refunds to a card only the children paid by card. Two other card refunds can
