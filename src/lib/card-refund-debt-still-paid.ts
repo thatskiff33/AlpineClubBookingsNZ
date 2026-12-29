@@ -399,7 +399,7 @@ export function rowsRaisedFor(rows: ReadonlyArray<Row>, makerIds: ReadonlyArray<
  * in that cancellation's figures (`keptNothingAt`).
  *
  * WHOSE IT IS, so that this rule puts no cent of a refund on two rows (the #5535 hold can name it as well). First a row already held on it (`refundsToCheckIn`): what that row still owes, or,
- * once an officer closed it as paid in part, what the club kept, which the refund paid. Then this row's, the first to ask since. It is
+ * once an officer closed it as paid by bank, what the club kept or the close left out, which the refund paid. Then this row's, the first to ask since. It is
  * never left for another row: that one may be sent by a door, or be given up on, without asking. A debt part covered is held whole.
  *
  * Returns the cents of each such refund this row could take: the runner holds on any, and an officer's answer settles the row by them
@@ -476,6 +476,7 @@ export function refundsBeyondDebtsOn({
   const spare = new Map<string, number>();
   const kept = new Map(keptAtClose);
   const unexplained = new Map<string, number>();
+  const unexplainedOn = (row: Row) => unexplained.get(row.id) ?? centsClosedUnexplained(now, row, { carriedTo, bankCloses, keptAtClose });
   /** What a refund an officer named a debt for pays of this row, where that debt is on it. */
   const onThisRow = new Map<string, number>();
   for (const refund of [...counted.values()].sort(compareRecordedCardRefunds)) {
@@ -492,7 +493,7 @@ export function refundsBeyondDebtsOn({
     // What a bank close counted it as paying it did pay there, and the bank did not.
     let left = named ? centsLeftFor(rows, named, refund) : refund.amountCents;
     if (named && (bankCloses.has(named.id) || (!isOpen(named) && parseRefundAllocationPlan(named.allocationPlan) === null))) {
-      if (!unexplained.has(named.id)) unexplained.set(named.id, centsClosedUnexplained(now, named, { carriedTo, bankCloses, keptAtClose }));
+      unexplained.set(named.id, unexplainedOn(named));
       for (const holds of [unexplained, kept]) {
         const takes = Math.min(left, holds.get(named.id) ?? 0);
         holds.set(named.id, (holds.get(named.id) ?? 0) - takes);
@@ -522,7 +523,8 @@ export function refundsBeyondDebtsOn({
     if (row.id === operationId) continue;
     const unsent = slices.map((slice, sliceIndex) =>
       Math.min(isUnmadeSlice(slice) ? unsentSliceCents(slice) : 0, room.get(at(row.id, sliceIndex)) ?? slice.amountCents, unsentOnLedger.get(row.id) ?? slice.amountCents));
-    let cents = isOpen(row) ? unsent.reduce((sum, each) => sum + each, 0) : (kept.get(row.id) ?? 0);
+    // The bank may have paid less with nothing kept: what a refund took from what the payment still held, the close was never asked for.
+    let cents = isOpen(row) ? unsent.reduce((sum, each) => sum + each, 0) : (kept.get(row.id) ?? 0) + (bankCloses.has(row.id) ? unexplainedOn(row) : 0);
     for (const id of refundsToCheckIn(row.lastError)) {
       const takes = Math.min(cents, spare.get(id) ?? 0);
       cents -= takes;

@@ -1720,6 +1720,39 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       expect(await owedOnPayment(paid)).toBe(0);
     });
 
+    /** $1,200.00 taken, $520.00 refunded by the app, D2 $600.00 and then A $80.00 left, and `cents` by hand recorded as D0's, all of it spare. */
+    async function cappedByHandRefund(cents: number) {
+      const { paid, provider, d0 } = await heldOn([], []);
+      expect(await run(await owes(paid, "D7", 0, 44_000))).toBe("succeeded");
+      const d2 = await owes(paid, "D2", 1, 60_000, paid.other);
+      const a = await owes(paid, "A", 2);
+      for (const debt of [d2, a]) await died(debt, "Request timed out");
+      const h0 = provider.dashboard("H0", 61, cents, paid.other);
+      clock(62);
+      await webhook(paid, [h0], paid.other);
+      await answer(paid, d2, h0, { debt: d0 });
+      expect(await stillOwed(paid, d2.id)).toBe(68_000 - cents); // all the payment still holds
+      await mayHavePaid(d2, OWED);
+      await mayHavePaid(a, 0);
+      return { paid, provider, d2, a };
+    }
+
+    it.each([10_000, 14_000])("MUTATION: what the payment no longer held of a debt, that refund paid too: %i cents by hand, and the next debt is owed whole", async (cents) => {
+      const { paid, d2, a } = await cappedByHandRefund(cents);
+      await paidByBank(paid, d2, 60_000 - cents, "club-keeps");
+      await mayHavePaid(a, 0);
+      await paidByBank(paid, a);
+      expect(await owedOnPayment(paid)).toBe(0);
+    });
+
+    it("MUTATION: nor is it counted again where the rest of that debt is still owed", async () => {
+      const { paid, d2, a } = await cappedByHandRefund(10_000);
+      await paidByBank(paid, d2, 50_000);
+      const balance = await db.paymentRecoveryOperation.findFirstOrThrow({ where: { paymentId: paid.paymentId, amountCents: 8_000, status: "PENDING" } });
+      const figures = await Promise.all([a, balance].map(async ({ id }) => (await anotherWay.listDeadCardRefunds()).find((row) => row.operationId === id)!.refundsMayHavePaidCents));
+      expect(figures.reduce((sum, each) => sum + each, 0)).toBe(OWED); // $160.00 on the two rows, $80.00 of it still to pay
+    });
+
     it("MUTATION: held only on a refund the app made itself, which fails: the answer given for another refund is offered, and closes it", async () => {
       const { paid, provider, d0, later } = await heldOn([], []);
       const d1 = await owes(paid, "D1", 1);

@@ -334,6 +334,17 @@ describe("whose debt what is left over falls on", () => {
     expect(holding([A, { ...byBank, lastError: closedAfterHold("card_declined", "Closed.") }, C], [X, Y], { ...bank, keptAtClose: new Map([["B", OWED]]) })).toEqual(["re_y"]);
   });
 
+  it("MUTATION: what a bank close left out, the refunds it names or an officer named it for paid, once between them (INV-PAY-190)", () => {
+    const D = closed("D", 1, 6, undefined, { lastError: closedAfterHold(null, "Closed.", ["re_h"]) });
+    const bank = { bankCloses: byBankAt("D", 6, OWED - 1_000) }; // 10.00 less than the debt, and nothing said to be kept
+    const names = (stripeRefundId: string, debt: string) => ({ stripeRefundId, answered: true, source: "officer", paymentRecoveryOperationId: debt }) as unknown as CardRefundLiveAnswerRow;
+    const ten = (id: string) => refund(id, 5, { amountCents: 1_000 });
+    expect(holding([A, D, B], [X, ten("re_h")], { ...bank, answers: [names("re_h", "A")] })).toEqual([]);
+    expect(holding([A, D, B], [X, ten("re_g"), ten("re_h")], { ...bank, answers: [names("re_g", "D"), names("re_h", "A")] })).toEqual(["re_h"]);
+    expect(holding([A, { ...D, lastError: "Closed." }, B], [X, ten("re_h")], { ...bank, answers: [names("re_h", "A")] })).toEqual(["re_h"]);
+    expect(holding([A, D, B], [X, ten("re_h")], { answers: [names("re_h", "A")] })).toEqual(["re_h"]); // closed another way: nothing was left out
+  });
+
   it("MUTATION: a debt a door may be sending does not keep a refund the amounts place on it, until it is held on it", () => {
     const made = { re_y: sentFor(A) };
     expect(holding([A, row("C", 1, { status: "PENDING", attempts: 0 }), B], [X, Y], { made })).toEqual(["re_y"]);

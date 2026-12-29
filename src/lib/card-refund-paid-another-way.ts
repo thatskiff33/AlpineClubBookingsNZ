@@ -568,7 +568,7 @@ export async function closeCardRefundPaidAnotherWay(
         nextRetryAt: null,
         processingStartedAt: null,
         // `INV-PAY-190`: what the club keeps, those refunds paid, so the same money is not counted on another debt too.
-        lastError: closedAfterHold(operation.lastError, PAID_ANOTHER_WAY_MARKER, rest === "club-keeps" ? spare?.refundIds : []),
+        lastError: closedAfterHold(operation.lastError, PAID_ANOTHER_WAY_MARKER, spare?.refundIds),
         allocationPlan: planAtBankClose(payment, operation),
       },
     });
