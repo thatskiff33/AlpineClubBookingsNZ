@@ -1634,10 +1634,12 @@ After recording a payment, changing a credit-note allocation or voiding a note
 in Xero, use **Sync from Xero now** on the member's Xero contact panel or the
 booking detail page. These read Xero and reuse the scheduled inbound repairs
 and credit-note mirror. The result reports changed financial records (including
-subscription status) and contact fields, or **Already in step**. A refund or hand-back item raised or changed under
-**Money to settle** counts too, such as a part-payment review put back on the queue or told of later cash. So does
-a settlement notice recorded on a booking, such as one for late cash (ALP-1342). Refreshing links and caches
-alone is not counted as a financial change. A failed sync may have updated some records; retrying is
+subscription status) and contact fields, or **Already in step**. A refund or
+hand-back item raised or changed under **Money to settle** counts too, such as a
+part-payment review put back on the queue or told of later cash. So does a
+settlement notice recorded on a booking, such as one for late cash (ALP-1342).
+Refreshing links and caches alone is not counted as a financial change. A failed
+sync may have updated some records; retrying is
 safe. Finance view-only users see disabled controls; Finance edit is required.
 All scopes share an officer rate limit of three requests per minute and record
 an audit entry under Xero.
