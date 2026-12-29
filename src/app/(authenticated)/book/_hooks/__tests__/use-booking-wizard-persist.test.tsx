@@ -1285,4 +1285,17 @@ describe("kept work waiting for the sign-in check (ALP-1247)", () => {
     expect(result.current).toMatchObject({ bringingBackWork: false, restoredWorkNotice: null });
     await chooseNewDates(result);
   });
+
+  it.each(["replaceRequest=req-1", "workParty=wp-1"])(
+    "stops waiting when the open page becomes a ?%s visit",
+    async (query) => {
+      saveWizardWork(savedWork());
+      stubFetch();
+      const { result, signInAnswers } = await openWizard();
+      expect(result.current.bringingBackWork).toBe(true);
+      navigation.searchParams = new URLSearchParams(query);
+      await signInAnswers(signIn.answered);
+      expect(result.current).toMatchObject({ bringingBackWork: false, checkIn: null, restoredWorkNotice: null });
+    },
+  );
 });

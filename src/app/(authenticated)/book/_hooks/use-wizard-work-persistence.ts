@@ -124,7 +124,9 @@ export function useWizardWorkPersistence({
   const [copyFound, setCopyFound] = useState(false);
   const [gaveUp, setGaveUp] = useState(false);
   const startsFresh = freshEntry || gaveUp;
-  const bringingBack = copyFound && !restoreSettled && !gaveUp && !stopped;
+  // Asked of the visit as it is now: the page stays mounted when only its query changes.
+  const bringingBack =
+    enabled && !startsFresh && copyFound && !restoreSettled && !stopped;
   const leftRef = useRef(false);
   const pendingSaveRef = useRef<Omit<SavedWizardWork, "attemptKey"> | null>(null);
   /** The inputs as last rendered, saved or not, for a save that cannot wait. */
@@ -135,8 +137,8 @@ export function useWizardWorkPersistence({
   // In an effect, not while rendering: the server cannot see the tab, and a
   // wizard being left writes its last change as it unmounts, just before this.
   useEffect(() => {
-    if (enabled && !freshEntry && peekWizardWork()) setCopyFound(true);
-  }, [enabled, freshEntry]);
+    if (peekWizardWork()) setCopyFound(true);
+  }, []);
 
   // With no lodge list there are no dates to hold back, so no time is counted.
   const waitingForMember =
