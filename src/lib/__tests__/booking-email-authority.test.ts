@@ -16,7 +16,7 @@ vi.mock("@/lib/logger", () => ({
   default: { error: mocks.loggerError },
 }));
 
-import { resolveBookingEmailLink } from "@/lib/booking-email-authority";
+import { isCurrentMemberAddress, resolveBookingEmailLink } from "@/lib/booking-email-authority";
 
 const ACTIVE_MEMBER = {
   email: "member@example.test",
@@ -221,6 +221,18 @@ describe("booking email detail-link authority", () => {
       ).resolves.toEqual({ authority: "unauthorized", bookingUrl: null, noLinkReason: "cannot_sign_in" });
     },
   );
+
+  it.each([
+    [null, null, "own@example.test", true],
+    [null, null, " Own@Example.test ", true],
+    [null, null, "parent@example.test", false],
+    ["parent", { email: "parent@example.test" }, "parent@example.test", true],
+    // The member's own column is only a copy while they inherit.
+    ["parent", { email: "parent@example.test" }, "own@example.test", false],
+    ["parent", null, "own@example.test", false],
+  ])("knows the member's current address: inherits %s %j, asked about %s", (inheritEmailFromId, inheritEmailFrom, address, current) => {
+    expect(isCurrentMemberAddress({ email: "own@example.test", inheritEmailFromId, inheritEmailFrom }, address)).toBe(current);
+  });
 
   it("does not classify templates outside the booking-scoped inventory", async () => {
     await expect(

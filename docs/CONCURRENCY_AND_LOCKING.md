@@ -454,8 +454,8 @@ older link stays as it was. So it does when "No emails" is on, the booking has
 switched to internet banking (its invoice asks for the money), a `PENDING`
 booking has a saved card (the confirm-pending job charges that, never beside a
 live link), a charge to that card is in flight (`savedCardClaimAt`), the stay's check-in day is over, an account-credit choice is unspent,
-or the owner's address has changed since the caller judged it or cannot receive
-mail. The lodge never changes, so the id read before the key still holds.
+or the address the caller holds is no longer the owner's current one (their
+parent's, while they inherit it) or cannot receive mail. The lodge never changes, so the id read before the key still holds.
 
 The email goes after that transaction commits. If it was not sent, the new link
 is revoked by row id, so a newer one survives. The officer's reply waits at most

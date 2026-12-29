@@ -38,6 +38,7 @@ const P = "ra1281";
 const OFFICER = `${P}officer`;
 const OWNER = `${P}owner`;
 const OWNER_EMAIL = `${P}owner@example.test`;
+const PARENT = `${P}parent`;
 const LODGE = `${P}lodge`;
 const BOOKING = `${P}booking`;
 const OLD_LINK = `${P}oldlink`;
@@ -108,6 +109,7 @@ async function expectStoredNowhere(token: string, reply = ""): Promise<void> {
     await prisma.member.upsert({ where: { id: OFFICER }, create: { ...person, id: OFFICER, email: `${OFFICER}@example.test`, role: "ADMIN", canLogin: true }, update: {} });
     await prisma.memberAccessRole.upsert({ where: { memberId_role: { memberId: OFFICER, role: "ADMIN" } }, create: { memberId: OFFICER, role: "ADMIN" }, update: {} });
     await prisma.member.upsert({ where: { id: OWNER }, create: { ...person, id: OWNER, email: OWNER_EMAIL, role: "USER", canLogin: false }, update: {} });
+    await prisma.member.upsert({ where: { id: PARENT }, create: { ...person, id: PARENT, email: OWNER_EMAIL, role: "USER", canLogin: true }, update: {} });
     await prisma.lodge.upsert({ where: { id: LODGE }, create: { id: LODGE, name: "Review link proof", slug: LODGE }, update: { active: true } });
     await prisma.lodgeSettings.upsert({ where: { id: LODGE }, create: { id: LODGE, lodgeId: LODGE, capacity: 4 }, update: { capacity: 4 } });
   }, 120_000);
@@ -118,6 +120,8 @@ async function expectStoredNowhere(token: string, reply = ""): Promise<void> {
     logged.mockReset();
     raceSession.current = { user: { id: OFFICER, role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } };
     await clean();
+    await prisma.member.update({ where: { id: PARENT }, data: { email: OWNER_EMAIL } });
+    await prisma.member.update({ where: { id: OWNER }, data: { inheritEmailFromId: null, canLogin: false } });
     await prisma.booking.create({ data: {
       id: BOOKING, memberId: OWNER, lodgeId: LODGE, checkIn: day("2026-09-01"), checkOut: day("2026-09-03"),
       status: "AWAITING_REVIEW", requiresAdminReview: true, adminReviewStatus: "PENDING", hasNonMembers: true,
@@ -138,7 +142,7 @@ async function expectStoredNowhere(token: string, reply = ""): Promise<void> {
       await prisma.lodgeSettings.deleteMany({ where: { id: LODGE } });
       await prisma.lodge.deleteMany({ where: { id: LODGE } });
       await prisma.memberAccessRole.deleteMany({ where: { memberId: OFFICER } });
-      await prisma.member.deleteMany({ where: { id: { in: [OFFICER, OWNER] } } });
+      await prisma.member.deleteMany({ where: { id: { in: [OFFICER, OWNER, PARENT] } } });
     } finally {
       raceSession.current = null;
     }
@@ -212,6 +216,30 @@ async function expectStoredNowhere(token: string, reply = ""): Promise<void> {
     await expectStoredNowhere(emailedTokens()[0], reply);
   });
 
+  it("keeps no copy of a failed ordinary approval email for the retry job to send later", async () => {
+    await prisma.member.update({ where: { id: OWNER }, data: { inheritEmailFromId: PARENT } });
+    await prisma.member.update({ where: { id: PARENT }, data: { email: `${P}moved@example.test` } });
+    sendMail.mockRejectedValue(new Error("mail server refused"));
+    expect(await (await approve()).json()).toEqual({ success: true, decision: "APPROVED", approvalEmail: "not_sent" });
+    expect(await prisma.emailLog.findFirstOrThrow({ where: { bookingId: BOOKING } })).toMatchObject({
+      templateName: "booking-review-approved", status: "FAILED", htmlBody: null, bookingRetryHtmlBody: null,
+    });
+    expect((await liveLinks()).map((link) => link.id)).toEqual([OLD_LINK]);
+  });
+
+  it.each([
+    ["an old copy of", `${P}moved@example.test`, "contact_club"],
+    ["a matching copy of", OWNER_EMAIL, "sent"],
+  ])("sends a payment link only to a current address: the owner holds %s a parent's", async (_what, parentEmail, outcome) => {
+    await prisma.member.update({ where: { id: OWNER }, data: { inheritEmailFromId: PARENT } });
+    await prisma.member.update({ where: { id: PARENT }, data: { email: parentEmail } });
+    expect(await (await approve()).json()).toEqual({ success: true, decision: "APPROVED", approvalEmail: outcome });
+    const live = (await liveLinks()).map((link) => link.id);
+    expect(live).toHaveLength(1);
+    expect(live[0] === OLD_LINK).toBe(outcome === "contact_club");
+    expect(emailedTokens()[0] === "none").toBe(outcome === "contact_club");
+  });
+
   it("leaves the club's saved wording out when the lodge has no beds, and only then", async () => {
     await prisma.booking.update({ where: { id: BOOKING }, data: { status: "PAID", adminReviewStatus: "APPROVED" } });
     await prisma.emailTemplateOverride.create({ data: {
@@ -234,8 +262,11 @@ async function expectStoredNowhere(token: string, reply = ""): Promise<void> {
       tx.payment.create({ data: { bookingId: BOOKING, amountCents: 30_000, source: "INTERNET_BANKING" } })],
     ["a charge to the saved card", "sent", "an admin has approved your booking.", (tx: Prisma.TransactionClient) =>
       tx.booking.update({ where: { id: BOOKING }, data: { status: "CONFIRMED", savedCardClaimAt: new Date() } })],
+    ["a change of the parent's address", "contact_club", "Contact the club", (tx: Prisma.TransactionClient) =>
+      tx.member.update({ where: { id: PARENT }, data: { email: `${P}moved@example.test` } })],
   ] as const)("leaves the older link alone when %s holding the lodge lock wins", async (_what, outcome, text, change) => {
     await prisma.booking.update({ where: { id: BOOKING }, data: { status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED" } });
+    await prisma.member.update({ where: { id: OWNER }, data: { inheritEmailFromId: PARENT } });
     let notice!: ReturnType<typeof notices.sendReviewApprovedNotice>;
     await prisma.$transaction(async (tx) => {
       await capacity.acquireLodgeCapacityLock(tx, LODGE);

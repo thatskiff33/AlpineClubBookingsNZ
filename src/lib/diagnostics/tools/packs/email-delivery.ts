@@ -198,8 +198,8 @@ const PROVES_A_HAND_OVER: ReadonlySet<string> = new Set([
  * comes from `retry-selection.ts`.
  *
  * `failed_no_copy_to_resend` BESIDE `other_notice` NARROWS WHAT THE EMAIL WAS, and that
- * is accepted: wording is withheld from storage because it carried a code or a link, or
- * because its own feature owns the resend, so the operator could infer that much. It
+ * is accepted: wording is withheld from storage because it carried a code or a link,
+ * because its own feature owns the resend, or because a late copy could be wrong, so the operator could infer that much. It
  * cannot single out the declined-card notices the name is hidden for, because those keep
  * their wording.
  *

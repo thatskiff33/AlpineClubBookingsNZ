@@ -7,6 +7,7 @@
  */
 import { bookingOwner } from "@/lib/booking-owner";
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
+import { isCurrentMemberAddress } from "@/lib/booking-email-authority";
 import { bookingHoldsCapacity, isBookingOwnAmountOwed } from "@/lib/booking-status";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import type { ClubFormat } from "@/lib/club-format";
@@ -55,7 +56,7 @@ async function prepareLink(bookingId: string, lodgeId: string, email: string) {
     const booking = await tx.booking.findUnique({
       where: { id: bookingId },
       include: {
-        member: { select: { email: true, firstName: true } },
+        member: { select: { email: true, firstName: true, inheritEmailFromId: true, inheritEmailFrom: { select: { email: true } } } },
         organisation: { select: { name: true, email: true } },
         originBookingRequest: { select: { id: true } },
         payment: true,
@@ -65,14 +66,15 @@ async function prepareLink(bookingId: string, lodgeId: string, email: string) {
     });
     if (!booking || booking.deletedAt || booking.adminReviewStatus !== "APPROVED" ||
         !reviewNeedsPayment(booking)) return "superseded";
-    // The address was judged unable to sign in; a different one was not.
-    if (bookingOwner(booking).member.email !== email || !canReceiveEmail(email)) return "not_sent";
+    if (!canReceiveEmail(email)) return "not_sent";
     const arranged = reviewPaymentArranged(booking);
     if (arranged === "invoice") return "invoiced";
     if (booking.noEmails || arranged) return "no_link";
     const expiresAt = paymentLinkExpiryForCheckIn(booking.checkIn, zone);
     const now = new Date();
-    if (booking.creditElectionCents != null || isBornExpired(expiresAt, now)) return "contact_club";
+    // The owner's address, or the one they inherit, can change after the caller read it.
+    const addressIsCurrent = isCurrentMemberAddress(bookingOwner(booking).member, email);
+    if (!addressIsCurrent || booking.creditElectionCents != null || isBornExpired(expiresAt, now)) return "contact_club";
     const owed = await readBookingAmountOwed(booking, tx);
     if (owed.dueCents <= 0) return "superseded";
     const minted = await mintFreshPaymentLink(tx, bookingId, expiresAt, now, booking.originBookingRequest?.id);

@@ -35,6 +35,24 @@ const NO_LINK_DECISIONS: Record<
 };
 
 /**
+ * Whether `address` is the member's current one: the inherited address while
+ * they take another member's, otherwise their own. An inheriting member's own
+ * `email` is a copy that an edit of the other member's address does not refresh.
+ * An inherited address that cannot be read matches nothing.
+ */
+export function isCurrentMemberAddress(
+  member: {
+    email: string;
+    inheritEmailFromId: string | null | undefined;
+    inheritEmailFrom: { email: string } | null | undefined;
+  },
+  address: string,
+): boolean {
+  const current = member.inheritEmailFromId ? (member.inheritEmailFrom?.email ?? "") : member.email;
+  return normalizeEmailAddress(address) === normalizeEmailAddress(current);
+}
+
+/**
  * Resolve whether this exact recipient may use the canonical booking-detail
  * route. The route remains the final authority on click; this is the privacy
  * gate that decides whether the booking id may be placed in outbound mail.
@@ -97,14 +115,7 @@ export async function resolveBookingEmailLink(params: {
     ) {
       return { authority: "unauthorized", bookingUrl: null, noLinkReason: "cannot_sign_in" };
     }
-    if (
-      normalizeEmailAddress(params.deliveryAddress) !==
-        normalizeEmailAddress(
-          member.inheritEmailFromId
-            ? (member.inheritEmailFrom?.email ?? "")
-            : member.email,
-        )
-    ) {
+    if (!isCurrentMemberAddress(member, params.deliveryAddress)) {
       return { authority: "unauthorized", bookingUrl: null, noLinkReason: "address_mismatch" };
     }
 

@@ -132,8 +132,9 @@ then Save or Cancel.
      working.
    - **No payment link could be made.** The email asked them to contact the club.
      Arrange payment with them. This happens when the check-in day is over, when
-     they chose to use account credit that has not been used yet, or when the app
-     could not check whether they can sign in.
+     they chose to use account credit that has not been used yet, when the app
+     could not check whether they can sign in, or when they use a parent's email
+     address and the parent's has since changed.
    - **It is not known yet whether the approval email was sent.** The booking is
      approved, but the mail server had not answered after 10 seconds. The app
      keeps waiting for it, then writes the answer in the

@@ -160,13 +160,38 @@ it.each(["PAID", "CANCELLED"])("does not mint or email after a concurrent change
   expect(mocks.update).not.toHaveBeenCalled();
 });
 
-it("does not send the old address a link once the owner's address changes", async () => {
-  mocks.lock.mockImplementationOnce(async () => {
-    mocks.read.mockResolvedValue({ ...booking, member: { ...member, email: "new@example.test" } });
-  });
-  expect(await notify()).toBe("not_sent");
-  expect(mocks.send).not.toHaveBeenCalled();
+const inheriting = (parentEmail: string) => ({ ...member, inheritEmailFromId: "parent", inheritEmailFrom: { email: parentEmail } });
+/** The member is asked to contact the club, no link is made, and the earlier one stays. */
+const expectNoLink = async () => {
+  expect(await notify()).toBe("contact_club");
+  expect(mocks.send).toHaveBeenCalledTimes(1);
+  expect(mocks.send.mock.calls[0][0].templateName).toBe("booking-review-approved");
+  expect(mocks.send.mock.calls[0][0].html).toContain("Contact the club");
+  expect(mocks.send.mock.calls[0][0].html).not.toContain("/pay/");
   expect(mocks.update).not.toHaveBeenCalled();
+  expect(mocks.create).not.toHaveBeenCalled();
+};
+
+it("makes no link for an owner with no login whose copy of a parent's address is old", async () => {
+  mocks.read.mockResolvedValue({ ...booking, member: inheriting("moved@example.test") });
+  await expectNoLink();
+  expect(mocks.lock).not.toHaveBeenCalled();
+});
+
+it("sends the link to an owner with no login whose copy of a parent's address matches", async () => {
+  mocks.read.mockResolvedValue({ ...booking, member: inheriting("Sam@Example.test") });
+  expect(await notify()).toBe("sent");
+  expect(mocks.send.mock.calls[0][0]).toMatchObject({ to: member.email, templateName: "booking-review-approved-payment-link" });
+});
+
+it.each([
+  ["the parent's address", inheriting(member.email), inheriting("moved@example.test")],
+  ["the owner's own address", member, { ...member, email: "moved@example.test" }],
+])("makes no link when %s changes before the lodge lock is held", async (_what, before, changed) => {
+  mocks.read.mockResolvedValue({ ...booking, member: before });
+  mocks.lock.mockImplementationOnce(async () => { mocks.read.mockResolvedValue({ ...booking, member: changed }); });
+  await expectNoLink();
+  expect(mocks.lock).toHaveBeenCalledTimes(1);
 });
 
 it("leaves the old link alone when the owner has no address that receives mail", async () => {

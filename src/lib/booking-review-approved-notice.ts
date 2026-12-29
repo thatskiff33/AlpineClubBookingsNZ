@@ -1,5 +1,5 @@
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
-import { resolveBookingEmailLink } from "@/lib/booking-email-authority";
+import { isCurrentMemberAddress, resolveBookingEmailLink } from "@/lib/booking-email-authority";
 import { bookingOwnerEmailContext } from "@/lib/booking-email-contract";
 import { bookingOwner } from "@/lib/booking-owner";
 import type { ClubFormat } from "@/lib/club-format";
@@ -30,7 +30,7 @@ export async function sendReviewApprovedNotice(
     const booking = await prisma.booking.findUnique({
       where: { id: bookingId },
       include: {
-        member: { select: { email: true, firstName: true } },
+        member: { select: { email: true, firstName: true, inheritEmailFromId: true, inheritEmailFrom: { select: { email: true } } } },
         organisation: { select: { name: true, email: true } },
         payment: true,
         parentBooking: { select: { payment: true } },
@@ -38,7 +38,8 @@ export async function sendReviewApprovedNotice(
     });
     if (!booking || booking.deletedAt || booking.adminReviewStatus !== "APPROVED" ||
         booking.status === "CANCELLED") return "superseded";
-    const { memberId, member: { email, firstName } } = bookingOwner(booking);
+    const { memberId, member: owner } = bookingOwner(booking);
+    const { email, firstName } = owner;
     const { checkIn, checkOut, lodgeId } = booking;
     const ordinary = async (message: ReviewApprovedMessage, contact = false): Promise<ApprovalEmail> => {
       const result = await sendBookingReviewApprovedEmail({
@@ -65,8 +66,9 @@ export async function sendReviewApprovedNotice(
       return await ordinary(booking.status === "CONFIRMED" ? copy.payConfirmed : copy.pay);
     }
     if (link.noLinkReason === "address_mismatch") return await ordinary(copy.signIn(SUPPORT_EMAIL));
-    // A payment link goes only to an owner who has no way to sign in.
-    if (link.noLinkReason === "cannot_sign_in" || link.authority === "non-login-public-contact") {
+    // A payment link goes only to an owner who has no way to sign in, and only to their current address.
+    const cannotSignIn = link.noLinkReason === "cannot_sign_in" || link.authority === "non-login-public-contact";
+    if (cannotSignIn && isCurrentMemberAddress(owner, email)) {
       const outcome = await issueReviewApprovedPaymentLink(bookingId, lodgeId, email, adminNotes, format);
       if (outcome === "invoiced") return await ordinary(copy.invoiced);
       if (outcome === "no_link") return await ordinary(copy.view);
