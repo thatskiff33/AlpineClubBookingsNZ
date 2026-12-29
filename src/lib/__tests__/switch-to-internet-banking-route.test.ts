@@ -246,6 +246,26 @@ describe("POST /api/payments/switch-to-internet-banking", () => {
     expect(mocks.findUnique).not.toHaveBeenCalled();
   });
 
+  // ALP-1276 (`INV-MOD-013`).
+  it("refuses a booking under review before its card payment is touched", async () => {
+    mocks.findUnique.mockResolvedValue(stripeBooking({ requiresAdminReview: true, adminReviewStatus: "PENDING" }));
+    const res = await POST(postRequest());
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: "An officer needs to look at this booking before it can be paid. No money was taken.",
+    });
+    expect(mocks.cancelPaymentIntentIfCancellableWithResult).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("refuses on the read under the locks when the review opened just before", async () => {
+    mocks.txBookingFindUnique.mockResolvedValue(stripeBooking({ requiresAdminReview: true, adminReviewStatus: "PENDING" }));
+    const res = await POST(postRequest());
+    expect(res.status).toBe(409);
+    expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.upsert).not.toHaveBeenCalled();
+  });
+
   it("rejects with 400 when the Internet Banking module is off", async () => {
     mocks.loadEffectiveModuleFlags.mockResolvedValueOnce({
       xeroIntegration: false,

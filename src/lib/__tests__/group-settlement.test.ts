@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { openReviewDoesNotBlockNewPaymentFilter } from "@/lib/booking-review";
 import {
   BookingStatus,
   GroupBookingPaymentMode,
@@ -355,6 +356,38 @@ describe("createGroupSettlementIntent", () => {
     const result = await createGroupSettlementIntent("ABCD2345", ORGANISER);
     expect(result.outcome).toBe("nothing_to_settle");
     expect(mocks.createPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  // ALP-1276 (`INV-MOD-013`): as a joiner parked for review already is.
+  it("leaves out a joiner whose review is still open, and asks for the others only", async () => {
+    mocks.groupBookingFindUnique.mockResolvedValue(organiserPaysGroup());
+    const child = (id: string, status: BookingStatus) => ({ id, finalPriceCents: 4500, status });
+    mocks.bookingFindMany.mockResolvedValue([child("child-1", BookingStatus.CONFIRMED), child("child-3", BookingStatus.CONFIRMED)]);
+    mocks.bookingFindMany.mockResolvedValueOnce([
+      child("child-1", BookingStatus.PAYMENT_PENDING),
+      child("child-2", BookingStatus.PAYMENT_PENDING),
+      child("child-3", BookingStatus.CONFIRMED),
+    ]);
+    // Read under the locks: child-2's review opened after the list was read. A CONFIRMED one is not held back (#1100).
+    mocks.bookingFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      status: where.id === "child-3" ? BookingStatus.CONFIRMED : BookingStatus.PAYMENT_PENDING,
+      requiresAdminReview: where.id !== "child-1",
+      adminReviewStatus: where.id === "child-1" ? null : "PENDING",
+      finalPriceCents: 4500,
+      checkIn: new Date("2026-07-01"),
+      checkOut: new Date("2026-07-03"),
+      guests: [],
+    }));
+    mocks.checkCapacity.mockResolvedValue({ available: true, nightDetails: [] });
+
+    const result = await createGroupSettlementIntent("ABCD2345", ORGANISER);
+
+    expect(result).toMatchObject({ outcome: "ready", amountCents: 9000, childCount: 2 });
+    expect(mocks.bookingUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.bookingFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining(openReviewDoesNotBlockNewPaymentFilter()) }),
+    );
   });
 
   it("commits children to CONFIRMED and opens one combined intent", async () => {

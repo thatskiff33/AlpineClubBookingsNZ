@@ -198,6 +198,7 @@ import {
   EXISTING_CARD_TRANSACTION_STATUS_UNCONFIRMED_BODY,
   PAYMENT_RECEIVED_STATUS_UNCONFIRMED_BODY,
   REFUNDED_CARD_TRANSACTION_REPAYMENT_REQUIRED_BODY,
+  PAYMENT_PROCESSING_BODY,
   SUPERSEDED_CARD_PAYMENT_REFUNDING_BODY,
   SUPERSEDED_PAYMENT_PROCESSING_MESSAGE,
 } from "@/lib/payment-recovery-contract";
@@ -2624,6 +2625,89 @@ describe("generic-catch error-message leak (F31 #1888)", () => {
     expect(body).toEqual({
       error:
         "Not enough beds available for your dates. Please choose different dates.",
+    });
+  });
+
+  // ALP-1276 (`INV-MOD-013`): a booking whose review is still open takes no new money.
+  describe("a booking left payable with its review open", () => {
+    const REVIEW_MESSAGE = "An officer needs to look at this booking before it can be paid. No money was taken.";
+    const underReview = (overrides: Record<string, unknown> = {}) => ({
+      id: "booking-1",
+      memberId: "member-1",
+      status: "PAYMENT_PENDING",
+      hasNonMembers: true,
+      organiserSettled: false,
+      finalPriceCents: 12500,
+      lodgeId: "lodge-1",
+      creditElectionCents: null,
+      requiresAdminReview: true,
+      adminReviewStatus: "PENDING",
+      checkIn: new Date("2026-08-15"),
+      checkOut: new Date("2026-08-17"),
+      member: { id: "member-1", email: "member@example.com", firstName: "Test", lastName: "Member" },
+      guests: [],
+      payment: null,
+      ...overrides,
+    });
+    const press = async () => {
+      const res = await createPaymentIntentRoute(new NextRequest("http://localhost/api/payments/create-payment-intent", {
+        method: "POST", body: JSON.stringify({ bookingId: "booking-1" }), headers: { "Content-Type": "application/json" },
+      }));
+      return { status: res.status, body: await res.json() };
+    };
+
+    it("is refused before Stripe is asked for a customer or a card payment", async () => {
+      mockPrisma.booking.findUnique.mockResolvedValue(underReview());
+      expect(await press()).toEqual({ status: 409, body: { error: REVIEW_MESSAGE, creditElection: null } });
+      expect(mockFindOrCreateCustomer).not.toHaveBeenCalled();
+      expect(mockStripeCreatePaymentIntent).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["requires_payment_method", 12500, { error: REVIEW_MESSAGE }],
+      ["requires_payment_method", 9900, { error: REVIEW_MESSAGE }],
+      ["processing", 12500, PAYMENT_PROCESSING_BODY],
+    ])("answers for its earlier card payment (%s, %i) without handing it out or replacing it", async (status, amount, answer) => {
+      mockPrisma.booking.findUnique.mockResolvedValue(underReview({ payment: { id: "pay-1", stripePaymentIntentId: "pi_old", status: "PENDING" } }));
+      mockGetPaymentIntent.mockResolvedValue({ id: "pi_old", client_secret: "cs_old", currency: "nzd", status, amount });
+      expect(await press()).toEqual({ status: 409, body: { ...answer, creditElection: null } });
+      expect(mockPrisma.paymentTransaction.updateMany).not.toHaveBeenCalled();
+      expect(mockStripeCreatePaymentIntent).not.toHaveBeenCalled();
+    });
+
+    it("still records an earlier card payment that went through", async () => {
+      mockPrisma.booking.findUnique.mockResolvedValue(underReview({ payment: { id: "pay-1", stripePaymentIntentId: "pi_old", status: "PENDING" } }));
+      mockGetPaymentIntent.mockResolvedValue({ id: "pi_old", client_secret: "cs_old", currency: "nzd", status: "succeeded", amount: 12500, payment_method: null });
+      expect(await press()).toMatchObject({ status: 200, body: { alreadyPaid: true } });
+      expect(mocks.markBookingPaymentSucceeded).toHaveBeenCalledWith(expect.objectContaining({ paymentIntentId: "pi_old" }));
+    });
+
+    it.each([
+      ["a draft", { status: "DRAFT", hasNonMembers: false }],
+      ["a booking with stored credit still to spend", { creditElectionCents: 4000 }],
+    ])("refuses %s on the read under the lock, before any write", async (_which, fields) => {
+      mockPrisma.booking.findUnique
+        .mockResolvedValueOnce(underReview({ ...fields, requiresAdminReview: false, adminReviewStatus: null }))
+        .mockResolvedValueOnce(underReview(fields));
+      mockPrisma.$transaction.mockImplementation(async (fn: (tx: typeof mockPrisma) => Promise<unknown>) => fn(mockPrisma));
+      expect(await press()).toEqual({ status: 409, body: { error: REVIEW_MESSAGE } });
+      expect(mocks.checkCapacityForGuestRanges).not.toHaveBeenCalled();
+      expect(mockPrisma.booking.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("drops a card payment made while the review was being opened", async () => {
+      mockPrisma.booking.findUnique.mockResolvedValue(underReview({ requiresAdminReview: false, adminReviewStatus: null }));
+      mockStripeCreatePaymentIntent.mockResolvedValue({ id: "pi_new", client_secret: "cs_new", amount: 12500 });
+      mockPrisma.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          $executeRaw: vi.fn(),
+          payment: { findUnique: vi.fn().mockResolvedValue(null), upsert: mockPrisma.payment.upsert },
+          booking: { findUnique: vi.fn().mockResolvedValue(underReview()) },
+        }));
+      const { status, body } = await press();
+      expect(status).toBe(409);
+      expect(body.clientSecret).toBeUndefined();
+      expect(mockPrisma.payment.upsert).not.toHaveBeenCalled();
     });
   });
 

@@ -8,6 +8,8 @@ import {
   checkinNotBlockedByPendingReviewFilter,
   isCheckinBlockedByPendingReview,
   minorsReviewAlertShouldFire,
+  openReviewBlocksNewPayment,
+  openReviewDoesNotBlockNewPaymentFilter,
   requiresAdultSupervisionReview,
 } from "@/lib/booking-review";
 import { resolveAdminReviewFields } from "@/lib/booking-create-guests";
@@ -37,6 +39,47 @@ describe("booking review helper", () => {
 
   it("does not flag empty guest lists", () => {
     expect(requiresAdultSupervisionReview([])).toBe(false);
+  });
+});
+
+// ALP-1276 (`INV-MOD-013`).
+describe("an open review blocks new payment", () => {
+  const UNPAID: BookingStatus[] = [BookingStatus.DRAFT, BookingStatus.PENDING, BookingStatus.PAYMENT_PENDING];
+  const underReview = { requiresAdminReview: true, adminReviewStatus: AdminReviewStatus.PENDING };
+
+  it.each(Object.values(BookingStatus))("on a %s booking, only while it is unpaid and not confirmed", (status) => {
+    expect(openReviewBlocksNewPayment({ ...underReview, status })).toBe(UNPAID.includes(status));
+  });
+
+  it("until an officer approves it, and never without a review", () => {
+    const status = BookingStatus.PAYMENT_PENDING;
+    expect(openReviewBlocksNewPayment({ ...underReview, status, adminReviewStatus: null })).toBe(true);
+    expect(openReviewBlocksNewPayment({ ...underReview, status, adminReviewStatus: AdminReviewStatus.REJECTED })).toBe(true);
+    expect(openReviewBlocksNewPayment({ ...underReview, status, adminReviewStatus: AdminReviewStatus.APPROVED })).toBe(false);
+    expect(openReviewBlocksNewPayment({ status, requiresAdminReview: false, adminReviewStatus: null })).toBe(false);
+  });
+
+  it("and the query keeps the same bookings the check lets through", () => {
+    const arms = openReviewDoesNotBlockNewPaymentFilter().OR as Array<{
+      status?: { notIn: BookingStatus[] };
+      requiresAdminReview?: boolean;
+      adminReviewStatus?: AdminReviewStatus;
+    }>;
+    for (const status of Object.values(BookingStatus)) {
+      for (const requiresAdminReview of [true, false]) {
+        for (const adminReviewStatus of [null, ...Object.values(AdminReviewStatus)]) {
+          const kept = arms.some(
+            (arm) =>
+              (!arm.status || !arm.status.notIn.includes(status)) &&
+              (arm.requiresAdminReview === undefined || arm.requiresAdminReview === requiresAdminReview) &&
+              (arm.adminReviewStatus === undefined || arm.adminReviewStatus === adminReviewStatus),
+          );
+          expect(kept, `${status} ${requiresAdminReview} ${adminReviewStatus}`).toBe(
+            !openReviewBlocksNewPayment({ status, requiresAdminReview, adminReviewStatus }),
+          );
+        }
+      }
+    }
   });
 });
 

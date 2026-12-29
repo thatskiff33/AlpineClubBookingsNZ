@@ -1174,6 +1174,50 @@ describe("createPaymentIntentForPaymentLink", () => {
     expect(mockedCreatePaymentIntent).not.toHaveBeenCalled();
   });
 
+  // ALP-1276 (`INV-MOD-013`): a booking left payable with its review still open.
+  describe("a booking whose review is still open", () => {
+    const REFUSED = { status: 409, message: "An officer needs to look at this booking before it can be paid. No money was taken." };
+    const underReview = (overrides: Record<string, unknown> = {}) =>
+      baseBooking({ status: BookingStatus.PAYMENT_PENDING, requiresAdminReview: true, adminReviewStatus: "PENDING", ...overrides });
+    const withIntent = (status: string) => {
+      mockedFindUnique.mockResolvedValue(
+        baseLink({ booking: underReview({ payment: { id: "pay-1", stripePaymentIntentId: "pi_old", status: PaymentStatus.PENDING } }) }) as never,
+      );
+      mockedGetPaymentIntent.mockResolvedValue({ id: "pi_old", status, client_secret: "secret_old", currency: "nzd", amount: 12000, payment_method: null } as never);
+    };
+
+    it("is refused before the lock, a customer or a card payment", async () => {
+      mockedFindUnique.mockResolvedValue(baseLink({ booking: underReview() }) as never);
+      await expect(createPaymentIntentForPaymentLink(RAW_TOKEN)).rejects.toMatchObject(REFUSED);
+      expect(mockedTransaction).not.toHaveBeenCalled();
+      expect(mockedCreatePaymentIntent).not.toHaveBeenCalled();
+    });
+
+    it("is refused on the read under the lock when the review opened just before", async () => {
+      mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status: BookingStatus.PAYMENT_PENDING }) }) as never);
+      vi.mocked(prisma.booking.findUnique).mockResolvedValue(underReview() as never);
+      await expect(createPaymentIntentForPaymentLink(RAW_TOKEN)).rejects.toMatchObject(REFUSED);
+      expect(mockedFindOrCreateCustomer).not.toHaveBeenCalled();
+    });
+
+    it("does not hand out its earlier unpaid card payment", async () => {
+      withIntent("requires_payment_method");
+      await expect(createPaymentIntentForPaymentLink(RAW_TOKEN)).rejects.toMatchObject(REFUSED);
+    });
+
+    it("says an earlier card payment is still going through", async () => {
+      withIntent("processing");
+      await expect(createPaymentIntentForPaymentLink(RAW_TOKEN)).rejects.toMatchObject({ status: 409, code: "PAYMENT_PROCESSING" });
+    });
+
+    it("still records an earlier card payment that went through", async () => {
+      withIntent("succeeded");
+      mockedMarkSucceeded.mockResolvedValue({ outcome: "paid" } as never);
+      expect(await createPaymentIntentForPaymentLink(RAW_TOKEN)).toEqual({ type: "alreadyPaid" });
+      expect(mockedMarkSucceeded).toHaveBeenCalledWith(expect.objectContaining({ paymentIntentId: "pi_old" }));
+    });
+  });
+
   it("throws NOT_PAYABLE_MESSAGE for a CANCELLED booking", async () => {
     mockedFindUnique.mockResolvedValue(
       baseLink({ booking: baseBooking({ status: BookingStatus.CANCELLED }) }) as never

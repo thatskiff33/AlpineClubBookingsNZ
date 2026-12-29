@@ -884,6 +884,17 @@ describe("Cron: Confirm Pending Bookings", () => {
     );
   });
 
+  // ALP-1276 (`INV-MOD-013`).
+  it("leaves a booking alone while an officer still has to decide its review", async () => {
+    mockPendingBookings([{ ...makePendingBooking("b1"), requiresAdminReview: true, adminReviewStatus: "PENDING" }]);
+
+    await confirmPendingBookings();
+
+    expect(mockBookingUpdateMany).not.toHaveBeenCalled();
+    expect(mockChargePaymentMethod).not.toHaveBeenCalled();
+    expect(mockSendAdminBookingBumpedAlert).not.toHaveBeenCalled();
+  });
+
   /*
     #3567 re-review, D3 as the owner decided: a STORED currency without two
     decimal places refuses CHARGES, and only charges. The format below is what the

@@ -63,6 +63,16 @@ describe("an unpaid approved request booking", () => {
 });
 
 describe("any other PENDING booking", () => {
+  // ALP-1276 (`INV-MOD-013`): the hold recalculation never moves a parked booking.
+  it.each([
+    ["the hold is off", HOLD_OFF, null],
+    ["check-in is inside the hold days", { ...HOLD_ON, holdDays: 90 }, null],
+    ["the hold is on", HOLD_ON, RECALCULATED],
+  ])("parks for review and stays parked when %s", async (_when, policy, deadline) => {
+    holdPolicy.mockResolvedValue(policy);
+    expect(await resolve({}, { parkForReview: true })).toMatchObject({ newStatus: "AWAITING_REVIEW", newNonMemberHoldUntil: deadline });
+  });
+
   it("moves to PAYMENT_PENDING with no deadline when the hold is off", async () => {
     expect(await resolve({})).toEqual({ newStatus: "PAYMENT_PENDING", newNonMemberHoldUntil: null, clearDraftExpiresAt: false });
   });

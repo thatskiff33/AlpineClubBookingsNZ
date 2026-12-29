@@ -1067,6 +1067,45 @@ describe("markBookingPaymentSucceeded", () => {
   // no capacity and so is not in the occupancy query) must not let an
   // all-member booking pay into a non-existent bed by bumping the PENDING hold.
   // It must be cancelled-and-refunded instead.
+  // ALP-1276 (`INV-MOD-013`): the member paid while an edit parked the booking.
+  it("records a card payment on a booking parked for review, and writes nothing to the review", async () => {
+    mocks.bookingFindUnique.mockResolvedValue({ ...makeStaggeredBooking(), status: BookingStatus.AWAITING_REVIEW });
+    mocks.bookingFindMany.mockResolvedValue([]);
+
+    const result = await markBookingPaymentSucceeded({
+      format: CLUB_FORMAT_TEST, bookingId: "booking-1", paymentIntentId: "pi_parked", amountCents: 10000, paymentMethodId: "pm_123",
+    });
+
+    expect(result.outcome).toBe("paid");
+    const claim = mocks.bookingUpdateMany.mock.calls.find(([call]) => call.data.status === BookingStatus.PAID)?.[0];
+    expect(claim?.where.status.in).toContain(BookingStatus.AWAITING_REVIEW);
+    expect(claim?.data).toEqual({ status: BookingStatus.PAID, draftExpiresAt: null, savedCardClaimAt: null });
+    expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
+  });
+
+  it("cancels and refunds a parked booking the lodge no longer has room for", async () => {
+    mocks.bookingFindUnique.mockResolvedValue({ ...makeStaggeredBooking(), status: BookingStatus.AWAITING_REVIEW });
+    mocks.bookingFindMany.mockResolvedValue([
+      {
+        id: "committed-full",
+        status: BookingStatus.PAID,
+        checkIn: parseDateOnly("2026-04-10"),
+        checkOut: parseDateOnly("2026-04-12"),
+        guests: Array.from({ length: LODGE_CAPACITY }, (_, index) => ({
+          id: `committed-${index}`, stayStart: parseDateOnly("2026-04-10"), stayEnd: parseDateOnly("2026-04-12"),
+        })),
+      },
+    ]);
+
+    const result = await markBookingPaymentSucceeded({
+      format: CLUB_FORMAT_TEST, bookingId: "booking-1", paymentIntentId: "pi_parked_full", amountCents: 10000, paymentMethodId: "pm_123",
+    });
+
+    expect(result.outcome).toBe("cancelled_refunded");
+    const voided = mocks.bookingUpdateMany.mock.calls.find(([call]) => call.data.status === BookingStatus.CANCELLED)?.[0];
+    expect(voided?.where.status.in).toContain(BookingStatus.AWAITING_REVIEW);
+  });
+
   it("cancels-and-refunds an all-member booking that does not fit, never bumping a PENDING hold into room", async () => {
     mocks.bookingFindUnique.mockResolvedValue({
       id: "booking-1",
