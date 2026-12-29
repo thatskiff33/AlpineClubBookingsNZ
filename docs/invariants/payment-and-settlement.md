@@ -1891,7 +1891,7 @@ refunded total it corrects).
 **Related: `INV-PAY-136`, `INV-PAY-104`**.
 
 - **A change's otherwise unrecorded card capture gets one recorder, on its
-  billing Xero invoice** (#3953).
+  billing invoice** (#3953).
 - **One recorder.** The primary's create stores the captures its cash covers;
   every other gets an `ADDITIONAL_CAPTURE_RECEIPT` row, at link save or
   late-success release. The gap invoice pays only from unclaimed cash, never
@@ -1913,9 +1913,9 @@ refunded total it corrects).
   reference, cents and no active `CREDIT_RELEASE_PAYMENT` link (#4435),
   else sends on its key; a retry sends unlinked legs.
 - **Refused, never guessed.** Xero unreadable, nothing due, an uncertain
-  recorder or changed figures: FAILED `ADDITIONAL_CAPTURE_RECEIPT_REFUSED`,
-  an officer told. One lacking only the gap invoice waits once that is
-  queued (ALP-1257).
+  recorder, changed figures: FAILED `ADDITIONAL_CAPTURE_RECEIPT_REFUSED`,
+  an officer told. Refused whole while the app may bill the gap, it waits
+  once queued (ALP-1257).
 - **Refunds and repair.** A Stripe refund names leg 0's invoice. Repair
   queues missing receipts and flags unlinked legs; a missing or revived
   invoice a receipt records goes unpaid.

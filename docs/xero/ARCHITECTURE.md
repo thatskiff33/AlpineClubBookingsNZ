@@ -5160,7 +5160,13 @@ recorded fee), not its fee alone:
     `gap-invoice-not-in-xero`) goes back to `PENDING` in the transaction that
     queues the invoice, and is recorded once that is in Xero
     (`additional-capture-receipt-requeue.ts`). Left refused, Xero would show the
-    member owing money the club holds. One that stored a decision, or that an
+    member owing money the club holds. While the app may still bill the shortfall
+    (`appMayStillBillShortfall`) the receipt is refused whole, even where a first
+    part of it fits an invoice: recorded in part it would have ended, and nothing
+    would have recorded its rest. It is then split across the invoices in the
+    usual order, the gap's own invoice before the first one. Once a person has
+    resolved the task, or where the app never bills the shortfall, the part that
+    fits is recorded and an officer is told of the rest. One that stored a decision, or that an
     officer marked, stays as it is. Both it and the gap check read which invoice
     is the gap's from one rule (`isGapInvoiceStillBilling`).
   - **By hand:** Resolve first, then bill.

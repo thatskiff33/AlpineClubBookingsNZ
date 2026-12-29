@@ -6278,6 +6278,12 @@ primary booking invoice create saves its link -> worth gap check (#3980,
       for want of it (gap-review-task, gap-invoice-not-in-xero), with no stored
       decision and no officer's mark -> PENDING, in the same transaction; they
       wait for the invoice and are recorded once it is in Xero (ALP-1257)
+    a card receipt while the app may still bill the shortfall -> FAILED whole
+      (gap-review-task), even where part of it fits an invoice, so its rest is
+      not lost. Once a person resolved the task, or where the app never bills
+      it (no change can carry it, or measured on the worth of the day), the
+      part that fits is recorded, by its Retry if it was refused, and an
+      officer is told of the rest
 change's card capture kept, nothing parked on its intent, primary invoice
   linked (#3953, INV-PAY-139), or the primary's link save for every captured
   change its recorded cash does not cover (before its gap check) ->
