@@ -790,7 +790,7 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
     expect(refused(["re_hand", "re_own"], ["re_hand"], [answered])).toMatch(/no answer can finish it\. Undo the recorded answer/);
     expect(refused(["re_hand", "re_two", "re_own"], ["re_hand", "re_two"], [answered])).toMatch(/Finish answering/);
     expect(refused(["re_hand", "re_own"], ["re_hand"], [answered, { ...answered, stripeRefundId: "re_two", answered: false, paymentRecoveryOperationId: null }])).toMatch(/Finish answering/);
-    expect(refused(["re_hand"], ["re_hand"], [answered])).toMatch(/then Settle it by that answer, before recording a bank payment/);
+    expect(refused(["re_hand"], ["re_hand"], [answered])).toMatch(/on it offers Settle it by that answer, use that\. If not, do not pay it/);
     expect(refused(["re_hand", "re_own"], ["re_hand"], [])).toBeNull();
   });
   // ALP-1203: re_hand is matched to `named` and comes to more than it needs; `own` is another card refund it can fall on.
@@ -808,17 +808,19 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
       expect(refused(waiting, [named({ status: "SUCCEEDED" })], { cents: 500 })).toMatch(/Finish answering/); // it needs nothing any more
       expect(refused(waiting, [named()], { cents: 8_000 })).toBeNull();
       expect(refused(waiting, [named()], { status: "failed" })).toBeNull();
-      expect(refused(own, [named()])).toBeNull(); // no answer settles a row held on nothing
+      expect(refused(own, [named()])).toMatch(/If Try the card again is offered, use that: .+ If not, do not pay it/); // held on nothing yet
+      expect(refused(own, [named()], { cents: 8_000 })).toBeNull();
+      expect(refused({ ...own, status: "SUCCEEDED" }, [named()])).toBeNull();
     });
-    it("MUTATION: every question answered, and still held: says to settle it by the answer given, wherever that waits", () => {
+    it("MUTATION: every question answered, and still held: says to settle it by the answer given if the dialog offers that, and not to pay it", () => {
       const both = [answered, { ...answered, stripeRefundId: "re_two", paymentRecoveryOperationId: null }];
-      const settle = /came to more than that one.*Use Record the Stripe refund on the card refund still held on it, then Settle it by that answer/;
+      const settle = /came to more than that one.*If Record the Stripe refund on it offers Settle it by that answer, use that\. If not, do not pay it/;
       expect(refused(waiting, [named()], { answers: both })).toMatch(settle);
       expect(refused(waiting, [named()], { answers: both, cents: 8_000 })).toBeNull();
-      expect(refused({ ...own, lastError: asks(["re_two"]) }, [named()], { answers: [answered, both[1]!] })).toBeNull(); // no officer answer on this row to settle it by
+      expect(refused({ ...own, lastError: asks(["re_two"]) }, [named()], { answers: [answered, both[1]!] })).toMatch(settle); // recorded after its hold was worded
     });
     it("MUTATION: a refund that has failed is no question left to answer, and holds nothing", () => {
-      const settle = /then Settle it by that answer/;
+      const settle = /offers Settle it by that answer/;
       expect(refused(waiting, [named()], { failed: ["re_two"] })).toMatch(settle);
       expect(refused(waiting, [named()], { failed: ["re_two"], answers: [answered, { ...answered, stripeRefundId: "re_two", answered: false, paymentRecoveryOperationId: null }] })).toMatch(settle);
       const beside = { ...own, lastError: asks(["re_hand", "re_own"], ["re_hand"]) };
@@ -834,6 +836,7 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
     it("MUTATION: refuses one raised for a person while a card refund beside it still waits", () => {
       const raised = deadOperation({ id: "raised", idempotencyKey: "card_refund_still_owed_rec-1", lastError: null });
       expect(refused(raised, [named()])).toMatch(/Finish answering/);
+      expect(refused(raised, [named()], { failed: ["re_two"] })).toMatch(/on a card refund still on hold here offers Settle it by that answer/);
       expect(refused(raised, [named({ lastError: null })])).toBeNull();
     });
   });

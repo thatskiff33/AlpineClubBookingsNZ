@@ -70,8 +70,8 @@ describe("a hand-made refund that fails after its answer", () => {
     ] });
   });
 
-  it("leaves the slice to its own row where that row stopped, for other refunds to pay first only where it waits for no officer", () => {
-    expect(failedAfterAnswer([row([marked()], { ...stopped, lastError: HELD })], answer(), failed())).toEqual({ owes: "its-slice", slices: [] });
+  it("leaves the slice to its own row where that row stopped, for other refunds to pay first, waiting for an officer or not", () => {
+    expect(failedAfterAnswer([row([marked()], { ...stopped, lastError: HELD })], answer(), failed())).toEqual({ owes: "its-slice", slices: [{ paymentTransactionId: "charge-1", amountCents: 5_000, madeByOperationId: "debt" }] });
     expect(failedAfterAnswer([row([marked(8_000, { cutFrom: undefined })], stopped)], answer(), failed())).toEqual({ owes: "its-slice", slices: [{ paymentTransactionId: "charge-1", amountCents: 8_000, madeByOperationId: "debt" }] });
   });
 

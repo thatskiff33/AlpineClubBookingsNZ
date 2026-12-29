@@ -132,7 +132,7 @@ export function DashboardRefundAnswerDialog({ row, onClose, onDone, focusNotice 
                   </p>
                   {(choice.options ?? []).map((again) => (
                     <div key="again" className="space-y-2">
-                      <p className="text-sm">This card refund is still on hold for it. {outcome(again, again.rows)}</p>
+                      <p className="text-sm">This card refund is still on hold. {outcome(again, again.rows)}</p>
                       <Button size="sm" disabled={action.busy} onClick={() => void answer(choice, again)}>
                         Settle it by that answer
                       </Button>

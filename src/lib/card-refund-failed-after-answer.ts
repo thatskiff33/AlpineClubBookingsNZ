@@ -41,8 +41,8 @@ export type FailedAfterAnswer =
   /** Its money was needed nowhere. */
   | { owes: "nothing" }
   /**
-   * On a row that stopped: decided as any marked slice of one is. `slices`: what other refunds may pay of it first. None while the row
-   * still waits for an officer, for the last answer it waits for says what they pay there.
+   * On a row that stopped: decided as any marked slice of one is. `slices`: what other refunds may pay of it first, though the row still
+   * waits for another answer: that one could not put their cents on a debt that re-sends a failed refund.
    */
   | { owes: "its-slice"; slices: RefundAllocationSlice[] };
 
@@ -79,8 +79,8 @@ export function failedAfterAnswer(
   }
   const [first, ...others] = paid;
   if (!first) return named && isOpenCardRefundOperationStatus(named.status) ? { owes: "named-row", operationId: named.id } : { owes: "nothing" };
-  const isStillHeld = refundsToCheckIn(first.row.lastError).length > 0;
-  if (others.length === 0 && isPaymentRecoveryOperationExhausted(first.row) && (isStillHeld || !first.slice.cutFrom)) return { owes: "its-slice", slices: isStillHeld ? [] : owedAgainByDebt(paid) };
+  const isHeld = refundsToCheckIn(first.row.lastError).length > 0;
+  if (others.length === 0 && isPaymentRecoveryOperationExhausted(first.row) && (isHeld || !first.slice.cutFrom)) return { owes: "its-slice", slices: owedAgainByDebt(paid) };
   return { owes: "own-row", slices: owedAgainByDebt(paid) };
 }
 

@@ -10,7 +10,7 @@
  * follows each mark, nothing can spend a cent twice, and what it pays is owed again if that refund fails too.
  *
  * The same for a failed refund the app had matched by itself (the app then sends only the rest), and for one marked on a row that ran out
- * of retries. Not for the app's own refund: it has no answer to follow, its row is held on the spare refund by the check before
+ * of retries, held for another answer or not. Not for the app's own refund: it has no answer to follow, its row is held on the spare refund by the check before
  * sending (`INV-PAY-186`), and the answer already given settles it there.
  *
  * Limits: these are owed again in full, on a row the app never sends and whose words say to add up what the member has had back before

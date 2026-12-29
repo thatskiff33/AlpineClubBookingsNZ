@@ -1102,7 +1102,7 @@ describe("a Stripe refund made outside the app (INV-PAY-176)", () => {
     const again = { debt: other, refusal: null, rows: [does({ sendCents: 5_000 })] };
     const { dialog } = openAnswer({ dashboardRefunds: [{ ...choice, state: "paid-another", options: [again] }] });
     expect(dialog).toHaveTextContent("re_dash ($150.00), recorded as paying another card refund on this booking");
-    expect(dialog).toHaveTextContent("This card refund is still on hold for it. The app will send $50.00 to the card now.");
+    expect(dialog).toHaveTextContent("This card refund is still on hold. The app will send $50.00 to the card now.");
     expect(within(dialog).queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Record the answer" })).not.toBeInTheDocument();
     respond(200, { success: true, rows: [] });

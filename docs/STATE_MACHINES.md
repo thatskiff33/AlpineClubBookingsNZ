@@ -6918,8 +6918,8 @@ PENDING|FAILED -> same (#5535 Stripe canceling an answered refund: the answer is
                        at $0.00. For an automatic match the same money
                        pays first, and the app sends the difference. Goodwill:
                        nothing is raised. While the row still waits for another
-                       answer, the row itself owes it and its words say so;
-                       INV-PAY-190)
+                       answer, the row itself owes that difference and its
+                       words say so; INV-PAY-190)
 PENDING -> FAILED     (#5535 undo of an answer on a re-armed row (attempts 0):
                        markPaymentRecoveryOperationFailed, terminal, so the
                        re-send hold is back; the exhaustion email is sent after
