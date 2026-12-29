@@ -3,8 +3,8 @@
  * planner in `subscription-age-up-billing.ts` (`INV-MONEY-051`..`053`). It reads
  * the club's settings and fees, and changes nothing.
  */
-import type { AgeTier, MembershipFeeBillingBasis, MembershipTypeSubscriptionBehavior } from "@prisma/client";
-import type { CalendarDate } from "@/lib/club-time";
+import type { AgeTier, MembershipFeeBillingBasis, MembershipSubscriptionCharge, MembershipTypeSubscriptionBehavior } from "@prisma/client";
+import { calendarDateOfDateOnlyInstant, compareCalendarDates, type CalendarDate } from "@/lib/club-time";
 import type { AgeTierSettingData } from "@/lib/policies/age-tier";
 import {
   resolveAgeUpEvent,
@@ -70,4 +70,29 @@ export function ageUpPricing(
   };
 
   return { eventFor, moveIntoOwing };
+}
+
+/**
+ * Whether a stored charge is the member's own part-season one, raised for
+ * `move`: their move into owing, as at the day the charge was decided
+ * (ALP-1344). The day alone does not say so. An approval makes a member's first
+ * season record and bills on that same day, so a family's charge, a whole
+ * season's or another tier's can carry it, and none of them settles the age-up.
+ */
+export function isOwnPartSeasonCharge(
+  charge: Pick<MembershipSubscriptionCharge, "billingBasis" | "prorationRule" | "membershipTypeId" | "decisionDate"> & {
+    _count: { coverage: number };
+  },
+  /** The tier the charge's fee is for: null when the fee is flat. */
+  pricedTier: AgeTier | null,
+  membershipTypeId: string,
+  move: { event: Pick<AgeUpEvent, "ageUpDate">; feeTier: AgeTier | null } | null,
+): boolean {
+  return move !== null &&
+    compareCalendarDates(calendarDateOfDateOnlyInstant(charge.decisionDate), move.event.ageUpDate) === 0 &&
+    charge.billingBasis !== "PER_FAMILY" &&
+    charge._count.coverage === 1 &&
+    charge.prorationRule === "REMAINING_MONTHS_INCLUSIVE" &&
+    charge.membershipTypeId === membershipTypeId &&
+    (pricedTier === null || pricedTier === move.feeTier);
 }

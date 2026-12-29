@@ -27,6 +27,9 @@
  * 8. A PART-SEASON INVOICE IS THE MEMBER'S OWN (ALP-1330): once it is linked,
  *    the next run still bills their family's fee, once. Any other invoice linked
  *    to them may be the family's, and holds it back.
+ * 9. A PART-SEASON CHARGE DATED FROM THE MEMBER'S FIRST SEASON RECORD is known
+ *    again by the next run, which raises no false warning (ALP-1344); a charge
+ *    their corrected birthday no longer explains still warns.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
@@ -593,6 +596,32 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
       // ...and so does a double-submit of the first confirmation.
       await confirm(preview);
       expect(await counts()).toEqual(afterFirstRun);
+    });
+
+    it("a later run says nothing of a member it already billed from their first season record, made after their birthday (ALP-1344)", async () => {
+      await seedClub();
+      // Tom's assignment was made at 09:00 on 20 June in the club's zone, five
+      // days after his birthday, and he has no Joined Date.
+      await prisma.seasonalMembershipAssignment.updateMany({
+        where: { memberId: TOM },
+        data: { createdAt: new Date("2026-06-19T21:00:00.000Z") },
+      });
+      await confirm(await wholeClubPreview());
+      const [charge, ...others] = (await written(TOM)).charges;
+      expect(others).toEqual([]);
+      expect(charge).toMatchObject({ decisionDate: new Date("2026-06-20T00:00:00.000Z"), coveredMonths: 10, chargedAmountCents: 5_000 });
+
+      const again = await wholeClubPreview();
+      expect(again.entries).toEqual([]);
+      expect(again.ageUpAdjustments).toEqual([]);
+      expect(ownExceptions(again)).toEqual([]);
+
+      // The same charge no longer matches once his birthday is corrected to July's first day.
+      const { dateOfBirth } = await prisma.member.findUniqueOrThrow({ where: { id: TOM }, select: { dateOfBirth: true } });
+      await prisma.member.update({ where: { id: TOM }, data: { dateOfBirth: new Date(`${dateOfBirth!.getUTCFullYear()}-07-01T00:00:00.000Z`) } });
+      expect(ownExceptions(await wholeClubPreview())).toEqual([
+        expect.objectContaining({ code: "AGE_UP_SETTLE_IN_XERO", memberId: TOM }),
+      ]);
     });
 
     describe("a family beside a member with a part-season invoice (ALP-1330)", () => {
