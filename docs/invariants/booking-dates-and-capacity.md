@@ -1808,8 +1808,8 @@ capacity or double-booking violation.
 - **Review before payment:** a paying party without an adult waits in
   `AWAITING_REVIEW`. **Approval never reprices.** It takes passed nights off,
   valued as an edit does (`INV-MOD-028`): sold prices and accepted codes stay,
-  never above the accepted total. A code cut since takes off the nights and
-  guests left what it did when accepted; one raised gives today's discount.
+  never above the accepted total. Codes take off the nights and guests
+  left what they did when accepted or what they do now, whichever is more.
   Excess credit returns; $0 is booked, or refused without a bed. If the price
   would fall, an invoice, bank transfer or payment refuses it. A stay
   finished while waiting is refused; one finished at hand confirm is approved

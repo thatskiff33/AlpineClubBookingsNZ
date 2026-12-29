@@ -810,7 +810,7 @@ export async function confirmWaitlistOffer(
       // A party with no adult waits for an officer before it can pay. With nothing
       // to pay it books, and lodge check-in waits for the officer instead (F27).
       reviewPark = waitlistConfirmReviewPark(booking);
-      const newStatus = reviewPark && booking.finalPriceCents > 0
+      const newStatus = waitlistOfferWaitsForReview(booking, booking.finalPriceCents)
         ? BookingStatus.AWAITING_REVIEW
         : shouldBePending ? BookingStatus.PENDING : BookingStatus.PAYMENT_PENDING;
 

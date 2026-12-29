@@ -387,6 +387,17 @@ describe("chargeNightsLeftAtAcceptedPrice", () => {
       expect(given.adjustmentTargets).toMatchObject([{ guestIndex: 0, scope: "guest", stayDate: null, amountCents: charged - 10000 }]);
     });
 
+    it.each([
+      ["gives back a later code whose only night has passed", { 1: 10000, 2: 12000 }, { error: expect.any(String) }],
+      ["limits a later code to the night no other code holds", { 1: 10000, 2: 12000, 3: 3000 }, { discount: { priceAdjustmentCents: -3000 } }],
+    ])("takes one code off a night, and %s", async (_, nights, later) => {
+      const { cents, given } = await approveWith(
+        [guest("g1", nights)], [recorded("r1", [["g1", 2, 5000]]), recorded("r2", [["g1", null, 8000]])], 1000,
+      );
+      expect(cents).toBe(7000);
+      expect(given.outcomes[1].result).toMatchObject(later);
+    });
+
     it("counts only the free nights still to come", async () => {
       const { given } = await approveWith([g1], [recorded("r1", [["g1", 1, 5000], ["g1", 2, 5000]], 2)], 1000);
       expect(given.outcomes[0].result.discount).toMatchObject({ freeNightsUsed: 1, allocations: [{ freeNightsUsed: 1 }] });

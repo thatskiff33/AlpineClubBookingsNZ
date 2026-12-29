@@ -30,7 +30,8 @@ import {
   snapshotBookingNightAdjustments,
   type PromoAdjustmentTarget,
 } from "@/lib/night-adjustment-write";
-import { calculatePromoDiscountForGuestRates, PROMO_ELIGIBILITY_ALREADY_ACCEPTED } from "@/lib/promo";
+import { calculatePromoDiscountForGuestRates } from "@/lib/promo";
+import { PROMO_ELIGIBILITY_ALREADY_ACCEPTED } from "@/lib/promo-accepted-eligibility";
 import {
   assignmentRequiresAssignedBooker,
   assignmentRequiresGuestSelection,
@@ -171,14 +172,15 @@ function acceptedCodes(booking: WaitlistApprovalBooking, held: readonly StrandNi
 /**
  * What the accepted codes took off the nights and guests left, from the rows
  * recorded at the accept: a night's row stays with the night, and one on the
- * whole guest with the guest, up to what is left of their nights. A member with
- * no row left loses their share, and a code with none is released. `null` where
- * the rows do not add up to what was accepted (`INV-MONEY-029`).
+ * whole guest with the guest, up to what is left of the nights no earlier code
+ * holds (`INV-MONEY-039`). A member with no row left loses their share, and a
+ * code with none is released. `null` where the rows do not add up to what was
+ * accepted (`INV-MONEY-029`).
  */
 function acceptedDiscountLeft(
   booking: WaitlistApprovalBooking,
   { priced }: PricedBookingPromotions,
-  strands: readonly { bookingGuestId: string; nightDates: Date[]; perNightRates: number[] }[],
+  strands: readonly (StrandNightPrices & { nightDates: Date[] })[],
 ): PricedBookingPromotions["priced"] | null {
   const recorded = new Map(booking.promoRedemptions.map((redemption) => [redemption.id, redemption]));
   const known = booking.promoRedemptions.every(({ nightAdjustments, priceAdjustmentCents, allocations }) =>
@@ -188,21 +190,25 @@ function acceptedDiscountLeft(
   if (!known || centsOf(booking.promoRedemptions.map((one) => one.priceAdjustmentCents)) !== booking.promoAdjustmentCents) return null;
 
   const places = adjustmentPlaces(booking);
-  const leftToPay = strands.map((strand) => centsOf(strand.perNightRates));
+  const claims: PromotionClaims = new Map();
   const outcomes = priced.outcomes.map((outcome): (typeof priced.outcomes)[number] => {
-    const { promoCodeId, nightAdjustments, allocations } = recorded.get(outcome.application.redemption.id)!;
+    const { promoCode, promoCodeId, nightAdjustments, allocations } = recorded.get(outcome.application.redemption.id)!;
+    const { view, toOriginal } = promotionView(strands, claims);
+    const leftToPay = view.map((guest) => centsOf(guest.perNightRates));
     const adjustmentTargets = nightAdjustments.flatMap((row) => {
       const place = places.get(row.bookingGuestNightId ?? row.bookingGuestId ?? "")!;
       const guestIndex = strands.findIndex((strand) => strand.bookingGuestId === booking.guests[place.guestIndex]!.id);
       const { stayDate } = place;
-      if (guestIndex < 0 || (stayDate && !strands[guestIndex]!.nightDates.some((night) => night.getTime() === stayDate.getTime()))) return [];
-      const amountCents = Math.max(row.amountCents!, 0 - leftToPay[guestIndex]!);
-      leftToPay[guestIndex]! += amountCents;
+      const shown = toOriginal.indexOf(guestIndex);
+      if (shown < 0 || (stayDate && !view[shown]!.nightDates!.some((night) => night.getTime() === stayDate.getTime()))) return [];
+      const amountCents = Math.max(row.amountCents!, 0 - leftToPay[shown]!);
+      leftToPay[shown]! += amountCents;
       return [{ ...place, guestIndex, promoCodeId, beneficiaryMemberId: row.beneficiaryMemberId, amountCents }];
     });
     if (nightAdjustments.length > 0 && adjustmentTargets.length === 0) {
       return { ...outcome, result: { error: "nobody it was used for is still staying", beneficiaryMemberIds: [] } };
     }
+    claimForPromotion(claims, promoCode.code, adjustmentTargets);
     const beneficiaryMemberIds = [...new Set(adjustmentTargets.map((target) => target.beneficiaryMemberId))];
     const shares = beneficiaryMemberIds.map((memberId) => {
       const mine = adjustmentTargets.filter((target) => target.beneficiaryMemberId === memberId);
@@ -245,9 +251,9 @@ function acceptedDiscountLeft(
  * accepted, and answer what the nights left cost (`INV-CAP-044`). They are valued
  * as an edit that takes nights off values them (`INV-MOD-028`): a stored night
  * price stays, group discount included, and the season's rates are not read. The
- * codes are worked out again over those nights, and one whose terms were cut
- * meanwhile takes off what it did when the stay was accepted. Never more than was
- * accepted, whatever the records say.
+ * codes are worked out again over those nights, and where they now take off less
+ * in all than they did there at the accept, what they did stands. Never more than
+ * was accepted, whatever the records say.
  *
  * The caller holds `lock(1)` and the lodge key; the code rows are locked here.
  */
