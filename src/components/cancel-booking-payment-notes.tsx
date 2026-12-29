@@ -37,6 +37,11 @@ export function cancelWhose(onBehalfOf: CancelOnBehalfOf) {
   return onBehalfOf ? (`the ${onBehalfOf}'s` as const) : "your";
 }
 
+/** What a cancel may give back: an organisation has no account to credit. */
+export function cancelMoneyBack(onBehalfOf: CancelOnBehalfOf) {
+  return onBehalfOf === "organisation" ? "any refund" : "any refund or account credit";
+}
+
 /** No payment the app can refund: none taken, or one settled by hand (DECISION 2). */
 export function NoRefundablePaymentNote({ settledByHand }: { settledByHand?: boolean }) {
   return settledByHand ? (

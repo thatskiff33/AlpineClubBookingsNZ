@@ -23,7 +23,7 @@ import {
 import { refusalMessageOr } from "@/lib/api-error-message";
 import { formatCents } from "@/lib/utils";
 import { useClubFormat } from "@/components/club-format-provider";
-import { cancelOnBehalfOf, cancelWhose, CardRefundShortfallRows, CardRefundShortfallSentence, cardShortfallOptionLabel, ForcedRefundNote, HandBackRefundNote, NoRefundablePaymentNote } from "@/components/cancel-booking-payment-notes";
+import { cancelMoneyBack, cancelOnBehalfOf, cancelWhose, CardRefundShortfallRows, CardRefundShortfallSentence, cardShortfallOptionLabel, ForcedRefundNote, HandBackRefundNote, NoRefundablePaymentNote } from "@/components/cancel-booking-payment-notes";
 import type { CancelCardRefundSplit } from "@/lib/cancel-card-refund-shortfall";
 import type { CancelRefundMethod } from "@/lib/cancel-refund-method";
 
@@ -122,7 +122,6 @@ export function CancelBookingButton({
   const router = useRouter();
   const onBehalfOf = cancelOnBehalfOf(onBehalfOfMember, preview?.refundMethodForced ?? null); // ALP-1161
   const emailedParty = onBehalfOf ?? "member";
-  const moneyBack = onBehalfOf === "organisation" ? "any refund" : "any refund or account credit"; // it has no account to credit
   // #2259: the notify choice only exists on the admin path, so the suppression
   // is scoped to it too — a member self-cancel never evaluates the switch.
   const noEmailsSuppressesChoice = canChooseMemberEmail && noEmails;
@@ -641,8 +640,8 @@ export function CancelBookingButton({
           }
           description={
             noEmailsSuppressesChoice
-              ? `The booking will be cancelled and ${moneyBack} applied as usual.`
-              : `The booking will be cancelled either way, and ${moneyBack} is applied regardless. Choose whether the ${emailedParty} receives the standard cancellation email — your choice is recorded in the audit log.`
+              ? `The booking will be cancelled and ${cancelMoneyBack(onBehalfOf)} applied as usual.`
+              : `The booking will be cancelled either way, and ${cancelMoneyBack(onBehalfOf)} is applied regardless. Choose whether the ${emailedParty} receives the standard cancellation email — your choice is recorded in the audit log.`
           }
           notice={noEmailsSuppressesChoice ? <BookingNoEmailsNotice /> : null}
           actions={

@@ -674,7 +674,6 @@ const OWNERSHIP_COMPARISON_SITES: readonly string[] = [
   "src/app/api/payments/switch-to-internet-banking/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !hasAdminAccess(session.user)) {#0",
   "src/lib/adult-member-hosting-review.ts::return actorMemberId !== null && actorMemberId === bookingOwner(booking).memberId#0",
   "src/lib/booking-batch-modification-service.ts::!(actor.role !== \"ADMIN\" && bookingOwner(booking).memberId !== actor.id)#0",
-  "src/lib/booking-cancel.ts::? `Booking cancelled. ${refundPercentage}% refund of ${formatCents(refundAmountCents, format)}: ${ownCardRefundWithShortfallSentence(plannedCardRefundCents, { ...shortfallParts, formatAmount: (cents) => formatCents(cents, format) }, !refundMade, claim.organisationCard ? \"the organisation's\" : sessionUserId === bookingOwner(fresh).memberId ? \"your\" : \"the member's\")}`#0",
   "src/lib/booking-cancel.ts::bookingOwner(booking).memberId !== sessionUserId &&#0",
   "src/lib/booking-date-modification-service.ts::if (bookingOwner(booking).memberId !== actor.id && actor.role !== \"ADMIN\") {#0",
   "src/lib/booking-delete.ts::return actor.role === \"ADMIN\" || bookingOwner(booking).memberId === actor.memberId;#0",
@@ -969,6 +968,10 @@ describe("#3369: an `organisation` selection names a relation that exists", { ti
 
 /** Measured, not counted by hand. Re-measure by running this test. */
 const UNROOTED_ORGANISATION_SELECTIONS: readonly string[] = [
+  // ALP-1161: the Approvals tab's one `include`, shared by its two reads.
+  // Verified by hand: both pass it to `prisma.booking.findMany`, and Booking
+  // declares `organisation`.
+  "src/app/api/admin/booking-reviews/route.ts::organisation: { select: { name: true, email: true } },#0",
   "src/app/api/admin/payments/manual-refund-tasks/route.ts::organisation: { select: { name: true, email: true } },#0",
   "src/lib/bed-allocation-removal.ts::organisation: { select: { name: true, email: true } },#0",
   // #5407: `BUMP_NOTICE_BOOKING_SELECT`, what the bump-notice sweep reads
