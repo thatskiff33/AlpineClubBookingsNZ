@@ -9,7 +9,7 @@ import { SUPPORT_EMAIL } from "@/lib/email-sender";
 import logger from "@/lib/logger";
 import { issueReviewApprovedPaymentLink, reviewNeedsPayment, reviewPaymentArranged } from "@/lib/payment-link-review-approved";
 import { prisma } from "@/lib/prisma";
-import { reviewApprovedCopy as copy, type ReviewApprovedMessage, withDepartedGuests } from "@/lib/review-approved-copy";
+import { reviewApprovedCopy as copy, type ReviewApprovedMessage, withStayNote } from "@/lib/review-approved-copy";
 
 /**
  * What became of the approval email, as the officer and the audit row see it.
@@ -25,7 +25,7 @@ export type ApprovalEmail = "sent" | "contact_club" | "withheld" | "not_sent" | 
  */
 export async function sendReviewApprovedNotice(
   bookingId: string, adminNotes: string, format: ClubFormat, bedsNotGivenBack = false,
-  removedGuestCount = 0,
+  stayNote: string | null = null,
 ): Promise<ApprovalEmail> {
   try {
     const booking = await prisma.booking.findUnique({
@@ -47,7 +47,7 @@ export async function sendReviewApprovedNotice(
         bookingId, email, firstName, checkIn, checkOut, lodgeId, adminNotes,
         recipientMemberId: message.buttonLabel ? memberId : null,
         ...message,
-        approvalNote: withDepartedGuests(message.approvalNote, removedGuestCount),
+        approvalNote: withStayNote(message.approvalNote, stayNote),
       });
       if (isWithheldByNoEmails(result)) return "withheld";
       if (result.status !== "sent") return "not_sent";
@@ -71,7 +71,7 @@ export async function sendReviewApprovedNotice(
     // A payment link goes only to an owner who has no way to sign in, and only to their current address.
     const cannotSignIn = link.noLinkReason === "cannot_sign_in" || link.authority === "non-login-public-contact";
     if (cannotSignIn && isCurrentMemberAddress(owner, email)) {
-      const outcome = await issueReviewApprovedPaymentLink(bookingId, lodgeId, email, adminNotes, format, removedGuestCount);
+      const outcome = await issueReviewApprovedPaymentLink(bookingId, lodgeId, email, adminNotes, format, stayNote);
       if (outcome === "invoiced") return await ordinary(copy.invoiced);
       if (outcome === "no_link") return await ordinary(copy.view);
       if (outcome !== "contact_club") return outcome;

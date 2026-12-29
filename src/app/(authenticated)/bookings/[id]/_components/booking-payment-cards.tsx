@@ -55,7 +55,7 @@ function waitlistPauseCopy(reason: NonNullable<DisplayedWaitlistPosition["paused
 function waitlistOfferTerms(booking: BookingDetailRecord) {
   return {
     removedGuestCount: booking.waitlistRemovedGuestCount,
-    reviewBeforePayment: waitlistOfferWaitsForReview(booking),
+    reviewBeforePayment: waitlistOfferWaitsForReview(booking, booking.waitlistOfferedPriceCents ?? booking.finalPriceCents),
     checkIn: formatDateOnly(booking.checkIn),
     checkOut: formatDateOnly(booking.checkOut),
     requestedCheckIn: booking.waitlistRequestedCheckIn && formatDateOnly(booking.waitlistRequestedCheckIn),

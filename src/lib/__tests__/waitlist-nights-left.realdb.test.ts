@@ -562,7 +562,11 @@ async function clean() {
       await booking(SAM, { guests: [guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" })] });
       await childRate(0);
       await pass();
-      expect(await accept("2026-09-01")).toMatchObject({ success: true, newStatus: "PAYMENT_PENDING" });
+      // Asked again first, the member is not told the club must approve it.
+      expect(vi.mocked(email.sendWaitlistOfferEmail).mock.calls[0]!.at(-1)).toMatchObject({ reviewBeforePayment: false });
+      at(SECOND_MORNING);
+      expect(await accept("2026-09-01")).toMatchObject({ code: "OFFER_NIGHTS_CHANGED", nightsChanged: { priceCents: 0, reviewBeforePayment: false } });
+      expect(await accept("2026-09-02")).toMatchObject({ success: true, newStatus: "PAYMENT_PENDING" });
       expect(await row(SAM)).toMatchObject({ finalPriceCents: 0, requiresAdminReview: true, adminReviewStatus: "PENDING" });
       await vi.waitFor(() => expect(email.sendAdminNewBookingAlert).toHaveBeenCalledTimes(1));
     });
@@ -834,7 +838,7 @@ async function clean() {
       expect(await stored(SAM)).toMatchObject({ status: "PAYMENT_PENDING", stay: `${checkIn} to 2026-09-04`, finalPriceCents: priceCents, nightCents: priceCents });
     });
 
-    it("tells the officer and the member how many guests an approval took off", async () => {
+    it("tells the officer and the member what an approval took off", async () => {
       const notice = await import("@/lib/booking-review-approved-notice");
       const told = vi.spyOn(notice, "sendReviewApprovedNotice").mockResolvedValue("sent");
       at(FIRST_AFTERNOON);
@@ -849,7 +853,8 @@ async function clean() {
       const answer = await review({ status: "APPROVED", notifyMember: true });
       expect(answer).toMatchObject({ status: 200, body: { checkIn: "2026-09-02", removedGuestCount: 1 } });
       expect(JSON.stringify(answer.body)).not.toContain("Guest Test");
-      expect(told).toHaveBeenCalledWith(SAM, "", CLUB_FORMAT_TEST, undefined, 1);
+      expect(told).toHaveBeenCalledWith(SAM, "", CLUB_FORMAT_TEST, undefined,
+        expect.stringMatching(/^The night of 1 September has passed, so your booking is now for 2 to 4 September, for .* 1 guest whose nights have passed is no longer on this booking\.$/));
       told.mockRestore();
     });
 
@@ -1184,7 +1189,7 @@ async function clean() {
       await giveBeds();
       await twoFreeNights();
       at(SECOND_MORNING);
-      expect(await review({ status: "APPROVED" })).toMatchObject({ status: 200, body: { priceCents: 0 } });
+      expect(await review({ status: "APPROVED" })).toMatchObject({ status: 200, body: { priceCents: 0, booked: true, creditReturnedCents: 0 } });
       expect(await stored(SAM)).toMatchObject({ status: "PAID", ...SHORTENED, finalPriceCents: 0 });
       expect(await prisma.payment.findUnique({ where: { bookingId: SAM } })).toMatchObject({ amountCents: 0, status: "SUCCEEDED" });
       expect(await ledger()).toBeGreaterThan(0);
@@ -1234,7 +1239,7 @@ async function clean() {
       await park();
       await applyCredit(12000);
       at(THIRD_MORNING);
-      expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 5000 } });
+      expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 5000, booked: true, creditReturnedCents: 7000 } });
       expect(await balance()).toBe(7000);
       expect(await stored(SAM)).toMatchObject({ status: "PAID", finalPriceCents: 5000 });
       expect(await prisma.payment.findUnique({ where: { bookingId: SAM } })).toMatchObject({ amountCents: 0, creditAppliedCents: 5000 });

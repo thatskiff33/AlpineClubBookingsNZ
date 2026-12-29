@@ -196,6 +196,16 @@ describe("the stay an approval released from the waitlist", () => {
     expect(releasedStaySentence({ ...released, removedGuestCount }, CLUB_FORMAT_TEST)).toBe(expected);
   });
 
+  it("says when approving booked it, and what credit went back", () => {
+    const booked = " Nothing was left to pay, so it is booked now.";
+    const credit = " $70.00 of account credit went back to the member.";
+    const said = (over: object) => releasedStaySentence({ ...released, booked: false, creditReturnedCents: 0, ...over }, CLUB_FORMAT_TEST);
+    expect(said({})).toBe(STAY);
+    expect(said({ booked: true })).toBe(STAY + booked);
+    expect(said({ creditReturnedCents: 7000 })).toBe(STAY + credit);
+    expect(said({ booked: true, creditReturnedCents: 7000 })).toBe(STAY + booked + credit);
+  });
+
   it("says nothing of any other decision", () => {
     expect(releasedStaySentence({ removedGuestCount: undefined }, CLUB_FORMAT_TEST)).toBe("");
     expect(releasedStaySentence(null, CLUB_FORMAT_TEST)).toBe("");

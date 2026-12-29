@@ -95,16 +95,18 @@ export function waitlistConfirmReviewPark(booking: {
 }
 
 /**
- * Whether accepting a priced offer waits for an officer before it can be paid.
- * Another lodge books the party anew, so an approval on this entry does not go
- * with it and a party with no adult always waits there.
+ * Whether accepting an offer at `priceCents` waits for an officer. The member's own
+ * lodge books a stay with nothing to pay at once. Another lodge books the party
+ * anew, so an approval on this entry does not go with it and a party with no
+ * adult always waits there, a free one included.
  */
 export function waitlistOfferWaitsForReview(
   booking: Parameters<typeof waitlistConfirmReviewPark>[0] & { waitlistOfferedLodgeId: string | null },
+  priceCents: number,
 ): boolean {
   return booking.waitlistOfferedLodgeId
     ? requiresAdultSupervisionReview(booking.guests)
-    : waitlistConfirmReviewPark(booking) !== null;
+    : priceCents > 0 && waitlistConfirmReviewPark(booking) !== null;
 }
 
 type ReviewGate = {

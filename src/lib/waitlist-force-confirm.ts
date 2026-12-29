@@ -25,7 +25,7 @@ export const FORCE_CONFIRM_INCLUDE = {
 /**
  * Nights have passed and the ones left have no price: nothing was written
  * (`INV-CAP-044`). No reprice fills a blank stored price (`INV-MOD-028`), so that
- * party has to be booked afresh, and `rebook` says how from where it stands.
+ * party has to be booked afresh; new season rates can price any other.
  */
 export function nightsLeftUnpriced(guests: ForceConfirmBooking["guests"]) {
   return {

@@ -20,7 +20,7 @@ import { isBornExpired, paymentLinkExpiryForCheckIn } from "@/lib/payment-link-e
 import { mintFreshPaymentLink } from "@/lib/payment-link-mint";
 import { canReceiveEmail } from "@/lib/placeholder-contact-email";
 import { prisma } from "@/lib/prisma";
-import { reviewApprovedCopy, withDepartedGuests } from "@/lib/review-approved-copy";
+import { reviewApprovedCopy, withStayNote } from "@/lib/review-approved-copy";
 import { savedPaymentMethodForBooking } from "@/lib/saved-payment-method";
 
 /**
@@ -84,7 +84,7 @@ async function prepareLink(bookingId: string, lodgeId: string, email: string) {
 
 export async function issueReviewApprovedPaymentLink(
   bookingId: string, lodgeId: string, email: string, adminNotes: string, format: ClubFormat,
-  removedGuestCount: number,
+  stayNote: string | null,
 ): Promise<"superseded" | "invoiced" | "no_link" | "contact_club" | "sent" | "withheld" | "not_sent"> {
   const prepared = await prepareLink(bookingId, lodgeId, email).catch((err) => {
     logger.error({ err, bookingId }, "Could not issue a review payment link");
@@ -98,11 +98,11 @@ export async function issueReviewApprovedPaymentLink(
     const result = await sendBookingReviewApprovedPaymentLinkEmail({
       bookingId, lodgeId, email, adminNotes, amountDueCents: owed.dueCents,
       firstName: bookingOwner(booking).member.firstName,
-      approvalNote: withDepartedGuests(reviewApprovedCopy.link(bookingHoldsCapacity({
+      approvalNote: withStayNote(reviewApprovedCopy.link(bookingHoldsCapacity({
         status: booking.status,
         isRequestConverted: Boolean(booking.originBookingRequest),
         hasAdminCapacityHold: Boolean(booking.adminCapacityHoldAt),
-      })), removedGuestCount),
+      })), stayNote),
       token: minted.token,
       expiresAt: minted.expiresAt,
       checkIn: booking.checkIn,

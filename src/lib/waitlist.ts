@@ -319,7 +319,7 @@ export async function processWaitlistForDates(
             checkOut: stay.checkOut,
             requestedCheckIn: stay.requestedCheckIn,
             guestCount: stay.guests.length,
-            reviewBeforePayment: waitlistOfferWaitsForReview({ ...candidate, waitlistOfferedLodgeId: offeredLodgeId, guests: stay.guests }),
+            reviewBeforePayment: waitlistOfferWaitsForReview({ ...candidate, waitlistOfferedLodgeId: offeredLodgeId, guests: stay.guests }, offerPriceCents),
             recipientMemberId: owner.memberId ?? "",
             email: owner.member.email,
             firstName: owner.member.firstName,

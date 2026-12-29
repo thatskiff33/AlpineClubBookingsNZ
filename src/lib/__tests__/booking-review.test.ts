@@ -202,12 +202,15 @@ describe("confirming a waitlisted party with no adult (ALP-1269)", () => {
   });
 
   it("says an offer waits for review, and that an approval does not go with it to another lodge", () => {
-    const waits = (over: object) => waitlistOfferWaitsForReview({ ...waiting, waitlistOfferedLodgeId: null, ...over });
+    const waits = (over: object, priceCents = 5000) => waitlistOfferWaitsForReview({ ...waiting, waitlistOfferedLodgeId: null, ...over }, priceCents);
     const approved = { adminReviewStatus: AdminReviewStatus.APPROVED };
     expect(waits({})).toBe(true);
     expect(waits(approved)).toBe(false);
     expect(waits({ ...approved, waitlistOfferedLodgeId: "other" })).toBe(true);
     expect(waits({ guests: [child, adult], waitlistOfferedLodgeId: "other" })).toBe(false);
+    // The member's own lodge books a free party at once; another books it anew, so it waits there.
+    expect(waits({}, 0)).toBe(false);
+    expect(waits({ waitlistOfferedLodgeId: "other" }, 0)).toBe(true);
   });
 });
 

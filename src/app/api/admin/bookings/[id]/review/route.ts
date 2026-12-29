@@ -238,7 +238,7 @@ export async function PATCH(
     // notify (default is notify; the suppression is audited above).
     const notice = parsed.data.notifyMember === false ? {} : {
       approvalEmail: await answerWithReviewApprovedNotice(
-        [bookingId, parsed.data.adminNotes, format, reviewedBooking.bedsNote.bedsNotGivenBack, release?.answer.removedGuestCount],
+        [bookingId, parsed.data.adminNotes, format, reviewedBooking.bedsNote.bedsNotGivenBack, release?.memberNote],
         { memberId: session.user.id, subjectMemberId: bookingOwner(reviewedBooking).memberId, ipAddress },
       ),
     };

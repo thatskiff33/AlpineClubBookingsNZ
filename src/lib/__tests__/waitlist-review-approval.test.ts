@@ -100,7 +100,8 @@ describe("approveWaitlistStay", () => {
     expect(release).toMatchObject({
       settled: false,
       booking: { checkIn: day(2), finalPriceCents: 10000 },
-      answer: { checkIn: "2026-09-02", checkOut: "2026-09-04", priceCents: 10000, removedGuestCount: 1 },
+      answer: { checkIn: "2026-09-02", checkOut: "2026-09-04", priceCents: 10000, removedGuestCount: 1, booked: false, creditReturnedCents: 0 },
+      memberNote: "The night of 1 September has passed, so your booking is now for 2 to 4 September, for $100.00. 1 guest whose nights have passed is no longer on this booking.",
       audit: { before: { checkIn: "2026-09-01", priceCents: 15000 }, after: { checkIn: "2026-09-02", priceCents: 10000 } },
     });
     // The officer's answer is a count: no name in it.
@@ -112,7 +113,7 @@ describe("approveWaitlistStay", () => {
 
   it("does not price a stay again that no night has left", async () => {
     at(1);
-    expect(await approve()).toMatchObject({ answer: { checkIn: "2026-09-01", priceCents: 15000, removedGuestCount: 0 } });
+    expect(await approve()).toMatchObject({ answer: { checkIn: "2026-09-01", priceCents: 15000, removedGuestCount: 0 }, memberNote: null });
     expect(mock.charge).not.toHaveBeenCalled();
   });
 
@@ -124,6 +125,7 @@ describe("approveWaitlistStay", () => {
       booking: expect.objectContaining({ status: "PAYMENT_PENDING", finalPriceCents: 15000 }),
     }));
     expect(release!.audit).toMatchObject({ refundedExcessCreditCents: 7000 });
+    expect(release!.answer).toMatchObject({ booked: false, creditReturnedCents: 7000 });
   });
 
   describe("a stay with nothing left to pay", () => {
@@ -133,7 +135,7 @@ describe("approveWaitlistStay", () => {
     });
 
     it("is booked in the same transaction, for the nights left", async () => {
-      expect(await approve()).toMatchObject({ settled: true, answer: { priceCents: 0 } });
+      expect(await approve()).toMatchObject({ settled: true, answer: { priceCents: 0, booked: true } });
       expect(mock.capacity).toHaveBeenCalledWith("lodge", day(2), day(4), [expect.objectContaining({ stayStart: day(2) })], "sam", tx);
       expect(updateMany).toHaveBeenCalledWith({ where: { id: "sam", status: "PAYMENT_PENDING" }, data: { status: "PAID" } });
       expect(mock.ledger).toHaveBeenCalledWith(tx, "sam", "journal");

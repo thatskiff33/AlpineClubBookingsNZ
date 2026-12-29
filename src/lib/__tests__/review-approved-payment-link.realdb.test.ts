@@ -333,11 +333,13 @@ async function expectStoredNowhere(token: string, reply = ""): Promise<void> {
       vi.setSystemTime(new Date("2026-09-01T22:00:00Z"));
       expect(await (await approve()).json()).toEqual({
         success: true, decision: "APPROVED", approvalEmail: "sent", checkIn: "2026-09-02", checkOut: "2026-09-04", priceCents: 10_000, removedGuestCount: 0,
+        booked: false, creditReturnedCents: 0,
       });
       const { html } = sendMail.mock.calls[0][0];
       expect(html).toContain("Pay for My Stay");
       expect(html).toMatch(/2 Sept? 2026/);
       expect(html).toContain("$100.00");
+      expect(html).toContain("The night of 1 September has passed, so your booking is now for 2 to 4 September, for $100.00.");
       expect(html).not.toMatch(/\b1 Sept? 2026/);
       expect(html).not.toContain("150.00");
       const [token] = emailedTokens();
@@ -353,6 +355,7 @@ async function expectStoredNowhere(token: string, reply = ""): Promise<void> {
       expect(await (await approve()).json()).toMatchObject({ approvalEmail: "sent", priceCents: 10_000 });
       const { html } = sendMail.mock.calls[0][0];
       expect(html).toContain(`/bookings/${BOOKING}`);
+      expect(html).toContain("so your booking is now for 2 to 4 September, for $100.00.");
       expect(html).toMatch(/2 Sept? 2026/);
       expect(html).not.toMatch(/\b1 Sept? 2026/);
       expect(emailedTokens()).toEqual(["none"]);

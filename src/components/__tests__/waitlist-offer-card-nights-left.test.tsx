@@ -73,10 +73,8 @@ describe("WaitlistOfferCard nights left (ALP-1269)", () => {
     expect(screen.queryByText(/prompted to complete payment/)).toBeNull();
   });
 
-  it("says a free stay with no adult at another lodge waits for the club, and at the member's own lodge does not", () => {
+  it("says a free stay with no adult at another lodge waits for the club", () => {
     const words = "The club must approve this booking before it is confirmed.";
-    card({ reviewBeforePayment: true, finalPriceCents: 0 });
-    expect(screen.queryByText(/The club must approve/)).toBeNull();
     card({ reviewBeforePayment: true, finalPriceCents: 0, offeredLodgeName: "River Lodge", offeredPriceCents: 0 });
     expect(screen.getByText(words)).toBeVisible();
     expect(screen.queryByText(/prompted to complete payment/)).toBeNull();

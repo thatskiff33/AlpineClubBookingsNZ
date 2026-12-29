@@ -7,7 +7,7 @@ import {
 } from "@/app/(admin)/admin/booking-desk/waitlist/waiting-wording";
 import { parseDateOnly } from "@/lib/date-only";
 import { parseCalendarDate } from "@/lib/club-time";
-import { waitlistNightsPassedNote, waitlistReviewNote, waitlistStayRange } from "@/lib/waitlist-nights-passed-wording";
+import { waitlistApprovedStayNote, waitlistNightsPassedNote, waitlistReviewNote, waitlistStayRange } from "@/lib/waitlist-nights-passed-wording";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const note = (requested: string | null, checkIn: string, checkOut: string) =>
@@ -46,16 +46,33 @@ describe("the member's note", () => {
 
 describe("the club's approval", () => {
   it.each([
-    [true, 5000, false, "The club must approve this booking before you can pay."],
-    [true, 5000, true, "The club must approve this booking before you can pay."],
-    // Another lodge books the party anew, so a free stay waits there too.
-    [true, 0, true, "The club must approve this booking before it is confirmed."],
-    // The member's own lodge books a free stay at once.
-    [true, 0, false, null],
-    [false, 5000, true, null],
-    [undefined, 0, true, null],
-  ])("waits: %s, %s cents, another lodge: %s", (reviewBeforePayment, priceCents, atAnotherLodge, expected) => {
-    expect(waitlistReviewNote({ reviewBeforePayment, priceCents, atAnotherLodge })).toBe(expected);
+    [true, 5000, "The club must approve this booking before you can pay."],
+    [true, 0, "The club must approve this booking before it is confirmed."],
+    [false, 5000, null],
+    [undefined, 0, null],
+  ])("waits: %s, %s cents", (reviewBeforePayment, priceCents, expected) => {
+    expect(waitlistReviewNote({ reviewBeforePayment, priceCents })).toBe(expected);
+  });
+});
+
+describe("what an approval took off", () => {
+  const approved = (before: string, checkIn: string, today: string, removedGuestCount = 0) => waitlistApprovedStayNote({
+    requestedCheckIn: parseDateOnly(before), checkIn: parseDateOnly(checkIn), checkOut: parseDateOnly("2026-09-04"),
+    today: parseCalendarDate(today)!, priceCents: 10000, removedGuestCount,
+  }, CLUB_FORMAT_TEST);
+  const NOW = "The night of 1 September has passed, so your booking is now for 2 to 4 September, for $100.00.";
+
+  it("says which nights passed, and the nights and price now", () => {
+    expect(approved("2026-09-01", "2026-09-02", "2026-09-02")).toBe(NOW);
+    expect(approved("2026-09-01", "2026-09-02", "2026-09-02", 1)).toBe(`${NOW} 1 guest whose nights have passed is no longer on this booking.`);
+  });
+
+  it("does not say tonight has passed when the party has a gap", () => {
+    expect(approved("2026-09-01", "2026-09-03", "2026-09-02")).toBe("Your booking now starts on 3 September. It is for 3 to 4 September, for $100.00.");
+  });
+
+  it("says nothing when nothing came off", () => {
+    expect(approved("2026-09-01", "2026-09-01", "2026-09-01")).toBeNull();
   });
 });
 

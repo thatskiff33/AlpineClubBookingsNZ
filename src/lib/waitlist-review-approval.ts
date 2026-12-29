@@ -19,6 +19,7 @@ import { prisma } from "@/lib/prisma";
 import { chargeNightsLeftAtAcceptedPrice, type WaitlistApprovalBooking } from "@/lib/waitlist-accepted-price";
 import { FORCE_CONFIRM_INCLUDE, sendForceConfirmedEmail } from "@/lib/waitlist-force-confirm";
 import { waitlistStayLeft } from "@/lib/waitlist-nights-left";
+import { waitlistApprovedStayNote } from "@/lib/waitlist-nights-passed-wording";
 import { guestNames, removedGuestsAuditField } from "@/lib/waitlist-offer-checks";
 import { enqueueXeroBookingInvoiceOperation, kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-outbox";
 
@@ -109,7 +110,17 @@ export async function approveWaitlistStay(
     settled: lifecycle.zeroDollarAutoPaid,
     supersededPrimaryPaymentIntents: lifecycle.supersededPrimaryPaymentIntents,
     /** What the officer is told. A count only: names stay in the audit record. */
-    answer: { ...after, removedGuestCount: stay.departed.length },
+    answer: {
+      ...after,
+      removedGuestCount: stay.departed.length,
+      booked: lifecycle.zeroDollarAutoPaid,
+      creditReturnedCents: refundedExcessCreditCents,
+    },
+    /** What the approval email tells the member came off, or null. */
+    memberNote: waitlistApprovedStayNote({
+      requestedCheckIn: current.checkIn, checkIn: stay.checkIn, checkOut: stay.checkOut, today,
+      priceCents, removedGuestCount: stay.departed.length,
+    }, format),
     audit: {
       before: { checkIn: formatDateOnly(current.checkIn), checkOut, priceCents: current.finalPriceCents },
       after,

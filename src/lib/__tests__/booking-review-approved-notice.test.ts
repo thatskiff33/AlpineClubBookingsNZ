@@ -31,8 +31,8 @@ const booking = {
   checkIn: new Date("2026-08-03"), checkOut: new Date("2026-08-04"), status: "PENDING",
   adminReviewStatus: "APPROVED", originBookingRequest: { id: "request" }, finalPriceCents: 5000,
 };
-const notify = (noBeds = false, removedGuests?: number) =>
-  sendReviewApprovedNotice("stay", "Bring a torch", CLUB_FORMAT_TEST, noBeds, removedGuests);
+const notify = (noBeds = false, stayNote?: string) =>
+  sendReviewApprovedNotice("stay", "Bring a torch", CLUB_FORMAT_TEST, noBeds, stayNote);
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.committed = false;
@@ -248,15 +248,15 @@ it.each([
   ["a sign-in message", true, false],
   ["a payment link", false, false],
   ["a message without beds", false, true],
-])("says how many guests came off, and never who: %s (ALP-1269)", async (_name, canLogin, noBeds) => {
-  const left = "2 guests whose nights have passed are no longer on this booking.";
+])("says what the approval took off the stay: %s (ALP-1269)", async (_name, canLogin, noBeds) => {
+  const left = "The night of 1 September has passed, so your booking is now for 2 to 4 September, for $100.00.";
   mocks.member.mockResolvedValue({ ...member, canLogin });
   mocks.read.mockResolvedValue({ ...booking, status: "PAYMENT_PENDING" });
-  expect(await notify(noBeds, 2)).toBe("sent");
+  expect(await notify(noBeds, left)).toBe("sent");
   expect(mocks.send.mock.calls[0][0].html).toContain(left);
   expect(mocks.send.mock.calls[0][0].templateData.approvalNote).toContain(left);
 
   mocks.send.mockClear();
-  expect(await notify(noBeds, 0)).toBe("sent");
-  expect(mocks.send.mock.calls[0][0].html).not.toContain("no longer on this booking");
+  expect(await notify(noBeds)).toBe("sent");
+  expect(mocks.send.mock.calls[0][0].html).not.toContain("so your booking is now");
 });

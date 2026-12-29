@@ -140,7 +140,7 @@ export function offerNightsChanged(
       checkIn: stay.checkIn,
       checkOut: stay.checkOut,
       priceCents,
-      reviewBeforePayment: waitlistOfferWaitsForReview({ ...booking, guests: stay.guests }),
+      reviewBeforePayment: waitlistOfferWaitsForReview({ ...booking, guests: stay.guests }, priceCents),
       /** False when only the page was out of date, so this answer wrote nothing. */
       shortened: stay.nightsGone,
       /** For the audit record only: the member's answer leaves it out. */

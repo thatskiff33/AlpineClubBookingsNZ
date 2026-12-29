@@ -106,7 +106,6 @@ export async function sendWaitlistOfferEmail(
     waitlistReviewNote({
       reviewBeforePayment: details?.reviewBeforePayment,
       priceCents,
-      atAnotherLodge: Boolean(crossLodgeOffer),
     }),
   ].filter(Boolean).join(" ") || null;
   // #5433: the core's result, so the owed notice can tell a skipped send.

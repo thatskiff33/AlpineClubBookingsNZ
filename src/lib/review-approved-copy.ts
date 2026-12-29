@@ -1,5 +1,3 @@
-import { departedGuestsNote } from "@/lib/waitlist-nights-passed-wording";
-
 /** One approval message. */
 export interface ReviewApprovedMessage {
   approvalNote: string;
@@ -9,10 +7,9 @@ export interface ReviewApprovedMessage {
   builtInWording?: boolean;
 }
 
-/** The approval sentence, then how many guests the approval took off the stay (`INV-CAP-044`). */
-export function withDepartedGuests(approvalNote: string, removedGuestCount: number): string {
-  const departed = departedGuestsNote(removedGuestCount);
-  return departed ? `${approvalNote} ${departed}` : approvalNote;
+/** The approval sentence, then what the approval took off the stay (`waitlistApprovedStayNote`, `INV-CAP-044`). */
+export function withStayNote(approvalNote: string, stayNote: string | null): string {
+  return stayNote ? `${approvalNote} ${stayNote}` : approvalNote;
 }
 
 /**

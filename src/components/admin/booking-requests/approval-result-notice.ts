@@ -82,16 +82,23 @@ export function bookingReviewNotice(review: {
 
 /**
  * The nights and price an approval released a waitlist stay for (`INV-CAP-044`):
- * nights can pass while it waits for review. Empty for every other decision.
+ * nights can pass while it waits for review. Then whether that booked it, with
+ * nothing left to pay, and what credit went back. Empty for every other decision.
  */
 export function releasedStaySentence(
-  answer: { checkIn?: string; checkOut?: string; priceCents?: number; removedGuestCount?: number } | null,
+  answer: {
+    checkIn?: string; checkOut?: string; priceCents?: number; removedGuestCount?: number;
+    booked?: boolean; creditReturnedCents?: number;
+  } | null,
   format: ClubFormat,
 ): string {
   if (!answer?.checkIn || !answer.checkOut || answer.priceCents === undefined) return "";
-  const stay = ` The booking is for ${formatStayDate(answer.checkIn, format)} to ${formatStayDate(answer.checkOut, format)}, at ${formatCents(answer.priceCents, format)}.`;
-  const departed = departedGuestsNote(answer.removedGuestCount ?? 0);
-  return departed ? `${stay} ${departed}` : stay;
+  return [
+    ` The booking is for ${formatStayDate(answer.checkIn, format)} to ${formatStayDate(answer.checkOut, format)}, at ${formatCents(answer.priceCents, format)}.`,
+    departedGuestsNote(answer.removedGuestCount ?? 0),
+    answer.booked && "Nothing was left to pay, so it is booked now.",
+    answer.creditReturnedCents && `${formatCents(answer.creditReturnedCents, format)} of account credit went back to the member.`,
+  ].filter(Boolean).join(" ");
 }
 
 /**

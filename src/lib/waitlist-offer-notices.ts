@@ -220,6 +220,7 @@ async function loadWaitlistOfferNotice(marker: OwedNoticeMarker): Promise<Waitli
   const booking = await prisma.booking.findUnique({ where: { id: marker.subjectId }, select: OFFER_NOTICE_SELECT });
   if (!booking) return null;
   const owner = bookingOwner(booking);
+  const priceCents = booking.waitlistOfferedPriceCents ?? booking.finalPriceCents;
   return {
     bookingId: booking.id,
     status: booking.status,
@@ -229,12 +230,12 @@ async function loadWaitlistOfferNotice(marker: OwedNoticeMarker): Promise<Waitli
     checkOut: booking.checkOut,
     requestedCheckIn: booking.waitlistRequestedCheckIn,
     guestCount: booking.guests.length,
-    reviewBeforePayment: waitlistOfferWaitsForReview(booking),
+    reviewBeforePayment: waitlistOfferWaitsForReview(booking, priceCents),
     recipientMemberId: owner.memberId,
     email: owner.member.email,
     firstName: owner.member.firstName,
     memberName: `${owner.member.firstName} ${owner.member.lastName}`,
-    priceCents: booking.waitlistOfferedPriceCents ?? booking.finalPriceCents,
+    priceCents,
     lodgeId: booking.lodgeId,
     offeredLodgeId: booking.waitlistOfferedLodgeId,
     offeredLodgeName: booking.waitlistOfferedLodge?.name ?? null,

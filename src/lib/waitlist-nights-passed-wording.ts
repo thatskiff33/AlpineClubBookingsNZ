@@ -13,24 +13,23 @@ import {
   type CalendarDate,
   type ClubDateFormat,
 } from "@/lib/club-time";
+import type { ClubFormat } from "@/lib/club-format";
+import { formatCents } from "@/lib/utils";
 
 /** The card's and the accept's words when the nights moved under an offer. */
 export const WAITLIST_OFFER_DATES_CHANGED = "The dates of this offer have changed";
 export const WAITLIST_OFFER_NOT_BOOKED_YET = "Nothing is booked yet.";
 
 /**
- * What an offer says when the club must approve it. A free stay is booked at once
- * at the member's own lodge, so nothing is said there. Another lodge books the
- * party anew, and a free one waits there too.
+ * What an offer says when the club must approve it, which
+ * `waitlistOfferWaitsForReview` decides. A free one that waits has nothing to pay.
  */
-export function waitlistReviewNote({ reviewBeforePayment, priceCents, atAnotherLodge }: {
+export function waitlistReviewNote({ reviewBeforePayment, priceCents }: {
   reviewBeforePayment: boolean | undefined;
   priceCents: number;
-  atAnotherLodge: boolean;
 }): string | null {
   if (!reviewBeforePayment) return null;
-  if (priceCents > 0) return "The club must approve this booking before you can pay.";
-  return atAnotherLodge ? "The club must approve this booking before it is confirmed." : null;
+  return `The club must approve this booking before ${priceCents > 0 ? "you can pay" : "it is confirmed"}.`;
 }
 
 /** Told to the member as a count only: names stay in the audit record. */
@@ -117,4 +116,23 @@ export function waitlistNightsPassedNote(
     `You asked for ${waitlistStayRange(stay.requestedCheckIn, stay.checkOut, format)}. ` +
     (laterStart(stay.checkIn, stay.today, format) ? `${passed}.` : `${passed}, so this offer is for the ${left} left.`)
   );
+}
+
+/**
+ * What the approval email adds when approving took nights or guests off a stay
+ * from the waitlist: "The night of 1 September has passed, so your booking is now
+ * for 2 to 4 September, for $100.00." `requestedCheckIn` here is the check-in the
+ * booking had until the approval. Null when nothing came off.
+ */
+export function waitlistApprovedStayNote(
+  stay: WaitlistStayDates & { priceCents: number; removedGuestCount: number },
+  format: ClubFormat,
+): string | null {
+  const passed = waitlistNightsPassed(stay, format);
+  const terms = `for ${waitlistStayRange(stay.checkIn, stay.checkOut, format)}, for ${formatCents(stay.priceCents, format)}.`;
+  const later = laterStart(stay.checkIn, stay.today, format, "Your booking now starts");
+  return [
+    passed && (later ? `${later}. It is ${terms}` : `${passed}, so your booking is now ${terms}`),
+    departedGuestsNote(stay.removedGuestCount),
+  ].filter(Boolean).join(" ") || null;
 }

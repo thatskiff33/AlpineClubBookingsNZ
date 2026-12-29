@@ -277,7 +277,6 @@ export function WaitlistOfferCard({
   const reviewNote = waitlistReviewNote({
     reviewBeforePayment: terms.reviewBeforePayment,
     priceCents: displayPriceCents,
-    atAnotherLodge: isCrossLodge,
   });
   const price = formatCents(displayPriceCents, format);
   const expiresInstant = parseInstant(expiresAt);
