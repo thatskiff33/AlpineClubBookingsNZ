@@ -20,6 +20,8 @@
   - the parked booking's credit read: 5 red, including `R` "keeps an open card page that already asks for the price less the credit" and "is recorded when the park commits first ..., $50 of credit applied"
   - no pay email to a joiner under review: 4 red, `R` "is not emailed to pay when a paid group leaves it behind ..." and `group-late-joiner.test.ts`
   - `confirm-payment` on a parked booking: door closed again, 2 red; decline ignored, 2 red (`R` and `payment-intent-routes.test.ts`)
-  - the removal's room check: call removed, 4 red; each exemption removed (overbooked, held by an officer, not a park), 1, 1 and 2 red, all in `R`
+  - the room check on a park: removal's call removed, 4 red; same-price edit's call removed, 3 red (`R` "a same-price edit is refused too when the lodge is full ..."); each exemption removed (overbooked, held by an officer, not a park), 1, 1 and 2 red, all in `R`
   - the guest add: refusal removed, 2 red; decision not written, 4 red (`R` and `guests-add-notify-choice.test.ts`)
   - no fresh payment link while the review is open: 3 red in `payment-link.test.ts`
+  - **Consent needs attention** naming a full lodge: the reason removed, 5 red; asked although a review was decided, 1 red; asked although an adult stays, 1 red; counting the guest who said no, 3 red (`R` and `member-guest-consent-exceptions.test.ts`)
+- Stated limit: the room check leaves out a booking made from an approved request (its beds are held by `PENDING`), and no test reaches that arm through a removal, because a quote-priced booking is refused first.
