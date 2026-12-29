@@ -1014,6 +1014,8 @@ describe("consent columns have exactly one writer", () => {
       "the valued strand reader (#4317) carries each guest's stored consent to the acceptance promo re-price",
     "src/lib/waitlist-nights-left.ts":
       "the waitlist offer hands each guest's stored consent to the promo re-price",
+    "src/lib/waitlist-offer-notices.ts":
+      "the offer email reads each guest's stored consent to say whether the party must wait for review",
     "src/app/api/promo-codes/validate/route.ts":
       "the promo preview marks a guest the booker says awaits acceptance as pending, and an edit preview reads an owned booking's stored consent (#3492)",
     // #4199, #4202: a READER. The edit preview's row read (moved out of the

@@ -298,6 +298,12 @@ interface ConfirmedBookingInputFields extends BaseInput {
    */
   duplicateStayGuard?: { excludeBookingId: string };
   /**
+   * The check-in the waitlist entry asked for, from the cross-lodge confirm only.
+   * Stored when the party parks for review, so the approval knows the booking came
+   * from the waitlist and drops nights that pass meanwhile (`INV-CAP-044`).
+   */
+  waitlistRequestedCheckIn?: Date;
+  /**
    * Caller-supplied transaction (#2525). When present, the service runs its
    * DB work inside this transaction instead of opening its own, so an atomic
    * approve-and-execute can release a policy-exception reservation, claim the

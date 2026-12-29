@@ -91,7 +91,7 @@ import { owedOfficerAlertOutcome } from "@/lib/owed-notice/officer-alert";
 import { alertOfficersOncePastCutoff, pastCutoffAlertKey } from "@/lib/owed-notice/past-cutoff-once";
 import { owedNoticeId, owedNoticeMarker, recordOwedNotices, type OwedNoticeMarker } from "@/lib/owed-notice/store";
 import { prisma } from "@/lib/prisma";
-import { waitlistConfirmReviewPark } from "@/lib/booking-review";
+import { waitlistOfferWaitsForReview } from "@/lib/booking-review";
 import { clubToday } from "@/lib/club-time";
 import {
   evaluateNonMemberPricingRequirements,
@@ -229,7 +229,7 @@ async function loadWaitlistOfferNotice(marker: OwedNoticeMarker): Promise<Waitli
     checkOut: booking.checkOut,
     requestedCheckIn: booking.waitlistRequestedCheckIn,
     guestCount: booking.guests.length,
-    reviewBeforePayment: Boolean(waitlistConfirmReviewPark(booking)),
+    reviewBeforePayment: waitlistOfferWaitsForReview(booking),
     recipientMemberId: owner.memberId,
     email: owner.member.email,
     firstName: owner.member.firstName,

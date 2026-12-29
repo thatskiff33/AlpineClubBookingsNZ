@@ -10,6 +10,7 @@ import {
   minorsReviewAlertShouldFire,
   requiresAdultSupervisionReview,
   waitlistConfirmReviewPark,
+  waitlistOfferWaitsForReview,
 } from "@/lib/booking-review";
 import { resolveAdminReviewFields } from "@/lib/booking-create-guests";
 import { guestConsentStatus } from "@/lib/member-guest-consent";
@@ -165,11 +166,14 @@ describe("confirming a waitlisted party with no adult (ALP-1269)", () => {
   const adult = { ageTier: "ADULT" as const, consentStatus: null };
   const waiting = { guests: [child], adminReviewStatus: null, adminReviewReason: null };
 
+  const undecided = { adminReviewNotes: null, adminReviewedById: null, adminReviewedAt: null };
+
   it("parks it and asks for the review nobody has raised yet", () => {
     expect(waitlistConfirmReviewPark(waiting)).toEqual({
       requiresAdminReview: true,
       adminReviewStatus: AdminReviewStatus.PENDING,
       adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
+      ...undecided,
     });
   });
 
@@ -188,12 +192,22 @@ describe("confirming a waitlisted party with no adult (ALP-1269)", () => {
       requiresAdminReview: true,
       adminReviewStatus: AdminReviewStatus.PENDING,
       adminReviewReason: "Named by the officer",
+      ...undecided,
     });
   });
 
   it("lets it go on once an officer has approved it, or when an adult is staying", () => {
     expect(waitlistConfirmReviewPark({ ...waiting, adminReviewStatus: AdminReviewStatus.APPROVED })).toBeNull();
     expect(waitlistConfirmReviewPark({ ...waiting, guests: [child, adult] })).toBeNull();
+  });
+
+  it("says an offer waits for review, and that an approval does not go with it to another lodge", () => {
+    const waits = (over: object) => waitlistOfferWaitsForReview({ ...waiting, waitlistOfferedLodgeId: null, ...over });
+    const approved = { adminReviewStatus: AdminReviewStatus.APPROVED };
+    expect(waits({})).toBe(true);
+    expect(waits(approved)).toBe(false);
+    expect(waits({ ...approved, waitlistOfferedLodgeId: "other" })).toBe(true);
+    expect(waits({ guests: [child, adult], waitlistOfferedLodgeId: "other" })).toBe(false);
   });
 });
 

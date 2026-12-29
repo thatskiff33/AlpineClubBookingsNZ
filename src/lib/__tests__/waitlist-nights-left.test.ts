@@ -98,6 +98,12 @@ describe("waitlistStayLeft", () => {
     expect(stay).toMatchObject({ requestedCheckIn: day(1), nightsGone: false });
   });
 
+  it("does not call a stay marked with its own check-in shortened, until a night passes", () => {
+    const parked = sam({ waitlistRequestedCheckIn: day(1) });
+    expect(waitlistStayLeft(parked, day(1))).toMatchObject({ requestedCheckIn: null, nightsGone: false });
+    expect(waitlistStayLeft(parked, TODAY)).toMatchObject({ requestedCheckIn: day(1), nightsGone: true });
+  });
+
   it("names the guests whose nights have all passed", () => {
     const stay = waitlistStayLeft(sam({ guests: [guest("g1", [1, 2, 3]), guest("g2", [1])] }), TODAY)!;
     expect(stay.guests.map(({ id }) => id)).toEqual(["g1"]);

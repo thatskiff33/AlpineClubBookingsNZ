@@ -22,11 +22,18 @@ export const FORCE_CONFIRM_INCLUDE = {
   organisation: { select: { name: true, email: true } },
 } satisfies Prisma.BookingInclude;
 
-/** Nights have passed and the ones left have no price: nothing was written (`INV-CAP-044`). */
-export function nightsLeftUnpriced(guests: ForceConfirmBooking["guests"]) {
+/**
+ * Nights have passed and the ones left have no price: nothing was written
+ * (`INV-CAP-044`). No reprice fills a blank stored price (`INV-MOD-028`), so that
+ * party has to be booked afresh, and `rebook` says how from where it stands.
+ */
+export function nightsLeftUnpriced(
+  guests: ForceConfirmBooking["guests"],
+  rebook = "cancel this entry and make a new booking for the nights left. The waitlist place will be lost.",
+) {
   return {
     error: carriesUnvaluedStoredNight(guests)
-      ? "A night left has no stored price after an edit. Nothing was changed. Check availability, then cancel this entry and make a new booking for the nights left. The waitlist place will be lost."
+      ? `A night left has no stored price after an edit. Nothing was changed. Check availability, then ${rebook}`
       : "Some nights of this stay have passed, and the nights left could not be priced. Nothing was changed. Check the lodge's season rates for those nights, then try again.",
     code: "NIGHTS_LEFT_UNPRICED",
     status: 409,

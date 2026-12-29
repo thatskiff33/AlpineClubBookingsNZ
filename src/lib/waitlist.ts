@@ -3,7 +3,7 @@ import { BookingStatus, type Booking, type Prisma } from "@prisma/client";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "./capacity";
 import { bookingOwner } from "@/lib/booking-owner";
 import { alertAdminsOfWaitlistAcceptToReview } from "@/lib/booking-create-notices";
-import { waitlistConfirmReviewPark } from "@/lib/booking-review";
+import { waitlistConfirmReviewPark, waitlistOfferWaitsForReview } from "@/lib/booking-review";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { isMemberEligibleToBookLodge } from "@/lib/lodge-access";
@@ -307,6 +307,7 @@ export async function processWaitlistForDates(
         offeredBookingId = candidate.id;
         const owner = bookingOwner(candidate);
         offered = {
+          // #5433 (WL-1): owed from this commit; delivered after it, and swept if never sent.
           removedGuests: guestNames(stay.departed),
           owed: await recordWaitlistOfferNoticesOwed(tx, { bookingId: candidate.id, offeredAt, position, removedGuestCount: stay.departed.length }),
           notice: {
@@ -318,7 +319,7 @@ export async function processWaitlistForDates(
             checkOut: stay.checkOut,
             requestedCheckIn: stay.requestedCheckIn,
             guestCount: stay.guests.length,
-            reviewBeforePayment: Boolean(waitlistConfirmReviewPark({ ...candidate, guests: stay.guests })),
+            reviewBeforePayment: waitlistOfferWaitsForReview({ ...candidate, waitlistOfferedLodgeId: offeredLodgeId, guests: stay.guests }),
             recipientMemberId: owner.memberId ?? "",
             email: owner.member.email,
             firstName: owner.member.firstName,
@@ -806,7 +807,8 @@ export async function confirmWaitlistOffer(
         holdDays: holdPolicy.holdDays,
         holdEnabled: holdPolicy.enabled,
       });
-      // Free stays wait for review at check-in instead (F27).
+      // A party with no adult waits for an officer before it can pay. With nothing
+      // to pay it books, and lodge check-in waits for the officer instead (F27).
       reviewPark = waitlistConfirmReviewPark(booking);
       const newStatus = reviewPark && booking.finalPriceCents > 0
         ? BookingStatus.AWAITING_REVIEW

@@ -1806,7 +1806,8 @@ capacity or double-booking violation.
 - **Never booked unseen.** If another night passes before the member accepts, or
   they name another check-in, or none for a shortened stay, nothing is booked:
   the offer and its deadline stay, and the answer is `OFFER_NIGHTS_CHANGED`
-  with the nights and price. Paying later preserves the accepted price.
+  with the nights and price. Paying later preserves the price accepted, or set by
+  an approval.
 - **Review before payment:** a paying party without an adult waits in
   `AWAITING_REVIEW`. Approval reprices any shorter stay, refusing unpriceable
   or finished stays except those already finished at hand confirmation.

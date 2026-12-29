@@ -64,11 +64,10 @@ export function describeNightsLeft(entry: WaitlistStayFields, format: ClubDateFo
   if (!entry.requestedCheckIn) return null;
   const firstLeft = parseDateOnly(entry.firstNightLeft);
   const passed = countWaitlistNights(askedFrom, firstLeft);
-  const later = laterStart(firstLeft, today, format);
   return {
     nightsLeft: waitlistStayRange(firstLeft, checkOut, format),
     askedFor,
-    note: later ? `${later}.` : `${passed === 1 ? "1 night has" : `${passed} nights have`} passed. An offer covers only the nights left.`,
+    note: `${laterStart(firstLeft, today, format, "The nights left start") ?? `${passed === 1 ? "1 night has" : `${passed} nights have`} passed`}. An offer covers only the nights left.`,
   };
 }
 

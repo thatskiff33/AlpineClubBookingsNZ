@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest"
-import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render"
+import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render"
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -235,10 +235,16 @@ describe("BookingApprovalsPanel when approval gives no beds back (ALP-1255)", ()
     )
   })
 
-  it("shows the nights and price released from the waitlist", async () => {
-    stubReview({ checkIn: "2026-09-03", checkOut: "2026-09-04", priceCents: 5000 })
+  it("shows the nights and price released from the waitlist, on a warning too", async () => {
+    const released = { checkIn: "2026-09-03", checkOut: "2026-09-04", priceCents: 5000 }
+    const words = "The booking is for 3 Sept 2026 to 4 Sept 2026, at $50.00."
+    stubReview(released)
     await approve("Approve and email member")
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Booking approved. 3 Sept 2026 to 4 Sept 2026, $50.00."))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(`Booking approved. ${words}`))
+    cleanup()
+    stubReview({ ...released, bedsNotGivenBack: true })
+    await approve("Approve and email member")
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining(words), expect.anything()))
   })
 
   it("says only that it was approved when its beds are safe", async () => {

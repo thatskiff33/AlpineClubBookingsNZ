@@ -49,6 +49,7 @@ let waitlist: typeof import("@/lib/waitlist");
 let email: typeof import("@/lib/email");
 let cancelBooking: (typeof import("@/lib/booking-cancel"))["cancelBooking"];
 let forceConfirmRoute: (typeof import("@/app/api/admin/bookings/[id]/force-confirm/route"))["POST"];
+let clubBeds = false;
 let clubSetting: { basis: WaitlistMinimumStayBasis | null } | null = null;
 
 const day = (date: string) => new Date(`${date}T00:00:00.000Z`);
@@ -173,12 +174,29 @@ async function byHand(id = SAM, body: object = {}) {
 }
 
 /** A party of children alone needs a rate of its own. */
-async function childRate(pricePerNightCents = NIGHT_CENTS) {
+async function childRate(pricePerNightCents = NIGHT_CENTS, lodgeId = LODGE_A) {
   const { id: membershipTypeId } = await prisma.membershipType.findUniqueOrThrow({ where: { key: "NON_MEMBER" } });
-  const rate = { seasonId: `${LODGE_A}season`, membershipTypeId, ageTier: "CHILD" as const };
+  const rate = { seasonId: `${lodgeId}season`, membershipTypeId, ageTier: "CHILD" as const };
   await prisma.membershipTypeSeasonRate.deleteMany({ where: rate });
   await prisma.membershipTypeSeasonRate.create({ data: { ...rate, pricePerNightCents } });
 }
+
+/** A bed for every guest-night, with the bed module on until `clean` puts the club's setting back. */
+async function giveBeds(id = SAM) {
+  await prisma.clubModuleSettings.upsert({ where: { id: "default" }, create: { bedAllocation: true }, update: { bedAllocation: true } });
+  const { lodgeId } = await row(id);
+  const room = await prisma.lodgeRoom.create({ data: { id: `${PREFIX}room`, name: "Room", lodgeId } });
+  const guests = await prisma.bookingGuest.findMany({ where: { bookingId: id }, include: { nights: true } });
+  for (const [index, guest] of guests.entries()) {
+    const bed = await prisma.lodgeBed.create({ data: { id: `${PREFIX}bed${index}`, name: `Bed ${index}`, roomId: room.id } });
+    await prisma.bedAllocation.createMany({
+      data: guest.nights.map(({ stayDate }) => ({ bookingId: id, bookingGuestId: guest.id, roomId: room.id, bedId: bed.id, stayDate })),
+    });
+  }
+}
+const bedNights = async (id = SAM) =>
+  (await prisma.bedAllocation.findMany({ where: { bookingId: id }, orderBy: { stayDate: "asc" } }))
+    .map(({ stayDate }) => stayDate.toISOString().slice(8, 10));
 
 /** The guests an audit row says a shortened stay left behind; the row is written after the commit. */
 const removedGuestsRecorded = (action: string) =>
@@ -234,6 +252,9 @@ async function clean() {
   await prisma.bookingWaitlistAlternateLodge.deleteMany({ where: { bookingId: ids } });
   await prisma.payment.deleteMany({ where: { bookingId: ids } });
   await prisma.booking.deleteMany({ where: { id: ids } });
+  await prisma.lodgeBed.deleteMany({ where: { id: mine } });
+  await prisma.lodgeRoom.deleteMany({ where: { id: mine } });
+  await prisma.clubModuleSettings.updateMany({ data: { bedAllocation: clubBeds } });
   await prisma.minimumStayPolicy.deleteMany({ where: { lodgeId: mine } });
   await prisma.waitlistMinimumStayPolicy.deleteMany({ where: { OR: [{ lodgeId: mine }, { lodgeId: null }] } });
 }
@@ -247,6 +268,7 @@ async function clean() {
     email = await import("@/lib/email");
     ({ cancelBooking } = await import("@/lib/booking-cancel"));
     ({ POST: forceConfirmRoute } = await import("@/app/api/admin/bookings/[id]/force-confirm/route"));
+    clubBeds = (await prisma.clubModuleSettings.findUnique({ where: { id: "default" } }))?.bedAllocation ?? false;
     clubSetting = await prisma.waitlistMinimumStayPolicy.findFirst({ where: { lodgeId: null }, select: { basis: true } });
     await clean();
     const nonMember = await prisma.membershipType.findUniqueOrThrow({ where: { key: "NON_MEMBER" } });
@@ -638,6 +660,7 @@ async function clean() {
     it("asks again when a night passes, then books the nights left there", async () => {
       at(SECOND_MORNING);
       await pass(LODGE_B);
+      await giveBeds();
       at(THIRD_MORNING);
       expect(await accept("2026-09-02")).toMatchObject({
         success: false,
@@ -646,6 +669,7 @@ async function clean() {
       });
       expect(await stored(SAM)).toMatchObject({ status: "WAITLIST_OFFERED", stay: "2026-09-03 to 2026-09-04", finalPriceCents: 5000 });
       expect((await row(SAM)).waitlistOfferedPriceCents).toBe(5000);
+      expect(await bedNights()).not.toContain("02");
       const answer = await accept("2026-09-03");
       expect(await stored(answer.newBookingId!)).toMatchObject({ stay: "2026-09-03 to 2026-09-04", finalPriceCents: 5000 });
     });
@@ -759,13 +783,14 @@ async function clean() {
   });
 
   describe("approval after the waitlist", () => {
-    async function approve() {
+    async function review(body: object, id = SAM) {
       const { PATCH } = await import("@/app/api/admin/bookings/[id]/review/route");
-      const response = await PATCH(new NextRequest(`http://localhost/api/admin/bookings/${SAM}/review`, {
-        method: "PATCH", body: JSON.stringify({ status: "APPROVED", notifyMember: false }),
-      }), { params: Promise.resolve({ id: SAM }) });
+      const response = await PATCH(new NextRequest(`http://localhost/api/admin/bookings/${id}/review`, {
+        method: "PATCH", body: JSON.stringify(body),
+      }), { params: Promise.resolve({ id }) });
       return { status: response.status, body: await response.json() };
     }
+    const approve = (id = SAM) => review({ status: "APPROVED", notifyMember: false }, id);
 
     async function park(when = FIRST_AFTERNOON, hand = false) {
       at(when);
@@ -809,6 +834,62 @@ async function clean() {
       at(FOURTH_MORNING);
       expect((await approve()).status).toBe(200);
       expect(await stored(SAM)).toMatchObject({ status: "PAYMENT_PENDING", ...WHOLE });
+    });
+
+    it("keeps the review, the beds left and what changed on the record", async () => {
+      await park();
+      await giveBeds();
+      at(SECOND_MORNING);
+      expect((await approve()).status).toBe(200);
+      expect(await row(SAM)).toMatchObject({ adminReviewStatus: "APPROVED", adminReviewedById: "alp1269adminm" });
+      expect(await bedNights()).toEqual(["02", "03"]);
+      const { metadata } = await vi.waitFor(() =>
+        prisma.auditLog.findFirstOrThrow({ where: { targetId: SAM, action: "booking.review.approve" } }));
+      expect(metadata).toMatchObject({
+        before: { checkIn: "2026-09-01", checkOut: "2026-09-04", priceCents: 15000 },
+        after: { checkIn: "2026-09-02", checkOut: "2026-09-04", priceCents: 10000 },
+      });
+    });
+
+    it("keeps the accepted price when no night has passed since, whatever the rates do", async () => {
+      await park();
+      await childRate(9900);
+      expect(await approve()).toMatchObject({ status: 200, body: { checkIn: "2026-09-01", priceCents: 15000 } });
+      expect(await stored(SAM)).toMatchObject({ status: "PAYMENT_PENDING", ...WHOLE, askedFrom: "2026-09-01" });
+    });
+
+    it("says to decline and book again when a night left has no stored price", async () => {
+      await park();
+      await prisma.bookingGuestNight.updateMany({
+        where: { bookingGuest: { bookingId: SAM }, stayDate: day("2026-09-03") }, data: { priceCents: null, priceSource: "UNKNOWN" },
+      });
+      at(SECOND_MORNING);
+      expect(await approve()).toMatchObject({ status: 409, body: { error: expect.stringMatching(/stored price.*decline this booking and make a new one/i) } });
+      expect(await row(SAM)).toMatchObject({ status: "AWAITING_REVIEW", adminReviewStatus: "PENDING", checkIn: day("2026-09-01") });
+    });
+
+    it("lets the officer decline a stay that finished while it waited", async () => {
+      await park();
+      at(FOURTH_MORNING);
+      expect((await approve()).status).toBe(409);
+      expect((await review({ status: "REJECTED", adminNotes: "Finished", notifyMember: false })).status).toBe(200);
+      expect((await row(SAM)).status).toBe("CANCELLED");
+    });
+
+    it("reprices a party that parked at another lodge", async () => {
+      await setCapacity(LODGE_A, 0);
+      await setCapacity(LODGE_B, 1);
+      await childRate(NIGHT_CENTS, LODGE_B);
+      await childRate();
+      at(FIRST_AFTERNOON);
+      await booking(SAM, { alternate: LODGE_B, guests: [guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" })] });
+      await prisma.booking.update({ where: { id: SAM }, data: { memberReviewJustification: "Their parents are next door" } });
+      await pass(LODGE_B);
+      const { newBookingId } = await accept("2026-09-01");
+      expect(await stored(newBookingId!)).toMatchObject({ status: "AWAITING_REVIEW", ...WHOLE, askedFrom: "2026-09-01" });
+      at(SECOND_MORNING);
+      expect(await approve(newBookingId!)).toMatchObject({ status: 200, body: { checkIn: "2026-09-02", priceCents: 10000 } });
+      expect(await stored(newBookingId!)).toEqual({ status: "PAYMENT_PENDING", ...SHORTENED });
     });
 
     it("does not revive a cancelled booking", async () => {

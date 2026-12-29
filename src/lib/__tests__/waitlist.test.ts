@@ -600,8 +600,9 @@ describe("processWaitlistForDates", () => {
       // accident: this party is not repriced for an unpaid subscription, so there
       // is nothing to explain.
       null,
-      // ALP-1269: no night of the stay has passed.
-      null
+      // ALP-1269: no night has passed, nobody came off, and it can be paid at once.
+      null,
+      { today: "2026-07-01", reviewBeforePayment: false, removedGuestCount: 0 }
     );
     // ...and "for the right reason" is asserted, not asserted-about. The notice is
     // wrapped in a try/catch that degrades to null rather than losing an offer, so
@@ -943,8 +944,9 @@ describe("processWaitlistForDates", () => {
       // #2543's twelfth argument — the unpaid-subscription rate reason. Null:
       // nobody on this party is repriced.
       null,
-      // ALP-1269: no night of the stay has passed.
-      null
+      // ALP-1269: no night has passed, nobody came off, and it can be paid at once.
+      null,
+      { today: "2026-07-01", reviewBeforePayment: false, removedGuestCount: 0 }
     );
   });
 
@@ -1154,8 +1156,9 @@ describe("processWaitlistForDates", () => {
       // #2543's twelfth argument — the unpaid-subscription rate reason. Null:
       // nobody on this party is repriced.
       null,
-      // ALP-1269: no night of the stay has passed.
-      null
+      // ALP-1269: no night has passed, nobody came off, and it can be paid at once.
+      null,
+      { today: "2026-07-01", reviewBeforePayment: false, removedGuestCount: 0 }
     );
   });
 

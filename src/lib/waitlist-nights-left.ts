@@ -86,6 +86,9 @@ export function waitlistStayLeft<G extends GuestNights>(
   today: Date,
 ): WaitlistStayLeft<G> | null {
   if (waitlistStayHasEnded(entry.checkOut, today)) return null;
+  // A stay parked for review with every night to come is marked with its own check-in.
+  const asked = entry.waitlistRequestedCheckIn;
+  const shortenedFrom = asked && asked.getTime() < entry.checkIn.getTime() ? asked : null;
   const nightsGone = firstNightLeft(entry.checkIn, today).getTime() !== entry.checkIn.getTime();
   if (!nightsGone) {
     return {
@@ -93,7 +96,7 @@ export function waitlistStayLeft<G extends GuestNights>(
       checkOut: entry.checkOut,
       guests: [...entry.guests],
       departed: [],
-      requestedCheckIn: entry.waitlistRequestedCheckIn ?? null,
+      requestedCheckIn: shortenedFrom,
       nightsGone,
     };
   }
@@ -113,7 +116,7 @@ export function waitlistStayLeft<G extends GuestNights>(
     checkOut: entry.checkOut,
     guests,
     departed,
-    requestedCheckIn: entry.waitlistRequestedCheckIn ?? entry.checkIn,
+    requestedCheckIn: shortenedFrom ?? entry.checkIn,
     nightsGone,
   };
 }

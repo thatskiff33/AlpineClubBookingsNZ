@@ -1059,11 +1059,11 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
           // released it. Remember it here instead, exactly as a saved draft
           // does, so the release -> pay path consumes it like any other
           // PAYMENT_PENDING booking. Omitted entirely (column defaults to NULL)
-          // when the member made no election, so the create payload is
-          // unchanged for every other booking.
+          // when the member made no election.
           ...(review.blockForReview && applyCreditCents != null
             ? { creditElectionCents: applyCreditCents }
             : {}),
+          ...(review.blockForReview && { waitlistRequestedCheckIn: input.waitlistRequestedCheckIn }),
           createdById: isOnBehalf ? sessionUserId : null,
           // Persisted capacity override (#1771): stamp the admitting admin when
           // this create deliberately overbooked (pre-create branch). Omitted

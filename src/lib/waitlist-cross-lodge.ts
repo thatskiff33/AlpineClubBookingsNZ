@@ -707,6 +707,7 @@ export async function confirmCrossLodgeWaitlistOffer(
       // so a fully-concurrent confirm of the same offer that slipped past
       // Phase 1 rolls back here instead of committing a duplicate booking.
       duplicateStayGuard: { excludeBookingId: entry.id },
+      waitlistRequestedCheckIn: entry.waitlistRequestedCheckIn ?? entry.checkIn,
       // #3029: every row carries (above), so this only matters for a source
       // row gone by the time the create transaction reads it — then seeded like
       // any new row.

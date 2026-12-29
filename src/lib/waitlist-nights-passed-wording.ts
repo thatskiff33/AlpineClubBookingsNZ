@@ -19,6 +19,7 @@ export const WAITLIST_OFFER_DATES_CHANGED = "The dates of this offer have change
 export const WAITLIST_OFFER_NOT_BOOKED_YET = "Nothing is booked yet.";
 export const WAITLIST_REVIEW_BEFORE_PAYMENT = "The club must approve this booking before you can pay.";
 
+/** Told to the member as a count only: names stay in the audit record. */
 export function departedGuestsNote(count: number) {
   if (!count) return null;
   return count === 1
@@ -26,14 +27,19 @@ export function departedGuestsNote(count: number) {
     : `${count} guests whose nights have passed are no longer on this booking.`;
 }
 
-export function laterStart(checkIn: Date, today: CalendarDate | undefined, format: ClubDateFormat) {
+/**
+ * "This offer now starts on 3 September", when the first night left is after
+ * tonight: with a gap in the party's nights, tonight has not passed. Else null.
+ */
+export function laterStart(checkIn: Date, today: CalendarDate | undefined, format: ClubDateFormat, opening = "This offer now starts") {
   const first = calendarDateOfDateOnlyInstant(checkIn);
-  return today && first > today ? `This offer now starts on ${formatClubLongDayMonth(first, format)}` : null;
+  return today && first > today ? `${opening} on ${formatClubLongDayMonth(first, format)}` : null;
 }
 
 /** A waitlisted stay as stored: date-only instants, `requestedCheckIn` null until a night passes. */
 export interface WaitlistStayDates {
   requestedCheckIn?: Date | null;
+  /** The club's day, so a gap in the party's nights is not read as nights passed. */
   today?: CalendarDate;
   checkIn: Date;
   checkOut: Date;

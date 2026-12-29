@@ -1,10 +1,12 @@
-import type { ClubDateFormat } from "@/lib/club-time";
+import type { ClubFormat } from "@/lib/club-format";
+import { formatStayDate, type ClubDateFormat } from "@/lib/club-time";
 import type { AdminBookingRequestApprovalAnswer } from "@/lib/connection-shapes/bookings-requests";
 import {
   memberManualInvoiceSentence,
   schoolManualInvoiceSentence,
 } from "@/lib/manual-invoice-reason";
 import { overlappingBookingsSentence } from "@/lib/overlapping-bookings-sentence";
+import { formatCents } from "@/lib/utils";
 
 type ApprovalAnswer<Type extends AdminBookingRequestApprovalAnswer["type"]> = Extract<
   AdminBookingRequestApprovalAnswer,
@@ -57,6 +59,18 @@ export function bookingReviewNotice(review: {
     tone: "success",
     message: (review.decision === "APPROVED" ? "Booking approved." : "Booking rejected and cancelled.") + suppressed,
   };
+}
+
+/**
+ * The nights and price an approval released a waitlist stay for (`INV-CAP-044`):
+ * nights can pass while it waits for review. Empty for every other decision.
+ */
+export function releasedStaySentence(
+  answer: { checkIn?: string; checkOut?: string; priceCents?: number } | null,
+  format: ClubFormat,
+): string {
+  if (!answer?.checkIn || !answer.checkOut || answer.priceCents === undefined) return "";
+  return ` The booking is for ${formatStayDate(answer.checkIn, format)} to ${formatStayDate(answer.checkOut, format)}, at ${formatCents(answer.priceCents, format)}.`;
 }
 
 /**

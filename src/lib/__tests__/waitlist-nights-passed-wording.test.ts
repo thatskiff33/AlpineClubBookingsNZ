@@ -50,7 +50,7 @@ describe("the officers' list", () => {
   it("does not count tonight as passed when nobody stays tonight", () => {
     const today = parseCalendarDate("2026-09-02")!;
     const gap = { ...waiting, firstNightLeft: "2026-09-03", requestedCheckIn: waiting.checkIn };
-    expect(describeNightsLeft(gap, CLUB_FORMAT_TEST, today)?.note).toBe("This offer now starts on 3 September.");
+    expect(describeNightsLeft(gap, CLUB_FORMAT_TEST, today)?.note).toBe("The nights left start on 3 September. An offer covers only the nights left.");
     expect(waitlistNightsPassedNote({ today, requestedCheckIn: parseDateOnly(waiting.checkIn), checkIn: parseDateOnly(gap.firstNightLeft), checkOut: parseDateOnly(gap.checkOut) }, CLUB_FORMAT_TEST))
       .toBe("You asked for 1 to 4 September. This offer now starts on 3 September.");
   });
