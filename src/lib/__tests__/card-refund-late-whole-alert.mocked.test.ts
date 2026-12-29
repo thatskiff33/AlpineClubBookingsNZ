@@ -124,6 +124,7 @@ describe("the warning that a whole refund arrived after its split refund was pai
   it.each<[string, Piece, object[]]>([
     ["has failed", hand, [recorded("re_hand", 5_000, { status: "failed" }), ...ledger.slice(1)]],
     ["is owed again after an Undo", { ...hand, owedAgain: true }, ledger],
+    ["was never made, its debt being on another row", { ...hand, madeRefundId: undefined, owedAgain: true }, ledger],
   ])("MUTATION: does not take the bank as paying a piece whose own refund %s", async (_name, piece, refunds) => {
     db.closes.mockResolvedValue([bankClose()]);
     db.rows.mockResolvedValue([row([piece, { ...rest, madeRefundId: undefined }])]);
