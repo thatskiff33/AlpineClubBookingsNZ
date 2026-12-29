@@ -13,7 +13,7 @@ export function WaitlistStay({ entry, format }: { entry: WaitlistStayFields; for
     );
   }
   return (
-    <div className="max-w-56 space-y-1">
+    <div className="min-w-36 max-w-56 space-y-1">
       {passed.nightsLeft && <div>Nights left: {passed.nightsLeft}</div>}
       <div className="text-xs text-muted-foreground">Asked for: {passed.askedFor}</div>
       <p className="text-xs text-muted-foreground">{passed.note}</p>
