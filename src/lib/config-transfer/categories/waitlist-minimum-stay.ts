@@ -18,6 +18,7 @@ import { registerEntity } from "../registry";
 import { RowValidator } from "../values";
 import { bundledLodgeSlugs } from "./bundled-lodge-slugs";
 import { compareOrdinal } from "@/lib/ordinal-order";
+import { WAITLIST_MINIMUM_STAY_BASES } from "@/lib/waitlist-minimum-stay-bases";
 import { waitlistMinimumStayScopeKey } from "@/lib/waitlist-minimum-stay-policy";
 
 /**
@@ -148,7 +149,7 @@ function parseRows(
     // The database CHECK refuses this too; here it is a sentence in the preview.
     if (scopeCell === "club-wide" && v.ok && basis === null) {
       errors.push(
-        `${at}: basis — the club-wide scope has nothing above it to follow; use NIGHTS_ASKED_FOR or NIGHTS_LEFT`,
+        `${at}: basis — the club-wide scope has nothing above it to follow; use ${WAITLIST_MINIMUM_STAY_BASES.join(" or ")}`,
       );
     }
     const scope: Scope = lodgeSlug === null ? "club-wide" : `lodge:${lodgeSlug}`;

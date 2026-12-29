@@ -297,8 +297,8 @@ written, the offer stands) and the member accepts it on the website, where the
 button names the lodge and the price (ADR-004).
 
 An offer covers only the nights that have not passed. The app sends the check-in
-it showed the member as `checkIn`. If that is out of date, or a night has passed
-since, the answer is a 409 `OFFER_NIGHTS_CHANGED` with the new dates and price,
+it showed the member as `checkIn`. If that is out of date or left out when a night
+has gone, or a night has passed since, the answer is a 409 `OFFER_NIGHTS_CHANGED` with the new dates and price,
 and nothing is booked. The app shows them and accepts again only if the member
 agrees.
 

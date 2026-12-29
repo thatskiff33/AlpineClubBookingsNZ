@@ -144,7 +144,7 @@ describe("what is written", () => {
   const client = tx as unknown as Prisma.TransactionClient;
   const reprice = (entry: WaitlistCandidateForReprice, today = TODAY) =>
     repriceWaitlistCandidate(
-      client, entry, waitlistStayLeft(entry, today)!, "lodge-1", parseCalendarDate("2026-09-02")!, CLUB_FORMAT_TEST, 3, "OFF",
+      client, entry, waitlistStayLeft(entry, today)!, "lodge-1", parseCalendarDate("2026-09-02")!, CLUB_FORMAT_TEST, 3, "NO_BLOCK",
     );
 
   beforeEach(() => {

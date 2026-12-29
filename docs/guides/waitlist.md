@@ -170,6 +170,11 @@ not matter whether 1 September was full.
 - **If another night passes before they accept**, nothing is booked straight
   away. They are shown the new dates and price and asked to confirm again. The
   offer still ends at the same time.
+- **If the nights left have no adult staying**, the booking waits for your review
+  when the member accepts, and they cannot pay until you approve it. This applies
+  to any waitlisted party with no adult.
+- **At another lodge**, a very old entry that has no price for each night is
+  passed over once a night has gone. You can still confirm it by hand.
 
 In the queue, **Stay** shows the nights left and the dates asked for. The price
 of an entry that is still waiting is for all the nights asked for, until it is

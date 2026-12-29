@@ -5,8 +5,8 @@ import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-host
 import { requireAdmin } from "@/lib/session-guards";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { prisma } from "@/lib/prisma";
-import { AdminReviewStatus, BookingStatus } from "@prisma/client";
-import { requiresAdultSupervisionReview } from "@/lib/booking-review";
+import { BookingStatus } from "@prisma/client";
+import { waitlistConfirmReviewPark } from "@/lib/booking-review";
 import {
   acquireLodgeCapacityLock,
   checkCapacityForGuestRanges,
@@ -41,6 +41,7 @@ import {
   sendForceConfirmedEmail,
 } from "@/lib/waitlist-force-confirm";
 import { waitlistStayLeft } from "@/lib/waitlist-nights-left";
+import { guestNames, removedGuestsAuditField } from "@/lib/waitlist-offer-checks";
 import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
 import { adminForceConfirmBodySchema } from "@/lib/admin-bookings-schemas/bookings";
 import {
@@ -157,30 +158,13 @@ export async function POST(
       // Re-check the no-adult rule before letting a waitlisted booking
       // bypass review. If it still trips and review hasn't been resolved,
       // park it in AWAITING_REVIEW instead of advancing to payment.
-      const ruleStillTrips = requiresAdultSupervisionReview(booking.guests);
-      const reviewUnresolved =
-        ruleStillTrips &&
-        booking.adminReviewStatus !== AdminReviewStatus.APPROVED;
+      const reviewPark = waitlistConfirmReviewPark(booking);
 
-      const nextStatus = reviewUnresolved
+      const nextStatus = reviewPark
         ? BookingStatus.AWAITING_REVIEW
         : booking.finalPriceCents === 0
           ? BookingStatus.PAID
           : BookingStatus.PAYMENT_PENDING;
-
-      // Backfill the review fields if they weren't set when the booking
-      // was originally created (older waitlisted rows pre-date the new
-      // review workflow).
-      const reviewBackfill =
-        reviewUnresolved && booking.adminReviewStatus === null
-          ? {
-              requiresAdminReview: true,
-              adminReviewStatus: AdminReviewStatus.PENDING,
-              adminReviewReason:
-                booking.adminReviewReason ??
-                "This booking does not include an adult guest, so it should be reviewed by an admin.",
-            }
-          : {};
 
       await tx.booking.update({
         where: { id: bookingId },
@@ -188,7 +172,9 @@ export async function POST(
           status: nextStatus,
           waitlistPosition: null,
           ...CLEARED_WAITLIST_OFFER,
-          ...reviewBackfill,
+          // Fills in the review columns of an older waitlisted row that pre-dates
+          // the review workflow.
+          ...reviewPark,
           // Persisted capacity override (#1771): a waitlist force-confirm that
           // admits over the ceiling (!available under allowOverbook) stamps the
           // acting admin so payment-time re-checks honour it. Guarded — never
@@ -291,6 +277,7 @@ export async function POST(
             checkOut: booking.checkOut.toISOString(),
             requestedCheckIn: booking.waitlistRequestedCheckIn?.toISOString(),
             guestCount: booking.guests.length,
+            ...removedGuestsAuditField(guestNames(stay?.departed ?? [])),
             finalPriceCents: booking.finalPriceCents,
             parkedForAdminReview: nextStatus === BookingStatus.AWAITING_REVIEW,
             ...notifyAuditFields,

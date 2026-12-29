@@ -4,9 +4,11 @@
   night gone, are offered as two nights for $100. Before, the offer and
   its price still included the night that had gone, and if that night had been
   full they were passed over. If another night passes before they accept, nothing
-  is booked until they have seen the new dates and price and confirmed again. Confirming a waitlisted booking by hand also books
-  and charges only the nights left. A stay that has completely finished can still
-  be confirmed by hand, whole, as before.
+  is booked until they have seen the new dates and price and confirmed again. A
+  party with no adult now waits for an officer's approval when the member accepts,
+  as it already did when an officer confirmed it by hand. Confirming a waitlisted
+  booking by hand also books and charges only the nights left. A stay that has
+  completely finished can still be confirmed by hand, whole, as before.
 - **Choose how the minimum stay counts for those offers (ALP-1269).** A new card
   under Booking Policies, Minimum Stay asks whether your minimum stay counts the
   nights the member asked for, or only the nights left. It can be set for the club

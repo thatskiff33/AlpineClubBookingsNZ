@@ -528,6 +528,7 @@ describe("the first night the member was shown", () => {
         checkOut: new Date("2026-08-22T00:00:00.000Z"),
         priceCents: 5000,
         shortened: true,
+        removedGuests: ["Kit Smith"],
       },
     });
 

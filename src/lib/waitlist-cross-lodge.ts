@@ -587,14 +587,14 @@ export async function confirmCrossLodgeWaitlistOffer(
           },
         };
       }
-      if (stay.nightsGone || shownNightsAreStale(shownCheckIn, stay.checkIn)) {
+      if (stay.nightsGone || shownNightsAreStale(shownCheckIn, stay)) {
         // A night has passed since the offer, or since the page was opened: book
         // nothing, keep the offer, and ask again at the nights and price left.
         await tx.booking.update({
           where: { id: entry.id },
           data: { waitlistOfferedPriceCents: quote.finalPriceCents },
         });
-        return { ok: false as const, result: offerNightsChanged(stay, quote.finalPriceCents) };
+        return { ok: false as const, result: offerNightsChanged(stay, quote.finalPriceCents, format) };
       }
       if (quote.finalPriceCents !== entry.waitlistOfferedPriceCents) {
         // Rates moved between offer and confirm: refresh the stored quote

@@ -14,6 +14,10 @@ import {
   type ClubDateFormat,
 } from "@/lib/club-time";
 
+/** The card's and the accept's words when the nights moved under an offer. */
+export const WAITLIST_OFFER_DATES_CHANGED = "The dates of this offer have changed";
+export const WAITLIST_OFFER_NOT_BOOKED_YET = "Nothing is booked yet.";
+
 /** A waitlisted stay as stored: date-only instants, `requestedCheckIn` null until a night passes. */
 export interface WaitlistStayDates {
   requestedCheckIn?: Date | null;

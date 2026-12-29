@@ -1804,9 +1804,13 @@ capacity or double-booking violation.
   (`INV-CAP-012`); one that cannot be priced is not offered or booked. A stay
   that has finished outright is offered to nobody, but an officer may still
   confirm it by hand, whole and at its whole price (#1723).
-- **Never booked unseen.** If another night passes before the member accepts,
-  nothing is booked: the shorter stay commits, the offer and its deadline stay,
-  and the answer is `OFFER_NIGHTS_CHANGED` with the new nights and price.
+  At another lodge, a guest with no per-night prices stops the offer.
+- **Never booked unseen.** If another night passes before the member accepts, or
+  they name another check-in, or none for a shortened stay, nothing is booked:
+  the offer and its deadline stay, and the answer is `OFFER_NIGHTS_CHANGED`
+  with the nights and price.
+- A party with no adult parks in `AWAITING_REVIEW` when it accepts, as when an
+  officer confirms it (`waitlistConfirmReviewPark`).
 - **What the member asked for is kept**: `waitlistRequestedCheckIn`, set at the
   first shortening. An arrival-limited promo code is judged on it.
 - **The minimum stay is each club's or lodge's setting** (`INV-CONFIG-001`):

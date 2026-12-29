@@ -104,6 +104,7 @@ function notice(overrides: Partial<WaitlistOfferNotice> = {}): WaitlistOfferNoti
     expiresAt: EXPIRES_AT,
     checkIn: new Date("2026-09-01T00:00:00.000Z"),
     checkOut: new Date("2026-09-03T00:00:00.000Z"),
+    requestedCheckIn: null,
     guestCount: 2,
     recipientMemberId: "m1",
     email: "ada@example.test",

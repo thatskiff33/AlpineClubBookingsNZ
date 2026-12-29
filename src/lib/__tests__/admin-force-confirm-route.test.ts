@@ -72,7 +72,7 @@ vi.mock("@/lib/capacity", () => ({
 }));
 
 vi.mock("@/lib/waitlist-nights-left", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/waitlist-nights-left")>()),
+  ...((await importOriginal()) as typeof import("@/lib/waitlist-nights-left")),
   repriceWaitlistCandidate: mocks.repriceWaitlistCandidate,
 }));
 
@@ -84,7 +84,7 @@ vi.mock("@/lib/member-subscription-eligibility", () => ({
   resolveSubscriptionLockoutMode: vi.fn().mockResolvedValue("OFF"),
 }));
 
-vi.mock("@/lib/booking-review", () => ({
+vi.mock("@/lib/adult-supervision", () => ({
   requiresAdultSupervisionReview: mocks.requiresAdultSupervisionReview,
 }));
 

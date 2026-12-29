@@ -8,6 +8,8 @@ import { useClubTime } from "@/components/club-time-provider";
 import { formatStayDate, parseInstant } from "@/lib/club-time";
 import { parseDateOnly } from "@/lib/date-only";
 import {
+  WAITLIST_OFFER_DATES_CHANGED,
+  WAITLIST_OFFER_NOT_BOOKED_YET,
   countWaitlistNights,
   waitlistNightsPassed,
   waitlistNightsPassedNote,
@@ -234,7 +236,7 @@ export function WaitlistOfferCard({
     );
     setNightsChanged({ before: terms, now });
     setError(
-      `${passed ?? "The dates of this offer have changed"}. Nothing is booked yet. ` +
+      `${passed ?? WAITLIST_OFFER_DATES_CHANGED}. ${WAITLIST_OFFER_NOT_BOOKED_YET} ` +
         "Please check the new dates and price, then confirm.",
     );
     setConfirming(false);

@@ -30,6 +30,7 @@ import {
 } from "@/lib/policies/booking-route-decisions";
 import {
   ADULT_SUPERVISION_REVIEW_REASON,
+  PENDING_ADULT_SUPERVISION_REVIEW,
   minorsReviewAlertShouldFire,
   requiresAdultSupervisionReview,
 } from "@/lib/booking-review";
@@ -270,10 +271,8 @@ function resolveRemovalReviewUpdate({
   }
 
   return {
-    requiresAdminReview: true,
-    adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
+    ...PENDING_ADULT_SUPERVISION_REVIEW,
     memberReviewJustification: `Automatic: removing ${removedGuestName} left no adult on this booking.`,
-    adminReviewStatus: AdminReviewStatus.PENDING,
     adminReviewNotes: null,
     adminReviewedById: null,
     adminReviewedAt: null,

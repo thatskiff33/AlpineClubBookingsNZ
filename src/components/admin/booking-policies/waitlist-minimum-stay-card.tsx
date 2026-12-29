@@ -12,12 +12,18 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Radio } from "@/components/ui/radio"
+import { DEFAULT_WAITLIST_MINIMUM_STAY_BASIS } from "@/config/club-settings-defaults"
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
 import {
   loadRefusalFromResponse,
   saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state"
+import {
+  WAITLIST_MINIMUM_STAY_BASES,
+  isWaitlistMinimumStayBasis,
+  type WaitlistMinimumStayBasisValue as Basis,
+} from "@/lib/waitlist-minimum-stay-bases"
 import { PolicyFeedback } from "./policy-feedback"
 
 const ENDPOINT = "/api/admin/booking-policies/waitlist-minimum-stay"
@@ -25,8 +31,6 @@ const LOAD_FAILED = "Could not load the waitlist setting."
 const SAVE_FAILED = "Failed to save"
 const VIEW_FORBIDDEN =
   "Your admin role cannot view this waitlist setting. Bookings view access is required. Refresh the page to see the latest permissions."
-
-type Basis = "NIGHTS_ASKED_FOR" | "NIGHTS_LEFT"
 
 interface WaitlistStayDraft {
   /** Null (a lodge only) follows the club's setting. */
@@ -36,9 +40,6 @@ interface WaitlistStayDraft {
   /** The club's present answer, shown to a lodge that follows it. */
   clubBasis: Basis
 }
-
-const isBasis = (value: unknown): value is Basis =>
-  value === "NIGHTS_ASKED_FOR" || value === "NIGHTS_LEFT"
 
 const LABELS: Record<Basis, string> = {
   NIGHTS_ASKED_FOR: "The nights they asked for",
@@ -61,11 +62,11 @@ function choicesFor(
   scopeLodgeId: string | null,
   clubBasis: Basis,
 ): Array<{ basis: Basis | null; label: string; detail: string }> {
-  const answers = (["NIGHTS_ASKED_FOR", "NIGHTS_LEFT"] as const).map(
+  const answers = WAITLIST_MINIMUM_STAY_BASES.map(
     (basis) => ({
       basis,
       label:
-        scopeLodgeId === null && basis === "NIGHTS_ASKED_FOR"
+        scopeLodgeId === null && basis === DEFAULT_WAITLIST_MINIMUM_STAY_BASIS
           ? `${LABELS[basis]} (default)`
           : LABELS[basis],
       detail: OUTCOMES[basis],
@@ -88,8 +89,8 @@ async function readAnswer(response: Response): Promise<WaitlistStayDraft> {
   const body = (await response.json()) as Record<string, unknown> | null
   if (
     !body ||
-    !(body.basis === null || isBasis(body.basis)) ||
-    !isBasis(body.clubBasis) ||
+    !(body.basis === null || isWaitlistMinimumStayBasis(body.basis)) ||
+    !isWaitlistMinimumStayBasis(body.clubBasis) ||
     !Number.isInteger(body.version) ||
     typeof body.configured !== "boolean"
   ) {

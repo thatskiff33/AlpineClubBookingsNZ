@@ -7,12 +7,30 @@
 import { WaitlistMinimumStayBasis, type Prisma } from "@prisma/client";
 
 import { logAudit } from "@/lib/audit";
+import type { ClubFormat } from "@/lib/club-format";
 import logger from "@/lib/logger";
+import { formatCents } from "@/lib/utils";
 import { WAITLIST_OFFER_NIGHTS_CHANGED_CODE } from "@/lib/waitlist-confirm-recovery-contract";
 import { readWaitlistMinimumStayBasis } from "@/lib/waitlist-minimum-stay-policy";
+import {
+  WAITLIST_OFFER_DATES_CHANGED,
+  WAITLIST_OFFER_NOT_BOOKED_YET,
+  waitlistStayRange,
+} from "@/lib/waitlist-nights-passed-wording";
 import type { WaitlistStayLeft } from "@/lib/waitlist-nights-left";
 
 type StayRange = Pick<WaitlistStayLeft<unknown>, "checkIn" | "checkOut" | "requestedCheckIn" | "nightsGone">;
+
+type GuestName = { firstName: string; lastName: string };
+
+/** The guests a shortened stay left behind, named as a guest removal's audit row names one. */
+export function guestNames(guests: readonly GuestName[]): string[] {
+  return guests.map((guest) => `${guest.firstName} ${guest.lastName}`);
+}
+
+export function removedGuestsAuditField(removedGuests: string[]): { removedGuests?: string[] } {
+  return removedGuests.length > 0 ? { removedGuests } : {};
+}
 
 /**
  * One offer pass's minimum-stay question. Each lodge's setting is read once, on
@@ -92,17 +110,20 @@ export const WAITLIST_STAY_FINISHED_REFUSAL = Object.freeze({
  * The accept's answer when the nights are not the ones the member was looking at:
  * the offer stands on its own deadline, nothing is booked, and they are asked
  * again at the nights and price here. Returned, never thrown, because the
- * transaction that shortened the stay has to commit.
+ * transaction that shortened the stay has to commit. The sentence names the terms
+ * and says to reload: a page from before the card could show them prints only it.
  */
 export function offerNightsChanged(
-  stay: Pick<StayRange, "checkIn" | "checkOut" | "nightsGone">,
+  stay: Pick<StayRange, "checkIn" | "checkOut" | "nightsGone"> & { departed: readonly GuestName[] },
   priceCents: number,
+  format: ClubFormat,
 ) {
   return {
     success: false as const,
     error:
-      "A night has passed since this offer was shown to you. Nothing is booked yet. " +
-      "Please check the new dates and price, then confirm.",
+      `${WAITLIST_OFFER_DATES_CHANGED}. ${WAITLIST_OFFER_NOT_BOOKED_YET} ` +
+      `It now covers ${waitlistStayRange(stay.checkIn, stay.checkOut, format)}, for ` +
+      `${formatCents(priceCents, format)}. Reload the page, then confirm if that suits you.`,
     code: WAITLIST_OFFER_NIGHTS_CHANGED_CODE,
     nightsChanged: {
       checkIn: stay.checkIn,
@@ -110,6 +131,8 @@ export function offerNightsChanged(
       priceCents,
       /** False when only the page was out of date, so this answer wrote nothing. */
       shortened: stay.nightsGone,
+      /** For the audit record only: the member's answer leaves it out. */
+      removedGuests: guestNames(stay.departed),
     },
   };
 }
@@ -136,11 +159,20 @@ export function auditOfferNightsChanged(
       checkIn: changed.checkIn.toISOString(),
       checkOut: changed.checkOut.toISOString(),
       priceCents: changed.priceCents,
+      ...removedGuestsAuditField(changed.removedGuests),
     },
   });
 }
 
-/** Whether the page the member confirmed from showed a different first night. */
-export function shownNightsAreStale(shownCheckIn: Date | undefined, checkIn: Date): boolean {
-  return shownCheckIn !== undefined && shownCheckIn.getTime() !== checkIn.getTime();
+/**
+ * Whether the member may be confirming nights they were not shown: their page
+ * named another first night, or named none (a page or app from before it was sent)
+ * and the stay is shorter than the one they asked for.
+ */
+export function shownNightsAreStale(
+  shownCheckIn: Date | undefined,
+  stay: Pick<StayRange, "checkIn" | "requestedCheckIn">,
+): boolean {
+  if (!shownCheckIn) return stay.requestedCheckIn !== null;
+  return shownCheckIn.getTime() !== stay.checkIn.getTime();
 }

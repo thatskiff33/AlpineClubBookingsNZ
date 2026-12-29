@@ -2,6 +2,7 @@ import { prisma } from "./prisma";
 import { BookingStatus, type Booking, type Prisma } from "@prisma/client";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "./capacity";
 import { bookingOwner } from "@/lib/booking-owner";
+import { waitlistConfirmReviewPark } from "@/lib/booking-review";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { isMemberEligibleToBookLodge } from "@/lib/lodge-access";
@@ -48,9 +49,11 @@ import {
 import {
   WAITLIST_STAY_FINISHED_REFUSAL,
   auditOfferNightsChanged,
+  guestNames,
   minimumStayForOfferPass,
   offerMinimumStayRefusal,
   offerNightsChanged,
+  removedGuestsAuditField,
   shownNightsAreStale,
 } from "@/lib/waitlist-offer-checks";
 import { clubTodayAsStoredDate } from "@/lib/waitlist-stay-ended";
@@ -111,7 +114,7 @@ export async function processWaitlistForDates(
 ): Promise<{ offeredBookingId: string | null; failed?: true }> {
   let offeredBookingId: string | null = null;
   // #5433: what the offer's owed notices say, and their markers' descriptor.
-  let offered = null as { notice: WaitlistOfferNotice; owed: OwedWaitlistOffer } | null;
+  let offered = null as { notice: WaitlistOfferNotice; owed: OwedWaitlistOffer; removedGuests: string[] } | null;
 
   // #2543 — resolved ONCE, before the transaction below takes the per-lodge
   // capacity lock. `resolveSubscriptionLockoutMode` can refresh the
@@ -304,6 +307,7 @@ export async function processWaitlistForDates(
         offered = {
           // #5433 (WL-1): the member's email and the officers' alert are owed
           // from this commit; delivered after it, and swept if never sent.
+          removedGuests: guestNames(stay.departed),
           owed: await recordWaitlistOfferNoticesOwed(tx, { bookingId: candidate.id, offeredAt, position }),
           notice: {
             bookingId: candidate.id,
@@ -360,6 +364,7 @@ export async function processWaitlistForDates(
         checkOut: notice.checkOut.toISOString(),
         ...(notice.requestedCheckIn ? { requestedCheckIn: notice.requestedCheckIn.toISOString() } : {}),
         guestCount: notice.guestCount,
+        ...removedGuestsAuditField(offered.removedGuests),
         position: owed.position,
         expiresAt: notice.expiresAt!.toISOString(),
         ...(notice.offeredLodgeId
@@ -781,10 +786,10 @@ export async function confirmWaitlistOffer(
           return { success: false, error: WAITLIST_NIGHTS_LEFT_UNPRICED_ERROR };
         }
         await reconcileBedAllocationsForBookingWithGlobalLockHeld({ bookingId, db: tx, previousRange: { checkIn: booking.checkIn, checkOut: booking.checkOut } });
-        return offerNightsChanged(stay, priceCents);
+        return offerNightsChanged(stay, priceCents, format);
       }
-      if (shownNightsAreStale(options.shownCheckIn, stay.checkIn)) {
-        return offerNightsChanged(stay, booking.finalPriceCents);
+      if (shownNightsAreStale(options.shownCheckIn, stay)) {
+        return offerNightsChanged(stay, booking.finalPriceCents, format);
       }
 
       // Determine new status using the same logic as booking creation.
@@ -793,27 +798,27 @@ export async function confirmWaitlistOffer(
       const holdPolicy = hasNonMembers
         ? await getNonMemberHoldPolicy(booking.checkIn, booking.lodgeId, tx)
         : { enabled: false, holdDays: 0, source: "default" as const };
-      const holdDecision = calculateBookingHoldDecision({
+      const { shouldBePending } = calculateBookingHoldDecision({
         hasNonMembers,
         checkIn: booking.checkIn,
         holdDays: holdPolicy.holdDays,
         holdEnabled: holdPolicy.enabled,
       });
-      const shouldBePending = holdDecision.shouldBePending;
-      const newStatus = shouldBePending ? BookingStatus.PENDING : BookingStatus.PAYMENT_PENDING;
+      // A party with no adult waits for an officer first, as a force-confirm or a
+      // direct booking of it does.
+      const reviewPark = waitlistConfirmReviewPark(booking);
+      const newStatus = reviewPark
+        ? BookingStatus.AWAITING_REVIEW
+        : shouldBePending ? BookingStatus.PENDING : BookingStatus.PAYMENT_PENDING;
 
       const updateData: Record<string, unknown> = {
         status: newStatus,
         waitlistPosition: null,
         ...CLEARED_WAITLIST_OFFER,
-        nonMemberHoldUntil: null,
-      };
-
-      if (newStatus === BookingStatus.PENDING) {
         // INV-DATE-014: whole 24-hour (UTC-day) spans, never the host's clock face.
-        const holdDate = nonMemberHoldEnd(booking.checkIn, holdPolicy.holdDays);
-        updateData.nonMemberHoldUntil = holdDate;
-      }
+        nonMemberHoldUntil: newStatus === BookingStatus.PENDING ? nonMemberHoldEnd(booking.checkIn, holdPolicy.holdDays) : null,
+        ...reviewPark,
+      };
 
       const claimed = await tx.booking.updateMany({
         where: {

@@ -1,4 +1,4 @@
-import { AdminReviewStatus, type AgeTier, type Prisma } from "@prisma/client";
+import type { AdminReviewStatus, AgeTier, Prisma } from "@prisma/client";
 import { bookingDiscountCents, bookingFinalPriceCents } from "@/lib/booking-final-price";
 import {
   loadSeasonRateData,
@@ -6,7 +6,7 @@ import {
 } from "@/lib/booking-guest-removal-service";
 import { bookingOwner } from "@/lib/booking-owner";
 import {
-  ADULT_SUPERVISION_REVIEW_REASON,
+  PENDING_ADULT_SUPERVISION_REVIEW,
   requiresAdultSupervisionReview,
 } from "@/lib/booking-review";
 import type { ClubFormat } from "@/lib/club-format";
@@ -166,9 +166,7 @@ function shortenedStayColumns(
     hasNonMembers: stay.guests.some((guest) => !guest.isMember),
     ...(requiresAdultSupervisionReview(stay.guests) && !reviewRecorded
       ? {
-          requiresAdminReview: true,
-          adminReviewStatus: AdminReviewStatus.PENDING,
-          adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
+          ...PENDING_ADULT_SUPERVISION_REVIEW,
           memberReviewJustification: "Automatic: the nights that have passed left no adult on this booking.",
         }
       : {}),
@@ -209,10 +207,11 @@ export async function dropPastNightsAtStoredPrices(
   for (const guest of stay.guests) {
     let priceCents = 0;
     for (const night of guest.nights) {
-      if (night.priceCents === null) return false;
+      if (night.priceCents === null) return declineStoredPrices(entry.id, "a night left has no known price");
       priceCents += night.priceCents;
     }
-    if (guest.nights.length === 0) return false;
+    // A guest from before per-night rows (#713) has no price for any one night.
+    if (guest.nights.length === 0) return declineStoredPrices(entry.id, "a guest has no per-night prices");
     priced.push({ guest, priceCents });
   }
 
@@ -524,6 +523,14 @@ export async function repriceWaitlistCandidate(
     writer: "the waitlist offer reprice",
   });
   return repriced.newFinalPriceCents;
+}
+
+function declineStoredPrices(bookingId: string, reason: string): false {
+  logger.warn(
+    { bookingId },
+    `The nights left of a waitlisted booking are not offered at another lodge: ${reason}`,
+  );
+  return false;
 }
 
 function declineShortenedStay(bookingId: string, reason: string, err?: unknown): null {

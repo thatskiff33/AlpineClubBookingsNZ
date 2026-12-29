@@ -1,4 +1,5 @@
 import { AdminReviewStatus, BookingStatus, type Prisma } from "@prisma/client";
+import { requiresAdultSupervisionReview } from "@/lib/adult-supervision";
 import { isCapacityHoldingBookingStatus } from "@/lib/booking-status";
 
 export const ADULT_SUPERVISION_REVIEW_REASON =
@@ -59,7 +60,34 @@ export function bookingReviewReasonSentences(
 
 // The adult-supervision rule lives in its client-safe home (#3770); re-exported
 // here so every server caller keeps importing it from the review module.
-export { requiresAdultSupervisionReview } from "@/lib/adult-supervision";
+export { requiresAdultSupervisionReview };
+
+/** The columns that ask an officer to review a party with no adult. */
+export const PENDING_ADULT_SUPERVISION_REVIEW = Object.freeze({
+  requiresAdminReview: true,
+  adminReviewStatus: AdminReviewStatus.PENDING,
+  adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
+});
+
+/**
+ * Whether confirming a waitlisted party, by the member or by an officer, must
+ * park it in `AWAITING_REVIEW` instead of letting it be paid for: it has no adult
+ * and no officer has approved that. Null when it may go on; otherwise the columns
+ * to write with the park, which are none when a review is already recorded.
+ */
+export function waitlistConfirmReviewPark(booking: {
+  guests: Parameters<typeof requiresAdultSupervisionReview>[0];
+  adminReviewStatus: AdminReviewStatus | null;
+  adminReviewReason: string | null;
+}): Partial<ReviewGate & { adminReviewStatus: AdminReviewStatus }> | null {
+  if (!requiresAdultSupervisionReview(booking.guests)) return null;
+  if (booking.adminReviewStatus === AdminReviewStatus.APPROVED) return null;
+  if (booking.adminReviewStatus !== null) return {};
+  return {
+    ...PENDING_ADULT_SUPERVISION_REVIEW,
+    adminReviewReason: booking.adminReviewReason ?? ADULT_SUPERVISION_REVIEW_REASON,
+  };
+}
 
 type ReviewGate = {
   requiresAdminReview: boolean;

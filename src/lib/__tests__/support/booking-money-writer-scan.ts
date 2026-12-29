@@ -1093,7 +1093,8 @@ function expressionUsesCanonicalDiscount(
         ? property.initializer
         : undefined;
     return (
-      propertyName(property.name) === "promoAdjustmentCents" &&
+      operand !== undefined &&
+      propertyName(property.name!) === "promoAdjustmentCents" &&
       canonicalOperandMatches(operand, acceptedOperand(promo), source)
     );
   }
