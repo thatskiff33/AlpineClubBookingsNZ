@@ -30,7 +30,9 @@ export const PAYMENT_RECOVERY_STALE_PROCESSING_MS = 30 * 60 * 1000;
  * PENDING, never attempted. The runner's claim (PENDING -> PROCESSING, attempts
  * + 1) ends it, and from then the runner owns the row. The door's
  * compare-and-set (`untouchedPrePersistedRowWhere`) and the reads
- * (`isUntouchedPrePersistedRow`) both spell it from here.
+ * (`isUntouchedPrePersistedRow`) both spell it from here. A card refund put back
+ * in the queue starts there again: on these attempts its provider was asked for
+ * nothing (`INV-PAY-190`).
  */
 export const UNTOUCHED_PRE_PERSISTED_ROW = { status: "PENDING", attempts: 0 } as const satisfies {
   status: PaymentRecoveryOperationStatus;

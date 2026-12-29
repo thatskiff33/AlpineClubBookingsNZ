@@ -42,6 +42,7 @@ import {
 } from "@/lib/stuck-state-dashboard";
 import { cn } from "@/lib/utils";
 import { listDeadCardRefunds } from "@/lib/card-refund-paid-another-way";
+import { listAnsweredRefundsWaiting } from "@/lib/card-refund-answers-waiting";
 import { listDashboardRefundMatches } from "@/lib/dashboard-refund-matches";
 import { listCardRefundsPaidTwice } from "@/lib/card-refund-paid-twice";
 import { DashboardRefundMatchesPanel } from "@/components/admin/dashboard-refund-matches-panel";
@@ -221,9 +222,10 @@ export default async function AdminStuckStatesPage() {
   // The list is read once: a finance viewer's dashboard count is its length (review, security 7).
   // #4959: the dead card refunds too, so an exhausted row can point at this list.
   // #6010 (`INV-ADDPAY-069`): and the voided card refund notes, under the same gate.
-  const [bankRefundVoidsToAnswer, deadCardRefunds, cardRefundVoidsToAnswer] = viewerCanViewFinance
-    ? await Promise.all([listBankRefundVoidsToAnswerRows(), listDeadCardRefunds(), listCardRefundVoidsToAnswer()])
-    : [[], [], []];
+  // ALP-1203 (`INV-PAY-190`): and the card refunds an answer put back in the queue, until the app sends them.
+  const [bankRefundVoidsToAnswer, deadCardRefunds, cardRefundVoidsToAnswer, answeredRefundsWaiting] = viewerCanViewFinance
+    ? await Promise.all([listBankRefundVoidsToAnswerRows(), listDeadCardRefunds(), listCardRefundVoidsToAnswer(), listAnsweredRefundsWaiting()])
+    : [[], [], [], []];
   // #5535 (`INV-PAY-176`): and the dashboard refunds the app matched by itself, which name members and amounts.
   const [dashboard, cardRefundsPaidTwice, dashboardRefundMatches] = await Promise.all([
     getStuckStateDashboard({
@@ -316,6 +318,7 @@ export default async function AdminStuckStatesPage() {
       {viewerCanViewFinance ? (
         <DeadCardRefundsPanel
           rows={deadCardRefunds}
+          waiting={answeredRefundsWaiting}
           bankNoteWording={describeRefundMethod("internet-banking")}
         />
       ) : null}

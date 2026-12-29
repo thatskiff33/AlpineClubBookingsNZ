@@ -38,6 +38,8 @@
  * key it was first planned under, and again if the retries run out; the row then dies owed,
  * for the treasurer's "Paid another way" (#3372).
  */
+import { isDeepStrictEqual } from "node:util";
+
 import { PaymentRecoveryOperationStatus, Prisma, type PaymentRecoveryOperation } from "@prisma/client";
 
 import { onPlanWhere } from "@/lib/card-refund-plan-write";
@@ -50,7 +52,9 @@ import { nextRefusedRefundKeySuffix } from "@/lib/payment-recovery-keys";
 import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { PartialRefundError, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
+import { refundSliceCents } from "@/lib/refund-allocation-plan";
 import { sameCardDebt } from "@/lib/refund-slice-evidence";
+import { nextRefusedRefundSliceKeySuffix } from "@/lib/refund-slice-retry-key";
 import { isSettledPrePersistedDoorKey } from "@/lib/settled-pre-persisted-doors";
 import { formatCents } from "@/lib/utils";
 
@@ -67,11 +71,6 @@ export function refusedRefundSlices(
   refunds: ReadonlyArray<{ status: string | null; slice: RefundAllocationSlice }>,
 ): RefundAllocationSlice[] {
   return refusedAnswers(refunds).map((refund) => refund.slice);
-}
-
-/** The cents a set of refund slices asks for. */
-export function refundSliceCents(slices: ReadonlyArray<RefundAllocationSlice>): number {
-  return slices.reduce((sum, slice) => sum + slice.amountCents, 0);
 }
 
 export function refusedRefundCents(slices: ReadonlyArray<RefundAllocationSlice>): number {
@@ -110,13 +109,15 @@ export function planAfterAttempt(
   plan: ReadonlyArray<RefundAllocationSlice>,
   answered: ReadonlyArray<Pick<AnsweredRefund, "status" | "slice" | "refundId">>,
 ): RefundAllocationSlice[] {
+  const reserved = [...plan];
   return plan.map((slice) => {
     if (slice.madeRefundId) return slice;
     const answer = answered.find((each) => sameRequest(each.slice, slice));
     if (!answer) return slice;
-    return isRefusedRefundStatus(answer.status)
-      ? { ...slice, stripeKeySuffix: nextRefusedRefundKeySuffix(slice.stripeKeySuffix) }
-      : { ...slice, madeRefundId: answer.refundId };
+    if (!isRefusedRefundStatus(answer.status)) return { ...slice, madeRefundId: answer.refundId };
+    const next = { ...slice, stripeKeySuffix: nextRefusedRefundSliceKeySuffix(slice, reserved) };
+    reserved.push(next);
+    return next;
   });
 }
 
@@ -215,9 +216,8 @@ export function inlineRefundAfterAttempt(
   plan: RefundAllocationSlice[],
   attempt: { refunds: ReadonlyArray<{ status: string | null; refundId: string; paymentIntentId: string }> } | { error: unknown },
 ): InlineRefundRead {
-  const cents = (slices: ReadonlyArray<RefundAllocationSlice>) => slices.reduce((sum, slice) => sum + slice.amountCents, 0);
   if ("error" in attempt && !(attempt.error instanceof PartialRefundError)) {
-    return { plan, refused: [], unmadeCents: cents(plan), refusedCents: 0, unansweredCents: cents(plan), reachedStripe: false };
+    return { plan, refused: [], unmadeCents: refundSliceCents(plan), refusedCents: 0, unansweredCents: refundSliceCents(plan), reachedStripe: false };
   }
   const answers =
     "error" in attempt
@@ -227,15 +227,18 @@ export function inlineRefundAfterAttempt(
         }))
       : attempt.refunds.map((answer) => ({ ...answer, refused: isRefusedRefundStatus(answer.status) }));
   const refused: RefusedAnswer[] = [];
+  const reserved = [...plan];
   const after = plan.map((slice, index) => {
     const answer = answers[index];
     if (!answer) return slice;
     if (!answer.refused) return { ...slice, madeRefundId: answer.refundId };
     refused.push({ slice, paymentIntentId: answer.paymentIntentId });
-    return { ...slice, stripeKeySuffix: nextRefusedRefundKeySuffix(slice.stripeKeySuffix) };
+    const next = { ...slice, stripeKeySuffix: nextRefusedRefundSliceKeySuffix(slice, reserved) };
+    reserved.push(next);
+    return next;
   });
-  const refusedCents = cents(refused.map((answer) => answer.slice));
-  const unansweredCents = cents(plan.slice(answers.length));
+  const refusedCents = refundSliceCents(refused.map((answer) => answer.slice));
+  const unansweredCents = refundSliceCents(plan.slice(answers.length));
   return { plan: after, refused, unmadeCents: refusedCents + unansweredCents, refusedCents, unansweredCents, reachedStripe: true };
 }
 
@@ -517,7 +520,9 @@ async function moveRefusedSlices(
  * treasurer). Never a status, and no lock: one guarded single-row write
  * (`INV-LOCK-001`). Taking no `Payment` row, it is ordered against "Paid
  * another way"'s owed read by that close's claim, which carries the plan it
- * read (`onPlanWhere`): a mark in between fails the close, never the mark.
+ * read (`onPlanWhere`): a mark in between fails the close. A close that won
+ * wrote only which refunds it counted (`countedAtClose`), so the mark is then
+ * put on the plan as closed (`markOnceBankClosed`): officers see it paid twice.
  */
 async function markResentSlices(
   operation: Pick<PaymentRecoveryOperation, "id" | "idempotencyKey">,
@@ -545,11 +550,34 @@ async function markResentSlices(
   // ALP-1006: a settled door's close (plan-fenced, not claim-fenced) can win while this attempt holds the row: debug
   // only when the row reads back so. A stale, reaped attempt can lose to another plan-fenced writer: that still warns.
   const expected = everyMade && (await settledDoorCloseWon(operation.id, marked));
+  if (!expected && (await markOnceBankClosed(operation.id, plan, marked))) return null;
   logger[expected ? "debug" : "warn"](
     { operationId: operation.id },
-    "A card refund slice this attempt made was not marked: the row's plan changed since this attempt read it - its door's close or another attempt marked it, or a failure re-planned it for its next replay to mark (#4312, ALP-1006)",
+    "A card refund slice this attempt made was not marked: the row's plan changed since this attempt read it - its door's close or another attempt marked it, a bank payment closed it, or a failure re-planned it for its next replay to mark (#4312, ALP-1006)",
   );
   return everyMade ? marked : null;
+}
+
+/**
+ * ALP-1203: a mark that lost to a bank payment's close. Its claim names the refunds it counted on the plan
+ * (`planAtBankClose`) and changes nothing else of it, so the mark is written on the plan as closed, beside those
+ * names. One more compare-and-set; false, and nothing written, for any other row or plan.
+ */
+async function markOnceBankClosed(
+  operationId: string,
+  sent: ReadonlyArray<RefundAllocationSlice>,
+  marked: ReadonlyArray<RefundAllocationSlice>,
+): Promise<boolean> {
+  const now = await prisma.paymentRecoveryOperation.findUnique({ where: { id: operationId }, select: { status: true, allocationPlan: true } });
+  const closed = now?.status === PaymentRecoveryOperationStatus.SUCCEEDED ? parseRefundAllocationPlan(now.allocationPlan) : null;
+  if (!now || !closed?.some((slice) => slice.countedAtClose)) return false;
+  const asCounted = sent.map((slice, index) => (closed[index]?.countedAtClose ? { ...slice, countedAtClose: closed[index].countedAtClose } : slice));
+  if (!isDeepStrictEqual(closed, asCounted)) return false;
+  const written = await prisma.paymentRecoveryOperation.updateMany({
+    where: { id: operationId, ...onPlanWhere(now.allocationPlan) },
+    data: { allocationPlan: closed.map((slice, index) => ({ ...slice, ...marked[index] })) as unknown as Prisma.InputJsonValue },
+  });
+  return written.count === 1;
 }
 
 /**
@@ -591,7 +619,7 @@ export async function settledDoorCloseWon(operationId: string, marked: ReadonlyA
  * (`markResentSlices`); otherwise moves what it refused to fresh keys and throws, so the
  * attempt fails and is retried (or, retries spent, dies owed).
  *
- * Returns the refund of the plan's first slice - one made beside an earlier
+ * Returns the refund of the first slice the app itself pays - one made beside an earlier
  * refusal (`madeRefundId`), or the one Stripe answered now - as the inline
  * doors read theirs (`refunds[0]`), so a record the runner writes names it
  * (#4126).
@@ -601,6 +629,7 @@ export async function refundPlanOrRetryRefusals({
   plan,
   format,
   refund,
+  madeByHand,
   markLost,
 }: {
   operation: Pick<PaymentRecoveryOperation, "id" | "processingStartedAt" | "bookingId" | "paymentIntentId" | "idempotencyKey">;
@@ -608,6 +637,8 @@ export async function refundPlanOrRetryRefusals({
   format: ClubFormat;
   /** Sends the slices still to send (`refundPaymentTransactions` with them as the allocation). */
   refund: (plan: RefundAllocationSlice[]) => Promise<{ refunds: ReadonlyArray<AnsweredRefund> }>;
+  /** Refunds an officer said were made by hand (`readAppSent`, `INV-PAY-190`): a record of what the app sent never names one. */
+  madeByHand?: ReadonlySet<string>;
   markLost?: (marked: ReadonlyArray<RefundAllocationSlice>) => void; // ALP-1006 fix round 3: a settled door's row's lost mark
 }): Promise<string | null> {
   // Alerted for each slice refused on its first key, once this attempt moved it.
@@ -648,7 +679,8 @@ export async function refundPlanOrRetryRefusals({
     // slice's key, and a marked slice is not sent again.
     const lost = await markResentSlices(operation, plan, answered, isSettledPrePersistedDoorKey(operation.idempotencyKey));
     if (lost) markLost?.(lost);
-    return plan[0]?.madeRefundId ?? answered[0]?.refundId ?? null;
+    const [first] = plan.filter((slice) => !madeByHand?.has(slice.madeRefundId ?? ""));
+    return first?.madeRefundId ?? answered[0]?.refundId ?? plan[0]?.madeRefundId ?? null;
   }
   await alertIfFirst(await moveRefusedSlicesOrMarkResent(operation, plan, answered), answered);
   throw new Error(refusedRefundMessage(refusedRefundCents(refused), format));

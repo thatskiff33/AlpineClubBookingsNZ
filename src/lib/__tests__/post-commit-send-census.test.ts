@@ -206,6 +206,12 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     reason:
       "Already recovered: the match's own transaction stores the alert as owed (oweDashboardRefundMatchedAlerts, #5535, INV-INT-042), and it stays owed until an officer has it, or the match no longer stands. A stop after the commit, or a send that fails, leaves it to the payments cron's sweep.",
   },
+  "src/lib/stripe-webhook-service.ts#handleChargeRefunded#alertLateWholeCardRefunds": {
+    calls: 1,
+    after: ["syncRefundsFromStripeCharge"],
+    reason:
+      "Already recovered (ALP-1203, INV-INT-042): the replayable warning stores an owed alert before sending, and the payments sweep retries a failed send. A stop before it is stored leaves the webhook lease unfinished; redelivery rechecks the paid pieces even with no new refund delta. If neither storage nor sending succeeds, throwIfUnstored also releases the lease for redelivery.",
+  },
   "src/lib/stripe-webhook-service.ts#processStripeWebhookEvent#handlePaymentIntentFailed": {
     calls: 1,
     after: ["handlePaymentIntentSucceeded"],
