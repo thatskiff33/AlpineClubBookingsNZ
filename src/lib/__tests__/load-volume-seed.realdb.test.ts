@@ -20,6 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { LOAD_VOLUME_EMAIL_PREFIX } from "../../../load/lib/volume-users.js";
 import { DEMO_SEED_DOMAIN } from "../demo-seed-guard";
+import { DEFAULT_IDLE_TIMEOUT_MILLIS } from "../prisma-adapter";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
@@ -30,10 +31,10 @@ const SCRATCH = `concurrency_race_1881_loadvolume_${randomBytes(4).toString("hex
  * ALP-1321: a script that leaves a database client open lives on until the
  * pool drops its idle connection, five minutes after its last line (as #4412).
  * The seeder did, which was most of this file's 5.3 minutes. This limit is
- * under the pool's five minutes, so a script that waits for it is stopped and
- * the test fails.
+ * always under the pool's, so a script that waits for it is stopped and the
+ * test fails.
  */
-const SCRIPT_TIMEOUT_MS = 240_000;
+const SCRIPT_TIMEOUT_MS = DEFAULT_IDLE_TIMEOUT_MILLIS * 0.8;
 
 let admin: Client;
 let scratchUrl = "";

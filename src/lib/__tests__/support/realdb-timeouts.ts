@@ -14,7 +14,7 @@
  * No `pg` or Vitest runtime import, so the pin test and the global setup can
  * load it without a database or a worker.
  */
-import { REALDB_FILE } from "../../../../scripts/ci/realdb-files.mjs";
+import { REALDB_FILE } from "../../../../scripts/ci/realdb-file-pattern.mjs";
 
 export const REALDB_TEST_TIMEOUT_MS = 30_000;
 export const REALDB_HOOK_TIMEOUT_MS = 60_000;

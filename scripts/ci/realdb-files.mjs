@@ -7,10 +7,10 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "../lib/is-main-module.mjs";
 import { dealBySeconds } from "./deal-by-seconds.mjs";
+import { REALDB_FILE } from "./realdb-file-pattern.mjs";
 import { REALDB_FILE_SECONDS, REALDB_OTHER_FILE_SECONDS } from "./realdb-file-seconds.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-export const REALDB_FILE = /\.realdb\.test\.[cm]?[jt]sx?$/;
 export const QUARANTINE_FILE = "scripts/ci/realdb-quarantine.txt";
 // The only place Vitest collects tests from (vitest.config.mts excludes e2e/).
 const SEARCH_ROOT = "src";
