@@ -226,7 +226,7 @@ export function useBookingWizard() {
   const format = useClubFormat();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   /**
    * #2562 — the server-confirmed offer to ask a Booking Officer, or null.
    *
@@ -975,6 +975,7 @@ export function useBookingWizard() {
     enabled: replaceExceptionRequestId === null,
     freshEntry: workPartyJoinId !== null,
     memberId: session?.user?.id ?? null,
+    memberUnavailable: sessionStatus === "unauthenticated",
     lodges,
     lodgesLoading,
     lodgesFailed,
@@ -2523,12 +2524,8 @@ export function useBookingWizard() {
     waitlistAlternateLodgeIds,
     setWaitlistAlternateLodgeIds,
     // #4950 — work brought back from this tab, and the way to throw it away.
-    // "Its dates can no longer be booked. Choose new dates." stops being true
-    // once the member has chosen new ones.
-    restoredWorkNotice:
-      workPersistence.restoredWorkNotice === "datesDropped" && checkIn
-        ? null
-        : workPersistence.restoredWorkNotice,
+    bringingBackWork: workPersistence.bringingBack,
+    restoredWorkNotice: workPersistence.restoredWorkNotice,
     startAgain: workPersistence.startAgain,
   };
 }

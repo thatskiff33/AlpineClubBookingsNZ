@@ -158,33 +158,34 @@ export function saveWizardWork(work: SavedWizardWork): void {
 }
 
 /**
+ * The kept copy as it stands, whoever's it is, or null when there is none that
+ * can be read. For deciding whether there is anything to wait for before the
+ * member is known (ALP-1247): it may be another member's, so nothing in it may
+ * be shown. Removes nothing.
+ */
+export function peekWizardWork(): SavedWizardWork | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(tabStorage()?.getItem(STORAGE_KEY) ?? "null");
+  } catch {
+    return null;
+  }
+  const result = savedWorkSchema.safeParse(parsed);
+  if (!result.success) return null;
+  const { version: _version, ...work } = result.data;
+  return work;
+}
+
+/**
  * The kept work for `memberId`, or null. Any copy that fails to parse, has
  * another version, or belongs to another member is removed, so a second member
  * signing in on the same tab never sees the first member's party.
  */
 export function loadWizardWork(memberId: string): SavedWizardWork | null {
-  const storage = tabStorage();
-  if (!storage) return null;
-  let raw: string | null;
-  try {
-    raw = storage.getItem(STORAGE_KEY);
-  } catch {
-    return null;
-  }
-  if (raw === null) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    parsed = null;
-  }
-  const result = savedWorkSchema.safeParse(parsed);
-  if (!result.success || result.data.memberId !== memberId) {
-    clearWizardWork();
-    return null;
-  }
-  const { version: _version, ...work } = result.data;
-  return work;
+  const work = peekWizardWork();
+  if (work?.memberId === memberId) return work;
+  clearWizardWork();
+  return null;
 }
 
 /** Forget the kept work for this tab. Safe to call when there is none. */
