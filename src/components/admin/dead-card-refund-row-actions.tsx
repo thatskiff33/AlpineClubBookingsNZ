@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { useClubFormat } from "@/components/club-format-provider";
 import { useClubTime } from "@/components/club-time-provider";
-import { DASHBOARD_REFUND_MATCHES_TITLE } from "@/lib/dashboard-refund-match-note";
+import type { AnswerableDashboardRefund, AnswerDebt } from "@/lib/card-refund-answer-options";
 import { formatCents } from "@/lib/utils";
 
 /** A later Stripe refund that covers a dead card refund (`laterStripeRefundsCovering`). */
@@ -27,14 +27,8 @@ export interface LaterStripeRefundPanelRow {
   madeAt: string;
 }
 
-/** A Stripe refund made outside the app, as the Stuck States row offers it (INV-PAY-176). */
-export interface DashboardRefundPanelChoice {
-  /** The stored question or answer; an Undo names the one shown here. */
-  answerId: string;
-  stripeRefundId: string;
-  amountCents: number;
-  state: "ask" | "answered" | "pays-none";
-}
+/** A Stripe refund made outside the app, as the Stuck States row offers it (INV-PAY-176), with what each answer would do. */
+export type DashboardRefundPanelChoice = AnswerableDashboardRefund;
 
 /** What the dialogs read off one row of "Card refunds Stripe gave up on". */
 export interface DeadCardRefundActionRow {
@@ -45,12 +39,11 @@ export interface DeadCardRefundActionRow {
   /** #4851: absent means the charge-backed row. */
   settleKind?: "charge" | "organiser-child" | "legacy-group";
   dashboardRefunds?: DashboardRefundPanelChoice[];
+  /** Every card refund on the payment, for the answer dialog to name. */
+  answerDebts?: AnswerDebt[];
 }
 
-/** The answer that a dashboard refund paid no debt on this payment: its button, and what the dialog's note calls it. */
-const PAYS_NONE_LABEL = "This refund paid none of these debts";
-
-interface DialogProps {
+export interface DialogProps {
   /** The row the dialog is open for, read from the list; null while closed. */
   row: DeadCardRefundActionRow | null;
   onClose: () => void;
@@ -140,7 +133,9 @@ export function TryCardAgainDialog({ row, onClose, onDone, focusNotice }: Dialog
           : `The organiser's card will be asked for ${formatCents(owedCents, format)} shortly.`,
       );
     } else {
-      toast.success(`The card will be asked for ${formatCents(owedCents, format)} again shortly.`);
+      // The rest of a card refund an answer cut waits until no earlier try can still be sending the whole.
+      const sendAt = typeof result.sendAt === "string" && new Date(result.sendAt).getTime() - Date.now() > 5_000 ? result.sendAt : null;
+      toast.success(`The card will be asked for ${formatCents(owedCents, format)} again ${sendAt === null ? "shortly" : `at ${clubTime.instantDateTime(new Date(sendAt))}`}.`);
     }
     onDone(`The card refund for booking ${row.bookingReference} will be tried on the card again.`);
     onClose();
@@ -242,92 +237,6 @@ export function NothingLeftOwedDialog({ row, onClose, onDone, focusNotice }: Dia
           </Button>
           <Button disabled={action.busy} onClick={() => void submit()}>
             {action.busy ? "Closing..." : "Close with nothing left owed"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/**
- * Record which Stripe refund paid this debt, or undo that record (INV-PAY-176).
- * Nothing is sent. "Paid none" does not put the row back in the queue.
- */
-export function DashboardRefundAnswerDialog({ row, onClose, onDone, focusNotice }: DialogProps) {
-  const format = useClubFormat();
-  const errorId = useId();
-  const action = useConfirmedAction("Could not record the Stripe refund.");
-  const choices = row?.dashboardRefunds ?? [];
-
-  async function submit(choice: DashboardRefundPanelChoice, answer: "this-debt" | "pays-none" | "undo") {
-    if (!row) return;
-    const ok = await action.post(`/api/admin/payments/card-refunds/${row.operationId}/dashboard-answer`, {
-      expectedOwedCents: row.owedCents,
-      stripeRefundId: choice.stripeRefundId,
-      answer,
-      ...(answer === "undo" ? { answerId: choice.answerId } : {}),
-    });
-    if (!ok) return;
-    const done = answer === "undo"
-      ? `The Stripe refund link on booking ${row.bookingReference} was undone.`
-      : answer === "pays-none"
-        ? `Stripe refund ${choice.stripeRefundId} is recorded as paying none of these debts.`
-        : `Stripe refund ${choice.stripeRefundId} is recorded as paying the card refund on booking ${row.bookingReference}.`;
-    toast.success(done);
-    onDone(done);
-    onClose();
-  }
-
-  return (
-    <Dialog open={row !== null} onOpenChange={(next) => !action.busy && !next && onClose()}>
-      <DialogContent
-        onCloseAutoFocus={(event) => {
-          if (!action.done) return;
-          event.preventDefault();
-          focusNotice();
-        }}
-      >
-        <DialogHeader>
-          <DialogTitle>Which Stripe refund paid this debt?</DialogTitle>
-          <DialogDescription>
-            A refund made in the Stripe dashboard is not matched by time or amount when more than one debt could be it.
-            Recording it here does not send money. A record shown here can usually be undone until this card refund is closed.
-            If it can&apos;t, the app says why. After that, a record an officer made can&apos;t be undone. A match the app made by itself may still be, under{" "}
-            {DASHBOARD_REFUND_MATCHES_TITLE}. If you choose {PAYS_NONE_LABEL}, the app treats this debt as still
-            owed: it may send it to the card, now or when someone uses Try the card again.
-          </DialogDescription>
-        </DialogHeader>
-        <ul className="space-y-3">
-          {choices.map((choice) => (
-            <li key={choice.stripeRefundId} className="space-y-2 rounded-md border p-3">
-              <p className="text-sm">
-                {choice.stripeRefundId} ({formatCents(choice.amountCents, format)})
-                {choice.state === "answered" ? " — recorded as paying this debt" : null}
-                {choice.state === "pays-none" ? " — recorded as paying none of these debts" : null}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {choice.state === "ask" ? (
-                  <>
-                    <Button size="sm" disabled={action.busy} onClick={() => void submit(choice, "this-debt")}>
-                      This refund paid this debt
-                    </Button>
-                    <Button size="sm" variant="outline" disabled={action.busy} onClick={() => void submit(choice, "pays-none")}>
-                      {PAYS_NONE_LABEL}
-                    </Button>
-                  </>
-                ) : (
-                  <Button size="sm" variant="outline" disabled={action.busy} onClick={() => void submit(choice, "undo")}>
-                    Undo
-                  </Button>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
-        <FocusedActionError id={errorId} error={action.error} attentionKey={action.attention} />
-        <DialogFooter>
-          <Button variant="outline" disabled={action.busy} onClick={onClose}>
-            Cancel
           </Button>
         </DialogFooter>
       </DialogContent>

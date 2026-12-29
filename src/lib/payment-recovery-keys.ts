@@ -9,7 +9,7 @@
 // declared not-a-recovery-key, so a new recovery key cannot land unlabelled.
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { BOOKING_MODIFICATION_REFUND_DOORS } from "@/lib/booking-modification-refund-doors";
-import { CARD_REFUND_STILL_OWED_RECOVERY_PREFIX as STILL_OWED_PREFIX, CARD_REFUND_STILL_OWED_REASON as STILL_OWED_REASON } from "@/lib/card-refund-still-owed-keys";
+import { CARD_REFUND_STILL_OWED_RECOVERY_PREFIX as STILL_OWED_PREFIX, CARD_REFUND_STILL_OWED_REASON as STILL_OWED_REASON, cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
 export const BOOKING_CANCELLATION_REFUND_RECOVERY_PREFIX = "booking_cancel_refund_recovery_";
 export const CAPACITY_CLAIM_FAILED_REFUND_RECOVERY_PREFIX = "capacity_claim_failed_refund_recovery_";
 export const DUPLICATE_CAPTURE_REFUND_RECOVERY_PREFIX = "duplicate_capture_";
@@ -49,6 +49,8 @@ export function cardRefundFailedLaterRefundId(key: string): string | null {
 }
 /** Whether a row, open or closed, was raised to owe this failed refund: its key names it. */
 export const isRowOfFailedCardRefund = (row: { idempotencyKey: string }, stripeRefundId: string) => cardRefundFailedLaterRefundId(row.idempotencyKey) === stripeRefundId;
+/** A failed-later row or a still-owed one (a part close's rest, or a closed match undone, #5535). The app never sends one that holds several debts; a failed-later row of one debt it may. */
+export const isRowRaisedForAPerson = (idempotencyKey: string) => cardRefundFailedLaterRefundId(idempotencyKey) !== null || cardRefundStillOwedSource(idempotencyKey) !== null;
 /** The Stripe `reason` metadata of that retry; a failed refund carrying it was itself a retry. */
 export const CARD_REFUND_FAILED_LATER_REASON = "card_refund_failed_later";
 export { CARD_REFUND_STILL_OWED_RECOVERY_PREFIX, CARD_REFUND_STILL_OWED_REASON, buildCardRefundStillOwedRecoveryKey, buildCardRefundOwedAfterUndoRecoveryKey, cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys"; // #4516: a part close's still-owed rest; #5535: a closed match's debt after its Undo
@@ -213,11 +215,16 @@ export function refundSliceStripeIdempotencyKey(prefix: string, slice: { payment
   const key = `${prefix}_${slice.paymentTransactionId}_${slice.amountCents}`;
   return slice.stripeKeySuffix ? `${key}_${slice.stripeKeySuffix}` : key;
 }
-/** #5535 (`INV-PAY-147`): whether this is a key the builder above gives the slice under this prefix, in any generation. */
-export function isRefundSliceKeyOfAnyGeneration(key: string, prefix: string, slice: { paymentTransactionId: string; amountCents: number }): boolean {
+/** The suffix in a key the builder above gives the slice under this prefix: "" for its first generation, null where the key is not the slice's. */
+export function refundSliceKeySuffixOf(key: string, prefix: string, slice: { paymentTransactionId: string; amountCents: number }): string | null {
   const first = refundSliceStripeIdempotencyKey(prefix, { paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents });
-  return key === first || (key.startsWith(`${first}_`) && isRefusedRefundKeySuffix(key.slice(first.length + 1)));
+  if (key === first) return "";
+  const suffix = key.startsWith(`${first}_`) ? key.slice(first.length + 1) : null;
+  return isRefusedRefundKeySuffix(suffix) ? suffix : null;
 }
+/** #5535 (`INV-PAY-147`): whether this is a key the builder above gives the slice under this prefix, in any generation. */
+export const isRefundSliceKeyOfAnyGeneration = (key: string, prefix: string, slice: { paymentTransactionId: string; amountCents: number }): boolean =>
+  refundSliceKeySuffixOf(key, prefix, slice) !== null;
 /** #4516 (`INV-SSOT`): a Stripe key the sender with this prefix built: its one keyed request, or any slice's (above). */
 export function isStripeKeyOfSenderPrefix(key: string, prefix: string): boolean {
   return key === prefix || key.startsWith(`${prefix}_`);

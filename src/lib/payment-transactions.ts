@@ -1013,6 +1013,8 @@ export async function recordStripeRefundsAgainstTransaction({
 
     // #4104 (`INV-PAY-128`): a refund seen failing after it counted is owed again, in this transaction.
     const { debts: failedLaterDebts, readAsRefused } = await keepFailedLaterCardRefundsOwed(db, { paymentId, paymentTransactionId, seen: failedLater, fallbackPaymentIntentId });
+    // `INV-PAY-190`: that can hand what the failed refund paid to another an officer named, so the journal of that one's answer follows here, not in Stripe's next delivery.
+    if (journal && failedLater.length > 0) await postCardRefundCash(db, journal, { paymentId, attemptKeys: refundKeys });
 
     return {
       payment,

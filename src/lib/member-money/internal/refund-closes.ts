@@ -7,7 +7,7 @@ import { eventPosted, readBookingLiveChargeCents, readBookingTaxAnchorDate } fro
 import { lineDebtor, ownedBy, receiptFactContext } from "./booking-receipts";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { memberMoneyApplicationKeys, memberMoneyEventKeys, walkMemberMoneyChain, type MemberMoneyEventKey } from "./keys";
-import type { MemberMoneyApplicationPlan, MemberMoneySource } from "./plan";
+import type { MemberMoneyApplicationPlan, MemberMoneyLegPlan, MemberMoneySource } from "./plan";
 import { releaseMemberMoneyRefundReservation } from "./post";
 import {
   cardReceiptLine,
@@ -28,7 +28,7 @@ import type { CardRefundObligationRef } from "./refund-reservations";
  *
  * 1. The closed row's reservations close without a refund (CLOSED_WITHOUT_REFUND), their funding reversed.
  * 2. Dr RP, Cr BANK for exactly what the treasurer paid back (`paid-another-way:<record>`), paying the family's
- *    live tip, funded from the receipts of the charges the allocation placed it on. Cash is never refused for a
+ *    live tip (each family's, where the row owed several debts: ALP-1262), funded from the receipts of the charges the allocation placed it on. Cash is never refused for a
  *    cap: the applications trim to what is open (design section 4). A close whose debt is not in the journal (a
  *    row raised before M4c, or one no door maps) still posts its bank cash, unapplied: Dr AR to the booking's
  *    owner, Cr BANK (#4516 review M3).
@@ -71,8 +71,12 @@ export type PaidAnotherWayRest = "club-keeps" | "still-owed";
 
 export interface PaidAnotherWayJournalClose {
   bookingId: string;
-  /** The refund debt the closed row paid, or null where its key maps to none (its bank cash posts unapplied). */
-  obligation: CardRefundObligationRef | null;
+  /**
+   * What was paid back and what was not, of each refund debt the closed row owed, in the order they are paid: together `amountCents` and
+   * `restCents`. A row raised for a refund that had repaid several debts owes them all (ALP-1262). Null where the row's key maps to no debt:
+   * its bank cash posts unapplied.
+   */
+  debts: ReadonlyArray<{ obligation: CardRefundObligationRef | null; amountCents: number; restCents: number }>;
   /** The completed close record (`ManualRefundTask`). */
   recordId: string;
   /** What the treasurer paid back. */
@@ -98,54 +102,76 @@ export async function postPaidAnotherWayClose(tx: Db, context: BookingJournalCon
   const { lodgeId } = await tx.booking.findUniqueOrThrow({ where: { id: input.bookingId }, select: { lodgeId: true } });
   const booking = { bookingId: input.bookingId, lodgeId };
   const owner = await refundDebtor(tx, input.bookingId, "plain");
-  const live = input.obligation ? (await refundObligationChain(tx, input.obligation.scope, input.obligation.id)).live : null;
-  if (!live) return postUnappliedClose(tx, at, { booking, owner, input });
+  const debts = new Map<string | null, { amountCents: number; restCents: number }>();
+  for (const { obligation, amountCents, restCents } of input.debts) {
+    const live = obligation ? (await refundObligationChain(tx, obligation.scope, obligation.id)).live : null;
+    const sum = debts.get(live);
+    debts.set(live, { amountCents: (sum?.amountCents ?? 0) + amountCents, restCents: (sum?.restCents ?? 0) + restCents });
+  }
+  const unappliedCents = debts.get(null)?.amountCents ?? 0;
+  const inJournal = [...debts].flatMap(([live, cents]) => (live === null ? [] : [{ live, ...cents }]));
+  if (inJournal.length === 0) return postUnappliedClose(tx, at, { booking, owner, input });
   let posted = 0;
 
   const before = await readMemberMoneyApplicationState(tx, input.bookingId);
-  const familyIds = new Set(refundFamily(before, live).members.map((o) => o.id));
+  const familyIds = new Set(inJournal.flatMap(({ live }) => refundFamily(before, live).members.map((o) => o.id)));
   for (const reservation of before.reservations.filter((r) => familyIds.has(r.obligationId) && input.attemptKeys.includes(stripeKeyOfReservation(r.attemptKey)))) {
     await releaseMemberMoneyRefundReservation(tx, at, { bookingId: input.bookingId, reservationId: reservation.id, reason: "CLOSED_WITHOUT_REFUND",
       source: { kind: "OFFICER_FACT", id: input.recordId, version: `closed:${reservation.attemptKey}` } });
     posted++;
   }
-  const tip = await refundFamilyTip(tx, at, booking, live, owner);
-  if (!tip) return posted;
+  const owed: Array<{ live: string; amountCents: number; restCents: number; tip: NonNullable<Awaited<ReturnType<typeof refundFamilyTip>>> }> = [];
+  for (const debt of inJournal) {
+    const tip = await refundFamilyTip(tx, at, booking, debt.live, owner);
+    if (!tip) return posted;
+    owed.push({ ...debt, tip });
+  }
   const receipts = (await Promise.all(input.transactionIds.map(async (id) => {
     const row = await tx.paymentTransaction.findUnique({ where: { id }, select: { stripePaymentIntentId: true } });
     const line = row?.stripePaymentIntentId ? await cardReceiptLine(tx, row.stripePaymentIntentId) : null;
-    return line && ownedBy(tip, lineDebtor(line)) ? [{ transactionId: id, line }] : [];
+    return line ? [{ transactionId: id, line }] : [];
   }))).flat();
 
-  // 2. R14: fund what the family's live funding does not already cover, from the allocation's receipts in order.
+  // 2. R14: fund what each family's live funding does not already cover, from the allocation's receipts in order.
   const eventKey = memberMoneyEventKeys.paidAnotherWay(input.recordId);
   if (!(await eventPosted(tx, eventKey))) {
-    const state = await readMemberMoneyApplicationState(tx, input.bookingId);
-    const family = memberMoneyApplicationTotals(state).families.get(live);
-    const payCents = Math.min(input.amountCents, Math.max(0, refundFamilyOpenCents(state, live)));
-    let needed = Math.max(0, payCents - Math.max(0, (family?.funded ?? 0) - (family?.paid ?? 0) - (family?.reserved ?? 0)));
-    for (const { transactionId, line } of receipts) {
-      if (needed <= 0) break;
-      const fundingKey = memberMoneyEventKeys.refundFunding(`${eventKey}:${transactionId}`);
-      const funded = await fundRefundFromReceipt(tx, at, { bookingId: input.bookingId, receiptLineId: line.id, obligationKey: tip.key, amountCents: needed,
-        fundingKey, trim: true, source: { kind: "OFFICER_FACT", id: input.recordId, version: fundingKey }, reason: "Fund a refund paid another way from its receipt" });
-      needed -= funded?.fundedCents ?? 0;
-      if (funded) posted++;
-    }
     const evidence = { recordId: input.recordId, rest: input.rest, restCents: input.restCents };
-    const leg = { type: "amount" as const, amountCents: input.amountCents, booking, evidence };
+    const leg = { type: "amount" as const, booking, evidence };
+    const debits: MemberMoneyLegPlan[] = [];
+    const applications: MemberMoneyApplicationPlan[] = [];
+    for (const [index, { live, tip, amountCents }] of owed.entries()) {
+      if (amountCents <= 0) continue;
+      const state = await readMemberMoneyApplicationState(tx, input.bookingId);
+      const family = memberMoneyApplicationTotals(state).families.get(live);
+      const payCents = Math.min(amountCents, Math.max(0, refundFamilyOpenCents(state, live)));
+      let needed = Math.max(0, payCents - Math.max(0, (family?.funded ?? 0) - (family?.paid ?? 0) - (family?.reserved ?? 0)));
+      for (const { transactionId, line } of receipts.filter((receipt) => ownedBy(tip, lineDebtor(receipt.line)))) {
+        if (needed <= 0) break;
+        const fundingKey = memberMoneyEventKeys.refundFunding(`${eventKey}:${transactionId}${index === 0 ? "" : `:${index}`}`);
+        const funded = await fundRefundFromReceipt(tx, at, { bookingId: input.bookingId, receiptLineId: line.id, obligationKey: tip.key, amountCents: needed,
+          fundingKey, trim: true, source: { kind: "OFFICER_FACT", id: input.recordId, version: fundingKey }, reason: "Fund a refund paid another way from its receipt" });
+        needed -= funded?.fundedCents ?? 0;
+        if (funded) posted++;
+      }
+      if (payCents > 0) applications.push({ key: memberMoneyApplicationKeys.application(eventKey, input.recordId, tip.key), source: { leg: debits.length }, obligationKey: tip.key, amountCents: payCents });
+      debits.push({ ...leg, amountCents, account: "REFUND_PAYABLE", side: "DEBIT", debtor: lineDebtor(tip), obligationKey: tip.key });
+    }
+    if (unappliedCents > 0) {
+      warnUnapplied(input, unappliedCents);
+      debits.push({ ...leg, amountCents: unappliedCents, evidence: { ...evidence, unapplied: true }, account: "MEMBER_RECEIVABLE", side: "DEBIT", debtor: owner });
+    }
     // No collection moves here, so C2 reads the charge as it stands.
     await writeWithLiveCharge(tx, at, { kind: "REFUND", eventKey, origin: "OFFICER", actorMemberId: input.actorMemberId,
       source: { kind: "OFFICER_FACT", id: input.recordId, version: eventKey }, reason: "Refund paid another way",
-      legs: [{ ...leg, account: "REFUND_PAYABLE", side: "DEBIT", debtor: lineDebtor(tip), obligationKey: tip.key }, { ...leg, account: "BANK", side: "CREDIT" }],
-      applications: payCents > 0 ? [{ key: memberMoneyApplicationKeys.application(eventKey, input.recordId, tip.key), source: { leg: 0 }, obligationKey: tip.key, amountCents: payCents }] : [],
+      legs: [...debits, { ...leg, amountCents: input.amountCents, account: "BANK", side: "CREDIT" }], applications,
     }, { liveChargeCents: await readBookingLiveChargeCents(tx, input.bookingId) });
     posted++;
   }
 
-  // 3. The rest the club keeps: a retained charge, paid from the debt, and collected from what the receipts still hold.
-  if (input.rest === "club-keeps" && input.restCents > 0) {
-    posted += await postCloseOut(tx, at, { booking, rootKey: live, tip, receipts, recordId: input.recordId, restCents: input.restCents,
+  // 3. The rest the club keeps: a retained charge, paid from each debt, and collected from what the receipts still hold.
+  const kept = owed.filter(({ restCents }) => restCents > 0);
+  if (input.rest === "club-keeps" && kept.length > 0) {
+    posted += await postCloseOut(tx, at, { booking, debts: kept.map(({ live, tip, restCents }) => ({ rootKey: live, tip, restCents })), receipts, recordId: input.recordId,
       eventKey: memberMoneyEventKeys.refundCloseOut(input.recordId), actorMemberId: input.actorMemberId, reason: "Part refund paid another way: the club keeps the rest" });
   }
   return posted;
@@ -153,53 +179,62 @@ export async function postPaidAnotherWayClose(tx: Db, context: BookingJournalCon
 
 /**
  * A CLOSE-OUT: the rest of a refund debt the club keeps, cleared into a retained booking charge taxed like the
- * charge (on the booking's tax anchor date), paid from the debt's live tip for what is still open, and collected
+ * charge (on the booking's tax anchor date), paid from each debt's live tip for what is still open, and collected
  * from what `receipts` still hold, in their order. One per close record (`refundCloseOutIdentity`), under `eventKey`:
  * a part "Paid another way" close's own key, or (#5355) the chain tip of a declined hand-back's, so a hand-back kept,
  * put back on the queue and kept again posts again. A replay of a posted key posts nothing. Returns the batches posted.
  */
 export async function postCloseOut(tx: Db, context: Parameters<typeof writeWithLiveCharge>[1], args: {
-  booking: { bookingId: string; lodgeId: string }; rootKey: string; tip: NonNullable<Awaited<ReturnType<typeof refundFamilyTip>>>;
-  receipts: ReadonlyArray<{ transactionId: string; line: { id: string } }>;
+  booking: { bookingId: string; lodgeId: string };
+  /** What the club keeps of each debt: together the component's gross. */
+  debts: ReadonlyArray<{ rootKey: string; tip: NonNullable<Awaited<ReturnType<typeof refundFamilyTip>>>; restCents: number }>;
+  receipts: ReadonlyArray<{ transactionId: string; line: Parameters<typeof lineDebtor>[0] & { id: string } }>;
   /** The record the kept money is the club's by: a close record, or a declined hand-back's task. */
   recordId: string;
-  /** What the club keeps: the component's gross. */
-  restCents: number;
   eventKey: MemberMoneyEventKey;
   actorMemberId: string | null;
   reason: string;
 }): Promise<number> {
-  const { booking, tip, eventKey } = args;
-  const input = { recordId: args.recordId, restCents: args.restCents, actorMemberId: args.actorMemberId };
+  const { booking, debts, eventKey } = args;
+  const restCents = debts.reduce((sum, debt) => sum + debt.restCents, 0);
+  const input = { recordId: args.recordId, actorMemberId: args.actorMemberId };
   if (await eventPosted(tx, eventKey)) return 0;
   const state = await readMemberMoneyApplicationState(tx, booking.bookingId);
   const totals = memberMoneyApplicationTotals(state);
-  const payCents = Math.min(input.restCents, Math.max(0, refundFamilyOpenCents(state, args.rootKey)));
   const liveBefore = await readBookingLiveChargeCents(tx, booking.bookingId);
-  const liveAfter = liveBefore + input.restCents;
-  const charge = state.obligations.find((o) => o.kind === "CHARGE" && ownedBy(o, lineDebtor(tip)) && !state.obligations.some((c) => memberMoneyApplicationKeys.succeeds(c.key, o.key)));
-  const applications: MemberMoneyApplicationPlan[] = payCents > 0
-    ? [{ key: memberMoneyApplicationKeys.application(eventKey, input.recordId, tip.key), source: { leg: 0 }, obligationKey: tip.key, amountCents: payCents }] : [];
-  let collectable = charge ? Math.max(0, Math.min(input.restCents, liveAfter - totals.collected)) : 0;
-  for (const { transactionId, line } of args.receipts) {
-    if (collectable <= 0) break;
-    const room = (state.sources.find((s) => s.id === line.id)?.amountCents ?? 0) - (totals.sources.get(line.id) ?? 0);
-    const cents = Math.min(collectable, room);
-    if (cents <= 0) continue;
-    applications.push({ key: memberMoneyApplicationKeys.application(eventKey, transactionId, charge!.key), source: { lineId: line.id }, obligationKey: charge!.key, amountCents: cents });
-    collectable -= cents;
+  const liveAfter = liveBefore + restCents;
+  const evidence = { recordId: input.recordId, restCents };
+  const debits: MemberMoneyLegPlan[] = [];
+  const applications: MemberMoneyApplicationPlan[] = [];
+  const keptOnCharge = new Map<(typeof state.obligations)[number], number>();
+  for (const { rootKey, tip, restCents: cents } of debts) {
+    const payCents = Math.min(cents, Math.max(0, refundFamilyOpenCents(state, rootKey)));
+    if (payCents > 0) applications.push({ key: memberMoneyApplicationKeys.application(eventKey, input.recordId, tip.key), source: { leg: debits.length }, obligationKey: tip.key, amountCents: payCents });
+    debits.push({ type: "amount", account: "REFUND_PAYABLE", side: "DEBIT", amountCents: cents, debtor: lineDebtor(tip), booking, obligationKey: tip.key, evidence });
+    const charge = state.obligations.find((o) => o.kind === "CHARGE" && ownedBy(o, lineDebtor(tip)) && !state.obligations.some((c) => memberMoneyApplicationKeys.succeeds(c.key, o.key)));
+    if (charge) keptOnCharge.set(charge, (keptOnCharge.get(charge) ?? 0) + cents);
   }
-  const evidence = { recordId: input.recordId, restCents: input.restCents };
+  let uncollected = Math.max(0, liveAfter - totals.collected);
+  for (const [charge, cents] of keptOnCharge) {
+    let collectable = Math.min(cents, uncollected);
+    for (const { transactionId, line } of args.receipts.filter((receipt) => ownedBy(charge, lineDebtor(receipt.line)))) {
+      if (collectable <= 0) break;
+      const room = (state.sources.find((s) => s.id === line.id)?.amountCents ?? 0) - (totals.sources.get(line.id) ?? 0);
+      const collected = Math.min(collectable, room);
+      if (collected <= 0) continue;
+      applications.push({ key: memberMoneyApplicationKeys.application(eventKey, transactionId, charge.key), source: { lineId: line.id }, obligationKey: charge.key, amountCents: collected });
+      collectable -= collected;
+      uncollected -= collected;
+    }
+  }
   const source: MemberMoneySource = { kind: "OFFICER_FACT", id: input.recordId, version: eventKey };
   await writeWithLiveCharge(tx, context, { kind: "ADJUSTMENT", eventKey, origin: "OFFICER", actorMemberId: input.actorMemberId, source,
-    reason: args.reason,
-    legs: [
-      { type: "amount", account: "REFUND_PAYABLE", side: "DEBIT", amountCents: input.restCents, debtor: lineDebtor(tip), booking, obligationKey: tip.key, evidence },
-      await closeOutRevenue(tx, context, booking, input.recordId, input.restCents),
-    ],
-    applications }, { liveChargeCents: liveAfter });
+    reason: args.reason, legs: [...debits, await closeOutRevenue(tx, context, booking, input.recordId, restCents)], applications }, { liveChargeCents: liveAfter });
   return 1;
 }
+
+const warnUnapplied = (input: PaidAnotherWayJournalClose, unappliedCents: number) => logger.warn({ bookingId: input.bookingId, debts: input.debts, recordId: input.recordId, unappliedCents },
+  "A paid-another-way close's refund debt is not in the journal; its bank cash posts unapplied (#4516)");
 
 /** Review M3: R14 for a close whose debt the journal does not hold, its bank cash on the owner's receivable. */
 async function postUnappliedClose(tx: Db, context: Parameters<typeof writeWithLiveCharge>[1], args: {
@@ -208,8 +243,7 @@ async function postUnappliedClose(tx: Db, context: Parameters<typeof writeWithLi
   const { booking, owner, input } = args;
   const eventKey = memberMoneyEventKeys.paidAnotherWay(input.recordId);
   if (await eventPosted(tx, eventKey)) return 0;
-  logger.warn({ bookingId: booking.bookingId, obligation: input.obligation, recordId: input.recordId },
-    "A paid-another-way close's refund debt is not in the journal; its bank cash posts unapplied (#4516)");
+  warnUnapplied(input, input.amountCents);
   const evidence = { recordId: input.recordId, rest: input.rest, restCents: input.restCents, unapplied: true };
   const leg = { type: "amount" as const, amountCents: input.amountCents, booking, evidence };
   await writeWithLiveCharge(tx, context, { kind: "REFUND", eventKey, origin: "OFFICER", actorMemberId: input.actorMemberId,

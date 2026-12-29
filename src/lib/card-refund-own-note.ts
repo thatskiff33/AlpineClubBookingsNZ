@@ -209,14 +209,16 @@ async function queueRefundRequestCardPartNote(paymentId: string, cardNoteCents: 
  *
  * An approved appeal's row on a card payment (`cardPart`, #5877 review M2)
  * also asks for the card part's one note (`queueRefundRequestCardPartNote`),
- * sized at the plan's total, once any refund is made.
+ * sized at what the app itself sends of the plan, once any refund is made.
  */
 export async function replayNotingEachRefund<T>(
   input: {
     paymentId: string;
     operationId: string;
     notesEachRefund: boolean;
-    plan: ReadonlyArray<{ madeRefundId?: string; amountCents?: number }>;
+    plan: ReadonlyArray<{ madeRefundId?: string }>;
+    /** What the app itself sends of the plan (`readAppSent`, `INV-PAY-190`). */
+    appSentCents: number;
     /** #5877 review M2: an approved appeal's row whose approval left its card part's one note (not `notesEachRefund`). */
     cardPart?: boolean;
   },
@@ -248,8 +250,7 @@ export async function replayNotingEachRefund<T>(
         logger.error({ err, operationId: input.operationId, paymentId: input.paymentId }, "Could not queue the Xero notes of a recovery replay's card refunds (#4312)"),
       );
       if (input.cardPart && !input.notesEachRefund) {
-        const cents = input.plan.reduce((sum, slice) => sum + (slice.amountCents ?? 0), 0);
-        await queueCardPart(input.paymentId, cents).catch((err: unknown) =>
+        await queueCardPart(input.paymentId, input.appSentCents).catch((err: unknown) =>
           logger.error({ err, operationId: input.operationId, paymentId: input.paymentId }, "Could not queue the Xero note of an approved appeal's card refund after its recovery replay (#5877)"),
         );
       }

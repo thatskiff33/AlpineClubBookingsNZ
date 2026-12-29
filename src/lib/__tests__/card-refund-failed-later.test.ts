@@ -23,6 +23,7 @@ import { alertFailedLaterCardRefunds } from "@/lib/card-refund-failed-later-aler
 import { failedLaterLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
 import { escapeRegExp } from "@/lib/escape-regexp";
 import { APP_REFUND_HOLD_REASON, heldOnAppRefund, refundsToCheckIn, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
+import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import {
   bookingModificationRefundReasonForKeyPrefix,
@@ -115,6 +116,7 @@ function fakeTx({
     xeroObjectLink: { findMany: vi.fn(async () => []) },
     // #4210: the completed "Paid another way" close records keyed on the rows asked about.
     manualRefundTask: {
+      findMany: vi.fn(async (): Promise<object[]> => []),
       count: vi.fn<(args: unknown) => Promise<number>>(async (args) => {
         if (!closedRowIds) return closes;
         const asked = (args as { where: { occurrenceKey?: { in: string[] } } }).where.occurrenceKey?.in;
@@ -123,7 +125,7 @@ function fakeTx({
     },
     auditLog: { create: vi.fn<(args: unknown) => Promise<object>>(async () => ({})) },
     // #5535: nothing on the booking was sized while the refund counted (`moneySizedSince`).
-    bookingEvent: { findMany: vi.fn(async () => [] as object[]) },
+    bookingEvent: { findMany: vi.fn(async () => [] as object[]), findFirst: vi.fn(async () => null) },
     booking: { findUnique: vi.fn(async () => ({ status: "PAID" })) },
     bookingModification: { count: vi.fn(async () => 0) },
     memberCredit: { count: vi.fn(async () => 0) },
@@ -557,10 +559,12 @@ describe("the officers' alert", () => {
     // #5535: another refund may have paid the same debt.
     ["raised-may-be-paid", /\$40\.00 failed\. Another refund on this booking may already have paid the member what it was for, .*not asked for again automatically\. Add up what the member has had back, by card and by bank transfer, and what this booking's other card refunds are still to send, and compare it with what they were due back before paying\. If they are still short, .*settle it with "Paid another way", never with a new refund in the Stripe dashboard\./],
     ["re-planned-may-be-paid", /\$40\.00 failed\. Another refund on this booking may already have paid the member what it was for, .*what this booking's other card refunds are still to send, .*settle it with "Paid another way"/],
+    // ALP-1203: made by hand, and an officer had recorded what it repaid.
+    ["raised-officer-answered", /Stripe reported card refund re_1 failed, so \$40\.00 of what this booking was refunded did not go back\. An officer had recorded it as repaying a card refund on this booking, so the app left that amount out of what it sends for that one\. It is owed again, and the app does not send it\. .*settle it with "Paid another way", never with a new refund in the Stripe dashboard\./],
     // #4104 review (D2): which refund, and what to do about it.
     ["not-resent", /card refund re_1 of \$40\.00 .*did not make it for this booking .* not asked for again .*pay them another way and record it; never make a new refund in the Stripe dashboard\. Raise no refund note for it in Xero: the card refund credit note raised while Stripe counted it, if there is one, already records it/],
     // #5535: a debt it was once matched to is owed on its own, so this message never asks for it again.
-    ["not-resent-answered", /card refund re_1 of \$40\.00 .*paid none of this booking's card refunds, or undone its match to one, .*settle that one under "Card refunds Stripe gave up on" in Stuck States if it is listed there \(if not, the app is still trying it, or it is settled\), and do not pay it a second time because of this message\. .*never make a new refund in the Stripe dashboard\. Raise no refund note for it in Xero/],
+    ["not-resent-answered", /card refund re_1 of \$40\.00 .*paid none of this booking's card refunds, or had undone its match to one, or it was matched to one that is paid without it, .*settle that one under "Card refunds Stripe gave up on" in Stuck States if it is listed there \(if not, the app is still trying it, or it is settled\), and do not pay it a second time because of this message\. The one exception: if a card refund here was closed as paid back in part, with the club keeping the rest because this refund had paid it, the member is owed that rest now\. .*pay them another way and record it; never make a new refund in the Stripe dashboard\. Raise no refund note for it in Xero/],
     // #5535: nobody else says the other card refund is owed, and it may still be one the app is trying.
     ["owed-where-counted", /card refund re_1 and later reported it failed, so no money went back\. The app had counted it on a card refund on this booking, which owes \$40\.00 again\. If that one is listed under "Card refunds Stripe gave up on" in Stuck States, do not pay it while the app is still trying another card refund on this booking, which may send the same money: wait until each of those has finished or is listed there too\. Then open its row before you pay\. If it offers Paid another way, pay the member another way and close it with that, never with a new refund in the Stripe dashboard\. If it does not, do what the row says first\. If it is not listed, the app is still trying it: do not pay it as well\./],
     // #5535: told to wait on this refund, and it has failed; an officer may have paid already.
@@ -698,6 +702,13 @@ describe("#5535: a re-planned row an Undo raised keeps what it is owed for and s
     const answers = { findMany: vi.fn(async ({ where }: { where: { id?: unknown } }) => (where.id ? [{ id: "ans1", paymentRecoveryOperationId: "op-closed" }] : [])), updateMany: vi.fn(async () => ({ count: 1 })) };
     expect(await keep({ ...tx, cardRefundDashboardAnswer: answers } as never)).toMatchObject({ debt: { operationId: "op-again" } });
     expect(replan(tx)?.data.allocationPlan).toEqual([{ paymentTransactionId: "txn-1", amountCents: 4_000, stripeKeySuffix: "refused1", failedRefundIds: ["re_1"], ...undone }]);
+  });
+
+  it("so does which debt a part close left owed (`INV-PAY-190`)", async () => {
+    const carried = { carriedDebt: "card_refund_failed_later_re_0_txn-1_4000" };
+    const tx = fakeTx({ rows: [row({ id: "op-rest", idempotencyKey: "card_refund_still_owed_close-1", stripeKeyPrefix: null, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_1", ...carried }] })] });
+    expect(await keep(tx)).toMatchObject({ debt: { operationId: "op-rest" } });
+    expect(replan(tx)?.data.allocationPlan).toEqual([{ paymentTransactionId: "txn-1", amountCents: 4_000, stripeKeySuffix: "refused1", failedRefundIds: ["re_1"], ...carried }]);
   });
 });
 
@@ -978,12 +989,87 @@ describe("#5535: a debt refunded twice", () => {
       expect(tx.auditLog.create.mock.calls.map(([args]) => (args as { data: { entityId: string } }).data.entityId)).toEqual(["re_1"]);
     }
   });
+
+  // ALP-1203: a bank payment of 10.00 closed the row counting the app's own 40.00, and an officer named the row for the dashboard 40.00.
+  it("MUTATION: both fail in one delivery on a row a bank payment closed, one of them named for it by an officer: whichever comes first, the 40.00 is owed once", async () => {
+    const answers = [{ stripeRefundId: "re_dash", answered: true, source: "officer", paymentRecoveryOperationId: "op-c", sliceIndex: null }];
+    const close = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "card-refund-paid-another-way:op-c", createdAt: at(10), amountCents: 1_000, raisedAmountCents: 1_000 };
+    for (const refunds of [[OWN, DASHBOARD], [DASHBOARD, OWN]]) {
+      const rows = [closed("re_1", { amountCents: 5_000, allocationPlan: [slice({ countedAtClose: "re_1" }), slice({ amountCents: 1_000 })] })];
+      const tx = twiceTx(rows, [refundRow("re_1", "failed"), refundRow("re_dash", "failed", 6)], { closedRowIds: ["op-c"] });
+      Object.assign(tx.cardRefundDashboardAnswer, { create: vi.fn(), findMany: vi.fn(async ({ where }: { where: { stripeRefundId?: { in: string[] } } }) => answers.filter((each) => where.stripeRefundId?.in.includes(each.stripeRefundId) ?? true)) });
+      Object.assign(tx.paymentRecoveryOperation, { findUnique: vi.fn(async () => rows[0]) });
+      tx.manualRefundTask = { ...tx.manualRefundTask, findMany: vi.fn(async () => [close]) } as never;
+      tx.paymentRecoveryOperation.createMany = vi.fn(async (args: unknown) => {
+        rows.push(row({ id: "op-new", ...(args as { data: Array<Partial<Row>> }).data[0], createdAt: at(30) }));
+        return { count: 1 };
+      });
+      const { debts } = await keepFailedLaterCardRefundsOwed(tx as never, { paymentId: "pay-1", paymentTransactionId: "txn-1", seen: refunds.map((refund) => ({ refund, kind: "transition" as const })), fallbackPaymentIntentId: "pi_1" });
+      expect(debts).toHaveLength(2);
+      expect(debts).toContainEqual(expect.objectContaining({ outcome: "raised-after-paid-another-way", stripeRefundId: "re_1", amountCents: 4_000 }));
+      expect(debts).toContainEqual(expect.objectContaining({ outcome: "not-resent-answered", stripeRefundId: "re_dash", operationId: null }));
+      expect(tx.paymentRecoveryOperation.createMany).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  // The refunds the close counted on both debts have failed and lapsed since; an officer named the row for two more, which now fail together.
+  it("MUTATION: two an officer named for one such row fail in one delivery: each names the debt it was told as paying, whichever comes first", async () => {
+    const close = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "card-refund-paid-another-way:op-c", createdAt: at(10), amountCents: 1_000, raisedAmountCents: 1_000 };
+    const cases = [
+      { debts: [3_000, 5_000], ofY: 4_000, ofZ: 3_000, owed: { re_y: [[4_000, 5_000]], re_z: [[3_000, 3_000]] } },
+      { debts: [3_000, 7_000], ofY: 3_000, ofZ: 4_000, owed: { re_y: [[3_000, 3_000]], re_z: [[4_000, 7_000]] } },
+    ];
+    for (const { debts, ofY, ofZ, owed } of cases) for (const plan of [debts, [...debts].reverse()]) for (const order of [["re_y", "re_z"], ["re_z", "re_y"]]) {
+      const cents: Record<string, number> = { re_y: ofY, re_z: ofZ };
+      const rows = [closed("re_1", { amountCents: debts[0]! + debts[1]! + 1_000, allocationPlan: [...plan.map((amountCents) => slice({ amountCents, countedAtClose: `re_${amountCents}` })), slice({ amountCents: 1_000 })] })];
+      const answers = Object.keys(cents).map((stripeRefundId) => ({ stripeRefundId, answered: true, source: "officer", paymentRecoveryOperationId: "op-c", sliceIndex: null }));
+      const recorded = [...plan.map((amountCents) => ({ ...refundRow(`re_${amountCents}`, "failed"), amountCents })), ...Object.entries(cents).map(([id, amountCents], index) => ({ ...refundRow(id, "failed", 20 + index), amountCents }))];
+      const tx = twiceTx(rows, recorded, { closedRowIds: ["op-c"] });
+      const payment = vi.fn(async () => ({ ...figures(rows, recorded), dashboardRefundAnswers: answers }) as never);
+      Object.assign(tx.payment, { findUniqueOrThrow: payment, findUnique: payment });
+      Object.assign(tx.cardRefundDashboardAnswer, { create: vi.fn(), findMany: vi.fn(async ({ where }: { where: { stripeRefundId?: { in: string[] } } }) => answers.filter((each) => where.stripeRefundId?.in.includes(each.stripeRefundId) ?? true)) });
+      Object.assign(tx.paymentRecoveryOperation, { findUnique: vi.fn(async () => rows[0]) });
+      tx.manualRefundTask = { ...tx.manualRefundTask, findMany: vi.fn(async () => [close]) } as never;
+      tx.paymentRecoveryOperation.createMany = vi.fn(async (args: unknown) => {
+        rows.push(row({ id: `op-new-${rows.length}`, ...(args as { data: Array<Partial<Row>> }).data[0], createdAt: at(30 + rows.length) }));
+        return { count: 1 };
+      });
+      await keepFailedLaterCardRefundsOwed(tx as never, { paymentId: "pay-1", paymentTransactionId: "txn-1", seen: order.map((id) => ({ refund: { ...DASHBOARD, id, amount: cents[id]! }, kind: "transition" as const })), fallbackPaymentIntentId: "pi_1" });
+      const debtOf = (amountCents: number) => raisedDebtKey(rows[0]!.idempotencyKey, slice({ amountCents }) as never);
+      const raised = rows.slice(1).map((each) => [each.idempotencyKey, (each.allocationPlan as Array<{ amountCents: number; carriedDebt?: string }>).map(({ amountCents, carriedDebt }) => [amountCents, carriedDebt])]);
+      expect(Object.fromEntries(raised)).toEqual(Object.fromEntries(Object.entries(owed).map(([id, of]) => [`card_refund_failed_later_${id}`, of.map(([amountCents, debt]) => [amountCents, debtOf(debt!)])])));
+    }
+  });
 });
 
 // #4210 (`INV-PAY-142`; owner, #4361 decision 4): a refund whose row a "Paid
 // another way" close settled is never re-sent automatically: it is raised held
 // (attempts spent) for an officer, and alerted. The real-database proof is
 // `card-refund-failed-later-after-paid-another-way.realdb.test.ts`.
+describe("ALP-1203: a refund that paid a raised row's debts in one sum fails", () => {
+  const closedRow = (...marks: Array<string | undefined>) => row({
+    id: "op-owed", status: "SUCCEEDED", attempts: 5, nextRetryAt: null, idempotencyKey: "card_refund_still_owed_rec-1", amountCents: 4_000, succeededAt: new Date("2026-06-20T00:00:10.000Z"),
+    allocationPlan: [1_000, 3_000].map((amountCents, index) => ({ paymentTransactionId: "txn-1", amountCents, ...(marks[index] ? { madeRefundId: marks[index] } : {}) })),
+  });
+  const byHand = { ...REFUND, metadata: null };
+
+  it("MUTATION: each debt is owed again on a slice of its own, held for an officer and never sent", async () => {
+    const tx = fakeTx({ rows: [closedRow("re_1", "re_1")] });
+    expect((await keep(tx, byHand)).debt).toMatchObject({ outcome: "raised-officer-answered", amountCents: 4_000 });
+    expect(inserted(tx)).toMatchObject({ amountCents: 4_000, attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS });
+    expect(inserted(tx)?.allocationPlan).toEqual([
+      { paymentTransactionId: "txn-1", amountCents: 1_000, madeByOperationId: "op-owed" },
+      { paymentTransactionId: "txn-1", amountCents: 3_000, madeByOperationId: "op-owed" },
+    ]);
+  });
+
+  it("one that paid a single debt is raised and sent as before", async () => {
+    const tx = fakeTx({ rows: [{ ...closedRow(), allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_1" }] }] });
+    expect((await keep(tx, byHand)).debt).toMatchObject({ outcome: "raised" });
+    expect(inserted(tx)).toMatchObject({ attempts: 0, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeByOperationId: "op-owed" }] });
+  });
+});
+
 describe("#4210: held for an officer when the row that made it was closed Paid another way", () => {
   const CLOSED_AT = new Date("2026-06-20T00:00:10.000Z");
   const closedRow = (over: Partial<Row> = {}) =>

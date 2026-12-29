@@ -7,7 +7,8 @@ import {
   getRemainingRefundableCents,
   type BookingPaymentState,
 } from "@/lib/booking-payment-state";
-import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
+import { debtsNamedByAnswers, refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
+import { slicesClosedToOthers, slicesPaidInOneSum } from "@/lib/card-refund-slices-known";
 import { compareCardRefundOperations, compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import {
   cardRefundFailedLaterRefundId,
@@ -17,7 +18,7 @@ import {
 } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
-import { parseRefundAllocationPlan, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { isUnmadeSlice, parseRefundAllocationPlan, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 
 /**
  * #3372 (owner, 7 Oct 2026: "count in both"): CARD REFUNDS STARTED BUT NOT YET
@@ -284,8 +285,8 @@ export function isOwedCardRefundOperation(operation: Pick<CardRefundOperationRow
   );
 }
 
-/** One slice of an operation, as the net-out fills it. */
-export interface CardRefundSlice {
+/** One slice of an operation, as the net-out fills it, with what the plan says of its debt (`RefundAllocationSlice`). */
+export interface CardRefundSlice extends Pick<RefundAllocationSlice, "failedRefundIds" | "owedAgain" | "undoneRefundId" | "countedAtClose"> {
   /** "" on a ledger refund with no plan yet: it names no transaction. */
   paymentTransactionId: string;
   amountCents: number;
@@ -304,12 +305,6 @@ export interface CardRefundSlice {
   madeRefundId?: string;
   /** #4083: the key generation it moved to after Stripe refused it: it was refused, so is certainly unmade. */
   stripeKeySuffix?: string;
-  /** #4104: the refunds that made it and that Stripe failed later, carried from the plan (`cardRefundSliceOwesFailedLaterRefund`). */
-  failedRefundIds?: string[];
-  /** #5535: its match was undone after the row closed, and a row of its own owes it: nothing fills it here. */
-  owedAgain?: true;
-  /** #5535: on that row of its own, the refund whose match was undone (`owedBesideSetAsideRefundsByTransaction`). */
-  undoneRefundId?: string;
 }
 
 /**
@@ -351,7 +346,7 @@ export function sliceTakes(
   refund: Pick<RecordedCardRefundRow, "paymentTransactionId" | "amountCents">,
   leftCents: number,
 ): boolean {
-  if (slice.madeRefundId || slice.owedAgain || slice.paymentTransactionId !== refund.paymentTransactionId) return false;
+  if (!isUnmadeSlice(slice) || slice.paymentTransactionId !== refund.paymentTransactionId) return false;
   if (slice.filledCents >= slice.amountCents) return false;
   return slice.exact
     ? leftCents === refund.amountCents && refund.amountCents === slice.amountCents
@@ -444,11 +439,9 @@ export const madeSinceSliceOwed = (rowRaisedAt: Date, owedSince: Date | undefine
  *
  * A MARKED SLICE (`madeRefundId`, #4083, #4102) is filled first, by the
  * recorded refund with exactly that Stripe id, whenever Stripe made it - a
- * pre-persisted door marks it after its inline attempt - and that refund then
- * leaves the pool, so it can fill nothing else (an older row's slice of the
- * same transaction and amount included). A marked slice whose refund is not
- * recorded as made stays unfilled, and owed. Each other row fills at most one slice, and goes to the operation raised MOST
- * RECENTLY before it with a slice it fits - so a later operation's own refund,
+ * pre-persisted door marks it after its inline attempt - and that refund then leaves the pool, so it can
+ * fill nothing else (an older row's slice of the same transaction and amount included) but another marked with it. A marked slice whose refund is not recorded as made stays unfilled, and owed. Each other row fills at most one slice, or all of a row raised for a
+ * person that it pays in one sum (`slicesPaidInOneSum`), and goes to the operation raised MOST RECENTLY before it with a slice it fits - so a later operation's own refund,
  * open or closed, is never taken as an older open one's progress. A tie on
  * when rows were raised, or on when refunds were recorded, is broken by one
  * fixed order (`compareCardRefundOperations`, `compareRecordedCardRefunds`,
@@ -462,7 +455,8 @@ export const madeSinceSliceOwed = (rowRaisedAt: Date, owedSince: Date | undefine
  * succeeded first time) is taken as that slice: for a refund the treasurer made
  * in the dashboard to settle a dead operation, that is the truth. Unless an
  * officer has said otherwise (#5535, `refundsPlacedByMarkOnly`): a refund whose
- * match was undone, or that paid none of the debts, fills no exact slice here.
+ * match was undone, that paid none of the debts, or that they named a debt for, fills no exact slice here but by its mark.
+ * It pays a slice a bank close counted another refund on only where cents there are known to be unpaid (`slicesClosedToOthers`, ALP-1203).
  */
 export function cardRefundSlicesByOperation(
   payment: CardRefundOwedPaymentRow,
@@ -501,54 +495,61 @@ export function attributeRecordedRefunds(
     .map((operation) => ({ operation, slices: operationSlices(operation) }))
     .sort((left, right) => compareCardRefundOperations(left.operation, right.operation));
   const lateCentsByOperation = new Map<string, number>();
+  const countLate = (operation: CardRefundOperationRow, refund: RecordedCardRefundRow, cents: number) => {
+    if (recordedAfterClose(operation, refund.createdAt)) lateCentsByOperation.set(operation.id, (lateCentsByOperation.get(operation.id) ?? 0) + cents);
+  };
   const recorded = payment.refunds.filter(isCountedCardRefund);
-  const claimed = new Set<RecordedCardRefundRow>();
-  // #4104: a refund Stripe failed later whose debt was handed to a row of its
-  // own (`card_refund_failed_later_<refund>`) is that row's to owe, never this one's.
+  // The refunds a slice is marked with, and what is left of each: one can have repaid several debts (`card-refund-part-repaid.ts`).
+  const leftOfMarked = new Map<RecordedCardRefundRow, number>();
+  // #4104: a refund Stripe failed later whose debt was handed to a row of its own (`card_refund_failed_later_<refund>`) is that row's to owe, never this one's.
   const handedOver = new Set(
     payment.recoveryOperations.flatMap((operation) => {
       const refundId = cardRefundFailedLaterRefundId(operation.idempotencyKey);
       return refundId ? [refundId] : [];
     }),
   );
+  // `INV-PAY-190`: a refund a bank close counted on a slice, which an officer has since said repaid that row, pays that slice as a mark does.
+  const named = debtsNamedByAnswers(payment.dashboardRefundAnswers);
   for (const { operation, slices } of operations) {
     for (const [sliceIndex, slice] of slices.entries()) {
-      if (slice.madeRefundId && handedOver.has(slice.madeRefundId)) {
+      const paidBy = slice.madeRefundId ?? (!slice.owedAgain && named.get(slice.countedAtClose ?? "") === operation.id ? slice.countedAtClose : undefined);
+      if (paidBy && handedOver.has(paidBy)) {
         slice.filledCents = slice.amountCents;
         continue;
       }
-      const refund = slice.madeRefundId
-        ? recorded.find((each) => each.stripeRefundId === slice.madeRefundId && !claimed.has(each))
-        : undefined;
+      const refund = paidBy ? recorded.find((each) => each.stripeRefundId === paidBy) : undefined;
       if (!refund) continue;
-      claimed.add(refund);
-      slice.filledCents = Math.min(slice.amountCents, Math.max(0, refund.amountCents));
+      const left = leftOfMarked.get(refund) ?? Math.max(0, refund.amountCents);
+      if (leftOfMarked.has(refund) && left <= 0) continue;
+      slice.filledCents = Math.min(slice.amountCents, left);
+      leftOfMarked.set(refund, left - slice.filledCents);
       onFill?.(refund, operation, sliceIndex, slice.filledCents);
-      if (recordedAfterClose(operation, refund.createdAt)) {
-        lateCentsByOperation.set(operation.id, (lateCentsByOperation.get(operation.id) ?? 0) + slice.filledCents);
-      }
+      countLate(operation, refund, slice.filledCents);
     }
   }
   const byMarkOnly = refundsPlacedByMarkOnly(payment.dashboardRefundAnswers);
-  const refunds = recorded
-    .filter((refund) => !claimed.has(refund))
-    .sort(compareRecordedCardRefunds);
-  for (const refund of refunds) {
+  /** Fills what the refund pays, the row whose close counted it first, then newest first, but for the slices closed to it; whether it paid anything. */
+  const place = (refund: RecordedCardRefundRow, closed: ReadonlySet<CardRefundSlice>, isFinal: boolean): boolean => {
     let leftCents = Math.max(0, refund.amountCents);
-    for (let index = operations.length - 1; index >= 0 && leftCents > 0; index -= 1) {
-      const candidate = operations[index];
-      if (!candidate || !operationWindowTakes(candidate.operation, refund)) continue;
-      const slice = candidate.slices.find((each) => sliceTakes(each, refund, leftCents) && !(each.exact && byMarkOnly.has(refund.stripeRefundId)));
-      if (!slice) continue;
-      const takenCents = Math.min(leftCents, slice.amountCents - slice.filledCents);
-      onFill?.(refund, candidate.operation, candidate.slices.indexOf(slice), takenCents);
-      slice.filledCents += takenCents;
-      leftCents -= takenCents;
-      if (recordedAfterClose(candidate.operation, refund.createdAt)) {
-        lateCentsByOperation.set(candidate.operation.id, (lateCentsByOperation.get(candidate.operation.id) ?? 0) + takenCents);
+    const isOwn = ({ slices }: { slices: readonly CardRefundSlice[] }) => slices.some((each) => each.countedAtClose === refund.stripeRefundId);
+    for (const candidate of [...operations].reverse().sort((a, b) => Number(isOwn(b)) - Number(isOwn(a)))) {
+      if (leftCents <= 0 || !operationWindowTakes(candidate.operation, refund)) continue;
+      const open = candidate.slices.filter((each) => !(each.exact && byMarkOnly.has(refund.stripeRefundId)) && !closed.has(each));
+      const slice = open.find((each) => each.countedAtClose === refund.stripeRefundId && sliceTakes(each, refund, leftCents)) ?? open.find((each) => sliceTakes(each, refund, leftCents));
+      for (const taking of slice ? [slice] : slicesPaidInOneSum(candidate.operation, open, refund, leftCents)) {
+        const takenCents = Math.min(leftCents, taking.amountCents - taking.filledCents);
+        taking.filledCents += takenCents;
+        leftCents -= takenCents;
+        if (isFinal) onFill?.(refund, candidate.operation, candidate.slices.indexOf(taking), takenCents);
+        if (isFinal) countLate(candidate.operation, refund, takenCents);
       }
     }
-  }
+    return leftCents < refund.amountCents;
+  };
+  // One that paid nothing is tried once more: one recorded after it may have left a raised row owing exactly its cents.
+  const byAmount = recorded.filter((refund) => !leftOfMarked.has(refund)).sort(compareRecordedCardRefunds);
+  const placeAll = (closed: ReadonlySet<CardRefundSlice>, isFinal = false) => byAmount.filter((refund) => !place(refund, closed, isFinal)).forEach((refund) => place(refund, closed, isFinal));
+  placeAll(slicesClosedToOthers(payment, operations, leftOfMarked, placeAll), true);
   return { operations, lateCentsByOperation };
 }
 
