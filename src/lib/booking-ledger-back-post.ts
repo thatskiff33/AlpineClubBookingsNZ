@@ -115,7 +115,8 @@ import { isPaidLikeBookingStatus } from "@/lib/booking-status";
 import { handsBackByHand, settlementRefundedMember } from "@/lib/manual-refund-hand-back-route";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { acquireLodgeCapacityLock } from "@/lib/lodge-capacity-lock";
-import { deriveBookingAppliedCreditCents, lockMemberCreditLedger } from "@/lib/member-credit";
+import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
+import { lockMemberCreditLedgers } from "@/lib/member-credit-ledger-lock";
 import { cancellationKeptCents } from "@/lib/cancellation-kept";
 import { bookingsCreditRowsWhere, cancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
 
@@ -174,8 +175,7 @@ async function lockBookingForBackPost(tx: Tx, bookingId: string): Promise<boolea
     distinct: ["memberId"],
   });
   const owner = bookingOwner(booking).memberId;
-  const members = [...new Set([...(owner ? [owner] : []), ...creditMembers.map((row) => row.memberId)])].sort();
-  for (const memberId of members) await lockMemberCreditLedger(memberId, tx);
+  await lockMemberCreditLedgers([...(owner ? [owner] : []), ...creditMembers.map((row) => row.memberId)], tx);
   // The payment row before the booking row, as the card-refund writer takes it
   // (`lockPaymentForRefundedTotal`) — the one settlement writer that reaches the
   // ledger without lock(1) — and NO KEY UPDATE on both, so a ledger line's
