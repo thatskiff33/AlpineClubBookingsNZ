@@ -16,7 +16,9 @@
   run, about every 15 minutes. Once someone has pressed **Resolve (fixed in Xero)**
   on the task, the app sends nothing for that shortfall. So to bill one by hand,
   press Resolve first and bill after. Resolve is refused once the app is sending the
-  invoice. The task stays open while another invoice may bill part of the shortfall.
+  invoice. The task stays open while another invoice may bill part of the shortfall,
+  and its message says whether the app can still send this one or never will, so
+  nobody waits for an invoice that is not coming. A cancelled booking gets none.
   Where the app can tell that a card payment no invoice has recorded holds the whole
   shortfall, the task says not to ask the member to pay again, and Xero Operations
   now shows the task's whole message. **Before you upgrade**, resolve every open task

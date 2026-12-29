@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   findFirstLink: vi.fn(),
   findManyLinks: vi.fn(async () => [] as unknown[]),
   findUniqueBooking: vi.fn(),
+  findFirstBooking: vi.fn(),
   findUniqueMember: vi.fn(),
   findUniqueMemberSubscription: vi.fn(),
   findUniquePayment: vi.fn(),
@@ -128,6 +129,7 @@ vi.mock("@/lib/prisma", () => {
   const client: Record<string, unknown> = {
     booking: {
       findUnique: mocks.findUniqueBooking,
+      findFirst: mocks.findFirstBooking,
     },
     bookingModification: { findMany: mocks.findManyModifications },
     member: {
@@ -7691,6 +7693,7 @@ describe("enqueueXeroSupplementaryInvoiceOperation: what already bills the chang
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.findUniqueBooking.mockResolvedValue({ id: "booking_1", payment: { xeroInvoiceId: "inv_existing" } });
+    mocks.findFirstBooking.mockResolvedValue({ id: "booking_1" });
     mocks.findFirstOperation.mockResolvedValue(null);
     mocks.findManyLinks.mockImplementation(async () => []);
     mocks.findManyModifications.mockResolvedValue([
@@ -7795,6 +7798,20 @@ describe("enqueueXeroSupplementaryInvoiceOperation: what already bills the chang
       expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
     });
 
+    it("MUTATION: what a gap waits on is no warning at every scheduled run, and any other request's still is", async () => {
+      const refused = attemptRow("op_refused", { status: "FAILED", requestPayload: combinedPayload(["mod_1"], 10000) });
+      const unanswered = attemptRow("op_slow", { status: "FAILED", startedAt: SENT_AT, completedAt: SENT_AT, lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, requestPayload: { invoices: [{}] } });
+      for (const row of [refused, unanswered, { ...refused, replayable: false }]) {
+        stageAttempts(row);
+        await expect(askGap(10000)).resolves.toMatchObject({ queueOperationId: null });
+      }
+      expect(vi.mocked(logger.warn)).not.toHaveBeenCalled();
+      expect(vi.mocked(logger.info)).toHaveBeenCalledTimes(3);
+      stageAttempts(unanswered);
+      await expect(ask("mod_1", 12000)).resolves.toMatchObject({ queueOperationId: null });
+      expect(vi.mocked(logger.warn)).toHaveBeenCalledOnce();
+    });
+
     describe("beside the treasurer's task for the shortfall (owner decision, 29 Dec 2026)", () => {
       const task = (over: Record<string, unknown> = {}) =>
         attemptRow("op_task", { entityType: "REVIEW", operationType: "PRIMARY_INVOICE_WORTH_GAP", queueType: null, localModel: "Booking", localId: "booking_1", status: "FAILED", correlationKey: "primary-invoice-review:underbilled:booking_1:inv_first", manuallyResolvedById: null, manuallyResolvedReason: null, lastErrorMessage: "told", ...over });
@@ -7822,10 +7839,11 @@ describe("enqueueXeroSupplementaryInvoiceOperation: what already bills the chang
         await expect(askGap(10000)).resolves.toMatchObject(LEFT);
       });
 
-      it("MUTATION: on a cancelled booking an open one stays the treasurer's", async () => {
+      it("MUTATION: on a cancelled or deleted booking an open one stays the treasurer's", async () => {
         stageAttempts(task());
-        mocks.findUniqueBooking.mockResolvedValue({ id: "booking_1", status: "CANCELLED", payment: { xeroInvoiceId: "inv_first" } });
+        mocks.findFirstBooking.mockResolvedValue(null);
         await expect(askGap(10000)).resolves.toMatchObject(LEFT);
+        expect(mocks.findFirstBooking).toHaveBeenCalledExactlyOnceWith({ where: { id: "booking_1", status: { not: "CANCELLED" }, deletedAt: null }, select: { id: true } });
         expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
       });
 

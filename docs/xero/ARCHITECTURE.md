@@ -5105,7 +5105,8 @@ recorded fee), not its fee alone:
   the same run. It makes no Xero call and adds no schedule. It passes over
   cancelled and deleted bookings, an invoice the booking has since replaced, and a
   task with no stored figures. Where another invoice may bill part of the
-  shortfall, the task stays open.
+  shortfall, the task stays open. The task says whether the app can still send:
+  only where the invoice holding it back is withdrawn, or ends with none in Xero.
   - **The close** is in the transaction that queues the invoice: no resolver, a
     reason opening "The app sends this invoice itself"
     (`isClosedByAppSendingInvoice`), and the queue row's id on `responsePayload`.

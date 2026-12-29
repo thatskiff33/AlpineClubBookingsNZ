@@ -8,8 +8,9 @@ Before or during the deploy, the treasurer resolves every open `PRIMARY_INVOICE_
 
 1. Open Xero Operations. Set Status to FAILED and leave Failure on Active only, then type `PRIMARY_INVOICE_WORTH_GAP` in Operation.
 2. For each task whose code is `PRIMARY_INVOICE_UNDERBILLED`, look in Xero for an invoice raised by hand for that shortfall. If there is one, or if you are going to raise one, or if nothing is due, press Resolve (fixed in Xero) now.
-3. Leave the others open. The app sends those invoices when it can and closes the tasks.
-4. From now on the order is always Resolve first, then bill by hand. If Resolve is refused because the app sends the invoice itself, do not bill it by hand.
+3. Leave the others open for that first run. The app then sends each invoice it can and closes its task.
+4. About an hour after the deploy, open what is still there and follow each message. Leave a task open only while another invoice for the same changes is on its way, or failed and you are going to Retry it, and look again once that has finished. The app will not send any of the others, so nobody is billed until you act: look in Xero, press Resolve, then bill what is still due.
+5. From now on the order is always Resolve first, then bill by hand. If Resolve is refused because the app sends the invoice itself, do not bill it by hand.
 
 After the deploy, the treasurer looks for extra invoices that were marked before the upgrade and whose difference was never billed. The app raises no task for these on its own: it only checks again if the booking's first invoice operation runs again, and a finished one normally does not.
 

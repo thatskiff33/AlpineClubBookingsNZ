@@ -6242,7 +6242,8 @@ primary booking invoice create saves its link -> worth gap check (#3980,
     shortfall, open -> treasurer chooses Resolve FIRST, then bills by hand;
       terminal: the app never queues that shortfall
     shortfall, closed by the app -> Resolve refused (409); its invoice refused
-      -> stays closed, Retry sends it; that invoice marked -> open again;
+      -> stays closed, Retry sends it; that invoice marked -> open again
+      (never on a cancelled or deleted booking);
       withdrawn, skipped or ended with no invoice -> queued afresh
 change's card capture kept, nothing parked on its intent, primary invoice
   linked (#3953, INV-PAY-139), or the primary's link save for every captured

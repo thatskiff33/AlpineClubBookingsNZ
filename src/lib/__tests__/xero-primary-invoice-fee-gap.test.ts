@@ -50,7 +50,7 @@ vi.mock("@/lib/additional-capture-recorder", async () => {
 });
 vi.mock("@/lib/additional-capture-receipt-enqueue", () => ({ queueReceiptsForUnrecordedCaptures: recorderMocks.queueReceipts }));
 vi.mock("@/lib/logger", () => ({ default: mocks.logger }));
-vi.mock("@/lib/xero-primary-invoice-review-task", () => ({ closeShortfallTasksForInvoice: mocks.closeTasks, raisePrimaryInvoiceReviewTask: mocks.review }));
+vi.mock("@/lib/xero-primary-invoice-review-task", async (original) => ({ ...(await original<typeof import("@/lib/xero-primary-invoice-review-task")>()), closeShortfallTasksForInvoice: mocks.closeTasks, raisePrimaryInvoiceReviewTask: mocks.review }));
 vi.mock("@/lib/club-format-settings", async () => {
   const { CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture");
   return { getClubFormat: vi.fn(async () => CLUB_FORMAT_TEST) };

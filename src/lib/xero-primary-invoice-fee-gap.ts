@@ -35,7 +35,7 @@ import type { Invoice, LineItem, Payment as XeroPayment } from "xero-node";
 
 import { bookingWorthCents, hasCapturedPayment, recordedChangeFeeCents } from "@/lib/booking-payment-state";
 import { getClubFormat } from "@/lib/club-format-settings";
-import { closeShortfallTasksForInvoice, raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
+import { closeShortfallTasksForInvoice, MEASURED_ON_WORTH_NOW, raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
 import {
   primaryInvoiceGapAnchors,
   primaryInvoiceReplayCutoff,
@@ -446,7 +446,7 @@ async function reviewUnstoredRelink(input: {
   const figures = {
     bookingId: input.bookingId,
     xeroInvoiceId: input.xeroInvoiceId,
-    measuredOn: "worth-now",
+    measuredOn: MEASURED_ON_WORTH_NOW,
     worthCentsAtBuild: built.worthCents,
     builtTotalCents: built.lineTotalCents,
     billedTotalCents,

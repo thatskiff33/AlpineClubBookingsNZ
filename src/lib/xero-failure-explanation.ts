@@ -426,7 +426,7 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
           "INVOICE_WORTH_GAP",
           `This booking's first Xero invoice bills ${compared} than the booking is worth.`,
           ownMessage(message),
-          "Follow the steps in that message, and look in Xero first. Retry will not help.",
+          "Follow the steps in that message, and look in Xero first. There is nothing to retry on this row itself.",
         ),
       );
     }

@@ -25,9 +25,9 @@ const task = (booking: string, over: Record<string, unknown> = {}, payload: Reco
 });
 const closedByTheApp = (operation: string) => ({ manuallyResolvedAt: CLOSED_AT, manuallyResolvedReason: `${APP_SENDS_INVOICE_REASON_PREFIX}, as Xero operation ${operation}.`, responsePayload: { queueOperationId: operation } });
 
-/** `going`: the named operations the database answers as on their way or in Xero. */
-function stage(tasks: ReturnType<typeof task>[], going: string[] = [], invoiceOf: Record<string, string> = {}) {
-  mocks.operations.mockResolvedValueOnce(tasks).mockResolvedValue(going.map((id) => ({ id })));
+/** `invoices`: the operations the app closed a task for, as the database holds them. */
+function stage(tasks: ReturnType<typeof task>[], invoices: Array<{ id: string; status: string; xeroObjectId: string | null }> = [], invoiceOf: Record<string, string> = {}) {
+  mocks.operations.mockResolvedValueOnce(tasks).mockResolvedValue(invoices);
   mocks.bookings.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id, payment: { xeroInvoiceId: invoiceOf[id] ?? `inv_${id}` } })));
 }
 const asked = () => mocks.recheck.mock.calls.map(([shortfall]) => shortfall.bookingId);
@@ -56,10 +56,19 @@ describe("asking again for a shortfall's invoice (ALP-1257)", () => {
   });
 
   it("MUTATION: one the app closed is asked about only while its invoice is not on its way or in Xero", async () => {
-    stage([task("sent", closedByTheApp("op_sent")), task("gone", closedByTheApp("op_gone")), task("open")], ["op_sent"]);
+    const invoices = [
+      { id: "waiting", status: "PENDING", xeroObjectId: null },
+      { id: "sending", status: "RUNNING", xeroObjectId: null },
+      { id: "sent", status: "SUCCEEDED", xeroObjectId: "inv_x" },
+      { id: "part", status: "PARTIAL", xeroObjectId: "inv_y" },
+      { id: "empty", status: "SUCCEEDED", xeroObjectId: null },
+      { id: "withdrawn", status: "CANCELLED", xeroObjectId: null },
+      { id: "refused", status: "FAILED", xeroObjectId: null },
+    ];
+    stage([...invoices.map(({ id }) => task(id, closedByTheApp(id))), task("open")], invoices);
     await queueShortfallInvoicesNowPossible();
-    expect(asked()).toEqual(["gone", "open"]);
-    expect(mocks.operations).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: { in: ["op_sent", "op_gone"] } }) }));
+    expect(asked()).toEqual(["empty", "withdrawn", "refused", "open"]);
+    expect(mocks.operations).toHaveBeenLastCalledWith(expect.objectContaining({ where: { id: { in: invoices.map(({ id }) => id) } } }));
   });
 
   it("MUTATION: a shortfall with no stored figures, or against an invoice since replaced, is not asked about", async () => {

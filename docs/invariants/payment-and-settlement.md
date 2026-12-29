@@ -1866,14 +1866,14 @@ refunded total it corrects).
 - **Measured.** The create reads booking and marked edits in one
   REPEATABLE READ snapshot. Its link save, guarded on no link, stores in one
   transaction what Xero billed, the worth and lines built from, and the worth
-  after. Gap: worth moved since plus built less billed.
+  after. Gap: worth moved since the build plus built less billed.
 - **Shortfall.** One signed supplementary invoice anchored on the newest marked
   edit outside the snapshot (on a replay, after the first create) that moved
   money, with no review, paid from cash the primary left, else unpaid.
   Otherwise, or for an overcharge, one Xero Operations task, as where an edit's
   other invoice went or may go (ALP-1125); never an automatic credit note.
 - **ALP-1257.** A refused gap invoice keeps its gap until marked; one
-  withdrawn or ended with none queues afresh. While its task is open the app
+  withdrawn or ended empty queues afresh. While its task is open the app
   sends a shortfall when it can, closing the task; once a person resolves it,
   never (owner, #4480).
 - **Limits.** `INV-PAY-139` records card captures of the anchor's ask. Other

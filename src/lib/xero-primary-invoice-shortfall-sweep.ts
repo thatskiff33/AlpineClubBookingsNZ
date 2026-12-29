@@ -15,12 +15,14 @@
  * cannot send. No Xero call is made here and no key is taken.
  */
 import { recheckPrimaryInvoiceWorthGap } from "@/lib/xero-primary-invoice-fee-gap";
-import { invoiceOperationSentForTask, PRIMARY_INVOICE_REVIEW_ENTITY_TYPE, PRIMARY_INVOICE_REVIEW_OPERATION_TYPE, resolvedByAPerson } from "@/lib/xero-primary-invoice-review-task";
+import { invoiceOperationSentForTask, MEASURED_ON_WORTH_NOW, PRIMARY_INVOICE_REVIEW_ENTITY_TYPE, PRIMARY_INVOICE_REVIEW_OPERATION_TYPE, resolvedByAPerson, SHORTFALL_BILLABLE_BOOKING } from "@/lib/xero-primary-invoice-review-task";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
+import { XERO_ACTIVE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
 import { asRecord, readString } from "@/lib/xero-json";
 import { PRIMARY_INVOICE_REVIEW_CODES } from "@/lib/xero-operation-error-codes";
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
+import { reachedXero } from "@/lib/xero-supplementary-invoice-attempts";
 
 export type ShortfallSweepResult = {
   /** Shortfalls whose invoice was asked for again. */
@@ -52,18 +54,15 @@ async function shortfallsStillUnbilled(): Promise<Array<{ bookingId: string; xer
   if (tasks.length === 0) return [];
 
   const sentAs = tasks.flatMap((task) => (isResolvedInXero(task) ? (invoiceOperationSentForTask(task) ?? []) : []));
+  // A refused one is asked about too: its mark, or its Retry's, may be on another row.
   const goingOrInXero = new Set(
-    (
-      await prisma.xeroSyncOperation.findMany({
-        // A refused one is asked about too: its mark, or its Retry's, is on another row.
-        where: { id: { in: sentAs }, OR: [{ status: { in: ["PENDING", "RUNNING"] } }, { status: { in: ["SUCCEEDED", "PARTIAL"] }, xeroObjectId: { not: null } }] },
-        select: { id: true },
-      })
-    ).map((operation) => operation.id),
+    (await prisma.xeroSyncOperation.findMany({ where: { id: { in: sentAs } }, select: { id: true, status: true, xeroObjectId: true } }))
+      .filter((operation) => (XERO_ACTIVE_OPERATION_STATUSES as readonly string[]).includes(operation.status) || reachedXero(operation))
+      .map((operation) => operation.id),
   );
-  // Nothing new is billed on a cancelled or deleted booking, nor against an invoice the booking has since replaced.
+  // Nothing new is billed against an invoice the booking has since replaced.
   const bookings = await prisma.booking.findMany({
-    where: { id: { in: tasks.flatMap((task) => task.localId ?? []) }, status: { not: "CANCELLED" }, deletedAt: null },
+    where: { id: { in: tasks.flatMap((task) => task.localId ?? []) }, ...SHORTFALL_BILLABLE_BOOKING },
     select: { id: true, payment: { select: { xeroInvoiceId: true } } },
   });
   const invoiceOf = new Map(bookings.map((booking) => [booking.id, booking.payment?.xeroInvoiceId ?? null]));
@@ -74,7 +73,7 @@ async function shortfallsStillUnbilled(): Promise<Array<{ bookingId: string; xer
     const xeroInvoiceId = readString(figures?.xeroInvoiceId);
     const queuedAs = invoiceOperationSentForTask(task);
     // One measured against the worth of the day has no stored figures, so the app never bills it.
-    if (!task.localId || !xeroInvoiceId || figures?.measuredOn === "worth-now") continue;
+    if (!task.localId || !xeroInvoiceId || figures?.measuredOn === MEASURED_ON_WORTH_NOW) continue;
     if (invoiceOf.get(task.localId) !== xeroInvoiceId) continue;
     if (isResolvedInXero(task) && queuedAs && goingOrInXero.has(queuedAs)) continue;
     asked.set(`${task.localId}:${xeroInvoiceId}`, { bookingId: task.localId, xeroInvoiceId });

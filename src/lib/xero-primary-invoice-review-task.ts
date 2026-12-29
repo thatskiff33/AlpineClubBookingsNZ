@@ -77,10 +77,15 @@ interface PrimaryInvoiceReviewWording {
 /**
  * ALP-1257: how every shortfall's task ends. The app may send the invoice at any
  * time while the task is open, so a person who will bill it by hand resolves the
- * task BEFORE they bill: the other order could bill the member twice.
+ * task BEFORE they bill: the other order could bill the member twice. Each task
+ * also says whether the app can still become able to, so nobody waits for an
+ * invoice that never comes.
  */
 const RESOLVE_BEFORE_BILLING =
-  "While this task is open, the app sends the invoice for this shortfall itself if it becomes able to, and then closes this task. To bill it by hand instead, choose Resolve (fixed in Xero) FIRST and bill it after that: once this task is resolved, the app sends nothing for it. If nothing is due, choose Resolve as well.";
+  "To bill it by hand, choose Resolve (fixed in Xero) FIRST and bill it after that: once this task is resolved, the app sends nothing for it. If nothing is due, choose Resolve as well.";
+const appSendsItOnlyIf = (obstacleEnds: string) =>
+  `While this task is open, the app sends the invoice for this shortfall itself, and closes this task, but only if ${obstacleEnds}. In any other case, or if the booking is cancelled, it sends nothing, so do not wait for it. ${RESOLVE_BEFORE_BILLING}`;
+const APP_NEVER_SENDS_IT = `The app cannot send an invoice for this shortfall, so do not wait for one. ${RESOLVE_BEFORE_BILLING}`;
 
 /** What the treasurer reads in the panel. Plain figures, no member details. */
 export function primaryInvoiceReviewMessage(input: PrimaryInvoiceReviewWording, format: ClubFormat): string {
@@ -92,14 +97,14 @@ function gapSentence(input: PrimaryInvoiceReviewWording, format: ClubFormat): st
   const reference = `Booking ${storedShortBookingId(input.bookingId)}`;
   const amount = formatCents(Math.abs(input.gapCents), format);
   if (input.kind === "UNDERBILLED" && input.keptInvoiceBillsChange) {
-    return `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and the change that would carry the difference is already billed by the Xero invoice for a late card payment the club kept. Check both invoices in Xero: only the part of ${amount} that invoice does not already bill is still due. ${RESOLVE_BEFORE_BILLING}`;
+    return `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and the change that would carry the difference is already billed by the Xero invoice for a late card payment the club kept. Check both invoices in Xero: only the part of ${amount} that invoice does not already bill is still due. ${appSendsItOnlyIf("the late card payment's invoice is withdrawn, or finishes with no invoice in Xero")}`;
   }
   if (input.kind === "UNDERBILLED" && input.anotherInvoiceForChange) {
-    return `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and another Xero invoice for one of those changes is on its way, was already sent, failed and may still be retried, may be in Xero from an attempt Xero never answered, or was marked by an officer resolved or non-replayable because that part is theirs to bill. ${LOOK_IN_XERO_FIRST} If one is on its way, wait for it to finish. ${MARK_BEFORE_RAISING_FOR_CHANGES} Then check Xero for that invoice: only the part of ${amount} it does not cover is still due. ${RESOLVE_BEFORE_BILLING} Once you have billed it, mark every failed operation for those changes resolved too.`;
+    return `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and another Xero invoice for one of those changes is on its way, was already sent, failed and may still be retried, may be in Xero from an attempt Xero never answered, or was marked by an officer resolved or non-replayable because that part is theirs to bill. ${LOOK_IN_XERO_FIRST} If one is on its way, wait for it to finish. ${MARK_BEFORE_RAISING_FOR_CHANGES} Then check Xero for that invoice: only the part of ${amount} it does not cover is still due. ${appSendsItOnlyIf("every other invoice for those changes is withdrawn, or finishes with no invoice in Xero, and an officer marked none of them")} Once you have billed it, mark every failed operation for those changes resolved too.`;
   }
   return input.kind === "OVERBILLED"
     ? `The primary Xero invoice for ${reference} bills ${amount} more than the booking is worth: the booking was changed while the invoice was being raised. ${settledSentence(input.settledBy, format)}Check the invoice and raise a credit note for ${amount} in Xero if one is due, then choose Resolve (fixed in Xero).`
-    : `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and no change could carry the difference. Check the invoice in Xero to see whether the ${amount} is due. ${RESOLVE_BEFORE_BILLING}`;
+    : `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and no change could carry the difference. Check the invoice in Xero to see whether the ${amount} is due. ${APP_NEVER_SENDS_IT}`;
 }
 
 /** How the reductions behind an overcharge settled their own money (review M5). */
@@ -149,6 +154,12 @@ const reviewTaskWhere = (input: ReviewTaskKey) => ({
   operationType: PRIMARY_INVOICE_REVIEW_OPERATION_TYPE,
 });
 
+/** ALP-1257: `measuredOn` where a shortfall has no stored figures (`reviewUnstoredRelink`), so the app never bills it. */
+export const MEASURED_ON_WORTH_NOW = "worth-now";
+
+/** ALP-1257: a booking a shortfall's open task may still be billed on: nothing new is billed on a cancelled or deleted one. */
+export const SHORTFALL_BILLABLE_BOOKING = { status: { not: "CANCELLED" }, deletedAt: null } as const satisfies Prisma.BookingWhereInput;
+
 /** ALP-1257: a task only the app's own close, or nobody, has closed: the guard on every write that closes or reopens one. */
 const NOT_RESOLVED_BY_A_PERSON = {
   OR: [{ manuallyResolvedAt: null }, { manuallyResolvedById: null, manuallyResolvedReason: { startsWith: APP_SENDS_INVOICE_REASON_PREFIX } }],
@@ -172,7 +183,7 @@ export async function findPrimaryInvoiceReviewTasks(input: ReviewTaskKey, store:
 
 /** What a task the app closed says, in its place in the panel. */
 function sentByTheAppMessage(input: { bookingId: string; gapCents: number; queueOperationId: string }, format: ClubFormat): string {
-  return `The primary Xero invoice for Booking ${storedShortBookingId(input.bookingId)} bills ${formatCents(input.gapCents, format)} less than the booking is worth, and the app sends the invoice for that shortfall itself, as Xero operation ${input.queueOperationId}. Do not bill it by hand. If that operation fails, retry it in Xero Operations. If it can no longer be sent, this task opens again and says what to do.`;
+  return `The primary Xero invoice for Booking ${storedShortBookingId(input.bookingId)} bills ${formatCents(input.gapCents, format)} less than the booking is worth, and the app sends the invoice for that shortfall itself, as Xero operation ${input.queueOperationId}. Do not bill it by hand. If that operation fails, retry it in Xero Operations. If it can no longer be sent, this task opens again and says what to do, unless the booking has been cancelled.`;
 }
 
 /**
@@ -254,15 +265,16 @@ export async function raisePrimaryInvoiceReviewTask(
       ...input.figures,
     }),
   };
-  const task = tasks.find((row) => !isResolvedInXero(row)) ?? tasks[0];
+  const [task] = tasks;
   if (task) {
-    const reopens = isResolvedInXero(task);
-    if (!reopens && task.lastErrorMessage === told.lastErrorMessage) return { operationId: task.id, alreadyRaised: true };
+    // The first run to find every one closed is the one that tells the treasurer.
+    const reopens = tasks.every(isResolvedInXero);
+    if (tasks.every((row) => !isResolvedInXero(row) && row.lastErrorMessage === told.lastErrorMessage)) return { operationId: task.id, alreadyRaised: true };
     const written = await store.xeroSyncOperation.updateMany({
-      where: { id: task.id, status: "FAILED", ...NOT_RESOLVED_BY_A_PERSON },
+      where: { id: { in: tasks.map((row) => row.id) }, status: "FAILED", ...NOT_RESOLVED_BY_A_PERSON },
       data: {
         ...told,
-        ...(reopens ? { manuallyResolvedAt: null, manuallyResolvedReason: null, responsePayload: Prisma.DbNull, completedAt: now } : {}),
+        ...(tasks.some(isResolvedInXero) ? { manuallyResolvedAt: null, manuallyResolvedReason: null, responsePayload: Prisma.DbNull, completedAt: now } : {}),
       },
     });
     return { operationId: task.id, alreadyRaised: !reopens || written.count === 0 };

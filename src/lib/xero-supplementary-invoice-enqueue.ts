@@ -18,7 +18,7 @@ import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { buildXeroSupplementaryInvoiceKey, type XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
 import { asRecord } from "@/lib/xero-json";
-import { closeShortfallTasksForInvoice, findPrimaryInvoiceReviewTasks, resolvedByAPerson } from "@/lib/xero-primary-invoice-review-task";
+import { closeShortfallTasksForInvoice, findPrimaryInvoiceReviewTasks, resolvedByAPerson, SHORTFALL_BILLABLE_BOOKING } from "@/lib/xero-primary-invoice-review-task";
 import { startXeroSyncOperation } from "@/lib/xero-sync";
 import { isPrimaryInvoiceGapPayload, primaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { anchorCaptureHasReceipt, bookingHasUnattributedCaptures, keptInvoiceBillsChangeCapture } from "@/lib/additional-capture-receipt-link";
@@ -374,6 +374,8 @@ async function enqueueSupplementaryInvoiceForAnchor(
    * billed rather than silently dropped. That function refuses to LOWER, so a
    * stale, smaller total arriving second changes nothing.
    */
+  // ALP-1257: a gap is asked about at every scheduled run, and its check logs a new task itself, so what it waits on is no warning each time.
+  const logNotQueued = (fields: Record<string, unknown>, message: string) => logger[options?.primaryInvoiceGap ? "info" : "warn"]({ bookingId, localModel, localId, priceDiffCents, changeFeeCents, ...fields }, message);
   const decide = async (tx: Prisma.TransactionClient) => {
     // #4324 (4384-R2, `INV-PAY-144`): a gap invoice bills every anchor its amount covers, so each one's key is taken before asking whether a kept capture's own invoice bills any of them.
     const billedChangeIds = [...new Set([localId, ...(options?.primaryInvoiceGap?.billedChangeIds ?? [])])].sort();
@@ -394,7 +396,7 @@ async function enqueueSupplementaryInvoiceForAnchor(
     // ALP-1225: read under the keys a mark is written under, so one is seen here or waits for this.
     const marked = await readOfficerMarkedMoney(tx, { localModel, changeIds: billedChangeIds }, attempts);
     const officerMarkedMessage = (operationId: string) => {
-      logger.warn({ bookingId, localModel, localId, operationId, priceDiffCents, changeFeeCents }, "No supplementary Xero invoice was queued: an officer marked an earlier attempt for this booking change, so that part is theirs (ALP-1225)");
+      logNotQueued({ operationId }, "No supplementary Xero invoice was queued: an officer marked an earlier attempt for this booking change, so that part is theirs (ALP-1225)");
       return OFFICER_MARKED_REASON(operationId);
     };
 
@@ -483,7 +485,7 @@ async function enqueueSupplementaryInvoiceForAnchor(
     // is queued beside it, at any age or amount (ALP-1154). Not `short-sent`: no one knows that it did.
     const maybeSent = attempts.rows.find((row) => unansweredSend(row, attempts.rows) !== "none");
     if (maybeSent) {
-      logger.warn({ bookingId, localModel, localId, operationId: maybeSent.id, priceDiffCents, changeFeeCents }, "No supplementary Xero invoice was queued: an earlier attempt for this booking change may already be in Xero (ALP-1125)");
+      logNotQueued({ operationId: maybeSent.id }, "No supplementary Xero invoice was queued: an earlier attempt for this booking change may already be in Xero (ALP-1125)");
       return {
         queueOperationId: null,
         outcome: "short-in-flight" as XeroSupplementaryInvoiceEnqueueOutcome,
@@ -494,7 +496,7 @@ async function enqueueSupplementaryInvoiceForAnchor(
     // ALP-1257: a refused invoice nobody marked may still be retried, so no gap invoice goes beside it: both would bill the gap.
     const mayBeRetried = options?.primaryInvoiceGap ? attempts.rows.find((row) => row.status === "FAILED") : undefined;
     if (mayBeRetried) {
-      logger.warn({ bookingId, localModel, localId, operationId: mayBeRetried.id, priceDiffCents, changeFeeCents }, "No supplementary Xero invoice was queued for the primary invoice's gap: an earlier attempt for this booking change failed and may still be retried (ALP-1257)");
+      logNotQueued({ operationId: mayBeRetried.id }, "No supplementary Xero invoice was queued for the primary invoice's gap: an earlier attempt for this booking change failed and may still be retried (ALP-1257)");
       return {
         queueOperationId: null,
         outcome: "short-in-flight" as XeroSupplementaryInvoiceEnqueueOutcome,
@@ -577,7 +579,7 @@ class ShortfallTaskResolvedError extends Error {
 /**
  * ALP-1257 (`INV-PAY-136`): the shortfall's task that stops its invoice, or
  * null. One a PERSON resolved always does. An open one, or one the app closed,
- * does only on a cancelled booking, where nothing new is billed.
+ * does only on a cancelled or deleted booking, where nothing new is billed.
  */
 async function shortfallTaskStopsInvoice(tx: Prisma.TransactionClient, bookingId: string, xeroInvoiceId: string): Promise<string | null> {
   const tasks = await findPrimaryInvoiceReviewTasks({ kind: "UNDERBILLED", bookingId, xeroInvoiceId }, tx);
@@ -585,8 +587,8 @@ async function shortfallTaskStopsInvoice(tx: Prisma.TransactionClient, bookingId
   if (!first) return null;
   const resolved = tasks.find(resolvedByAPerson);
   if (resolved) return resolved.id;
-  const booking = await tx.booking.findUnique({ where: { id: bookingId }, select: { status: true } });
-  return booking?.status === "CANCELLED" ? first.id : null;
+  const billable = await tx.booking.findFirst({ where: { id: bookingId, ...SHORTFALL_BILLABLE_BOOKING }, select: { id: true } });
+  return billable ? null : first.id;
 }
 
 /**
