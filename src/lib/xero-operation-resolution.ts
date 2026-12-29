@@ -66,11 +66,18 @@ export const RESOLVED_IN_XERO_RETRY_REASON =
  */
 export const CREDIT_SPENT_OUTSIDE_APP_REASON_PREFIX = "CREDIT_SPENT_OUTSIDE_APP";
 
+/**
+ * ALP-1257 (`INV-PAY-136`): the reason the app writes when it closes the
+ * treasurer's shortfall task because it queued that shortfall's invoice itself.
+ * Read with an empty `manuallyResolvedById` ({@link isClosedByAppSendingInvoice}),
+ * since only a PERSON's Resolve stops the app sending.
+ */
+export const APP_SENDS_INVOICE_REASON_PREFIX = "The app sends this invoice itself";
+
 /** What the panel calls a closed row: an officer's mark says Xero, the app's own close says what happened. */
 export function resolutionLabel(reason: string | null | undefined): string {
-  return reason?.startsWith(CREDIT_SPENT_OUTSIDE_APP_REASON_PREFIX)
-    ? "Closed: credit used outside the app"
-    : "Resolved in Xero";
+  if (reason?.startsWith(CREDIT_SPENT_OUTSIDE_APP_REASON_PREFIX)) return "Closed: credit used outside the app";
+  return reason?.startsWith(APP_SENDS_INVOICE_REASON_PREFIX) ? "Closed by the app, not by a person" : "Resolved in Xero";
 }
 
 /**
@@ -121,4 +128,12 @@ export function isClosedByCreditSpentOutsideApp(operation: {
     operation.manuallyResolvedById === null &&
     Boolean(operation.manuallyResolvedReason?.startsWith(CREDIT_SPENT_OUTSIDE_APP_REASON_PREFIX))
   );
+}
+
+/** ALP-1257: a shortfall task the app closed itself, as opposed to a person's Resolve, which stops the app sending for it. */
+export function isClosedByAppSendingInvoice(operation: {
+  manuallyResolvedById: string | null;
+  manuallyResolvedReason: string | null;
+}): boolean {
+  return operation.manuallyResolvedById === null && Boolean(operation.manuallyResolvedReason?.startsWith(APP_SENDS_INVOICE_REASON_PREFIX));
 }

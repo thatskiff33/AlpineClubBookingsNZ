@@ -201,6 +201,12 @@ export interface SupplementaryInvoiceAttempts {
   cents: (row: XeroSyncOperation) => number | null;
   /** Whether `row`'s own invoice is in Xero and has not been voided or deleted there. */
   standsInXero: (row: XeroSyncOperation) => boolean;
+  /**
+   * ALP-1198: whether an officer gave the number of `row`'s invoice, which Xero
+   * never answered for, and it has not been voided or deleted since. The row
+   * stays FAILED and marked, so {@link standsInXero} does not count it.
+   */
+  namedByOfficer: (row: XeroSyncOperation) => boolean;
 }
 
 /**
@@ -234,12 +240,15 @@ export async function readSupplementaryInvoiceAttempts(
   // Another change's link counts only where it is the invoice of a row billing one of these.
   const links = activeLinks.filter((link) => changeIds.includes(link.localId) || rows.some((row) => row.localId === link.localId && row.xeroObjectId === link.xeroObjectId));
 
+  const hasStandingLink = (row: XeroSyncOperation) => links.some((link) => link.localId === row.localId && link.xeroObjectId === row.xeroObjectId && isStandingInvoiceLink(link));
+
   return {
     rows,
     links,
     billedChangeIds,
     cents: (row) => centsOf(row, everyRow),
-    standsInXero: (row) => reachedXero(row) && links.some((link) => link.localId === row.localId && link.xeroObjectId === row.xeroObjectId && isStandingInvoiceLink(link)),
+    standsInXero: (row) => reachedXero(row) && hasStandingLink(row),
+    namedByOfficer: (row) => row.status === "FAILED" && row.manuallyResolvedAt !== null && hasStandingLink(row),
     covers: (row, request) => {
       if (row.localId !== request.localId) return false;
       const billed = billedChangeIds(row);

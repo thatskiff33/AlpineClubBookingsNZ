@@ -196,7 +196,7 @@ function latch() {
       const { enqueueXeroSupplementaryInvoiceOperation } = await import("@/lib/xero-supplementary-invoice-enqueue");
       return enqueueXeroSupplementaryInvoiceOperation(
         { bookingId: input.bookingId, priceDiffCents: input.cents - (input.feeCents ?? 0), changeFeeCents: input.feeCents ?? 0, bookingModificationId: input.anchor },
-        { recordPayment: false, ...(input.bills ? { primaryInvoiceGap: { coveredCaptures: [], billedChangeIds: input.bills } } : {}), ...(input.paymentIntentId ? { paymentIntentId: input.paymentIntentId } : {}) },
+        { recordPayment: false, ...(input.bills ? { primaryInvoiceGap: { coveredCaptures: [], billedChangeIds: input.bills, shortfallOfInvoiceId: "inv-first" } } : {}), ...(input.paymentIntentId ? { paymentIntentId: input.paymentIntentId } : {}) },
       );
     }
 
@@ -1392,12 +1392,13 @@ function latch() {
         expect(await press["Mark non-replayable"](sibling)).toEqual(MARKED);
       });
 
+      // The combined invoice is queued first here and below: none is queued beside a refused one (ALP-1257).
       it("MUTATION: a combined invoice's Retry bills two changes: the other change's $40.00 cannot be resolved while it runs", async () => {
         const bookingId = await invoicedBooking();
         const first = await change(bookingId, "first", 5_000);
         const second = await change(bookingId, "second", 4_000);
-        const forty = await failTheSend((await queueInvoice({ bookingId, anchor: second, cents: 4_000 })).queueOperationId!);
         const row = await failTheSend((await queueInvoice({ bookingId, anchor: first, cents: 9_000, bills: [first, second] })).queueOperationId!);
+        const forty = await failTheSend((await queueInvoice({ bookingId, anchor: second, cents: 4_000 })).queueOperationId!);
         const lookup = holdAtLookup();
         const running = retry(row);
         await lookup.arrived;
@@ -1411,8 +1412,8 @@ function latch() {
         const bookingId = await invoicedBooking();
         const first = await change(bookingId, "first", 5_000);
         const second = await change(bookingId, "second", 4_000);
-        const forty = await failTheSend((await queueInvoice({ bookingId, anchor: second, cents: 4_000 })).queueOperationId!);
         const combined = await failTheSend((await queueInvoice({ bookingId, anchor: first, cents: 9_000, bills: [first, second] })).queueOperationId!);
+        const forty = await failTheSend((await queueInvoice({ bookingId, anchor: second, cents: 4_000 })).queueOperationId!);
         const [marked, retried] = resolved === "the combined $90.00" ? [combined, forty] : [forty, combined];
         expect(await press.Resolve(marked)).toEqual(MARKED);
         expect(await refusedRetry(retried)).toContain(`already marked as made by hand in Xero (operation ${marked})`);
@@ -1423,8 +1424,8 @@ function latch() {
         const bookingId = await invoicedBooking();
         const first = await change(bookingId, "first", 5_000);
         const second = await change(bookingId, "second", 4_000);
-        const forty = await failTheSend((await queueInvoice({ bookingId, anchor: second, cents: 4_000 })).queueOperationId!);
         const combined = await failTheSend((await queueInvoice({ bookingId, anchor: first, cents: 9_000, bills: [first, second] })).queueOperationId!);
+        const forty = await failTheSend((await queueInvoice({ bookingId, anchor: second, cents: 4_000 })).queueOperationId!);
         const claim = await holdBeforeTheClaimCommits();
         const running = retry(forty);
         await claim.arrived;

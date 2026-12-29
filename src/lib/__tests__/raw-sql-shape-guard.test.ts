@@ -111,6 +111,11 @@ const RAW_READ_INVENTORY: Record<string, number> = {
   // payment's source, which no Prisma JSON filter expresses. Its rows are
   // schema-decoded through `decodeRawRows`.
   "src/lib/bank-refund-void-scan.ts": 1,
+  // ALP-1257: the shortfall tasks whose turn it is, at most 25 a run. A task
+  // has no relation to its booking or to the invoice it was closed for, whose
+  // id is in its JSON, and a Prisma scan of the tasks alone grows with every
+  // one ever closed. Its rows are schema-decoded through `decodeRawRows`.
+  "src/lib/xero-primary-invoice-shortfall-sweep.ts": 1,
   // #4525: the combined group invoice cover sweep's work set - SUCCEEDED VOIDs
   // with an ended flag joined to their invoice's unreleased combined manifests.
   // No Prisma relation links an outbox row to a manifest, and a Prisma scan of

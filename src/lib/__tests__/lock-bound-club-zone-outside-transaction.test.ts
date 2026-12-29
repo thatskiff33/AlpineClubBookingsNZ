@@ -557,6 +557,9 @@ const TRANSACTION_OPENERS = [
   // global then lodge locks. Its inline return-type braces hid it from the
   // wrapper scan until #5346 named the type.
   "runSavedCardClaimRelease(",
+  // ALP-1257: a gap invoice's queue decision runs with the close of the
+  // treasurer's task in one transaction, so a lost close rolls the row back.
+  "queueForShortfallTask(",
   // #5553: a refund document's manifest is planned by its caller's callback in
   // the short transaction that writes it, and once more if it lost a race.
   "recordInOwnTransaction(",
