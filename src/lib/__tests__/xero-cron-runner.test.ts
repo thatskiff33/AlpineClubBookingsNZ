@@ -524,7 +524,7 @@ describe("Xero webhook inbound kick (#4922)", () => {
 
   it("runs the whole cycle with the webhook's bounds under the shared inbound claim, recording no CronRun row", async () => {
     vi.clearAllMocks();
-    const cycle = { inbound, contactReconciliation: null, membershipReconciliation: null, invoiceReconciliation: null, deletedPaymentRecheck: null };
+    const cycle = { inbound, contactReconciliation: null, membershipReconciliation: null, invoiceReconciliation: null, deletedPaymentRecheck: null, partReadInvoiceNumbers: [] };
     vi.mocked(runXeroInboundReconciliationCycle).mockResolvedValueOnce(cycle as never);
 
     await expect(runXeroWebhookInboundKick({ batchSize: 2, maxBatches: 3 })).resolves.toEqual({ claimed: true, cycle });
