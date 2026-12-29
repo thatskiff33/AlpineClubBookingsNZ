@@ -9,6 +9,7 @@
  * exactly what following a link out of `/book` and back does.
  */
 import { act, cleanup, renderHook, waitFor } from "@/lib/__tests__/support/club-time-render";
+import { frozenTestNow } from "@/lib/__tests__/helpers/clock";
 import { madeUpPressKey } from "@/lib/__tests__/support/made-up-press-key";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -27,11 +28,22 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => navigation.searchParams,
 }));
 
+const signIn = vi.hoisted(() => {
+  const answered = {
+    data: { user: { id: "member-1", role: "MEMBER", accessRoles: [] } },
+    status: "authenticated",
+  };
+  return {
+    answered,
+    unanswered: { data: undefined, status: "loading" },
+    failed: { data: null, status: "unauthenticated" },
+    /** What `useSession` says now; a test that changes it re-renders. */
+    current: answered as { data: unknown; status: string },
+  };
+});
 vi.mock("next-auth/react", () => ({
   signOut: vi.fn(async () => undefined),
-  useSession: () => ({
-    data: { user: { id: "member-1", role: "MEMBER", accessRoles: [] } },
-  }),
+  useSession: () => signIn.current,
 }));
 
 vi.mock("@/lib/access-roles", () => ({
@@ -58,6 +70,7 @@ vi.mock("sonner", () => ({ toast: { info: vi.fn() } }));
 import { signOutMember } from "@/lib/member-sign-out";
 import { stayNotChecked } from "@/lib/stay-check-refusal-copy";
 import { useBookingWizard } from "@/app/(authenticated)/book/_hooks/use-booking-wizard";
+import { MEMBER_WAIT_LIMIT_MS } from "@/app/(authenticated)/book/_hooks/use-wizard-work-persistence";
 
 const STORAGE_KEY = "booking-wizard-work";
 
@@ -261,6 +274,7 @@ function stubFetch({
 
 beforeEach(() => {
   window.sessionStorage.clear();
+  signIn.current = signIn.answered;
   navigation.searchParams = new URLSearchParams();
   lodgeOptions.lodges = [
     { id: "lodge-a", name: "Lodge A" },
@@ -1097,4 +1111,191 @@ describe("choosing different dates after choosing each guest's nights (ALP-1244)
     // The nights grid stays open for the new dates.
     expect(result.current.multiDateRangesEnabled).toBe(true);
   });
+});
+
+/**
+ * ALP-1247: the lodge list alone opens the calendar, and kept work waits for the
+ * member too. Dates chosen in between were replaced by the kept ones.
+ */
+describe("kept work waiting for the sign-in check (ALP-1247)", () => {
+  const NEW_DATES = ["2026-09-05", "2026-09-07"] as const;
+  const PRESS_KEY = madeUpPressKey(1);
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: frozenTestNow() });
+    signIn.current = signIn.unanswered;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const pass = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+
+  async function openWizard() {
+    const view = renderHook(() => useBookingWizard());
+    await pass(0);
+    return {
+      result: view.result,
+      signInAnswers: async (answer: typeof signIn.current) => {
+        signIn.current = answer;
+        view.rerender();
+        await pass(0);
+      },
+    };
+  }
+
+  /** What the page lets a member do: it offers no lodge or dates while work is being brought back. */
+  async function chooseNewDates(result: { current: ReturnType<typeof useBookingWizard> }) {
+    expect(result.current.bringingBackWork).toBe(false);
+    await act(async () => result.current.handleLodgeChange("lodge-a"));
+    await act(async () => result.current.handleDateSelect(...NEW_DATES));
+    expect(result.current).toMatchObject({ step: "guests", lodgeId: "lodge-a", checkIn: NEW_DATES[0] });
+  }
+
+  it("holds the dates back until a late answer brings the kept work back whole", async () => {
+    saveWizardWork(savedWork());
+    stubFetch();
+    const { result, signInAnswers } = await openWizard();
+    await pass(MEMBER_WAIT_LIMIT_MS - 1);
+    expect(result.current).toMatchObject({ bringingBackWork: true, checkIn: null, restoredWorkNotice: null });
+
+    await signInAnswers(signIn.answered);
+    expect(result.current).toMatchObject({
+      bringingBackWork: false,
+      lodgeId: "lodge-b",
+      checkIn: CHECK_IN,
+      checkOut: CHECK_OUT,
+      guests: [SELF, FRIEND],
+      notes: "Arriving after dark",
+      restoredWorkNotice: "kept",
+    });
+    // The limit has nothing left to end.
+    await pass(MEMBER_WAIT_LIMIT_MS);
+    expect(result.current).toMatchObject({ step: "guests", checkIn: CHECK_IN, restoredWorkNotice: "kept" });
+  });
+
+  it.each([
+    ["fails", 0, signIn.failed],
+    ["never answers", MEMBER_WAIT_LIMIT_MS, signIn.unanswered],
+  ])("opens the dates, says so and leaves the kept copy when the check %s", async (_name, ms, answer) => {
+    saveWizardWork(savedWork());
+    const kept = storedRecord();
+    stubFetch();
+    const { result, signInAnswers } = await openWizard();
+    expect(result.current.bringingBackWork).toBe(true);
+    await signInAnswers(answer);
+    await pass(ms);
+    expect(result.current).toMatchObject({ bringingBackWork: false, checkIn: null, restoredWorkNotice: "notBroughtBack" });
+
+    await chooseNewDates(result);
+    expect(result.current.restoredWorkNotice).toBeNull();
+    await pass(1_000);
+    expect(storedRecord()).toEqual(kept);
+  });
+
+  it("never puts the kept work over dates chosen after giving up, and keeps the new ones from then on", async () => {
+    saveWizardWork(savedWork({ attemptKey: PRESS_KEY }));
+    const kept = storedRecord();
+    stubFetch();
+    const { result, signInAnswers } = await openWizard();
+    await signInAnswers(signIn.failed);
+    // Answered at last, before anything is chosen: the copy is still not touched.
+    await signInAnswers(signIn.answered);
+    await pass(1_000);
+    expect(result.current).toMatchObject({ checkIn: null, restoredWorkNotice: "notBroughtBack" });
+    expect(storedRecord()).toEqual(kept);
+
+    await chooseNewDates(result);
+    await pass(1_000);
+    // The press the server never answered for is still repeated with its own key (INV-PAY-182).
+    expect(storedRecord()).toMatchObject({ lodgeId: "lodge-a", checkIn: NEW_DATES[0], attemptKey: PRESS_KEY });
+    // The copy the notice was about is gone, so it does not come back with the dates.
+    await act(async () => result.current.handleLodgeChange("lodge-b"));
+    expect(result.current).toMatchObject({ checkIn: null, restoredWorkNotice: null });
+  });
+
+  it("does not put it over them either when the answer comes after they are chosen", async () => {
+    saveWizardWork(savedWork());
+    stubFetch();
+    const { result, signInAnswers } = await openWizard();
+    await pass(MEMBER_WAIT_LIMIT_MS);
+    await chooseNewDates(result);
+    await signInAnswers(signIn.answered);
+    await pass(1_000);
+    expect(result.current).toMatchObject({ step: "guests", lodgeId: "lodge-a", checkIn: NEW_DATES[0] });
+    expect(storedRecord()).toMatchObject({ lodgeId: "lodge-a", checkIn: NEW_DATES[0] });
+  });
+
+  it("keeps the key of a press made before a late answer, not the kept copy's", async () => {
+    saveWizardWork(savedWork({ attemptKey: PRESS_KEY }));
+    const calls = stubFetch({ bookingsReply: new Response("", { status: 502 }) });
+    const { result, signInAnswers } = await openWizard();
+    await signInAnswers(signIn.failed);
+    await chooseNewDates(result);
+    await act(async () => result.current.handleGuestsChange([SELF]));
+    await act(async () => result.current.handleGuestsDone());
+    await act(async () => result.current.handleSubmit());
+    const press = calls.find((call) => call.url.endsWith("/api/bookings"))?.body as { attempt: { key: string } };
+    expect(press.attempt.key).not.toBe(PRESS_KEY);
+
+    await signInAnswers(signIn.answered);
+    await pass(1_000);
+    expect(storedRecord()).toMatchObject({ checkIn: NEW_DATES[0], attemptKey: press.attempt.key });
+  });
+
+  it("forgets the notice and the copy when they turn out to be another member's", async () => {
+    saveWizardWork(savedWork({ memberId: "member-2" }));
+    stubFetch();
+    const { result, signInAnswers } = await openWizard();
+    await signInAnswers(signIn.failed);
+    expect(result.current.restoredWorkNotice).toBe("notBroughtBack");
+    await signInAnswers(signIn.answered);
+    expect(result.current.restoredWorkNotice).toBeNull();
+    expect(storedRecord()).toBeNull();
+  });
+
+  it("says nothing about a copy that holds no more than a fresh visit", async () => {
+    saveWizardWork(savedWork({ checkIn: null, checkOut: null, step: "dates", guests: [SELF], notes: "" }));
+    stubFetch();
+    const { result, signInAnswers } = await openWizard();
+    await signInAnswers(signIn.failed);
+    expect(result.current).toMatchObject({ bringingBackWork: false, restoredWorkNotice: null });
+  });
+
+  it("does say so when only notes would be lost", async () => {
+    saveWizardWork(savedWork({ checkIn: null, checkOut: null, step: "dates", guests: [SELF] }));
+    stubFetch();
+    const { result, signInAnswers } = await openWizard();
+    await signInAnswers(signIn.failed);
+    expect(result.current.restoredWorkNotice).toBe("notBroughtBack");
+  });
+
+  it.each([
+    ["with no kept work", () => {}],
+    ["replacing a request", () => {
+      saveWizardWork(savedWork());
+      navigation.searchParams = new URLSearchParams("replaceRequest=req-1");
+    }],
+    ["joining a work party", () => {
+      saveWizardWork(savedWork());
+      navigation.searchParams = new URLSearchParams("workParty=wp-1");
+    }],
+  ])("waits for nothing on a visit %s", async (_name, arrange) => {
+    arrange();
+    stubFetch();
+    const { result } = await openWizard();
+    expect(result.current).toMatchObject({ bringingBackWork: false, restoredWorkNotice: null });
+    await chooseNewDates(result);
+  });
+
+  it.each(["replaceRequest=req-1", "workParty=wp-1"])(
+    "stops waiting when the open page becomes a ?%s visit",
+    async (query) => {
+      saveWizardWork(savedWork());
+      stubFetch();
+      const { result, signInAnswers } = await openWizard();
+      expect(result.current.bringingBackWork).toBe(true);
+      navigation.searchParams = new URLSearchParams(query);
+      await signInAnswers(signIn.answered);
+      expect(result.current).toMatchObject({ bringingBackWork: false, checkIn: null, restoredWorkNotice: null });
+    },
+  );
 });
