@@ -9,6 +9,7 @@ import {
   orderWaitlistOpportunities,
   splitWaitlistOpportunities,
   waitlistCandidateWhere,
+  waitlistOfferLodgeId,
   waitlistOffersNeedCrossLodgeOrder,
   type WaitlistLapse,
   type WaitlistLapseKey,
@@ -213,6 +214,14 @@ function randomTable(seed: number, size: number, distinctJoins: boolean): Row[] 
 function asEntry(r: Row): WaitlistQueueEntry & Row {
   return { ...r, lodge: { active: r.lodgeActive }, waitlistAlternateLodges: r.alternates.map((lodgeId) => ({ lodgeId })) };
 }
+
+describe("the lodge an offer was made at (ALP-1261)", () => {
+  it("is the lodge the offer names, else the booking's own", () => {
+    expect(waitlistOfferLodgeId({ lodgeId: "lodge-a", waitlistOfferedLodgeId: "lodge-b" })).toBe("lodge-b");
+    expect(waitlistOfferLodgeId({ lodgeId: "lodge-a", waitlistOfferedLodgeId: null })).toBe("lodge-a");
+    expect(waitlistOfferLodgeId({ lodgeId: null, waitlistOfferedLodgeId: null })).toBeNull();
+  });
+});
 
 describe("the queue order shared by the offer pass and the position reader", () => {
   it("reads the candidates in join order with an id tie-break, offerable entries only", () => {
