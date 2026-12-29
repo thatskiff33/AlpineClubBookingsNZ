@@ -532,7 +532,11 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "booking-review-approved": {
     "defaultSubject": "Your booking has been approved - {{CLUB_LODGE_NAME}}",
-    "defaultBody": "Booking Approved\n\nHi {{firstName}}, an admin has approved your booking. You can now complete payment to confirm it.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\n\n{{adminNotesLine}}Complete Payment: {{BASE_URL}}/bookings/{{bookingId}}"
+    "defaultBody": "Booking Approved\n\nHi {{firstName}}, {{approvalNote}}\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\n\n{{adminNotesLine}}"
+  },
+  "booking-review-approved-payment-link": {
+    "defaultSubject": "Your booking has been approved - {{CLUB_LODGE_NAME}}",
+    "defaultBody": "Booking Approved\n\nHi {{firstName}}, {{approvalNote}}\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\nAmount due: {{amountDue}}\n\n{{adminNotesLine}}The payment page shows how you can pay.\n\nPay for My Stay: {{payUrl}}\n\nThis payment link expires on {{expiresAt}}. It replaces any payment link we sent you before."
   },
   "booking-review-rejected": {
     "defaultSubject": "Your booking could not be approved - {{CLUB_LODGE_NAME}}",
@@ -661,9 +665,8 @@ function removeLegacyAuthenticatedBookingLines(body: string): string {
     .map((line) => {
       const urlIndex = line.indexOf("{{BASE_URL}}/bookings");
       if (urlIndex < 0) return line;
-      // Preserve any composed optional token before the old link label. For
-      // example booking-review-approved starts its action line with
-      // {{adminNotesLine}}, whose independent note must remain in the default.
+      // Preserve any composed optional token before the old link label: a note
+      // such as {{adminNotesLine}} is independent of the link and must stay.
       return line.slice(0, urlIndex).match(/^(?:\{\{[^{}]+\}\})*/)?.[0] ?? "";
     })
     .join("\n")

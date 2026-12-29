@@ -10,7 +10,7 @@
  */
 import { BookingStatus, Prisma } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
-import { issueActionToken } from "@/lib/action-tokens";
+import { mintFreshPaymentLink } from "@/lib/payment-link-mint";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
@@ -37,11 +37,7 @@ import type { ClubFormat } from "@/lib/club-format";
  *
  * `expiresAt` IS THE STORED INSTANT, handed back so the email that carries the
  * token states the row's deadline rather than deriving the boundary again. */
-export type MintedSplitGuestPaymentLink = {
-  token: string;
-  paymentLinkId: string;
-  expiresAt: Date;
-};
+export type MintedSplitGuestPaymentLink = Awaited<ReturnType<typeof mintFreshPaymentLink>>;
 
 /**
  * The on-demand "re-send" affordance treats an active link minted within this
@@ -51,29 +47,6 @@ export type MintedSplitGuestPaymentLink = {
  * stored at rest.
  */
 const SPLIT_LINK_RESEND_COOLDOWN_MS = 60 * 1000;
-
-/**
- * Revoke every unused, unrevoked link for the booking and mint a fresh one.
- * MUST be called inside a transaction holding the booking's per-lodge advisory
- * lock — the revoke-then-create pair is what preserves the at-most-one-live-
- * token invariant across the cron, the on-demand button, and /pay reissue.
- */
-async function mintFreshSplitGuestPaymentLink(
-  tx: Prisma.TransactionClient,
-  bookingId: string,
-  expiresAt: Date,
-  now: Date
-): Promise<MintedSplitGuestPaymentLink> {
-  await tx.paymentLink.updateMany({
-    where: { bookingId, revokedAt: null, usedAt: null },
-    data: { revokedAt: now },
-  });
-  const { token, tokenHash } = issueActionToken();
-  const created = await tx.paymentLink.create({
-    data: { bookingId, tokenHash, expiresAt },
-  });
-  return { token, paymentLinkId: created.id, expiresAt };
-}
 
 /**
  * Mint a tokenised PaymentLink for a split non-member child booking (#1967) IF
@@ -117,7 +90,7 @@ export async function mintSplitGuestPaymentLinkIfAbsent(
   });
   if (existing) return null;
 
-  return mintFreshSplitGuestPaymentLink(tx, booking.id, expiresAt, now);
+  return mintFreshPaymentLink(tx, booking.id, expiresAt, now);
 }
 
 
@@ -289,7 +262,7 @@ export async function prepareSplitGuestPaymentLinkReissue<Owed = null>(
 
       // Revoke-and-remint: the active link's raw token is unrecoverable at
       // rest, so re-sending means replacing it. Atomic under the lodge lock.
-      const fresh = await mintFreshSplitGuestPaymentLink(tx, booking.id, expiresAt, now);
+      const fresh = await mintFreshPaymentLink(tx, booking.id, expiresAt, now);
       // #5433 PR 4: the owed email's marker, when a caller records one: the
       // transaction's last write, so the new link is never live unowed.
       return { kind: "minted", minted: fresh, owed: recordOwed ? await recordOwed(tx, fresh) : null };

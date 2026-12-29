@@ -127,6 +127,7 @@ export const TOKEN_LINK_TEMPLATES = {
   "group-booking-join-verification": { route: "group-join-verify", link: "verifyUrl", placement: "required" },
   "booking-request-verification": { route: "booking-request-verify", link: "verifyUrl", placement: "required" },
   "booking-request-approved": { route: "pay", link: "payUrl", placement: "required" },
+  "booking-review-approved-payment-link": { route: "pay", link: "payUrl", placement: "required" },
   "split-guest-payment-link": { route: "pay", link: "payUrl", placement: "required" },
   "booking-request-quote": { route: "booking-request-respond", link: "respondUrl", placement: "required" },
   "school-attendee-confirmation": { route: "school-attendee-confirm", link: "confirmUrl", placement: "required" },

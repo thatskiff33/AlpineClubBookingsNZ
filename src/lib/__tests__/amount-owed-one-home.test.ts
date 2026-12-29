@@ -100,6 +100,7 @@ const ONE_READ_USERS = [
   "src/lib/split-guest-payment-link-notice.ts",
   "src/lib/payment-link-reissue.ts",
   "src/lib/payment-link-split-guest.ts",
+  "src/lib/payment-link-review-approved.ts",
   // #4944: the member dashboard's Payment Owed card.
   "src/lib/member-dashboard.ts",
   // ALP-1093: the pay step a repeated press of a create button goes on to.
@@ -166,7 +167,7 @@ const BARE_PRICE_QUOTED = /\bamountDueCents:\s*[^,;}]*[Ff]inalPriceCents\b/g;
 // A pay-link email send, and the `amountDueCents` property inside it, shorthand (`amountDueCents,`) included - a type position
 // (`amountDueCents: number`) and a read (`params.amountDueCents`) are not one.
 const QUOTING_SENDER =
-  /\bsend(?:BookingRequestApproved|SplitGuestPaymentLink)Email\(/;
+  /\bsend(?:BookingRequestApproved|SplitGuestPaymentLink|BookingReviewApprovedPaymentLink)Email\(/;
 const DUE_PROPERTY = /(?<![.\w])amountDueCents\b(?!\s*\??:\s*number\b)(?:\s*:\s*([^,;}]*))?/g;
 
 /**
@@ -210,6 +211,8 @@ const ALLOWED_COMPARISONS: Readonly<Record<string, readonly string[]>> = {
 const ALLOWED_DUE_PROPERTIES: Readonly<Record<string, readonly string[]>> = {
   "src/lib/booking-request.ts": ["amountDueCents: priceCents"],
   "src/lib/group-booking.ts": ["amountDueCents: priceCents"],
+  // ALP-1281: read under the lodge lock, where nothing owed means no link.
+  "src/lib/payment-link-review-approved.ts": ["amountDueCents: owed.dueCents"],
 };
 
 const matchesIn = (text: string) =>
@@ -439,11 +442,12 @@ describe("the amount an unpaid booking owes has one home (#3750)", () => {
     const callers = sourceFiles(path.join(REPO, "src")).filter(
       (file) => !file.startsWith("src/lib/email/") && QUOTING_SENDER.test(read(file)),
     );
-    // The five senders of a pay link.
+    // The six senders of a pay link.
     expect(callers.sort()).toEqual([
       "src/lib/booking-request.ts",
       "src/lib/group-booking.ts",
       "src/lib/payment-link-reissue.ts",
+      "src/lib/payment-link-review-approved.ts",
       "src/lib/payment-link-split-guest.ts",
       "src/lib/split-guest-payment-link-notice.ts",
     ]);

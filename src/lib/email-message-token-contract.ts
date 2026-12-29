@@ -143,6 +143,7 @@ export const OPTIONAL_TEMPLATE_TOKENS: Record<string, readonly string[]> = {
   "booking-request-declined": ["reasonNote"],
   "split-guest-portion-cancelled": ["bookingReferenceNote"],
   "booking-review-approved": ["adminNotesLine"],
+  "booking-review-approved-payment-link": ["adminNotesLine"],
   "booking-review-rejected": ["adminNotesLine"],
   "membership-payment-recorded": ["amountRecordedNote"],
 };

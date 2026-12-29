@@ -143,13 +143,42 @@ describe("bookingReviewNotice", () => {
   });
 
   it.each([
-    [{}, true],
-    [{ emailed: false }, false],
-    [{ noEmails: true }, false],
-  ])("warns that the booking holds no beds, and claims the email only when it was sent: %o", (over, told) => {
-    const notice = bookingReviewNotice({ ...review, ...over, bedsNotGivenBack: true });
-    expect(notice.tone).toBe("warning");
-    expect(notice.message).toContain("the lodge no longer has enough beds for it, so it holds none.");
-    expect(notice.message.includes("The approval email says they can pay")).toBe(told);
+    [{}, ""],
+    [{ approvalEmail: "sent" }, ""],
+    [{ approvalEmail: "not_sent" }, " The approval email could not be sent. Contact the member."],
+    [{ approvalEmail: "not_known_yet" }, " It is not known yet whether the approval email was sent. The audit log shows the answer once there is one. Check with the member that they got it."],
+    [{ emailed: false }, " The member was not emailed."],
+    [{ noEmails: true }, EMAILS_OFF],
+    [{ approvalEmail: "withheld" }, EMAILS_OFF],
+    [{ noEmails: true, approvalEmail: "not_sent" }, " The approval email could not be sent. Contact the member."],
+  ] as const)("warns that the booking holds no beds, and never quotes the email: %o", (over, ending) => {
+    const { tone, message } = bookingReviewNotice({ ...review, ...over, bedsNotGivenBack: true });
+    expect(tone).toBe("warning");
+    expect(message).toContain("the lodge no longer has enough beds for it, so it holds none.");
+    expect(message).not.toContain("The approval email says");
+    expect(message.endsWith(`the lodge can sleep everyone.${ending}`)).toBe(true);
+  });
+
+  it.each([
+    ["not_sent", "Booking approved, but the approval email could not be sent. Contact the member. If they still have to pay, tell them how."],
+    ["not_known_yet", "Booking approved, but it is not known yet whether the approval email was sent. The audit log shows the answer once there is one. Check with the member that they got it."],
+    ["contact_club", "Booking approved, but no payment link could be made. Contact the member to arrange payment."],
+  ] as const)("warns about an approval email that left the member without a way to pay: %s", (approvalEmail, message) => {
+    expect(bookingReviewNotice({ ...review, approvalEmail })).toEqual({ tone: "warning", message });
+  });
+
+  it.each(["sent", "superseded"] as const)("reports a plain approval when the email outcome is %s", (approvalEmail) => {
+    expect(bookingReviewNotice({ ...review, approvalEmail })).toEqual({ tone: "success", message: "Booking approved." });
+  });
+
+  it.each(["sent", "superseded", "not_sent", "not_known_yet", "contact_club"] as const)("believes the server, not the page, once emails were turned back on: %s", (approvalEmail) => {
+    expect(bookingReviewNotice({ ...review, noEmails: true, approvalEmail })).toEqual(bookingReviewNotice({ ...review, approvalEmail }));
+  });
+
+  it("says emails are off when the switch was turned on after the page loaded", () => {
+    expect(bookingReviewNotice({ ...review, approvalEmail: "withheld" })).toEqual({
+      tone: "success",
+      message: `Booking approved.${EMAILS_OFF}`,
+    });
   });
 });

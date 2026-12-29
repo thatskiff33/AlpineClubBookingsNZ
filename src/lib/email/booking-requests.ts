@@ -1,5 +1,6 @@
 import {
   bookingRequestApprovedTemplate,
+  bookingReviewApprovedPaymentLinkTemplate,
   bookingRequestDeclinedTemplate,
   bookingRequestPaymentExpiredTemplate,
   bookingRequestQuoteAcceptedTemplate,
@@ -13,12 +14,14 @@ import {
   composeOptionalEmailLine,
 } from "../email-message-notes";
 import { CLUB_NAME } from "@/config/club-identity";
+import { EMAIL_DEFAULT_LODGE_NAME } from "@/lib/email-message-settings";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { formatCents as formatMoneyCents } from "@/lib/utils";
 import { sendEmail, type EmailSendOutcome } from "./core";
 import { buildTokenLink } from "@/lib/email-token-links";
 import {
   classifyBookingOwnerContext,
+  bookingOwnerEmailContext,
   type BookingEmailSourceContext,
 } from "@/lib/booking-email-contract";
 import { renderEmailHtml } from "@/lib/email-theme";
@@ -65,6 +68,42 @@ export async function sendBookingRequestVerificationEmail(params: {
       checkIn: emailCalendarDay(params.checkIn),
       checkOut: emailCalendarDay(params.checkOut),
       guestCount: params.guestCount,
+      expiresAt: emailClubDateTime(params.expiresAt),
+    },
+  });
+}
+
+export async function sendBookingReviewApprovedPaymentLinkEmail(params: {
+  bookingId: string;
+  lodgeId: string;
+  email: string;
+  token: string;
+  firstName: string;
+  approvalNote: string;
+  adminNotes: string;
+  checkIn: Date;
+  checkOut: Date;
+  guestCount: number;
+  amountDueCents: number;
+  expiresAt: Date;
+}, format: ClubFormat): Promise<EmailSendOutcome> {
+  const payUrl = buildTokenLink("pay", params.token);
+  return sendEmail({
+    to: params.email,
+    lodgeId: params.lodgeId,
+    subject: `Your booking has been approved - ${EMAIL_DEFAULT_LODGE_NAME}`,
+    html: await renderEmailHtml(() => bookingReviewApprovedPaymentLinkTemplate({ ...params, payUrl }, format)),
+    bookingContext: bookingOwnerEmailContext(params.bookingId, null),
+    templateName: "booking-review-approved-payment-link",
+    templateData: {
+      firstName: params.firstName,
+      approvalNote: params.approvalNote,
+      adminNotesLine: composeOptionalEmailLine("Note from admin", params.adminNotes),
+      payUrl,
+      checkIn: emailCalendarDay(params.checkIn),
+      checkOut: emailCalendarDay(params.checkOut),
+      guestCount: params.guestCount,
+      amountDue: formatMoneyCents(params.amountDueCents, format),
       expiresAt: emailClubDateTime(params.expiresAt),
     },
   });

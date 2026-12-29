@@ -23,7 +23,7 @@ import { bindClubTime } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import logger from "@/lib/logger";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
-import { INVALID_LINK_MESSAGE, isPaidLikeStatus, loadPaymentLinkRecord, PaymentLinkError } from "@/lib/payment-link";
+import { INVALID_LINK_MESSAGE, isPaidLikeStatus, isPaymentLinkIssuedToOwner, loadPaymentLinkRecord, PaymentLinkError } from "@/lib/payment-link";
 import { bookingPaymentTaken } from "@/lib/payment-net-collected";
 import { cancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
 import { prisma } from "@/lib/prisma";
@@ -78,8 +78,9 @@ export interface PaymentLinkContext {
 /**
  * Build the public payment page context for a raw token. Resolves the booking's
  * narrative from its durable events so guests see the same wording as admins,
- * for every state — payable, expired-but-payable, paid, bumped, cancelled,
- * declined — never a generic error. Marks the link used (idempotently) once the
+ * bar the officer's review note (`isPaymentLinkIssuedToOwner`), for every state
+ * — payable, expired-but-payable, paid, bumped, cancelled, declined — never a
+ * generic error. Marks the link used (idempotently) once the
  * booking is paid/completed so it cannot be replayed.
  */
 export async function getPaymentLinkContext(
@@ -156,7 +157,8 @@ export async function getPaymentLinkContext(
       checkOut: facts.booking.checkOut,
       firstName: bookingOwner(booking).member.firstName,
       adminReviewStatus: facts.booking.adminReviewStatus,
-      adminReviewNotes: facts.booking.adminReviewNotes,
+      // ALP-1318: the officer's note is for the booking's owner.
+      adminReviewNotes: isPaymentLinkIssuedToOwner(link) ? facts.booking.adminReviewNotes : null,
       adminReviewReason: facts.booking.adminReviewReason,
     },
     events: facts.events.map(

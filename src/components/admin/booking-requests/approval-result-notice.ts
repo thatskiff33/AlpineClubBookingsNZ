@@ -1,3 +1,4 @@
+import type { ApprovalEmailAnswer } from "@/lib/booking-review-approved-answer";
 import type { ClubFormat } from "@/lib/club-format";
 import { formatStayDate, type ClubDateFormat } from "@/lib/club-time";
 import type { AdminBookingRequestApprovalAnswer } from "@/lib/connection-shapes/bookings-requests";
@@ -35,6 +36,10 @@ export interface ApprovalResultNotice {
  */
 export const STAYS_UNTIL_CLOSED = { duration: Infinity, closeButton: true };
 
+/** Ends the sentence "it is …" when the server answered before the email was done. */
+const EMAIL_NOT_KNOWN_YET =
+  "not known yet whether the approval email was sent. The audit log shows the answer once there is one. Check with the member that they got it.";
+
 /** What the officer is told once a booking's review is approved or rejected. */
 export function bookingReviewNotice(review: {
   decision: "APPROVED" | "REJECTED";
@@ -44,16 +49,29 @@ export function bookingReviewNotice(review: {
   noEmails: boolean;
   /** Approved, but the lodge no longer has enough beds for it (ALP-1255). */
   bedsNotGivenBack: boolean;
+  /** What became of the approval email; absent when the officer sent none. */
+  approvalEmail?: ApprovalEmailAnswer;
 }): ApprovalResultNotice {
-  const suppressed = suppressedEmailSentence(review);
+  // "No emails" may have changed since the officer's page loaded, so the server's answer wins.
+  const noEmails = review.approvalEmail ? review.approvalEmail === "withheld" : review.noEmails;
+  const suppressed = suppressedEmailSentence({ ...review, noEmails });
   if (review.decision === "APPROVED" && review.bedsNotGivenBack) {
-    const refused = suppressed
-      ? "Payment will be refused until it has beds."
-      : "The approval email says they can pay, but payment will be refused until it has beds.";
+    let email = suppressed;
+    if (!email && review.approvalEmail === "not_sent") email = " The approval email could not be sent. Contact the member.";
+    if (!email && review.approvalEmail === "not_known_yet") email = ` It is ${EMAIL_NOT_KNOWN_YET}`;
     return {
       tone: "warning",
-      message: `Booking approved, but the lodge no longer has enough beds for it, so it holds none. ${refused} Open the booking to cancel it, or hold capacity once beds are free. Overbook only if every other party on those nights has paid and the lodge can sleep everyone.${suppressed}`,
+      message: `Booking approved, but the lodge no longer has enough beds for it, so it holds none. Payment will be refused until it has beds. Open the booking to cancel it, or hold capacity once beds are free. Overbook only if every other party on those nights has paid and the lodge can sleep everyone.${email}`,
     };
+  }
+  if (!suppressed && review.approvalEmail === "not_sent") {
+    return { tone: "warning", message: "Booking approved, but the approval email could not be sent. Contact the member. If they still have to pay, tell them how." };
+  }
+  if (!suppressed && review.approvalEmail === "not_known_yet") {
+    return { tone: "warning", message: `Booking approved, but it is ${EMAIL_NOT_KNOWN_YET}` };
+  }
+  if (review.approvalEmail === "contact_club") {
+    return { tone: "warning", message: "Booking approved, but no payment link could be made. Contact the member to arrange payment." };
   }
   return {
     tone: "success",

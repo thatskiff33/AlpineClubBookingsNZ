@@ -10,12 +10,15 @@
  * the revocation helpers. The flows over it live beside it, one per
  * responsibility (#2956): `payment-link-context.ts` (what the public pay page
  * shows), `payment-link-intent.ts` (the Stripe intent a token may mint),
- * `payment-link-reissue.ts` (the expired-link "email me a fresh one" action)
- * and `payment-link-split-guest.ts` (the split non-member child's link). None
+ * `payment-link-reissue.ts` (the expired-link "email me a fresh one" action),
+ * `payment-link-split-guest.ts` (the split non-member child's link) and
+ * `payment-link-review-approved.ts` (the review-approval email's link). None
  * of those is imported here, so the family has no cycle.
  */
 import { BookingStatus, Prisma } from "@prisma/client";
 import { hashActionToken, isActionTokenFormat } from "@/lib/action-tokens";
+import { bookingOwnerEmail } from "@/lib/booking-owner";
+import { normalizeEmailAddress } from "@/lib/email-suppression";
 import { prisma } from "@/lib/prisma";
 import { isPaidLikeBookingStatus } from "@/lib/booking-status";
 import { netCollectedCaptureEvidenceSelect } from "@/lib/additional-ledger-gap";
@@ -75,6 +78,7 @@ export const NOT_PAYABLE_MESSAGE =
 
 type ResolvedPaymentLink = Prisma.PaymentLinkGetPayload<{
   include: {
+    bookingRequest: { select: { contactEmail: true } };
     booking: {
       include: {
         member: true;
@@ -82,7 +86,7 @@ type ResolvedPaymentLink = Prisma.PaymentLinkGetPayload<{
         organisation: { select: { name: true; email: true } };
         guests: true;
         payment: { include: { _count: typeof netCollectedCaptureEvidenceSelect._count } };
-        groupBookingJoin: { select: { id: true } };
+        groupBookingJoin: { select: { id: true; contactEmail: true } };
         lodge: { select: { name: true } };
       };
     };
@@ -106,6 +110,9 @@ export async function loadPaymentLinkRecord(token: string): Promise<ResolvedPaym
   const link = await prisma.paymentLink.findUnique({
     where: { tokenHash: hashActionToken(trimmed) },
     include: {
+      // ALP-1318: with the join's address below, who `isPaymentLinkIssuedToOwner`
+      // reads the link was issued to.
+      bookingRequest: { select: { contactEmail: true } },
       booking: {
         include: {
           member: true,
@@ -118,7 +125,7 @@ export async function loadPaymentLinkRecord(token: string): Promise<ResolvedPaym
           payment: { include: { _count: netCollectedCaptureEvidenceSelect._count } },
           // #1967: lets link flows tell a genuine split child (#738) apart
           // from a #796 group joiner (which always has a join row).
-          groupBookingJoin: { select: { id: true } },
+          groupBookingJoin: { select: { id: true, contactEmail: true } },
           // #2919: the public pay page names the lodge the booking is actually
           // at. Name only - never the door code or travel note, which this
           // token-authenticated public surface has no business carrying.
@@ -133,6 +140,21 @@ export async function loadPaymentLinkRecord(token: string): Promise<ResolvedPaym
   }
 
   return link;
+}
+
+/**
+ * Whether the link was issued to the booking's owner (ALP-1318), who alone reads
+ * the officer's review note on the payment-link page.
+ *
+ * The row keeps no recipient, so this compares the address the club dealt with,
+ * the booking request's or the group join's, with the owner's own. No for a
+ * split guest-share link, which has neither, and whenever it cannot be told.
+ */
+export function isPaymentLinkIssuedToOwner(link: ResolvedPaymentLink): boolean {
+  const issuedTo = link.bookingRequest?.contactEmail ?? link.booking.groupBookingJoin?.contactEmail;
+  const ownerEmail = bookingOwnerEmail(link.booking);
+  if (!issuedTo || !ownerEmail) return false;
+  return normalizeEmailAddress(issuedTo) === normalizeEmailAddress(ownerEmail);
 }
 
 // test seam

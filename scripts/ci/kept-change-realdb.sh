@@ -171,6 +171,8 @@ files=(
   src/lib/__tests__/subscription-flush-confirm-races.realdb.test.ts
   # ALP-1255: an approved, unpaid request booking keeps its beds and deadline through an edit, a review release and "Confirm pending guests now".
   src/lib/__tests__/request-booking-edit-keeps-beds.realdb.test.ts
+  # ALP-1281: a review approval's payment link is the booking's one live link, and its token is stored nowhere.
+  src/lib/__tests__/review-approved-payment-link.realdb.test.ts
   # ALP-1265: a notice opened or acknowledged twice at once, and each against the other, one held just before its write.
   src/lib/__tests__/notice-receipt-races.realdb.test.ts
   # ALP-1299: a settings row, or the default finance categories, added by two requests at once, one held just before its insert.

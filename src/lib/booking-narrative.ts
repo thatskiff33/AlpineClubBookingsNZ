@@ -1,7 +1,7 @@
 /**
  * One narrative resolver shared by the public payment-link page
  * (`/pay/[token]`) and the admin/member booking-history view so guests and
- * admins read identical wording (issue #740).
+ * admins read identical wording (#740), bar a review note a caller leaves out.
  *
  * Given a booking and its durable BookingEvents (plus, on the payment-link
  * page, the link's own expiry/used/revoked state), it returns a state and a

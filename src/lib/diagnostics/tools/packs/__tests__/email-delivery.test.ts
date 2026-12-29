@@ -181,6 +181,7 @@ describe("diagnostics.email_delivery_state (ALP-946)", () => {
     "booking-policy-exception-approved",
     "booking-policy-exception-refused",
     "booking-review-approved",
+    "booking-review-approved-payment-link",
     "booking-review-rejected",
     "booking-request-verification",
     "booking-request-approved",
