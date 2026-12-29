@@ -35,8 +35,8 @@ export function removedGuestsAuditField(removedGuests: string[]): { removedGuest
 /**
  * One offer pass's minimum-stay question. Each lodge's setting is read once, on
  * the pass's own connection, for the lodge being offered. Answers the basis to
- * stamp on the offer, or null when the nights left are too few to offer there. A
- * whole stay was checked when the member joined, and the accept checks it again.
+ * stamp on the offer, or null when the nights left are too few to offer there.
+ * Only a shortened stay is checked here. The accept checks every stay.
  */
 export function minimumStayForOfferPass(tx: Prisma.TransactionClient) {
   const settings = new Map<string, WaitlistMinimumStayBasis>();

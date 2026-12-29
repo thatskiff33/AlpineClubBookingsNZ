@@ -1794,7 +1794,7 @@ capacity or double-booking violation.
 - **Once a waiting member's first night has passed, the waitlist offers only the
   nights left** (ALP-1269, #4480, owner decisions of 28 and 29 Dec 2026). A
   night has passed when the club's own day is after it (`INV-DATE-002`), so at
-  11pm on the 2nd the night of the 2nd is still left. The place is kept:
+  11pm on the 2nd that night is still left. The place is kept:
   `createdAt` never moves (`INV-CAP-041`).
 - **One rule, one module**: `waitlist-nights-left.ts`. The offer pass, both
   accept paths and an officer's force-confirm all shorten through it, in their
@@ -1808,7 +1808,7 @@ capacity or double-booking violation.
 - **Never booked unseen.** If another night passes before the member accepts, or
   they name another check-in, or none for a shortened stay, nothing is booked:
   the offer and its deadline stay, and the answer is `OFFER_NIGHTS_CHANGED`
-  with the nights and price.
+  with the nights and price. The price accepted then stands.
 - A party with no adult and a price to pay parks in `AWAITING_REVIEW` when it
   accepts (`waitlistConfirmReviewPark`).
 - **What the member asked for is kept**: `waitlistRequestedCheckIn`, set at the
