@@ -646,6 +646,20 @@ describe("createXeroKeptLateCaptureInvoice", () => {
     expect(mocks.noteClose).toHaveBeenCalledWith(expect.objectContaining({ receiptInvoiceId: "inv_kept" }));
   });
 
+  it("keeps the payment repair visible when the refund note check also fails", async () => {
+    const paymentError = new Error("Payment refused");
+    mocks.createXeroPaymentForInvoice.mockRejectedValueOnce(paymentError);
+    mocks.noteClose.mockRejectedValueOnce(new Error("Note check failed"));
+    await createXeroKeptLateCaptureInvoice({ syncOperation: xeroClaim("op_kept") });
+    expect(mocks.completeXeroSyncOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "op_kept" }),
+      expect.objectContaining({
+        status: "PARTIAL", xeroObjectId: "inv_kept", lastErrorMessage: expect.stringMatching(/card payment.*refund note/),
+        responsePayload: expect.objectContaining({ paymentError }),
+      }),
+    );
+  });
+
   it("is PARTIAL when the payment fails", async () => {
     mocks.createXeroPaymentForInvoice.mockRejectedValueOnce(
       new Error("xero down"),
