@@ -183,8 +183,6 @@ describe("BookingApprovalsPanel action error attention (#2597)", () => {
 })
 
 describe("BookingApprovalsPanel when approval gives no beds back (ALP-1255)", () => {
-  const TOLD =
-    "Booking approved, but the lodge no longer has enough beds for it, so it holds none. The approval email says they can pay, but payment will be refused until it has beds. Open the booking to cancel it, or hold capacity once beds are free. Overbook only if every other party on those nights has paid and the lodge can sleep everyone."
   const NOT_TOLD =
     "Booking approved, but the lodge no longer has enough beds for it, so it holds none. Payment will be refused until it has beds. Open the booking to cancel it, or hold capacity once beds are free. Overbook only if every other party on those nights has paid and the lodge can sleep everyone."
 
@@ -210,7 +208,7 @@ describe("BookingApprovalsPanel when approval gives no beds back (ALP-1255)", ()
   })
 
   it.each([
-    ["the email was sent", "Approve and email member", false, TOLD],
+    ["the email was sent", "Approve and email member", false, NOT_TOLD],
     ["the officer chose not to email", "Approve without emailing", false, `${NOT_TOLD} The member was not emailed.`],
     [
       "the booking's emails are off",
@@ -233,6 +231,15 @@ describe("BookingApprovalsPanel when approval gives no beds back (ALP-1255)", ()
       "href",
       `/bookings/booking-1?returnTo=${encodeURIComponent(adminHref("booking-requests"))}`,
     )
+  })
+
+  it.each([
+    ["not_sent", "the approval email could not be sent"],
+    ["contact_club", "Contact the member to arrange payment"],
+  ])("warns officers about %s", async (approvalEmail, message) => {
+    stubReview({ approvalEmail })
+    await approve("Approve and email member")
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining(message), expect.anything()))
   })
 
   it("says only that it was approved when its beds are safe", async () => {

@@ -114,16 +114,18 @@ export function bookingReviewApprovedTemplate(
   checkOut: Date,
   adminNotes: string,
   bookingId: string,
+  approvalNote: string,
+  buttonLabel: string | null,
 ): string {
   return layout(`
     ${heading("Booking Approved")}
-    ${paragraph("Hi " + escapeHtml(firstName) + ", an admin has approved your booking. You can now complete payment to confirm it.")}
+    ${paragraph("Hi " + escapeHtml(firstName) + ", " + escapeHtml(approvalNote))}
     ${infoTable([
       { label: "Check-in", value: emailCalendarDay(checkIn) },
       { label: "Check-out", value: emailCalendarDay(checkOut) },
     ])}
     ${adminNotes ? alertBox("Note from admin: " + escapeHtml(adminNotes), "info") : ""}
-    ${button("Complete Payment", BASE_URL + "/bookings/" + bookingId)}
+    ${buttonLabel ? button(buttonLabel, BASE_URL + "/bookings/" + bookingId) : ""}
   `);
 }
 

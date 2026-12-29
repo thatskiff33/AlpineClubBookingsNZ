@@ -407,14 +407,39 @@ short-circuits as just-sent (the double-click guard); (c) an EXPIRED link is
 not active (matching #707's `expired_payable` re-issue convention), so a child
 whose dates moved out after its link lapsed gets a fresh link, while a child
 whose check-in day has already ended never gets one minted at all. Every mint
-site (cron, button, `/pay` re-issue) revokes-then-creates under the per-lodge
-advisory lock, so at most one live token can exist per booking. Conversely,
+site (cron, button, `/pay` re-issue, and the review approval below)
+revokes-then-creates under the per-lodge advisory lock, so at most one live
+token can exist per booking. Conversely,
 once a saved card appears (e.g. the member later pays the parent by card), the
 cron's auto-charge claim revokes the child's active links inside the claim
 transaction and the `/pay` intent path re-reads the link under the same lock —
 the tokenised link and the saved-card charge are never both live. The on-demand
 issue path refuses (`not_payable`) whenever a saved card exists for the same
 reason.
+
+A review approval's payment link (ALP-1281). Approving a booking whose owner
+cannot sign in, and who still has something to pay (`PENDING`, or owed as
+`isBookingOwnAmountOwed` reads it, `CONFIRMED` included), mints a fresh link after the
+approval commits and emails it (`payment-link-review-approved.ts`). The older
+link is revoked only by that mint. If the new link's email is not sent, the new
+link is revoked **by row id** and the officer is told to contact the member, or,
+if "No emails" held it back, that emails are off for the booking. The officer's
+request waits 10 seconds for the email; after that the answer is "not
+known yet", and the send, its audit row and any revoke still finish
+(`booking-review-approved-answer.ts`).
+Nothing sends that email, or the ordinary approval email, again later, though the confirm-pending job may send a
+split guest booking its own link. The older link is left alone when no email is
+wanted (the officer chose not to send one, or "No emails" is on), when the
+owner's address cannot receive mail, when the booking has been paid or cancelled
+meanwhile, when a `PENDING` booking has a saved card to charge or that charge is
+in flight, when the booking is paid by internet banking (the club's invoice asks
+for it), when a group's organiser pays for it, when the owner may sign in but the
+email goes to another address, and when no link can be made: the check-in day is over,
+an account-credit choice is unspent, the owner's sign-in state could not be
+read, or the address held for an owner who cannot sign in is not their current
+one (`isCurrentMemberAddress`: the inherited address while they inherit one).
+In that last group the ordinary approval email asks them to contact the
+club.
 
 Reachable composite states (#1967): the parent and child settle independently,
 so a child can be PAID while its parent is still unpaid (IB transfer never
@@ -5736,6 +5761,9 @@ later sweep -> kind this release does not know -> left in place
 
 A message whose retry belongs entirely to something else keeps no body
 (`NON_RETRYABLE_EMAIL_LOG_TEMPLATES`), so its `FAILED` row is never replayed.
+`booking-review-approved` keeps none either, though it holds no token and no
+other job sends it (ALP-1281): the officer is told at once and contacts the
+member, so a later replay could ask for money already paid.
 
 Five unmuteable admin alerts are retried by their owner when nobody received
 them (`isCallerRetriedAlertTemplate`): the settlement-figure alert and the

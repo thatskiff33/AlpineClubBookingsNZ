@@ -113,6 +113,49 @@ then Save or Cancel.
    member in the dialog. A rejection always sends the member the standard
    cancellation notice.
 
+   The approval email tells the member what to do next. A member who can sign in
+   gets a button to their booking, to save a payment method or pay. Someone with
+   no login, such as a person who booked through the public request form, gets a
+   payment link instead, unless they have nothing to do, for example because a
+   card is already saved or a group's organiser is paying. The link replaces any
+   earlier payment link, and works until the end of their check-in day. The same
+   goes for a confirmed booking that an edit sent to review while its price is
+   still owed.
+
+   Three cases get no card link:
+
+   - A booking paid by internet banking, such as a school's. The email asks them
+     to pay the club's invoice.
+   - A member who may be able to sign in, but at a different address from the one
+     the email goes to. It asks them to sign in, or to contact the club.
+   - A booking the lodge no longer has beds for. The email asks them not to pay
+     yet.
+
+   Three warnings mean the member still needs to hear from you:
+
+   - **The approval email could not be sent.** Contact the member. If they still
+     have to pay, tell them how: any payment link they had may have stopped
+     working.
+   - **No payment link could be made.** The email asked them to contact the club.
+     Arrange payment with them. This happens when the check-in day is over, when
+     they chose to use account credit that has not been used yet, when the app
+     could not check whether they can sign in, or when they use a parent's email
+     address and the parent's has since changed.
+   - **It is not known yet whether the approval email was sent.** The booking is
+     approved, but the mail server had not answered after 10 seconds. The app
+     keeps waiting for it, then writes the answer in the
+     [audit log](audit-log.md):
+
+     | The audit log says | What to do |
+     |---|---|
+     | Booking approval email sent | Nothing |
+     | Booking approval email sent, asking the member to contact the club about payment | Arrange payment with the member |
+     | Booking approval email withheld | Emails are off for this booking, so tell the member yourself |
+     | Booking approval email not sent | Contact the member, as for the first warning |
+     | Booking approval email not needed | Nothing: the booking was paid, cancelled or changed first |
+
+     If there is no answer there, ask the member whether they got the email.
+
    A warning that the lodge no longer has enough beds stays on screen until you
    close it. The booking is approved but holds no beds, so payment will be
    refused. Choose **Open booking** in the warning, then cancel it, or hold

@@ -19,6 +19,7 @@ import {
   buildStructuredAuditLogCreateArgs,
   type StructuredAuditEvent,
 } from "@/lib/audit";
+import { isPaidOrInvoicedSeasonRow } from "@/lib/member-season-subscription";
 import { prisma } from "@/lib/prisma";
 import { getDisplayedWaitlistPositions, type DisplayedWaitlistPosition } from "@/lib/waitlist-queue";
 import { getAuthSecret, requireAuthSecret } from "@/lib/runtime-config";
@@ -206,7 +207,7 @@ type LinkedGuestBookingSummary = ReturnType<
   typeof summarizeLinkedGuestBookings
 >;
 
-type SeasonalMembershipChangePreview = {
+export type SeasonalMembershipChangePreview = {
   memberId: string;
   seasonYear: number;
   generatedAt: string;
@@ -245,6 +246,7 @@ type SeasonalMembershipChangePreview = {
   currentSeasonSubscription: {
     seasonYear: number;
     status: SubscriptionStatus | "NO_RECORD";
+    alreadyBilled: boolean;
     hasInvoice: boolean;
     xeroInvoiceNumber: string | null;
     paidAt: string | null;
@@ -870,10 +872,8 @@ export async function getSeasonalMembershipChangePreview(params: {
     currentSeasonSubscription: {
       seasonYear: params.seasonYear,
       status: currentSubscription?.status ?? "NO_RECORD",
-      hasInvoice: Boolean(
-        currentSubscription?.xeroInvoiceId ||
-          currentSubscription?.xeroInvoiceNumber,
-      ),
+      alreadyBilled: currentSubscription ? isPaidOrInvoicedSeasonRow(currentSubscription) : false,
+      hasInvoice: Boolean(currentSubscription?.xeroInvoiceId || currentSubscription?.xeroInvoiceNumber),
       xeroInvoiceNumber: currentSubscription?.xeroInvoiceNumber ?? null,
       paidAt: currentSubscription?.paidAt?.toISOString() ?? null,
     },

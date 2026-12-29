@@ -23,6 +23,10 @@
  * ADDS the member's season row while the confirm is about to add it. The
  * confirm failed whole on the row's unique key (P2002).
  *
+ * The family group is ALP-1303: the same check links an invoice to a family
+ * member the charge does NOT cover, or an officer marks the family as already
+ * invoiced, after the confirm rebuilt its preview. The family was billed again.
+ *
  * It owns and cleans its `race-1253b-` rows on the guarded, disposable loopback
  * PostgreSQL (#1881) and restores the club singletons it changes. No case
  * reaches Xero: a confirm only queues the invoice.
@@ -69,9 +73,10 @@ async function deleteFixtures() {
   await prisma.hostingCoverageReevaluation.deleteMany({ where: { memberId: owned } });
   await prisma.memberSubscription.deleteMany({ where: { memberId: owned } });
   await prisma.seasonalMembershipAssignment.deleteMany({ where: { memberId: owned } });
-  await prisma.membershipAnnualFeeComponent.deleteMany({ where: { membershipAnnualFeeId: FEE_ID } });
-  await prisma.membershipAnnualFee.deleteMany({ where: { id: FEE_ID } });
-  await prisma.membershipType.deleteMany({ where: { id: TYPE_ID } });
+  await prisma.membershipAnnualFeeComponent.deleteMany({ where: { membershipAnnualFeeId: owned } });
+  await prisma.membershipAnnualFee.deleteMany({ where: { id: owned } });
+  await prisma.membershipType.deleteMany({ where: { id: owned } });
+  await prisma.familyGroup.deleteMany({ where: { id: owned } });
   await prisma.member.deleteMany({ where: { id: owned } });
 }
 
@@ -420,6 +425,122 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
 
       expect(outcome).toBe("saved");
       expect(await seasonRows()).toMatchObject([{ id, status: "PAID", manualPaymentNote: "Cash" }]);
+    });
+  });
+
+  describe("a family is found already invoiced after the confirm drew up its bill (ALP-1303)", () => {
+    const RELATIVE = `${PREFIX}relative`;
+    const RELATIVE_TYPE = `${PREFIX}relative-type`;
+    const FAMILY = `${PREFIX}family`;
+    const INVOICE = { status: "UNPAID", xeroInvoiceId: `${PREFIX}family-invoice`, xeroInvoiceNumber: "INV-1303" } as const;
+
+    /** The member is billed a family fee; their relative, on another membership type, is not in that charge. */
+    beforeEach(async () => {
+      await prisma.membershipAnnualFee.update({ where: { id: FEE_ID }, data: { billingBasis: "PER_FAMILY" }, select: { id: true } });
+      await prisma.member.create({
+        data: { id: RELATIVE, email: `${RELATIVE}@example.invalid`, passwordHash: "not-a-real-password", firstName: "Family", lastName: "Relative", ageTier: "ADULT" },
+        select: { id: true },
+      });
+      await prisma.membershipType.create({ data: { id: RELATIVE_TYPE, key: `${PREFIX}relative`, name: "Race 1303 Relative", subscriptionBehavior: "NOT_REQUIRED" } });
+      await prisma.seasonalMembershipAssignment.create({ data: { memberId: RELATIVE, seasonYear: SEASON_YEAR, membershipTypeId: RELATIVE_TYPE } });
+      await prisma.familyGroup.create({ data: { id: FAMILY, name: "Race 1303 family" } });
+      const { id: billingMembershipId } = await prisma.familyGroupMember.create({ data: { familyGroupId: FAMILY, memberId: MEMBER }, select: { id: true } });
+      await prisma.familyGroupMember.create({ data: { familyGroupId: FAMILY, memberId: RELATIVE } });
+      await prisma.familyGroup.update({ where: { id: FAMILY }, data: { billingMembershipId } });
+    });
+
+    const linkInvoice = () => prisma.memberSubscription.create({ data: { memberId: RELATIVE, seasonYear: SEASON_YEAR, ...INVOICE }, select: { id: true } });
+    const markFamily = () => prisma.familyGroupSeasonInvoiceMarker.create({ data: { familyGroupId: FAMILY, seasonYear: SEASON_YEAR, markedByMemberId: OFFICER } });
+    const beforeAddingRow = ({ text, values }: { text: string; values: readonly unknown[] }) =>
+      text.startsWith("INSERT") && text.includes('"MemberSubscription"') && values.includes(MEMBER);
+    const beforeCharge = ({ text }: { text: string }) => text.startsWith("INSERT") && text.includes('"MembershipSubscriptionCharge"');
+
+    /** Save `change` on another connection while the confirm, its preview already rebuilt, is held at `point`. */
+    async function whileHeld(point: Parameters<typeof gates.hold>[1], change: () => Promise<unknown>) {
+      const confirm = await preparedConfirm();
+      const held = gates.hold("before", point);
+      const outcome = settled(confirm());
+      await held.reached;
+      await change();
+      held.release();
+      return outcome;
+    }
+
+    const refreshed = () => billing.buildSubscriptionBillingPreview({
+      seasonYear: SEASON_YEAR, decisionDate: new Date("2026-07-01T00:00:00.000Z"), memberIds: [MEMBER], yearEndMonth: YEAR_END_MONTH,
+    });
+
+    it.each([
+      ["a relative the charge does not cover gains an invoice", linkInvoice],
+      ["an officer marks the family as already invoiced", markFamily],
+    ])("%s: the confirm bills nobody, and the refreshed bill leaves the family out", async (_what, change) => {
+      const outcome = await whileHeld(beforeAddingRow, change);
+
+      expect(outcome).toMatchObject({ name: "SubscriptionBillingError", message: "Billing preview changed; refresh and confirm the current preview." });
+      expect(await billed()).toEqual([{ seasonYear: SEASON_YEAR, charges: [] }]);
+      expect(await prisma.membershipSubscriptionCharge.count({ where: { recipientMemberId: owned } })).toBe(0);
+      expect(await refreshed()).toMatchObject({ entries: [], alreadyInvoicedFamilies: [{ familyGroupId: FAMILY }] });
+    });
+
+    it("the payment a closed charge rested on is recorded again: the confirm bills nobody, and the refreshed bill leaves the family out", async () => {
+      const paidThenReversed = await prisma.memberSubscription.create({ data: { memberId: RELATIVE, seasonYear: SEASON_YEAR, status: "NOT_INVOICED" }, select: { id: true } });
+      const day = new Date("2026-06-01T00:00:00.000Z");
+      await prisma.membershipSubscriptionCharge.create({
+        data: {
+          idempotencyKey: `${PREFIX}closed`, invoiceReference: `${PREFIX}closed`, seasonYear: SEASON_YEAR, source: "ANNUAL_BATCH", status: "NOT_REQUIRED",
+          membershipTypeId: TYPE_ID, membershipTypeKey: `${PREFIX}required`, membershipTypeName: "Race 1253 Required", billingBasis: "PER_FAMILY", prorationRule: "NONE", annualAmountCents: FEE_CENTS, chargedAmountCents: FEE_CENTS,
+          coveredMonths: 12, decisionDate: day, coverageStart: day, coverageEnd: day, familyGroupId: FAMILY, dueDays: 30,
+          recipientMemberId: RELATIVE, recipientName: "Family Relative", recipientEmail: `${RELATIVE}@example.invalid`,
+          coverage: { create: [{ subscriptionId: paidThenReversed.id, memberId: RELATIVE, memberName: "Family Relative", releasedAt: day, subscriptionStatusAtClose: "PAID" }] },
+        },
+      });
+
+      const outcome = await whileHeld(beforeAddingRow, () => prisma.memberSubscription.update({ where: { id: paidThenReversed.id }, data: { status: "PAID" }, select: { id: true } }));
+
+      expect(outcome).toMatchObject({ name: "SubscriptionBillingError", message: "Billing preview changed; refresh and confirm the current preview." });
+      expect(await billed()).toEqual([{ seasonYear: SEASON_YEAR, charges: [] }]);
+      expect(await refreshed()).toMatchObject({ entries: [] });
+    });
+
+    it("a relative billed on their own gains their own invoice: the family is still billed, once", async () => {
+      await prisma.membershipType.update({ where: { id: RELATIVE_TYPE }, data: { subscriptionBehavior: "REQUIRED" } });
+      await prisma.membershipAnnualFee.create({
+        data: {
+          id: `${PREFIX}relative-fee`, membershipTypeId: RELATIVE_TYPE, ageTier: null, amountCents: FEE_CENTS, billingBasis: "PER_MEMBER", prorationRule: "NONE",
+          effectiveFrom: new Date("2026-04-01T00:00:00.000Z"),
+        },
+      });
+
+      expect(await whileHeld(beforeAddingRow, linkInvoice)).toBe("saved");
+      expect(await billed()).toEqual(BILLED_ONCE);
+    });
+
+    it("a family on two family-billed types: one confirm still writes both charges", async () => {
+      await prisma.membershipType.update({ where: { id: RELATIVE_TYPE }, data: { subscriptionBehavior: "REQUIRED" } });
+      await prisma.membershipAnnualFee.create({
+        data: {
+          id: `${PREFIX}relative-fee`, membershipTypeId: RELATIVE_TYPE, ageTier: null, amountCents: FEE_CENTS, billingBasis: "PER_FAMILY", prorationRule: "NONE",
+          effectiveFrom: new Date("2026-04-01T00:00:00.000Z"),
+          components: { create: [{ label: "Subscription", amountCents: FEE_CENTS, prorate: false }] },
+        },
+      });
+      const preview = await billing.buildSubscriptionBillingPreview({
+        seasonYear: SEASON_YEAR, decisionDate: new Date("2026-07-01T00:00:00.000Z"), memberIds: [MEMBER, RELATIVE], yearEndMonth: YEAR_END_MONTH,
+      });
+      expect(preview.entries.map((entry) => entry.familyGroupId)).toEqual([FAMILY, FAMILY]);
+
+      const confirmed = await billing.confirmSubscriptionBillingPreview({
+        preview, expectedConfirmationToken: preview.confirmationToken, source: "ANNUAL_BATCH", confirmedByMemberId: OFFICER,
+      });
+
+      expect(confirmed.chargeIds).toHaveLength(2);
+    });
+
+    // What the second read does NOT close: it locks nothing, so an invoice saved
+    // after it is not seen, exactly as one saved just after the confirm is not.
+    it("the invoice is saved after the second read, as the charge is being added: the family is still billed", async () => {
+      expect(await whileHeld(beforeCharge, linkInvoice)).toBe("saved");
+      expect(await billed()).toEqual(BILLED_ONCE);
     });
   });
 });

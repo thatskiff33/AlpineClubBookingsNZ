@@ -94,6 +94,7 @@ const NAMED_TEMPLATES: ReadonlySet<string> = new Set<EmailAuditTemplateName>([
   "booking-policy-exception-approved",
   "booking-policy-exception-refused",
   "booking-review-approved",
+  "booking-review-approved-payment-link",
   "booking-review-rejected",
   "booking-request-verification",
   "booking-request-approved",
@@ -197,8 +198,8 @@ const PROVES_A_HAND_OVER: ReadonlySet<string> = new Set([
  * comes from `retry-selection.ts`.
  *
  * `failed_no_copy_to_resend` BESIDE `other_notice` NARROWS WHAT THE EMAIL WAS, and that
- * is accepted: wording is withheld from storage because it carried a code or a link, or
- * because its own feature owns the resend, so the operator could infer that much. It
+ * is accepted: wording is withheld from storage because it carried a code or a link,
+ * because its own feature owns the resend, or because a late copy could be wrong, so the operator could infer that much. It
  * cannot single out the declined-card notices the name is hidden for, because those keep
  * their wording.
  *
