@@ -1,7 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { lockNamedMember } from "@/lib/family-group-membership";
 import {
-  adoptedEmailInheritanceChoiceId,
   auditEmailInheritanceSourceChange,
   EMAIL_INHERITANCE_SUBJECT_SELECT,
   type EmailInheritanceReconcileOrigin,
@@ -35,18 +34,21 @@ export async function writeMemberWithSettledEmail<Written>(
   write: (settled: SettledEmail) => Promise<Written>,
 ): Promise<Written> {
   const { id, data } = member;
-  const read = () =>
-    tx.member.findUniqueOrThrow({ where: { id }, select: EMAIL_INHERITANCE_SUBJECT_SELECT });
+  const settle = async () => {
+    const stored = await tx.member.findUniqueOrThrow({ where: { id }, select: EMAIL_INHERITANCE_SUBJECT_SELECT });
+    const saving = { ...stored, ...data };
+    return { stored, saving, settled: settledEmailColumns(saving, await readChosenEmailSources(tx, [saving])) };
+  };
 
-  const stored = await read();
-  const chosenId = adoptedEmailInheritanceChoiceId({ ...stored, ...data });
-  if (chosenId && (stored.inheritEmailChoiceId !== chosenId || stored.inheritEmailFromId !== chosenId)) {
-    await lockNamedMember(tx, chosenId);
-  }
+  // Only somebody newly named: a hold on anybody else can refuse their removal for nothing.
+  const { stored, settled: expected } = await settle();
+  const newlyNamed = (["inheritEmailFromId", "inheritEmailChoiceId"] as const)
+    .map((column) => (expected[column] === stored[column] ? null : expected[column]))
+    .find(Boolean);
+  if (newlyNamed) await lockNamedMember(tx, newlyNamed);
   await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${id} FOR NO KEY UPDATE`;
 
-  const saving = { ...(await read()), ...data };
-  const settled = settledEmailColumns(saving, await readChosenEmailSources(tx, [saving]));
+  const { saving, settled } = await settle();
   const pointerMoves = settled.inheritEmailFromId !== saving.inheritEmailFromId;
   const written = await write({
     ...(pointerMoves ? { inheritEmailFromId: settled.inheritEmailFromId } : {}),

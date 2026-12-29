@@ -1289,6 +1289,18 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       moves: 1,
       against: Object.keys(AGAINST).filter((other) => other !== "an approved archive of the child"),
     },
+    // The usual state once the club has no address for the first parent: the child is off their email already, and the link
+    // names nobody new, so it must not hold that parent's row. A removal of them would be refused.
+    "a link to a second parent, the child already off the first one's email": {
+      prepare: async () => {
+        await noAddressLeft(PARENT);
+        await prisma.member.update({ where: { id: CHILD }, data: { inheritEmailFromId: null }, select: { id: true } });
+        return async () => expect(await secondParentWithNoChoice()).toBeLessThan(300);
+      },
+      leaves: [PARENT, ADULT],
+      choice: PARENT,
+      against: TAKES_THE_CHILDS_CHOICE,
+    },
     "an approved request for the child that gives them their own email": {
       prepare: async () => {
         await prisma.familyGroup.create({ data: { id: LATER_GROUP, name: "The other parent's" }, select: { id: true } });

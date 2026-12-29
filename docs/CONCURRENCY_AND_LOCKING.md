@@ -3034,7 +3034,10 @@ Counterpart analysis — no cycles are possible:
     above whenever the link moved the dependant's email. It holds rows in the
     unlink's order: whoever the write would newly name as the email contact
     (`lockNamedMember`), then the dependant `FOR NO KEY UPDATE`, then it reads
-    the dependant again and decides on that read.
+    the dependant again and decides on that read. It does not hold a contact it
+    does not newly name, such as a first parent with no address: that would turn
+    away the deletion of their account for nothing. While it holds one it does
+    name, their removal can be refused, as for an unlink.
   - Still open (ALP-1315), where PostgreSQL can end one side: an edit of a
     member's record that moves whose email they get still writes their row twice.
   - Also open (ALP-1308), by reading only: an approved child request for a dependant
@@ -3054,9 +3057,9 @@ Counterpart analysis — no cycles are possible:
     a `Member` row. So before their first `Member` write they take the row of
     every group the member is in with `lockFamilyGroupsOf`, `FOR NO KEY UPDATE`
     in the same order. `leaveEveryFamilyGroup` stays where it is: its full lock,
-    taken that early, would make that same link, holding a dependant's `Member`
-    row, wait on its `billingFamilyGroupId` check while the cancellation waits
-    for that row.
+    taken that early, would make a save that writes one `Member` row twice, as
+    that edit of a member's record does, wait on its `billingFamilyGroupId`
+    check while the cancellation waits for that row.
   - Every group, not only those billed to them, because the fee screen can bill
     one to them later. It takes `lockFamilyGroup` before it reads the
     membership, so it waits for the removal and then answers that the member
