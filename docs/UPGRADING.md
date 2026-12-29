@@ -4178,10 +4178,12 @@ did not exist in `v0.13.2`, so an install upgrading from it has none of those. I
 
 ### List organiser-paid joiners' refunded figures (#3653)
 
-Operators can list joiner payments whose refunded figure is not backed by a
-Stripe refund with `pnpm run payments:audit-organiser-child-refunds`; it is
-read-only. See
-[`MAINTENANCE.md`](MAINTENANCE.md#audit-organiser-settled-childrens-refunded-mirrors-3653).
+The read-only list of joiner payments whose refunded figure is not backed by a
+Stripe refund, `payments:audit-organiser-child-refunds`, has left `main` under
+the one-off retirement rule in [Principles](#principles) (#5425). It remains in
+the `v0.14.0` tag, with its instructions in that tag's `docs/MAINTENANCE.md`
+under "Audit organiser-settled children's refunded mirrors (#3653)"; it was not
+tested against any later schema.
 
 ### Settle refund credit notes closed with no payment (#3548)
 
@@ -4194,10 +4196,12 @@ settled this way. See
 
 ### Remove account-credit note links left on bookings a credit was applied to (#4712)
 
-A one-off repair, `pnpm run xero:applied-credit-account-note-link-repair`, lists
-the records the old behaviour left behind and, for the payments an operator has
-reviewed, removes them. See
-[`MAINTENANCE.md`](MAINTENANCE.md#retire-account-credit-note-links-written-on-bookings-a-credit-was-applied-to-4712).
+The one-off repair that listed the records the old behaviour left behind and
+removed the reviewed ones, `xero:applied-credit-account-note-link-repair`, has
+left `main` under the one-off retirement rule in [Principles](#principles)
+(#5425). It remains in the `v0.14.0` tag, with its instructions in that tag's
+`docs/MAINTENANCE.md` under "Retire account-credit note links written on bookings
+a credit was applied to (#4712)"; it was not tested against any later schema.
 
 ### Check guest-acceptance refund retries that gave up before this release (#4101)
 

@@ -1115,7 +1115,6 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-hardening` | Historical `XeroObjectLink` backfill, stale canonical-link cleanup, the emailed reconciliation report, repeated-failure alerting. Split into cohesive `xero-hardening-*` sub-modules (#1208 item 5, entry re-exports the public surface); see refactor item 5 for the module map. Cleanup and the report's drift classifications are source-aware for Stripe per-delta refund notes (#2901): see "Repairing Stripe refund-note links" under Flow 3. |
 | `xero-refund-note-link-repair` | Dry-run-first operator repair for Stripe per-delta `REFUND_CREDIT_NOTE` links damaged by the pre-#2901 cleanup loop: unconditionally deactivates local mirrors of notes VOIDED/DELETED in Xero, reactivates wrongly deactivated links (recorded-status only, never past the note-eligible cash — `resolveRefundNoteEligibleCash`, #2902/INV-PAY-050 less late captures Xero never received, #3635 — with notes resolved in Xero counted as coverage; landing short is applied honestly and the self-heal reissues the remainder), refuses payments with a still-executable credit-note operation (queued/running/awaiting-payment, failed-but-retryable, or a queued retry of one). No provider calls; `--apply` is bound to reviewed payment ids. CLI entry: `scripts/xero-refund-note-link-repair.ts`. Runbook: "Repairing Stripe refund-note links (#2901)" under Flow 3. |
 | `xero-deleted-payment-link-backfill` | `INV-INT-031`'s one-off backfill. Dry run (the default, changes no link) pages Xero's DELETED payments, or asks about each `--payment` id directly, and lists every active local payment link that points at one; `--apply` confirms each listed candidate again and retires through the inbound reconcile's own guarded write (`xero-inbound/deleted-payment-links.ts`). Read-only at Xero. CLI entry: `scripts/xero-deleted-payment-link-backfill.ts`. See "A payment deleted in Xero (#4531)" under Flow 2. |
-| `xero-applied-credit-account-note-link-repair` | #4712's one-off repair. Before #4712 the inbound credit-note reconcile's #1925 local provenance wrote an `ACCOUNT_CREDIT_NOTE` link on every payment of a booking an applied credit was spent on; that link blocked the booking's own cancellation note and counted the note as refunded on the payment. Dry run (the default) lists each active such link as stale (applied there by a slice or `BOOKING_APPLIED` row, raised for it by neither the outbox's account-credit create, `accountCreditNoteRaisedFor`, nor a cancellation credit), conflicting (both: the outbox may have completed the booking's own note with it) or unexplained; only stale links are ever retired. `--apply` is bound to reviewed payment ids and runs one payment at a time: classifies again, retires each stale link with a guarded write, audits it, recounts the payment's refunded total (#4095), and names the bookings whose missing cancellation note the booking repair then raises. No Xero calls. CLI entry: `scripts/xero-applied-credit-account-note-link-repair.ts`. Runbook: `docs/MAINTENANCE.md`. |
 | `xero-refund-note-status-recorder` | Read-only provider GETs that record each linked refund credit note's live Xero status onto ALL of its local links, active or not (`--record-statuses`; run automatically before `--apply`). Exists because inbound reconciliation structurally cannot stamp a status onto an inactive link, and the repair never reactivates an unknown-status note. |
 | `xero-refund-note-status` | The one home for "does this credit-note status still count as refund coverage?" (`VOIDED`/`DELETED` do not) and for reading a link's recorded status — shared by the inbound contribution math, `sumCoveredRefundCreditNoteCents`, cleanup, the drift report and the operator repair so no path can disagree (#2901). Also "does this create row count toward coverage?" (`countsTowardRefundNoteCoverage`, #4265): only its own note, never a refund request's. |
 | `xero-resolve-refund-note` | "Resolve by hand" on a FAILED payment refund-note create that names no note (#4421, `INV-INT-028`): which rows ask for the Xero note's number (`refundNoteResolveShape`, `resolveCreditNotePrompt`), the note's check (reusing `verifyHandMadeRefundNote`), the `lock(1)`-then-Payment-row claim that records it on the row and as the payment's link (`writeHandMadeRefundNoteLink`), refusing a retry that ran or a note any other create row or link records, and the withdrawal that retires both (alerting if it fails). It also carries the resolve route's refund-note half (`resolveRecordingRefundNote`, `withdrawRecordedNoteOrAlert`, `answerExistingResolveMark`), and `xero-operation-resolve-guards.ts` its other pre-mark checks and plain mark writes, so the route stays a thin handler. Its words live in `bank-refund-void-follow-up-copy.ts`; the operator reason bounds in `xero-operation-resolution.ts`. |
@@ -2199,9 +2198,8 @@ landing after a void put the refund back. Now:
   when it does not. Recording the amounts matters: an inbound reading of the same
   snapshot may have landed first, and an equal-stamped write that named only a
   status would null its figures. The other writers record no
-  reading and keep the stored stamp: the #4712 link repair only turns `active`
-  off, and the booking repair's link backfill and the outbox's "already linked"
-  completion write no status. A modification's account-credit note keeps its
+  reading and keep the stored stamp: the booking repair's link backfill and the
+  outbox's "already linked" completion write no status. A modification's account-credit note keeps its
   status-less link (out of scope);
 - the recount counts the note being synced from each payment's own rows as they
   stand now, its refund-note row and its account-credit row
@@ -3082,9 +3080,8 @@ repair recount the payments the note reaches after their commit
 repaired payment's booking), and report a recount that did not settle in their
 result. The Stripe repair needs it: card A, Stripe refunded $50, its $50 edit
 note on B's invoice, and A's $50 refund note switched back on, so A's links
-read $100, its cap keeps $50, and B now reads the $50 left over. The #4712
-account-note repair recounts the payment itself. Any recount of an anchor then
-recounts the payments its notes spill into. Writers that change an anchor
+read $100, its cap keeps $50, and B now reads the $50 left over. Any recount of
+an anchor then recounts the payments its notes spill into. Writers that change an anchor
 without a recount (a Stripe refund, a refund note recorded, a link backfill)
 leave those payments at their figure until the anchor's next recount, as they
 leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
@@ -3093,8 +3090,9 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
 
 - A cancellation's account-credit note with a stale link from before #4712 on
   a second payment (one it was spent on, not raised for) still counts on both,
-  as on main: it is not an edit's note. The #4712 repair
-  (`xero:applied-credit-account-note-link-repair`) retires that link.
+  as on main: it is not an edit's note. The one-off that retired such a link
+  served only the upgrade to `v0.14.0` and remains in that tag
+  ([`MAINTENANCE.md`](../MAINTENANCE.md#retire-account-credit-note-links-written-on-bookings-a-credit-was-applied-to-4712)).
 - **The anchor is decided outside any lock.** The writers that decide a
   bank-transfer recipient B under B's `Payment` row never lock the anchor A;
   the sync's recount decides A just after their commit. A cancellation of A

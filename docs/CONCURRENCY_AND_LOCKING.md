@@ -163,7 +163,6 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 
 **Xero refund-note links.**
 [Stripe repair (#2901)](#stripe-refund-note-link-repair-no-advisory-key-the-payment-row-first-2901-alp-923) ·
-[applied-credit repair (#4712)](#applied-credit-account-note-link-repair-lock-free-4712) ·
 [shared edit note recount (#5466)](#a-shared-edit-notes-recount-after-a-direct-row-changes-lock-free-5466) ·
 [heal (#4161)](#refund-note-link-heal-4161) ·
 [deleted payment (#4531)](#retiring-a-deleted-xero-payments-link-4531) ·
@@ -11256,28 +11255,6 @@ recount for each edit note of that payment's booking
 ([below](#a-shared-edit-notes-recount-after-a-direct-row-changes-lock-free-5466)):
 no lock, key or order is added, and the apply transaction is unchanged.
 
-## Applied-credit account-note link repair: lock-free (#4712)
-
-`applyStaleAppliedCreditAccountNoteLinkRepair`
-(`src/lib/xero-applied-credit-account-note-link-repair.ts`, operator CLI
-`scripts/xero-applied-credit-account-note-link-repair.ts`) retires a payment's
-stale `ACCOUNT_CREDIT_NOTE` link with an `updateMany` guarded on `active: true`,
-then recounts that one payment through `repairRefundedPaymentBusinessState`
-(`creditNoteId: null`, #4095). The link write touches no money column, booking
-status or pointer, so under `INV-LOCK-001` it joins no advisory cohort and takes
-no key (`INV-LOCK-002`, `INV-LOCK-003` unchanged); the recount's money write is
-that writer's own status-guarded claim, retried once. No provider call.
-
-- **Outbox enqueue.** Retiring a link only removes the "already linked" block on
-  the booking's cancellation note; an enqueue that read the link first still
-  refuses, and the runbook's `xero:booking-repair` step raises it afterwards.
-- **Inbound reconcile.** A sync of the same note that read the link before it
-  was retired upserts it active again and recounts the note in. The repair
-  re-reads its retired links after the recount and names any such payment as
-  needing a second run, never reporting it settled.
-- **Concurrent recount.** A recount that loses its claim twice is named, not
-  retried further.
-
 ## A shared edit note's recount after a direct row changes: lock-free (#5466)
 
 Since #5466 an edit's credit note that two payments reach counts on the payment
@@ -11329,8 +11306,7 @@ Who recounts what, after its own commit:
   return a recount that did not settle in their results; the Stripe
   refund-note link repair runs it too, after each payment's commit, for each
   edit note of that payment's booking (a refund note switched back on beside
-  an edit note moves what the card's cap leaves to spill). The #4712 repair
-  recounts the payment itself.
+  an edit note moves what the card's cap leaves to spill).
 - **Writers that change A without a recount** (a Stripe refund, a refund note
   recorded or its status written, a link backfill, the booking repair's link
   writes) leave B at its figure until A's next recount, as they leave A: the
@@ -12635,10 +12611,7 @@ Transaction boundaries, traced on `main` after #5231 and #5302 (#4279):
   #4279's adopting completion - lock the Payment row, then a
   `REFUND_CREDIT_NOTE` row. Neither writes, reserves or locks an
   `ACCOUNT_CREDIT_NOTE` row, including in `extraLinks` and a refused claim's
-  `recordLinks`, so their rows are disjoint from this one and there is no cycle;
-- the #4712 link repair turns `active` off with a guarded `updateMany` and no
-  other lock, then runs a recount with no note being synced, which reads no
-  current-note row.
+  `recordLinks`, so their rows are disjoint from this one and there is no cycle.
 
 `xero-account-credit-note-stale-live-status.realdb.test.ts` proves the $200 /
 $100 Internet Banking example both ways round (void then older AUTHORISED, and
