@@ -317,7 +317,13 @@ async function clean() {
     if (!prisma) return;
     await clean();
     if (clubSetting) await prisma.waitlistMinimumStayPolicy.create({ data: { scopeKey: "club-wide", basis: clubSetting.basis } });
-    for (const id of [LODGE_A, LODGE_B]) await setCapacity(id, 0);
+    // The suites after this one share the database, and some count every member or lodge in it.
+    const mine = { startsWith: PREFIX };
+    await prisma.auditLog.deleteMany({ where: { OR: [{ memberId: mine }, { subjectMemberId: mine }] } });
+    await prisma.season.deleteMany({ where: { lodgeId: mine } });
+    await prisma.lodgeSettings.deleteMany({ where: { lodgeId: mine } });
+    await prisma.lodge.deleteMany({ where: { id: mine } });
+    await prisma.member.deleteMany({ where: { id: mine } });
     await prisma.$disconnect();
   });
 
