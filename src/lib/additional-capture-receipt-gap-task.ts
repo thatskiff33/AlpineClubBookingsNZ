@@ -10,7 +10,7 @@
  * is refused only where nothing fits.
  *
  * A refusal here that an officer may answer by hand says how much of the payment
- * another writer already records ({@link alreadyRecordedNote}).
+ * other writers count for ({@link recordedElsewhereNote}).
  */
 import { clubFormatValues } from "@/lib/club-format-server";
 import { formatCents } from "@/lib/utils";
@@ -28,17 +28,19 @@ const GAP_TASK_NOT_THIS_CHANGE_TEXT =
 
 /**
  * For a refusal for want of the shortfall's invoice, whose words let an officer
- * record the payment by hand: what another writer (the primary's payment, a
- * paying invoice, the credit-release sweep) records of it, so nobody records
- * that part twice. Nothing where no other writer records any. `restCents` is
- * all this receipt could ever record.
+ * record the payment by hand: what other writers (the primary's payment, a
+ * paying invoice, the credit-release sweep) count for of it, so nobody records
+ * that part twice. A count is not proof it is in Xero: one may be the failed
+ * invoice this very refusal names, so the officer is told to look. Nothing where
+ * no other writer counts any. `restCents` is all this receipt could ever record.
  */
-export async function alreadyRecordedNote(alreadyRecordedCents: number, restCents: number): Promise<{ recordedNote?: string }> {
+export async function recordedElsewhereNote(alreadyRecordedCents: number, restCents: number): Promise<{ recordedNote?: string }> {
   if (alreadyRecordedCents <= 0) return {};
   const format = await clubFormatValues();
+  const counted = formatCents(alreadyRecordedCents, format);
   const rest = formatCents(restCents, format);
   return {
-    recordedNote: `${formatCents(alreadyRecordedCents, format)} of this payment is already recorded in Xero another way, or is set to be, so this is about the other ${rest} only: record no more than ${rest} by hand.`,
+    recordedNote: `The app leaves ${counted} of this payment to another Xero invoice, payment or operation, so this is about the other ${rest}. Before you record any of it by hand, look for that ${counted} in Xero: if it is there, or its own operation is still to run or be retried, record no more than ${rest}; if neither, record that ${counted} too.`,
   };
 }
 
@@ -57,6 +59,6 @@ export async function gapTaskRefusal(input: {
   const mayBill = await appMayStillBillShortfall(reviewOperationId);
   const held = mayBill && input.gapBillsChange;
   if (!held && !input.nothingFits) return null;
-  const details = { reviewOperationId, ...(await alreadyRecordedNote(input.alreadyRecordedCents, input.restCents)) };
+  const details = { reviewOperationId, ...(await recordedElsewhereNote(input.alreadyRecordedCents, input.restCents)) };
   return { text: held ? GAP_TASK_HELD_TEXT : mayBill ? GAP_TASK_NOT_THIS_CHANGE_TEXT : GAP_TASK_APP_SENDS_NOTHING_TEXT, details };
 }

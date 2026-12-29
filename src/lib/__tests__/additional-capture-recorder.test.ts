@@ -457,6 +457,18 @@ describe("readCaptureRecorder (B, C)", () => {
     await expect(read()).resolves.toMatchObject({ kind: "receipt", alreadyRecordedCents: 3_000 });
   });
 
+  it("counts what a gap invoice that failed and an officer resolved was to pay, so its receipt's refusal cannot call that part recorded (ALP-1257)", async () => {
+    const gap = { ...gapCovering(2_000), status: "FAILED", manuallyResolvedAt: new Date("2026-06-30T00:00:00.000Z") };
+    found.covering = gap;
+    const anchorIds = ["mod_change"];
+    mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds, gap: { operation: gap, link: null, anchorIds } });
+    await expect(read()).resolves.toMatchObject({
+      kind: "receipt",
+      alreadyRecordedCents: 2_000,
+      targets: [{ kind: "GAP_INVOICE", operation: { status: "FAILED" }, link: null }, { kind: "PRIMARY_INVOICE" }],
+    });
+  });
+
   it.each([false, true])("counts a gap anchored on this change only once (unpaid namer: %s)", async (unpaidNamer) => {
     const gap = gapCovering(3000);
     found.covering = gap;

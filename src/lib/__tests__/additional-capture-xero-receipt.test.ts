@@ -224,6 +224,9 @@ const gapInXero = (status = "SUCCEEDED", recordPayment = false) => ({
   link: { id: "link_gap", xeroObjectId: GAP, active: status === "SUCCEEDED" || status === "PARTIAL" },
   anchorIds: ["mod_change"],
 });
+/** What an officer reads where 20.00 of the 80.00 is another writer's, the failed invoice's own included. */
+const LEFT_TO_OTHERS =
+  "The app leaves $20.00 of this payment to another Xero invoice, payment or operation, so this is about the other $60.00. Before you record any of it by hand, look for that $20.00 in Xero: if it is there, or its own operation is still to run or be retried, record no more than $60.00; if neither, record that $20.00 too.";
 /** The recorder's answer where the gap invoice bills the capture's change (C). */
 const gapTarget = (status = "SUCCEEDED") => {
   const gap = gapInXero(status);
@@ -1159,7 +1162,7 @@ describe("recordAdditionalCaptureReceipt", () => {
     await run();
     expectRefused("gap-invoice-not-in-xero");
     expect(mocks.sendAdminXeroSyncErrorAlert.mock.calls[0]?.[0].errorMessage).toContain(
-      "$20.00 of this payment is already recorded in Xero another way, or is set to be, so this is about the other $60.00 only: record no more than $60.00 by hand.",
+      LEFT_TO_OTHERS,
     );
   });
 
@@ -1201,7 +1204,7 @@ describe("recordAdditionalCaptureReceipt", () => {
     const told = mocks.sendAdminXeroSyncErrorAlert.mock.calls[0]?.[0].errorMessage;
     expect(told).toContain("this payment is for a change in it");
     expect(told).toContain("This operation recorded nothing, even if part of the payment would fit an invoice in Xero now");
-    expect(told).not.toContain("already recorded in Xero another way");
+    expect(told).not.toContain("another Xero invoice, payment or operation");
     expect(told).toContain("Once a person has resolved that task, the app sends no invoice for it: retry this operation, and any part that fits is recorded");
   });
 
@@ -1248,7 +1251,7 @@ describe("recordAdditionalCaptureReceipt", () => {
       await run();
       expectRefused("gap-review-task");
       expect(mocks.sendAdminXeroSyncErrorAlert.mock.calls[0]?.[0].errorMessage).toContain(
-        "$20.00 of this payment is already recorded in Xero another way, or is set to be, so this is about the other $60.00 only: record no more than $60.00 by hand.",
+        LEFT_TO_OTHERS,
       );
     });
 
