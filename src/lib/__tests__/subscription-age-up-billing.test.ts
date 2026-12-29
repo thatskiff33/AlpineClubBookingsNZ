@@ -85,6 +85,10 @@ type Fee = { id: string; amountCents: number; billingBasis: "PER_MEMBER" | "PER_
 /** By tier; FLAT is the type's fee for every tier without its own. */
 let fees: Partial<Record<AgeTier | "FLAT", Fee>>;
 const tierOfFee = (id: string) => (id === "fee-FLAT" ? null : id.replace("fee-", "") as AgeTier);
+const feeRow = (tier: AgeTier | null) => {
+  const fee = (tier && fees[tier]) ?? fees.FLAT;
+  return fee ? { ...fee, ageTier: tierOfFee(fee.id) } : null;
+};
 /** A stored charge whose fee an officer has since deleted. */
 const DELETED_FEE = "fee-DELETED";
 
@@ -173,10 +177,7 @@ function planner(options: {
     scoped: options.scoped ?? false,
     xeroInvoicingOff: options.xeroInvoicingOff ?? false,
     ageTierSettings: async () => options.ageTierSettings ?? AGE_TIER_DEFAULTS,
-    feeFor: async (_typeId, tier) => {
-      const fee = (tier && fees[tier]) ?? fees.FLAT;
-      return (fee ? { ...fee, ageTier: tierOfFee(fee.id) } : null) as never;
-    },
+    feeFor: async (_typeId, tier) => feeRow(tier) as never,
     warn: (warning) => warnings.push(warning),
   });
   const plan = (members: Member[], entries: SubscriptionBillingPlanEntry[] = []) =>
@@ -192,7 +193,7 @@ beforeEach(() => {
   };
   stored = [];
   mocks.effectiveFee.mockImplementation(async ({ ageTier }: { ageTier: AgeTier | null }) =>
-    (ageTier ? fees[ageTier] ?? null : null));
+    feeRow(ageTier));
   mocks.mapping.mockResolvedValue({ code: "200", itemCode: "SUB", codeExplicitlyConfigured: true });
 });
 
@@ -797,6 +798,24 @@ describe("a later run recognises the part-season charge an earlier one raised (I
     expect(await laterWarnings(later)).toEqual([
       expect.stringContaining("their season subscription is already on an invoice this app cannot add to"),
     ]);
+  });
+
+  it("still warns of a flat charge from when the new age group had its own fee, though that has ended", async () => {
+    const { later } = await billed(assignedAfterBirthday());
+    stored[0]!.chargeCoverage[0]!.charge.membershipAnnualFeeId = "fee-FLAT";
+    const thatDay = feeRow("YOUTH");
+    fees = { FLAT: { id: "fee-FLAT", amountCents: 0, billingBasis: "NO_INVOICE" } };
+    mocks.effectiveFee.mockResolvedValue(thatDay);
+    expect(await laterWarnings(later)).toHaveLength(1);
+    expect(mocks.effectiveFee).toHaveBeenCalledWith({ membershipTypeId: FULL.id, ageTier: "YOUTH" }, day("2026-09-03"), expect.anything());
+  });
+
+  it("knows a flat charge dated before the club set up its fees", async () => {
+    fees = { FLAT: { id: "fee-FLAT", amountCents: 6_000, billingBasis: "PER_MEMBER" } };
+    const { later } = await billed(assignedAfterBirthday());
+    stored[0]!.chargeCoverage[0]!.charge.membershipAnnualFeeId = "fee-FLAT";
+    mocks.effectiveFee.mockResolvedValue(null);
+    expect(await laterWarnings(later)).toEqual([]);
   });
 
   it("still warns when neither the charge's fee nor the new age group's exists any more", async () => {

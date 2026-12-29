@@ -212,6 +212,18 @@ function lazyClubZone(db: Db): () => ReturnType<typeof readClubTimeZoneThrough> 
   return () => (zone ??= readClubTimeZoneThrough(db));
 }
 
+/** The fee in force on a day, read through the caller's client once per type, tier and day. */
+function memoisedFeeOn(db: Db) {
+  const feeAtDate = new Map<string, Promise<AnnualFee | null>>();
+  return (membershipTypeId: string, ageTier: AgeTier | null, on: Date) => {
+    const key = `${membershipTypeId}:${ageTier ?? "FLAT"}:${formatDateOnly(on)}`;
+    if (!feeAtDate.has(key)) {
+      feeAtDate.set(key, getEffectiveMembershipAnnualFee({ membershipTypeId, ageTier }, on, db));
+    }
+    return feeAtDate.get(key)!;
+  };
+}
+
 /**
  * The day a member exempt at the season's start joined, for their part-season
  * charge, and whether anything places them in the season (`inSeason`; when
@@ -265,6 +277,7 @@ export function createAgeUpPlanner(input: {
 
   const { eventFor, moveIntoOwing } = ageUpPricing(input, asOf);
   const clubZone = lazyClubZone(input.db);
+  const feeOn = memoisedFeeOn(input.db);
 
   const warnShared = (member: AgeUpPlanMember, type: MembershipTypeRef | null, event: AgeUpEvent, why: string) => {
     handled.add(member.id);
@@ -315,13 +328,12 @@ export function createAgeUpPlanner(input: {
     return { move: await moveIntoOwing(member, type, join.joinedDate, on), inSeason: join.inSeason };
   };
 
-  const feeAtDate = new Map<string, Promise<AnnualFee | null>>();
-  const feeOn = (membershipTypeId: string, ageTier: AgeTier | null, on: Date) => {
-    const key = `${membershipTypeId}:${ageTier ?? "FLAT"}:${formatDateOnly(on)}`;
-    if (!feeAtDate.has(key)) {
-      feeAtDate.set(key, getEffectiveMembershipAnnualFee({ membershipTypeId, ageTier }, on, input.db));
-    }
-    return feeAtDate.get(key)!;
+  // The move as at the day a charge was decided, with the new tier's fee that
+  // day: a fee that has ended since still says what the charge was not. Today's
+  // stands in where the fees were set up later.
+  const moveOnDay = async (member: AgeUpPlanMember, type: MembershipTypeRef, on: typeof asOf) => {
+    const { move } = await partSeasonMove(member, type, on);
+    return move && { ...move, toFee: (await feeOn(type.id, move.feeTier, dateOnlyInstantOf(on))) ?? move.toFee };
   };
 
   return {
@@ -445,7 +457,7 @@ export function createAgeUpPlanner(input: {
           const decidedOn = seasonCharge && calendarDateOfDateOnlyInstant(seasonCharge.decisionDate);
           const partSeasonCovers = seasonCharge !== null && decidedOn !== null && (
             compareCalendarDates(decidedOn, event.ageUpDate) === 0 ||
-            isOwnPartSeasonCharge(seasonCharge, pricedTier, type.id, (await partSeasonMove(member, type, decidedOn)).move));
+            isOwnPartSeasonCharge(seasonCharge, pricedTier, type.id, await moveOnDay(member, type, decidedOn)));
           if (!partSeasonCovers) {
             warnShared(member, type, event, "their season subscription is already on an invoice this app cannot add to");
           }

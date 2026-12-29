@@ -79,7 +79,7 @@ export function ageUpPricing(
  * (ALP-1344). The day alone does not say so. An approval makes a member's first
  * season record and bills on that same day, so a family's charge, a whole
  * season's or another tier's can carry it, and none of them settles the age-up.
- * A flat fee says so only while the new tier has no fee of its own.
+ * A flat fee says so only when the new tier had no fee of its own (`toFee`).
  */
 export function isOwnPartSeasonCharge(
   charge: Pick<MembershipSubscriptionCharge, "billingBasis" | "prorationRule" | "membershipTypeId" | "decisionDate"> & {
