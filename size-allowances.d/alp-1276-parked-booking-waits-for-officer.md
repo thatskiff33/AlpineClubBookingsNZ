@@ -15,6 +15,17 @@ lines: 603
 reason: the refusal before the card payment is retired. The part that asks
   Stripe is already a function of its own.
 
+file: src/app/api/bookings/[id]/confirm-payment/route.ts
+lines: 327
+reason: one condition on the refusal this route already makes, so a payment
+  taken on a parked booking is recorded. Which statuses count is asked of
+  `payment-settleable-statuses.ts`.
+
+file: src/lib/booking-guest-removal-service.ts
+lines: 1206
+reason: one call to the bed check, at the only point where the removal knows it
+  will park the booking. The check itself lives in `booking-modify-hold.ts`.
+
 file: src/lib/cron-confirm-pending.ts
 lines: 1859
 reason: one skip arm on the read the job already makes under the lock, written
@@ -40,6 +51,11 @@ function: src/app/api/payments/switch-to-internet-banking/route.ts#POST
 lines: 486
 reason: the refusal before the card payment is retired. The part that asks
   Stripe is already a function of its own.
+
+function: src/lib/booking-guest-removal-service.ts#removeBookingGuestInTransaction
+lines: 802
+reason: one call to the bed check, at the only point where the removal knows it
+  will park the booking. The check itself lives in `booking-modify-hold.ts`.
 
 function: src/lib/cron-confirm-pending.ts#resolveHoldWindowUnderLock
 lines: 527

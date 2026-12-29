@@ -126,8 +126,8 @@ describe("no guest-authorisation gate keys on the raw role any more", () => {
     );
     expect(source).toContain("if (!guestAuthorizationIsAdmin) {");
     // The adult-supervision review on the MODIFICATION path takes the same
-    // answer: `resolveModifyReviewUpdate` is private to the planner, so the
-    // wiring is pinned here rather than behaviourally.
+    // answer: the planner calls `resolveModifyReviewUpdate` deep inside its plan,
+    // so the wiring is pinned here rather than behaviourally.
     expect(source).toMatch(
       /resolveModifyReviewUpdate\(\{[\s\S]{0,600}?role: guestAuthorizationRole,/,
     );

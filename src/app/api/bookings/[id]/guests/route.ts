@@ -117,8 +117,7 @@ import {
 } from "@/lib/subscription-lockout-enforcement";
 import { requiresAdultSupervisionReview } from "@/lib/booking-review";
 // Imported directly, not through the barrel: route tests mock the barrel whole.
-import { resolveModifyReviewUpdate } from "@/lib/booking-modify-plan";
-import { BookingModifyReviewJustificationRequiredError } from "@/lib/booking-modify-validation";
+import { resolveGuestAddReviewFields } from "@/lib/booking-modify-review";
 import {
   activeLifecycleEditRefusal,
   getBookingEditPolicy,
@@ -170,10 +169,6 @@ import {
   TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
   transactionContendedResponse,
 } from "@/lib/transaction-contended-response";
-
-/** ALP-1276 (`INV-MOD-013`): a member's add that needs an officer's review goes through Edit Booking. */
-const GUEST_ADD_NEEDS_REVIEW_REASON_MESSAGE =
-  "With these guests added, the booking would have no adult who has agreed to come, so an officer needs to look at it. Open Edit Booking, add the guests there and say why. Nothing was changed.";
 
 export async function POST(
   request: NextRequest,
@@ -604,25 +599,13 @@ export async function POST(
           consentStatus: guestConsentStatus(guest),
         })),
       ]);
-      // The full edit's own answer (`INV-MOD-013`), decided before anything is
-      // written: an add trips the rule when the only adult has not agreed yet.
-      let reviewUpdate: ReturnType<typeof resolveModifyReviewUpdate>;
-      try {
-        reviewUpdate = resolveModifyReviewUpdate({
-          booking,
-          role: actorRole,
-          actorId: session.user.id,
-          nowFlagged: requiresAdminReview,
-          memberReviewJustification: undefined,
-        });
-      } catch (err) {
-        // A member's written reason is what opens the review, and this route
-        // has no field for one. Edit Booking does.
-        if (err instanceof BookingModifyReviewJustificationRequiredError) {
-          throw new ApiError(GUEST_ADD_NEEDS_REVIEW_REASON_MESSAGE, 400);
-        }
-        throw err;
-      }
+      // The full edit's own answer (`INV-MOD-013`), decided before anything is written.
+      const reviewFields = resolveGuestAddReviewFields({
+        booking,
+        role: actorRole,
+        actorId: session.user.id,
+        nowFlagged: requiresAdminReview,
+      });
 
       const groupDiscountSetting = await tx.groupDiscountSetting.findUnique({
         where: { id: "default" },
@@ -966,12 +949,11 @@ export async function POST(
       // one payment write itself (no fee: an add charges none); 409 if the link moved.
       const settledAgainstPrimaryInvoice = await writeEditOnPayment(tx, { payment: booking.payment, changeFeeCents: 0, settledAgainstCombinedInvoice: paidByOrganiserInternetBanking(booking) });
 
-      // `reviewUpdate` is written IN PLACE: the booking keeps its status. Adding
-      // an adult clears the review; an officer's own add that newly trips the
-      // rule is recorded approved; a review already recorded is kept. Nothing
-      // here parks: a member's add that newly trips the rule was refused above,
-      // and the edit door refuses AWAITING_REVIEW, so the only release from
-      // review is the officer review route (#3500, `INV-MOD-013`).
+      // `reviewFields` is written IN PLACE: the booking keeps its status, whether
+      // an added adult clears the review or an officer's add is recorded
+      // approved. A member's add that newly trips the rule was refused above, and
+      // the edit door refuses AWAITING_REVIEW, so the only release from review is
+      // the officer review route (#3500, `INV-MOD-013`).
 
       const updatedBooking = await tx.booking.update({
         where: { id: bookingId },
@@ -983,13 +965,7 @@ export async function POST(
           hasNonMembers,
           nonMemberHoldUntil,
           status: holdAdjustedStatus,
-          requiresAdminReview: reviewUpdate.requiresAdminReview,
-          adminReviewReason: reviewUpdate.adminReviewReason,
-          memberReviewJustification: reviewUpdate.memberReviewJustification,
-          adminReviewStatus: reviewUpdate.adminReviewStatus,
-          adminReviewNotes: reviewUpdate.adminReviewNotes,
-          adminReviewedById: reviewUpdate.adminReviewedById,
-          adminReviewedAt: reviewUpdate.adminReviewedAt,
+          ...reviewFields,
         },
         include: { guests: true, payment: true },
       });

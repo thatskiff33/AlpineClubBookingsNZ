@@ -3,8 +3,8 @@
   removing the only adult, it could become **Payment Pending** instead of
   waiting. That happened when the non-member hold was off, or check-in was
   inside the hold days. The booking gave up its beds and could be paid for
-  before anyone had looked at it. It now stays **Awaiting Review** and keeps its
-  beds until an officer decides.
+  before anyone had looked at it. It now stays **Awaiting Review** and holds beds
+  for whoever is left until an officer decides.
 
   Until then no new payment can start, by card, saved card, payment link,
   internet banking or a group organiser's payment. The booking page says it is
@@ -12,9 +12,20 @@
   member who tries to pay from a page they already had open is told: "An officer
   needs to look at this booking before it can be paid. No money was taken." A
   card payment the member had already opened can still go through at the same
-  price. The booking then becomes **Paid**, keeps its beds, and stays on the
+  price, including when account credit pays part of it. The booking then becomes **Paid**, keeps its beds, and stays on the
   Approvals tab. If the change altered the price, that payment is cancelled, or
   refunded if it had already gone through.
+
+  Three related changes:
+
+  - Taking the only adult off a booking that holds no beds yet is refused when
+    the lodge has no room for whoever is left. An officer can still do it.
+  - Adding a child when the only adult has not agreed to come yet could leave a
+    booking that needed a review no officer could see. Edit Booking still accepts
+    the change and asks the member why. The older way of adding guests, which has
+    no screen, now refuses and points there.
+  - When an organiser pays for a group, a joiner whose own review is still open
+    is no longer emailed to pay. They are asked once an officer approves.
 
   Bookings changed before this release are not put right by themselves. They
   can no longer be paid until an officer decides them. How to find them is in

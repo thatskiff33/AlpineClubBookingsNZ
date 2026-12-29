@@ -7730,7 +7730,14 @@ PAYMENT_PENDING takes no lock, so its status-guarded write carries the same rule
 (`openReviewDoesNotBlockNewPaymentFilter`). The capture does not refuse: its
 status-guarded claim also accepts `AWAITING_REVIEW` for a card payment, and
 leaves both review fields alone. The two orders end the same: `PAID`, beds held,
-review open. Raced both ways in `parked-review-edit.realdb.test.ts`.
+review open. Raced both ways in `parked-review-edit.realdb.test.ts`, with and
+without account credit: the edit reads the parked booking's credit under the
+locks it already holds and never gives any back, so a card payment open at price
+less credit is not queued for cancelling as stale.
+
+A guest removal that parks a booking holding no beds takes them, so
+`assertBedsForReviewPark` checks the lodge has room under the lodge lock the
+removal already holds. A booking that holds its beds is not asked.
 
 A decline commits `REJECTED` in one transaction and cancels in the next. A card
 capture that lands between them on a parked booking reads `REJECTED` under the

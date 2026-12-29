@@ -684,27 +684,28 @@ byte-for-byte unchanged. The clamp is idempotent under transaction re-drive.
 Because the clamp only fires in PENDING/PAYMENT_PENDING, a modification parked to
 AWAITING_REVIEW does NOT refund credit or auto-$0-pay before an admin approves it
 (F4, #1887), matching booking-create's under-review block on the zero-dollar
-path; the release-from-review transition lands PAYMENT_PENDING, at which point the
-clamp runs. One exception: a booking parked as an unpaid approved request
-(`wasParkedAsUnpaidApprovedRequest`) is released to PENDING, keeping its beds
+path; its credit is only read, to tell what it owes. The release lands
+PAYMENT_PENDING, where the clamp runs. One exception: a booking parked as an
+unpaid approved request (`wasParkedAsUnpaidApprovedRequest`) is released to PENDING, keeping its beds
 and payment deadline, if under the lodge lock its party still fits its own
 nights, itself left out of the count, or carries an overbooking stamp
 (`requestBedsAtRelease`). Otherwise the lodge lacks those beds: it lands
 PAYMENT_PENDING, and the reply and audit entry say so unless an admin capacity
 hold keeps them (`INV-MOD-018`; owner decision 28 Dec 2026, [recorded on #4480](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8147652151)).
 That release has ONE writer, the officer review route. Every edit
-door refuses AWAITING_REVIEW; a linked guest's self-removal does reach a parked
-booking but cannot clear its review, because a no-adult park is all-minor (any
-survivor stays flagged) and a request hold is refused first as quote-priced.
-#3500 deleted the four unreachable `releaseFromReview` arms that said otherwise.
+door refuses AWAITING_REVIEW; a linked guest's self-removal reaches a parked
+booking but cannot clear its review: a no-adult park is all-minor and a request
+hold is refused first as quote-priced.
 A flagged PAID/CONFIRMED booking clears its review in place and keeps its
 status. Pin: `awaiting-review-release-one-writer.test.ts`.
+A park takes beds, so a removal parking a booking that holds none needs room
+(`assertBedsForReviewPark`). A guest add never parks: a member whose add trips
+the rule is sent to Edit Booking (`resolveGuestAddReviewFields`).
 While the review is open an unpaid booking takes no new payment
 (`openReviewBlocksNewPayment`; unpaid CONFIRMED is outside it, #1100). A card
-payment already taken is different: it settles the parked booking to PAID, beds
-kept, and leaves the review for the officer. Not once the officer has declined
-the parked booking: the capture is refused and goes back when the cancel commits
-(`settleableStatusesFor`). One an edit's new price superseded goes back too
+payment already taken settles the parked booking to PAID, beds kept, review left
+for the officer. Once declined, the capture is refused and goes back when the
+cancel commits (`settleableStatusesFor`). One an edit's new price superseded goes back too
 (`INV-PAY-138`). Pin: `parked-review-edit.realdb.test.ts`.
 
 ## INV-MOD-014

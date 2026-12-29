@@ -123,6 +123,11 @@ then Save or Cancel.
      paid if the lodge still has the beds.
    - `PAID` or `CONFIRMED`: approving it keeps that status. Approving a `PAID`
      one asks the member for nothing more.
+
+   A few older bookings need a review but are missing from this tab, because
+   an earlier version did not record that anyone was waiting to decide. To find
+   and fix them, see
+   [Troubleshooting](#troubleshooting).
 4. Click **Approve** or **Reject and cancel**. Choose whether to email the
    member in the dialog. A rejection always sends the member the standard
    cancellation notice.
@@ -982,6 +987,8 @@ cannot, so that is an ordinary bit of tidying rather than something to report.
 | **Approve and apply** says the request is still pending | The booking changed since the member asked, the season for those nights is switched off, a guest has no nightly rate, a guest cannot be booked, the dates of an unpaid invoiced booking would move into a Xero-locked period, or the lodge was full | Nothing was changed. Read the reason on the card: confirm the overbooking, switch the season back on, set the missing rate, or reject the request with a note |
 | A new public request is not on the Approvals tab | Public requests live only on the Public Requests tab | Switch to **Public Requests** and check the **Queue** filter |
 | A member says they cannot pay, and the booking page says an admin must approve first | The booking is waiting on the Approvals tab. No payment can start until it is decided | Open **Approvals**, **Pending**, and decide it. If the card's status is `PAYMENT_PENDING` or `PENDING` it usually holds no beds, so decide it soon |
+| A booking needs a review, but it is not on the Approvals tab. Its page says **Admin review required.** and the member cannot pay | An earlier version did not record that anyone was waiting to decide. To find these, open **Bookings**, set **Changes** to **Requires review**, and open each unpaid booking. **Awaiting admin review.** or **Approved by admin.** means it is fine | Check it as you would any review. If you are happy with it, open **Edit Booking** and save a small change, such as correcting a guest's name. That approves it in your name, and the member can then pay. If not, cancel it |
+| A member cannot take a guest off, and is told **Not enough beds available for these changes** | With that guest gone the booking needs a review, which holds its beds, and the lodge is full. Nothing was changed | An officer can take the guest off, which counts as approval, or free some beds first |
 | Approve fails with a capacity message | The lodge is full for one or more nights | The dialog lists the full dates; free capacity or adjust the request |
 | Approving a policy exception says the request "stays pending" | The lodge filled up between the member asking and you deciding | Nothing was created. The queue has already refreshed, so approve it again once beds free up, or refuse it with a reason |
 | Approving a policy exception asks you where a refund should go | The change reduces the price of a booking that is already paid, so the money has to go somewhere | Pick **Refund to the card** or **Account credit** on the decision form, then approve again |
