@@ -718,7 +718,7 @@ describe("allocateAppliedCreditForBooking (#1620 handler retry idempotency)", ()
       expect(error).toMatchObject({ waitCode, fenceStatus: operatorRetry ? status : null });
       expect(needsOperatorXeroRetry(error as XeroAppliedCreditOperationBusyError)).toBe(operatorRetry);
       if (status === "FAILED") {
-        expect((error as Error).message).toMatch(/Retry the admin grant credit note/);
+        expect((error as Error).message).toMatch(/admin grant credit note.*give its credit note number; if it is not, press Retry/);
       }
       expect(xeroClient.getAuthenticatedXeroClient).not.toHaveBeenCalled();
       expect(allocateCreditNoteToInvoice).not.toHaveBeenCalled();

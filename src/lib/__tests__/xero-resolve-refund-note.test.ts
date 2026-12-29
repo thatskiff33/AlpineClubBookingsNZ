@@ -176,6 +176,7 @@ const { verifyHandMadeRefundNote: realVerify } = (await vi.importActual("@/lib/b
 
 import { POST as resolveOperation } from "@/app/api/admin/xero/operations/[id]/resolve/route";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
+import { MEMBER_INVOICE_RESOLVE_REFUSAL } from "@/lib/xero-unanswered-exit";
 import { refundNoteResolveShape, resolveCreditNotePrompt, type RefundNoteResolveRow } from "@/lib/xero-resolve-refund-note";
 import {
   RESOLVE_NOTE_AMOUNT_UNREADABLE_MESSAGE,
@@ -289,6 +290,8 @@ beforeEach(() => {
   });
 });
 
+type PromptRow = Parameters<typeof resolveCreditNotePrompt>[0];
+
 describe("which rows 'Resolve by hand' asks a note number of (#4421)", () => {
   const shape = (overrides: Partial<Row>) => refundNoteResolveShape(refundNoteRow(overrides) as unknown as RefundNoteResolveRow);
 
@@ -298,9 +301,10 @@ describe("which rows 'Resolve by hand' asks a note number of (#4421)", () => {
     expect(shape({ queueType: null, requestPayload: { allocation: { invoiceId: "inv_1", amount: 150 }, creditNotes: [] } })).toEqual({ kind: "asks-number", paymentId: "pay_1", amountCents: 15_000 });
     // A note that names the invoice it credits is checked against that invoice's contact.
     expect(shape({ requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000, creditsInvoiceId: "inv_receipt" } })).toMatchObject({ creditsInvoiceId: "inv_receipt" });
-    expect(resolveCreditNotePrompt(refundNoteRow() as unknown as RefundNoteResolveRow)).toEqual({
+    expect(resolveCreditNotePrompt(refundNoteRow() as unknown as PromptRow)).toEqual({
       resolveAsksCreditNoteNumber: true,
       resolveCreditNoteAmountCents: 20_000,
+      resolveCreditNoteBacksCredit: false,
       resolveRefusal: null,
     });
   });
@@ -321,23 +325,25 @@ describe("which rows 'Resolve by hand' asks a note number of (#4421)", () => {
   it("MUTATION (PARTIAL, round 2): refuses a part-done refund note naming no note - readable or not - rather than resolving it as covered with no note on record", () => {
     for (const requestPayload of [refundNoteRow().requestPayload, null]) {
       expect(shape({ status: "PARTIAL", requestPayload })).toEqual({ kind: "refused", paymentId: "pay_1", message: RESOLVE_NOTE_PARTIAL_NO_NOTE_MESSAGE });
-      expect(resolveCreditNotePrompt(refundNoteRow({ status: "PARTIAL", requestPayload }) as unknown as RefundNoteResolveRow).resolveRefusal).toBe(RESOLVE_NOTE_PARTIAL_NO_NOTE_MESSAGE);
+      expect(resolveCreditNotePrompt(refundNoteRow({ status: "PARTIAL", requestPayload }) as unknown as PromptRow).resolveRefusal).toBe(RESOLVE_NOTE_PARTIAL_NO_NOTE_MESSAGE);
     }
   });
 
   it("MUTATION (superseded, round 2): the panel says up front that a row a later run already raised is refused", () => {
-    expect(resolveCreditNotePrompt(refundNoteRow() as unknown as RefundNoteResolveRow, true)).toEqual({
+    expect(resolveCreditNotePrompt(refundNoteRow() as unknown as PromptRow, true)).toEqual({
       resolveAsksCreditNoteNumber: false,
       resolveCreditNoteAmountCents: null,
+      resolveCreditNoteBacksCredit: false,
       resolveRefusal: RESOLVE_NOTE_SUPERSEDED_MESSAGE,
     });
   });
 
   it("calls a refund note whose amount cannot be read refused, and the panel says why before anything is typed", () => {
     expect(shape({ requestPayload: null })).toEqual({ kind: "refused", paymentId: "pay_1", message: RESOLVE_NOTE_AMOUNT_UNREADABLE_MESSAGE });
-    expect(resolveCreditNotePrompt(refundNoteRow({ requestPayload: null }) as unknown as RefundNoteResolveRow)).toEqual({
+    expect(resolveCreditNotePrompt(refundNoteRow({ requestPayload: null }) as unknown as PromptRow)).toEqual({
       resolveAsksCreditNoteNumber: false,
       resolveCreditNoteAmountCents: null,
+      resolveCreditNoteBacksCredit: false,
       resolveRefusal: RESOLVE_NOTE_AMOUNT_UNREADABLE_MESSAGE,
     });
     expect(RESOLVE_NOTE_AMOUNT_UNREADABLE_MESSAGE).toMatch(/Mark non-replayable/);
@@ -767,6 +773,38 @@ describe("Resolve by hand records the officer's note on a refund credit-note cre
       expect(state.rows.get("op_note")).toMatchObject({ xeroObjectId: "cn-hand", xeroObjectNumber: "CN-0123", manuallyResolvedAt: expect.any(Date) });
       // The copy is left to the outbox, which closes it CANCELLED at its next claim (`findResolvedSiblingSince`).
       expect(state.rows.get("op_copy")).toMatchObject({ status: "PENDING" });
+    });
+
+    it("MUTATION: the same for a note Xero never answered for, and only while its row names no note (ALP-1198)", async () => {
+      const unanswered = (overrides: Partial<Row> = {}) => refundNoteRow({ lastErrorCode: "XERO_WRITE_UNANSWERED", ...overrides });
+      state.rows.set("op_note", unanswered());
+      state.rows.set("op_copy", refundNoteRow({ id: "op_copy", status: "PENDING" }));
+      expect((await resolve(withNumber)).status).toBe(200);
+      expect(state.rows.get("op_copy")).toMatchObject({ status: "PENDING" });
+
+      state.rows.set("op_note", refundNoteRow({ lastErrorCode: "400" }));
+      expect((await resolve(withNumber)).status).toBe(409);
+    });
+
+    it("MUTATION: and for any other document Xero never answered for: its PENDING copy never goes (ALP-1198)", async () => {
+      const kept = { entityType: "INVOICE", localModel: "ManualRefundTask", localId: "task-1", queueType: "KEPT_LATE_CAPTURE_INVOICE", requestPayload: { queueType: "KEPT_LATE_CAPTURE_INVOICE" } };
+      for (const [lastErrorCode, status] of [["400", 409], ["XERO_WRITE_UNANSWERED", 200]] as const) {
+        state.rows.set("op_note", refundNoteRow({ ...kept, lastErrorCode }));
+        state.rows.set("op_copy", refundNoteRow({ ...kept, id: "op_copy", status: "PENDING" }));
+        expect((await resolve({ reason: "Found the invoice in Xero" })).status).toBe(status);
+      }
+    });
+
+    it("MUTATION: an entrance fee invoice Xero never answered for is not resolved by hand: its Retry finds it and links it (ALP-1198)", async () => {
+      const fee = { entityType: "INVOICE", localModel: "Member", localId: "member-1", queueType: "ENTRANCE_FEE_INVOICE", requestPayload: { queueType: "ENTRANCE_FEE_INVOICE" } };
+      state.rows.set("op_note", refundNoteRow({ ...fee, lastErrorCode: "XERO_WRITE_UNANSWERED" }));
+      const refused = await resolve({ reason: "Found the invoice in Xero" });
+      expect(refused.status).toBe(409);
+      expect((await refused.json()).error).toBe(MEMBER_INVOICE_RESOLVE_REFUSAL);
+      expect(state.rows.get("op_note")).toMatchObject({ manuallyResolvedAt: null });
+
+      state.rows.set("op_note", refundNoteRow({ ...fee, lastErrorCode: "400" }));
+      expect((await resolve({ reason: "Raised by hand" })).status).toBe(200);
     });
 
     it("MUTATION: resolves over a PENDING copy queued while the route checked Xero (the claim's re-check under the locks)", async () => {

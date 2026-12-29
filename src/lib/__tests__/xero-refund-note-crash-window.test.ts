@@ -492,8 +492,8 @@ import {
 } from "@/lib/xero-refund-note-unsettled";
 import { REFUND_UNSETTLED_NO_ACCOUNT_REASON } from "@/lib/xero-invoice-payments";
 import { PARTIAL_REPAIR_CLAIM_LOST_MESSAGE, retryXeroSyncOperation } from "@/lib/xero-operation-retry";
-import { XeroRefundCreditNoteInFlightError, XeroRefundCreditNoteUnrecordedError } from "@/lib/xero-applied-credit-operation-serialization";
-import { XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { XeroRefundCreditNoteInFlightError, XeroRefundCreditNoteUnansweredError, XeroRefundCreditNoteUnrecordedError } from "@/lib/xero-applied-credit-operation-serialization";
+import { XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { addUnsettledRefundCreditNoteFindings } from "@/lib/xero-booking-repair-findings";
 import type { BookingXeroRepairAction, MutableFinding } from "@/lib/xero-booking-repair-types";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -1133,6 +1133,21 @@ describe("#3880: one refund note in flight per payment, from coverage read to re
     expect(coveredCents()).toBe(2000);
     expect(row("op_a")).toMatchObject({ status: "SUCCEEDED", xeroObjectId: "cn_1" });
     expect(row("op_b")).toMatchObject({ status: "SUCCEEDED", xeroObjectId: "cn_2" });
+  });
+
+  it("MUTATION (ALP-1198): a sibling whose note Xero never answered for holds the next with no Xero call, until an officer resolves it", async () => {
+    twoHandBacks();
+    Object.assign(row("op_a"), { status: "FAILED", lastErrorCode: XERO_WRITE_UNANSWERED_ERROR_CODE, completedAt: new Date() });
+
+    const waited = await dispatch("op_b").then(() => null, (error: unknown) => error);
+    expect(waited).toBeInstanceOf(XeroRefundCreditNoteUnansweredError);
+    expect((waited as Error).message).toContain("op_a");
+    expect(state.xero.notes.size).toBe(0);
+
+    row("op_a").manuallyResolvedAt = new Date();
+    row("op_b").status = "PENDING";
+    await dispatch("op_b");
+    expect(state.xero.notes.size).toBe(1);
   });
 
   // #4688 (`INV-INT-035`): the note Xero made for op_a whose record lost its wait is in no coverage read.

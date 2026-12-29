@@ -22,7 +22,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { asRecord } from "@/lib/xero-json";
-import { PRIMARY_INVOICE_FEE_AT_LINK_KEY } from "@/lib/xero-primary-invoice-fee-at-link";
+import { MARKED_EDITS_AT_BUILD_KEY, PRIMARY_INVOICE_FEE_AT_LINK_KEY } from "@/lib/xero-primary-invoice-fee-at-link";
 import { readQueuedOutboxPayload, readQueuedOutboxRequestFor } from "@/lib/xero-operation-outbox-payload";
 import { STORED_AS_SENT_KEY, withoutUnsentCreate } from "@/lib/xero-supplementary-invoice-attempts";
 
@@ -82,6 +82,7 @@ const EXECUTION_RECORD_KEYS: ReadonlySet<string> = new Set([
   "moneyBuildUp", // xero-booking-invoices.ts
   "moneyReconciliation", // xero-booking-invoices.ts
   "moneyReconciliationOnReplay", // xero-booking-invoices.ts
+  MARKED_EDITS_AT_BUILD_KEY, // xero-booking-invoices.ts: the edits marked when that invoice was built, so the two travel together
   PRIMARY_INVOICE_FEE_AT_LINK_KEY, // persistPrimaryInvoiceLink
 ]);
 

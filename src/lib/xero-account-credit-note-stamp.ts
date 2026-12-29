@@ -29,7 +29,7 @@
  * null-guarded single-row update, so a lost race writes nothing; no key, no
  * order (`INV-LOCK-002`), no new site (`INV-LOCK-003`).
  */
-import { CreditType } from "@prisma/client";
+import { CreditType, type Prisma } from "@prisma/client";
 import { cancellationCreditDescription } from "@/lib/cancellation-settled-money";
 import { internetBankingLateCashCreditDescription } from "@/lib/internet-banking-late-cash-credit";
 import logger from "@/lib/logger";
@@ -37,6 +37,9 @@ import { prisma } from "@/lib/prisma";
 import { asRecord } from "@/lib/xero-json";
 import { readAccountCreditNoteCredit } from "@/lib/xero-operation-outbox-payload";
 import { isAccountCreditNotePayload } from "@/lib/xero-payment-credit-note-payload";
+
+/** The client the stamp writes through: the global one, or a Resolve's own transaction (ALP-1198). */
+type CreditStore = Pick<Prisma.TransactionClient, "memberCredit">;
 
 /** The descriptions the account-credit pipeline's cancellation credits carry. */
 function stampableCancellationDescriptions(bookingId: string): string[] {
@@ -62,7 +65,7 @@ export async function stampCancellationCreditXeroNote(params: {
   creditNoteId: string;
   /** The credit the note was raised for; absent on rows queued before #4685. */
   memberCreditId?: string;
-}): Promise<string | null> {
+}, db: CreditStore = prisma): Promise<string | null> {
   const owned = {
     memberId: params.memberId,
     sourceBookingId: params.bookingId,
@@ -72,11 +75,11 @@ export async function stampCancellationCreditXeroNote(params: {
   // other. Read before every write, so a fallback pass that lost its candidate
   // to this same note (a concurrent retry, the inbound handler) stops there.
   const noteHeld = async () =>
-    (await prisma.memberCredit.findFirst({ where: { ...owned, xeroCreditNoteId: params.creditNoteId }, select: { id: true } })) !== null;
+    (await db.memberCredit.findFirst({ where: { ...owned, xeroCreditNoteId: params.creditNoteId }, select: { id: true } })) !== null;
 
   if (params.memberCreditId) {
     if (await noteHeld()) return null;
-    const stamped = await prisma.memberCredit.updateMany({
+    const stamped = await db.memberCredit.updateMany({
       where: {
         id: params.memberCreditId,
         ...owned,
@@ -98,7 +101,7 @@ export async function stampCancellationCreditXeroNote(params: {
   // candidate and the loop ends.
   for (;;) {
     if (await noteHeld()) return null;
-    const candidate = await prisma.memberCredit.findFirst({
+    const candidate = await db.memberCredit.findFirst({
       where: {
         ...owned,
         amountCents: params.refundAmountCents,
@@ -109,7 +112,7 @@ export async function stampCancellationCreditXeroNote(params: {
       select: { id: true },
     });
     if (!candidate) return null;
-    const stamped = await prisma.memberCredit.updateMany({
+    const stamped = await db.memberCredit.updateMany({
       where: { id: candidate.id, xeroCreditNoteId: null },
       data: { xeroCreditNoteId: params.creditNoteId },
     });
@@ -166,11 +169,9 @@ export async function accountCreditNoteRaisedFor(params: {
  * admin-adjustment remainder), and stamping it on a cancellation credit too
  * would give one note two holders.
  */
-export async function accountCreditNoteHeld(creditNoteId: string): Promise<boolean> {
-  const [lot, slice] = await Promise.all([
-    prisma.memberCredit.findFirst({ where: { xeroCreditNoteId: creditNoteId }, select: { id: true } }),
-    prisma.memberCreditNoteAllocation.findFirst({ where: { xeroCreditNoteId: creditNoteId }, select: { id: true } }),
-  ]);
+export async function accountCreditNoteHeld(creditNoteId: string, db: Pick<Prisma.TransactionClient, "memberCredit" | "memberCreditNoteAllocation"> = prisma): Promise<boolean> {
+  const lot = await db.memberCredit.findFirst({ where: { xeroCreditNoteId: creditNoteId }, select: { id: true } });
+  const slice = await db.memberCreditNoteAllocation.findFirst({ where: { xeroCreditNoteId: creditNoteId }, select: { id: true } });
   return lot !== null || slice !== null;
 }
 
@@ -185,8 +186,8 @@ export async function stampBookingModificationCreditXeroNote(params: {
   bookingModificationId: string;
   refundAmountCents: number;
   creditNoteId: string;
-}): Promise<void> {
-  await prisma.memberCredit.updateMany({
+}, db: CreditStore = prisma): Promise<void> {
+  await db.memberCredit.updateMany({
     where: {
       memberId: params.memberId,
       sourceBookingId: params.bookingId,

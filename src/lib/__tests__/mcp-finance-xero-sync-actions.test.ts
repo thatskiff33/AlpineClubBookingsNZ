@@ -379,6 +379,7 @@ describe("list_xero_operations", () => {
     h.resolveCreditNotePrompt.mockReturnValue({
       resolveAsksCreditNoteNumber: false,
       resolveCreditNoteAmountCents: 1_250,
+      resolveCreditNoteBacksCredit: false,
       resolveRefusal: null,
     });
     const { connection, browser } = await expectActionContract({

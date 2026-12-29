@@ -1043,7 +1043,9 @@ async function allocateMembershipCancellationCreditNote(params: {
  * contact. Returns true once the credit note's outbox operation has settled,
  * i.e. SUCCEEDED (note created, or deliberately skipped) or PARTIAL (note
  * created, only the allocation still outstanding), and true when no credit note
- * operation exists for the cancellation (nothing is owed).
+ * operation exists for the cancellation (nothing is owed). ALP-1198: one an
+ * officer resolved by hand is settled too, and a copy closed CANCELLED says
+ * nothing about the note.
  */
 async function isMembershipCancellationCreditNoteSettled(
   participantId: string,
@@ -1053,6 +1055,7 @@ async function isMembershipCancellationCreditNoteSettled(
       direction: "OUTBOUND",
       entityType: "CREDIT_NOTE",
       operationType: "CREATE",
+      status: { not: "CANCELLED" },
       AND: [
         {
           requestPayload: {
@@ -1069,14 +1072,11 @@ async function isMembershipCancellationCreditNoteSettled(
       ],
     },
     orderBy: { createdAt: "desc" },
-    select: { status: true },
+    select: { status: true, manuallyResolvedAt: true },
   });
 
   if (!creditOperation) return true;
-  return (
-    creditOperation.status === "SUCCEEDED" ||
-    creditOperation.status === "PARTIAL"
-  );
+  return Boolean(creditOperation.manuallyResolvedAt) || ["SUCCEEDED", "PARTIAL"].includes(creditOperation.status);
 }
 
 export async function syncXeroMembershipCancellationContact(params: {

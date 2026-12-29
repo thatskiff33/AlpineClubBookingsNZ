@@ -11,6 +11,7 @@ import { asArray, asRecord, readNumber } from "@/lib/xero-json";
 import { readPaymentLinkAmountCents } from "@/lib/xero-payment-link-metadata";
 import {
   parsePrimaryInvoiceFeeAtLink,
+  paymentsOnNamedInvoiceBeforeLink,
   PRIMARY_INVOICE_NOTHING_LEFT_DUE_REASON,
 } from "@/lib/xero-primary-invoice-fee-at-link";
 
@@ -137,14 +138,18 @@ export function repairedPartialInvoiceCompletion(
  * (`isRecordedBookingInvoicePayment`) for this invoice at exactly the repair's
  * amount, read in either stored shape (`readPaymentLinkAmountCents`, #5749).
  * Anything else is not this payment, and the repair pays under its idempotency
- * key as before.
+ * key as before. ALP-1198: nor is a payment that was on an invoice an officer
+ * named before the app linked it, though it is of the same amount
+ * (`requestPayload` is the row's stored request).
  */
 export function recordedRepairPayment(
   links: Array<{ xeroObjectId: string; xeroObjectType: string; role: string | null; metadata: unknown }>,
   repair: { invoiceId: string; amountCents: number },
+  requestPayload?: unknown,
 ): { paymentId: string; amountCents: number } | null {
+  const notThese = paymentsOnNamedInvoiceBeforeLink(requestPayload);
   for (const link of links) {
-    if (!isRecordedBookingInvoicePayment(link)) continue;
+    if (!isRecordedBookingInvoicePayment(link) || notThese.includes(link.xeroObjectId)) continue;
     const metadata = asRecord(link.metadata);
     if (metadata?.invoiceId !== repair.invoiceId) continue;
     const amountCents = readPaymentLinkAmountCents(metadata);

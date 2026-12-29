@@ -31,6 +31,12 @@ export const asSentToXero = (body: unknown): string => JSON.stringify(ObjectSeri
 type Lines = Array<{ unitAmount?: number; quantity?: number }>;
 const linesCents = (lines: Lines) => lines.reduce((sum, line) => sum + Math.round((line.unitAmount ?? 0) * 100) * (line.quantity ?? 1), 0);
 
+function unallocatedNote(id: string, cents: number) {
+  return { creditNoteID: id, creditNoteNumber: `CN-${id}`, status: "AUTHORISED", total: cents / 100, remainingCredit: cents / 100, payments: [], allocations: [] };
+}
+
+export type FakeCreditNotes = Map<string, ReturnType<typeof unallocatedNote>>;
+
 /**
  * The real senders against a fake Xero: the client, the invoiced party's
  * contact, the contact-repair wrapper and the refund settlement are stood in
@@ -42,7 +48,7 @@ const linesCents = (lines: Lines) => lines.reduce((sum, line) => sum + Math.roun
  * `docs/xero/ARCHITECTURE.md` expects of Xero). Returns the undo of its own
  * stand-ins, for a suite that cannot restore every mock.
  */
-export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map<string, () => Error>, paid: SentPayment[] = [], remembersKeys = false): Promise<() => void> {
+export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map<string, () => Error>, paid: SentPayment[] = [], remembersKeys = false, notes: FakeCreditNotes = new Map()): Promise<() => void> {
   const answered = new Map<string, { at: number; body: string; reply: unknown }>();
   const apiClient = await import("@/lib/xero-api-client");
   const contacts = await import("@/lib/xero-contacts");
@@ -50,7 +56,6 @@ export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map
   const invoicePayments = await import("@/lib/xero-invoice-payments");
   // An edit's credit note reads its invoice's amount due before creating anything (#3993).
   const invoices = new Map<string, Record<string, unknown>>();
-  const notes = new Map<string, Record<string, unknown>>();
   const handlers: Record<string, (...args: never[]) => unknown> = {
     createInvoices: async (_tenant: string, body: { invoices: Array<{ lineItems: Lines; contact?: unknown }> }, _summarizeErrors?: boolean, _unitdp?: number, idempotencyKey?: string) => {
       const known = idempotencyKey ? answered.get(idempotencyKey) : undefined;
@@ -88,7 +93,7 @@ export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map
       const cents = linesCents(body.creditNotes[0]!.lineItems);
       sent.push({ operation: "createCreditNotes", cents });
       const id = `${prefix}xero-note-${++documents}`;
-      const note = { creditNoteID: id, creditNoteNumber: `CN-${id}`, status: "AUTHORISED", total: cents / 100, remainingCredit: cents / 100, payments: [] };
+      const note = unallocatedNote(id, cents);
       notes.set(id, note);
       return { body: { creditNotes: [note] } };
     },
@@ -176,8 +181,9 @@ export async function paidCardBooking(prisma: PrismaClient, names: HistoryNames,
  * the real allocation engine has the note to allocate against it. Returns the queued primary invoice row and the
  * lot's note.
  */
-export async function paidCardBookingWithAppliedCredit(prisma: PrismaClient, names: HistoryNames, bookingId: string, priceCents: number, creditCents: number) {
+export async function paidCardBookingWithAppliedCredit(prisma: PrismaClient, names: HistoryNames, bookingId: string, priceCents: number, creditCents: number, notes: FakeCreditNotes) {
   const creditNoteId = `${bookingId}-credit-note`;
+  notes.set(creditNoteId, unallocatedNote(creditNoteId, creditCents));
   await prisma.memberCredit.create({
     data: { memberId: names.memberId, amountCents: creditCents, type: "CANCELLATION_REFUND", description: `${bookingId} credit lot`, xeroCreditNoteId: creditNoteId },
   });

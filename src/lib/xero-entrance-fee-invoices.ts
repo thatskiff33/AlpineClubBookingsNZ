@@ -47,6 +47,7 @@ import {
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { requireInstant } from "@/lib/club-time";
 import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
+import { joiningFeeInvoiceReference } from "@/lib/xero-booking-invoice-reference";
 import { applyHutFeeLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import { BASELINE_XERO_TAX_RENDERING, xeroLineTax, type XeroTaxRendering } from "@/lib/xero-tax-rendering";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
@@ -56,6 +57,7 @@ import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { LIVE_XERO_DOCUMENT_STATUSES } from "@/lib/xero-hand-made-document";
 import { assertXeroWhereValue, xeroWhereEquals } from "@/lib/xero-where";
 
 export interface CreateXeroEntranceFeeInvoiceOptions
@@ -166,14 +168,17 @@ function entranceFeeInvoiceCents(invoice: Invoice): number | null {
   );
 }
 
+const isLiveInvoice = (invoice: Invoice) => LIVE_XERO_DOCUMENT_STATUSES.includes(String(invoice.status ?? ""));
+
 // F21 (#1886): an invoice found by reference is adoptable only if it is this
-// member's own AUTHORISED entrance-fee invoice for the expected amount. This
+// member's own live entrance-fee invoice for the expected amount. This
 // closes three defects the adopt-by-reference path had:
 //   - cross-member adoption: the Reference field alone is not proof of
 //     ownership, so we require the invoice's contact to resolve to THIS
 //     member's contact (guards against any residual reference collision);
-//   - voided/deleted/draft adoption: only AUTHORISED invoices are adoptable,
-//     so a VOIDED invoice never suppresses a legitimate re-issue;
+//   - voided/deleted/draft adoption: only live invoices are adoptable, so a
+//     VOIDED one never suppresses a legitimate re-issue. ALP-1198: PAID is live;
+//     the member may pay one Xero never answered for before anybody retries it;
 //   - wrong-amount adoption: the amount must match the expected fee.
 // Mirrors `subscriptionInvoiceMatchesSnapshot`.
 function entranceFeeInvoiceIsAdoptable(
@@ -181,7 +186,7 @@ function entranceFeeInvoiceIsAdoptable(
   expected: { contactId: string; amountCents: number },
 ): boolean {
   return (
-    invoice.status === Invoice.StatusEnum.AUTHORISED &&
+    isLiveInvoice(invoice) &&
     invoice.type === Invoice.TypeEnum.ACCREC &&
     invoice.contact?.contactID === expected.contactId &&
     entranceFeeInvoiceCents(invoice) === expected.amountCents
@@ -233,7 +238,7 @@ async function searchableEntranceFeeLegacyReference(
 ): Promise<string | null> {
   const legacyCategoryLabel = await deriveLegacyEntranceFeeCategoryLabel(memberId);
   const legacyReference =
-    legacyCategoryLabel !== categoryLabel ? `Entrance fee (${legacyCategoryLabel}) - ${memberId}` : null;
+    legacyCategoryLabel !== categoryLabel ? joiningFeeInvoiceReference(legacyCategoryLabel, memberId) : null;
   assertXeroWhereValue("Reference", reference);
   if (legacyReference) assertXeroWhereValue("Reference", legacyReference);
   return legacyReference;
@@ -348,7 +353,7 @@ export async function createXeroEntranceFeeInvoice(
   // 8-char slice let guard 2 adopt a DIFFERENT member's invoice by reference
   // (victim left unbilled, link cross-wired). Xero's Reference field tolerates
   // the full length, so the full id makes the reference member-unique.
-  const reference = `Entrance fee (${categoryLabel}) - ${memberId}`;
+  const reference = joiningFeeInvoiceReference(categoryLabel, memberId);
   // Outbox correlation/dedupe key (amount + category scoped) — unchanged.
   const idempotencyKey = buildEntranceFeeInvoiceIdempotencyKey(
     memberId,
@@ -451,7 +456,7 @@ export async function createXeroEntranceFeeInvoice(
     // leave a minted invoice with no durable link, so a replay would mint
     // again. Look the reference up in Xero first and adopt a prior mint instead
     // of creating a second. Mirrors the subscription-invoice path: only THIS
-    // member's own AUTHORISED invoice for the expected amount is adoptable, and
+    // member's own live invoice for the expected amount is adoptable, and
     // a genuine duplicate surfaces a conflict for a human rather than being
     // silently adopted-first.
     const existingByNewReference = await findEntranceFeeInvoicesByReference(
@@ -474,7 +479,7 @@ export async function createXeroEntranceFeeInvoice(
       ...existingByNewReference,
       ...existingByLegacyReference,
     ];
-    // Only this member's AUTHORISED invoices are adoption candidates. A VOIDED/
+    // Only this member's live (approved or paid) invoices are adoption candidates. A VOIDED/
     // DELETED/DRAFT invoice is ignored (so it can never suppress a legitimate
     // re-issue), and an invoice on a different contact (a residual reference
     // collision) is never adopted.
@@ -510,12 +515,12 @@ export async function createXeroEntranceFeeInvoice(
           invoiceIds: conflictInvoiceIds,
           invoiceCount: adoptableCandidates.length,
         },
-        "Multiple AUTHORISED Xero invoices share this entrance fee reference; member left unbilled, no invoice minted, manual reconciliation required",
+        "Multiple live Xero invoices share this entrance fee reference; member left unbilled, no invoice minted, manual reconciliation required",
       );
       await notifyXeroSyncError({
         errorType: "entrance-fee-duplicate-reference",
         operation: `createXeroEntranceFeeInvoice:${memberId}`,
-        errorMessage: `Entrance fee for member ${memberId} was NOT billed: ${adoptableCandidates.length} AUTHORISED Xero invoices share reference "${reference}" (invoice ids ${conflictInvoiceIds.join(", ")}). No invoice was minted; manual reconciliation required.`,
+        errorMessage: `Entrance fee for member ${memberId} was NOT billed: ${adoptableCandidates.length} live Xero invoices share reference "${reference}" (invoice ids ${conflictInvoiceIds.join(", ")}). No invoice was minted; manual reconciliation required.`,
       });
       await completeXeroSyncOperation(operationClaim!, {
         status: "SUCCEEDED",
@@ -528,15 +533,15 @@ export async function createXeroEntranceFeeInvoice(
       return null;
     }
 
-    // A same-member AUTHORISED invoice whose reference matches but whose amount
+    // A same-member live invoice whose reference matches but whose amount
     // does NOT is ambiguous (which figure is correct?). Surface a conflict
     // rather than silently adopting a wrong-amount invoice or minting a second
-    // (mirrors the subscription PROVIDER_MISMATCH path). Any AUTHORISED
+    // (mirrors the subscription PROVIDER_MISMATCH path). Any live
     // same-member same-reference invoice that failed the amount check appears
-    // here; a different-contact or non-AUTHORISED match falls through to mint.
+    // here; a different-contact match or one that is not live falls through to mint.
     const referenceMatchesWrongAmount = existingByReference.find(
       (invoice) =>
-        invoice.status === Invoice.StatusEnum.AUTHORISED &&
+        isLiveInvoice(invoice) &&
         invoice.contact?.contactID === contactId &&
         entranceFeeInvoiceCents(invoice) !== feeAmountCents,
     );
@@ -572,7 +577,7 @@ export async function createXeroEntranceFeeInvoice(
       await notifyXeroSyncError({
         errorType: "entrance-fee-provider-mismatch",
         operation: `createXeroEntranceFeeInvoice:${memberId}`,
-        errorMessage: `Entrance fee for member ${memberId} was NOT billed: existing AUTHORISED Xero invoice ${conflictInvoiceId} on reference "${reference}" is ${providerAmountLabel} but the expected fee is ${formatCents(feeAmountCents, format)}. No invoice was minted; manual reconciliation required.`,
+        errorMessage: `Entrance fee for member ${memberId} was NOT billed: existing Xero invoice ${conflictInvoiceId} on reference "${reference}" is ${providerAmountLabel} but the expected fee is ${formatCents(feeAmountCents, format)}. No invoice was minted; manual reconciliation required.`,
       });
       await completeXeroSyncOperation(operationClaim!, {
         status: "SUCCEEDED",

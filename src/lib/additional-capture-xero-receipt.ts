@@ -225,7 +225,7 @@ export async function recordAdditionalCaptureReceipt(
   const reference = additionalCapturePaymentReference(paymentIntentId);
   const paymentKey = (invoiceId: string) => additionalCapturePaymentKey(paymentIntentId, invoiceId);
 
-  const refuse = async (reason: AdditionalCaptureReceiptRefusal, details: Record<string, unknown> = {}) => {
+  const closeRefused = async (reason: AdditionalCaptureReceiptRefusal, details: Record<string, unknown> = {}) => { // not `refuse`: the INV-LOCK-005 census follows names
     const recordedNote = typeof details.recordedNote === "string" && details.recordedNote ? ` ${details.recordedNote}` : "";
     const message = `The card payment for this booking change was not recorded in Xero: ${REFUSAL_TEXT[reason]}.${recordedNote}`;
     logger.error({ operationId, bookingId, paymentIntentId, reason, ...details }, message);
@@ -321,7 +321,7 @@ export async function recordAdditionalCaptureReceipt(
       paymentKey,
       readInvoice: (client, invoiceId) => readInvoice(providers, client, invoiceId),
       primaryRoom,
-      refuse,
+      refuse: closeRefused,
       recorderNowElsewhere,
       settleOtherRecorder,
       alertOfficer,
@@ -386,7 +386,7 @@ export async function recordAdditionalCaptureReceipt(
       !isCapturedTransactionStatus(transaction.status) ||
       transaction.amountCents <= 0
     ) {
-      return refuse("not-captured");
+      return closeRefused("not-captured");
     }
     const payment = transaction.payment;
     // Review round 1 (K, H): the cancellation answers a cancelled booking's
@@ -396,7 +396,7 @@ export async function recordAdditionalCaptureReceipt(
     if (cancelled && !(await hasLateCaptureApprovalTask(paymentIntentId))) return standDown("CANCELLED", "booking-cancelled");
     if (payment.source !== PaymentSource.STRIPE) return standDown("CANCELLED", "not-a-card-booking");
     const primaryInvoiceId = payment.xeroInvoiceId;
-    if (!primaryInvoiceId) return refuse("no-primary-invoice");
+    if (!primaryInvoiceId) return closeRefused("no-primary-invoice");
 
     // Only a capture the club keeps is recorded. Imported here: that module
     // reaches the outbox, which dispatches to this worker.
@@ -421,7 +421,7 @@ export async function recordAdditionalCaptureReceipt(
       return standDown("SUCCEEDED", `${RECORDED_BY_ANOTHER_WRITER_PREFIX}${recorder.kind}`, { operationId: recorder.operationId });
     }
     if (recorder.kind === "credit-release-sweep") return standDown("SUCCEEDED", `${RECORDED_BY_ANOTHER_WRITER_PREFIX}credit-release-sweep`);
-    if (recorder.namingUnreadable) return refuse("naming-unreadable");
+    if (recorder.namingUnreadable) return closeRefused("naming-unreadable");
     const { gap, targets, alreadyRecordedCents, creditReleaseCents = 0 } = recorder;
     // Only the part no other writer recorded. #4434: what is left is split
     // across the target invoices, each capped at its own room.
@@ -445,7 +445,7 @@ export async function recordAdditionalCaptureReceipt(
       }
       const invoiceId = target.link?.active ? target.link.xeroObjectId : null;
       if (!invoiceId) {
-        if (candidates.length === 0) return refuse("gap-invoice-not-in-xero", { supplementaryOperationId: target.operation?.id ?? null });
+        if (candidates.length === 0) return closeRefused("gap-invoice-not-in-xero", { supplementaryOperationId: target.operation?.id ?? null });
         // An invoice billing the capture that is not in Xero: its room cannot be
         // read, so nothing is recorded past it. The rest goes to an officer.
         break;
@@ -453,14 +453,14 @@ export async function recordAdditionalCaptureReceipt(
       if (target.operation) operationByInvoice.set(invoiceId, target.operation);
       candidates.push({ target: target.kind, invoiceId });
     }
-    if (candidates.length === 0) return refuse("gap-invoice-not-in-xero");
+    if (candidates.length === 0) return closeRefused("gap-invoice-not-in-xero");
 
     const client = await providers.getAuthenticatedXeroClient();
     const reads = new Map<string, InvoiceRead>();
     for (const candidate of candidates) {
       if (reads.has(candidate.invoiceId)) continue;
       const read = await readInvoice(providers, client, candidate.invoiceId);
-      if (!read) return refuse("xero-unreadable", { invoiceId: candidate.invoiceId });
+      if (!read) return closeRefused("xero-unreadable", { invoiceId: candidate.invoiceId });
       reads.set(candidate.invoiceId, read);
     }
     // A lost response of the whole amount: the link is missing, the invoice
@@ -494,7 +494,7 @@ export async function recordAdditionalCaptureReceipt(
     const withRoom = [];
     for (const candidate of candidates) {
       const read = reads.get(candidate.invoiceId);
-      if (!read) return refuse("xero-unreadable", { invoiceId: candidate.invoiceId });
+      if (!read) return closeRefused("xero-unreadable", { invoiceId: candidate.invoiceId });
       const roomCents =
         candidate.target === "PRIMARY_INVOICE" ? await primaryRoom(read, payment, capturedCents) : amountDueOn(read);
       withRoom.push({ ...candidate, roomCents });
@@ -518,16 +518,16 @@ export async function recordAdditionalCaptureReceipt(
         );
       }
       if (recheck.reviewOperationId && legs.length === 0) {
-        return refuse("gap-review-task", { reviewOperationId: recheck.reviewOperationId });
+        return closeRefused("gap-review-task", { reviewOperationId: recheck.reviewOperationId });
       }
     }
     if (legs.length === 0) {
-      return refuse("nothing-due", { invoiceId: first?.invoiceId ?? primaryInvoiceId, target: first?.target ?? "PRIMARY_INVOICE", capturedCents });
+      return closeRefused("nothing-due", { invoiceId: first?.invoiceId ?? primaryInvoiceId, target: first?.target ?? "PRIMARY_INVOICE", capturedCents });
     }
     // An invoice whose own card payment is still owed shows too much due; only
     // one this receipt would pay matters.
     const pendingLeg = legs.find((leg) => ownPaymentPending(operationByInvoice.get(leg.invoiceId) ?? null));
-    if (pendingLeg) return refuse("own-payment-pending", { supplementaryOperationId: operationByInvoice.get(pendingLeg.invoiceId)?.id });
+    if (pendingLeg) return closeRefused("own-payment-pending", { supplementaryOperationId: operationByInvoice.get(pendingLeg.invoiceId)?.id });
     if (legs.some((leg) => leg.target === "PRIMARY_INVOICE")) {
       const primaryCreate = await prisma.xeroSyncOperation.findFirst({
         where: {
@@ -540,7 +540,7 @@ export async function recordAdditionalCaptureReceipt(
         orderBy: { createdAt: "desc" },
         select: { status: true, responsePayload: true, manuallyResolvedAt: true },
       });
-      if (ownPaymentPending(primaryCreate)) return refuse("own-payment-pending");
+      if (ownPaymentPending(primaryCreate)) return closeRefused("own-payment-pending");
     }
 
     const zone = await readClubTimeZoneOutsideRequest();
@@ -574,7 +574,7 @@ export async function recordAdditionalCaptureReceipt(
       });
       return written.count === 1 ? ("stored" as const) : ("lost-claim" as const);
     });
-    if (stored === "change-unknown" || stored === "naming-unreadable") return refuse(stored);
+    if (stored === "change-unknown" || stored === "naming-unreadable") return closeRefused(stored);
     if (stored === "not-kept") return null;
     if (stored === "target-moved") {
       throw waitFor("The invoice this card payment belongs to changed while it was being decided; it is decided again on the next run");

@@ -48,6 +48,7 @@ export async function POST(request: Request) {
       try {
         const result = await enqueueXeroSyncOperationRetry(operation.id, {
           createdByMemberId: session.user.id,
+          unattended: true,
         });
         queued += 1;
         queuedOperationIds.push(result.queueOperationId);

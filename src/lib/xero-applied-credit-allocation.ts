@@ -27,14 +27,14 @@ import { appliedCreditStamp, stampAppliedCreditAllocated } from "./xero-applied-
 import { hasUnallocatedCashSlices, spendCashSlicesForBooking } from "./xero-cash-credit-allocation";
 import { assertCashReturnsLeaveEnough, committedCashSlices, handBackRestoreAheadOfFirstPlan, leftToPlanAfterCapturedRestore, recordPlannedCashSlices } from "./xero-cash-credit-slices";
 import { prisma } from "./prisma";
-import { APPLIED_CREDIT_ALLOCATION_ROLE, APPLIED_CREDIT_REMAINDER_NOTE_ROLE } from "./xero-applied-credit-link-roles";
+import { assertNoUnansweredRemainderNote, existingRemainderNoteId, remainderNoteAllocated, remainderNoteKey } from "./xero-remainder-note";
+import { APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE, APPLIED_CREDIT_ALLOCATION_ROLE, APPLIED_CREDIT_REMAINDER_NOTE_ROLE } from "./xero-applied-credit-link-roles";
 import { sliceHeldInXero } from "./xero-applied-credit-slice-lookup";
 import { loadFreeCreditLots } from "./xero-applied-credit-lots";
 import { lockMemberCreditLedger } from "./member-credit";
 import { convergedForNamedFailure } from "./xero-applied-credit-spent-outside-app";
 import { allocateCreditNoteToInvoice } from "./xero-credit-notes";
 import {
-  buildXeroIdempotencyKey,
   completeXeroSyncOperation,
   failXeroSyncOperation,
   startXeroSyncOperation,
@@ -58,8 +58,6 @@ import { assertPlannedLotsHaveReceipts } from "./own-money-receipt";
 import { assertNoAppliedCreditDeallocationFence } from "./xero-applied-credit-operation-serialization";
 
 // XeroObjectLink roles for this engine's artefacts.
-const APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE =
-  "APPLIED_CREDIT_REMAINDER_ALLOCATION";
 
 export {
   planAppliedCreditAllocation,
@@ -94,15 +92,6 @@ async function gatherAppliedCreditLots(
 ): Promise<AppliedCreditLot[]> {
   const loaded = await loadFreeCreditLots(tx, [memberId], { exceptBookingId: forBookingId });
   return loaded.get(memberId)?.lots ?? [];
-}
-
-/** The remainder note this payment already minted, if any. */
-async function existingRemainderNoteId(paymentId: string): Promise<string | null> {
-  const link = await prisma.xeroObjectLink.findFirst({
-    where: { localModel: "Payment", localId: paymentId, xeroObjectType: "CREDIT_NOTE", role: APPLIED_CREDIT_REMAINDER_NOTE_ROLE, active: true },
-    select: { xeroObjectId: true },
-  });
-  return link?.xeroObjectId ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -214,19 +203,9 @@ async function mintAppliedCreditRemainderNote(params: {
     createdByMemberId,
   } = params;
 
-  const existingLink = await prisma.xeroObjectLink.findFirst({
-    where: {
-      localModel: "Payment",
-      localId: paymentId,
-      xeroObjectType: "CREDIT_NOTE",
-      role: APPLIED_CREDIT_REMAINDER_NOTE_ROLE,
-      active: true,
-    },
-    select: { xeroObjectId: true },
-  });
-  if (existingLink?.xeroObjectId) {
-    return existingLink.xeroObjectId;
-  }
+  const existingNoteId = await existingRemainderNoteId(paymentId);
+  if (existingNoteId) return existingNoteId;
+  await assertNoUnansweredRemainderNote(paymentId);
 
   // Before the contact lookup, which can create a Xero contact: a line whose
   // tax Xero cannot carry is refused with nothing written (#4988, #5917).
@@ -259,13 +238,7 @@ async function mintAppliedCreditRemainderNote(params: {
     status: CreditNote.StatusEnum.AUTHORISED,
   });
 
-  const idempotencyKey = buildXeroIdempotencyKey(
-    "payment",
-    paymentId,
-    "applied-credit-remainder-note",
-    amountCents,
-    "v1",
-  );
+  const idempotencyKey = remainderNoteKey(paymentId, amountCents);
   const operation = await startXeroSyncOperation({
     direction: "OUTBOUND",
     entityType: "CREDIT_NOTE",
@@ -332,6 +305,8 @@ async function mintAppliedCreditRemainderNote(params: {
     return created.creditNoteID;
   } catch (error) {
     await failXeroSyncOperation(operation, error);
+    // ALP-1198: a note Xero never answered for holds this allocation, which waits rather than fails.
+    await assertNoUnansweredRemainderNote(paymentId);
     throw error;
   }
 }
@@ -558,19 +533,10 @@ export async function allocateAppliedCreditForBooking(
 
   // 3) Mint + allocate the noteless (admin / restored) remainder, if any.
   // The remainder note's one allocation, idempotent on its completion link.
-  const allocateRemainderOnce = async (noteId: string, cents: number) => {
-    const remainderAllocated = await prisma.xeroObjectLink.findFirst({
-      where: {
-        localModel: "Payment",
-        localId: payment.id,
-        xeroObjectType: "ALLOCATION",
-        role: APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE,
-        active: true,
-      },
-      select: { id: true },
-    });
-    if (remainderAllocated) return;
+  const allocateRemainderOnce = async (noteId: string, cents: number, lookFirst: boolean) => {
+    if (await remainderNoteAllocated(payment.id)) return;
     await allocateCreditNoteToInvoice(noteId, invoiceId, cents, {
+      lookFirst,
       localModel: "Payment",
       localId: payment.id,
       role: APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE,
@@ -592,10 +558,12 @@ export async function allocateAppliedCreditForBooking(
       return appliedCreditSettledByCancel(bookingId, tx);
     }));
   if (plan.settled && plan.remainderNoteId) {
-    await allocateRemainderOnce(plan.remainderNoteId, plan.remainderCents);
+    await allocateRemainderOnce(plan.remainderNoteId, plan.remainderCents, true);
   }
   if (mintStillDue) {
-    remainderNoteId = await mintAppliedCreditRemainderNote({
+    // ALP-1198: a note an officer found in Xero may already be on the invoice; one made now is not.
+    const foundNoteId = await existingRemainderNoteId(payment.id);
+    remainderNoteId = foundNoteId ?? await mintAppliedCreditRemainderNote({
       bookingId,
       memberId: creditOwnerMemberId,
       paymentId: payment.id,
@@ -636,7 +604,7 @@ export async function allocateAppliedCreditForBooking(
       }
     });
 
-    await allocateRemainderOnce(mintedNoteId, plan.mintTotalCents);
+    await allocateRemainderOnce(mintedNoteId, plan.mintTotalCents, foundNoteId !== null);
   }
 
   // 4) STAMP LAST — only now that the FULL applied amount is covered by allocated
