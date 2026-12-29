@@ -18,6 +18,7 @@ import { Role, type PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BatchModifyInput } from "@/lib/booking-modify";
+import { NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE } from "@/lib/over-capacity-confirmation";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
@@ -341,23 +342,40 @@ async function expectBedsKept(booking: Approved): Promise<void> {
     await expectBedsKept(booking);
   });
 
-  /**
-   * What main left behind: its edit moved the booking to PAYMENT_PENDING, which
-   * holds no beds, and a second edit, with the hold on, parked it with a deadline.
-   * `whileUnheld` runs between the two. An edit here writes no such deadline, so
-   * that one column is written by hand.
-   */
-  async function parkedBeforeTheDeploy<T>(whileUnheld: () => Promise<T>) {
+  /** An approved request booking whose edit, before ALP-1255, moved it to PAYMENT_PENDING, which holds no beds. */
+  async function movedToPaymentPendingBeforeTheDeploy() {
     await setHold({ enabled: true });
     const booking = await approvedBooking(SEPTEMBER, "YOUTH");
     await prisma.booking.update({ where: { id: booking.id }, data: { status: "PAYMENT_PENDING", nonMemberHoldUntil: null } });
-    const between = await whileUnheld();
+    return booking;
+  }
+
+  /**
+   * What main left behind: that booking, then parked with a deadline by a second
+   * edit, with the hold on. `whileUnheld` runs between the two. The edit here
+   * writes no such deadline, and is refused once the beds are sold (ALP-1276), so
+   * it parks the booking first, and the unheld gap and the deadline are written
+   * by hand.
+   */
+  async function parkedBeforeTheDeploy<T>(whileUnheld: () => Promise<T>) {
+    const booking = await movedToPaymentPendingBeforeTheDeploy();
     await requesterEdit(booking);
+    expect((await read(booking.id)).status).toBe("AWAITING_REVIEW");
+    await prisma.booking.update({ where: { id: booking.id }, data: { status: "PAYMENT_PENDING" } });
+    const between = await whileUnheld();
     const nonMemberHoldUntil = day("2026-08-25");
-    const row = await prisma.booking.update({ where: { id: booking.id }, data: { nonMemberHoldUntil } });
-    expect(row.status).toBe("AWAITING_REVIEW");
+    await prisma.booking.update({ where: { id: booking.id }, data: { status: "AWAITING_REVIEW", nonMemberHoldUntil } });
     return { booking: { ...booking, nonMemberHoldUntil }, between };
   }
+
+  it("ALP-1276: an edit cannot park one that lost its beds into beds another party now has", async () => {
+    const first = await movedToPaymentPendingBeforeTheDeploy();
+    const second = await approvedBooking(SEPTEMBER);
+    await expect(requesterEdit(first)).rejects.toMatchObject({ status: 400, message: NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE });
+    expect(await read(first.id)).toMatchObject({ status: "PAYMENT_PENDING", requiresAdminReview: false });
+    expect(await holdsBeds(first.id)).toBe(false);
+    await expectBedsKept(second);
+  });
 
   it("a release never takes back beds that were sold before the deploy", async () => {
     const { booking: first, between: second } = await parkedBeforeTheDeploy(() => approvedBooking(SEPTEMBER));

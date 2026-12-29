@@ -20,7 +20,7 @@
   - the parked booking's credit read: 5 red, including `R` "keeps an open card page that already asks for the price less the credit" and "is recorded when the park commits first ..., $50 of credit applied"
   - no pay email to a joiner under review: 4 red, `R` "is not emailed to pay when a paid group leaves it behind ..." and `group-late-joiner.test.ts`
   - `confirm-payment` on a parked booking: door closed again, 2 red; decline ignored, 2 red (`R` and `payment-intent-routes.test.ts`)
-  - the room check on a park: removal's call removed, 4 red; same-price edit's call removed, 3 red (`R` "a same-price edit is refused too when the lodge is full ..."); each exemption removed (overbooked, held by an officer, not a park), 1, 1 and 2 red, all in `R`
+  - the room check on a park: removal's call removed, 4 red; same-price edit's call removed, 3 red (`R` "a same-price edit is refused too when the lodge is full ..."); each exemption removed (overbooked, held by an officer, not a park), 1, 1 and 2 red, all in `R`. For a request booking that lost its beds, same-price edit's call removed: 1 red in `request-booking-edit-keeps-beds.realdb.test.ts`
   - the guest add: refusal removed, 2 red; decision not written, 4 red (`R` and `guests-add-notify-choice.test.ts`)
   - no fresh payment link while the review is open: 3 red in `payment-link.test.ts`
   - **Consent needs attention** naming a full lodge or an open review: each reason removed, 5 and 1 red; counting the guest who said no, 3 red; asking a waitlisted booking for beds, 2 red (`R` and `member-guest-consent-exceptions.test.ts`)
