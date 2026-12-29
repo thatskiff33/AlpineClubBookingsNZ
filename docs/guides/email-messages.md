@@ -700,7 +700,7 @@ ask for a payment that would be refused.
 > **Upgrade note (ALP-1269, waitlist offers for the nights left).** When a night of
 > a waitlisted stay has passed, the **Waitlist Offer** email is for the nights
 > left and says so: "You asked for 1 to 4 September. The night of 1 September has
-> passed, so this offer is for the 2 nights left." The sentence is the new
+> passed, so this offer is for the nights left." The sentence is the new
 > `{{nightsPassedNote}}` token. It also says how many guests came off the booking,
 > and, on any waitlist offer, when the club must approve it before payment. If your club
 > saved its own wording for that email, the dates and price in it are already

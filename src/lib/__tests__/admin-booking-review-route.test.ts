@@ -199,7 +199,7 @@ describe("PATCH /api/admin/bookings/[id]/review", () => {
     });
 
     expect(mocks.sendApprovedEmail).toHaveBeenCalledWith(
-      "b1", "Approved on the condition that...", CLUB_FORMAT_TEST, undefined,
+      "b1", "Approved on the condition that...", CLUB_FORMAT_TEST, undefined, undefined,
     );
     expect(mocks.cancelBooking).not.toHaveBeenCalled();
     // Approval moves toward payment, so the member keeps the code (#4909).

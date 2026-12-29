@@ -320,6 +320,7 @@ export async function POST(
         overbooked,
         status: nextStatus,
         unpaidFinishedStay: createdUnpaidFinishedStay,
+        removedGuestCount: stay?.departed.length ?? 0,
       };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 
@@ -335,7 +336,7 @@ export async function POST(
       );
     }
 
-    const { booking, overbooked, overbookDates, auditAction, status, unpaidFinishedStay } = result;
+    const { booking, overbooked, overbookDates, auditAction, status, unpaidFinishedStay, removedGuestCount } = result;
 
     // #2576 §9: drain what the force-confirm queued, now that it has committed.
     await settleHostingCoverageAfterCommit({ bookingId });
@@ -351,6 +352,7 @@ export async function POST(
       overbookDates,
       status,
       unpaidFinishedStay,
+      removedGuestCount,
     };
     return connectionJson(request, answer, ADMIN_FORCE_CONFIRM_CONNECTION_SHAPE);
   } catch (err) {

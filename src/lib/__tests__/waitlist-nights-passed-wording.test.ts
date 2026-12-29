@@ -7,7 +7,7 @@ import {
 } from "@/app/(admin)/admin/booking-desk/waitlist/waiting-wording";
 import { parseDateOnly } from "@/lib/date-only";
 import { parseCalendarDate } from "@/lib/club-time";
-import { waitlistNightsPassedNote, waitlistStayRange } from "@/lib/waitlist-nights-passed-wording";
+import { waitlistNightsPassedNote, waitlistReviewNote, waitlistStayRange } from "@/lib/waitlist-nights-passed-wording";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const note = (requested: string | null, checkIn: string, checkOut: string) =>
@@ -22,9 +22,9 @@ const note = (requested: string | null, checkIn: string, checkOut: string) =>
 
 describe("the member's note", () => {
   it.each([
-    ["2026-09-01", "2026-09-02", "2026-09-04", "You asked for 1 to 4 September. The night of 1 September has passed, so this offer is for the 2 nights left."],
-    ["2026-09-01", "2026-09-03", "2026-09-04", "You asked for 1 to 4 September. The nights of 1 and 2 September have passed, so this offer is for the 1 night left."],
-    ["2026-08-30", "2026-09-02", "2026-09-04", "You asked for 30 August to 4 September. The nights of 30 August to 1 September have passed, so this offer is for the 2 nights left."],
+    ["2026-09-01", "2026-09-02", "2026-09-04", "You asked for 1 to 4 September. The night of 1 September has passed, so this offer is for the nights left."],
+    ["2026-09-01", "2026-09-03", "2026-09-04", "You asked for 1 to 4 September. The nights of 1 and 2 September have passed, so this offer is for the night left."],
+    ["2026-08-30", "2026-09-02", "2026-09-04", "You asked for 30 August to 4 September. The nights of 30 August to 1 September have passed, so this offer is for the nights left."],
   ])("asked from %s, now %s to %s", (requested, checkIn, checkOut, expected) => {
     expect(note(requested, checkIn, checkOut)).toBe(expected);
   });
@@ -34,8 +34,28 @@ describe("the member's note", () => {
     expect(note("2026-09-01", "2026-09-01", "2026-09-04")).toBeNull();
   });
 
+  it("counts no nights: the 1st, 2nd and 4th asked for leave two on the 2nd, not the three to the 5th", () => {
+    const said = note("2026-09-01", "2026-09-02", "2026-09-05");
+    expect(said).toBe("You asked for 1 to 5 September. The night of 1 September has passed, so this offer is for the nights left.");
+  });
+
   it("names both months when the stay crosses one", () => {
     expect(waitlistStayRange(parseDateOnly("2026-08-30"), parseDateOnly("2026-09-02"), CLUB_FORMAT_TEST)).toBe("30 August to 2 September");
+  });
+});
+
+describe("the club's approval", () => {
+  it.each([
+    [true, 5000, false, "The club must approve this booking before you can pay."],
+    [true, 5000, true, "The club must approve this booking before you can pay."],
+    // Another lodge books the party anew, so a free stay waits there too.
+    [true, 0, true, "The club must approve this booking before it is confirmed."],
+    // The member's own lodge books a free stay at once.
+    [true, 0, false, null],
+    [false, 5000, true, null],
+    [undefined, 0, true, null],
+  ])("waits: %s, %s cents, another lodge: %s", (reviewBeforePayment, priceCents, atAnotherLodge, expected) => {
+    expect(waitlistReviewNote({ reviewBeforePayment, priceCents, atAnotherLodge })).toBe(expected);
   });
 });
 
@@ -60,14 +80,14 @@ describe("the officers' list", () => {
     expect(describeNightsLeft(passed, CLUB_FORMAT_TEST)).toEqual({
       nightsLeft: "2 to 4 September",
       askedFor: "1 to 4 September",
-      note: "1 night has passed. An offer covers only the nights left.",
+      note: "The night of 1 September has passed. An offer covers only the nights left.",
     });
     expect(priceIncludesPastNights(passed)).toBe(true);
   });
 
   it("does not say so of an offer, which was repriced when it was made", () => {
     const offered = { ...waiting, checkIn: "2026-09-03", firstNightLeft: "2026-09-03", requestedCheckIn: "2026-09-01" };
-    expect(describeNightsLeft(offered, CLUB_FORMAT_TEST)?.note).toBe("2 nights have passed. An offer covers only the nights left.");
+    expect(describeNightsLeft(offered, CLUB_FORMAT_TEST)?.note).toBe("The nights of 1 and 2 September have passed. An offer covers only the nights left.");
     expect(priceIncludesPastNights(offered)).toBe(false);
   });
 

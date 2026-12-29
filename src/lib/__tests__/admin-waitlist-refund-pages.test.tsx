@@ -195,7 +195,7 @@ describe("Admin waitlist page", () => {
     [
       "the nights left beside the nights asked for",
       { checkIn: "2026-06-30", firstNightLeft: "2026-07-01", requestedCheckIn: "2026-06-30" },
-      [/^Nights left: .*Jul/, /^Asked for: .*Jun/, "1 night has passed. An offer covers only the nights left."],
+      [/^Nights left: .*Jul/, /^Asked for: .*Jun/, "The night of 30 June has passed. An offer covers only the nights left."],
     ],
     [
       "that a finished stay will not be offered",

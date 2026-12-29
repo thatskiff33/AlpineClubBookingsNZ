@@ -31,7 +31,8 @@ const booking = {
   checkIn: new Date("2026-08-03"), checkOut: new Date("2026-08-04"), status: "PENDING",
   adminReviewStatus: "APPROVED", originBookingRequest: { id: "request" }, finalPriceCents: 5000,
 };
-const notify = (noBeds = false) => sendReviewApprovedNotice("stay", "Bring a torch", CLUB_FORMAT_TEST, noBeds);
+const notify = (noBeds = false, removedGuests?: number) =>
+  sendReviewApprovedNotice("stay", "Bring a torch", CLUB_FORMAT_TEST, noBeds, removedGuests);
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.committed = false;
@@ -241,4 +242,21 @@ it("keeps saved review wording valid without the new token", () => {
   const bodyText = "Hi {{firstName}}, complete payment. {{adminNotesLine}}View: {{bookingUrl}}";
   expect(validateEmailTemplateContent({ templateName: "booking-review-approved", subject: "Approved", bodyText }).issues).toEqual([]);
   expect(renderTemplateString(bodyText, { firstName: "Sam", adminNotesLine: "", bookingUrl: "" })).toContain("Hi Sam, complete payment.");
+});
+
+it.each([
+  ["a sign-in message", true, false],
+  ["a payment link", false, false],
+  ["a message without beds", false, true],
+])("says how many guests came off, and never who: %s (ALP-1269)", async (_name, canLogin, noBeds) => {
+  const left = "2 guests whose nights have passed are no longer on this booking.";
+  mocks.member.mockResolvedValue({ ...member, canLogin });
+  mocks.read.mockResolvedValue({ ...booking, status: "PAYMENT_PENDING" });
+  expect(await notify(noBeds, 2)).toBe("sent");
+  expect(mocks.send.mock.calls[0][0].html).toContain(left);
+  expect(mocks.send.mock.calls[0][0].templateData.approvalNote).toContain(left);
+
+  mocks.send.mockClear();
+  expect(await notify(noBeds, 0)).toBe("sent");
+  expect(mocks.send.mock.calls[0][0].html).not.toContain("no longer on this booking");
 });

@@ -697,7 +697,9 @@ export async function confirmCrossLodgeWaitlistOffer(
       notes: entry.notes ?? undefined,
       expectedArrivalTime: entry.expectedArrivalTime ?? undefined,
       cancelIfGuestsBumped: entry.cancelIfGuestsBumped,
-      memberReviewJustification: entry.memberReviewJustification ?? undefined,
+      // Stored only when the new booking needs a review; the member cannot write one here.
+      memberReviewJustification:
+        entry.memberReviewJustification?.trim() || "Automatic: no adult is staying, and the waitlist entry had no written reason.",
       lodgeId: offeredLodgeId,
       status,
       shouldBePending,

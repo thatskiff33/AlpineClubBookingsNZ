@@ -17,7 +17,21 @@ import {
 /** The card's and the accept's words when the nights moved under an offer. */
 export const WAITLIST_OFFER_DATES_CHANGED = "The dates of this offer have changed";
 export const WAITLIST_OFFER_NOT_BOOKED_YET = "Nothing is booked yet.";
-export const WAITLIST_REVIEW_BEFORE_PAYMENT = "The club must approve this booking before you can pay.";
+
+/**
+ * What an offer says when the club must approve it. A free stay is booked at once
+ * at the member's own lodge, so nothing is said there. Another lodge books the
+ * party anew, and a free one waits there too.
+ */
+export function waitlistReviewNote({ reviewBeforePayment, priceCents, atAnotherLodge }: {
+  reviewBeforePayment: boolean | undefined;
+  priceCents: number;
+  atAnotherLodge: boolean;
+}): string | null {
+  if (!reviewBeforePayment) return null;
+  if (priceCents > 0) return "The club must approve this booking before you can pay.";
+  return atAnotherLodge ? "The club must approve this booking before it is confirmed." : null;
+}
 
 /** Told to the member as a count only: names stay in the audit record. */
 export function departedGuestsNote(count: number) {
@@ -80,7 +94,7 @@ export function waitlistNightsPassed(
   return `The nights of ${daysJoined(first, last, passed === 2 ? "and" : "to", format)} have passed`;
 }
 
-export function countWaitlistNights(checkIn: Date, checkOut: Date): number {
+function countWaitlistNights(checkIn: Date, checkOut: Date): number {
   return countClubNights(
     calendarDateOfDateOnlyInstant(checkIn),
     calendarDateOfDateOnlyInstant(checkOut),
@@ -89,7 +103,8 @@ export function countWaitlistNights(checkIn: Date, checkOut: Date): number {
 
 /**
  * "You asked for 1 to 4 September. The night of 1 September has passed, so this
- * offer is for the 2 nights left." Null when the whole stay is still to come.
+ * offer is for the nights left." Null when the whole stay is still to come. No
+ * count: these dates do not say whether the party has a gap in its nights.
  */
 export function waitlistNightsPassedNote(
   stay: WaitlistStayDates,
@@ -97,9 +112,9 @@ export function waitlistNightsPassedNote(
 ): string | null {
   const passed = waitlistNightsPassed(stay, format);
   if (passed === null || !stay.requestedCheckIn) return null;
-  const left = countWaitlistNights(stay.checkIn, stay.checkOut);
+  const left = countWaitlistNights(stay.checkIn, stay.checkOut) === 1 ? "night" : "nights";
   return (
     `You asked for ${waitlistStayRange(stay.requestedCheckIn, stay.checkOut, format)}. ` +
-    (laterStart(stay.checkIn, stay.today, format) ? `${passed}.` : `${passed}, so this offer is for the ${left} ${left === 1 ? "night" : "nights"} left.`)
+    (laterStart(stay.checkIn, stay.today, format) ? `${passed}.` : `${passed}, so this offer is for the ${left} left.`)
   );
 }

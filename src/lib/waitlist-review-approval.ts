@@ -92,15 +92,17 @@ export async function approveWaitlistStay(
   if (lifecycle.zeroDollarAutoPaid) await bookSettledStay(tx, current, stay, releasedTo, journal, officerId);
 
   const checkOut = formatDateOnly(stay.checkOut);
+  const after = { checkIn: formatDateOnly(stay.checkIn), checkOut, priceCents };
   const { refundedExcessCreditCents } = lifecycle;
   return {
     booking: { checkIn: stay.checkIn, finalPriceCents: priceCents },
     settled: lifecycle.zeroDollarAutoPaid,
     supersededPrimaryPaymentIntents: lifecycle.supersededPrimaryPaymentIntents,
-    removedGuestCount: stay.departed.length,
+    /** What the officer is told. A count only: names stay in the audit record. */
+    answer: { ...after, removedGuestCount: stay.departed.length },
     audit: {
       before: { checkIn: formatDateOnly(current.checkIn), checkOut, priceCents: current.finalPriceCents },
-      after: { checkIn: formatDateOnly(stay.checkIn), checkOut, priceCents },
+      after,
       ...(refundedExcessCreditCents > 0 && { refundedExcessCreditCents }),
       ...removedGuestsAuditField(guestNames(stay.departed)),
     },

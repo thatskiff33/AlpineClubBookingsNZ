@@ -2243,9 +2243,11 @@ model Booking {
   // exactly as before ADR-004. Money in integer cents.
   waitlistOfferedLodgeId    String?
   waitlistOfferedPriceCents Int?
-  // The check-in this entry asked for, set the first time an offer or a hand
-  // confirm covers only the nights left and kept by every later one
-  // (`INV-CAP-044`). Null: the stay was never shortened, so `checkIn` is it.
+  // The check-in this waitlist stay asked for, kept once set (`INV-CAP-044`). Set
+  // the first time an offer or a hand confirm covers only the nights left, and
+  // when a stay from the waitlist is held for review, shortened or whole.
+  // Approval reads it to know the stay came from the waitlist and may have lost
+  // nights since. Null: neither has happened, so `checkIn` is what was asked for.
   waitlistRequestedCheckIn     DateTime?                  @db.Date
   // Which nights the minimum stay counts for the offer that stands, frozen when
   // it was made. Null with an offer open: made before the column, so the nights

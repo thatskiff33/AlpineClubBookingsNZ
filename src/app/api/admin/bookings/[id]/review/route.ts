@@ -228,18 +228,19 @@ export async function PATCH(
       ipAddress,
     });
 
-    await finishWaitlistApproval(bookingId, reviewedBooking.release, format, parsed.data.notifyMember !== false);
+    const { release } = reviewedBooking;
+    await finishWaitlistApproval(bookingId, release, format, parsed.data.notifyMember !== false);
 
     // #1790: approve always emails the member unless the admin chose not to
     // notify (default is notify; the suppression is audited above).
     const notice = parsed.data.notifyMember === false ? {} : {
       approvalEmail: await answerWithReviewApprovedNotice(
-        [bookingId, parsed.data.adminNotes, format, reviewedBooking.bedsNote.bedsNotGivenBack],
+        [bookingId, parsed.data.adminNotes, format, reviewedBooking.bedsNote.bedsNotGivenBack, release?.answer.removedGuestCount],
         { memberId: session.user.id, subjectMemberId: bookingOwner(reviewedBooking).memberId, ipAddress },
       ),
     };
 
-    return NextResponse.json({ success: true, decision: "APPROVED", ...reviewedBooking.release?.audit.after, ...reviewedBooking.bedsNote, ...notice });
+    return NextResponse.json({ success: true, decision: "APPROVED", ...release?.answer, ...reviewedBooking.bedsNote, ...notice });
   }
 
   // A rejected review remains operationally ineligible until cancellation has

@@ -8,6 +8,7 @@ import {
 } from "@/lib/manual-invoice-reason";
 import { overlappingBookingsSentence } from "@/lib/overlapping-bookings-sentence";
 import { formatCents } from "@/lib/utils";
+import { departedGuestsNote } from "@/lib/waitlist-nights-passed-wording";
 
 type ApprovalAnswer<Type extends AdminBookingRequestApprovalAnswer["type"]> = Extract<
   AdminBookingRequestApprovalAnswer,
@@ -84,11 +85,13 @@ export function bookingReviewNotice(review: {
  * nights can pass while it waits for review. Empty for every other decision.
  */
 export function releasedStaySentence(
-  answer: { checkIn?: string; checkOut?: string; priceCents?: number } | null,
+  answer: { checkIn?: string; checkOut?: string; priceCents?: number; removedGuestCount?: number } | null,
   format: ClubFormat,
 ): string {
   if (!answer?.checkIn || !answer.checkOut || answer.priceCents === undefined) return "";
-  return ` The booking is for ${formatStayDate(answer.checkIn, format)} to ${formatStayDate(answer.checkOut, format)}, at ${formatCents(answer.priceCents, format)}.`;
+  const stay = ` The booking is for ${formatStayDate(answer.checkIn, format)} to ${formatStayDate(answer.checkOut, format)}, at ${formatCents(answer.priceCents, format)}.`;
+  const departed = departedGuestsNote(answer.removedGuestCount ?? 0);
+  return departed ? `${stay} ${departed}` : stay;
 }
 
 /**

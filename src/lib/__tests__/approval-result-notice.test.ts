@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvalResultNotice, bookingReviewNotice } from "@/components/admin/booking-requests/approval-result-notice";
+import { approvalResultNotice, bookingReviewNotice, releasedStaySentence } from "@/components/admin/booking-requests/approval-result-notice";
 import type { AdminBookingRequestApprovalAnswer } from "@/lib/connection-shapes/bookings-requests";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
@@ -180,5 +180,24 @@ describe("bookingReviewNotice", () => {
       tone: "success",
       message: `Booking approved.${EMAILS_OFF}`,
     });
+  });
+});
+
+describe("the stay an approval released from the waitlist", () => {
+  const released = { checkIn: "2026-09-02", checkOut: "2026-09-04", priceCents: 10000 };
+  const STAY = " The booking is for 2 Sept 2026 to 4 Sept 2026, at $100.00.";
+
+  it.each([
+    [undefined, STAY],
+    [0, STAY],
+    [1, `${STAY} 1 guest whose nights have passed is no longer on this booking.`],
+    [2, `${STAY} 2 guests whose nights have passed are no longer on this booking.`],
+  ])("says how many guests came off: %s", (removedGuestCount, expected) => {
+    expect(releasedStaySentence({ ...released, removedGuestCount }, CLUB_FORMAT_TEST)).toBe(expected);
+  });
+
+  it("says nothing of any other decision", () => {
+    expect(releasedStaySentence({ removedGuestCount: undefined }, CLUB_FORMAT_TEST)).toBe("");
+    expect(releasedStaySentence(null, CLUB_FORMAT_TEST)).toBe("");
   });
 });

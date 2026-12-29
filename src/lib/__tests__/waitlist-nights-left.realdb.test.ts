@@ -828,6 +828,25 @@ async function clean() {
       expect(await stored(SAM)).toMatchObject({ status: "PAYMENT_PENDING", stay: `${checkIn} to 2026-09-04`, finalPriceCents: priceCents, nightCents: priceCents });
     });
 
+    it("tells the officer and the member how many guests an approval took off", async () => {
+      const notice = await import("@/lib/booking-review-approved-notice");
+      const told = vi.spyOn(notice, "sendReviewApprovedNotice").mockResolvedValue("sent");
+      at(FIRST_AFTERNOON);
+      await childRate();
+      await setCapacity(LODGE_A, 2);
+      await booking(SAM, {
+        guests: [guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" }), guestRow("2026-09-01", "2026-09-02", { ageTier: "CHILD" })],
+      });
+      await pass();
+      expect(await accept("2026-09-01")).toMatchObject({ success: true });
+      at(SECOND_MORNING);
+      const answer = await review({ status: "APPROVED", notifyMember: true });
+      expect(answer).toMatchObject({ status: 200, body: { checkIn: "2026-09-02", removedGuestCount: 1 } });
+      expect(JSON.stringify(answer.body)).not.toContain("Guest Test");
+      expect(told).toHaveBeenCalledWith(SAM, "", CLUB_FORMAT_TEST, undefined, 1);
+      told.mockRestore();
+    });
+
     it("rolls back a finished release", async () => {
       await park();
       at(FOURTH_MORNING);
@@ -1020,6 +1039,25 @@ async function clean() {
       expect(await ledger(newBookingId!)).toBeGreaterThan(0);
     });
 
+    it("books a party an officer approved without a written reason, for the club to review there", async () => {
+      await setCapacity(LODGE_A, 0);
+      await setCapacity(LODGE_B, 1);
+      await childRate(NIGHT_CENTS, LODGE_B);
+      await childRate();
+      at(FIRST_AFTERNOON);
+      await booking(SAM, { alternate: LODGE_B, guests: [guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" })] });
+      await prisma.booking.update({
+        where: { id: SAM }, data: { requiresAdminReview: true, adminReviewStatus: "APPROVED", memberReviewJustification: null },
+      });
+      await pass(LODGE_B);
+      const accepted = await accept("2026-09-01");
+      expect(accepted).toMatchObject({ success: true });
+      expect(await row(accepted.newBookingId!)).toMatchObject({
+        status: "AWAITING_REVIEW", adminReviewStatus: "PENDING",
+        memberReviewJustification: "Automatic: no adult is staying, and the waitlist entry had no written reason.",
+      });
+    });
+
     it("lets the officer decline a stay that finished while it waited", async () => {
       await park();
       at(FOURTH_MORNING);
@@ -1085,6 +1123,13 @@ async function clean() {
       await booking(`${PREFIX}full`, { checkOut: "2026-09-02", status: "PAID" });
       expect(await byHand()).toMatchObject({ httpStatus: 200, body: { status: "PAYMENT_PENDING", overbooked: false } });
       expect(await stored(SAM)).toEqual({ status: "PAYMENT_PENDING", ...SHORTENED });
+    });
+
+    it("says how many guests came off", async () => {
+      at(SECOND_MORNING);
+      await setCapacity(LODGE_A, 2);
+      await booking(SAM, { guests: [guestRow("2026-09-01", "2026-09-04"), guestRow("2026-09-01", "2026-09-02")] });
+      expect(await byHand()).toMatchObject({ httpStatus: 200, body: { removedGuestCount: 1 } });
     });
 
     it("still confirms a stay that has finished, whole", async () => {

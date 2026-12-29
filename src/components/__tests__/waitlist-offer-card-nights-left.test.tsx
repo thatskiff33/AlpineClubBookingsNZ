@@ -59,7 +59,7 @@ describe("WaitlistOfferCard nights left (ALP-1269)", () => {
   it("says why the offer is for fewer nights than were asked for", () => {
     card({ checkIn: "2026-09-02", requestedCheckIn: "2026-09-01", finalPriceCents: 10000 });
     expect(
-      screen.getByText(/The night of 1 September has passed, so this offer is for the 2 nights left\./),
+      screen.getByText(/The night of 1 September has passed, so this offer is for the nights left\./),
     ).toHaveTextContent("You keep your place in line.");
   });
 
@@ -73,6 +73,15 @@ describe("WaitlistOfferCard nights left (ALP-1269)", () => {
     expect(screen.queryByText(/prompted to complete payment/)).toBeNull();
   });
 
+  it("says a free stay with no adult at another lodge waits for the club, and at the member's own lodge does not", () => {
+    const words = "The club must approve this booking before it is confirmed.";
+    card({ reviewBeforePayment: true, finalPriceCents: 0 });
+    expect(screen.queryByText(/The club must approve/)).toBeNull();
+    card({ reviewBeforePayment: true, finalPriceCents: 0, offeredLodgeName: "River Lodge", offeredPriceCents: 0 });
+    expect(screen.getByText(words)).toBeVisible();
+    expect(screen.queryByText(/prompted to complete payment/)).toBeNull();
+  });
+
   it("shows the new dates and price when a night passed, and sends the new check-in next", async () => {
     const sent = answers(
       { status: 409, body: NIGHTS_CHANGED },
@@ -81,7 +90,7 @@ describe("WaitlistOfferCard nights left (ALP-1269)", () => {
     card();
     fireEvent.click(screen.getByRole("button", { name: "Confirm Booking" }));
 
-    const again = await screen.findByRole("button", { name: "Confirm 2 nights, $100.00" });
+    const again = await screen.findByRole("button", { name: "Confirm for $100.00" });
     expect(screen.getByRole("heading", { name: "This offer has changed" })).toBeInTheDocument();
     expect(document.getElementById("waitlist-confirm-error")).toHaveTextContent(
       "The night of 1 September has passed. Nothing is booked yet. Please check the new dates and price, then confirm.",
@@ -91,7 +100,7 @@ describe("WaitlistOfferCard nights left (ALP-1269)", () => {
     expect(screen.getByText("Offer still ends:")).toBeInTheDocument();
 
     fireEvent.click(again);
-    expect(await screen.findByRole("button", { name: "Confirm 1 night, $50.00" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Confirm for $50.00" })).toBeEnabled();
     expect(sent()).toEqual([{ checkIn: "2026-09-01" }, { checkIn: "2026-09-02" }]);
   });
 

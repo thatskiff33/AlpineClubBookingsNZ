@@ -463,6 +463,7 @@ describe("POST /api/admin/bookings/[id]/force-confirm", () => {
         success: true,
         status: "PAYMENT_PENDING",
         unpaidFinishedStay: true,
+        removedGuestCount: 0,
       });
       // #4738: a priced force-confirm is no confirmation yet; nothing posts.
       expect(confirmationLedger.postStoredBookingConfirmationLedgerLines).not.toHaveBeenCalled();
@@ -501,6 +502,7 @@ describe("POST /api/admin/bookings/[id]/force-confirm", () => {
       expect(body).toMatchObject({
         status: "PAYMENT_PENDING",
         unpaidFinishedStay: false,
+        removedGuestCount: 0,
       });
       expect(mocks.tx.auditLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -524,6 +526,7 @@ describe("POST /api/admin/bookings/[id]/force-confirm", () => {
       expect(body).toMatchObject({
         status: "PAID",
         unpaidFinishedStay: false,
+        removedGuestCount: 0,
       });
       // #4738: landing PAID is the booking's confirmation, posted once in the transaction.
       expect(confirmationLedger.postStoredBookingConfirmationLedgerLines).toHaveBeenCalledTimes(1);
@@ -574,6 +577,7 @@ describe("POST /api/admin/bookings/[id]/force-confirm", () => {
       expect(body).toMatchObject({
         status: "PAYMENT_PENDING",
         unpaidFinishedStay: false,
+        removedGuestCount: 0,
       });
       expect(mocks.tx.auditLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -600,6 +604,7 @@ describe("POST /api/admin/bookings/[id]/force-confirm", () => {
       expect(body).toMatchObject({
         status: "AWAITING_REVIEW",
         unpaidFinishedStay: false,
+        removedGuestCount: 0,
       });
       // #2576 §9: nothing to re-evaluate, because nothing confirmed. The booking
       // parked for review instead, so recording a coverage obligation against it

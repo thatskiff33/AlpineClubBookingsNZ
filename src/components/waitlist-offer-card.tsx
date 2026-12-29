@@ -10,11 +10,10 @@ import { parseDateOnly } from "@/lib/date-only";
 import {
   WAITLIST_OFFER_DATES_CHANGED,
   WAITLIST_OFFER_NOT_BOOKED_YET,
-  WAITLIST_REVIEW_BEFORE_PAYMENT,
   departedGuestsNote,
-  countWaitlistNights,
   waitlistNightsPassed,
   waitlistNightsPassedNote,
+  waitlistReviewNote,
 } from "@/lib/waitlist-nights-passed-wording";
 import {
   WAITLIST_CONFIRM_AWAITING_OPERATOR_MESSAGE,
@@ -275,7 +274,11 @@ export function WaitlistOfferCard({
   }
 
   const isExpired = timeLeft === "Expired";
-  const nights = countWaitlistNights(parseDateOnly(terms.checkIn), parseDateOnly(terms.checkOut));
+  const reviewNote = waitlistReviewNote({
+    reviewBeforePayment: terms.reviewBeforePayment,
+    priceCents: displayPriceCents,
+    atAnotherLodge: isCrossLodge,
+  });
   const price = formatCents(displayPriceCents, format);
   const expiresInstant = parseInstant(expiresAt);
 
@@ -352,9 +355,9 @@ export function WaitlistOfferCard({
         </div>
 
         {!!terms.removedGuestCount && <p className="text-sm">{departedGuestsNote(terms.removedGuestCount)}</p>}
-        {displayPriceCents > 0 && (
+        {(reviewNote || displayPriceCents > 0) && (
           <p className="text-sm text-muted-foreground">
-            {terms.reviewBeforePayment ? WAITLIST_REVIEW_BEFORE_PAYMENT : "You will be prompted to complete payment after confirming."}
+            {reviewNote ?? "You will be prompted to complete payment after confirming."}
           </p>
         )}
 
@@ -369,7 +372,7 @@ export function WaitlistOfferCard({
                 : isCrossLodge
                   ? `Confirm at ${offeredLodgeName ?? "this lodge"} for ${price}`
                   : nightsChanged
-                    ? `Confirm ${nights} ${nights === 1 ? "night" : "nights"}, ${price}`
+                    ? `Confirm for ${price}`
                     : "Confirm Booking"}
             </Button>
           ) : null}

@@ -16,7 +16,7 @@ export function memberNoteSampleValue(token: string): string | undefined {
   }
   if (token === "reasonNote") return "Reason: Moving overseas.\n\n";
   if (token === "nightsPassedNote") {
-    return "You asked for 1 to 4 September. The night of 1 September has passed, so this offer is for the 2 nights left.\n\n";
+    return "You asked for 1 to 4 September. The night of 1 September has passed, so this offer is for the nights left.\n\n";
   }
   if (token === "rejoinProcessNote") {
     return "To rejoin later, submit a new membership application.\n\n";

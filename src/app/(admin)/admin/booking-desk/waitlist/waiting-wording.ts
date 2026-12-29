@@ -1,6 +1,6 @@
 import type { ClubDateFormat } from "@/lib/club-time";
 import { parseDateOnly } from "@/lib/date-only";
-import { countWaitlistNights, laterStart, waitlistStayRange } from "@/lib/waitlist-nights-passed-wording";
+import { laterStart, waitlistNightsPassed, waitlistStayRange } from "@/lib/waitlist-nights-passed-wording";
 import type { CalendarDate } from "@/lib/club-time";
 import type { WaitlistPausedReason } from "@/lib/waitlist-queue";
 
@@ -63,11 +63,13 @@ export function describeNightsLeft(entry: WaitlistStayFields, format: ClubDateFo
   }
   if (!entry.requestedCheckIn) return null;
   const firstLeft = parseDateOnly(entry.firstNightLeft);
-  const passed = countWaitlistNights(askedFrom, firstLeft);
+  const passed =
+    laterStart(firstLeft, today, format, "The nights left start") ??
+    waitlistNightsPassed({ requestedCheckIn: askedFrom, checkIn: firstLeft, checkOut }, format);
   return {
     nightsLeft: waitlistStayRange(firstLeft, checkOut, format),
     askedFor,
-    note: `${laterStart(firstLeft, today, format, "The nights left start") ?? `${passed === 1 ? "1 night has" : `${passed} nights have`} passed`}. An offer covers only the nights left.`,
+    note: `${passed}. An offer covers only the nights left.`,
   };
 }
 

@@ -52,6 +52,7 @@ import { readApiObjectOrNull, refusalMessageOr } from "@/lib/api-error-message";
 import { useClubFormat } from "@/components/club-format-provider";
 import { buildBookingDetailPath } from "@/lib/booking-email-contract";
 import { adminHref } from "@/lib/admin-hubs";
+import { departedGuestsNote } from "@/lib/waitlist-nights-passed-wording";
 import {
   ADMIN_LIST_DEFAULT_PAGE_SIZE,
   adminListPage,
@@ -119,6 +120,8 @@ interface ForceConfirmReport {
   notifiedMember: boolean | null;
   // #2259: the booking's "No emails" switch decided, not the admin.
   noEmails: boolean;
+  /** "1 guest whose nights have passed ...", or null (`INV-CAP-044`). */
+  departedGuests: string | null;
 }
 
 function parsePositiveInteger(value: string | null, fallback: number) {
@@ -455,6 +458,7 @@ export default function AdminWaitlistPage() {
           unpaidFinishedStay: data.unpaidFinishedStay === true,
           notifiedMember: notifyMember ?? null,
           noEmails,
+          departedGuests: departedGuestsNote(Number(data.removedGuestCount ?? 0)),
         });
         await loadEntries();
       } else if (
@@ -567,6 +571,12 @@ export default function AdminWaitlistPage() {
                 : "The member was not emailed — your choice is recorded in the audit log."}
             </p>
           </CardContent>
+        </Card>
+      )}
+
+      {forceConfirmReport?.departedGuests && (
+        <Card className="border-warning/20 bg-warning-muted">
+          <CardContent className="pt-6 text-sm text-warning">{forceConfirmReport.departedGuests}</CardContent>
         </Card>
       )}
 
