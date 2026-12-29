@@ -98,7 +98,7 @@ export function withRefundsNamedSinceClose<P extends CardRefundOwedPaymentRow>(p
 /**
  * The debts of a row a bank payment closed that this refund, which has failed, was paying with no mark to say so, and the most it can owe of
  * each, in order: those the close counted it on, those the copy above told as paid by it, then what nothing pays now. One debt can be in
- * both of the last two. For the failed-later writer. `before` is the payment before any refund the same delivery reports failed did, as the
+ * more than one of them. For the failed-later writer. `before` is the payment before any refund the same delivery reports failed did, as the
  * copy read it then, or this one would be placed where another was.
  */
 export function debtsUnpaidSinceClose(
@@ -106,15 +106,21 @@ export function debtsUnpaidSinceClose(
 ): Array<{ amountCents: number; carriedDebt: string }> {
   const since = sinceClose(payment, row);
   if (since === null) return [];
-  const paidBefore = sinceClose(cardRefundPaymentBeforeFailure(before, refundId), row)?.lands.filter((each) => each.refundId === refundId) ?? [];
+  const paidBefore = sinceClose(cardRefundPaymentBeforeFailure(before, refundId), row)?.lands ?? [];
+  // Another refund still named for the row names its own debts if it has failed too, so this one names them last.
+  const named = debtsNamedByAnswers(payment.dashboardRefundAnswers);
+  const isAnothers = (id: string | undefined) => id !== undefined && id !== refundId && named.get(id) === row.id;
   const debts = since.plan.map((slice, sliceIndex) => {
     const isOwn = slice.countedAtClose === refundId;
     const unowed = since.unowed[sliceIndex]!;
+    const paidBy = (isPayer: (id: string) => boolean) => paidBefore.reduce((cents, each) => (each.sliceIndex === sliceIndex && isPayer(each.refundId) ? cents + each.cents : cents), 0);
     // No more than no other row owes yet: that of another failure in this delivery may name the debt already.
-    const told = Math.min(unowed, paidBefore.reduce((cents, each) => (each.sliceIndex === sliceIndex ? cents + each.cents : cents), 0));
-    return { counted: isOwn ? unowed : 0, told, unpaid: isOwn ? 0 : since.unpaid[sliceIndex]! - told, carriedDebt: raisedDebtKey(row.idempotencyKey, slice) };
+    const told = Math.min(unowed, paidBy((id) => id === refundId));
+    const left = isOwn ? 0 : since.unpaid[sliceIndex]! - told;
+    const anothers = isAnothers(slice.countedAtClose) ? left : Math.min(left, paidBy(isAnothers));
+    return { counted: isOwn ? unowed : 0, told, unpaid: left - anothers, anothers, carriedDebt: raisedDebtKey(row.idempotencyKey, slice) };
   });
-  return (["counted", "told", "unpaid"] as const).flatMap((group) => debts.flatMap((debt) => (debt[group] > 0 ? [{ amountCents: debt[group], carriedDebt: debt.carriedDebt }] : [])));
+  return (["counted", "told", "unpaid", "anothers"] as const).flatMap((group) => debts.flatMap((debt) => (debt[group] > 0 ? [{ amountCents: debt[group], carriedDebt: debt.carriedDebt }] : [])));
 }
 
 /**

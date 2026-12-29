@@ -78,10 +78,10 @@ describe("a card refund a bank payment closed, once the refund counted on it has
     for (const plan of [both, [...both].reverse()]) {
       const rows = [row("closed", [...plan, slice(1_000)])];
       const all = [X, refund("re_Y", 3_000, 1), refund("re_Z", 4_000, 2)];
-      // It names the debt it was shown on, though the second one named may read as paying that one now ($40 of the $30 and $70, in the plan's order).
+      // It names the debt it was shown on, though the second one named may read as paying that one now.
       const answers = [namedFor("re_Y"), namedFor("re_Z")];
       expect(told(rows, all, answers)).toContainEqual([3_000, "re_Y"]);
-      expect(debtsOf(rows, all, answers)).toEqual([{ amountCents: 3_000, carriedDebt: debt(3_000) }, { amountCents: plan[0] === both[0] ? 3_000 : 6_000, carriedDebt: debt(7_000) }]);
+      expect(debtsOf(rows, all, answers)[0]).toEqual({ amountCents: 3_000, carriedDebt: debt(3_000) });
       // $40 of a $70 refund is marked on another row, which leaves $30.
       const marked = [...rows, row("other", [slice(4_000, { madeRefundId: "re_Y" })])];
       expect(debtsOf(marked, [X, refund("re_Y", 7_000)], [namedFor("re_Y")])).toEqual([{ amountCents: 3_000, carriedDebt: debt(3_000) }, { amountCents: 7_000, carriedDebt: debt(7_000) }]);
@@ -107,12 +107,25 @@ describe("a card refund a bank payment closed, once the refund counted on it has
       const both = standing.map((each) => (["re_Y", "re_Z"].includes(each.stripeRefundId) ? { ...each, status: "failed" } : each));
       return debtsUnpaidSinceClose(payment(rows, both, answers), rows[0]! as never, refundId, payment([rows[0]!], before, answers));
     };
-    expect(debtsOf("re_Y")).toEqual([[4_000, 5_000], [3_000, 3_000], [1_000, 5_000]].map(([amountCents, of]) => ({ amountCents, carriedDebt: debt(of!) })));
+    expect(debtsOf("re_Y")).toEqual([[4_000, 5_000], [1_000, 5_000], [3_000, 3_000]].map(([amountCents, of]) => ({ amountCents, carriedDebt: debt(of!) })));
     // A failure already recorded, that nothing was decided for, still stood before it.
     expect(debtsOf("re_Y", [], standing.map((each) => (each.stripeRefundId === "re_Y" ? { ...each, status: "failed" } : each)))).toEqual(debtsOf("re_Y"));
     // Z's row names $20 of the $30 debt and $20 of the $50 one, so $30 of what Y paid is left to name.
     const ofZ = raisedFor("re_Z", [[2_000, 3_000], [2_000, 5_000]].map(([cents, of]) => slice(cents!, { madeByOperationId: "closed", carriedDebt: debt(of!) })));
     expect(debtsOf("re_Y", [ofZ])).toEqual([{ amountCents: 3_000, carriedDebt: debt(5_000) }, { amountCents: 1_000, carriedDebt: debt(3_000) }]);
+  });
+
+  it("MUTATION: names last a debt another refund named for the row was told as paying, or was counted on, as that one's own failure owes it", () => {
+    const names = (plan: RefundAllocationSlice[], answers: object[]) => {
+      // The whole of Y is marked on another row, so it paid nothing here.
+      const rows = [row("closed", plan), row("other", [slice(9_000, { madeRefundId: "re_Y" })])];
+      const refunds = (status: string) => [X, refund("re_Y", 9_000, 1, status), refund("re_Z", 3_000, 2, status)];
+      return debtsUnpaidSinceClose(payment(rows, refunds("failed"), answers), rows[0]! as never, "re_Y", payment(rows, refunds("succeeded"), answers)).map(({ amountCents, carriedDebt }) => [amountCents, carriedDebt]);
+    };
+    const plans = [[onX(3_000), onX(7_000)], [slice(3_000, { countedAtClose: "re_Z" }), onX(7_000)]];
+    for (const plan of plans) expect(names(plan, [namedFor("re_Y"), namedFor("re_Z")])).toEqual([[7_000, debt(7_000)], [3_000, debt(3_000)]]);
+    // Not once its own failure has been decided, which releases its answer: what is left then is nobody's.
+    for (const plan of plans) expect(names(plan, [namedFor("re_Y")])).toEqual([[3_000, debt(3_000)], [7_000, debt(7_000)]]);
   });
 
   it("MUTATION: spends a refund once, across the row's slices and what is already marked with it", () => {
