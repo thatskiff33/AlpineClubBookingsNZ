@@ -3593,7 +3593,7 @@ describe("subscription liability rule on billing (#5190)", () => {
 
       // Each invoice could be the family's, so billing the family again is the
       // mistake to avoid. The first three are among those "a Youth today" would let past.
-      it.each<[string, { charges: Array<Record<string, unknown>>; fees?: typeof noYouthFee; unknown: boolean }]>([
+      it.each<[string, { charges: Array<Record<string, unknown>>; fees?: ReturnType<typeof familyFeeAt>; unknown: boolean }]>([
         ["an invoice no charge of his raised", { charges: [], unknown: true }],
         ["an invoice other than the one his charge raised", { charges: [tomsCharge({ xeroInvoiceId: "xi-other" })], unknown: true }],
         ["his charge has no invoice yet, but another is linked", { charges: [tomsCharge({ xeroInvoiceId: null })], unknown: true }],
