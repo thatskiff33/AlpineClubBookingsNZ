@@ -6200,9 +6200,11 @@ Booking invoice linked, card payment refused and a later check fails
   -> PARTIAL with the payment fault and unfinishedBookingId (ALP-1300).
   The claimed repair below first repeats the linked invoice checks, including
   credit allocation, without closing the row. A changed link stops the repair.
-  The link's record keeps cardPaymentRefusedAtLink too, so if that PARTIAL
-  write is lost and the row ends FAILED, its replay moves it to PARTIAL
-  instead of SUCCEEDED, and the next Retry runs the repair.
+  The link's record keeps cardPaymentAtLink (failed or unanswered) too, so if
+  that PARTIAL write is lost and the row ends FAILED, its replay moves it to
+  PARTIAL instead of SUCCEEDED, and the next Retry runs the repair. A step
+  Xero never answered keeps XERO_WRITE_UNANSWERED on the row (INV-INT-058),
+  including when a Retry stops at the invoice checks before it pays.
   A kept late payment whose refund note check also fails stays PARTIAL too;
   its own worker retries both steps against the linked invoice.
 PARTIAL invoice payment repair, refund-note repair or modification

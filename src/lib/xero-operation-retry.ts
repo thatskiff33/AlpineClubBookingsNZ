@@ -76,7 +76,7 @@ import {
   readCashRefundMethod,
 } from "@/lib/xero-payment-credit-note-payload";
 import { partialInvoiceNotRepairableReason, partialInvoiceOperationHasPaymentFault } from "@/lib/xero-partial-invoice-retry";
-import { readUnfinishedInvoiceBookingId } from "@/lib/xero-unfinished-card-invoice";
+import { resumeUnfinishedCardInvoice } from "@/lib/xero-unfinished-card-invoice";
 import { readAdditionalCaptureReceiptPayload } from "@/lib/additional-capture-receipt-payload";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import {
@@ -1503,8 +1503,8 @@ export async function retryXeroSyncOperation(
         async (claim) => {
           const repair = partialInvoiceRepair;
           // ALP-1300: the steps that failed beside the payment go first; a throw leaves the row PARTIAL, nothing paid.
-          const unfinishedBookingId = readUnfinishedInvoiceBookingId(operation.responsePayload);
-          if (unfinishedBookingId) await xero.createXeroInvoiceForBooking(unfinishedBookingId, { syncOperation: claim, createdByMemberId, resumeBeforePaymentRepair: repair.invoiceId });
+          await resumeUnfinishedCardInvoice(operation, claim, repair.invoiceId, (unfinishedBookingId) =>
+            xero.createXeroInvoiceForBooking(unfinishedBookingId, { syncOperation: claim, createdByMemberId, resumeBeforePaymentRepair: repair.invoiceId }));
           // ALP-1119: a retry's own row holds no queued request; what the invoice pays for is on the row that was queued.
           const queued = await findSupplementaryRetrySource(operation);
           const receiptRow = queued ? { ...operation, requestPayload: queued.row.requestPayload } : operation;

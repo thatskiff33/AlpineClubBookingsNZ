@@ -95,6 +95,7 @@ import {
 } from "@/lib/xero-operation-outbox-payload";
 import { lateCaptureReceiptOwed, lockKeptCaptureAnchor, withdrawUndecidedKeptCaptureReceipt } from "@/lib/kept-late-capture-change-receipt";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { unfinishedStepsMessage } from "@/lib/xero-sync-error-text";
 import { returnOutboxRowToPending, UNCLAIMED } from "@/lib/xero-outbox-pending-request";
 
 /** Stamped on a row withdrawn because the task stopped keeping the money. */
@@ -653,10 +654,12 @@ export async function createXeroKeptLateCaptureInvoice(
     } catch (error) {
       if (!paymentError) throw error;
       logger.warn({ err: error, taskId, invoiceId }, "The kept card payment and its refund note both need Retry");
+      const responsePayload = { ...completion.responsePayload, laterStepError: error };
       await completeXeroSyncOperation(syncOperation, {
         ...completion,
         status: "PARTIAL",
-        lastErrorMessage: "The card payment was not recorded and the refund note check failed. Retry to finish both.",
+        lastErrorMessage: unfinishedStepsMessage("The card payment was not recorded and the refund note check failed.", responsePayload),
+        responsePayload,
       });
       return invoiceId;
     }

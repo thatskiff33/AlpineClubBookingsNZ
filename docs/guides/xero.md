@@ -102,8 +102,10 @@ does not record a refund (#4315).
    If a booking invoice says the card payment was not recorded and the invoice
    checks did not finish, choose **Retry in background**. The app checks the
    same invoice again, applies any outstanding credit and records the card
-   amount, not the full bill. It does not charge the member again. If the
-   operation still says this after one Retry, choose it once more. For a late
+   amount, not the full bill. It does not charge the member again. If it
+   says a request timed out, look at the invoice in Xero before you retry: the
+   payment or credit may already be there. If the operation still says this
+   after one Retry, choose it once more. For a late
    card payment the club kept, Retry also checks for a refund note. If you
    recorded the payment yourself, check the invoice and any credit in Xero
    before marking the operation resolved instead.

@@ -1,44 +1,102 @@
 /**
- * ALP-1300: a booking invoice saved in Xero without the card payment Xero
- * refused. Its row stays PARTIAL, where Xero Operations offers the payment's
- * repair (`xero-partial-invoice-retry.ts`), whatever failed after the link, and
- * names the booking whose later steps (the applied credit's allocation, the
- * worth check) the repair runs again before it pays.
+ * ALP-1300: a booking invoice saved in Xero without its card payment on record.
+ * Its row stays PARTIAL, where Xero Operations offers the payment's repair
+ * (`xero-partial-invoice-retry.ts`), whatever failed after the link, and names
+ * the booking whose later steps (the applied credit's allocation, the worth
+ * check) the repair runs again before it pays.
  *
- * The refusal is known from two places. The run that met it writes the PARTIAL
- * row here. Where that write is itself lost (the database is down, the process
- * dies), the row ends FAILED with nothing about the payment, so the link's own
- * record (`cardPaymentRefusedAtLink`) sends the replay back here rather than
- * letting it close the row as done.
+ * That the payment is missing is known from two places. The run that met it
+ * writes the PARTIAL row here. Where that write is itself lost (the database is
+ * down, the process dies), the row ends FAILED with nothing about the payment,
+ * so the link's own record (`cardPaymentAtLink`) sends the replay back here
+ * rather than letting it close the row as done.
+ *
+ * A payment Xero never answered may be there (`INV-INT-058`), so every write
+ * here keeps saying so: its row is one nothing but an officer sends again.
  */
+import type { XeroSyncOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { asRecord, readString } from "@/lib/xero-json";
+import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
-import { parsePrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
+import { parsePrimaryInvoiceFeeAtLink, type PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
+import { XERO_REQUEST_TIME_LIMIT_MS, XeroRequestTimedOutError } from "@/lib/xero-request-time-limit";
 import { completeXeroSyncOperation, type XeroSyncOperationCompletion } from "@/lib/xero-sync";
+import { namedXeroErrorCode, unfinishedStepsMessage, xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 
-/** Leaves the claimed row PARTIAL for the payment's repair; `paymentOutcome` carries the `paymentError` that offers it. */
+const UNFINISHED = "The card payment was not recorded and the invoice checks did not finish.";
+
+type LinkedInvoice = Pick<XeroSyncOperationCompletion, "xeroObjectType" | "xeroObjectId" | "xeroObjectNumber" | "xeroObjectUrl" | "extraLinks">;
+
+const wentUnanswered = (error: unknown) => namedXeroErrorCode(error) === XERO_WRITE_UNANSWERED_ERROR_CODE;
+
+/** What the link records of the card payment: nothing where no error was met. */
+export function cardPaymentAtLink(paymentError: unknown): PrimaryInvoiceFeeAtLink["cardPaymentAtLink"] {
+  if (!paymentError) return undefined;
+  return wentUnanswered(paymentError) ? "unanswered" : "failed";
+}
+
+/** The payment's error as the link records it, or null where the payment was recorded or none was sent. */
+function cardPaymentErrorAtLink(requestPayload: unknown, xeroInvoiceId: string): Error | null {
+  const ended = parsePrimaryInvoiceFeeAtLink(requestPayload, xeroInvoiceId)?.cardPaymentAtLink;
+  if (!ended) return null;
+  return ended === "unanswered"
+    ? new XeroRequestTimedOutError(XERO_REQUEST_TIME_LIMIT_MS, true)
+    : new Error("The card payment failed when this invoice was made.");
+}
+
+/** The same, for the claimed row. A read that fails throws: the row must not close on it. */
+export async function readCardPaymentErrorAtLink(syncOperationId: string, xeroInvoiceId: string): Promise<Error | null> {
+  const operation = await prisma.xeroSyncOperation.findUnique({ where: { id: syncOperationId }, select: { requestPayload: true } });
+  return cardPaymentErrorAtLink(operation?.requestPayload, xeroInvoiceId);
+}
+
+/**
+ * Leaves the claimed row PARTIAL for the payment's repair; `paymentOutcome`
+ * carries the `paymentError` that offers it. `duringRepair` is the error that
+ * stopped a Retry's repair, whose claim the row then goes back on.
+ */
 export async function leaveCardPaymentForRepair(
   claim: XeroOperationClaim,
   bookingId: string,
-  invoice: Pick<XeroSyncOperationCompletion, "xeroObjectType" | "xeroObjectId" | "xeroObjectNumber" | "xeroObjectUrl" | "extraLinks">,
+  invoice: LinkedInvoice,
   paymentOutcome: Record<string, unknown>,
+  duringRepair?: unknown,
 ): Promise<void> {
+  const responsePayload = { ...paymentOutcome, unfinishedBookingId: bookingId };
+  const stoppedRetry = duringRepair && !wentUnanswered(duringRepair) ? ` The last Retry stopped here: ${xeroSyncErrorFields(duringRepair).lastErrorMessage}` : "";
   await completeXeroSyncOperation(claim, {
     ...invoice,
     status: "PARTIAL",
-    lastErrorMessage: "The card payment was not recorded and the invoice checks did not finish. Retry to finish both.",
-    responsePayload: { ...paymentOutcome, unfinishedBookingId: bookingId },
-  });
+    lastErrorMessage: unfinishedStepsMessage(UNFINISHED, responsePayload) + stoppedRetry,
+    responsePayload,
+  }, duringRepair ? { retryClaim: true, alert: false } : undefined);
 }
 
-/** The booking whose invoice steps a PARTIAL row left unfinished, or null where it left none. */
-export function readUnfinishedInvoiceBookingId(responsePayload: unknown): string | null {
-  return readString(asRecord(responsePayload)?.unfinishedBookingId);
-}
-
-/** Whether the run that linked `xeroInvoiceId` was refused its card payment. A read that fails throws: the row must not close on it. */
-export async function cardPaymentRefusedAtLink(syncOperationId: string, xeroInvoiceId: string): Promise<boolean> {
-  const operation = await prisma.xeroSyncOperation.findUnique({ where: { id: syncOperationId }, select: { requestPayload: true } });
-  return parsePrimaryInvoiceFeeAtLink(operation?.requestPayload, xeroInvoiceId)?.cardPaymentRefusedAtLink === true;
+/**
+ * Before a PARTIAL row's payment repair: the invoice steps the row left
+ * unfinished, if any. One that fails again is thrown, and the row says so beside
+ * the payment still missing, which the claim's own give-back would write over.
+ */
+export async function resumeUnfinishedCardInvoice(
+  operation: Pick<XeroSyncOperation, "requestPayload" | "responsePayload" | "xeroObjectType" | "xeroObjectId" | "xeroObjectNumber" | "xeroObjectUrl">,
+  claim: XeroOperationClaim,
+  xeroInvoiceId: string,
+  resume: (bookingId: string) => Promise<unknown>,
+): Promise<void> {
+  const stored = asRecord(operation.responsePayload);
+  const bookingId = readString(stored?.unfinishedBookingId);
+  if (!bookingId) return;
+  try {
+    await resume(bookingId);
+  } catch (error) {
+    const atLink = cardPaymentErrorAtLink(operation.requestPayload, xeroInvoiceId);
+    const { xeroObjectType, xeroObjectId, xeroObjectNumber, xeroObjectUrl } = operation;
+    await leaveCardPaymentForRepair(
+      claim, bookingId, { xeroObjectType, xeroObjectId, xeroObjectNumber, xeroObjectUrl },
+      { ...stored, ...(wentUnanswered(atLink) ? { paymentError: atLink } : {}), laterStepError: error },
+      error,
+    );
+    throw error;
+  }
 }
