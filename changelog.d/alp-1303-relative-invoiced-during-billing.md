@@ -10,6 +10,6 @@
   out. Where the family's earlier charge was closed as already paid, a payment
   just recorded or reversed for a member it covered also asks for a fresh
   preview, which bills the family, leaves it out or warns you, as it always
-  has. An invoice, mark or payment saved after that last look, but before the
-  run finishes, is still not seen, the same as one saved just after the run.
+  has. These checks run separately. An invoice, mark or payment saved after
+  its own check can still arrive too late to stop the charge.
   Nothing to do after upgrading.
