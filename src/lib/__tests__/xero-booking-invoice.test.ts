@@ -31,7 +31,7 @@ const mocks = vi.hoisted(() => {
       update: vi.fn(),
       findUnique: vi.fn().mockResolvedValue({ requestPayload: {} }),
       // ALP-1198: a named invoice's tasks for finance commit with its link; none was raised before.
-      findFirst: vi.fn().mockResolvedValue(null),
+      findMany: vi.fn().mockResolvedValue([]),
       create: vi.fn().mockResolvedValue({ id: "op_task" }),
       // #4426: a refund note's record claims its row; no row here is resolved by hand.
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),

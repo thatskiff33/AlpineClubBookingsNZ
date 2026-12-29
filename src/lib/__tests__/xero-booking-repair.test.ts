@@ -34,7 +34,6 @@ vi.mock("@/lib/xero-primary-invoice-gap-anchors", async (importOriginal) => {
     ...actual,
     readPrimaryInvoiceFeeAtLink: vi.fn(actual.readPrimaryInvoiceFeeAtLink),
     readPrimaryInvoiceGapBilling: vi.fn(actual.readPrimaryInvoiceGapBilling),
-    findPrimaryInvoiceGapInvoice: vi.fn(actual.findPrimaryInvoiceGapInvoice),
   };
 });
 
@@ -6897,14 +6896,12 @@ describe("runBookingXeroRepair", () => {
         };
         const answerGap = (racingIds: string[]) => {
           vi.mocked(gapAnchors.readPrimaryInvoiceFeeAtLink).mockResolvedValue({ atLink: {}, operationId: "op_primary" } as never);
-          vi.mocked(gapAnchors.readPrimaryInvoiceGapBilling).mockResolvedValue({ racingKnown: true, racingIds, gap: voidedGap } as never);
-          vi.mocked(gapAnchors.findPrimaryInvoiceGapInvoice).mockResolvedValue(voidedGap as never);
+          vi.mocked(gapAnchors.readPrimaryInvoiceGapBilling).mockResolvedValue({ racingKnown: true, racingIds, anchorIds: voidedGap.anchorIds, gap: voidedGap } as never);
         };
         afterEach(async () => {
           const actual = await vi.importActual<typeof gapAnchors>("@/lib/xero-primary-invoice-gap-anchors");
           vi.mocked(gapAnchors.readPrimaryInvoiceFeeAtLink).mockImplementation(actual.readPrimaryInvoiceFeeAtLink);
           vi.mocked(gapAnchors.readPrimaryInvoiceGapBilling).mockImplementation(actual.readPrimaryInvoiceGapBilling);
-          vi.mocked(gapAnchors.findPrimaryInvoiceGapInvoice).mockImplementation(actual.findPrimaryInvoiceGapInvoice);
         });
 
         it("the dry run lists the kept-capture invoice for the whole $80, never the refused receipt; --apply runs the keep's decision", async () => {

@@ -110,6 +110,14 @@ export const XERO_STUCK_QUEUED_REQUEST_RELEASED_CODE = "QUEUED_REQUEST_RELEASED"
 export const XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE = "SUPPLEMENTARY_INVOICE_STOPPED";
 
 /**
+ * #3980 (`INV-PAY-136`): the treasurer's task where a booking's first Xero
+ * invoice bills more, or less, than the booking is worth. No send failed: the
+ * stored message is the app's own instructions, shown whole (ALP-1257).
+ * UNMATCHED_CASH (ALP-1198): cash on an invoice an officer named, to check.
+ */
+export const PRIMARY_INVOICE_REVIEW_CODES = { OVERBILLED: "PRIMARY_INVOICE_OVERBILLED", UNDERBILLED: "PRIMARY_INVOICE_UNDERBILLED", UNMATCHED_CASH: "PRIMARY_INVOICE_UNMATCHED_CASH" } as const;
+
+/**
  * ALP-1198 (`INV-INT-058`): the app ended a write to Xero at its time limit, so
  * Xero may have made the change. On a FAILED create nobody has settled, the app
  * sends no other copy of that document by itself: an officer checks Xero, then
