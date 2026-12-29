@@ -392,23 +392,30 @@ export function paidAnotherWayRefusal(
   owed: DeadCardRefundStillOwed,
   charges: ReadonlyArray<DeadCardRefundCharge>,
 ): string | null {
+  // One that has failed pays nothing, can be answered as nothing, and no answer waits for it.
+  const failed = new Set(payment.refunds.filter((refund) => !isCountedCardRefund(refund)).map((refund) => refund.stripeRefundId));
   const paysThis = payment.dashboardRefundAnswers.some((answer) => answer.answered && answer.paymentRecoveryOperationId === operation.id && answer.sliceIndex === null &&
-    !refundIdsMarkedOnRows([operation]).has(answer.stripeRefundId));
+    !failed.has(answer.stripeRefundId) && !refundIdsMarkedOnRows([operation]).has(answer.stripeRefundId));
   const isHeld = (row: { lastError: string | null }) => refundsToCheckIn(row.lastError).length > 0;
   // The rows whose questions decide this one: itself, or where it was raised for a person, those still held beside it.
   const held = paysThis || isHeld(operation) ? [operation]
     : isRowRaisedForAPerson(operation.idempotencyKey) ? payment.recoveryOperations.filter((row) => isOpenCardRefundOperationStatus(row.status) && isHeld(row)) : [];
   if (held.length > 0) {
     const answers = new Map(payment.dashboardRefundAnswers.map((answer) => [answer.stripeRefundId, answer.answered]));
-    const isUnanswered = (stripeRefundId: string) => !answers.get(stripeRefundId);
-    const canAnswerMore = [...answers.values()].includes(false) || held.some((row) => handMadeRefundsToCheckIn(row.lastError).some(isUnanswered));
+    const isUnanswered = (stripeRefundId: string) => !answers.get(stripeRefundId) && !failed.has(stripeRefundId);
+    const canAnswerMore = [...answers.keys()].some(isUnanswered) || held.some((row) => handMadeRefundsToCheckIn(row.lastError).some(isUnanswered));
     // Held on a refund of the app's own as well, which no officer is asked about, so no further answer can finish this one.
     const isStuck = !canAnswerMore && held.some((row) => refundsToCheckIn(row.lastError).some(isUnanswered));
-    if (paysThis || ((canAnswerMore || isStuck) && answeredRefundHasMoreThanItsDebt(payment, operation.id, isStuck))) {
+    // Nothing waits any more, as where the refund it waited for has failed: the answer given already settles what is still held on that refund.
+    const officers = debtsNamedByAnswers(payment.dashboardRefundAnswers);
+    const canSettle = held.some((row) => handMadeRefundsToCheckIn(row.lastError).some((id) => officers.has(id) && !failed.has(id)));
+    if (paysThis || ((canAnswerMore || isStuck || canSettle) && answeredRefundHasMoreThanItsDebt(payment, operation.id, isStuck))) {
       const why = paysThis ? "A Stripe refund already pays part of this debt" : "A Stripe refund matched to another card refund came to more than that one, and what is left may pay part of this debt";
       return isStuck
         ? `${why}, but a refund the app made itself still holds it, so no answer can finish it. Undo the recorded answer, then use Paid another way for only what the member is still short, counting every Stripe refund they have had.`
-        : `${why}. Finish answering the Stripe refund questions before recording a bank payment.`;
+        : canAnswerMore || !canSettle
+          ? `${why}. Finish answering the Stripe refund questions before recording a bank payment.`
+          : `${why}. Use Record the Stripe refund on the card refund still held on it, then Settle it by that answer, before recording a bank payment.`;
     }
   }
   const siblings = payment.recoveryOperations.filter((other) => other.id !== operation.id);

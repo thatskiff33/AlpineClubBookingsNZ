@@ -9,6 +9,10 @@
  * not here. The failed refund's marks go to it on the rows that carry them, before that row is raised for what is left. So the journal
  * follows each mark, nothing can spend a cent twice, and what it pays is owed again if that refund fails too.
  *
+ * The same for a failed refund the app had matched by itself (the app then sends only the rest), and for one marked on a row that ran out
+ * of retries. Not for the app's own refund: it has no answer to follow, its row is held on the spare refund by the check before
+ * sending (`INV-PAY-186`), and the answer already given settles it there.
+ *
  * Limits: these are owed again in full, on a row the app never sends and whose words say to add up what the member has had back before
  * paying: a debt the failed refund paid with no mark (it had closed before the answer); one a bank payment closed before the spare
  * refund was recorded, where a mark would read as the member paid twice (`markedSincePaidByBank`); and one whose row the app is sending now.
@@ -23,16 +27,25 @@ import { slicesPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import { recordedAfterClose } from "@/lib/open-card-refund-owed";
+import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
+import { buildCardRefundFailedLaterRecoveryKey } from "@/lib/payment-recovery-keys";
 import { refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 
 type SpareRefund = RepaidCents & { recordedAt: Date };
 
-/** What each refund an officer named a debt for has over once every debt has what it needs, oldest first, were a row to owe `slices` again. Pure. */
+/** What each refund an officer named a debt for has over once every debt has what it needs, oldest first, were a row to owe `slices` again. */
 export function spareForFailedRefund(debts: DebtsTakenTogether, failedRefundId: string, slices: readonly RefundAllocationSlice[]): SpareRefund[] {
   const named = debtsNamedByAnswers(debts.payment.dashboardRefundAnswers);
   const listed = new Map([...named.keys()].map((id) => [id, { metadata: null }] as const));
-  // The row that would owe them is not raised yet, and stands here under the refund's own id.
-  const falls = refundsBeyondDebtsOn({ ...debts, operationId: failedRefundId, plan: slices, listed });
+  const [like] = debts.payment.recoveryOperations;
+  if (!like) return [];
+  // The row that would owe them is not raised yet, and stands here under the refund's own id: a debt followed past the failed refund ends on it.
+  const raised: typeof like = {
+    ...like, id: failedRefundId, type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, lastError: null, createdAt: new Date(),
+    idempotencyKey: buildCardRefundFailedLaterRecoveryKey(failedRefundId), paymentTransactionId: null, paymentTransaction: null, amountCents: refundSliceCents(slices), allocationPlan: slices as unknown as Prisma.JsonValue,
+  };
+  const payment = { ...debts.payment, recoveryOperations: [...debts.payment.recoveryOperations, raised] };
+  const falls = refundsBeyondDebtsOn({ ...debts, payment, operationId: failedRefundId, plan: slices, listed });
   return [...debts.payment.refunds].sort(compareRecordedCardRefunds).flatMap((refund) => {
     const cents = falls.get(refund.stripeRefundId) ?? 0;
     return cents > 0 && refund.paymentTransactionId ? [{ stripeRefundId: refund.stripeRefundId, paymentTransactionId: refund.paymentTransactionId, cents, recordedAt: refund.createdAt }] : [];
@@ -52,7 +65,7 @@ export async function handMarksToSpare(
     slices: readonly RefundAllocationSlice[];
   },
 ): Promise<"handed" | "none" | "lost"> {
-  if (![...debtsNamedByAnswers(answersBefore).keys()].some((id) => id !== stripeRefundId)) return "none";
+  if (slices.length === 0 || ![...debtsNamedByAnswers(answersBefore).keys()].some((id) => id !== stripeRefundId)) return "none";
   const debts = await readDebtsTakenTogether(tx, { paymentId: payment.id, bookingId: payment.bookingId });
   const spare = debts ? spareForFailedRefund(debts, stripeRefundId, slices) : [];
   if (!debts || spare.length === 0) return "none";

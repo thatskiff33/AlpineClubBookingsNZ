@@ -923,6 +923,113 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
         await fails(paid, provider, h0.id);
         expect([await raised(paid), await owedOnPayment(paid), await marks(b.id, [h0, h1])]).toEqual([[expect.objectContaining({ amountCents: 2_000, attempts: 5 })], 2_000, [2_000, 0]]);
       });
+
+      /** B owes $80.00 and $30.00: H0 paid the $80.00 and the $30.00 ran out of retries. Then H1 is answered as the $50.00, and $5.00 of it pays C. */
+      async function exhaustedWith(ofH1: number) {
+        const { paid, provider, a, b, sent } = await paidAndWaiting();
+        const plan = [OWED, REST].map((amountCents) => ({ paymentTransactionId: paid.charge.id, amountCents }));
+        await db.paymentRecoveryOperation.update({ where: { id: b.id }, data: { amountCents: OWED + REST, allocationPlan: plan } });
+        const same = await owes(paid, "D", 1); // of one size with it, so an officer says which one H0 repaid
+        await waits(same);
+        const h0 = provider.dashboard("H0", 2, OWED);
+        clock(3);
+        await webhook(paid, [h0]);
+        await heldAt(4, provider, b, [h0]);
+        clock(60);
+        stopsAfterCommit();
+        await answer(paid, b, h0);
+        expect(await run(same)).toBe("succeeded");
+        await dead(b.id);
+        await db.paymentRecoveryOperation.update({ where: { id: b.id }, data: { lastError: "Your card was declined." } });
+        const c = await owes(paid, "C", 70, 500);
+        await waits(c);
+        const h1 = provider.dashboard("H1", 71, ofH1);
+        clock(72);
+        await webhook(paid, [h1]);
+        await heldAt(73, provider, c, [h1]);
+        clock(120);
+        await answer(paid, c, h1, { debt: a });
+        expect([await marks(b.id, [h0, h1]), await marks(c.id, [h1]), await owedOnPayment(paid)]).toEqual([[OWED, 0], [500], REST]);
+        await fails(paid, provider, h0.id);
+        await fails(paid, provider, h0.id);
+        return { paid, b, h0, h1, sent };
+      }
+
+      it("MUTATION: the first is marked on a row that ran out of retries: the second pays its $80.00 there, and only the $30.00 is owed", async () => {
+        const { paid, b, h0, h1 } = await exhaustedWith(13_500);
+        expect([await raised(paid), await owedOnPayment(paid), await stillOwed(paid, b.id), await marks(b.id, [h0, h1])]).toEqual([[], REST, REST, [0, OWED]]);
+      });
+
+      it("MUTATION: and where the second has only $70.00 to spare, $10.00 of it is owed again, once, beside the $30.00", async () => {
+        const { paid, b, h0, h1 } = await exhaustedWith(7_500);
+        expect([cents(await raised(paid)), await owedOnPayment(paid), await stillOwed(paid, b.id), await marks(b.id, [h0, h1])]).toEqual([[1_000], 1_000 + REST, REST, [1_000, 7_000]]);
+      });
+
+      it("MUTATION: an answer undone and given again moved the debt another names to a new row: that refund's cents still pay, once", async () => {
+        const paid = await paidByCard();
+        const provider = stripe(paid);
+        expect(await run(await owes(paid, "D0", 0))).toBe("succeeded");
+        const [d1, d2] = [await owes(paid, "D1", 1), await owes(paid, "D2", 2, REST)];
+        for (const debt of [d1, d2]) await waits(debt);
+        const refunds = [2_000, 10_000, 13_000].map((amount, index) => provider.dashboard(`H${index}`, 3 + index, amount)) as [Stripe.Refund, Stripe.Refund, Stripe.Refund];
+        const [h0, h1, h2] = refunds;
+        clock(6);
+        await webhook(paid, refunds);
+        for (const debt of [d1, d2]) await heldAt(7, provider, debt, refunds);
+        clock(60);
+        await answer(paid, d2, h0);
+        await answer(paid, d1, h1);
+        await answer(paid, d1, h2);
+        expect(await owedOnPayment(paid)).toBe(0);
+        clock(90);
+        await fails(paid, provider, h0.id);
+        expect([await raised(paid), await owedOnPayment(paid)]).toEqual([[], 0]);
+        await undo(d1, h1);
+        const again = await db.paymentRecoveryOperation.findFirstOrThrow({ where: { paymentId: paid.paymentId, idempotencyKey: { startsWith: "card_refund_still_owed_" }, status: { not: "SUCCEEDED" } } });
+        await answer(paid, again, h1, { debt: d1 });
+        clock(120);
+        await fails(paid, provider, h1.id);
+        // $80.00 by the app and $130.00 by H2, of $190.00 owed.
+        expect([await raised(paid), await owedOnPayment(paid)]).toEqual([[], 0]);
+      });
+
+      it("MUTATION: the app matched the first by itself: the second pays its $20.00 there too, and the app sends only the $30.00 left", async () => {
+        const paid = await paidByCard();
+        const provider = stripe(paid);
+        expect(await run(await owes(paid, "D1", 0, HAND))).toBe("succeeded");
+        const [d0, d2] = [await owes(paid, "D0", 1), await owes(paid, "D2", 2, HAND)];
+        for (const debt of [d0, d2]) await waits(debt);
+        const [h0, h1] = [provider.dashboard("H0", 3, HAND), provider.dashboard("H1", 4, 10_000)];
+        clock(5);
+        await webhook(paid, [h0, h1]);
+        expect([await run(d2), await marks(d2.id, [h0])]).toEqual(["succeeded", [HAND]]);
+        await heldAt(6, provider, d0, [h1]);
+        clock(60);
+        await answer(paid, d0, h1);
+        expect(await owedOnPayment(paid)).toBe(0);
+        clock(90);
+        await fails(paid, provider, h0.id);
+        const [row] = await raised(paid);
+        expect([row, await owedOnPayment(paid), await marks(d2.id, [h0, h1])]).toEqual([expect.objectContaining({ amountCents: REST, attempts: 0 }), REST, [REST, 2_000]]);
+        expect([await run(row!), await owedOnPayment(paid), appRefunds(provider)]).toEqual(["succeeded", 0, [HAND, REST]]);
+      });
+
+      it("MUTATION: and where the second has all of it to spare, nothing is owed again", async () => {
+        const paid = await paidByCard();
+        const provider = stripe(paid);
+        const [d0, d2] = [await owes(paid, "D0", 1), await owes(paid, "D2", 2, HAND)];
+        for (const debt of [d0, d2]) await waits(debt);
+        const [h0, h1] = [provider.dashboard("H0", 3, HAND), provider.dashboard("H1", 4, 13_000)];
+        clock(5);
+        await webhook(paid, [h0, h1]);
+        expect(await run(d2)).toBe("succeeded");
+        await heldAt(6, provider, d0, [h1]);
+        clock(60);
+        await answer(paid, d0, h1);
+        await fails(paid, provider, h0.id);
+        await fails(paid, provider, h0.id);
+        expect([await raised(paid), await owedOnPayment(paid), await marks(d2.id, [h0, h1]), provider.asked]).toEqual([[], 0, [0, HAND], []]);
+      });
     });
 
     it("goodwill: nothing is owed for it", async () => {
@@ -1015,6 +1122,16 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       }
       expect(await answer(paid, a, y, { paysNone: true })).toMatchObject([{ operationId: a.id, kind: "close" }, { operationId: b.id, kind: "part", sendCents: 6_000 }, { operationId: c.id, kind: "release", sendCents: OWED }]);
       await expectSettled(paid, provider, [a, b, c], { sent: [keyOf(b, 6_000), keyOf(c, OWED)], out: 3 * OWED + 1_000 });
+    });
+
+    it("MUTATION: the refund the others still wait on fails: they are settled by the answer already given, and no bank payment is taken before that", async () => {
+      const { paid, provider, a, b, c, x, y, refusalOf } = await threeWaiting(10_000);
+      await fails(paid, provider, y.id);
+      for (const debt of [a, b, c]) expect(await refusalOf(debt)).toMatch(/Record the Stripe refund on .+, then Settle it by that answer/);
+      await expect(paidByBank(paid, b)).rejects.toMatchObject({ status: 409 });
+      for (const debt of [b, c]) await changedAt(debt, 5);
+      expect(await answer(paid, b, x, { debt: a })).toMatchObject([{ operationId: a.id, kind: "close" }, { operationId: b.id, kind: "part", sendCents: 6_000 }, { operationId: c.id, kind: "release", sendCents: OWED }]);
+      expect([provider.out(), await owedOnPayment(paid)]).toEqual([3 * OWED, 0]);
     });
 
     it("MUTATION: $70.00 answered as the first of three: it leaves nothing for the others, and either can be paid by bank", async () => {

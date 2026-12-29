@@ -10068,7 +10068,7 @@ makes every check it makes for any row. No new advisory key, tier or order
   compare-and-set on status, attempts and plan. Before it raises a row, it moves
   what is left of them to any refund an officer named a debt for that has cents
   to spare (`handMarksToSpare`), by the same write, and never on a row being sent
-  (`PROCESSING`). If either write loses, the whole
+  (`PROCESSING`). It does so for a refund the app had matched by itself too. If either write loses, the whole
   delivery rolls back and Stripe's retry decides it again. The journal is posted
   again after those moves, in the same transaction.
 - **The Undo** puts every slice the answer cut back whole. It is refused once the rest

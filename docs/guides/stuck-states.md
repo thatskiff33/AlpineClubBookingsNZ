@@ -820,7 +820,9 @@ The row stays on the list, and the app says why, when:
 If the app could not read Stripe, nothing is recorded. Try again in a few minutes.
 
 Where a card refund is still on hold for a Stripe refund you have already answered, the
-window says what that answer would do. Click **Settle it by that answer**.
+window says what that answer would do. Click **Settle it by that answer**. This can
+happen when Stripe later fails a refund the answer was waiting on. Until you click it,
+**Paid another way** may say to do this first.
 
 **To take an answer back,** click **Undo**: on the row, or under **Waiting to be sent
 after an answer**. The card refund goes on hold again for the whole amount. You can do
@@ -836,7 +838,8 @@ it had repaid debts, one row owes their shares again. The app does not send it:
 check with the member, then use **Paid another way**. The rest that the app
 sent stays sent. If another Stripe refund you recorded came to more than its card
 refund, what is left over pays those shares first. The row owes only what is still
-short, and there is no row if nothing is.
+short, and there is no row if nothing is. The same goes for a refund the app matched
+by itself, but there the app sends what is still short to the card.
 
 **This is different from a card refund you paid partly by bank.** When you close one
 with **Paid another way** for part of it, the app never sends what is left. That stays

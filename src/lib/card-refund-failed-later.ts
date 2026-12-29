@@ -70,6 +70,7 @@
  *   that answer, so what it had paid is owed again once, on a new row for a person as below, whatever its marked row is doing,
  *   less what another refund pays there instead: one an officer named for that closed row (`handMarksToOthersNamed`), or one
  *   they named for any other debt that came to more than it needed (`handMarksToSpare`). No row where that is all of it.
+ *   The same money pays first for one the app had matched by itself, whose rest is owed as any other refund's is.
  *   So is one that paid the debts of a row a person had to pay in one sum (`card_refund_still_owed_…`) and was marked on
  *   them by "Nothing left owed": a slice for each.
  *
@@ -122,7 +123,7 @@ import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@
 import logger from "@/lib/logger";
 import { cardRefundPaidAnotherWayClosesWhere } from "@/lib/manual-refund-task-settlement-rules";
 import { readMigrationFinishedAt } from "@/lib/migration-finished-at";
-import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import {
   CARD_REFUND_OPERATION_WHERE,
   cardRefundPaymentBeforeFailure,
@@ -522,9 +523,15 @@ async function owedAfterAnswer(tx: Prisma.TransactionClient, failure: Failure, f
     const debt = await raiseFailedLaterRow(tx, { failure, slices: failed.slices, outcome: "raised-officer-answered" });
     return debt ? { debt } : {};
   }
-  await auditFailedLaterNotResent(tx, { ...failure, why: "an officer had recorded which card refund it repaid, but that one is paid without it, so nothing is owed for it" });
+  await auditFailedLaterNotResent(tx, { ...failure, why: "it was recorded as repaying a card refund that is paid without it, so nothing is owed for it" });
   const { bookingId, paymentIntentId, amountCents, stripeRefundId } = failure;
   return { debt: { outcome: "not-resent-answered", operationId: null, bookingId, paymentIntentId, amountCents, stripeRefundId } };
+}
+
+/** What the payment's card refunds are marked with this refund for, as a row raised for it would owe it. */
+async function slicesMarkedWith(tx: Prisma.TransactionClient, paymentId: string, stripeRefundId: string): Promise<RefundAllocationSlice[]> {
+  const rows = await tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...CARD_REFUND_OPERATION_WHERE }, orderBy: CARD_REFUND_OPERATION_ORDER_BY });
+  return owedAgainByDebt(rows.flatMap((row) => slicesPaidBy(row.allocationPlan, stripeRefundId).map(({ slice }) => ({ row, slice }))));
 }
 
 /**
@@ -570,14 +577,19 @@ export async function keepFailedLaterCardRefundOwed(
   // `INV-PAY-190`: the app acted on an officer's answer, so what that refund had paid is an officer's to settle, never sent again by itself.
   if (!(await handMarksToOthersNamed(tx, payment, answersBefore, failure))) throw new FailedLaterRefundHeldError(refund.id, answeredDebtIds[0] ?? "");
   let answered = await readFailedAfterAnswer(tx, payment, answersBefore, failure, before);
-  if (answered?.owes === "own-row") {
-    const spare = await handMarksToSpare(tx, { payment, answersBefore, stripeRefundId: refund.id, slices: answered.slices });
-    if (spare === "lost") throw new FailedLaterRefundHeldError(refund.id, answeredDebtIds[0] ?? "");
-    if (spare === "handed") {
-      answered = await readFailedAfterAnswer(tx, payment, answersBefore, failure, before);
-      // It pays nothing any more, so a card refund it was named for that is still open owes nothing by its failure.
-      if (answered?.owes === "named-row") answered = { owes: "nothing" };
-    }
+  // One the app matched by itself is on the row that says so. What others leave of it is owed again as before: by the app, where it may send it.
+  const isAutomatic = answered === null && answersBefore.some((each) => each.stripeRefundId === refund.id && each.answered && each.source === "automatic");
+  const matched = isAutomatic ? await slicesMarkedWith(tx, paymentId, refund.id) : [];
+  let leftOfIt = refund.amount;
+  const spare = await handMarksToSpare(tx, { payment, answersBefore, stripeRefundId: refund.id, slices: answered && "slices" in answered ? answered.slices : matched });
+  if (spare === "lost") throw new FailedLaterRefundHeldError(refund.id, answeredDebtIds[0] ?? "");
+  if (spare === "handed" && isAutomatic) {
+    leftOfIt = refundSliceCents(await slicesMarkedWith(tx, paymentId, refund.id));
+    if (leftOfIt === 0) answered = { owes: "nothing" };
+  } else if (spare === "handed") {
+    answered = await readFailedAfterAnswer(tx, payment, answersBefore, failure, before);
+    // It pays nothing any more, so a card refund it was named for that is still open owes nothing by its failure.
+    if (answered?.owes === "named-row") answered = { owes: "nothing" };
   }
   if (answered && answered.owes !== "its-slice") return owedAfterAnswer(tx, failure, answered);
   const found = await findOwner(tx, payment, refund, paymentTransactionId, answeredDebtIds, answersBefore, alsoFailing);
@@ -647,7 +659,7 @@ export async function keepFailedLaterCardRefundOwed(
       : cutoffSeconds !== null && typeof refund.created === "number" && refund.created < cutoffSeconds
         ? "raised-backlog"
         : "raised";
-  const debt = await raiseFailedLaterRow(tx, { failure, outcome, ...(owner.severalDebts ? { slices: owner.severalDebts } : { amountCents: refund.amount, madeBy: owner.madeBy }) });
+  const debt = await raiseFailedLaterRow(tx, { failure, outcome, ...(owner.severalDebts ? { slices: owner.severalDebts } : { amountCents: leftOfIt, madeBy: owner.madeBy }) });
   return debt ? { debt, alsoOwing, owedOn: owner.owedOn } : {};
 }
 

@@ -653,7 +653,7 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
         allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 2_000 }],
       };
       const stillOwed = { ownCents: 15_000, owedCents: 15_000, unsentTransactionIds: ["txn-1"], unsent: [{ paymentTransactionId: "txn-1", amountCents: 15_000 }] };
-      const refusal = paidAnotherWayRefusal({ dashboardRefundAnswers: [], recoveryOperations: [unpaid] } as never, row as never, stillOwed, [
+      const refusal = paidAnotherWayRefusal({ dashboardRefundAnswers: [], refunds: [], recoveryOperations: [unpaid] } as never, row as never, stillOwed, [
         { id: "txn-1", amountCents: 15_000, refundedAmountCents: 0 },
       ]);
       expect(refusal).toMatch(/has not gone back to the card/);
@@ -664,7 +664,7 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
       const paid = { ...unpaid, status: "SUCCEEDED", lastError: null };
       const part = superseded({ amountCents: 15_000, refundedAmountCents: 4_000 });
       expect(
-        paidAnotherWayRefusal({ dashboardRefundAnswers: [], recoveryOperations: [paid] } as never, { ...part, paymentTransactionId: "txn-1", paymentIntentId: "pi_old" } as never, stillOwed, [
+        paidAnotherWayRefusal({ dashboardRefundAnswers: [], refunds: [], recoveryOperations: [paid] } as never, { ...part, paymentTransactionId: "txn-1", paymentIntentId: "pi_old" } as never, stillOwed, [
           { id: "txn-1", amountCents: 15_000, refundedAmountCents: 4_000 },
         ]),
       ).toBeNull();
@@ -790,7 +790,7 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
     expect(refused(["re_hand", "re_own"], ["re_hand"], [answered])).toMatch(/no answer can finish it\. Undo the recorded answer/);
     expect(refused(["re_hand", "re_two", "re_own"], ["re_hand", "re_two"], [answered])).toMatch(/Finish answering/);
     expect(refused(["re_hand", "re_own"], ["re_hand"], [answered, { ...answered, stripeRefundId: "re_two", answered: false, paymentRecoveryOperationId: null }])).toMatch(/Finish answering/);
-    expect(refused(["re_hand"], ["re_hand"], [answered])).toMatch(/Finish answering/);
+    expect(refused(["re_hand"], ["re_hand"], [answered])).toMatch(/then Settle it by that answer, before recording a bank payment/);
     expect(refused(["re_hand", "re_own"], ["re_hand"], [])).toBeNull();
   });
   // ALP-1203: re_hand is matched to `named` and comes to more than it needs; `own` is another card refund it can fall on.
@@ -798,8 +798,8 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
     const answered = { stripeRefundId: "re_hand", answered: true, source: "officer", paymentRecoveryOperationId: "named", sliceIndex: null };
     const asks = (ids: string[], byHand = ids) => `Stripe refunds to check: ${ids.join(", ")}. ${APP_REFUND_HOLD_REASON}${madeOutsideAppSentence(byHand)}`;
     const named = (over = {}) => deadOperation({ id: "named", idempotencyKey: "card_refund_named", amountCents: 8_000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 }], lastError: asks(["re_hand", "re_two"]), ...over });
-    const refused = (operation: object, siblings: object[], { cents = 10_000, status = "succeeded", answers = [answered] as object[] } = {}) => paidAnotherWayRefusal(
-      { dashboardRefundAnswers: answers, recoveryOperations: [operation, ...siblings], refunds: [{ stripeRefundId: "re_hand", paymentTransactionId: "txn-1", amountCents: cents, status, createdAt: new Date(), stripeCreatedAt: new Date() }] } as never,
+    const refused = (operation: object, siblings: object[], { cents = 10_000, status = "succeeded", answers = [answered] as object[], failed = [] as string[] } = {}) => paidAnotherWayRefusal(
+      { dashboardRefundAnswers: answers, recoveryOperations: [operation, ...siblings], refunds: [["re_hand", status], ...failed.map((id) => [id, "failed"])].map(([stripeRefundId, is]) => ({ stripeRefundId, paymentTransactionId: "txn-1", amountCents: cents, status: is, createdAt: new Date(), stripeCreatedAt: new Date() })) } as never,
       operation as never, owed, [charge]);
     const waiting = { ...own, lastError: asks(["re_hand", "re_two"]) };
 
@@ -810,8 +810,21 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
       expect(refused(waiting, [named()], { status: "failed" })).toBeNull();
       expect(refused(own, [named()])).toBeNull(); // no answer settles a row held on nothing
     });
-    it("MUTATION: every question answered: nothing more can fall here, so it is not refused", () => {
-      expect(refused(waiting, [named()], { answers: [answered, { ...answered, stripeRefundId: "re_two", paymentRecoveryOperationId: null }] })).toBeNull();
+    it("MUTATION: every question answered, and still held: says to settle it by the answer given, wherever that waits", () => {
+      const both = [answered, { ...answered, stripeRefundId: "re_two", paymentRecoveryOperationId: null }];
+      const settle = /came to more than that one.*Use Record the Stripe refund on the card refund still held on it, then Settle it by that answer/;
+      expect(refused(waiting, [named()], { answers: both })).toMatch(settle);
+      expect(refused(waiting, [named()], { answers: both, cents: 8_000 })).toBeNull();
+      expect(refused({ ...own, lastError: asks(["re_two"]) }, [named()], { answers: [answered, both[1]!] })).toBeNull(); // no officer answer on this row to settle it by
+    });
+    it("MUTATION: a refund that has failed is no question left to answer, and holds nothing", () => {
+      const settle = /then Settle it by that answer/;
+      expect(refused(waiting, [named()], { failed: ["re_two"] })).toMatch(settle);
+      expect(refused(waiting, [named()], { failed: ["re_two"], answers: [answered, { ...answered, stripeRefundId: "re_two", answered: false, paymentRecoveryOperationId: null }] })).toMatch(settle);
+      const beside = { ...own, lastError: asks(["re_hand", "re_own"], ["re_hand"]) };
+      expect(refused(beside, [named({ lastError: beside.lastError })], { failed: ["re_own"] })).toMatch(settle);
+      // One that failed after it was matched to this row pays nothing of it.
+      expect(refused(waiting, [], { status: "failed", failed: ["re_two"], answers: [{ ...answered, paymentRecoveryOperationId: own.id }] })).toBeNull();
     });
     it("MUTATION: held on a refund of the app's own: says to undo a match that waits, never one the app has acted on", () => {
       const stuck = { ...own, lastError: asks(["re_hand", "re_own"], ["re_hand"]) };

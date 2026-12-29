@@ -6915,7 +6915,8 @@ PENDING|FAILED -> same (#5535 Stripe canceling an answered refund: the answer is
                        does any refund an officer named a debt for that has
                        cents no other debt needs, open rows too, but not one
                        PROCESSING. Only the difference is raised, and no row
-                       at $0.00. Goodwill:
+                       at $0.00. For an automatic match the same money
+                       pays first, and the app sends the difference. Goodwill:
                        nothing is raised. While the row still waits for another
                        answer, the row itself owes it and its words say so;
                        INV-PAY-190)

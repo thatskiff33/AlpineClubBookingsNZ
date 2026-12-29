@@ -40,8 +40,11 @@ export type FailedAfterAnswer =
   | { owes: "named-row"; operationId: string }
   /** Its money was needed nowhere. */
   | { owes: "nothing" }
-  /** On a row that still waits for an officer: decided as any marked slice of a stopped row is. */
-  | { owes: "its-slice" };
+  /**
+   * On a row that stopped: decided as any marked slice of one is. `slices`: what other refunds may pay of it first. None while the row
+   * still waits for an officer, for the last answer it waits for says what they pay there.
+   */
+  | { owes: "its-slice"; slices: RefundAllocationSlice[] };
 
 /** The refund that failed, as Stripe made it. */
 type FailedRefund = { stripeRefundId: string; paymentTransactionId: string; amountCents: number };
@@ -76,8 +79,8 @@ export function failedAfterAnswer(
   }
   const [first, ...others] = paid;
   if (!first) return named && isOpenCardRefundOperationStatus(named.status) ? { owes: "named-row", operationId: named.id } : { owes: "nothing" };
-  const stopped = isPaymentRecoveryOperationExhausted(first.row) && (refundsToCheckIn(first.row.lastError).length > 0 || !first.slice.cutFrom);
-  if (others.length === 0 && stopped) return { owes: "its-slice" };
+  const isStillHeld = refundsToCheckIn(first.row.lastError).length > 0;
+  if (others.length === 0 && isPaymentRecoveryOperationExhausted(first.row) && (isStillHeld || !first.slice.cutFrom)) return { owes: "its-slice", slices: isStillHeld ? [] : owedAgainByDebt(paid) };
   return { owes: "own-row", slices: owedAgainByDebt(paid) };
 }
 
