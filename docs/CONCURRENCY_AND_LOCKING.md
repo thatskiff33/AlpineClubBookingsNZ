@@ -873,7 +873,9 @@ the joining fee invoice replay (#5419),
 the PARTIAL invoice payment repair, the PARTIAL and FAILED refund-note
 repairs, and the PARTIAL modification credit-note repair (#4259) - first claims it with a status-guarded `updateMany`
 (`runWithClaimedOriginal`, `xero-operation-retry.ts`): FAILED/PARTIAL
-(PARTIAL only for a PARTIAL repair) -> RUNNING, unresolved and replayable. The
+(PARTIAL only for a PARTIAL repair, FAILED only for a booking invoice replay)
+-> RUNNING, unresolved and replayable. A booking replay that read FAILED cannot
+claim a row that now needs its card payment repaired (ALP-1300). The
 resolve route refuses a RUNNING row, and the mark non-replayable route writes
 only onto a FAILED or PARTIAL row (a status-guarded `updateMany`, 409 and no
 audit otherwise), so either mark lands before the claim, which then loses with

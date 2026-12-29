@@ -1285,7 +1285,7 @@ describe("retryXeroSyncOperation", () => {
       // #3635: a resolve landing after the read makes the claim lose.
       where: {
         id: "op_123",
-        status: { in: ["FAILED", "PARTIAL"] },
+        status: "FAILED",
         manuallyResolvedAt: null,
         // #4256: a mark non-replayable landing after the read loses it too.
         replayable: true,

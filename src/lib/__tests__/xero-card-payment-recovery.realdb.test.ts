@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { XeroValidationError } from "@/test/providers/xero-fake";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { unansweredCreatesHarness } from "./support/unanswered-creates-harness";
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
@@ -58,5 +59,19 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
     expect(await row()).toMatchObject({ status: "PARTIAL" });
     expect(harness.invoiceCents()).toEqual([20_000]);
     expect(payment).toHaveBeenCalledTimes(1);
+  });
+
+  it("a Retry that read FAILED before the payment fault landed cannot claim the PARTIAL row", async () => {
+    const { row, first } = await doubleFailure();
+    const { retryXeroSyncOperation } = await import("@/lib/xero-operation-retry");
+    const stale = vi.spyOn(harness.prisma.xeroSyncOperation, "findUnique").mockResolvedValueOnce({ ...first, status: "FAILED", responsePayload: null });
+    try {
+      await expect(retryXeroSyncOperation(first.id, CLUB_FORMAT_TEST)).rejects.toMatchObject({ status: 409 });
+    } finally {
+      stale.mockRestore();
+    }
+    expect(await row()).toMatchObject({ status: "PARTIAL", responsePayload: first.responsePayload });
+    expect(harness.allocationCents()).toEqual([]);
+    expect(harness.paymentCents()).toEqual([]);
   });
 });

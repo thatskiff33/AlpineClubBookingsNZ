@@ -350,7 +350,7 @@ async function runWithClaimedOriginal<T>(
   // #4256: a PARTIAL repair claims only PARTIAL and stamps its marker code; a
   // throw, or a stale reset of a dead run, gives the row back PARTIAL with its
   // payload, so it stays repairable. #4356: `marker` marks a FAILED repair's claim, of FAILED only.
-  options?: { from: "PARTIAL"; marker?: never } | { from?: never; marker: typeof XERO_REFUND_NOTE_REPAIR_RUNNING_CODE },
+  options?: { from: "PARTIAL" | "FAILED"; marker?: never } | { from?: never; marker: typeof XERO_REFUND_NOTE_REPAIR_RUNNING_CODE },
 ): Promise<T> {
   const claimedAt = new Date();
   const claimed = await prisma.xeroSyncOperation.updateMany({
@@ -364,7 +364,7 @@ async function runWithClaimedOriginal<T>(
     data: {
       status: "RUNNING",
       startedAt: claimedAt,
-      ...(options ? { lastErrorCode: options.from ? XERO_PARTIAL_REPAIR_RUNNING_CODE : options.marker } : {}),
+      ...(options?.from === "PARTIAL" ? { lastErrorCode: XERO_PARTIAL_REPAIR_RUNNING_CODE } : options?.marker ? { lastErrorCode: options.marker } : {}),
     },
   });
   if (claimed.count !== 1) {
@@ -377,7 +377,7 @@ async function runWithClaimedOriginal<T>(
     return await run({ id: operationId, startedAt: claimedAt });
   } catch (error) {
     await giveBackClaim(operationId, async () => {
-      if (options?.from) {
+      if (options?.from === "PARTIAL") {
         // Not `abandonedClaimErrors`: the original is back to PARTIAL, not FAILED.
         await prisma.xeroSyncOperation.updateMany({
           where: { id: operationId, ...ownRunningClaim({ id: operationId, startedAt: claimedAt }) },
@@ -1701,6 +1701,7 @@ export async function retryXeroSyncOperation(
           repairExistingLink: true,
           syncOperation: claim,
         }),
+        { from: "FAILED" },
       );
       if (invoiceId === null) {
         // The handler abandoned the mint and already closed the operation
