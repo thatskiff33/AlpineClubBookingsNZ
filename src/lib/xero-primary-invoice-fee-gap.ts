@@ -25,21 +25,22 @@
  * RETRY-SAFE (#3955 round 3, finding 2). A run that dies after the link is
  * saved is re-driven through the create's "invoice already exists" exit, which
  * re-runs the check from the stored figures alone
- * ({@link recheckPrimaryInvoiceWorthGap}). A gap already queued on one of its
- * anchors is not queued again, and a task already raised is not raised again.
+ * ({@link recheckPrimaryInvoiceWorthGap}). A gap whose own invoice is queued on
+ * its anchors is not queued again. One the treasurer was told of is queued as
+ * soon as it can be while their task is open, and never once a person has
+ * resolved it (ALP-1257; `xero-primary-invoice-shortfall-sweep.ts` asks again).
  */
 import { BookingStatus, PaymentSource } from "@prisma/client";
 import type { Invoice, LineItem, Payment as XeroPayment } from "xero-node";
 
 import { bookingWorthCents, hasCapturedPayment, recordedChangeFeeCents } from "@/lib/booking-payment-state";
+import { getClubFormat } from "@/lib/club-format-settings";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import type { NamedInvoiceAtLink } from "@/lib/xero-named-invoice";
-import { raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
+import { closeShortfallTasksForInvoice, MEASURED_ON_WORTH_NOW, NO_CHANGE_CARRIES_SHORTFALL, raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
 import {
   primaryInvoiceGapAnchors,
   primaryInvoiceReplayCutoff,
-  cashTakenByQueuedInvoice,
-  readGapInvoiceOnAnchors,
   readQueuedGapInvoiceCovering,
   readPrimaryInvoiceFeeAtLink,
   racingMarkedEdits,
@@ -62,13 +63,8 @@ import {
 } from "@/lib/xero-modification-line-items";
 import { unallocatedAppliedCents } from "@/lib/xero-applied-credit-ledger-state";
 import { isCreditOnlyCardPayment } from "@/lib/credit-only-card-payment";
-import { enqueueXeroSupplementaryInvoiceOperation } from "@/lib/xero-supplementary-invoice-enqueue";
-import {
-  attributeGapCash,
-  readCapturedStripeCash,
-  readReceiptClaimedIntents,
-  readSupplementaryRecordedIntents,
-} from "@/lib/additional-capture-recorder";
+import { enqueueXeroSupplementaryInvoiceOperation, lockSupplementaryInvoiceAnchors } from "@/lib/xero-supplementary-invoice-enqueue";
+import { readPrimaryInvoiceGapCash } from "@/lib/xero-primary-invoice-gap-cash";
 import { queueReceiptsForUnrecordedCaptures } from "@/lib/additional-capture-receipt-enqueue";
 import { sanitizeForJson } from "@/lib/xero-sync";
 
@@ -444,7 +440,7 @@ async function reviewUnstoredRelink(input: {
   const figures = {
     bookingId: input.bookingId,
     xeroInvoiceId: input.xeroInvoiceId,
-    measuredOn: "worth-now",
+    measuredOn: MEASURED_ON_WORTH_NOW,
     worthCentsAtBuild: built.worthCents,
     builtTotalCents: built.lineTotalCents,
     billedTotalCents,
@@ -466,6 +462,21 @@ async function reviewUnstoredRelink(input: {
 }
 
 /**
+ * ALP-1257: raises the task under the keys the gap's invoice is queued under,
+ * looking for that invoice once more first. Another run may have queued it since
+ * this one was refused, and a task raised beside it would send the treasurer to
+ * bill the same money. One short transaction, no Xero call.
+ */
+async function raiseUnderAnchorKeys(task: Parameters<typeof raisePrimaryInvoiceReviewTask>[0], anchorIds: readonly string[]) {
+  const format = await getClubFormat();
+  return prisma.$transaction(async (tx) => {
+    await lockSupplementaryInvoiceAnchors(tx, { bookingId: task.bookingId, billedChangeIds: anchorIds, mayRecordUnnamedCapture: false });
+    const standing = await readQueuedGapInvoiceCovering(anchorIds, task.gapCents, tx);
+    return standing ? { standing } : { review: await raisePrimaryInvoiceReviewTask(task, { tx, format }) };
+  });
+}
+
+/**
  * Bills, or hands to the treasurer, the gap between what the booking was worth
  * when the invoice link was saved and what the primary invoice billed
  * ({@link primaryInvoiceWorthGap}) — all from `atLink`, never a fresh read.
@@ -473,12 +484,16 @@ async function reviewUnstoredRelink(input: {
  *  - A POSITIVE gap goes on a supplementary invoice anchored on the newest
  *    edit that landed while the create was in flight (`racingMarkedEdits`),
  *    settled against the primary invoice and moved money, with no financial
- *    review of its own (`primaryInvoiceGapAnchors`). Such an edit
- *    raised no document of its own, so an invoice anchored on one is this
- *    gap's and nothing else's - which is also how a re-run knows the gap is
- *    already queued, and why it never raises another edit's queued figure. Its
- *    lines are the fee recorded since the build as a change fee and the rest
- *    as price, signed as an edit's are (#1356). A card capture of the
+ *    review of its own (`primaryInvoiceGapAnchors`). Such an edit raises no
+ *    document of its own, but an earlier row on it says nothing by itself: a
+ *    re-run is already queued only where the gap's own invoice still bills it
+ *    (`readQueuedGapInvoiceCovering`, ALP-1257). A refused one waits for its
+ *    Retry, one an officer marked is the treasurer's, and a withdrawn one is
+ *    queued afresh. An open task for the shortfall stops none of that: it is
+ *    closed with the invoice, and only one a PERSON resolved bars it
+ *    (`closeShortfallTasksForInvoice`), since they may have billed it by hand.
+ *    Its lines are the fee recorded since the build as a change fee and the
+ *    rest as price, signed as an edit's are (#1356). A card capture of the
  *    anchor's own ask is recorded against it later, by that capture's own
  *    receipt (#3953, `INV-PAY-139`, `additional-capture-xero-receipt.ts`).
  *  - A NEGATIVE gap, or a positive one no edit explains, raises a Xero
@@ -512,7 +527,7 @@ export async function queuePrimaryInvoiceWorthGap(input: {
   };
   // #3953: every captured change the primary's cash does not cover gets its
   // own receipt row first, so the gap never pays itself from that cash.
-  await queueReceiptsForUnrecordedCaptures(bookingId, atLink);
+  const { notKept } = await queueReceiptsForUnrecordedCaptures(bookingId, atLink);
   if (gapCents === 0) return NO_GAP;
 
   // Round 2 F1: only the marked edits that landed while the create was in
@@ -522,20 +537,25 @@ export async function queuePrimaryInvoiceWorthGap(input: {
     atLink.worth?.markedModificationIdsAtBuild,
     await primaryInvoiceReplayCutoff(bookingId, input.figuresOperationId),
   );
+  const { recordPayment, coveredCaptures } =
+    gapCents > 0 ? await readPrimaryInvoiceGapCash(bookingId, atLink, gapCents, notKept) : { recordPayment: false, coveredCaptures: [] };
   const raiseReview = async (
     kind: "OVERBILLED" | "UNDERBILLED",
     message: string,
     racing?: ReturnType<typeof racingReductionSettlement>,
     keptInvoiceBillsAnchorId?: string,
     anotherInvoiceForChange = false,
+    /** ALP-1257: the changes whose keys the raise is made under, so no invoice for the gap is queued beside it. */
+    underKeysOf: readonly string[] = [],
   ) => {
     const figures = racing
       ? { ...context, reductionModificationIds: racing.modificationIds, reductionsSettledBy: racing.settledBy }
       : keptInvoiceBillsAnchorId
         ? { ...context, keptLateCaptureInvoiceBillsModificationId: keptInvoiceBillsAnchorId }
-        : context;
-    logger.error({ ...figures, gapCents }, message);
-    const review = await raisePrimaryInvoiceReviewTask({
+        : kind === "UNDERBILLED" && underKeysOf.length === 0
+          ? { ...context, [NO_CHANGE_CARRIES_SHORTFALL]: true }
+          : context;
+    const task = {
       kind,
       bookingId,
       xeroInvoiceId: atLink.xeroInvoiceId,
@@ -544,9 +564,14 @@ export async function queuePrimaryInvoiceWorthGap(input: {
       settledBy: racing?.settledBy,
       keptInvoiceBillsChange: keptInvoiceBillsAnchorId !== undefined,
       anotherInvoiceForChange,
+      cardAlreadyTaken: recordPayment,
       createdByMemberId: input.createdByMemberId,
-    });
-    return { ...NO_GAP, gapCents, reviewOperationId: review.operationId };
+    };
+    const raised = underKeysOf.length > 0 ? await raiseUnderAnchorKeys(task, underKeysOf) : { review: await raisePrimaryInvoiceReviewTask(task) };
+    if ("standing" in raised) return { ...NO_GAP, gapCents, ...raised.standing };
+    // The sweep asks again every few minutes: one already told is not an error each time.
+    logger[raised.review.alreadyRaised ? "info" : "error"]({ ...figures, gapCents, reviewOperationId: raised.review.operationId }, message);
+    return { ...NO_GAP, gapCents, reviewOperationId: raised.review.operationId };
   };
 
   if (gapCents < 0) {
@@ -569,59 +594,17 @@ export async function queuePrimaryInvoiceWorthGap(input: {
     );
   }
 
-  const { operation: earlierOperation, link: earlierLink } = await readGapInvoiceOnAnchors(anchorIds);
-  if (earlierOperation || earlierLink) {
-    // What the earlier run decided the gap invoice takes of the cash, as it queued it.
-    const cashTakenCents = cashTakenByQueuedInvoice(earlierOperation?.requestPayload);
-    logger.info(
-      { ...context, gapCents, queueOperationId: earlierOperation?.id ?? null },
-      "The booking's primary Xero invoice gap is already queued (#3955 X4, #3980)",
-    );
-    return {
-      ...NO_GAP,
-      gapCents,
-      queueOperationId: earlierOperation?.id ?? null,
-      alreadyQueued: true,
-      cashTakenCents,
-    };
+  // ALP-1257: only the gap's own invoice, for all of it and still going, is the gap queued; the enqueue decides beside any other.
+  const queuedBefore = await readQueuedGapInvoiceCovering(anchorIds, gapCents);
+  if (queuedBefore) {
+    logger.info({ ...context, gapCents, queueOperationId: queuedBefore.queueOperationId }, "The booking's primary Xero invoice gap is already queued (#3955 X4, #3980)");
+    // ALP-1257: a task still open beside it would ask for the same money.
+    await closeShortfallTasksForInvoice(prisma, { bookingId, xeroInvoiceId: atLink.xeroInvoiceId, gapCents, queueOperationId: queuedBefore.queueOperationId }, await getClubFormat());
+    return { ...NO_GAP, gapCents, ...queuedBefore };
   }
 
   // Raised UNPAID like any edit's supplementary invoice, unless a captured
-  // Stripe payment already holds the money: the cash the primary invoice's
-  // payment did not take is the gap's (finding 3). What the primary took is
-  // the figure the create sized its payment at and stored with the link
-  // (`primaryInvoiceCashCents`, round 5 finding 4) - never recomputed here.
-  // #3953 (`INV-PAY-139`): one recorder per capture - cash a receipt row
-  // claimed is that receipt's, never the gap's, and the captures the gap's
-  // own payment takes are named on its payload so their receipts stand down.
-  // #4494: nor the credit-release sweep's share of a capture (`sweptCents`).
-  const payment = await prisma.payment.findUnique({
-    where: { bookingId },
-    select: {
-      source: true,
-      status: true,
-      amountCents: true,
-      refundedAmountCents: true,
-    },
-  });
-  const captures = payment ? await readCapturedStripeCash(bookingId) : [];
-  const claimed = new Set([
-    ...(await readReceiptClaimedIntents(bookingId)),
-    ...(await readSupplementaryRecordedIntents(bookingId, captures)),
-  ]);
-  const recordedIntents = atLink.paymentIntentIdsRecordedAtLink;
-  const { leftoverCents: leftOverCashCents, covered } = attributeGapCash({
-    captures,
-    claimed,
-    primaryCashCents: atLink.primaryInvoiceCashCents,
-    ...(recordedIntents
-      ? { recordedAtLink: { recorded: recordedIntents, partial: atLink.partiallyRecordedCaptureAtLink ?? null } }
-      : {}),
-    gapCents,
-  });
-  const recordPayment =
-    payment?.source === PaymentSource.STRIPE && hasCapturedPayment(payment) && leftOverCashCents >= gapCents;
-
+  // Stripe payment already holds the money (`readPrimaryInvoiceGapCash`).
   // The components stay SIGNED, as an edit's own are (#1356,
   // `classifyXeroBookingEditSettlement`): the fee recorded since the build as a
   // change fee, the rest as price, summing to the gap. A correction that kept
@@ -638,7 +621,8 @@ export async function queuePrimaryInvoiceWorthGap(input: {
       createdByMemberId: input.createdByMemberId,
       recordPayment,
       // #4324 (4384-R2): every racing edit the combined amount bills, each locked and asked whether a kept capture's own invoice bills it.
-      primaryInvoiceGap: { coveredCaptures: recordPayment ? covered : [], billedChangeIds: anchorIds },
+      // ALP-1257: and the first invoice, whose task is closed with the queued one or stops it.
+      primaryInvoiceGap: { coveredCaptures, billedChangeIds: anchorIds, shortfallOfInvoiceId: atLink.xeroInvoiceId },
     },
   );
   const outcome = {
@@ -649,6 +633,10 @@ export async function queuePrimaryInvoiceWorthGap(input: {
     queueOperationId: queued.queueOperationId,
     enqueueOutcome: queued.outcome,
   };
+  if (queued.refusedBy === "shortfall-task") {
+    logger.info({ ...outcome, reviewOperationId: queued.shortfallTaskId }, "The booking's primary Xero invoice bills less than the booking was worth when its link was saved, and nothing was queued: a person resolved its Xero Operations task and may have billed it by hand, or the booking is cancelled (ALP-1257)");
+    return { ...NO_GAP, gapCents, reviewOperationId: queued.shortfallTaskId };
+  }
   // ALP-1125: another invoice may have got there while the anchor's key was waited for. One this gap
   // queued itself, for at least the gap, is the gap's; any other, or (ALP-1225) one an officer marked, leaves a remainder the treasurer is told of.
   if (queued.outcome === "short-sent" || queued.outcome === "short-in-flight" || queued.outcome === "officer-marked") {
@@ -656,11 +644,11 @@ export async function queuePrimaryInvoiceWorthGap(input: {
     if (standing) return { ...NO_GAP, gapCents, ...standing };
     return raiseReview(
       "UNDERBILLED",
-      "The booking's primary Xero invoice bills less than the booking was worth when its link was saved, and another invoice for an edit that would carry the remainder is being sent, was sent or was marked by an officer, so the remainder was not queued; a Xero Operations task asks the treasurer to bill what is still due (#3980, ALP-1125, ALP-1225)",
-      undefined, undefined, true,
+      "The booking's primary Xero invoice bills less than the booking was worth when its link was saved, and another invoice for an edit that would carry the remainder is being sent, was sent, failed and may be retried, or was marked by an officer, so the remainder was not queued; a Xero Operations task asks the treasurer to bill what is still due (#3980, ALP-1125, ALP-1225, ALP-1257)",
+      undefined, undefined, true, anchorIds,
     );
   }
-  // No earlier operation on any anchor, so "covers-total" is the fresh one
+  // The gap had no invoice standing above, so "covers-total" is the fresh one
   // (or a concurrent run's of this same gap, which the enqueue's anchor lock
   // makes the one operation). Anything else bills nothing.
   if (queued.outcome !== "covers-total" || !queued.queueOperationId) {
@@ -673,6 +661,8 @@ export async function queuePrimaryInvoiceWorthGap(input: {
         "The booking's primary Xero invoice bills less than the booking was worth when its link was saved, and the edit that would carry the remainder is already billed by a kept late card payment's own Xero invoice; a Xero Operations task asks the treasurer to bill what is still due (#3980, #4324)",
         undefined,
         queued.keptBilledChangeId ?? anchorIds[0],
+        false,
+        anchorIds,
       );
     }
     logger.error(

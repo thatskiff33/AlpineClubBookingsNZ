@@ -1853,76 +1853,74 @@ refunded total it corrects).
 
 ## INV-PAY-136
 
-**Related: `INV-PAY-119`** (worth, and what the primary invoice bills),
-**`INV-PAY-183`** (its retry).
+**Related: `INV-PAY-119`** (worth), **`INV-PAY-183`** (its retry).
 
 - **An edit racing the primary invoice create is refused, or measured and
   billed or handed on** (#3980; owner, 21 Oct 2026).
-- **Who claims.** A writer changing a booking's worth that read no invoice
-  link makes one guarded `Payment` write (`writeEditOnPayment`, `updateMany
-  where {id, xeroInvoiceId: null}`, carrying its fee) or is refused, 409: the
-  date, batch, guest-removal and acceptance doors (`applyPaymentAdjustments`),
-  the guests route, the review re-base (against the closure's own read) and
-  school naming. Doors mark their history row.
-- **What is measured.** The create reads the booking and its marked edits in
-  one REPEATABLE READ snapshot. Its link save is guarded on the link being
-  unset and stores, in one transaction, what Xero billed, the worth and lines
-  built from, and the worth after the row write. Gap: worth moved since the
-  build plus built less billed.
-- **What follows.** A shortfall goes on one signed supplementary invoice
-  anchored on the newest marked edit outside the snapshot (and, on a replay,
-  after the first create) that moved money and has no review, paid from cash
-  the primary left, else unpaid. Otherwise, or for an overcharge, one Xero
-  Operations task, as where another invoice for an edit was or is being sent
-  (ALP-1125); never an automatic credit note.
-- **Limits.** `INV-PAY-139` records a card capture of the anchor's own ask. The
-  other link writers store no figures: an edit just before them is unmeasured,
-  and a create finding one's link hands any gap to the treasurer. No payment
-  row, no claim.
-- **An unlinked Internet Banking increase** has the door queue the primary
+- **Who claims.** A worth-changing writer that read no link makes one guarded
+  `Payment` write (`writeEditOnPayment`, `updateMany where
+  {id, xeroInvoiceId: null}`, carrying its fee) or is refused, 409: the date,
+  batch, guest-removal and acceptance doors (`applyPaymentAdjustments`), the
+  guests route, the review re-base (against the closure's own read) and school
+  naming. Doors mark their history row.
+- **Measured.** The create reads booking and marked edits in one
+  REPEATABLE READ snapshot. Its link save, guarded on no link, stores in one
+  transaction what Xero billed, the worth and lines built from, and the worth
+  after. Gap: worth moved since the build plus built less billed.
+- **Shortfall.** One signed supplementary invoice anchored on the newest marked
+  edit outside the snapshot (on a replay, after the first create) that moved
+  money, with no review, paid from cash the primary left, else unpaid.
+  Otherwise, or for an overcharge, one Xero Operations task, as where an edit's
+  other invoice went or may go (ALP-1125); never an automatic credit note.
+- **ALP-1257.** A refused gap invoice keeps its gap until marked; one
+  withdrawn or ended empty queues afresh. While its task is open the app
+  sends a shortfall when it can, closing the task; once a person resolves it,
+  never (owner, #4480).
+- **Limits.** `INV-PAY-139` records card captures of the anchor's ask. Other
+  link writers store no figures: an edit just before one is unmeasured; a
+  create finding one hands any gap to the treasurer. No payment row, no claim.
+- **An unlinked Internet Banking increase** queues the primary
   invoice after commit; the claim keeps its fee there once (`INV-PAY-163`).
 - Pinned by `primary-invoice-edit-race.realdb.test.ts`,
   `primary-invoice-claim-call-sites.test.ts`,
-  `xero-primary-invoice-fee-gap.test.ts` and
+  `xero-primary-invoice-fee-gap.test.ts`,
   `booking-primary-invoice-claim.test.ts`.
 
 ## INV-PAY-139
 
-**Related: `INV-PAY-136`** (gap invoice), **`INV-PAY-104`** (late-success
-release).
+**Related: `INV-PAY-136`, `INV-PAY-104`**.
 
 - **A change's otherwise unrecorded card capture gets one recorder, on its
-  billing Xero invoice** (#3953).
+  billing invoice** (#3953).
 - **One recorder.** The primary's create stores the captures its cash covers;
   every other gets an `ADDITIONAL_CAPTURE_RECEIPT` row, at link save or
   late-success release. The gap invoice pays only from unclaimed cash, never
   the sweep's share (`INV-ADDPAY-046`), naming what it took. A receipt stands
-  down where the primary or a paying supplementary invoice (naming it,
+  down where the primary or a paying supplementary invoice (naming or
   covering it, or the change's own) records it (`readCaptureRecorder`).
 - **No stamp.** A review charge's change is read from its reason
   (`captureChangeId`). One with neither decides under the booking's key, which
   a paying invoice there naming no capture takes first, and refuses beside one.
-- **Once.** Queued per capture under the per-anchor supplementary-invoice lock;
-  never on an internet-banking or cancelled booking, save a kept capture
-  (`INV-PAY-144`).
+- **Once.** Queued per capture under the per-anchor lock; never on an
+  internet-banking or cancelled booking, save a kept capture (`INV-PAY-144`).
 - **Where.** Each dollar once (#4434): unpaid invoices naming it, oldest
   first, then the change's gap, its own unpaid invoice, the primary less
-  unallocated credit, each to its room; the rest to an officer, never an
-  overpayment. A paying namer's billed cents count as recorded.
-- **Never twice.** One receipt plans per booking at a time, never during a
-  live create, storing its ordered invoice list, pending too,
-  under the change's lock before Xero. A leg adopts only a payment with its
+  unallocated credit, each to its room; the rest to an officer, never
+  overpaying. A paying namer's billed cents count as recorded.
+- **Never twice.** One receipt plans per booking at once, never during a
+  live create, storing its ordered invoices, pending too, under the
+  change's lock before Xero. A leg adopts only a payment with its
   reference, cents and no active `CREDIT_RELEASE_PAYMENT` link (#4435),
-  else sends on its own key; a retry sends unlinked legs.
-- **Refused, never guessed.** Xero unreadable, nothing due, an uncertain
-  recorder or changed figures: FAILED `ADDITIONAL_CAPTURE_RECEIPT_REFUSED`,
-  an officer told.
+  else sends on its key; a retry sends unlinked legs.
+- **Refused, never guessed.** Xero unreadable, nothing due, uncertain
+  recorder, changed figures: FAILED `ADDITIONAL_CAPTURE_RECEIPT_REFUSED`,
+  an officer told. A gap change's capture leaving some over is refused
+  whole while the app may bill the gap, unless its invoice failed behind
+  another's.
 - **Refunds and repair.** A Stripe refund names leg 0's invoice. Repair
-  queues a missing receipt and flags unlinked legs; a missing or revived
+  queues missing receipts and flags unlinked legs; a missing or revived
   invoice a receipt records goes unpaid.
-- Pinned by the `additional-capture-xero-receipt`,
-  `additional-capture-recorder` and `xero-booking-repair` unit tests and the
-  `additional-capture-receipt*` realdb suites.
+- Pinned by `additional-capture-*`, `xero-booking-repair`.
 
 ## INV-PAY-183
 
@@ -2328,8 +2326,7 @@ Internet Banking path) and **`INV-PAY-103`** (the one card-refund writer).
   - **A later refusal** reverses a recorded refund once (webhook; cron while
     pending). Keyed debts reopen once, after Stripe's key window; then
     dead ([INV-PAY-056]). Refused before its row: written refused.
-  - `pnpm run payments:audit-organiser-child-refunds` lists unbacked mirrors,
-    read-only. Home: `organiser-child-refund.ts`, its executor; proven by
+  - Home: `organiser-child-refund.ts`, its executor; proven by
     `organiser-child-refund.realdb.test.ts`.
 
 ## INV-PAY-123

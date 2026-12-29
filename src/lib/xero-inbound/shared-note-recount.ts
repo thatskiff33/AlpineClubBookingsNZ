@@ -19,9 +19,8 @@
  * the note's leftover then spills). It recounts the payments the note reaches
  * - its anchor, each payment with a row for it, and the payment each invoice
  * it is allocated to names; the anchor's recount then reaches the payments its
- * other edit notes spill into (`repairRefundedPaymentBusinessState`). The
- * #4712 account-note repair recounts the payment itself, which reaches its
- * spills (pinned in `xero-shared-note-counted-once.realdb.test.ts`).
+ * other edit notes spill into (`repairRefundedPaymentBusinessState`, pinned in
+ * `xero-shared-note-counted-once.realdb.test.ts`).
  *
  * Writers that change an anchor's figure without any recount (a Stripe refund,
  * a refund note recorded or its status written, a link backfill, the booking

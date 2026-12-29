@@ -49,7 +49,7 @@ function previewMember(overrides: Record<string, unknown>) {
     ageTierChanged: false,
     linkedGuestBlocked: false,
     linkedGuestBookings: { count: 0 },
-    currentSeasonSubscription: { status: "NO_RECORD", hasInvoice: false },
+    currentSeasonSubscription: { status: "NO_RECORD", hasInvoice: false, alreadyBilled: false },
     ...overrides,
   }
 }
@@ -67,12 +67,15 @@ const previewBody = {
     alreadyBilled: 1,
   },
   members: [
-    previewMember({ memberId: "m1", name: "Alice", previewToken: "tok-1" }),
+    previewMember({
+      memberId: "m1", name: "Alice", previewToken: "tok-1",
+      currentSeasonSubscription: { status: "UNPAID", hasInvoice: true, xeroInvoiceNumber: "INV-1", alreadyBilled: false },
+    }),
     previewMember({
       memberId: "m2",
       name: "Bob",
       previewToken: "tok-2",
-      currentSeasonSubscription: { status: "PAID", hasInvoice: true },
+      currentSeasonSubscription: { status: "UNPAID", hasInvoice: true, xeroInvoiceNumber: null, alreadyBilled: true },
     }),
   ],
   skipped: [{ memberId: "m3", name: "Cara", reason: "no_membership_type" }],
@@ -142,7 +145,8 @@ describe("MemberBulkSubscriptionCategoryDialog (#5248)", () => {
 
     await waitFor(() => expect(screen.getByText(/2 of 2 will change/)).toBeInTheDocument())
     expect(screen.getAllByText(/Individual → Couple/)).toHaveLength(2)
-    expect(screen.getByText(/already paid or invoiced/)).toBeInTheDocument()
+    expect(screen.getByText(/1 member\(s\) are already paid or invoiced/)).toBeInTheDocument()
+    expect(screen.getByText(/already billed this season/).parentElement).toHaveTextContent("Bob")
     expect(screen.getByText(/assign one from their profile first/)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole("button", { name: "Continue" }))

@@ -11,15 +11,16 @@ import { resolveBookingDetailViewer } from "../_lib/booking-detail-viewer";
 import type { BoundClubTime } from "@/lib/club-time";
 
 /**
- * ALP-1275: the booking page shows a guest only what concerns their stay. The
- * page's own viewer rule, builder and component run together, so what is read
- * here is what reaches that viewer's browser.
+ * ALP-1275, ALP-1318: the booking page shows a guest only what concerns their
+ * stay. The page's own viewer rule, builder and component run together, so what
+ * is read here is what reaches that viewer's browser.
  */
 const OWNER_ID = "owner-1";
 const GUEST_ID = "guest-1";
 const REASON = "Words the owner wrote";
 const REPLY = "Words the club wrote";
 const REVIEW_REASON = "Words saved with the review";
+const REVIEW_NOTE = "Words the officer wrote";
 
 const CHANGE_REQUESTS = [
   {
@@ -42,7 +43,7 @@ const CHANGE_REQUESTS = [
   },
 ];
 
-const booking = {
+const BOOKING = {
   status: "PAID",
   memberId: OWNER_ID,
   member: { id: OWNER_ID, firstName: "Ada", lastName: "Owner" },
@@ -52,16 +53,18 @@ const booking = {
   guests: [{ memberId: OWNER_ID }, { memberId: GUEST_ID }, { memberId: "readonly-1" }],
   createdBy: null,
   requiresAdminReview: true,
-  adminReviewStatus: "APPROVED",
   adminReviewReason: "No adult guest on the booking",
-  adminReviewNotes: null,
+  adminReviewNotes: REVIEW_NOTE,
   memberReviewJustification: REVIEW_REASON,
   changeRequests: CHANGE_REQUESTS,
-} as never;
+};
 
 const club = { instantDate: () => "20 Jun 2026" } as unknown as BoundClubTime;
 
-function pageFor(id: string, role = "USER") {
+type Decision = "APPROVED" | "REJECTED";
+
+function pageFor(id: string, role = "USER", adminReviewStatus: Decision = "APPROVED") {
+  const booking = { ...BOOKING, adminReviewStatus } as never;
   const session = {
     user: { id, role: role === "ADMIN" ? "ADMIN" : "MEMBER", accessRoles: [{ role }] },
   } as never;
@@ -78,6 +81,13 @@ function pageFor(id: string, role = "USER") {
   return { html, data: JSON.stringify(notices) };
 }
 
+const READS_EVERYTHING: [string, string, string][] = [
+  ["the owner, who is also a guest on the booking", OWNER_ID, "USER"],
+  ["a Booking Officer", "officer-1", "ADMIN_BOOKINGS"],
+  ["a Full Admin", "admin-1", "ADMIN"],
+  ["a read-only admin who is also a guest", "readonly-1", "ADMIN_READONLY"],
+];
+
 describe("the booking page shows a guest only what concerns their stay (ALP-1275)", () => {
   it("shows a linked guest what was asked for and its status", () => {
     const { html } = pageFor(GUEST_ID);
@@ -93,12 +103,7 @@ describe("the booking page shows a guest only what concerns their stay (ALP-1275
     expect(html).not.toContain(text);
   });
 
-  it.each([
-    ["the owner, who is also a guest on the booking", OWNER_ID, "USER"],
-    ["a Booking Officer", "officer-1", "ADMIN_BOOKINGS"],
-    ["a Full Admin", "admin-1", "ADMIN"],
-    ["a read-only admin who is also a guest", "readonly-1", "ADMIN_READONLY"],
-  ])("shows %s everything", (_label, id, role) => {
+  it.each(READS_EVERYTHING)("shows %s everything", (_label, id, role) => {
     const { html } = pageFor(id, role);
     for (const text of [
       "check-out to 2026-06-30; add Nova Newcomer; remove Lee Leaver",
@@ -110,5 +115,27 @@ describe("the booking page shows a guest only what concerns their stay (ALP-1275
     ]) {
       expect(html).toContain(text);
     }
+  });
+
+  const DECISIONS: [Decision, string][] = [
+    ["APPROVED", "Approved by admin."],
+    ["REJECTED", "Declined by admin."],
+  ];
+
+  describe.each(DECISIONS)("on a booking whose review was %s (ALP-1318)", (decision, told) => {
+    it("shows a linked guest the decision, on a page without the review note", () => {
+      const { html, data } = pageFor(GUEST_ID, "USER", decision);
+      expect(html).toContain(told);
+      expect(data).not.toContain(REVIEW_NOTE);
+      expect(html).not.toContain(REVIEW_NOTE);
+      expect(html).not.toContain("Admin note");
+    });
+
+    it.each(READS_EVERYTHING)("shows %s the decision and the review note", (_label, id, role) => {
+      const { html } = pageFor(id, role, decision);
+      expect(html).toContain(told);
+      expect(html).toContain("Admin note:");
+      expect(html).toContain(REVIEW_NOTE);
+    });
   });
 });

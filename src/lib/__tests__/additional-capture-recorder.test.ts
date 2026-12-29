@@ -8,14 +8,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   readPrimaryInvoiceFeeAtLink: vi.fn(),
-  findPrimaryInvoiceGapInvoice: vi.fn(),
+  readPrimaryInvoiceGapBilling: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
-vi.mock("@/lib/xero-primary-invoice-gap-anchors", () => ({
+vi.mock("@/lib/xero-primary-invoice-gap-anchors", async (importOriginal) => ({
+  ...(await importOriginal<typeof GapAnchors>()),
   readPrimaryInvoiceFeeAtLink: mocks.readPrimaryInvoiceFeeAtLink,
-  findPrimaryInvoiceGapInvoice: mocks.findPrimaryInvoiceGapInvoice,
+  readPrimaryInvoiceGapBilling: mocks.readPrimaryInvoiceGapBilling,
 }));
 
+import type * as GapAnchors from "@/lib/xero-primary-invoice-gap-anchors";
 import {
   attributeGapCash,
   creditReleaseShareOverlaps,
@@ -224,7 +226,7 @@ describe("readCaptureRecorder (B, C)", () => {
     store.paymentTransaction.findUnique.mockResolvedValue({ amountCents: 8_000, paymentId: "pay_1" });
     store.paymentTransaction.findMany.mockResolvedValue([]);
     mocks.readPrimaryInvoiceFeeAtLink.mockResolvedValue(figures);
-    mocks.findPrimaryInvoiceGapInvoice.mockResolvedValue(null);
+    mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null });
   });
 
   it("is the receipt where nothing else records the capture", async () => {
@@ -232,6 +234,7 @@ describe("readCaptureRecorder (B, C)", () => {
       kind: "receipt",
       figures,
       gap: null,
+      gapBillsChange: false,
       targets: [{ kind: "PRIMARY_INVOICE", operation: null, link: null }],
       alreadyRecordedCents: 0,
     });
@@ -330,6 +333,7 @@ describe("readCaptureRecorder (B, C)", () => {
       kind: "receipt",
       figures,
       gap: null,
+      gapBillsChange: false,
       targets: [
         { kind: "CHANGE_INVOICE", operation, link: repairLink },
         { kind: "PRIMARY_INVOICE", operation: null, link: null },
@@ -397,6 +401,7 @@ describe("readCaptureRecorder (B, C)", () => {
       kind: "receipt",
       figures,
       gap: null,
+      gapBillsChange: false,
       targets: [{ kind: "PRIMARY_INVOICE", operation: null, link: null }],
       alreadyRecordedCents: 0,
     });
@@ -407,17 +412,26 @@ describe("readCaptureRecorder (B, C)", () => {
 
   it("is the receipt, against the gap invoice, where the capture's change is one the gap bills for", async () => {
     const gap = { operation: { id: "op_gap" }, link: { xeroObjectId: "inv_gap", active: true }, anchorIds: ["mod_change"] };
-    mocks.findPrimaryInvoiceGapInvoice.mockResolvedValue(gap);
+    mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: gap.anchorIds, gap });
     await expect(read()).resolves.toEqual({
       kind: "receipt",
       figures,
       gap,
+      gapBillsChange: true,
       targets: [
         { kind: "GAP_INVOICE", operation: gap.operation, link: gap.link },
         { kind: "PRIMARY_INVOICE", operation: null, link: null },
       ],
       alreadyRecordedCents: 0,
     });
+  });
+
+  it.each([
+    ["one the gap's invoice would bill", ["mod_racing", "mod_change"], true],
+    ["not one of the gap's", ["mod_racing"], false],
+  ])("MUTATION: before the gap's invoice is queued, says whether the capture's change is %s (ALP-1257)", async (_which, anchorIds, gapBillsChange) => {
+    mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds, gap: null });
+    await expect(read()).resolves.toMatchObject({ kind: "receipt", gap: null, gapBillsChange, targets: [{ kind: "PRIMARY_INVOICE" }] });
   });
 
   it("MUTATION round 3 (F1): is the receipt, against the change's own invoice, where that invoice was raised UNPAID", async () => {
@@ -429,6 +443,7 @@ describe("readCaptureRecorder (B, C)", () => {
       kind: "receipt",
       figures,
       gap: null,
+      gapBillsChange: false,
       targets: [
         { kind: "CHANGE_INVOICE", operation: own, link: ownLink },
         { kind: "PRIMARY_INVOICE", operation: null, link: null },
@@ -442,13 +457,24 @@ describe("readCaptureRecorder (B, C)", () => {
     await expect(read()).resolves.toMatchObject({ kind: "receipt", alreadyRecordedCents: 3_000 });
   });
 
+  it("counts what a gap invoice that failed and an officer resolved was to pay, so its receipt's refusal cannot call that part recorded (ALP-1257)", async () => {
+    const gap = { ...gapCovering(2_000), status: "FAILED", manuallyResolvedAt: new Date("2026-06-30T00:00:00.000Z") };
+    found.covering = gap;
+    const anchorIds = ["mod_change"];
+    mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds, gap: { operation: gap, link: null, anchorIds } });
+    await expect(read()).resolves.toMatchObject({
+      kind: "receipt",
+      alreadyRecordedCents: 2_000,
+      targets: [{ kind: "GAP_INVOICE", operation: { status: "FAILED" }, link: null }, { kind: "PRIMARY_INVOICE" }],
+    });
+  });
+
   it.each([false, true])("counts a gap anchored on this change only once (unpaid namer: %s)", async (unpaidNamer) => {
     const gap = gapCovering(3000);
     found.covering = gap;
     found.own = gap;
-    mocks.findPrimaryInvoiceGapInvoice.mockResolvedValue({
-      operation: gap, link: { xeroObjectId: "inv_gap", active: true }, anchorIds: ["mod_change"],
-    });
+    const anchorIds = ["mod_change"];
+    mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds, gap: { operation: gap, link: { xeroObjectId: "inv_gap", active: true }, anchorIds } });
     if (unpaidNamer) found.naming = {
       id: "op_unpaid", requestPayload: { recordPayment: false, paymentIntentId: "pi_change" },
     };
@@ -489,11 +515,12 @@ describe("readCaptureRecorder (B, C)", () => {
 
   it("is the receipt, against the primary, where the gap bills another change (C)", async () => {
     const gap = { operation: { id: "op_gap" }, link: { xeroObjectId: "inv_gap", active: true }, anchorIds: ["mod_racing"] };
-    mocks.findPrimaryInvoiceGapInvoice.mockResolvedValue(gap);
+    mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: gap.anchorIds, gap });
     await expect(read()).resolves.toEqual({
       kind: "receipt",
       figures,
       gap,
+      gapBillsChange: false,
       targets: [{ kind: "PRIMARY_INVOICE", operation: null, link: null }],
       alreadyRecordedCents: 0,
     });

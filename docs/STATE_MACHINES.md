@@ -407,14 +407,39 @@ short-circuits as just-sent (the double-click guard); (c) an EXPIRED link is
 not active (matching #707's `expired_payable` re-issue convention), so a child
 whose dates moved out after its link lapsed gets a fresh link, while a child
 whose check-in day has already ended never gets one minted at all. Every mint
-site (cron, button, `/pay` re-issue) revokes-then-creates under the per-lodge
-advisory lock, so at most one live token can exist per booking. Conversely,
+site (cron, button, `/pay` re-issue, and the review approval below)
+revokes-then-creates under the per-lodge advisory lock, so at most one live
+token can exist per booking. Conversely,
 once a saved card appears (e.g. the member later pays the parent by card), the
 cron's auto-charge claim revokes the child's active links inside the claim
 transaction and the `/pay` intent path re-reads the link under the same lock —
 the tokenised link and the saved-card charge are never both live. The on-demand
 issue path refuses (`not_payable`) whenever a saved card exists for the same
 reason.
+
+A review approval's payment link (ALP-1281). Approving a booking whose owner
+cannot sign in, and who still has something to pay (`PENDING`, or owed as
+`isBookingOwnAmountOwed` reads it, `CONFIRMED` included), mints a fresh link after the
+approval commits and emails it (`payment-link-review-approved.ts`). The older
+link is revoked only by that mint. If the new link's email is not sent, the new
+link is revoked **by row id** and the officer is told to contact the member, or,
+if "No emails" held it back, that emails are off for the booking. The officer's
+request waits 10 seconds for the email; after that the answer is "not
+known yet", and the send, its audit row and any revoke still finish
+(`booking-review-approved-answer.ts`).
+Nothing sends that email, or the ordinary approval email, again later, though the confirm-pending job may send a
+split guest booking its own link. The older link is left alone when no email is
+wanted (the officer chose not to send one, or "No emails" is on), when the
+owner's address cannot receive mail, when the booking has been paid or cancelled
+meanwhile, when a `PENDING` booking has a saved card to charge or that charge is
+in flight, when the booking is paid by internet banking (the club's invoice asks
+for it), when a group's organiser pays for it, when the owner may sign in but the
+email goes to another address, and when no link can be made: the check-in day is over,
+an account-credit choice is unspent, the owner's sign-in state could not be
+read, or the address held for an owner who cannot sign in is not their current
+one (`isCurrentMemberAddress`: the inherited address while they inherit one).
+In that last group the ordinary approval email asks them to contact the
+club.
 
 Reachable composite states (#1967): the parent and child settle independently,
 so a child can be PAID while its parent is still unpaid (IB transfer never
@@ -5736,6 +5761,9 @@ later sweep -> kind this release does not know -> left in place
 
 A message whose retry belongs entirely to something else keeps no body
 (`NON_RETRYABLE_EMAIL_LOG_TEMPLATES`), so its `FAILED` row is never replayed.
+`booking-review-approved` keeps none either, though it holds no token and no
+other job sends it (ALP-1281): the officer is told at once and contacts the
+member, so a later replay could ask for money already paid.
 
 Five unmuteable admin alerts are retried by their owner when nobody received
 them (`isCallerRetriedAlertTemplate`): the settlement-figure alert and the
@@ -6251,13 +6279,40 @@ primary booking invoice create saves its link -> worth gap check (#3980,
   a second save of the same invoice stores nothing -> re-check from the first's
   shortfall anchored on a marked edit outside the create's snapshot that
   moved money, with no review
-    -> supplementary invoice operation queued PENDING (once per anchor set),
+    -> supplementary invoice operation queued PENDING (once per anchor set:
+       the gap's own is left alone while queued, sent or FAILED and unmarked;
+       CANCELLED, SKIPPED or SUCCEEDED with no invoice, it is queued afresh;
+       marked by an officer, the REVIEW operation below answers instead,
+       unless the mark gave its number and it stands in Xero (ALP-1198);
+       one a person resolved bars the invoice, ALP-1257),
        paid from cash the primary left, else unpaid; a later card capture of
        the anchor's own ask is recorded against it by its own receipt (below)
   overcharge, or a shortfall no marked edit anchors -> REVIEW operation
     PRIMARY_INVOICE_WORTH_GAP written FAILED, replayable false (Retry
-    refused) -> treasurer acts in Xero, then Resolve (fixed in Xero); one per
-    booking, invoice and direction
+    refused); one per booking, invoice and direction
+    overcharge -> treasurer acts in Xero, then Resolve (fixed in Xero)
+    shortfall, open -> every scheduled outbox run asks the check again; once
+      nothing else bills those edits, the invoice is queued and the task closed
+      by the app in one transaction (manuallyResolvedById null, reason "The app
+      sends this invoice itself", naming the operation; ALP-1257)
+    shortfall, open -> treasurer chooses Resolve FIRST, then bills by hand;
+      terminal: the app never queues that shortfall
+    shortfall, closed by the app -> Resolve refused (409); its invoice refused
+      -> stays closed, Retry sends it; that invoice marked without giving its
+      number -> open again
+      (never on a cancelled or deleted booking);
+      withdrawn, skipped or ended with no invoice -> queued afresh
+    each time the app queues that invoice, the booking's card receipts FAILED
+      for want of it (gap-review-task, gap-invoice-not-in-xero), with no stored
+      decision and no officer's mark -> PENDING, in the same transaction; they
+      wait for the invoice and are recorded once it is in Xero (ALP-1257)
+    a card receipt for a change in the shortfall, more than its invoices have
+      room for, while the app may still bill the shortfall -> FAILED whole
+      (gap-review-task), so its rest is not lost. A receipt for any other
+      change, or naming none, is recorded at once as far as it fits. So is one
+      for a change in the shortfall once a person resolved the task (by its
+      Retry), or where the app never bills the shortfall (no change can carry
+      it, or measured on the worth of the day). An officer is told of the rest
 change's card capture kept, nothing parked on its intent, primary invoice
   linked (#3953, INV-PAY-139), or the primary's link save for every captured
   change its recorded cash does not cover (before its gap check) ->

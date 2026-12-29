@@ -36,10 +36,9 @@
  * - #4712: a note #1925's local provenance resolves (an admin-adjustment lot's
  *   note, applied to this booking) links the payment as no account-credit
  *   note, so the booking's own cancellation note still queues, and the note
- *   is never counted as refunded on it; and the one-off repair
- *   (`xero-applied-credit-account-note-link-repair.ts`) retires such a link
- *   written before the fix, recounts the payment, and leaves a link it cannot
- *   explain, or one the note was raised for, alone.
+ *   is never counted as refunded on it; and a link written before the fix
+ *   blocks that note only while it is active: once off, a recount takes the
+ *   note out of the payment's refunded total and the cancellation note queues.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL the shard provisions; it owns and cleans its own
@@ -365,74 +364,29 @@ function fakeXero() {
       expect(await notes()).toMatchObject({ [NEWER_CREDIT]: `${P}-note-1`, [APPLIED_LOT]: APPLIED_NOTE });
     });
 
-    it("MUTATION #4712: the repair retires a link local provenance wrote before the fix, recounts the payment, and the cancellation note then queues", async () => {
-      const repair = await import("@/lib/xero-applied-credit-account-note-link-repair");
+    it("MUTATION #4712: a link local provenance wrote before the fix blocks the cancellation note while active; switched off, a recount drops it and the note queues", async () => {
       await seedAppliedCredit();
       // What the reconcile wrote before #4712: the link, and the note counted as refunded.
-      await prisma.xeroObjectLink.create({
+      const staleLink = await prisma.xeroObjectLink.create({
         data: { localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: APPLIED_NOTE, role: "ACCOUNT_CREDIT_NOTE", active: true, metadata: { status: "AUTHORISED", total: APPLIED_CENTS / 100 } },
       });
       await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { refundedAmountCents: APPLIED_CENTS, status: "PARTIALLY_REFUNDED" } });
       const { enqueueXeroAccountCreditNoteOperation } = await import("@/lib/xero-operation-outbox");
       await expect(enqueueXeroAccountCreditNoteOperation(PAYMENT_ID, CREDIT_CENTS, { memberCreditId: NEWER_CREDIT })).resolves.toMatchObject({ queueOperationId: null });
 
-      const report = await repair.findStaleAppliedCreditAccountNoteLinks();
-      expect(report.stale.filter((link) => link.paymentId === PAYMENT_ID)).toEqual([expect.objectContaining({ creditNoteId: APPLIED_NOTE, classification: "STALE" })]);
-      expect(await accountNoteLinks()).toEqual([{ xeroObjectId: APPLIED_NOTE, active: true }]); // the dry run wrote nothing
-
-      await expect(repair.applyStaleAppliedCreditAccountNoteLinkRepair([PAYMENT_ID])).resolves.toMatchObject({
-        retired: [expect.objectContaining({ paymentId: PAYMENT_ID })],
-        notStale: [],
-        recounted: [{ paymentId: PAYMENT_ID, bookingId: BOOKING_ID, refundedBeforeCents: APPLIED_CENTS, refundedAfterCents: 0 }],
-        needsAttention: [],
-      });
-      expect(await accountNoteLinks()).toEqual([{ xeroObjectId: APPLIED_NOTE, active: false }]);
+      await prisma.xeroObjectLink.update({ where: { id: staleLink.id }, data: { active: false } });
+      const { repairRefundedPaymentBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs");
+      await repairRefundedPaymentBusinessState({ creditNoteId: null, creditNote: {}, directPaymentIds: [PAYMENT_ID], modificationRefundAmountsByPaymentId: new Map() });
       // #3911 (`INV-PAY-126`): this bank transfer has no payment record showing capture, so the recount takes the refund off
       // but never guesses it paid: the status stays, and an officer is told once, with a durable audit row.
       expect(await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { refundedAmountCents: true, status: true } }))
         .toEqual({ refundedAmountCents: 0, status: "PARTIALLY_REFUNDED" });
       expect(await prisma.auditLog.findMany({ where: { entityId: PAYMENT_ID, action: "xero.payment.paid-status-unconfirmed" }, select: { severity: true, metadata: true } }))
         .toEqual([{ severity: "critical", metadata: expect.objectContaining({ reason: "no-payment-records", statusLeft: "PARTIALLY_REFUNDED" }) }]);
-      // A second apply finds nothing left to retire.
-      await expect(repair.applyStaleAppliedCreditAccountNoteLinkRepair([PAYMENT_ID])).resolves.toMatchObject({ retired: [], notStale: [{ paymentId: PAYMENT_ID, reason: expect.any(String) }] });
 
       await enqueueFor(NEWER_CREDIT);
       await expect(runOutbox()).resolves.toMatchObject({ succeeded: 1, failed: 0 });
       expect(await notes()).toMatchObject({ [NEWER_CREDIT]: `${P}-note-1` });
-    });
-
-    it("MUTATION #4712: the repair leaves alone a link it cannot explain, one the note was raised for, and one both raised for and spent there", async () => {
-      const repair = await import("@/lib/xero-applied-credit-account-note-link-repair");
-      // Neither raised for this payment nor applied to its booking.
-      await prisma.xeroObjectLink.create({
-        data: { localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${P}-unexplained-note`, role: "ACCOUNT_CREDIT_NOTE", active: true },
-      });
-      let report = await repair.findStaleAppliedCreditAccountNoteLinks({ paymentIds: [PAYMENT_ID] });
-      expect(report).toMatchObject({ stale: [], unexplained: [expect.objectContaining({ creditNoteId: `${P}-unexplained-note` })], raisedForPayment: 0 });
-      await expect(repair.applyStaleAppliedCreditAccountNoteLinkRepair([PAYMENT_ID])).resolves.toMatchObject({ retired: [] });
-      expect(await accountNoteLinks()).toEqual([{ xeroObjectId: `${P}-unexplained-note`, active: true }]);
-
-      // The outbox raised a note for this payment.
-      await prisma.xeroObjectLink.deleteMany({ where: { localId: PAYMENT_ID } });
-      await enqueueFor(NEWER_CREDIT);
-      await expect(runOutbox()).resolves.toMatchObject({ succeeded: 1, failed: 0 });
-      // Its outbox row alone must say so: the credit's stamp is cleared.
-      await prisma.memberCredit.updateMany({ where: { memberId: MEMBER_ID }, data: { xeroCreditNoteId: null } });
-      report = await repair.findStaleAppliedCreditAccountNoteLinks({ paymentIds: [PAYMENT_ID] });
-      expect(report).toMatchObject({ stale: [], conflicting: [], unexplained: [], raisedForPayment: 1 });
-
-      // A slice also spent that note here: the outbox may have completed the
-      // cancellation with a stale link's note, so it is listed, never retired.
-      await prisma.memberCredit.create({
-        data: { id: APPLIED_LOT, memberId: MEMBER_ID, amountCents: APPLIED_CENTS, type: "ADMIN_ADJUSTMENT", description: `${P} admin lot` },
-      });
-      await prisma.memberCreditNoteAllocation.create({
-        data: { id: APPLIED_SLICE, memberCreditId: APPLIED_LOT, xeroCreditNoteId: `${P}-note-1`, appliedToBookingId: BOOKING_ID, amountCents: APPLIED_CENTS },
-      });
-      report = await repair.findStaleAppliedCreditAccountNoteLinks({ paymentIds: [PAYMENT_ID] });
-      expect(report).toMatchObject({ stale: [], conflicting: [expect.objectContaining({ creditNoteId: `${P}-note-1` })], unexplained: [], raisedForPayment: 0 });
-      await expect(repair.applyStaleAppliedCreditAccountNoteLinkRepair([PAYMENT_ID])).resolves.toMatchObject({ retired: [] });
-      expect(await accountNoteLinks()).toEqual([{ xeroObjectId: `${P}-note-1`, active: true }]);
     });
   },
 );

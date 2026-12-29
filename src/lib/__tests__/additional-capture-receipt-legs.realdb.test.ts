@@ -6,7 +6,8 @@
  * is called.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
@@ -21,6 +22,9 @@ const CAPTURE = "race-4434-capture";
 const INTENT = "pi_race_4434_capture";
 const PRIMARY = "race-4434-primary-invoice";
 const CHANGE = "race-4434-change-invoice";
+const edits = [`${BOOKING}-first`, `${BOOKING}-second`];
+const LATER_EDIT = `${BOOKING}-later`;
+const LATER_INVOICE = "race-4434-later-invoice";
 const SWEEP_ASK = "race-4434-sweep-ask";
 const SWEEP_PAYMENT = "race-4434-sweep-payment";
 const CHANGE_CENTS = 5_000;
@@ -37,8 +41,11 @@ type XeroPayment = { paymentID: string; reference: string; amount: number; statu
 type Invoices = Record<string, { amountDueCents: number; payments: XeroPayment[] }>;
 
 async function clean() {
-  await prisma.xeroObjectLink.deleteMany({ where: { localId: { in: [CAPTURE, SWEEP_ASK] } } });
-  await prisma.xeroSyncOperation.deleteMany({ where: { localId: CAPTURE } });
+  await prisma.xeroObjectLink.deleteMany({ where: { localId: { in: [CAPTURE, SWEEP_ASK, LATER_EDIT, ...edits] } } });
+  await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: [CAPTURE, BOOKING, PAYMENT, LATER_EDIT, ...edits] } } });
+  await prisma.bookingModification.deleteMany({ where: { bookingId: BOOKING } });
+  await prisma.manualRefundTask.deleteMany({ where: { bookingId: BOOKING } });
+  await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId: BOOKING } });
   await prisma.paymentTransaction.deleteMany({ where: { paymentId: PAYMENT } });
   await prisma.payment.deleteMany({ where: { id: PAYMENT } });
   // #4525: each stored leg payment records a capture-receipt manifest naming the booking.
@@ -193,6 +200,402 @@ async function officerRetries(id: string) {
 
   afterAll(async () => {
     if (prisma) await clean();
+  });
+
+  /**
+   * ALP-1257: the first invoice billed 100.00, paid, and two edits raced it:
+   * 20.00 on the first and 30.00 on the second, so 50.00 is short. An ordinary
+   * 20.00 invoice for the first edit waits, so the treasurer has the shortfall's
+   * task. The member then pays the second edit's 30.00 by card (`CAPTURE`).
+   */
+  describe("a receipt refused because the shortfall is with the treasurer (ALP-1257)", () => {
+    const CARD_CENTS = 3_000;
+    const SHORT_CENTS = 5_000;
+    let alert: import("vitest").MockInstance;
+
+    beforeEach(async () => {
+      alert = vi.spyOn(await import("@/lib/email"), "sendAdminXeroSyncErrorAlert").mockResolvedValue(undefined as never);
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    const theRow = () => prisma.xeroSyncOperation.findFirstOrThrow({ where: { localId: CAPTURE } });
+    const sweepShortfalls = async () => (await import("@/lib/xero-primary-invoice-shortfall-sweep")).queueShortfallInvoicesNowPossible();
+    const theGapInvoice = () => prisma.xeroSyncOperation.findFirstOrThrow({ where: { localId: { in: edits }, status: { not: "CANCELLED" }, requestPayload: { path: ["primaryInvoiceGap"], equals: true } } });
+    const readGap = async () => {
+      const anchors = await import("@/lib/xero-primary-invoice-gap-anchors");
+      return anchors.findPrimaryInvoiceGapInvoice(BOOKING, (await anchors.readPrimaryInvoiceFeeAtLink(BOOKING, PRIMARY))!);
+    };
+    const linkInvoice = (localId: string, xeroObjectId: string, active = true) =>
+      prisma.xeroObjectLink.create({ data: { localModel: "BookingModification", localId, xeroObjectType: "INVOICE", xeroObjectId, role: "SUPPLEMENTARY_INVOICE", active } });
+
+    /** `earlierDueCents`: that much of the first invoice was never paid, and the card payment is for it and the second edit's rest (`INV-PAY-140`). `settledAgainstPrimary: false`: no edit can carry the shortfall. */
+    async function toldOfTheShortfall(beforeTheCheck?: () => Promise<unknown>, { earlierDueCents = 0, settledAgainstPrimary = true } = {}) {
+      const { buildXeroBookingInvoiceCorrelationKey } = await import("@/lib/xero-booking-invoice-key");
+      const { enqueueXeroSupplementaryInvoiceOperation } = await import("@/lib/xero-supplementary-invoice-enqueue");
+      const { recheckPrimaryInvoiceWorthGap } = await import("@/lib/xero-primary-invoice-fee-gap");
+      await prisma.booking.update({ where: { id: BOOKING }, data: { totalPriceCents: 15_000, finalPriceCents: 15_000 } });
+      await prisma.payment.update({ where: { id: PAYMENT }, data: { amountCents: 13_000 - earlierDueCents } });
+      await prisma.bookingModification.createMany({ data: edits.map((id, index) => ({
+        id, bookingId: BOOKING, memberId: OWNER, modificationType: "GUEST_ADD", previousData: {},
+        newData: settledAgainstPrimary ? { primaryInvoiceSettlement: { settledAgainstPrimaryInvoice: true } } : {}, priceDiffCents: index ? CARD_CENTS - earlierDueCents : 2_000 + earlierDueCents,
+      })) });
+      await prisma.paymentTransaction.update({ where: { id: CAPTURE }, data: { amountCents: CARD_CENTS, bookingModificationId: edits[1], hadIssuedXeroInvoice: false } });
+      const primaryIntent = `${INTENT}-primary`;
+      await prisma.paymentTransaction.create({ data: { paymentId: PAYMENT, kind: "PRIMARY", source: "STRIPE", status: "SUCCEEDED", amountCents: 10_000 - earlierDueCents, stripePaymentIntentId: primaryIntent } });
+      await prisma.xeroSyncOperation.create({ data: {
+        direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: PAYMENT,
+        status: "SUCCEEDED", xeroObjectId: PRIMARY, correlationKey: buildXeroBookingInvoiceCorrelationKey(BOOKING),
+        requestPayload: { primaryInvoiceBilledFee: { xeroInvoiceId: PRIMARY, billedChangeFeeCents: 0, billedTotalCents: 10_000,
+          recordedChangeFeeCentsAtLink: 0, primaryInvoiceCashCents: 10_000 - earlierDueCents, paymentIntentIdsRecordedAtLink: [primaryIntent],
+          worth: { atBuildCents: 10_000, builtTotalCents: 10_000, atLinkCents: 15_000, markedModificationIdsAtBuild: [] } } },
+      } });
+      const other = (await enqueueXeroSupplementaryInvoiceOperation({ bookingId: BOOKING, bookingModificationId: edits[0], priceDiffCents: 2_000 + earlierDueCents, changeFeeCents: 0 }, { recordPayment: false })).queueOperationId!;
+      await beforeTheCheck?.();
+      expect(await recheckPrimaryInvoiceWorthGap({ bookingId: BOOKING, xeroInvoiceId: PRIMARY })).toMatchObject({ queueOperationId: null, reviewOperationId: expect.any(String) });
+      const invoices: Invoices = { [PRIMARY]: { amountDueCents: earlierDueCents, payments: [] }, [CHANGE]: { amountDueCents: SHORT_CENTS, payments: [] } };
+      const xero = fakeXero(invoices);
+      return {
+        invoices,
+        createPayment: xero.createPayment,
+        run: async () => worker.recordAdditionalCaptureReceipt({ syncOperation: await claimRow((await theRow()).id) }, xero.providers),
+        withdrawTheOther: () => prisma.xeroSyncOperation.update({ where: { id: other }, data: { status: "CANCELLED" } }),
+      };
+    }
+
+    /** Xero took the shortfall's invoice, unpaid. */
+    async function theGapInvoiceIsSent() {
+      const gap = await theGapInvoice();
+      expect(gap).toMatchObject({ status: "PENDING", requestPayload: { priceDiffCents: SHORT_CENTS, recordPayment: false } });
+      await prisma.xeroSyncOperation.update({ where: { id: gap.id }, data: { status: "SUCCEEDED", xeroObjectId: CHANGE } });
+      await linkInvoice(gap.localId!, CHANGE);
+    }
+
+    const paid = ({ createPayment }: Awaited<ReturnType<typeof toldOfTheShortfall>>) => createPayment.mock.calls.map(([call]) => [call.invoiceId, call.amountCents]);
+
+    /** A change the shortfall's invoice does not bill: it raced nothing, and is billed by itself. */
+    const aLaterEdit = () => prisma.bookingModification.create({ data: { id: LATER_EDIT, bookingId: BOOKING, memberId: OWNER, modificationType: "GUEST_ADD", previousData: {}, newData: {}, priceDiffCents: 2_000 } });
+
+    async function recordedOnce({ run, createPayment, invoices }: Awaited<ReturnType<typeof toldOfTheShortfall>>) {
+      await theGapInvoiceIsSent();
+      await run();
+      await sweepShortfalls();
+      expect(await theRow()).toMatchObject({ status: "SUCCEEDED" });
+      expect(createPayment).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ invoiceId: CHANGE, amountCents: CARD_CENTS }));
+      expect(invoices[CHANGE].amountDueCents).toBe(SHORT_CENTS - CARD_CENTS);
+    }
+
+    it("MUTATION: once the app queues the shortfall's invoice, the refused receipt waits for it and is recorded on it once", async () => {
+      const told = await toldOfTheShortfall();
+      await told.run();
+      expect(await theRow()).toMatchObject({ status: "FAILED", responsePayload: { refused: "gap-review-task" } });
+      expect(alert).toHaveBeenCalledOnce();
+      await told.withdrawTheOther();
+      expect(await sweepShortfalls()).toMatchObject({ queued: 1 });
+      expect(await theRow()).toMatchObject({ status: "PENDING", lastErrorCode: null });
+      await recordedOnce(told);
+    });
+
+    describe("where the first invoice still has 10.00 due, so part of the 30.00 would fit it", () => {
+      const EARLIER_DUE_CENTS = 1_000;
+      const theTask = () => prisma.xeroSyncOperation.findFirstOrThrow({ where: { localModel: "Booking", localId: BOOKING, lastErrorCode: "PRIMARY_INVOICE_UNDERBILLED" } });
+      const aPersonResolves = async () => prisma.xeroSyncOperation.update({ where: { id: (await theTask()).id }, data: { manuallyResolvedAt: new Date(), manuallyResolvedById: OWNER, manuallyResolvedReason: "Billed by hand" } });
+      const recordedInPart = async (told: Awaited<ReturnType<typeof toldOfTheShortfall>>) => {
+        expect(await theRow()).toMatchObject({ status: "SUCCEEDED", responsePayload: { unrecordedCents: CARD_CENTS - EARLIER_DUE_CENTS } });
+        expect(paid(told)).toEqual([[PRIMARY, EARLIER_DUE_CENTS]]);
+        expect(told.invoices[PRIMARY].amountDueCents).toBe(0);
+      };
+
+      it("MUTATION: none of it is recorded while the app may still bill the shortfall, and all of it is once the app does", async () => {
+        const told = await toldOfTheShortfall(undefined, { earlierDueCents: EARLIER_DUE_CENTS });
+        await told.run();
+        expect(await theRow()).toMatchObject({ status: "FAILED", responsePayload: { refused: "gap-review-task" } });
+        expect((await theRow()).requestPayload).not.toHaveProperty("plan");
+        expect(told.createPayment).not.toHaveBeenCalled();
+        expect(alert).toHaveBeenCalledOnce();
+        await told.withdrawTheOther();
+        expect(await sweepShortfalls()).toMatchObject({ queued: 1 });
+        expect(await theRow()).toMatchObject({ status: "PENDING", lastErrorCode: null });
+        await theGapInvoiceIsSent();
+        await told.run();
+        await sweepShortfalls();
+        expect(await theRow()).toMatchObject({ status: "SUCCEEDED", responsePayload: { unrecordedCents: 0 } });
+        // INV-PAY-139's order: the gap invoice comes before the first one, and has room for all 30.00.
+        expect(paid(told)).toEqual([[CHANGE, 3_000]]);
+        expect(told.invoices[PRIMARY].amountDueCents).toBe(1_000);
+        expect(told.invoices[CHANGE].amountDueCents).toBe(2_000);
+        expect(alert).toHaveBeenCalledOnce();
+      });
+
+      it("MUTATION: a person had resolved the shortfall's task: the part that fits is recorded at once, and an officer is told of the rest", async () => {
+        const told = await toldOfTheShortfall(undefined, { earlierDueCents: EARLIER_DUE_CENTS });
+        await aPersonResolves();
+        await told.run();
+        await recordedInPart(told);
+        expect(alert).toHaveBeenCalledOnce();
+      });
+
+      it("MUTATION: a person resolves the task after the refusal: the officer's Retry records the part that fits, once", async () => {
+        const told = await toldOfTheShortfall(undefined, { earlierDueCents: EARLIER_DUE_CENTS });
+        await told.run();
+        expect(await theRow()).toMatchObject({ status: "FAILED", responsePayload: { refused: "gap-review-task" } });
+        await aPersonResolves();
+        await told.withdrawTheOther();
+        expect(await sweepShortfalls()).toMatchObject({ asked: 0, queued: 0 });
+        expect(await theRow()).toMatchObject({ status: "FAILED" });
+        await retry.retryXeroSyncOperation((await theRow()).id, CLUB_FORMAT_TEST);
+        await told.run();
+        await recordedInPart(told);
+        expect(alert).toHaveBeenCalledTimes(2);
+      });
+
+      it("MUTATION: no change can carry the shortfall, so the app never bills it: the part that fits is recorded at once", async () => {
+        const told = await toldOfTheShortfall(undefined, { earlierDueCents: EARLIER_DUE_CENTS, settledAgainstPrimary: false });
+        expect(await theTask()).toMatchObject({ requestPayload: { noChangeCarriesShortfall: true } });
+        await told.run();
+        await recordedInPart(told);
+        expect(alert).toHaveBeenCalledOnce();
+      });
+    });
+
+    /**
+     * The hold is for the shortfall's own changes only: its invoice never takes
+     * another change's payment, so holding one would keep it out of Xero for nothing.
+     */
+    it.each([
+      ["for a change the shortfall's invoice does not bill", LATER_EDIT],
+      ["that names no change", null],
+    ])("MUTATION: a payment %s is not held: 10.00 of its 30.00 is recorded at once, and an officer is told of the 20.00", async (_which, changeId) => {
+      const told = await toldOfTheShortfall(undefined, { earlierDueCents: 1_000 });
+      await aLaterEdit();
+      await prisma.paymentTransaction.update({ where: { id: CAPTURE }, data: { bookingModificationId: changeId } });
+      await told.run();
+      expect(await theRow()).toMatchObject({ status: "SUCCEEDED", responsePayload: { unrecordedCents: 2_000 } });
+      expect(paid(told)).toEqual([[PRIMARY, 1_000]]);
+      expect(told.invoices[PRIMARY].amountDueCents).toBe(0);
+      expect(alert).toHaveBeenCalledOnce();
+      expect(alert.mock.calls[0]?.[0].errorMessage).toContain("The remaining $20.00 is not on any Xero invoice");
+      // The shortfall's invoice is queued and sent later: this payment stays as it was recorded.
+      await told.withdrawTheOther();
+      expect(await sweepShortfalls()).toMatchObject({ queued: 1 });
+      await theGapInvoiceIsSent();
+      expect(await theRow()).toMatchObject({ status: "SUCCEEDED" });
+      expect(told.invoices[CHANGE].amountDueCents).toBe(SHORT_CENTS);
+      expect(alert).toHaveBeenCalledOnce();
+    });
+
+    describe("where another change's unpaid 20.00 invoice names the 50.00 payment too, and comes first", () => {
+      async function namedOnTheLaterInvoice(changeId: string) {
+        const told = await toldOfTheShortfall();
+        await aLaterEdit();
+        await prisma.paymentTransaction.update({ where: { id: CAPTURE }, data: { amountCents: 5_000, bookingModificationId: changeId } });
+        await prisma.xeroSyncOperation.create({ data: {
+          direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "BookingModification", localId: LATER_EDIT,
+          status: "SUCCEEDED", xeroObjectId: LATER_INVOICE, queueType: "SUPPLEMENTARY_INVOICE",
+          requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", bookingId: BOOKING, bookingModificationId: LATER_EDIT, priceDiffCents: 2_000, changeFeeCents: 0, recordPayment: false, paymentIntentId: INTENT },
+        } });
+        await linkInvoice(LATER_EDIT, LATER_INVOICE);
+        told.invoices[LATER_INVOICE] = { amountDueCents: 2_000, payments: [] };
+        return told;
+      }
+
+      it("MUTATION: for a change in the shortfall, none of it is recorded until the app bills the shortfall, and then all of it is", async () => {
+        const told = await namedOnTheLaterInvoice(edits[1]!);
+        await told.run();
+        expect(await theRow()).toMatchObject({ status: "FAILED", responsePayload: { refused: "gap-review-task" } });
+        expect((await theRow()).requestPayload).not.toHaveProperty("plan");
+        expect(told.createPayment).not.toHaveBeenCalled();
+        expect(alert).toHaveBeenCalledOnce();
+        await told.withdrawTheOther();
+        expect(await sweepShortfalls()).toMatchObject({ queued: 1 });
+        expect(await theRow()).toMatchObject({ status: "PENDING", lastErrorCode: null });
+        await theGapInvoiceIsSent();
+        await told.run();
+        await sweepShortfalls();
+        expect(await theRow()).toMatchObject({ status: "SUCCEEDED", responsePayload: { unrecordedCents: 0 } });
+        expect(paid(told)).toEqual([[LATER_INVOICE, 2_000], [CHANGE, 3_000]]);
+        expect(told.invoices[LATER_INVOICE].amountDueCents).toBe(0);
+        expect(told.invoices[CHANGE].amountDueCents).toBe(2_000);
+        expect(alert).toHaveBeenCalledOnce();
+      });
+
+      it("MUTATION: for a change in the shortfall, once the app can bill it, the receipt queues that invoice itself and waits", async () => {
+        const told = await namedOnTheLaterInvoice(edits[1]!);
+        await told.withdrawTheOther();
+        await expect(told.run()).rejects.toMatchObject({ name: "XeroAppliedCreditOperationBusyError" });
+        expect(await theGapInvoice()).toMatchObject({ status: "PENDING", requestPayload: { priceDiffCents: SHORT_CENTS, recordPayment: false } });
+        expect(told.createPayment).not.toHaveBeenCalled();
+        expect(alert).not.toHaveBeenCalled();
+      });
+
+      it("MUTATION: for that other change itself, its 20.00 is recorded at once, an officer is told of the rest, and no shortfall is looked for", async () => {
+        const told = await namedOnTheLaterInvoice(LATER_EDIT);
+        await told.withdrawTheOther();
+        await told.run();
+        expect(await theRow()).toMatchObject({ status: "SUCCEEDED", responsePayload: { unrecordedCents: 3_000 } });
+        expect(paid(told)).toEqual([[LATER_INVOICE, 2_000]]);
+        expect(await prisma.xeroSyncOperation.count({ where: { localId: { in: edits }, status: "PENDING" } })).toBe(0);
+        expect(alert).toHaveBeenCalledOnce();
+      });
+    });
+
+    it("MUTATION: a person had resolved the task and nothing fits: the officer is not told to retry, or that the app may send the invoice", async () => {
+      const told = await toldOfTheShortfall();
+      await prisma.xeroSyncOperation.updateMany({ where: { localModel: "Booking", localId: BOOKING, lastErrorCode: "PRIMARY_INVOICE_UNDERBILLED" }, data: { manuallyResolvedAt: new Date(), manuallyResolvedById: OWNER, manuallyResolvedReason: "Billed by hand" } });
+      await told.run();
+      const row = await theRow();
+      expect(row).toMatchObject({ status: "FAILED", responsePayload: { refused: "gap-review-task" } });
+      expect(row.lastErrorMessage).toContain("the app sends none for the Xero Operations task on this booking's invoice");
+      expect(row.lastErrorMessage).not.toContain("tried again then");
+      expect(told.createPayment).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: a receipt that comes after the other invoice is withdrawn and before the scheduled run queues the shortfall's itself and waits for it", async () => {
+      const told = await toldOfTheShortfall();
+      await told.withdrawTheOther();
+      await expect(told.run()).rejects.toMatchObject({ name: "XeroAppliedCreditOperationBusyError" });
+      expect(alert).not.toHaveBeenCalled();
+      // The outbox puts a waiting row back; this suite runs the worker alone.
+      await prisma.xeroSyncOperation.update({ where: { id: (await theRow()).id }, data: { status: "PENDING", startedAt: null } });
+      await recordedOnce(told);
+    });
+
+    it("MUTATION: the scheduled run queues the invoice while the receipt is being refused: the refusal waits for it, and no officer is told", async () => {
+      const told = await toldOfTheShortfall();
+      const feeGap = await import("@/lib/xero-primary-invoice-fee-gap");
+      const requeue = await import("@/lib/additional-capture-receipt-requeue");
+      const check = feeGap.recheckPrimaryInvoiceWorthGap;
+      const putBack = requeue.returnReceiptsWaitingForGapInvoice;
+      let looked!: () => void;
+      let release!: () => void;
+      const sweepLooked = new Promise<void>((resolve) => { looked = resolve; });
+      const sweepReleased = new Promise<void>((resolve) => { release = resolve; });
+      let pid = 0;
+      let returned = -1;
+      // The scheduled run's transaction: it finds no refused receipt yet, and is held uncommitted.
+      vi.spyOn(requeue, "returnReceiptsWaitingForGapInvoice").mockImplementationOnce(async (tx, input) => {
+        returned = await putBack(tx, input);
+        [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+        looked();
+        await sweepReleased;
+        return returned;
+      });
+      let sweeping: Promise<unknown> = Promise.resolve();
+      vi.spyOn(feeGap, "recheckPrimaryInvoiceWorthGap").mockImplementationOnce(async (input) => {
+        const answer = await check(input);
+        await told.withdrawTheOther();
+        sweeping = sweepShortfalls();
+        await sweepLooked;
+        return answer;
+      });
+      const refusing = told.run();
+      await sweepLooked;
+      let waiting = 0;
+      const startedAt = process.hrtime.bigint();
+      while (waiting === 0 && realElapsedMs(startedAt) < 5_000) {
+        [{ waiting }] = await prisma.$queryRaw<Array<{ waiting: number }>>`SELECT COUNT(*)::int AS "waiting" FROM pg_stat_activity WHERE datname = current_database() AND ${pid}::int = ANY(pg_blocking_pids(pid))`;
+      }
+      const whileHeld = await theRow();
+      release();
+      await sweeping;
+      await refusing;
+      expect(returned).toBe(0);
+      expect(waiting).toBe(1);
+      expect(whileHeld).toMatchObject({ status: "FAILED", responsePayload: { refused: "gap-review-task" } });
+      expect(await theRow()).toMatchObject({ status: "PENDING" });
+      expect(alert).not.toHaveBeenCalled();
+      await recordedOnce(told);
+    });
+
+    it("MUTATION: the scheduled run has already put the refused receipt back when the refusal looks: no officer is told", async () => {
+      const told = await toldOfTheShortfall();
+      const requeue = await import("@/lib/additional-capture-receipt-requeue");
+      const look = requeue.refusedReceiptWaitsForNewGapInvoice;
+      vi.spyOn(requeue, "refusedReceiptWaitsForNewGapInvoice").mockImplementationOnce(async (input) => {
+        await told.withdrawTheOther();
+        expect(await sweepShortfalls()).toMatchObject({ queued: 1 });
+        return look(input);
+      });
+      await told.run();
+      expect(await theRow()).toMatchObject({ status: "PENDING" });
+      expect(alert).not.toHaveBeenCalled();
+      await recordedOnce(told);
+    });
+
+    it("MUTATION: the shortfall's invoice was voided in Xero: the receipt is refused once, an officer is told, and it does not go round", async () => {
+      const told = await toldOfTheShortfall();
+      await told.withdrawTheOther();
+      await sweepShortfalls();
+      const gap = await theGapInvoice();
+      await prisma.xeroSyncOperation.update({ where: { id: gap.id }, data: { status: "SUCCEEDED", xeroObjectId: CHANGE } });
+      await linkInvoice(gap.localId!, CHANGE, false);
+      await told.run();
+      expect(await theRow()).toMatchObject({ status: "FAILED", responsePayload: { refused: "gap-invoice-not-in-xero" } });
+      expect(alert).toHaveBeenCalledOnce();
+      expect(told.createPayment).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["an officer marked resolved", () => ({ manuallyResolvedAt: new Date() })],
+      ["an officer marked non-replayable", () => ({ replayable: false })],
+      ["refused for another reason", () => ({ responsePayload: { refused: "nothing-due" } })],
+      ["that failed, not refused", () => ({ responsePayload: {} })],
+      ["with a stored decision", (payload: Prisma.JsonObject) => ({ requestPayload: { ...payload, plan: { target: "PRIMARY_INVOICE", invoiceId: PRIMARY, amountCents: CARD_CENTS, capturedCents: CARD_CENTS, date: "2026-06-30" } } })],
+      ["whose stored decision cannot be read", (payload: Prisma.JsonObject) => ({ requestPayload: { ...payload, plan: { target: "PRIMARY_INVOICE" } } })],
+      ["of another booking", (payload: Prisma.JsonObject) => ({ requestPayload: { ...payload, bookingId: `${BOOKING}-other` } })],
+    ] as const)("MUTATION: a receipt %s is left as it is when the shortfall's invoice is queued", async (_which, over) => {
+      const told = await toldOfTheShortfall();
+      await told.run();
+      const { id, requestPayload } = await theRow();
+      await prisma.xeroSyncOperation.update({ where: { id }, data: over(requestPayload as Prisma.JsonObject) as Prisma.XeroSyncOperationUpdateInput });
+      const before = await theRow();
+      await told.withdrawTheOther();
+      expect(await sweepShortfalls()).toMatchObject({ queued: 1 });
+      expect(await theRow()).toEqual(before);
+    });
+
+    it("MUTATION: another invoice for one of the same edits is never read as the shortfall's, sent or beside it", async () => {
+      const told = await toldOfTheShortfall();
+      expect(await readGap()).toBeNull();
+      const other = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { localId: { in: edits } } });
+      await prisma.xeroSyncOperation.update({ where: { id: other.id }, data: { status: "SUCCEEDED", xeroObjectId: "race-4434-ordinary" } });
+      await linkInvoice(edits[0], "race-4434-ordinary");
+      expect(await readGap()).toBeNull();
+      // The shortfall's own, waiting on the same edit: its row, and not the other's link.
+      await prisma.xeroSyncOperation.create({ data: {
+        id: `${BOOKING}-gap`, direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "BookingModification", localId: edits[0], status: "PENDING",
+        queueType: "SUPPLEMENTARY_INVOICE", correlationKey: `${BOOKING}-gap`, requestPayload: { primaryInvoiceGap: true, priceDiffCents: SHORT_CENTS, changeFeeCents: 0 },
+      } });
+      expect(await readGap()).toMatchObject({ operation: { id: `${BOOKING}-gap` }, link: null });
+      // An invoice whose row is gone still counts, on an edit no row was queued for.
+      await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: edits } } });
+      expect(await readGap()).toMatchObject({ operation: null, link: { xeroObjectId: "race-4434-ordinary" } });
+      expect(told.createPayment).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a treasurer has not decided about", () => prisma.manualRefundTask.create({ data: {
+        bookingId: BOOKING, paymentId: PAYMENT, amountCents: SHORT_CENTS, raisedAmountCents: SHORT_CENTS,
+        kind: "DELETED_BOOKING_LATE_CAPTURE", lateCaptureApprovalIntentId: INTENT, reason: "a payment a treasurer has not decided about",
+      } })],
+      ["being refunded because another ask replaced it", () => prisma.paymentRecoveryOperation.create({ data: {
+        type: "REFUND_SUPERSEDED_PAYMENT", bookingId: BOOKING, paymentId: PAYMENT, paymentIntentId: INTENT, amountCents: SHORT_CENTS, idempotencyKey: `${INTENT}-superseded`,
+      } })],
+    ] as const)("MUTATION: a card payment %s gets no receipt however often the shortfall is asked about, and never pays its invoice", async (_which, notKept) => {
+      const told = await toldOfTheShortfall(async () => {
+        await prisma.paymentTransaction.update({ where: { id: CAPTURE }, data: { amountCents: SHORT_CENTS } });
+        await notKept();
+      });
+      const receipts = () => prisma.xeroSyncOperation.count({ where: { localId: CAPTURE } });
+      expect(await receipts()).toBe(0);
+      expect(await sweepShortfalls()).toMatchObject({ queued: 0 });
+      expect(await receipts()).toBe(0);
+      await told.withdrawTheOther();
+      expect(await sweepShortfalls()).toMatchObject({ queued: 1 });
+      expect(await theGapInvoice()).toMatchObject({ requestPayload: { recordPayment: false } });
+      expect(await receipts()).toBe(0);
+    });
   });
 
   it("the second leg refused: the Retry sends only the second leg, and a refund names the first leg's invoice", async () => {

@@ -82,4 +82,14 @@ describe("prepareEmailMessage and the rich body", () => {
     expect(prepared.bodyOverrideApplied).toBe(true);
     expect(prepared.html).toContain("Hi Sam &lt;script&gt;alert(1)&lt;/script&gt;, see you soon.");
   });
+
+  it("leaves the club's saved subject and body out of a message sent in the built-in wording", async () => {
+    findUniqueMock.mockResolvedValue({ ...OVERRIDE_BASE, subject: "Pay now" });
+    const prepared = await prepareEmailMessage({
+      templateName: "booking-confirmed", subject: "Subject", html: "<original-file-template/>", builtInWording: true,
+    });
+    expect(prepared).toMatchObject({
+      subject: "Subject", html: "<original-file-template/>", overrideApplied: false, bodyOverrideApplied: false,
+    });
+  });
 });

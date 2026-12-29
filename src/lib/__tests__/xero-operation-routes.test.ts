@@ -1115,6 +1115,21 @@ describe("Xero operation admin retry routes", () => {
     expect(mocks.createAuditLog).not.toHaveBeenCalled();
   });
 
+  it("MUTATION ALP-1257: a shortfall's task the app closed to bill it itself is never 'already resolved': the officer is told not to bill it", async () => {
+    const reason = "The app sends this invoice itself, as Xero operation op_sent. Do not bill it by hand.";
+    const open = { id: "op_failed", status: "FAILED", queueType: null, requestPayload: null, manuallyResolvedAt: null };
+    const closed = { ...open, manuallyResolvedAt: new Date("2026-06-30T00:00:00.000Z"), manuallyResolvedById: null, manuallyResolvedReason: reason };
+    mocks.xeroOperationUpdateMany.mockResolvedValue({ count: 0 });
+    // Closed since this officer's read, then closed before it.
+    for (const reads of [[open, closed], [closed]]) {
+      mocks.xeroOperationFindUnique.mockReset();
+      for (const read of reads) mocks.xeroOperationFindUnique.mockResolvedValueOnce(read);
+      const response = await resolveOperation(resolveRequest(), { params: Promise.resolve({ id: "op_failed" }) });
+      expect(response.status).toBe(409);
+      expect((await response.json()).error).toBe(`This was not marked resolved. ${reason}`);
+    }
+  });
+
   it("refuses to resolve an operation a retry claimed after the read (#3635)", async () => {
     mocks.xeroOperationUpdateMany.mockResolvedValue({ count: 0 });
 

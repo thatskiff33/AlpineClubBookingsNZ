@@ -1,0 +1,1 @@
+- **The booking page shows a guest only what concerns their stay (ALP-1318).** A member who is only a guest on a booking sees whether the booking was approved or declined. The booking's owner and the club's officers see everything they saw before.

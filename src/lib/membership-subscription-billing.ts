@@ -4,10 +4,10 @@ import { stableDigest } from "@/lib/stable-digest";
 import type {
   AgeTier,
   MembershipBillingExceptionResolution,
-  MembershipFeeBillingBasis,
   MembershipSubscriptionChargeSource,
   MembershipTypeSubscriptionBehavior,
   Prisma,
+  Role,
   SubscriptionStatus,
 } from "@prisma/client";
 import {
@@ -39,6 +39,12 @@ import { isXeroInvoicingEnabled } from "@/lib/xero-invoicing-guard";
 import { MISSING_XERO_ACCOUNT_MAPPING_CODE } from "@/lib/xero-invoicing-off";
 import { isBilledThroughFamily, resolveBillingFamilyMembership } from "@/lib/membership-billing-family";
 import { chargeAxisDisplayName, chargeFamilyAxisKey } from "@/lib/membership-charge-axis";
+import {
+  createFamilyInvoiceHoldRule,
+  findActiveFamilyInvoiceMarkers,
+  findFamilyInvoiceHolders,
+  type FamilyInvoiceHoldRule,
+} from "@/lib/subscription-family-invoice-holds";
 import { subscriptionInvoiceOutboxRow } from "@/lib/xero-operation-outbox-payload";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { totalChargedCents } from "@/lib/subscription-billing-totals";
@@ -218,6 +224,11 @@ export async function buildSubscriptionBillingPreview(input: {
    * Never passed on a confirm path.
    */
   xeroInvoicingOff?: boolean;
+  /**
+   * ALP-1303: given the family hold rule this preview applied, for a confirm to
+   * ask again just before it writes each family's charge.
+   */
+  onFamilyHoldRule?: (rule: FamilyInvoiceHoldRule) => void;
 }): Promise<SubscriptionBillingPreview> {
   const db = input.store ?? prisma;
   // "Today" means the CLUB's calendar day, from its PERSISTED timezone, encoded
@@ -372,98 +383,12 @@ export async function buildSubscriptionBillingPreview(input: {
         },
       },
     }),
-    // #2147 FINDING 1 (family-level dedup): every family-group membership whose
-    // member already holds a LIVE season Xero invoice (xeroInvoiceId not null)
-    // OR an ACTIVE coverage claim (releasedAt IS NULL). The per-member skip-set
-    // (coveredSet/paidSet) only suppresses the invoice-HOLDER; a family group
-    // billed PER_FAMILY would otherwise mint a SECOND family charge to the
-    // recipient because a not-yet-invoiced child (no invoice link, no coverage
-    // row) still proceeds through the PER_FAMILY branch and folds the whole
-    // family in. Deliberately UNSCOPED by input.memberIds: a scoped
-    // NEW_MEMBER_APPROVAL run for just a child must still see the billing
-    // member's live invoice on the same family group. The subset is bounded by
-    // the number of invoiced/covered members, so this stays cheap.
-    db.familyGroupMember.findMany({
-      where: {
-        member: {
-          subscriptions: {
-            some: {
-              seasonYear: input.seasonYear,
-              OR: [
-                { xeroInvoiceId: { not: null } },
-                { chargeCoverage: { some: { releasedAt: null } } },
-              ],
-            },
-          },
-        },
-      },
-      select: {
-        familyGroupId: true,
-        memberId: true,
-        // #2161 (D1): the holder's own resolved billing basis decides whether a
-        // bare live invoice suppresses the family fee, so the same policy/fee
-        // resolution the main loop performs (assignment-first membership type →
-        // per-tier fee → billingBasis) must run for holders too. Holders may be
-        // OUTSIDE the scoped member set (the blocker query is deliberately
-        // unscoped), so we fetch the resolution inputs here and reuse the shared
-        // memoized resolver — no parallel resolution machinery.
-        member: {
-          select: {
-            firstName: true,
-            lastName: true,
-            role: true,
-            dateOfBirth: true,
-            ageTier: true,
-            seasonalMembershipAssignments: {
-              where: { seasonYear: input.seasonYear },
-              take: 1,
-              select: {
-                membershipType: { select: { id: true, key: true, name: true, subscriptionBehavior: true } },
-                // Billing review fix: a holder's bare invoice may be the
-                // difference invoice for a CATEGORY-axis closed family
-                // charge, not a type-axis one — the holderKey built below
-                // needs to know which axis this holder's own assignment is
-                // actually on, same as the main loop already resolves for
-                // the member being billed.
-                subscriptionCategory: { select: { id: true, isActive: true } },
-              },
-            },
-            subscriptions: {
-              where: { seasonYear: input.seasonYear },
-              take: 1,
-              select: {
-                xeroInvoiceId: true,
-                xeroInvoiceNumber: true,
-                status: true,
-                // #2161 (D1): where an active coverage claim is the trigger, the
-                // basis is derived from the CHARGE row it belongs to (simpler and
-                // exact) — a PER_FAMILY charge for this group suppresses; a
-                // PER_MEMBER charge's coverage does not.
-                chargeCoverage: {
-                  where: { releasedAt: null },
-                  select: { charge: { select: { billingBasis: true, familyGroupId: true } } },
-                },
-              },
-            },
-          },
-        },
-      },
-    }),
-    // #2161 (D2): every ACTIVE operator "already invoiced" marker for the season.
-    // An active marker suppresses its family group's PER_FAMILY charge regardless
-    // of the D1 predicate, closing the double-billing window D1 re-opens for a
-    // mixed-basis family whose live invoice sits on a PER_MEMBER-billed member.
-    // Uses `db` (the store), so the in-transaction confirm re-preview sees markers
-    // committed since the admin previewed, keeping preview/confirm parity.
-    db.familyGroupSeasonInvoiceMarker.findMany({
-      where: { seasonYear: input.seasonYear, releasedAt: null },
-      select: {
-        familyGroupId: true,
-        note: true,
-        markedAt: true,
-        markedBy: { select: { firstName: true, lastName: true } },
-      },
-    }),
+    // #2147 FINDING 1 (family-level dedup) and #2161 (D2): who and what may hold
+    // a family's PER_FAMILY charge back. Deliberately UNSCOPED by input.memberIds.
+    // Both use `db` (the store), so the in-transaction confirm re-preview sees
+    // rows committed since the admin previewed, keeping preview/confirm parity.
+    findFamilyInvoiceHolders(db, { seasonYear: input.seasonYear }),
+    findActiveFamilyInvoiceMarkers(db, { seasonYear: input.seasonYear }),
     db.member.findMany({
       where: {
         ...SUBSCRIPTION_BILLING_POPULATION_WHERE,
@@ -532,23 +457,22 @@ export async function buildSubscriptionBillingPreview(input: {
   // (possibly out-of-scope) invoice-holders the blocker query surfaced, so a
   // holder without a season assignment can still resolve its role-default type
   // for the basis check.
-  const fallbackKeys = [...new Set([
-    ...members
-      .filter((member) => member.seasonalMembershipAssignments.length === 0)
-      .map((member) => defaultMembershipTypeKeyForRole(member.role)),
-    ...familyInvoiceBlockers
-      .filter((blocker) => blocker.member.seasonalMembershipAssignments.length === 0)
-      .map((blocker) => defaultMembershipTypeKeyForRole(blocker.member.role)),
-  ])];
-  const fallbackTypes = fallbackKeys.length > 0
-    ? await db.membershipType.findMany({
-        where: storedRoleDefaultMembershipTypeWhere(fallbackKeys),
-        select: {
-          id: true, key: true, name: true, subscriptionBehavior: true,
-        },
-      })
-    : [];
-  const fallbackTypeByKey = new Map(fallbackTypes.map((type) => [type.key, type]));
+  const readRoleDefaultTypes = (keys: string[]) => db.membershipType.findMany({
+    where: storedRoleDefaultMembershipTypeWhere(keys),
+    select: { id: true, key: true, name: true, subscriptionBehavior: true },
+  });
+  const fallbackTypeByKey = new Map<string, Awaited<ReturnType<typeof readRoleDefaultTypes>>[number]>();
+  const loadRoleDefaultTypes = async (
+    people: ReadonlyArray<{ role: Role; seasonalMembershipAssignments: readonly unknown[] }>,
+  ) => {
+    const keys = new Set(people
+      .filter((person) => person.seasonalMembershipAssignments.length === 0)
+      .map((person) => defaultMembershipTypeKeyForRole(person.role))
+      .filter((key) => !fallbackTypeByKey.has(key)));
+    if (keys.size === 0) return;
+    for (const type of await readRoleDefaultTypes([...keys])) fallbackTypeByKey.set(type.key, type);
+  };
+  await loadRoleDefaultTypes([...members, ...familyInvoiceBlockers.map((blocker) => blocker.member)]);
 
   // #2147 FINDING 1 + #2161 (D1): family groups auto-suppressed from generating a
   // (second) family charge because a member's OWN resolved billing basis is
@@ -694,6 +618,9 @@ export async function buildSubscriptionBillingPreview(input: {
   const partlyReversedClosedFamilies = new Map<string, { chargeId: string; reversedMemberNames: string[] }>();
   const decisionReasonByFamilyKey = new Map<string, Map<string, ClosedFamilyDecisionReason>>();
   const settledCoveredByFamilyKey = new Map<string, Set<string>>();
+  // Per family, every member the loop below judged and whether they were
+  // settled, so the confirm can see that one has changed since (ALP-1303).
+  const settledUnderClosedCharges = new Map<string, Map<string, boolean>>();
   // #4110 review round 5: per closed family/type, the members whose own bare
   // Xero invoice may be Finance's difference invoice (decision 4, choice 2) —
   // exempt at a close, or reversed under an OLDER charge and not paid at the
@@ -751,8 +678,11 @@ export async function buildSubscriptionBillingPreview(input: {
     const reversedAtNewest = new Set(reversed.map((row) => row.subscription.memberId));
     const decisions = new Map<string, ClosedFamilyDecisionReason>();
     const settled = new Set<string>();
+    const closedCover = settledUnderClosedCharges.get(newest.familyGroupId!) ?? new Map<string, boolean>();
+    settledUnderClosedCharges.set(newest.familyGroupId!, closedCover);
     for (const row of familyRows) {
       const memberId = row.subscription.memberId;
+      closedCover.set(memberId, isSubscriptionSettled(row.subscription.status));
       if (isSubscriptionSettled(row.subscription.status)) {
         settled.add(memberId);
       } else if (!decisions.has(memberId)) {
@@ -899,130 +829,34 @@ export async function buildSubscriptionBillingPreview(input: {
       ageTierSettings: await getAgeTierSettingsMemoized(),
     });
 
-  // #2161 (D1): resolve one member's OWN effective billing basis using the SAME
-  // policy/fee resolution the main loop performs (assignment-first membership
-  // type → per-tier fee → billingBasis), reusing the shared memoized resolver and
-  // age-tier settings. Used to decide whether a bare live-invoice holder blocks
-  // the family fee; it must work for holders OUTSIDE the scoped member set, which
-  // it does because the blocker query fetched the same resolution inputs and the
-  // fallback types cover holder roles too.
-  // The holder's effective membership type: the season's assignment, else
-  // their role's default type — the main loop's own fallback.
-  const resolveMemberMembershipType = (holder: (typeof familyInvoiceBlockers)[number]["member"]) =>
-    holder.seasonalMembershipAssignments[0]?.membershipType
-      ?? fallbackTypeByKey.get(defaultMembershipTypeKeyForRole(holder.role));
-  // Billing review fix: the holder's own CURRENT assignment, same source the
-  // charge-minting loop reads when it decides which axis's key to write a
-  // closed charge's coverage/difference-invoice rows under — so the holder
-  // key built below reconstructs the SAME key, on whichever axis the
-  // holder's own closed family charge actually used.
-  const resolveMemberSubscriptionCategory = (holder: (typeof familyInvoiceBlockers)[number]["member"]) => {
-    const category = holder.seasonalMembershipAssignments[0]?.subscriptionCategory;
-    return category && category.isActive ? category : null;
-  };
-  const resolveMemberBillingBasis = async (
-    holder: (typeof familyInvoiceBlockers)[number]["member"],
-  ): Promise<MembershipFeeBillingBasis | null> => {
-    const membershipType = resolveMemberMembershipType(holder);
-    if (!membershipType || membershipType.subscriptionBehavior === "NOT_REQUIRED") return null;
-    // A holder on an active subscription category is billed through the
-    // category, and every category charge is PER_FAMILY (there is no
-    // per-member category fee). Their membership type's own fee basis is
-    // irrelevant: reading it would let a category holder whose type fee is
-    // PER_MEMBER pass as "their own personal invoice", so a bare invoice that
-    // is really the category family's would neither hold the family nor
-    // raise the rebill-beside-an-invoice warning (#4496 review, billing
-    // defect 3).
-    if (resolveMemberSubscriptionCategory(holder)) return "PER_FAMILY";
-    // The same liability tier the main loop prices from (INV-SSOT-001).
-    const feeTier: AgeTier | null = membershipType.subscriptionBehavior === "BASED_ON_AGE_TIER"
-      ? (await resolveBillingLiability(holder, membershipType.subscriptionBehavior)).ageTier
-      : holder.ageTier;
-    const fee = await getMemoizedFee(membershipType.id, feeTier);
-    return fee?.billingBasis ?? null;
-  };
-
   // #2147 FINDING 1 + #2161 (D1): decide, per surfaced blocker, whether it
-  // suppresses ITS family group's PER_FAMILY charge. Coverage trigger: an active
-  // claim from a PER_FAMILY charge for THIS family group suppresses (a PER_MEMBER
-  // charge's coverage does not). Bare live-invoice trigger (legacy, no charge
-  // row): suppress only if the holder's OWN resolved basis is PER_FAMILY.
+  // suppresses ITS family group's PER_FAMILY charge.
+  const familyHoldRule = createFamilyInvoiceHoldRule({
+    db,
+    seasonYear: input.seasonYear,
+    loadRoleDefaultTypes,
+    roleDefaultType: (role) => fallbackTypeByKey.get(defaultMembershipTypeKeyForRole(role)),
+    liabilityTier: async (member, behavior) => (await resolveBillingLiability(member, behavior)).ageTier,
+    feeFor: getMemoizedFee,
+    isDifferenceInvoiceHolder: (familyKey, memberId) => differenceInvoiceHoldersByFamilyKey.get(familyKey)?.has(memberId) ?? false,
+    settledUnderClosedCharges: (familyGroupId) => settledUnderClosedCharges.get(familyGroupId),
+  });
+  input.onFamilyHoldRule?.(familyHoldRule);
   for (const row of familyInvoiceBlockers) {
     const sub = row.member.subscriptions[0];
-    const coverageSuppresses = (sub?.chargeCoverage ?? []).some(
-      (claim) => claim.charge.billingBasis === "PER_FAMILY"
-        && claim.charge.familyGroupId === row.familyGroupId,
-    );
-    let suppresses = coverageSuppresses;
-    // #2161 FINDING 1 (FAIL CLOSED): a bare live-invoice holder (no PER_FAMILY
-    // coverage claim) suppresses its family unless its OWN basis PROVABLY
-    // resolves to a non-PER_FAMILY (PER_MEMBER-ish) value. A null / unresolvable
-    // basis — NOT_REQUIRED type, no resolvable type, or no fee row for the type
-    // — keeps the family SUPPRESSED rather than silently minting a second family
-    // invoice off a not-yet-billed child (e.g. a Life Member parent holding the
-    // legacy family invoice resolves to a NOT_REQUIRED basis of null). Suppression
-    // lifts ONLY on a proven PER_MEMBER basis — the sole basis under which the
-    // holder's live invoice can be their own per-member invoice. PER_FAMILY and
-    // NO_INVOICE holders never generate a personal invoice, so a live invoice on
-    // them can only be a legacy/family invoice and must keep suppressing. Escape
-    // paths for a family wrongly suppressed this way: fix the holder's membership
-    // type / fee config, or void the stale invoice in Xero (link nulled + coverage
-    // released, then the group re-bills as one entry — see
-    // docs/guides/subscriptions.md).
-    let basisUnresolvable = false;
-    // #4110 review rounds 4 and 5: a bare invoice held by a member a closed
-    // charge for this family and type covered without a standing payment —
-    // exempt at a close, or reversed under an older charge — is Finance's
-    // difference invoice (decision 4), and the closed charge decides whether
-    // the family owes, so it does not suppress. Any other bare invoice,
-    // including one held by a member paid at the newest close (their own
-    // family invoice), keeps suppressing as #2161 requires.
-    const holderType = resolveMemberMembershipType(row.member);
-    // Billing review fix: a holder's bare invoice can be the difference
-    // invoice for either axis's closed family charge — `differenceInvoiceHoldersByFamilyKey`
-    // stores a holder under the CLOSED CHARGE's own axis key (built from
-    // `charge.membershipTypeId`/`charge.subscriptionCategoryId` above), so
-    // this lookup key must be built the same way: from the holder's own
-    // CURRENT category assignment when active, never hardcoding
-    // subscriptionCategoryId null. A holder reassigned off that category
-    // since the charge closed would miss here same as before the fix — the
-    // same staleness the main loop's own assignment-first resolution
-    // already accepts everywhere else.
-    const holderCategory = resolveMemberSubscriptionCategory(row.member);
-    const holderKey = holderCategory
-      ? chargeFamilyAxisKey({
-          seasonYear: input.seasonYear,
-          familyGroupId: row.familyGroupId,
-          membershipTypeId: null,
-          subscriptionCategoryId: holderCategory.id,
-        })
-      : holderType
-        ? chargeFamilyAxisKey({
-            seasonYear: input.seasonYear,
-            familyGroupId: row.familyGroupId,
-            membershipTypeId: holderType.id,
-            subscriptionCategoryId: null,
-          })
-        : null;
-    const differenceInvoice = holderKey != null
-      && (differenceInvoiceHoldersByFamilyKey.get(holderKey)?.has(row.memberId) ?? false);
-    if (!suppresses && sub?.xeroInvoiceId != null) {
-      const holderBasis = await resolveMemberBillingBasis(row.member);
-      if (holderBasis !== "PER_MEMBER") {
-        if (differenceInvoice && holderKey) {
-          // It would have held the family: if the family is billed again,
-          // the officer is told this member already holds it.
-          invoiceHoldersByFamilyKey.set(holderKey, [...(invoiceHoldersByFamilyKey.get(holderKey) ?? []), {
-            memberName: `${row.member.firstName} ${row.member.lastName}`.trim(),
-            invoice: sub.xeroInvoiceNumber ?? sub.xeroInvoiceId,
-          }].sort((left, right) => compareOrdinal(left.memberName, right.memberName) || compareOrdinal(left.invoice, right.invoice)));
-        } else {
-          suppresses = true;
-          basisUnresolvable = holderBasis == null;
-        }
+    const verdict = await familyHoldRule.judgeForPreview(row);
+    if (!verdict.holds) {
+      if (verdict.differenceInvoiceFor && sub?.xeroInvoiceId != null) {
+        // It would have held the family: if the family is billed again,
+        // the officer is told this member already holds it.
+        const holderKey = verdict.differenceInvoiceFor;
+        invoiceHoldersByFamilyKey.set(holderKey, [...(invoiceHoldersByFamilyKey.get(holderKey) ?? []), {
+          memberName: `${row.member.firstName} ${row.member.lastName}`.trim(),
+          invoice: sub.xeroInvoiceNumber ?? sub.xeroInvoiceId,
+        }].sort((left, right) => compareOrdinal(left.memberName, right.memberName) || compareOrdinal(left.invoice, right.invoice)));
       }
+      continue;
     }
-    if (!suppresses) continue;
     suppressedFamilyGroupIds.add(row.familyGroupId);
     const candidate = {
       holderMemberId: row.memberId,
@@ -1030,7 +864,7 @@ export async function buildSubscriptionBillingPreview(input: {
       xeroInvoiceNumber: sub?.xeroInvoiceNumber ?? null,
       status: sub?.status ?? null,
       hasLiveInvoice: sub?.xeroInvoiceId != null,
-      basisUnresolvable,
+      basisUnresolvable: verdict.basisUnresolvable,
     };
     const existing = familySuppressionInfo.get(row.familyGroupId);
     if (
@@ -2157,6 +1991,7 @@ export async function confirmSubscriptionBillingPreview(input: {
   const chargeIds: string[] = [];
   await prisma.$transaction(async (tx) => {
     await lockSubscriptionBillingSeason(tx, input.preview.seasonYear);
+    const familyHolds: { rule?: FamilyInvoiceHoldRule } = {};
     const preview = await buildSubscriptionBillingPreview({
       seasonYear: input.preview.seasonYear,
       decisionDate: parseDateOnly(input.preview.decisionDate),
@@ -2167,6 +2002,7 @@ export async function confirmSubscriptionBillingPreview(input: {
       // reads as "someone else edited the plan" (#3116).
       yearEndMonth: input.preview.yearEndMonth,
       store: tx,
+      onFamilyHoldRule: (rule) => { familyHolds.rule = rule; },
     });
     if (preview.confirmationToken !== input.expectedConfirmationToken) {
       const expectedMemberIds = [...new Set(input.preview.entries.flatMap((entry) =>
@@ -2235,6 +2071,13 @@ export async function confirmSubscriptionBillingPreview(input: {
         subscriptions.push({ ...subscription, memberName: covered.name });
       }
       if (subscriptions.length === 0) continue;
+      // ALP-1303: the rows above are only the members this charge covers. Anyone
+      // else in the family may have gained an invoice since the preview was
+      // rebuilt, so its rule is asked again. It narrows that window; it locks
+      // nothing, so a link that commits after this read is still not seen.
+      if (entry.familyGroupId && !(await familyHolds.rule?.isFamilyStillClear(entry.familyGroupId, entry.key, chargeIds))) {
+        throw previewChangedError();
+      }
       // #2147: fold each covered subscription's voidGeneration into the charge
       // idempotency key so a post-void re-bill mints a NEW charge instead of
       // no-op-ing onto the released (VOIDED) one via the @unique idempotencyKey.

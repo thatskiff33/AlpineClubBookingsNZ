@@ -171,6 +171,7 @@ import {
 } from "@/lib/email-templates/booking-reminders";
 import {
   bookingRequestApprovedTemplate,
+  bookingReviewApprovedPaymentLinkTemplate,
   bookingRequestDeclinedTemplate,
   bookingRequestPaymentExpiredTemplate,
   bookingRequestQuoteTemplate,
@@ -790,7 +791,9 @@ const GENERATED_CASES: EmailRenderCase[] = [
   { id: "bookingGuestsCancelledTemplate:minimal", fn: "bookingGuestsCancelledTemplate", render: () =>
     bookingGuestsCancelledTemplate("firstName-1", new Date("2026-03-03T00:00:00.000Z"), new Date("2026-03-04T00:00:00.000Z")) },
   { id: "bookingReviewApprovedTemplate:minimal", fn: "bookingReviewApprovedTemplate", render: () =>
-    bookingReviewApprovedTemplate("firstName-1", new Date("2026-03-03T00:00:00.000Z"), new Date("2026-03-04T00:00:00.000Z"), "adminNotes-4", "bookingId-5") },
+    bookingReviewApprovedTemplate("firstName-1", new Date("2026-03-03T00:00:00.000Z"), new Date("2026-03-04T00:00:00.000Z"), "adminNotes-4", "bookingId-5", "approvalNote-6 <b>", "buttonLabel-7") },
+  { id: "bookingReviewApprovedTemplate:no-button", fn: "bookingReviewApprovedTemplate", render: () =>
+    bookingReviewApprovedTemplate("firstName-1", new Date("2026-03-03T00:00:00.000Z"), new Date("2026-03-04T00:00:00.000Z"), "", "bookingId-5", "approvalNote-6 <b>", null) },
   { id: "bookingReviewRejectedTemplate:minimal", fn: "bookingReviewRejectedTemplate", render: () =>
     bookingReviewRejectedTemplate("firstName-1", new Date("2026-03-03T00:00:00.000Z"), new Date("2026-03-04T00:00:00.000Z"), "adminNotes-4") },
   { id: "emailVerificationTemplate:minimal", fn: "emailVerificationTemplate", render: () =>
@@ -1223,6 +1226,10 @@ const GENERATED_CASES: EmailRenderCase[] = [
     groupJoinPaySelfTemplate({ firstName: "firstName-1", organiserName: "organiserName-2", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z") }) },
   { id: "bookingRequestApprovedTemplate:minimal", fn: "bookingRequestApprovedTemplate", render: () =>
     bookingRequestApprovedTemplate({ firstName: "firstName-1", payUrl: "payUrl-2", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z"), guestCount: 105, amountDueCents: 106, expiresAt: new Date("2026-03-08T00:00:00.000Z") }, CLUB_FORMAT_TEST) },
+  { id: "bookingReviewApprovedPaymentLinkTemplate:minimal", fn: "bookingReviewApprovedPaymentLinkTemplate", render: () =>
+    bookingReviewApprovedPaymentLinkTemplate({ firstName: "firstName-1", approvalNote: "approvalNote-2", adminNotes: "", payUrl: "payUrl-3", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z"), guestCount: 106, amountDueCents: 107, expiresAt: new Date("2026-03-08T00:00:00.000Z") }, CLUB_FORMAT_TEST) },
+  { id: "bookingReviewApprovedPaymentLinkTemplate:full", fn: "bookingReviewApprovedPaymentLinkTemplate", render: () =>
+    bookingReviewApprovedPaymentLinkTemplate({ firstName: "firstName-1", approvalNote: "approvalNote-2 <b>", adminNotes: "adminNotes-9 <b>", payUrl: "payUrl-3", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z"), guestCount: 106, amountDueCents: 107, expiresAt: new Date("2026-03-08T00:00:00.000Z") }, CLUB_FORMAT_TEST) },
   { id: "splitGuestPaymentLinkTemplate:minimal", fn: "splitGuestPaymentLinkTemplate", render: () =>
     splitGuestPaymentLinkTemplate({ firstName: "firstName-1", payUrl: "payUrl-2", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z"), guestCount: 105, amountDueCents: 106, expiresAt: new Date("2026-03-08T00:00:00.000Z") }, CLUB_FORMAT_TEST) },
   { id: "bookingRequestQuoteTemplate:minimal", fn: "bookingRequestQuoteTemplate", render: () =>

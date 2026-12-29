@@ -66,6 +66,7 @@ import { bankTransferNoteText, type BankTransferOffer } from "@/lib/credit-relea
 import { EMAIL_DEFAULT_LODGE_NAME } from "@/lib/email-message-settings";
 import { appliedCreditGiveBackNote, unpaidAskCancelledNote } from "@/lib/booking-credit-give-back-copy";
 import { supersededPaymentRefundedTemplate } from "@/lib/email-templates/refunds";
+import type { ReviewApprovedMessage } from "@/lib/review-approved-copy";
 import { supersededRefundOwingSentence } from "@/lib/superseded-additional-refund-event";
 import { formatCents as formatMoneyCents } from "@/lib/utils";
 import { loadEmailMessageSettingsForLodge } from "@/lib/email-message-settings";
@@ -986,7 +987,7 @@ export async function sendSplitGuestPortionCancelledEmail(params: {
   });
 }
 
-export async function sendBookingReviewApprovedEmail(params: {
+export async function sendBookingReviewApprovedEmail(params: ReviewApprovedMessage & {
   email: string;
   firstName: string;
   checkIn: Date;
@@ -1004,7 +1005,7 @@ export async function sendBookingReviewApprovedEmail(params: {
   // default lodge identity — always thread the booking's own lodgeId.
   lodgeId?: string | null;
 }) {
-  await sendEmail({
+  return sendEmail({
     to: params.email,
     subject: `Your booking has been approved - ${EMAIL_DEFAULT_LODGE_NAME}`,
     html: await renderEmailHtml(() => bookingReviewApprovedTemplate(
@@ -1013,11 +1014,15 @@ export async function sendBookingReviewApprovedEmail(params: {
       params.checkOut,
       params.adminNotes,
       params.bookingId,
+      params.approvalNote,
+      params.buttonLabel,
     )),
     bookingContext: bookingOwnerEmailContext(params.bookingId, params.recipientMemberId),
     templateName: "booking-review-approved",
+    builtInWording: params.builtInWording,
     lodgeId: params.lodgeId,
     templateData: {
+      approvalNote: params.approvalNote,
       firstName: params.firstName,
       checkIn: emailCalendarDay(params.checkIn),
       checkOut: emailCalendarDay(params.checkOut),

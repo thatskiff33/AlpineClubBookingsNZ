@@ -179,7 +179,8 @@ export async function loadBookingDetailHistory({
       checkOut: facts.booking.checkOut,
       firstName: bookingOwner(booking).member.firstName,
       adminReviewStatus: facts.booking.adminReviewStatus,
-      adminReviewNotes: facts.booking.adminReviewNotes,
+      // ALP-1318: the officer's note, by the same rule as `bookingReviewNoticesFor`.
+      adminReviewNotes: canSeeOwnerCredit ? facts.booking.adminReviewNotes : null,
       adminReviewReason: facts.booking.adminReviewReason,
     },
     events: narrativeEvents,

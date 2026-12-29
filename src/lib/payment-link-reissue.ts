@@ -1,13 +1,13 @@
 /**
  * The self-service "email me a fresh link" action offered on the expired-link
  * page. Extracted from `payment-link.ts` by responsibility (#2956): this is the
- * `/pay` re-issue mint, one of the three writers that mint under the booking's
+ * `/pay` re-issue mint, one of the four writers that mint under the booking's
  * per-lodge advisory lock so at most one live token exists per booking. Token
  * resolution and the refusal vocabulary stay in `payment-link.ts`.
  */
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
 import { bookingOwner } from "@/lib/booking-owner";
-import { issueActionToken } from "@/lib/action-tokens";
+import { mintFreshPaymentLink } from "@/lib/payment-link-mint";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
@@ -77,27 +77,15 @@ export async function reissuePaymentLinkForToken(
     return { emailed: false };
   }
 
-  const { token: freshToken, tokenHash } = issueActionToken();
-
-  await prisma.$transaction(async (tx) => {
-    // Serialise with every other mint path (#1967): the settlement cron and
-    // the on-demand split-guest flow both mint under the per-lodge advisory
-    // lock, so taking it here too makes revoke-then-create atomic across all
-    // three writers — at most one live token can exist for the booking.
+  const { token: freshToken } = await prisma.$transaction(async (tx) => {
+    // Serialise with every other mint path (#1967): the settlement cron, the
+    // on-demand split-guest flow and the review-approval email all mint under
+    // the per-lodge advisory lock, so taking it here too makes
+    // revoke-then-create atomic across all four writers — at most one live
+    // token can exist for the booking.
     const bookingLodgeId = booking.lodgeId ?? (await getDefaultLodgeId(tx));
     await acquireLodgeCapacityLock(tx, bookingLodgeId);
-    await tx.paymentLink.updateMany({
-      where: { bookingId: booking.id, revokedAt: null, usedAt: null },
-      data: { revokedAt: new Date() },
-    });
-    await tx.paymentLink.create({
-      data: {
-        bookingId: booking.id,
-        bookingRequestId: link.bookingRequestId,
-        tokenHash,
-        expiresAt,
-      },
-    });
+    return mintFreshPaymentLink(tx, booking.id, expiresAt, new Date(), link.bookingRequestId);
   });
 
   // #1967 (FIX): a split non-member child's expired link must be re-issued

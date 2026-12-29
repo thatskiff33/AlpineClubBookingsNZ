@@ -75,6 +75,33 @@ export function bookingRequestApprovedTemplate(data: {
   `);
 }
 
+export function bookingReviewApprovedPaymentLinkTemplate(data: {
+  firstName: string;
+  approvalNote: string;
+  adminNotes: string;
+  payUrl: string;
+  checkIn: Date;
+  checkOut: Date;
+  guestCount: number;
+  amountDueCents: number;
+  expiresAt: Date;
+}, format: ClubFormat): string {
+  return layout(`
+    ${heading("Booking Approved")}
+    ${paragraph("Hi " + escapeHtml(data.firstName) + ", " + escapeHtml(data.approvalNote))}
+    ${infoTable([
+      { label: "Check-in", value: emailCalendarDay(data.checkIn) },
+      { label: "Check-out", value: emailCalendarDay(data.checkOut) },
+      { label: "Guests", value: String(data.guestCount) },
+      { label: "Amount due", value: formatCents(data.amountDueCents, format) },
+    ])}
+    ${data.adminNotes ? alertBox("Note from admin: " + escapeHtml(data.adminNotes), "info") : ""}
+    ${paragraph("The payment page shows how you can pay.")}
+    ${button("Pay for My Stay", data.payUrl)}
+    ${muted("This payment link expires on " + escapeHtml(emailClubDateTime(data.expiresAt)) + ". It replaces any payment link we sent you before.")}
+  `);
+}
+
 export function bookingRequestQuoteAcceptedTemplate(data: {
   firstName: string;
   checkIn: Date;
