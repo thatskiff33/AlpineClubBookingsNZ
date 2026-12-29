@@ -25,8 +25,8 @@ import { releaseBookingPromoRedemptions } from "@/lib/promo";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import { WAITLIST_REPRICE_INCLUDE } from "@/lib/waitlist-nights-left";
-import { approveWaitlistStay, waitlistApprovalPricing } from "@/lib/waitlist-review-approval";
+import { WAITLIST_APPROVAL_INCLUDE } from "@/lib/waitlist-accepted-price";
+import { approveWaitlistStay, finishWaitlistApproval, waitlistApprovalContext } from "@/lib/waitlist-review-approval";
 
 const reviewSchema = z
   .object({
@@ -54,8 +54,7 @@ async function loadPendingReviewUnderEligibilityLocks(
 
   const current = await tx.booking.findUnique({
     where: { id: bookingId },
-    // #3369: the owner may be an Organisation; bookingOwner() reads both.
-    include: { ...WAITLIST_REPRICE_INCLUDE, member: true, organisation: { select: { name: true, email: true } }, originBookingRequest: { select: { id: true } } },
+    include: WAITLIST_APPROVAL_INCLUDE,
   });
   if (
     !current ||
@@ -162,7 +161,7 @@ export async function PATCH(
     parsed.data.notifyMember === false ? { notifyMember: false } : {};
 
   if (parsed.data.status === "APPROVED") {
-    const pricing = await waitlistApprovalPricing(booking, format);
+    const waitlistContext = await waitlistApprovalContext(booking, format);
     // Approval can make a live booking eligible for the roster. Join the
     // roster's global -> immutable-lodge order, then re-read and claim under
     // those locks so it cannot validate the old PENDING state and insert later.
@@ -176,6 +175,7 @@ export async function PATCH(
 
       const parkedForReview = current.status === BookingStatus.AWAITING_REVIEW;
       const requestBeds = parkedForReview ? await requestBedsAtRelease(tx, current) : "none";
+      const releasedTo = requestBeds === "kept" ? BookingStatus.PENDING : BookingStatus.PAYMENT_PENDING;
       const claim = await tx.booking.updateMany({
         where: {
           id: bookingId,
@@ -190,13 +190,12 @@ export async function PATCH(
           adminReviewedAt: reviewedAt,
           // Only a parked pre-payment booking is released; a flagged paid one
           // keeps its status (#1100). PENDING keeps a request's beds (`INV-MOD-013`).
-          ...(parkedForReview ? { status: BookingStatus.PAYMENT_PENDING } : {}),
-          ...(requestBeds === "kept" ? { status: BookingStatus.PENDING } : {}),
+          ...(parkedForReview ? { status: releasedTo } : {}),
         },
       });
       if (claim.count !== 1) return null;
 
-      const release = await approveWaitlistStay(tx, current, pricing);
+      const release = await approveWaitlistStay(tx, current, releasedTo, waitlistContext, session.user.id);
       await reconcileBedAllocationsForBookingWithLodgeLockHeld({ bookingId, db: tx });
       return { ...current, ...release?.booking, release, bedsNote: bedsNotGivenBackNote(requestBeds, current) };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => reviewClaimContended(err, bookingId));
@@ -228,6 +227,8 @@ export async function PATCH(
       metadata: { decision: "APPROVED", ...reviewedBooking.release?.audit, ...reviewedBooking.bedsNote, ...notifyAuditFields },
       ipAddress,
     });
+
+    await finishWaitlistApproval(bookingId, reviewedBooking.release, format, parsed.data.notifyMember !== false);
 
     // #1790: approve always emails the member unless the admin chose not to
     // notify (default is notify; the suppression is audited above).

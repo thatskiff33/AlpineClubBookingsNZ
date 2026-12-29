@@ -17,6 +17,7 @@ import type { PrismaClient, WaitlistMinimumStayBasis } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { releaseBookingFinancialHistoryForTeardown, releaseMemberJournalsForTeardown } from "./support/booking-financial-history-teardown";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 vi.mock("@/lib/email", async (importOriginal) => {
@@ -233,6 +234,8 @@ async function usePromo(id: string, promo: object, adjustmentCents: number) {
   await prisma.promoRedemption.create({
     data: { promoCodeId: code.id, bookingId: id, memberId: `${id}m`, discountCents: -adjustmentCents, priceAdjustmentCents: adjustmentCents },
   });
+  // A trigger wrote the member's share, without what it took off.
+  await prisma.promoRedemptionAllocation.updateMany({ where: { bookingId: id }, data: { priceAdjustmentCents: adjustmentCents } });
   const { totalPriceCents } = await row(id);
   await prisma.booking.update({
     where: { id },
@@ -243,6 +246,13 @@ async function usePromo(id: string, promo: object, adjustmentCents: number) {
 async function clean() {
   const mine = { startsWith: PREFIX };
   const ids = { in: (await prisma.booking.findMany({ where: { memberId: mine }, select: { id: true } })).map((b) => b.id) };
+  const members = (await prisma.member.findMany({ where: { id: mine }, select: { id: true } })).map((member) => member.id);
+  await releaseBookingFinancialHistoryForTeardown(prisma, ids.in);
+  await releaseMemberJournalsForTeardown(prisma, members);
+  await prisma.memberCredit.deleteMany({ where: { memberId: mine } });
+  const payments = await prisma.payment.findMany({ where: { bookingId: ids }, select: { id: true } });
+  await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: [...ids.in, ...payments.map(({ id }) => id)] } } });
+  await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId: ids } });
   await prisma.auditLog.deleteMany({ where: { targetId: ids } });
   await prisma.owedNotice.deleteMany({ where: { subjectId: ids } });
   await prisma.bookingEvent.deleteMany({ where: { bookingId: ids } });
@@ -818,12 +828,11 @@ async function clean() {
       expect(await stored(SAM)).toMatchObject({ status: "PAYMENT_PENDING", stay: `${checkIn} to 2026-09-04`, finalPriceCents: priceCents, nightCents: priceCents });
     });
 
-    it.each([FOURTH_MORNING, THIRD_MORNING])("rolls back a finished or unpriceable release at %s", async (end) => {
+    it("rolls back a finished release", async () => {
       await park();
-      at(end);
-      await prisma.season.updateMany({ where: { lodgeId: LODGE_A }, data: { active: false } });
+      at(FOURTH_MORNING);
       const before = await stored(SAM);
-      expect(await approve()).toMatchObject({ status: 409, body: { error: expect.stringMatching(end === FOURTH_MORNING ? /decline/i : /priced/i) } });
+      expect(await approve()).toMatchObject({ status: 409, body: { error: expect.stringMatching(/decline/i) } });
       expect(await stored(SAM)).toEqual(before);
       expect((await row(SAM)).adminReviewStatus).toBe("PENDING");
     });
@@ -858,14 +867,157 @@ async function clean() {
       expect(await stored(SAM)).toMatchObject({ status: "PAYMENT_PENDING", ...WHOLE, askedFrom: "2026-09-01" });
     });
 
-    it("says to decline and book again when a night left has no stored price", async () => {
+    it.each([["a higher rate", 9000], ["no rate at all", null]] as const)("keeps the accepted night prices, with %s today", async (_, rate) => {
+      await park();
+      if (rate) await childRate(rate);
+      else await prisma.season.updateMany({ where: { lodgeId: LODGE_A }, data: { active: false } });
+      at(SECOND_MORNING);
+      expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 10000 } });
+      expect(await stored(SAM)).toEqual({ status: "PAYMENT_PENDING", ...SHORTENED });
+    });
+
+    it("values a night left with no stored price as an edit does, from what the guest was charged", async () => {
       await park();
       await prisma.bookingGuestNight.updateMany({
         where: { bookingGuest: { bookingId: SAM }, stayDate: day("2026-09-03") }, data: { priceCents: null, priceSource: "UNKNOWN" },
       });
       at(SECOND_MORNING);
-      expect(await approve()).toMatchObject({ status: 409, body: { error: expect.stringMatching(/stored price.*decline this booking and make a new one/i) } });
-      expect(await row(SAM)).toMatchObject({ status: "AWAITING_REVIEW", adminReviewStatus: "PENDING", checkIn: day("2026-09-01") });
+      expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 10000 } });
+      expect(await stored(SAM)).toMatchObject({ status: "PAYMENT_PENDING", finalPriceCents: 10000, nightCents: 5000 });
+    });
+
+    const PROMO = { code: "ALP1269" };
+    const redeemed = async () => {
+      const [redemption] = await prisma.promoRedemption.findMany({ where: { bookingId: SAM } });
+      return redemption?.priceAdjustmentCents;
+    };
+
+    it.each([
+      ["whose dates have ended", { percentOff: 80, validUntil: day("2026-09-01") }, {}],
+      ["that was switched off", { percentOff: 80 }, { active: false }],
+      ["now for members only", { percentOff: 80 }, { membersOnly: true }],
+    ])("keeps an accepted code %s", async (_, promo, change) => {
+      await park();
+      await usePromo(SAM, promo, -12000);
+      await prisma.promoCode.update({ where: PROMO, data: change });
+      at(SECOND_MORNING);
+      expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 2000 } });
+      expect(await stored(SAM)).toMatchObject({ status: "PAYMENT_PENDING", finalPriceCents: 2000, nightCents: 10000 });
+      expect(await redeemed()).toBe(-8000);
+    });
+
+    it("never charges more than was accepted when a code was cut meanwhile", async () => {
+      await park();
+      await usePromo(SAM, { percentOff: 80 }, -12000);
+      await prisma.promoCode.update({ where: PROMO, data: { percentOff: 10 } });
+      at(SECOND_MORNING);
+      expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 3000 } });
+      expect(await row(SAM)).toMatchObject({ totalPriceCents: 10000, promoAdjustmentCents: -7000, finalPriceCents: 3000 });
+      expect(await redeemed()).toBe(-7000);
+    });
+
+    const twoFreeNights = () => usePromo(SAM, { type: "FREE_NIGHTS", percentOff: null, freeNightsPerIndividual: 2 }, -10000);
+    const ledger = async (id = SAM) => (await prisma.bookingLedgerLine.findMany({ where: { bookingId: id } })).length;
+
+    it("books a stay that comes to nothing, as an accept does", async () => {
+      await park();
+      await giveBeds();
+      await twoFreeNights();
+      at(SECOND_MORNING);
+      expect(await review({ status: "APPROVED" })).toMatchObject({ status: 200, body: { priceCents: 0 } });
+      expect(await stored(SAM)).toMatchObject({ status: "PAID", ...SHORTENED, finalPriceCents: 0 });
+      expect(await prisma.payment.findUnique({ where: { bookingId: SAM } })).toMatchObject({ amountCents: 0, status: "SUCCEEDED" });
+      expect(await ledger()).toBeGreaterThan(0);
+      expect(await bedNights()).toEqual(["02", "03"]);
+      expect(email.sendBookingConfirmedEmail).toHaveBeenCalledTimes(1);
+      // The next pass has no bed to offer.
+      await booking(PAT, { checkIn: "2026-09-02" });
+      expect(await pass(LODGE_A, "2026-09-02")).toEqual({ offeredBookingId: null });
+    });
+
+    it("refuses to book a free stay the lodge has no bed for, and changes nothing", async () => {
+      await park();
+      await twoFreeNights();
+      await setCapacity(LODGE_A, 0);
+      at(SECOND_MORNING);
+      const before = await stored(SAM);
+      expect(await approve()).toMatchObject({ status: 409, body: { error: expect.stringMatching(/no bed.*nothing was changed/i) } });
+      expect(await stored(SAM)).toEqual(before);
+      expect(await row(SAM)).toMatchObject({ status: "AWAITING_REVIEW", adminReviewStatus: "PENDING" });
+      expect(await redeemed()).toBe(-10000);
+      expect(await prisma.payment.count({ where: { bookingId: SAM } })).toBe(0);
+      expect(await ledger()).toBe(0);
+    });
+
+    it("books a stay an officer let in over capacity", async () => {
+      await park();
+      await twoFreeNights();
+      await setCapacity(LODGE_A, 0);
+      await prisma.booking.update({ where: { id: SAM }, data: { capacityOverriddenAt: new Date() } });
+      at(SECOND_MORNING);
+      expect((await approve()).status).toBe(200);
+      expect((await row(SAM)).status).toBe("PAID");
+    });
+
+    const applyCredit = async (cents: number) => {
+      await prisma.memberCredit.createMany({ data: [
+        { memberId: `${SAM}m`, amountCents: cents, type: "ADMIN_ADJUSTMENT", description: "Goodwill" },
+        { memberId: `${SAM}m`, amountCents: -cents, type: "BOOKING_APPLIED", description: "Applied to the booking", appliedToBookingId: SAM },
+      ] });
+    };
+    const balance = async () =>
+      (await prisma.memberCredit.aggregate({ where: { memberId: `${SAM}m` }, _sum: { amountCents: true } }))._sum.amountCents;
+
+    it("gives back the credit above the new price, and books the stay it covers", async () => {
+      await park();
+      await applyCredit(12000);
+      at(THIRD_MORNING);
+      expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 5000 } });
+      expect(await balance()).toBe(7000);
+      expect(await stored(SAM)).toMatchObject({ status: "PAID", finalPriceCents: 5000 });
+      expect(await prisma.payment.findUnique({ where: { bookingId: SAM } })).toMatchObject({ amountCents: 0, creditAppliedCents: 5000 });
+      const { metadata } = await vi.waitFor(() =>
+        prisma.auditLog.findFirstOrThrow({ where: { targetId: SAM, action: "booking.review.approve" } }));
+      expect(metadata).toMatchObject({ refundedExcessCreditCents: 7000 });
+    });
+
+    it("leaves credit below the new price alone", async () => {
+      await park();
+      await applyCredit(3000);
+      at(SECOND_MORNING);
+      expect((await approve()).status).toBe(200);
+      expect(await balance()).toBe(0);
+      expect(await stored(SAM)).toMatchObject({ status: "PAYMENT_PENDING", finalPriceCents: 10000 });
+    });
+
+    it.each([
+      ["a bank transfer", { source: "INTERNET_BANKING" as const }],
+      ["an invoice", { xeroInvoiceId: "alp1269invoice" }],
+      ["a payment", { status: "SUCCEEDED" as const }],
+    ])("refuses to lower a price already on %s", async (_, over) => {
+      await park();
+      await prisma.payment.create({ data: { bookingId: SAM, amountCents: 15000, status: "PENDING", ...over } });
+      at(SECOND_MORNING);
+      const before = await stored(SAM);
+      expect(await approve()).toMatchObject({ status: 409, body: { error: expect.stringMatching(/nothing was changed. decline this booking, then make a new one/i) } });
+      expect(await stored(SAM)).toEqual(before);
+      expect((await row(SAM)).adminReviewStatus).toBe("PENDING");
+    });
+
+    it("books a free stay accepted at another lodge once it is approved", async () => {
+      await setCapacity(LODGE_A, 0);
+      await setCapacity(LODGE_B, 1);
+      await childRate(0, LODGE_B);
+      await childRate();
+      at(FIRST_AFTERNOON);
+      await booking(SAM, { alternate: LODGE_B, guests: [guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" })] });
+      await prisma.booking.update({ where: { id: SAM }, data: { memberReviewJustification: "Their parents are next door" } });
+      await pass(LODGE_B);
+      const { newBookingId } = await accept("2026-09-01");
+      expect(await stored(newBookingId!)).toMatchObject({ status: "AWAITING_REVIEW", finalPriceCents: 0 });
+      expect((await approve(newBookingId!)).status).toBe(200);
+      expect(await stored(newBookingId!)).toMatchObject({ status: "PAID", finalPriceCents: 0 });
+      expect(await ledger(newBookingId!)).toBeGreaterThan(0);
     });
 
     it("lets the officer decline a stay that finished while it waited", async () => {

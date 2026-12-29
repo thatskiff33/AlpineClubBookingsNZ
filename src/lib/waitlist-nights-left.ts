@@ -1,4 +1,4 @@
-import type { AdminReviewStatus, AgeTier, Prisma } from "@prisma/client";
+import type { AdminReviewStatus, AgeTier, Booking, BookingGuest, BookingGuestNight, Prisma } from "@prisma/client";
 import { bookingDiscountCents, bookingFinalPriceCents } from "@/lib/booking-final-price";
 import {
   loadSeasonRateData,
@@ -149,7 +149,10 @@ export function freedNightsLeft(range: FreedNightRange, today: Date): FreedNight
   return runs.length > 0 ? { ...whole, runs } : null;
 }
 
-type ShorteningGuest = Prisma.BookingGuestGetPayload<{ include: { nights: true } }>;
+/** What shortening an entry reads of a guest, whichever load it came from. */
+type ShorteningGuest = Pick<BookingGuest, "id" | "ageTier" | "isMember" | "consentStatus" | "stayStart" | "stayEnd"> & {
+  nights: ReadonlyArray<Pick<BookingGuestNight, "stayDate" | "priceCents">>;
+};
 
 /**
  * The entry's own columns once a night has passed, beside whatever price its
@@ -206,7 +209,7 @@ export async function dropPastNightsAtStoredPrices(
   stay: WaitlistStayLeft<ShorteningGuest>,
 ): Promise<boolean> {
   if (!stay.nightsGone) return true;
-  const priced: Array<{ guest: ShorteningGuest; priceCents: number }> = [];
+  const guestCents = new Map<string, number>();
   for (const guest of stay.guests) {
     let priceCents = 0;
     for (const night of guest.nights) {
@@ -215,21 +218,36 @@ export async function dropPastNightsAtStoredPrices(
     }
     // A guest from before per-night rows (#713) has no price for any one night.
     if (guest.nights.length === 0) return declineStoredPrices(entry.id, "a guest has no per-night prices");
-    priced.push({ guest, priceCents });
+    guestCents.set(guest.id, priceCents);
   }
+  const totalPriceCents = [...guestCents.values()].reduce((sum, cents) => sum + cents, 0);
+  const promoAdjustmentCents = Math.max(entry.promoAdjustmentCents, -totalPriceCents);
+  await writeNightsLeft(tx, entry, stay, { guestCents, totalPriceCents, promoAdjustmentCents });
+  return true;
+}
 
+/**
+ * Write a shortened entry whose night prices stand: the guests and nights that
+ * have passed go, and the guests and the booking take `price`. The caller settled
+ * the price and its promo records, and holds the entry's lodge key.
+ */
+export async function writeNightsLeft(
+  tx: Prisma.TransactionClient,
+  entry: Pick<Booking, "id" | "requiresAdminReview" | "adminReviewStatus">,
+  stay: WaitlistStayLeft<ShorteningGuest>,
+  price: { guestCents: ReadonlyMap<string, number>; totalPriceCents: number; promoAdjustmentCents: number },
+): Promise<void> {
+  const { totalPriceCents, promoAdjustmentCents } = price;
   await removeDepartedGuests(tx, stay);
-  for (const { guest, priceCents } of priced) {
+  for (const guest of stay.guests) {
     await tx.bookingGuestNight.deleteMany({
       where: { bookingGuestId: guest.id, stayDate: { lt: stay.checkIn } },
     });
     await tx.bookingGuest.update({
       where: { id: guest.id },
-      data: { stayStart: guest.stayStart, stayEnd: guest.stayEnd, priceCents },
+      data: { stayStart: guest.stayStart, stayEnd: guest.stayEnd, priceCents: price.guestCents.get(guest.id)! },
     });
   }
-  const totalPriceCents = priced.reduce((sum, { priceCents }) => sum + priceCents, 0);
-  const promoAdjustmentCents = Math.max(entry.promoAdjustmentCents, -totalPriceCents);
   await tx.booking.update({
     where: { id: entry.id },
     data: {
@@ -240,7 +258,6 @@ export async function dropPastNightsAtStoredPrices(
       finalPriceCents: bookingFinalPriceCents({ totalPriceCents, promoAdjustmentCents }),
     },
   });
-  return true;
 }
 
 /**
