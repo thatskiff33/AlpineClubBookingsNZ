@@ -1,7 +1,7 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { humanizeStatus } from "@/lib/status-colors";
-import type { BookingDetailRecord } from "../_lib/load-booking-detail";
+import type { BookingReviewNoticesData } from "../_lib/booking-detail-review-notices";
 import type { BookingDetailViewer } from "../_lib/booking-detail-viewer";
 import type { BookingDetailEditAccess } from "../_lib/booking-detail-edit-access";
 import type { BoundClubTime } from "@/lib/club-time";
@@ -9,17 +9,17 @@ import { memberCancelRefusal } from "@/lib/booking-cancel-eligibility";
 
 /**
  * WHO MADE IT AND WHAT WAS ASKED (#2958): the created-on-behalf note, the
- * admin-review notice and the change-request list. Read straight off the loaded
- * booking; no viewer gate applies to any of them. Moved verbatim from
- * `page.tsx`.
+ * admin-review notice and the change-request list. `bookingReviewNoticesFor` has
+ * already left out what this viewer may not read (ALP-1275), so nothing here
+ * gates on it.
  *
- * #3500: the pending-review paragraph is the one exception, and it reads
- * `access.canModify` rather than the viewer. A youth-only booking a member
- * created is PARKED in `AWAITING_REVIEW`, which every edit door refuses, so
- * telling that member to "amend the booking to include an adult" promised what
- * the tree cannot do; and a PAID booking FLAGGED for review (which can be
- * amended, and clears in place) has already been paid, so "payment cannot be
- * taken" was wrong there. Each sentence now shows only where it is true.
+ * #3500: the pending-review paragraph reads `access.canModify` rather than the
+ * viewer. A youth-only booking a member created is PARKED in `AWAITING_REVIEW`,
+ * which every edit door refuses, so telling that member to "amend the booking to
+ * include an adult" promised what the tree cannot do; and a PAID booking FLAGGED
+ * for review (which can be amended, and clears in place) has already been paid,
+ * so "payment cannot be taken" was wrong there. Each sentence now shows only
+ * where it is true.
  */
 export function BookingReviewNotices({
   booking,
@@ -27,7 +27,7 @@ export function BookingReviewNotices({
   viewer,
   access,
 }: {
-  booking: BookingDetailRecord;
+  booking: BookingReviewNoticesData;
   club: BoundClubTime;
   viewer: BookingDetailViewer;
   access: BookingDetailEditAccess;
@@ -105,43 +105,38 @@ export function BookingReviewNotices({
             <CardTitle headingLevel={2}>Change Requests</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            {booking.changeRequests.map((request) => {
-              const requested = request.requestedChanges as {
-                requested?: { summary?: string | null };
-              };
-              return (
-                <div key={request.id} className="rounded-md border p-3 text-sm">
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="font-medium">
-                      {requested.requested?.summary ?? "Booking change request"}
-                    </p>
-                    <Badge variant={request.status === "REQUESTED" ? "outline" : "secondary"}>
-                      {humanizeStatus(request.status)}
-                    </Badge>
-                  </div>
-                  <p className="mt-1 text-muted-foreground">
-                    Submitted{" "}
-                    {club.instantDate(request.createdAt)}
+            {booking.changeRequests.map((request) => (
+              <div key={request.id} className="rounded-md border p-3 text-sm">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="font-medium">
+                    {request.summary}
                   </p>
-                  {request.reason ? (
-                    <p className="mt-2 text-muted-foreground">{request.reason}</p>
-                  ) : null}
-                  {/* The officer's MEMBER-FACING explanation (#2562), labelled so
-                      the member knows who wrote it and can act on it. The officer
-                      panel says this field is member-visible before they submit
-                      it; the internal note is a different column and is neither
-                      selected above nor rendered anywhere here. */}
-                  {request.adminNotes ? (
-                    <div className="mt-2">
-                      <p className="font-medium">What the club said</p>
-                      <p className="mt-1 whitespace-pre-wrap text-muted-foreground">
-                        {request.adminNotes}
-                      </p>
-                    </div>
-                  ) : null}
+                  <Badge variant={request.status === "REQUESTED" ? "outline" : "secondary"}>
+                    {humanizeStatus(request.status)}
+                  </Badge>
                 </div>
-              );
-            })}
+                <p className="mt-1 text-muted-foreground">
+                  Submitted{" "}
+                  {club.instantDate(request.createdAt)}
+                </p>
+                {request.reason ? (
+                  <p className="mt-2 text-muted-foreground">{request.reason}</p>
+                ) : null}
+                {/* The officer's MEMBER-FACING explanation (#2562), labelled so
+                    the member knows who wrote it and can act on it. The officer
+                    panel says this field is member-visible before they submit
+                    it; the internal note is a different column and is neither
+                    selected above nor rendered anywhere here. */}
+                {request.adminNotes ? (
+                  <div className="mt-2">
+                    <p className="font-medium">What the club said</p>
+                    <p className="mt-1 whitespace-pre-wrap text-muted-foreground">
+                      {request.adminNotes}
+                    </p>
+                  </div>
+                ) : null}
+              </div>
+            ))}
           </CardContent>
         </Card>
       )}

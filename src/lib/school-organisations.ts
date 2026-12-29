@@ -71,7 +71,7 @@
  * trusting this paragraph.
  */
 
-import { OrganisationKind, type Prisma } from "@prisma/client";
+import { OrganisationContactRole, OrganisationKind, type Prisma } from "@prisma/client";
 
 import { normalizeXeroContactMatchValue } from "@/lib/xero-contact-name-match";
 
@@ -303,4 +303,30 @@ export async function resolveOrCreateSchoolOrganisation(
     select: { id: true, name: true },
   });
   return { id: created.id, name: created.name, created: true };
+}
+
+/**
+ * Put a member on a school's contact list unless they are already on it, in the
+ * approval's transaction. A row already there is left as it is, whatever its
+ * role: one as a TEACHER is not made a CONTACT (ALP-1313).
+ *
+ * `skipDuplicates`, because a member merge can put them on the list after the
+ * read: it does not take the lock(1) an approval holds (ALP-1299, "Adding a row
+ * two requests can add" in the locking guide). The read first, because that
+ * insert would wait for a merge moving a row this member already has, and then
+ * fail when the merge deletes them.
+ */
+export async function addSchoolContactOnce(
+  tx: Prisma.TransactionClient,
+  contact: { organisationId: string; memberId: string },
+): Promise<void> {
+  const listed = await tx.organisationContact.findUnique({
+    where: { organisationId_memberId: contact },
+    select: { id: true },
+  });
+  if (listed) return;
+  await tx.organisationContact.createMany({
+    data: [{ ...contact, role: OrganisationContactRole.CONTACT }],
+    skipDuplicates: true,
+  });
 }

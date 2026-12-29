@@ -49,9 +49,10 @@ async function runClaimed(
   // A new installation may not have saved settings yet; preserve defaults and
   // never overwrite a concurrently saved policy. The default-on job needs a lease row.
   // The row is seeded from the same TS defaults the preview reads (INV-SSOT).
-  if (kind === "dietary") await db.privacyRetentionSettings.upsert({
-    where: { id: PRIVACY_RETENTION_SETTINGS_ID },
-    create: { id: PRIVACY_RETENTION_SETTINGS_ID, ...DEFAULT_PRIVACY_RETENTION_SETTINGS }, update: {},
+  // Never an `upsert`, which a first save of the settings at the same moment
+  // failed: the locking guide's "Adding a row two requests can add" (ALP-1299).
+  if (kind === "dietary") await db.privacyRetentionSettings.createMany({
+    data: [{ id: PRIVACY_RETENTION_SETTINGS_ID, ...DEFAULT_PRIVACY_RETENTION_SETTINGS }], skipDuplicates: true,
   });
   const claimed = await db.privacyRetentionSettings.updateMany({
     where: {

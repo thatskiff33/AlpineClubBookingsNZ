@@ -640,6 +640,23 @@ layout's fallback).
 `LOCK_BOUND_INDIRECT_RESOLVERS`, so a call inside a transaction-aware service
 outside its named pre-transaction function fails.
 
+### Adding a row two requests can add
+
+To add a row only if it is missing, use `createMany` with `skipDuplicates: true`,
+then read the row if you need it. Never use an `upsert` with an empty `update`:
+Prisma (7.10.1) runs that as a read and then a separate insert, so two requests at
+the same moment can both miss the row. The second then fails on the unique key
+(P2002) and takes its whole transaction with it (ALP-1253, ALP-1265, ALP-1299).
+That `upsert` is safe only where a lock already keeps every other writer of that
+row out.
+
+`createMany` is one `INSERT ... ON CONFLICT DO NOTHING`. It waits for another
+transaction that is changing the same row and has not committed. Where that wait
+could hold up a page or meet another lock, read first and add only what is missing.
+The read saves the wait; `skipDuplicates` is still what makes it safe. A caller
+whose next statement writes the same row would wait there anyway, so it needs no
+read.
+
 ### Status-guarded claims (defense in depth)
 
 Every status-transition write in the cluster is a **status-guarded
@@ -5479,6 +5496,28 @@ approvals, and removing the refusal clears the reviewer (both probed). The
 statements are pinned in `adult-member-hosting-queue-participants.test.ts`, the
 position in `adult-member-hosting-coverage-lock.test.ts`, and the row-lock count
 in `advisory-lock-guard.test.ts`.
+
+#### A row the surviving member gains mid-merge (ALP-1299)
+
+The surviving member has the opposite case. Merge takes its Member rows after its
+moves, so a write naming the survivor can commit between merge's read of both
+sides' rows and its move, and take the key one of the duplicate's rows is about to
+move to: a notice they open mid-merge. The move then breaks the unique key. Merge
+refuses that P2002 with the same 409, `merge_drift_in_transaction`, with the model
+in `driftFields`, and logs the database's error with the key's name. It does not
+try again: that would settle the clash by dropping or changing a row, and only a
+fresh preview puts that in front of the admin first. The duplicate's joining-fee
+invoice link moves later, under the Member rows, and is refused the same way: the
+Xero worker can finish the survivor's own invoice without touching a Member row.
+
+The writer has its own side of it. A school approval adding its mapped contact
+holds `lock(1)`, which merge does not take. It reads the school's list first and
+adds the contact with `skipDuplicates`, so a merge that puts the survivor on the
+list in between does not undo it, and adding the contact does not wait for a merge
+that is moving the duplicate's place. Proved against real PostgreSQL by
+`member-merge-late-key-races.realdb.test.ts`. Still open (ALP-1313): where that
+place is as a teacher, the approval's later clear-out of old teachers may deadlock
+with the merge (seen by reading, not reproduced).
 
 #### Merge never holds one of the duplicate's bookings while waiting for another (#4860)
 

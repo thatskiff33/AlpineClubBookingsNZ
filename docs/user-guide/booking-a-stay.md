@@ -23,6 +23,8 @@ guests while the family list loads, you stay on that step until you press
 **Continue**. Choose your payment method again at the review step. If the dates
 are no longer valid, choose new ones; your party stays. If the dates could not be checked, choose the
 same ones again and each guest's own nights are kept. Use **Start again** to discard restored work.
+The calendar waits a moment while saved work is brought back. If it cannot be, the page
+says so: press **Try again**, or choose dates to start a new booking in its place.
 Submitting, joining the waitlist, saving a draft, sending an exception request
 or signing out clears it, and closing the tab normally removes the saved copy.
 It is not a confirmed booking.
