@@ -236,6 +236,23 @@ export function carriedDebtOf(rowKey: string, plan: readonly RefundAllocationSli
   return slice && plan.length > 1 && isRowRaisedForAPerson(rowKey) ? { carriedDebt: raisedDebtKey(rowKey, slice) } : {};
 }
 
+/** The refunds the owed figure counts on this row by amount, on no slice's mark, by slice: a bank payment that closes it is for less by that much. */
+function refundsCountedUnmarked(payment: DeadCardRefundPayment, operation: Pick<DeadCardRefundOperation, "id" | "allocationPlan">): ReadonlyMap<number, string> {
+  const plan = parseRefundAllocationPlan(operation.allocationPlan);
+  const counted = new Map<number, string>();
+  attributeRecordedRefunds(payment, (refund, { id }, sliceIndex, cents) => {
+    if (id === operation.id && cents > 0 && !plan?.[sliceIndex]?.madeRefundId) counted.set(sliceIndex, refund.stripeRefundId);
+  });
+  return counted;
+}
+
+/**
+ * ALP-1203 (`INV-PAY-190`): the refunds that paid what such a close leaves out: those the officer was warned of, and those it counted. An
+ * answer can still say one of these was for another debt: what it has left over is then this row's first, and holds no later one.
+ */
+export const refundsBesideBankClose = (payment: DeadCardRefundPayment, operation: Pick<DeadCardRefundOperation, "id" | "allocationPlan">, spare: SpareOnDebt | null): string[] =>
+  [...(spare?.refundIds ?? []), ...refundsCountedUnmarked(payment, operation).values()];
+
 /**
  * ALP-1203 (`INV-PAY-190`): the plan a bank payment closes the row with, naming the refund the owed figure counts on each slice that no
  * refund is marked on (`countedAtClose`): the close is for less by that much, and what is said of the refund later does not change it.
@@ -243,10 +260,7 @@ export function carriedDebtOf(rowKey: string, plan: readonly RefundAllocationSli
  */
 export function planAtBankClose(payment: DeadCardRefundPayment, operation: Pick<DeadCardRefundOperation, "id" | "allocationPlan">): Prisma.InputJsonValue | undefined {
   const plan = parseRefundAllocationPlan(operation.allocationPlan);
-  const counted = new Map<number, string>();
-  attributeRecordedRefunds(payment, (refund, { id }, sliceIndex, cents) => {
-    if (id === operation.id && cents > 0 && plan?.[sliceIndex] && !plan[sliceIndex].madeRefundId) counted.set(sliceIndex, refund.stripeRefundId);
-  });
+  const counted = refundsCountedUnmarked(payment, operation);
   if (!plan || counted.size === 0) return undefined;
   return plan.map((slice, index) => (counted.has(index) ? { ...slice, countedAtClose: counted.get(index)! } : slice)) as unknown as Prisma.InputJsonValue;
 }

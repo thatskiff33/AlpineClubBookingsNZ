@@ -40,6 +40,7 @@ import {
   laterStripeRefundsCovering,
   paidAnotherWayRefusal,
   planAtBankClose,
+  refundsBesideBankClose,
   supersededCloseShortfall,
   supersededShortfallProcedure,
   tryCardAgainRefusal,
@@ -567,8 +568,8 @@ export async function closeCardRefundPaidAnotherWay(
         succeededAt: closedAt,
         nextRetryAt: null,
         processingStartedAt: null,
-        // `INV-PAY-190`: what the club keeps, those refunds paid, so the same money is not counted on another debt too.
-        lastError: closedAfterHold(operation.lastError, PAID_ANOTHER_WAY_MARKER, spare?.refundIds),
+        // `INV-PAY-190`: what this close leaves out, those refunds paid, so the same money is not counted on another debt too.
+        lastError: closedAfterHold(operation.lastError, PAID_ANOTHER_WAY_MARKER, refundsBesideBankClose(payment, operation, spare)),
         allocationPlan: planAtBankClose(payment, operation),
       },
     });

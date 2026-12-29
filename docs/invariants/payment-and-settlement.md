@@ -5562,7 +5562,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - **It pays first any debt it could have been for that is still owed**
   (`debtEnds`). One counted by a cancellation that kept nothing covers none.
 - **This hold puts no cent of a refund on two rows**: a held row keeps what it
-  owes, or once closed what the bank left. `INV-PAY-147`'s
+  owes, or once closed what the close omitted. `INV-PAY-147`'s
   separate hold can name the same refund.
 - **When any refund on the payment fails, a row held here that shows money owed
   says so, and officers are told**.

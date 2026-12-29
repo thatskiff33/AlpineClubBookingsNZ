@@ -1753,6 +1753,26 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       expect(figures.reduce((sum, each) => sum + each, 0)).toBe(OWED); // $160.00 on the two rows, $80.00 of it still to pay
     });
 
+    it.each([["in full", 12_000, "still-owed"], ["in part, the club keeping the rest", 10_000, "club-keeps"], ["in part, the rest still owed", 10_000, "still-owed"]] as const)(
+      "MUTATION: a refund a bank close counted, then answered as another debt's, paid what that close left out: closed %s, the next debt is owed whole and is sent", async (_how, byBank, rest) => {
+        const { paid, provider, d0 } = await heldOn([], []);
+        const d1 = await owes(paid, "D1", 1, 15_000);
+        await db.paymentRecoveryOperation.update({ where: { id: d1.id }, data: { allocationPlan: [3_000, 12_000].map((amountCents) => ({ paymentTransactionId: paid.charge.id, amountCents })) } });
+        const d3 = await owes(paid, "D3", 0, 3_000);
+        for (const debt of [d1, d3]) await died(debt, "Request timed out");
+        const r = provider.dashboard("R", 61, 3_000);
+        clock(62);
+        await webhook(paid, [r]);
+        expect(await stillOwed(paid, d1.id)).toBe(12_000); // R fits its $30.00
+        await paidByBank(paid, d1, byBank, rest);
+        await answer(paid, d3, r, { debt: d0 });
+        await mayHavePaid(d3, 0);
+        await waits(d3);
+        clock(75);
+        expect(await run(d3)).toBe("succeeded");
+        expect(await owedOnPayment(paid)).toBe(rest === "still-owed" ? 12_000 - byBank : 0);
+      });
+
     it("MUTATION: held only on a refund the app made itself, which fails: the answer given for another refund is offered, and closes it", async () => {
       const { paid, provider, d0, later } = await heldOn([], []);
       const d1 = await owes(paid, "D1", 1);
