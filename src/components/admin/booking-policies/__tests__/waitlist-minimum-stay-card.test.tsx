@@ -179,6 +179,17 @@ describe("the waitlist's minimum-stay card", () => {
     );
   });
 
+  // One lodge lists "Use the club's setting" first, and reading shows one answer only.
+  it("names each answer in the example, so it reads the same at every scope", async () => {
+    serve({ "": CLUB, "lodge-2": LODGE_TWO });
+    render(<MinimumStayPolicies />);
+    const example = /"The nights they asked for" offers Sam the 2 nights left\. "The nights that are left" passes Sam over/;
+    expect(await screen.findByText(example)).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Rules for"), { target: { value: "lodge-2" } });
+    await screen.findByText("Use the club's setting");
+    expect(screen.getByText(example)).toBeVisible();
+  });
+
   it("holds the scope still while a save is out", async () => {
     let finish!: (response: Response) => void;
     serve({ "": CLUB }, () => new Promise<Response>((resolve) => (finish = resolve)));

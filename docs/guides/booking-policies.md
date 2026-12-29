@@ -195,8 +195,8 @@ decides which nights your minimum stay counts for them.
 3. Click **Save**.
 
 For example, Sam asked for three nights and one has passed. With a three-night
-minimum, the first choice offers Sam the 2 nights left. The second passes Sam
-over and tries the next person.
+minimum, **The nights they asked for** offers Sam the 2 nights left.
+**The nights that are left** passes Sam over and tries the next person.
 
 An offer that is already open keeps the answer it was made under. An offer at
 another lodge uses that lodge's answer. Confirming a waitlisted booking by hand

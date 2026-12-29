@@ -250,8 +250,9 @@ export function WaitlistMinimumStayCard({
           {draft ? (
             <p className="rounded-md bg-muted p-3 text-sm">
               Example. Sam asked for three nights and one has passed. With a
-              three-night minimum, the first choice offers Sam the 2 nights left.
-              The second passes Sam over and tries the next person.
+              three-night minimum, &quot;The nights they asked for&quot; offers Sam
+              the 2 nights left. &quot;The nights that are left&quot; passes Sam over
+              and tries the next person.
             </p>
           ) : null}
           {editing ? (

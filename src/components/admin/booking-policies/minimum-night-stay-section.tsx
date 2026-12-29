@@ -585,7 +585,7 @@ function MinimumNightStaySection({ scopeLodgeId, policyScope, track }: MinimumSt
     An early return pushed `PolicyFeedback` below it, so a failed FIRST load
     mounted its live regions already populated. Feedback is rendered in every
     state, as the banner and scope select above it are
-    (`minimum-stay-policies.tsx`); loading replaces only the list card.
+    (`MinimumStayPolicies`, below); loading replaces only the list card.
   */
   return (
     <div>
