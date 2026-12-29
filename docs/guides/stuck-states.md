@@ -788,8 +788,9 @@ the second.
 
 **Nothing is sent yet when another Stripe refund is still unexplained.** The app names
 it. Answer that one too: the last answer decides what is sent. If an answer already
-repays part of the debt, **Paid another way** waits for those answers too. Do not
-pay the full amount by bank transfer.
+repays part of the debt, or came to more than the card refund you picked and may pay
+part of this one, **Paid another way** waits for those answers too. Do not pay the
+full amount by bank transfer.
 
 After **Undo** or a part bank payment, the balance may have its own row. Choose
 the original debt. The app counts the Stripe refund against that balance and
@@ -804,7 +805,9 @@ If Stripe reports the old whole refund only after the split refund has been paid
 officers get one warning that the member may have been paid back twice. It names
 the card refund row and Stripe refund IDs. Check them against the booking and
 agree how to recover any overpayment before paying anything else. The app sends
-no further refund; a failed warning is retried by the payments alert sweep.
+no further refund; a failed warning is retried by the payments alert sweep. A part
+you paid by bank and closed with **Paid another way** counts as paid. If you still
+have the rest to pay, the warning says not to pay it until you have checked.
 
 The row stays on the list, and the app says why, when:
 
@@ -831,7 +834,9 @@ app made by itself may still be
 **If Stripe later fails the hand-made refund,** a goodwill one leaves nothing owed. If
 it had repaid debts, one row owes their shares again. The app does not send it:
 check with the member, then use **Paid another way**. The rest that the app
-sent stays sent.
+sent stays sent. If another Stripe refund you recorded came to more than its card
+refund, what is left over pays those shares first. The row owes only what is still
+short, and there is no row if nothing is.
 
 **This is different from a card refund you paid partly by bank.** When you close one
 with **Paid another way** for part of it, the app never sends what is left. That stays

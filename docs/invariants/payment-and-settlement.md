@@ -5663,26 +5663,26 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - **An officer's answer about a hand-made Stripe refund settles every card refund
   held on it** (ALP-1203; owner, 27 and 28 Dec 2026): the named debt with any
   carried balance, then others once, oldest first (`planAnswer`).
-- **None fall (goodwill):** sent whole, old key. **All:** closed, nothing
-  sent. **Part:** the slice is cut (`cutFrom`) and the rest sent, under a
-  key of its cents.
-- **It waits** for other answers. No bank close while a repayment awaits its mark.
+- **None fall (goodwill):** sent whole, old key. **All:** closed. **Part:**
+  the slice is cut (`cutFrom`) and the rest sent, under a key of its cents.
+- **It waits** for other answers. No bank close while a repayment awaits its mark, or
+  its excess may fall there.
 - **A bank close** names the refund counted on each unmarked slice
   (`countedAtClose`): the bank never paid it. Others fill it by amount only
   for what the row's known refunds leave unpaid (`slicesClosedToOthers`).
 - **One refund of all a raised row owes** on its charge pays every debt.
 - **Only an answer queues a rest.** A part "Paid another way" leaves one
   unsent (`INV-PAY-149`).
-- **A rest waits** until 30 minutes after the runner last had the row, lest the
-  whole still go. If it did, nothing is sent.
+- **A rest waits** 30 minutes after the runner last had the row, lest the whole
+  still go; if so, nothing is sent.
 - **Stripe is read first.** Unreadable, an answer that sends records nothing.
   A row that can't be retried stays held.
 - **No row closes with its rest unsent.**
-- **The rest** adds to the refunded total; history, email and Xero report it.
+- **The rest** is in the refunded total, history, email and Xero.
 - **Undo** puts the slice back whole unless its rest may have gone
   (`restNotUndoable`).
 - **Failing later:** goodwill owes nothing; a counted one is owed again once, by
-  debt on one row, less what others named for that row pay.
+  debt on one row, less what other answered refunds have spare.
 - `lock(1)`, Payment row, then a status-guarded write (`INV-LOCK-001` to
   `INV-LOCK-003`).
 - **Limits:**

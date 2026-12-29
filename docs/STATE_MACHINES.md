@@ -6911,8 +6911,11 @@ PENDING|FAILED -> same (#5535 Stripe canceling an answered refund: the answer is
                        once, on card_refund_failed_later_<refund>, born dead, so
                        nothing sends it. A rest the app sent stays sent. Where an
                        officer named another refund for the same closed row, that
-                       one takes over the mark for what it has left, and only
-                       the difference is raised. Goodwill:
+                       one takes over the mark for what it has left. Then so
+                       does any refund an officer named a debt for that has
+                       cents no other debt needs, open rows too, but not one
+                       PROCESSING. Only the difference is raised, and no row
+                       at $0.00. Goodwill:
                        nothing is raised. While the row still waits for another
                        answer, the row itself owes it and its words say so;
                        INV-PAY-190)

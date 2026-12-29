@@ -10055,7 +10055,9 @@ makes every check it makes for any row. No new advisory key, tier or order
   the first's cents and settles the row, so the rest is sent once.
 - **"Paid another way", "Nothing left owed", "Try the card again"** claim the row on
   the same guard, so one of them and the answer wins. The locked bank close and
-  the list both refuse an answered repayment still waiting for its mark. A bank
+  the list both refuse an answered repayment still waiting for its mark, and a row
+  that what is left of another row's repayment may still fall on
+  (`paidAnotherWayRefusal`, read under those locks). A bank
   close that won first keeps its share: the answer names the original debt even
   when the journal posts from marks on other rows. A balance carried by that
   close or by Undo is marked or closed under the same guard, never re-armed.
@@ -10063,8 +10065,12 @@ makes every check it makes for any row. No new advisory key, tier or order
   left and owes that amount again, or commits first and the answer reads it as not
   counted. Where an officer named another refund for the same closed row, it first
   moves the marks to that one (`handMarksToOthersNamed`), by the answer's own
-  compare-and-set on status, attempts and plan. If that write loses, the whole
-  delivery rolls back and Stripe's retry decides it again.
+  compare-and-set on status, attempts and plan. Before it raises a row, it moves
+  what is left of them to any refund an officer named a debt for that has cents
+  to spare (`handMarksToSpare`), by the same write, and never on a row being sent
+  (`PROCESSING`). If either write loses, the whole
+  delivery rolls back and Stripe's retry decides it again. The journal is posted
+  again after those moves, in the same transaction.
 - **The Undo** puts every slice the answer cut back whole. It is refused once the rest
   was sent or asked for (`restNotUndoable`), which it reads under the locks from the
   row and, where an earlier try may have asked, from a list Stripe gave before them. A
