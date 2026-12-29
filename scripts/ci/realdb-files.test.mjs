@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  dealRealdbShard,
+  dealRealdbShards,
   findRealdbFiles,
   parseRealdbShard,
   readQuarantine,
@@ -11,12 +11,12 @@ import {
   realdbFilesForShard,
   realdbFilesToRun,
 } from "./realdb-files.mjs";
+import { REALDB_OTHER_FILE_SECONDS } from "./realdb-file-seconds.mjs";
 import { CENSUS_TIMEOUT_MS } from "../../src/test/census-timeout.ts";
 
 const script = path.join(import.meta.dirname, "realdb-files.mjs");
 const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
-const shardsOf = (files, total) =>
-  Array.from({ length: total }, (_, i) => dealRealdbShard(files, { index: i + 1, total }));
+const shardsOf = (files, total) => dealRealdbShards(files, total).map((shard) => shard.files);
 
 // #5670: the real-PostgreSQL job runs as a matrix, each shard its share of the
 // list. Every file must run in exactly one shard, whatever the shard count.
@@ -30,13 +30,25 @@ describe("realdb shards (#5670)", () => {
     }
   });
 
-  it("deals the sorted list round-robin, whatever order it was given in", () => {
+  it("deals files with no measured time round-robin by name, whatever order they came in", () => {
     const files = ["e", "a", "d", "b", "c"];
     expect(shardsOf(files, 2)).toEqual([["a", "c", "e"], ["b", "d"]]);
     expect(shardsOf([...files].reverse(), 2)).toEqual(shardsOf(files, 2));
     expect(shardsOf(files, 1)).toEqual([["a", "b", "c", "d", "e"]]);
     // More shards than files: the deal stays complete; the extra shards are empty.
     expect(shardsOf(["b", "a"], 3)).toEqual([["a"], ["b"], []]);
+  });
+
+  it("deals the slow files first, each to the lightest shard, and fills up with the rest (ALP-1321)", () => {
+    const other = REALDB_OTHER_FILE_SECONDS;
+    const seconds = { slow: 6 * other, mid: 4 * other, renamed: 100 * other };
+    // slow goes to shard 1 and mid to shard 2, which then takes a and b; c goes to
+    // shard 1 on the tie, and d to shard 2. "renamed" is a time for a file that is
+    // gone, so it changes nothing.
+    expect(dealRealdbShards(["mid", "d", "c", "slow", "b", "a"], 2, seconds)).toEqual([
+      { files: ["c", "slow"], seconds: 7 * other },
+      { files: ["a", "b", "d", "mid"], seconds: 7 * other },
+    ]);
   });
 
   it("splits the real list into disjoint shares that together are the whole list, for n = 1, 2, 3, 4 and 7", () => {
@@ -47,9 +59,6 @@ describe("realdb shards (#5670)", () => {
       expect(shards.flat().toSorted(), `n = ${total}`).toEqual(files);
       expect(new Set(shards.flat()).size, `n = ${total}: no file in two shards`).toBe(files.length);
       expect(shards.every((share) => share.length > 0), `n = ${total}: no empty shard`).toBe(true);
-      // Round-robin keeps the shares within one file of each other.
-      const sizes = shards.map((share) => share.length);
-      expect(Math.max(...sizes) - Math.min(...sizes), `n = ${total}`).toBeLessThanOrEqual(1);
       // Stable: a second deal is the same.
       expect(Array.from({ length: total }, (_, i) => realdbFilesForShard({ index: i + 1, total })), `n = ${total}`).toEqual(shards);
     }

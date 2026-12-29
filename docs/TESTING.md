@@ -2394,8 +2394,11 @@ shard is a branch-protection context of its own.
 The file list is `scripts/ci/realdb-files.mjs`: every `*.realdb.test.*` file
 under `src/` minus `scripts/ci/realdb-quarantine.txt`, which names a suite that
 cannot run there, with its issue or PR. `--shard <i>/<n>` prints one share:
-the sorted list dealt round-robin, so every file on the list runs in exactly one
-shard. Add a realdb file and it joins a shard with no edit. The shards check out
+the list dealt longest first, each file to the shard with the least time so far,
+so every file on it runs in exactly one shard. `scripts/ci/realdb-file-seconds.mjs`
+times the slow files; every other file counts as one small equal figure
+(ALP-1321). Add a realdb file and it joins a shard with no edit; give it an entry
+there only if it averages 30 seconds or more. The shards check out
 one commit, so a realdb suite may not read this repository's git history: the
 census below fails when one calls git (ALP-1232).
 `race-protocol-ci-job.test.ts` pins the former named and imported files to the
