@@ -241,7 +241,8 @@ Rules and guarantees:
   with a refusal naming the school.
 - **A school's teacher is refreshed, its name is not.** Approving a school
   booking makes that booking's teachers the school's current contact people —
-  replacing the ones it named rather than adding to them — and the contact person
+  replacing the teachers it named rather than adding to them, and keeping anyone
+  an officer chose as the school's contact (ALP-1313) — and the contact person
   on the Xero contact is re-sent whenever that set changes. In practice this
   happens at the school's next approval, since that is what records the teacher
   and then raises the invoice. One gap worth knowing: if a teacher leaves and the
