@@ -191,12 +191,12 @@ async function linkToParent(
   return response.status;
 }
 
-/** The officer unlinks `memberId` from the parent. */
-async function unlinkFromParent(memberId: string) {
+/** The officer unlinks `memberId` from the parent, or from `parentId`. */
+async function unlinkFromParent(memberId: string, parentId = PARENT) {
   const { DELETE } = await import("@/app/api/admin/members/[id]/dependents/[dependentId]/route");
   raceSession.current = OFFICER_SESSION;
-  const url = `http://localhost/api/admin/members/${PARENT}/dependents/${memberId}`;
-  return (await DELETE(new NextRequest(url, { method: "DELETE" }), { params: Promise.resolve({ id: PARENT, dependentId: memberId }) })).status;
+  const url = `http://localhost/api/admin/members/${parentId}/dependents/${memberId}`;
+  return (await DELETE(new NextRequest(url, { method: "DELETE" }), { params: Promise.resolve({ id: parentId, dependentId: memberId }) })).status;
 }
 
 /** The officer deletes the family: the real admin delete. */
@@ -1359,11 +1359,17 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
   describe("an unlink that leaves the child with their other parent, who is leaving the club", () => {
     beforeEach(() => childOnTheParentsEmail(ADULT));
 
-    it.each([
-      { remover: "an approved account deletion", leaves: ADULT },
-      // The cancellation took that link off, so the unlink must not put it back.
-      { remover: "an approved membership cancellation", leaves: null },
-    ])("$remover is first and the unlink waits: both save, and the child is left with $leaves and nobody's email", async ({ remover, leaves }) => {
+    // What the child is left with is what an unlink after the removal gives. The
+    // cancellation and the archive took that link off, so the unlink must not put
+    // it back. A deactivated parent can still be the email contact (#2716).
+    const LEAVING = [
+      { remover: "an approved account deletion", leaves: ADULT, email: null },
+      { remover: "an approved membership cancellation", leaves: null, email: null },
+      { remover: "a bulk deactivation", leaves: ADULT, email: ADULT },
+      { remover: "an approved archive", leaves: null, email: null },
+    ];
+
+    it.each(LEAVING)("$remover is first and the unlink waits: both save, and the child is left with parent $leaves and email from $email", async ({ remover, leaves, email }) => {
       const remove = await prepareRemover(remover);
       const removing = gates.hold("after", ({ text, values }) => text.includes("FOR UPDATE NOWAIT") && values.includes(ADULT));
       const removed = settled(remove());
@@ -1374,21 +1380,60 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
 
       expect(await removed).toBe("saved");
       expect(await unlinked).toBe(200);
-      expect(await childLinks()).toMatchObject({ parentMemberId: leaves, secondaryParentId: null, inheritEmailFromId: null, inheritEmailChoiceId: null });
+      expect(await childLinks()).toMatchObject({ parentMemberId: leaves, secondaryParentId: null, inheritEmailFromId: email, inheritEmailChoiceId: email });
     });
 
-    it("the unlink is first: an approved account deletion is told to try again, and then clears what the unlink left", async () => {
-      const remove = await prepareRemover("an approved account deletion");
+    // Not the cancellation or the archive: each clears its member from the two
+    // parent columns in two statements, which an unlink can still slip between (ALP-1307).
+    it.each(LEAVING.filter(({ leaves }) => leaves))("the unlink is first: $remover waits or is told to try again, and once saved leaves the child with parent $leaves and email from $email", async ({ remover, leaves, email }) => {
+      const remove = await prepareRemover(remover);
       const unlinking = gates.hold("after", writesMember);
       const unlinked = unlinkFromParent(CHILD);
-      await unlinking.reached;
-      expect(String(await settled(remove()))).toContain("HOSTING_COVERAGE_PARTICIPANT_RETRY");
+      const unlinkPid = await unlinking.reached;
+      const removed = settled(remove());
+      await settledOrBlockedBy(prisma, removed, unlinkPid, remover);
       unlinking.release();
 
       expect(await unlinked).toBe(200);
-      expect(await childLinks()).toMatchObject({ parentMemberId: ADULT, secondaryParentId: null, inheritEmailFromId: ADULT });
-      await remove();
-      expect(await childLinks()).toMatchObject({ inheritEmailFromId: null, inheritEmailChoiceId: null });
+      const answer = await removed;
+      if (answer !== "saved") {
+        expect(String(answer)).toContain("HOSTING_COVERAGE_PARTICIPANT_RETRY");
+        await remove();
+      }
+      expect(await childLinks()).toMatchObject({ parentMemberId: leaves, secondaryParentId: null, inheritEmailFromId: email, inheritEmailChoiceId: email });
     });
+  });
+
+  it.each([
+    { first: PARENT, second: ADULT },
+    { first: ADULT, second: PARENT },
+  ])("two officers unlink the child from both parents, $first first: both save, and neither link is put back", async ({ first, second }) => {
+    await childOnTheParentsEmail(ADULT);
+    const unlinking = gates.hold("before", writesMember);
+    const unlinked = unlinkFromParent(CHILD, first);
+    const firstPid = await unlinking.reached;
+    const alsoUnlinked = unlinkFromParent(CHILD, second);
+    await settledOrBlockedBy(prisma, alsoUnlinked, firstPid, "the second unlink");
+    unlinking.release();
+
+    expect(await unlinked).toBe(200);
+    expect(await alsoUnlinked).toBe(200);
+    expect(await childLinks()).toMatchObject({ parentMemberId: null, secondaryParentId: null, inheritEmailFromId: null, inheritEmailChoiceId: null });
+  });
+
+  it("a second parent is linked first: the unlink waits, saves nothing and says to try again, and then leaves the child with them", async () => {
+    await childOnTheParentsEmail();
+    const linking = gates.hold("after", writesMember);
+    const linked = linkToParent(CHILD, { parentId: ADULT, inheritEmail: false, groups: [] });
+    const linkPid = await linking.reached;
+    const unlinked = unlinkFromParent(CHILD);
+    await waitsBehind(linkPid, unlinked);
+    linking.release();
+
+    expect(await linked).toBeLessThan(300);
+    expect(await unlinked).toBe(409);
+    expect(await childLinks()).toMatchObject({ parentMemberId: PARENT, secondaryParentId: ADULT });
+    expect(await unlinkFromParent(CHILD)).toBe(200);
+    expect(await childLinks()).toMatchObject({ parentMemberId: ADULT, secondaryParentId: null });
   });
 });

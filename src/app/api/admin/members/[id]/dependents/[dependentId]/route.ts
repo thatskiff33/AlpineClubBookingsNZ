@@ -9,11 +9,12 @@ import logger from "@/lib/logger";
 import { dependentRouteParamsSchema } from "@/lib/admin-membership-api/members";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { DEPENDENT_UNLINKED_CONNECTION_SHAPE } from "@/lib/connection-shapes/membership-members";
+import { RECORD_CONTENDED_MESSAGE, transactionContendedResponse } from "@/lib/transaction-contended-response";
 
 class UnlinkDependentError extends Error {
   constructor(
     message: string,
-    public readonly status: 404 | 422
+    public readonly status: 404 | 409 | 422
   ) {
     super(message);
   }
@@ -52,7 +53,9 @@ export async function DELETE(
 
       // The write below can name the parent who stays, so their row is held
       // before the dependant's is written, and before anything that decides the
-      // write is read (ALP-1267): they may be on their way out of the club.
+      // write is read (ALP-1267): they may be on their way out of the club. The
+      // dependant's row comes second, so another officer unlinking the other
+      // parent waits, or is waited for, and only the read below decides.
       const links = await tx.member.findUnique({
         where: { id: dependentId },
         select: { parentMemberId: true, secondaryParentId: true },
@@ -60,6 +63,7 @@ export async function DELETE(
       const stayingParentId =
         links?.parentMemberId === parent.id ? links.secondaryParentId : links?.parentMemberId;
       if (stayingParentId) await lockNamedMember(tx, stayingParentId);
+      await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${dependentId} FOR NO KEY UPDATE`;
 
       const dependent = await tx.member.findUnique({
         where: { id: dependentId },
@@ -91,6 +95,17 @@ export async function DELETE(
         throw new UnlinkDependentError(
           "This member is not linked as a dependant of that parent",
           422
+        );
+      }
+      const remainingParent = isPrimaryParent
+        ? dependent.secondaryParent
+        : dependent.parent;
+      // A parent linked since the first read is not held, and taking their row
+      // after the dependant's could be a deadlock.
+      if (remainingParent && remainingParent.id !== stayingParentId) {
+        throw new UnlinkDependentError(
+          "This dependant's parents changed while this was being saved. Nothing was saved, so check them and try again.",
+          409
         );
       }
 
@@ -136,9 +151,6 @@ export async function DELETE(
         dependent.inheritEmailChoiceId ?? dependent.inheritEmailFromId;
       const shouldClearEmailInheritance =
         decisionSourceId !== null && decisionSourceId === unlinkedParentId;
-      const remainingParent = isPrimaryParent
-        ? dependent.secondaryParent
-        : dependent.parent;
       // Re-resolve through the same transitive resolver the link route uses, so
       // a dependant who falls back onto a middle-generation parent with no
       // mailbox of their own lands on that parent's nearest reachable ancestor
@@ -239,6 +251,12 @@ export async function DELETE(
     if (error instanceof UnlinkDependentError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
+
+    const contended = transactionContendedResponse(error, "Dependant unlink lost a write conflict", {
+      message: RECORD_CONTENDED_MESSAGE,
+      context: { parentId, dependentId },
+    });
+    if (contended) return contended;
 
     logger.error({ err: error, parentId, dependentId }, "Failed to unlink dependant");
     return NextResponse.json({ error: "Failed to unlink dependant" }, { status: 500 });

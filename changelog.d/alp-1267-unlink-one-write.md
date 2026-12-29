@@ -5,8 +5,10 @@
   could stop one of the two saves with an error. Both now save. The same is
   fixed for linking a dependant, or approving a child request, with the
   dependant's own email address chosen. An unlink that leaves the dependant with
-  their other parent now also waits if that parent is being cancelled, archived
-  or deleted at that moment, and then works from what was saved: it no longer
-  sends the dependant's email to someone who has just left. If the unlink is
-  first, the other officer can be asked to try again. Nothing to do after
-  upgrading.
+  their other parent now also waits if that parent's cancellation, archive or
+  account deletion is already being saved, and then works from what was saved:
+  it no longer sends the dependant's email to someone who has just left. Up to
+  that point the other officer can be asked to try again instead. When two
+  officers unlink a dependant from both parents at once, neither parent is put
+  back. An unlink that cannot finish because of another save now says so and
+  asks the officer to try again. Nothing to do after upgrading.

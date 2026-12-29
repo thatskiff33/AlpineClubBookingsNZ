@@ -2965,12 +2965,17 @@ Counterpart analysis — no cycles are possible:
     approved removal, and the parent's or the dependant's archive, cancellation
     or account deletion.
   - An unlink can leave the dependant with their other parent. It takes that
-    parent's `Member` row with `lockNamedMember`, `FOR KEY SHARE`, then reads
-    the dependant, then writes them: the named parent before the dependant, as
-    an account deletion takes them. If that parent is leaving the club, the
-    unlink waits and sees it. If the unlink is first, their cancellation,
-    deactivation, account deletion or archive can be refused at its hosting
-    `Member FOR UPDATE NOWAIT`, and the officer tries again.
+    parent's `Member` row with `lockNamedMember`, `FOR KEY SHARE`, then the
+    dependant's `FOR NO KEY UPDATE`, then reads the dependant and writes them:
+    the named parent before the dependant, as an account deletion takes them.
+    If that parent is leaving the club, the unlink waits from the moment their
+    removal holds their row in full, its hosting `Member FOR UPDATE NOWAIT`,
+    and then sees what it saved. Before that moment the unlink holds the row,
+    so the removal can be refused there, and that officer tries again.
+  - Two officers can unlink a dependant from both parents at once. The second
+    waits at the dependant's row, so it does not put back the parent the first
+    took off. An unlink that waited there and then finds a remaining parent it
+    does not hold answers 409 and writes nothing.
   - The delete removes the memberships and clears `billingFamilyGroupId` before
     it deletes the group. The group's own cascade would reach the join requests
     first, and a request approval and a member merge write those last.
@@ -2978,6 +2983,11 @@ Counterpart analysis — no cycles are possible:
     that moves the dependant's email off a parent still writes their row twice.
     It can deadlock with a writer that takes the group row in full, such as the
     archive of the parent the group is billed to.
+  - Also open (ALP-1308), by reading only: an approved child request for a dependant
+    already linked to the requester takes the pair's
+    `MemberParentPartnerExclusion` row and then the dependant's `Member` row. An
+    unlink, archive or cancellation that clears that link takes them the other
+    way round, the pair row by trigger.
   - Removing the membership a group is billed to makes the foreign key write the
     group row in full. An approved cancellation, a bulk deactivation, an
     approved account deletion and an approved archive take members out of every

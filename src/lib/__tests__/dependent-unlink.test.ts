@@ -22,6 +22,7 @@ vi.mock("@/lib/logger", () => ({
 
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
+import { RECORD_CONTENDED_MESSAGE } from "@/lib/transaction-contended-response";
 import { DELETE } from "@/app/api/admin/members/[id]/dependents/[dependentId]/route";
 
 type MockMember = {
@@ -136,6 +137,13 @@ function setupTransaction(members: MockMember[]) {
   return tx;
 }
 
+/** What the one audit row of this unlink says. */
+function auditDetails(tx: ReturnType<typeof setupTransaction>) {
+  expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
+  const [{ data }] = tx.auditLog.create.mock.calls[0] as unknown as [{ data: { details: string } }];
+  return JSON.parse(data.details);
+}
+
 async function unlinkDependent(parentId = "parent-1", dependentId = "child-1") {
   return DELETE(makeRequest(), {
     params: Promise.resolve({ id: parentId, dependentId }),
@@ -174,6 +182,70 @@ describe("DELETE /api/admin/members/[id]/dependents/[dependentId]", () => {
         }),
       })
     );
+    expect(auditDetails(tx)).toEqual({
+      parentMemberId: "parent-1",
+      linkType: "PRIMARY",
+      promotedSecondaryParent: false,
+      clearedEmailInheritance: true,
+      nextEmailSourceId: null,
+    });
+  });
+
+  it("removes a second parent and leaves the first and their email alone", async () => {
+    const tx = setupTransaction([
+      makeParent(),
+      makeParent({ id: "parent-2", email: "parent2@example.com" }),
+      makeDependent({ parentMemberId: "parent-2", secondaryParentId: "parent-1", inheritEmailFromId: "parent-2", inheritEmailChoiceId: "parent-2" }),
+    ]);
+
+    expect((await unlinkDependent()).status).toBe(200);
+    expect(tx.member.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { secondaryParentId: null } })
+    );
+    expect(auditDetails(tx)).toEqual({
+      parentMemberId: "parent-1",
+      linkType: "SECONDARY",
+      promotedSecondaryParent: false,
+      clearedEmailInheritance: false,
+      nextEmailSourceId: "parent-2",
+    });
+  });
+
+  it("writes nothing when the dependant gains another parent while the unlink waits (ALP-1267)", async () => {
+    const tx = setupTransaction([
+      makeParent(),
+      makeParent({ id: "parent-2", email: "parent2@example.com" }),
+      makeDependent({ secondaryParentId: "parent-2" }),
+    ]);
+    const read = tx.member.findUnique.getMockImplementation()!;
+    let reads = 0;
+    tx.member.findUnique.mockImplementation(async (args) => {
+      const member = await read(args);
+      // The first read of the dependant is the one made before their row is held.
+      return member && args.where.id === "child-1" && ++reads === 1
+        ? { ...member, secondaryParentId: null, secondaryParent: null }
+        : member;
+    });
+
+    const res = await unlinkDependent();
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/try again/i);
+    expect(tx.member.update).not.toHaveBeenCalled();
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("asks the officer to try again when the wait for another save runs out (ALP-1267)", async () => {
+    setupTransaction([makeParent(), makeDependent()]);
+    vi.mocked(prisma.$transaction).mockRejectedValueOnce(
+      Object.assign(new Error("Transaction already closed"), { code: "P2028" })
+    );
+
+    const res = await unlinkDependent();
+
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Retry-After")).toBeTruthy();
+    expect((await res.json()).error).toBe(RECORD_CONTENDED_MESSAGE);
   });
 
   it("keeps manual email inheritance when unlinking the parent", async () => {
@@ -291,6 +363,13 @@ describe("DELETE /api/admin/members/[id]/dependents/[dependentId]", () => {
           }),
         })
       );
+      expect(auditDetails(tx)).toEqual({
+        parentMemberId: "parent-1",
+        linkType: "PRIMARY",
+        promotedSecondaryParent: true,
+        clearedEmailInheritance: true,
+        nextEmailSourceId: "parent-2",
+      });
     });
 
     it("clears rather than reaching past a remaining parent with no address", async () => {

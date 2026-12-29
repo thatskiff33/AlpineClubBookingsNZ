@@ -1904,6 +1904,14 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // See docs/CONCURRENCY_AND_LOCKING.md -> "Adding a member who may already be
   // in the group".
   "src/lib/family-group-membership.ts": 6,
+  // ALP-1267: a dependant unlink takes the dependant's own `Member` row FOR NO KEY
+  // UPDATE, after the parent who stays and before the read that decides its one
+  // write, so two unlinks of one dependant take turns. Counterparts are the
+  // link, an approved child request and the removers, which update that row.
+  // Keyed on an immutable cuid; no advisory key. See
+  // docs/CONCURRENCY_AND_LOCKING.md -> "Adding a member who may already be in
+  // the group".
+  "src/app/api/admin/members/[id]/dependents/[dependentId]/route.ts": 1,
   // #4618: `lockMemberFactorRow`, one `SELECT 1 FROM "Member" … FOR UPDATE` on the
   // member whose second factors are written. Taken first by the officer factor
   // reset (route and break-glass command), by every enrolment writer

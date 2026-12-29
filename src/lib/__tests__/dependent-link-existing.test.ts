@@ -208,14 +208,13 @@ function setupTransaction(members: MockMember[]) {
             lastName: member.lastName,
             email: member.email,
             ageTier: member.ageTier,
-            parentMemberId: data.parentMemberId ?? member.parentMemberId,
-            secondaryParentId:
-              data.secondaryParentId ?? member.secondaryParentId,
-            inheritEmailFromId:
-              data.inheritEmailFromId ?? member.inheritEmailFromId,
-            inheritEmailChoiceId:
-              data.inheritEmailChoiceId ?? member.inheritEmailChoiceId,
-            canLogin: data.canLogin ?? member.canLogin,
+            parentMemberId: member.parentMemberId,
+            secondaryParentId: member.secondaryParentId,
+            inheritEmailFromId: member.inheritEmailFromId,
+            inheritEmailChoiceId: member.inheritEmailChoiceId,
+            canLogin: member.canLogin,
+            // Spread, so a column the route clears reads back as null.
+            ...data,
           };
         },
       ),
