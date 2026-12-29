@@ -2000,7 +2000,7 @@ describe("membership subscription billing", () => {
     it("FINDING 1 (a): fail-closed — a live-invoice holder whose OWN basis is unresolvable (NOT_REQUIRED type) keeps the family SUPPRESSED + surfaced", async () => {
       // Regression guard for the fail-open bug: a Life-Member-style parent holds
       // the legacy family invoice but their membership type is NOT_REQUIRED, so
-      // resolveMemberBillingBasis returns null. The pre-fix predicate treated null
+      // billingBasisOf returns null. The pre-fix predicate treated null
       // like a proven PER_MEMBER and LIFTED suppression, minting a duplicate family
       // invoice off fam-a. Fail-closed keeps the family suppressed and surfaces it
       // with holderBasisUnresolvable=true (holder + invoice number still shown).
@@ -3097,7 +3097,7 @@ describe("membership subscription billing", () => {
     // warning telling the admin what was actually going on.
     it("recognizes a holder's bare invoice as the category charge's own difference invoice, warning instead of wrongly suppressing the re-bill", async () => {
       // type-1's own fee must NOT be PER_MEMBER, or the holder's bare invoice
-      // is skipped entirely regardless of the key (see resolveMemberBillingBasis) —
+      // is skipped entirely regardless of the key (see billingBasisOf),
       // same precondition the equivalent type-axis test (previewFamily) sets
       // via its own `annual` fee override.
       mocks.effectiveFee.mockResolvedValue(fee({ id: "fee-family", billingBasis: "PER_FAMILY", prorationRule: "NONE" }));

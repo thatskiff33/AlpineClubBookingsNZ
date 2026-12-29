@@ -73,7 +73,7 @@ const previewBody = {
       ageTierChanged: false,
       linkedGuestBlocked: false,
       linkedGuestBookings: { count: 0 },
-      currentSeasonSubscription: { status: "NO_RECORD", hasInvoice: false },
+      currentSeasonSubscription: { status: "NO_RECORD", hasInvoice: false, alreadyBilled: false },
       newCategory: { id: "cat-couple", name: "Couple" },
     },
   ],
