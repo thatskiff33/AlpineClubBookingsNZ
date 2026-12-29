@@ -1188,7 +1188,8 @@ describe("recordAdditionalCaptureReceipt", () => {
     expect(seam.createXeroPaymentForInvoice).not.toHaveBeenCalled();
     const told = mocks.sendAdminXeroSyncErrorAlert.mock.calls[0]?.[0].errorMessage;
     expect(told).toContain("this payment is for a change in it");
-    expect(told).toContain("None of this payment was recorded, even if part of it would fit an invoice in Xero now");
+    expect(told).toContain("This operation recorded nothing, even if part of the payment would fit an invoice in Xero now");
+    expect(told).not.toContain("Another document already records");
     expect(told).toContain("Once a person has resolved that task, the app sends no invoice for it: retry this operation, and any part that fits is recorded");
   });
 
@@ -1225,6 +1226,18 @@ describe("recordAdditionalCaptureReceipt", () => {
       await run(seam);
       expectRefused("gap-review-task");
       expect(seam.createXeroPaymentForInvoice).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a held payment", true],
+      ["a payment for another change, where nothing fits", false],
+    ])("MUTATION: tells an officer what another writer records of %s, so nobody records it twice by hand", async (_name, gapBillsChange) => {
+      mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ gapBillsChange, alreadyRecordedCents: 2000 }));
+      await run();
+      expectRefused("gap-review-task");
+      expect(mocks.sendAdminXeroSyncErrorAlert.mock.calls[0]?.[0].errorMessage).toContain(
+        "Another document already records $20.00 of this payment in Xero, or is set to, so this is about the other $60.00 only: record no more than $60.00 by hand.",
+      );
     });
 
     it("MUTATION: for another change, asks for no shortfall where another invoice comes first", async () => {

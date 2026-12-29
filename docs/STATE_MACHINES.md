@@ -6280,11 +6280,11 @@ primary booking invoice create saves its link -> worth gap check (#3980,
       wait for the invoice and are recorded once it is in Xero (ALP-1257)
     a card receipt for a change in the shortfall, more than its invoices have
       room for, while the app may still bill the shortfall -> FAILED whole
-      (gap-review-task), so its rest is not lost. For any other change, once a
-      person resolved the task, or where the app never bills it (no change can
-      carry it, or measured on the worth of the day), the part that fits is
-      recorded, by its Retry if it was refused, and an officer is told of the
-      rest
+      (gap-review-task), so its rest is not lost. A receipt for any other
+      change, or naming none, is recorded at once as far as it fits. So is one
+      for a change in the shortfall once a person resolved the task (by its
+      Retry), or where the app never bills the shortfall (no change can carry
+      it, or measured on the worth of the day). An officer is told of the rest
 change's card capture kept, nothing parked on its intent, primary invoice
   linked (#3953, INV-PAY-139), or the primary's link save for every captured
   change its recorded cash does not cover (before its gap check) ->

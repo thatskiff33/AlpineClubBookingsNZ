@@ -57,7 +57,6 @@ import {
 } from "@/lib/xero-primary-invoice-gap-anchors";
 import { SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
 
-
 export type RecorderStore = GapAnchorStore & Pick<Prisma.TransactionClient, "paymentTransaction" | "paymentRecoveryOperation" | "cardRefundDashboardAnswer">;
 
 type SupplementaryOperation = {
@@ -106,9 +105,8 @@ export type CaptureRecorder =
   | {
       kind: "receipt";
       figures: Awaited<ReturnType<typeof readPrimaryInvoiceFeeAtLink>>;
-      /** The primary's gap invoice, whichever change it is anchored on, or null. */
+      /** The primary's gap invoice, whichever change it is anchored on, or null; and whether it bills the capture's change, or would once queued (ALP-1257). */
       gap: Awaited<ReturnType<typeof readPrimaryInvoiceGapBilling>>["gap"];
-      /** ALP-1257: the capture's change is one the gap's invoice bills, or would bill once the app queues it. */
       gapBillsChange: boolean;
       /** Oldest unpaid invoice naming the capture, then the gap, the change's own unpaid invoice, then the primary. No repeats. */
       targets: ReceiptChainTarget[];
@@ -297,10 +295,9 @@ async function readBaseCaptureRecorder(
   };
   if (unpaidNaming.length > 0) for (const row of payingNaming) countPaying(row);
 
-  const gapBilling = figures ? await readPrimaryInvoiceGapBilling(input.bookingId, figures, store) : null;
-  const gap = gapBilling?.gap ?? null;
+  const { gap, anchorIds } = figures ? await readPrimaryInvoiceGapBilling(input.bookingId, figures, store) : { gap: null, anchorIds: [] };
   const modificationId = input.bookingModificationId;
-  const gapBillsChange = isPrimaryInvoiceGapChange(gapBilling, modificationId);
+  const gapBillsChange = isPrimaryInvoiceGapChange({ anchorIds }, modificationId);
   const seen = new Set<string>();
   const targets: ReceiptChainTarget[] = [];
   for (const row of unpaidNaming) {
@@ -526,7 +523,6 @@ export async function readRecordedByPrimaryOrGap(
   if (covered + primaryPartCents >= (capture?.amountCents ?? 0)) return { kind: "gap-invoice", operationId: covering.id, ...sendState };
   return { kind: "part", cents: covered + primaryPartCents, ...sendState };
 }
-
 
 /**
  * #4494 (`INV-ADDPAY-046`, `INV-PAY-139`): whether the credit-release sweep's

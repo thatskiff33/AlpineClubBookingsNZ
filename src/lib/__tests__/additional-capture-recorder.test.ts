@@ -12,11 +12,12 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/xero-primary-invoice-gap-anchors", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/xero-primary-invoice-gap-anchors")>()),
+  ...(await importOriginal<typeof GapAnchors>()),
   readPrimaryInvoiceFeeAtLink: mocks.readPrimaryInvoiceFeeAtLink,
   readPrimaryInvoiceGapBilling: mocks.readPrimaryInvoiceGapBilling,
 }));
 
+import type * as GapAnchors from "@/lib/xero-primary-invoice-gap-anchors";
 import {
   attributeGapCash,
   creditReleaseShareOverlaps,

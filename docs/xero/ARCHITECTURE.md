@@ -5166,9 +5166,10 @@ recorded fee), not its fee alone:
     target) that would leave some over is refused whole, whichever invoice comes
     first: recorded in part it would have ended, and nothing would have recorded
     its rest. It is then split across the invoices in the usual order, the gap's
-    own invoice before the first one. For any other change, once a person has
-    resolved the task, or where the app never bills the shortfall, the part that
-    fits is recorded and an officer is told of the rest. One that stored a
+    own invoice before the first one. A receipt for any other change, or naming
+    none, is recorded at once as far as it fits. So is one for the shortfall's
+    own change once a person has resolved the task (by its Retry), or where the
+    app never bills the shortfall. An officer is told of the rest. One that stored a
     decision, or that an officer marked, stays as it is. Both it and the gap check read which invoice
     is the gap's from one rule (`isGapInvoiceStillBilling`).
   - **By hand:** Resolve first, then bill.
