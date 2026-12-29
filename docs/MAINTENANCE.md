@@ -3827,9 +3827,12 @@ links that the inbound credit-note reconcile wrote before `v0.14.0` on bookings 
 credit was spent on. The reconcile no longer writes them. The repair served only
 the upgrade to `v0.14.0` and has left `main` under the one-off retirement rule
 ([`UPGRADING.md` → Principles](UPGRADING.md#principles), #5425). It remains in the
-`v0.14.0` tag, with its instructions in this file there under "Retire
-account-credit note links written on bookings a credit was applied to (#4712)";
-it was not tested against any later schema.
+`v0.14.0` and `v0.15.0` tags, with its instructions in this file there under
+"Retire account-credit note links written on bookings a credit was applied to
+(#4712)"; it was not tested against any schema after `v0.15.0`. With `--apply` it
+recounts refunded totals by its own release's rules, which predate #5466, so on a
+later version a total can read wrong until that payment's next Xero credit-note
+sync.
 
 ### Count voided bank-transfer refund notes before the follow-up writes (#4162)
 
@@ -4309,9 +4312,12 @@ organiser paid for by card whose refunded figure no Stripe refund backed.
 Reductions made before `v0.14.0` could leave one; `INV-PAY-114` stops new cases.
 It served only the upgrade to `v0.14.0` and has left `main` under the one-off
 retirement rule ([`UPGRADING.md` → Principles](UPGRADING.md#principles), #5425).
-It remains in the `v0.14.0` tag, with its instructions in this file there under
-"Audit organiser-settled children's refunded mirrors (#3653)"; it was not tested
-against any later schema.
+It remains in the `v0.14.0` and `v0.15.0` tags, with its instructions in this
+file there under "Audit organiser-settled children's refunded mirrors (#3653)";
+it was not tested against any schema after `v0.15.0`. Check each
+`joiner-account-credit` row it lists by hand: the tagged copies count a
+cancellation's credit restore written before 8 Jul 2026 as credit given to the
+joiner, which hides a figure nothing backs.
 
 ### Audit mid-stay edits made before the #2743 and #2744 fixes (#5242)
 

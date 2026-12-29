@@ -3091,7 +3091,7 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
 - A cancellation's account-credit note with a stale link from before #4712 on
   a second payment (one it was spent on, not raised for) still counts on both,
   as on main: it is not an edit's note. The one-off that retired such a link
-  served only the upgrade to `v0.14.0` and remains in that tag
+  served only the upgrade to `v0.14.0` and remains in the tags the note names
   ([`MAINTENANCE.md`](../MAINTENANCE.md#retire-account-credit-note-links-written-on-bookings-a-credit-was-applied-to-4712)).
 - **The anchor is decided outside any lock.** The writers that decide a
   bank-transfer recipient B under B's `Payment` row never lock the anchor A;

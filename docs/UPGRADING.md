@@ -4181,9 +4181,11 @@ did not exist in `v0.13.2`, so an install upgrading from it has none of those. I
 The read-only list of joiner payments whose refunded figure is not backed by a
 Stripe refund, `payments:audit-organiser-child-refunds`, has left `main` under
 the one-off retirement rule in [Principles](#principles) (#5425). It remains in
-the `v0.14.0` tag, with its instructions in that tag's `docs/MAINTENANCE.md`
-under "Audit organiser-settled children's refunded mirrors (#3653)"; it was not
-tested against any later schema.
+the `v0.14.0` and `v0.15.0` tags, with its instructions in each tag's
+`docs/MAINTENANCE.md` under "Audit organiser-settled children's refunded mirrors
+(#3653)". Read
+[this version's note](MAINTENANCE.md#audit-organiser-settled-childrens-refunded-mirrors-3653)
+before relying on its list.
 
 ### Settle refund credit notes closed with no payment (#3548)
 
@@ -4199,9 +4201,11 @@ settled this way. See
 The one-off repair that listed the records the old behaviour left behind and
 removed the reviewed ones, `xero:applied-credit-account-note-link-repair`, has
 left `main` under the one-off retirement rule in [Principles](#principles)
-(#5425). It remains in the `v0.14.0` tag, with its instructions in that tag's
-`docs/MAINTENANCE.md` under "Retire account-credit note links written on bookings
-a credit was applied to (#4712)"; it was not tested against any later schema.
+(#5425). It remains in the `v0.14.0` and `v0.15.0` tags, with its instructions in
+each tag's `docs/MAINTENANCE.md` under "Retire account-credit note links written
+on bookings a credit was applied to (#4712)". Read
+[this version's note](MAINTENANCE.md#retire-account-credit-note-links-written-on-bookings-a-credit-was-applied-to-4712)
+before running it.
 
 ### Check guest-acceptance refund retries that gave up before this release (#4101)
 
