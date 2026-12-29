@@ -185,6 +185,16 @@ async function alertOfficer(paymentIntentId: string, operationId: string, messag
   }
 }
 
+/** The gap's invoice as the receipt's worker read it, where its refusal is for want of that invoice. */
+type BesideGap = { primaryInvoiceId: string; gap: { operation: { id: string } | null } | null };
+
+/** ALP-1257: the gap's invoice was queued while the worker was deciding, so the refused receipt waits for it. */
+async function waitsForNewGapInvoice({ bookingId }: { bookingId: string }, operationId: string, besideGap?: BesideGap): Promise<boolean> {
+  if (!besideGap) return false;
+  const { primaryInvoiceId, gap } = besideGap;
+  return refusedReceiptWaitsForNewGapInvoice({ operationId, bookingId, primaryInvoiceId, decidedBeside: gap?.operation?.id ?? null });
+}
+
 async function readInvoice(
   providers: AdditionalCaptureReceiptProviders,
   client: { xero: Awaited<ReturnType<typeof getAuthenticatedXeroClient>>["xero"]; tenantId: string },
@@ -228,7 +238,7 @@ export async function recordAdditionalCaptureReceipt(
   const reference = additionalCapturePaymentReference(paymentIntentId);
   const paymentKey = (invoiceId: string) => additionalCapturePaymentKey(paymentIntentId, invoiceId);
 
-  const closeRefused = async (reason: AdditionalCaptureReceiptRefusal, details: Record<string, unknown> = {}, gapInvoice?: { primaryInvoiceId: string; decidedBeside: string | null }) => { // not `refuse`: the INV-LOCK-005 census follows names
+  const closeRefused = async (reason: AdditionalCaptureReceiptRefusal, details: Record<string, unknown> = {}, besideGap?: BesideGap) => { // not `refuse`: the INV-LOCK-005 census follows names
     const recordedNote = typeof details.recordedNote === "string" && details.recordedNote ? ` ${details.recordedNote}` : "";
     const message = `The card payment for this booking change was not recorded in Xero: ${REFUSAL_TEXT[reason]}.${recordedNote}`;
     logger.error({ operationId, bookingId, paymentIntentId, reason, ...details }, message);
@@ -242,9 +252,7 @@ export async function recordAdditionalCaptureReceipt(
       where: { id: operationId, status: "FAILED", startedAt: params.syncOperation.startedAt },
       data: { lastErrorCode: ADDITIONAL_CAPTURE_RECEIPT_REFUSED_CODE },
     });
-    // ALP-1257: the gap's invoice was queued while this run was deciding, so the receipt waits for it.
-    if (gapInvoice && (await refusedReceiptWaitsForNewGapInvoice({ operationId, bookingId, ...gapInvoice }))) return null;
-    await alertOfficer(paymentIntentId, operationId, message);
+    if (!(await waitsForNewGapInvoice(queued, operationId, besideGap))) await alertOfficer(paymentIntentId, operationId, message);
     return null;
   };
   /** Finished with nothing to send: another writer records it, or it is not this app's to record. */
@@ -428,7 +436,6 @@ export async function recordAdditionalCaptureReceipt(
     if (recorder.kind === "credit-release-sweep") return standDown("SUCCEEDED", `${RECORDED_BY_ANOTHER_WRITER_PREFIX}credit-release-sweep`);
     if (recorder.namingUnreadable) return closeRefused("naming-unreadable");
     const { gap, targets, alreadyRecordedCents, creditReleaseCents = 0 } = recorder;
-    const besideGap = { primaryInvoiceId, decidedBeside: gap?.operation?.id ?? null };
     // Only the part no other writer recorded. #4434: what is left is split
     // across the target invoices, each capped at its own room.
     const capturedCents = transaction.amountCents - alreadyRecordedCents;
@@ -451,7 +458,7 @@ export async function recordAdditionalCaptureReceipt(
       }
       const invoiceId = target.link?.active ? target.link.xeroObjectId : null;
       if (!invoiceId) {
-        if (candidates.length === 0) return closeRefused("gap-invoice-not-in-xero", { supplementaryOperationId: target.operation?.id ?? null }, besideGap);
+        if (candidates.length === 0) return closeRefused("gap-invoice-not-in-xero", { supplementaryOperationId: target.operation?.id ?? null }, { primaryInvoiceId, gap });
         // An invoice billing the capture that is not in Xero: its room cannot be
         // read, so nothing is recorded past it. The rest goes to an officer.
         break;
@@ -459,7 +466,7 @@ export async function recordAdditionalCaptureReceipt(
       if (target.operation) operationByInvoice.set(invoiceId, target.operation);
       candidates.push({ target: target.kind, invoiceId });
     }
-    if (candidates.length === 0) return closeRefused("gap-invoice-not-in-xero", {}, besideGap);
+    if (candidates.length === 0) return closeRefused("gap-invoice-not-in-xero", {}, { primaryInvoiceId, gap });
 
     const client = await providers.getAuthenticatedXeroClient();
     const reads = new Map<string, InvoiceRead>();
@@ -524,7 +531,7 @@ export async function recordAdditionalCaptureReceipt(
         );
       }
       if (recheck.reviewOperationId && legs.length === 0) {
-        return closeRefused("gap-review-task", { reviewOperationId: recheck.reviewOperationId }, besideGap);
+        return closeRefused("gap-review-task", { reviewOperationId: recheck.reviewOperationId }, { primaryInvoiceId, gap });
       }
     }
     if (legs.length === 0) {
