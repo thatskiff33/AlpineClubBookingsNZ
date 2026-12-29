@@ -194,12 +194,14 @@ which nights passed, and the dates and price now.
   accepted still counts, even if it has since ended. The total is never more than
   they accepted. For example, Sam accepted three nights for $150. One night
   passes, then the rate goes up. You approve two nights for $100.
-- **If you changed a promo code while the booking waited**, the member gets
-  whichever is cheaper for the nights and guests left: what the codes took off
-  when they accepted, or what they take off now. With more than one code, they
-  are compared all together. On an older booking that does
-  not record what came off each night, check the new price: it can be higher than
-  you expect, but never above the total they accepted.
+- **If you changed what a promo code takes off while the booking waited**, the
+  member gets whichever is cheaper for the nights and guests left: what the codes
+  took off when they accepted, or what they take off now. With more than one
+  code, they are compared all together.
+- **If you changed who a promo code is for**, it still counts for whoever it was
+  for when they accepted. An older booking may not record that. Check its new
+  price: it can be higher than you expect, but never above the total they
+  accepted.
 - **A promo code used only for a guest who has come off** is given back, so that
   member can use it again.
 - **Credit** used on the booking above the new price goes back to the member.
