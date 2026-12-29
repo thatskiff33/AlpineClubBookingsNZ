@@ -102,6 +102,52 @@ describe("sync-now uses only the existing inbound entry points", () => {
   });
 });
 
+describe("an invoice whose cash Xero gave only in part (ALP-1222)", () => {
+  /** What the reconcile of an invoice answers: whether its cash was read in full, and its number. */
+  const answer = (invoiceNumber: string | null, invoiceCashIncomplete: boolean) => ({ handled: true, invoiceNumber, internetBankingPaymentSync: { invoiceCashIncomplete } });
+  const TOLD = "Xero did not give the payments in full for 1 invoice(s): INV-0042, so the app decided nothing about any further payment. Check each invoice in Xero and the bank statement, or try again later.";
+  const syncs: [string, () => Promise<{ changed: number; message: string }>][] = [
+    ["booking", () => syncBookingFromXeroNow("booking")],
+    ["member", () => syncMemberFromXeroNow("member")],
+  ];
+  beforeEach(() => {
+    h.enabled.mockResolvedValue(true); h.connected.mockResolvedValue(true);
+    h.member.mockResolvedValue({ xeroContactId: CONTACT });
+    h.booking.mockResolvedValue({ memberId: "member", payment: { id: "payment", xeroInvoiceId: "invoice-guid" } });
+    for (const query of [h.bookings, h.payments, h.credits, h.slices, h.subscriptions, h.links, h.allocations, h.refundLinks]) query.mockReset().mockResolvedValue([]);
+    h.contact.mockResolvedValue({ backfilledFields: 0 }); h.invoice.mockReset().mockResolvedValue(answer("INV-0042", true)); h.note.mockReset().mockResolvedValue({ mirrorFailed: false });
+    h.getInvoices.mockResolvedValue({ body: { invoices: [{ invoiceID: "invoice-guid" }] } });
+    h.getCreditNotes.mockResolvedValue({ body: { creditNotes: [] } });
+    h.getInvoice.mockReset().mockImplementation(async (_tenant: string, id: string) => ({ body: { invoices: [{ invoiceID: id }] } }));
+  });
+  it.each(syncs)("MUTATION: the %s sync says so, and never that all is in step", async (_scope, sync) => {
+    expect(await sync()).toMatchObject({ changed: 0, message: TOLD });
+  });
+  it.each(syncs)("MUTATION: the %s sync says nothing of it when the cash was read in full", async (_scope, sync) => {
+    h.invoice.mockResolvedValue(answer("INV-0042", false));
+    expect(await sync()).toMatchObject({ changed: 0, message: "Already in step." });
+  });
+  it.each(syncs)("the %s sync says so beside the changes it made", async (_scope, sync) => {
+    h.payments.mockResolvedValueOnce([{ id: "payment", status: "PENDING" }]).mockResolvedValueOnce([{ id: "payment", status: "SUCCEEDED" }]);
+    expect(await sync()).toMatchObject({ changed: 1, message: `Updated 1 financial record(s) and 0 contact field(s); checked 1 invoice(s) and 0 credit note(s). ${TOLD}` });
+  });
+  it("names only the invoices read in part, by number, and hands an AI app connection no Xero id", async () => {
+    const { projectForConnection } = await import("@/lib/connection-projection");
+    const { XERO_SYNC_NOW_RECORD_CONNECTION_SHAPE } = await import("@/lib/connection-shapes/finance-xero-sync");
+    const answers: Record<string, unknown> = {
+      "part-guid": answer("INV-0042", true), "full-guid": answer("INV-0043", false),
+      "unnumbered-guid": answer(null, true), "blank-guid": answer("", true),
+    };
+    h.links.mockResolvedValue(Object.keys(answers).map((id) => ({ xeroObjectId: id, xeroObjectNumber: null, xeroObjectType: "INVOICE", role: "PRIMARY_INVOICE" })));
+    h.booking.mockResolvedValue({ memberId: "member", payment: { id: "payment" } });
+    h.invoice.mockImplementation(async (id: string) => answers[id]);
+    const shaped = projectForConnection(await syncBookingFromXeroNow("booking"), XERO_SYNC_NOW_RECORD_CONNECTION_SHAPE) as { message: string };
+    expect(shaped.message).toContain("for 3 invoice(s): INV-0042, 2 invoices with no number, so");
+    expect(shaped.message).not.toContain("INV-0043");
+    expect(JSON.stringify(shaped)).not.toContain("-guid");
+  });
+});
+
 describe("missing refund notes (#5233)", () => {
   const refundLink = (role: string, id: string, extra: Record<string, unknown> = {}) => ({
     localModel: "Payment", localId: "payment", xeroObjectType: "CREDIT_NOTE", xeroObjectId: id, xeroObjectNumber: `CN-${id}`, role, active: true, metadata: { total: 25 }, ...extra,
