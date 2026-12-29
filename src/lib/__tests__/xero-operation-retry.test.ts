@@ -135,6 +135,8 @@ vi.mock("@/lib/prisma", () => {
     },
     manualRefundTask: {
       findUnique: mocks.findUniqueManualRefundTask,
+      // ALP-1258: no share of the change was billed on an invoice of its own.
+      findMany: async () => [],
     },
   };
   return { prisma };

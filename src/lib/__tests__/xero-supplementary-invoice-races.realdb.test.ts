@@ -1655,6 +1655,46 @@ function latch() {
           expect(invoicesCents()).toEqual([]);
         });
 
+        it("MUTATION: the $90.00 and a later $120.00 were both refused, and only the $90.00 was marked non-replayable: a Retry of the $120.00 sends nothing (ALP-1258)", async () => {
+          const { bookingId, anchor, row } = await refusedNinety();
+          const larger = await failTheSend((await settleShare(bookingId, anchor, 3_000)).queueOperationId!);
+          expect(await press["Mark non-replayable"](row)).toEqual(MARKED);
+
+          const reason = await refusedRetry(larger);
+
+          expect(reason).toMatch(/an officer marked .*Look in Xero first/i);
+          expect(reason).toContain(`(operation ${row})`);
+          expect(await attemptsOn(anchor)).toHaveLength(2);
+          expect(invoicesCents()).toEqual([]);
+
+          // The way out, whether or not the $90.00 was ever raised: every failed one marked, the rest raised by hand, then each resolved.
+          expect(await press["Mark non-replayable"](larger)).toEqual(MARKED);
+          for (const id of [row, larger]) expect(await press.Resolve(id)).toEqual(MARKED);
+        });
+
+        it("the same with no mark on the $90.00: the Retry of the $120.00 bills it once (ALP-1258)", async () => {
+          const { bookingId, anchor } = await refusedNinety();
+          const larger = await failTheSend((await settleShare(bookingId, anchor, 3_000)).queueOperationId!);
+          expect(await retry(larger)).toMatchObject({ succeeded: 1 });
+          expect(invoicesCents()).toEqual([12_000]);
+        });
+
+        it("MUTATION: the mark on the $90.00 is written but not committed as the $120.00's Retry starts: the Retry waits for it, and sends nothing (ALP-1258)", async () => {
+          const { bookingId, anchor, row } = await refusedNinety();
+          const larger = await failTheSend((await settleShare(bookingId, anchor, 3_000)).queueOperationId!);
+          const commit = holdBeforeCommit();
+          const marking = press["Mark non-replayable"](row);
+          await commit.arrived;
+          const running = refusedRetry(larger);
+          await waitingForAKey(1);
+          commit.open();
+
+          expect(await marking).toEqual(MARKED);
+          expect(await running).toMatch(/an officer marked .*Look in Xero first/i);
+          expect(await attemptsOn(anchor)).toHaveLength(2);
+          expect(invoicesCents()).toEqual([]);
+        });
+
         it("MUTATION: a queued $100.00 beside a marked $90.00 is not raised to $130.00, by the settlement or by the restate before it", async () => {
           const { bookingId, anchor, row } = await refusedNinety();
           await queueInvoice({ bookingId, anchor, cents: 10_000 });

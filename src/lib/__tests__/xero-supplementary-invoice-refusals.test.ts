@@ -86,6 +86,14 @@ describe("a stopped extra invoice, as the officer reads it (ALP-1125, INV-PAY-18
     for (const reason of Object.values(REASONS).map(([, text]) => text)) expect(reason).not.toMatch(/the app cannot send (?:one|its own)|can still be billed at the full total/);
   });
 
+  it("MUTATION: a mark on another amount never reads as money already billed: the officer looks, and bills that part too where nothing was raised (ALP-1258)", () => {
+    const reason = refusals.RETRY_BESIDE_OFFICER_MARKED_REASON(OPERATION_ID);
+    expect(reason).toMatch(/^An officer marked an earlier Xero invoice .* retrying this one could bill it twice\. Look in Xero first for what was billed by hand\. If nothing was raised for that part, it is still to be billed by hand too\. /);
+    expect(reason.endsWith(refusals.RAISE_ONLY_WHAT_IS_MISSING)).toBe(true);
+    // Either mark on the smaller one would now stop the larger one it is being sent to.
+    expect(refusals.RETRY_THE_OTHER_REASON(OPERATION_ID, "larger")).toContain("Do not mark this one first, in either way");
+  });
+
   it("keeps the Retry of a row whose way out is a Retry", () => {
     for (const reason of [refusals.RETRY_THE_OTHER_REASON(OPERATION_ID, "larger"), refusals.CLAIM_ENDED_REASON, refusals.GATE_NOT_PASSED_REASON, refusals.CHANGED_MEANWHILE_REASON]) expect(reason).not.toContain("non-replayable");
     expect(refusals.ALREADY_IN_XERO_REASON).toContain("mark nothing non-replayable for that");
