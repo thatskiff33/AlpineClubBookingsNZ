@@ -157,7 +157,7 @@ describe("bookingReviewNotice", () => {
   });
 
   it.each([
-    ["not_sent", "Booking approved, but the approval email could not be sent. Contact the member, who has not been told how to pay."],
+    ["not_sent", "Booking approved, but the approval email could not be sent. Contact the member. If they still have to pay, tell them how."],
     ["contact_club", "Booking approved, but no payment link could be made. Contact the member to arrange payment."],
   ] as const)("warns about an approval email that left the member without a way to pay: %s", (approvalEmail, message) => {
     expect(bookingReviewNotice({ ...review, approvalEmail })).toEqual({ tone: "warning", message });

@@ -465,7 +465,8 @@ you want both reworded; editing only one leaves the other on its built-in text.
 
 **Booking Review Approved** has a second message beside it,
 **Booking Review Approved Payment Link**. The first goes to a member who can
-sign in, and to anyone who is asked to contact the club. The second goes to
+sign in, and to anyone with no login who gets no payment link: they have nothing
+to pay, should not pay yet, or are asked to contact the club. The second goes to
 someone with no login who still has to pay, and carries their payment link
 (`{{payUrl}}`). In both, `{{approvalNote}}` is the sentence that says what
 happens next for that booking: pay, save a payment method, wait because the

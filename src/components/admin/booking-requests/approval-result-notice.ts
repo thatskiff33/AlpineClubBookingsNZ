@@ -57,7 +57,7 @@ export function bookingReviewNotice(review: {
     };
   }
   if (!suppressed && review.approvalEmail === "not_sent") {
-    return { tone: "warning", message: "Booking approved, but the approval email could not be sent. Contact the member, who has not been told how to pay." };
+    return { tone: "warning", message: "Booking approved, but the approval email could not be sent. Contact the member. If they still have to pay, tell them how." };
   }
   if (review.approvalEmail === "contact_club") {
     return { tone: "warning", message: "Booking approved, but no payment link could be made. Contact the member to arrange payment." };

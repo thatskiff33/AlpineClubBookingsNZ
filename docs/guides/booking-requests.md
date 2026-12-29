@@ -117,8 +117,9 @@ then Save or Cancel.
 
    Two warnings mean the member still needs to hear from you:
 
-   - **The approval email could not be sent.** Contact the member, who has not
-     been told how to pay. Any payment link they had may have stopped working.
+   - **The approval email could not be sent.** Contact the member. If they still
+     have to pay, tell them how: any payment link they had may have stopped
+     working.
    - **No payment link could be made.** The email asked them to contact the club.
      Arrange payment with them. This happens when the check-in day is over, when
      they chose to use account credit that has not been used yet, or when the app
