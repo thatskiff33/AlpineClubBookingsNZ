@@ -1888,8 +1888,7 @@ refunded total it corrects).
 
 ## INV-PAY-139
 
-**Related: `INV-PAY-136`** (gap invoice), **`INV-PAY-104`** (late-success
-release).
+**Related: `INV-PAY-136`, `INV-PAY-104`**.
 
 - **A change's otherwise unrecorded card capture gets one recorder, on its
   billing Xero invoice** (#3953).
@@ -1902,27 +1901,26 @@ release).
 - **No stamp.** A review charge's change is read from its reason
   (`captureChangeId`). One with neither decides under the booking's key, which
   a paying invoice there naming no capture takes first, and refuses beside one.
-- **Once.** Queued per capture under the per-anchor supplementary-invoice lock;
-  never on an internet-banking or cancelled booking, save a kept capture
-  (`INV-PAY-144`).
+- **Once.** Queued per capture under the per-anchor lock; never on an
+  internet-banking or cancelled booking, save a kept capture (`INV-PAY-144`).
 - **Where.** Each dollar once (#4434): unpaid invoices naming it, oldest
   first, then the change's gap, its own unpaid invoice, the primary less
   unallocated credit, each to its room; the rest to an officer, never an
   overpayment. A paying namer's billed cents count as recorded.
 - **Never twice.** One receipt plans per booking at a time, never during a
-  live create, storing its ordered invoice list, pending too,
-  under the change's lock before Xero. A leg adopts only a payment with its
+  live create, storing its ordered invoices, pending too, under the
+  change's lock before Xero. A leg adopts only a payment with its
   reference, cents and no active `CREDIT_RELEASE_PAYMENT` link (#4435),
-  else sends on its own key; a retry sends unlinked legs.
+  else sends on its key; a retry sends unlinked legs.
 - **Refused, never guessed.** Xero unreadable, nothing due, an uncertain
   recorder or changed figures: FAILED `ADDITIONAL_CAPTURE_RECEIPT_REFUSED`,
-  an officer told.
+  an officer told. One lacking only the gap invoice waits once that is
+  queued (ALP-1257).
 - **Refunds and repair.** A Stripe refund names leg 0's invoice. Repair
-  queues a missing receipt and flags unlinked legs; a missing or revived
+  queues missing receipts and flags unlinked legs; a missing or revived
   invoice a receipt records goes unpaid.
-- Pinned by the `additional-capture-xero-receipt`,
-  `additional-capture-recorder` and `xero-booking-repair` unit tests and the
-  `additional-capture-receipt*` realdb suites.
+- Pinned by `additional-capture-xero-receipt`, `additional-capture-recorder`,
+  `xero-booking-repair` and the `additional-capture-receipt*` realdb suites.
 
 ## INV-PAY-183
 

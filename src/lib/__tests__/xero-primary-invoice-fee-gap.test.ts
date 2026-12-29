@@ -976,6 +976,13 @@ describe("the primary invoice's worth gap (#3980)", () => {
       expect(mocks.enqueue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ priceDiffCents: 8_000, changeFeeCents: 0, bookingModificationId: "mod_edit" }), expect.anything());
     });
 
+    it("MUTATION: the gap's own invoice was withdrawn, and another invoice went out for the same change and cents: the gap has none", async () => {
+      const ordinary = gapRow(["mod_edit"], 8_000, { id: "op_ordinary", status: "SUCCEEDED", xeroObjectId: "inv_ordinary" }, { primaryInvoiceGap: undefined });
+      mocks.xeroSyncOperation.findMany.mockResolvedValue([ordinary, gapRow(["mod_edit"], 8_000, { status: "CANCELLED" })]);
+      await expect(run()).resolves.toMatchObject({ queueOperationId: "op_gap", alreadyQueued: false });
+      expect(mocks.enqueue).toHaveBeenCalledOnce();
+    });
+
     it("MUTATION: a person resolved the shortfall's task, so the enqueue queued nothing: that task answers, and none is raised beside it", async () => {
       mocks.enqueue.mockResolvedValue({ queueOperationId: null, outcome: "none", refusedBy: "shortfall-task", shortfallTaskId: "op_first" });
       await expect(run()).resolves.toEqual({ gapCents: 8_000, queueOperationId: null, alreadyQueued: false, cashTakenCents: 0, reviewOperationId: "op_first" });

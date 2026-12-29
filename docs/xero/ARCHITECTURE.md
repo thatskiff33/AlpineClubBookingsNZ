@@ -5137,9 +5137,13 @@ recorded fee), not its fee alone:
   (`xero-primary-invoice-shortfall-sweep.ts`). It puts every booking with an open
   shortfall task, or one the app closed whose invoice is neither on its way nor in
   Xero, through `recheckPrimaryInvoiceWorthGap`; an invoice it queues goes out in
-  the same run. It makes no Xero call and adds no schedule. It passes over
-  cancelled and deleted bookings, an invoice the booking has since replaced, and a
-  task with no stored figures. Where another invoice may bill part of the
+  the same run. It makes no Xero call and adds no schedule. A run asks about at
+  most 25 tasks, those left longest first, so one that cannot be sent yet never
+  keeps a newer one waiting. It passes over cancelled and deleted bookings, an
+  invoice the booking has since replaced, and a task the app can never bill: one
+  with no stored figures, or one no change can carry
+  (`noChangeCarriesShortfall`, stored with the task; an older task lacks it and
+  takes its turn). Where another invoice may bill part of the
   shortfall, the task stays open. The task says whether the app can still send:
   only where the invoice holding it back is withdrawn before it reaches Xero, or ends
   with none there. Voiding one in Xero does not free the shortfall.
@@ -5152,6 +5156,13 @@ recorded fee), not its fee alone:
     closed. If an officer marks it, or its Retry, without giving its number, the
     next run opens the task again. If it was withdrawn, skipped, or ended with no invoice, the next run
     queues it afresh and the task names the new operation.
+  - **A card receipt refused meanwhile** (`gap-review-task`, or
+    `gap-invoice-not-in-xero`) goes back to `PENDING` in the transaction that
+    queues the invoice, and is recorded once that is in Xero
+    (`additional-capture-receipt-requeue.ts`). Left refused, Xero would show the
+    member owing money the club holds. One that stored a decision, or that an
+    officer marked, stays as it is. Both it and the gap check read which invoice
+    is the gap's from one rule (`isGapInvoiceStillBilling`).
   - **By hand:** Resolve first, then bill.
 - **Repaired at the attempted payment.** When the Stripe payment write fails,
   the create ends PARTIAL, and the Xero Operations repair records the payment

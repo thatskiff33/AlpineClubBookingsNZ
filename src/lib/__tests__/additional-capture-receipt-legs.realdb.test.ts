@@ -376,7 +376,8 @@ async function officerRetries(id: string) {
       ["an officer marked non-replayable", () => ({ replayable: false })],
       ["refused for another reason", () => ({ responsePayload: { refused: "nothing-due" } })],
       ["that failed, not refused", () => ({ responsePayload: {} })],
-      ["with a stored decision", (payload: Prisma.JsonObject) => ({ requestPayload: { ...payload, plan: { target: "PRIMARY_INVOICE", invoiceId: PRIMARY, amountCents: CARD_CENTS, date: "2026-06-30" } } })],
+      ["with a stored decision", (payload: Prisma.JsonObject) => ({ requestPayload: { ...payload, plan: { target: "PRIMARY_INVOICE", invoiceId: PRIMARY, amountCents: CARD_CENTS, capturedCents: CARD_CENTS, date: "2026-06-30" } } })],
+      ["whose stored decision cannot be read", (payload: Prisma.JsonObject) => ({ requestPayload: { ...payload, plan: { target: "PRIMARY_INVOICE" } } })],
       ["of another booking", (payload: Prisma.JsonObject) => ({ requestPayload: { ...payload, bookingId: `${BOOKING}-other` } })],
     ] as const)("MUTATION: a receipt %s is left as it is when the shortfall's invoice is queued", async (_which, over) => {
       const told = await toldOfTheShortfall();

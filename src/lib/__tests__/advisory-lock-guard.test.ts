@@ -1603,7 +1603,9 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // (`raiseUnderAnchorKeys`, `xero-primary-invoice-fee-gap.ts`) takes every
   // racing edit's key, sorted, in one short transaction opened holding nothing;
   // the gap's enqueue closes that task under the keys it already holds. No Xero
-  // call inside. No new raw site, no new key.
+  // call inside. No new raw site, no new key. A card receipt refused for want of
+  // the gap's invoice looks for it once more under the same keys, the same way
+  // (`refusedReceiptWaitsForNewGapInvoice`, `additional-capture-receipt-requeue.ts`).
 };
 
 // Every entry here is now a LOCK-ONLY statement (#2289): it selects a constant,

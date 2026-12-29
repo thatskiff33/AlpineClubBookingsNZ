@@ -6274,6 +6274,10 @@ primary booking invoice create saves its link -> worth gap check (#3980,
       number -> open again
       (never on a cancelled or deleted booking);
       withdrawn, skipped or ended with no invoice -> queued afresh
+    each time the app queues that invoice, the booking's card receipts FAILED
+      for want of it (gap-review-task, gap-invoice-not-in-xero), with no stored
+      decision and no officer's mark -> PENDING, in the same transaction; they
+      wait for the invoice and are recorded once it is in Xero (ALP-1257)
 change's card capture kept, nothing parked on its intent, primary invoice
   linked (#3953, INV-PAY-139), or the primary's link save for every captured
   change its recorded cash does not cover (before its gap check) ->

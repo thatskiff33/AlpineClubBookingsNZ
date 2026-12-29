@@ -20,6 +20,10 @@
   invoice. The task stays open while another invoice may bill part of the shortfall,
   and its message says whether the app can still send this one or never will, so
   nobody waits for an invoice that is not coming. A cancelled booking gets none.
+  A run checks at most 25 shortfalls, those left longest first. A card payment for
+  the change that failed because the invoice was missing goes back in the queue once
+  the app sends it, so Xero does not show the member owing what they have paid. If
+  you record such a payment in Xero yourself, resolve its failed operation first.
   Where the app can tell that a card payment no invoice has recorded holds the whole
   shortfall, the task says not to ask the member to pay again, and Xero Operations
   now shows the task's whole message. **Before you upgrade**, resolve every open task

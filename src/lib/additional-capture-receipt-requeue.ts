@@ -45,8 +45,7 @@ export async function returnReceiptsWaitingForGapInvoice(tx: Prisma.TransactionC
   });
   let returned = 0;
   for (const row of refused) {
-    const queued = readAdditionalCaptureReceiptPayload(row.requestPayload);
-    if (!queued || queued.plan) continue;
+    if (readAdditionalCaptureReceiptPayload(row.requestPayload)?.plan) continue;
     const written = await returnOutboxRowToPending({ operationId: row.id, where: REFUSED_RECEIPT, data: UNCLAIMED, request: { keep: true }, store: tx });
     if (written.outcome === "pending") returned += 1;
   }
