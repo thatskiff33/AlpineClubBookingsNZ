@@ -95,8 +95,9 @@ export function releasedStaySentence(
 }
 
 /**
- * #1790 honesty: approve sends only the review-approved email, so suppressing it
- * means no email at all. Reject also triggers the shared cancellation flow,
+ * #1790 honesty: approve sends the review-approved email and, for a waitlist stay
+ * with nothing left to pay, the booking-confirmed one (ALP-1269). Suppressing
+ * withholds both, so it means no email at all. Reject also triggers the shared cancellation flow,
  * whose cancellation notice is deliberately always-notify (#1730,
  * DOMAIN_INVARIANTS), so a suppressed reject only withholds the review-declined
  * explainer: the member is still emailed.

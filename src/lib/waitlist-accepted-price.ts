@@ -14,6 +14,7 @@ import {
   restoreBookingNightAdjustments,
   snapshotBookingNightAdjustments,
 } from "@/lib/night-adjustment-write";
+import { assignedMembersOnlyOwnNights } from "@/lib/promo-guest-scope";
 import { writeNightsLeft, type WaitlistStayLeft } from "@/lib/waitlist-nights-left";
 
 /** What approving a waitlist stay reads: what an edit reads, and who each code was given to. */
@@ -28,6 +29,27 @@ export type WaitlistApprovalBooking = Prisma.BookingGetPayload<{ include: typeof
 
 const WRITER = "the waitlist approval";
 
+type AcceptedRedemption = WaitlistApprovalBooking["promoRedemptions"][number];
+
+/**
+ * Who a code was given to when the stay was accepted, read from what it was used
+ * for. An assigned code reaches only its own members' nights, so today's list
+ * would drop a discount the club has since taken from a member, or add one for a
+ * member who had none. Empty means open to anyone.
+ */
+function assignedAsAccepted({ promoCode, ...redemption }: AcceptedRedemption, guests: WaitlistApprovalBooking["guests"]) {
+  const booker = redemption.memberId;
+  // The booker picked the guests, so only a code given to the booker has any stored.
+  if (!assignedMembersOnlyOwnNights(promoCode)) return booker && redemption.guestTargets.length > 0 ? [{ memberId: booker }] : [];
+  const holders = redemption.allocations.flatMap(({ memberId }) => (memberId ? [{ memberId }] : []));
+  // An open code on an organisation's booking names nobody.
+  if (holders.length === 0) return booker ? promoCode.assignments : [];
+  if (holders.some(({ memberId }) => memberId !== booker)) return holders;
+  // The booker alone: an open code is recorded so, and so is one given to the booker.
+  const open = !guests.some((guest) => guest.memberId === booker) || (redemption.eligibleGuestCount ?? 0) > 1;
+  return open || promoCode.assignments.length === 0 ? [] : holders;
+}
+
 /**
  * The codes the member accepted, judged as accepted: what a code asks before it
  * is TAKEN (still on, its dates, its lodges, who may use it) was answered then.
@@ -37,7 +59,6 @@ const WRITER = "the waitlist approval";
 function acceptedCodes(booking: WaitlistApprovalBooking) {
   return bookingPromoRedemptions(booking).map((redemption) => {
     const { promoCode } = redemption;
-    const holders = [redemption, ...redemption.allocations].flatMap(({ memberId }) => (memberId ? [{ memberId }] : []));
     return {
       ...redemption,
       promoCode: {
@@ -49,8 +70,7 @@ function acceptedCodes(booking: WaitlistApprovalBooking) {
         bookingStartUntil: null,
         membersOnly: false,
         lodges: [],
-        // An empty list means "anyone", so only a list there already is added to.
-        assignments: promoCode.assignments.length > 0 ? [...promoCode.assignments, ...holders] : [],
+        assignments: assignedAsAccepted(redemption, booking.guests),
       },
     };
   });

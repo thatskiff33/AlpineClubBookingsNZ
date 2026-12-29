@@ -1809,8 +1809,8 @@ capacity or double-booking violation.
   `AWAITING_REVIEW`. **Approval never reprices.** It takes passed nights off,
   valued as an edit does (`INV-MOD-028`): sold night prices and accepted codes
   stay, never above the accepted total. Excess credit returns; $0 is booked, or
-  refused without a bed. A shorter stay with an invoice, bank transfer or payment
-  is refused; so is one that finished while waiting.
+  refused without a bed. If the price would fall, an invoice, bank transfer
+  or payment refuses it; a finished stay is refused.
 - `waitlistRequestedCheckIn` keeps the arrival for promo eligibility, set when
   shortening or parking a still-live waitlist stay.
 - **The minimum stay is each club's or lodge's setting** (`INV-CONFIG-001`):
