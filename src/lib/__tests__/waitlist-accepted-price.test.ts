@@ -198,7 +198,8 @@ describe("chargeNightsLeftAtAcceptedPrice", () => {
     ["the booker, on a code whose guests are now picked", { ...held(SAM), nightAdjustments: [spent("g1", SAM)], ownNights: false }, [true, SAM]],
     ["anyone still, when only the booker had something off", { ...held(SAM), nightAdjustments: [spent("g1", SAM)], nowGivenTo: [] }, OPEN],
     ["whom it does now, with nothing recorded", held(SAM), [true, "member-new"]],
-    ["whom it does now, with no member recorded", held(), [true, "member-new"]],
+    ["the booker, given a fixed amount off", { ...held(SAM), nightAdjustments: [spent("g1", SAM, true)] }, [true, SAM]],
+    ["whom it does now, with no member recorded", { ...held(), guests: samStays.slice(1) }, [true, "member-new"]],
   ] as Array<[string, Record<string, unknown> & {
     nowGivenTo?: string[]; ownNights?: boolean; guests?: typeof samStays;
   }, [boolean, ...string[]]]>)("an accepted code reaches %s", async (_, { nowGivenTo = ["member-new"], ownNights = true, guests = samStays, ...redemption }, [own, ...members]) => {
