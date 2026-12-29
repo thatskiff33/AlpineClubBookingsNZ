@@ -89,6 +89,7 @@ let removeRoute: typeof import("@/app/api/bookings/[id]/guests/[guestId]/route")
 let confirmPaymentRoute: typeof import("@/app/api/bookings/[id]/confirm-payment/route");
 let lateJoiner: typeof import("@/lib/group-late-joiner");
 let consent: typeof import("@/lib/member-guest-consent-service");
+let consentList: typeof import("@/lib/member-guest-consent-exceptions");
 let reviewRoute: typeof import("@/app/api/admin/bookings/[id]/review/route");
 let queueRoute: typeof import("@/app/api/admin/booking-reviews/route");
 let role: SuiteEnvironmentRoleDeclaration | undefined;
@@ -371,6 +372,7 @@ async function pendingApprovals(): Promise<string[]> {
     confirmPaymentRoute = await import("@/app/api/bookings/[id]/confirm-payment/route");
     lateJoiner = await import("@/lib/group-late-joiner");
     consent = await import("@/lib/member-guest-consent-service");
+    consentList = await import("@/lib/member-guest-consent-exceptions");
     reviewRoute = await import("@/app/api/admin/bookings/[id]/review/route");
     queueRoute = await import("@/app/api/admin/booking-reviews/route");
     await clean();
@@ -733,13 +735,16 @@ async function pendingApprovals(): Promise<string[]> {
       expect((await pay(booking)).http).toBe(200);
     });
 
-    it("is repaired by an officer's own edit when an older add left no decision to make", async () => {
+    it.each([
+      ["correcting a name", (booking: Seeded): BatchModifyInput => ({ guestUpdates: [{ guestId: booking.guests[0]!.id, firstName: "Yung", lastName: "Guest0" }] })],
+      ["adding a night", (): BatchModifyInput => ({ checkOut: "2026-09-05" })],
+    ])("is repaired by an officer %s when an older add left no decision to make", async (_name, input) => {
       const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING", party: ["YOUTH", "YOUTH"], data: { requiresAdminReview: true } });
       expect((await pay(booking)).http).toBe(409);
       expect(await pendingApprovals()).not.toContain(booking.id);
       await batches.modifyBookingBatch({
         bookingId: booking.id, actor: { id: OFFICER, role: Role.ADMIN }, ipAddress: "127.0.0.1",
-        input: { guestUpdates: [{ guestId: booking.guests[0]!.id, firstName: "Yung", lastName: "Guest0" }] },
+        input: input(booking),
         todayAtClub: clubTime.requireCalendarDate("2026-07-01"), format: CLUB_FORMAT_TEST,
       });
       expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED" });
@@ -793,14 +798,30 @@ async function pendingApprovals(): Promise<string[]> {
       expect(await holdsBeds(booking)).toBe(false);
     });
 
+    it.each(HOLDS)("%s: a same-price edit is refused too when the lodge is full, and parks when it is not", async (_name, hold, stay) => {
+      await setHold(hold);
+      const booking = await seed(stay, { status: "PAYMENT_PENDING", party: ["YOUTH", "YOUTH"] });
+      const others = await taken(4, stay);
+      const before = await read(booking);
+      await expect(correctName(booking)).rejects.toMatchObject({ status: 400, message: NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE });
+      expect(await read(booking)).toEqual(before);
+      await prisma.booking.update({ where: { id: others.id }, data: { status: "CANCELLED" } });
+      await correctName(booking);
+      await expectParked(booking);
+    });
+
     it("hands an invited adult's decline to an officer, who can then take them off", async () => {
       const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING" });
       const invited = await adultStillToAgree(booking);
-      await taken(4);
+      const others = await taken(4);
+      const listed = async () => (await consentList.listMemberGuestConsentExceptions()).find((row) => row.guestId === invited.guestId)?.reason;
       expect(await consent.respondToMemberGuestConsent({
         bookingId: booking.id, guestId: invited.guestId, actorMemberId: invited.memberId, action: "DECLINE", format: CLUB_FORMAT_TEST,
       })).toMatchObject({ outcome: "BLOCKED", status: "DECLINED", message: NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE });
       expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING", requiresAdminReview: false });
+      expect(await listed()).toBe("NO_BEDS_FOR_REVIEW");
+      await prisma.booking.update({ where: { id: others.id }, data: { status: "CANCELLED" } });
+      expect(await listed()).toBe("NO_LONGER_BLOCKED");
       asOfficer();
       expect((await takeOffAdult(booking)).http).toBe(200);
       expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED" });

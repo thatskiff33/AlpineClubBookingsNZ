@@ -754,7 +754,7 @@ export async function removeBookingGuestInTransaction({
   await assertBedsForReviewPark(tx, {
     booking,
     lodgeId: bookingLodgeId,
-    remainingGuests,
+    guests: remainingGuests,
     parkForReview: reviewUpdate.parkForReview,
   });
 

@@ -698,8 +698,8 @@ booking but cannot clear its review: a no-adult park is all-minor and a request
 hold is refused first as quote-priced.
 A flagged PAID/CONFIRMED booking clears its review in place and keeps its
 status. Pin: `awaiting-review-release-one-writer.test.ts`.
-A park takes beds, so a removal parking a booking that holds none needs room
-(`assertBedsForReviewPark`). A guest add never parks: a member whose add trips
+A park takes beds, so parking a booking that holds none needs room, whichever
+edit does it (`assertBedsForReviewPark`). A guest add never parks: a member whose add trips
 the rule is sent to Edit Booking (`resolveGuestAddReviewFields`).
 While the review is open an unpaid booking takes no new payment
 (`openReviewBlocksNewPayment`; unpaid CONFIRMED is outside it, #1100). A card

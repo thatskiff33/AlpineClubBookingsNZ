@@ -7735,9 +7735,10 @@ without account credit: the edit reads the parked booking's credit under the
 locks it already holds and never gives any back, so a card payment open at price
 less credit is not queued for cancelling as stale.
 
-A guest removal that parks a booking holding no beds takes them, so
-`assertBedsForReviewPark` checks the lodge has room under the lodge lock the
-removal already holds. A booking that holds its beds is not asked.
+An edit that parks a booking holding no beds takes them. A guest removal and an
+edit that keeps the price skip the batch edit's own bed check, so
+`assertBedsForReviewPark` checks the lodge has room under the lodge lock each
+already holds. A booking that holds its beds is not asked.
 
 A decline commits `REJECTED` in one transaction and cancels in the next. A card
 capture that lands between them on a parked booking reads `REJECTED` under the

@@ -1,4 +1,6 @@
-import { BookingStatus, type Prisma } from "@prisma/client";
+import { AdminReviewStatus, BookingStatus, type Prisma } from "@prisma/client";
+import { requiresAdultSupervisionReview } from "@/lib/adult-supervision";
+import { hasBedsForReviewPark } from "@/lib/booking-modify-hold";
 import { bookingOwner } from "@/lib/booking-owner";
 import { isQuotePricedBooking } from "@/lib/booking-modify-quote-priced";
 import { hasCapturedPayment } from "@/lib/booking-payment-state";
@@ -109,8 +111,13 @@ export async function loadMemberGuestConsentQueueCounts(
 }
 
 /**
- * What the exception list reports, which is D-15's five reasons PLUS one the
- * removal path itself can never report.
+ * What the exception list reports, which is D-15's five reasons PLUS two the
+ * removal path itself never reports.
+ *
+ * `NO_BEDS_FOR_REVIEW` (ALP-1276, `INV-MOD-013`): taking the guest off would hand
+ * a booking that holds no beds to an officer, which holds them, and the lodge is
+ * full. The removal path reports it as `OTHER`; only the live booking can say
+ * whether the lodge is still full.
  *
  * `NO_LONGER_BLOCKED` exists because this column is re-derived from the live
  * booking (see the module docblock) and the booking moves on. A row refused as
@@ -123,6 +130,7 @@ export async function loadMemberGuestConsentQueueCounts(
  */
 export type LiveConsentExceptionReason =
   | MemberGuestConsentBlockedReason
+  | "NO_BEDS_FOR_REVIEW"
   | "NO_LONGER_BLOCKED";
 
 export interface MemberGuestConsentExceptionRow {
@@ -151,8 +159,8 @@ export interface MemberGuestConsentExceptionRow {
  * LAST_GUEST and QUOTE_PRICED sentences are the mockup's table copy verbatim;
  * BOOKING_STATUS, STAY_NOT_FUTURE and OTHER restate
  * `describeConsentBlockedRemedy`'s wording split into the same why/fix shape;
- * NO_LONGER_BLOCKED is composed in the same voice for the case only the live
- * re-derivation can find (see `LiveConsentExceptionReason`).
+ * NO_BEDS_FOR_REVIEW and NO_LONGER_BLOCKED are composed in the same voice for
+ * the cases only the live re-derivation can find (see `LiveConsentExceptionReason`).
  *
  * Every pair is pinned word for word by the tests, both ways round. Two of
  * these sentences swapped would read perfectly and send an operator to
@@ -184,6 +192,11 @@ export function describeConsentExceptionColumns(params: {
       return {
         why: "This stay has already started, so the place cannot be released.",
         fix: "Check who actually arrived and adjust the booking directly.",
+      };
+    case "NO_BEDS_FOR_REVIEW":
+      return {
+        why: `Without ${guestFirstName} this booking needs an officer's review, which holds its beds, and the lodge is full.`,
+        fix: `Free some beds and then take ${guestFirstName} off, or cancel the booking.`,
       };
     case "OTHER":
       return {
@@ -220,12 +233,15 @@ export function describeConsentExceptionColumns(params: {
  * `booking-guest-removal-exact-credit.test.ts`, has no consent-authority case in
  * it at all — a citation is a claim, and that one was never true.
  *
- * WHEN NO PREDICTABLE BLOCKER APPLIES, `hasSettledPayment` DECIDES, and it is
- * the honest divider rather than a guess. The one refusal the prediction cannot
- * see is the settled-payment election: `removeBookingGuestInTransaction` refuses
+ * WHEN NO PREDICTABLE BLOCKER APPLIES, `hasBedsForReview` is asked next, since
+ * the removal checks beds before it settles money (ALP-1276).
+ *
+ * THEN `hasSettledPayment` DECIDES, and it is the honest divider rather than a
+ * guess. The other refusal the prediction cannot see is the settled-payment
+ * election: `removeBookingGuestInTransaction` refuses
  * when the reduction needs an explicit refund-vs-credit choice, and that
  * refusal is reachable ONLY on a booking with a captured payment — with nothing
- * captured there is nothing to elect. So a row with no predictable blocker AND
+ * captured there is nothing to elect. So a row with no blocker above AND
  * no captured payment is not stuck on anything at all; it is a row the booking
  * has moved past, and telling the operator it "could not be repriced
  * automatically" would be inventing a problem.
@@ -235,13 +251,16 @@ export function classifyLiveConsentExceptionReason(params: {
   bookingCheckIn: Date;
   bookingGuestCount: number;
   isQuotePriced: boolean;
+  /** False when the removal would be refused for want of beds — see above. */
+  hasBedsForReview: boolean;
   /** Whether the booking holds a captured payment — see above. */
   hasSettledPayment: boolean;
   today: Date;
 }): LiveConsentExceptionReason {
-  const { hasSettledPayment, ...prediction } = params;
+  const { hasSettledPayment, hasBedsForReview, ...prediction } = params;
   const blocker = predictConsentDeclineRefusal(prediction);
   if (blocker) return blocker;
+  if (!hasBedsForReview) return "NO_BEDS_FOR_REVIEW";
   return hasSettledPayment ? "OTHER" : "NO_LONGER_BLOCKED";
 }
 
@@ -277,7 +296,24 @@ export async function listMemberGuestConsentExceptions(
           member: { select: { firstName: true, lastName: true } },
           // #3369: the owner may be an Organisation; bookingOwner() reads both.
           organisation: { select: { name: true, email: true } },
-          guests: { select: { id: true } },
+          // Read by `hasBedsForReviewPark`, as the removal itself would.
+          lodgeId: true,
+          originBookingRequest: { select: { id: true } },
+          adminCapacityHoldAt: true,
+          capacityOverriddenAt: true,
+          requiresAdminReview: true,
+          adminReviewStatus: true,
+          guests: {
+            select: {
+              id: true,
+              ageTier: true,
+              memberId: true,
+              consentStatus: true,
+              stayStart: true,
+              stayEnd: true,
+              nights: { select: { stayDate: true } },
+            },
+          },
           // Only to tell a genuine settled-payment refusal from a row the
           // booking has moved past — see classifyLiveConsentExceptionReason.
           payment: {
@@ -295,11 +331,23 @@ export async function listMemberGuestConsentExceptions(
   return Promise.all(
     rows.map(async (row) => {
       const status = row.consentStatus === "DECLINED" ? "DECLINED" : "EXPIRED";
+      const remainingGuests = row.booking.guests.filter((guest) => guest.id !== row.id);
       const reason = classifyLiveConsentExceptionReason({
         bookingStatus: row.booking.status,
         bookingCheckIn: row.booking.checkIn,
         bookingGuestCount: row.booking.guests.length,
         isQuotePriced: await isQuotePricedBooking(db, row.booking.id),
+        hasBedsForReview: await hasBedsForReviewPark(db, {
+          booking: row.booking,
+          lodgeId: row.booking.lodgeId,
+          guests: remainingGuests,
+          // A decided review is kept, so only an open or a new one parks.
+          parkForReview:
+            requiresAdultSupervisionReview(remainingGuests) &&
+            (!row.booking.requiresAdminReview ||
+              row.booking.adminReviewStatus === null ||
+              row.booking.adminReviewStatus === AdminReviewStatus.PENDING),
+        }),
         hasSettledPayment: hasCapturedPayment(row.booking.payment),
         today,
       });

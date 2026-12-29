@@ -84,8 +84,9 @@ for recipients, link replacement and failure history.
    - **Consent needs attention · N** — swaps the table for a per-guest
      exception list: requests that were declined or lapsed but whose guest
      could **not** be removed automatically. Each row states *why it is stuck*
-     (last guest on the booking, quote-priced, the booking's status, or a stay
-     that already started) and *what fixes it* — always the real remedy
+     (last guest on the booking, quote-priced, the booking's status, a stay
+     that already started, or a full lodge with no beds for the review the
+     booking would then need) and *what fixes it* — always the real remedy
      (cancel the booking, add another guest first, re-quote the request),
      never a dead-end. The number is the number of stuck guest rows. A decline
      on a paid booking whose reduction needs a refund-or-credit choice is stuck
