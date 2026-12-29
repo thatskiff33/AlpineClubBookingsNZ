@@ -176,7 +176,7 @@ const REFUSAL_TEXT = {
 } as const;
 /** "gap-review-task" in the words for a task the app sends no invoice for, where nothing fits. The row keeps that reason, so it goes back if the app ever does queue one. */
 const GAP_TASK_APP_SENDS_NOTHING_TEXT =
-  "no invoice in Xero has room for it, and the app sends none for the Xero Operations task on this booking's invoice: a person has resolved that task, or the app never sends one for it. Retrying this operation does not help until an invoice in Xero has room. If an invoice raised by hand should take this payment, mark this operation resolved first, then record the payment on that invoice in Xero";
+  "no invoice the app knows of has room for it, and the app sends none for the Xero Operations task on this booking's invoice: a person has resolved that task, or the app never sends one for it. Retrying this operation does not help until one of those has room. If an invoice raised by hand should take this payment, mark this operation resolved first, then record the payment on that invoice in Xero";
 
 export type AdditionalCaptureReceiptRefusal = keyof typeof REFUSAL_TEXT;
 
