@@ -1,4 +1,4 @@
-import type { AgeTier, SubscriptionStatus } from "@prisma/client";
+import type { AgeTier } from "@prisma/client";
 import {
   buildStructuredAuditLogCreateArgs,
   type StructuredAuditEvent,
@@ -19,6 +19,7 @@ import {
   getSeasonalMembershipChangePreview,
   saveSeasonalMembershipAssignment,
   type BulkSeasonalMembershipXeroReconcile,
+  type SeasonalMembershipChangePreview,
 } from "@/lib/seasonal-membership-assignments";
 import {
   serializeSubscriptionCategorySummary,
@@ -88,13 +89,7 @@ type SeasonalPreviewSlice = {
   resultingAgeTier: AgeTier;
   ageTierChanged: boolean;
   linkedGuestBookings: LinkedGuestBookings;
-  currentSeasonSubscription: {
-    seasonYear: number;
-    status: SubscriptionStatus | "NO_RECORD";
-    hasInvoice: boolean;
-    xeroInvoiceNumber: string | null;
-    paidAt: string | null;
-  };
+  currentSeasonSubscription: SeasonalMembershipChangePreview["currentSeasonSubscription"];
   previewToken: string;
 };
 
@@ -317,10 +312,7 @@ export async function previewBulkSubscriptionCategory(params: {
       ageTierChanges: rows.filter((row) => row.ageTierChanged).length,
       linkedGuestBlocks: rows.filter((row) => row.linkedGuestBlocked).length,
       alreadyBilled: rows.filter(
-        (row) =>
-          row.categoryChanged &&
-          (row.currentSeasonSubscription.status === "PAID" ||
-            row.currentSeasonSubscription.hasInvoice),
+        (row) => row.categoryChanged && row.currentSeasonSubscription.alreadyBilled,
       ).length,
     },
     members: rows,
