@@ -13,7 +13,8 @@
  *    billed without a person.
  *  - UNMATCHED_CASH (ALP-1198, `INV-INT-058`): an invoice an officer named
  *    already held money that is not the booking's card payment by its
- *    reference. The app counted it as part of that payment; a person checks.
+ *    reference. The app counted it as part of that payment, where the booking
+ *    still held card money; a person checks.
  *
  * THE TASK IS A `XeroSyncOperation` ROW, written FAILED and not replayable, so
  * it shows in the Xero Operations panel as an active failure with its message,
@@ -72,11 +73,16 @@ export function primaryInvoiceReviewMessage(
     cancelledBeforeFound?: boolean;
     /** With `cancelledBeforeFound`: the card money the club still holds for the booking, which belongs on that invoice. */
     keptCardCents?: number;
+    /** An UNMATCHED_CASH task's: the booking held no card money to count it as (ALP-1198). */
+    notCountedAsCardMoney?: boolean;
   },
   format: ClubFormat,
 ): string {
   const reference = bookingInvoiceReference(input.bookingId);
   const amount = formatCents(Math.abs(input.gapCents), format);
+  if (input.kind === "UNMATCHED_CASH" && input.notCountedAsCardMoney) {
+    return `Please check a payment on the primary Xero invoice of ${reference}. When the app linked the invoice it already held ${amount} that the app could not match to the booking's card payment by its reference. The app's records show the club holds no card payment for this booking now, so it recorded none on the invoice. If that ${amount} is a card payment typed in by hand and refunded since, make sure Xero shows the refund. If it is separate money, such as a bank transfer, the club still holds it: put the payments right in Xero, and refund the ${amount} or keep it as the member's credit if it is not owed. Then choose Resolve (fixed in Xero).`;
+  }
   if (input.kind === "UNMATCHED_CASH") {
     return `Please check a payment on the primary Xero invoice of ${reference}. When the app linked the invoice it already held ${amount} that the app could not match to the booking's card payment by its reference. The app counted that ${amount} as part of the card payment and recorded only the rest. It may be the same card payment typed in by hand, and then nothing is wrong. If it is separate money, such as a bank transfer, the member paid that ${amount} on top of the card payment: put the payments right in Xero, and refund the ${amount} or keep it as the member's credit if it is not owed. Then choose Resolve (fixed in Xero).`;
   }
@@ -160,6 +166,8 @@ export async function raisePrimaryInvoiceReviewTask(input: {
   anotherInvoiceForChange?: boolean;
   /** An invoice found after its booking was cancelled (ALP-1198). */
   cancelledBeforeFound?: boolean;
+  /** An UNMATCHED_CASH task's: the booking held no card money to count it as (ALP-1198). */
+  notCountedAsCardMoney?: boolean;
   createdByMemberId?: string;
 }, within?: ReviewTaskTransaction): Promise<{ operationId: string; alreadyRaised: boolean }> {
   const db = within?.tx ?? prisma;

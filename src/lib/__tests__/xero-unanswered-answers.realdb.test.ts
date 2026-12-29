@@ -355,6 +355,44 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect(await reviewTasks()).toHaveLength(1);
       await h.nothingWaiting();
     });
+
+    it("MUTATION: a 200 dollar card booking whose named invoice already holds a 100 dollar bank transfer, and whose card payment of the other 100 dollars fails: the Retry records it, and never takes the transfer for it", async () => {
+      const unanswered = await cardBookingUnanswered(20_000);
+      h.fake.payInvoice("bank transfer", h.fake.snapshot().invoices[0]!.invoiceID, 10_000);
+      h.xero.loseNext("createPayment", "never-arrived");
+      await h.resolve(unanswered.id, await h.invoiceNumber());
+      await h.runWorkers();
+      expect(h.paymentCents()).toEqual([10_000]);
+      expect(await row(unanswered.id)).toMatchObject({ status: "PARTIAL" });
+
+      await h.retry(unanswered.id);
+      expect(h.paymentCents()).toEqual([10_000, 10_000]);
+      expect(await row(unanswered.id)).toMatchObject({ status: "SUCCEEDED" });
+      await h.nothingWaiting();
+    });
+
+    it("the same booking where that card payment arrived and only its answer was lost: the Retry finds it and records no third", async () => {
+      const unanswered = await cardBookingUnanswered(20_000);
+      h.fake.payInvoice("bank transfer", h.fake.snapshot().invoices[0]!.invoiceID, 10_000);
+      h.xero.loseNext("createPayment", "made");
+      await h.resolve(unanswered.id, await h.invoiceNumber());
+      await h.runWorkers();
+      await h.retry(unanswered.id);
+      expect(h.paymentCents()).toEqual([10_000, 10_000]);
+      expect(await row(unanswered.id)).toMatchObject({ status: "SUCCEEDED" });
+      await h.nothingWaiting();
+    });
+
+    it("MUTATION: a card booking refunded in full, whose named invoice holds a 40 dollar bank transfer, records no card payment and still asks finance to check the 40 dollars", async () => {
+      const unanswered = await cardBookingUnanswered(10_000);
+      await h.prisma.payment.update({ where: { id: h.PAYMENT }, data: { status: "REFUNDED", refundedAmountCents: 10_000 } });
+      h.fake.payInvoice("bank transfer", h.fake.snapshot().invoices[0]!.invoiceID, 4_000);
+      await h.resolve(unanswered.id, await h.invoiceNumber());
+      await h.runWorkers();
+      expect(h.paymentCents()).toEqual([4_000]);
+      expect(await reviewTasks()).toMatchObject([{ lastErrorCode: "PRIMARY_INVOICE_UNMATCHED_CASH", lastErrorMessage: expect.stringMatching(/already held \$40\.00 .*holds no card payment for this booking now, so it recorded none/) }]);
+      await h.nothingWaiting();
+    });
   });
 
   describe("a booking change's extra invoice", () => {

@@ -1529,7 +1529,7 @@ export async function retryXeroSyncOperation(
               },
               select: { xeroObjectId: true, xeroObjectType: true, role: true, metadata: true },
             }),
-            repair,
+            repair, operation.requestPayload,
           );
           if (recorded) {
             const result = await close(

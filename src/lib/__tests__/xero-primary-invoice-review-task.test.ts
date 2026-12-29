@@ -145,6 +145,13 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
       );
     });
 
+    it("does not say money was counted as a card payment the club no longer holds", () => {
+      // MUTATION: the ordinary words, which say the rest of the card payment was recorded.
+      expect(primaryInvoiceReviewMessage({ kind: "UNMATCHED_CASH", bookingId: "abcdefgh-1", gapCents: 4_000, notCountedAsCardMoney: true }, CLUB_FORMAT_TEST)).toBe(
+        "Please check a payment on the primary Xero invoice of Booking abcdefgh. When the app linked the invoice it already held $40.00 that the app could not match to the booking's card payment by its reference. The app's records show the club holds no card payment for this booking now, so it recorded none on the invoice. If that $40.00 is a card payment typed in by hand and refunded since, make sure Xero shows the refund. If it is separate money, such as a bank transfer, the club still holds it: put the payments right in Xero, and refund the $40.00 or keep it as the member's credit if it is not owed. Then choose Resolve (fixed in Xero).",
+      );
+    });
+
     it("is written with its caller's transaction, in the club format that caller read", async () => {
       // MUTATION: written on the shared client, so it outlives a link that is undone.
       const tx = { xeroSyncOperation: { findFirst: vi.fn(async () => null), create: vi.fn(async () => ({ id: "op_in_tx" })) }, payment: { findUnique: vi.fn(async () => null) } };

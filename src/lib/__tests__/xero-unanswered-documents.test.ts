@@ -38,7 +38,7 @@ import type { Prisma } from "@prisma/client";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import {
   finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, namedInvoiceAtLink, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines,
-  requestPayloadNamingInvoice, type NamedBookingInvoice,
+  requestPayloadNamingInvoice, type CashOnNamedInvoice, type NamedBookingInvoice,
 } from "@/lib/xero-named-invoice";
 import { MARKED_EDITS_AT_BUILD_KEY, PRIMARY_INVOICE_FEE_AT_LINK_KEY } from "@/lib/xero-primary-invoice-fee-at-link";
 import { checkRefundNoteAgainstPayment, type CheckableRefundNote } from "@/lib/xero-refund-note-check";
@@ -124,9 +124,11 @@ describe("the invoice an officer named for a booking", () => {
     const tx = { xeroSyncOperation: m.operation } as unknown as Prisma.TransactionClient;
     const AT_LINK = { xeroInvoiceId: "inv-1", billedChangeFeeCents: 0, billedTotalCents: 20_000, recordedChangeFeeCentsAtLink: 0, primaryInvoiceCashCents: 0 };
     const within = { tx, format: CLUB_FORMAT_TEST };
+    /** A card booking's invoice as Xero has it, with `amountPaid` dollars on it. */
+    const onInvoice = (amountPaid: number, payments: CashOnNamedInvoice["invoice"]["payments"] = []): CashOnNamedInvoice => ({ invoice: { amountPaid, payments }, paidByCard: true, countedAsCardMoney: true, cardPaymentReference: "Stripe pi_1" });
 
     it("raises the cancelled booking's task in the link's own transaction, and that task's failure is the link's", async () => {
-      const saved = await namedInvoiceAtLink(NAMED, BOOKING, { onInvoiceCents: 0, cardPayment: null }, "officer");
+      const saved = await namedInvoiceAtLink(NAMED, BOOKING, onInvoice(0), "officer");
       await saved.raiseTasks(tx, AT_LINK);
       expect(saved).toMatchObject({ stored: {}, foundCancelled: false });
       expect(m.review).not.toHaveBeenCalled();
@@ -139,22 +141,32 @@ describe("the invoice an officer named for a booking", () => {
 
     it("where another run linked it already, the record of that link answers, else the booking", async () => {
       m.operation.findFirst.mockResolvedValue(null);
-      const saved = await namedInvoiceAtLink(NAMED, { ...BOOKING, status: "CANCELLED" }, { onInvoiceCents: 0, cardPayment: null });
+      const saved = await namedInvoiceAtLink(NAMED, { ...BOOKING, status: "CANCELLED" }, onInvoice(0));
       await saved.raiseTasks(tx, null);
       expect(saved.foundCancelled).toBe(true);
     });
 
     it("asks finance to check what is on it beyond the card payment, to the cent, and nothing where the card payment is all of it", async () => {
-      const cardPayment = { amount: 60 };
-      const some = await namedInvoiceAtLink(NAMED, BOOKING, { onInvoiceCents: 10_001, cardPayment }, "officer");
+      const byCard = { paymentID: "p-card", amount: 60, reference: "Stripe pi_1" };
+      const some = await namedInvoiceAtLink(NAMED, BOOKING, onInvoice(100.01, [byCard, { paymentID: "p-bank", amount: 40.01 }]), "officer");
       expect(some.stored).toEqual({ unmatchedCashOnNamedInvoiceCents: 4_001 });
       await some.raiseTasks(tx, AT_LINK);
-      expect(m.review.mock.calls).toEqual([[expect.objectContaining({ kind: "UNMATCHED_CASH", bookingId: "booking_1", xeroInvoiceId: "inv-1", gapCents: 4_001, createdByMemberId: "officer" }), within]]);
+      expect(m.review.mock.calls).toEqual([[expect.objectContaining({ kind: "UNMATCHED_CASH", bookingId: "booking_1", xeroInvoiceId: "inv-1", gapCents: 4_001, notCountedAsCardMoney: false, createdByMemberId: "officer" }), within]]);
       m.review.mockClear();
-      const none = await namedInvoiceAtLink(NAMED, BOOKING, { onInvoiceCents: 6_000, cardPayment });
+      const none = await namedInvoiceAtLink(NAMED, BOOKING, onInvoice(60, [byCard]));
       expect(none.stored).toEqual({});
       await none.raiseTasks(tx, AT_LINK);
       expect(m.review).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: keeps which payments were on it, and asks finance of money there is no card payment to count as", async () => {
+      const bank = [{ paymentID: "p-bank", amount: 40 }];
+      expect((await namedInvoiceAtLink(NAMED, BOOKING, onInvoice(40, bank))).stored).toEqual({ unmatchedCashOnNamedInvoiceCents: 4_000, paymentIdsOnNamedInvoice: ["p-bank"] });
+      const refunded = await namedInvoiceAtLink(NAMED, BOOKING, { ...onInvoice(40, bank), countedAsCardMoney: false });
+      await refunded.raiseTasks(tx, AT_LINK);
+      expect(m.review.mock.calls).toEqual([[expect.objectContaining({ kind: "UNMATCHED_CASH", gapCents: 4_000, notCountedAsCardMoney: true }), within]]);
+      // A booking not paid by card: that money is its own, and Xero's notices take it up.
+      expect((await namedInvoiceAtLink(NAMED, BOOKING, { ...onInvoice(40, bank), paidByCard: false })).stored).toEqual({});
     });
   });
 

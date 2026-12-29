@@ -650,7 +650,7 @@ async function reviewTasks() {
     const { namedInvoiceAtLink } = await import("@/lib/xero-named-invoice");
     const namedByOfficer = await namedInvoiceAtLink(
       { operationId: operation.id, invoiceId: INVOICE_ID, invoiceNumber: "INV-3980", askedCents: PRICE_CENTS, markedModificationIdsAtBuild: [] },
-      { id: BOOKING_ID, status: "CONFIRMED" }, { onInvoiceCents: 4_000, cardPayment: null },
+      { id: BOOKING_ID, status: "CONFIRMED" }, { invoice: { amountPaid: 40 }, paidByCard: true, countedAsCardMoney: true, cardPaymentReference: "Stripe pi_1" },
     );
     const save = gap.persistPrimaryInvoiceLink({
       operationId: operation.id, paymentId: PAYMENT_ID, xeroInvoiceNumber: "INV-3980", billed: gap.primaryInvoiceBilledFee(INVOICE_ID, []),

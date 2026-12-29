@@ -11,7 +11,7 @@
  * needs besides.
  */
 import { BookingStatus, type Prisma } from "@prisma/client";
-import type { Invoice, LineItem, Payment as XeroPayment, XeroClient } from "xero-node";
+import type { Invoice, LineItem, XeroClient } from "xero-node";
 
 import { clubFormatValues } from "@/lib/club-format-server";
 import { getClubFormat } from "@/lib/club-format-settings";
@@ -24,7 +24,8 @@ import { cancelledInvoiceStatus } from "@/lib/xero-cancelled-invoice-status";
 import { asRecord, storedInvoiceRequestLines } from "@/lib/xero-json";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
-import { markedEditsAtBuild, type PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
+import { existingPrimaryInvoiceStripePayment } from "@/lib/xero-primary-invoice-fee-gap";
+import { markedEditsAtBuild, PAYMENTS_BEFORE_LINK_KEY, type PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
 import { readPrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-gap-anchors";
 import { raisePrimaryInvoiceReviewTask, type ReviewTaskTransaction } from "@/lib/xero-primary-invoice-review-task";
 import { sanitizeForJson, upsertXeroObjectLink } from "@/lib/xero-sync";
@@ -132,11 +133,22 @@ async function raiseFoundAfterCancelTask(named: NamedBookingInvoice, bookingId: 
 /** What the link of a named invoice saves beside it, in the link's own transaction. */
 export interface NamedInvoiceAtLink {
   /** Kept on the row's stored request. */
-  stored: { unmatchedCashOnNamedInvoiceCents?: number };
+  stored: { unmatchedCashOnNamedInvoiceCents?: number; [PAYMENTS_BEFORE_LINK_KEY]?: string[] };
   /** Raises the tasks finance needs; `atLink` is null where another run had linked this invoice already. */
   raiseTasks(tx: Prisma.TransactionClient, atLink: PrimaryInvoiceFeeAtLink | null): Promise<void>;
   /** Whether the invoice was found after its booking was cancelled; known once the link is saved. */
   foundCancelled: boolean;
+}
+
+/** The named invoice as Xero has it, and what the app does with a booking's card payment on it. */
+export interface CashOnNamedInvoice {
+  invoice: Pick<Invoice, "amountPaid" | "payments">;
+  /** The booking is paid by card. Xero's own notices take up the money on any other booking's invoice. */
+  paidByCard: boolean;
+  /** The booking still holds card money, so the app counts what is on the invoice as part of it. */
+  countedAsCardMoney: boolean;
+  /** The reference the app gives the booking's card payment. */
+  cardPaymentReference: string;
 }
 
 /**
@@ -152,11 +164,11 @@ export interface NamedInvoiceAtLink {
 export async function namedInvoiceAtLink(
   named: NamedBookingInvoice,
   booking: { id: string; status: string },
-  cash: { onInvoiceCents: number; cardPayment: XeroPayment | null },
+  cash: CashOnNamedInvoice,
   createdByMemberId?: string,
 ): Promise<NamedInvoiceAtLink> {
   const format = await getClubFormat(); // read outside the link's transaction
-  const stored = unmatchedCashOnNamedInvoice(named, cash.onInvoiceCents, cash.cardPayment, booking.id);
+  const stored = unmatchedCashOnNamedInvoice(named, cash, booking.id);
   const saved: NamedInvoiceAtLink = {
     stored,
     foundCancelled: false,
@@ -170,7 +182,8 @@ export async function namedInvoiceAtLink(
           bookingId: booking.id,
           xeroInvoiceId: named.invoiceId,
           gapCents: unmatchedCents,
-          figures: { foundInvoiceOperationId: named.operationId, cashOnInvoiceCents: cash.onInvoiceCents },
+          figures: { foundInvoiceOperationId: named.operationId, cashOnInvoiceCents: providerAmountToCents(cash.invoice.amountPaid) },
+          notCountedAsCardMoney: !cash.countedAsCardMoney,
           createdByMemberId,
         }, { tx, format });
       }
@@ -215,14 +228,20 @@ export async function finishNamedInvoice(
  * payment, by its reference: a bank transfer the member made, or a payment
  * someone typed in. The app counts it as the card money it stands in for, so
  * the invoice is not paid twice, and finance is asked once to check it, since
- * the member may have paid that much more. Its amount is stored on the row in
- * the link's own save, where no later failure or Retry replaces it.
+ * the member may have paid that much more. Where the booking holds no card money
+ * any more there is nothing to count it as, and finance is asked all the same.
+ * What is stored goes on the row in the link's own save, where no later failure
+ * or Retry replaces it: the amount, and which payments were there, so that a
+ * Retry of a failed card payment never takes one of the same amount for it.
  */
-function unmatchedCashOnNamedInvoice(named: NamedBookingInvoice, cashOnInvoiceCents: number, matched: XeroPayment | null, bookingId: string): { unmatchedCashOnNamedInvoiceCents?: number } {
-  const unmatchedCashOnNamedInvoiceCents = cashOnInvoiceCents - (providerAmountToCents(matched?.amount) ?? 0);
+function unmatchedCashOnNamedInvoice(named: NamedBookingInvoice, cash: CashOnNamedInvoice, bookingId: string): NamedInvoiceAtLink["stored"] {
+  if (!cash.paidByCard) return {};
+  const cardPayment = existingPrimaryInvoiceStripePayment(cash.invoice, cash.cardPaymentReference);
+  const unmatchedCashOnNamedInvoiceCents = (providerAmountToCents(cash.invoice.amountPaid) ?? 0) - (providerAmountToCents(cardPayment?.amount) ?? 0);
   if (unmatchedCashOnNamedInvoiceCents <= 0) return {};
-  logger.warn({ bookingId, invoiceId: named.invoiceId, unmatchedCashOnNamedInvoiceCents }, "The invoice an officer named already held money the app could not match to the booking's card payment; it is counted as that payment (ALP-1198)");
-  return { unmatchedCashOnNamedInvoiceCents };
+  logger.warn({ bookingId, invoiceId: named.invoiceId, unmatchedCashOnNamedInvoiceCents, countedAsCardMoney: cash.countedAsCardMoney }, "The invoice an officer named already held money the app could not match to the booking's card payment (ALP-1198)");
+  const paymentIds = cardPayment ? [] : (cash.invoice.payments ?? []).flatMap((payment) => payment.paymentID ?? []);
+  return { unmatchedCashOnNamedInvoiceCents, ...(paymentIds.length > 0 ? { [PAYMENTS_BEFORE_LINK_KEY]: paymentIds } : {}) };
 }
 
 /**

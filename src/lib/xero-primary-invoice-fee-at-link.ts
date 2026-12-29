@@ -11,7 +11,7 @@
  * (`xero-partial-invoice-repair-amount.ts`, #4010). Kept a leaf module so
  * the repair reads the figure without importing the gap check's outbox graph.
  */
-import { asRecord } from "@/lib/xero-json";
+import { asArray, asRecord } from "@/lib/xero-json";
 
 /** What a primary invoice billed, as the gap check needs it. */
 export interface PrimaryInvoiceBilledFee {
@@ -247,4 +247,12 @@ export function capturesRecordedAtLink(
     ...(partial ? { partiallyRecordedCaptureAtLink: partial } : {}),
     paymentIntentIdsRefundedAtBuild: refundedAtBuild,
   };
+}
+
+/** ALP-1198: beside the figures, where an officer named the invoice: the payments Xero already showed on it, where none was the booking's card payment. */
+export const PAYMENTS_BEFORE_LINK_KEY = "paymentIdsOnNamedInvoice";
+
+/** Those payments, from the row's stored request. None of them is the card payment a repair of the row looks for. */
+export function paymentsOnNamedInvoiceBeforeLink(requestPayload: unknown): unknown[] {
+  return asArray(asRecord(requestPayload)?.[PAYMENTS_BEFORE_LINK_KEY]);
 }
