@@ -1098,7 +1098,7 @@ export async function createXeroInvoiceForBooking(
     });
 
     // #3955 review X4, #3980: an edit during this create, or a lost response replayed, can leave the invoice billing other than the booking
-    // was worth at the link. A shortfall goes on a supplementary invoice; an overcharge, or a shortfall no edit anchors, is the treasurer's task.
+    // was worth at the link. A shortfall goes on a supplementary invoice; an overcharge, or a shortfall no edit anchors, is the treasurer's task. A second save keeps the first's figures; with none stored, this run's are measured.
     const worthGap = namedAtLink?.foundCancelled ? NO_GAP : feeAtLink
       ? await queuePrimaryInvoiceWorthGap({
           bookingId,

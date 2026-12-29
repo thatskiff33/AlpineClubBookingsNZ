@@ -99,10 +99,29 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
     await harness.retry(first.id);
     const held = { status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED", lastErrorMessage: expect.stringMatching(/card payment was not recorded.*timed out/) };
     expect(await row()).toMatchObject(held);
-    allocation.mockImplementationOnce(() => { throw new XeroValidationError("Still refused"); });
+    allocation.mockImplementationOnce(() => { throw new XeroValidationError("The document date is before the period lock date"); });
     await harness.retry(first.id);
     expect(await row()).toMatchObject({ ...held, xeroObjectId: first.xeroObjectId, responsePayload: { laterStepError: expect.anything(), unfinishedBookingId: harness.BOOKING } });
+    const stopped = await row();
+    expect(explainXeroFailure({ entityType: "INVOICE", code: stopped.lastErrorCode, message: stopped.lastErrorMessage, documentInXero: true }).nextStep).toMatch(/already in Xero\. What did not finish is a later step/);
     expect(payment).not.toHaveBeenCalled();
+    await harness.retry(first.id);
+    expect(await row()).toMatchObject({ status: "SUCCEEDED" });
+    expect(harness.allocationCents()).toEqual([4_003]);
+    expect(harness.paymentCents()).toEqual([15_997]);
+  });
+
+  it("a repair's own payment Xero never answered is still said to be, when the next Retry stops before it", async () => {
+    const { row, first } = await doubleFailure();
+    harness.xero.loseNext("createPayments", "never-arrived"); // the repair's own call
+    await harness.retry(first.id);
+    expect(harness.xero.allLost()).toBe(true);
+    expect(await row()).toMatchObject({ status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED" });
+    const linkTo = (xeroInvoiceId: string | null) => harness.prisma.payment.update({ where: { id: harness.PAYMENT }, data: { xeroInvoiceId } });
+    await linkTo(null);
+    await harness.retry(first.id);
+    expect(await row()).toMatchObject({ status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED", lastErrorMessage: expect.stringMatching(/card payment was not recorded.*timed out.*no longer links/) });
+    await linkTo(first.xeroObjectId);
     await harness.retry(first.id);
     expect(await row()).toMatchObject({ status: "SUCCEEDED" });
     expect(harness.allocationCents()).toEqual([4_003]);

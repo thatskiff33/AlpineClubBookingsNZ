@@ -415,7 +415,8 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
   const row: ExtraInvoice = { extraInvoice, nothingOfItInXero };
   /** ALP-1154: whatever failed this time, an earlier send may have raised the invoice, and the steps for that are added once. */
   const done = (template: Template): XeroFailureExplanation => {
-    if ((invoiceInXero || input.documentInXero) && (template.kind === "TIMED_OUT" || template.kind === "LOST_TRACK")) {
+    // ALP-1300: by its code too, since a later refusal's wording can sit beside the time-out's in one message.
+    if ((invoiceInXero || input.documentInXero) && (template.kind === "TIMED_OUT" || template.kind === "LOST_TRACK" || code === XERO_WRITE_UNANSWERED_ERROR_CODE)) {
       return { ...template, nextStep: invoiceInXero ? ONLY_THE_PAYMENT_IS_LEFT : onlyALaterStepIsLeft(noun), technicalDetail };
     }
     const steps = code === XERO_WRITE_UNANSWERED_ERROR_CODE && !extraInvoice && input.unansweredRow && unansweredCreateSteps(input.unansweredRow);

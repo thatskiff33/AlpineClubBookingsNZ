@@ -1503,7 +1503,7 @@ export async function retryXeroSyncOperation(
         async (claim) => {
           const repair = partialInvoiceRepair;
           // ALP-1300: the steps that failed beside the payment go first; a throw leaves the row PARTIAL, nothing paid.
-          await resumeUnfinishedCardInvoice(operation, claim, repair.invoiceId, (unfinishedBookingId) =>
+          await resumeUnfinishedCardInvoice(operation, claim, (unfinishedBookingId) =>
             xero.createXeroInvoiceForBooking(unfinishedBookingId, { syncOperation: claim, createdByMemberId, resumeBeforePaymentRepair: repair.invoiceId }));
           // ALP-1119: a retry's own row holds no queued request; what the invoice pays for is on the row that was queued.
           const queued = await findSupplementaryRetrySource(operation);
