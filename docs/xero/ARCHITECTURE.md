@@ -2531,9 +2531,10 @@ whenever that cash is this payment's alone (#3979, `INV-PAY-125`). A PAID event 
 credit-note allocation — the app's own invoice-clearing notes do exactly that
 on every unpaid-IB cancellation — settles nothing (#1435): identifiers are
 stamped for linkage only, admins are alerted if the booking is still live,
-and a payload carrying neither cash field fails the event into the
-FAILED-retry sweep rather than settling blind. Both credit-minting arms —
-cash landing on an already-cancelled booking's stale invoice, and the
+and a payload with no readable cash field fails the event into the
+FAILED-retry sweep rather than settling blind (`INV-PAY-026`). An overpayment or
+prepayment it lists, unless known to be $0, is read as part of the cash instead.
+Both credit-minting arms — cash landing on an already-cancelled booking's stale invoice, and the
 late-capacity-failure cancel — mint member credit sized by the invoice's
 quantified cash, clamped to the receipt's figure (#1357/#1459, which since
 #3979 is that cash itself whenever it was recorded) and, across all payments

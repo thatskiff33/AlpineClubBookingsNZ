@@ -315,7 +315,7 @@ export async function readHoldPaymentEvidence(hold: {
       reason:
         failures.length > 0
           ? describeReadFailure(failures[0])
-          : "Xero returned the invoice without its payment fields.",
+          : "Xero returned the invoice without payment fields that can be read.",
       notFound,
     };
   }
