@@ -1201,10 +1201,9 @@ async function applyClubSettings(
         result.unchanged += 1;
         continue;
       }
-      // One `INSERT ... ON CONFLICT DO NOTHING`, never an `upsert` with an
-      // empty `update`: Prisma runs that as a read and then a separate insert,
-      // so an admin's first save of these settings at the same moment undid the
-      // whole import (P2002).
+      // Never an `upsert`, which an admin's first save of these settings at the
+      // same moment failed, undoing the whole import: the locking guide's
+      // "Adding a row two requests can add" (ALP-1299).
       const { count } = await delegate.createMany({
         data: [{ id: "default", ...data }],
         skipDuplicates: true,

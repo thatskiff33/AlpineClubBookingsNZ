@@ -253,11 +253,10 @@ function snapshotOverlapsRange(
 }
 
 /**
- * Adds the default categories that are missing. One `INSERT ... ON CONFLICT DO
- * NOTHING`, never an `upsert` with an empty `update`: Prisma runs that as a read
- * and then a separate insert, so a second request at the same moment failed on
- * the unique key (P2002). The read first is not the guard: that insert waits for
- * an open save of a category it names, and every page view comes through here.
+ * Adds the default categories that are missing. Never an `upsert`: the locking
+ * guide's "Adding a row two requests can add" (ALP-1299). The read first is not
+ * the guard: the insert waits for an open save of a category it names, and
+ * every page view comes through here.
  */
 async function ensureDefaultFinanceReportCategories(
   db: Prisma.TransactionClient | typeof prisma = prisma

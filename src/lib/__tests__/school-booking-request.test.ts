@@ -94,7 +94,7 @@ vi.mock("@/lib/prisma", () => ({
           name: args.data.name,
         })),
     },
-    organisationContact: { createMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
+    organisationContact: { findUnique: vi.fn(async () => null), createMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
     payment: { create: vi.fn() },
     // #2263: stubbed so "no PaymentLink is created" is a REAL assertion. Left
     // off the mock it was vacuous — `expect(prisma.paymentLink).toBeUndefined()`

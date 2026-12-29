@@ -1,5 +1,6 @@
 /** The error a member merge refuses with, and the 409s its engine (`member-merge.ts`) raises from more than one place or by reading an error. */
-import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
+import logger from "@/lib/logger";
+import { describeUniqueConstraintTarget, isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 
 export class MemberMergeError extends Error {
   constructor(
@@ -40,10 +41,17 @@ export function partnerShareLodgeDrift(lodgeIds: readonly string[]): MemberMerge
  * the move broke the unique key. A refusal, never a second try: the preview
  * counted the collisions, and trying again would drop a row the admin was not
  * shown.
+ *
+ * The database's own error is logged. A unique key no resolver knows about would
+ * refuse the same two members every time, and only that error names the key.
  */
 export function lateKeyCollisionRefusal(error: unknown): MemberMergeError | null {
   if (!isPrismaUniqueConstraintError(error)) return null;
   const model = (error as { meta?: { modelName?: unknown } }).meta?.modelName;
+  logger.error(
+    { err: error, model, constraint: describeUniqueConstraintTarget(error) },
+    "Member merge refused: moving the duplicate's rows broke a unique key",
+  );
   return new MemberMergeError(
     "The surviving member's records changed while the merge was running. Nothing was saved. Re-run the preview and try again.",
     409,

@@ -49,6 +49,7 @@ import { readApprovalHoldOverlaps } from "@/lib/approval-hold-overlaps";
 import { readApprovalPaymentModules } from "@/lib/approval-payment-modules";
 import type { ManualInvoiceReason } from "@/lib/manual-invoice-reason";
 import {
+  addSchoolContactOnce,
   resolveOrCreateSchoolOrganisation,
   schoolXeroContactName,
   type ResolvedSchoolOrganisation,
@@ -1569,21 +1570,8 @@ export async function approveSchoolBookingRequest(input: {
       // stage that statement was expressed by making them the booking's owner,
       // which is the school-as-person model. It is kept as what it actually is:
       // a contact OF the organisation, unless they are already on the school's
-      // list from an earlier approval, whose row this leaves as it is. One
-      // `INSERT ... ON CONFLICT DO NOTHING`, never an `upsert` with an empty
-      // `update`: Prisma runs that as a read and then a separate insert, so a
-      // member merge that put them on the list in between undid the whole
-      // approval (P2002, ALP-1299). Merge does not take the lock(1) held here.
-      if (schoolMember.id) {
-        await tx.organisationContact.createMany({
-          data: [{
-            organisationId: organisation.id,
-            memberId: schoolMember.id,
-            role: OrganisationContactRole.CONTACT,
-          }],
-          skipDuplicates: true,
-        });
-      }
+      // list from an earlier approval, whose row this leaves as it is.
+      if (schoolMember.id) await addSchoolContactOnce(tx, { organisationId: organisation.id, memberId: schoolMember.id });
 
       const teacherAssignments: Array<{
         memberId: string;

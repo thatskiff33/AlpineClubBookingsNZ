@@ -13,11 +13,7 @@ export function isXeroWebhookSilent({ connected, lastReceivedAt, connectedAt, ho
   return since !== null && now.getTime() - since.getTime() > hours * 60 * 60 * 1000;
 }
 
-/**
- * One `INSERT ... ON CONFLICT DO NOTHING`, never an `upsert` with an empty
- * `update`: Prisma runs that as a read and then a separate insert, so a second
- * request at the same moment failed on the primary key (P2002).
- */
+/** Never an `upsert`: the locking guide's "Adding a row two requests can add" (ALP-1299). */
 async function addMissingXeroInboundSettings() {
   await prisma.xeroInboundSettings.createMany({ data: [{ id: "default" }], skipDuplicates: true });
 }

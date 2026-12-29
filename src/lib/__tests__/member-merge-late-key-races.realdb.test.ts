@@ -12,12 +12,17 @@
  * school's contact list. The approval's empty-update `upsert` is a read and then
  * a separate insert in Prisma, so the whole approval was undone (P2002).
  *
+ * The third is that request approved for the duplicate instead, who is already
+ * on the list. An insert without a read first would wait for the merge and then
+ * fail, because the merge deletes the member it names.
+ *
  * Owns and cleans its `race-1299-` rows on the guarded, disposable loopback
  * PostgreSQL (#1881).
  */
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import logger from "@/lib/logger";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 import { createRaceMember, previewMerge } from "./support/member-merge-race";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -70,6 +75,25 @@ let approve: typeof import("@/lib/school-booking-request")["approveSchoolBooking
     where: { noticeId: NOTICE }, select: { memberId: true, readAt: true }, orderBy: { memberId: "asc" },
   });
 
+  /** A school request ready to approve, at a school whose contact list holds only `listed`. */
+  async function requestForSchoolListing(listed: string) {
+    const contact = { role: "SCHOOL", canLogin: false };
+    await createRaceMember(prisma, MASTER, contact);
+    await createRaceMember(prisma, LOSER, contact);
+    await prisma.lodge.create({ data: { id: LODGE, name: LODGE, slug: LODGE } });
+    await prisma.lodgeSettings.create({ data: { id: LODGE, lodgeId: LODGE, capacity: 20 } });
+    await prisma.organisation.create({ data: { id: SCHOOL, name: SCHOOL, contacts: { create: { memberId: listed } } } });
+    await prisma.bookingRequest.create({
+      data: {
+        id: REQUEST, lodgeId: LODGE, type: "SCHOOL", status: "VERIFIED", schoolName: SCHOOL, priceCents: 600,
+        contactFirstName: "Ann", contactLastName: "Teacher", contactEmail: `${PREFIX}teacher@example.invalid`,
+        checkIn: new Date("2026-08-01T00:00:00.000Z"), checkOut: new Date("2026-08-02T00:00:00.000Z"),
+        guests: [{ firstName: "Ann", lastName: "Teacher", ageTier: "ADULT" }],
+        teachers: [{ firstName: "Ann", lastName: "Teacher", email: null }],
+      },
+    });
+  }
+
   beforeAll(async () => {
     assertSafeRaceDbUrl(RACE_DB_URL, "Member merge late key race");
     process.env.DATABASE_URL = RACE_DB_URL;
@@ -84,7 +108,10 @@ let approve: typeof import("@/lib/school-booking-request")["approveSchoolBooking
     gates = gateStatements();
   });
 
-  afterEach(() => gates.restore());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    gates.restore();
+  });
 
   afterAll(async () => {
     if (prisma) await deleteFixtures();
@@ -99,14 +126,20 @@ let approve: typeof import("@/lib/school-booking-request")["approveSchoolBooking
     });
     const merge = await previewMerge(MASTER, LOSER, ADMIN);
     const moving = gates.hold("before", ({ text }) => text.startsWith("UPDATE") && text.includes('"NoticeReadReceipt"'));
+    const logged = vi.spyOn(logger, "error");
     const merging = merge().catch((error: unknown) => error);
-    await moving.reached;
+    await Promise.race([moving.reached, merging.then((r) => { throw new Error(`the merge never moved the receipt: ${String(r)}`); })]);
     await ensureNoticeReceipt({ noticeId: NOTICE, memberId: MASTER, readAt: LATER });
     moving.release();
 
     expect(await merging).toMatchObject({
       statusCode: 409, code: "merge_drift_in_transaction", details: { driftFields: ["NoticeReadReceipt"] },
     });
+    // The refusal says "try again"; only the log names the key, for a clash that trying again would not clear.
+    expect(logged).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.objectContaining({ code: "P2002" }), constraint: expect.stringContaining("noticeid") }),
+      expect.any(String),
+    );
     expect(await receipts()).toEqual([{ memberId: MASTER, readAt: LATER }, { memberId: LOSER, readAt: FIRST }]);
     expect(await prisma.member.count({ where: { id: LOSER } })).toBe(1);
 
@@ -115,21 +148,7 @@ let approve: typeof import("@/lib/school-booking-request")["approveSchoolBooking
   });
 
   it("a school request approved for the kept member while the merge gives them the duplicate's place on that school's list: both are saved", async () => {
-    const contact = { role: "SCHOOL", canLogin: false };
-    await createRaceMember(prisma, MASTER, contact);
-    await createRaceMember(prisma, LOSER, contact);
-    await prisma.lodge.create({ data: { id: LODGE, name: LODGE, slug: LODGE } });
-    await prisma.lodgeSettings.create({ data: { id: LODGE, lodgeId: LODGE, capacity: 20 } });
-    await prisma.organisation.create({ data: { id: SCHOOL, name: SCHOOL, contacts: { create: { memberId: LOSER } } } });
-    await prisma.bookingRequest.create({
-      data: {
-        id: REQUEST, lodgeId: LODGE, type: "SCHOOL", status: "VERIFIED", schoolName: SCHOOL, priceCents: 600,
-        contactFirstName: "Ann", contactLastName: "Teacher", contactEmail: `${PREFIX}teacher@example.invalid`,
-        checkIn: new Date("2026-08-01T00:00:00.000Z"), checkOut: new Date("2026-08-02T00:00:00.000Z"),
-        guests: [{ firstName: "Ann", lastName: "Teacher", ageTier: "ADULT" }],
-        teachers: [{ firstName: "Ann", lastName: "Teacher", email: null }],
-      },
-    });
+    await requestForSchoolListing(LOSER);
     const merge = await previewMerge(MASTER, LOSER, ADMIN);
     const adding = gates.hold("before", ({ text }) => text.startsWith("INSERT") && text.includes('"OrganisationContact"'));
     const approving = approve({ requestId: REQUEST, adminMemberId: ADMIN, ownerContactMemberId: MASTER });
@@ -142,5 +161,19 @@ let approve: typeof import("@/lib/school-booking-request")["approveSchoolBooking
       .toEqual({ status: "CONFIRMED", organisationId: SCHOOL });
     expect(await prisma.organisationContact.findMany({ where: { organisationId: SCHOOL, role: "CONTACT" }, select: { memberId: true } }))
       .toEqual([{ memberId: MASTER }]);
+  });
+
+  it("a school request approved for the duplicate while a merge moves their place on that school's list: the approval does not wait", async () => {
+    await requestForSchoolListing(LOSER);
+    const merge = await previewMerge(MASTER, LOSER, ADMIN);
+    const moved = gates.hold("after", ({ text }) => text.startsWith("UPDATE") && text.includes('"OrganisationContact"'));
+    const merging = merge().catch((error: unknown) => error);
+    await Promise.race([moved.reached, merging.then((r) => { throw new Error(`the merge never moved the contact: ${String(r)}`); })]);
+
+    const approving = approve({ requestId: REQUEST, adminMemberId: ADMIN, ownerContactMemberId: LOSER });
+    const first = await Promise.race([approving, new Promise((resolve) => setTimeout(resolve, 5_000, "still waiting"))]);
+    moved.release();
+    await Promise.allSettled([merging, approving]);
+    expect(first).toMatchObject({ bookingId: expect.any(String) });
   });
 });
