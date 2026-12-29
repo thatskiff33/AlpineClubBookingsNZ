@@ -1,5 +1,6 @@
 import { BookingStatus, type Prisma } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
+import { usesActiveBookingEditLifecycle } from "@/lib/booking-edit-policy";
 import { isQuotePricedBooking } from "@/lib/booking-modify-quote-priced";
 import { hasCapturedPayment } from "@/lib/booking-payment-state";
 import { checkCapacityForGuestRanges } from "@/lib/capacity";
@@ -115,7 +116,8 @@ export async function loadMemberGuestConsentQueueCounts(
  *
  * `AWAITING_REVIEW` and `LODGE_FULL` (ALP-1276): Edit Booking, the officer's
  * only screen for taking the guest off, refuses a booking parked for review, and
- * any change the lodge has no room for. A decline itself is refused for beds
+ * any change to an active booking the lodge has no room for (a waitlisted one is
+ * not asked). A decline itself is refused for beds
  * only when it would park the booking (`INV-MOD-013`), stored as `OTHER`.
  *
  * `NO_LONGER_BLOCKED` exists because this column is re-derived from the live
@@ -337,7 +339,9 @@ export async function listMemberGuestConsentExceptions(
         bookingGuestCount: row.booking.guests.length,
         isQuotePriced: await isQuotePricedBooking(db, row.booking.id),
         lodgeHasRoom:
-          // A stay already begun is STAY_NOT_FUTURE whatever the answer.
+          // Edit Booking asks an active booking only: a waitlisted one skips the
+          // bed check. A stay already begun is STAY_NOT_FUTURE whatever the answer.
+          !usesActiveBookingEditLifecycle(row.booking.status) ||
           row.booking.checkIn < today ||
           (
             await checkCapacityForGuestRanges(

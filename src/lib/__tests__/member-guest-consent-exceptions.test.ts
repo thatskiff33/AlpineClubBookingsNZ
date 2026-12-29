@@ -395,6 +395,11 @@ describe("listMemberGuestConsentExceptions", () => {
       expect(checkCapacityForGuestRanges).toHaveBeenCalledWith("lodge-1", CHECK_IN, CHECK_OUT, [{ id: "bg-2" }], "bk-1", expect.anything());
     });
 
+    it.each(["WAITLISTED", "WAITLIST_OFFERED"])("says nothing blocks a %s booking in a full lodge, which Edit Booking does not ask for beds", async (status) => {
+      expect(await reasonFor({ status })).toBe("NO_LONGER_BLOCKED");
+      expect(checkCapacityForGuestRanges).not.toHaveBeenCalled();
+    });
+
     it("says nothing blocks it once there is room", async () => {
       expect(await reasonFor({}, true)).toBe("NO_LONGER_BLOCKED");
     });
