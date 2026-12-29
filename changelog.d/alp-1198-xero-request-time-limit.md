@@ -22,9 +22,10 @@
   up any payment already on it, so a paid booking is not released as unpaid. For
   a booking change's extra invoice, the officer gives its number or says the
   change was billed another way.
-- **An invoice that names another booking is refused** when an officer gives its
-  number. The app reads the reference on the invoice in Xero, so one member's two
-  bookings for the same amount cannot be mixed up. An invoice with no reference,
+- **An invoice that names another booking, an entrance fee or a subscription is
+  refused** when an officer gives its number. The app reads the reference on the
+  invoice in Xero, so one member's two invoices for the same amount cannot be
+  mixed up. An invoice with no reference,
   or with a person's own words, is still taken.
 - **Finance is told when a found invoice needs a look.** A task in Xero
   operations appears where the booking was cancelled before the invoice was

@@ -1588,10 +1588,10 @@ Pinned by `bounce-mailbox-job.test.ts`, `bounce-mailbox-config.test.ts`,
 
 Every Xero accounting request ends at a time limit. A write ended so may have
 been made, and Xero forgets its key in 6 minutes. So the app never raises it
-again by itself, and either answer in Xero ends with one document.
+again itself, and either answer in Xero ends with one document.
 
 - **Unanswered is never a refusal.** The operation fails under
-  `XERO_WRITE_UNANSWERED`. A read ended so carries no code.
+  `XERO_WRITE_UNANSWERED`. A read carries no code.
 - **What it holds** (`xero-unanswered-write.ts`). A queued copy closes CANCELLED
   unsent, and never speaks for the document. A payment's other refund notes and
   a group's replacement invoice wait in PENDING. The self-heal, Retry all and
@@ -1601,8 +1601,9 @@ again by itself, and either answer in Xero ends with one document.
 - **There: Resolve asks which.** A booking's invoice is named by number; its
   row's Retry links it, sending none. An extra invoice takes its number or
   "billed another way"; a member credit's note, `INV-INT-028`. Refused: a number
-  whose reference names another booking; a group's invoice (void, then Retry);
-  entrance fees, subscriptions and age-group credits (Retry looks first).
+  whose reference names another booking or a membership fee; a group's invoice
+  (void, then Retry); entrance fees, subscriptions and age-group credits (Retry
+  looks first).
 - **Finance's task commits with the named invoice's link:** the booking was
   cancelled, or the invoice holds money its card payment does not explain.
 - **An allocation sent again looks first,** and records one there.
