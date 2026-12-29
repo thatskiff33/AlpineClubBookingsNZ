@@ -3565,6 +3565,19 @@ describe("subscription liability rule on billing (#5190)", () => {
         expect(built.entries).toEqual([expect.objectContaining({ billingBasis: "PER_FAMILY", familyGroupId: "family-1" })]);
       });
 
+      it("does not hold back the family fee where the Child fee sends no invoice", async () => {
+        mocks.effectiveFee.mockImplementation(async ({ membershipTypeId, ageTier }: { membershipTypeId: string; ageTier: string | null }) =>
+          membershipTypeId === "type-REQUIRED"
+            ? fee({ id: "fee-family", billingBasis: "PER_FAMILY", prorationRule: "NONE" })
+            : ageTier === "CHILD" ? fee({ id: "fee-child", billingBasis: "NO_INVOICE", amountCents: 0 }) : fee({ id: "fee-youth", amountCents: 6_000 }));
+        holding("xi-tom", [tomsCharge()]);
+
+        const built = await preview();
+
+        expect(built.alreadyInvoicedFamilies).toEqual([]);
+        expect(built.entries).toHaveLength(1);
+      });
+
       it("reads the charge by the day it was decided, so a run dated before the birthday gives the same answer", async () => {
         holding("xi-tom", [tomsCharge()]);
 
@@ -3579,7 +3592,7 @@ describe("subscription liability rule on billing (#5190)", () => {
         membershipTypeId === "type-REQUIRED" ? fee({ id: "fee-family", billingBasis: "PER_FAMILY", prorationRule: "NONE" }) : null;
 
       // Each invoice could be the family's, so billing the family again is the
-      // mistake to avoid. The first two are the ones "a Youth today" would let past.
+      // mistake to avoid. The first three are among those "a Youth today" would let past.
       it.each<[string, { charges: Array<Record<string, unknown>>; fees?: typeof noYouthFee; unknown: boolean }]>([
         ["an invoice no charge of his raised", { charges: [], unknown: true }],
         ["an invoice other than the one his charge raised", { charges: [tomsCharge({ xeroInvoiceId: "xi-other" })], unknown: true }],
@@ -3602,6 +3615,26 @@ describe("subscription liability rule on billing (#5190)", () => {
           expect.objectContaining({ familyGroupId: "family-1", holderMemberId: "tom", holderBasisUnresolvable: unknown }),
         ]);
         expect(built.exceptions).toEqual([]);
+      });
+
+      // A club that bills a Child on their own already took any invoice of his as
+      // his: that answer does not move, whatever his new tier's fee is by now.
+      const perMemberChildFee = (youth: ReturnType<typeof fee> | null) => async ({ membershipTypeId, ageTier }: { membershipTypeId: string; ageTier: string | null }) =>
+        membershipTypeId === "type-REQUIRED"
+          ? fee({ id: "fee-family", billingBasis: "PER_FAMILY", prorationRule: "NONE" })
+          : ageTier === "CHILD" ? fee({ id: "fee-child", amountCents: 3_000, prorationRule: "NONE" }) : youth;
+      it.each<[string, Record<string, unknown>, ReturnType<typeof fee> | null]>([
+        ["his new tier no longer has a fee", {}, null],
+        ["his new tier now sends no invoice", {}, fee({ id: "fee-youth", billingBasis: "NO_INVOICE", amountCents: 0, prorationRule: "NONE" })],
+        ["the linked invoice is not the one his charge raised", { xeroInvoiceId: "xi-other" }, fee({ id: "fee-youth", amountCents: 6_000, prorationRule: "NONE" })],
+      ])("still bills the family where the Child fee is per member: %s", async (_what, charge, youth) => {
+        mocks.effectiveFee.mockImplementation(perMemberChildFee(youth));
+        holding("xi-tom", [tomsCharge(charge)]);
+
+        const built = await preview();
+
+        expect(built.alreadyInvoicedFamilies).toEqual([]);
+        expect(built.entries).toEqual([expect.objectContaining({ billingBasis: "PER_FAMILY", familyGroupId: "family-1" })]);
       });
 
       it.each([

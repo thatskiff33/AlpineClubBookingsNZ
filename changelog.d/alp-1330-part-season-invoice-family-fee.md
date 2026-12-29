@@ -6,7 +6,8 @@
   that the invoice was the child's own. It listed the family under "Already
   invoiced" with "Unresolved basis" and left the family fee unbilled until an
   officer stepped in. The preview and the confirmation now recognise that
-  invoice and bill the family fee. Any other invoice linked to the child may be
-  the family's, so it still holds the family back for an officer to check.
+  invoice and bill the family fee. At such a club, any other invoice linked to
+  the child may be the family's, so it still holds the family back for an
+  officer to check.
   If a family was left out this way, refresh the billing preview: its fee will
   be there to review and confirm. Nothing else to do after upgrading.

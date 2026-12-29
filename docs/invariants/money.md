@@ -1280,8 +1280,8 @@ record.
 
 Whether an invoice covers the family (`INV-MONEY-011`) is judged at the tier it
 was raised on: a part-season charge's own invoice at that charge's tier, by the
-planner method that priced it. An invoice no charge of the member's raised keeps
-the season-start tier, and an unknown basis still holds the family back.
+rule that priced it, while that tier's fee is `PER_MEMBER`. Any other invoice
+keeps the season-start tier, and an unknown basis still holds the family back.
 
 ## INV-MONEY-052
 

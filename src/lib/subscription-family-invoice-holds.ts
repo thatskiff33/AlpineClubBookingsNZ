@@ -154,7 +154,7 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
   roleDefaultType: (role: Role) => HolderMembershipType | undefined;
   /** The tier the main loop prices a BASED_ON_AGE_TIER member from (INV-SSOT-001). */
   liabilityTier: (member: { dateOfBirth: Date | null; ageTier: AgeTier }, behavior: MembershipTypeSubscriptionBehavior) => Promise<AgeTier | null>;
-  /** The tier a part-season charge decided on `decidedOn` was priced at; null when that day's charge was not one. */
+  /** The tier a PER_MEMBER part-season charge decided on `decidedOn` was priced at; null when there is no such answer. */
   partSeasonTierOn: (
     member: { dateOfBirth: Date | null; ageTier: AgeTier },
     membershipType: HolderMembershipType,
@@ -185,7 +185,8 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
   // an invoice raised on their own part-season charge, and only of that one. An
   // invoice no charge of theirs raised may be the family's from before they aged
   // up: it keeps the season-start tier, where an exempt tier with no fee leaves
-  // the basis unknown and the family held.
+  // the basis unknown and the family held. So the part-season tier can only
+  // clear a family, never hold one the season-start tier would clear.
   const billedTierOf = async (holder: FamilyInvoiceHolder["member"], membershipType: HolderMembershipType) => {
     const [sub] = holder.subscriptions;
     const raisedOn = sub?.chargeCoverage.find(({ charge }) =>

@@ -210,10 +210,13 @@ real basis resolves, or void the stale invoice in Xero (which releases the block
 and re-bills the group as one entry).
 
 Under **Their age today**, a child who starts owing part-way through the season
-gets a part-season invoice of their own. That invoice is personal, so the family
-fee is still billed, even where the club sets no fee for the age group they left.
-Only the invoice raised by that charge counts. Any other invoice linked to the
-child may be the family's, so it holds the family back as **Unresolved basis**.
+gets a part-season invoice of their own. While their new age group's fee is
+billed per member, that invoice does not hold back the family fee, even if you
+set no fee for the age group they left. With no such fee, any other invoice
+linked to the child may be the family's, so it holds the family back as
+**Unresolved basis**. If the age group they left has a per-member fee, any
+invoice linked to them counts as their own: use the override below if one of
+them is really the family's.
 
 An archived stored role-default type can establish the invoice-holder's basis
 when its effective fee is per-member. A missing type or fee still leaves the

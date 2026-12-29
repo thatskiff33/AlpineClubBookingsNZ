@@ -412,6 +412,12 @@ describe("a part-season charge already raised (ALP-1330)", () => {
     expect(warnings).toEqual([]);
   });
 
+  it.each([["has gone", null], ["sends no invoice", "NO_INVOICE"]] as const)("is not one when the new tier's fee %s", async (_what, billingBasis) => {
+    if (billingBasis) fees.YOUTH = { id: "fee-YOUTH", amountCents: 0, billingBasis };
+    else delete fees.YOUTH;
+    expect(await planner().built.partSeasonTierOn(turnsTen(), FULL, birthday)).toBeNull();
+  });
+
   it("settles nothing: the run still names a member it bills nothing for", async () => {
     stored = [seasonRow("tom", { billingBasis: "PER_FAMILY", decisionDate: day("2026-04-10") })];
     const { built, plan, warnings } = planner();
