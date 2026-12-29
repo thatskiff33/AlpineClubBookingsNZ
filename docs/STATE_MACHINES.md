@@ -6196,6 +6196,12 @@ retry claims original FAILED/PARTIAL -> RUNNING -> handler completes it
   handler throws before completing -> original RUNNING -> FAILED with the
   run's error (guarded: still RUNNING, still this claim's startedAt) (#3462)
   queued retry (REQUEUE) -> FAILED, naming the original and its status
+Booking invoice linked, card payment refused and a later check fails
+  -> PARTIAL with the payment fault and unfinishedBookingId (ALP-1300).
+  The claimed repair below first repeats the linked invoice checks, including
+  credit allocation, without closing the row. A changed link stops the repair.
+  A kept late payment whose refund note check also fails stays PARTIAL too;
+  its own worker retries both steps against the linked invoice.
 PARTIAL invoice payment repair, refund-note repair or modification
   credit-note repair claims PARTIAL -> RUNNING with code
   PARTIAL_REPAIR_RUNNING (#4256, #4259) -> invoice repair records the

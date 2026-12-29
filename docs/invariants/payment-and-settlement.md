@@ -1330,9 +1330,9 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   net cash, never `status === "SUCCEEDED"` alone, which misreads a repay-settled PARTIALLY_REFUNDED aggregate; every skip logs a populated reason) — and then SYNCHRONOUSLY
   re-drives the same allocation engine (gated the same way, plus
   `creditAppliedCents > 0`) so the invoice settles to PAID via effective cash +
-  credit-note allocation. The allocation throws on failure (the invoice op fails;
-  the retry short-circuits on the persisted `xeroInvoiceId`, re-driving the
-  idempotent engine without re-creating the invoice). A LEGACY full-price card
+  credit-note allocation. Allocation failure fails the operation, or leaves it
+  PARTIAL if the card payment failed too. Retry repeats allocation on the linked
+  invoice before repairing missing cash. A LEGACY full-price card
   capture (`creditAppliedCents = 0`) is settled in full by cash and does NOT
   allocate; an operator-reviewed LOCAL credit restore, enumerated read-only by
   `auditCardAppliedCreditDoublePays`, repairs its historical double-pay.
