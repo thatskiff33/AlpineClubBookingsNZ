@@ -633,7 +633,9 @@ describe("getPaymentLinkContext", () => {
     it("a request rejected after the link was read is told as declined, from the snapshot's status, and offers no payment", async () => {
       // The link's record still says payable; the snapshot read after it does not.
       const linked = baseBooking({ status: BookingStatus.PAYMENT_PENDING });
-      mockedFindUnique.mockResolvedValue(baseLink({ booking: linked }) as never);
+      // ALP-1318: issued to the booking's owner, who reads the reason given.
+      const bookingRequest = { contactEmail: linked.member.email };
+      mockedFindUnique.mockResolvedValue(baseLink({ booking: linked, bookingRequest }) as never);
       vi.mocked(prisma.booking.findUnique).mockResolvedValue({
         ...linked,
         status: BookingStatus.CANCELLED,
