@@ -198,12 +198,16 @@ it("asks the member to contact the club, never the raw error, when the link cann
   expect(mocks.send.mock.calls[0][0].html).not.toContain("/pay/");
 });
 
-it.each(["throw", "suppressed"])("revokes only the undelivered link on %s", async (failure) => {
+it.each([
+  ["throw", "not_sent"], ["suppressed", "not_sent"],
+  ["No emails turned on after the link was made", "withheld"], ["an unreadable No emails switch", "not_sent"],
+])("revokes only the undelivered link on %s", async (failure, outcome) => {
   mocks.send.mockImplementationOnce(async ({ html }) => {
     if (failure === "throw") throw new Error(html);
-    return { status: "suppressed" };
+    if (failure === "suppressed") return { status: "suppressed" };
+    return { status: "withheld_for_booking", reason: outcome === "withheld" ? "booking_no_emails" : "booking_flag_unreadable" };
   });
-  expect(await notify()).toBe("not_sent");
+  expect(await notify()).toBe(outcome);
   expect(mocks.update.mock.lastCall?.[0].where).toEqual({ id: "fresh", revokedAt: null, usedAt: null });
   expect(JSON.stringify(mocks.error.mock.calls)).not.toContain("/pay/");
 });

@@ -148,8 +148,9 @@ describe("bookingReviewNotice", () => {
     [{ approvalEmail: "not_sent" }, " The approval email could not be sent. Contact the member."],
     [{ approvalEmail: "not_known_yet" }, " It is not known yet whether the approval email was sent. The audit log shows the answer once there is one. Check with the member that they got it."],
     [{ emailed: false }, " The member was not emailed."],
-    [{ noEmails: true, approvalEmail: "not_sent" }, EMAILS_OFF],
-    [{ noEmails: true, approvalEmail: "not_known_yet" }, EMAILS_OFF],
+    [{ noEmails: true }, EMAILS_OFF],
+    [{ approvalEmail: "withheld" }, EMAILS_OFF],
+    [{ noEmails: true, approvalEmail: "not_sent" }, " The approval email could not be sent. Contact the member."],
   ] as const)("warns that the booking holds no beds, and never quotes the email: %o", (over, ending) => {
     const { tone, message } = bookingReviewNotice({ ...review, ...over, bedsNotGivenBack: true });
     expect(tone).toBe("warning");
@@ -170,11 +171,8 @@ describe("bookingReviewNotice", () => {
     expect(bookingReviewNotice({ ...review, approvalEmail })).toEqual({ tone: "success", message: "Booking approved." });
   });
 
-  it.each(["not_sent", "not_known_yet"] as const)("blames the switch, not a failure, when emails are off for the booking: %s", (approvalEmail) => {
-    expect(bookingReviewNotice({ ...review, noEmails: true, approvalEmail })).toEqual({
-      tone: "success",
-      message: `Booking approved.${EMAILS_OFF}`,
-    });
+  it.each(["sent", "superseded", "not_sent", "not_known_yet", "contact_club"] as const)("believes the server, not the page, once emails were turned back on: %s", (approvalEmail) => {
+    expect(bookingReviewNotice({ ...review, noEmails: true, approvalEmail })).toEqual(bookingReviewNotice({ ...review, approvalEmail }));
   });
 
   it("says emails are off when the switch was turned on after the page loaded", () => {

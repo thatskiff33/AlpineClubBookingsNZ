@@ -4,6 +4,7 @@ import { bookingOwnerEmailContext } from "@/lib/booking-email-contract";
 import { bookingOwner } from "@/lib/booking-owner";
 import type { ClubFormat } from "@/lib/club-format";
 import { sendBookingReviewApprovedEmail } from "@/lib/email/booking";
+import { isWithheldByNoEmails } from "@/lib/email/send-outcome";
 import { SUPPORT_EMAIL } from "@/lib/email-sender";
 import logger from "@/lib/logger";
 import { issueReviewApprovedPaymentLink, reviewNeedsPayment, reviewPaymentArranged } from "@/lib/payment-link-review-approved";
@@ -45,7 +46,7 @@ export async function sendReviewApprovedNotice(
         recipientMemberId: message.buttonLabel ? memberId : null,
         ...message,
       });
-      if (result.status === "withheld_for_booking" && result.reason === "booking_no_emails") return "withheld";
+      if (isWithheldByNoEmails(result)) return "withheld";
       if (result.status !== "sent") return "not_sent";
       return contact ? "contact_club" : "sent";
     };

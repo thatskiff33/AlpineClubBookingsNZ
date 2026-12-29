@@ -16,3 +16,8 @@ export function isLeftForTheEmailRetryJob(outcome: EmailSendOutcome): boolean {
     outcome.status === "handover_lost"
   );
 }
+
+/** Held back by the booking's own "No emails" switch: a decision, not a failure to deliver. */
+export function isWithheldByNoEmails(outcome: EmailSendOutcome): boolean {
+  return outcome.status === "withheld_for_booking" && outcome.reason === "booking_no_emails";
+}

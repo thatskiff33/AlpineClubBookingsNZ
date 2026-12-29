@@ -12,6 +12,7 @@ import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import type { ClubFormat } from "@/lib/club-format";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { sendBookingReviewApprovedPaymentLinkEmail } from "@/lib/email/booking-requests";
+import { isWithheldByNoEmails } from "@/lib/email/send-outcome";
 import logger from "@/lib/logger";
 import { revokePaymentLinkById } from "@/lib/payment-link";
 import { isBornExpired, paymentLinkExpiryForCheckIn } from "@/lib/payment-link-expiry";
@@ -81,7 +82,7 @@ async function prepareLink(bookingId: string, lodgeId: string, email: string) {
 
 export async function issueReviewApprovedPaymentLink(
   bookingId: string, lodgeId: string, email: string, adminNotes: string, format: ClubFormat,
-): Promise<"superseded" | "invoiced" | "no_link" | "contact_club" | "sent" | "not_sent"> {
+): Promise<"superseded" | "invoiced" | "no_link" | "contact_club" | "sent" | "withheld" | "not_sent"> {
   const prepared = await prepareLink(bookingId, lodgeId, email).catch((err) => {
     logger.error({ err, bookingId }, "Could not issue a review payment link");
     return "contact_club" as const;
@@ -89,6 +90,7 @@ export async function issueReviewApprovedPaymentLink(
   if (typeof prepared === "string") return prepared;
   const { booking, owed, minted } = prepared;
   const ids = { bookingId, paymentLinkId: minted.paymentLinkId };
+  let withheld = false;
   try {
     const result = await sendBookingReviewApprovedPaymentLinkEmail({
       bookingId, lodgeId, email, adminNotes, amountDueCents: owed.dueCents,
@@ -108,11 +110,13 @@ export async function issueReviewApprovedPaymentLink(
       logger.info(ids, "Sent review payment link");
       return "sent";
     }
+    // "No emails" can be turned on after the link was made (#2258).
+    withheld = isWithheldByNoEmails(result);
   } catch (err) {
     // The name only: the error can quote the email, and so the link.
     logger.error({ ...ids, errorName: err instanceof Error ? err.name : "unknown" }, "Review payment link delivery failed");
   }
   await revokePaymentLinkById(minted.paymentLinkId);
   logger.warn(ids, "Revoked undelivered review payment link");
-  return "not_sent";
+  return withheld ? "withheld" : "not_sent";
 }
