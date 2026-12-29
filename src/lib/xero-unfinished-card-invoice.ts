@@ -17,7 +17,7 @@
 import type { XeroSyncOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { asRecord, readString } from "@/lib/xero-json";
-import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { endedWithoutAnAnswer, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { parsePrimaryInvoiceFeeAtLink, type PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
 import { XERO_REQUEST_TIME_LIMIT_MS, XeroRequestTimedOutError } from "@/lib/xero-request-time-limit";
@@ -96,8 +96,7 @@ export async function resumeUnfinishedCardInvoice(
     await resume(bookingId);
   } catch (error) {
     const mayBeInXero =
-      operation.lastErrorCode === XERO_WRITE_UNANSWERED_ERROR_CODE ||
-      operation.lastErrorCode === XERO_ORPHANED_STALE_RUNNING_ERROR_CODE ||
+      endedWithoutAnAnswer(operation.lastErrorCode) ||
       cardPaymentEndedAtLink(operation.requestPayload, xeroInvoiceId) === "unanswered";
     const { xeroObjectType, xeroObjectId, xeroObjectNumber, xeroObjectUrl } = operation;
     await leaveCardPaymentForRepair(
