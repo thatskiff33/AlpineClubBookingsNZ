@@ -27,7 +27,7 @@ import { returnOutboxRowToPending, UNCLAIMED } from "@/lib/xero-outbox-pending-r
 import { findPrimaryInvoiceGapInvoice, readPrimaryInvoiceFeeAtLink, readPrimaryInvoiceGapBilling } from "@/lib/xero-primary-invoice-gap-anchors";
 
 /** The refusals that end once the gap's own invoice is queued. */
-export const REFUSED_FOR_WANT_OF_GAP_INVOICE = ["gap-review-task", "gap-invoice-not-in-xero"] as const;
+const REFUSED_FOR_WANT_OF_GAP_INVOICE = ["gap-review-task", "gap-invoice-not-in-xero"] as const;
 
 const REFUSED_RECEIPT = {
   queueType: XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE,
@@ -73,7 +73,7 @@ export async function refusedReceiptWaitsForNewGapInvoice(input: { operationId: 
     return await prisma.$transaction(async (tx) => {
       await lockSupplementaryInvoiceAnchors(tx, { bookingId, billedChangeIds: anchorIds, mayRecordUnnamedCapture: false });
       const invoice = (await findPrimaryInvoiceGapInvoice(bookingId, figures, tx))?.operation;
-      if (!invoice || invoice.id === decidedBeside || invoice.status === "FAILED") return false;
+      if (!invoice || invoice.id === decidedBeside) return false;
       await returnReceiptsWaitingForGapInvoice(tx, { bookingId, operationId });
       const now = await tx.xeroSyncOperation.findUnique({ where: { id: operationId }, select: { status: true } });
       return now?.status !== "FAILED";
