@@ -22,6 +22,17 @@
   up any payment already on it, so a paid booking is not released as unpaid. For
   a booking change's extra invoice, the officer gives its number or says the
   change was billed another way.
+- **An invoice that names another booking is refused** when an officer gives its
+  number. The app reads the reference on the invoice in Xero, so one member's two
+  bookings for the same amount cannot be mixed up. An invoice with no reference,
+  or with a person's own words, is still taken.
+- **Finance is told when a found invoice needs a look.** A task in Xero
+  operations appears where the booking was cancelled before the invoice was
+  found, and says how much of a card payment the club kept, so that invoice is
+  not voided. Another appears where the invoice already held money that is not
+  the booking's card payment, because the member may have paid twice.
+- **Two officers can no longer give the same invoice for two different things at
+  the same moment.** The first is recorded and the second is refused.
 - **An entrance fee or subscription invoice Xero never answered for cannot be
   resolved.** Retry looks in Xero first, links the invoice it finds, paid or not,
   and makes nothing twice.

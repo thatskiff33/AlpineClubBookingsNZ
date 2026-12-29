@@ -1586,36 +1586,35 @@ Pinned by `bounce-mailbox-job.test.ts`, `bounce-mailbox-config.test.ts`,
 
 ### INV-INT-058
 
-The app ends every Xero accounting request at a time limit. A write ended so may
-have been made, and Xero forgets its key in about 6 minutes. So the
-app never raises it again by itself, and either answer an officer
-finds in Xero ends with one document.
+Every Xero accounting request ends at a time limit. A write ended so may have
+been made, and Xero forgets its key in 6 minutes. So the app never raises it
+again by itself, and either answer in Xero ends with one document.
 
-- **Unanswered is never a refusal.** The request is aborted and its operation
-  fails under `XERO_WRITE_UNANSWERED`. A read ended so carries no code.
+- **Unanswered is never a refusal.** The operation fails under
+  `XERO_WRITE_UNANSWERED`. A read ended so carries no code.
 - **What it holds** (`xero-unanswered-write.ts`). A queued copy closes CANCELLED
   unsent, and never speaks for the document. A payment's other refund notes and
   a group's replacement invoice wait in PENDING. The self-heal, Retry all and
-  the booking repair never repeat it, nor a PARTIAL row whose later payment or
-  allocation went unanswered.
-- **Until settled:** a later run raised it, or an officer settled it.
-- **Told once.** Each unanswered money document alerts the officers (`INV-INT-042`).
+  booking repair never repeat it, nor a PARTIAL row whose later payment or
+  allocation went unanswered. A later run or an officer settles it.
+- **Told once.** Each money document alerts officers (`INV-INT-042`).
 - **There: Resolve asks which.** A booking's invoice is named by number; its
   row's Retry links it, sending none. An extra invoice takes its number or
-  "billed another way"; a member credit's note, `INV-INT-028`. Refused: a group's
-  invoice (void, then Retry); entrance fees, subscriptions and age-group credits
-  (Retry looks first).
-- **An allocation sent again looks first,** and records one already there.
-- **Card payment records.** The credit-release sweep sends no second payment and
-  alerts daily until resolved.
+  "billed another way"; a member credit's note, `INV-INT-028`. Refused: a number
+  whose reference names another booking; a group's invoice (void, then Retry);
+  entrance fees, subscriptions and age-group credits (Retry looks first).
+- **Finance's task commits with the named invoice's link:** the booking was
+  cancelled, or the invoice holds money its card payment does not explain.
+- **An allocation sent again looks first,** and records one there.
+- **Card payments.** The credit-release sweep sends no second one and alerts daily.
 - **Not held:** updates, voids and removals; creates that look in Xero first
-  (subscriptions, age-group credits, Stripe postings, overpayment and
-  extra-capture receipts); extra invoices (`INV-PAY-183`).
-- **Limits.** A dropped connection, a 5xx or a dead worker is not marked. A row
-  that failed on its contact is held too.
+  (subscriptions, age-group credits, Stripe postings, receipts); extra
+  invoices (`INV-PAY-183`).
+- **Limits.** A dropped connection, a 5xx or a dead worker is not marked. One
+  that failed on its contact is held.
 
 Pinned by `xero-request-time-limit.test.ts`, `xero-unanswered-write.test.ts`,
 `xero-unanswered-exit.test.ts`, `xero-unanswered-write-alert.test.ts`,
-`xero-operation-outbox.test.ts`, `xero-operation-queue.test.ts` and, against
-real PostgreSQL, `xero-held-documents-both-answers.realdb.test.ts` and
+`xero-operation-outbox.test.ts` and, on PostgreSQL,
+`xero-held-documents-both-answers.realdb.test.ts` and
 `xero-unanswered-answers.realdb.test.ts`.

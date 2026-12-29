@@ -6062,7 +6062,9 @@ the same row -> resolved: a note that backs a member's credit takes its number,
 a booking's own invoice, unanswered -> an officer gives its number -> stays
   FAILED, the invoice named on the row, and its own Retry is queued -> RUNNING
   -> SUCCEEDED: the worker links the invoice it was given and sends none, then
-  takes up any payment on it. Never marked resolved. The invoice voided in Xero
+  takes up any payment on it. Never marked resolved. A task finance needs is
+  saved with the link; one that cannot be saved -> FAILED, not linked, and Retry
+  runs the whole path again. The invoice voided in Xero
   before it is linked -> FAILED, naming none; the next Retry makes a new one
 an applied credit's remainder note, unanswered -> CANCELLED
   (`made-by-the-allocation`) by an officer's Retry: nothing is sent, and the
