@@ -5,6 +5,6 @@ force-confirm are new modules of their own, and `waitlist.ts` is shorter than it
 was. What is left below is one shared table's own entry.
 
 file: src/lib/email-message-token-contract.ts
-lines: 741
+lines: 742
 reason: one entry and its comment in the single table of tokens that may be empty;
   a second table would split the contract.

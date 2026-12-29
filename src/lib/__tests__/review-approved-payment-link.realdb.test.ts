@@ -48,6 +48,7 @@ const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
 let prisma: PrismaClient;
 let notices: typeof import("@/lib/booking-review-approved-notice");
+let context: typeof import("@/lib/payment-link-context");
 let tokens: typeof import("@/lib/action-tokens");
 let capacity: typeof import("@/lib/capacity");
 let reviewRoute: (typeof import("@/app/api/admin/bookings/[id]/review/route"))["PATCH"];
@@ -101,6 +102,7 @@ async function expectStoredNowhere(token: string, reply = ""): Promise<void> {
     process.env.DATABASE_URL = RACE_DB_URL;
     ({ prisma } = await import("@/lib/prisma"));
     notices = await import("@/lib/booking-review-approved-notice");
+    context = await import("@/lib/payment-link-context");
     tokens = await import("@/lib/action-tokens");
     capacity = await import("@/lib/capacity");
     ({ PATCH: reviewRoute } = await import("@/app/api/admin/bookings/[id]/review/route"));
@@ -120,8 +122,8 @@ async function expectStoredNowhere(token: string, reply = ""): Promise<void> {
     logged.mockReset();
     raceSession.current = { user: { id: OFFICER, role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } };
     await clean();
-    await prisma.member.update({ where: { id: PARENT }, data: { email: OWNER_EMAIL } });
     await prisma.member.update({ where: { id: OWNER }, data: { inheritEmailFromId: null, canLogin: false } });
+    await prisma.member.update({ where: { id: PARENT }, data: { email: OWNER_EMAIL } });
     await prisma.booking.create({ data: {
       id: BOOKING, memberId: OWNER, lodgeId: LODGE, checkIn: day("2026-09-01"), checkOut: day("2026-09-03"),
       status: "AWAITING_REVIEW", requiresAdminReview: true, adminReviewStatus: "PENDING", hasNonMembers: true,
@@ -296,5 +298,75 @@ async function expectStoredNowhere(token: string, reply = ""): Promise<void> {
     expect(live).toHaveLength(1);
     expect(emailedTokens().map((token) => tokens.hashActionToken(token))).toContain(live[0].tokenHash);
     expect(await prisma.paymentLink.count({ where: { bookingId: BOOKING } })).toBe(3);
+  });
+
+  // ALP-1269 (`INV-CAP-044`): the approval shortens and reprices a waitlist stay
+  // before the notice runs, so what the notice reads again is the nights left.
+  describe("a waitlist stay whose first night passed while it waited for review", () => {
+    const NIGHTS = ["2026-09-01", "2026-09-02", "2026-09-03"];
+
+    beforeAll(async () => {
+      const { id: membershipTypeId } = await prisma.membershipType.findUniqueOrThrow({ where: { key: "NON_MEMBER" } });
+      await prisma.season.create({ data: {
+        id: `${P}season`, name: "Winter", type: "WINTER", active: true, lodgeId: LODGE,
+        startDate: day("2026-08-01"), endDate: day("2026-09-30"),
+        membershipTypeRates: { create: [{ membershipTypeId, ageTier: "CHILD", pricePerNightCents: 5_000 }] },
+      } });
+    });
+
+    beforeEach(async () => {
+      await prisma.booking.update({ where: { id: BOOKING }, data: {
+        checkOut: day("2026-09-04"), waitlistRequestedCheckIn: day("2026-09-01"), totalPriceCents: 15_000, finalPriceCents: 15_000,
+        guests: { deleteMany: {}, create: [{
+          firstName: "Kit", lastName: "Proof", ageTier: "CHILD", isMember: false, priceCents: 15_000,
+          stayStart: day("2026-09-01"), stayEnd: day("2026-09-04"),
+          nights: { create: NIGHTS.map((night) => ({ stayDate: day(night), priceCents: 5_000, priceSource: "SOLD" })) },
+        }] },
+      } });
+    });
+
+    afterAll(async () => {
+      if (prisma) await prisma.season.deleteMany({ where: { id: `${P}season` } });
+    });
+
+    it("emails the nights left and the new amount, and the payment page agrees", async () => {
+      vi.setSystemTime(new Date("2026-09-01T22:00:00Z"));
+      expect(await (await approve()).json()).toEqual({
+        success: true, decision: "APPROVED", approvalEmail: "sent", checkIn: "2026-09-02", checkOut: "2026-09-04", priceCents: 10_000,
+      });
+      const { html } = sendMail.mock.calls[0][0];
+      expect(html).toContain("Pay for My Stay");
+      expect(html).toMatch(/2 Sept? 2026/);
+      expect(html).toContain("$100.00");
+      expect(html).not.toMatch(/\b1 Sept? 2026/);
+      expect(html).not.toContain("150.00");
+      const [token] = emailedTokens();
+      expect(await context.getPaymentLinkContext(token)).toMatchObject({
+        state: "payable", payable: { checkIn: "2026-09-02T00:00:00.000Z", guestCount: 1, amountCents: 10_000 },
+      });
+    });
+
+    it("emails the nights left to an owner who can sign in, with no payment link", async () => {
+      await prisma.member.update({ where: { id: PARENT }, data: { email: `${P}moved@example.test` } });
+      await prisma.member.update({ where: { id: OWNER }, data: { canLogin: true } });
+      vi.setSystemTime(new Date("2026-09-01T22:00:00Z"));
+      expect(await (await approve()).json()).toMatchObject({ approvalEmail: "sent", priceCents: 10_000 });
+      const { html } = sendMail.mock.calls[0][0];
+      expect(html).toContain(`/bookings/${BOOKING}`);
+      expect(html).toMatch(/2 Sept? 2026/);
+      expect(html).not.toMatch(/\b1 Sept? 2026/);
+      expect(emailedTokens()).toEqual(["none"]);
+    });
+
+    it("sends nothing and leaves the older link alone when no night is left", async () => {
+      vi.setSystemTime(new Date("2026-09-03T22:00:00Z"));
+      expect((await approve()).status).toBe(409);
+      expect(sendMail).not.toHaveBeenCalled();
+      expect(await prisma.emailLog.count({ where: { bookingId: BOOKING } })).toBe(0);
+      expect((await liveLinks()).map((link) => link.id)).toEqual([OLD_LINK]);
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: BOOKING } })).toMatchObject({
+        status: "AWAITING_REVIEW", adminReviewStatus: "PENDING", finalPriceCents: 15_000,
+      });
+    });
   });
 });

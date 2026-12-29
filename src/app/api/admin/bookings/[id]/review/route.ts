@@ -17,6 +17,7 @@ import { cancelBooking } from "@/lib/booking-cancel";
 import { bedsNotGivenBackNote, requestBedsAtRelease } from "@/lib/booking-modify-hold";
 import { sendBookingReviewRejectedEmail } from "@/lib/email";
 import { answerWithReviewApprovedNotice } from "@/lib/booking-review-approved-answer";
+import { reviewClaimContended } from "@/lib/booking-review-claim-contended";
 import logger from "@/lib/logger";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
@@ -25,7 +26,7 @@ import { clubFormatValues } from "@/lib/club-format-server";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { WAITLIST_REPRICE_INCLUDE } from "@/lib/waitlist-nights-left";
-import { approveWaitlistStay, waitlistApprovalPricing, WaitlistApprovalRefusal } from "@/lib/waitlist-review-approval";
+import { approveWaitlistStay, waitlistApprovalPricing } from "@/lib/waitlist-review-approval";
 
 const reviewSchema = z
   .object({
@@ -59,7 +60,6 @@ async function loadPendingReviewUnderEligibilityLocks(
   if (
     !current ||
     current.deletedAt ||
-    current.status === BookingStatus.CANCELLED ||
     current.adminReviewStatus !== AdminReviewStatus.PENDING
   ) {
     return null;
@@ -70,21 +70,6 @@ async function loadPendingReviewUnderEligibilityLocks(
 /** The claim found the review already decisioned: someone else got there first. */
 function alreadyReviewedResponse(): NextResponse {
   return NextResponse.json({ error: "This booking has already been reviewed" }, { status: 409 });
-}
-
-/**
- * `INV-LOCK-006`: a review claim that ran out of its lock(1) budget rolled back
- * with nothing recorded, so it answers the shared retryable 503.
- */
-function reviewClaimContended(err: unknown, bookingId: string): NextResponse {
-  if (err instanceof WaitlistApprovalRefusal) return NextResponse.json({ error: err.message }, { status: 409 });
-  const contended = transactionContendedResponse(
-    err,
-    "Booking review claim contended for the lock(1) budget",
-    { context: { bookingId } },
-  );
-  if (contended) return contended;
-  throw err;
 }
 
 /**
@@ -177,8 +162,7 @@ export async function PATCH(
     parsed.data.notifyMember === false ? { notifyMember: false } : {};
 
   if (parsed.data.status === "APPROVED") {
-    const pricing = booking.status === BookingStatus.AWAITING_REVIEW && booking.waitlistRequestedCheckIn
-      ? await waitlistApprovalPricing(format) : null;
+    const pricing = await waitlistApprovalPricing(booking, format);
     // Approval can make a live booking eligible for the roster. Join the
     // roster's global -> immutable-lodge order, then re-read and claim under
     // those locks so it cannot validate the old PENDING state and insert later.
@@ -212,12 +196,8 @@ export async function PATCH(
       });
       if (claim.count !== 1) return null;
 
-      const release = parkedForReview && current.waitlistRequestedCheckIn
-        ? await approveWaitlistStay(tx, current, pricing) : null;
-      await reconcileBedAllocationsForBookingWithLodgeLockHeld({
-        bookingId, db: tx,
-        ...(release && { previousRange: { checkIn: current.checkIn, checkOut: current.checkOut } }),
-      });
+      const release = await approveWaitlistStay(tx, current, pricing);
+      await reconcileBedAllocationsForBookingWithLodgeLockHeld({ bookingId, db: tx });
       return { ...current, ...release?.booking, release, bedsNote: bedsNotGivenBackNote(requestBeds, current) };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => reviewClaimContended(err, bookingId));
     if (reviewedBooking instanceof NextResponse) return reviewedBooking;
