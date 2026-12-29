@@ -54,7 +54,8 @@ const SHORTFALL_ROW = z.object({ id: z.string(), bookingId: z.string(), xeroInvo
  * The tasks whose turn it is. Every open one, and every one the app closed whose
  * invoice, or the Retry of a refused one, is not on its way or in Xero
  * (`isActiveAttempt`, `reachedXero`); a refused one is asked about too, since an
- * officer may have marked it or its Retry. Left out in the query itself, so none takes a place in the turn:
+ * officer may have marked it or its Retry, and one they gave an invoice's number
+ * for bills the shortfall only while that invoice stands in Xero. Left out in the query itself, so none takes a place in the turn:
  * a person's Resolve (`resolvedByAPerson`), a cancelled or deleted booking, an
  * invoice the booking has since replaced, and a shortfall the app never bills -
  * one with no stored figures, or one no change can carry.

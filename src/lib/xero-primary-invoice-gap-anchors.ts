@@ -175,7 +175,7 @@ export async function readPrimaryInvoiceFeeAtLink(
   return operation && atLink ? { atLink, operationId: operation.id } : null;
 }
 
-type GapInvoiceAttempt = Pick<XeroSyncOperation, "id" | "status" | "xeroObjectId" | "correlationKey"> & { requestPayload: unknown };
+type GapInvoiceAttempt = Pick<XeroSyncOperation, "id" | "status" | "xeroObjectId" | "correlationKey" | "requestPayload">;
 
 /**
  * ALP-1257 (`INV-SSOT`): A GAP INVOICE'S OWN ROW THAT BILLS THE GAP, OR STILL
