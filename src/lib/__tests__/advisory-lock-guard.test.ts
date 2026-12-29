@@ -2486,16 +2486,16 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       "await duplicateDeductionWaits(tx,", "await overlapAdvice(tx, document)",
     ]);
     expect(text.slice(at("duplicateDeductionWaits"), at("overlapAdvice"))).toContain("tx.adminCreditAdjustmentRequest.findFirst(");
-    expect(text.slice(at("overlapAdvice"), at("assertOverlapMarkFits"))).toContain("await documentBackingForOfficer(tx, document.id, document.xeroContactId)");
+    expect(text.slice(at("overlapAdvice"), at("assertOverlapMarkFits"))).toContain("await documentBackingForOfficer(tx, document.id, document.reading)");
     // The key is taken first: that call is evaluated before the check it is passed to, which reads the saved row in the
-    // backing and refuses one on another contact than Xero showed (ALP-1278).
+    // backing and refuses one whose contact, date or total is not what Xero showed (ALP-1278, ALP-1292).
     inOrder(text.slice(at("lockedOverlapDocument"), at("duplicateDeductionWaits")), [
-      "await lockXeroCashCreditDocument(tx, xeroCashCreditId);", "xeroContactId: document?.xeroContactId ?? null",
+      "await lockXeroCashCreditDocument(tx, xeroCashCreditId);", "reading: document,",
     ]);
     const conversion = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-cash-credit-conversion.ts")?.text ?? "");
     const conversionAt = (name: string) => conversion.indexOf(`async function ${name}(`);
     inOrder(conversion.slice(conversionAt("assertConversionApprovable")), ["await lockXeroCashCreditDocument(tx,", "await assertConversionFits("]);
-    expect(conversion.slice(conversionAt("assertConversionFits"), conversionAt("documentBackingForOfficer"))).toContain("await documentBackingForOfficer(tx, input.xeroCashCreditId, input.reading.xeroContactId,");
+    expect(conversion.slice(conversionAt("assertConversionFits"), conversionAt("documentBackingForOfficer"))).toContain("await documentBackingForOfficer(tx, input.xeroCashCreditId, input.reading,");
     expect(text.slice(at("assertOverlapMarkApprovable"), at("recordOverlapMark"))).toContain("await assertOverlapMarkFits(tx, mark, await lockedOverlapDocument(tx,");
     inOrder(text.slice(at("withdrawOverlapMark")), [
       "prisma.$transaction(", "await lockMemberCreditLedger(input.memberId, tx);", "tx.adminCreditAdjustmentRequest.updateMany(", "await recordOverlapMark(tx,",
