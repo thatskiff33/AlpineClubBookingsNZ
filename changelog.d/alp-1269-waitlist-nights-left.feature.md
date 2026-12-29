@@ -7,8 +7,11 @@
   is booked until they have seen the new dates and price and confirmed again. A
   party with no adult and a price to pay now waits for an officer's approval when
   the member accepts, as it already did when an officer confirmed it by hand.
-  Approval drops any nights that have since passed and updates the price.
-  The offer says when approval is needed and how many guests came off.
+  Approval takes off any nights that have since passed. The member pays the price
+  they accepted for the others, and never more. Credit no longer needed goes back,
+  and a stay with nothing left to pay is booked when it is approved.
+  The offer says when approval is needed and how many guests came off, and so do
+  the officer's answer and the approval email.
   Confirming a waitlisted booking by hand also books and charges only the nights
   left. A stay that has completely finished can still be confirmed by hand, whole,
   as before.

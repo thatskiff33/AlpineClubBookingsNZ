@@ -308,6 +308,20 @@ Force-confirm reprices only after every check that can refuse, because a returne
 refusal commits what came before it. No key, tier, order, guarded claim or budget
 changed. Raced in `waitlist-nights-left.realdb.test.ts`.
 
+**The officer's approval of a waitlist stay held for review** takes the passed
+nights off too (`approveWaitlistStay`), inside the review claim's own transaction
+and on its `LOCK1_HOLDER_TRANSACTION_BUDGET`. Order: `lock(1)`, the immutable
+lodge key, the guarded review claim, the booking's promo rows
+(`INV-MONEY-023`), then the member's credit ledger when credit above the new
+price goes back. Both row families come after the lodge key, as in an edit. The
+club's time zone and the ledger's posting context are read before the transaction
+(`INV-LOCK-004`) and the day is worked out inside it. A stay with nothing left to
+pay is settled here as well: capacity check under the lodge key, a second
+`updateMany` guarded on the released status, then the ledger lines and the hosting
+check. Every refusal THROWS, so the review claim rolls back with everything else.
+The invoice request, the superseded card attempts and the email run after the
+commit.
+
 **The re-offer after a lapsed offer changes no lock** (#5410, `INV-CAP-042`).
 `expireStaleOffers` still reverts every stale offer in one `lock(1)` transaction
 under each offer's own lodge key, then, after that commit, runs the offer pass

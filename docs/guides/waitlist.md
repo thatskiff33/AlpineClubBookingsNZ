@@ -172,15 +172,34 @@ not matter whether 1 September was full.
   offer still ends at the same time.
 - **If the nights left have no adult staying**, the booking waits for your review
   when the member accepts, and they cannot pay until you approve it. You get the
-  booking review email. Approval drops nights that passed while waiting and
-  shows the new dates and price. If none remain, decline instead. A stay already
-  finished when confirmed by hand stays whole. If there is nothing to pay, the
-  stay is booked at once, and the party cannot check in until you approve it.
-- **If a stored night price is unknown after an edit**, changing season rates
-  cannot fix it. Check availability before cancelling and booking the remaining
-  nights afresh. Cancelling loses the waitlist place.
+  booking review email. If there is nothing to pay at the member's own lodge, the
+  stay is booked at once, and the party cannot check in until you approve it. At
+  another lodge, you must approve it before it is confirmed.
+- **If a stored night price is unknown after an edit**, the entry is not offered
+  once a night has passed, and it cannot be confirmed by hand. Changing season
+  rates cannot fix it. Check availability before cancelling and booking the
+  remaining nights afresh. Cancelling loses the waitlist place.
 - **At another lodge**, a very old entry that has no price for each night is
   passed over once a night has gone. You can still confirm it by hand.
+
+#### When you approve a stay from the waitlist
+
+Nights can pass while the booking waits for your review. Approving takes them off
+and shows you the new dates and price, and how many guests came off.
+
+- **The member pays the price they accepted**, less the nights that have passed.
+  Each night left keeps its price, whatever the rates are now. A promo code they
+  accepted still counts, even if it has since ended. The total is never more than
+  they accepted. For example, Sam accepted three nights for $150. One night
+  passes, then the rate goes up. You approve two nights for $100.
+- **Credit** used on the booking above the new price goes back to the member.
+- **If nothing is left to pay**, the stay is booked when you approve it. If the
+  lodge has no bed, nothing changes: free a bed and approve again, or decline.
+- **If nights have passed and the booking already has an invoice, a bank transfer
+  or a payment**, it cannot be approved. Decline it, then make a new booking for
+  the nights left.
+- **If every night has passed**, decline it. A stay that had already finished when
+  you confirmed it by hand stays whole.
 
 In the queue, **Stay** shows the nights left and the dates asked for. A price
 marked **Includes nights that have passed** is worked out again when the entry is

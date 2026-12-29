@@ -1497,7 +1497,8 @@ missing a writer is worse than no enumeration:
   carrying a night with no known sold price is offered at its stored snapshot
   instead, and the reprice is declined rather than attempted. It was REACHABLE:
   before #4317 an admin edit could park a `WAITLISTED` booking, leaving `NULL`s
-  this sweep would have turned into guesses.
+  this sweep would have turned into guesses. Approval only
+  deletes passed nights' rows (`INV-CAP-044`).
 - **The booking-request approval preservation path**
   (`src/lib/booking-request.ts`) deletes and recreates an existing hold's night
   rows at the approval's own prices. It is NOT fenced, and the reason is that it

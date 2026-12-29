@@ -702,7 +702,8 @@ ask for a payment that would be refused.
 > left and says so: "You asked for 1 to 4 September. The night of 1 September has
 > passed, so this offer is for the nights left." The sentence is the new
 > `{{nightsPassedNote}}` token. It also says how many guests came off the booking,
-> and, on any waitlist offer, when the club must approve it before payment. If your club
+> and, on any waitlist offer, when the club must approve it before payment, or
+> before a free stay at another lodge is confirmed. If your club
 > saved its own wording for that email, the dates and price in it are already
 > right, but the sentence appears only once you add the token.
 

@@ -1792,34 +1792,34 @@ capacity or double-booking violation.
 ### INV-CAP-044
 
 - **Once a waiting member's first night has passed, the waitlist offers only the
-  nights left** (ALP-1269, #4480, owner decisions of 28 and 29 Dec 2026). A
-  night has passed when the club's own day is after it (`INV-DATE-002`), so at
-  11pm on the 2nd that night is still left. The place is kept:
-  `createdAt` never moves (`INV-CAP-041`).
-- Offers, accepts, hand confirmations and review releases shorten through
-  `waitlist-nights-left.ts` under their existing locks. Guests with no nights left leave.
-- **A past night is never charged.** The nights left are repriced
-  (`INV-CAP-012`); one that cannot be priced is not offered or booked. A stay
-  that has finished outright is offered to nobody, but an officer may still
-  confirm it by hand, whole and at its whole price (#1723).
-  At another lodge, a guest with no per-night prices stops the offer.
+  nights left** (ALP-1269, #4480, owner decisions, 28-29 Dec 2026). A
+  night has passed when the club's own day is after it (`INV-DATE-002`). Place
+  kept: `createdAt` never moves (`INV-CAP-041`).
+- Every offer, accept, hand confirm and approval shortens through
+  `waitlist-nights-left.ts`. Guests with no nights left leave.
+- **A past night is never charged.** Offers and accepts reprice the nights left
+  (`INV-CAP-012`), because the member is asked again; one that cannot be priced is not offered or booked. A
+  finished stay is offered to nobody; an officer may still confirm it by hand,
+  whole and at its whole price (#1723).
 - **Never booked unseen.** If another night passes before the member accepts, or
   they name another check-in, or none for a shortened stay, nothing is booked:
   the offer and its deadline stay, and the answer is `OFFER_NIGHTS_CHANGED`
-  with the nights and price. Paying later preserves the price accepted, or set by
-  an approval.
+  with the nights and price. Paying later preserves the price accepted.
 - **Review before payment:** a paying party without an adult waits in
-  `AWAITING_REVIEW`. Approval reprices any shorter stay, refusing unpriceable
-  or finished stays except those already finished at hand confirmation.
+  `AWAITING_REVIEW`. **Approval never reprices.** It takes passed nights off,
+  valued as an edit does (`INV-MOD-028`): sold night prices and accepted codes
+  stay, never above the accepted total. Excess credit returns; $0 is booked, or
+  refused without a bed. A shorter stay with an invoice, bank transfer or payment
+  is refused; so is one that finished while waiting.
 - `waitlistRequestedCheckIn` keeps the arrival for promo eligibility, set when
   shortening or parking a still-live waitlist stay.
 - **The minimum stay is each club's or lodge's setting** (`INV-CONFIG-001`):
   `WaitlistMinimumStayPolicy`, lodge over club over the default, which counts
-  the nights asked for. The offered lodge's answer is stamped on the offer and
-  accept reads only the stamp; the rules themselves stay live. Force-confirm
-  never checks it.
+  the nights asked for. The offer stamps it and accept reads only the stamp;
+  the rules stay live. Force-confirm never checks it.
 - Guards: `waitlist-nights-left.test.ts`,
   `waitlist-nights-left.realdb.test.ts`,
+  `waitlist-accepted-price.test.ts`, `waitlist-review-approval.test.ts`,
   `waitlist-minimum-stay-policy-route.test.ts`.
 
 ### INV-LIFE-062
