@@ -5,6 +5,7 @@
  */
 import type { EmailAuditTemplateName } from "@/lib/email-message-audit-defaults";
 import { bookingBumpReason } from "@/lib/booking-bump-reason";
+import { reviewApprovedCopy } from "@/lib/review-approved-copy";
 import { EMAIL_INTERRUPTED_ALERT_SAMPLES } from "@/lib/email-message-interrupted-alert";
 import { EMAIL_WITHHELD_ALERT_SAMPLES } from "@/lib/email-message-withheld-alert";
 import { INVOICE_NOTICE_SAMPLES } from "@/lib/email-message-invoice-notices";
@@ -33,6 +34,11 @@ export const TEMPLATE_SAMPLE_VALUE_OVERRIDES: Partial<
   // {{adminNotesLine}} token (src/lib/email/booking.ts), so the preview mirrors
   // each real send instead of the refund-appeal templates' "Notes:" label.
   "booking-review-approved": {
+    approvalNote: reviewApprovedCopy.save.approvalNote,
+    adminNotesLine: "Note from admin: Reviewed by the committee.\n\n",
+  },
+  "booking-review-approved-payment-link": {
+    approvalNote: reviewApprovedCopy.link(true),
     adminNotesLine: "Note from admin: Reviewed by the committee.\n\n",
   },
   "booking-review-rejected": {

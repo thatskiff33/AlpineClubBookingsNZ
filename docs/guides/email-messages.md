@@ -266,10 +266,11 @@ credit instead of a bank transfer, with `{{amount}}` the amount credited. It is
 sent once per refund task, straight after the officer confirms, and the
 booking's **No emails** switch withholds it.
 
-`{{amountDue}}` on the **Booking Request Approved** and **Split Guest Payment
-Link** messages is what the pay link asks the member to pay: the booking's price
-plus any change fee recorded on it, less account credit already applied - the
-same figure the `/pay/` page shows (#4058). Their default bodies read
+`{{amountDue}}` on the **Booking Request Approved**, **Booking Review Approved
+Payment Link** and **Split Guest Payment Link** messages is what the pay link
+asks the member to pay: the booking's price plus any change fee recorded on it,
+less account credit already applied - the same figure the `/pay/` page shows
+(#4058). Their default bodies read
 `Amount due: {{amountDue}}`. `{{price}}` stays the booking's own price, so an
 override written against it keeps its meaning, but it can differ from what the
 link asks for (applied credit lowers that, a recorded change fee raises it); use
@@ -461,6 +462,29 @@ message could go two ways there are two templates to edit, not one with a
 condition inside it — `Refund Request Approved` and `Refund Request Declined`,
 `Booking Review Approved` and `Booking Review Rejected`, and so on. Edit both if
 you want both reworded; editing only one leaves the other on its built-in text.
+
+**Booking Review Approved** has a second message beside it,
+**Booking Review Approved Payment Link**. The first goes to a member who can
+sign in, and to anyone with no login who gets no payment link: they have nothing
+to pay, should not pay yet, or are asked to contact the club. The second goes to
+someone with no login who still has to pay, and carries their payment link
+(`{{payUrl}}`). In both, `{{approvalNote}}` is the sentence that says what
+happens next for that booking: pay, save a payment method, pay the club's
+invoice, sign in, wait because the lodge has no beds, or contact the club. Write
+it after a comma, as in
+`Hi {{firstName}}, {{approvalNote}}`. The app chooses the sentence, so keep the
+token rather than typing one of them.
+
+When the lodge has no beds for the booking, **Booking Review Approved** always
+goes out in its built-in wording, even if you saved your own. Your wording could
+ask for a payment that would be refused.
+
+> **Upgrade note (ALP-1281).** If you saved your own **Booking Review Approved**
+> wording before `{{approvalNote}}` existed, it still says "You can now complete
+> payment to confirm it" to everyone who gets that message, including members who
+> must save a card, pay an invoice or contact the club. Replace that sentence with
+> `{{approvalNote}}`, or press **Restore Default**. The new payment-link message
+> starts from its built-in wording.
 
 > **Upgrade note (v0.13).** The single *Refund Request Resolved* template was
 > split into **Refund Request Approved** and **Refund Request Declined**. If you

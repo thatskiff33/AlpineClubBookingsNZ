@@ -411,7 +411,8 @@ What you can do next depends on whether the system kept a copy of the message:
    **Archive**. Otherwise choose **Archive**.
 4. **The row says it can't be resent from here.** The message held a sign-in
    link, a door code or a payment link, so no copy was kept, or its copy was
-   cleared when it was retired. A booking email saved before the club's
+   cleared when it was retired. A booking approval email keeps no copy either,
+   because the officer who approved it was told to contact the member. A booking email saved before the club's
    per-booking **No emails** switch existed is treated the same way: it records
    no booking, so the retry job could never check it and would only retire it
    again. An email about a booking that has since been deleted is treated the

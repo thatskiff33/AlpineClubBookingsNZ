@@ -15,6 +15,12 @@ import { prisma } from "@/lib/prisma";
 export interface BookingEmailLinkDecision {
   authority: BookingEmailRecipientAuthority;
   bookingUrl: string | null;
+  /**
+   * Why a member got no link. Only `cannot_sign_in` finds that they have no way
+   * to sign in: `address_mismatch` says this message goes to an address that is
+   * no longer theirs, and `read_failed` that they could not be judged.
+   */
+  noLinkReason?: "cannot_sign_in" | "address_mismatch" | "read_failed";
 }
 
 const NO_LINK_DECISIONS: Record<
@@ -27,6 +33,24 @@ const NO_LINK_DECISIONS: Record<
   },
   "aggregate-operator": { authority: "aggregate-operator", bookingUrl: null },
 };
+
+/**
+ * Whether `address` is the member's current one: the inherited address while
+ * they take another member's, otherwise their own. An inheriting member's own
+ * `email` is a copy that an edit of the other member's address does not refresh.
+ * An inherited address that cannot be read matches nothing.
+ */
+export function isCurrentMemberAddress(
+  member: {
+    email: string;
+    inheritEmailFromId: string | null | undefined;
+    inheritEmailFrom: { email: string } | null | undefined;
+  },
+  address: string,
+): boolean {
+  const current = member.inheritEmailFromId ? (member.inheritEmailFrom?.email ?? "") : member.email;
+  return normalizeEmailAddress(address) === normalizeEmailAddress(current);
+}
 
 /**
  * Resolve whether this exact recipient may use the canonical booking-detail
@@ -65,7 +89,7 @@ export async function resolveBookingEmailLink(params: {
         },
       },
     });
-    if (!booking) return { authority: "unauthorized", bookingUrl: null };
+    if (!booking) return { authority: "unauthorized", bookingUrl: null, noLinkReason: "read_failed" };
 
     const recipientMemberId = params.recipient.memberId;
     const member = await prisma.member.findUnique({
@@ -83,19 +107,16 @@ export async function resolveBookingEmailLink(params: {
       },
     });
 
+    if (!member) return { authority: "unauthorized", bookingUrl: null, noLinkReason: "read_failed" };
     if (
-      !member ||
       member.active !== true ||
       member.canLogin !== true ||
-      member.archivedAt != null ||
-      normalizeEmailAddress(params.deliveryAddress) !==
-        normalizeEmailAddress(
-          member.inheritEmailFromId
-            ? (member.inheritEmailFrom?.email ?? "")
-            : member.email,
-        )
+      member.archivedAt != null
     ) {
-      return { authority: "unauthorized", bookingUrl: null };
+      return { authority: "unauthorized", bookingUrl: null, noLinkReason: "cannot_sign_in" };
+    }
+    if (!isCurrentMemberAddress(member, params.deliveryAddress)) {
+      return { authority: "unauthorized", bookingUrl: null, noLinkReason: "address_mismatch" };
     }
 
     const permissionInput = {
@@ -143,6 +164,6 @@ export async function resolveBookingEmailLink(params: {
       },
       "Failed to classify a booking-email recipient; omitting the booking detail link",
     );
-    return { authority: "unauthorized", bookingUrl: null };
+    return { authority: "unauthorized", bookingUrl: null, noLinkReason: "read_failed" };
   }
 }

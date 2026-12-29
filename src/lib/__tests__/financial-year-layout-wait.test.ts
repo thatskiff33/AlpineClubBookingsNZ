@@ -90,6 +90,28 @@ describe("clubFinancialYearEndMonthForLayout", () => {
     await vi.waitFor(() => expect(getFinancialYearEndMonth()).toBe(12));
   });
 
+  it("leaves no unhandled rejection when the abandoned read fails after the wait", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      let fail: (err: Error) => void = () => undefined;
+      mocks.xeroMonth.mockReturnValue(new Promise<number>((_resolve, reject) => { fail = reject; }));
+      const month = clubFinancialYearEndMonthForLayout();
+      await vi.advanceTimersByTimeAsync(LAYOUT_YEAR_END_WAIT_MS);
+      await expect(month).resolves.toBe(6);
+
+      vi.useRealTimers();
+      fail(new Error("late boom"));
+      // Node reports an unhandled rejection once the microtasks have drained.
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(mocks.warn).toHaveBeenCalledTimes(1);
+      expect(getFinancialYearEndMonth()).toBe(6);
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
   it("serves this process's last month when the resolution rejects", async () => {
     mocks.xeroMonth.mockRejectedValue(new Error("boom"));
 
