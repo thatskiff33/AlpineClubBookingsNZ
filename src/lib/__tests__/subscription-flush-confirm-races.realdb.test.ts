@@ -26,12 +26,14 @@
  * The family group is ALP-1303: the same check links an invoice to a family
  * member the charge does NOT cover, or an officer marks the family as already
  * invoiced, after the confirm rebuilt its preview. The family was billed again.
+ * Its ALP-1330 cases are a relative billed on their own part-way through the
+ * season: their own invoice does not hold the family back, any other does.
  *
  * It owns and cleans its `race-1253b-` rows on the guarded, disposable loopback
  * PostgreSQL (#1881) and restores the club singletons it changes. No case
  * reaches Xero: a confirm only queues the invoice.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { MembershipLockoutSettings, PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -513,6 +515,66 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
 
       expect(await whileHeld(beforeAddingRow, linkInvoice)).toBe("saved");
       expect(await billed()).toEqual(BILLED_ONCE);
+    });
+
+    describe("under \"Age today\", a relative billed a part-season charge of their own (ALP-1330)", () => {
+      const CHARGE = `${PREFIX}relative-charge`;
+      const BIRTHDAY = new Date("2026-06-15T00:00:00.000Z");
+      const AGE_TODAY = { requiredTypeAgeRule: "AGE_TIER_EXEMPTS", liabilityAgeSource: "CURRENT_AGE" } as const;
+      let priorRule: Pick<MembershipLockoutSettings, "requiredTypeAgeRule" | "liabilityAgeSource"> | null = null;
+
+      /** An exempt Child at the season's start, a Youth from their birthday, and no Child fee. */
+      beforeEach(async () => {
+        priorRule = await prisma.membershipLockoutSettings.findUnique({ where: { id: "default" }, select: { requiredTypeAgeRule: true, liabilityAgeSource: true } });
+        await prisma.membershipLockoutSettings.upsert({ where: { id: "default" }, create: { id: "default", ...AGE_TODAY }, update: AGE_TODAY });
+        const { getAgeTierSettingsStrict } = await import("@/lib/age-tier");
+        const youth = (await getAgeTierSettingsStrict(prisma)).find(({ tier }) => tier === "YOUTH")!;
+        await prisma.member.update({
+          where: { id: RELATIVE }, data: { ageTier: "CHILD", dateOfBirth: new Date(`${SEASON_YEAR - youth.minAge}-06-15T00:00:00.000Z`) }, select: { id: true },
+        });
+        await prisma.membershipType.update({ where: { id: RELATIVE_TYPE }, data: { subscriptionBehavior: "BASED_ON_AGE_TIER" } });
+        await prisma.membershipAnnualFee.create({
+          data: {
+            id: `${PREFIX}relative-fee`, membershipTypeId: RELATIVE_TYPE, ageTier: "YOUTH", amountCents: FEE_CENTS, billingBasis: "PER_MEMBER", prorationRule: "NONE",
+            effectiveFrom: new Date("2026-04-01T00:00:00.000Z"),
+          },
+        });
+        const row = await prisma.memberSubscription.create({ data: { memberId: RELATIVE, seasonYear: SEASON_YEAR, status: "NOT_INVOICED" }, select: { id: true } });
+        await prisma.membershipSubscriptionCharge.create({
+          data: {
+            id: CHARGE, idempotencyKey: CHARGE, invoiceReference: CHARGE, seasonYear: SEASON_YEAR, source: "ANNUAL_BATCH", status: "QUEUED",
+            membershipTypeId: RELATIVE_TYPE, membershipTypeKey: `${PREFIX}relative`, membershipTypeName: "Race 1303 Relative", billingBasis: "PER_MEMBER",
+            prorationRule: "REMAINING_MONTHS_INCLUSIVE", annualAmountCents: FEE_CENTS, chargedAmountCents: 10_000, coveredMonths: 10,
+            decisionDate: BIRTHDAY, coverageStart: BIRTHDAY, coverageEnd: new Date("2027-03-31T00:00:00.000Z"), dueDays: 30,
+            recipientMemberId: RELATIVE, recipientName: "Family Relative", recipientEmail: `${RELATIVE}@example.invalid`,
+            coverage: { create: [{ subscriptionId: row.id, memberId: RELATIVE, memberName: "Family Relative" }] },
+          },
+        });
+      });
+
+      afterEach(async () => {
+        if (priorRule) await prisma.membershipLockoutSettings.update({ where: { id: "default" }, data: priorRule });
+        else await prisma.membershipLockoutSettings.deleteMany({ where: { id: "default" } });
+      });
+
+      /** The writes that save a raised invoice, in one transaction as the invoice worker makes them. */
+      const saveInvoice = (onCharge: string) => prisma.$transaction([
+        prisma.membershipSubscriptionCharge.update({ where: { id: CHARGE }, data: { status: "INVOICE_CREATED", xeroInvoiceId: onCharge } }),
+        prisma.memberSubscription.updateMany({ where: { memberId: RELATIVE }, data: INVOICE }),
+      ]);
+
+      it("their own invoice is saved while the confirm runs: the family is still billed, once", async () => {
+        expect(await whileHeld(beforeAddingRow, () => saveInvoice(INVOICE.xeroInvoiceId))).toBe("saved");
+        expect(await billed()).toEqual(BILLED_ONCE);
+      });
+
+      it("another invoice is linked to them while the confirm runs: nobody is billed, and the refreshed bill leaves the family out", async () => {
+        const outcome = await whileHeld(beforeAddingRow, () => saveInvoice(`${PREFIX}own-invoice`));
+
+        expect(outcome).toMatchObject({ name: "SubscriptionBillingError", message: "Billing preview changed; refresh and confirm the current preview." });
+        expect(await billed()).toEqual([{ seasonYear: SEASON_YEAR, charges: [] }]);
+        expect(await refreshed()).toMatchObject({ entries: [], alreadyInvoicedFamilies: [{ familyGroupId: FAMILY, holderBasisUnresolvable: true }] });
+      });
     });
 
     it("a family on two family-billed types: one confirm still writes both charges", async () => {

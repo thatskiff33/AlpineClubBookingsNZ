@@ -380,6 +380,55 @@ describe("a member who ages into owing: the part-season charge (INV-MONEY-051)",
   });
 });
 
+describe("a part-season charge already raised (ALP-1330)", () => {
+  const birthday = day("2026-06-15");
+
+  it("was priced at the tier the charge being raised is, whoever the run is scoped to", async () => {
+    const whole = planner();
+    expect(await whole.built.partSeasonTierOn(turnsTen(), FULL, birthday)).toBe("YOUTH");
+    expect((await whole.built.partSeasonCharge(turnsTen(), FULL))?.feeTier).toBe("YOUTH");
+    expect(await planner({ scoped: true }).built.partSeasonTierOn(turnsTen(), FULL, birthday)).toBe("YOUTH");
+    // A type that always requires a subscription is priced by the stored tier.
+    const required: TypeRef = { ...FULL, subscriptionBehavior: "REQUIRED" };
+    expect(await whole.built.partSeasonTierOn(turnsTen({ ageTier: "ADULT" }), required, birthday)).toBe("ADULT");
+  });
+
+  it("is not one when it was decided before the birthday, or the member owed at the season's start", async () => {
+    const { built } = planner();
+    expect(await built.partSeasonTierOn(turnsTen(), FULL, day("2026-06-14"))).toBeNull();
+    expect(await built.partSeasonTierOn(turnsEighteen(), FULL, birthday)).toBeNull();
+    expect(await built.partSeasonTierOn(turnsTen({ dateOfBirth: null }), FULL, birthday)).toBeNull();
+  });
+
+  it.each(["SEASON_START", "SEASON_END", "NOT_CHOSEN"] as const)("is not one under %s", async (liabilityAgeSource) => {
+    const { built } = planner({ settings: { ...AGE_TODAY, liabilityAgeSource } });
+    expect(await built.partSeasonTierOn(turnsTen(), FULL, birthday)).toBeNull();
+  });
+
+  it.each(["CHILD", "YOUTH"] as const)("is not one when the %s fee is billed to the family, and nothing is said of it", async (tier) => {
+    fees[tier] = { id: `fee-${tier}`, amountCents: 20_000, billingBasis: "PER_FAMILY" };
+    const { built, warnings } = planner();
+    expect(await built.partSeasonTierOn(turnsTen(), FULL, birthday)).toBeNull();
+    expect(warnings).toEqual([]);
+  });
+
+  it.each([["has gone", null], ["sends no invoice", "NO_INVOICE"]] as const)("is not one when the new tier's fee %s", async (_what, billingBasis) => {
+    if (billingBasis) fees.YOUTH = { id: "fee-YOUTH", amountCents: 0, billingBasis };
+    else delete fees.YOUTH;
+    expect(await planner().built.partSeasonTierOn(turnsTen(), FULL, birthday)).toBeNull();
+  });
+
+  it("settles nothing: the run still names a member it bills nothing for", async () => {
+    stored = [seasonRow("tom", { billingBasis: "PER_FAMILY", decisionDate: day("2026-04-10") })];
+    const { built, plan, warnings } = planner();
+
+    await built.partSeasonTierOn(turnsTen(), FULL, birthday);
+    await plan([turnsTen()]);
+
+    expect(warnings).toEqual([expect.objectContaining({ kind: "settle-in-xero", memberId: "tom" })]);
+  });
+});
+
 describe("a member who moves to a dearer tier: the top-up (INV-MONEY-052)", () => {
   it("does not top up a June birthday that preceded a July season", async () => {
     const { plan } = planner({ yearEndMonth: 6 });

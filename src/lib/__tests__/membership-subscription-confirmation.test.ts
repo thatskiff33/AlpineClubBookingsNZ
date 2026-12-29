@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   settingsFind: vi.fn(),
+  lockoutFind: vi.fn(),
   coverageFindMany: vi.fn(),
   coverageFindUnique: vi.fn(),
   coverageFindFirst: vi.fn(),
@@ -37,8 +38,7 @@ vi.mock("@/lib/prisma", () => {
     $executeRaw: vi.fn(),
     $transaction: mocks.transaction,
     membershipSubscriptionBillingSettings: { findUnique: mocks.settingsFind },
-    // #5190: no row is the NOT_CHOSEN liability rule, the pre-#5190 billing rule.
-    membershipLockoutSettings: { findUnique: async () => null },
+    membershipLockoutSettings: { findUnique: mocks.lockoutFind },
     membershipSubscriptionChargeCoverage: { findMany: mocks.coverageFindMany, findUnique: mocks.coverageFindUnique, findFirst: mocks.coverageFindFirst },
     membershipSubscriptionCharge: { findMany: mocks.chargeFindMany, upsert: mocks.chargeUpsert },
     familyGroupMember: { findMany: mocks.familyGroupMemberFindMany, groupBy: mocks.familyGroupMemberGroupBy },
@@ -81,6 +81,8 @@ describe("membership subscription confirmation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.settingsFind.mockResolvedValue({ invoiceDueDays: 30 });
+    // #5190: no row is the NOT_CHOSEN liability rule, the pre-#5190 billing rule.
+    mocks.lockoutFind.mockResolvedValue(null);
     mocks.familyMode.mockResolvedValue("BILL_FAMILY_VIA_BILLING_MEMBER");
     mocks.coverageFindMany.mockResolvedValue([]);
     mocks.coverageFindUnique.mockResolvedValue(null);
@@ -298,6 +300,44 @@ describe("membership subscription confirmation", () => {
     await expect(confirmSubscriptionBillingPreview({ preview, expectedConfirmationToken: preview.confirmationToken, source: "ANNUAL_BATCH" }))
       .rejects.toThrow("Billing preview changed; refresh and confirm the current preview.");
     expect(mocks.chargeUpsert).not.toHaveBeenCalled();
+  });
+
+  // ALP-1330: under "Age today" the kid's brother turned 10 on 15 June and was
+  // billed a personal part-season charge at the Youth fee; Child has no fee. An
+  // invoice is linked to him after the confirm drew up the family's bill.
+  it.each([
+    ["the one his own charge raised: the family is billed", "xi-brother", true],
+    ["another one, which may be the family's: nobody is billed", "xi-legacy", false],
+  ])("a relative with a part-season charge gains an invoice while the confirm runs, %s", async (_what, linked, billed) => {
+    seedPartlyReversedClosedFamily();
+    mocks.chargeFindMany.mockResolvedValue([]);
+    mocks.lockoutFind.mockResolvedValue({ requiredTypeAgeRule: "AGE_TIER_EXEMPTS", liabilityAgeSource: "CURRENT_AGE" });
+    mocks.fee.mockImplementation(async ({ membershipTypeId, ageTier }: { membershipTypeId: string; ageTier: string | null }) => {
+      if (membershipTypeId === "type-1") return { id: "fee-family", amountCents: 30_000, billingBasis: "PER_FAMILY", prorationRule: "NONE" };
+      return ageTier === "YOUTH" ? { id: "fee-youth", amountCents: 6_000, billingBasis: "PER_MEMBER", prorationRule: "NONE" } : null;
+    });
+    // The confirm's last read names the family; the previews read every family.
+    mocks.familyGroupMemberFindMany.mockImplementation(async ({ where }: { where: { familyGroupId?: string } }) => [{
+      familyGroupId: "family-1", memberId: "brother-1",
+      member: {
+        firstName: "Brother", lastName: "Member", role: "USER", dateOfBirth: new Date("2016-06-15T00:00:00.000Z"), ageTier: "CHILD",
+        seasonalMembershipAssignments: [{ membershipType: { id: "type-2", key: "FULL", name: "Full", subscriptionBehavior: "BASED_ON_AGE_TIER" }, subscriptionCategory: null }],
+        subscriptions: [{
+          xeroInvoiceId: where.familyGroupId ? linked : null, xeroInvoiceNumber: null, status: "UNPAID",
+          chargeCoverage: [{ chargeId: "charge-brother", charge: {
+            billingBasis: "PER_MEMBER", familyGroupId: null, xeroInvoiceId: where.familyGroupId ? "xi-brother" : null, decisionDate: new Date("2026-06-15T00:00:00.000Z"),
+          } }],
+        }],
+      },
+    }]);
+    const preview = await buildSubscriptionBillingPreview({ seasonYear: 2026, decisionDate: new Date("2026-07-13T00:00:00.000Z") });
+    expect(preview.entries).toEqual([expect.objectContaining({ billingBasis: "PER_FAMILY", familyGroupId: "family-1" })]);
+
+    const confirming = confirmSubscriptionBillingPreview({ preview, expectedConfirmationToken: preview.confirmationToken, source: "ANNUAL_BATCH" });
+
+    if (billed) expect((await confirming).chargeIds).toEqual(["charge-rebill"]);
+    else await expect(confirming).rejects.toThrow("Billing preview changed; refresh and confirm the current preview.");
+    expect(mocks.chargeUpsert).toHaveBeenCalledTimes(billed ? 1 : 0);
   });
 
   it("membership approval withholds a partly-reversed closed family: no charge, the warning OPEN for Finance, and counted (#4110 review F2)", async () => {
