@@ -209,14 +209,13 @@ the **Already invoiced** panel. To re-bill such a family, either fix the holder'
 real basis resolves, or void the stale invoice in Xero (which releases the block
 and re-bills the group as one entry).
 
-Under **Their age today**, a child who starts owing part-way through the season
-gets a part-season invoice of their own. While their new age group's fee is
-billed per member, that invoice does not hold back the family fee, even if you
-set no fee for the age group they left. With no such fee, any other invoice
-linked to the child may be the family's, so it holds the family back as
-**Unresolved basis**. If the age group they left has a per-member fee, any
-invoice linked to them counts as their own: use the override below if one of
-them is really the family's.
+Under **Their age today**, a child may get a personal invoice for the rest of
+the season. If their previous age group now has a per-family fee, the preview
+still holds the family back. If that group has no fee, the preview recognises
+the child's own part-season invoice while the new fee is per member. Any other
+invoice linked to the child then holds the family back as **Unresolved basis**.
+If the previous group has a per-member fee, the preview treats any invoice
+linked to the child as their own. Use the override below if it covered the family.
 
 An archived stored role-default type can establish the invoice-holder's basis
 when its effective fee is per-member. A missing type or fee still leaves the
