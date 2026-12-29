@@ -252,12 +252,18 @@ export async function paidAnotherWayCaptureReceiptRefusal(
  * pays itself from those captures. Idempotent: each enqueue finds its row. A
  * record from before the counted list existed queues nothing; the release and
  * the repair tool answer those.
+ *
+ * ALP-1257: a capture on a live booking that the club has not kept gets no row,
+ * since the worker would only close it (`capture-not-kept`) and the scheduled
+ * check of open shortfalls would queue another each run. It is answered in
+ * `notKept` instead, so the gap invoice still never pays itself from money that
+ * may go back; a treasurer who keeps it queues its receipt then.
  */
 export async function queueReceiptsForUnrecordedCaptures(
   bookingId: string,
   atLink: Pick<PrimaryInvoiceFeeAtLink, "paymentIntentIdsRecordedAtLink">,
-): Promise<string[]> {
-  if (!atLink.paymentIntentIdsRecordedAtLink) return [];
+): Promise<{ queued: string[]; notKept: string[] }> {
+  if (!atLink.paymentIntentIdsRecordedAtLink) return { queued: [], notKept: [] };
   const recorded = new Set(atLink.paymentIntentIdsRecordedAtLink);
   const captures = await prisma.paymentTransaction.findMany({
     where: {
@@ -268,13 +274,22 @@ export async function queueReceiptsForUnrecordedCaptures(
       stripePaymentIntentId: { not: null },
     },
     orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
-    select: { stripePaymentIntentId: true },
+    select: { stripePaymentIntentId: true, payment: { select: { booking: { select: { status: true } } } } },
   });
+  // Imported here, as the receipt's worker does: that module imports this one.
+  const { lateCaptureRefundState } = await import("@/lib/xero-supplementary-invoice-late-capture");
   const queued: string[] = [];
-  for (const { stripePaymentIntentId } of captures) {
+  const notKept: string[] = [];
+  for (const { stripePaymentIntentId, payment } of captures) {
     if (!stripePaymentIntentId || recorded.has(stripePaymentIntentId)) continue;
+    const bookingStatus = payment.booking.status;
+    // A cancelled booking's is the enqueue's to answer.
+    if (bookingStatus !== "CANCELLED" && (await lateCaptureRefundState({ paymentIntentId: stripePaymentIntentId, bookingStatus })) !== "kept") {
+      notKept.push(stripePaymentIntentId);
+      continue;
+    }
     const result = await enqueueAdditionalCaptureReceiptOperation(stripePaymentIntentId);
     if (result.outcome === "queued") queued.push(result.queueOperationId);
   }
-  return queued;
+  return { queued, notKept };
 }

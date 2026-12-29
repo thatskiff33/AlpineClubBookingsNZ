@@ -35,7 +35,7 @@ vi.mock("@/lib/xero-supplementary-invoice-enqueue", () => ({ enqueueXeroSuppleme
 // #3953: one recorder per capture. The booking's captured cash is the payment
 // fixture's, on one intent; no receipt row claims any unless a case says so.
 // #4494: none of it is the credit-release sweep's unless a case sets `sweptCents`.
-const recorderMocks = vi.hoisted(() => ({ claimed: new Set<string>(), supplementaryRecorded: new Set<string>(), queueReceipts: vi.fn(), sweptCents: 0 }));
+const recorderMocks = vi.hoisted(() => ({ claimed: new Set<string>(), supplementaryRecorded: new Set<string>(), queueReceipts: vi.fn(async () => ({ queued: [] as string[], notKept: [] as string[] })), sweptCents: 0 }));
 vi.mock("@/lib/additional-capture-recorder", async () => {
   const actual = (await vi.importActual("@/lib/additional-capture-recorder")) as typeof import("@/lib/additional-capture-recorder");
   return {

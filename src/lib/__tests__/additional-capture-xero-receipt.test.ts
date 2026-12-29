@@ -1892,8 +1892,8 @@ describe("enqueueAdditionalCaptureReceiptOperation", () => {
 describe("queueReceiptsForUnrecordedCaptures (E)", () => {
   it("queues a receipt for every captured change the primary's recorded cash does not cover", async () => {
     mocks.findManyTransaction.mockResolvedValue([
-      { stripePaymentIntentId: "pi_counted" },
-      { stripePaymentIntentId: "pi_after_snapshot" },
+      { stripePaymentIntentId: "pi_counted", payment: { booking: { status: "CONFIRMED" } } },
+      { stripePaymentIntentId: "pi_after_snapshot", payment: { booking: { status: "CONFIRMED" } } },
     ]);
     mocks.findUniqueTransaction.mockResolvedValue({
       id: "ptx_after",
@@ -1909,13 +1909,25 @@ describe("queueReceiptsForUnrecordedCaptures (E)", () => {
 
     await expect(
       queueReceiptsForUnrecordedCaptures("booking_1", { paymentIntentIdsRecordedAtLink: ["pi_primary", "pi_counted"] }),
-    ).resolves.toEqual(["op_after"]);
+    ).resolves.toEqual({ queued: ["op_after"], notKept: [] });
     expect(mocks.findUniqueTransaction).toHaveBeenCalledTimes(1);
     expect(mocks.findUniqueTransaction).toHaveBeenCalledWith(expect.objectContaining({ where: { stripePaymentIntentId: "pi_after_snapshot" } }));
   });
 
+  it.each(["CONFIRMED", "CANCELLED"])("MUTATION: a capture the club has not kept is answered, not queued, on a live booking only (%s)", async (status) => {
+    mocks.findManyTransaction.mockResolvedValue([{ stripePaymentIntentId: "pi_going_back", payment: { booking: { status } } }]);
+    mocks.findUniqueTransaction.mockResolvedValue(null);
+    mocks.lateCaptureRefundState.mockResolvedValue("refunded");
+    const live = status !== "CANCELLED";
+    await expect(queueReceiptsForUnrecordedCaptures("booking_1", { paymentIntentIdsRecordedAtLink: [] })).resolves.toEqual({
+      queued: [], notKept: live ? ["pi_going_back"] : [],
+    });
+    // The enqueue's own read: a cancelled booking's capture is still its to answer.
+    expect(mocks.findUniqueTransaction).toHaveBeenCalledTimes(live ? 0 : 1);
+  });
+
   it("queues nothing for figures written before the covered list existed", async () => {
-    await expect(queueReceiptsForUnrecordedCaptures("booking_1", {})).resolves.toEqual([]);
+    await expect(queueReceiptsForUnrecordedCaptures("booking_1", {})).resolves.toEqual({ queued: [], notKept: [] });
     expect(mocks.findManyTransaction).not.toHaveBeenCalled();
   });
 });

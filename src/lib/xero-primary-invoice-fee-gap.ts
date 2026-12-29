@@ -527,7 +527,7 @@ export async function queuePrimaryInvoiceWorthGap(input: {
   };
   // #3953: every captured change the primary's cash does not cover gets its
   // own receipt row first, so the gap never pays itself from that cash.
-  await queueReceiptsForUnrecordedCaptures(bookingId, atLink);
+  const { notKept } = await queueReceiptsForUnrecordedCaptures(bookingId, atLink);
   if (gapCents === 0) return NO_GAP;
 
   // Round 2 F1: only the marked edits that landed while the create was in
@@ -538,7 +538,7 @@ export async function queuePrimaryInvoiceWorthGap(input: {
     await primaryInvoiceReplayCutoff(bookingId, input.figuresOperationId),
   );
   const { recordPayment, coveredCaptures } =
-    gapCents > 0 ? await readPrimaryInvoiceGapCash(bookingId, atLink, gapCents) : { recordPayment: false, coveredCaptures: [] };
+    gapCents > 0 ? await readPrimaryInvoiceGapCash(bookingId, atLink, gapCents, notKept) : { recordPayment: false, coveredCaptures: [] };
   const raiseReview = async (
     kind: "OVERBILLED" | "UNDERBILLED",
     message: string,

@@ -42,6 +42,8 @@ async function clean() {
   await prisma.xeroObjectLink.deleteMany({ where: { localId: { in: [CAPTURE, SWEEP_ASK, ...edits] } } });
   await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: [CAPTURE, BOOKING, PAYMENT, ...edits] } } });
   await prisma.bookingModification.deleteMany({ where: { bookingId: BOOKING } });
+  await prisma.manualRefundTask.deleteMany({ where: { bookingId: BOOKING } });
+  await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId: BOOKING } });
   await prisma.paymentTransaction.deleteMany({ where: { paymentId: PAYMENT } });
   await prisma.payment.deleteMany({ where: { id: PAYMENT } });
   // #4525: each stored leg payment records a capture-receipt manifest naming the booking.
@@ -226,7 +228,7 @@ async function officerRetries(id: string) {
     const linkInvoice = (localId: string, xeroObjectId: string, active = true) =>
       prisma.xeroObjectLink.create({ data: { localModel: "BookingModification", localId, xeroObjectType: "INVOICE", xeroObjectId, role: "SUPPLEMENTARY_INVOICE", active } });
 
-    async function toldOfTheShortfall() {
+    async function toldOfTheShortfall(beforeTheCheck?: () => Promise<unknown>) {
       const { buildXeroBookingInvoiceCorrelationKey } = await import("@/lib/xero-booking-invoice-key");
       const { enqueueXeroSupplementaryInvoiceOperation } = await import("@/lib/xero-supplementary-invoice-enqueue");
       const { recheckPrimaryInvoiceWorthGap } = await import("@/lib/xero-primary-invoice-fee-gap");
@@ -247,6 +249,7 @@ async function officerRetries(id: string) {
           worth: { atBuildCents: 10_000, builtTotalCents: 10_000, atLinkCents: 15_000, markedModificationIdsAtBuild: [] } } },
       } });
       const other = (await enqueueXeroSupplementaryInvoiceOperation({ bookingId: BOOKING, bookingModificationId: edits[0], priceDiffCents: 2_000, changeFeeCents: 0 }, { recordPayment: false })).queueOperationId!;
+      await beforeTheCheck?.();
       expect(await recheckPrimaryInvoiceWorthGap({ bookingId: BOOKING, xeroInvoiceId: PRIMARY })).toMatchObject({ queueOperationId: null, reviewOperationId: expect.any(String) });
       const invoices: Invoices = { [PRIMARY]: { amountDueCents: 0, payments: [] }, [CHANGE]: { amountDueCents: SHORT_CENTS, payments: [] } };
       const xero = fakeXero(invoices);
@@ -407,6 +410,29 @@ async function officerRetries(id: string) {
       await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: edits } } });
       expect(await readGap()).toMatchObject({ operation: null, link: { xeroObjectId: "race-4434-ordinary" } });
       expect(told.createPayment).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a treasurer has not decided about", () => prisma.manualRefundTask.create({ data: {
+        bookingId: BOOKING, paymentId: PAYMENT, amountCents: SHORT_CENTS, raisedAmountCents: SHORT_CENTS,
+        kind: "DELETED_BOOKING_LATE_CAPTURE", lateCaptureApprovalIntentId: INTENT, reason: "a payment a treasurer has not decided about",
+      } })],
+      ["being refunded because another ask replaced it", () => prisma.paymentRecoveryOperation.create({ data: {
+        type: "REFUND_SUPERSEDED_PAYMENT", bookingId: BOOKING, paymentId: PAYMENT, paymentIntentId: INTENT, amountCents: SHORT_CENTS, idempotencyKey: `${INTENT}-superseded`,
+      } })],
+    ] as const)("MUTATION: a card payment %s gets no receipt however often the shortfall is asked about, and never pays its invoice", async (_which, notKept) => {
+      const told = await toldOfTheShortfall(async () => {
+        await prisma.paymentTransaction.update({ where: { id: CAPTURE }, data: { amountCents: SHORT_CENTS } });
+        await notKept();
+      });
+      const receipts = () => prisma.xeroSyncOperation.count({ where: { localId: CAPTURE } });
+      expect(await receipts()).toBe(0);
+      expect(await sweepShortfalls()).toMatchObject({ queued: 0 });
+      expect(await receipts()).toBe(0);
+      await told.withdrawTheOther();
+      expect(await sweepShortfalls()).toMatchObject({ queued: 1 });
+      expect(await theGapInvoice()).toMatchObject({ requestPayload: { recordPayment: false } });
+      expect(await receipts()).toBe(0);
     });
   });
 

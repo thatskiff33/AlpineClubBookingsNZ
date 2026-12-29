@@ -20,15 +20,22 @@ import type { PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-
  * #3953 (`INV-PAY-139`): one recorder per capture. Cash a receipt row claimed is
  * that receipt's, never the gap's, and the captures the gap's own payment takes
  * are named on its payload so their receipts stand down. #4494: nor the
- * credit-release sweep's share of a capture (`sweptCents`).
+ * credit-release sweep's share of a capture (`sweptCents`), nor a capture the
+ * club has not kept (`notKept`, `queueReceiptsForUnrecordedCaptures`).
  */
-export async function readPrimaryInvoiceGapCash(bookingId: string, atLink: PrimaryInvoiceFeeAtLink, gapCents: number) {
+export async function readPrimaryInvoiceGapCash(
+  bookingId: string,
+  atLink: PrimaryInvoiceFeeAtLink,
+  gapCents: number,
+  notKept: readonly string[],
+) {
   const payment = await prisma.payment.findUnique({
     where: { bookingId },
     select: { source: true, status: true, amountCents: true, refundedAmountCents: true },
   });
   const captures = payment ? await readCapturedStripeCash(bookingId) : [];
   const claimed = new Set([
+    ...notKept,
     ...(await readReceiptClaimedIntents(bookingId)),
     ...(await readSupplementaryRecordedIntents(bookingId, captures)),
   ]);
