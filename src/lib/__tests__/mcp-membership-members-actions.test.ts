@@ -89,6 +89,9 @@ vi.mock("@/lib/member-email-inheritance", () => ({
   reconcileEmailInheritanceForMemberChange: vi.fn(),
   validateInheritEmailSource: vi.fn(async () => ({ ok: true })),
 }));
+vi.mock("@/lib/member-email-inheritance-write", () => ({
+  writeMemberWithSettledEmail: vi.fn(async (_tx: unknown, _member: unknown, _origin: unknown, write: (settled: object) => unknown) => write({})),
+}));
 vi.mock("@/lib/member-parent-links", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-parent-links")),
   resolveInheritedEmailSourceId: h.resolveInheritedEmailSourceId,
