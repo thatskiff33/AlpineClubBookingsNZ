@@ -2,7 +2,7 @@ import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
 
 const DEFAULT_CONNECTION_TIMEOUT_MILLIS = 5_000;
-const DEFAULT_IDLE_TIMEOUT_MILLIS = 300_000;
+export const DEFAULT_IDLE_TIMEOUT_MILLIS = 300_000;
 
 function parsePositiveInteger(value: string | null): number | undefined {
   if (!value) return undefined;

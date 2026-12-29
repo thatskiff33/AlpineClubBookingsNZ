@@ -30,10 +30,12 @@
 // Tunables (all optional): LOAD_VOLUME_MEMBERS (3000), LOAD_VOLUME_SEASONS
 // (5 years back), LOAD_VOLUME_SEED (4940).
 // ---------------------------------------------------------------------------
-import { type Prisma, PrismaClient } from "@prisma/client";
 import { assertSafeDatabaseTarget } from "../load/lib/target-guard.js";
 import { assertDemoSeedMayRun, DEMO_SEED_DOMAIN } from "../src/lib/demo-seed-guard";
-import { createPrismaPgAdapter } from "../src/lib/prisma-adapter";
+// The application's own client, and no second one: `getLodgeCapacity` and the club
+// settings read through it, and its pool keeps an idle connection for five minutes,
+// so left open it would hold the finished seed that long (ALP-1321).
+import { prisma } from "../src/lib/prisma";
 import { getLodgeCapacity } from "../src/lib/lodge-capacity";
 import { clubTime } from "../src/lib/club-time/server";
 import {
@@ -89,7 +91,6 @@ function calendarDayOf(value: Date): CalendarDate {
 async function main() {
   // Guard first: nothing below may read or write until both pass.
   assertSafeDatabaseTarget(process.env);
-  const prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: createPrismaPgAdapter() });
   try {
     await assertDemoSeedMayRun({
       env: process.env,
@@ -104,13 +105,13 @@ async function main() {
           },
         }),
     });
-    await seed(prisma);
+    await seed();
   } finally {
     await prisma.$disconnect();
   }
 }
 
-async function seed(prisma: PrismaClient) {
+async function seed() {
   const existing = await prisma.member.count({
     where: { email: { startsWith: LOAD_VOLUME_EMAIL_PREFIX, endsWith: `@${DEMO_SEED_DOMAIN}` } },
   });
