@@ -786,6 +786,11 @@ What you say about one Stripe refund settles every card refund waiting on it. If
 $100.00 refund repaid two of $80.00, the first closes and the app sends $60.00 for
 the second.
 
+**A Stripe refund is used once.** If a card refund has already closed with the refund
+counted as part of it, you can't pick another that still owes money: the app says it
+"already paid another card refund on this payment". Pick **It paid none of them
+(goodwill)**. The closed one stays closed, and the others are still owed in full.
+
 **Nothing is sent yet when another Stripe refund is still unexplained.** The app names
 it. Answer that one too: the last answer decides what is sent. If an answer already
 repays part of the debt, or came to more than the card refund you picked and may pay

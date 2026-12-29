@@ -5668,31 +5668,31 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - **None fall (goodwill):** sent whole, old key. **All:** closed. **Part:**
   the slice is cut (`cutFrom`) and the rest sent, keyed by its cents.
 - **It waits** for other answers. No bank close while a repayment awaits marking or
-  answering pays more there; otherwise it warns, once per cent, and what the
-  close omits uses that refund.
+  answering pays more there; else it warns once per cent, and omitted cents
+  use that refund.
 - **A bank close** names the refund counted on each unmarked slice
   (`countedAtClose`): the bank never paid it. Others fill by amount only
   what the row's known refunds leave unpaid (`slicesClosedToOthers`).
+- **A refund closed debts used up** can't be named for one still owing.
 - **One refund of all a raised row owes** on its charge pays every debt.
 - **Only an answer queues a rest.** A part "Paid another way" leaves one
   unsent (`INV-PAY-149`).
-- **A rest waits** 30 minutes after the runner last had the row, lest the whole
-  still go; if so, nothing is sent.
-- **Stripe is read first.** Unreadable, an answer that sends records nothing.
-  A row that can't be retried stays held.
-- **No row closes with its rest unsent.**
+- **A rest waits** 30 minutes after the runner last had the row; if the whole
+  went, none is sent.
+- **Stripe is read first.** Unreadable, a sending answer records nothing.
+  A row that can't be retried stays held; none closes with its rest unsent.
 - **The rest** is in refunded totals, history, email, Xero.
 - **Undo** puts the slice back whole unless its rest may have gone
   (`restNotUndoable`).
 - **Failing later:** goodwill owes nothing; a counted one is owed again once, by
   debt on one row, less other answered refunds' spare.
-- `lock(1)`, Payment row, then a status-guarded write (`INV-LOCK-001` to
+- `lock(1)`, Payment row, then status-guarded writes (`INV-LOCK-001` to
   `INV-LOCK-003`).
 - **Limits:**
-  - Nothing is held for an unexplained refund `INV-PAY-186` reads as goodwill
+  - An unexplained refund `INV-PAY-186` reads as goodwill holds nothing
     (ALP-1242).
-  - A whole refund reported after the rest is told, not stopped.
-  - Not for a group organiser's card.
+  - A whole refund reported late is told, not stopped.
+  - Not for group organisers' cards.
 - Pinned by `card-refund-answer-plan.test.ts`,
-  `card-refund-part-repaid.realdb.test.ts`, `card-refund-part-repaid.test.ts`
-  and `dead-card-refunds-panel.test.tsx`.
+  `card-refund-part-repaid.realdb.test.ts`, `card-refund-part-repaid.test.ts`,
+  `dead-card-refunds-panel.test.tsx`.

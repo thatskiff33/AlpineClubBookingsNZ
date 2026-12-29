@@ -10253,7 +10253,9 @@ An officer's answer and its undo (`answerDashboardRefund`,
 `lock(1)` first and then the Payment row, as `lockDeadCardRefundRow` does: a
 Paid another way close of the same debt waits, and one refund cannot pay two
 debts. The answer that names a debt makes the same read of the marks there, and
-is refused (409) for a refund another row is marked with; "paid none of them"
+is refused (409) for a refund another row is marked with, or for a debt that
+still owes where closed ones counted every cent of it (ALP-1203,
+`paidClosedDebts`, from what `planAnswer` has already read); "paid none of them"
 stays open to the officer.
 
 The answer also settles every card refund held on that refund, in the same
