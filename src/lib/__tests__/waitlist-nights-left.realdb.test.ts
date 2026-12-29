@@ -1037,6 +1037,43 @@ async function clean() {
       expect(await redeemed()).toBe(-8000);
     });
 
+    it("keeps a code to the booker's own nights when the club has since opened it to anyone", async () => {
+      const { spent } = await stayWith([{ memberId: `${SAM}m`, cents: 5000, off: 5000 }, { cents: 5000 }], {});
+      await spent(() => `${SAM}m`);
+      at(SECOND_MORNING);
+      expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 10000 } });
+      expect((await stored(SAM)).status).toBe("PAYMENT_PENDING");
+    });
+
+    it("does not go back to guests picked before the code was kept to its members' own nights", async () => {
+      const { spent, pick } = await stayWith([{ memberId: `${SAM}m`, cents: 5000, off: 5000 }, { cents: 5000 }, { cents: 5000 }], { assignedMembersOnlyOwnNights: true });
+      await spent(() => `${SAM}m`);
+      await pick(0);
+      await pick(1);
+      await assignTo(`${SAM}m`);
+      at(SECOND_MORNING);
+      expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 20000 } });
+    });
+
+    it("does not go back to guests picked before the code was opened to anyone", async () => {
+      const { spent, pick } = await stayWith([{ memberId: `${SAM}m`, cents: 5000, off: 2500 }, { cents: 5000, off: 2500 }, { cents: 5000, off: 2500 }], { percentOff: 50 });
+      await spent(() => `${SAM}m`);
+      await pick(0);
+      at(SECOND_MORNING);
+      expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 15000 } });
+    });
+
+    it("shares a pool of free nights with the friend again, whoever the club has since given the code to", async () => {
+      const { spent } = await stayWith([{ memberId: `${SAM}m`, cents: 5000, off: 5000 }, { cents: 5000 }], {
+        type: "FREE_NIGHTS", percentOff: null, freeNightsPerIndividual: 3, lifetimeFreeNightsCap: 3,
+      });
+      await prisma.promoRedemption.updateMany({ where: { bookingId: SAM }, data: { eligibleGuestCount: 2 } });
+      await spent(() => `${SAM}m`);
+      await assignTo(`${PAT}m`);
+      at(SECOND_MORNING);
+      expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 5000 } });
+    });
+
     const twoFreeNights = () => usePromo(SAM, { type: "FREE_NIGHTS", percentOff: null, freeNightsPerIndividual: 2 }, -10000);
     const ledger = async (id = SAM) => (await prisma.bookingLedgerLine.findMany({ where: { bookingId: id } })).length;
 

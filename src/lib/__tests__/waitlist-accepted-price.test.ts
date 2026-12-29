@@ -57,7 +57,7 @@ function guest(id: string, nights: Record<number, number | null>, over: Record<s
     stayEnd: day(Math.max(...days) + 1),
     priceCents: 15000,
     nights: days.map((night) => ({
-      stayDate: day(night), priceCents: nights[night]!, priceSource: nights[night] === null ? "UNKNOWN" : "BOOKED",
+      id: `${id}-${night}`, stayDate: day(night), priceCents: nights[night]!, priceSource: nights[night] === null ? "UNKNOWN" : "BOOKED",
     })),
     ...over,
   };
@@ -175,8 +175,9 @@ describe("chargeNightsLeftAtAcceptedPrice", () => {
   const held = (...memberIds: Array<string | null>) => ({ allocations: memberIds.map((memberId) => ({ memberId })) });
   /** A row on one night of `guestId`, or on the whole guest when the code is a fixed amount. */
   const spent = (guestId: string, beneficiaryMemberId: string, whole = false) => ({
-    beneficiaryMemberId, bookingGuestId: whole ? guestId : null, bookingGuestNight: whole ? null : { bookingGuestId: guestId },
+    beneficiaryMemberId, bookingGuestId: whole ? guestId : null, bookingGuestNightId: whole ? null : `${guestId}-1`,
   });
+  const picks = (...guestIds: string[]) => ({ guestTargets: guestIds.map((bookingGuestId) => ({ bookingGuestId })) });
   const samStays = [
     guest("g1", { 1: 5000, 2: 5000 }, { memberId: SAM }),
     guest("kid", { 1: 0, 2: 0 }, { memberId: KID }),
@@ -196,21 +197,38 @@ describe("chargeNightsLeftAtAcceptedPrice", () => {
     ["anyone, since a friend had a fixed amount off", { ...held(SAM), nightAdjustments: [spent("friend", SAM, true)] }, OPEN],
     ["the booker, though a member's $0 nights counted too", { ...held(SAM), nightAdjustments: [spent("g1", SAM), spent("kid", KID)] }, [true, SAM]],
     ["the booker, on a code whose guests are now picked", { ...held(SAM), nightAdjustments: [spent("g1", SAM)], ownNights: false }, [true, SAM]],
-    ["anyone still, when only the booker had something off", { ...held(SAM), nightAdjustments: [spent("g1", SAM)], nowGivenTo: [] }, OPEN],
+    ["the booker, on a code since opened to anyone", { ...held(SAM), nightAdjustments: [spent("g1", SAM)], nowGivenTo: [] }, [true, SAM]],
+    ["anyone, on a code for one guest that is open now", { ...held(SAM), nightAdjustments: [spent("g1", SAM)], nowGivenTo: [], maxGuests: 1 }, OPEN],
+    ["the booker, on a code for one guest given to members now", { ...held(SAM), nightAdjustments: [spent("g1", SAM)], maxGuests: 1 }, [true, SAM]],
+    ["anyone, when more guests counted than shared the free nights", { ...held(SAM), nightAdjustments: [spent("g1", SAM)], eligibleGuestCount: 2 }, OPEN],
+    ["anyone, past the guests picked before it was opened", { ...held(SAM), ...picks("g1"), nightAdjustments: [spent("g1", SAM), spent("friend", SAM)] }, OPEN],
+    ["the booker, not the others picked before it was kept to own nights", { ...held(SAM), ...picks("kid", "friend"), nightAdjustments: [spent("g1", SAM)] }, [true, SAM]],
+    ["anyone, when more guests counted than were picked", { ...held(SAM), ...picks("g1"), nightAdjustments: [spent("g1", SAM)], eligibleGuestCount: 3 }, OPEN],
+    ["its own members, past the guests picked before that", { ...held(SAM, KID), ...picks("g1", "kid"), nightAdjustments: [spent("g1", SAM), spent("kid", KID)] }, [true, SAM, KID]],
     ["whom it does now, with nothing recorded", held(SAM), [true, "member-new"]],
     ["the booker, given a fixed amount off", { ...held(SAM), nightAdjustments: [spent("g1", SAM, true)] }, [true, SAM]],
     ["whom it does now, with no member recorded", { ...held(), guests: samStays.slice(1) }, [true, "member-new"]],
   ] as Array<[string, Record<string, unknown> & {
-    nowGivenTo?: string[]; ownNights?: boolean; guests?: typeof samStays;
-  }, [boolean, ...string[]]]>)("an accepted code reaches %s", async (_, { nowGivenTo = ["member-new"], ownNights = true, guests = samStays, ...redemption }, [own, ...members]) => {
+    nowGivenTo?: string[]; ownNights?: boolean; maxGuests?: number; guests?: typeof samStays;
+  }, [boolean, ...string[]]]>)("an accepted code reaches %s", async (_, { nowGivenTo = ["member-new"], ownNights = true, maxGuests, guests = samStays, ...redemption }, [own, ...members]) => {
     codesTakeOff(8000);
     const accepted = code(redemption, {
-      assignments: nowGivenTo.map((memberId) => ({ memberId })), assignedMembersOnlyOwnNights: ownNights,
+      assignments: nowGivenTo.map((memberId) => ({ memberId })), assignedMembersOnlyOwnNights: ownNights, maxGuestsPerBooking: maxGuests ?? null,
     });
     await charge(sam({ promoRedemptions: [accepted], totalPriceCents: 15000 * guests.length, finalPriceCents: 3000, guests }), 2);
     expect(store.price.mock.calls[0]![1].redemptions[0].promoCode).toMatchObject({
       assignedMembersOnlyOwnNights: own, assignments: members.map((memberId) => ({ memberId })),
     });
+  });
+
+  it.each([
+    ["every guest picked, when all of them counted", 2, ["g1", "friend"]],
+    ["only the picked guest it was spent on, when one counted", 1, ["g1"]],
+  ])("keeps %s", async (_, eligibleGuestCount, kept) => {
+    codesTakeOff(8000);
+    const accepted = code({ ...picks("g1", "friend"), nightAdjustments: [spent("g1", SAM)], eligibleGuestCount });
+    await charge(sam({ promoRedemptions: [accepted], totalPriceCents: 45000, finalPriceCents: 3000, guests: samStays }), 2);
+    expect(store.price.mock.calls[0]![1].redemptions[0]).toMatchObject(picks(...kept));
   });
 
   it("never charges more than was accepted, and cuts the stored discount to fit", async () => {

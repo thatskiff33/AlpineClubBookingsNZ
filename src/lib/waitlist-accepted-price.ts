@@ -19,13 +19,19 @@ import { writeNightsLeft, type WaitlistStayLeft } from "@/lib/waitlist-nights-le
 /** What approving a waitlist stay reads: what an edit reads, and whom each code took something off for. */
 export const WAITLIST_APPROVAL_INCLUDE = {
   ...EDIT_DOOR_BOOKING_INCLUDE,
+  guests: {
+    include: {
+      nights: {
+        ...EDIT_DOOR_BOOKING_INCLUDE.guests.include.nights,
+        select: { ...EDIT_DOOR_BOOKING_INCLUDE.guests.include.nights.select, id: true },
+      },
+    },
+  },
   promoRedemptions: {
     include: {
       ...EDIT_DOOR_BOOKING_INCLUDE.promoRedemptions.include,
       allocations: { select: { memberId: true } },
-      nightAdjustments: {
-        select: { beneficiaryMemberId: true, bookingGuestId: true, bookingGuestNight: { select: { bookingGuestId: true } } },
-      },
+      nightAdjustments: { select: { beneficiaryMemberId: true, bookingGuestId: true, bookingGuestNightId: true } },
     },
   },
 } satisfies Prisma.BookingInclude;
@@ -44,23 +50,42 @@ type AcceptedRedemption = WaitlistApprovalBooking["promoRedemptions"][number];
 function reachAsAccepted(
   { promoCode, ...redemption }: AcceptedRedemption,
   guests: WaitlistApprovalBooking["guests"],
-): Pick<AcceptedRedemption["promoCode"], "assignedMembersOnlyOwnNights" | "assignments"> {
+) {
   const booker = redemption.memberId;
-  const givenTo = (memberIds: string[], assignedMembersOnlyOwnNights: boolean) => ({
-    assignedMembersOnlyOwnNights, assignments: memberIds.map((memberId) => ({ memberId })),
+  const { nightAdjustments, guestTargets } = redemption;
+  const givenTo = (memberIds: string[], assignedMembersOnlyOwnNights: boolean, picked = guestTargets) => ({
+    guestTargets: picked,
+    terms: { assignedMembersOnlyOwnNights, assignments: memberIds.map((memberId) => ({ memberId })) },
   });
-  const asItIsNow = { assignedMembersOnlyOwnNights: promoCode.assignedMembersOnlyOwnNights, assignments: promoCode.assignments };
-  // Only the booker picks guests, with a code given to them.
-  if (booker && redemption.guestTargets.length > 0) return givenTo([booker], false);
+  const openToAnyone = givenTo([], true);
+  const asItIsNow = {
+    guestTargets,
+    terms: { assignedMembersOnlyOwnNights: promoCode.assignedMembersOnlyOwnNights, assignments: promoCode.assignments },
+  };
+
   const holders = redemption.allocations.flatMap(({ memberId }) => memberId ?? []);
-  if (holders.length === 0) return asItIsNow;
+  // Only a code kept to its members' own nights is held by anyone but the booker.
   if (holders.some((memberId) => memberId !== booker)) return givenTo(holders, true);
+
+  const guestOf = new Map(guests.flatMap((guest) => [guest.id, ...guest.nights.map(({ id }) => id)].map((id) => [id, guest] as const)));
+  const spentOn = nightAdjustments.map((row) => guestOf.get(row.bookingGuestNightId ?? row.bookingGuestId ?? ""));
+  const reached = new Set(spentOn.map((guest) => guest?.id));
+  const counted = redemption.eligibleGuestCount ?? reached.size;
+
+  // Picks outlive a change that stopped the code asking for them, so they count only where the record agrees.
+  const picked = new Set(guestTargets.map(({ bookingGuestId }) => bookingGuestId));
+  if (booker && picked.size > 0 && counted <= picked.size && [...reached].every((id) => id && picked.has(id))) {
+    const some = reached.size > 0 && counted < picked.size;
+    return givenTo([booker], false, some ? guestTargets.filter(({ bookingGuestId }) => reached.has(bookingGuestId)) : guestTargets);
+  }
+  if (holders.length === 0) return asItIsNow;
+
   // The booker alone holds an open code whoever it is spent on, and one given to them only on their own nights.
-  const memberOf = new Map(guests.map((guest) => [guest.id, guest.memberId]));
-  const spentOnAnother = redemption.nightAdjustments.some((row) =>
-    memberOf.get((row.bookingGuestNight ?? row).bookingGuestId ?? "") !== row.beneficiaryMemberId);
-  if (spentOnAnother || !guests.some((guest) => guest.memberId === booker)) return givenTo([], true);
-  return redemption.nightAdjustments.length === 0 || promoCode.assignments.length === 0 ? asItIsNow : givenTo(holders, true);
+  if (!guests.some((guest) => guest.memberId === booker)) return openToAnyone;
+  if (reached.size === 0) return asItIsNow;
+  if (counted > reached.size || nightAdjustments.some((row, index) => spentOn[index]?.memberId !== row.beneficiaryMemberId)) return openToAnyone;
+  // A code for one guest leaves the same record either way.
+  return promoCode.maxGuestsPerBooking === 1 && promoCode.assignments.length === 0 ? openToAnyone : givenTo(holders, true);
 }
 
 /**
@@ -72,8 +97,10 @@ function reachAsAccepted(
 function acceptedCodes(booking: WaitlistApprovalBooking) {
   return bookingPromoRedemptions(booking).map((redemption) => {
     const { promoCode } = redemption;
+    const { guestTargets, terms } = reachAsAccepted(redemption, booking.guests);
     return {
       ...redemption,
+      guestTargets,
       promoCode: {
         ...promoCode,
         active: true,
@@ -83,7 +110,7 @@ function acceptedCodes(booking: WaitlistApprovalBooking) {
         bookingStartUntil: null,
         membersOnly: false,
         lodges: [],
-        ...reachAsAccepted(redemption, booking.guests),
+        ...terms,
       },
     };
   });
