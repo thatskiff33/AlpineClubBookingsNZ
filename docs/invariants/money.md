@@ -1278,6 +1278,11 @@ birthday, when a member added on or after their age-up day has no Joined Date,
 or a part-season charge's member has one before the season and no season
 record.
 
+Whether an invoice covers the family (`INV-MONEY-011`) is judged at the tier it
+was raised on: a part-season charge's own invoice at that charge's tier, by the
+planner method that priced it. An invoice no charge of the member's raised keeps
+the season-start tier, and an unknown basis still holds the family back.
+
 ## INV-MONEY-052
 
 A move between paying tiers bills only a positive prorated difference. The
