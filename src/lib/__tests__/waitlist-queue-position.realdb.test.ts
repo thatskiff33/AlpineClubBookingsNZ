@@ -75,6 +75,12 @@ async function recordOfferEmailAsSent(context: { bookingId: string; idempotencyK
   });
   return { status: "sent", emailLogId: `email:waitlist-offer:${context.idempotencyKey}`, messageId: null };
 }
+// The real pass, held in a mock so a case can wait for one a writer started
+// after its commit and did not await.
+vi.mock("@/lib/waitlist", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/waitlist");
+  return { ...actual, processWaitlistForDates: vi.fn(actual.processWaitlistForDates) };
+});
 // A full factory, never `importOriginal`: the real module imports next-auth,
 // whose own `import "next/server"` does not resolve under plain Node ESM
 // ("Did you mean to import next/server.js?"), so loading it fails this file
@@ -245,6 +251,13 @@ async function status(id: string) {
 /** Each booking's status, keyed by id. */
 async function statuses(ids: string[]): Promise<Record<string, BookingStatus>> {
   return Object.fromEntries(await Promise.all(ids.map(async (id) => [id, await status(id)] as const)));
+}
+
+/** Wait for every pass started so far, and give the lodge each one ran for. */
+async function startedPassLodges() {
+  const { calls, results } = vi.mocked(waitlist.processWaitlistForDates).mock;
+  await Promise.all(results.map(({ value }) => value));
+  return calls.map(([range]) => range.lodgeId);
 }
 
 /** Make a booking's live offer stale, as if its window had run out. */
@@ -811,6 +824,45 @@ async function deleteCrossLodgeSeason() {
         expect(offeredBookingId).toBe(x1);
       } finally {
         // Bookings do not reference a season, so the season can go now.
+        await setCapacity(LODGE_A, 0);
+        await deleteCrossLodgeSeason();
+      }
+    });
+
+    it.each([
+      // Only the third in line for lodge B named lodge A, so only a pass for lodge A reaches it.
+      ["another lodge", LODGE_B, "canx", "2031-11-12", "2031-11-14"],
+      ["the booking's own lodge", LODGE_A, "cano", "2031-11-22", "2031-11-24"],
+    ] as const)("passes a place at %s to the next person when the offer is cancelled (ALP-1261)", async (_where, homeLodge, tag, checkIn, checkOut) => {
+      const [offered, waiting, optIn] = [`${PREFIX}${tag}1`, `${PREFIX}${tag}2`, `${PREFIX}${tag}3`];
+      const crossLodge = homeLodge !== LODGE_A;
+      await createCrossLodgeSeason();
+      try {
+        await seed({
+          id: offered, lodgeId: homeLodge, checkIn, checkOut, createdAt: joined(1), status: "WAITLIST_OFFERED",
+          waitlistOfferExpiresAt: day("2026-07-03"),
+          ...(crossLodge ? { alternates: [LODGE_A], offeredLodgeId: LODGE_A } : {}),
+        });
+        await seed({ id: waiting, lodgeId: homeLodge, checkIn, checkOut, createdAt: joined(2) });
+        await seed({ id: optIn, lodgeId: LODGE_B, checkIn, checkOut, createdAt: joined(3), alternates: [LODGE_A] });
+        await setCapacity(LODGE_A, 2);
+        const result = await cancelBooking(offered, `${offered}m`, "MEMBER", "127.0.0.1", CLUB_FORMAT_TEST);
+        expect(result.status).toBe(200);
+        const passLodges = await startedPassLodges();
+        const rows = await prisma.booking.findMany({
+          where: { id: { in: [offered, waiting, optIn] } },
+          select: { id: true, status: true, waitlistOfferedLodgeId: true },
+          orderBy: { id: "asc" },
+        });
+        expect(rows).toEqual([
+          { id: offered, status: "CANCELLED", waitlistOfferedLodgeId: null },
+          { id: waiting, status: crossLodge ? "WAITLISTED" : "WAITLIST_OFFERED", waitlistOfferedLodgeId: null },
+          crossLodge
+            ? { id: optIn, status: "WAITLIST_OFFERED", waitlistOfferedLodgeId: LODGE_A }
+            : { id: optIn, status: "WAITLISTED", waitlistOfferedLodgeId: null },
+        ]);
+        expect(passLodges).toEqual([LODGE_A]);
+      } finally {
         await setCapacity(LODGE_A, 0);
         await deleteCrossLodgeSeason();
       }
