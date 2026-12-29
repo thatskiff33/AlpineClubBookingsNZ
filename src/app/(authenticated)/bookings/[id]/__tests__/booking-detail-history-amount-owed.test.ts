@@ -547,7 +547,7 @@ describe("the booking page's narrative shows a guest only what concerns their st
     expect(JSON.stringify(history)).not.toContain(NOTE);
   });
 
-  it("gives a linked guest an approved booking's page without the review note", async () => {
+  it("words an approved booking for a linked guest from what is owed, never from the review note", async () => {
     const history = await historyAs("guest-1", "USER", "APPROVED");
     expect(history.bookingNarrative.state).toBe("payable");
     expect(JSON.stringify(history)).not.toContain(NOTE);

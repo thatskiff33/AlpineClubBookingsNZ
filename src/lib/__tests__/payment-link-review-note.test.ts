@@ -129,7 +129,7 @@ describe("the payment-link page's review note (ALP-1318)", () => {
   it.each<[string, LinkFacts]>([
     ["a guest's own share of a split payment", { parentBookingId: "parent-1" }],
     ["the requester who owns the booking", { request: { contactEmail: OWNER_EMAIL } }],
-  ])("is on no approved booking's page, so not for %s", async (_label, facts) => {
+  ])("is never part of an approved booking's wording, for %s", async (_label, facts) => {
     const { body, narrative } = await pageFor({ ...facts, adminReviewStatus: "APPROVED" });
     expect(narrative.state).toBe("payable");
     expect(body).not.toContain(NOTE);

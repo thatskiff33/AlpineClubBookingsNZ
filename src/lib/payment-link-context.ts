@@ -78,8 +78,9 @@ export interface PaymentLinkContext {
 /**
  * Build the public payment page context for a raw token. Resolves the booking's
  * narrative from its durable events so guests see the same wording as admins,
- * for every state — payable, expired-but-payable, paid, bumped, cancelled,
- * declined — never a generic error. Marks the link used (idempotently) once the
+ * bar the officer's review note (`isPaymentLinkIssuedToOwner`), for every state
+ * — payable, expired-but-payable, paid, bumped, cancelled, declined — never a
+ * generic error. Marks the link used (idempotently) once the
  * booking is paid/completed so it cannot be replayed.
  */
 export async function getPaymentLinkContext(
