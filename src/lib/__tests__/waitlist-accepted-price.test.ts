@@ -273,6 +273,16 @@ describe("chargeNightsLeftAtAcceptedPrice", () => {
     expect(store.price.mock.calls[0]![1].redemptions[0].promoCode.assignments).toEqual([{ memberId: SAM }, { memberId: KID }]);
   });
 
+  it.each([
+    ["who shared the free nights, though none was theirs", [spent("g1", SAM)], [samStays[0]!, pat]],
+    ["beside one who agreed since", [spent("g1", SAM), spent("pat", SAM)], [samStays[0]!, pat, { ...pat, id: "late", memberId: null }]],
+  ])("counts a guest who had agreed before, %s, on a code others have now", async (_, rows, guests) => {
+    codesTakeOff(8000);
+    const accepted = code(used([SAM], 2, rows), { assignments: [{ memberId: "member-new" }] });
+    await charge(sam({ promoRedemptions: [accepted], totalPriceCents: 10000 * guests.length, finalPriceCents: 9000, guests }), 2);
+    expect(store.price.mock.calls[0]![1].redemptions[0].promoCode.assignments).toEqual([]);
+  });
+
   it("leaves the guests picked as they are stored, one still awaiting consent included", async () => {
     codesTakeOff(8000);
     const picked = picks("friend", "kid");
