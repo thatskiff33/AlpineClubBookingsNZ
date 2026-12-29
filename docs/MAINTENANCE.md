@@ -4104,7 +4104,9 @@ VOIDED or DELETED reading always applies (#4288). Then:
   it. An officer decides whether to raise a fresh note (#4214).
 
 The sync may answer **Already in step** even when it changed a link, because it
-compares money records, not links. Run the report again afterwards: a handled
+compares money records, not links. If it says instead that Xero did not give an
+invoice's payments in full, check that invoice in Xero and the bank statement,
+or sync again later. Run the report again afterwards: a handled
 line no longer appears. **Sync everything from Xero now** does not revisit
 these notes.
 
