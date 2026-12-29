@@ -102,7 +102,13 @@ then Save or Cancel.
    member's reason for booking (for example "Club committee trip, approved
    verbally by President"). Use **view booking** to open the full booking.
 3. In **Admin notes**, explain your decision (required to reject, optional to
-   approve).
+   approve). The booking's owner reads this note on the booking's page, and in
+   the decision email if you send one. A member who is only a guest on the
+   booking sees on its page that it was approved or declined, not the note. A
+   declined booking's payment link page shows the note only when the link was
+   issued to the booking's owner. On a link for a guest's share, or where the
+   club's records do not show whose link it is, the page gives only the decision
+   and why the booking was held.
 4. Click **Approve** or **Reject and cancel**. Choose whether to email the
    member in the dialog. A rejection always sends the member the standard
    cancellation notice.
