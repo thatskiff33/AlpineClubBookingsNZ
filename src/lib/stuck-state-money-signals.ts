@@ -7,7 +7,8 @@
  *   `CronJobRun` row through `parseBookingMoneyCensusSummary`. Drift is one
  *   critical item. Known classes the owner has not acknowledged are a separate
  *   info item: the server holds no acknowledgement file, so they stay listed,
- *   as history and not as an emergency;
+ *   as history and not as an emergency. The classes whose money is fully
+ *   accounted for are left out (`isBookingMoneyCensusAccountedFor`, #6181);
  * - that the check failed or went stale, by the cron-health classifier
  *   (`buildCronHealthReport`), so a check that stopped never reads as clean;
  * - members whose credit balance is below zero, and cancelled bookings still
@@ -35,6 +36,7 @@ import {
 import {
   bookingMoneyCensusClassAction,
   describeBookingMoneyCensusClass,
+  isBookingMoneyCensusAccountedFor,
   isBookingMoneyCensusDrift,
   parseBookingMoneyCensusSummary,
   type BookingMoneyCensusClassSummary,
@@ -217,7 +219,8 @@ export async function getMoneyCheckItems(
   ]);
   const { summary } = run;
   const drift = summary?.classes.filter(isBookingMoneyCensusDrift) ?? [];
-  const known = summary?.classes.filter((entry) => !isBookingMoneyCensusDrift(entry)) ?? [];
+  const known = summary?.classes.filter((entry) => !isBookingMoneyCensusDrift(entry) && !isBookingMoneyCensusAccountedFor(entry)) ?? [];
+  const knownCount = known.reduce((sum, entry) => sum + entry.count, 0);
   const driftRows = classBookingRows(drift);
   const knownRows = classBookingRows(known);
   const negativeRows = negative.slice(0, STUCK_STATE_DETAIL_ROW_CAP);
@@ -237,7 +240,7 @@ export async function getMoneyCheckItems(
   // The format is read only when an item prints the check's date or an amount.
   const printsCheckDate =
     run.checkedAt !== null &&
-    (run.problem !== null || (summary !== null && summary.drift + summary.unacknowledgedClassInstances > 0));
+    (run.problem !== null || (summary !== null && summary.drift + knownCount > 0));
   const printsAmount = viewerCanViewRows && negativeRows.length + orphanedRows.length > 0;
   const format = printsCheckDate || printsAmount ? await deps.loadDetailFormat() : null;
   const checkedOn = run.checkedAt && format ? format.instantDate(run.checkedAt) : null;
@@ -270,15 +273,15 @@ export async function getMoneyCheckItems(
       details: classDetails(driftRows),
     });
   }
-  if (summary && summary.unacknowledgedClassInstances > 0) {
+  if (summary && knownCount > 0) {
     items.push({
       id: "payment-booking-money-census-known",
       title: "Known booking money classes not acknowledged",
       severity: "info",
       owner: "Finance",
-      count: summary.unacknowledgedClassInstances,
+      count: knownCount,
       href: adminAnchorHref("stuck-states", "payment-booking-money-census-known"),
-      summary: `${theCheck} counted ${summary.unacknowledgedClassInstances} ${plural(summary.unacknowledgedClassInstances, "instance")} of known classes the owner has not acknowledged: ${classCounts(known)}. These are known history, not new faults. The server holds no acknowledgement file, so they stay listed here; ${BOOKING_LEDGER_CENSUS_COMMAND} --acknowledged <owner-file.json> checks them against the owner's file.${summary.drift > 0 ? "" : reconciliationSentence(summary)}`,
+      summary: `${theCheck} counted ${knownCount} ${plural(knownCount, "instance")} of known classes the owner has not acknowledged: ${classCounts(known)}. These are known history, not new faults. The server holds no acknowledgement file, so they stay listed here; ${BOOKING_LEDGER_CENSUS_COMMAND} --acknowledged <owner-file.json> checks them against the owner's file.${summary.drift > 0 ? "" : reconciliationSentence(summary)}`,
       details: classDetails(knownRows),
       standing: true,
     });

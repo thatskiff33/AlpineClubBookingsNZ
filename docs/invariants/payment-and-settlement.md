@@ -5017,7 +5017,8 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
 - **No acknowledgements on the server.** Every finding is reported. Drift
   (disagreements, coverage gaps, integrity findings, any other closed-gate
   reason) is a critical Stuck States item; known-class instances are an
-  info item, the census's unacknowledged count, outside the sidebar's count.
+  info item outside the sidebar's count, bar the two whose money is accounted
+  for, `NOTHING_CAPTURED` and `REFUND_MIRROR_CREDIT_ALLOCATION` (#6181).
 - **A check that stopped never reads as clean.** A failed or stale latest
   run (the cron-health classifier's answer) shows "Money check did not run",
   beside the last good run's findings, without the error text.

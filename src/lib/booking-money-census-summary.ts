@@ -37,6 +37,7 @@ import { z } from "zod";
 import {
   BOOKING_LEDGER_CENSUS_CLASSES,
   BOOKING_LEDGER_COVERAGE_KINDS,
+  type BookingLedgerCensusClass,
 } from "@/lib/booking-ledger-projection-census-classes";
 import { REFUND_FAMILY_CENSUS_COMMAND, REFUND_FAMILY_REPAIR_COMMAND } from "@/lib/booking-money-census-job";
 import type { BookingLedgerCensusReport } from "@/lib/booking-ledger-projection-census-report";
@@ -68,6 +69,21 @@ export type BookingMoneyCensusFinding = {
 /** Whether a finding is drift: the records disagree, not a known class awaiting the owner. */
 export function isBookingMoneyCensusDrift(finding: Pick<BookingMoneyCensusFinding, "group">): boolean {
   return finding.group !== "class";
+}
+
+/**
+ * The known classes whose money is fully accounted for, so Stuck States leaves
+ * them out (owner, 29 Dec 2026, #6181): a refund given as account credit, which
+ * its own credit row explains, and a booking never paid whose payment was never
+ * captured. The census names either only where it explains the difference to the
+ * cent. The nightly run still records them and the operator census still holds
+ * its gate on them; this decides only what the page lists.
+ */
+const ACCOUNTED_FOR_CLASSES: readonly BookingLedgerCensusClass[] = ["NOTHING_CAPTURED", "REFUND_MIRROR_CREDIT_ALLOCATION"];
+
+/** Whether a finding is a known class that needs nobody (`ACCOUNTED_FOR_CLASSES`). */
+export function isBookingMoneyCensusAccountedFor(finding: Pick<BookingMoneyCensusFinding, "class">): boolean {
+  return ACCOUNTED_FOR_CLASSES.some((name) => finding.class === `class:${name}`);
 }
 
 /**
