@@ -4,14 +4,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 /** ALP-1203 (`INV-PAY-190`): the PostgreSQL suite drives the real webhook; this pins each state that must stay silent. */
-const db = vi.hoisted(() => ({ rows: vi.fn(), refunds: vi.fn(), send: vi.fn() }));
+const db = vi.hoisted(() => ({ rows: vi.fn(), refunds: vi.fn(), closes: vi.fn(), answers: vi.fn(), send: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { paymentRecoveryOperation: { findMany: db.rows }, paymentRefund: { findMany: db.refunds } },
+  prisma: {
+    paymentRecoveryOperation: { findMany: db.rows }, paymentRefund: { findMany: db.refunds },
+    manualRefundTask: { findMany: db.closes }, cardRefundDashboardAnswer: { findMany: db.answers },
+  },
 }));
 vi.mock("@/lib/admin-alert-once-replayable", () => ({ sendReplayableAdminAlertOnceEver: db.send }));
 
 import { alertLateWholeCardRefunds } from "@/lib/card-refund-late-whole-alert";
-import { cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
+import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
+import { buildCardRefundFailedLaterRecoveryKey, buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 
 const PREFIX = "modify_dates_refund_row-1";
@@ -22,6 +27,12 @@ const hand: Piece = { paymentTransactionId: "charge-1", amountCents: 5_000, made
 const rest: Piece = { paymentTransactionId: "charge-1", amountCents: 3_000, madeRefundId: "re_rest", cutFrom: [former] };
 const row = (allocationPlan: unknown) => ({
   id: "row-1", type: "REFUND_BOOKING_MODIFICATION", bookingId: "booking-1", idempotencyKey: "row-key", stripeKeyPrefix: PREFIX, allocationPlan,
+  status: "SUCCEEDED", attempts: 1,
+});
+const DEAD = { status: "FAILED", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS };
+const bankClose = (over: Piece = {}) => ({
+  id: "close-1", kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("row-1", { xeroRefundNote: "none" }),
+  createdAt: new Date(0), amountCents: 3_000, raisedAmountCents: 3_000, ...over,
 });
 const recorded = (stripeRefundId: string, amountCents: number, over: Piece = {}) => ({
   stripeRefundId, amountCents, paymentTransactionId: "charge-1", status: "succeeded", ...over,
@@ -39,6 +50,8 @@ describe("the warning that a whole refund arrived after its split refund was pai
     vi.clearAllMocks();
     db.rows.mockResolvedValue([row([hand, rest])]);
     db.refunds.mockResolvedValue(ledger);
+    db.closes.mockResolvedValue([]);
+    db.answers.mockResolvedValue([]);
   });
 
   it("names both refunds, once per row and whole refund, and asks for a retry if it could not be stored", async () => {
@@ -79,6 +92,75 @@ describe("the warning that a whole refund arrived after its split refund was pai
     db.refunds.mockResolvedValue([recorded("re_hand", 8_000, { paymentTransactionId: "charge-2" }), ledger[2]!]);
     await run();
     expect(db.send).toHaveBeenCalledOnce();
+  });
+
+  // ALP-1203 (`INV-PAY-190`): the bank paid the rest, so no Stripe refund ever will.
+  it.each([
+    ["in full", {}],
+    ["in part, the club keeping the rest", { amountCents: 1_000 }],
+    ["in part, the rest still owed on a row of its own", { amountCents: 1_000, raisedAmountCents: 1_000 }],
+  ])("MUTATION: counts a piece its row's bank payment closed as paid, %s", async (_name, over) => {
+    const unmade = { ...rest, madeRefundId: undefined };
+    db.rows.mockResolvedValue([row([hand, unmade])]);
+    await run();
+    expect(db.send).not.toHaveBeenCalled();
+    db.closes.mockResolvedValue([bankClose(over)]);
+    await run();
+    expect(db.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key: "card-refund-late-whole:row-1:re_whole" }));
+    expect(db.send.mock.calls[0]![0].alert.errorMessage).toContain("(re_hand, a payment made another way)");
+  });
+
+  it("MUTATION: names the refund a bank close counted on a piece, and takes the piece as unpaid once that refund has failed", async () => {
+    db.closes.mockResolvedValue([bankClose()]);
+    db.rows.mockResolvedValue([row([hand, { ...rest, madeRefundId: undefined, countedAtClose: "re_rest" }])]);
+    await run();
+    expect(db.send.mock.calls[0]![0].alert.errorMessage).toContain("(re_hand, re_rest)");
+    db.send.mockClear();
+    db.refunds.mockResolvedValue([ledger[0]!, recorded("re_rest", 3_000, { status: "failed" }), ledger[2]!]);
+    await run();
+    expect(db.send).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: warns, before anyone pays the rest, when the whole comes to a row the app has given up on", async () => {
+    const plan = [hand, { ...rest, madeRefundId: undefined }];
+    db.rows.mockResolvedValue([{ ...row(plan), status: "FAILED", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS - 1 }]);
+    await run();
+    expect(db.send).not.toHaveBeenCalled(); // still tried: the check before the next send holds it on the whole
+    db.rows.mockResolvedValue([{ ...row(plan), ...DEAD }]);
+    await run();
+    expect(db.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key: "card-refund-late-whole-unpaid:row-1:re_whole", throwIfUnstored: true }));
+    const { errorMessage } = db.send.mock.calls[0]![0].alert;
+    expect(errorMessage).toContain("(re_hand)");
+    expect(errorMessage).toMatch(/do not pay/i);
+    // Another key, so the warning of money paid twice still follows if the bank pays it all the same.
+    db.closes.mockResolvedValue([bankClose()]);
+    db.rows.mockResolvedValue([row(plan)]);
+    await run();
+    expect(db.send).toHaveBeenLastCalledWith(expect.objectContaining({ key: "card-refund-late-whole:row-1:re_whole" }));
+  });
+
+  it("MUTATION: warns when what is left is owed on a row the debt was moved to, however many times it was", async () => {
+    const plan = [{ ...hand, owedAgain: true }, rest];
+    const moved = (id: string, from: string, over: Piece = {}) => ({ ...row([{ paymentTransactionId: "charge-1", amountCents: 5_000 }]), id, idempotencyKey: buildCardRefundStillOwedRecoveryKey(from), ...DEAD, ...over });
+    const closeOf = (id: string, operationId: string) => bankClose({ id, occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(operationId, { xeroRefundNote: "none" }) });
+    db.closes.mockImplementation(async ({ where }) => (where.id ? [closeOf("record-1", "row-1"), closeOf("record-2", "row-2")].filter(({ id }) => where.id.in.includes(id)) : []));
+    db.rows.mockResolvedValue([row(plan), moved("row-2", "record-1", { status: "SUCCEEDED" }), moved("row-3", "record-2", { status: "SUCCEEDED" })]);
+    await run();
+    expect(db.send).not.toHaveBeenCalled();
+    db.rows.mockResolvedValue([row(plan), moved("row-2", "record-1", { status: "SUCCEEDED" }), moved("row-3", "record-2")]);
+    await run();
+    expect(db.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key: "card-refund-late-whole-unpaid:row-1:re_whole" }));
+  });
+
+  it("MUTATION: warns when a piece's refund failed later and is owed on the row raised for it", async () => {
+    db.refunds.mockResolvedValue([ledger[0]!, recorded("re_rest", 3_000, { status: "failed" }), ledger[2]!]);
+    const raised = (refundId: string) => ({ ...row([{ paymentTransactionId: "charge-1", amountCents: 3_000 }]), id: "row-2", idempotencyKey: buildCardRefundFailedLaterRecoveryKey(refundId), ...DEAD });
+    db.rows.mockResolvedValue([row([hand, rest]), raised("re_other")]);
+    await run();
+    expect(db.send).not.toHaveBeenCalled();
+    db.rows.mockResolvedValue([row([hand, rest]), raised("re_rest")]);
+    await run();
+    expect(db.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key: "card-refund-late-whole-unpaid:row-1:re_whole" }));
   });
 
   it("reads nothing when Stripe lists no refund that moved money", async () => {

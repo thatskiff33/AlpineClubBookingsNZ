@@ -3,6 +3,7 @@ import type Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildBookingModificationRefundRecoveryIdempotencyKey, buildSupersededPaymentRefundRecoveryIdempotencyKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
+import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -29,6 +30,7 @@ let db: PrismaClient;
 let webhook: typeof import("@/lib/stripe-webhook-service");
 let recovery: typeof import("@/lib/payment-recovery");
 let officer: typeof import("@/lib/card-refund-dashboard-answer-officer");
+let closeCardRefundPaidAnotherWay: typeof import("@/lib/card-refund-paid-another-way").closeCardRefundPaidAnotherWay;
 let email: typeof import("@/lib/email");
 let startSeconds: number;
 let sequence = 0;
@@ -113,6 +115,7 @@ async function fixture({ sendRest = true, superseded = false, loseReply = false 
     webhook = await import("@/lib/stripe-webhook-service");
     recovery = await import("@/lib/payment-recovery");
     officer = await import("@/lib/card-refund-dashboard-answer-officer");
+    ({ closeCardRefundPaidAnotherWay } = await import("@/lib/card-refund-paid-another-way"));
     email = await import("@/lib/email");
     const migrations = await db.$queryRaw<Array<{ finished_at: Date | null }>>`
       SELECT "finished_at" FROM "_prisma_migrations" WHERE "migration_name" IN
@@ -228,6 +231,46 @@ async function fixture({ sendRest = true, superseded = false, loseReply = false 
     made.refunds.push(made.whole);
     await made.deliver();
     expect(email.sendAdminPaymentFailureAlert).not.toHaveBeenCalled();
+    expect(made.asked).toEqual([]);
+  });
+
+  /** The app has given up on the $30.00 rest, and the treasurer pays $30.00 or part of it by bank. */
+  const giveUp = (made: Awaited<ReturnType<typeof fixture>>) => db.paymentRecoveryOperation.update({ where: { id: made.operationId }, data: { status: "FAILED", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null } });
+  const payByBank = (made: Awaited<ReturnType<typeof fixture>>, amountCents = REST, rest: "club-keeps" | "still-owed" | null = null) => closeCardRefundPaidAnotherWay({
+    operationId: made.operationId, amountCents, paidBack: rest === null ? "full" : "partial", rest, expectedOwedCents: REST, note: "Bank transfer", actingMemberId: names.officerId,
+  });
+
+  it.each([
+    ["in full", REST, null],
+    ["in part, the rest still owed", 1_000, "still-owed"],
+    ["in part, the club keeping the rest", 1_000, "club-keeps"],
+  ] as const)("MUTATION: warns when the whole arrives after a bank payment closed the rest %s", async (_name, cents, rest) => {
+    const made = await fixture({ sendRest: false });
+    await giveUp(made);
+    await payByBank(made, cents, rest);
+    vi.mocked(email.sendAdminPaymentFailureAlert).mockClear();
+    made.refunds.push(made.whole);
+    await made.deliver();
+    await made.deliver();
+    expect(email.sendAdminPaymentFailureAlert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      amountCents: OWED, errorMessage: expect.stringContaining(`already paid (a payment made another way, ${made.hand.id})`),
+    }), expect.anything());
+    expect(made.asked).toEqual([]);
+  });
+
+  it("MUTATION: warns against paying the rest by bank when the whole arrives on a card refund the app gave up on", async () => {
+    const made = await fixture({ sendRest: false });
+    await giveUp(made);
+    vi.mocked(email.sendAdminPaymentFailureAlert).mockClear();
+    made.refunds.push(made.whole);
+    await made.deliver();
+    await made.deliver();
+    expect(email.sendAdminPaymentFailureAlert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ amountCents: OWED, errorMessage: expect.stringMatching(/do not pay/i) }), expect.anything());
+    // Paid by bank all the same: the next report says the member was paid twice.
+    await payByBank(made);
+    await made.deliver();
+    expect(email.sendAdminPaymentFailureAlert).toHaveBeenLastCalledWith(expect.objectContaining({ errorMessage: expect.stringMatching(/paid back twice/i) }), expect.anything());
+    expect(email.sendAdminPaymentFailureAlert).toHaveBeenCalledTimes(2);
     expect(made.asked).toEqual([]);
   });
 
