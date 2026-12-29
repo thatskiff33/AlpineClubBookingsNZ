@@ -20,6 +20,11 @@
  * on the list. An insert without a read first would wait for the merge and then
  * fail, because the merge deletes the member it names.
  *
+ * The last three are ALP-1313, that school list again. The duplicate is on it as
+ * a former teacher, whose row the approval clears out and the merge moves: once
+ * with each side first. Then the approval names a duplicate who is not listed,
+ * and the merge deletes them.
+ *
  * Owns and cleans its `race-1299-` rows on the guarded, disposable loopback
  * PostgreSQL (#1881).
  */
@@ -183,6 +188,37 @@ let approve: typeof import("@/lib/school-booking-request")["approveSchoolBooking
     expect(await activeLinks()).toEqual([mastersLink]);
   });
 
+  it("a school request approved for the kept member while the merge gives them the duplicate's place on that school's list: both are saved", async () => {
+    await requestForSchoolListing(LOSER);
+    const merge = await previewMerge(MASTER, LOSER, ADMIN);
+    const adding = gates.hold("before", ({ text }) => text.startsWith("INSERT") && text.includes('"OrganisationContact"'));
+    const approving = approve({ requestId: REQUEST, adminMemberId: ADMIN, ownerContactMemberId: MASTER });
+    await Promise.race([adding.reached, approving.then((r) => { throw new Error(`the approval never added a contact: ${JSON.stringify(r)}`); })]);
+    await merge();
+    adding.release();
+
+    const approved = await approving;
+    if (approved.type !== "approved") throw new Error(`the school request was not approved: ${approved.type}`);
+    expect(await prisma.booking.findUniqueOrThrow({ where: { id: approved.bookingId }, select: { status: true, organisationId: true } }))
+      .toEqual({ status: "CONFIRMED", organisationId: SCHOOL });
+    expect(await prisma.organisationContact.findMany({ where: { organisationId: SCHOOL, role: "CONTACT" }, select: { memberId: true } }))
+      .toEqual([{ memberId: MASTER }]);
+  });
+
+  it("a school request approved for the duplicate while a merge moves their place on that school's list: the approval does not wait", async () => {
+    await requestForSchoolListing(LOSER);
+    const merge = await previewMerge(MASTER, LOSER, ADMIN);
+    const moved = gates.hold("after", ({ text }) => text.startsWith("UPDATE") && text.includes('"OrganisationContact"'));
+    const merging = merge().catch((error: unknown) => error);
+    await Promise.race([moved.reached, merging.then((r) => { throw new Error(`the merge never moved the contact: ${String(r)}`); })]);
+
+    const approving = approve({ requestId: REQUEST, adminMemberId: ADMIN, ownerContactMemberId: LOSER });
+    const first = await Promise.race([approving, new Promise((resolve) => setTimeout(resolve, 5_000, "still waiting"))]);
+    moved.release();
+    await Promise.allSettled([merging, approving]);
+    expect(first).toMatchObject({ bookingId: expect.any(String) });
+  });
+
   it("removes a former teacher while a merge moves them to the new contact without deadlocking", async () => {
     await requestForSchoolListing(LOSER, "TEACHER");
     const merge = await previewMerge(MASTER, LOSER, ADMIN);
@@ -237,36 +273,5 @@ let approve: typeof import("@/lib/school-booking-request")["approveSchoolBooking
     expectFulfilled(merged);
     expect(approved).toMatchObject({ status: "rejected", reason: { status: 404, message: "The selected contact could not be found" } });
     expect(await prisma.booking.count({ where: { lodgeId: LODGE } })).toBe(0);
-  });
-
-  it("a school request approved for the kept member while the merge gives them the duplicate's place on that school's list: both are saved", async () => {
-    await requestForSchoolListing(LOSER);
-    const merge = await previewMerge(MASTER, LOSER, ADMIN);
-    const adding = gates.hold("before", ({ text }) => text.startsWith("INSERT") && text.includes('"OrganisationContact"'));
-    const approving = approve({ requestId: REQUEST, adminMemberId: ADMIN, ownerContactMemberId: MASTER });
-    await Promise.race([adding.reached, approving.then((r) => { throw new Error(`the approval never added a contact: ${JSON.stringify(r)}`); })]);
-    await merge();
-    adding.release();
-
-    const approved = await approving;
-    if (approved.type !== "approved") throw new Error(`the school request was not approved: ${approved.type}`);
-    expect(await prisma.booking.findUniqueOrThrow({ where: { id: approved.bookingId }, select: { status: true, organisationId: true } }))
-      .toEqual({ status: "CONFIRMED", organisationId: SCHOOL });
-    expect(await prisma.organisationContact.findMany({ where: { organisationId: SCHOOL, role: "CONTACT" }, select: { memberId: true } }))
-      .toEqual([{ memberId: MASTER }]);
-  });
-
-  it("a school request approved for the duplicate while a merge moves their place on that school's list: the approval does not wait", async () => {
-    await requestForSchoolListing(LOSER);
-    const merge = await previewMerge(MASTER, LOSER, ADMIN);
-    const moved = gates.hold("after", ({ text }) => text.startsWith("UPDATE") && text.includes('"OrganisationContact"'));
-    const merging = merge().catch((error: unknown) => error);
-    await Promise.race([moved.reached, merging.then((r) => { throw new Error(`the merge never moved the contact: ${String(r)}`); })]);
-
-    const approving = approve({ requestId: REQUEST, adminMemberId: ADMIN, ownerContactMemberId: LOSER });
-    const first = await Promise.race([approving, new Promise((resolve) => setTimeout(resolve, 5_000, "still waiting"))]);
-    moved.release();
-    await Promise.allSettled([merging, approving]);
-    expect(first).toMatchObject({ bookingId: expect.any(String) });
   });
 });

@@ -306,9 +306,13 @@ export async function resolveOrCreateSchoolOrganisation(
 }
 
 /**
- * Lock the rows the teacher clean-up can delete before claiming a new key.
- * Merge moves a teacher by locking that row and then claiming the survivor's
- * key. Taking them in reverse order can deadlock (ALP-1313).
+ * Put the officer's chosen contact on a school's list as a CONTACT, in the
+ * approval's transaction. A TEACHER row becomes one, or the approval's teacher
+ * clean-up would delete the person just chosen (ALP-1313).
+ *
+ * The rows that clean-up can delete are locked first. Merge moves a teacher by
+ * locking that row and then claiming the survivor's key; claiming the key first
+ * here can deadlock.
  *
  * `skipDuplicates`, because a member merge can put them on the list after the
  * read: it does not take the lock(1) an approval holds (ALP-1299, "Adding a row
