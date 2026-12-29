@@ -6,12 +6,13 @@ import type { Prisma, SubscriptionStatus } from "@prisma/client";
  * is the same test over a row already read.
  */
 export const PAID_OR_INVOICED_SEASON_ROW = {
-  OR: [{ status: "PAID" }, { xeroInvoiceId: { not: null } }],
+  OR: [{ status: "PAID" }, { xeroInvoiceId: { not: null } }] as [{ status: "PAID" }, { xeroInvoiceId: { not: null } }],
 } satisfies Prisma.MemberSubscriptionWhereInput;
 
 /** {@link PAID_OR_INVOICED_SEASON_ROW} over a row already read. */
 export function isPaidOrInvoicedSeasonRow(row: { status: SubscriptionStatus; xeroInvoiceId: string | null }): boolean {
-  return row.status === "PAID" || row.xeroInvoiceId !== null;
+  const [paid, invoiced] = PAID_OR_INVOICED_SEASON_ROW.OR;
+  return row.status === paid.status || row.xeroInvoiceId !== invoiced.xeroInvoiceId.not;
 }
 
 /**

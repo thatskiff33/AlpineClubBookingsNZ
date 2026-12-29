@@ -5,7 +5,9 @@
   could fail and save nothing. The run now uses the row the check added. If that
   row, or one an officer has just marked as paid, shows the member has already
   paid or already has a Xero invoice, nobody is billed and the page asks for a
-  fresh preview, which leaves that member out. Before, a member marked as paid in
+  fresh preview, which leaves that member out. A membership approval in that
+  case still goes through, with the existing warning that billing could not be
+  queued; bill anyone else in that application from the billing page. Before, a member marked as paid in
   the moment between the run's check and its charge could still be charged.
   Setting up a lodge account can no longer fail in the same way. Nothing to do
   after upgrading.

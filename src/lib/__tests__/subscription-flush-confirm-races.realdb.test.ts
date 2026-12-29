@@ -360,10 +360,12 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       expect(await billed()).toEqual([{ seasonYear: SEASON_YEAR, charges: [] }]);
     });
 
-    it("the other writer has not saved yet: the confirm waits for it, then judges the row it saved", async () => {
+    it.each(["adding", "marking"] as const)("the other writer is still %s the paid row: the confirm waits for it, then judges the row it saved", async (change) => {
+      if (change === "marking") await addRow({ status: "NOT_INVOICED" });
       const confirm = await preparedConfirm();
       const outcome = await prisma.$transaction(async (tx) => {
-        await addRow(MANUALLY_PAID, tx);
+        if (change === "adding") await addRow(MANUALLY_PAID, tx);
+        else await tx.memberSubscription.updateMany({ where: { memberId: MEMBER }, data: MANUALLY_PAID });
         const confirmed = settled(confirm());
         await untilBlockedBy(prisma, [await backendPid(tx)]);
         return { confirmed };

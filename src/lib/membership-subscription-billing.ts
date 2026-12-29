@@ -1610,7 +1610,7 @@ export async function buildSubscriptionBillingPreview(input: {
     // ALWAYS_OWES for a REQUIRED type); a club that chooses AGE_TIER_EXEMPTS
     // exempts a REQUIRED-type child here the same way (Edge 1).
     if (!partSeason && !liability.owes && (!fee || fee.billingBasis === "PER_MEMBER")) {
-      // Skip the charge; confirm upserts a NOT_REQUIRED season row (Q4). Join
+      // Skip the charge; confirm finds or adds a NOT_REQUIRED season row (Q4). Join
       // exemptMemberIds (drives the confirm NOT_REQUIRED write — constraint 2),
       // and the display list for the collapsed "Exempt" section.
       exemptMemberIds.add(member.id);
