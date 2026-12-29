@@ -5442,14 +5442,20 @@ fresh preview puts that in front of the admin first. The duplicate's joining-fee
 invoice link moves later, under the Member rows, and is refused the same way: the
 Xero worker can finish the survivor's own invoice without touching a Member row.
 
-The writer has its own side of it. A school approval adding its mapped contact
-holds `lock(1)`, which merge does not take. It reads the school's list first and
-adds the contact with `skipDuplicates`, so a merge that puts the survivor on the
-list in between does not undo it, and adding the contact does not wait for a merge
-that is moving the duplicate's place. Proved against real PostgreSQL by
-`member-merge-late-key-races.realdb.test.ts`. Still open (ALP-1313): where that
-place is as a teacher, the approval's later clear-out of old teachers may deadlock
-with the merge (seen by reading, not reproduced).
+A school approval keeps the officer's chosen contact even if they taught last
+year (ALP-1313). After `lock(1)` and the lodge key, `addSchoolContactOnce`
+locks just that school's `TEACHER` rows in id order before taking a new place
+on the list. Merge takes no `lock(1)`. It moves a teacher by locking their row
+and then claiming the survivor's unique key. Claiming the key first in approval
+would leave each waiting for the other when approval deletes old teachers.
+
+Approval reads the mapping again after the row lock, so a teacher moved by a
+merge that finished first becomes a `CONTACT` too. A current teacher's upsert
+still wins for the same member id. Existing `CONTACT` rows need no write or
+wait. `skipDuplicates` still covers a merge adding such a row after the read.
+Only a failed member foreign key on this contact write becomes the usual
+missing-contact 404. The approval rolls back. Both orders and the missing
+member are exercised in `member-merge-late-key-races.realdb.test.ts`.
 
 #### Merge never holds one of the duplicate's bookings while waiting for another (#4860)
 

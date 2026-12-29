@@ -487,11 +487,11 @@ the club's record of the school changed while your form was open, the save is
 refused and names the school rather than guessing.
 
 **Correcting the teachers changes who the club is shown as the school's contact
-people.** Approving makes the booking's teachers the school's contact people,
-replacing whoever is there — so the teachers you leave on a corrected request are
-the ones a treasurer will see in Xero. Where the club already has the school on
-record, the form names its contacts today and says plainly that approving will
-replace them; the audit log records who they were.
+people.** Approval replaces the previous teachers with those on the corrected
+request. It keeps other contacts, including the person you chose as the school's
+contact even if they taught last year. The school list supplies the contact
+people for Xero. For an existing school, the form shows the current contacts
+and the audit log records who they were.
 
 Nothing here creates or changes a school record on its own. A correction changes
 what approval will resolve, not what it has already resolved.
