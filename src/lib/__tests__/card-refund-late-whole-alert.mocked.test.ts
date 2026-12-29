@@ -121,6 +121,17 @@ describe("the warning that a whole refund arrived after its split refund was pai
     expect(db.send).not.toHaveBeenCalled();
   });
 
+  it.each<[string, Piece, object[]]>([
+    ["has failed", hand, [recorded("re_hand", 5_000, { status: "failed" }), ...ledger.slice(1)]],
+    ["is owed again after an Undo", { ...hand, owedAgain: true }, ledger],
+  ])("MUTATION: does not take the bank as paying a piece whose own refund %s", async (_name, piece, refunds) => {
+    db.closes.mockResolvedValue([bankClose()]);
+    db.rows.mockResolvedValue([row([piece, { ...rest, madeRefundId: undefined }])]);
+    db.refunds.mockResolvedValue(refunds);
+    await run();
+    expect(db.send).not.toHaveBeenCalled();
+  });
+
   it("MUTATION: warns, before anyone pays the rest, when the whole comes to a row the app has given up on", async () => {
     const plan = [hand, { ...rest, madeRefundId: undefined }];
     db.rows.mockResolvedValue([{ ...row(plan), status: "FAILED", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS - 1 }]);
