@@ -377,13 +377,13 @@ describe("the mirror fold is one walk (#1491, #4119)", () => {
 
 describe("the preview asks only where the cancel raises the parts (#4119)", () => {
   const short = [card(14_000), bank(6_000)];
-  const ask = async (payment: { source: string; manuallyMarkedPaidAt: Date | null }, organiserCard = false, refundAmountCents = 20_000, organiserByBank = false) =>
-    cancelPreviewCardShortfall({ payment: { id: "payment-1", ...payment }, organiserCard, organiserByBank, disputed: false, refundAmountCents, cardPlan: await readCancelPreviewCardPlan(store(short) as never, "payment-1") });
+  const ask = async (payment: { source: string; manuallyMarkedPaidAt: Date | null }, organiserCard = false, refundAmountCents = 20_000, organiserByBank = false, ownerMemberId: string | null = "member-1") =>
+    cancelPreviewCardShortfall({ ownerMemberId, payment: { id: "payment-1", ...payment }, organiserCard, organiserByBank, disputed: false, refundAmountCents, cardPlan: await readCancelPreviewCardPlan(store(short) as never, "payment-1") });
 
   it("a card refund on the card branch: the split, on a plan read in one read-only RepeatableRead snapshot", async () => {
     const db = store(short);
     const cardPlan = await readCancelPreviewCardPlan(db as never, "payment-1");
-    expect(await cancelPreviewCardShortfall({ payment: { id: "payment-1", source: "STRIPE", manuallyMarkedPaidAt: null }, organiserCard: false, organiserByBank: false, disputed: false, refundAmountCents: 20_000, cardPlan })).toEqual({
+    expect(await cancelPreviewCardShortfall({ ownerMemberId: "member-1", payment: { id: "payment-1", source: "STRIPE", manuallyMarkedPaidAt: null }, organiserCard: false, organiserByBank: false, disputed: false, refundAmountCents: 20_000, cardPlan })).toEqual({
       cardShortfall: { cardCents: 14_000, bankCents: 6_000, checkCents: 0 },
     });
     expect(db.$transaction).toHaveBeenCalledTimes(1);
@@ -418,6 +418,11 @@ describe("the preview asks only where the cancel raises the parts (#4119)", () =
         }
       }
     }
+  });
+
+  it("MUTATION ALP-1161: an organisation's card payment is split like any card refund, whatever its bank transfer does", async () => {
+    expect(await ask({ source: "STRIPE", manuallyMarkedPaidAt: null }, false, 20_000, false, null)).toEqual({ cardShortfall: { cardCents: 14_000, bankCents: 6_000, checkCents: 0 } });
+    expect(await ask({ source: "INTERNET_BANKING", manuallyMarkedPaidAt: null }, false, 20_000, false, null)).toEqual({});
   });
 
   it("the gate: the card branch only, and never the organiser's card", () => {

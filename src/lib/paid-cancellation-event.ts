@@ -100,6 +100,8 @@ export async function writePaidCancellationEvent(
      * re-tiers exactly what was tiered, rather than guessing from the branch.
      */
     tier: { refundMethod: CancelRefundMethod; refundableBaseCents: number };
+    /** ALP-1161: the manual branch's refund goes to the organisation that owns the booking, by bank transfer. */
+    handBackToOrganisation: boolean;
     /** #4097 (`INV-PAY-129`): the card's part and the two parts its plan could not carry, for the narrative. */
     cardShortfall?: { cardCents: number; bankCents: number; checkCents: number };
   }
@@ -107,7 +109,7 @@ export async function writePaidCancellationEvent(
   const { days, refundPercentage } = params;
   const terms = {
     manual: {
-      policySummary: `Cancelled ${days} day(s) before check-in: ${refundPercentage}% refund under the policy in effect at the time, to be paid back by the club by hand (cash / off-Xero settlement).`,
+      policySummary: `Cancelled ${days} day(s) before check-in: ${refundPercentage}% refund under the policy in effect at the time, to be paid back ${params.handBackToOrganisation ? "to the organisation by the club by bank transfer" : "by the club by hand (cash / off-Xero settlement)"}.`,
       refundMethod: "manual",
     },
     credit: {

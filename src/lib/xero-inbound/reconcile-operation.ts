@@ -114,6 +114,14 @@ export async function finishedInboundInvoiceAnswer(correlationKey: string): Prom
 }
 
 /**
+ * Whether a reconcile's answer says Xero did not give the invoice's cash in full. An answer
+ * that does not say, an older server's, says nothing either way.
+ */
+export function invoiceCashReadInPart(answer: InboundInvoiceAnswer): boolean {
+  return answer.internetBankingPaymentSync?.invoiceCashIncomplete === true;
+}
+
+/**
  * Whether the finished reconcile of this invoice event read the invoice's cash in full
  * (ALP-1202, `INV-PAY-188`). An answer that does not say is not known to be full.
  */

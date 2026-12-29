@@ -167,6 +167,9 @@ export async function GET(
     const organiserCard = paidByOrganiserCard(booking) ? await organiserChildCancelBasis(prisma, booking, booking.payment) : null;
     const organiserByBank = paidByOrganiserInternetBanking(booking); // #3949: refunded to the organiser by hand, on the card tiers
     const disputed = (await paymentDisputedCaptureCents(prisma, booking.payment)).cents > 0; // #4911 (`INV-PAY-154`): the cancel's own read
+    // The method the cancel will use whatever is chosen, from the cancel path's own home (#3949), so the dialog offers only that.
+    const ownerMemberId = bookingOwner(booking).memberId;
+    const refundMethodForced = cancelRefundDisposition({ ownerMemberId, paymentSource: booking.payment.source, organiserCard: organiserCard !== null, organiserByBank, manuallyMarkedPaid: booking.payment.manuallyMarkedPaidAt !== null, disputed, requested: "card" }).forced;
     // ALP-1048 (`INV-PAY-131`): the claim's one reading of what its card plan leaves alone, in one read-only snapshot.
     // The refund below is sized past it as the cancel's money is, on the larger refunded figure, and the card line is planned on it.
     const cardPlan = await readCancelPreviewCardPlan(prisma, booking.payment.id);
@@ -216,19 +219,17 @@ export async function GET(
     return connectionJson(request, paidCancelPreviewAnswer({
       preview,
       groupCancellationRefund,
-      cardShortfall: await cancelPreviewCardShortfall({ payment: booking.payment, organiserCard: organiserCard !== null, organiserByBank, disputed, refundAmountCents: preview.refundAmountCents, cardPlan }), // #4119: the card's part as the cancel plans it
+      cardShortfall: await cancelPreviewCardShortfall({ payment: booking.payment, ownerMemberId, organiserCard: organiserCard !== null, organiserByBank, disputed, refundAmountCents: preview.refundAmountCents, cardPlan }), // #4119: the card's part as the cancel plans it
       // B5 (#2262): this booking was settled in cash / by an off-Xero bank
       // transfer, so cancelling raises a hand-back task an admin pays by hand —
       // no card refund and no account credit. The FIGURES are unchanged (the
       // owner-decided tier for a manual settlement is the bank-transfer/credit
       // tier, which is what the executed cancel uses), so preview parity holds;
       // this flag only lets the dialog say honestly what will happen.
-      manualRefund: booking.payment.manuallyMarkedPaidAt !== null,
+      // ALP-1161: an organisation's bank transfer goes back by hand on that same tier.
+      manualRefund: booking.payment.manuallyMarkedPaidAt !== null || refundMethodForced === "organisation_by_hand",
       refundDisputed: disputed && organiserCard === null && !organiserByBank, // #4911: to the treasurer on the credit tier, as a manual settlement is
-      // The method the cancel will use whatever is chosen (an internet banking
-      // payment refunds as account credit), from the cancel path's own home,
-      // so the dialog offers only that option.
-      refundMethodForced: cancelRefundDisposition({ paymentSource: booking.payment.source, organiserCard: organiserCard !== null, organiserByBank, manuallyMarkedPaid: booking.payment.manuallyMarkedPaidAt !== null, disputed, requested: "card" }).forced, // #3949: the cancel's own helper
+      refundMethodForced,
     }), CANCEL_PREVIEW_CONNECTION_SHAPE);
   } catch (error) {
     logger.error({ err: error }, "Error generating cancel preview");

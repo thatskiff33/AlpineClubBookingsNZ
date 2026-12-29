@@ -39,6 +39,8 @@ export async function GET(req: NextRequest) {
     member: {
       select: { id: true, firstName: true, lastName: true, email: true },
     },
+    // ALP-1161: the owner of a booking no member owns, whose name the card heads itself with (`bookingOwner`).
+    organisation: { select: { name: true, email: true } },
     adminReviewedBy: {
       select: { id: true, firstName: true, lastName: true },
     },

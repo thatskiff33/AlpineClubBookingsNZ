@@ -5,6 +5,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import {
   bookingCancelledRefundMade,
   bookingCancelledRefundSentence,
+  capitalise,
   disputedRefundSentence,
   type OrganiserRefundMethod,
   organiserByHandRefundSentence,
@@ -12,6 +13,7 @@ import {
   ownCardRefundWithShortfallSentence,
 } from "@/lib/booking-modified-email-copy";
 import type { CancelCardRefundSplit } from "@/lib/cancel-card-refund-shortfall";
+import type { ForcedCancelRefundMethod } from "@/lib/cancel-refund-method";
 
 /**
  * #3643: the two cancel-dialog lines internet banking needs, and the
@@ -20,6 +22,25 @@ import type { CancelCardRefundSplit } from "@/lib/cancel-card-refund-shortfall";
  * #4119: the preview's card line when the card refund plan is short.
  * #4911: the hand-back lines of a manual settlement and of a disputed card payment.
  */
+
+/** Whom an officer is cancelling for, or null when the booker cancels their own booking. */
+export type CancelOnBehalfOf = "member" | "organisation" | null;
+
+/** ALP-1161: the preview's forced method says the booking is an organisation's (`cancelRefundDisposition`). */
+export function cancelOnBehalfOf(onBehalfOfMember: boolean, forced: ForcedCancelRefundMethod | undefined): CancelOnBehalfOf {
+  if (!onBehalfOfMember) return null;
+  return forced?.startsWith("organisation") ? "organisation" : "member";
+}
+
+/** The same party as an owner: "your", "the member's" or "the organisation's". */
+export function cancelWhose(onBehalfOf: CancelOnBehalfOf) {
+  return onBehalfOf ? (`the ${onBehalfOf}'s` as const) : "your";
+}
+
+/** What a cancel may give back: an organisation has no account to credit. */
+export function cancelMoneyBack(onBehalfOf: CancelOnBehalfOf) {
+  return onBehalfOf === "organisation" ? "any refund" : "any refund or account credit";
+}
 
 /** No payment the app can refund: none taken, or one settled by hand (DECISION 2). */
 export function NoRefundablePaymentNote({ settledByHand }: { settledByHand?: boolean }) {
@@ -86,6 +107,33 @@ function OrganiserCardRefundNote({
   );
 }
 
+/** ALP-1161: the only outcome for an organisation's card payment. It has no member account, so no credit is offered. */
+function OrganisationCardRefundNote({
+  refundAmountCents,
+  refundPercentage,
+  cardShortfall,
+  format,
+}: {
+  refundAmountCents: number;
+  refundPercentage: number;
+  cardShortfall?: CancelCardRefundSplit;
+  format: ClubFormat;
+}) {
+  return (
+    <div className="space-y-1" data-testid="organisation-card-refund">
+      <p>
+        <span className="font-medium text-success-11">
+          {cardShortfall ? cardShortfallOptionLabel(cardShortfall, format) : `Refund ${formatCents(refundAmountCents, format)} to original payment method`}
+        </span>
+        <span className="text-muted-foreground ml-1">({refundPercentage}% refund)</span>
+      </p>
+      <p className="text-muted-foreground">
+        This booking belongs to an organisation, which has no member account, so no refund can be held as account credit.
+      </p>
+    </div>
+  );
+}
+
 /** The one outcome a forced refund method leaves (`forcedCancelRefundMethod`). */
 export function ForcedRefundNote({
   preview,
@@ -97,8 +145,9 @@ export function ForcedRefundNote({
     refundPercentage: number;
     creditRefundAmountCents: number;
     creditRefundPercentage: number;
+    cardShortfall?: CancelCardRefundSplit;
   };
-  forced: "credit" | "organiser_card" | "organiser_by_hand";
+  forced: NonNullable<ForcedCancelRefundMethod>;
   format: ClubFormat;
 }) {
   // #3949 (owner decision, 22 Oct 2026): the organiser paid by Internet Banking, so the club repays them by bank transfer.
@@ -108,6 +157,9 @@ export function ForcedRefundNote({
         {organiserByHandRefundSentence(formatCents(preview.refundAmountCents, format))} ({preview.refundPercentage}% refund)
       </p>
     );
+  }
+  if (forced === "organisation_card") {
+    return <OrganisationCardRefundNote refundAmountCents={preview.refundAmountCents} refundPercentage={preview.refundPercentage} cardShortfall={preview.cardShortfall} format={format} />;
   }
   return forced === "organiser_card" ? (
     <OrganiserCardRefundNote
@@ -163,7 +215,7 @@ export function OwnCardRefundConfirmation({
   pending,
   format,
   emailNote,
-  onBehalfOfMember,
+  onBehalfOf,
 }: {
   amountCents: number;
   byHandCents?: number;
@@ -171,10 +223,10 @@ export function OwnCardRefundConfirmation({
   pending: boolean;
   format: ClubFormat;
   emailNote: string;
-  onBehalfOfMember: boolean;
+  onBehalfOf: CancelOnBehalfOf;
 }) {
   const amount = formatCents(amountCents, format);
-  const whose = onBehalfOfMember ? "the member's" : "your";
+  const whose = cancelWhose(onBehalfOf);
   if (byHandCents + toCheckCents > 0) {
     const shortfall = { bankCents: byHandCents, checkCents: toCheckCents, formatAmount: (cents: number) => formatCents(cents, format) };
     const sentence = ownCardRefundWithShortfallSentence(amountCents, shortfall, pending, whose);
@@ -185,8 +237,8 @@ export function OwnCardRefundConfirmation({
   }
   return (
     <p className="text-sm text-success-11">
-      {onBehalfOfMember
-        ? `The refund of ${amount} has been processed to the member's original payment method.${emailNote}`
+      {onBehalfOf
+        ? `The refund of ${amount} has been processed to ${whose} original payment method.${emailNote}`
         : `Your refund of ${amount} has been processed to your original payment method.${emailNote}`}
     </p>
   );
@@ -239,17 +291,17 @@ export function CardRefundShortfallRows({ split, format }: { split: CancelCardRe
 export function CardRefundShortfallSentence({
   split,
   format,
-  onBehalfOfMember,
+  onBehalfOf,
 }: {
   split: CancelCardRefundSplit;
   format: ClubFormat;
-  onBehalfOfMember: boolean;
+  onBehalfOf: CancelOnBehalfOf;
 }) {
   const sentence = ownCardRefundWithShortfallSentence(
     split.cardCents,
     { bankCents: split.bankCents, checkCents: split.checkCents, formatAmount: (cents) => formatCents(cents, format) },
     "planned",
-    onBehalfOfMember ? "the member's" : "your",
+    cancelWhose(onBehalfOf),
   );
   return <p className="text-sm text-info-11" data-testid="cancel-preview-card-shortfall">{sentence}</p>;
 }
@@ -264,25 +316,25 @@ export function HandBackRefundNote({
   disputed,
   amountCents,
   format,
-  onBehalfOfMember,
+  onBehalfOf,
 }: {
   disputed: boolean;
   amountCents: number;
   format: ClubFormat;
-  onBehalfOfMember: boolean;
+  onBehalfOf: CancelOnBehalfOf;
 }) {
   const amount = <span className="font-medium text-success-11">{formatCents(amountCents, format)}</span>;
   return disputed ? (
     <p className="text-sm text-muted-foreground">
-      {onBehalfOfMember ? "The member's" : "Your"} card payment for this booking is disputed with{" "}
-      {onBehalfOfMember ? "their" : "your"} card issuer, so no card refund or account credit is issued.
+      {capitalise(cancelWhose(onBehalfOf))} card payment for this booking is disputed with{" "}
+      {onBehalfOf ? "their" : "your"} card issuer, so no card refund or account credit is issued.
       The refund of {amount} goes to the club&apos;s treasurer, who will be in touch.
     </p>
   ) : (
     <p className="text-sm text-muted-foreground">
       This booking was paid in cash or by bank transfer, so there is no
       card payment to reverse and no account credit is added. The club
-      will arrange {amount} back to {onBehalfOfMember ? "the member" : "you"} directly.
+      will arrange {amount} back to {onBehalfOf ? `the ${onBehalfOf}` : "you"} directly.
     </p>
   );
 }
@@ -295,20 +347,20 @@ export function HandBackRefundConfirmation({
   disputed,
   amountCents,
   format,
-  onBehalfOfMember,
+  onBehalfOf,
 }: {
   disputed: boolean;
   amountCents: number;
   format: ClubFormat;
-  onBehalfOfMember: boolean;
+  onBehalfOf: CancelOnBehalfOf;
 }) {
   const amount = formatCents(amountCents, format);
   return (
     <p className="text-sm text-success-11">
       {disputed
-        ? disputedRefundSentence(amount, onBehalfOfMember ? "the member's" : "your")
-        : onBehalfOfMember
-          ? `The club will arrange the member's refund of ${amount} directly — they'll hear from the club about how it will be paid back.`
+        ? disputedRefundSentence(amount, cancelWhose(onBehalfOf))
+        : onBehalfOf
+          ? `The club will arrange the ${onBehalfOf}'s refund of ${amount} directly — they'll hear from the club about how it will be paid back.`
           : `The club will arrange your refund of ${amount} directly — you'll hear from them about how it will be paid back.`}
     </p>
   );

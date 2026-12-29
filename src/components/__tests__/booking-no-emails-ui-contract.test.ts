@@ -23,10 +23,11 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
      nothing draws it.
 
   2. THE HONESTY RULE. While the switch is on, no per-action prompt may offer to
-     email the member. The mailer withholds the message either way, so offering
-     the choice invites the admin to pick "…and email member" and walk away
-     believing the member was told — the exact false belief D10's acknowledgement
-     exists as the compensating control for.
+     email the member, or the organisation that owns the booking (ALP-1161). The
+     mailer withholds the message either way, so offering the choice invites the
+     admin to pick "…and email member" and walk away believing the member was
+     told — the exact false belief D10's acknowledgement exists as the
+     compensating control for.
 
   Both run over the TypeScript AST rather than over file text, for the reason
   `view-only-banner-contract.test.ts` had to learn twice: raw text cannot tell a
@@ -194,7 +195,7 @@ function guardTexts(ast: ts.SourceFile, node: ts.Node): string[] {
  * branch of a `? :` the node is in, so `!noEmails ? <silenced> : <offer>`
  * cannot pass for a guard. `NotifyChoiceDialog` callers (#4966) take the
  * ternary shape — `noEmails ? { kind: "single" } : { kind: "choice" }` — so the
- * "…and email member" label is gated by the branch it sits in.
+ * "…and email member" (or organisation) label is gated by the branch it sits in.
  */
 function onlyWhileSwitchOff(ast: ts.SourceFile, node: ts.Node): boolean {
   const namesSwitch = (text: string) => /noEmails/i.test(text) && !/\|\||&&/.test(text);
@@ -559,14 +560,17 @@ describe("No emails honesty rule (#2259)", () => {
 
   it("offers no email choice on a silenced booking", () => {
     /*
-      For each booking-bound prompt: every affirmative "…and email member"
-      action must render under a negated `noEmails` guard. Re-offer the choice
-      with the switch on — delete the guard — and this fails, which is the point.
+      For each booking-bound prompt: every affirmative "…and email member" or
+      "…and email organisation" (ALP-1161) action must render under a negated
+      `noEmails` guard. Re-offer the choice with the switch on — delete the
+      guard — and this fails, which is the point.
 
       Both spellings of a button label are collected: JSX text
       (`>Save and email member<`) and a string literal inside a JSX expression
       (the `decision === "REJECTED" ? … : …` labels the review queues use). A
       check that saw only the first would be silently vacuous on two of the six.
+      A template with a `${…}` in it is NOT read, so a label that names whoever
+      is emailed is written as one plain literal for each.
     */
     const offenders: string[] = [];
 
@@ -582,13 +586,13 @@ describe("No emails honesty rule (#2259)", () => {
       const affirmatives: ts.Node[] = [];
       eachNode(ast, (node) => {
         if (ts.isJsxText(node)) {
-          if (/and email member/i.test(node.getText(ast))) affirmatives.push(node);
+          if (/and email (?:member|organisation)/i.test(node.getText(ast))) affirmatives.push(node);
           return;
         }
         // A string literal only counts inside JSX — a toast or an audit string
         // is not an offered choice.
         if (!ts.isStringLiteral(node)) return;
-        if (!/and email member/i.test(node.text)) return;
+        if (!/and email (?:member|organisation)/i.test(node.text)) return;
         let cur: ts.Node | undefined = node.parent;
         while (cur) {
           if (ts.isJsxExpression(cur)) {
@@ -600,14 +604,14 @@ describe("No emails honesty rule (#2259)", () => {
       });
 
       if (affirmatives.length === 0) {
-        offenders.push(`${rel} has no "…and email member" action to police`);
+        offenders.push(`${rel} has no "…and email member" or "…and email organisation" action to police`);
         continue;
       }
 
       for (const node of affirmatives) {
         if (!onlyWhileSwitchOff(ast, node)) {
           offenders.push(
-            `${rel}:${lineOf(ast, node)} offers "…and email member" with no negated noEmails guard`,
+            `${rel}:${lineOf(ast, node)} offers ${node.getText(ast).trim()} with no negated noEmails guard`,
           );
         }
       }
@@ -617,7 +621,7 @@ describe("No emails honesty rule (#2259)", () => {
       offenders,
       `While the "No emails" switch is on, the mailer withholds the message ` +
         `whichever button the admin presses. Offering the choice therefore ` +
-        `invites a false belief that the member was told — the exact harm ` +
+        `invites a false belief that the member or organisation was told — the exact harm ` +
         `D10's acknowledgement is the compensating control for.`,
     ).toEqual([]);
   });

@@ -218,7 +218,7 @@ export function ownCardRefundWithShortfallSentence(
   pending: boolean | "planned",
   whose: OwnCardWhose = "your",
 ): string {
-  const recipient = whose === "your" ? "you" : "the member";
+  const recipient = OWN_CARD_RECIPIENT[whose];
   const cardClause = pending === "planned" ? ownCardRefundPlannedClause : pending ? ownCardRefundPendingClause : ownCardRefundClause;
   const card = cardCents <= 0 ? null : cardClause(formatAmount(cardCents), whose);
   const remaining = (cents: number) => `the remaining ${formatAmount(cents)}`;
@@ -298,11 +298,15 @@ export function bookingCancelledRefundMade(refundCents: number, refundMethod: Bo
 export function disputedRefundSentence(amount: string, whose: OwnCardWhose = "your"): string {
   return whose === "your"
     ? `Your card payment for this booking is disputed with your card issuer, so the club cannot refund it to your card or as account credit. Your refund of ${amount} is with the club's treasurer, who will be in touch.`
-    : `The member's card payment for this booking is disputed with their card issuer, so no card refund or account credit was issued. The refund of ${amount} is with the club's treasurer, who will be in touch with the member.`;
+    : `${capitalise(whose)} card payment for this booking is disputed with their card issuer, so no card refund or account credit was issued. The refund of ${amount} is with the club's treasurer, who will be in touch with ${OWN_CARD_RECIPIENT[whose]}.`;
 }
 
-/** Whose payment method a card refund sentence names: the member's own, or an officer's "the member's". */
-type OwnCardWhose = "your" | "the member's";
+/** Whose payment method a card refund sentence names: the reader's own, or, to an officer, the member's or (ALP-1161) the organisation's. */
+export type OwnCardWhose = "your" | "the member's" | "the organisation's";
+
+/** Who such a sentence says is repaid: the same party, as the recipient. */
+type OwnCardRecipient = "you" | "the member" | "the organisation";
+const OWN_CARD_RECIPIENT: Record<OwnCardWhose, OwnCardRecipient> = { your: "you", "the member's": "the member", "the organisation's": "the organisation" };
 
 /** #4097: the card refund made, as a clause the sentences below finish (`INV-SSOT`). */
 function ownCardRefundClause(amount: string, whose: OwnCardWhose = "your"): string {
@@ -344,15 +348,16 @@ export function ownCardRefundPendingSentence(amount: string, whose: OwnCardWhose
 }
 
 /** #3827, #4097: the club's bank-transfer refund, as a clause and as a sentence (`INV-SSOT`). */
-function bankTransferRefundClause(amount: string, recipient: "you" | "the member" = "you"): string {
+function bankTransferRefundClause(amount: string, recipient: OwnCardRecipient = "you"): string {
   return `the club will refund ${amount} to ${recipient} by bank transfer`;
 }
 
-function capitalise(clause: string): string {
+/** A clause, or whose payment it is ("the organisation's"), at the start of a sentence. */
+export function capitalise(clause: string): string {
   return clause.charAt(0).toUpperCase() + clause.slice(1);
 }
 
-function bankTransferRefundSentence(amount: string, recipient: "you" | "the member" = "you"): string {
+function bankTransferRefundSentence(amount: string, recipient: OwnCardRecipient = "you"): string {
   return `${capitalise(bankTransferRefundClause(amount, recipient))}.`;
 }
 

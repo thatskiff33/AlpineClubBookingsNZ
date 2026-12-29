@@ -414,7 +414,7 @@ export async function sendAdminManualSettlementConflictAlert(data: {
  * refund due, so the rest is to refund by bank transfer or to check first.
  * Admin audience (exempt from the #2258 switch); the durable ManualRefundTask
  * rows are the record, this is the nudge. A customised text body without
- * {{handBackNote}} sends its own wording for all three situations (stated in
+ * {{handBackNote}} sends its own wording for every situation (stated in
  * docs/guides/payments.md).
  */
 export async function sendAdminManualRefundTaskAlert(data: {

@@ -73,6 +73,17 @@ settle** on the admin payments page. Once you have settled the payment in Xero
 and cleared what the invoice still owes, close the item with a note saying what
 you did; the Xero repair tool then stops listing the booking for review.
 
+**Cancelling an organisation's booking it has already paid for.** A member's
+refund for a bank transfer is held as account credit. An organisation has no
+account, so the app never offers it credit. When you cancel its paid booking and
+your cancellation policy gives money back, the app puts one task in **Money to
+settle** on the admin payments page and emails admins. Pay the organisation by
+bank transfer, then mark the task paid back. The amount uses the policy's
+account-credit percentage, and the cancel dialog shows it before you confirm.
+For example, a $300 booking cancelled at 50% raises a task for $150. An
+organisation that paid by card is refunded to that card, at the card
+percentage.
+
 **An organisation's payment that arrives too late.** When a transfer arrives for a
 booking that is already cancelled, or that has to be cancelled because the lodge
 has no beds left, a member gets the money as account credit. An organisation has
@@ -118,7 +129,10 @@ choose **Sync from Xero now**. If the task is an older one, raised before the
 app recorded which payments it was for, the app does not read the invoice and
 says so. Take the mistake out of Xero, then open the
 booking and choose **Sync from Xero now**. If Xero answered but did not say in
-full how much has been paid, the app asks you to do the same. If the first
+full how much has been paid, the app asks you to do the same. If that sync gets
+only part of the answer too, it says so and names the invoice: check the invoice
+in Xero and the bank statement, or try again later. If the sync could not finish,
+try it again. If the first
 payment is also deleted and typed in again while the mistake is still in Xero, a
 new task for the mistake may appear: take the mistake out of Xero, then close
 that task the same way. The mistake may also have stopped the app clearing what

@@ -472,23 +472,31 @@ export function disputedHandBackReductionSummary(cents: { wasCents: number; redu
 export const DISPUTED_HAND_BACK_LOST_DISMISS_DESCRIPTION =
   "The card payment's dispute was lost, so the cardholder already has this money back through their bank. Dismissing closes the task without refunding anything and takes the refund off what the club owes. Say so in the note.";
 
+/** Who a paid cancellation's hand-back goes to: ALP-1161's organisation owns a booking no other hand-back's payee does. */
+type CancellationHandBackPayee = BankTransferRefundPayee | "organisation";
+
 /**
  * B5 (#2262), #3949 (owner decision, 22 Oct 2026): THE REASON LINE of a paid
  * cancellation's hand-back task. A cash settlement's refund goes back to the
  * member; a joiner's own cancel of a place the group organiser paid for by
  * internet banking goes back to the ORGANISER by bank transfer, named when
- * known (review round 4). Officer-facing, so it cites no issue numbers. The
- * member wording is exactly what it was.
+ * known (review round 4). ALP-1161: a booking an organisation owns goes back
+ * to the ORGANISATION by bank transfer, named too. Officer-facing, so it cites
+ * no issue numbers. The member wording is exactly what it was.
  */
-export function cancellationHandBackReason({ bookingId, refundPercentage, payee, organiserName = null }: {
+export function cancellationHandBackReason({ bookingId, refundPercentage, payee, payeeName = null }: {
   bookingId: string;
   refundPercentage: number;
-  payee: BankTransferRefundPayee;
-  /** The organiser it is repaid to, named in the line (`bookingOwnerName` of the organiser's booking). */
-  organiserName?: string | null;
+  payee: CancellationHandBackPayee;
+  /** The organiser or organisation it is repaid to, named in the line (`bookingOwnerName` of their booking). */
+  payeeName?: string | null;
 }): string {
+  const named = payeeName ? ` (${payeeName})` : "";
+  if (payee === "organisation") {
+    return `Booking ${bookingId} cancelled; the club refunds ${refundPercentage}% (under the policy in effect at the time) to the organisation that owns it${named} by bank transfer.`;
+  }
   return payee === "organiser"
-    ? `Booking ${bookingId} cancelled by its joiner; the group organiser${organiserName ? ` (${organiserName})` : ""} paid for it by internet banking, so the club refunds ${refundPercentage}% (under the policy in effect at the time, on the card refund tiers) to the group organiser by bank transfer.`
+    ? `Booking ${bookingId} cancelled by its joiner; the group organiser${named} paid for it by internet banking, so the club refunds ${refundPercentage}% (under the policy in effect at the time, on the card refund tiers) to the group organiser by bank transfer.`
     : `Booking ${bookingId} cancelled — cash/manual settlement, refund by hand (${refundPercentage}% under the policy in effect at the time).`;
 }
 
