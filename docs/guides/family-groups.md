@@ -51,6 +51,13 @@ page — see [Family billing](#family-billing) below.
 3. Under **Outstanding Partner Invitations**, click **Revoke** to disable an
    invitation link that has not yet been claimed.
 
+If the member becomes inactive while you approve a request or they accept an
+invitation, the join does not put them back in the family. A refused approval
+leaves the request pending. A refused partner claim does not use up the link.
+
+A request to join is approved only while the member who sent it is active and has
+a login. If either has changed since they asked, reject the request.
+
 ### Create or edit a group
 
 1. Click **New Group**, set a **Group Name**, and add at least one member with the

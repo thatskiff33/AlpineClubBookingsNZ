@@ -190,6 +190,7 @@ describe("claimPartnerInviteToken", () => {
     vi.mocked(prisma.$transaction).mockImplementation(async (fn: unknown) =>
       (fn as (tx: unknown) => Promise<unknown>)({
         $executeRaw: txExecuteRaw,
+        member: { findUnique: vi.fn().mockResolvedValue(memberRow()) },
         partnerInviteToken: { updateMany: txUpdateMany },
         familyGroupMember: {
           count: txGroupCount,
@@ -222,11 +223,14 @@ describe("claimPartnerInviteToken", () => {
       data: { confirmedAt: NOW },
     });
     // ALP-1253: both partner keys, even with no partner link asked for, then
-    // the group's row and the join, then the token. Any other order can deadlock.
+    // the group's row and the join, then (ALP-1279) the inviter's row, the
+    // claimer's row and the token. Any other order can deadlock.
     expect(txExecuteRaw.mock.calls.map((call) => call[1])).toEqual([
       "member-partner-link:inviter1",
       "member-partner-link:member1",
       "fg1",
+      "inviter1",
+      "member1",
     ]);
     expect(txExecuteRaw).toHaveBeenCalledBefore(txMemberCreateMany);
     expect(txMemberCreateMany).toHaveBeenCalledBefore(txUpdateMany);

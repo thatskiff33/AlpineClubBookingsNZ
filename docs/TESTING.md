@@ -1335,7 +1335,8 @@ gate accepts only when that step fills it from `scripts/ci/realdb-files.mjs`,
 stops if it is empty and does nothing else; it then reads every file on that
 list. Any other array counts as the whole suite (ALP-1232).
 
-The gate reads only the files a step names, not what they import or start.
+The gate reads only the files a step names, not what they import or start, and
+ignores their comments.
 `realdb-ci-coverage-census.test.ts` (ALP-1232) goes further for the shards: it fails when a step runs
 git, or when a suite, a test file it imports, or a script under `scripts/` or
 `prisma/` that it starts calls git. It does not follow anything else a suite or a

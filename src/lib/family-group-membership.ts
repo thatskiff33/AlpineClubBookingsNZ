@@ -1,4 +1,38 @@
-import type { Prisma } from "@prisma/client";
+import type { Member, Prisma } from "@prisma/client";
+
+/** The rule for a member who joins by their own account: an invitation, or a join request when filed and when approved. */
+export function canJoinFamilyByLogin(member: Pick<Member, "active" | "canLogin"> | null) {
+  return member?.active && member.canLogin;
+}
+
+/**
+ * Read a joining member again on their own row (ALP-1279), after
+ * `ensureFamilyGroupMember` and before anything records the join as done. The
+ * caller applies its own rule to the answer and throws to take the join back.
+ *
+ * A cancellation, deactivation, deletion or archive may not have committed yet,
+ * and does not know about this membership. `FOR SHARE` waits for its write of
+ * `active`, and the read after it sees what was saved: a plain read, or the
+ * foreign key check behind the insert, would not wait for that write.
+ *
+ * `otherMemberId` is another member whose row the caller's later inserts name,
+ * such as who sent the invitation. Their row is taken FIRST. A deletion of
+ * their account holds it and goes on to clear the email link on the joiner's
+ * row, so a join that held the joiner and then asked for the other would be a
+ * deadlock.
+ */
+export async function lockFamilyJoiner(
+  tx: Pick<Prisma.TransactionClient, "$executeRaw" | "member">,
+  memberId: string,
+  otherMemberId?: string,
+) {
+  if (otherMemberId) await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${otherMemberId} FOR KEY SHARE`;
+  await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${memberId} FOR SHARE`;
+  return tx.member.findUnique({
+    where: { id: memberId },
+    select: { active: true, canLogin: true, ageTier: true, archivedAt: true },
+  });
+}
 
 /**
  * Take a family group's own row before changing who is in it (ALP-1253), so an

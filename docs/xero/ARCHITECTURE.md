@@ -6606,9 +6606,20 @@ holds; an app receipt with no balance left is not listed, and one function
 builds the list and its snapshot. A grant to another member,
 such as a family member, not linked to the document's contact is not detected.
 The document's contact must still be the member's linked contact at
-conversion. Those grants are found through the contact the last refresh saved,
-so an approval whose document has since moved to another contact in Xero is
-refused until the list is refreshed (ALP-1278). Approval writes
+conversion. The saved contact and date determine which grants count. A possible
+second record of an app receipt also depends on the original total, not the
+remaining balance. Under the document key, `loadXeroCashCreditBacking` checks
+these three fields on the same row it uses for matching. Finance can edit all
+three in Xero. An allocation or refund locks an overpayment's date and amount;
+either of those, or reconciling it, locks a prepayment:
+[overpayments](https://central.xero.com/0/article/Edit-or-void-a-sales-overpayment),
+[prepayments](https://central.xero.com/0/article/Edit-or-void-a-sales-prepayment).
+So a difference from Xero stops approval until a refresh (ALP-1278, ALP-1292).
+A date on only one side differs. With neither date, no grant or receipt is
+excluded by date. The reader rejects a missing total. Requests use the last
+refresh, while approval uses the fresh balance without requiring the saved
+balance to match. The app's own receipts are still compared by the date and
+total last saved for them (ALP-1297). Approval writes
 one positive lot stamped with the document and queues nothing for Xero.
 
 **What a deduction takes off a grant** (#5682,

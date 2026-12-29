@@ -122,12 +122,15 @@ export function SectionCard({
 
 export function FilterSelect({
   label,
+  plural,
   value,
   values,
   labels,
   onValueChange,
 }: {
   label: string
+  /** The label's plural, as the first option says it: "All statuses". */
+  plural: string
   value: string
   values: string[]
   labels?: Record<string, string>
@@ -143,7 +146,7 @@ export function FilterSelect({
         <SelectContent>
           {values.map((item) => (
             <SelectItem key={item} value={item}>
-              {labels?.[item] ?? (item === "all" ? `All ${label.toLowerCase()}s` : item)}
+              {labels?.[item] ?? (item === "all" ? `All ${plural}` : item)}
             </SelectItem>
           ))}
         </SelectContent>
