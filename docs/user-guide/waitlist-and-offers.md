@@ -68,7 +68,9 @@ in [`STATE_MACHINES.md`](../STATE_MACHINES.md#waitlist-lifecycle).
    nothing yet. The page shows the new dates and price and asks you to confirm
    again. Your offer still ends at the same time.
 6. If no adult is staying, your booking waits for the club to approve it after you
-   accept. You can pay once it has.
+   accept. You can pay once it has. If there is nothing
+   to pay, it is booked at once, but the club must still approve it before you
+   arrive.
 7. Once you accept, settle any payment due exactly as for a normal booking — see
    [Paying for your stay](paying-for-your-stay.md).
 

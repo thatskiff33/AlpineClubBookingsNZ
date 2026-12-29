@@ -73,7 +73,8 @@ export const PENDING_ADULT_SUPERVISION_REVIEW = Object.freeze({
  * Whether confirming a waitlisted party, by the member or by an officer, must
  * park it in `AWAITING_REVIEW` instead of letting it be paid for: it has no adult
  * and no officer has approved that. Null when it may go on; otherwise the columns
- * to write with the park, which are none when a review is already recorded.
+ * to write with the park, which are none when a review is already waiting. A
+ * review an officer turned down is asked for again: nobody can decide it otherwise.
  */
 export function waitlistConfirmReviewPark(booking: {
   guests: Parameters<typeof requiresAdultSupervisionReview>[0];
@@ -82,7 +83,7 @@ export function waitlistConfirmReviewPark(booking: {
 }): Partial<ReviewGate & { adminReviewStatus: AdminReviewStatus }> | null {
   if (!requiresAdultSupervisionReview(booking.guests)) return null;
   if (booking.adminReviewStatus === AdminReviewStatus.APPROVED) return null;
-  if (booking.adminReviewStatus !== null) return {};
+  if (booking.adminReviewStatus === AdminReviewStatus.PENDING) return {};
   return {
     ...PENDING_ADULT_SUPERVISION_REVIEW,
     adminReviewReason: booking.adminReviewReason ?? ADULT_SUPERVISION_REVIEW_REASON,

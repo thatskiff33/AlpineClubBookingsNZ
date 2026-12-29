@@ -443,6 +443,12 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
   "src/lib/group-settlement.ts#createGroupSettlementInvoice#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/group-settlement.ts#settleConfirmedChildrenAndNotify#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/internet-banking-payment-cron.ts#releaseExpiredInternetBankingHolds#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
+  "src/lib/waitlist.ts#confirmWaitlistOffer#alertAdminsOfParkedWaitlistAccept": {
+    calls: 1,
+    after: ["$transaction"],
+    reason:
+      "Already recovered (ALP-1269): the committed booking waits in the Approvals queue and its count until an officer decides it, as a direct booking that needs review does. The email is a nudge, best effort like that booking's own (`alertAdminsOfNewBooking`).",
+  },
   "src/lib/waitlist.ts#confirmWaitlistOffer#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/xero-inbound/invoice-paid-effects.ts#syncInternetBankingPaymentsForPaidInvoice#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/cron-group-settlement-reaper.ts#reapStaleGroupSettlements#resendUnsentGroupOrganiserHandBackAlerts": {

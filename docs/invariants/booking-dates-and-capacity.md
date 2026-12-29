@@ -1809,8 +1809,8 @@ capacity or double-booking violation.
   they name another check-in, or none for a shortened stay, nothing is booked:
   the offer and its deadline stay, and the answer is `OFFER_NIGHTS_CHANGED`
   with the nights and price.
-- A party with no adult parks in `AWAITING_REVIEW` when it accepts, as when an
-  officer confirms it (`waitlistConfirmReviewPark`).
+- A party with no adult and a price to pay parks in `AWAITING_REVIEW` when it
+  accepts (`waitlistConfirmReviewPark`).
 - **What the member asked for is kept**: `waitlistRequestedCheckIn`, set at the
   first shortening. An arrival-limited promo code is judged on it.
 - **The minimum stay is each club's or lodge's setting** (`INV-CONFIG-001`):

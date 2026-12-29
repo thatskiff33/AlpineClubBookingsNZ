@@ -61,3 +61,20 @@ export function alertAdminsOfNewBooking(
     logger.error({ err, bookingId: booking.id }, "Failed to send admin new booking alert"),
   );
 }
+
+/**
+ * The same email when a member accepts a waitlist offer and the booking waits for
+ * an officer's review: theirs told officers when they joined, perhaps weeks ago.
+ * Never throws, for the reason at the top of this file.
+ */
+export async function alertAdminsOfParkedWaitlistAccept(bookingId: string, format: ClubFormat): Promise<void> {
+  try {
+    const booking = await prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { guests: { select: { id: true } }, member: { select: { firstName: true, lastName: true } } },
+    });
+    if (booking?.member) alertAdminsOfNewBooking(booking.member, booking, format);
+  } catch (err) {
+    logger.error({ err, bookingId }, "Failed to read a waitlist booking for its review alert");
+  }
+}

@@ -2,6 +2,7 @@ import { prisma } from "./prisma";
 import { BookingStatus, type Booking, type Prisma } from "@prisma/client";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "./capacity";
 import { bookingOwner } from "@/lib/booking-owner";
+import { alertAdminsOfParkedWaitlistAccept } from "@/lib/booking-create-notices";
 import { waitlistConfirmReviewPark } from "@/lib/booking-review";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
 import { getDefaultLodgeId } from "@/lib/lodges";
@@ -804,10 +805,10 @@ export async function confirmWaitlistOffer(
         holdDays: holdPolicy.holdDays,
         holdEnabled: holdPolicy.enabled,
       });
-      // A party with no adult waits for an officer first, as a force-confirm or a
-      // direct booking of it does.
+      // A party with no adult waits for an officer before it can pay. With nothing
+      // to pay it books, and lodge check-in waits for the officer instead (F27).
       const reviewPark = waitlistConfirmReviewPark(booking);
-      const newStatus = reviewPark
+      const newStatus = reviewPark && booking.finalPriceCents > 0
         ? BookingStatus.AWAITING_REVIEW
         : shouldBePending ? BookingStatus.PENDING : BookingStatus.PAYMENT_PENDING;
 
@@ -897,7 +898,6 @@ export async function confirmWaitlistOffer(
     return { success: false, error: "An error occurred while confirming your booking" };
   }
 
-
   // #2576 §7. Every path that can ENQUEUE bounded re-evaluation work must also
   // drain it: a queue row with nobody draining it turns the owner's "immediate
   // re-evaluation" into "within three hours", which is how long an officer-created
@@ -911,6 +911,7 @@ export async function confirmWaitlistOffer(
   auditOfferNightsChanged(bookingId, memberId, result.nightsChanged);
 
   if (result.success) {
+    if (result.newStatus === BookingStatus.AWAITING_REVIEW) void alertAdminsOfParkedWaitlistAccept(bookingId, format);
     logAudit({
       action: "waitlist.offer_confirmed",
       memberId,

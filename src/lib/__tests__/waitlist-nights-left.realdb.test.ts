@@ -172,12 +172,11 @@ async function byHand(id = SAM, body: object = {}) {
 }
 
 /** A party of children alone needs a rate of its own. */
-async function childRate() {
+async function childRate(pricePerNightCents = NIGHT_CENTS) {
   const { id: membershipTypeId } = await prisma.membershipType.findUniqueOrThrow({ where: { key: "NON_MEMBER" } });
-  await prisma.membershipTypeSeasonRate.createMany({
-    data: [{ seasonId: `${LODGE_A}season`, membershipTypeId, ageTier: "CHILD", pricePerNightCents: NIGHT_CENTS }],
-    skipDuplicates: true,
-  });
+  const rate = { seasonId: `${LODGE_A}season`, membershipTypeId, ageTier: "CHILD" as const };
+  await prisma.membershipTypeSeasonRate.deleteMany({ where: rate });
+  await prisma.membershipTypeSeasonRate.create({ data: { ...rate, pricePerNightCents } });
 }
 
 /** The guests an audit row says a shortened stay left behind; the row is written after the commit. */
@@ -511,6 +510,31 @@ async function clean() {
         nonMemberHoldUntil: null,
         waitlistOfferExpiresAt: null,
       });
+      await vi.waitFor(() =>
+        expect(vi.mocked(email.sendAdminNewBookingAlert).mock.calls).toEqual([
+          [expect.objectContaining({ status: "AWAITING_REVIEW", checkIn: day(shown), guestCount: 1, reviewReason: expect.any(String) }), expect.anything()],
+        ]),
+      );
+    });
+
+    it("books a free party with no adult at once, its review still waiting", async () => {
+      at(FIRST_AFTERNOON);
+      await booking(SAM, { guests: [guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" })] });
+      await childRate(0);
+      await pass();
+      expect(await accept("2026-09-01")).toMatchObject({ success: true, newStatus: "PAYMENT_PENDING" });
+      expect(await row(SAM)).toMatchObject({ finalPriceCents: 0, requiresAdminReview: true, adminReviewStatus: "PENDING" });
+      expect(email.sendAdminNewBookingAlert).not.toHaveBeenCalled();
+    });
+
+    it("asks for the review again when an officer had turned the party down", async () => {
+      at(FIRST_AFTERNOON);
+      await childRate();
+      await booking(SAM, { guests: [guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" })] });
+      await prisma.booking.update({ where: { id: SAM }, data: { requiresAdminReview: true, adminReviewStatus: "REJECTED" } });
+      await pass();
+      expect(await accept("2026-09-01")).toMatchObject({ success: true, newStatus: "AWAITING_REVIEW" });
+      expect(await row(SAM)).toMatchObject({ adminReviewStatus: "PENDING" });
     });
 
     it("lets a party with no adult pay once an officer has approved it", async () => {

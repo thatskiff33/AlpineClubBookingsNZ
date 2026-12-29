@@ -173,12 +173,23 @@ describe("confirming a waitlisted party with no adult (ALP-1269)", () => {
     });
   });
 
-  it.each([AdminReviewStatus.PENDING, AdminReviewStatus.REJECTED])(
-    "parks it and leaves a %s review as it is",
-    (adminReviewStatus) => {
-      expect(waitlistConfirmReviewPark({ ...waiting, adminReviewStatus })).toEqual({});
-    },
-  );
+  it("parks it and leaves a waiting review as it is", () => {
+    expect(waitlistConfirmReviewPark({ ...waiting, adminReviewStatus: AdminReviewStatus.PENDING })).toEqual({});
+  });
+
+  it("asks again for a review an officer turned down, so somebody can decide it", () => {
+    expect(
+      waitlistConfirmReviewPark({
+        ...waiting,
+        adminReviewStatus: AdminReviewStatus.REJECTED,
+        adminReviewReason: "Named by the officer",
+      }),
+    ).toEqual({
+      requiresAdminReview: true,
+      adminReviewStatus: AdminReviewStatus.PENDING,
+      adminReviewReason: "Named by the officer",
+    });
+  });
 
   it("lets it go on once an officer has approved it, or when an adult is staying", () => {
     expect(waitlistConfirmReviewPark({ ...waiting, adminReviewStatus: AdminReviewStatus.APPROVED })).toBeNull();
