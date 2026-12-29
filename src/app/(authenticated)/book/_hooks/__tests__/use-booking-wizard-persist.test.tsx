@@ -1224,6 +1224,23 @@ describe("kept work waiting for the sign-in check (ALP-1247)", () => {
     expect(storedRecord()).toMatchObject({ lodgeId: "lodge-a", checkIn: NEW_DATES[0] });
   });
 
+  it("keeps the key of a press made before a late answer, not the kept copy's", async () => {
+    saveWizardWork(savedWork({ attemptKey: PRESS_KEY }));
+    const calls = stubFetch({ bookingsReply: new Response("", { status: 502 }) });
+    const { result, signInAnswers } = await openWizard();
+    await signInAnswers(signIn.failed);
+    await chooseNewDates(result);
+    await act(async () => result.current.handleGuestsChange([SELF]));
+    await act(async () => result.current.handleGuestsDone());
+    await act(async () => result.current.handleSubmit());
+    const press = calls.find((call) => call.url.endsWith("/api/bookings"))?.body as { attempt: { key: string } };
+    expect(press.attempt.key).not.toBe(PRESS_KEY);
+
+    await signInAnswers(signIn.answered);
+    await pass(1_000);
+    expect(storedRecord()).toMatchObject({ checkIn: NEW_DATES[0], attemptKey: press.attempt.key });
+  });
+
   it("forgets the notice and the copy when they turn out to be another member's", async () => {
     saveWizardWork(savedWork({ memberId: "member-2" }));
     stubFetch();
