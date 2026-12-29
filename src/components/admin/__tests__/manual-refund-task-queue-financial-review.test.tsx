@@ -121,6 +121,11 @@ describe("an edit's refund hand-back is not described as a cancellation (#3827, 
   it("a cancellation's hand-back keeps its own sentence alone", async () => {
     await renderQueue({ tasks: [HAND_BACK_TASK], viewerCanViewBookings: true });
     expect(screen.queryByTestId("manual-refund-task-edit-refund-intro")).not.toBeInTheDocument();
+    // ALP-1161: true of an organisation's cancelled bank transfer too, which did reach Xero and is owed to no member.
+    const intro = screen.getByTestId("manual-refund-task-hand-back-intro");
+    expect(intro).toHaveTextContent(/paid in cash or by bank transfer, and have since been cancelled/);
+    expect(intro).toHaveTextContent(/the club has to pay the money back directly/);
+    expect(intro).not.toHaveTextContent(/member|never reached Xero/);
   });
 });
 
@@ -201,7 +206,7 @@ describe("a cancel's card refund shortfall has its own sentence (#4097, `INV-PAY
       const dialog = await screen.findByRole("dialog");
       expect(dialog.textContent).toMatch(/once the money has actually gone back to the group organiser, who paid for this booking/);
       expect(dialog.textContent).toMatch(/emailed to raise its Xero credit note by hand/);
-      expect(dialog.textContent).not.toMatch(/gone back to the member/);
+      expect(dialog.textContent).not.toMatch(/actually gone back\. It writes/);
       // Review: the title names the organiser too.
       expect(screen.getByRole("heading", { name: /as paid back to the group organiser for /i })).toBeInTheDocument();
     }
@@ -223,7 +228,8 @@ describe("a cancel's card refund shortfall has its own sentence (#4097, `INV-PAY
     await renderQueue({ tasks: [HAND_BACK_TASK], viewerCanViewBookings: true });
     fireEvent.click(screen.getByRole("button", { name: /paid back/i }));
     const dialog = await screen.findByRole("dialog");
-    expect(dialog.textContent).toMatch(/once the money has actually gone back to the member/);
+    // ALP-1161: worded for whoever is owed it, a member or an organisation.
+    expect(dialog.textContent).toMatch(/once the money has actually gone back\. It writes the refund into the payment ledger/);
     expect(dialog.textContent).not.toMatch(/first checks it can record this/);
   });
 
@@ -572,7 +578,7 @@ describe("what completing or dismissing means, per kind (#3033)", () => {
     expect(dialog).toHaveTextContent(
       "Record this refund as paid back to Ada Lovelace?",
     );
-    expect(dialog).toHaveTextContent(/actually gone back to the member/);
+    expect(dialog).toHaveTextContent(/actually gone back\. It writes/);
   });
 
   it("still offers the completion on a priced hand-back", async () => {

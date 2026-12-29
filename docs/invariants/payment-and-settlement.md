@@ -212,6 +212,10 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   O1, 11 Nov 2026): credit may be created only by an officer completing that
   task as credit, in the transaction that completes it (`INV-PAY-165`). Every
   other cash booking's task is paid back by hand, as before.
+- An organisation's bank transfer comes this way too (ALP-1161): it has no
+  account to credit (#3369), so whatever method was asked for it is owed back by
+  hand on the credit tier. Its card payment goes back to that card on the card
+  tier, never as credit, unless it is disputed (`INV-PAY-154`).
 
 ## INV-PAY-045
 
