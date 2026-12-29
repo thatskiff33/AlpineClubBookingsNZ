@@ -3872,6 +3872,9 @@ WAITLIST_OFFERED, accept naming another check-in, or none for a shortened stay -
 WAITLIST_OFFERED stamped "nights left", nights now too few, accept -> WAITLISTED, place kept
 WAITLIST_OFFERED, every night passed, accept -> unchanged, refused
 WAITLISTED or WAITLIST_OFFERED, force-confirm -> the nights left only; whole once every night has passed
+AWAITING_REVIEW from a live waitlist stay, approve -> PAYMENT_PENDING for the nights left, repriced if shortened
+AWAITING_REVIEW from a live waitlist stay, finished or unpriceable -> unchanged, approval refused (409)
+AWAITING_REVIEW already finished at hand confirmation -> approve whole
 ```
 
 Every exit from an offer spreads `CLEARED_WAITLIST_OFFER`

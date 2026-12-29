@@ -36,7 +36,7 @@ import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { resolveSubscriptionLockoutMode } from "@/lib/member-subscription-eligibility";
 import {
   FORCE_CONFIRM_INCLUDE,
-  NIGHTS_LEFT_UNPRICED,
+  nightsLeftUnpriced,
   bookNightsLeftByHand,
   sendForceConfirmedEmail,
 } from "@/lib/waitlist-force-confirm";
@@ -153,7 +153,7 @@ export async function POST(
       const booking = stay?.nightsGone
         ? await bookNightsLeftByHand(tx, waiting, stay, bookingLodgeId, todayAtClub, { format, yearEndMonth, subscriptionLockoutMode })
         : waiting;
-      if (!booking) return NIGHTS_LEFT_UNPRICED;
+      if (!booking) return nightsLeftUnpriced(stay!.guests);
 
       // Re-check the no-adult rule before letting a waitlisted booking
       // bypass review. If it still trips and review hasn't been resolved,
@@ -170,6 +170,7 @@ export async function POST(
         where: { id: bookingId },
         data: {
           status: nextStatus,
+          ...(reviewPark && { waitlistRequestedCheckIn: stay ? stay.requestedCheckIn ?? stay.checkIn : null }),
           waitlistPosition: null,
           ...CLEARED_WAITLIST_OFFER,
           // Fills in the review columns of an older waitlisted row that pre-dates

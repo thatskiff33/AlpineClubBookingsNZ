@@ -10,6 +10,7 @@ import { additionalPaymentEpisodeStartedAt } from "@/lib/additional-payment-chas
 import { InternetBankingPaymentCard } from "./internet-banking-payment-card";
 import { ConfirmDraftButton } from "@/components/confirm-draft-button";
 import { WaitlistOfferCard } from "@/components/waitlist-offer-card";
+import { waitlistConfirmReviewPark } from "@/lib/booking-review";
 import { getBookingPaymentMode } from "@/lib/booking-payment-flow";
 import { formatDateOnly } from "@/lib/date-only";
 import { WAITLIST_OFFER_HOURS } from "@/lib/waitlist";
@@ -53,6 +54,8 @@ function waitlistPauseCopy(reason: NonNullable<DisplayedWaitlistPosition["paused
 /** What an open offer covers and costs: the nights left, with the check-in first asked for (`INV-CAP-044`). */
 function waitlistOfferTerms(booking: BookingDetailRecord) {
   return {
+    removedGuestCount: booking.waitlistRemovedGuestCount,
+    reviewBeforePayment: Boolean(waitlistConfirmReviewPark(booking)),
     checkIn: formatDateOnly(booking.checkIn),
     checkOut: formatDateOnly(booking.checkOut),
     requestedCheckIn: booking.waitlistRequestedCheckIn && formatDateOnly(booking.waitlistRequestedCheckIn),

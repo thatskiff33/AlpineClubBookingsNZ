@@ -221,6 +221,25 @@ describe("the waitlist's minimum-stay card", () => {
     expect(await within(region).findByText("The nights that are left")).toBeVisible();
   });
 
+  it("hides an unsaved answer when a conflict reload fails, until retry succeeds", async () => {
+    const answers: Record<string, unknown> = { "": CLUB };
+    serve(answers, () => {
+      answers[""] = null;
+      return Response.json({ error: "The latest setting is shown below." }, { status: 409 });
+    });
+    render(<MinimumStayPolicies />);
+    const region = await edit();
+    fireEvent.click(within(region).getByRole("radio", { name: /^The nights that are left/ }));
+    fireEvent.click(within(region).getByRole("button", { name: "Save" }));
+    const retry = await within(region).findByRole("button", { name: "Try again" });
+    expect(screen.queryByText(/latest setting/)).not.toBeInTheDocument();
+    expect(within(region).queryByRole("radio")).not.toBeInTheDocument();
+    expect(within(region).queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    answers[""] = CLUB;
+    fireEvent.click(retry);
+    expect(await within(region).findByRole("button", { name: "Edit" })).toBeVisible();
+  });
+
   it("shows one view-only banner for the page and no way to edit", async () => {
     access.canEdit = false;
     serve({ "": CLUB });

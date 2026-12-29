@@ -6,6 +6,7 @@ import {
   priceIncludesPastNights,
 } from "@/app/(admin)/admin/booking-desk/waitlist/waiting-wording";
 import { parseDateOnly } from "@/lib/date-only";
+import { parseCalendarDate } from "@/lib/club-time";
 import { waitlistNightsPassedNote, waitlistStayRange } from "@/lib/waitlist-nights-passed-wording";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
@@ -44,6 +45,14 @@ describe("the officers' list", () => {
   it("shows plain dates until a night passes", () => {
     expect(describeNightsLeft(waiting, CLUB_FORMAT_TEST)).toBeNull();
     expect(priceIncludesPastNights(waiting)).toBe(false);
+  });
+
+  it("does not count tonight as passed when nobody stays tonight", () => {
+    const today = parseCalendarDate("2026-09-02")!;
+    const gap = { ...waiting, firstNightLeft: "2026-09-03", requestedCheckIn: waiting.checkIn };
+    expect(describeNightsLeft(gap, CLUB_FORMAT_TEST, today)?.note).toBe("This offer now starts on 3 September.");
+    expect(waitlistNightsPassedNote({ today, requestedCheckIn: parseDateOnly(waiting.checkIn), checkIn: parseDateOnly(gap.firstNightLeft), checkOut: parseDateOnly(gap.checkOut) }, CLUB_FORMAT_TEST))
+      .toBe("You asked for 1 to 4 September. This offer now starts on 3 September.");
   });
 
   it("shows the nights left, and that a waiting entry's price still includes the night that passed", () => {

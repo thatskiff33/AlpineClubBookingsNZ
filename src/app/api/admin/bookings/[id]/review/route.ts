@@ -26,6 +26,8 @@ import { releaseBookingPromoRedemptions } from "@/lib/promo";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { WAITLIST_REPRICE_INCLUDE } from "@/lib/waitlist-nights-left";
+import { approveWaitlistStay, waitlistApprovalPricing, WaitlistApprovalRefusal } from "@/lib/waitlist-review-approval";
 
 const reviewSchema = z
   .object({
@@ -54,11 +56,12 @@ async function loadPendingReviewUnderEligibilityLocks(
   const current = await tx.booking.findUnique({
     where: { id: bookingId },
     // #3369: the owner may be an Organisation; bookingOwner() reads both.
-    include: { member: true, organisation: { select: { name: true, email: true } }, originBookingRequest: { select: { id: true } }, guests: { include: { nights: true } } },
+    include: { ...WAITLIST_REPRICE_INCLUDE, member: true, organisation: { select: { name: true, email: true } }, originBookingRequest: { select: { id: true } } },
   });
   if (
     !current ||
     current.deletedAt ||
+    current.status === BookingStatus.CANCELLED ||
     current.adminReviewStatus !== AdminReviewStatus.PENDING
   ) {
     return null;
@@ -76,6 +79,7 @@ function alreadyReviewedResponse(): NextResponse {
  * with nothing recorded, so it answers the shared retryable 503.
  */
 function reviewClaimContended(err: unknown, bookingId: string): NextResponse {
+  if (err instanceof WaitlistApprovalRefusal) return NextResponse.json({ error: err.message }, { status: 409 });
   const contended = transactionContendedResponse(
     err,
     "Booking review claim contended for the lock(1) budget",
@@ -175,6 +179,8 @@ export async function PATCH(
     parsed.data.notifyMember === false ? { notifyMember: false } : {};
 
   if (parsed.data.status === "APPROVED") {
+    const pricing = booking.status === BookingStatus.AWAITING_REVIEW && booking.waitlistRequestedCheckIn
+      ? await waitlistApprovalPricing(format) : null;
     // Approval can make a live booking eligible for the roster. Join the
     // roster's global -> immutable-lodge order, then re-read and claim under
     // those locks so it cannot validate the old PENDING state and insert later.
@@ -208,8 +214,13 @@ export async function PATCH(
       });
       if (claim.count !== 1) return null;
 
-      await reconcileBedAllocationsForBookingWithLodgeLockHeld({ bookingId, db: tx });
-      return { ...current, bedsNote: bedsNotGivenBackNote(requestBeds, current) };
+      const release = parkedForReview && current.waitlistRequestedCheckIn
+        ? await approveWaitlistStay(tx, current, pricing) : null;
+      await reconcileBedAllocationsForBookingWithLodgeLockHeld({
+        bookingId, db: tx,
+        ...(release && { previousRange: { checkIn: current.checkIn, checkOut: current.checkOut } }),
+      });
+      return { ...current, ...release?.booking, release, bedsNote: bedsNotGivenBackNote(requestBeds, current) };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => reviewClaimContended(err, bookingId));
     if (reviewedBooking instanceof NextResponse) return reviewedBooking;
 
@@ -253,11 +264,11 @@ export async function PATCH(
       memberDisclosure: parsed.data.adminNotes
         ? { visibility: "member-facing", text: parsed.data.adminNotes }
         : { visibility: "internal" },
-      metadata: { decision: "APPROVED", ...reviewedBooking.bedsNote, ...notifyAuditFields },
+      metadata: { decision: "APPROVED", ...reviewedBooking.release?.audit, ...reviewedBooking.bedsNote, ...notifyAuditFields },
       ipAddress,
     });
 
-    return NextResponse.json({ success: true, decision: "APPROVED", ...reviewedBooking.bedsNote });
+    return NextResponse.json({ success: true, decision: "APPROVED", ...reviewedBooking.release?.audit.after, ...reviewedBooking.bedsNote });
   }
 
   // A rejected review remains operationally ineligible until cancellation has

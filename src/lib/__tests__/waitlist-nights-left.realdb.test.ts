@@ -35,6 +35,7 @@ vi.mock("@/lib/session-guards", () => ({
 }));
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
+vi.mock("@/lib/require-recent-auth", () => ({ requireRecentAuth: async () => ({ ok: true }) }));
 const URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 const PREFIX = "alp1269";
 const LODGE_A = `${PREFIX}lodgea`;
@@ -298,7 +299,7 @@ async function clean() {
       const sent = vi.mocked(email.sendWaitlistOfferEmail).mock.calls[0]!;
       expect(sent).toContainEqual(day("2026-09-02"));
       expect(sent).toContain(10000);
-      expect(sent.at(-1)).toEqual(day("2026-09-01"));
+      expect(sent.at(-2)).toEqual(day("2026-09-01"));
 
       expect(await accept("2026-09-02")).toMatchObject({ success: true, newStatus: "PAYMENT_PENDING" });
       expect(await stored(SAM)).toEqual({ status: "PAYMENT_PENDING", ...SHORTENED });
@@ -347,6 +348,7 @@ async function clean() {
       await childRate();
       await pass();
       expect(await row(SAM)).toMatchObject({ requiresAdminReview: true, adminReviewStatus: "PENDING" });
+      expect(vi.mocked(email.sendWaitlistOfferEmail).mock.calls[0]!.at(-1)).toMatchObject({ removedGuestCount: 1, reviewBeforePayment: true });
     });
 
     it("tries the next person when the nights left cannot be priced, and leaves Sam's rows alone", async () => {
@@ -415,7 +417,7 @@ async function clean() {
         success: false,
         error: expect.stringContaining("Nothing is booked yet"),
         code: "OFFER_NIGHTS_CHANGED",
-        nightsChanged: { checkIn: day("2026-09-02"), checkOut: day("2026-09-04"), priceCents: 10000, shortened: true, removedGuests: [] },
+        nightsChanged: { checkIn: day("2026-09-02"), checkOut: day("2026-09-04"), priceCents: 10000, shortened: true, removedGuests: [], reviewBeforePayment: false },
       });
       expect(await stored(SAM)).toEqual({ status: "WAITLIST_OFFERED", ...SHORTENED });
       const kept = await row(SAM);
@@ -625,6 +627,14 @@ async function clean() {
       });
     });
 
+    it("refuses a declined review even before cancellation at another lodge", async () => {
+      at(SECOND_MORNING);
+      await pass(LODGE_B);
+      await prisma.booking.update({ where: { id: SAM }, data: { adminReviewStatus: "REJECTED" } });
+      expect(await accept("2026-09-02")).toMatchObject({ success: false, error: expect.stringContaining("declined") });
+      expect((await row(SAM)).status).toBe("WAITLIST_OFFERED");
+    });
+
     it("asks again when a night passes, then books the nights left there", async () => {
       at(SECOND_MORNING);
       await pass(LODGE_B);
@@ -748,7 +758,84 @@ async function clean() {
     });
   });
 
+  describe("approval after the waitlist", () => {
+    async function approve() {
+      const { PATCH } = await import("@/app/api/admin/bookings/[id]/review/route");
+      const response = await PATCH(new NextRequest(`http://localhost/api/admin/bookings/${SAM}/review`, {
+        method: "PATCH", body: JSON.stringify({ status: "APPROVED", notifyMember: false }),
+      }), { params: Promise.resolve({ id: SAM }) });
+      return { status: response.status, body: await response.json() };
+    }
+
+    async function park(when = FIRST_AFTERNOON, hand = false) {
+      at(when);
+      await childRate();
+      const guests = [guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" })];
+      if (when === SECOND_MORNING) guests.push(guestRow("2026-09-01", "2026-09-02"));
+      await booking(SAM, { guests });
+      if (hand) expect((await byHand()).httpStatus).toBe(200);
+      else {
+        await pass();
+        expect(await accept(when === SECOND_MORNING ? "2026-09-02" : "2026-09-01")).toMatchObject({ success: true });
+      }
+      expect((await row(SAM)).status).toBe("AWAITING_REVIEW");
+    }
+
+    it.each([
+      [SECOND_MORNING, THIRD_MORNING, false, 5000],
+      [FIRST_AFTERNOON, THIRD_MORNING, true, 5000],
+      [FIRST_AFTERNOON, SECOND_MORNING, false, 10000],
+    ] as const)("reprices from %s at %s (hand: %s)", async (start, end, hand, priceCents) => {
+      await park(start, hand);
+      at(end);
+      const checkIn = end === THIRD_MORNING ? "2026-09-03" : "2026-09-02";
+      expect(await approve()).toMatchObject({ status: 200, body: { checkIn, checkOut: "2026-09-04", priceCents } });
+      expect(await stored(SAM)).toMatchObject({ status: "PAYMENT_PENDING", stay: `${checkIn} to 2026-09-04`, finalPriceCents: priceCents, nightCents: priceCents });
+    });
+
+    it.each([FOURTH_MORNING, THIRD_MORNING])("rolls back a finished or unpriceable release at %s", async (end) => {
+      await park();
+      at(end);
+      await prisma.season.updateMany({ where: { lodgeId: LODGE_A }, data: { active: false } });
+      const before = await stored(SAM);
+      expect(await approve()).toMatchObject({ status: 409, body: { error: expect.stringMatching(end === FOURTH_MORNING ? /decline/i : /priced/i) } });
+      expect(await stored(SAM)).toEqual(before);
+      expect((await row(SAM)).adminReviewStatus).toBe("PENDING");
+    });
+
+    it.each([true, false])("keeps a finished hand confirmation or ordinary review whole (hand: %s)", async (hand) => {
+      await park(hand ? FOURTH_MORNING : FIRST_AFTERNOON, hand);
+      if (!hand) await prisma.booking.update({ where: { id: SAM }, data: { waitlistRequestedCheckIn: null } });
+      at(FOURTH_MORNING);
+      expect((await approve()).status).toBe(200);
+      expect(await stored(SAM)).toMatchObject({ status: "PAYMENT_PENDING", ...WHOLE });
+    });
+
+    it("does not revive a cancelled booking", async () => {
+      await park();
+      at(SECOND_MORNING);
+      const [approval, cancellation] = await Promise.all([approve(), cancelBooking(SAM, `${SAM}m`, "MEMBER", "127.0.0.1", CLUB_FORMAT_TEST)]);
+      expect([200, 409]).toContain(approval.status);
+      if (cancellation.status === 200) expect((await row(SAM)).status).toBe("CANCELLED");
+      else {
+        expect(cancellation.status).toBe(409);
+        expect(approval.status).toBe(200);
+        expect(await stored(SAM)).toMatchObject({ status: "PAYMENT_PENDING", ...SHORTENED });
+      }
+    });
+  });
+
   describe("confirmed by hand", () => {
+    it("clears the previous decision when asking again", async () => {
+      at(FIRST_AFTERNOON);
+      await booking(SAM, { guests: [guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" })] });
+      await prisma.booking.update({ where: { id: SAM }, data: {
+        adminReviewStatus: "REJECTED", adminReviewNotes: "Declined", adminReviewedById: "alp1269adminm", adminReviewedAt: new Date(),
+      } });
+      expect((await byHand()).httpStatus).toBe(200);
+      expect(await row(SAM)).toMatchObject({ adminReviewStatus: "PENDING", adminReviewNotes: null, adminReviewedById: null, adminReviewedAt: null });
+    });
+
     it("books only the nights left, at $100.00", async () => {
       at(SECOND_MORNING);
       await booking(SAM);
@@ -767,7 +854,7 @@ async function clean() {
     it("changes nothing when the nights left have no price, and says so", async () => {
       at(SECOND_MORNING);
       await booking(SAM, { guests: [guestRow("2026-09-01", "2026-09-04", { unpriced: true })] });
-      expect(await byHand()).toMatchObject({ httpStatus: 409, body: { code: "NIGHTS_LEFT_UNPRICED" } });
+      expect(await byHand()).toMatchObject({ httpStatus: 409, body: { code: "NIGHTS_LEFT_UNPRICED", error: expect.stringContaining("stored price") } });
       expect(await stored(SAM)).toMatchObject({ status: "WAITLISTED", stay: WHOLE.stay, nights: WHOLE.nights });
     });
   });

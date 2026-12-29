@@ -172,9 +172,14 @@ not matter whether 1 September was full.
   offer still ends at the same time.
 - **If the nights left have no adult staying**, the booking waits for your review
   when the member accepts, and they cannot pay until you approve it. You get the
-  booking review email. This applies to any waitlisted party with no adult. If
+  booking review email. Approval drops nights that passed while waiting and
+  shows the new dates and price. If none remain, decline instead. A stay already
+  finished when confirmed by hand stays whole. If
   there is nothing to pay, the stay is booked at once, and the party cannot check
   in until you approve it.
+- **If a stored night price is unknown after an edit**, changing season rates
+  cannot fix it. Check availability before cancelling and booking the remaining
+  nights afresh. Cancelling loses the waitlist place.
 - **At another lodge**, a very old entry that has no price for each night is
   passed over once a night has gone. You can still confirm it by hand.
 

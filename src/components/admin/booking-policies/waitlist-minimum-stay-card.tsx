@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useId, useRef } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action"
 import { Button } from "@/components/ui/button"
@@ -124,6 +124,7 @@ export function WaitlistMinimumStayCard({
   // `save` cannot close over the hook state it helps create, and a 409 has to
   // pull the current row.
   const reloadRef = useRef<() => Promise<void>>(async () => {})
+  const [stale, setStale] = useState(false)
 
   const section = useSectionEditState<WaitlistStayDraft>({
     load: async (signal) => {
@@ -136,7 +137,9 @@ export function WaitlistMinimumStayCard({
       if (!res.ok) {
         throw await loadRefusalFromResponse(res, LOAD_FAILED, VIEW_FORBIDDEN)
       }
-      return readAnswer(res)
+      const answer = await readAnswer(res)
+      if (!signal.aborted) setStale(false)
+      return answer
     },
     save: (draft) =>
       track(async () => {
@@ -151,7 +154,10 @@ export function WaitlistMinimumStayCard({
         })
         if (!res.ok) {
           const refusal = await saveRefusalFromResponse(res, SAVE_FAILED)
-          if (res.status === 409) await reloadRef.current()
+          if (res.status === 409) {
+            setStale(true)
+            await reloadRef.current()
+          }
           throw refusal
         }
         return readAnswer(res)
@@ -161,7 +167,8 @@ export function WaitlistMinimumStayCard({
     saveErrorFallback: SAVE_FAILED,
     isDirty: (draft, saved) => draft.basis !== saved.basis,
   })
-  const { draft, editing, saving, dirty } = section
+  const { editing, saving, dirty } = section
+  const draft = stale ? null : section.draft
 
   useEffect(() => {
     reloadRef.current = section.reload
@@ -173,7 +180,7 @@ export function WaitlistMinimumStayCard({
   return (
     <div>
       <PolicyFeedback
-        error={section.error}
+        error={stale ? (section.loading ? "" : LOAD_FAILED) : section.error}
         success={section.success}
         onClearError={() => section.setError("")}
         onClearSuccess={() => section.setSuccess("")}
@@ -255,7 +262,7 @@ export function WaitlistMinimumStayCard({
               and tries the next person.
             </p>
           ) : null}
-          {editing ? (
+          {draft && editing ? (
             <div className="flex space-x-3">
               <ViewOnlyActionButton
                 canEdit={canEdit}

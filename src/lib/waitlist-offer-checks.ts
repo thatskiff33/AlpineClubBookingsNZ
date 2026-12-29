@@ -7,6 +7,7 @@
 import { WaitlistMinimumStayBasis, type Prisma } from "@prisma/client";
 
 import { logAudit } from "@/lib/audit";
+import { waitlistConfirmReviewPark } from "@/lib/booking-review";
 import type { ClubFormat } from "@/lib/club-format";
 import logger from "@/lib/logger";
 import { formatCents } from "@/lib/utils";
@@ -123,9 +124,10 @@ export const WAITLIST_REVIEW_DECLINED_REFUSAL = Object.freeze({
  * and says to reload: a page from before the card could show them prints only it.
  */
 export function offerNightsChanged(
-  stay: Pick<StayRange, "checkIn" | "checkOut" | "nightsGone"> & { departed: readonly GuestName[] },
+  stay: Pick<StayRange, "checkIn" | "checkOut" | "nightsGone"> & { departed: readonly GuestName[]; guests: Parameters<typeof waitlistConfirmReviewPark>[0]["guests"] },
   priceCents: number,
   format: ClubFormat,
+  booking: Omit<Parameters<typeof waitlistConfirmReviewPark>[0], "guests">,
 ) {
   return {
     success: false as const,
@@ -138,6 +140,7 @@ export function offerNightsChanged(
       checkIn: stay.checkIn,
       checkOut: stay.checkOut,
       priceCents,
+      reviewBeforePayment: Boolean(waitlistConfirmReviewPark({ ...booking, guests: stay.guests })),
       /** False when only the page was out of date, so this answer wrote nothing. */
       shortened: stay.nightsGone,
       /** For the audit record only: the member's answer leaves it out. */

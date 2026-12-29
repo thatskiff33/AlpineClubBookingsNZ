@@ -307,10 +307,8 @@ export async function processWaitlistForDates(
         offeredBookingId = candidate.id;
         const owner = bookingOwner(candidate);
         offered = {
-          // #5433 (WL-1): the member's email and the officers' alert are owed
-          // from this commit; delivered after it, and swept if never sent.
           removedGuests: guestNames(stay.departed),
-          owed: await recordWaitlistOfferNoticesOwed(tx, { bookingId: candidate.id, offeredAt, position }),
+          owed: await recordWaitlistOfferNoticesOwed(tx, { bookingId: candidate.id, offeredAt, position, removedGuestCount: stay.departed.length }),
           notice: {
             bookingId: candidate.id,
             status: BookingStatus.WAITLIST_OFFERED,
@@ -320,6 +318,7 @@ export async function processWaitlistForDates(
             checkOut: stay.checkOut,
             requestedCheckIn: stay.requestedCheckIn,
             guestCount: stay.guests.length,
+            reviewBeforePayment: Boolean(waitlistConfirmReviewPark({ ...candidate, guests: stay.guests })),
             recipientMemberId: owner.memberId ?? "",
             email: owner.member.email,
             firstName: owner.member.firstName,
@@ -789,10 +788,10 @@ export async function confirmWaitlistOffer(
           return { success: false, error: WAITLIST_NIGHTS_LEFT_UNPRICED_ERROR };
         }
         await reconcileBedAllocationsForBookingWithGlobalLockHeld({ bookingId, db: tx, previousRange: { checkIn: booking.checkIn, checkOut: booking.checkOut } });
-        return offerNightsChanged(stay, priceCents, format);
+        return offerNightsChanged(stay, priceCents, format, booking);
       }
       if (shownNightsAreStale(options.shownCheckIn, stay)) {
-        return offerNightsChanged(stay, booking.finalPriceCents, format);
+        return offerNightsChanged(stay, booking.finalPriceCents, format, booking);
       }
 
       // Determine new status using the same logic as booking creation.
@@ -807,8 +806,7 @@ export async function confirmWaitlistOffer(
         holdDays: holdPolicy.holdDays,
         holdEnabled: holdPolicy.enabled,
       });
-      // A party with no adult waits for an officer before it can pay. With nothing
-      // to pay it books, and lodge check-in waits for the officer instead (F27).
+      // Free stays wait for review at check-in instead (F27).
       reviewPark = waitlistConfirmReviewPark(booking);
       const newStatus = reviewPark && booking.finalPriceCents > 0
         ? BookingStatus.AWAITING_REVIEW
@@ -816,6 +814,7 @@ export async function confirmWaitlistOffer(
 
       const updateData: Record<string, unknown> = {
         status: newStatus,
+        ...(newStatus === BookingStatus.AWAITING_REVIEW && { waitlistRequestedCheckIn: stay.requestedCheckIn ?? stay.checkIn }),
         waitlistPosition: null,
         ...CLEARED_WAITLIST_OFFER,
         // INV-DATE-014: whole 24-hour (UTC-day) spans, never the host's clock face.

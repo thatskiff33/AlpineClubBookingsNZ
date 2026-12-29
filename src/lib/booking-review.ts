@@ -81,12 +81,15 @@ export function waitlistConfirmReviewPark(booking: {
   guests: Parameters<typeof requiresAdultSupervisionReview>[0];
   adminReviewStatus: AdminReviewStatus | null;
   adminReviewReason: string | null;
-}): Partial<ReviewGate & { adminReviewStatus: AdminReviewStatus }> | null {
+}): Partial<ReviewGate & { adminReviewStatus: AdminReviewStatus; adminReviewNotes: null; adminReviewedById: null; adminReviewedAt: null }> | null {
   if (!requiresAdultSupervisionReview(booking.guests)) return null;
   if (booking.adminReviewStatus === AdminReviewStatus.APPROVED) return null;
   if (booking.adminReviewStatus === AdminReviewStatus.PENDING) return {};
   return {
     ...PENDING_ADULT_SUPERVISION_REVIEW,
+    adminReviewNotes: null,
+    adminReviewedById: null,
+    adminReviewedAt: null,
     adminReviewReason: booking.adminReviewReason ?? ADULT_SUPERVISION_REVIEW_REASON,
   };
 }

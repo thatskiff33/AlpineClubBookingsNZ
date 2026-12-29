@@ -17,10 +17,24 @@ import {
 /** The card's and the accept's words when the nights moved under an offer. */
 export const WAITLIST_OFFER_DATES_CHANGED = "The dates of this offer have changed";
 export const WAITLIST_OFFER_NOT_BOOKED_YET = "Nothing is booked yet.";
+export const WAITLIST_REVIEW_BEFORE_PAYMENT = "The club must approve this booking before you can pay.";
+
+export function departedGuestsNote(count: number) {
+  if (!count) return null;
+  return count === 1
+    ? "1 guest whose nights have passed is no longer on this booking."
+    : `${count} guests whose nights have passed are no longer on this booking.`;
+}
+
+export function laterStart(checkIn: Date, today: CalendarDate | undefined, format: ClubDateFormat) {
+  const first = calendarDateOfDateOnlyInstant(checkIn);
+  return today && first > today ? `This offer now starts on ${formatClubLongDayMonth(first, format)}` : null;
+}
 
 /** A waitlisted stay as stored: date-only instants, `requestedCheckIn` null until a night passes. */
 export interface WaitlistStayDates {
   requestedCheckIn?: Date | null;
+  today?: CalendarDate;
   checkIn: Date;
   checkOut: Date;
 }
@@ -47,10 +61,12 @@ export function waitlistStayRange(checkIn: Date, checkOut: Date, format: ClubDat
 
 /** "The night of 1 September has passed", or null when the whole stay is still to come. */
 export function waitlistNightsPassed(
-  { requestedCheckIn, checkIn }: WaitlistStayDates,
+  { requestedCheckIn, checkIn, today }: WaitlistStayDates,
   format: ClubDateFormat,
 ): string | null {
   if (!requestedCheckIn || requestedCheckIn.getTime() >= checkIn.getTime()) return null;
+  const later = laterStart(checkIn, today, format);
+  if (later) return later;
   const first = calendarDateOfDateOnlyInstant(requestedCheckIn);
   const last = addCalendarDays(calendarDateOfDateOnlyInstant(checkIn), -1);
   const passed = countWaitlistNights(requestedCheckIn, checkIn);
@@ -78,6 +94,6 @@ export function waitlistNightsPassedNote(
   const left = countWaitlistNights(stay.checkIn, stay.checkOut);
   return (
     `You asked for ${waitlistStayRange(stay.requestedCheckIn, stay.checkOut, format)}. ` +
-    `${passed}, so this offer is for the ${left} ${left === 1 ? "night" : "nights"} left.`
+    (laterStart(stay.checkIn, stay.today, format) ? `${passed}.` : `${passed}, so this offer is for the ${left} ${left === 1 ? "night" : "nights"} left.`)
   );
 }

@@ -67,6 +67,7 @@ import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
 import { dropPastNightsAtStoredPrices, waitlistStayLeft } from "@/lib/waitlist-nights-left";
 import {
   WAITLIST_STAY_FINISHED_REFUSAL,
+  WAITLIST_REVIEW_DECLINED_REFUSAL,
   auditOfferNightsChanged,
   offerMinimumStayRefusal,
   offerNightsChanged,
@@ -502,6 +503,7 @@ export async function confirmCrossLodgeWaitlistOffer(
       // The nights left, with the locks held (`INV-CAP-044`).
       const stay = waitlistStayLeft(entry, clubTodayAsStoredDate(clubZone));
       if (!stay) return { ok: false as const, result: { ...WAITLIST_STAY_FINISHED_REFUSAL } };
+      if (entry.adminReviewStatus === "REJECTED") return { ok: false as const, result: { ...WAITLIST_REVIEW_DECLINED_REFUSAL } };
 
       // Duplicate-stay guard — layer 1 of 2 (#1587 item 2). If Phase 3 (cancel
       // the waitlist entry) failed on an earlier confirm, the entry is stranded
@@ -588,13 +590,16 @@ export async function confirmCrossLodgeWaitlistOffer(
         };
       }
       if (stay.nightsGone || shownNightsAreStale(shownCheckIn, stay)) {
+        if (stay.nightsGone) await reconcileBedAllocationsForBookingWithLodgeLockHeld({
+          bookingId, db: tx, previousRange: { checkIn: entry.checkIn, checkOut: entry.checkOut },
+        });
         // A night has passed since the offer, or since the page was opened: book
         // nothing, keep the offer, and ask again at the nights and price left.
         await tx.booking.update({
           where: { id: entry.id },
           data: { waitlistOfferedPriceCents: quote.finalPriceCents },
         });
-        return { ok: false as const, result: offerNightsChanged(stay, quote.finalPriceCents, format) };
+        return { ok: false as const, result: offerNightsChanged(stay, quote.finalPriceCents, format, entry) };
       }
       if (quote.finalPriceCents !== entry.waitlistOfferedPriceCents) {
         // Rates moved between offer and confirm: refresh the stored quote

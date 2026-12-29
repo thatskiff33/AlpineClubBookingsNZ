@@ -346,7 +346,9 @@ export function BookingApprovalsPanel({
           ),
         });
       } else {
-        toast.success(notice.message);
+        const stay = data.checkIn && data.checkOut && typeof data.priceCents === "number"
+          ? ` ${formatStayDate(data.checkIn, format)} to ${formatStayDate(data.checkOut, format)}, ${formatCents(data.priceCents, format)}.` : "";
+        toast.success(notice.message + stay);
       }
       notifyAdminQueueChanged();
       await fetchBookings();

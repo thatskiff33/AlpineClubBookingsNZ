@@ -10,6 +10,8 @@ import { parseDateOnly } from "@/lib/date-only";
 import {
   WAITLIST_OFFER_DATES_CHANGED,
   WAITLIST_OFFER_NOT_BOOKED_YET,
+  WAITLIST_REVIEW_BEFORE_PAYMENT,
+  departedGuestsNote,
   countWaitlistNights,
   waitlistNightsPassed,
   waitlistNightsPassedNote,
@@ -27,12 +29,14 @@ import { useClubFormat } from "@/components/club-format-provider";
 
 /** What the offer covers, as `YYYY-MM-DD` lodge nights. */
 interface OfferTerms {
+  reviewBeforePayment?: boolean;
+  removedGuestCount?: number;
   checkIn: string;
   checkOut: string;
   priceCents: number;
 }
 
-interface WaitlistOfferCardProps {
+interface WaitlistOfferCardProps extends Pick<OfferTerms, "reviewBeforePayment" | "removedGuestCount"> {
   bookingId: string;
   expiresAt: string;
   checkIn: string;
@@ -80,6 +84,8 @@ export function WaitlistOfferCard({
   checkIn,
   checkOut,
   requestedCheckIn,
+  reviewBeforePayment,
+  removedGuestCount,
   finalPriceCents,
   offeredLodgeName,
   offeredPriceCents,
@@ -107,6 +113,8 @@ export function WaitlistOfferCard({
     checkIn,
     checkOut,
     priceCents: updatedPriceCents ?? offeredPriceCents ?? finalPriceCents,
+    reviewBeforePayment,
+    removedGuestCount,
   };
   // A night passed before the member confirmed, so the server asks them again at
   // the nights left. `before` is what the card was showing when it did.
@@ -118,6 +126,7 @@ export function WaitlistOfferCard({
     : waitlistNightsPassedNote(
         {
           requestedCheckIn: requestedCheckIn ? parseDateOnly(requestedCheckIn) : null,
+          today: clubTime.today(),
           checkIn: parseDateOnly(checkIn),
           checkOut: parseDateOnly(checkOut),
         },
@@ -206,6 +215,8 @@ export function WaitlistOfferCard({
           checkIn: data.checkIn,
           checkOut: data.checkOut,
           priceCents: data.priceCents,
+          reviewBeforePayment: data.reviewBeforePayment ?? terms.reviewBeforePayment,
+          removedGuestCount: (terms.removedGuestCount ?? 0) + (data.removedGuestCount ?? 0),
         });
         return;
       }
@@ -229,6 +240,7 @@ export function WaitlistOfferCard({
     const passed = waitlistNightsPassed(
       {
         requestedCheckIn: parseDateOnly(terms.checkIn),
+        today: clubTime.today(),
         checkIn: parseDateOnly(now.checkIn),
         checkOut: parseDateOnly(now.checkOut),
       },
@@ -339,9 +351,10 @@ export function WaitlistOfferCard({
           )}
         </div>
 
+        {!!terms.removedGuestCount && <p className="text-sm">{departedGuestsNote(terms.removedGuestCount)}</p>}
         {displayPriceCents > 0 && (
           <p className="text-sm text-muted-foreground">
-            You will be prompted to complete payment after confirming.
+            {terms.reviewBeforePayment ? WAITLIST_REVIEW_BEFORE_PAYMENT : "You will be prompted to complete payment after confirming."}
           </p>
         )}
 

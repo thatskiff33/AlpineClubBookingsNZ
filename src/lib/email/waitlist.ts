@@ -16,7 +16,8 @@ import {
 import { renderEmailHtml } from "@/lib/email-theme";
 import { emailCalendarDay, emailClubDateTime } from "@/lib/email-templates-club-time";
 import type { ClubFormat } from "@/lib/club-format";
-import { waitlistNightsPassedNote } from "@/lib/waitlist-nights-passed-wording";
+import { departedGuestsNote, waitlistNightsPassedNote, WAITLIST_REVIEW_BEFORE_PAYMENT } from "@/lib/waitlist-nights-passed-wording";
+import type { CalendarDate } from "@/lib/club-time";
 import { WAITLIST_OFFER_TEMPLATE_NAME } from "./waitlist-offer-template";
 
 // ---- Waitlist emails ----
@@ -97,8 +98,13 @@ export async function sendWaitlistOfferEmail(
   // have passed and this offer is for the ones left. Null on every other offer,
   // which renders exactly as before.
   requestedCheckIn?: Date | null,
+  details?: { today: CalendarDate; reviewBeforePayment?: boolean; removedGuestCount: number },
 ): Promise<EmailSendOutcome> {
-  const nightsPassedNote = waitlistNightsPassedNote({ requestedCheckIn, checkIn, checkOut }, format);
+  const nightsPassedNote = [
+    waitlistNightsPassedNote({ requestedCheckIn, checkIn, checkOut, today: details?.today }, format),
+    departedGuestsNote(details?.removedGuestCount ?? 0),
+    priceCents > 0 && details?.reviewBeforePayment && WAITLIST_REVIEW_BEFORE_PAYMENT,
+  ].filter(Boolean).join(" ") || null;
   // #5433: the core's result, so the owed notice can tell a skipped send.
   return sendEmail({
     to: email,

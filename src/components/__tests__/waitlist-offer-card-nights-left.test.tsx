@@ -2,7 +2,7 @@
 /** ALP-1269 (`INV-CAP-044`): what the offer card shows once a night has passed. */
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WaitlistOfferCard } from "@/components/waitlist-offer-card";
 
@@ -40,6 +40,7 @@ function card(over: Partial<Parameters<typeof WaitlistOfferCard>[0]> = {}) {
 const line = (label: string) => screen.getByText(label).nextElementSibling;
 
 describe("WaitlistOfferCard nights left (ALP-1269)", () => {
+  beforeEach(() => { vi.setSystemTime(new Date("2026-09-01T22:00:00Z")); });
   afterEach(() => vi.restoreAllMocks());
 
   it("shows the dates and price, and sends the check-in it showed", async () => {
@@ -60,6 +61,16 @@ describe("WaitlistOfferCard nights left (ALP-1269)", () => {
     expect(
       screen.getByText(/The night of 1 September has passed, so this offer is for the 2 nights left\./),
     ).toHaveTextContent("You keep your place in line.");
+  });
+
+  it("explains a gap, a departed guest and review before payment", async () => {
+    answers({ status: 409, body: { ...NIGHTS_CHANGED, checkIn: "2026-09-03", removedGuestCount: 1, reviewBeforePayment: true } });
+    card();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Booking" }));
+    expect(await screen.findByText(/This offer now starts on 3 September/)).toBeVisible();
+    expect(screen.getByText("The club must approve this booking before you can pay.")).toBeVisible();
+    expect(screen.getByText("1 guest whose nights have passed is no longer on this booking.")).toBeVisible();
+    expect(screen.queryByText(/prompted to complete payment/)).toBeNull();
   });
 
   it("shows the new dates and price when a night passed, and sends the new check-in next", async () => {

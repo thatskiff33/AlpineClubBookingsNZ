@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { carriesUnvaluedStoredNight } from "@/lib/stored-night-price-write";
 import { bookingOwner } from "@/lib/booking-owner";
 import { bookingPromoEmailFields } from "@/lib/booking-promo-email-options";
 import { getProvisionalNonMemberChildSummary } from "@/lib/booking-split-summary";
@@ -22,19 +23,22 @@ export const FORCE_CONFIRM_INCLUDE = {
 } satisfies Prisma.BookingInclude;
 
 /** Nights have passed and the ones left have no price: nothing was written (`INV-CAP-044`). */
-export const NIGHTS_LEFT_UNPRICED = {
-  error:
-    "Some nights of this stay have passed, and the nights left could not be priced. Nothing was changed. Check the lodge's season rates for those nights, then try again.",
-  code: "NIGHTS_LEFT_UNPRICED",
-  status: 409,
-};
+export function nightsLeftUnpriced(guests: ForceConfirmBooking["guests"]) {
+  return {
+    error: carriesUnvaluedStoredNight(guests)
+      ? "A night left has no stored price after an edit. Nothing was changed. Check availability, then cancel this entry and make a new booking for the nights left. The waitlist place will be lost."
+      : "Some nights of this stay have passed, and the nights left could not be priced. Nothing was changed. Check the lodge's season rates for those nights, then try again.",
+    code: "NIGHTS_LEFT_UNPRICED",
+    status: 409,
+  };
+}
 
 type ForceConfirmBooking = Prisma.BookingGetPayload<{ include: typeof FORCE_CONFIRM_INCLUDE }>;
 
 /**
  * Shorten a waitlisted booking an officer confirms by hand to its nights left, at
  * their price (`INV-CAP-044`), and read it back. Null, with nothing written, when
- * they have no price. No minimum stay is asked (owner decision, 29 Dec 2026). The
+ * they have no price. No minimum stay is asked, as before. The
  * caller holds `lock(1)` and the lodge key, and read `pricing` before its transaction.
  */
 export async function bookNightsLeftByHand(

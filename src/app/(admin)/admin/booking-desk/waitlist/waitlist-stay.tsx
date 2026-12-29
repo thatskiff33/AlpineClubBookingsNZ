@@ -1,9 +1,10 @@
 import type { ClubDateFormat } from "@/lib/club-time";
+import { useClubTime } from "@/components/club-time-provider";
 import { describeNightsLeft, priceIncludesPastNights, type WaitlistStayFields } from "./waiting-wording";
 
 /** The stay an entry is waiting for, with the nights left once a night has passed. */
 export function WaitlistStay({ entry, format }: { entry: WaitlistStayFields; format: ClubDateFormat }) {
-  const passed = describeNightsLeft(entry, format);
+  const passed = describeNightsLeft(entry, format, useClubTime().today());
   if (!passed) {
     return (
       <>

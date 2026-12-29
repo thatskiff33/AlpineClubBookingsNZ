@@ -91,6 +91,8 @@ import { owedOfficerAlertOutcome } from "@/lib/owed-notice/officer-alert";
 import { alertOfficersOncePastCutoff, pastCutoffAlertKey } from "@/lib/owed-notice/past-cutoff-once";
 import { owedNoticeId, owedNoticeMarker, recordOwedNotices, type OwedNoticeMarker } from "@/lib/owed-notice/store";
 import { prisma } from "@/lib/prisma";
+import { waitlistConfirmReviewPark } from "@/lib/booking-review";
+import { clubToday } from "@/lib/club-time";
 import {
   evaluateNonMemberPricingRequirements,
   toSubscriptionLockoutParticipants,
@@ -120,13 +122,15 @@ const OFFICERS_KIND: OwedNoticeKind = "waitlist-offer-officers";
 
 /** One offer's owed notices: the booking, the offer's time, and the position the officers' alert quotes. */
 export interface OwedWaitlistOffer {
+  removedGuestCount?: number;
   bookingId: string;
   offeredAt: Date;
   position: number;
 }
 
-const memberInput = (owed: Pick<OwedWaitlistOffer, "bookingId" | "offeredAt">) => ({
+const memberInput = (owed: Omit<OwedWaitlistOffer, "position">) => ({
   kind: MEMBER_KIND,
+  ...(owed.removedGuestCount ? { payload: { removedGuestCount: owed.removedGuestCount } } : {}),
   subjectId: owed.bookingId,
   eventAt: owed.offeredAt,
 });
@@ -162,6 +166,7 @@ export async function recordWaitlistOfferNoticesOwed(
 
 /** What the offer's notices say, as the offer pass knew it or as a sweep reads it again. */
 export interface WaitlistOfferNotice {
+  reviewBeforePayment?: boolean;
   bookingId: string;
   status: BookingStatus;
   /** The offer's identity, `waitlistOfferedAt`; null once the booking holds no offer. */
@@ -205,7 +210,9 @@ const OFFER_NOTICE_SELECT = Prisma.validator<Prisma.BookingSelect>()({
   memberId: true,
   member: { select: { id: true, email: true, firstName: true, lastName: true } },
   organisation: { select: { name: true, email: true } },
-  _count: { select: { guests: true } },
+  adminReviewStatus: true,
+  adminReviewReason: true,
+  guests: { select: { ageTier: true, consentStatus: true } },
 });
 
 /** The offer as it stands now, read outside any transaction; null when the booking is gone. */
@@ -221,7 +228,8 @@ async function loadWaitlistOfferNotice(marker: OwedNoticeMarker): Promise<Waitli
     checkIn: booking.checkIn,
     checkOut: booking.checkOut,
     requestedCheckIn: booking.waitlistRequestedCheckIn,
-    guestCount: booking._count.guests,
+    guestCount: booking.guests.length,
+    reviewBeforePayment: Boolean(waitlistConfirmReviewPark(booking)),
     recipientMemberId: owner.memberId,
     email: owner.member.email,
     firstName: owner.member.firstName,
@@ -325,6 +333,7 @@ async function sendOfferEmail(
       notice.offeredLodgeId ? { lodgeName: notice.offeredLodgeName } : null,
       rateNotice,
       notice.requestedCheckIn,
+      { today: clubToday(notice.zone), reviewBeforePayment: notice.reviewBeforePayment, removedGuestCount: payloadNumber(marker, "removedGuestCount") ?? 0 },
     );
   } catch (err) {
     logger.error({ err, bookingId: notice.bookingId, job }, "Failed to send waitlist offer email");
@@ -462,12 +471,11 @@ async function sendOfferEmailFromSweep(
   }
 }
 
-/** The position the officers' alert quotes, from the marker's payload; null when it cannot be read. */
-function payloadPosition(marker: OwedNoticeMarker): number | null {
+function payloadNumber(marker: OwedNoticeMarker, key: "position" | "removedGuestCount"): number | null {
   const payload = marker.payload;
   if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
-  const position = (payload as Record<string, unknown>).position;
-  return typeof position === "number" && Number.isSafeInteger(position) ? position : null;
+  const value = payload[key];
+  return typeof value === "number" && Number.isSafeInteger(value) ? value : null;
 }
 
 /** Whether the offer email's own owed notice still stands. */
@@ -490,7 +498,7 @@ async function offerEmailStillOwed(marker: OwedNoticeMarker): Promise<boolean> {
  * nothing replays it. Never throws.
  */
 async function alertOfficersOfOffer(notice: WaitlistOfferNotice, marker: OwedNoticeMarker, { job }: OwedNoticeRun): Promise<OwedNoticeOutcome> {
-  const position = payloadPosition(marker);
+  const position = payloadNumber(marker, "position");
   if (position === null) {
     logger.error({ key: marker.id, job }, "A waitlist offer's officer alert has no readable queue position; cleared without sending it");
     return "settled";

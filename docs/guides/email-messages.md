@@ -677,7 +677,8 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > a waitlisted stay has passed, the **Waitlist Offer** email is for the nights
 > left and says so: "You asked for 1 to 4 September. The night of 1 September has
 > passed, so this offer is for the 2 nights left." The sentence is the new
-> `{{nightsPassedNote}}` token, which is empty on every other offer. If your club
+> `{{nightsPassedNote}}` token. It also says how many guests came off the booking
+> and whether the club must approve it before payment, when applicable. If your club
 > saved its own wording for that email, the dates and price in it are already
 > right, but the sentence appears only once you add the token.
 

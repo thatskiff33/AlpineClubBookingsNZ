@@ -529,6 +529,7 @@ describe("the first night the member was shown", () => {
         priceCents: 5000,
         shortened: true,
         removedGuests: ["Kit Smith"],
+        reviewBeforePayment: true,
       },
     });
 
@@ -541,6 +542,8 @@ describe("the first night the member was shown", () => {
       checkIn: "2026-08-21",
       checkOut: "2026-08-22",
       priceCents: 5000,
+      removedGuestCount: 1,
+      reviewBeforePayment: true,
     });
     expect(mocks.transaction).not.toHaveBeenCalled();
   });

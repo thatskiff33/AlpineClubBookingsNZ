@@ -1796,10 +1796,8 @@ capacity or double-booking violation.
   night has passed when the club's own day is after it (`INV-DATE-002`), so at
   11pm on the 2nd that night is still left. The place is kept:
   `createdAt` never moves (`INV-CAP-041`).
-- **One rule, one module**: `waitlist-nights-left.ts`. The offer pass, both
-  accept paths and an officer's force-confirm all shorten through it, in their
-  own transaction, under the locks they already hold. A guest whose nights have
-  all passed leaves the party.
+- Offers, accepts, hand confirmations and review releases shorten through
+  `waitlist-nights-left.ts` under their existing locks. Guests with no nights left leave.
 - **A past night is never charged.** The nights left are repriced
   (`INV-CAP-012`); one that cannot be priced is not offered or booked. A stay
   that has finished outright is offered to nobody, but an officer may still
@@ -1808,11 +1806,12 @@ capacity or double-booking violation.
 - **Never booked unseen.** If another night passes before the member accepts, or
   they name another check-in, or none for a shortened stay, nothing is booked:
   the offer and its deadline stay, and the answer is `OFFER_NIGHTS_CHANGED`
-  with the nights and price. The price accepted then stands.
-- A party with no adult and a price to pay parks in `AWAITING_REVIEW` when it
-  accepts (`waitlistConfirmReviewPark`).
-- **What the member asked for is kept**: `waitlistRequestedCheckIn`, set at the
-  first shortening. An arrival-limited promo code is judged on it.
+  with the nights and price. Paying later preserves the accepted price.
+- **Review before payment:** a paying party without an adult waits in
+  `AWAITING_REVIEW`. Approval reprices any shorter stay, refusing unpriceable
+  or finished stays except those already finished at hand confirmation.
+- `waitlistRequestedCheckIn` keeps the arrival for promo eligibility, set when
+  shortening or parking a still-live waitlist stay.
 - **The minimum stay is each club's or lodge's setting** (`INV-CONFIG-001`):
   `WaitlistMinimumStayPolicy`, lodge over club over the default, which counts
   the nights asked for. The offered lodge's answer is stamped on the offer and

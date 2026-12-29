@@ -27,5 +27,7 @@ export function nightsChangedAnswer(
     checkIn: formatDateOnly(changed.checkIn),
     checkOut: formatDateOnly(changed.checkOut),
     priceCents: changed.priceCents,
+    removedGuestCount: changed.removedGuests.length,
+    reviewBeforePayment: changed.reviewBeforePayment,
   };
 }
