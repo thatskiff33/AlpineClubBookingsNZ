@@ -103,9 +103,9 @@ const REVIEWED_WRITERS = [
   "src/lib/school-pending-adult-resolution.ts|bookingGuestNight|updateMany|priceCents,priceSource|1",
   "src/lib/stored-night-price-repair-store.ts|bookingGuest|updateMany|priceCents|1",
   "src/lib/stored-night-price-repair-store.ts|bookingGuestNight|create,updateMany|priceCents,priceSource|2",
-  "src/lib/waitlist.ts|booking|update|discountCents,finalPriceCents,promoAdjustmentCents,totalPriceCents|1",
-  "src/lib/waitlist.ts|bookingGuest|update|priceCents|1",
-  "src/lib/waitlist.ts|bookingGuestNight|deleteMany,opaquePayload||2",
+  "src/lib/waitlist-nights-left.ts|booking|update|discountCents,finalPriceCents,promoAdjustmentCents,totalPriceCents|1",
+  "src/lib/waitlist-nights-left.ts|bookingGuest|update|priceCents|1",
+  "src/lib/waitlist-nights-left.ts|bookingGuestNight|deleteMany,opaquePayload||2",
 ] as const;
 
 function writerKey(writer: BookingMoneyWriterSite): string {

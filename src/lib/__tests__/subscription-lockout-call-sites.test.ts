@@ -876,6 +876,7 @@ describe("the mode is threaded to the money, not re-read inside the locks (#2543
     // #4197: the breakdown reads the main pass, so its three extra pricing calls went.
     ["src/app/api/bookings/[id]/modify-quote/route.ts", "subscriptionLockoutMode,", 5],
     ["src/lib/waitlist.ts", "subscriptionLockoutMode,", 2],
+    ["src/lib/waitlist-nights-left.ts", "subscriptionLockoutMode,", 1],
   ] as const;
 
   it.each(THREADED)(

@@ -2763,7 +2763,7 @@ value**:
   route, `modify-quote`, the quote route and the waitlist sweep.
 - The pricing gate is reached from inside `booking-create.ts`,
   `booking-modify-plan.ts`, `booking-date-modification-service.ts`,
-  `booking-guest-removal-service.ts`, `waitlist.ts`, `waitlist-cross-lodge.ts`,
+  `booking-guest-removal-service.ts`, `waitlist-nights-left.ts`, `waitlist-cross-lodge.ts`,
   `booking-request-shared.ts`, `group-booking.ts` and the guest-add route — every
   one of them holding a per-lodge capacity lock and often `lock(1)` as well. An
   independent settings read there is exactly the second-pool-connection shape the

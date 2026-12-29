@@ -1492,7 +1492,7 @@ with what was done about each, because an enumeration claimed to be complete and
 missing a writer is worse than no enumeration:
 
 - **The waitlist offer-time reprice** (`repriceWaitlistCandidate`,
-  `src/lib/waitlist.ts`) re-bases the whole stay at current rates, passing no
+  `src/lib/waitlist-nights-left.ts`) re-bases the whole stay at current rates, passing no
   locked prices and rewriting every night row. It is fenced (#3166): a booking
   carrying a night with no known sold price is offered at its stored snapshot
   instead, and the reprice is declined rather than attempted. It was REACHABLE:

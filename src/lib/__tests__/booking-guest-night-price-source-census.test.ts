@@ -74,7 +74,7 @@ const REQUIRED_WRITER_SHAPES = new Map<string, RegExp[]>([
     ],
   ],
   [
-    "src/lib/waitlist.ts",
+    "src/lib/waitlist-nights-left.ts",
     [
       // #2800 removed the index correlation this pattern used to pin: the
       // writer no longer builds `repricedNightRows[]` and read it back by
@@ -112,7 +112,7 @@ const REQUIRED_WRITER_SITE_COUNTS = new Map<
   ["src/lib/booking-request-shared.ts", { direct: 0, nested: 1 }],
   ["src/lib/rate-derived-night-price-store.ts", { direct: 1, nested: 0 }],
   ["src/lib/stored-night-price-repair-store.ts", { direct: 2, nested: 0 }],
-  ["src/lib/waitlist.ts", { direct: 1, nested: 0 }],
+  ["src/lib/waitlist-nights-left.ts", { direct: 1, nested: 0 }],
 ]);
 
 const DISCOVERED_WRITER_SITE_COUNTS = discoveredWriterSiteCounts();

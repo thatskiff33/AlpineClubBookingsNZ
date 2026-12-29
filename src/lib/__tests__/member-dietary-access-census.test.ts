@@ -903,7 +903,7 @@ const BOOKING_GUEST_CREATE_SITES: Readonly<Record<string, string>> = {
 const NEVER_NAME_WRITERS: Readonly<Record<string, string>> = {
   "src/lib/booking-date-modification-service.ts": "date modification",
   "src/lib/booking-guest-removal-service.ts": "guest removal",
-  "src/lib/waitlist.ts": "waitlist promotion",
+  "src/lib/waitlist-nights-left.ts": "waitlist promotion",
   "src/lib/stored-night-price-repair-store.ts": "night-price repair",
   "src/app/api/lodge/guests/[date]/arrive/route.ts": "lodge arrive",
   "src/app/api/lodge/guests/[date]/depart/route.ts": "lodge depart",

@@ -150,7 +150,7 @@ const PROMO_WRITERS: Record<string, (code: string) => void> = {
     expect(everyWriteIsFollowedBy(code, /\bawait recalculateBookingPromo\(/, RECORD)).toBe(true);
     expect(precedes(code, RECORD, /store\.booking\.updateMany\(/)).toBe(true);
   },
-  "src/lib/waitlist.ts": (code) => {
+  "src/lib/waitlist-nights-left.ts": (code) => {
     // Promotion first, then nights, then the totals — all inside the
     // degrade-to-snapshot try — and the record AFTER the catch, so a refusal
     // fails the sweep transaction instead of committing a half-reprice (C1).
