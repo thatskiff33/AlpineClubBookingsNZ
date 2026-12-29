@@ -1301,8 +1301,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       // An archive also drops the archived parent; the link to the other one must be there either way.
       const parents = [child.parentMemberId, child.secondaryParentId].filter((id) => id !== null);
       const { leaves } = CHILD_WRITERS[writer]!;
-      expect(leaves).toEqual(expect.arrayContaining(parents));
-      expect(parents).toEqual(expect.arrayContaining(leaves.filter((id) => id !== PARENT)));
+      expect(parents).toEqual(other === "an approved archive of the parent" ? leaves.filter((id) => id !== PARENT) : leaves);
     };
 
     it("the child's row is written first: both save", async () => {
