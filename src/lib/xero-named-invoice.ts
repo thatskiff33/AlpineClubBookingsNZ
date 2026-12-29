@@ -79,7 +79,8 @@ export async function readNamedInvoiceFromXero(named: NamedBookingInvoice, booki
   const voided = cancelledInvoiceStatus(response.body.invoices?.[0]?.status);
   if (!voided) return response;
   const row = await prisma.xeroSyncOperation.findUnique({ where: { id: named.operationId }, select: { requestPayload: true } });
-  const { [NAMED_BY_OFFICER_KEY]: _named, ...request } = asRecord(row?.requestPayload) ?? {};
+  const request = { ...asRecord(row?.requestPayload) };
+  delete request[NAMED_BY_OFFICER_KEY];
   await prisma.xeroSyncOperation.updateMany({
     where: { id: named.operationId, xeroObjectId: named.invoiceId },
     data: { xeroObjectType: null, xeroObjectId: null, xeroObjectNumber: null, xeroObjectUrl: null, requestPayload: sanitizeForJson(request) },

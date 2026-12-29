@@ -51,7 +51,7 @@ import { prisma } from "@/lib/prisma";
 import { asRecord } from "@/lib/xero-json";
 import { isLiveXeroPaymentStatus } from "@/lib/xero-payment-status";
 import {
-  intentsRecordedByPrimaryCash,
+  capturesRecordedAtLink,
   PRIMARY_INVOICE_FEE_AT_LINK_KEY,
   type PrimaryInvoiceBilledFee,
   type PrimaryInvoiceFeeAtLink,
@@ -205,22 +205,6 @@ export function unrecordedPrimaryInvoiceCash(input: {
   return { netCapturedCents, invoicePaymentCents: primaryInvoiceCashCents, gapInvoiceCashCents, unrecordedCashCents };
 }
 
-/** #3953: which captures the cash this invoice records covers, as stored with its link. */
-function capturesRecordedAtLink(
-  capturesAtBuild: ReadonlyArray<{ paymentIntentId: string; netCents: number }>,
-  primaryInvoiceCashCents: number,
-) {
-  const { recorded, partial } = intentsRecordedByPrimaryCash(capturesAtBuild, primaryInvoiceCashCents);
-  // #4322: a capture refunded in full before the build is on the list at no cents; say so. Always
-  // written, empty too: its presence tells a reader the build answered, so no timestamp is guessed.
-  const refundedAtBuild = capturesAtBuild.filter((capture) => capture.netCents <= 0).map((capture) => capture.paymentIntentId);
-  return {
-    paymentIntentIdsRecordedAtLink: recorded,
-    ...(partial ? { partiallyRecordedCaptureAtLink: partial } : {}),
-    paymentIntentIdsRefundedAtBuild: refundedAtBuild,
-  };
-}
-
 /**
  * Saves the payment's invoice link and, in the SAME transaction, records on
  * the create operation what the invoice billed, the fee the payment held at
@@ -268,7 +252,10 @@ export async function persistPrimaryInvoiceLink(input: {
     const link = { xeroInvoiceId: input.billed.xeroInvoiceId, xeroInvoiceNumber: input.xeroInvoiceNumber };
     const fresh = await tx.payment.updateMany({ where: { id: input.paymentId, xeroInvoiceId: null }, data: link });
     if (fresh.count === 0) {
-      const current = await tx.payment.findUniqueOrThrow({ where: { id: input.paymentId }, select: { xeroInvoiceId: true } });
+      const current = await tx.payment.findUniqueOrThrow({
+        where: { id: input.paymentId },
+        select: { xeroInvoiceId: true },
+      });
       if (current.xeroInvoiceId === input.billed.xeroInvoiceId) {
         await input.namedByOfficer?.raiseTasks(tx, null);
         return null;
@@ -302,7 +289,10 @@ export async function persistPrimaryInvoiceLink(input: {
       },
       ...(input.built.capturesAtBuild ? capturesRecordedAtLink(input.built.capturesAtBuild, input.primaryInvoiceCashCents) : {}),
     };
-    const operation = await tx.xeroSyncOperation.findUnique({ where: { id: input.operationId }, select: { requestPayload: true } });
+    const operation = await tx.xeroSyncOperation.findUnique({
+      where: { id: input.operationId },
+      select: { requestPayload: true },
+    });
     await tx.xeroSyncOperation.update({
       where: { id: input.operationId },
       data: {
