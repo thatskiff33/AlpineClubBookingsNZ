@@ -23,7 +23,7 @@ import { bindClubTime } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import logger from "@/lib/logger";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
-import { INVALID_LINK_MESSAGE, isPaidLikeStatus, loadPaymentLinkRecord, PaymentLinkError } from "@/lib/payment-link";
+import { INVALID_LINK_MESSAGE, isPaidLikeStatus, isPaymentLinkIssuedToOwner, loadPaymentLinkRecord, PaymentLinkError } from "@/lib/payment-link";
 import { bookingPaymentTaken } from "@/lib/payment-net-collected";
 import { cancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
 import { prisma } from "@/lib/prisma";
@@ -156,7 +156,8 @@ export async function getPaymentLinkContext(
       checkOut: facts.booking.checkOut,
       firstName: bookingOwner(booking).member.firstName,
       adminReviewStatus: facts.booking.adminReviewStatus,
-      adminReviewNotes: facts.booking.adminReviewNotes,
+      // ALP-1318: the officer's note is for the booking's owner.
+      adminReviewNotes: isPaymentLinkIssuedToOwner(link) ? facts.booking.adminReviewNotes : null,
       adminReviewReason: facts.booking.adminReviewReason,
     },
     events: facts.events.map(

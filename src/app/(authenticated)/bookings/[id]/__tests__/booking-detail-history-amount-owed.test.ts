@@ -58,6 +58,7 @@ vi.mock("@/lib/rate-membership-label", () => ({
 
 import { loadBookingDetailHistory } from "../_lib/booking-detail-history";
 import { resolveBookingDetailPayment } from "../_lib/booking-detail-payment";
+import { resolveBookingDetailViewer } from "../_lib/booking-detail-viewer";
 import { renderBookingDetailMessages } from "../_lib/booking-detail-messages";
 import { bindClubFormat } from "@/lib/club-format-bound";
 import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
@@ -519,5 +520,46 @@ describe("booking page history narrative tells a status change from its snapshot
     const history = await loadBookingDetailHistory({ booking: record, club: CLUB, viewer: OWNER as never, format: CLUB_FORMAT_TEST });
 
     expect(history.bookingNarrative).toMatchObject({ state: "declined", message: "This booking request was declined: No adult in the party" });
+  });
+});
+
+// The page's own viewer rule runs here, so each case is what that viewer's page is built from.
+describe("the booking page's narrative shows a guest only what concerns their stay (ALP-1318)", () => {
+  const NOTE = "Words the officer wrote";
+  const REVIEW_REASON = "No adult guest on the booking";
+
+  async function historyAs(id: string, role: string, adminReviewStatus: "APPROVED" | "REJECTED") {
+    const booking = {
+      ...(bookingWith(null) as object),
+      status: adminReviewStatus === "REJECTED" ? "CANCELLED" : "PAYMENT_PENDING",
+      guests: [{ memberId: "member-1" }, { memberId: "guest-1" }, { memberId: "readonly-1" }],
+      adminReviewStatus,
+      adminReviewReason: REVIEW_REASON,
+      adminReviewNotes: NOTE,
+    } as never;
+    const session = { user: { id, role: role === "ADMIN" ? "ADMIN" : "MEMBER", accessRoles: [{ role }] } } as never;
+    return historyFor(booking, resolveBookingDetailViewer({ session, booking }));
+  }
+
+  it("tells a linked guest the booking was declined, without the review note", async () => {
+    const history = await historyAs("guest-1", "USER", "REJECTED");
+    expect(history.bookingNarrative).toMatchObject({ state: "declined", message: `This booking request was declined: ${REVIEW_REASON}` });
+    expect(JSON.stringify(history)).not.toContain(NOTE);
+  });
+
+  it("gives a linked guest an approved booking's page without the review note", async () => {
+    const history = await historyAs("guest-1", "USER", "APPROVED");
+    expect(history.bookingNarrative.state).toBe("payable");
+    expect(JSON.stringify(history)).not.toContain(NOTE);
+  });
+
+  it.each([
+    ["the owner, who is also a guest on the booking", "member-1", "USER"],
+    ["a Booking Officer", "officer-1", "ADMIN_BOOKINGS"],
+    ["a Full Admin", "admin-1", "ADMIN"],
+    ["a read-only admin who is also a guest", "readonly-1", "ADMIN_READONLY"],
+  ])("tells %s the note a declined booking was given", async (_label, id, role) => {
+    const history = await historyAs(id, role, "REJECTED");
+    expect(history.bookingNarrative.message).toBe(`This booking request was declined: ${NOTE}`);
   });
 });
