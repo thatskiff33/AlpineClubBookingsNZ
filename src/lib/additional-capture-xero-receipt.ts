@@ -443,6 +443,7 @@ export async function recordAdditionalCaptureReceipt(
     // Only the part no other writer recorded. #4434: what is left is split
     // across the target invoices, each capped at its own room.
     const capturedCents = transaction.amountCents - alreadyRecordedCents;
+    const counted = { alreadyRecordedCents, creditReleaseCents, restCents: capturedCents };
     const waiting = targets.find(
       (target) => target.kind !== "PRIMARY_INVOICE" && target.operation && OUTSTANDING_STATUSES.has(target.operation.status),
     );
@@ -462,7 +463,7 @@ export async function recordAdditionalCaptureReceipt(
       }
       const invoiceId = target.link?.active ? target.link.xeroObjectId : null;
       if (!invoiceId) {
-        if (candidates.length === 0) return closeRefused("gap-invoice-not-in-xero", { supplementaryOperationId: target.operation?.id ?? null, ...(await recordedElsewhereNote(alreadyRecordedCents, capturedCents)) }, { primaryInvoiceId, gap });
+        if (candidates.length === 0) return closeRefused("gap-invoice-not-in-xero", { supplementaryOperationId: target.operation?.id ?? null, ...(await recordedElsewhereNote(counted)) }, { primaryInvoiceId, gap });
         // An invoice billing the capture that is not in Xero: its room cannot be
         // read, so nothing is recorded past it. The rest goes to an officer.
         break;
@@ -470,7 +471,7 @@ export async function recordAdditionalCaptureReceipt(
       if (target.operation) operationByInvoice.set(invoiceId, target.operation);
       candidates.push({ target: target.kind, invoiceId });
     }
-    if (candidates.length === 0) return closeRefused("gap-invoice-not-in-xero", await recordedElsewhereNote(alreadyRecordedCents, capturedCents), { primaryInvoiceId, gap });
+    if (candidates.length === 0) return closeRefused("gap-invoice-not-in-xero", await recordedElsewhereNote(counted), { primaryInvoiceId, gap });
 
     const client = await providers.getAuthenticatedXeroClient();
     const reads = new Map<string, InvoiceRead>();
@@ -531,7 +532,7 @@ export async function recordAdditionalCaptureReceipt(
           `The supplementary invoice for this booking's gap (operation ${recheck.queueOperationId}) was queued; this card payment is recorded once it is in Xero`,
         );
       }
-      const refusal = await gapTaskRefusal({ reviewOperationId: recheck.reviewOperationId, gapBillsChange, nothingFits: primaryFirst && legs.length === 0, alreadyRecordedCents, restCents: capturedCents });
+      const refusal = await gapTaskRefusal({ reviewOperationId: recheck.reviewOperationId, gapBillsChange, nothingFits: primaryFirst && legs.length === 0, counted });
       if (refusal) return closeRefused("gap-review-task", refusal.details, { primaryInvoiceId, gap }, refusal.text);
     }
     if (legs.length === 0) {

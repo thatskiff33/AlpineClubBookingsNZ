@@ -26,22 +26,47 @@ const GAP_TASK_APP_SENDS_NOTHING_TEXT =
 const GAP_TASK_NOT_THIS_CHANGE_TEXT =
   "no invoice the app knows of has room for it. A Xero Operations task has a shortfall on this booking's invoice with the treasurer, but this payment is not known to be for a change in that shortfall, so the app never records it on the shortfall's invoice. Retrying this operation does not help until another invoice has room. If an invoice raised by hand should take this payment, mark this operation resolved first, then record the payment on that invoice in Xero";
 
+/** What other writers count for of a payment, and what is left. */
+export type CountedElsewhere = {
+  alreadyRecordedCents: number;
+  /** Of `alreadyRecordedCents`, the credit-release sweep's share. */
+  creditReleaseCents: number;
+  /** What no other writer records: all this receipt could ever record. */
+  restCents: number;
+};
+
 /**
  * For a refusal for want of the shortfall's invoice, whose words let an officer
  * record the payment by hand: what other writers (the primary's payment, a
  * paying invoice, the credit-release sweep) count for of it, so nobody records
  * that part twice. A count is not proof it is in Xero: one may be the failed
- * invoice this very refusal names, so the officer is told to look. Nothing where
- * no other writer counts any. `restCents` is all this receipt could ever record.
+ * invoice this very refusal names, so the officer is told to look. The sweep's
+ * share is said apart: it has no operation to look for before its first try. The
+ * sweep emails an officer about any it cannot record, within about a week, save
+ * one whose request is past its 90-day window: hence the two weeks. Nothing where
+ * no other writer counts any.
  */
-export async function recordedElsewhereNote(alreadyRecordedCents: number, restCents: number): Promise<{ recordedNote?: string }> {
-  if (alreadyRecordedCents <= 0) return {};
+export async function recordedElsewhereNote(input: CountedElsewhere): Promise<{ recordedNote?: string }> {
+  if (input.alreadyRecordedCents <= 0) return {};
   const format = await clubFormatValues();
-  const counted = formatCents(alreadyRecordedCents, format);
-  const rest = formatCents(restCents, format);
-  return {
-    recordedNote: `The app leaves ${counted} of this payment to another Xero invoice, payment or operation, so this is about the other ${rest}. Before you record any of it by hand, look for that ${counted} in Xero: if it is there, or its own operation is still to run or be retried, record no more than ${rest}; if neither, record that ${counted} too.`,
-  };
+  const rest = formatCents(input.restCents, format);
+  const notes: string[] = [];
+  if (input.creditReleaseCents > 0) {
+    const share = formatCents(input.creditReleaseCents, format);
+    notes.push(
+      `The app records ${share} of this payment itself, in a scheduled run, and normally emails you separately if it cannot. Do not record that ${share} by hand unless that email asks you to, or two weeks have passed and it is still not in Xero.`,
+    );
+  }
+  const otherCents = input.alreadyRecordedCents - input.creditReleaseCents;
+  if (otherCents > 0) {
+    const counted = formatCents(otherCents, format);
+    notes.push(
+      `The app leaves ${counted} of this payment to another Xero invoice, payment or operation, so this is about the other ${rest}. Before you record any of it by hand, look for that ${counted} in Xero: if it is there, or its own operation is still to run or be retried, record no more than ${rest}; if neither, record that ${counted} too.`,
+    );
+  } else {
+    notes.push(`This is about the other ${rest}: record no more than that by hand.`);
+  }
+  return { recordedNote: notes.join(" ") };
 }
 
 /** Why the receipt is refused beside the task, in the officer's words, or null where what fits is recorded. */
@@ -50,15 +75,13 @@ export async function gapTaskRefusal(input: {
   gapBillsChange: boolean;
   /** The booking's own invoice comes first, and no invoice has room for any of it. */
   nothingFits: boolean;
-  alreadyRecordedCents: number;
-  /** What no other writer records: all this receipt could ever record. */
-  restCents: number;
+  counted: CountedElsewhere;
 }): Promise<{ text: string; details: Record<string, unknown> } | null> {
   const { reviewOperationId } = input;
   if (!reviewOperationId) return null;
   const mayBill = await appMayStillBillShortfall(reviewOperationId);
   const held = mayBill && input.gapBillsChange;
   if (!held && !input.nothingFits) return null;
-  const details = { reviewOperationId, ...(await recordedElsewhereNote(input.alreadyRecordedCents, input.restCents)) };
+  const details = { reviewOperationId, ...(await recordedElsewhereNote(input.counted)) };
   return { text: held ? GAP_TASK_HELD_TEXT : mayBill ? GAP_TASK_NOT_THIS_CHANGE_TEXT : GAP_TASK_APP_SENDS_NOTHING_TEXT, details };
 }

@@ -1905,22 +1905,22 @@ refunded total it corrects).
   internet-banking or cancelled booking, save a kept capture (`INV-PAY-144`).
 - **Where.** Each dollar once (#4434): unpaid invoices naming it, oldest
   first, then the change's gap, its own unpaid invoice, the primary less
-  unallocated credit, each to its room; the rest to an officer, never an
-  overpayment. A paying namer's billed cents count as recorded.
-- **Never twice.** One receipt plans per booking at a time, never during a
+  unallocated credit, each to its room; the rest to an officer, never
+  overpaying. A paying namer's billed cents count as recorded.
+- **Never twice.** One receipt plans per booking at once, never during a
   live create, storing its ordered invoices, pending too, under the
   change's lock before Xero. A leg adopts only a payment with its
   reference, cents and no active `CREDIT_RELEASE_PAYMENT` link (#4435),
   else sends on its key; a retry sends unlinked legs.
-- **Refused, never guessed.** Xero unreadable, nothing due, an uncertain
+- **Refused, never guessed.** Xero unreadable, nothing due, uncertain
   recorder, changed figures: FAILED `ADDITIONAL_CAPTURE_RECEIPT_REFUSED`,
   an officer told. A gap change's capture leaving some over is refused
-  whole while the app may bill the gap (ALP-1257).
+  whole while the app may bill the gap, unless its invoice failed behind
+  another's.
 - **Refunds and repair.** A Stripe refund names leg 0's invoice. Repair
   queues missing receipts and flags unlinked legs; a missing or revived
   invoice a receipt records goes unpaid.
-- Pinned by `additional-capture-xero-receipt`, `additional-capture-recorder`,
-  `xero-booking-repair`, `additional-capture-receipt*`.
+- Pinned by `additional-capture-*`, `xero-booking-repair`.
 
 ## INV-PAY-183
 

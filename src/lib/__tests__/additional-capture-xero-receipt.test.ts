@@ -1255,6 +1255,21 @@ describe("recordAdditionalCaptureReceipt", () => {
       );
     });
 
+    // The sweep has no operation row before its first try, so "look for it" would find nothing and the officer would
+    // record it a second time beside the sweep.
+    it.each([
+      ["all of it", 1000, 1000, ["This is about the other $70.00: record no more than that by hand."], ["to another Xero invoice, payment or operation"]],
+      ["only part of it", 3000, 1000, ["The app leaves $20.00 of this payment to another Xero invoice, payment or operation, so this is about the other $50.00.", "if neither, record that $20.00 too."], ["$30.00"]],
+    ])("MUTATION: never asks an officer to record the scheduled run's own share by hand, where that is %s that others count", async (_name, alreadyRecordedCents, creditReleaseCents, says, never) => {
+      mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ gapBillsChange: true, alreadyRecordedCents, creditReleaseCents }));
+      await run();
+      expectRefused("gap-review-task");
+      const told = mocks.sendAdminXeroSyncErrorAlert.mock.calls[0]?.[0].errorMessage;
+      expect(told).toContain("The app records $10.00 of this payment itself, in a scheduled run, and normally emails you separately if it cannot. Do not record that $10.00 by hand unless that email asks you to, or two weeks have passed and it is still not in Xero.");
+      for (const text of says) expect(told).toContain(text);
+      for (const text of never) expect(told).not.toContain(text);
+    });
+
     it("MUTATION: for another change, asks for no shortfall where another invoice comes first", async () => {
       mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ target: otherInvoiceFirst }));
       const seam = providers();
