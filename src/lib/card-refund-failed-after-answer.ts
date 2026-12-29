@@ -11,7 +11,8 @@
  *
  * A closed one it is marked on may have been repaid twice by hand: an officer named it for another refund too, whose cents had nothing
  * left to pay there. Those cents pay it now, so before anything is read as owed they take over the failed refund's marks
- * (`handMarksToOthersNamed`): only what they leave is owed again, and the rest is once that refund fails too.
+ * (`handMarksToOthersNamed`): only what they leave is owed again, and the rest is once that refund fails too. Limit: on the row they were
+ * named for only. Whether what they have over repaid another debt too, nobody has said, so that one is owed again and an officer settles it.
  */
 import type { PaymentRecoveryOperation, Prisma } from "@prisma/client";
 
