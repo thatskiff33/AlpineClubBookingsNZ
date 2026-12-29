@@ -21,10 +21,8 @@ import {
 } from "@/lib/dependent-link-eligibility";
 import { prisma } from "@/lib/prisma";
 import { ensureFamilyGroupMember } from "@/lib/family-group-membership";
-import {
-  reconcileEmailInheritanceForMemberChange,
-  validateInheritEmailSource,
-} from "@/lib/member-email-inheritance";
+import { validateInheritEmailSource } from "@/lib/member-email-inheritance";
+import { type EmailInheritanceChanges, writeMemberWithSettledEmail } from "@/lib/member-email-inheritance-write";
 import {
   describeChildSideDepth,
   describeParentSideDepth,
@@ -260,7 +258,7 @@ export async function POST(
 
       const linkType = target.parentMemberId ? "SECONDARY" : "PRIMARY";
       // Plain columns, so that one UPDATE goes out: the unlink route says why (ALP-1267).
-      const updateData: Prisma.MemberUncheckedUpdateInput =
+      const updateData: EmailInheritanceChanges & { canLogin?: boolean } =
         linkType === "PRIMARY" ? { parentMemberId: parent.id } : { secondaryParentId: parent.id };
 
       const explicitInheritEmailFromId =
@@ -366,34 +364,32 @@ export async function POST(
         await ensureFamilyGroupMember(tx, { familyGroupId, memberId: target.id });
       }
 
-      const updated = await tx.member.update({
-        where: { id: target.id },
-        data: updateData,
-        select: {
-          id: true,
-          firstName: true,
-          lastName: true,
-          email: true,
-          ageTier: true,
-          parentMemberId: true,
-          secondaryParentId: true,
-          inheritEmailFromId: true,
-          canLogin: true,
-        },
-      });
-
       // #2821: linking an EXISTING ADULT as somebody's dependant makes that
       // adult stop being a usable email source at this moment — they now
       // inherit, and `isUsableEmailSource` refuses a member who does. Their own
       // dependants therefore hold pointers at somebody the rule no longer
-      // permits, and nothing re-resolved them. This is the ordering hazard
-      // `reconcileEmailInheritanceForMemberChange` documents: settle the
-      // member's own pointer first, then judge everyone who depends on them.
-      // One call does both.
-      await reconcileEmailInheritanceForMemberChange(tx, [target.id], {
-        trigger: "family-link-change",
-        actorMemberId: session.user.id,
-      });
+      // permits. This settles the member's own pointer in the one write
+      // (ALP-1306), then judges everyone who depends on them.
+      const updated = await writeMemberWithSettledEmail(
+        tx,
+        { id: target.id, data: updateData },
+        { trigger: "family-link-change", actorMemberId: session.user.id },
+        (settledData) => tx.member.update({
+          where: { id: target.id },
+          data: settledData,
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            ageTier: true,
+            parentMemberId: true,
+            secondaryParentId: true,
+            inheritEmailFromId: true,
+            canLogin: true,
+          },
+        }),
+      );
 
       // Through `createAuditLog` rather than `tx.auditLog.create` (#2581) —
       // same reason as the unlink route: the hand-built literal bypassed

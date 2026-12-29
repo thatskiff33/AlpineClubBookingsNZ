@@ -1,0 +1,66 @@
+import type { Prisma } from "@prisma/client";
+import { lockNamedMember } from "@/lib/family-group-membership";
+import {
+  adoptedEmailInheritanceChoiceId,
+  auditEmailInheritanceSourceChange,
+  EMAIL_INHERITANCE_SUBJECT_SELECT,
+  type EmailInheritanceReconcileOrigin,
+  type EmailInheritanceSubject,
+  readChosenEmailSources,
+  reconcileEmailInheritanceAfterSourceChange,
+  settledEmailColumns,
+} from "@/lib/member-email-inheritance";
+
+/** The member's own columns that decide whose email they get, as a write that changes some of them. */
+export type EmailInheritanceChanges = Partial<Omit<EmailInheritanceSubject, "id">>;
+
+/**
+ * `reconcileEmailInheritanceForMemberChange` for one member whose own row
+ * the caller is about to write, with their settled email in that SAME write
+ * (ALP-1306). `write` sends the one UPDATE with the data it is given.
+ *
+ * Settling it in a second UPDATE makes PostgreSQL check every foreign key on the
+ * row again. That needs the billing family's row and the first parent's, which a
+ * removal of that parent can hold while it waits for this row: a deadlock.
+ *
+ * So the row is held BEFORE the read that decides, and whoever the write would
+ * newly name as chosen or as source is held before that (`lockNamedMember` says
+ * why). Call it after every family row the transaction takes.
+ */
+export async function writeMemberWithSettledEmail<Data extends EmailInheritanceChanges, Written>(
+  tx: Prisma.TransactionClient,
+  member: { id: string; data: Data },
+  origin: EmailInheritanceReconcileOrigin,
+  write: (data: Data) => Promise<Written>,
+): Promise<Written> {
+  const { id, data } = member;
+  const read = () =>
+    tx.member.findUniqueOrThrow({ where: { id }, select: EMAIL_INHERITANCE_SUBJECT_SELECT });
+
+  const stored = await read();
+  const chosenId = adoptedEmailInheritanceChoiceId({ ...stored, ...data });
+  if (chosenId && (stored.inheritEmailChoiceId !== chosenId || stored.inheritEmailFromId !== chosenId)) {
+    await lockNamedMember(tx, chosenId);
+  }
+  await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${id} FOR NO KEY UPDATE`;
+
+  const saving = { ...(await read()), ...data };
+  const settled = settledEmailColumns(saving, await readChosenEmailSources(tx, [saving]));
+  const pointerMoves = settled.inheritEmailFromId !== saving.inheritEmailFromId;
+  const written = await write({
+    ...data,
+    ...(pointerMoves ? { inheritEmailFromId: settled.inheritEmailFromId } : {}),
+    ...(settled.inheritEmailChoiceId !== saving.inheritEmailChoiceId
+      ? { inheritEmailChoiceId: settled.inheritEmailChoiceId }
+      : {}),
+  });
+  if (pointerMoves) {
+    await auditEmailInheritanceSourceChange(tx, origin, {
+      subjectMemberId: id,
+      previousSourceMemberId: saving.inheritEmailFromId,
+      newSourceMemberId: settled.inheritEmailFromId,
+    });
+  }
+  await reconcileEmailInheritanceAfterSourceChange(tx, [id], origin);
+  return written;
+}
