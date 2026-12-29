@@ -3,7 +3,9 @@
  * the officers' alert and the officer's own answer, one arm for whom the money
  * goes back to. Moved out of `booking-cancel.ts` (`settleManual`) with
  * ALP-1161's organisation, since that file may only stay its length or shrink
- * (#4926); every other arm's words are exactly what they were. Pure.
+ * (#4926). The other arms' words are what they were, but for one: an officer
+ * cancelling for a member whose card payment is disputed now reads "The
+ * member's card payment", not "Your". Pure.
  */
 import { disputedRefundSentence, type OwnCardWhose } from "@/lib/booking-modified-email-copy";
 import type { ClubFormat } from "@/lib/club-format";

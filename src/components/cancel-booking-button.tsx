@@ -675,7 +675,7 @@ export function CancelBookingButton({
                     },
                   },
                   withEmail: {
-                    label: `Cancel booking and email ${emailedParty}`,
+                    label: onBehalfOf === "organisation" ? "Cancel booking and email organisation" : "Cancel booking and email member",
                     variant: "destructive",
                     onSelect: () => {
                       setNotifyDialogOpen(false);
