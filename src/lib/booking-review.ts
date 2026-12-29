@@ -74,7 +74,8 @@ export const PENDING_ADULT_SUPERVISION_REVIEW = Object.freeze({
  * park it in `AWAITING_REVIEW` instead of letting it be paid for: it has no adult
  * and no officer has approved that. Null when it may go on; otherwise the columns
  * to write with the park, which are none when a review is already waiting. A
- * review an officer turned down is asked for again: nobody can decide it otherwise.
+ * review an officer turned down is asked for again when an officer confirms by hand;
+ * a member's accept is refused before this.
  */
 export function waitlistConfirmReviewPark(booking: {
   guests: Parameters<typeof requiresAdultSupervisionReview>[0];
