@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { requireActiveSessionUser } from "@/lib/session-guards";
+import { canJoinFamilyByLogin } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { logAudit } from "@/lib/audit";
@@ -53,7 +54,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Member not found" }, { status: 404 });
   }
 
-  if (!requester.canLogin) {
+  if (!canJoinFamilyByLogin(requester)) {
     return NextResponse.json({ error: "Only members with login accounts can request to join a family group" }, { status: 403 });
   }
 
