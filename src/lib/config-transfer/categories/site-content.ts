@@ -2,6 +2,7 @@ import { strToU8, strFromU8 } from "fflate";
 import type { Prisma } from "@prisma/client";
 
 import {
+  CLUB_THEME_ID,
   logoImageIdFromUrl,
   normaliseThemeValues,
   resolveLogoFields,
@@ -278,7 +279,7 @@ export const siteContentExporter: CategoryExporter = {
       select: { key: true, contentHtml: true },
     });
     const theme = await ctx.db.clubTheme.findUnique({
-      where: { id: "default" },
+      where: { id: CLUB_THEME_ID },
       select: {
         brandGold: true,
         brandDeep: true,
@@ -635,7 +636,7 @@ async function loadSiteContentBatch(
         })
       : Promise.resolve([]),
     db.clubTheme.findUnique({
-      where: { id: "default" },
+      where: { id: CLUB_THEME_ID },
       select: Object.fromEntries(
         CLUB_THEME_FIELDS.map((f) => [f, true]),
       ) as Record<string, true>,
@@ -747,7 +748,7 @@ async function planSiteContent(ctx: PlanContext): Promise<CategoryPlanResult> {
   if (theme) {
     const current = batch.theme;
     fingerprintParts.push(
-      `club-theme:default:${current ? hashRow([...CLUB_THEME_FIELDS], current) : "absent"}`,
+      `club-theme:${CLUB_THEME_ID}:${current ? hashRow([...CLUB_THEME_FIELDS], current) : "absent"}`,
     );
     // Same derivation apply uses, so the preview discloses the exclusivity
     // nulling and the dangling-logo drop instead of echoing raw bundle values
@@ -782,7 +783,7 @@ async function planSiteContent(ctx: PlanContext): Promise<CategoryPlanResult> {
     }
     items.push({
       entity: "club-theme",
-      key: "default",
+      key: CLUB_THEME_ID,
       action: planActionFor(current, changed),
       changedFields: changed.length ? changed : undefined,
     });
@@ -919,29 +920,27 @@ async function applySiteContent(ctx: ApplyContext): Promise<CategoryApplyResult>
         ? remapImageRefs(bundleLogoUrl as string, oldToNew)
         : null;
 
-    const write = deriveThemeWrite(theme, ctx.mode, resolvedLogoUrl);
-    const current = batch.theme;
+    const where = { id: CLUB_THEME_ID };
+    let current = batch.theme;
     if (!current) {
-      // The three seed columns are required with no DB default, so the bundle
-      // must carry them (validated by Prisma at runtime). The four orphan columns
-      // have DB defaults (#2187 EXPAND migration), so omitting them is safe.
       // Creates always take the bundle's full derived values.
       const createData = deriveThemeWrite(theme, "overwrite", resolvedLogoUrl);
-      await ctx.tx.clubTheme.create({
-        data: {
-          id: "default",
-          ...createData,
-        } as Prisma.ClubThemeUncheckedCreateInput,
+      const { count } = await ctx.tx.clubTheme.createMany({
+        data: [{ ...where, ...createData } as Prisma.ClubThemeCreateManyInput],
+        skipDuplicates: true,
       });
-      result.created += 1;
-    } else {
-      const changed = changedFields(write, current);
-      if (changed.length === 0) {
-        result.unchanged += 1;
-      } else {
-        await ctx.tx.clubTheme.update({ where: { id: "default" }, data: write });
-        result.updated += 1;
+      if (count === 1) {
+        result.created += 1;
+        return result;
       }
+      current = await ctx.tx.clubTheme.findUniqueOrThrow({ where });
+    }
+    const write = deriveThemeWrite(theme, ctx.mode, resolvedLogoUrl);
+    if (changedFields(write, current).length === 0) {
+      result.unchanged += 1;
+    } else {
+      await ctx.tx.clubTheme.update({ where, data: write });
+      result.updated += 1;
     }
   }
 

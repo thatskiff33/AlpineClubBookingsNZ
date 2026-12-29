@@ -17,14 +17,13 @@ import { storableLogoDataUrl } from "@/lib/image-metadata";
 const READ_FAILED = Symbol("club-theme-read-failed");
 
 async function ensureClubTheme() {
-  return prisma.clubTheme.upsert({
-    where: { id: CLUB_THEME_ID },
-    create: {
-      id: CLUB_THEME_ID,
-      ...DEFAULT_CLUB_THEME_VALUES,
-    },
-    update: {},
+  const where = { id: CLUB_THEME_ID };
+  const existing = await prisma.clubTheme.findUnique({ where });
+  if (existing) return existing;
+  await prisma.clubTheme.createMany({
+    data: [{ ...where, ...DEFAULT_CLUB_THEME_VALUES }], skipDuplicates: true,
   });
+  return prisma.clubTheme.findUniqueOrThrow({ where });
 }
 
 /** The theme as the admin screens and the site style saves answer with it. */
