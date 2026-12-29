@@ -181,12 +181,12 @@ async function clean(): Promise<void> {
   await prisma.member.deleteMany({ where: { id: memberId, NOT: { id: OFFICER } } });
 }
 
-/** This lodge's non-member hold, and the share of a late cancellation it gives back. */
-async function setHold(hold: Hold): Promise<void> {
-  const data = { nonMemberHoldEnabled: hold.enabled, nonMemberHoldDays: hold.days ?? 7 };
+/** This lodge's non-member hold, and the share a cancellation gives back. */
+async function setHold(hold: Hold, cancellationRules: Array<{ daysBeforeStay: number; refundPercentage: number }> = []): Promise<void> {
+  const data = { nonMemberHoldEnabled: hold.enabled, nonMemberHoldDays: hold.days ?? 7, cancellationRules };
   await prisma.bookingPeriod.upsert({
     where: { id: PERIOD },
-    create: { id: PERIOD, name: "Parked review proof", startDate: day("2026-06-01"), endDate: day("2026-10-31"), cancellationRules: [], lodgeId: LODGE, ...data },
+    create: { id: PERIOD, name: "Parked review proof", startDate: day("2026-06-01"), endDate: day("2026-10-31"), lodgeId: LODGE, ...data },
     update: data,
   });
 }
@@ -523,6 +523,39 @@ async function pendingApprovals(): Promise<string[]> {
       await drainRecovery(booking);
       expect(await read(booking)).toMatchObject({ status: "CANCELLED", adminReviewStatus: "REJECTED" });
       expect(stripe.refunds).toEqual([{ paymentIntentId: intent, amountCents: PARTY_CENTS }]);
+    });
+
+    describe("when an officer declines it and the club gives back half", () => {
+      beforeEach(() => setHold({ enabled: false }, [{ daysBeforeStay: 0, refundPercentage: 50 }]));
+
+      it("gives back half when the payment was recorded before the decline (owner decision 30 Dec 2026)", async () => {
+        const booking = await awaitingPayment();
+        const intent = await mintAndCapture(booking);
+        await correctName(booking);
+        capture(intent);
+        await deliverSucceeded(intent);
+        await expectPaidUnderReview(booking, PARTY_CENTS);
+
+        expect((await decide(booking, "REJECTED")).http).toBe(200);
+        await drainRecovery(booking);
+        expect(await read(booking)).toMatchObject({ status: "CANCELLED", adminReviewStatus: "REJECTED" });
+        expect(stripe.refunds).toEqual([{ paymentIntentId: intent, amountCents: PARTY_CENTS / 2 }]);
+      });
+
+      // As on main (#1350, #3638): money that reaches a cancelled booking goes back whole, whatever the rules.
+      it("gives back all of it when Stripe took the payment first but the app hears after the decline", async () => {
+        const booking = await awaitingPayment();
+        const intent = await mintAndCapture(booking);
+        await correctName(booking);
+        capture(intent);
+
+        expect((await decide(booking, "REJECTED")).http).toBe(200);
+        expect(await read(booking)).toMatchObject({ status: "CANCELLED", adminReviewStatus: "REJECTED" });
+        expect(stripe.refunds).toEqual([]);
+        await deliverSucceeded(intent);
+        await drainRecovery(booking);
+        expect(stripe.refunds).toEqual([{ paymentIntentId: intent, amountCents: PARTY_CENTS }]);
+      });
     });
 
     /** Holds the global lock while two doors queue behind it, in this order. */
