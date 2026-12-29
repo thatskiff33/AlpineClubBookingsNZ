@@ -576,12 +576,8 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
   });
 
   // The archive is not here: it takes only a cancelled member, whom every door refuses whichever goes first.
-  describe.each([
-    ...(["partner claim", "ADULT_INVITE", "JOIN_REQUEST", "ADULT_REQUEST", "CHILD_REQUEST", "GROUP_CREATE"] as const)
-      .map((door) => ({ door, remover: "an approved membership cancellation" })),
-    ...(["partner claim", "ADULT_INVITE", "JOIN_REQUEST"] as const).flatMap((door) =>
-      ["a bulk deactivation", "an approved account deletion"].map((remover) => ({ door, remover }))),
-  ])("$door into a new family, against $remover", ({ door, remover }) => {
+  describe.each((["partner claim", "ADULT_INVITE", "JOIN_REQUEST", "ADULT_REQUEST", "CHILD_REQUEST", "GROUP_CREATE"] as const).flatMap((door) =>
+    ["an approved membership cancellation", "a bulk deactivation", "an approved account deletion"].map((remover) => ({ door, remover }))))("$door into a new family, against $remover", ({ door, remover }) => {
     let remove: () => Promise<unknown>;
     let join: () => Promise<number>;
 
@@ -633,7 +629,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       const joined = join();
       const pid = await joining.reached;
       let removed = settled(remove());
-      if (remover === "an approved account deletion" && door !== "JOIN_REQUEST") {
+      if (remover === "an approved account deletion" && (door === "partner claim" || door === "ADULT_INVITE")) {
         // These two take no member key, so the deletion's fence is refused at once and the officer tries again.
         expect(String(await removed)).toContain("HOSTING_COVERAGE_PARTICIPANT_RETRY");
         joining.release();
