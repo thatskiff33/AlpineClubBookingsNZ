@@ -644,10 +644,14 @@ describe("a send Xero never answered (ALP-1125)", () => {
   });
 
   it("MUTATION: beside another attempt an officer marked, one that would repeat a lost send is refused for that send first (ALP-1258)", async () => {
+    vi.useFakeTimers({ now: SENT_AT.getTime() + 2 * 60_000 });
     queued("ninety", FIRST, 9_000, { replayable: false });
     const full = queued("full", FIRST, 12_000, unanswered(12_000, 1));
     full.requestPayload = { ...payload(FIRST, 12_000), ...(full.requestPayload as object) } as never;
     await expect(refusal(full)).resolves.toContain("Xero never answered an earlier attempt to send an invoice for this booking change (operation full)");
+    // It is the mark that stops it: without one, the lost send is repeated.
+    db.operations = db.operations.filter((stored) => stored === (full as never));
+    await expect(replayedCents(full)).resolves.toBe(12_000);
   });
 
   it("MUTATION: a combined invoice's own slow send stops a retry of the other change it bills", async () => {

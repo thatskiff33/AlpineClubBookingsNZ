@@ -1695,6 +1695,10 @@ lock of its transaction, and no Xero call under it. Who asks it:
   review charge's own caller after its commit, which held nothing and took no key
   before, it now opens one short transaction under the change's key;
 - **the late-capture requeue**, under the keys it already holds;
+- **an officer's Retry of a change's own invoice** (ALP-1258), in its plan and in
+  the plan made again under the keys its claim holds: a mark on any other attempt,
+  whatever its amount, refuses it. A mark that commits first is seen there. A mark
+  on another amount that comes second stands, and that Retry goes;
 - **the mark, and the Retry claim,** of a second ask's own row each take that
   share's change key as well as the task's, sorted (`keysOfAttempt`), so they
   exclude the readers above, and the Retry is refused after a resolve of the
