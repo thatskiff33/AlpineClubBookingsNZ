@@ -2,20 +2,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FinanceSnapshotType } from "@prisma/client";
 
 const {
+  mockCategoryCreateMany,
   mockCategoryFindMany,
-  mockCategoryUpsert,
   mockListFinanceSnapshots,
 } = vi.hoisted(() => ({
+  mockCategoryCreateMany: vi.fn(),
   mockCategoryFindMany: vi.fn(),
-  mockCategoryUpsert: vi.fn(),
   mockListFinanceSnapshots: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     financeReportCategory: {
+      createMany: mockCategoryCreateMany,
       findMany: mockCategoryFindMany,
-      upsert: mockCategoryUpsert,
     },
   },
 }));
@@ -145,7 +145,7 @@ const categories = [
 describe("finance report mappings", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockCategoryUpsert.mockResolvedValue({});
+    mockCategoryCreateMany.mockResolvedValue({ count: 0 });
     mockCategoryFindMany.mockResolvedValue(categories);
     mockListFinanceSnapshots.mockImplementation(async (input?: { snapshotType?: FinanceSnapshotType }) => {
       if (input?.snapshotType === FinanceSnapshotType.CHART_OF_ACCOUNTS) {

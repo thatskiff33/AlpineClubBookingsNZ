@@ -370,7 +370,7 @@ describe("runConfigBootstrapImport — never switches AI Diagnostics on (#5243)"
     const h = harness();
     const clubModuleSettings = {
       findUnique: vi.fn(async () => null),
-      upsert: vi.fn(async () => ({})),
+      createMany: vi.fn(async () => ({ count: 1 })),
     };
     Object.assign(h.db, { clubModuleSettings });
     Object.assign(h.tx, { clubModuleSettings });
@@ -405,13 +405,12 @@ describe("runConfigBootstrapImport — never switches AI Diagnostics on (#5243)"
     });
 
     expect(result.outcome).toBe("applied");
-    expect(clubModuleSettings.upsert).toHaveBeenCalledTimes(1);
-    const args = (clubModuleSettings.upsert.mock.calls[0] as unknown as [
-      { create: Record<string, unknown>; update: Record<string, unknown> },
-    ])[0];
-    expect(args.create.bedAllocation).toBe(!DEFAULT_MODULE_SETTINGS.bedAllocation);
-    expect(args.create).not.toHaveProperty("aiDiagnostics");
-    expect(args.update).not.toHaveProperty("aiDiagnostics");
+    expect(clubModuleSettings.createMany).toHaveBeenCalledTimes(1);
+    const [row] = (clubModuleSettings.createMany.mock.calls[0] as unknown as [
+      { data: Record<string, unknown>[] },
+    ])[0].data;
+    expect(row.bedAllocation).toBe(!DEFAULT_MODULE_SETTINGS.bedAllocation);
+    expect(row).not.toHaveProperty("aiDiagnostics");
   });
 });
 

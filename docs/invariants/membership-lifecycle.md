@@ -1840,7 +1840,7 @@ advisory-lock participants, no DB CHECK constraint).
   missing member, `merge_blocked`, wrong confirmation phrase, `preview_drift`,
   the #2595 `partner_share_lodge_drift` arm, the #4823
   `merge_payment_row_busy` arm, the #4517 `merge_credit_ledger_busy` arm, and the
-  `merge_drift_in_transaction` field/family-link/residual-reference arms — throws from
+  `merge_drift_in_transaction` field/family-link/booking-ownership/residual-reference/late-key arms — throws from
   inside the transaction and rolls it (and the `MEMBER_MERGED` audit) back. A
   single boundary in `executeMemberMerge` then writes one best-effort
   `MEMBER_MERGE_REFUSED` audit (category `admin`, outcome `blocked`) on the base
