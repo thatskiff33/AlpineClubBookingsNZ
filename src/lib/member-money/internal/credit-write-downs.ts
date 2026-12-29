@@ -138,12 +138,12 @@ async function writeDownJournals(db: Db, writeDowns: CreditWriteDowns): Promise<
     if (found.some((row) => row.journal!.lines.some((line) => line.memberId !== writeDowns.memberId))) return { skip: "merged member" };
     return { journals: found.map(({ rowId, journal }) => ({ rowId, journalId: journal!.id, reversed: journal!.reversedBy !== null })) };
   }
+  const deductionLines = {
+    account: "MEMBER_CREDIT", side: "DEBIT",
+    AND: [{ evidence: { path: ["deduction"], equals: true } }, { evidence: { path: ["approval", "requestId"], equals: writeDowns.approvalRequestId } }],
+  } satisfies Prisma.MemberMoneyLineWhereInput;
   const lines = await db.memberMoneyLine.findMany({
-    where: {
-      account: "MEMBER_CREDIT", side: "DEBIT", memberId: writeDowns.memberId,
-      AND: [{ evidence: { path: ["deduction"], equals: true } }, { evidence: { path: ["approval", "requestId"], equals: writeDowns.approvalRequestId } }],
-      journal: { event: { kind: "ADJUSTMENT" } },
-    },
+    where: { ...deductionLines, memberId: writeDowns.memberId, journal: { event: { kind: "ADJUSTMENT" } } },
     select: { amountCents: true, journal: { select: { id: true, reversedBy: { select: { id: true } }, event: { select: { eventKey: true } } } } },
   });
   const batches = new Map<string, { rowId: string; journalId: string; reversed: boolean; cents: number }>();
@@ -155,7 +155,16 @@ async function writeDownJournals(db: Db, writeDowns: CreditWriteDowns): Promise<
     batches.set(line.journal.id, batch);
   }
   const found = [...batches.values()].sort((a, b) => compareOrdinal(a.rowId, b.rowId));
-  return found.reduce((sum, batch) => sum + batch.cents, 0) === writeDowns.cents ? { journals: found } : { skip: "unposted write-down" };
+  if (found.reduce((sum, batch) => sum + batch.cents, 0) === writeDowns.cents) return { journals: found };
+  // Only the reason is left to settle (ALP-1236): does a batch of this request name a merged-away member?
+  const elsewhere = await db.memberMoneyLine.findMany({
+    where: {
+      ...deductionLines, memberId: { not: writeDowns.memberId },
+      journal: { event: { kind: "ADJUSTMENT", eventKey: { notIn: writeDowns.exceptRowIds.map((id) => memberMoneyEventKeys.credit(id)) } } },
+    },
+    select: { id: true }, take: 1,
+  });
+  return { skip: elsewhere.length > 0 ? "merged member" : "unposted write-down" };
 }
 
 /**
