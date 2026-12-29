@@ -192,6 +192,10 @@ and shows you the new dates and price, and how many guests came off.
   accepted still counts, even if it has since ended. The total is never more than
   they accepted. For example, Sam accepted three nights for $150. One night
   passes, then the rate goes up. You approve two nights for $100.
+- **If you changed who a promo code is for, or what it takes off, while the
+  booking waited**, check the new price. The booking does not always show who the
+  code was for when they accepted, and then the code's settings now are used. The
+  price can come out lower or higher, but never above the total they accepted.
 - **Credit** used on the booking above the new price goes back to the member.
 - **If nothing is left to pay**, the stay is booked when you approve it. If the
   lodge has no bed, nothing changes: free a bed and approve again, or decline.
