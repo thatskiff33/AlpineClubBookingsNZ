@@ -222,11 +222,11 @@ describe("membership subscription confirmation", () => {
     expect(keyV1).not.toBe(keyV0);
   });
 
-  /** A kid whose closed family charge had only the kid's payment reversed (#4110). */
   /** What the confirm's last read finds for the members a closed charge covered; the previews ask for paid or invoiced rows (`OR`) instead. */
   const closedCoverNow = (statusByMember: Record<string, string>) => mocks.subscriptionFindMany.mockImplementation(
     async ({ where }: { where: { OR?: unknown } }) => (where.OR ? [] : Object.entries(statusByMember).map(([memberId, status]) => ({ memberId, status }))));
 
+  /** A kid whose closed family charge had only the kid's payment reversed (#4110). */
   function seedPartlyReversedClosedFamily() {
     mocks.fee.mockResolvedValue({ id: "fee-family", amountCents: 30_000, billingBasis: "PER_FAMILY", prorationRule: "NONE" });
     mocks.memberFindMany.mockResolvedValue([{
@@ -288,6 +288,16 @@ describe("membership subscription confirmation", () => {
     // #5190 PR 3: a batch with no age-ups writes the row exactly as before.
     expect(JSON.parse(entry.details)).not.toHaveProperty("ageUpTopUpCents");
     expect(JSON.parse(entry.details)).not.toHaveProperty("ageUpCreditCents");
+  });
+
+  it("bills nobody when the payment still standing under that charge is reversed too while the confirm runs (ALP-1303)", async () => {
+    seedPartlyReversedClosedFamily();
+    closedCoverNow({ "parent-1": "NOT_INVOICED", "member-1": "NOT_INVOICED" });
+    const preview = await buildSubscriptionBillingPreview({ seasonYear: 2026, decisionDate: new Date("2026-07-13T00:00:00.000Z") });
+
+    await expect(confirmSubscriptionBillingPreview({ preview, expectedConfirmationToken: preview.confirmationToken, source: "ANNUAL_BATCH" }))
+      .rejects.toThrow("Billing preview changed; refresh and confirm the current preview.");
+    expect(mocks.chargeUpsert).not.toHaveBeenCalled();
   });
 
   it("membership approval withholds a partly-reversed closed family: no charge, the warning OPEN for Finance, and counted (#4110 review F2)", async () => {
