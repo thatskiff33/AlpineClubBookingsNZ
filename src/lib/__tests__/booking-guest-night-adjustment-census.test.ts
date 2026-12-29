@@ -212,6 +212,15 @@ const PROMO_WRITERS: Record<string, (code: string) => void> = {
     expect(everyWriteIsFollowedBy(code, /\bawait persistRepricedPromotions\(/, RECORD)).toBe(true);
     expect(precedes(code, RECORD, /\bawait applyPaymentAdjustments\(/)).toBe(true);
   },
+  "src/lib/waitlist-accepted-price.ts": (code) => {
+    // ALP-1269: approving a waitlist stay writes the codes, then the nights left,
+    // then records. Where the accepted total caps it, the stored rows are read
+    // before the nights go and scaled as the batch save scales them.
+    expect(everyWriteIsFollowedBy(code, /\bawait persistRepricedPromotions\(/, RECORD)).toBe(true);
+    expect(code).toMatch(/await persistRepricedPromotions\([\s\S]*?await writeNightsLeft\([\s\S]*?await recordBookingNightAdjustments\([\s\S]*?return finalPriceCents;/);
+    expect(code).toMatch(/await snapshotBookingNightAdjustments\([\s\S]*?await capCarriedPromotionRecords\([\s\S]*?await writeNightsLeft\([\s\S]*?await restoreBookingNightAdjustments\(/);
+    expect(code).toMatch(/restoreBookingNightAdjustments\(tx, \{[\s\S]{0,100}scaleSurvivors: carriedCapRowScaler\(scaled\)/);
+  },
   "prisma/demo-seed.ts": (code) => {
     // The paid FREE_NIGHTS fixture is a real canonical promotion write, even
     // though its guarded demo-only input is never a live booking path. Keep it
@@ -310,8 +319,9 @@ describe("INV-MONEY-029 night adjustment build-up census", () => {
     // INV-MONEY-029's exception: a capped carried promotion's surviving rows are
     // scaled to the cap. One function computes it (`scaleCappedCarriedRows`),
     // picked by `carriedCapRowScaler` only for records the cap scaled (a
-    // clearing scaler otherwise); the batch save alone hands it to the writer,
-    // which applies whatever scaler it is handed, on its one branch.
+    // clearing scaler otherwise); the batch save and the waitlist approval
+    // (ALP-1269) alone hand it to the writer, which applies whatever scaler it is
+    // handed, on its one branch.
     const CAP = "src/lib/carried-promotion-cap.ts";
     expect(read(CAP)).toMatch(/export const scaleCappedCarriedRows: CappedCarryScaler = /);
     expect(read(CAP)).toMatch(/return recordsScaled \? scaleCappedCarriedRows : \(rows\) => rows\.map\(\(\) => null\);/);
@@ -325,7 +335,10 @@ describe("INV-MONEY-029 night adjustment build-up census", () => {
       if (/\bscaleSurvivors:/.test(code)) handedOver.push(relative);
       if (relative !== CAP) expect(code, relative).not.toMatch(/\bscaleCappedCarriedRows\b/);
     }
-    expect(handedOver).toEqual(["src/lib/booking-batch-modification-service.ts"]);
+    expect(handedOver.sort()).toEqual([
+      "src/lib/booking-batch-modification-service.ts",
+      "src/lib/waitlist-accepted-price.ts",
+    ]);
   }, CENSUS_TIMEOUT_MS);
 
   it("pairs every promotion writer with the recorder, in the order the night rows allow", () => {

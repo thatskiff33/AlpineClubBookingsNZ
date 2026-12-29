@@ -314,13 +314,13 @@ records). Three facets, not three statements of one rule (#2707, owner decision
   engine's own figure — the very term its totals were summed from — never
   translated to a finer grain by a rule, bar the one exception below. It is a
   signed delta in integer cents like `priceAdjustmentCents`: negative for a discount, positive where a
-  `SET_PRICE` code raised a night, and `0` where it set a night to exactly its
+  `SET_PRICE` code raised a night, and `0` where it set a night to its
   rate, a real value. A row's beneficiary is decided in the same
   function and branch that decides the allocation it decomposes
   (`calculatePromoDiscountForGuestRates`), so the two can never name different
   people. **The identity:** the rows of one redemption sum, per beneficiary, to
   that member's `PromoRedemptionAllocation.priceAdjustmentCents` (an absent
-  allocation row means the member received nothing, per `INV-MONEY-005`) and,
+  allocation row is nothing received, `INV-MONEY-005`) and,
   overall, to `PromoRedemption.priceAdjustmentCents`. The one writer of an
   engine AMOUNT, `recordBookingNightAdjustments` in `night-adjustment-write.ts`
   (a member merge only moves or deletes rows and never invents one), enforces
@@ -346,9 +346,9 @@ records). Three facets, not three statements of one rule (#2707, owner decision
   mechanical rewrite that moves no money (a name-only correction, an
   in-progress extension, an admin date shift) carries the recorded rows across
   by guest and stay date byte for byte, and where it cannot, leaves the
-  booking's rows absent rather than guess. **The one exception** (owner
-  decision 24 Oct 2026 on #4302; #4317): an in-progress edit capping its
-  carried promotion at the new total scales the rows left on the stay, per
+  booking's rows absent, not guessed. **The one exception** (owner
+  decision 24 Oct 2026 on #4302; #4317): an in-progress edit, or a waitlist
+  approval (`INV-CAP-044`), capping its carried promotion at the new total scales the rows left on the stay, per
   redemption and beneficiary, in proportion to their stored amounts,
   leftover cents on the earliest night, to the capped allocations
   (`scaleCappedCarriedRows`, via `restoreBookingNightAdjustments`). It writes

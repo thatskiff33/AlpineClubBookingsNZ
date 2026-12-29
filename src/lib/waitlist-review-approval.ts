@@ -89,7 +89,17 @@ export async function approveWaitlistStay(
     guestsForPricing: stay.guests,
     skipBookingLifecycleRules: false,
   });
-  if (lifecycle.zeroDollarAutoPaid) await bookSettledStay(tx, current, stay, releasedTo, journal, officerId);
+  // Nothing left to pay, so the stay is booked now, as an accept and a hand confirm book one.
+  if (lifecycle.zeroDollarAutoPaid) {
+    await refuseWithoutBeds(tx, current, stay);
+    const claimed = await tx.booking.updateMany({
+      where: { id: current.id, status: releasedTo },
+      data: { status: BookingStatus.PAID },
+    });
+    if (claimed.count !== 1) throw refusal("The booking changed. Reload it before approving.");
+    await postStoredBookingConfirmationLedgerLines(tx, current.id, journal);
+    await enqueueOwnHostingCoverageReevaluation(current.id, tx, { cause: "SYSTEM_CHANGE", actorMemberId: officerId });
+  }
 
   const checkOut = formatDateOnly(stay.checkOut);
   const after = { checkIn: formatDateOnly(stay.checkIn), checkOut, priceCents };
@@ -115,32 +125,21 @@ function isInvoicedOrPaid(payment: WaitlistApprovalBooking["payment"]): boolean 
     (payment!.source === "INTERNET_BANKING" || payment!.xeroInvoiceId !== null || hasCapturedPayment(payment));
 }
 
-/**
- * Book a stay with nothing left to pay, as an accept and a hand confirm do. It
- * claims its beds here: the release holds none.
- */
-async function bookSettledStay(
+/** Booking a stay claims its beds, and the release holds none: refuse when they have gone. */
+async function refuseWithoutBeds(
   tx: Prisma.TransactionClient,
   current: WaitlistApprovalBooking,
   stay: Pick<WaitlistApprovalBooking, "checkIn" | "checkOut" | "guests">,
-  releasedTo: BookingStatus,
-  journal: WaitlistApprovalContext["journal"],
-  officerId: string,
 ): Promise<void> {
-  const { id: bookingId, lodgeId } = current;
-  const { available } = await checkCapacityForGuestRanges(lodgeId, stay.checkIn, stay.checkOut, stay.guests, bookingId, tx);
-  if (!available && !bookingHasCapacityOverride(current)) {
+  if (bookingHasCapacityOverride(current)) return;
+  const { available } = await checkCapacityForGuestRanges(
+    current.lodgeId, stay.checkIn, stay.checkOut, stay.guests, current.id, tx,
+  );
+  if (!available) {
     throw refusal(
       "There is nothing left to pay, so approving books this stay now, and the lodge has no bed for it. Nothing was changed. Free a bed and approve again, or decline the booking.",
     );
   }
-  const claimed = await tx.booking.updateMany({
-    where: { id: bookingId, status: releasedTo },
-    data: { status: BookingStatus.PAID },
-  });
-  if (claimed.count !== 1) throw refusal("The booking changed. Reload it before approving.");
-  await postStoredBookingConfirmationLedgerLines(tx, bookingId, journal);
-  await enqueueOwnHostingCoverageReevaluation(bookingId, tx, { cause: "SYSTEM_CHANGE", actorMemberId: officerId });
 }
 
 /** What an approved waitlist stay sends once it has committed, as an accept does. Nothing for any other approval. */

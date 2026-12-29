@@ -343,16 +343,7 @@ export function WaitlistOfferCard({
           </p>
         )}
 
-        <div className="flex items-center gap-2 text-sm font-medium text-primary">
-          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
-          </svg>
-          {isExpired ? (
-            <span className="text-danger-11">This offer has expired</span>
-          ) : (
-            <span>{timeLeft}</span>
-          )}
-        </div>
+        <OfferCountdown timeLeft={timeLeft} isExpired={isExpired} />
 
         {!!terms.removedGuestCount && <p className="text-sm">{departedGuestsNote(terms.removedGuestCount)}</p>}
         {(reviewNote || displayPriceCents > 0) && (
@@ -379,6 +370,21 @@ export function WaitlistOfferCard({
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+function OfferCountdown({ timeLeft, isExpired }: { timeLeft: string; isExpired: boolean }) {
+  return (
+    <div className="flex items-center gap-2 text-sm font-medium text-primary">
+      <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+      </svg>
+      {isExpired ? (
+        <span className="text-danger-11">This offer has expired</span>
+      ) : (
+        <span>{timeLeft}</span>
+      )}
+    </div>
   );
 }
 

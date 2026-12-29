@@ -5,7 +5,6 @@ import { useSearchParams } from "next/navigation";
 import { replaceOwnSearch } from "@/hooks/own-address";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle } from "lucide-react";
-import { formatCents } from "@/lib/utils";
 import type { WaitlistOfferEmailDelivery } from "@/lib/waitlist-offer-email-visibility";
 import type { WaitlistPausedReason } from "@/lib/waitlist-queue";
 import { Card, CardContent } from "@/components/ui/card";
@@ -68,7 +67,7 @@ import {
   withheldOfferNextStep,
 } from "./offer-email-wording";
 import { formatWaitingContext, type WaitlistStayFields } from "./waiting-wording";
-import { WaitlistPriceNote, WaitlistStay } from "./waitlist-stay";
+import { DepartedGuestsCard, WaitlistPrice, WaitlistStay } from "./waitlist-stay";
 
 // #2668: a capacity write whose outcome is unknown says so once, in the shared builder's words.
 const FORCE_CONFIRM_UNCONFIRMED = unverifiedWriteMessage(
@@ -574,11 +573,7 @@ export default function AdminWaitlistPage() {
         </Card>
       )}
 
-      {forceConfirmReport?.departedGuests && (
-        <Card className="border-warning/20 bg-warning-muted">
-          <CardContent className="pt-6 text-sm text-warning">{forceConfirmReport.departedGuests}</CardContent>
-        </Card>
-      )}
+      <DepartedGuestsCard note={forceConfirmReport?.departedGuests} />
 
       {forceConfirmReport?.overbooked && (
         <Card className="border-danger/20 bg-danger-muted">
@@ -819,10 +814,7 @@ export default function AdminWaitlistPage() {
                     <WaitlistStay entry={entry} format={format} />
                   </TableCell>
                   <TableCell>{entry.guestCount}</TableCell>
-                  <TableCell>
-                    {formatCents(entry.finalPriceCents, format)}
-                    <WaitlistPriceNote entry={entry} />
-                  </TableCell>
+                  <TableCell><WaitlistPrice entry={entry} format={format} /></TableCell>
                   <TableCell>
                     <div className="space-y-1">
                       <Badge variant="secondary" className={bookingStatusClass(entry.status)}>

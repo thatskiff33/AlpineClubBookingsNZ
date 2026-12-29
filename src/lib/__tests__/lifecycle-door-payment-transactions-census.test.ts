@@ -55,6 +55,7 @@ import {
   sourceFiles,
 } from "@/lib/__tests__/support/booking-guest-night-writer-scan";
 import { enclosingFunction } from "@/lib/__tests__/support/function-scope";
+import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 /** The callees whose answer depends on the payment's transaction rows. */
@@ -71,6 +72,13 @@ const EXPECTED_DOORS = [
   "src/lib/booking-guest-acceptance-reprice.ts",
   "src/lib/booking-guest-removal-service.ts",
 ];
+/**
+ * ALP-1269: the officer's approval of a waitlist stay. It is no edit door: the
+ * review route loads the booking for it, and EVERY $0 settle there confirms the
+ * stay, whole-lodge or not, so it posts under `zeroDollarAutoPaid` alone. Its own
+ * test below holds both halves.
+ */
+const WAITLIST_APPROVAL = "src/lib/waitlist-review-approval.ts";
 const SHARED_INCLUDE = "EDIT_DOOR_BOOKING_INCLUDE";
 const CONFIRMATION_POSTER = "postStoredBookingConfirmationLedgerLines";
 /** The unpaid whole-lodge answer, called or stored in a local. */
@@ -187,7 +195,20 @@ describe("INV-PAY-143: whole-lodge unpaid readers load the shared include and po
     expect(
       [...doors.keys()].sort(),
       "INV-PAY-143: a new caller of applyLifecycleTransitions / isUnpaidConfirmedWholeLodge must load EDIT_DOOR_BOOKING_INCLUDE and post confirmation lines; add it here once it does",
-    ).toEqual(EXPECTED_DOORS);
+    ).toEqual([...EXPECTED_DOORS, WAITLIST_APPROVAL]);
+  });
+
+  it("the waitlist approval is handed the shared include, and posts after every settle at zero dollars", () => {
+    const read = (file: string) => stripComments(readFileSync(file, "utf8"));
+    const route = read("src/app/api/admin/bookings/[id]/review/route.ts");
+    expect(route).toMatch(/tx\.booking\.findUnique\(\{\s*where: \{ id: bookingId \},\s*include: WAITLIST_APPROVAL_INCLUDE,\s*\}\)/);
+    expect(route).toMatch(/const current = await loadPendingReviewUnderEligibilityLocks\([\s\S]*approveWaitlistStay\(tx, current,/);
+    expect(read("src/lib/waitlist-accepted-price.ts")).toMatch(
+      new RegExp(`WAITLIST_APPROVAL_INCLUDE = \\{\\s*\\.\\.\\.${SHARED_INCLUDE},\\s*promoRedemptions: `),
+    );
+    expect(read(WAITLIST_APPROVAL)).toMatch(
+      new RegExp(`\\n {2}if \\(lifecycle\\.zeroDollarAutoPaid\\) \\{\\n(?: {4}.*\\n)*? {4}await ${CONFIRMATION_POSTER}\\(`),
+    );
   });
 
   it.each(EXPECTED_DOORS)("%s re-reads the booking through the shared edit-door include", (door) => {

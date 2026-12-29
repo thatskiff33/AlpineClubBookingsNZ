@@ -75,6 +75,7 @@ const REVIEWED: Record<string, Classification> = {
   "src/app/api/bookings/[id]/confirm-draft/route.ts|PAID|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "a $0 draft confirms (#4738)" },
   "src/app/api/bookings/[id]/waitlist-confirm/route.ts|PAID|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "a $0 waitlist offer confirms (#4738)" },
   "src/lib/booking-import/write.ts|PAID|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "an imported free stay confirms (#5005); a paid one settles through the settle" },
+  "src/lib/waitlist-review-approval.ts|PAID|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "an officer approves a waitlist stay with nothing left to pay (ALP-1269)" },
   "src/lib/cron-confirm-pending.ts|PAID|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "the cron confirms a $0 provisional booking (#4738)" },
   // --- CANCELLED: a cancellation ---
   "src/lib/booking-cancel.ts|CANCELLED|5": { kind: "POSTS", call: "postCancellationLedgerLines", why: "every cancel path: R04, pending or confirmed" },
@@ -134,6 +135,7 @@ const PAID_PAYMENT_ROW: Record<string, string> = {
   "src/app/api/bookings/[id]/confirm-draft/route.ts|PAID|1": "payment.create",
   "src/app/api/bookings/[id]/waitlist-confirm/route.ts|PAID|1": "payment.create",
   "src/lib/booking-import/write.ts|PAID|1": "createZeroPriceConfirmationPayment",
+  "src/lib/waitlist-review-approval.ts|PAID|1": "applyLifecycleTransitions",
   "src/lib/cron-confirm-pending.ts|PAID|1": "writeZeroWorthConfirmPayment",
   "src/lib/booking-date-modification-service.ts|computed:newStatus{?,PAID,PAYMENT_PENDING}|1": "payment.upsert",
   "src/lib/booking-batch-modification-service.ts|computed:lifecycle.newStatus{?}|1": "applyLifecycleTransitions",

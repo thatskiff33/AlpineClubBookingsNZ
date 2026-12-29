@@ -1,5 +1,8 @@
-import type { ClubDateFormat } from "@/lib/club-time";
 import { useClubTime } from "@/components/club-time-provider";
+import { Card, CardContent } from "@/components/ui/card";
+import type { ClubFormat } from "@/lib/club-format";
+import type { ClubDateFormat } from "@/lib/club-time";
+import { formatCents } from "@/lib/utils";
 import { describeNightsLeft, priceIncludesPastNights, type WaitlistStayFields } from "./waiting-wording";
 
 /** The stay an entry is waiting for, with the nights left once a night has passed. */
@@ -22,8 +25,22 @@ export function WaitlistStay({ entry, format }: { entry: WaitlistStayFields; for
   );
 }
 
-/** Said beside a price that still covers nights that have passed. */
-export function WaitlistPriceNote({ entry }: { entry: WaitlistStayFields }) {
-  if (!priceIncludesPastNights(entry)) return null;
-  return <div className="text-xs text-muted-foreground">Includes nights that have passed</div>;
+/** An entry's price, saying so while it still covers nights that have passed. */
+export function WaitlistPrice({ entry, format }: { entry: WaitlistStayFields & { finalPriceCents: number }; format: ClubFormat }) {
+  return (
+    <>
+      {formatCents(entry.finalPriceCents, format)}
+      {priceIncludesPastNights(entry) && <div className="text-xs text-muted-foreground">Includes nights that have passed</div>}
+    </>
+  );
+}
+
+/** What a hand confirm says of the guests it took off (`departedGuestsNote`). */
+export function DepartedGuestsCard({ note }: { note: string | null | undefined }) {
+  if (!note) return null;
+  return (
+    <Card className="border-warning/20 bg-warning-muted">
+      <CardContent className="pt-6 text-sm text-warning">{note}</CardContent>
+    </Card>
+  );
 }

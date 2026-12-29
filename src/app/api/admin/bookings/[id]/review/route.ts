@@ -175,7 +175,12 @@ export async function PATCH(
 
       const parkedForReview = current.status === BookingStatus.AWAITING_REVIEW;
       const requestBeds = parkedForReview ? await requestBedsAtRelease(tx, current) : "none";
-      const releasedTo = requestBeds === "kept" ? BookingStatus.PENDING : BookingStatus.PAYMENT_PENDING;
+      // Only a parked pre-payment booking is released; a flagged paid one keeps
+      // its status (#1100). PENDING keeps a request's beds (`INV-MOD-013`).
+      const released = {
+        ...(parkedForReview ? { status: BookingStatus.PAYMENT_PENDING } : {}),
+        ...(requestBeds === "kept" ? { status: BookingStatus.PENDING } : {}),
+      };
       const claim = await tx.booking.updateMany({
         where: {
           id: bookingId,
@@ -188,14 +193,12 @@ export async function PATCH(
           adminReviewNotes: parsed.data.adminNotes || null,
           adminReviewedById: session.user.id,
           adminReviewedAt: reviewedAt,
-          // Only a parked pre-payment booking is released; a flagged paid one
-          // keeps its status (#1100). PENDING keeps a request's beds (`INV-MOD-013`).
-          ...(parkedForReview ? { status: releasedTo } : {}),
+          ...released,
         },
       });
       if (claim.count !== 1) return null;
 
-      const release = await approveWaitlistStay(tx, current, releasedTo, waitlistContext, session.user.id);
+      const release = await approveWaitlistStay(tx, current, released.status ?? current.status, waitlistContext, session.user.id);
       await reconcileBedAllocationsForBookingWithLodgeLockHeld({ bookingId, db: tx });
       return { ...current, ...release?.booking, release, bedsNote: bedsNotGivenBackNote(requestBeds, current) };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => reviewClaimContended(err, bookingId));

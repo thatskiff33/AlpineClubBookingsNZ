@@ -90,13 +90,15 @@ function code(over: Record<string, unknown> = {}, promo: Record<string, unknown>
     id: "r1",
     memberId: "member-sam",
     allocations: [{ memberId: "member-sam" }],
+    guestTargets: [],
+    nightAdjustments: [],
     applicationOrder: 0,
     promoCode: {
       id: "p1", code: "ALP1269", percentOff: 80, maxRedemptions: 5,
       active: false, membersOnly: true,
       validFrom: day(20), validUntil: day(1), bookingStartFrom: day(20), bookingStartUntil: day(1),
       lodges: [{ lodgeId: "elsewhere" }],
-      assignments: [],
+      assignments: [], assignedMembersOnlyOwnNights: true,
       ...promo,
     },
     ...over,
@@ -163,33 +165,51 @@ describe("chargeNightsLeftAtAcceptedPrice", () => {
       id: "p1", code: "ALP1269", percentOff: 80, maxRedemptions: 5,
       active: true, membersOnly: false,
       validFrom: null, validUntil: null, bookingStartFrom: null, bookingStartUntil: null,
-      lodges: [], assignments: [],
+      lodges: [], assignments: [], assignedMembersOnlyOwnNights: true,
     });
   });
 
   // Whose nights an accepted code reaches: as it was used, whoever holds it now.
-  const now = [{ memberId: "someone-else" }];
-  const SAM_USED_IT = [{ memberId: "member-sam" }];
-  const samStays = [guest("g1", { 1: 5000, 2: 5000, 3: 5000 }, { memberId: "member-sam" })];
+  const SAM = "member-sam";
+  const KID = "member-kid";
+  const held = (...memberIds: Array<string | null>) => ({ allocations: memberIds.map((memberId) => ({ memberId })) });
+  /** A row on one night of `guestId`, or on the whole guest when the code is a fixed amount. */
+  const spent = (guestId: string, beneficiaryMemberId: string, whole = false) => ({
+    beneficiaryMemberId, bookingGuestId: whole ? guestId : null, bookingGuestNight: whole ? null : { bookingGuestId: guestId },
+  });
+  const samStays = [
+    guest("g1", { 1: 5000, 2: 5000 }, { memberId: SAM }),
+    guest("kid", { 1: 0, 2: 0 }, { memberId: KID }),
+    guest("friend", { 1: 5000, 2: 5000 }),
+  ];
+  const OPEN: [boolean, ...string[]] = [true];
   it.each([
-    ["another member's, never the booker's", { redemption: { allocations: [{ memberId: "member-guest" }] } }, ["member-guest"]],
-    ["another member's and the booker's", { redemption: { allocations: [...SAM_USED_IT, { memberId: "member-guest" }] } }, ["member-sam", "member-guest"]],
-    ["another member's, though it is open now", { redemption: { allocations: [{ memberId: "member-guest" }] }, assignments: [] }, ["member-guest"]],
-    ["open, on a stay the booker is not on", { redemption: { allocations: SAM_USED_IT } }, []],
-    ["open, since it took something off two guests", { redemption: { allocations: SAM_USED_IT, eligibleGuestCount: 2 }, guests: samStays }, []],
-    ["the booker's, on their own nights", { redemption: { allocations: SAM_USED_IT, eligibleGuestCount: 1 }, guests: samStays }, ["member-sam"]],
-    ["open still", { redemption: { allocations: SAM_USED_IT, eligibleGuestCount: 1 }, guests: samStays, assignments: [] }, []],
-    ["open, on an organisation's booking", { redemption: { memberId: null, allocations: [] } }, []],
-    ["not recorded, so as it is now", { redemption: { allocations: [] } }, ["someone-else"]],
-    ["for guests the booker picked", { redemption: { guestTargets: [{ bookingGuestId: "g1" }] }, ownNights: false }, ["member-sam"]],
-    ["for any guest", { redemption: { guestTargets: [] }, ownNights: false }, []],
-  ] as Array<[string, {
-    redemption: Record<string, unknown>; assignments?: typeof now; guests?: typeof samStays; ownNights?: boolean;
-  }, string[]]>)("reaches the guests an accepted code reached: %s", async (_, { redemption, assignments = now, guests, ownNights = true }, reached) => {
+    ["the guests the booker picked", { guestTargets: [{ bookingGuestId: "g1" }] }, [false, SAM]],
+    ["the guests the booker picked, on a code since kept to its members' own nights", { guestTargets: [{ bookingGuestId: "g1" }], ownNights: true }, [false, SAM]],
+    ["another member, never the booker", held(KID), [true, KID]],
+    ["another member and the booker", held(SAM, KID), [true, SAM, KID]],
+    ["another member, on a code open now", { ...held(KID), nowGivenTo: [] }, [true, KID]],
+    ["another member, on a code whose guests are now picked", { ...held(KID), ownNights: false }, [true, KID]],
+    ["a member staying on an organisation's booking", { ...held(KID), memberId: null }, [true, KID]],
+    ["anyone, on a stay the booker is not on", { ...held(SAM), guests: samStays.slice(1) }, OPEN],
+    ["anyone, since a friend's night was discounted", { ...held(SAM), nightAdjustments: [spent("friend", SAM)] }, OPEN],
+    ["anyone, since a friend had a fixed amount off", { ...held(SAM), nightAdjustments: [spent("friend", SAM, true)] }, OPEN],
+    ["the booker, though a member's $0 nights counted too", { ...held(SAM), nightAdjustments: [spent("g1", SAM), spent("kid", KID)] }, [true, SAM]],
+    ["the booker, on a code whose guests are now picked", { ...held(SAM), nightAdjustments: [spent("g1", SAM)], ownNights: false }, [true, SAM]],
+    ["anyone still, when only the booker had something off", { ...held(SAM), nightAdjustments: [spent("g1", SAM)], nowGivenTo: [] }, OPEN],
+    ["whom it does now, with nothing recorded", held(SAM), [true, "member-new"]],
+    ["whom it does now, with no member recorded", held(), [true, "member-new"]],
+  ] as Array<[string, Record<string, unknown> & {
+    nowGivenTo?: string[]; ownNights?: boolean; guests?: typeof samStays;
+  }, [boolean, ...string[]]]>)("an accepted code reaches %s", async (_, { nowGivenTo = ["member-new"], ownNights = true, guests = samStays, ...redemption }, [own, ...members]) => {
     codesTakeOff(8000);
-    const accepted = code(redemption, { assignments, assignedMembersOnlyOwnNights: ownNights });
-    await charge(sam({ promoRedemptions: [accepted], finalPriceCents: 3000, ...(guests && { guests }) }), 2);
-    expect(store.price.mock.calls[0]![1].redemptions[0].promoCode.assignments).toEqual(reached.map((memberId) => ({ memberId })));
+    const accepted = code(redemption, {
+      assignments: nowGivenTo.map((memberId) => ({ memberId })), assignedMembersOnlyOwnNights: ownNights,
+    });
+    await charge(sam({ promoRedemptions: [accepted], totalPriceCents: 15000 * guests.length, finalPriceCents: 3000, guests }), 2);
+    expect(store.price.mock.calls[0]![1].redemptions[0].promoCode).toMatchObject({
+      assignedMembersOnlyOwnNights: own, assignments: members.map((memberId) => ({ memberId })),
+    });
   });
 
   it("never charges more than was accepted, and cuts the stored discount to fit", async () => {
