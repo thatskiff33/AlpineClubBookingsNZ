@@ -20,7 +20,7 @@ const h = vi.hoisted(() => ({
   modules: vi.fn(),
   prisma: {
     notificationPreference: { findUnique: vi.fn(), create: vi.fn(), upsert: vi.fn() },
-    noticeReadReceipt: { upsert: vi.fn() },
+    noticeReadReceipt: { createMany: vi.fn() },
     auditLog: { create: vi.fn(), findMany: vi.fn(), count: vi.fn() },
     member: { findUnique: vi.fn(), update: vi.fn(), findMany: vi.fn() },
     $transaction: vi.fn(),
@@ -402,10 +402,9 @@ describe("list_notices, get_notice and mark_notice_read", () => {
     });
     expect(connection).toEqual({ ok: true });
     expect(browser).toEqual({ ok: true });
-    expect(h.prisma.noticeReadReceipt.upsert.mock.calls[0][0].create).toEqual({
-      noticeId: "notice-1",
-      memberId: "officer-1",
-    });
+    expect(h.prisma.noticeReadReceipt.createMany.mock.calls[0][0].data).toEqual([
+      { noticeId: "notice-1", memberId: "officer-1" },
+    ]);
   });
 });
 

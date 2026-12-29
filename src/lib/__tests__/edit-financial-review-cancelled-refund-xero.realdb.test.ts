@@ -372,10 +372,10 @@ let outbox: typeof import("@/lib/xero-operation-outbox");
      * its Xero create; the other is claimed by another worker meanwhile.
      *
      * Which row A claims is not fixed: the frozen clock stamps both with one
-     * `createdAt`, the worker's scan orders by `createdAt` alone, so the tie
-     * falls to PostgreSQL's row order, which every earlier suite in the shared
-     * harness database shapes. The test reads the row A holds rather than
-     * assume it is the first queued.
+     * `createdAt`, and the worker's scan orders by `createdAt` and then `id`, so
+     * the tie falls to `id`. That is repeatable, but it is not the order the rows
+     * were queued in. The test reads the row A holds rather than assume it is
+     * the first queued.
      */
     it("two sibling bank hand-backs raced through the real worker: the second waits for the first's note, then sizes past it - two notes for the $20", async () => {
       await paid(BANK);
