@@ -139,7 +139,10 @@ Approving their application makes that record, so they are billed from the
 approval day. A member who held either before their birthday is billed from the
 birthday. If they have neither and their Joined Date is before the season, the
 preview bills from the birthday and warns: set their Joined Date to the day
-they rejoined if that was later.
+they rejoined if that was later. Later previews recognise the invoice they were
+sent and ask for nothing more. If what it was worked out from is changed
+afterwards, such as the date of birth, join date, membership type or fees, the
+preview may ask you to settle the change in Xero.
 
 A credit comes off the member's season invoice in Xero, once that invoice is
 raised, for as much as the invoice still owes; any rest becomes credit on the
