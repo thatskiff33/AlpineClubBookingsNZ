@@ -1176,7 +1176,7 @@ stale is `src/lib/stuck-state-group-settlements.ts`, by the clean-up's own rules
 The nightly booking money check and the two credit faults (#4910,
 `INV-PAY-166`) live in `src/lib/stuck-state-money-signals.ts`: what the
 `booking-money-census` job's latest good `CronJobRun` summary found (drift
-critical, known classes info), a warning when that job failed or went stale
+critical, known classes info, bar two that need nothing done), a warning when that job failed or went stale
 (the cron-health classifier's answer, from its rows alone), members with a
 negative credit balance and cancelled bookings still holding applied credit.
 Their rows name bookings and members under `viewerCanViewMembership` alone;

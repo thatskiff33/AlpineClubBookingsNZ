@@ -1584,7 +1584,7 @@ describe("getStuckStateDashboard money check items (#4910)", () => {
     ]);
   });
 
-  it("shows known classes as the census's unacknowledged count, as information and not as an emergency", async () => {
+  it("shows known classes as information and not as an emergency", async () => {
     const dashboard = await getStuckStateDashboard({ deps: moneyDeps(), now: NOW, ...ROWS_VIEWER });
 
     const known = item(dashboard, "payment-booking-money-census-known");
@@ -1596,6 +1596,49 @@ describe("getStuckStateDashboard money check items (#4910)", () => {
     expect(known?.details?.[1].title).not.toContain(" - ");
     expect(dashboard.totals.critical).toBe(3);
     expect(dashboard.totals.info).toBe(2);
+  });
+
+  it("#6181: leaves out the known classes whose money is accounted for, and counts only what it lists", async () => {
+    const accountedFor = [
+      { class: "class:NOTHING_CAPTURED", group: "class" as const, count: 1, bookingIds: ["booking-e"] },
+      { class: "class:REFUND_MIRROR_CREDIT_ALLOCATION", group: "class" as const, count: 7, bookingIds: ["booking-f"] },
+    ];
+    const withClasses = (classes: BookingMoneyCensusSummary["classes"], unacknowledgedClassInstances: number) =>
+      moneyDeps({
+        readLatestBookingMoneyCensusRun: vi.fn().mockResolvedValue({
+          problem: null,
+          checkedAt: CHECKED_AT,
+          summary: { ...censusSummary, findings: unacknowledgedClassInstances, drift: 0, unacknowledgedClassInstances, classes },
+        }),
+      });
+
+    // Beside a class that does need the owner, only that one shows.
+    const defect = { class: "class:KNOWN_DEFECT_HISTORY", group: "class" as const, count: 2, bookingIds: ["booking-d", "booking-g"] };
+    const known = item(
+      await getStuckStateDashboard({ deps: withClasses([...accountedFor, defect], 10), now: NOW, ...ROWS_VIEWER }),
+      "payment-booking-money-census-known",
+    );
+    expect(known?.count).toBe(2);
+    expect(known?.summary).toContain("counted 2 findings in known classes");
+    expect(known?.summary).toContain("KNOWN_DEFECT_HISTORY (2)");
+    expect(known?.summary).not.toMatch(/NOTHING_CAPTURED|REFUND_MIRROR_CREDIT_ALLOCATION/);
+    expect(known?.details?.map((detail) => detail.href)).toEqual(["/bookings/booking-d", "/bookings/booking-g"]);
+
+    // On their own they leave nothing to show, the price-check sentence included, and no name is looked up.
+    const deps = withClasses(accountedFor, 8);
+    expect((await getStuckStateDashboard({ deps, now: NOW, ...ROWS_VIEWER })).items).toEqual([]);
+    expect(deps.listMoneyCheckBookings).not.toHaveBeenCalled();
+
+    // A mismatch of the same name is drift, never a known class: it stays critical.
+    const mismatch = { class: "disagreement:REFUNDED", group: "disagreement" as const, count: 1, bookingIds: ["booking-f"] };
+    const drifted = withClasses([...accountedFor, mismatch], 8);
+    vi.mocked(drifted.readLatestBookingMoneyCensusRun).mockResolvedValue({
+      problem: null, checkedAt: CHECKED_AT,
+      summary: { ...censusSummary, findings: 9, drift: 1, unacknowledgedClassInstances: 8, classes: [mismatch, ...accountedFor] },
+    });
+    const dashboard = await getStuckStateDashboard({ deps: drifted, now: NOW, ...ROWS_VIEWER });
+    expect(item(dashboard, "payment-booking-money-census-drift")).toMatchObject({ severity: "critical", count: 1 });
+    expect(item(dashboard, "payment-booking-money-census-known")).toBeUndefined();
   });
 
   it("leaves the known classes out of the sidebar's count: nothing in the app clears them", async () => {
