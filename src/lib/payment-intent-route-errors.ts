@@ -1,7 +1,10 @@
 // The typed refusals `POST /api/payments/create-payment-intent` throws inside
-// its pay transaction, moved verbatim from that route to keep it under its size
-// ceiling (#5145).
+// its pay transaction, and its "switched to Internet Banking" answer (ALP-1276),
+// moved verbatim from that route to keep it under its size ceiling (#5145).
+import { NextResponse } from "next/server";
+
 import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
+import { SWITCHED_TO_INTERNET_BANKING_BODY } from "@/lib/payment-recovery-contract";
 
 export class PaymentIntentCapacityError extends Error {
   constructor() {
@@ -38,4 +41,14 @@ export class PaymentIntentReviewPendingError extends Error {
     super(OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE);
     this.name = "PaymentIntentReviewPendingError";
   }
+}
+
+/**
+ * #3638: the one refusal for a card payment on a booking being paid by
+ * Internet Banking — whether it was already switched when this request began,
+ * or switched while its intent was being minted. One body, so the pay page
+ * needs one arm for it.
+ */
+export function switchedToInternetBankingResponse() {
+  return NextResponse.json(SWITCHED_TO_INTERNET_BANKING_BODY, { status: 409 });
 }

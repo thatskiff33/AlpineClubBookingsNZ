@@ -11,8 +11,8 @@
   officer needs to look at this booking before it can be paid. No money was
   taken." A card payment the member had already opened can still go through at the
   same price. The booking then becomes **Paid**, keeps its beds, and stays on the
-  Approvals tab. If the change altered the price, that payment is
-  cancelled, or refunded if it had already gone through.
+  Approvals tab. If the change altered the price, that payment is cancelled, or
+  refunded if it had already gone through.
 
   Bookings changed before this release are not put right by themselves. They
   can no longer be paid until an officer decides them. How to find them is in

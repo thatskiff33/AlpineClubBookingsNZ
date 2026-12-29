@@ -6,7 +6,6 @@ import { reconcileHostingReviewForSystemCancellation } from "@/lib/adult-member-
 import { prisma } from "@/lib/prisma";
 import { DEPOSIT_SETTLE_REVERSAL_REFUSAL } from "@/lib/deposit-balance";
 import {
-  AdminReviewStatus,
   BookingEventType,
   BookingStatus,
   PaymentSource,
@@ -116,29 +115,8 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { readClearedCreditElectionCents, readSettledAdditionalPayment } from "@/lib/manual-mark-paid-metadata";
 import { owePaidConfirmationAfterFreshClaim } from "@/lib/paid-booking-confirmation-owed";
+import { PAYABLE_SUCCESS_STATUS_LIST, settleableStatusesFor } from "@/lib/payment-settleable-statuses";
 import { consumeCaptureAwaitingSettle } from "@/lib/unsettled-capture-marker";
-
-const PAYABLE_SUCCESS_STATUS_LIST = [
-  BookingStatus.PAYMENT_PENDING,
-  BookingStatus.CONFIRMED,
-  BookingStatus.PENDING,
-  BookingStatus.DRAFT,
-] as const;
-
-const PAYABLE_SUCCESS_STATUSES = new Set<string>(PAYABLE_SUCCESS_STATUS_LIST);
-
-/**
- * ALP-1276 (`INV-MOD-013`): the statuses a card payment already taken may settle
- * from. An edit can park the booking for an officer while the member is paying;
- * that payment is recorded, and the review stays open for the officer. An
- * officer's own "record as paid" keeps the shorter list, and so does a payment
- * landing after the officer declined: their cancel has yet to commit, and the
- * webhook's retry meets the cancelled booking and refunds it.
- */
-const CARD_CAPTURE_SETTLEABLE_STATUS_LIST = [
-  ...PAYABLE_SUCCESS_STATUS_LIST,
-  BookingStatus.AWAITING_REVIEW,
-] as const;
 
 // #2397: the payment statuses a manual settlement may settle FROM, and the
 // refusal for everything else, live in the leaf `booking-payment-state` module
@@ -220,7 +198,7 @@ async function prepareManualSettlement(
     );
   }
 
-  if (!PAYABLE_SUCCESS_STATUSES.has(booking.status)) {
+  if (!PAYABLE_SUCCESS_STATUS_LIST.includes(booking.status)) {
     throw new ManualBookingPaymentError(manualPaymentStatusRefusal(booking.status), 409);
   }
 
@@ -895,10 +873,7 @@ async function settleBookingPaymentInTransaction(
       return { outcome: "superseded_capture" as const, booking, paymentId: payment.id, bumpedBookingIds: [] as string[] };
     }
 
-    const settleableStatuses: readonly BookingStatus[] =
-      settlement.kind === "stripe" && booking.adminReviewStatus !== AdminReviewStatus.REJECTED
-        ? CARD_CAPTURE_SETTLEABLE_STATUS_LIST
-        : PAYABLE_SUCCESS_STATUS_LIST;
+    const settleableStatuses = settleableStatusesFor(settlement, booking);
     if (!settleableStatuses.includes(booking.status)) {
       throw new Error(`Booking is not payable from status ${booking.status}`);
     }

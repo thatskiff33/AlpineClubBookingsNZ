@@ -56,7 +56,6 @@ import {
   PAYMENT_RECEIVED_STATUS_UNCONFIRMED_BODY,
   SUPERSEDED_CARD_PAYMENT_REFUNDING_BODY,
   SUPERSEDED_PAYMENT_PROCESSING_BODY,
-  SWITCHED_TO_INTERNET_BANKING_BODY,
 } from "@/lib/payment-recovery-contract";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
@@ -76,17 +75,8 @@ import {
   PaymentIntentCapacityError,
   PaymentIntentConflictError,
   PaymentIntentReviewPendingError,
+  switchedToInternetBankingResponse,
 } from "@/lib/payment-intent-route-errors";
-
-/**
- * #3638: the one refusal for a card payment on a booking being paid by
- * Internet Banking — whether it was already switched when this request began,
- * or switched while its intent was being minted. One body, so the pay page
- * needs one arm for it.
- */
-function switchedToInternetBankingResponse() {
-  return NextResponse.json(SWITCHED_TO_INTERNET_BANKING_BODY, { status: 409 });
-}
 
 export async function POST(request: NextRequest) {
   // Arm after Stripe authoritatively reports a succeeded intent, while its
