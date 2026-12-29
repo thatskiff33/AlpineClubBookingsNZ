@@ -3157,19 +3157,19 @@ _Legacy: settles tasks raised before #4317._
   in "Refunds owed" and comes off Net Collected at its unsent plan slices, dead
   ones included (`openCardRefundOwedCents`).
   - **A recorded refund fills a slice only if it is that slice's own**: on the
-    slice's transaction, exactly its amount, inside the row's window - recorded
-    after it was raised and, for a closed row, not after its `succeededAt` -
+    slice's transaction, exactly its amount (exceptions: INV-PAY-190),
+    inside the row's window - recorded after it was raised and, for a closed row, not after its `succeededAt` -
     and not taken by a later row. A refund recorded before a row was raised is
     never its own: a writer raising one after a partial send carries only the
     remainder (an edit's), and a pre-persisted door marks a slice made with
-    its refund (an appeal's since ALP-921, via `PartialRefundError` too). A superseded intent's row takes any later refund on
+    its refund (an appeal's too, via `PartialRefundError`). A superseded intent's row takes any later refund on
     its transaction. A group settlement row (pre-#3653) is never owed on its
     anchor payment.
   - **A tie has one order** (#4284): rows raised, or refunds recorded, at the
     same instant are taken by `id` and by `stripeRefundId`, never in the order
     PostgreSQL returns them (`compareCardRefundOperations`,
     `compareRecordedCardRefunds` in `card-refund-tie-order.ts`; their reads ask
-    for the same order). Limit: the answer is the same every read, not "the
+    for the same order). Limit: the same every read, not "the
     one written first", since a cuid is not an insertion order (#4129); exact
     answers are INV-PAY-176.
   - **"Refunds owed" is Net Collected's own per-payment figure**
@@ -5339,8 +5339,8 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - A PROCESSING debt, or one re-sending a failed refund, stays a
   question. The runner holds on a live answer its plan lacks; INV-PAY-145's
   hold clears once adopted.
-- An officer names the debt or "pays none"; neither re-queues nor closes a row
-  (INV-PAY-149). An answered slice is never sent (INV-MONEY-048).
+- An officer names the debt or "pays none", settling the rows held on it
+  (INV-PAY-190). An answered slice is never sent (INV-MONEY-048).
 - **Owed:** one that "pays none", or was undone, fills a slice only by mark
   (`refundsPlacedByMarkOnly`).
 - **Undo** (refused while PROCESSING) sends nothing, leaves a question. An
@@ -5557,14 +5557,14 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   taken together, are already covered** (ALP-1129,
   `refundsBeyondDebtsOn`).
 - **A refund counts for a debt only on the debt's own charge and for its exact
-  amount.** Anything else reads as goodwill and covers none (ALP-1203).
+  amount**, or on an officer's word (INV-PAY-190), else is goodwill.
 - **Cover** is one Stripe lists that counts, that no officer said paid none, and
   that is marked or placed on nothing, on this row, on a row bank-closed before it
   was recorded, or on one being sent now.
 - **It pays first any debt it could have been for that is still owed**
   (`debtEnds`). One counted by a cancellation that kept nothing covers none.
 - **This hold puts no cent of a refund on two rows**: a held row keeps what it
-  owes, or once closed what the club kept. `INV-PAY-147`'s
+  owes, or once closed what the close omitted. `INV-PAY-147`'s
   separate hold can name the same refund.
 - **When any refund on the payment fails, a row held here that shows money owed
   says so, and officers are told**.
@@ -5657,3 +5657,42 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - Pinned by `xero-refund-note-undo-retirement.test.ts`,
   `xero-refund-note-undo-retirement.realdb.test.ts` and
   `xero-refund-note-undo-retirement-route.test.ts`.
+
+## INV-PAY-190
+
+**Related: `INV-PAY-145`**, **`INV-PAY-149`**, **`INV-PAY-176`**, **`INV-PAY-186`**.
+
+- **An officer's answer about a hand-made Stripe refund settles every card refund
+  held on it** (owner, 27-28 Dec 2026): the named debt with any
+  carried balance, then others once, oldest first (`planAnswer`).
+- **None fall (goodwill):** sent whole, old key. **All:** closed. **Part:**
+  the slice is cut (`cutFrom`) and the rest sent, keyed by its cents.
+- **It waits** for other answers. No bank close while a repayment awaits marking or
+  answering pays more there; else it warns once per cent, and omitted cents
+  use that refund.
+- **A bank close** names the refund counted on each unmarked slice
+  (`countedAtClose`): the bank never paid it. Others fill by amount only
+  what the row's known refunds leave unpaid (`slicesClosedToOthers`).
+- **A refund closed debts used up** can't be named for one still owing.
+- **One refund of all a raised row owes** on its charge pays every debt.
+- **Only an answer queues a rest.** A part "Paid another way" leaves one
+  unsent (`INV-PAY-149`).
+- **A rest waits** 30 minutes after the runner last had the row; if the whole
+  went, none is sent.
+- **Stripe is read first.** Unreadable, a sending answer records nothing.
+  A row that can't be retried stays held; none closes with its rest unsent.
+- **The rest** is in refunded totals, history, email, Xero.
+- **Undo** puts the slice back whole unless its rest may have gone
+  (`restNotUndoable`).
+- **Failing later:** goodwill owes nothing; a counted one is owed again once, by
+  debt on one row, less other answered refunds' spare.
+- `lock(1)`, Payment row, then status-guarded writes (`INV-LOCK-001` to
+  `INV-LOCK-003`).
+- **Limits:**
+  - An unexplained refund `INV-PAY-186` reads as goodwill holds nothing
+    (ALP-1242).
+  - A whole refund reported late is told, not stopped.
+  - Not for group organisers' cards.
+- Pinned by `card-refund-answer-plan.test.ts`,
+  `card-refund-part-repaid.realdb.test.ts`, `card-refund-part-repaid.test.ts`,
+  `dead-card-refunds-panel.test.tsx`.

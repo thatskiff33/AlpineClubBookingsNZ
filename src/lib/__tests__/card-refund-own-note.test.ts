@@ -52,6 +52,7 @@ const input = (notesEachRefund: boolean) => ({
   operationId: "operation-1",
   notesEachRefund,
   plan: [{ madeRefundId: "re_inline" }, {}, {}],
+  appSentCents: 0,
 });
 
 describe("replayNotingEachRefund (#4312 review)", () => {
@@ -119,11 +120,11 @@ describe("replayNotingEachRefund (#4312 review)", () => {
   });
 
   describe("#5877 review M2: an approved appeal's row on a card payment notes its card part from the replay", () => {
-    const cardPart = { ...input(false), plan: [{ amountCents: 15_000 }, { amountCents: 5_000 }], cardPart: true };
+    const cardPart = { ...input(false), plan: [{}, {}], appSentCents: 20_000, cardPart: true };
     const madeOne = (send: Parameters<Parameters<typeof replayNotingEachRefund>[1]>[0]) =>
       send(async () => ({ refunds: [{ refundId: "re_a", status: "succeeded" }] }));
 
-    it("once a refund is made, asks for the card part's one note at the plan's total", async () => {
+    it("once a refund is made, asks for the card part's one note at what the app sent of the plan", async () => {
       const queueCardPart = vi.fn().mockResolvedValue(undefined);
       await replayNotingEachRefund(cardPart, madeOne, vi.fn(), vi.fn().mockResolvedValue([]), queueCardPart);
       expect(queueCardPart).toHaveBeenCalledWith("payment-1", 20_000);

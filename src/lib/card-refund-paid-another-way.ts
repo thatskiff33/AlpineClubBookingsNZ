@@ -21,7 +21,7 @@ import {
 import { closedAfterHold } from "@/lib/card-refund-hold-refunds";
 import { chargesForDebtPaidAnotherWay, readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { PAID_BACK_CHOICES, type PaidBackChoice, type PaidBackRestChoice } from "@/lib/card-refund-paid-back";
-import { closePaidAnotherWayRest, paidAnotherWayOutcome, paidBackChoiceRefusal, paidBackRestRefusal, writePaidAnotherWay } from "@/lib/card-refund-paid-another-way-rest";
+import { assertSupersededCloseFillsItsTransaction, closePaidAnotherWayRest, paidAnotherWayOutcome, paidBackChoiceRefusal, paidBackRestRefusal, writePaidAnotherWay } from "@/lib/card-refund-paid-another-way-rest";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { getClubFormat } from "@/lib/club-format-settings";
@@ -39,8 +39,8 @@ import {
   deadCardRefundToSettle,
   laterStripeRefundsCovering,
   paidAnotherWayRefusal,
-  supersededCloseShortfall,
-  supersededShortfallProcedure,
+  planAtBankClose,
+  refundsBesideBankClose,
   tryCardAgainRefusal,
   cardRefundLastFailure,
   deadCardRefundRowKind,
@@ -53,12 +53,12 @@ import {
   DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,
   DEAD_CARD_REFUND_WRONG_BUTTON_REFUSAL,
   ORGANISER_CARD_REFUND_WRONG_BUTTON_REFUSAL,
-  SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL,
-  SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL,
 } from "@/lib/card-refund-repair-copy";
 import { groupCardRefundXeroPromise } from "@/lib/card-refund-group-paid-another-way-xero";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
-import { withListedDashboardRefunds, type DashboardRefundRowFacts } from "@/lib/card-refund-dashboard-answer-store";
+import { withAnswerOptions, type AnswerableRowFacts } from "@/lib/card-refund-answer-options";
+import { mayHavePaidCents, readSpareOnDebt } from "@/lib/card-refund-spare-on-debt";
+import { withListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
 import { prisma } from "@/lib/prisma";
 import { LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-group-copy";
 import { legacyGroupSettlementRefundUnsentCents } from "@/lib/group-settlement-refund-plan";
@@ -183,7 +183,7 @@ export { CardRefundPaidAnotherWayError };
 /** #3924 round 4 (M7): in `card-refund-hold-refunds.ts`, which "Try the card again" and a held row's rewrite (#5535) read too. */
 export { lastErrorSuggestsStripeMayHaveRefunded } from "@/lib/card-refund-hold-refunds";
 
-export interface DeadCardRefundRow extends DashboardRefundRowFacts, CardRefundLastFailure {
+export interface DeadCardRefundRow extends AnswerableRowFacts, CardRefundLastFailure {
   operationId: string;
   bookingId: string;
   bookingReference: string;
@@ -229,6 +229,11 @@ export interface DeadCardRefundRow extends DashboardRefundRowFacts, CardRefundLa
    * group kinds (#4851): their close reads the organiser's PaymentIntent and refuses at click time instead.
    */
   paidAnotherWayRefusal: string | null;
+  /**
+   * `INV-PAY-190`: how much of it a Stripe refund matched to another card refund may have paid with the money it had left, where no answer
+   * can settle that and "Paid another way" is offered; 0 for none. The officer takes it off what they pay.
+   */
+  refundsMayHavePaidCents: number;
 }
 
 /**
@@ -308,7 +313,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
     const toSettle = deadCardRefundToSettle(operation.payment, operation.id);
     return toSettle === null ? [] : [{ operation, kind: "charge", owedCents: toSettle.owed.owedCents, ...toSettle }];
   });
-  return withListedDashboardRefunds(operations, await Promise.all(
+  return withAnswerOptions(operations, await withListedDashboardRefunds(operations, await Promise.all(
     listed.map(async (entry) => {
       const { operation, owedCents, later } = entry;
       if (entry.kind !== "charge") {
@@ -331,14 +336,16 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
           tryCardAgainRefusal: entry.kind === "legacy-group" ? LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL : null,
           settleKind: entry.kind,
           paidAnotherWayRefusal: null,
+          refundsMayHavePaidCents: 0,
         };
       }
       const xeroPlan = owedCents > 0
         ? await paidAnotherWayXeroPlan(prisma, operation, operation.payment, { lockApprovalTask: false })
         : null;
       const { owed } = entry;
+      const spare = owedCents > 0 ? await readSpareOnDebt(prisma, operation.payment, operation) : null;
       const bankCloseRefusal = paidAnotherWayRefusal(operation.payment, operation, owed,
-        charges.filter((charge) => charge.paymentId === operation.paymentId));
+        charges.filter((charge) => charge.paymentId === operation.paymentId), spare);
       return {
         operationId: operation.id,
         bookingId: operation.bookingId,
@@ -353,9 +360,10 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         tryCardAgainRefusal: tryCardAgainRefusal(operation.payment, operation, owed, bankCloseRefusal),
         settleKind: "charge" as const,
         paidAnotherWayRefusal: bankCloseRefusal,
+        refundsMayHavePaidCents: bankCloseRefusal === null ? mayHavePaidCents(owed, spare) : 0,
       };
     }),
-  ));
+  )));
 }
 
 export interface CardRefundPaidAnotherWayInput {
@@ -372,6 +380,8 @@ export interface CardRefundPaidAnotherWayInput {
    * with a 409, so the page refreshes and they choose again against the new one.
    */
   expectedOwedCents: number;
+  /** `INV-PAY-190`: what the list warned a Stripe refund may already have paid of it (`refundsMayHavePaidCents`), refused the same way; absent where it warned of nothing. */
+  expectedMayHavePaidCents?: number;
   /** How it was paid. Required. */
   note: string | null | undefined;
   actingMemberId: string;
@@ -391,39 +401,8 @@ export interface CardRefundPaidAnotherWayResult {
 
 /** The record's reason: what happened, and what the treasurer chose for the rest. */
 function paidAnotherWayReason(bookingId: string, paidBack: PaidBackChoice, rest: PaidBackRestChoice | null): string {
-  return `A card refund on booking ${formatBookingReference(bookingId)} that Stripe gave up on was ${paidAnotherWayOutcome(paidBack, rest, " by the treasurer")} (#3372).`.slice(
-    0,
-    MANUAL_REFUND_TASK_REASON_MAX,
-  );
-}
-
-/**
- * A superseded intent's refund closes only while what it owes is exactly what
- * its transaction still holds, so the whole of it lands there and the
- * transaction reads fully refunded (#3924 round 4, M7). Anything else is a
- * state the close cannot make true: the written repair's procedure A, or C
- * where the payment rather than the charge is short (#5268).
- */
-async function assertSupersededCloseFillsItsTransaction(
-  tx: Prisma.TransactionClient,
-  operation: { paymentTransactionId: string | null; paymentId: string },
-  owed: { ownCents: number; owedCents: number },
-): Promise<void> {
-  const transaction = operation.paymentTransactionId
-    ? await tx.paymentTransaction.findUnique({
-        where: { id: operation.paymentTransactionId },
-        select: { paymentId: true, amountCents: true, refundedAmountCents: true },
-      })
-    : null;
-  // #4368 review R2, #5268 delta review 1 (`INV-SSOT`): the one classification (`supersededCloseShortfall`),
-  // which the row's hint and procedure A read too, so the refusal names the procedure they name.
-  const procedure = supersededShortfallProcedure(supersededCloseShortfall(transaction, operation.paymentId, owed));
-  if (procedure !== null) {
-    throw new CardRefundPaidAnotherWayError(
-      procedure === "C" ? SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL : SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL,
-      409,
-    );
-  }
+  return `A card refund on booking ${formatBookingReference(bookingId)} that Stripe gave up on was ${paidAnotherWayOutcome(paidBack, rest, " by the treasurer")} (#3372).`
+    .slice(0, MANUAL_REFUND_TASK_REASON_MAX);
 }
 
 /**
@@ -510,8 +489,15 @@ export async function closeCardRefundPaidAnotherWay(
       select: { id: true, amountCents: true, refundedAmountCents: true, source: true, stripePaymentIntentId: true, status: true, createdAt: true, insertionSeq: true },
       orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
     });
-    const refusal = paidAnotherWayRefusal(payment, operation, owed, charges);
+    const spare = await readSpareOnDebt(tx, payment, operation);
+    const refusal = paidAnotherWayRefusal(payment, operation, owed, charges, spare);
     if (refusal) throw new CardRefundPaidAnotherWayError(refusal, 409);
+    if (mayHavePaidCents(owed, spare) !== (input.expectedMayHavePaidCents ?? 0)) {
+      throw new CardRefundPaidAnotherWayError(
+        "What another Stripe refund may already have paid of this card refund changed since you opened it. The list has been refreshed: check the warning and close it again.",
+        409,
+      );
+    }
     if (input.amountCents > owedCents) {
       throw new CardRefundPaidAnotherWayError(
         "That is more than this refund still owes. Refresh and check the amount.",
@@ -538,11 +524,10 @@ export async function closeCardRefundPaidAnotherWay(
     });
 
     const closedAt = new Date();
-    // #4312 F2 (`INV-ADDPAY-047`): on the plan the owed figure was read from,
-    // so a re-send's mark (`markResentSlices`, `pairResendRecordedFirst`)
-    // landing in between fails the claim - one plan, read and closed.
-    // `INV-PAY-186`: and on the words the row was read with, which name the refunds this close keeps. The row is read
-    // before the Payment row is held, so a failure recorded in between can rewrite them (`tellOfHeldRows`).
+    // #4312 F2 (`INV-ADDPAY-047`): on the plan the owed figure was read from, so a re-send's mark (`markResentSlices`,
+    // `pairResendRecordedFirst`) landing in between fails the claim - one plan, read and closed. `INV-PAY-186`: and on
+    // the words the row was read with, which name the refunds this close keeps. The row is read before the Payment row is
+    // held, so a failure recorded in between can rewrite them (`tellOfHeldRows`).
     const claimed = await tx.paymentRecoveryOperation.updateMany({
       where: { ...deadRowClaimWhere(operation), lastError: operation.lastError },
       data: {
@@ -550,7 +535,9 @@ export async function closeCardRefundPaidAnotherWay(
         succeededAt: closedAt,
         nextRetryAt: null,
         processingStartedAt: null,
-        lastError: closedAfterHold(operation.lastError, PAID_ANOTHER_WAY_MARKER),
+        // `INV-PAY-190`: what this close leaves out, those refunds paid, so the same money is not counted on another debt too.
+        lastError: closedAfterHold(operation.lastError, PAID_ANOTHER_WAY_MARKER, refundsBesideBankClose(payment, operation, spare)),
+        allocationPlan: planAtBankClose(payment, operation),
       },
     });
     if (claimed.count === 0) {

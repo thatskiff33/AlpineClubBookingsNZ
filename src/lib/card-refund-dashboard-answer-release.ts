@@ -54,6 +54,15 @@ export async function liveDashboardAnswersOf(tx: object, paymentId: string): Pro
   return ((await dashboardAnswerDelegate(tx)?.findMany({ where: { paymentId, ...where }, select })) ?? []) as CardRefundLiveAnswerRow[];
 }
 
+/**
+ * The refunds of these payments an answer or a question was ever about, live or not: every one was made by hand (`INV-PAY-190`). One Stripe
+ * failed keeps its mark on the debt after its answer is released, so what is live cannot say who made it.
+ */
+export async function refundsMadeByHand(client: object, paymentIds: readonly string[]): Promise<Set<string>> {
+  const rows = ((await dashboardAnswerDelegate(client)?.findMany({ where: { paymentId: { in: [...paymentIds] } }, select: { stripeRefundId: true } })) ?? []) as { stripeRefundId: string }[];
+  return new Set(rows.map((row) => row.stripeRefundId));
+}
+
 /** A plan with this refund's mark off every slice that carries it, and the note of other refunds that stood beside it (`ownRefundIds`), which only that mark gave a meaning. */
 export function refundPlanWithoutMark(plan: readonly RefundAllocationSlice[], refundId: string): RefundAllocationSlice[] {
   return plan.map((slice) => {
@@ -67,11 +76,12 @@ export function refundPlanWithoutMark(plan: readonly RefundAllocationSlice[], re
 
 /**
  * Drop the live answer for each refund, and return the debts those answers
- * named. No answer closes a debt, so none is reopened here: an open debt keeps
- * its mark, and the failed-later writer re-plans it from that mark; a closed
- * debt (the runner found nothing to send, or an officer closed it) stays
- * closed, and that writer owes the failure on a row of its own, made by the
- * debt returned here (INV-PAY-142). `clearMark` is for a refusal that writer will not
+ * named. No debt is reopened here: an open one keeps its mark, and the
+ * failed-later writer re-plans it from that mark; a closed one (the runner found
+ * nothing to send, or an officer or an officer's answer closed it) stays closed,
+ * and that writer owes the failure on a row of its own, made by the debt returned
+ * here (INV-PAY-142). What the app did on an officer's answer is kept too, and
+ * that writer decides it (`failedAfterAnswer`, INV-PAY-190). `clearMark` is for a refusal that writer will not
  * re-plan (a canceled refund): the open slice can be sent again only when an
  * officer asks. A PROCESSING row is left as the runner holds it, and a mark is
  * not cleared when another row already owes that failure.

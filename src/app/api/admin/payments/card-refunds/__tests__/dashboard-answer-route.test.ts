@@ -20,14 +20,6 @@ vi.mock("@/lib/card-refund-dashboard-answer-officer", () => ({
   answerDashboardRefund: mocks.answerDashboardRefund,
   undoDashboardRefundAnswer: mocks.undoDashboardRefundAnswer,
 }));
-vi.mock("@/lib/card-refund-dead-row", () => ({
-  DeadCardRefundActionError: class DeadCardRefundActionError extends Error {
-    constructor(message: string, readonly status: number) {
-      super(message);
-    }
-  },
-}));
-
 import { revalidatePath } from "next/cache";
 import type { NextRequest } from "next/server";
 import { DeadCardRefundActionError } from "@/lib/card-refund-dead-row";
@@ -39,12 +31,13 @@ const post = (body: unknown) =>
     { params: Promise.resolve({ id: "op-1" }) },
   );
 const undo = { stripeRefundId: "re_dash", answer: "undo", answerId: "ans-1", confirmed: true };
-const answer = { stripeRefundId: "re_dash", answer: "this-debt", expectedOwedCents: 8_000, confirmed: true };
+const answer = { stripeRefundId: "re_dash", answer: "this-debt", debtOperationId: "op-2", expectedOwedCents: 8_000, expectedSendCents: 3_000, confirmed: true };
 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.requireAdmin.mockResolvedValue({ ok: true, session: { user: { id: "treasurer-1" } } });
   mocks.requireRecentAuth.mockResolvedValue({ ok: true });
+  mocks.answerDashboardRefund.mockResolvedValue([]);
 });
 
 describe("the dashboard answer route", () => {
@@ -69,13 +62,34 @@ describe("the dashboard answer route", () => {
     expect(mocks.answerDashboardRefund).not.toHaveBeenCalled();
   });
 
-  it("an answer still needs the owed figure it was shown", async () => {
-    expect((await post({ ...answer, expectedOwedCents: undefined })).status).toBe(400);
+  it("MUTATION: an answer needs the owed figure, what it was told would be sent, and which debt was repaid", async () => {
+    const { debtOperationId, ...unnamed } = answer;
+    const goodwill = { ...unnamed, answer: "pays-none" };
+    for (const body of [
+      { ...answer, expectedOwedCents: undefined },
+      { ...answer, expectedSendCents: undefined },
+      { ...answer, expectedSendCents: -1 },
+      unnamed,
+      { ...goodwill, expectedSendCents: undefined },
+      { ...goodwill, debtOperationId },
+    ]) expect((await post(body)).status, JSON.stringify(body)).toBe(400);
+    expect(mocks.answerDashboardRefund).not.toHaveBeenCalled();
+
     expect((await post(answer)).status).toBe(200);
-    expect(mocks.answerDashboardRefund).toHaveBeenCalledTimes(1);
-    expect(mocks.answerDashboardRefund).toHaveBeenCalledWith({
-      operationId: "op-1", stripeRefundId: "re_dash", actingMemberId: "treasurer-1", expectedOwedCents: 8_000, paysNone: false,
+    expect(mocks.answerDashboardRefund).toHaveBeenLastCalledWith({
+      operationId: "op-1", stripeRefundId: "re_dash", actingMemberId: "treasurer-1", expectedOwedCents: 8_000, expectedSendCents: 3_000, paysNone: false, debtOperationId: "op-2",
     });
+    expect((await post(goodwill)).status).toBe(200);
+    expect(mocks.answerDashboardRefund).toHaveBeenLastCalledWith({
+      operationId: "op-1", stripeRefundId: "re_dash", actingMemberId: "treasurer-1", expectedOwedCents: 8_000, expectedSendCents: 3_000, paysNone: true,
+    });
+  });
+
+  it("says what became of each card refund, with a time only while it is still to come", async () => {
+    const row = { operationId: "op-2", kind: "part", sendCents: 3_000, on: [], reason: null };
+    const later = new Date(Date.now() + 20 * 60_000);
+    mocks.answerDashboardRefund.mockResolvedValueOnce([{ ...row, sendAt: later }, { ...row, operationId: "op-3", sendAt: new Date(Date.now() - 60_000) }]);
+    await expect((await post(answer)).json()).resolves.toEqual({ success: true, rows: [{ ...row, sendAt: later.toISOString() }, { ...row, operationId: "op-3", sendAt: null }] });
   });
 
   it.each([

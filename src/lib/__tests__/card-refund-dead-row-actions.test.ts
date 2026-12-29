@@ -86,11 +86,12 @@ import {
   closeCardRefundNothingLeftOwed,
   DeadCardRefundActionError,
   NOTHING_LEFT_OWED_MARKER,
+  releasedByAnswerAbout,
   tryDeadCardRefundAgain,
 } from "@/lib/card-refund-dead-row-actions";
 import { deadCardRefundOperationWhere, paidAnotherWayRefusal, laterStripeRefundsCovering, supersededCloseFillsItsCharge, tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
-import { cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
-import { APP_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
+import { buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
+import { APP_REFUND_HOLD_REASON, madeOutsideAppSentence } from "@/lib/card-refund-hold-refunds";
 import { isOwnUnstampedCardRefund } from "@/lib/open-card-refund-owed";
 import { rearmedPaymentRecoveryOperationData } from "@/lib/payment-recovery-constants";
 
@@ -244,6 +245,15 @@ describe("Nothing left owed", () => {
         { ...PLAN[0], madeRefundId: "re_later_2" },
       ]);
     });
+    it("MUTATION: each debt of a row raised for a person with the one refund that paid them in one sum (ALP-1203)", async () => {
+      const plan = [{ ...PLAN[0], amountCents: 9_000 }, { ...PLAN[0], amountCents: 6_000 }];
+      const operation = deadOperation({ idempotencyKey: buildCardRefundStillOwedRecoveryKey("rec-1"), allocationPlan: plan });
+      mocks.findOperation.mockResolvedValue(operation);
+      mocks.findPayment.mockResolvedValue(payment([operation], { refundedAmountCents: 15_000, status: "PARTIALLY_REFUNDED", refunds: [LATER_REFUND] }));
+      const { coveredBy } = await nothingLeftOwed();
+      expect(coveredBy).toEqual([{ stripeRefundId: "re_later_1", amountCents: 15_000, madeAt: "2026-06-25T00:00:00.000Z" }]);
+      expect((mocks.claim.mock.calls[0]![0] as { data: { allocationPlan?: unknown } }).data.allocationPlan).toEqual(plan.map((slice) => ({ ...slice, madeRefundId: "re_later_1" })));
+    });
     it("never with a refund that fills another row", async () => {
       const other = deadOperation({ id: "op-2", idempotencyKey: "booking_cancel_refund_recovery_b-2", allocationPlan: [{ ...PLAN[0], madeRefundId: "re_later_2" }] });
       expect(await planWritten([{}], [LATER_REFUND, LATER_REFUND_2], [other])).toEqual([{ ...PLAN[0], madeRefundId: "re_later_1" }]);
@@ -363,7 +373,18 @@ describe("Try the card again (decision 5)", () => {
       data: rearmedPaymentRecoveryOperationData(expect.any(Date) as unknown as Date),
     });
     expect(mocks.claim.mock.calls[0]?.[0]).toMatchObject({ data: { status: "PENDING", attempts: 0, lastError: null, processingStartedAt: null, succeededAt: null } });
-    expect(result).toEqual({ operationId: "op-1", bookingId: "b-1", paymentId: "p-1", owedCents: 15_000 });
+    expect(result).toEqual({ operationId: "op-1", bookingId: "b-1", paymentId: "p-1", owedCents: 15_000, sendAt: new Date() });
+  });
+
+  it("MUTATION: asks for the rest of a refund an answer cut no sooner than 30 minutes after the row last changed (ALP-1203)", async () => {
+    const updatedAt = new Date(Date.now() - 10 * 60_000);
+    const due = new Date(updatedAt.getTime() + 30 * 60_000);
+    const cut = PLAN.map((slice) => ({ ...slice, cutFrom: [{ paymentTransactionId: slice.paymentTransactionId, amountCents: 20_000, stripeKey: ["whole", "20000"].join("_") }] }));
+    mocks.preReadOperation.mockResolvedValue({ paymentId: "p-1", paymentTransactionId: null, allocationPlan: cut });
+    mocks.findOperation.mockResolvedValue(deadOperation({ allocationPlan: cut, updatedAt }));
+    mocks.findPayment.mockResolvedValue(payment([deadOperation({ allocationPlan: cut, updatedAt })]));
+    expect(await tryAgain()).toMatchObject({ sendAt: due });
+    expect(mocks.claim).toHaveBeenCalledWith(expect.objectContaining({ data: rearmedPaymentRecoveryOperationData(due) }));
   });
 
   it("MUTATION: audits it under payment, keeping what the row said before", async () => {
@@ -379,6 +400,17 @@ describe("Try the card again (decision 5)", () => {
       }),
       expect.anything(),
     );
+  });
+
+  // ALP-1203 (`INV-PAY-190`): the Undo of an answer finds what it let go by this entry, tried since or not.
+  it("MUTATION: finds the rows an answer put back by their last such entry, and no other row", async () => {
+    const entry = (entityId: string, ...ids: string[]) => ({ entityId, metadata: ids.length > 0 ? { releasedByStripeRefundIds: ids } : { owedCents: 1 } });
+    const findMany = vi.fn(async () => [entry("op-1", "re_x", "re_y"), entry("op-2", "re_x"), entry("op-3", "re_z"), entry("op-2"), { entityId: "op-4", metadata: null }]);
+    expect(await releasedByAnswerAbout({ auditLog: { findMany } } as never, ["op-1", "op-2", "op-3", "op-4", "op-5"], "re_x")).toEqual(new Set(["op-1"]));
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { action: "booking-payment.card-refund.try-card-again", entityType: "PaymentRecoveryOperation", entityId: { in: ["op-1", "op-2", "op-3", "op-4", "op-5"] } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    }));
   });
 
   it("MUTATION: a closed row is never re-armed - and neither is one already being tried", async () => {
@@ -525,8 +557,9 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
     lastError: "Stripe: card_declined",
     allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 15_000 }] as unknown,
   };
-  const others = (...rows: Array<{ id: string; idempotencyKey: string; status: string }>) => ({
+  const others = (...rows: Array<{ id: string; idempotencyKey: string; status: string; allocationPlan?: unknown }>) => ({
     dashboardRefundAnswers: [],
+    refunds: [],
     recoveryOperations: rows.map((row) => ({ type: "REFUND_BOOKING_MODIFICATION", ...row })),
   });
 
@@ -577,6 +610,25 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
       expect(tryCardAgainRefusal(others(), superseded({ amountCents: 15_000, refundedAmountCents: 4_000 }), owed)).toBeNull();
     });
 
+    it("MUTATION: refused when a refund made on its charge paid another card refund - what the charge has left is not what is owed", () => {
+      const row = { ...superseded({ amountCents: 15_000, refundedAmountCents: 4_000 }), paymentTransactionId: "txn-old" };
+      const refund = { stripeRefundId: "re_x", paymentTransactionId: "txn-old", amountCents: 4_000, status: "succeeded", createdAt: new Date(0), stripeCreatedAt: new Date(0) };
+      const other = { id: "op-e", idempotencyKey: "booking_modification_refund_m2", status: "SUCCEEDED", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_x" }] };
+      const on = (over: Partial<typeof refund>, row2 = other) => ({ ...others(row2), refunds: [{ ...refund, ...over }] }) as never;
+      expect(tryCardAgainRefusal(on({}), row, owed)).toMatch(/holds less than what is still owed on it.*ask a developer/);
+      expect(tryCardAgainRefusal(on({ paymentTransactionId: "txn-1" }), row, owed)).toBeNull();
+      expect(tryCardAgainRefusal(on({ status: "failed" }), row, owed)).toBeNull();
+      expect(tryCardAgainRefusal(on({}, { ...other, allocationPlan: [] }), row, owed)).toBeNull();
+    });
+
+    it("MUTATION: refused when it keeps a plan its charge can no longer cover, and allowed when it can", () => {
+      const rest = (refundedAmountCents: number) => ({ ...superseded({ amountCents: 15_000, refundedAmountCents }), allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 5_000 }] });
+      const left = { ownCents: 5_000, owedCents: 5_000 };
+      expect(tryCardAgainRefusal(others(), rest(10_000), left)).toBeNull();
+      expect(tryCardAgainRefusal(others(), rest(10_001), left)).toMatch(/holds less than what is still owed on it/);
+      expect(tryCardAgainRefusal(others(), rest(15_000), left)).toMatch(/holds less than what is still owed on it/);
+    });
+
     it("MUTATION: refused when its charge holds nothing more, or is not known - and, as Paid another way cannot close it, points to a developer", () => {
       expect(tryCardAgainRefusal(others(), superseded({ amountCents: 15_000, refundedAmountCents: 15_000 }), owed)).toMatch(
         /holds nothing more to refund.*ask a developer/,
@@ -601,22 +653,22 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
         allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 2_000 }],
       };
       const stillOwed = { ownCents: 15_000, owedCents: 15_000, unsentTransactionIds: ["txn-1"], unsent: [{ paymentTransactionId: "txn-1", amountCents: 15_000 }] };
-      const refusal = paidAnotherWayRefusal({ dashboardRefundAnswers: [], recoveryOperations: [unpaid] } as never, row as never, stillOwed, [
+      const refusal = paidAnotherWayRefusal({ dashboardRefundAnswers: [], refunds: [], recoveryOperations: [unpaid] } as never, row as never, stillOwed, [
         { id: "txn-1", amountCents: 15_000, refundedAmountCents: 0 },
       ]);
       expect(refusal).toMatch(/has not gone back to the card/);
-      const hint = tryCardAgainRefusal({ recoveryOperations: [unpaid] }, row, owed, refusal);
+      const hint = tryCardAgainRefusal({ refunds: [], recoveryOperations: [unpaid] }, row, owed, refusal);
       expect(hint).toMatch(/Paid another way cannot close it either/);
       expect(hint).not.toMatch(/Settle it with|ask a developer/);
       // Once that refund has gone back to the card, a charge that no longer holds exactly what the row owes still asks a developer.
       const paid = { ...unpaid, status: "SUCCEEDED", lastError: null };
       const part = superseded({ amountCents: 15_000, refundedAmountCents: 4_000 });
       expect(
-        paidAnotherWayRefusal({ dashboardRefundAnswers: [], recoveryOperations: [paid] } as never, { ...part, paymentTransactionId: "txn-1", paymentIntentId: "pi_old" } as never, stillOwed, [
+        paidAnotherWayRefusal({ dashboardRefundAnswers: [], refunds: [], recoveryOperations: [paid] } as never, { ...part, paymentTransactionId: "txn-1", paymentIntentId: "pi_old" } as never, stillOwed, [
           { id: "txn-1", amountCents: 15_000, refundedAmountCents: 4_000 },
         ]),
       ).toBeNull();
-      expect(tryCardAgainRefusal({ recoveryOperations: [paid] }, part, owed)).toMatch(/ask a developer/);
+      expect(tryCardAgainRefusal({ refunds: [], recoveryOperations: [paid] }, part, owed)).toMatch(/ask a developer/);
     });
 
     it("MUTATION (review R2): another payment's charge is never the row's - for its size or for Paid another way", () => {
@@ -720,7 +772,7 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
   const charge = { id: "txn-1", amountCents: 15_000, refundedAmountCents: 15_000 };
   const later = (overrides = {}) => deadOperation({ id: "later", idempotencyKey: "card_refund_failed_later_re_x", lastError: null, ...overrides });
   const refuse = (operation = own, siblings = [later()], charges = [charge]) =>
-    paidAnotherWayRefusal({ dashboardRefundAnswers: [], recoveryOperations: siblings } as never, operation as never, owed, charges);
+    paidAnotherWayRefusal({ dashboardRefundAnswers: [], recoveryOperations: siblings, refunds: [] } as never, operation as never, owed, charges);
 
   it.each(["PENDING", "FAILED", "SUCCEEDED"])("refuses a given-up row beside a %s failed-later sibling, even after card success", (status) => {
     expect(refuse(own, [later({ status })])).toMatch(/may be the same money/);
@@ -728,6 +780,65 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
   it("allows an ordinary row alone, and never lifts its refusal after a sibling's bank close", () => {
     expect(refuse(own, [])).toBeNull();
     expect(refuse(own, [later({ status: "SUCCEEDED", lastError: "Closed as paid another way (#3372)." })])).not.toBeNull();
+  });
+  // ALP-1203: re_hand was made by hand and answered; re_own, which the app made, holds the row as well.
+  it("MUTATION: beside a recorded answer, says to undo it only where no question is left that could finish it", () => {
+    const refused = (ids: string[], byHand: string[], answers: object[]) => paidAnotherWayRefusal(
+      { dashboardRefundAnswers: answers, recoveryOperations: [], refunds: [] } as never,
+      { ...own, lastError: `Stripe refunds to check: ${ids.join(", ")}. ${APP_REFUND_HOLD_REASON}${madeOutsideAppSentence(byHand)}` } as never, owed, [charge]);
+    const answered = { stripeRefundId: "re_hand", answered: true, source: "officer", paymentRecoveryOperationId: own.id, sliceIndex: null };
+    expect(refused(["re_hand", "re_own"], ["re_hand"], [answered])).toMatch(/no answer can finish it\. Undo the recorded answer/);
+    expect(refused(["re_hand", "re_two", "re_own"], ["re_hand", "re_two"], [answered])).toMatch(/Finish answering/);
+    expect(refused(["re_hand", "re_own"], ["re_hand"], [answered, { ...answered, stripeRefundId: "re_two", answered: false, paymentRecoveryOperationId: null }])).toMatch(/Finish answering/);
+    expect(refused(["re_hand"], ["re_hand"], [answered])).toBeNull(); // nothing to answer or undo, and no answer read here pays it
+    expect(refused(["re_hand", "re_own"], ["re_hand"], [])).toBeNull();
+  });
+  // ALP-1203: re_hand is matched to `named` and comes to more than it needs; `own` is another card refund it can fall on.
+  describe("a refund matched to another card refund, with cents to spare", () => {
+    const answered = { stripeRefundId: "re_hand", answered: true, source: "officer", paymentRecoveryOperationId: "named", sliceIndex: null };
+    const asks = (ids: string[], byHand = ids) => `Stripe refunds to check: ${ids.join(", ")}. ${APP_REFUND_HOLD_REASON}${madeOutsideAppSentence(byHand)}`;
+    const named = (over = {}) => deadOperation({ id: "named", idempotencyKey: "card_refund_named", amountCents: 8_000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 }], lastError: asks(["re_hand", "re_two"]), ...over });
+    const refused = (operation: object, siblings: object[], { cents = 10_000, status = "succeeded", answers = [answered] as object[], failed = [] as string[], paidByAnAnswer = true } = {}) => paidAnotherWayRefusal(
+      { dashboardRefundAnswers: answers, recoveryOperations: [operation, ...siblings], refunds: [["re_hand", status], ...failed.map((id) => [id, "failed"])].map(([stripeRefundId, is]) => ({ stripeRefundId, paymentTransactionId: "txn-1", amountCents: cents, status: is, createdAt: new Date(), stripeCreatedAt: new Date() })) } as never,
+      operation as never, owed, [charge], { cents: 2_000, refundIds: [], paidByAnAnswer });
+    const waiting = { ...own, lastError: asks(["re_hand", "re_two"]) };
+
+    it("MUTATION: refuses a bank payment while a question is open, and only for what is over", () => {
+      expect(refused(waiting, [named()])).toMatch(/came to more than that one, and what is left may pay part of this debt\. Finish answering/);
+      expect(refused(waiting, [named({ status: "SUCCEEDED" })], { cents: 500 })).toMatch(/Finish answering/); // it needs nothing any more
+      expect(refused(waiting, [named()], { cents: 8_000 })).toBeNull();
+      expect(refused(waiting, [named()], { status: "failed" })).toBeNull();
+      expect(refused(own, [named()])).toBeNull(); // held on nothing: no answer is wanted, and the list says how much may be paid
+      expect(refused({ ...own, status: "SUCCEEDED" }, [named()])).toBeNull();
+    });
+    it("MUTATION: every question answered, and still held: says to settle it by the answer given, and refuses nothing where no answer pays it", () => {
+      const both = [answered, { ...answered, stripeRefundId: "re_two", paymentRecoveryOperationId: null }];
+      const settle = /came to more than that one.*Use Record the Stripe refund on it, then Settle it by that answer\.$/;
+      expect(refused(waiting, [named()], { answers: both })).toMatch(settle);
+      expect(refused(waiting, [named()], { answers: both, paidByAnAnswer: false })).toBeNull();
+      expect(refused(waiting, [named()], { answers: both, cents: 8_000 })).toBeNull();
+      expect(refused({ ...own, lastError: asks(["re_two"]) }, [named()], { answers: [answered, both[1]!] })).toMatch(settle); // recorded after its hold was worded
+    });
+    it("MUTATION: a refund that has failed is no question left to answer, and holds nothing", () => {
+      const settle = /then Settle it by that answer/;
+      expect(refused(waiting, [named()], { failed: ["re_two"] })).toMatch(settle);
+      expect(refused(waiting, [named()], { failed: ["re_two"], answers: [answered, { ...answered, stripeRefundId: "re_two", answered: false, paymentRecoveryOperationId: null }] })).toMatch(settle);
+      const beside = { ...own, lastError: asks(["re_hand", "re_own"], ["re_hand"]) };
+      expect(refused(beside, [named({ lastError: beside.lastError })], { failed: ["re_own"] })).toMatch(settle);
+      // One that failed after it was matched to this row pays nothing of it.
+      expect(refused(waiting, [], { status: "failed", failed: ["re_two"], answers: [{ ...answered, paymentRecoveryOperationId: own.id }] })).toBeNull();
+    });
+    it("MUTATION: held on a refund of the app's own: says to undo a match that waits, never one the app has acted on", () => {
+      const stuck = { ...own, lastError: asks(["re_hand", "re_own"], ["re_hand"]) };
+      expect(refused(stuck, [named({ lastError: stuck.lastError })])).toMatch(/no answer can finish it\. Undo the recorded answer/);
+      expect(refused(stuck, [named({ status: "SUCCEEDED", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_hand" }] })])).toBeNull();
+    });
+    it("MUTATION: refuses one raised for a person while a card refund beside it still waits", () => {
+      const raised = deadOperation({ id: "raised", idempotencyKey: "card_refund_still_owed_rec-1", lastError: null });
+      expect(refused(raised, [named()])).toMatch(/Finish answering/);
+      expect(refused(raised, [named()], { failed: ["re_two"] })).toMatch(/on the card refund still on hold here, then Settle it by that answer/);
+      expect(refused(raised, [named({ lastError: null })])).toBeNull();
+    });
   });
   it("allows a failed-later row alone, or beside a superseded bank close", () => {
     expect(refuse(later(), [])).toBeNull();

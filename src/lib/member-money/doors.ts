@@ -53,7 +53,7 @@ export { postCardRefundCash } from "./internal/refund-cash";
 export { postPaidAnotherWayClose, type PaidAnotherWayJournalClose, type PaidAnotherWayRest } from "./internal/refund-closes";
 // #5268 review: a dead card refund row's debt lowered with the row by the developer's repair (`INV-PAY-169`).
 export { planDeadCardRefundDebtLowering, type CardRefundRepairDebtLowering } from "./internal/card-refund-repair-debt";
-export { cardRefundObligationOfRecoveryKey, resolveCardRefundObligation, type CardRefundRecoveryRow } from "./internal/refund-obligation-map";
+export { cardRefundObligationOfRecoveryKey, resolveCardRefundObligation, resolveCardRefundSliceObligations, type CardRefundRecoveryRow } from "./internal/refund-obligation-map";
 export { MemberMoneyReservationRefused } from "./internal/store";
 
 // #4525 (M13): the primary booking invoice's export manifest, planned beside the sender's lines and recorded after its link.

@@ -4,6 +4,7 @@ import { PaymentRecoveryOperationStatus, PaymentRecoveryOperationType, type Pris
 
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
+import { onOwnKeys } from "@/lib/refund-slice-retry-key";
 
 /**
  * THE ONE SHAPE OF A STILL-OWED ROW (`card-refund-still-owed-keys.ts`): a part "Paid another way" close's rest
@@ -33,7 +34,7 @@ export async function createStillOwedCardRefundRow(tx: Pick<Prisma.TransactionCl
       amountCents: input.amountCents,
       idempotencyKey: input.idempotencyKey,
       stripeKeyPrefix: input.idempotencyKey,
-      ...(input.slices.length > 0 ? { allocationPlan: input.slices as unknown as Prisma.InputJsonValue } : {}),
+      ...(input.slices.length > 0 ? { allocationPlan: onOwnKeys(input.slices) as unknown as Prisma.InputJsonValue } : {}),
       lastError: input.lastError,
       createdAt: input.raisedAt,
     },

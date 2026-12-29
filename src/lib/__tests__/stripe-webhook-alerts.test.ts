@@ -313,6 +313,8 @@ vi.mock("@/lib/prisma", () => ({
       findMany: (...args: unknown[]) => mockBookingEventFindMany(...args),
     },
     paymentRecoveryOperation: {
+      // ALP-1203: these note-routing fixtures have no part-repaid plan for the late-whole warning to inspect.
+      findMany: async () => [],
       findUnique: (...args: unknown[]) =>
         mockPaymentRecoveryOperationFindUnique(...args),
       findFirst: (...args: unknown[]) =>

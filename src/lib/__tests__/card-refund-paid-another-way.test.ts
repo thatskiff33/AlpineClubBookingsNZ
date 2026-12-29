@@ -66,12 +66,12 @@ vi.mock("@/lib/xero-card-refund-reversal-outbox", async (importOriginal) => ({
 // call, its order and what it is told.
 const journalDoors = vi.hoisted(() => ({
   postPaidAnotherWayClose: vi.fn<(...args: unknown[]) => Promise<number>>(async () => 0),
-  resolveCardRefundObligation: vi.fn(async () => ({ scope: "cancellation", id: "b-1" })),
+  resolveCardRefundSliceObligations: vi.fn(async () => [{ scope: "cancellation", id: "b-1" }]),
 }));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   recoveryRowSlices: ((await importOriginal()) as typeof import("@/lib/member-money/doors")).recoveryRowSlices,
   resolveBookingMoneyPostingContext: async () => ({ journal: "context" }),
-  resolveCardRefundObligation: journalDoors.resolveCardRefundObligation,
+  resolveCardRefundSliceObligations: journalDoors.resolveCardRefundSliceObligations,
   postPaidAnotherWayClose: (...args: unknown[]) => {
     calls.push("journal");
     return journalDoors.postPaidAnotherWayClose(...args);
@@ -419,6 +419,23 @@ describe("closing a dead card refund as paid another way", () => {
 
     expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledTimes(2);
     expect(mocks.applyLocalRefundAllocation).toHaveBeenLastCalledWith(expect.objectContaining({ amountCents: 10_000, heldBackByTransaction: superseded }));
+  });
+
+  it("MUTATION ALP-1203: the claim names the refund counted on a slice no refund is marked on, and leaves the rest of the plan as it was", async () => {
+    const made = { paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_made" };
+    const [asked, bank] = [5_000, 6_000].map((amountCents) => ({ paymentTransactionId: "txn-1", amountCents }));
+    const row = deadOperation({ allocationPlan: [made, asked, bank] });
+    // Another row's second slice took a refund too, which is none of this row's.
+    const other = deadOperation({ id: "op-other", idempotencyKey: "booking_modification_refund_recovery_other", allocationPlan: [1_000, 3_000].map((amountCents) => ({ paymentTransactionId: "txn-9", amountCents })) });
+    const refund = (stripeRefundId: string, amountCents: number, charge = "txn-1") => ({ stripeRefundId, paymentTransactionId: charge, amountCents, status: "succeeded", createdAt: new Date("2026-06-20T01:00:00.000Z") });
+    const closesOn = async (refunds: object[], amountCents: number) => {
+      mocks.findOperation.mockResolvedValue(row);
+      mocks.findPayment.mockResolvedValue(payment(row, { recoveryOperations: [row, other], refunds: [...refunds, refund("re_other", 3_000, "txn-9")], amountCents: 40_000, refundedAmountCents: 18_000 - amountCents, status: "PARTIALLY_REFUNDED" }));
+      await close(amountCents, "Bank transfer", "full", amountCents);
+      return (mocks.claim.mock.lastCall as unknown as [{ data: { allocationPlan?: unknown } }])[0].data.allocationPlan;
+    };
+    expect(await closesOn([refund("re_made", 4_000), refund("re_asked", 5_000)], 6_000)).toEqual([made, { ...asked, countedAtClose: "re_asked" }, bank]);
+    expect(await closesOn([refund("re_made", 4_000)], 11_000)).toBeUndefined();
   });
 
   it("M7: prefers only the charges it still had to refund, not a slice Stripe already sent", async () => {
@@ -773,7 +790,7 @@ describe("closing a dead card refund as paid another way", () => {
     it("MUTATION: the journal is told the bank cash, the exact choice, the row's keys and its charges, after the record and its line", async () => {
       await close(10_000, "Bank transfer", "partial", 15_000, "club-keeps");
       expect(journalDoors.postPaidAnotherWayClose).toHaveBeenCalledWith(expect.anything(), { journal: "context" }, expect.objectContaining({
-        bookingId: "b-1", obligation: { scope: "cancellation", id: "b-1" }, recordId: "task-1", amountCents: 10_000, restCents: 5_000, rest: "club-keeps",
+        bookingId: "b-1", debts: [{ obligation: { scope: "cancellation", id: "b-1" }, amountCents: 10_000, restCents: 5_000 }], recordId: "task-1", amountCents: 10_000, restCents: 5_000, rest: "club-keeps",
         attemptKeys: ["booking_cancel_refund_recovery_b-1", "booking_cancel_refund_b-1_txn-1_15000"], transactionIds: ["txn-1"], actorMemberId: "treasurer-1",
       }));
       expect(calls.indexOf("journal")).toBeGreaterThan(calls.indexOf("ledger-line"));

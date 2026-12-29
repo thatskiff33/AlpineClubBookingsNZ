@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   listBankRefundVoidsToAnswerRows: vi.fn(),
   listCardRefundVoidsToAnswer: vi.fn(),
   listDashboardRefundMatches: vi.fn(),
+  listAnsweredRefundsWaiting: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: async () => ({ user: { id: "officer-1" } }) }));
@@ -42,6 +43,10 @@ vi.mock("@/lib/card-refund-paid-twice", () => ({
 // #5535: the dashboard refunds the app matched by itself, under the same gate.
 vi.mock("@/lib/dashboard-refund-matches", () => ({
   listDashboardRefundMatches: mocks.listDashboardRefundMatches,
+}));
+// ALP-1203: the card refunds an answer put back in the queue, under the same gate.
+vi.mock("@/lib/card-refund-answers-waiting", () => ({
+  listAnsweredRefundsWaiting: mocks.listAnsweredRefundsWaiting,
 }));
 vi.mock("@/lib/club-time/server", async () => {
   const { bindClubTime, requireClubTimeZone } = await import("@/lib/club-time");
@@ -95,6 +100,7 @@ beforeEach(() => {
   mocks.listBankRefundVoidsToAnswerRows.mockResolvedValue([]);
   mocks.listCardRefundVoidsToAnswer.mockResolvedValue([]);
   mocks.listDashboardRefundMatches.mockResolvedValue([]);
+  mocks.listAnsweredRefundsWaiting.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -121,6 +127,20 @@ describe("who sees the card refunds Stripe gave up on", () => {
     expect(mocks.listDeadCardRefunds).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Card refunds Stripe gave up on")).toBeInTheDocument();
     expect(screen.getByText(/\$150\.00 still owed/)).toBeInTheDocument();
+  });
+
+  it("MUTATION: ALP-1203: only a Finance viewer sees a card refund an answer put back in the queue, with no dead one beside it", async () => {
+    mocks.listDeadCardRefunds.mockResolvedValue([]);
+    mocks.listAnsweredRefundsWaiting.mockResolvedValue([
+      { operationId: "op-9", bookingId: "b-9", bookingReference: "BK-0009", sendCents: 3_000, sendAt: null, answers: [{ answerId: "ans-9", stripeRefundId: "re_nine", amountCents: 5_000 }] },
+    ]);
+    mocks.areas = ["support"];
+    render(await AdminStuckStatesPage());
+    expect(mocks.listAnsweredRefundsWaiting).not.toHaveBeenCalled();
+    cleanup();
+    mocks.areas = ["support", "finance"];
+    render(await AdminStuckStatesPage());
+    expect(screen.getByRole("list", { name: "Waiting to be sent after an answer" })).toHaveTextContent("Booking BK-0009The app will send $30.00 to the card at its next run.");
   });
 
   it("#3924 round 9: a Finance viewer with nothing on either list sees neither card", async () => {

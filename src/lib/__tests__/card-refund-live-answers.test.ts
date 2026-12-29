@@ -25,6 +25,7 @@ const answer = (over: Partial<CardRefundLiveAnswerRow>): CardRefundLiveAnswerRow
   answered: false,
   source: "undo",
   paymentRecoveryOperationId: null,
+  sliceIndex: null,
   ...over,
 });
 
@@ -81,7 +82,8 @@ it("names only the refunds an officer has said paid nothing here", () => {
       answer({ stripeRefundId: "undone" }),
       answer({ stripeRefundId: "none", answered: true, source: "officer" }),
       answer({ stripeRefundId: "asked", source: "automatic" }),
-      answer({ stripeRefundId: "matched", answered: true, source: "automatic", paymentRecoveryOperationId: "op-debt" }),
+      answer({ stripeRefundId: "matched", answered: true, source: "automatic", paymentRecoveryOperationId: "op-debt", sliceIndex: 0 }),
+      answer({ stripeRefundId: "named", answered: true, source: "officer", paymentRecoveryOperationId: "op-debt" }),
     ]),
-  ]).toEqual(["undone", "none"]);
+  ]).toEqual(["undone", "none", "named"]);
 });

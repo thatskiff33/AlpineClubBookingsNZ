@@ -400,7 +400,7 @@ async function expectAgreed(bookingId: string) {
       amountCents: 10_000, raisedAmountCents: owed, occurrenceKey: `card-refund-paid-another-way:${id}-row`, completedAt: new Date(), completedByMemberId: names.officerId } });
     await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-      await doors.postPaidAnotherWayClose(tx, JOURNAL, { bookingId: id, obligation: { scope: "cancellation", id }, recordId: record.id, amountCents: 10_000,
+      await doors.postPaidAnotherWayClose(tx, JOURNAL, { bookingId: id, debts: [{ obligation: { scope: "cancellation", id }, amountCents: 10_000, restCents: owed - 10_000 }], recordId: record.id, amountCents: 10_000,
         restCents: owed - 10_000, rest: "club-keeps", attemptKeys: [], transactionIds: [], closedAt: new Date(), actorMemberId: names.officerId });
     });
     expect(await prisma.memberMoneyEvent.count({ where: { eventKey: moneyKeys.refundCloseOut(record.id) } })).toBe(1);

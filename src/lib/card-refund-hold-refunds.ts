@@ -6,8 +6,11 @@
  * States alike, not left to take another one for it. Pure.
  */
 
+/** How that sentence starts, for one refund and for several. */
+const TO_CHECK = { one: "Stripe refund to check: ", several: "Stripe refunds to check: " } as const;
+
 export function refundsToCheckSentence(stripeRefundIds: readonly string[]): string {
-  return `Stripe ${stripeRefundIds.length === 1 ? "refund" : "refunds"} to check: ${stripeRefundIds.join(", ")}.`;
+  return `${stripeRefundIds.length === 1 ? TO_CHECK.one : TO_CHECK.several}${stripeRefundIds.join(", ")}.`;
 }
 
 /** #5535: what only the hold for the app's own refund says; its message carries it, and `heldOnAppRefund` reads it back. */
@@ -23,8 +26,27 @@ export const COUNT_EVERYTHING_BEFORE_PAYING =
   "The app sent nothing and stopped automatic retries. Check the Stripe refunds named here and the booking before paying anything else. Count everything the member has had back, in Stripe and by bank transfer, including a transfer made for another refund on Stuck States. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund.";
 
 /** #5535: which of the refunds a hold names the app did not make; nothing where it made them all. */
+const MADE_OUTSIDE_APP = " Made outside the app, not by it: ";
 export const madeOutsideAppSentence = (stripeRefundIds: readonly string[]): string =>
-  stripeRefundIds.length === 0 ? "" : ` Made outside the app, not by it: ${stripeRefundIds.join(", ")}. If that could have paid more than one debt, record which one it paid on Stuck States.`;
+  stripeRefundIds.length === 0 ? "" : `${MADE_OUTSIDE_APP}${stripeRefundIds.join(", ")}. If that could have paid more than one debt, record which one it paid on Stuck States.`;
+
+/** The refunds listed straight after these words, up to the full stop. */
+function idsListedAfter(words: string, text: string): string[] {
+  const at = text.indexOf(words);
+  const named = at < 0 ? null : /^([\w-]+(?:, [\w-]+)*)\./.exec(text.slice(at + words.length));
+  return named ? named[1]!.split(", ") : [];
+}
+
+/** The same, only where the text begins with those words. */
+const idsListedFirst = (words: string, text: string | null): string[] => (text?.startsWith(words) ? idsListedAfter(words, text) : []);
+
+/** Of the refunds a held row names, the ones an officer can say what they were for: a hold for the app's own refund, or for a payment's debts taken together, says which it did not make. */
+export function handMadeRefundsToCheckIn(lastError: string | null): string[] {
+  const named = refundsToCheckIn(lastError);
+  if (!heldOnAppRefund(lastError) && !heldOnRefundsBeyondDebts(lastError)) return named;
+  const outside = idsListedAfter(MADE_OUTSIDE_APP, lastError!);
+  return named.filter((id) => outside.includes(id));
+}
 
 /** #5535: what an officer does with a held row Stuck States cannot close as paid another way (`paidAnotherWayRefusal`). */
 export const HELD_ROW_NO_BANK_CLOSE_ADVICE =
@@ -80,15 +102,39 @@ export function saysWaitingWillNotHelp(lastError: string | null): boolean {
 
 /**
  * What `lastError` says once an officer closes a held row: the refunds it was held on, then how it was closed. What the officer
- * did not pay of it, those refunds paid, so they hold no later debt (`refundsBeyondDebtsOn`).
+ * did not pay of it, those refunds paid, so they hold no later debt (`refundsBeyondDebtsOn`). `alsoPaidBy`: others that paid
+ * some of it, though it was not held on them (`refundsBesideBankClose`).
  */
-export function closedAfterHold(lastError: string | null, closedMarker: string): string {
-  const named = refundsToCheckIn(lastError);
+export function closedAfterHold(lastError: string | null, closedMarker: string, alsoPaidBy: readonly string[] = []): string {
+  const named = [...new Set([...refundsToCheckIn(lastError), ...alsoPaidBy])];
   return named.length === 0 ? closedMarker : `${refundsToCheckSentence(named)} ${closedMarker}`;
+}
+
+/** How it was closed, without those refunds: what `closedAfterHold` was given. */
+export function closedMarkerOf(lastError: string | null): string | null {
+  const named = refundsToCheckIn(lastError);
+  return named.length === 0 ? lastError : lastError!.slice(refundsToCheckSentence(named).length + 1);
+}
+
+/** A held row's words, naming this refund too: its answer was undone, so the row waits for it again (`INV-PAY-190`). */
+export function alsoHeldOn(lastError: string | null, stripeRefundId: string): string {
+  const named = refundsToCheckIn(lastError);
+  if (named.includes(stripeRefundId)) return lastError!;
+  return `${refundsToCheckSentence([...named, stripeRefundId])} ${closedMarkerOf(lastError) ?? ""}`.trimEnd();
+}
+
+/** How the words of a card refund an answer put back in the queue begin, for the list of those still waiting to be sent. */
+export const RELEASED_BY_ANSWERS = "Released by an officer's answer about Stripe: ";
+
+/** What a card refund an officer's answers put back in the queue says until the runner takes it (`INV-PAY-190`): which refunds they were about, for that list. An Undo reads the audit entry instead, which outlives a try (`releasedByAnswerAbout`). */
+export const releasedByAnswersAbout = (stripeRefundIds: readonly string[]): string => `${RELEASED_BY_ANSWERS}${stripeRefundIds.join(", ")}.`;
+
+/** Those refunds, or none where no answer released it. */
+export function releasedByAnswersIn(lastError: string | null): string[] {
+  return idsListedFirst(RELEASED_BY_ANSWERS, lastError);
 }
 
 /** The refunds a held row's last failure names, and so it still does once closed (`closedAfterHold`); none when it failed any other way, or an older release held it. */
 export function refundsToCheckIn(lastError: string | null): string[] {
-  const named = /^Stripe refunds? to check: ([\w-]+(?:, [\w-]+)*)\./.exec(lastError ?? "");
-  return named ? named[1]!.split(", ") : [];
+  return [...idsListedFirst(TO_CHECK.one, lastError), ...idsListedFirst(TO_CHECK.several, lastError)];
 }

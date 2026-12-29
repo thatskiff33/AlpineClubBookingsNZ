@@ -1385,7 +1385,11 @@ automatic answer, an officer's and an Undo each call the cash writer
 (`followDashboardAnswersInJournal`) in their own transaction, and any later run
 of it on the payment catches up one that missed. A live answer naming a debt
 reserves the marked slice as its sender would and answers the R12 through that
-reservation. Undo reverses the answer and its funding once; the R12 stands,
+reservation. Where an officer said the refund repaid part of a card refund, or more
+than one, that is so of each slice it marks, on any of the payment's rows, for the
+cents marked there (ALP-1203, `INV-PAY-190`): one answer journal, with a debit and an
+application a slice, and what it paid no slice with stays unapplied. The rest of the
+card refund is reserved and answered by the app's own send. Undo reverses the answer and its funding once; the R12 stands,
 unapplied again. An Undo after the debt's row closed does the same, and the debt
 it leaves open is then paid through the row that owes it again
 (`card_refund_still_owed_answer-<answer>`), which resolves to the first row's R05. A new answer posts under the answer's next key

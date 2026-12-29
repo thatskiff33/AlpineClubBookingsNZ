@@ -5,7 +5,7 @@ import { tryAcquireGlobalLock } from "@/lib/global-lock-held";
 import { groupCancelInProgress } from "@/lib/group-cancel-in-progress";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, type openRowsOwingMore, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
-import { cardRefundFailedLaterRefundId, cardRefundStillOwedSource } from "@/lib/payment-recovery-keys";
+import { isRowRaisedForAPerson } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
@@ -64,7 +64,7 @@ export async function moneySizedSince(
     for (const id of madeRefundIdsOfPlan(plan)) named.add(id);
     for (const slice of plan ?? []) for (const id of slice.ownRefundIds ?? []) named.add(id);
     // A row raised for a failure, or that carries a debt on, sized nothing: it is an older debt.
-    const olderDebt = cardRefundFailedLaterRefundId(row.idempotencyKey) !== null || cardRefundStillOwedSource(row.idempotencyKey) !== null;
+    const olderDebt = isRowRaisedForAPerson(row.idempotencyKey);
     if (!olderDebt && row.createdAt >= since) return true;
     const open = isOpenCardRefundOperationStatus(row.status);
     const closedSince = !open && (row.succeededAt === null || row.succeededAt >= since);

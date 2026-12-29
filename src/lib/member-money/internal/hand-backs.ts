@@ -343,7 +343,7 @@ export async function postHandBackCloseOut(tx: Db, context: BookingJournalContex
     const found = await receiptOfTransaction(tx, id);
     return found && ownedBy(tip, lineDebtor(found.line)) ? [found] : [];
   }))).flat();
-  return (await postCloseOut(tx, context, { booking, rootKey: live, tip, receipts, recordId: input.taskId, restCents: input.amountCents, eventKey,
+  return (await postCloseOut(tx, context, { booking, debts: [{ rootKey: live, tip, restCents: input.amountCents }], receipts, recordId: input.taskId, eventKey,
     actorMemberId: input.actorMemberId, reason })) > 0 ? "posted" : "nothing";
 }
 

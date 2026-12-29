@@ -283,7 +283,7 @@ async function cancelledPaidBooking() {
     await reserve(id, row, { scope: "cancellation", id }, key, 8_000);
     const posted = await db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-      return postPaidAnotherWayClose(tx, context, { bookingId: id, obligation: { scope: "cancellation", id }, recordId: `${id}-close`, amountCents: 5_000,
+      return postPaidAnotherWayClose(tx, context, { bookingId: id, debts: [{ obligation: { scope: "cancellation", id }, amountCents: 5_000, restCents: 3_000 }], recordId: `${id}-close`, amountCents: 5_000,
         restCents: 3_000, rest: "club-keeps", attemptKeys: [key], transactionIds: [row.id], closedAt: new Date(context.effectiveAt), actorMemberId: names.officerId });
     });
     expect(posted).toBeGreaterThan(0);
@@ -301,7 +301,7 @@ async function cancelledPaidBooking() {
     await reserve(id, row, { scope: "cancellation", id }, key, 8_000);
     const close = (recordId: string, amountCents: number, restCents: number, rest: "still-owed" | null) => db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-      return postPaidAnotherWayClose(tx, context, { bookingId: id, obligation: { scope: "cancellation", id }, recordId, amountCents, restCents, rest,
+      return postPaidAnotherWayClose(tx, context, { bookingId: id, debts: [{ obligation: { scope: "cancellation", id }, amountCents, restCents }], recordId, amountCents, restCents, rest,
         attemptKeys: [key], transactionIds: [row.id], closedAt: new Date(context.effectiveAt), actorMemberId: names.officerId });
     });
     await close(`${id}-part`, 5_000, 3_000, "still-owed");
@@ -317,7 +317,7 @@ async function cancelledPaidBooking() {
     await reserve(id, row, { scope: "cancellation", id }, key, 8_000);
     await db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-      await postPaidAnotherWayClose(tx, context, { bookingId: id, obligation: { scope: "cancellation", id }, recordId: `${id}-paw`, amountCents: 8_000,
+      await postPaidAnotherWayClose(tx, context, { bookingId: id, debts: [{ obligation: { scope: "cancellation", id }, amountCents: 8_000, restCents: 0 }], recordId: `${id}-paw`, amountCents: 8_000,
         restCents: 0, rest: null, attemptKeys: [key], transactionIds: [row.id], closedAt: new Date(context.effectiveAt), actorMemberId: names.officerId });
     });
     await refund(id, row, "re_m4c_paid_twice", 8_000, { evidence: key });
@@ -359,7 +359,7 @@ async function cancelledPaidBooking() {
     const { id, row } = await cancelledPaidBooking();
     const close = (recordId: string, amountCents: number, restCents: number) => db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-      return postPaidAnotherWayClose(tx, context, { bookingId: id, obligation: { scope: "cancellation", id }, recordId, amountCents, restCents, rest: "club-keeps",
+      return postPaidAnotherWayClose(tx, context, { bookingId: id, debts: [{ obligation: { scope: "cancellation", id }, amountCents, restCents }], recordId, amountCents, restCents, rest: "club-keeps",
         attemptKeys: [], transactionIds: [row.id], closedAt: new Date(context.effectiveAt), actorMemberId: names.officerId });
     });
     await close(`${id}-first`, 3_000, 1_000);
@@ -374,7 +374,7 @@ async function cancelledPaidBooking() {
     const { id } = await cancelledPaidBooking();
     const posted = await db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-      return postPaidAnotherWayClose(tx, context, { bookingId: id, obligation: { scope: "modification", id: `${id}-before-m4c` }, recordId: `${id}-old-row`, amountCents: 2_500,
+      return postPaidAnotherWayClose(tx, context, { bookingId: id, debts: [{ obligation: { scope: "modification", id: `${id}-before-m4c` }, amountCents: 2_500, restCents: 0 }], recordId: `${id}-old-row`, amountCents: 2_500,
         restCents: 0, rest: null, attemptKeys: [], transactionIds: [], closedAt: new Date(context.effectiveAt), actorMemberId: names.officerId });
     });
     expect(posted).toBe(1);

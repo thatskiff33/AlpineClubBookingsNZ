@@ -20,6 +20,43 @@ export interface RefundAllocationSlice {
   owedSince?: string;
   /** #5535: on that row, refunds of ours that paid its debt before it moved, each first recorded while another refund stood here (`markOwnRefundsOnMovedDebts`): one pays the debt if that refund fails or its match is undone. */
   ownRefundIds?: string[];
+  /**
+   * ALP-1203 (INV-PAY-190): an officer said a hand-made Stripe refund paid part of this debt, or paid it on another charge, so
+   * this is one piece of the slice that owed it. Every request the app could have made for that slice before, oldest first: the
+   * first is the whole debt, which an Undo puts back, and a refund found under any of them holds the row.
+   */
+  cutFrom?: FormerRefundRequest[];
+  /**
+   * ALP-1203 (INV-PAY-190): on the rest a part close left owed of a row that owed several debts, which of that row's debts this is
+   * (`raisedDebtKey`), so a refund that pays the rest is told as paying the debt it paid. On the row of a refund that failed later, which
+   * debt of a row a bank payment had closed that refund was paying, where no mark there says so.
+   */
+  carriedDebt?: string;
+  /**
+   * ALP-1203 (INV-PAY-190): on a row a bank payment closed (`planAtBankClose`), the refund the owed figure then counted on this slice
+   * by its amount, unmarked. So the bank did not pay this slice, whatever is said of that refund later or becomes of it.
+   */
+  countedAtClose?: string;
+}
+
+/** One request a slice stood for before it was cut: the refund it would have asked for, and its Stripe key. */
+export interface FormerRefundRequest {
+  paymentTransactionId: string;
+  amountCents: number;
+  stripeKey: string;
+}
+
+/** `INV-SSOT`: a slice the row still has to send: no refund made it, and its debt has not moved to another row. */
+export const isUnmadeSlice = (slice: Pick<RefundAllocationSlice, "madeRefundId" | "owedAgain">): boolean => !slice.madeRefundId && !slice.owedAgain;
+
+function isFormerRefundRequest(value: unknown): value is FormerRefundRequest {
+  if (!value || typeof value !== "object") return false;
+  const { paymentTransactionId, amountCents, stripeKey } = value as Record<string, unknown>;
+  return (
+    typeof paymentTransactionId === "string" && paymentTransactionId.length > 0 &&
+    typeof amountCents === "number" && Number.isInteger(amountCents) && amountCents > 0 &&
+    typeof stripeKey === "string" && stripeKey.length > 0
+  );
 }
 
 /**
@@ -35,7 +72,7 @@ export function parseRefundAllocationPlan(
   const slices: RefundAllocationSlice[] = [];
   for (const entry of value) {
     if (!entry || typeof entry !== "object") return null;
-    const { paymentTransactionId, amountCents, stripeKeySuffix, madeRefundId, failedRefundIds, madeByOperationId, owedAgain, undoneRefundId, owedSince, ownRefundIds } =
+    const { paymentTransactionId, amountCents, stripeKeySuffix, madeRefundId, failedRefundIds, madeByOperationId, owedAgain, undoneRefundId, owedSince, ownRefundIds, cutFrom, carriedDebt, countedAtClose } =
       entry as Record<string, unknown>;
     if (
       typeof paymentTransactionId !== "string" ||
@@ -52,7 +89,10 @@ export function parseRefundAllocationPlan(
       (undoneRefundId !== undefined && (typeof undoneRefundId !== "string" || !undoneRefundId)) ||
       (owedSince !== undefined && (typeof owedSince !== "string" || Number.isNaN(Date.parse(owedSince)))) ||
       (ownRefundIds !== undefined &&
-        (!Array.isArray(ownRefundIds) || !ownRefundIds.every((id) => typeof id === "string" && id.length > 0)))
+        (!Array.isArray(ownRefundIds) || !ownRefundIds.every((id) => typeof id === "string" && id.length > 0))) ||
+      (cutFrom !== undefined && (!Array.isArray(cutFrom) || cutFrom.length === 0 || !cutFrom.every(isFormerRefundRequest))) ||
+      (carriedDebt !== undefined && (typeof carriedDebt !== "string" || !carriedDebt)) ||
+      (countedAtClose !== undefined && (typeof countedAtClose !== "string" || !countedAtClose))
     ) {
       return null;
     }
@@ -67,7 +107,17 @@ export function parseRefundAllocationPlan(
       ...(undoneRefundId === undefined ? {} : { undoneRefundId: undoneRefundId as string }),
       ...(owedSince === undefined ? {} : { owedSince: owedSince as string }),
       ...(ownRefundIds === undefined ? {} : { ownRefundIds: [...(ownRefundIds as string[])] }),
+      ...(cutFrom === undefined
+        ? {}
+        : { cutFrom: (cutFrom as FormerRefundRequest[]).map((each) => ({ paymentTransactionId: each.paymentTransactionId, amountCents: each.amountCents, stripeKey: each.stripeKey })) }),
+      ...(carriedDebt === undefined ? {} : { carriedDebt }),
+      ...(countedAtClose === undefined ? {} : { countedAtClose }),
     });
   }
   return slices;
+}
+
+/** The cents a set of refund slices asks for. */
+export function refundSliceCents(slices: ReadonlyArray<RefundAllocationSlice>): number {
+  return slices.reduce((sum, slice) => sum + slice.amountCents, 0);
 }
