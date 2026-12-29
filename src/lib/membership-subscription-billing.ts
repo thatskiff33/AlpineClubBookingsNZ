@@ -2358,9 +2358,13 @@ export async function confirmSubscriptionBillingPreview(input: {
     // in-transaction preview, so members that became PAID/covered since the
     // admin previewed are already excluded. An existing row is NEVER overwritten
     // (PAID/history stays intact — history-intact invariant), so re-runs are
-    // no-ops. No charge and no Xero op are created.
+    // no-ops. No charge and no Xero op are created. ALP-1263: nor is one waited
+    // for: a member merge holding it can be waiting for this confirm.
+    const withRow = new Set((await tx.memberSubscription.findMany({
+      where: { seasonYear: preview.seasonYear, memberId: { in: preview.exemptMemberIds } }, select: { memberId: true },
+    })).map((row) => row.memberId));
     for (const exemptMemberId of preview.exemptMemberIds) {
-      await ensureMemberSeasonSubscription(tx, { memberId: exemptMemberId, seasonYear: preview.seasonYear, status: "NOT_REQUIRED" });
+      if (!withRow.has(exemptMemberId)) await ensureMemberSeasonSubscription(tx, { memberId: exemptMemberId, seasonYear: preview.seasonYear, status: "NOT_REQUIRED" });
     }
     if (input.confirmedByMemberId) {
       await createAuditLog({

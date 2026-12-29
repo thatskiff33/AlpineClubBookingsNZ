@@ -375,23 +375,41 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       expect(await billed()).toEqual([{ seasonYear: SEASON_YEAR, charges: [] }]);
     });
 
-    it.each([
-      ["NOT_REQUIRED", { status: "NOT_REQUIRED" }],
-      ["PAID", MANUALLY_PAID],
-    ] as const)("a member whose age group owes nothing: a %s row is kept as it is and nothing is billed", async (status, row) => {
+    /** A confirm for the member once their age group owes nothing: no bill, only a NOT_REQUIRED row. */
+    async function preparedExemptConfirm() {
       await prisma.membershipType.update({ where: { id: TYPE_ID }, data: { subscriptionBehavior: "BASED_ON_AGE_TIER" } });
       await prisma.member.update({ where: { id: MEMBER }, data: { ageTier: "CHILD" }, select: { id: true } });
       const preview = await billing.buildSubscriptionBillingPreview({
         seasonYear: SEASON_YEAR, decisionDate: new Date("2026-07-01T00:00:00.000Z"), memberIds: [MEMBER], yearEndMonth: YEAR_END_MONTH,
       });
       expect(preview).toMatchObject({ entries: [], exemptMemberIds: [MEMBER] });
-
-      const { id, outcome } = await whileAdding(row, () => billing.confirmSubscriptionBillingPreview({
+      return () => billing.confirmSubscriptionBillingPreview({
         preview, expectedConfirmationToken: preview.confirmationToken, source: "ANNUAL_BATCH", confirmedByMemberId: OFFICER,
-      }));
+      });
+    }
+
+    it.each([
+      ["NOT_REQUIRED", { status: "NOT_REQUIRED" }],
+      ["PAID", MANUALLY_PAID],
+    ] as const)("a member whose age group owes nothing: a %s row is kept as it is and nothing is billed", async (status, row) => {
+      const confirm = await preparedExemptConfirm();
+
+      const { id, outcome } = await whileAdding(row, confirm);
 
       expect(outcome).toBe("saved");
       expect(await seasonRows()).toMatchObject([{ id, status }]);
+      expect(await billed()).toEqual([{ seasonYear: SEASON_YEAR, charges: [] }]);
+    });
+
+    it("a member whose age group owes nothing, with a row another writer is still changing: the confirm does not wait for it", async () => {
+      await addRow({ status: "NOT_INVOICED" });
+      const confirm = await preparedExemptConfirm();
+      await prisma.$transaction(async (tx) => {
+        await tx.memberSubscription.updateMany({ where: { memberId: MEMBER }, data: MANUALLY_PAID });
+        expect(await settled(confirm())).toBe("saved");
+      }, { timeout: 15_000 });
+
+      expect(await seasonRows()).toMatchObject([{ status: "PAID" }]);
       expect(await billed()).toEqual([{ seasonYear: SEASON_YEAR, charges: [] }]);
     });
 
