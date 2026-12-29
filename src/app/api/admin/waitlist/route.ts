@@ -16,7 +16,7 @@ import {
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { getWaitlistOfferEmailDeliveries } from "@/lib/waitlist-offer-email-visibility";
 import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
-import { waitlistStayLeft, type WaitlistStayLeft } from "@/lib/waitlist-nights-left";
+import { waitlistStayLeft } from "@/lib/waitlist-nights-left";
 import {
   WAITLIST_QUEUE_ORDER_BY,
   getDisplayedWaitlistPositions,
@@ -62,10 +62,13 @@ const querySchema = adminWaitlistQuerySchema
   });
 
 /** `INV-CAP-044`: what an offer would cover today, beside the check-in asked for. */
-function nightsLeftFields(stay: WaitlistStayLeft<unknown> | null) {
+function nightsLeftFields(entry: Parameters<typeof waitlistStayLeft>[0], today: Date) {
+  const stay = waitlistStayLeft(entry, today);
+  // A finished stay has no nights left, but an earlier offer may have shortened it.
+  const requestedCheckIn = stay ? stay.requestedCheckIn : entry.waitlistRequestedCheckIn;
   return {
     firstNightLeft: stay && formatDateOnly(stay.checkIn),
-    requestedCheckIn: stay?.requestedCheckIn ? formatDateOnly(stay.requestedCheckIn) : null,
+    requestedCheckIn: requestedCheckIn && formatDateOnly(requestedCheckIn),
   };
 }
 
@@ -141,7 +144,7 @@ export async function GET(request: NextRequest) {
     memberId: bookingOwner(b).memberId,
     checkIn: formatDateOnly(b.checkIn),
     checkOut: formatDateOnly(b.checkOut),
-    ...nightsLeftFields(waitlistStayLeft(b, today)),
+    ...nightsLeftFields(b, today),
     guestCount: b.guests.length,
     guests: b.guests.map(({ id, firstName, lastName, ageTier, isMember }) => ({ id, firstName, lastName, ageTier, isMember })),
     status: b.status,

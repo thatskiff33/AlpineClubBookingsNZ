@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   describeNightsLeft,
-  pricedForNightsAskedFor,
+  priceIncludesPastNights,
 } from "@/app/(admin)/admin/booking-desk/waitlist/waiting-wording";
 import { parseDateOnly } from "@/lib/date-only";
 import { waitlistNightsPassedNote, waitlistStayRange } from "@/lib/waitlist-nights-passed-wording";
@@ -43,23 +43,29 @@ describe("the officers' list", () => {
 
   it("shows plain dates until a night passes", () => {
     expect(describeNightsLeft(waiting, CLUB_FORMAT_TEST)).toBeNull();
-    expect(pricedForNightsAskedFor(waiting)).toBe(false);
+    expect(priceIncludesPastNights(waiting)).toBe(false);
   });
 
-  it("shows the nights left, and that a waiting entry's price still covers the nights asked for", () => {
+  it("shows the nights left, and that a waiting entry's price still includes the night that passed", () => {
     const passed = { ...waiting, firstNightLeft: "2026-09-02", requestedCheckIn: "2026-09-01" };
     expect(describeNightsLeft(passed, CLUB_FORMAT_TEST)).toEqual({
       nightsLeft: "2 to 4 September",
       askedFor: "1 to 4 September",
       note: "1 night has passed. An offer covers only the nights left.",
     });
-    expect(pricedForNightsAskedFor(passed)).toBe(true);
+    expect(priceIncludesPastNights(passed)).toBe(true);
   });
 
   it("does not say so of an offer, which was repriced when it was made", () => {
     const offered = { ...waiting, checkIn: "2026-09-03", firstNightLeft: "2026-09-03", requestedCheckIn: "2026-09-01" };
     expect(describeNightsLeft(offered, CLUB_FORMAT_TEST)?.note).toBe("2 nights have passed. An offer covers only the nights left.");
-    expect(pricedForNightsAskedFor(offered)).toBe(false);
+    expect(priceIncludesPastNights(offered)).toBe(false);
+  });
+
+  it("says so again when a night passes after a lapsed offer had already shortened the entry", () => {
+    const lapsed = { ...waiting, checkIn: "2026-09-02", firstNightLeft: "2026-09-03", requestedCheckIn: "2026-09-01" };
+    expect(describeNightsLeft(lapsed, CLUB_FORMAT_TEST)).toMatchObject({ nightsLeft: "3 to 4 September", askedFor: "1 to 4 September" });
+    expect(priceIncludesPastNights(lapsed)).toBe(true);
   });
 
   it("says a finished stay will not be offered", () => {

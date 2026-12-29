@@ -1,5 +1,5 @@
 import type { ClubDateFormat } from "@/lib/club-time";
-import { describeNightsLeft, pricedForNightsAskedFor, type WaitlistStayFields } from "./waiting-wording";
+import { describeNightsLeft, priceIncludesPastNights, type WaitlistStayFields } from "./waiting-wording";
 
 /** The stay an entry is waiting for, with the nights left once a night has passed. */
 export function WaitlistStay({ entry, format }: { entry: WaitlistStayFields; format: ClubDateFormat }) {
@@ -23,6 +23,6 @@ export function WaitlistStay({ entry, format }: { entry: WaitlistStayFields; for
 
 /** Said beside a price that still covers nights that have passed. */
 export function WaitlistPriceNote({ entry }: { entry: WaitlistStayFields }) {
-  if (!pricedForNightsAskedFor(entry)) return null;
-  return <div className="text-xs text-muted-foreground">For the nights asked for</div>;
+  if (!priceIncludesPastNights(entry)) return null;
+  return <div className="text-xs text-muted-foreground">Includes nights that have passed</div>;
 }

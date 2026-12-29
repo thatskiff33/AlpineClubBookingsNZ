@@ -450,8 +450,9 @@ describe("admin query validation and pagination", () => {
       ["partly passed", "2026-06-29", null, "2026-07-01", "2026-06-29"],
       ["already shortened by an offer", "2026-07-01", "2026-06-29", "2026-07-01", "2026-06-29"],
       ["finished", "2026-06-20", null, null, null],
+      ["finished after an offer shortened it", "2026-06-20", "2026-06-19", null, "2026-06-19"],
     ])("answers the first night left and the check-in asked for: %s", async (name, checkIn, asked, left, requested) => {
-      const checkOut = new Date(name === "finished" ? "2026-06-22" : "2026-07-03");
+      const checkOut = new Date(name.startsWith("finished") ? "2026-06-22" : "2026-07-03");
       mocks.bookingFindMany.mockResolvedValue([
         {
           ...waitlistBooking("booking-1"),

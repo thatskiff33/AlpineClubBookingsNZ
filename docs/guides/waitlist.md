@@ -178,8 +178,8 @@ not matter whether 1 September was full.
 - **At another lodge**, a very old entry that has no price for each night is
   passed over once a night has gone. You can still confirm it by hand.
 
-In the queue, **Stay** shows the nights left and the dates asked for. The price
-of an entry that is still waiting is for all the nights asked for, until it is
+In the queue, **Stay** shows the nights left and the dates asked for. A price
+marked **Includes nights that have passed** is worked out again when the entry is
 offered.
 
 These changes free beds but do **not** send an offer, so check the queue

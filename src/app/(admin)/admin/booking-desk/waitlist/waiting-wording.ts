@@ -70,7 +70,7 @@ export function describeNightsLeft(entry: WaitlistStayFields, format: ClubDateFo
   };
 }
 
-/** An entry is repriced when it is offered, so until then its price still covers the nights that passed. */
-export function pricedForNightsAskedFor(entry: WaitlistStayFields): boolean {
+/** An entry is repriced only when it is offered or accepted, so a night that passed since is still in its price. */
+export function priceIncludesPastNights(entry: WaitlistStayFields): boolean {
   return Boolean(entry.firstNightLeft) && entry.firstNightLeft !== entry.checkIn;
 }
