@@ -1619,12 +1619,12 @@ describe("getStuckStateDashboard money check items (#4910)", () => {
       "payment-booking-money-census-known",
     );
     expect(known?.count).toBe(2);
-    expect(known?.summary).toContain("counted 2 instances");
+    expect(known?.summary).toContain("counted 2 findings in known classes");
     expect(known?.summary).toContain("KNOWN_DEFECT_HISTORY (2)");
     expect(known?.summary).not.toMatch(/NOTHING_CAPTURED|REFUND_MIRROR_CREDIT_ALLOCATION/);
     expect(known?.details?.map((detail) => detail.href)).toEqual(["/bookings/booking-d", "/bookings/booking-g"]);
 
-    // On their own they leave nothing to show, and no name is looked up.
+    // On their own they leave nothing to show, the price-check sentence included, and no name is looked up.
     const deps = withClasses(accountedFor, 8);
     expect((await getStuckStateDashboard({ deps, now: NOW, ...ROWS_VIEWER })).items).toEqual([]);
     expect(deps.listMoneyCheckBookings).not.toHaveBeenCalled();

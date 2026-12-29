@@ -220,6 +220,7 @@ export async function getMoneyCheckItems(
   const { summary } = run;
   const drift = summary?.classes.filter(isBookingMoneyCensusDrift) ?? [];
   const known = summary?.classes.filter((entry) => !isBookingMoneyCensusDrift(entry) && !isBookingMoneyCensusAccountedFor(entry)) ?? [];
+  // Findings, one per class and booking: what the item lists, not the census's per-identity instances.
   const knownCount = known.reduce((sum, entry) => sum + entry.count, 0);
   const driftRows = classBookingRows(drift);
   const knownRows = classBookingRows(known);
@@ -281,7 +282,7 @@ export async function getMoneyCheckItems(
       owner: "Finance",
       count: knownCount,
       href: adminAnchorHref("stuck-states", "payment-booking-money-census-known"),
-      summary: `${theCheck} counted ${knownCount} ${plural(knownCount, "instance")} of known classes the owner has not acknowledged: ${classCounts(known)}. These are known history, not new faults. The server holds no acknowledgement file, so they stay listed here; ${BOOKING_LEDGER_CENSUS_COMMAND} --acknowledged <owner-file.json> checks them against the owner's file.${summary.drift > 0 ? "" : reconciliationSentence(summary)}`,
+      summary: `${theCheck} counted ${knownCount} ${plural(knownCount, "finding")} in known classes the owner has not acknowledged: ${classCounts(known)}. These are known history, not new faults. The server holds no acknowledgement file, so they stay listed here; ${BOOKING_LEDGER_CENSUS_COMMAND} --acknowledged <owner-file.json> checks them against the owner's file.${summary.drift > 0 ? "" : reconciliationSentence(summary)}`,
       details: classDetails(knownRows),
       standing: true,
     });

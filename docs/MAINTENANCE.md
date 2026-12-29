@@ -2973,8 +2973,9 @@ zero or out of balance between its members); known classes are never
 emailed, and a night with no new drift sends nothing. Stuck States
 shows the latest good run: drift as **Booking money records disagree**, known
 classes as **Known booking money classes not acknowledged** (leaving out
-`NOTHING_CAPTURED` and `REFUND_MIRROR_CREDIT_ALLOCATION`, whose money is
-accounted for; the operator command still lists them), and **Money check
+`NOTHING_CAPTURED` and `REFUND_MIRROR_CREDIT_ALLOCATION`, which need nothing
+done in the app; the operator command still lists them, and each still holds
+the gate until acknowledged), and **Money check
 did not run** when the latest run failed or is more than 36 hours old.
 
 What stays operator work: the full report, `--json`, `--fail-on-gap`, checking

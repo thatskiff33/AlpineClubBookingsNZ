@@ -20,7 +20,8 @@
  *   `IN_FLIGHT_REFUND` follows most cancellations, so it is never emailed. The
  *   summary keeps known-class instances apart from drift
  *   (`booking-money-census-summary.ts`), and the Stuck States page shows them
- *   as an info item awaiting acknowledgement, not as an emergency;
+ *   as an info item awaiting acknowledgement, not as an emergency, leaving out
+ *   those that need nothing done (`isBookingMoneyCensusAccountedFor`, #6181);
  * - each drift finding (a census class on a booking, or one refund debt below
  *   zero or out of balance between its members) is alerted ONCE, the first night it is seen,
  *   under a once-ever key;
@@ -199,7 +200,7 @@ async function alertFindingsNotAlertedBefore(
  * One nightly run: both censuses, the bounded summary the scheduler records,
  * and an alert for anything new. A census that throws fails the run, so the
  * scheduler records FAILURE and the Stuck States page says the check did not
- * run. Only drift is alerted; known classes stay on the page. A failure in the alert step alone leaves the summary standing, with a
+ * run. Only drift is alerted; known classes are left to the page. A failure in the alert step alone leaves the summary standing, with a
  * warning: the findings are still on the page, and a later night alerts.
  */
 export async function runBookingMoneyCensus(

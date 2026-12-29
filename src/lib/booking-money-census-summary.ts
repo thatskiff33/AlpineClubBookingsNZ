@@ -5,7 +5,8 @@
  * Pure. The booking-ledger census (`INV-MONEY-037`) and the booking-money
  * reconciliation census (`INV-MONEY-031`) decide what is wrong; this module
  * only lists what they reported and cuts it down to the bounded summary the
- * nightly job stores on its `CronJobRun` row. It holds no census rule and no
+ * nightly job stores on its `CronJobRun` row. Its one choice is which known
+ * classes Stuck States leaves out (#6181). It holds no census rule and no
  * class of its own (`INV-SSOT`): every name in a summary is the census's.
  *
  * One home for both directions: the job builds a summary with
@@ -72,16 +73,17 @@ export function isBookingMoneyCensusDrift(finding: Pick<BookingMoneyCensusFindin
 }
 
 /**
- * The known classes whose money is fully accounted for, so Stuck States leaves
- * them out (owner, 29 Dec 2026, #6181): a refund given as account credit, which
- * its own credit row explains, and a booking never paid whose payment was never
- * captured. The census names either only where it explains the difference to the
- * cent. The nightly run still records them and the operator census still holds
- * its gate on them; this decides only what the page lists.
+ * The known classes whose difference is accounted for with nothing to do in the
+ * app, so Stuck States leaves them out (owner, 29 Dec 2026, #6181): a refund
+ * given as account credit, which its own credit row explains, and a booking with
+ * no payment recorded as received, whose payment shows only a face amount. The
+ * census names either only where it explains the difference to the cent. The
+ * nightly run still records them, and each still holds the operator census's
+ * gate until the owner acknowledges it; this decides only what the page lists.
  */
 const ACCOUNTED_FOR_CLASSES: readonly BookingLedgerCensusClass[] = ["NOTHING_CAPTURED", "REFUND_MIRROR_CREDIT_ALLOCATION"];
 
-/** Whether a finding is a known class that needs nobody (`ACCOUNTED_FOR_CLASSES`). */
+/** Whether a finding is a known class that needs nothing done in the app (`ACCOUNTED_FOR_CLASSES`). */
 export function isBookingMoneyCensusAccountedFor(finding: Pick<BookingMoneyCensusFinding, "class">): boolean {
   return ACCOUNTED_FOR_CLASSES.some((name) => finding.class === `class:${name}`);
 }
@@ -153,7 +155,7 @@ const summarySchema = z.object({
   findings: z.number().int().nonnegative(),
   /** The findings that are drift (`isBookingMoneyCensusDrift`). */
   drift: z.number().int().nonnegative(),
-  /** The census's own count of known-class instances the owner has not acknowledged. */
+  /** The census's own count of known-class instances the owner has not acknowledged, one per identity. Stuck States counts what it lists instead. */
   unacknowledgedClassInstances: z.number().int().nonnegative(),
   /** Only classes with a finding, in the census's order. */
   classes: z.array(classSummarySchema),
