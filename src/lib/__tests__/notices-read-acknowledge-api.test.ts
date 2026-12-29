@@ -6,7 +6,7 @@ vi.mock("server-only", () => ({}));
 const mocks = vi.hoisted(() => ({
   requireActiveSession: vi.fn(),
   getNoticeForMember: vi.fn(),
-  receiptUpsert: vi.fn(),
+  receiptCreateMany: vi.fn(),
   receiptUpdateMany: vi.fn(),
 }));
 
@@ -21,7 +21,7 @@ vi.mock("@/lib/notices", () => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     noticeReadReceipt: {
-      upsert: mocks.receiptUpsert,
+      createMany: mocks.receiptCreateMany,
       updateMany: mocks.receiptUpdateMany,
     },
   },
@@ -60,7 +60,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.requireActiveSession.mockResolvedValue(okSession);
   mocks.getNoticeForMember.mockResolvedValue(noticeView());
-  mocks.receiptUpsert.mockResolvedValue({});
+  mocks.receiptCreateMany.mockResolvedValue({ count: 1 });
   mocks.receiptUpdateMany.mockResolvedValue({ count: 1 });
 });
 
@@ -73,7 +73,7 @@ describe("POST /api/notices/[id]/read", () => {
 
     const res = await postRead(new Request("http://x"), params("notice-1"));
     expect(res.status).toBe(401);
-    expect(mocks.receiptUpsert).not.toHaveBeenCalled();
+    expect(mocks.receiptCreateMany).not.toHaveBeenCalled();
   });
 
   it("returns 404 when the notice is out of audience", async () => {
@@ -81,16 +81,15 @@ describe("POST /api/notices/[id]/read", () => {
 
     const res = await postRead(new Request("http://x"), params("notice-x"));
     expect(res.status).toBe(404);
-    expect(mocks.receiptUpsert).not.toHaveBeenCalled();
+    expect(mocks.receiptCreateMany).not.toHaveBeenCalled();
   });
 
-  it("upserts a receipt keyed on the SESSION member id, never overwriting readAt", async () => {
+  it("adds a receipt keyed on the SESSION member id, skipped when they already have one", async () => {
     const res = await postRead(new Request("http://x"), params("notice-1"));
     expect(res.status).toBe(200);
-    expect(mocks.receiptUpsert).toHaveBeenCalledWith({
-      where: { noticeId_memberId: { noticeId: "notice-1", memberId: "member-1" } },
-      create: { noticeId: "notice-1", memberId: "member-1" },
-      update: {},
+    expect(mocks.receiptCreateMany).toHaveBeenCalledWith({
+      data: [{ noticeId: "notice-1", memberId: "member-1" }],
+      skipDuplicates: true,
     });
   });
 
@@ -121,7 +120,7 @@ describe("POST /api/notices/[id]/acknowledge", () => {
     mocks.getNoticeForMember.mockResolvedValue(null);
     const res = await postAck(new Request("http://x"), params("notice-x"));
     expect(res.status).toBe(404);
-    expect(mocks.receiptUpsert).not.toHaveBeenCalled();
+    expect(mocks.receiptCreateMany).not.toHaveBeenCalled();
   });
 
   it("returns 400 when the notice does not require acknowledgement", async () => {
@@ -130,7 +129,7 @@ describe("POST /api/notices/[id]/acknowledge", () => {
     );
     const res = await postAck(new Request("http://x"), params("notice-1"));
     expect(res.status).toBe(400);
-    expect(mocks.receiptUpsert).not.toHaveBeenCalled();
+    expect(mocks.receiptCreateMany).not.toHaveBeenCalled();
   });
 
   it("stamps acknowledgedAt once via a null-guarded updateMany", async () => {
@@ -141,14 +140,17 @@ describe("POST /api/notices/[id]/acknowledge", () => {
     const res = await postAck(new Request("http://x"), params("notice-1"));
     expect(res.status).toBe(200);
     // Ensures a receipt exists without overwriting an existing one.
-    expect(mocks.receiptUpsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          noticeId_memberId: { noticeId: "notice-1", memberId: "member-1" },
+    expect(mocks.receiptCreateMany).toHaveBeenCalledWith({
+      data: [
+        {
+          noticeId: "notice-1",
+          memberId: "member-1",
+          readAt: expect.any(Date),
+          acknowledgedAt: expect.any(Date),
         },
-        update: {},
-      }),
-    );
+      ],
+      skipDuplicates: true,
+    });
     // Sets acknowledgedAt only where still null (idempotent).
     const updateArgs = mocks.receiptUpdateMany.mock.calls[0][0];
     expect(updateArgs.where).toMatchObject({
