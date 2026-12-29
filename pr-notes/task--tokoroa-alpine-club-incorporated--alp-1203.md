@@ -55,7 +55,7 @@ Limits:
 - "Nothing left owed" marks no slice of a `card_refund_failed_later_…` row (#4312). A hand-made refund that settles such a row that way and then fails is told to the officers and raises no new row, as before this change.
 - Refunds sent at once by the action that raised them (ALP-1196) and group organisers' cards (ALP-1204) are left as they were.
 
-Cases left for the lane to file, with their steps and exact cents:
+Follow-ups: ALP-1346 covers the bank payment warnings (1 and 6), ALP-1347 the shortfalls (2, 4 and 7), ALP-1286 the unanswered refund that fails (3), and ALP-1348 the blocked answer after Undo (5).
 
 None of these makes the app send money twice. **Read the first one:** an officer can pay too much in it.
 
