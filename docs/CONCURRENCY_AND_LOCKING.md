@@ -7371,10 +7371,13 @@ the pre-#4217 code). Now:
   lock does not order those two against "Paid another way"'s owed read. The
   close's claim carries the plan it read that
   figure from (`onPlanWhere`): a mark landing between the read and the claim
-  fails the claim with its "changed while you were closing it" 409. A
-  `charge.refunded` mark that loses to the claim reads the row again and marks
-  the closed row's slice on its plan alone, as the runner's does
-  (`markClosedRowAfterLostWrite`); any other lost write is logged.
+  fails the claim with its "changed while you were closing it" 409. That claim
+  also names on the plan the refunds it counted (`countedAtClose`, ALP-1203),
+  which changes the plan a slower mark is fenced on. So a mark that loses to
+  the claim reads the row again and is written on the closed row's plan alone,
+  by a second compare-and-set: `charge.refunded`'s
+  (`markClosedRowAfterLostWrite`), and the runner's (`markOnceBankClosed`)
+  only where the close changed nothing else. Any other lost write is logged.
 - The waiting ask's recovery row comes after the `Payment` row too (#4217
   review). A reduction that gives credit back has written the `Payment` row
   before its retire closes the recovery; the runner's claim hold
@@ -9829,7 +9832,10 @@ order is `lock(1)`, then the Payment row, then the allocation, which takes the
 row it already holds. The claim is a status-guarded
 `updateMany` before any money moves; a lost claim writes nothing. "Paid another
 way" also holds that claim to the `lastError` it read (`INV-PAY-186`), so a row whose
-words a failed refund has since changed is refused. The close's
+words a failed refund has since changed is refused. The same claim, held to the
+plan it read, names on each unmarked slice the refund the owed figure counted
+there (`countedAtClose`, `INV-PAY-190`), so the bank's part stays readable after
+an officer's later answer. The close's
 hand-back task and ledger line are written in the same transaction. When the
 card note covers some of the close (#4369, `INV-PAY-151`), that same
 transaction also inserts two outbox rows — the Stripe reversal invoice and the
@@ -10249,8 +10255,76 @@ An officer's answer and its undo (`answerDashboardRefund`,
 `lock(1)` first and then the Payment row, as `lockDeadCardRefundRow` does: a
 Paid another way close of the same debt waits, and one refund cannot pay two
 debts. The answer that names a debt makes the same read of the marks there, and
-is refused (409) for a refund another row is marked with; "paid none of these
-debts" stays open to the officer.
+is refused (409) for a refund another row is marked with, or for a debt that
+still owes where closed ones counted every cent of it (ALP-1203,
+`paidClosedDebts`, from what `planAnswer` has already read); "paid none of them"
+stays open to the officer.
+
+The answer also settles every card refund held on that refund, in the same
+transaction (ALP-1203, `INV-PAY-190`). Stripe's refunds on the payment's charges
+are listed before it opens (`listPaymentRefunds`). Under `lock(1)` and the
+Payment row, `planAnswer` reads the payment's rows, refunds and answers once and
+decides each row: sent whole, closed, cut so the rest is sent, or still held.
+`settleAnsweredRows` then writes each by one compare-and-set on status, attempts
+and the plan read (a new hold's words are guarded on the words read). A row sent
+goes through `rearmDeadCardRefundRow`, the claim "Try the card again" makes, which
+reads the time it is due under the locks. A row whose rest is sent takes two writes:
+the cut, then that claim on the cut plan. One
+lost write rolls the whole answer back, so no row is settled by an answer that was
+not recorded. The runner is started after the commit (`sendAnsweredRows`), and
+makes every check it makes for any row. No new advisory key, tier or order
+(`INV-LOCK-001`, `INV-LOCK-002`); the site is the answer's, already registered
+(`INV-LOCK-003`). Its counterparts:
+
+- **The runner.** A row being sent (`PROCESSING`) refuses the answer. A runner that
+  claims a row between the read and the write makes the compare-and-set lose, and
+  the officer gets a 409.
+- **A runner that stalled** may still send the whole amount after its claim went
+  stale. The rest of a cut slice is a different amount under a different key, which
+  Stripe would not answer with the first refund. So the rest is due no sooner than
+  30 minutes after the runner last had the row (`answeredRowDueAt`), which is the
+  time a claim takes to go stale. An answer's write keeps the row's own time, so it
+  does not restart that wait; an Undo's does. The preflight then stops the row if the whole
+  went after all (`earlierKeyRefundsToHold`). Limit: a whole refund that Stripe
+  lists only after the rest was sent is told to officers, not prevented; one listed after a
+  hand-made refund of the exact amount closed the row is counted, with no such alert.
+- **Two officers, or two answers:** the second waits on `lock(1)`. Two about one
+  refund: the second gets a 409. About two refunds holding one row: the second reads
+  the first's cents and settles the row, so the rest is sent once.
+- **"Paid another way", "Nothing left owed", "Try the card again"** claim the row on
+  the same guard, so one of them and the answer wins. The locked bank close and
+  the list both refuse an answered repayment still waiting for its mark, and a row
+  that what is left of another row's repayment may still fall on, while a question
+  is open or an answer given again would pay it there (`paidAnotherWayRefusal` with
+  `readSpareOnDebt`, read under those locks). Where neither can be done, the close is
+  refused only if the figure the list warned of has moved. A bank
+  close that won first keeps its share: the answer names the original debt even
+  when the journal posts from marks on other rows. A balance carried by that
+  close or by Undo is marked or closed under the same guard, never re-armed.
+- **A refund failing later** queues on the Payment row. It finds the mark the answer
+  left and owes that amount again, or commits first and the answer reads it as not
+  counted. Where an officer named another refund for the same closed row, it first
+  moves the marks to that one (`handMarksToOthersNamed`), by the answer's own
+  compare-and-set on status, attempts and plan. Before it raises a row, it moves
+  what is left of them to any refund an officer named a debt for that has cents
+  to spare (`handMarksToSpare`), by the same write, and never on a row being sent
+  (`PROCESSING`). It does so for a refund the app had matched by itself too. If either write loses, the whole
+  delivery rolls back and Stripe's retry decides it again. The journal is posted
+  again after those moves, in the same transaction.
+- **The Undo** puts every slice the answer cut back whole. It is refused once the rest
+  was sent or asked for (`restNotUndoable`), which it reads under the locks from the
+  row and, where an earlier try may have asked, from a list Stripe gave before them. A
+  row written since that list was read refuses the Undo (409): a whole try may have
+  run in between, and the list would not show what it sent. A
+  row the answer released goes back on hold wherever the app would still send it by
+  itself, queued or waiting to retry. It is found by the audit entry that released it
+  (`releasedByAnswerAbout`), and held on a guard of the status and attempts read, so a
+  runner that claims it first makes the Undo lose, even if its try has ended. The rest
+  of a cut refund goes back on hold only while it was never tried; after a try the
+  Undo is refused until the tries have stopped and Stripe shows no refund for it.
+
+`card-refund-part-repaid.realdb.test.ts` overlaps an answer with a second one and
+with the runner on real PostgreSQL.
 
 The undo also works once the debt's row is closed (#5535, owner decision of
 24 Dec 2026). Under the same `lock(1)` and Payment row it reads the payment
@@ -10265,7 +10339,7 @@ Payment row, so it is read before the undo or waits for it. Limit: one the journ
 does not reserve (it is inactive, or the booking is outside it or has no receipt;
 `lateCaptureSliceFitsFreeCash`) is seen by nothing while it is in flight, so an undo
 then can raise a debt the payment no longer holds once that refund is recorded, and
-the new row reads $0.00. An open row's undo, and "paid none of these debts", judge
+the new row reads $0.00. An open row's undo, and "paid none of them", judge
 under the same locks whether a row would leave the officers' list
 (`openMatchUndoRefusal`, `paysNoneRefusal`), by the list's own condition
 (`deadCardRefundToSettle`). A refund recorded
@@ -10385,7 +10459,8 @@ close. None of them records which refund it counted, so no check could prove the
 refund unspent, and one that listed today's writers would silently miss the next.
 Every such refund holds the row for an officer. A refund under the row's PRESENT
 key holds it too when another row has already used it (`refundSpentOnAnotherRow`):
-one marked with it, or one closed on it by a release that wrote no mark.
+one marked with it, one whose bank close names it (`countedAtClose`), or one
+closed on it by a release that wrote no mark.
 
 The Payment row is what makes that second check safe. "Nothing left owed" marks
 the refund it closes on, and holds the same row from before its read until its

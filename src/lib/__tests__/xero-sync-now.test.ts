@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 const h = vi.hoisted(() => ({
-  member: vi.fn(), booking: vi.fn(), bookings: vi.fn(), payments: vi.fn(), credits: vi.fn(), slices: vi.fn(), subscriptions: vi.fn(), links: vi.fn(), allocations: vi.fn(), refundLinks: vi.fn(),
+  member: vi.fn(), booking: vi.fn(), bookings: vi.fn(), payments: vi.fn(), credits: vi.fn(), slices: vi.fn(), subscriptions: vi.fn(), links: vi.fn(), allocations: vi.fn(), refundLinks: vi.fn(), tasks: vi.fn(), notices: vi.fn(),
   contact: vi.fn(), invoice: vi.fn(), note: vi.fn(), connected: vi.fn(), enabled: vi.fn(), cron: vi.fn(),
   getInvoices: vi.fn(), getCreditNotes: vi.fn(), getInvoice: vi.fn(),
 }));
@@ -9,7 +9,10 @@ vi.mock("@/lib/prisma", () => ({ prisma: {
   member: { findUnique: h.member }, booking: { findUnique: h.booking, findMany: h.bookings },
   payment: { findMany: h.payments }, memberCredit: { findMany: h.credits }, memberCreditNoteAllocation: { findMany: h.slices },
   memberSubscription: { findMany: h.subscriptions },
-  bookingModification: { findMany: async () => [] }, manualRefundTask: { findMany: async () => [] },
+  bookingModification: { findMany: async () => [] }, bookingEvent: { findMany: h.notices },
+  // The columns asked for alone, so a review's column the snapshot stops asking for is a change it cannot see.
+  manualRefundTask: { findMany: async (args: { select: Record<string, boolean> }) =>
+    (await h.tasks(args)).map((row: Record<string, unknown>) => Object.fromEntries(Object.keys(args.select).map((column) => [column, row[column]]))) },
   // The booking's linked documents, its allocation links, and its payment's refund-note links, by query shape.
   // The row that raised a refund note (`recordedRefundNoteAmountCents`): none here, so a link's stored total stands.
   xeroSyncOperation: { findFirst: async () => null, findMany: async () => [] },
@@ -26,6 +29,7 @@ vi.mock("@/lib/xero-inbound/credit-note", () => ({ reconcileXeroCreditNote: h.no
 vi.mock("@/lib/xero-cron-runner", () => ({ runXeroInboundCronCycle: h.cron }));
 import { syncBookingFromXeroNow, syncMemberFromXeroNow, syncClubFromXeroNow, XeroSyncNowError, xeroSyncNowRefusal } from "@/lib/xero-sync-now";
 import { XeroCreditNoteNotFoundError } from "@/lib/xero-inbound/credit-note";
+import { IB_LATE_CASH_UNPROVED_EVENT_REASON, SETTLEMENT_MARKER_EVENT_REASONS } from "@/lib/manual-settlement-reversal-event";
 import { REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
 const CONTACT = "44320000-0000-4000-8000-000000000001";
 describe("sync-now uses only the existing inbound entry points", () => {
@@ -33,7 +37,7 @@ describe("sync-now uses only the existing inbound entry points", () => {
     h.enabled.mockResolvedValue(true); h.connected.mockResolvedValue(true);
     h.member.mockResolvedValue({ xeroContactId: CONTACT });
     h.booking.mockResolvedValue({ memberId: "member", payment: { id: "payment", xeroInvoiceId: "booking-invoice" } });
-    for (const query of [h.bookings, h.payments, h.credits, h.slices, h.subscriptions, h.links, h.allocations, h.refundLinks]) query.mockResolvedValue([]);
+    for (const query of [h.bookings, h.payments, h.credits, h.slices, h.subscriptions, h.links, h.allocations, h.refundLinks, h.tasks, h.notices]) query.mockResolvedValue([]);
     h.contact.mockResolvedValue({ backfilledFields: 0 }); h.invoice.mockResolvedValue({ handled: true }); h.note.mockResolvedValue({ mirrorFailed: false });
     h.getInvoices.mockResolvedValue({ body: { invoices: [{ invoiceID: "invoice" }] } });
     h.getCreditNotes.mockResolvedValue({ body: { creditNotes: [{ creditNoteID: "note" }] } });
@@ -114,7 +118,7 @@ describe("an invoice whose cash Xero gave only in part (ALP-1222)", () => {
     h.enabled.mockResolvedValue(true); h.connected.mockResolvedValue(true);
     h.member.mockResolvedValue({ xeroContactId: CONTACT });
     h.booking.mockResolvedValue({ memberId: "member", payment: { id: "payment", xeroInvoiceId: "invoice-guid" } });
-    for (const query of [h.bookings, h.payments, h.credits, h.slices, h.subscriptions, h.links, h.allocations, h.refundLinks]) query.mockReset().mockResolvedValue([]);
+    for (const query of [h.bookings, h.payments, h.credits, h.slices, h.subscriptions, h.links, h.allocations, h.refundLinks, h.tasks, h.notices]) query.mockReset().mockResolvedValue([]);
     h.contact.mockResolvedValue({ backfilledFields: 0 }); h.invoice.mockReset().mockResolvedValue(answer("INV-0042", true)); h.note.mockReset().mockResolvedValue({ mirrorFailed: false });
     h.getInvoices.mockResolvedValue({ body: { invoices: [{ invoiceID: "invoice-guid" }] } });
     h.getCreditNotes.mockResolvedValue({ body: { creditNotes: [] } });
@@ -148,6 +152,76 @@ describe("an invoice whose cash Xero gave only in part (ALP-1222)", () => {
   });
 });
 
+describe("a sync whose only change is a review put back or a notice recorded (ALP-1342)", () => {
+  /** A dismissed part-payment review, and the same one after later cash put it back on the queue. */
+  const dismissed = { id: "review", status: "DISMISSED", amountCents: null, partPaymentReviewXeroPaidAt: null as Date | null };
+  const reopened = { ...dismissed, status: "OPEN", partPaymentReviewXeroPaidAt: new Date("2026-07-01T00:00:00.000Z") };
+  const syncs: [string, () => Promise<{ changed: number; message: string }>][] = [
+    ["booking", () => syncBookingFromXeroNow("booking")],
+    ["member", () => syncMemberFromXeroNow("member")],
+  ];
+  /** The rows as the sync found them, and as its invoice's reconcile left them. */
+  const writtenBySync = (query: typeof h.tasks, found: unknown[], left: unknown[]) => {
+    query.mockResolvedValue(found);
+    h.invoice.mockImplementation(async () => { query.mockResolvedValue(left); return { handled: true }; });
+  };
+  const UPDATED = "Updated 1 financial record(s) and 0 contact field(s); checked 1 invoice(s) and 0 credit note(s).";
+  beforeEach(() => {
+    h.enabled.mockResolvedValue(true); h.connected.mockResolvedValue(true);
+    h.member.mockResolvedValue({ xeroContactId: CONTACT });
+    h.booking.mockResolvedValue({ memberId: "member", payment: { id: "payment", xeroInvoiceId: "invoice" } });
+    for (const query of [h.payments, h.credits, h.slices, h.subscriptions, h.links, h.allocations, h.refundLinks, h.tasks, h.notices]) query.mockReset().mockResolvedValue([]);
+    h.bookings.mockReset().mockResolvedValue([{ id: "booking", status: "CANCELLED" }]);
+    h.contact.mockResolvedValue({ backfilledFields: 0 }); h.invoice.mockReset().mockResolvedValue({ handled: true }); h.note.mockReset().mockResolvedValue({ mirrorFailed: false });
+    h.getInvoices.mockResolvedValue({ body: { invoices: [{ invoiceID: "invoice" }] } });
+    h.getCreditNotes.mockResolvedValue({ body: { creditNotes: [] } });
+    h.getInvoice.mockReset().mockImplementation(async (_tenant: string, id: string) => ({ body: { invoices: [{ invoiceID: id }] } }));
+  });
+  it.each(syncs)("MUTATION: the %s sync that put a dismissed review back on the queue is not in step", async (_scope, sync) => {
+    writtenBySync(h.tasks, [dismissed], [reopened]);
+    expect(await sync()).toMatchObject({ changed: 1, message: UPDATED });
+    expect(h.tasks).toHaveBeenCalledWith(expect.objectContaining({ where: { bookingId: { in: ["booking"] } } }));
+  });
+  it.each(syncs)("MUTATION: the %s sync that noted later cash on a review already open is not in step", async (_scope, sync) => {
+    writtenBySync(h.tasks, [reopened], [{ ...reopened, partPaymentReviewXeroPaidAt: new Date("2026-07-01T00:01:00.000Z") }]);
+    expect(await sync()).toMatchObject({ changed: 1, message: UPDATED });
+  });
+  it.each(syncs)("MUTATION: the %s sync that recorded a late-cash notice is not in step", async (_scope, sync) => {
+    writtenBySync(h.notices, [], [{ id: "notice" }]);
+    expect(await sync()).toMatchObject({ changed: 1, message: UPDATED });
+    // Every notice on the one list, and no other booking event. Its id alone: an alert claimed or sent since is no change.
+    expect(h.notices).toHaveBeenCalledWith({
+      where: { bookingId: { in: ["booking"] }, reason: { in: [...SETTLEMENT_MARKER_EVENT_REASONS] } }, orderBy: { id: "asc" }, select: { id: true },
+    });
+    expect(SETTLEMENT_MARKER_EVENT_REASONS).toEqual(expect.arrayContaining([IB_LATE_CASH_UNPROVED_EVENT_REASON]));
+  });
+  it.each(syncs)("the %s sync that left the same review and the same notice as it found them is in step", async (_scope, sync) => {
+    h.tasks.mockImplementation(async () => [{ ...reopened }]);
+    h.notices.mockImplementation(async () => [{ id: "notice" }]);
+    expect(await sync()).toMatchObject({ changed: 0, message: "Already in step." });
+  });
+});
+
+describe("a whole-club sync that read an invoice's cash only in part (ALP-1342)", () => {
+  const ran = (partReadInvoiceNumbers: (string | null)[]) => h.cron.mockResolvedValue({
+    inboundReconciliation: { inbound: { succeeded: 2, failed: 0 }, invoiceReconciliation: { succeeded: 1, failed: 0 }, partReadInvoiceNumbers },
+  });
+  const RECONCILED = "Reconciled 2 event(s), updated 0 contact or membership record(s), checked 1 invoice(s), and mirrored 0 credit note(s).";
+  beforeEach(() => { h.enabled.mockResolvedValue(true); h.connected.mockResolvedValue(true); h.cron.mockReset(); });
+  it("MUTATION: says how many invoices, which ones and where to look, and hands an AI app connection the same", async () => {
+    const { projectForConnection } = await import("@/lib/connection-projection");
+    const { XERO_SYNC_NOW_CLUB_CONNECTION_SHAPE } = await import("@/lib/connection-shapes/finance-xero-sync");
+    ran(["INV-0042", null]);
+    const result = await syncClubFromXeroNow();
+    expect(result.message).toBe(`${RECONCILED} Xero did not give the payments in full for 2 invoice(s): INV-0042, an invoice with no number, so the app may not have dealt with every payment. Check each invoice in Xero and the bank statement, or try again later.`);
+    expect(projectForConnection(result, XERO_SYNC_NOW_CLUB_CONNECTION_SHAPE)).toMatchObject({ message: result.message });
+  });
+  it("says nothing of it when every invoice's cash was read in full", async () => {
+    ran([]);
+    expect((await syncClubFromXeroNow()).message).toBe(RECONCILED);
+  });
+});
+
 describe("missing refund notes (#5233)", () => {
   const refundLink = (role: string, id: string, extra: Record<string, unknown> = {}) => ({
     localModel: "Payment", localId: "payment", xeroObjectType: "CREDIT_NOTE", xeroObjectId: id, xeroObjectNumber: `CN-${id}`, role, active: true, metadata: { total: 25 }, ...extra,
@@ -155,7 +229,7 @@ describe("missing refund notes (#5233)", () => {
   beforeEach(() => {
     h.enabled.mockResolvedValue(true); h.connected.mockResolvedValue(true);
     h.booking.mockResolvedValue({ memberId: "member", payment: { id: "payment" } });
-    for (const query of [h.bookings, h.payments, h.credits, h.slices, h.subscriptions, h.links, h.allocations, h.refundLinks]) query.mockReset().mockResolvedValue([]);
+    for (const query of [h.bookings, h.payments, h.credits, h.slices, h.subscriptions, h.links, h.allocations, h.refundLinks, h.tasks, h.notices]) query.mockReset().mockResolvedValue([]);
     h.note.mockReset().mockImplementation(async (id: string) => {
       if (id === "missing") throw new XeroCreditNoteNotFoundError(id);
       return { mirrorFailed: false };

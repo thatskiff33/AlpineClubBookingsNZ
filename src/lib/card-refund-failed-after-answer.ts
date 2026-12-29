@@ -1,0 +1,204 @@
+/**
+ * ALP-1203 (`INV-PAY-190`): A HAND-MADE STRIPE REFUND FAILS AFTER AN OFFICER SAID WHICH CARD REFUND IT REPAID.
+ *
+ * The app acted on that answer: it closed the card refund, or sent only the rest of it. So the cents the refund had paid are owed
+ * again, once, on a row of their own that an officer settles and the app never sends (`raised-officer-answered`). The marks of what is
+ * owed stay, and what the app sent, or still has queued, is not touched. An answer that waited for another one had paid nothing yet, and its
+ * card refund still reads as owed in full: whoever was told to wait is told the refund failed (`tellOfHeldRows`).
+ *
+ * A card refund that had closed before the answer is marked with nothing. What the refund had paid of it is what nothing explains of that
+ * row once the refund has failed (`centsClosedUnexplained`), less what other refunds an officer named the row for still pay there.
+ *
+ * A closed one it is marked on may have been repaid twice by hand: an officer named it for another refund too, whose cents had nothing
+ * left to pay there. Those cents pay it now, so before anything is read as owed they take over the failed refund's marks
+ * (`handMarksToOthersNamed`): only what they leave is owed again, and the rest is once that refund fails too. So does what one named for
+ * another row has to spare, once nothing else needs it (`card-refund-failed-spare.ts`).
+ */
+import type { PaymentRecoveryOperation, Prisma } from "@prisma/client";
+
+import { cardRefundFailureAlreadyOwed, dashboardAnswerDelegate } from "@/lib/card-refund-dashboard-answer-release";
+import { centsClosedUnexplained } from "@/lib/card-refund-debt-still-paid";
+import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
+import { debtsNamedByAnswers, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
+import { centsLeftFor } from "@/lib/card-refund-marks";
+import { planPaidBy, slicesPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
+import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
+import { cardRefundCarriedTo, readCardRefundBankCloses } from "@/lib/card-refund-still-owed-origin";
+import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
+import { debtsUnpaidSinceClose } from "@/lib/card-refund-told-since-close";
+import { CARD_REFUND_OPERATION_WHERE, isCountedCardRefund, isOpenCardRefundOperationStatus, recordedAfterClose, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
+import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-constants";
+import { isUnmadeSlice, parseRefundAllocationPlan, refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { onOwnKeys } from "@/lib/refund-slice-retry-key";
+
+type AnsweredDebtRow = { id: string; status: string; attempts: number; lastError: string | null; allocationPlan: unknown };
+
+export type FailedAfterAnswer =
+  /** Owed again on a row of its own: each debt's paid slices keep their charge, cents and originating row. */
+  | { owes: "own-row"; slices: RefundAllocationSlice[] }
+  /** It had paid nothing yet: the open card refund it was named for still owes it all. */
+  | { owes: "named-row"; operationId: string }
+  /** Its money was needed nowhere. */
+  | { owes: "nothing" }
+  /**
+   * On a row that stopped: decided as any marked slice of one is. `slices`: what other refunds may pay of it first, though the row still
+   * waits for another answer: that one could not put their cents on a debt that re-sends a failed refund.
+   */
+  | { owes: "its-slice"; slices: RefundAllocationSlice[] };
+
+/** The refund that failed, as Stripe made it. */
+type FailedRefund = { stripeRefundId: string; paymentTransactionId: string; amountCents: number };
+
+/** The debt an officer's answer names for this refund, by its row; null where none does. */
+const debtNamedFor = (answersBefore: readonly CardRefundLiveAnswerRow[], stripeRefundId: string) =>
+  answersBefore.find((each) => each.stripeRefundId === stripeRefundId && each.answered && each.source === "officer")?.paymentRecoveryOperationId ?? null;
+
+/**
+ * What the failure of a refund leaves owing, by the answer that was live before it; null where no officer named a debt for it. Pure.
+ * `unexplainedCents`: what the row it named, closed, took from a refund that no longer pays it; `debts`: which debts of that row those
+ * cents can be, in order (`debtsUnpaidSinceClose`).
+ */
+export function failedAfterAnswer(
+  rows: readonly AnsweredDebtRow[],
+  answersBefore: readonly CardRefundLiveAnswerRow[],
+  { stripeRefundId, paymentTransactionId, amountCents }: FailedRefund,
+  unexplainedCents = 0,
+  debts: ReadonlyArray<{ amountCents: number; carriedDebt?: string }> = [],
+): FailedAfterAnswer | null {
+  const debtId = debtNamedFor(answersBefore, stripeRefundId);
+  if (debtId === null) return null;
+  const named = rows.find((row) => row.id === debtId);
+  const paid: { row: AnsweredDebtRow; slice: RefundAllocationSlice; debt?: { carriedDebt?: string } }[] = rows.flatMap((row) => slicesPaidBy(row.allocationPlan, stripeRefundId).map(({ slice }) => ({ row, slice })));
+  let unnamedCents = Math.min(unexplainedCents, amountCents - refundSliceCents(paid.map(({ slice }) => slice)));
+  if (named) for (const { amountCents: most, ...debt } of [...debts, { amountCents: unnamedCents }]) {
+    const cents = Math.min(unnamedCents, most);
+    const same = paid.find((each) => each.debt?.carriedDebt !== undefined && each.debt.carriedDebt === debt.carriedDebt);
+    if (same) same.slice.amountCents += cents;
+    else if (cents > 0) paid.push({ row: named, slice: { paymentTransactionId, amountCents: cents }, debt });
+    unnamedCents -= cents;
+  }
+  const [first, ...others] = paid;
+  if (!first) return named && isOpenCardRefundOperationStatus(named.status) ? { owes: "named-row", operationId: named.id } : { owes: "nothing" };
+  const isHeld = refundsToCheckIn(first.row.lastError).length > 0;
+  if (others.length === 0 && isPaymentRecoveryOperationExhausted(first.row) && (isHeld || !first.slice.cutFrom)) return { owes: "its-slice", slices: owedAgainByDebt(paid) };
+  return { owes: "own-row", slices: owedAgainByDebt(paid) };
+}
+
+/** The slices a failed refund's own row owes again: one for each it had paid, in that order (`slicesOwingAgain`), each on a key of its own. */
+export const owedAgainByDebt = (paid: readonly { row: Pick<AnsweredDebtRow, "id">; slice: RefundAllocationSlice; debt?: { carriedDebt?: string } }[]): RefundAllocationSlice[] =>
+  onOwnKeys(paid.map(({ row, slice, debt }) => ({ paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents, madeByOperationId: row.id, ...debt })));
+
+/** The payment's card refunds and recorded refunds as they stand now that this refund has failed. */
+async function paymentSinceFailure<P extends { id: string }>(tx: Prisma.TransactionClient, payment: P, answersBefore: readonly CardRefundLiveAnswerRow[], recoveryOperations: PaymentRecoveryOperation[], stripeRefundId: string) {
+  const recorded = await tx.paymentRefund.findMany({
+    where: { paymentId: payment.id },
+    orderBy: RECORDED_CARD_REFUND_ORDER_BY,
+    select: { stripeRefundId: true, paymentTransactionId: true, amountCents: true, status: true, createdAt: true, stripeCreatedAt: true },
+  });
+  return { ...payment, recoveryOperations, refunds: recorded.map((each) => (each.stripeRefundId === stripeRefundId ? { ...each, status: "failed" } : each)), dashboardRefundAnswers: answersBefore };
+}
+
+/** Stands on a slice for a refund that takes no mark, only while its plan is worked out. */
+const LATE = "late";
+
+/** The refunds an officer named the row for that still count, and the cents of each that pay nothing yet (`centsLeftFor`). */
+function othersNamedFor(payment: CardRefundOwedPaymentRow, row: { id: string; allocationPlan: unknown }) {
+  const debtsNamed = debtsNamedByAnswers(payment.dashboardRefundAnswers);
+  return payment.refunds.filter((each) => isCountedCardRefund(each) && debtsNamed.get(each.stripeRefundId) === row.id).map((refund) => ({ refund, cents: centsLeftFor(payment.recoveryOperations, row, refund) }));
+}
+
+/** A slice the failed refund paid, which another can pay instead. One the close counted another refund on is that one's to pay, whatever was marked there since. */
+const isHandedOver = (slice: RefundAllocationSlice, failedRefundId: string) =>
+  slice.madeRefundId === failedRefundId && !slice.owedAgain && (slice.countedAtClose ?? failedRefundId) === failedRefundId;
+
+const unmarked = (slice: RefundAllocationSlice): RefundAllocationSlice => {
+  const rest = { ...slice };
+  delete rest.madeRefundId;
+  return rest;
+};
+
+/**
+ * A row's plan once these cents pay what the failed refund is marked as paying there, oldest first; what they do not reach keeps its mark.
+ * Cut as an answer cuts it, and null where they pay none of it. Every other slice is as it was. Pure.
+ */
+export function planPaidInstead(row: PaymentRecoveryOperation, failedRefundId: string, paying: readonly RepaidCents[]): RefundAllocationSlice[] | null {
+  const plan = parseRefundAllocationPlan(row.allocationPlan) ?? [];
+  if (paying.length === 0 || !plan.some((slice) => isHandedOver(slice, failedRefundId))) return null;
+  // Every other slice, which these cents do not pay, is marked so that they pass it by.
+  const paid = planPaidBy({ ...row, allocationPlan: plan.map((slice) => (isHandedOver(slice, failedRefundId) ? unmarked(slice) : { ...slice, madeRefundId: slice.madeRefundId ?? row.id })) }, paying) ?? [];
+  return paid.map((slice, index) => {
+    const before = plan[index];
+    if (before && !isHandedOver(before, failedRefundId)) return before;
+    return isUnmadeSlice(slice) ? { ...slice, madeRefundId: failedRefundId } : slice;
+  });
+}
+
+/**
+ * A closed row's plan once the cents those others have left pay what the failed refund is marked as paying there; null
+ * where they have none for it. What nothing explains of the row takes them first. One recorded after a bank payment closed the row takes
+ * no mark, which would read as the member paid twice (`markedSincePaidByBank`): what it pays becomes what that close counted the failed
+ * refund on, which another refund named for the row pays without one (`centsClosedUnexplained`).
+ */
+function planHandedToOthers(payment: Parameters<typeof centsClosedUnexplained>[0], row: PaymentRecoveryOperation, stripeRefundId: string, closes: Parameters<typeof centsClosedUnexplained>[2]): RefundAllocationSlice[] | null {
+  let unexplained = centsClosedUnexplained(payment, row, closes);
+  const paying = othersNamedFor(payment, row).flatMap(({ refund, cents }) => {
+    const left = Math.max(0, cents - unexplained);
+    unexplained = Math.max(0, unexplained - cents);
+    const isLate = closes.bankCloses.has(row.id) && recordedAfterClose(row, refund.createdAt);
+    return left > 0 && refund.paymentTransactionId ? [{ stripeRefundId: isLate ? LATE : refund.stripeRefundId, paymentTransactionId: refund.paymentTransactionId, cents: left }] : [];
+  });
+  return planPaidInstead(row, stripeRefundId, paying)?.map((slice) => (slice.madeRefundId === LATE ? { ...unmarked(slice), countedAtClose: stripeRefundId } : slice)) ?? null;
+}
+
+/**
+ * Writes that on each closed row the failed refund is marked on, before the caller reads what its failure owes, and puts each of those
+ * answers on the slice it now pays, which the journal posts from. False where a row was written meanwhile: nothing is decided, and the
+ * caller's transaction does not commit. Runs under its Payment row lock.
+ */
+export async function handMarksToOthersNamed(
+  tx: Prisma.TransactionClient,
+  payment: { id: string; status: string; amountCents: number; refundedAmountCents: number },
+  answersBefore: readonly CardRefundLiveAnswerRow[],
+  { stripeRefundId }: Pick<FailedRefund, "stripeRefundId">,
+): Promise<boolean> {
+  const debtsNamed = debtsNamedByAnswers(answersBefore);
+  if (debtNamedFor(answersBefore, stripeRefundId) === null || debtsNamed.size < 2) return true;
+  const rows: PaymentRecoveryOperation[] = await tx.paymentRecoveryOperation.findMany({ where: { paymentId: payment.id, ...CARD_REFUND_OPERATION_WHERE }, orderBy: CARD_REFUND_OPERATION_ORDER_BY });
+  const others = new Set([...debtsNamed].flatMap(([refundId, debtId]) => (refundId === stripeRefundId ? [] : [debtId])));
+  const marked = rows.filter((row) => others.has(row.id) && !isOpenCardRefundOperationStatus(row.status) && slicesPaidBy(row.allocationPlan, stripeRefundId).length > 0);
+  if (marked.length === 0 || cardRefundFailureAlreadyOwed(rows, stripeRefundId)) return true;
+  const since = await paymentSinceFailure(tx, payment, answersBefore, rows, stripeRefundId);
+  const closes = { carriedTo: await cardRefundCarriedTo(tx, rows), ...(await readCardRefundBankCloses(tx, marked.map(({ id }) => id))) };
+  for (const row of marked) {
+    const plan = planHandedToOthers(since, row, stripeRefundId, closes);
+    if (!plan) continue;
+    if (!(await writeAnsweredPlan(tx, row, plan))) return false;
+    for (const [refundId, debtId] of debtsNamed) {
+      const [slice] = debtId === row.id && refundId !== stripeRefundId ? slicesPaidBy(plan, refundId) : [];
+      if (slice) await dashboardAnswerDelegate(tx)?.updateMany({ where: { stripeRefundId: refundId, undoneAt: null, answered: true, paymentRecoveryOperationId: row.id, sliceIndex: null }, data: { sliceIndex: slice.sliceIndex } });
+    }
+  }
+  return true;
+}
+
+/** `failedAfterAnswer` as the failed-later writer asks it, in its transaction and under its Payment row lock; null too where a row owes the failure already. */
+export async function readFailedAfterAnswer(
+  tx: Prisma.TransactionClient,
+  payment: { id: string; status: string; amountCents: number; refundedAmountCents: number },
+  answersBefore: readonly CardRefundLiveAnswerRow[],
+  refund: FailedRefund,
+  /** The payment before any refund this delivery reports failed did (`debtsUnpaidSinceClose`). */
+  before?: CardRefundOwedPaymentRow,
+): Promise<FailedAfterAnswer | null> {
+  const debtId = debtNamedFor(answersBefore, refund.stripeRefundId);
+  if (debtId === null) return null;
+  const recoveryOperations: PaymentRecoveryOperation[] = await tx.paymentRecoveryOperation.findMany({ where: { paymentId: payment.id, ...CARD_REFUND_OPERATION_WHERE }, orderBy: CARD_REFUND_OPERATION_ORDER_BY });
+  if (cardRefundFailureAlreadyOwed(recoveryOperations, refund.stripeRefundId)) return null;
+  const named = recoveryOperations.find((row) => row.id === debtId);
+  if (!named || isOpenCardRefundOperationStatus(named.status)) return failedAfterAnswer(recoveryOperations, answersBefore, refund);
+  const since = await paymentSinceFailure(tx, payment, answersBefore, recoveryOperations, refund.stripeRefundId);
+  const closes = { carriedTo: await cardRefundCarriedTo(tx, recoveryOperations), ...(await readCardRefundBankCloses(tx, [named.id])) };
+  // Another refund named for the same row still pays there first, so only what it leaves is owed again.
+  const unexplained = othersNamedFor(since, named).reduce((left, { cents }) => left - cents, centsClosedUnexplained(since, named, closes));
+  return failedAfterAnswer(recoveryOperations, answersBefore, refund, Math.max(0, unexplained), debtsUnpaidSinceClose(since, named, refund.stripeRefundId, before));
+}

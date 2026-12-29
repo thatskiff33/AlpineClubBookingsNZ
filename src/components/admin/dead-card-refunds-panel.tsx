@@ -30,6 +30,8 @@ import { useClubFormat } from "@/components/club-format-provider";
 import { useClubTime } from "@/components/club-time-provider";
 import { RefundListCard, useShownOnceItHadRows } from "@/components/admin/card-refund-list-card";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import type { AnswerDebt } from "@/lib/card-refund-answer-options";
+import type { AnsweredRefundWaiting } from "@/lib/card-refund-answers-waiting";
 import type { PaidAnotherWayXeroPromise } from "@/lib/card-refund-paid-another-way-xero";
 import { PAID_BACK_REST_CHOICES, PAID_BACK_REST_LABELS, type PaidBackChoice, type PaidBackRestChoice } from "@/lib/card-refund-paid-back";
 import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
@@ -38,8 +40,10 @@ import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import type { ClubFormat } from "@/lib/club-format";
 import { formatCents, formatCentsPlain } from "@/lib/utils";
 import { groupXeroQueuedMessage, xeroQueuedMessage, xeroRefundNotePromise } from "@/components/admin/dead-card-refunds-xero-copy";
+import { LastFailureWarnings } from "@/components/admin/dead-card-refund-last-failure-warnings";
+import { AnsweredCardRefundsWaitingList } from "@/components/admin/answered-card-refunds-waiting-list";
+import { DashboardRefundAnswerDialog } from "@/components/admin/dashboard-refund-answer-dialog";
 import {
-  DashboardRefundAnswerDialog,
   NothingLeftOwedDialog,
   TryCardAgainDialog,
   type DashboardRefundPanelChoice,
@@ -80,8 +84,12 @@ export interface DeadCardRefundPanelRow {
   settleKind?: "charge" | "organiser-child" | "legacy-group";
   /** #4492: why "Paid another way" is not offered, or null when it is. */
   paidAnotherWayRefusal: string | null;
+  /** `INV-PAY-190`: how much of it a Stripe refund matched to another card refund may have paid; absent or 0 for none. */
+  refundsMayHavePaidCents?: number;
   /** Stripe refunds made outside the app that this row can answer (INV-PAY-176). */
   dashboardRefunds?: DashboardRefundPanelChoice[];
+  /** Every card refund on the payment, for the answer dialog to name; absent where nothing is asked. */
+  answerDebts?: AnswerDebt[];
   /** #5535: the Stripe refund whose undone match raised this row; absent for any other row. */
   undoneRefundId?: string;
 }
@@ -101,31 +109,6 @@ function DialogXeroPromise({ row, bankNoteWording, format }: { row: DeadCardRefu
     <p className="text-muted-foreground">
       {xeroRefundNotePromise(row.xeroRefundNote, bankNoteWording, formatCents(row.cardNoteCoversCents, format))}
     </p>
-  );
-}
-
-/** The warning a refund whose last failure may have reached Stripe carries, on its row and in its dialog. */
-export const STRIPE_MAY_HAVE_REFUNDED_WARNING =
-  "Stripe may have refunded: check the Stripe dashboard first.";
-
-/**
- * What a card refund's last failure warns of, on its row and in its dialog: that Stripe may have refunded after all, and
- * (#5535) which Stripe refunds the app stopped it on. Without those an officer can take another refund for the one
- * meant, and pay by bank a member who already has the money.
- */
-function LastFailureWarnings({ row, className }: { row: DeadCardRefundPanelRow | null; className: string }) {
-  const toCheck = row?.refundsToCheck ?? [];
-  const warning = `${className} font-medium break-words text-warning-11`;
-  return (
-    <>
-      {row?.stripeMayHaveRefunded ? <p className={warning}>{STRIPE_MAY_HAVE_REFUNDED_WARNING}</p> : null}
-      {toCheck.length > 0 ? (
-        <p className={warning}>
-          The app sent nothing. Check {toCheck.length === 1 ? "this Stripe refund" : "these Stripe refunds"} before
-          paying the member: {toCheck.join(", ")}
-        </p>
-      ) : null}
-    </>
   );
 }
 
@@ -243,6 +226,14 @@ function raisedLine(row: DeadCardRefundPanelRow, on: string): string {
   return row.owedCents === 0 ? `Raised on ${on}, when ${undone}. Nothing is owed on it now.` : `Owed again on ${on}: ${undone}. Nothing has been sent.`;
 }
 
+/** What a part close says of the rest, as the treasurer chose it. */
+function restOutcome(rest: PaidBackRestChoice | null, restCents: number | null, format: ClubFormat): string {
+  if (rest === null || restCents === null) return "";
+  return rest === "club-keeps"
+    ? `${formatCents(restCents, format)} will no longer be owed to the member: the club keeps it, as this close records.`
+    : `${formatCents(restCents, format)} stays owed to the member, on this list, until it is closed.`;
+}
+
 /** What the list holds and how each row is closed. */
 function DeadCardRefundsIntro() {
   return (
@@ -260,17 +251,47 @@ function DeadCardRefundsIntro() {
   );
 }
 
+/** One card refund on the list: what is owed, since when, and its ways out. */
+function DeadCardRefundRow(buttons: Parameters<typeof CardRefundRowButtons>[0]) {
+  const { row } = buttons;
+  const format = useClubFormat();
+  const clubTime = useClubTime();
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted p-2">
+      <div>
+        <div className="text-sm font-medium">
+          <Link href={`${adminHref("bookings")}/${row.bookingId}`} className="underline">
+            Booking {row.bookingReference}
+          </Link>
+          {" - "}
+          {row.owedCents === 0 ? "nothing left owed" : `${formatCents(row.owedCents, format)} still owed`}
+        </div>
+        <div className="text-xs text-muted-foreground">
+          {raisedLine(row, clubTime.instantDate(new Date(row.raisedAt)))}
+        </div>
+        {isGroupCardRefund(row) ? (
+          <div className="text-xs text-muted-foreground">This money is the group organiser&apos;s, for the whole amount.</div>
+        ) : null}
+        <LastFailureWarnings row={row} className="text-xs" />
+      </div>
+      <CardRefundRowButtons {...buttons} />
+    </li>
+  );
+}
+
 export function DeadCardRefundsPanel({
   rows,
+  waiting = [],
   bankNoteWording,
 }: {
   rows: DeadCardRefundPanelRow[];
+  /** The card refunds an answer about a Stripe refund put back in the queue, not sent yet (INV-PAY-190). */
+  waiting?: AnsweredRefundWaiting[];
   /** The bank-transfer refund note's wording (`describeRefundMethod("internet-banking")`). */
   bankNoteWording: string;
 }) {
   const canEdit = useAdminAreaEditAccess("finance");
   const format = useClubFormat();
-  const clubTime = useClubTime();
   const router = useRouter();
   const amountId = useId();
   const noteId = useId();
@@ -281,6 +302,7 @@ export function DeadCardRefundsPanel({
   const wholeAmountHintId = useId();
   const [targetId, setTargetId] = useState<string | null>(null);
   const [seenOwedCents, setSeenOwedCents] = useState<number | null>(null);
+  const [seenMayBePaidCents, setSeenMayBePaidCents] = useState(0); // `INV-PAY-190`: what the warning said
   const [paidBack, setPaidBack] = useState<PaidBackChoice | null>(null);
   const [rest, setRest] = useState<PaidBackRestChoice | null>(null); // #4516: no default
   const [amountInput, setAmountInput] = useState("");
@@ -297,7 +319,7 @@ export function DeadCardRefundsPanel({
   // Round 10: so too when the dialog closes because its row vanished - any
   // close that leaves a notice, since opening the dialog clears it.
   const listNoticeRef = useRef<HTMLParagraphElement>(null);
-  const shown = useShownOnceItHadRows(rows.length);
+  const shown = useShownOnceItHadRows(rows.length + waiting.length);
 
   // #4368: the "Try the card again" and "Nothing left owed" dialogs, each open for one row's id.
   const [tryAgainId, setTryAgainId] = useState<string | null>(null);
@@ -337,6 +359,15 @@ export function DeadCardRefundsPanel({
     );
   }
 
+  if (target !== null && (target.refundsMayHavePaidCents ?? 0) !== seenMayBePaidCents) {
+    setSeenMayBePaidCents(target.refundsMayHavePaidCents ?? 0);
+    setPaidBack(target.wholeAmountOnly ? "full" : null);
+    setRest(null);
+    setAmountInput("");
+    setAmountTouched(false);
+    setOwedChanged("What another Stripe refund may already have paid of this changed since you opened it. Check the amount before closing it.");
+  }
+
   const partialCents = target && paidBack === "partial" ? parseDecimalDollarsToCents(amountInput) : null;
   const amountCents = target === null || paidBack === null ? null : paidBack === "full" ? target.owedCents : partialCents;
   const amountProblem =
@@ -373,6 +404,7 @@ export function DeadCardRefundsPanel({
   function open(row: DeadCardRefundPanelRow) {
     setTargetId(row.operationId);
     setSeenOwedCents(row.owedCents);
+    setSeenMayBePaidCents(row.refundsMayHavePaidCents ?? 0);
     // A superseded payment's refund closes in full only.
     setPaidBack(row.wholeAmountOnly ? "full" : null);
     setRest(null);
@@ -411,6 +443,7 @@ export function DeadCardRefundsPanel({
             paidBack,
             ...(paidBack === "partial" && rest ? { rest } : {}),
             expectedOwedCents: seenOwedCents ?? target.owedCents,
+            ...(seenMayBePaidCents > 0 ? { expectedMayHavePaidCents: seenMayBePaidCents } : {}),
             note,
             confirmed: true,
           }),
@@ -469,37 +502,26 @@ export function DeadCardRefundsPanel({
         ) : null}
         <ul className="space-y-2" aria-label={DEAD_CARD_REFUNDS_TITLE}>
           {rows.map((row) => (
-            <li
+            <DeadCardRefundRow
               key={row.operationId}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted p-2"
-            >
-              <div>
-                <div className="text-sm font-medium">
-                  <Link href={`${adminHref("bookings")}/${row.bookingId}`} className="underline">
-                    Booking {row.bookingReference}
-                  </Link>
-                  {" - "}
-                  {row.owedCents === 0 ? "nothing left owed" : `${formatCents(row.owedCents, format)} still owed`}
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  {raisedLine(row, clubTime.instantDate(new Date(row.raisedAt)))}
-                </div>
-                {isGroupCardRefund(row) ? (
-                  <div className="text-xs text-muted-foreground">This money is the group organiser&apos;s, for the whole amount.</div>
-                ) : null}
-                <LastFailureWarnings row={row} className="text-xs" />
-              </div>
-              <CardRefundRowButtons
-                row={row}
-                canEdit={canEdit}
-                onPaidAnotherWay={() => open(row)}
-                onTryAgain={() => openOther(setTryAgainId, row)}
-                onNothingLeft={() => openOther(setNothingLeftId, row)}
-                onRecordRefund={() => openOther(setDashboardId, row)}
-              />
-            </li>
+              row={row}
+              canEdit={canEdit}
+              onPaidAnotherWay={() => open(row)}
+              onTryAgain={() => openOther(setTryAgainId, row)}
+              onNothingLeft={() => openOther(setNothingLeftId, row)}
+              onRecordRefund={() => openOther(setDashboardId, row)}
+            />
           ))}
         </ul>
+        <AnsweredCardRefundsWaitingList
+          ancestorRendersViewOnlyBanner
+          rows={waiting}
+          canEdit={canEdit}
+          onDone={(notice) => {
+            setListNotice(notice);
+            listNoticeRef.current?.focus();
+          }}
+        />
 
         <TryCardAgainDialog
           row={tryAgainRow}
@@ -603,11 +625,7 @@ export function DeadCardRefundsPanel({
                     error={amountTouched ? amountProblem : null}
                   />
                   <p id={warningId} role="status" className="text-xs font-medium text-warning-11 empty:hidden">
-                    {noLongerOwedCents !== null
-                      ? `${formatCents(noLongerOwedCents, format)} will no longer be owed to the member: the club keeps it, as this close records.`
-                      : rest === "still-owed" && restCents !== null
-                        ? `${formatCents(restCents, format)} stays owed to the member, on this list, until it is closed.`
-                        : ""}
+                    {restOutcome(rest, restCents, format)}
                   </p>
                 </div>
               ) : null}

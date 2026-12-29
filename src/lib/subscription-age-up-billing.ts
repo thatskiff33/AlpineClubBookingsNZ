@@ -70,14 +70,13 @@ import { seasonStartCalendarDateUnder, type AgeTierSettingData } from "@/lib/pol
 import {
   getSeasonEndDate,
   priceAgeUpEvent,
-  resolveAgeUpEvent,
   seasonChargeLiabilityRule,
-  subscriptionFeeTier,
   type AgeUpEvent,
   type SubscriptionLiabilityRule,
 } from "@/lib/policies/subscription";
 import { prisma } from "@/lib/prisma";
 import { stableDigest } from "@/lib/stable-digest";
+import { ageUpPricing, feeTierOf, type AgedMember, type PricedType } from "@/lib/subscription-age-up-pricing";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { getResolvedAccountMapping } from "@/lib/xero-mappings";
 import { subscriptionInvoiceOutboxRow } from "@/lib/xero-operation-outbox-payload";
@@ -153,6 +152,14 @@ export interface AgeUpPlanner {
    * fee. Null otherwise; a shared fee raises the warning.
    */
   partSeasonCharge(member: AgeUpPlanMember, membershipType: MembershipTypeRef): Promise<PartSeasonCharge | null>;
+  /**
+   * The tier a PER_MEMBER part-season charge decided on `decidedOn` was priced
+   * at, or null when that day's charge was not one, or that tier's fee is no
+   * longer billed per member. It raises no warning and settles nothing, and a
+   * scoped run may ask it: such a run raises no part-season charge, but still
+   * meets those a whole-club run raised.
+   */
+  partSeasonTierOn(member: AgedMember, membershipType: PricedType, decidedOn: Date): Promise<AgeTier | null>;
   /** Every top-up and credit the run raises, after the main loop. */
   planAdjustments<M extends AgeUpPlanMember>(input: {
     members: readonly M[];
@@ -256,28 +263,8 @@ export function createAgeUpPlanner(input: {
   // Members the main loop already settled, by a part-season entry or a warning.
   const handled = new Set<string>();
 
-  const eventFor = async (
-    member: AgeUpPlanMember,
-    subscriptionBehavior: MembershipTypeSubscriptionBehavior,
-    joinedDate: Date | null = member.joinedDate,
-  ): Promise<AgeUpEvent | null> =>
-    resolveAgeUpEvent({
-      dateOfBirth: member.dateOfBirth,
-      joinedDate,
-      seasonYear: input.seasonYear,
-      yearEndMonth: input.yearEndMonth,
-      asOf,
-      rule: input.rule,
-      subscriptionBehavior,
-      ageTierSettings: await input.ageTierSettings(),
-    });
-
+  const { eventFor, moveIntoOwing } = ageUpPricing(input, asOf);
   const clubZone = lazyClubZone(input.db);
-
-  // The main loop's pricing rule: a BASED_ON_AGE_TIER type by the liability
-  // tier, every other policy by the stored tier, whose price does not move.
-  const feeTierOf = (member: AgeUpPlanMember, type: MembershipTypeRef, tier: AgeTier) =>
-    subscriptionFeeTier(type.subscriptionBehavior, tier, member.ageTier);
 
   const warnShared = (member: AgeUpPlanMember, type: MembershipTypeRef | null, event: AgeUpEvent, why: string) => {
     handled.add(member.id);
@@ -334,20 +321,23 @@ export function createAgeUpPlanner(input: {
     async partSeasonCharge(member, membershipType) {
       if (!active || membershipType.subscriptionBehavior === "NOT_REQUIRED") return null;
       const join = await partSeasonJoin(member, input.seasonYear, input.yearEndMonth, clubZone);
-      const event = await eventFor(member, membershipType.subscriptionBehavior, join.joinedDate);
-      if (!event || event.fromOwes || !event.toOwes) return null;
-      const fromFee = await input.feeFor(membershipType.id, feeTierOf(member, membershipType, event.fromTier));
-      const feeTier = feeTierOf(member, membershipType, event.toTier);
-      const toFee = await input.feeFor(membershipType.id, feeTier);
-      // A family fee covers the member on the family's one invoice (the
-      // tier-exempt child stays in its coverage, #2148 Q5): never a second.
-      if (fromFee?.billingBasis === "PER_FAMILY" || toFee?.billingBasis === "PER_FAMILY") {
+      const move = await moveIntoOwing(member, membershipType, join.joinedDate);
+      if (!move) return null;
+      const { event, feeTier } = move;
+      if (move.billedToFamily) {
         warnShared(member, membershipType, event, "their membership fee is billed to their family on one invoice");
         return null;
       }
       handled.add(member.id);
       if (!join.inSeason) warnIfJoinedDateUnsure(member, membershipType, event, false);
       return { feeTier, decisionDate: dateOnlyInstantOf(event.ageUpDate) };
+    },
+
+    async partSeasonTierOn(member, membershipType, decidedOn) {
+      // No join date: it moves the day the months are counted from, never the
+      // tier, and the charge was decided on or after the birthday either way.
+      const move = await moveIntoOwing(member, membershipType, null, calendarDateOfDateOnlyInstant(decidedOn));
+      return move && !move.billedToFamily && move.billingBasis === "PER_MEMBER" ? move.feeTier : null;
     },
 
     async planAdjustments({ members, membershipTypeOf, entries }) {
@@ -367,7 +357,7 @@ export function createAgeUpPlanner(input: {
         if (handled.has(member.id)) continue;
         const type = membershipTypeOf(member);
         if (!type || type.subscriptionBehavior === "NOT_REQUIRED") continue;
-        const event = await eventFor(member, type.subscriptionBehavior);
+        const event = await eventFor(member, type.subscriptionBehavior, member.joinedDate);
         if (!event) continue;
         if (member.seasonalMembershipAssignments[0]?.subscriptionCategory?.isActive) {
           // A category fee is one flat family charge with no age tiers.

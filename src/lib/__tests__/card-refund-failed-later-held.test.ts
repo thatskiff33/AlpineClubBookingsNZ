@@ -325,7 +325,7 @@ describe("what the held row says then", () => {
         expect(lastErrorSuggestsStripeMayHaveRefunded(once)).toBe(true);
         const twice = rewrite(once);
         for (const text of [once, twice]) expect(text.split(STRIPE_MAY_HAVE_REFUNDED_BEFORE)).toHaveLength(2);
-        expect(tryCardAgainRefusal({ recoveryOperations: [] }, { ...held({ lastError: twice }), idempotencyKey: "booking_modification_refund_1", paymentTransaction: null }, { ownCents: OWED, owedCents: OWED })).toMatch(/^Stripe may have made this refund after all/);
+        expect(tryCardAgainRefusal({ refunds: [], recoveryOperations: [] }, { ...held({ lastError: twice }), idempotencyKey: "booking_modification_refund_1", paymentTransaction: null }, { ownCents: OWED, owedCents: OWED })).toMatch(/^Stripe may have made this refund after all/);
       }
     });
     it.each(Object.entries(rewrites))("adds no such warning where nothing said so (%s)", (_what, rewrite) => {

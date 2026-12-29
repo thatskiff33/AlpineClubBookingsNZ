@@ -43,6 +43,8 @@ export type DashboardDebtView = {
   raisedAtMs: number;
   amountCents: number;
   slices: readonly DashboardDebtSlice[];
+  /** The row owes debts a person pays back, perhaps several in one sum (`isRowRaisedForAPerson`). */
+  raisedForAPerson?: true;
 };
 
 /** A live row: `answered` false is the open question; true is the debt, or none. */
@@ -104,6 +106,22 @@ function sliceCouldBe(slice: DashboardDebtSlice, refund: DashboardRefundView, ch
     { paymentTransactionId: chargeId, amountCents: refund.amountCents },
     refund.amountCents,
   );
+}
+
+/**
+ * ALP-1203: whether two or more of a raised row's unmarked slices on this charge come to the refund's amount. The owed attribution may then
+ * read it as paying them together (`slicesPaidInOneSum`), once others have paid the rest, so an officer says what it paid.
+ */
+function couldPayInOneSum(debt: DashboardDebtView, refund: DashboardRefundView, chargeId: string): boolean {
+  if (!debt.raisedForAPerson || !debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds)) return false;
+  const single = new Set<number>();
+  const several = new Set<number>();
+  for (const { paymentTransactionId, amountCents, markedRefundId } of debt.slices) {
+    if (paymentTransactionId !== chargeId || markedRefundId) continue;
+    for (const cents of [...several, ...single]) several.add(cents + amountCents);
+    single.add(amountCents);
+  }
+  return several.has(refund.amountCents);
 }
 
 function sameCandidate(left: DashboardRefundCandidate, right: DashboardRefundCandidate): boolean {
@@ -186,7 +204,7 @@ export function decideDashboardRefunds(input: {
           return (candidates.get(other.id) ?? []).some((candidate) => sameCandidate(candidate, unique));
         })
       : false;
-    if (unique && !contested) {
+    if (unique && !contested && !input.debts.some((debt) => couldPayInOneSum(debt, refund, input.chargeId))) {
       decisions.set(refund.id, { kind: "adopt", operationId: unique.operationId, sliceIndex: unique.sliceIndex });
       continue;
     }

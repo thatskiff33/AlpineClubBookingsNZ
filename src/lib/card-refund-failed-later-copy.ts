@@ -14,7 +14,8 @@ export type FailedLaterCardRefundDebt = {
    * closed "Paid another way"; `raised-debt-may-have-moved` (#5535): one of the
    * debts it could have been sent for has moved to another row; `raised-may-be-paid`
    * (#5535): another refund may have paid the same debt, or the booking's money was
-   * worked out while both counted; `re-planned-dead`: moved on a row whose retries
+   * worked out while both counted; `raised-officer-answered` (ALP-1203): made by hand, and an
+   * officer had recorded which card refund it repaid; `re-planned-dead`: moved on a row whose retries
    * are already spent; `re-planned-may-be-paid` (#5535): that, where another refund
    * now pays the debt; `not-resent`: not the club's refund for this booking -
    * nothing is owed here; `not-resent-answered` (#5535): one an officer said
@@ -29,7 +30,7 @@ export type FailedLaterCardRefundDebt = {
    * (`operationId`) held on it, or of that charge and amount, which may be the
    * same money.
    */
-  outcome: "raised" | "raised-dead" | "raised-backlog" | "raised-after-paid-another-way" | "raised-debt-may-have-moved" | "raised-may-be-paid" | "re-planned" | "re-planned-dead" | "re-planned-may-be-paid" | "not-resent" | "not-resent-answered" | "owed-elsewhere" | "owed-where-counted" | "owed-on-held-row" | "not-resent-may-be-held";
+  outcome: "raised" | "raised-dead" | "raised-backlog" | "raised-after-paid-another-way" | "raised-debt-may-have-moved" | "raised-may-be-paid" | "raised-officer-answered" | "re-planned" | "re-planned-dead" | "re-planned-may-be-paid" | "not-resent" | "not-resent-answered" | "owed-elsewhere" | "owed-where-counted" | "owed-on-held-row" | "not-resent-may-be-held";
   operationId: string | null;
   bookingId: string;
   paymentIntentId: string | null;
@@ -77,6 +78,9 @@ const DEBT_MAY_HAVE_MOVED_CHECK = `More than one card refund on this booking cou
  */
 const DEBT_MAY_BE_PAID_CHECK = `Another refund on this booking may already have paid the member what it was for, or the booking may have been cancelled, changed or refunded while both of them counted, so the app cannot tell what is still owed and it is not asked for again automatically. ${ADD_UP_BEFORE_PAYING} If they are still short, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${IF_ALREADY_PAID}`;
 
+/** `INV-PAY-190`: what an officer does with the cents a hand-made refund had paid, once it has failed. */
+const REPAID_BY_HAND_CHECK = `An officer had recorded it as repaying a card refund on this booking, so the app left that amount out of what it sends for that one. It is owed again, and the app does not send it. ${ADD_UP_BEFORE_PAYING} If they are still short, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${IF_ALREADY_PAID}`;
+
 /** What the row says, for a person reading it; nothing parses it. */
 export function failedLaterLastError(refundId: string, outcome: FailedLaterCardRefundDebt["outcome"]): string {
   if (outcome === "raised-dead") {
@@ -93,6 +97,9 @@ export function failedLaterLastError(refundId: string, outcome: FailedLaterCardR
   }
   if (outcome === "raised-may-be-paid" || outcome === "re-planned-may-be-paid") {
     return `Stripe reported refund ${refundId} failed. ${DEBT_MAY_BE_PAID_CHECK} (#5535).`;
+  }
+  if (outcome === "raised-officer-answered") {
+    return `Stripe reported refund ${refundId} failed. ${REPAID_BY_HAND_CHECK} (ALP-1203).`;
   }
   // #4104 review (D7): a row whose retries are already spent is never claimed again.
   if (outcome === "re-planned-dead") {
@@ -170,13 +177,15 @@ export function failedLaterAlertMessage(debt: FailedLaterCardRefundDebt, amount:
     case "raised-may-be-paid":
     case "re-planned-may-be-paid":
       return `Stripe reported a card refund of ${amount} failed. ${DEBT_MAY_BE_PAID_CHECK}.`;
+    case "raised-officer-answered":
+      return `Stripe reported card refund ${debt.stripeRefundId} failed, so ${amount} of what this booking was refunded did not go back. ${REPAID_BY_HAND_CHECK}.`;
     case "not-resent":
       // #4104 review (D2): which refund, and how to settle it - nothing here owes it.
       return `Stripe reported card refund ${debt.stripeRefundId} of ${amount} on this booking failed after accepting it. The app did not make it for this booking (a refund made in the Stripe dashboard, or a group refund), so it is not asked for again and is not listed under Refunds owed. Find it in the Stripe dashboard: if the member is still owed, pay them another way and record it; never make a new refund in the Stripe dashboard. ${NO_SECOND_XERO_NOTE}`;
     case "not-resent-may-be-held":
       return `Stripe reported card refund ${debt.stripeRefundId} of ${amount} on this booking failed after accepting it. The app did not make it for this booking (a refund made in the Stripe dashboard, or a group refund), so it is not asked for again. It may be the same money as another card refund on this booking, which still owes ${rowOwes}, so do not pay for both. ${PAY_IF_LISTED}. Only if ${debt.stripeRefundId} was made for something else the member is still owed, pay them that another way too and record it; never make a new refund in the Stripe dashboard. ${NO_SECOND_XERO_NOTE}`;
     case "not-resent-answered":
-      return `Stripe reported card refund ${debt.stripeRefundId} of ${amount} on this booking failed after accepting it. An officer had recorded that it paid none of this booking's card refunds, or undone its match to one, so it is not asked for again. A card refund it was once matched to is owed, or already settled, on its own: settle that one under "${DEAD_CARD_REFUNDS_TITLE}" in Stuck States if it is listed there (if not, the app is still trying it, or it is settled), and do not pay it a second time because of this message. If this refund was made for something else the member is still owed, pay them another way and record it; never make a new refund in the Stripe dashboard. ${NO_SECOND_XERO_NOTE}`;
+      return `Stripe reported card refund ${debt.stripeRefundId} of ${amount} on this booking failed after accepting it. An officer had recorded that it paid none of this booking's card refunds, or had undone its match to one, or it was matched to one that is paid without it, so it is not asked for again. A card refund it was once matched to is owed, or already settled, on its own: settle that one under "${DEAD_CARD_REFUNDS_TITLE}" in Stuck States if it is listed there (if not, the app is still trying it, or it is settled), and do not pay it a second time because of this message. The one exception: if a card refund here was closed as paid back in part, with the club keeping the rest because this refund had paid it, the member is owed that rest now. If so, or if this refund was made for something else the member is still owed, pay them another way and record it; never make a new refund in the Stripe dashboard. ${NO_SECOND_XERO_NOTE}`;
     case "owed-where-counted":
       return `Stripe accepted card refund ${debt.stripeRefundId} and later reported it failed, so no money went back. The app had counted it on a card refund on this booking, which owes ${amount} again. ${PAY_IF_LISTED}.`;
     case "owed-on-held-row": {

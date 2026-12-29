@@ -27,6 +27,7 @@
  * payment of the whole amount, both really paid, and a refund that fails later reopens it: it counts whole. Nor a row
  * closed as "Paid another way", whose own record says what was paid. Pure: no read, no write.
  */
+import { closedMarkerOf } from "@/lib/card-refund-hold-refunds";
 import { refundsPlacedByMarkOnly } from "@/lib/card-refund-live-answers";
 import { DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER, NOTHING_LEFT_OWED_MARKER } from "@/lib/card-refund-repair-copy";
 import { compareCardRefundOperations } from "@/lib/card-refund-tie-order";
@@ -102,7 +103,7 @@ export function backingOfCardRefundRows(
     const isClosed = !isOpenCardRefundOperationStatus(row.status);
     const restCents = Math.max(0, row.amountCents - (madeCents.get(row.id) ?? 0) - sumOf(within) - sumOf(short) - movedCents);
     const plan = parseRefundAllocationPlan(row.allocationPlan);
-    const sentNothing = CLOSED_SENDING_NOTHING.has(row.lastError);
+    const sentNothing = CLOSED_SENDING_NOTHING.has(closedMarkerOf(row.lastError));
     let missingCents = 0;
     if (restCents > 0 && !isOrganiserChildRefundKey(row.idempotencyKey)) {
       if (isClosed && (plan || sentNothing)) {

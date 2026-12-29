@@ -832,11 +832,11 @@ export async function buildSubscriptionBillingPreview(input: {
   // #2147 FINDING 1 + #2161 (D1): decide, per surfaced blocker, whether it
   // suppresses ITS family group's PER_FAMILY charge.
   const familyHoldRule = createFamilyInvoiceHoldRule({
-    db,
-    seasonYear: input.seasonYear,
+    db, seasonYear: input.seasonYear,
     loadRoleDefaultTypes,
     roleDefaultType: (role) => fallbackTypeByKey.get(defaultMembershipTypeKeyForRole(role)),
     liabilityTier: async (member, behavior) => (await resolveBillingLiability(member, behavior)).ageTier,
+    partSeasonTierOn: ageUp.partSeasonTierOn,
     feeFor: getMemoizedFee,
     isDifferenceInvoiceHolder: (familyKey, memberId) => differenceInvoiceHoldersByFamilyKey.get(familyKey)?.has(memberId) ?? false,
     settledUnderClosedCharges: (familyGroupId) => settledUnderClosedCharges.get(familyGroupId),

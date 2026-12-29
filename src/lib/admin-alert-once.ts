@@ -96,6 +96,7 @@ export async function sendAdminAlertOnceEver(args: OnceEverAlertArgs): Promise<b
  * - capacity-race-refund-shortfall.ts
  * - pre-persisted-refund-close.ts
  * - card-refund-cap-overflow.ts
+ * - card-refund-late-whole-alert.ts
  * - superseded-ask-invoice-return.ts
  * - xero-success-after-resolution-alert.ts
  * - xero-unanswered-write-alert.ts

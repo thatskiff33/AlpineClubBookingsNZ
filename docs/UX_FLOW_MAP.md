@@ -908,8 +908,8 @@ Background Jobs for operations still retrying (#4959). Payment and money check
 view.
 Card refunds Stripe gave up on settle on their row, never by a new
 dashboard refund (#4368): **Paid another way**, confirmed **Try the card
-again**, or **Nothing left owed** once a later refund, named in its
-dialog, covers it. Some offer **Record the Stripe refund**. **Refunds matched
+again**, or **Nothing left owed** once a later refund covers it. Some offer
+**Record the Stripe refund**, which can send money. **Refunds matched
 automatically** (#5535): confirmed **Undo match** revives the debt. Actions need
 Finance edit.
 Voided card refund notes: **Answer** (#6010).
