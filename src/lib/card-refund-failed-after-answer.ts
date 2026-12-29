@@ -2,8 +2,8 @@
  * ALP-1203 (`INV-PAY-190`): A HAND-MADE STRIPE REFUND FAILS AFTER AN OFFICER SAID WHICH CARD REFUND IT REPAID.
  *
  * The app acted on that answer: it closed the card refund, or sent only the rest of it. So the cents the refund had paid are owed
- * again, once, on a row of their own that an officer settles and the app never sends (`raised-officer-answered`). The marks stay,
- * and what the app sent, or still has queued, is not touched. An answer that waited for another one had paid nothing yet, and its
+ * again, once, on a row of their own that an officer settles and the app never sends (`raised-officer-answered`). The marks of what is
+ * owed stay, and what the app sent, or still has queued, is not touched. An answer that waited for another one had paid nothing yet, and its
  * card refund still reads as owed in full: whoever was told to wait is told the refund failed (`tellOfHeldRows`).
  *
  * A card refund that had closed before the answer is marked with nothing. What the refund had paid of it is what nothing explains of that

@@ -10061,7 +10061,10 @@ makes every check it makes for any row. No new advisory key, tier or order
   close or by Undo is marked or closed under the same guard, never re-armed.
 - **A refund failing later** queues on the Payment row. It finds the mark the answer
   left and owes that amount again, or commits first and the answer reads it as not
-  counted.
+  counted. Where an officer named another refund for the same closed row, it first
+  moves the marks to that one (`handMarksToOthersNamed`), by the answer's own
+  compare-and-set on status, attempts and plan. If that write loses, the whole
+  delivery rolls back and Stripe's retry decides it again.
 - **The Undo** puts every slice the answer cut back whole. It is refused once the rest
   was sent or asked for (`restNotUndoable`), which it reads under the locks from the
   row and, where an earlier try may have asked, from a list Stripe gave before them. A

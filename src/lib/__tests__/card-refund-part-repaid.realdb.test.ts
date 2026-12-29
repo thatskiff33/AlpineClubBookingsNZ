@@ -743,10 +743,10 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       expect(await owedOnPayment(paid)).toBe(HAND);
     });
 
-    // The first pays all of the $80.00 and the second, named for it too, has nothing left to pay there until the first fails.
-    it.each([["all", OWED], ["$20.00", 2_000]] as const)("MUTATION: an officer said a second refund repaid it as well: while that stands it pays %s of it, and the $80.00 is owed once after both fail", async (_what, second) => {
+    // The first pays first, so the second, named for it too, has cents left over that pay there once the first fails.
+    it.each([["$80.00", "$80.00", OWED, OWED], ["$70.00", "$20.00", 7_000, 2_000]] as const)("MUTATION: two refunds, of %s and %s, both named for it: the second pays all it can once the first fails, and the $80.00 is owed once after both do", async (_first, _second, first, second) => {
       const { paid, provider, a } = await owedOne();
-      const [x, y] = [provider.dashboard("X", 2, OWED), provider.dashboard("Y", 3, second)];
+      const [x, y] = [provider.dashboard("X", 2, first), provider.dashboard("Y", 3, second)];
       clock(4);
       await webhook(paid, [x, y]);
       await heldAt(5, provider, a, [x, y]);
@@ -760,8 +760,10 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       await fails(paid, provider, x.id);
       expect([await owedOnPayment(paid), (await raised(paid)).map((row) => row.amountCents)]).toEqual([OWED - second, second === OWED ? [] : [OWED - second]]);
       const plan = (await planOf(a.id)) as { amountCents: number; madeRefundId?: string }[];
-      expect(plan.map((slice) => [slice.amountCents, slice.madeRefundId])).toEqual(second === OWED ? [[OWED, y.id]] : [[OWED - second, x.id], [second, y.id]]);
-      expect(await db.cardRefundDashboardAnswer.findMany({ where: { stripeRefundId: { in: [x.id, y.id] }, undoneAt: null }, select: { stripeRefundId: true, sliceIndex: true } })).toEqual([{ stripeRefundId: y.id, sliceIndex: plan.length - 1 }]);
+      const marked = (refund: Stripe.Refund) => plan.reduce((cents, slice) => (slice.madeRefundId === refund.id ? cents + slice.amountCents : cents), 0);
+      expect([marked(x), marked(y)]).toEqual([OWED - second, second]);
+      const live = await db.cardRefundDashboardAnswer.findMany({ where: { stripeRefundId: { in: [x.id, y.id] }, undoneAt: null }, select: { stripeRefundId: true, sliceIndex: true } });
+      expect(live.map((each) => [each.stripeRefundId, plan[each.sliceIndex!]?.madeRefundId])).toEqual([[y.id, y.id]]);
 
       clock(120);
       await fails(paid, provider, y.id);

@@ -67,7 +67,8 @@
  *   member may be short of it.
  *
  * - **A refund an officer said repaid a debt** (ALP-1203, `card-refund-failed-after-answer.ts`): the app has acted on
- *   that answer, so what it had paid is owed again once, on a new row for a person as below, whatever its marked row is doing.
+ *   that answer, so what it had paid is owed again once, on a new row for a person as below, whatever its marked row is doing,
+ *   less what another refund an officer named for that closed row pays there instead (`handMarksToOthersNamed`).
  *   So is one that paid the debts of a row a person had to pay in one sum (`card_refund_still_owed_…`) and was marked on
  *   them by "Nothing left owed": a slice for each.
  *

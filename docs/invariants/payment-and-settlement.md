@@ -5682,7 +5682,8 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - **Undo** puts the slice back whole unless its rest may have gone
   (`restNotUndoable`).
 - **Failing later:** goodwill owes nothing; a counted one is owed again once, by
-  debt on one row.
+  debt on one row, less what another refund named for its closed row pays there
+  (`handMarksToOthersNamed`).
 - `lock(1)`, Payment row, then a status-guarded write (`INV-LOCK-001` to
   `INV-LOCK-003`).
 - **Limits:**
