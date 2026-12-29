@@ -38,6 +38,8 @@ Every reader of a stored refund plan (`allocationPlan`), checked for the new opt
 - `createStillOwedCardRefundRow` gives two equal slices of one new row different Stripe keys (`onOwnKeys`), as the row of a failed refund does. A lone slice keeps the key it had.
 - New here and reading it directly: `card-refund-answer-plan`, `card-refund-answer-settlement`, `card-refund-answer-undo`, `card-refund-app-sent`, `card-refund-failed-spare`, `card-refund-spare-refusal` and `card-refund-failed-later-row`.
 
+Rollback check, tested on disposable PostgreSQL: the query in `alp-1203-hand-made-refund-answers.deploy.md` flagged an unsent rest, a carried balance and a failed refund split $80/$20 across two debts. It ignored a closed balance, a single unsplit refund, a sent rest and a missing plan. Replacing `cutFrom`, `carriedDebt` and `madeByOperationId` with an absent field in turn lost the corresponding row each time. The older version can put a bank payment against the first debt alone, so Finance must settle these rows on the new version.
+
 Limits:
 
 - Nothing new is held yet. A hand-made refund that fits no debt still reads as goodwill, so the two cases that opened this work can still be overpaid until ALP-1242.
