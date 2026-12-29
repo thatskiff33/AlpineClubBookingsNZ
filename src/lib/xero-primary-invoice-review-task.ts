@@ -31,7 +31,7 @@
 import { PaymentSource, type Prisma } from "@prisma/client";
 
 import type { ClubFormat } from "@/lib/club-format";
-import { isCapturedPaymentStatus } from "@/lib/booking-payment-state";
+import { getRemainingRefundableCents } from "@/lib/booking-payment-state";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { bookingInvoiceReference } from "@/lib/xero-booking-invoice-reference";
 import { LOOK_IN_XERO_FIRST, MARK_BEFORE_RAISING_FOR_CHANGES } from "@/lib/xero-supplementary-invoice-refusals";
@@ -127,8 +127,7 @@ function settledSentence(settledBy: ReductionSettlement | undefined, format: Clu
 /** The card money the club still holds for a booking, as its Payment records it. */
 async function keptCardCents(db: Pick<Prisma.TransactionClient, "payment">, bookingId: string): Promise<number> {
   const payment = await db.payment.findUnique({ where: { bookingId }, select: { source: true, status: true, amountCents: true, refundedAmountCents: true } });
-  if (!payment || (payment.source ?? PaymentSource.STRIPE) !== PaymentSource.STRIPE || !isCapturedPaymentStatus(payment.status)) return 0;
-  return Math.max(0, payment.amountCents - payment.refundedAmountCents);
+  return payment && (payment.source ?? PaymentSource.STRIPE) === PaymentSource.STRIPE ? getRemainingRefundableCents(payment) : 0;
 }
 
 /**
