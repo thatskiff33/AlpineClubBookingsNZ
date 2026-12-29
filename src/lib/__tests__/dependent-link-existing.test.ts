@@ -147,6 +147,7 @@ function setupTransaction(members: MockMember[]) {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
         return membersById.get(where.id) ?? null;
       }),
+      findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => membersById.get(where.id)!),
       count: vi.fn(async ({ where }: { where: any }) => {
         // Last-admin guard query (ACTIVE_FULL_ADMIN_WHERE): active + login +
         // ADMIN access-role row, optionally scoped to one id or excluding a set.
@@ -313,6 +314,23 @@ describe("POST /api/admin/members/[id]/dependents/link", () => {
     );
   });
 
+  it("settles whose email the child gets in the one write when the officer says nothing about it (ALP-1306)", async () => {
+    const tx = setupTransaction([
+      makeParent(),
+      makeParent({ id: "parent-2", email: "parent-2@no-email.invalid" }),
+      makeMember({ parentMemberId: "parent-2", inheritEmailFromId: "parent-2", inheritEmailChoiceId: "parent-2" }),
+    ]);
+
+    const res = await linkDependent({ memberId: "target-1", inheritEmail: false, disableLogin: false, addToFamilyGroupIds: [] });
+
+    expect(res.status).toBe(200);
+    expect(tx.member.update).toHaveBeenCalledTimes(1);
+    expect(tx.member.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { secondaryParentId: "parent-1", inheritEmailFromId: null } }),
+    );
+    expect((await res.json()).member.inheritEmailFromId).toBeNull();
+  });
+
   it("links an adult with all side effects off", async () => {
     const tx = setupTransaction([
       makeParent(),
@@ -333,7 +351,8 @@ describe("POST /api/admin/members/[id]/dependents/link", () => {
     expect(res.status).toBe(200);
     expect(tx.member.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: { parentMemberId: "parent-1" },
+        // No choice stands behind that source, so the link takes them off it, as before, but in this write (ALP-1306).
+        data: { parentMemberId: "parent-1", inheritEmailFromId: null },
       }),
     );
     expect(tx.familyGroupMember.createMany).not.toHaveBeenCalled();

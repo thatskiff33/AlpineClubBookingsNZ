@@ -157,6 +157,10 @@ export type BookingRequestLinkedGuestMember = z.infer<
 export class BookingRequestError extends Error {
   status: number;
 
+  static missingContact() {
+    return new BookingRequestError("The selected contact could not be found", 404);
+  }
+
   constructor(message: string, status = 400) {
     super(message);
     this.name = "BookingRequestError";
@@ -1560,13 +1564,9 @@ export async function declineBookingRequest(input: {
 export const MAPPABLE_CONTACT_ROLES = [Role.NON_MEMBER, Role.SCHOOL] as const;
 
 /**
- * Validate an admin-selected existing contact to own a converted booking
- * (issue #1255). Enforces the invariant that a public booking request is NEVER
- * mapped onto a login-capable member: only non-login NON_MEMBER/SCHOOL
- * organisation contacts are eligible. Returns the contact id when valid and
- * throws a BookingRequestError otherwise. Runs inside the approval/hold
- * transaction (holding the booking advisory lock) so `canLogin` cannot race the
- * check.
+ * Validate the selected contact inside the approval or hold transaction
+ * (#1255). Only non-login NON_MEMBER/SCHOOL contacts are eligible. A merge
+ * can still remove the contact before the transaction writes its foreign key.
  */
 export async function assertMappableOwnerContact(
   tx: Prisma.TransactionClient,
@@ -1577,7 +1577,7 @@ export async function assertMappableOwnerContact(
     select: { id: true, canLogin: true, role: true, archivedAt: true, active: true },
   });
   if (!contact) {
-    throw new BookingRequestError("The selected contact could not be found", 404);
+    throw BookingRequestError.missingContact();
   }
   // GUARD: never attach a booking request to a member that can sign in.
   if (contact.canLogin) {

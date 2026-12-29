@@ -3001,8 +3001,8 @@ Counterpart analysis — no cycles are possible:
     invite token, because the edit goes on to the first and the delete to both.
   - The strength is `NO KEY UPDATE` because a transaction that writes one
     `Member` row twice re-checks its `billingFamilyGroupId` foreign key against
-    the group row. A dependant link does, when it also moves whose email the
-    dependant gets. Behind a full `UPDATE` lock it would wait for a delete that
+    the group row. An edit of a member's record does, when it also moves whose
+    email they get. Behind a full `UPDATE` lock it would wait for a delete that
     is waiting for that `Member` row.
   - A save that changes a dependant's parents or their email contact writes
     plain columns, never Prisma's `connect` or `disconnect` (ALP-1267). Prisma
@@ -3027,10 +3027,21 @@ Counterpart analysis — no cycles are possible:
   - The delete removes the memberships and clears `billingFamilyGroupId` before
     it deletes the group. The group's own cascade would reach the join requests
     first, and a request approval and a member merge write those last.
-  - Still open (ALP-1306), where PostgreSQL can end one side: a dependant link
-    that moves the dependant's email off a parent still writes their row twice.
-    It can deadlock with a writer that takes the group row in full, such as the
-    archive of the parent the group is billed to.
+  - A dependant link works out whose email the dependant gets before it writes
+    them, and saves that in the same one `UPDATE` (ALP-1306), with
+    `writeMemberWithSettledEmail` (`member-email-inheritance-write.ts`). It used
+    to settle the email in a second write, which could deadlock with the writers
+    above whenever the link moved the dependant's email. It holds rows in the
+    unlink's order: whoever the write would newly name as the email contact
+    (`lockNamedMember`), then the dependant `FOR NO KEY UPDATE`, then it reads
+    the dependant again and decides on that read. It does not hold a contact it
+    does not newly name, such as a first parent with no address: that would turn
+    away the deletion of their account for nothing. While it holds one it does
+    name, their removal can be refused, as for an unlink.
+  - Still open (ALP-1315), where PostgreSQL can end one side: an edit of a
+    member's record that moves whose email they get still writes their row twice.
+    By reading only, a family's login-holder transfer can too, for a member of
+    the family who has a parent.
   - Also open (ALP-1308), by reading only: an approved child request for a dependant
     already linked to the requester takes the pair's
     `MemberParentPartnerExclusion` row and then the dependant's `Member` row. An
@@ -3048,9 +3059,9 @@ Counterpart analysis — no cycles are possible:
     a `Member` row. So before their first `Member` write they take the row of
     every group the member is in with `lockFamilyGroupsOf`, `FOR NO KEY UPDATE`
     in the same order. `leaveEveryFamilyGroup` stays where it is: its full lock,
-    taken that early, would make that same link, holding a dependant's `Member`
-    row, wait on its `billingFamilyGroupId` check while the cancellation waits
-    for that row.
+    taken that early, would make a save that writes one `Member` row twice, as
+    that edit of a member's record does, wait on its `billingFamilyGroupId`
+    check while the cancellation waits for that row.
   - Every group, not only those billed to them, because the fee screen can bill
     one to them later. It takes `lockFamilyGroup` before it reads the
     membership, so it waits for the removal and then answers that the member
@@ -5442,14 +5453,20 @@ fresh preview puts that in front of the admin first. The duplicate's joining-fee
 invoice link moves later, under the Member rows, and is refused the same way: the
 Xero worker can finish the survivor's own invoice without touching a Member row.
 
-The writer has its own side of it. A school approval adding its mapped contact
-holds `lock(1)`, which merge does not take. It reads the school's list first and
-adds the contact with `skipDuplicates`, so a merge that puts the survivor on the
-list in between does not undo it, and adding the contact does not wait for a merge
-that is moving the duplicate's place. Proved against real PostgreSQL by
-`member-merge-late-key-races.realdb.test.ts`. Still open (ALP-1313): where that
-place is as a teacher, the approval's later clear-out of old teachers may deadlock
-with the merge (seen by reading, not reproduced).
+A school approval keeps the officer's chosen contact even if they taught last
+year (ALP-1313). After `lock(1)` and the lodge key, `addSchoolContactOnce`
+locks just that school's `TEACHER` rows in id order before taking a new place
+on the list. Merge takes no `lock(1)`. It moves a teacher by locking their row
+and then claiming the survivor's unique key. Claiming the key first in approval
+would leave each waiting for the other when approval deletes old teachers.
+
+Approval reads the mapping again after the row lock, so a teacher moved by a
+merge that finished first becomes a `CONTACT` too. A current teacher's upsert
+still wins for the same member id. Existing `CONTACT` rows need no write or
+wait. `skipDuplicates` still covers a merge adding such a row after the read.
+Only a failed member foreign key on this contact write becomes the usual
+missing-contact 404. The approval rolls back. Both orders and the missing
+member are exercised in `member-merge-late-key-races.realdb.test.ts`.
 
 #### Merge never holds one of the duplicate's bookings while waiting for another (#4860)
 
