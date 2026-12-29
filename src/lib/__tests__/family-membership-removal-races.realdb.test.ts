@@ -1359,7 +1359,11 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
   describe("an unlink that leaves the child with their other parent, who is leaving the club", () => {
     beforeEach(() => childOnTheParentsEmail(ADULT));
 
-    it.each(["an approved account deletion", "an approved membership cancellation"])("%s is first and the unlink waits: both save, and the child does not get that parent's email", async (remover) => {
+    it.each([
+      { remover: "an approved account deletion", leaves: ADULT },
+      // The cancellation took that link off, so the unlink must not put it back.
+      { remover: "an approved membership cancellation", leaves: null },
+    ])("$remover is first and the unlink waits: both save, and the child is left with $leaves and nobody's email", async ({ remover, leaves }) => {
       const remove = await prepareRemover(remover);
       const removing = gates.hold("after", ({ text, values }) => text.includes("FOR UPDATE NOWAIT") && values.includes(ADULT));
       const removed = settled(remove());
@@ -1370,7 +1374,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
 
       expect(await removed).toBe("saved");
       expect(await unlinked).toBe(200);
-      expect(await childLinks()).toMatchObject({ secondaryParentId: null, inheritEmailFromId: null, inheritEmailChoiceId: null });
+      expect(await childLinks()).toMatchObject({ parentMemberId: leaves, secondaryParentId: null, inheritEmailFromId: null, inheritEmailChoiceId: null });
     });
 
     it("the unlink is first: an approved account deletion is told to try again, and then clears what the unlink left", async () => {
