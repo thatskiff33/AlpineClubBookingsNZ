@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const send = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/email/core", () => ({ sendEmail: send }));
 
+import { waitlistOfferWaitsForReview } from "@/lib/booking-review";
 import { parseCalendarDate } from "@/lib/club-time";
 import { parseDateOnly } from "@/lib/date-only";
 import { sendWaitlistOfferEmail } from "@/lib/email/waitlist";
@@ -11,16 +12,20 @@ import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const FREE_THERE = "The club must approve this booking before it is confirmed.";
 
-/** The body of an offer of 2, 3 (or not) and 4 September, asked for from the 1st. */
+/** The email offering a child on their own 2 to 5 September, saying they wait for the club where the offer's own rule says so. */
 async function offer({ priceCents, otherLodge, requestedCheckIn = null, removedGuestCount = 0 }: {
   priceCents: number; otherLodge: boolean; requestedCheckIn?: Date | null; removedGuestCount?: number;
 }) {
+  const reviewBeforePayment = waitlistOfferWaitsForReview({
+    guests: [{ ageTier: "CHILD", consentStatus: null }], adminReviewStatus: null, adminReviewReason: null,
+    waitlistOfferedLodgeId: otherLodge ? "other" : null,
+  }, priceCents);
   await sendWaitlistOfferEmail(
     { bookingId: "stay", recipientMemberId: "owner", idempotencyKey: "stay:1" } as Parameters<typeof sendWaitlistOfferEmail>[0],
     "sam@example.test", "Sam", parseDateOnly("2026-09-02"), parseDateOnly("2026-09-05"), 1,
     new Date("2026-09-03T00:00:00Z"), "stay", priceCents, CLUB_FORMAT_TEST, "lodge",
     otherLodge ? { lodgeName: "River Lodge" } : null, null, requestedCheckIn,
-    { today: parseCalendarDate("2026-09-02")!, reviewBeforePayment: true, removedGuestCount },
+    { today: parseCalendarDate("2026-09-02")!, reviewBeforePayment, removedGuestCount },
   );
   return send.mock.calls[0]![0] as { html: string; templateData: { nightsPassedNote: string } };
 }
