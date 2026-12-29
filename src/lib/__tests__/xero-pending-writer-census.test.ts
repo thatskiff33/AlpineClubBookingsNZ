@@ -41,7 +41,7 @@ const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
 const PENDING_WRITERS: Readonly<Record<string, { writes: number; why: string }>> = {
   "src/lib/xero-outbox-pending-request.ts": {
     writes: 1,
-    why: "the one guarded write: the outbox's cooldown and busy-wait give-backs, every Retry requeue and the kept late-capture requeues go through it",
+    why: "the one guarded write: the outbox's cooldown and busy-wait give-backs, every Retry requeue, the kept late-capture requeues and the card receipts put back to wait for a gap's invoice (ALP-1257, `additional-capture-receipt-requeue.ts`) go through it",
   },
   "src/lib/xero-supplementary-invoice-revive.ts": {
     writes: 1,
@@ -97,6 +97,10 @@ const UNREAD_STATUS_WRITERS: Readonly<Record<string, { writes: number; why: stri
   "src/lib/xero-reversal-invoice-record.ts": {
     writes: 2,
     why: "both spread namingTheInvoice, an error code, a message and the response payload, and no status (ALP-1102). The record's stand-down adds none, so a resolved row keeps its status; the look after a failed record spells FAILED in its other spread, and only for a row nobody resolved",
+  },
+  "src/lib/xero-primary-invoice-review-task.ts": {
+    writes: 1,
+    why: "raisePrimaryInvoiceReviewTask rewords the FAILED tasks it finds and may open them again: the spreads are the task's error code, message and request, and the cleared resolution columns, and no status (ALP-1257)",
   },
 };
 

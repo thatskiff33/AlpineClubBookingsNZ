@@ -6288,13 +6288,40 @@ primary booking invoice create saves its link -> worth gap check (#3980,
   a second save of the same invoice stores nothing -> re-check from the first's
   shortfall anchored on a marked edit outside the create's snapshot that
   moved money, with no review
-    -> supplementary invoice operation queued PENDING (once per anchor set),
+    -> supplementary invoice operation queued PENDING (once per anchor set:
+       the gap's own is left alone while queued, sent or FAILED and unmarked;
+       CANCELLED, SKIPPED or SUCCEEDED with no invoice, it is queued afresh;
+       marked by an officer, the REVIEW operation below answers instead,
+       unless the mark gave its number and it stands in Xero (ALP-1198);
+       one a person resolved bars the invoice, ALP-1257),
        paid from cash the primary left, else unpaid; a later card capture of
        the anchor's own ask is recorded against it by its own receipt (below)
   overcharge, or a shortfall no marked edit anchors -> REVIEW operation
     PRIMARY_INVOICE_WORTH_GAP written FAILED, replayable false (Retry
-    refused) -> treasurer acts in Xero, then Resolve (fixed in Xero); one per
-    booking, invoice and direction
+    refused); one per booking, invoice and direction
+    overcharge -> treasurer acts in Xero, then Resolve (fixed in Xero)
+    shortfall, open -> every scheduled outbox run asks the check again; once
+      nothing else bills those edits, the invoice is queued and the task closed
+      by the app in one transaction (manuallyResolvedById null, reason "The app
+      sends this invoice itself", naming the operation; ALP-1257)
+    shortfall, open -> treasurer chooses Resolve FIRST, then bills by hand;
+      terminal: the app never queues that shortfall
+    shortfall, closed by the app -> Resolve refused (409); its invoice refused
+      -> stays closed, Retry sends it; that invoice marked without giving its
+      number -> open again
+      (never on a cancelled or deleted booking);
+      withdrawn, skipped or ended with no invoice -> queued afresh
+    each time the app queues that invoice, the booking's card receipts FAILED
+      for want of it (gap-review-task, gap-invoice-not-in-xero), with no stored
+      decision and no officer's mark -> PENDING, in the same transaction; they
+      wait for the invoice and are recorded once it is in Xero (ALP-1257)
+    a card receipt for a change in the shortfall, more than its invoices have
+      room for, while the app may still bill the shortfall -> FAILED whole
+      (gap-review-task), so its rest is not lost. A receipt for any other
+      change, or naming none, is recorded at once as far as it fits. So is one
+      for a change in the shortfall once a person resolved the task (by its
+      Retry), or where the app never bills the shortfall (no change can carry
+      it, or measured on the worth of the day). An officer is told of the rest
 change's card capture kept, nothing parked on its intent, primary invoice
   linked (#3953, INV-PAY-139), or the primary's link save for every captured
   change its recorded cash does not cover (before its gap check) ->
