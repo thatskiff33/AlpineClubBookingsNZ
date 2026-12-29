@@ -60,3 +60,8 @@ function: src/components/stripe/BookingPaymentWrapper.tsx#BookingPaymentWrapper
 lines: 441
 reason: one arm for the open-review refusal, written like the coded refusals
   beside it, so the member is told instead of shown a fault.
+
+function: src/app/(authenticated)/bookings/[id]/_components/booking-payment-cards.tsx#BookingPaymentCards
+lines: 326
+reason: one more condition on the Internet Banking card, beside the ones that
+  already decide whether it shows. Splitting would move the test off the card.
