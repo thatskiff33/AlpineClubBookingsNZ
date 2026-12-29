@@ -931,16 +931,6 @@ async function clean() {
       expect(await redeemed()).toBe(-8000);
     });
 
-    it("never charges more than was accepted when a code was cut meanwhile", async () => {
-      await park();
-      await givePromo(SAM, { percentOff: 80 }, -12000);
-      await prisma.promoCode.update({ where: PROMO, data: { percentOff: 10 } });
-      at(SECOND_MORNING);
-      expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 3000 } });
-      expect(await row(SAM)).toMatchObject({ totalPriceCents: 10000, promoAdjustmentCents: -7000, finalPriceCents: 3000 });
-      expect(await redeemed()).toBe(-7000);
-    });
-
     /** The code as the club has it now: given to these members. */
     const assignTo = (memberId: string) => prisma.promoCodeAssignment.create({ data: { promoCodeId: `${PREFIX}promo`, memberId } });
 
@@ -1127,6 +1117,61 @@ async function clean() {
       await spent(() => `${SAM}m`);
       at(SECOND_MORNING);
       expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 16000 } });
+    });
+
+    const cutCode = (data: object) => prisma.promoCode.update({ where: PROMO, data });
+
+    it.each([
+      ["cut to 10%", 10, 2000, -8000],
+      ["cut to 70%", 70, 2000, -8000],
+      ["raised to 90%", 90, 1000, -9000],
+    ])("never charges for a passed night with a code since %s", async (_, percentOff, priceCents, promoAdjustmentCents) => {
+      const { spent } = await stayWith([{ memberId: `${SAM}m`, cents: 5000, off: 4000 }], { percentOff: 80 });
+      await spent(() => `${SAM}m`);
+      await cutCode({ percentOff });
+      at(SECOND_MORNING);
+      expect(await approve()).toMatchObject({ status: 200, body: { priceCents } });
+      expect(await row(SAM)).toMatchObject({ totalPriceCents: 10000, promoAdjustmentCents, finalPriceCents: priceCents });
+      expect(await redeemed()).toBe(promoAdjustmentCents);
+      const rows = await prisma.bookingGuestNightAdjustment.findMany({ where: { bookingId: SAM } });
+      expect(rows.map(({ amountCents }) => amountCents)).toEqual([promoAdjustmentCents / 2, promoAdjustmentCents / 2]);
+    });
+
+    it("cuts the whole discount to fit when no row says which night it came off", async () => {
+      await park();
+      await givePromo(SAM, { percentOff: 80 }, -12000);
+      await cutCode({ percentOff: 10 });
+      at(SECOND_MORNING);
+      expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 3000 } });
+      expect(await row(SAM)).toMatchObject({ totalPriceCents: 10000, promoAdjustmentCents: -7000, finalPriceCents: 3000 });
+      expect(await redeemed()).toBe(-7000);
+    });
+
+    it("gives a member who has left their use of a cut code back", async () => {
+      const { spent } = await stayWith([
+        { memberId: `${SAM}m`, cents: 5000, off: 4000 }, { memberId: `${PAT}m`, cents: 5000, off: 4000 },
+      ], { percentOff: 80, maxUsesPerMember: 1 });
+      await spent((memberId) => memberId!);
+      await assignTo(`${SAM}m`);
+      await assignTo(`${PAT}m`);
+      // Pat stays the first night only: $40 was accepted, $30 of it Sam's.
+      const pat = { memberId: `${PAT}m`, bookingId: SAM };
+      await prisma.bookingGuestNight.deleteMany({ where: { bookingGuest: pat, stayDate: { gt: day("2026-09-01") } } });
+      await prisma.bookingGuest.updateMany({ where: pat, data: { stayEnd: day("2026-09-02"), priceCents: 5000 } });
+      const cents = { discountCents: 16000, priceAdjustmentCents: -16000 };
+      const redemption = await prisma.promoRedemption.update({ where: { bookingId_promoCodeId: { bookingId: SAM, promoCodeId: `${PREFIX}promo` } }, data: cents });
+      await prisma.promoRedemptionAllocation.deleteMany({ where: { bookingId: SAM } });
+      await prisma.promoRedemptionAllocation.createMany({ data: [[SAM, 12000], [PAT, 4000]].map(([who, off]) => ({
+        promoRedemptionId: redemption.id, promoCodeId: redemption.promoCodeId, bookingId: SAM, memberId: `${who}m`,
+        discountCents: Number(off), priceAdjustmentCents: -Number(off),
+      })) });
+      await prisma.booking.update({ where: { id: SAM }, data: { totalPriceCents: 20000, discountCents: 16000, promoAdjustmentCents: -16000, finalPriceCents: 4000 } });
+      await cutCode({ percentOff: 10, currentRedemptions: 2 });
+      at(SECOND_MORNING);
+      expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 2000, removedGuestCount: 1 } });
+      expect(await prisma.promoRedemptionAllocation.findMany({ where: { bookingId: SAM } }))
+        .toMatchObject([{ memberId: `${SAM}m`, priceAdjustmentCents: -8000 }]);
+      expect(await prisma.promoCode.findUniqueOrThrow({ where: PROMO })).toMatchObject({ currentRedemptions: 1 });
     });
 
     const twoFreeNights = () => givePromo(SAM, { type: "FREE_NIGHTS", percentOff: null, freeNightsPerIndividual: 2 }, -10000);

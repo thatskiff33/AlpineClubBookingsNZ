@@ -28,7 +28,8 @@ vi.mock("@/lib/carried-promotion-cap", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/carried-promotion-cap")),
   capCarriedPromotionRecords: store.cap,
 }));
-vi.mock("@/lib/night-adjustment-write", () => ({
+vi.mock("@/lib/night-adjustment-write", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/night-adjustment-write")),
   recordBookingNightAdjustments: store.record,
   snapshotBookingNightAdjustments: store.snapshot,
   restoreBookingNightAdjustments: store.restore,
@@ -299,7 +300,110 @@ describe("chargeNightsLeftAtAcceptedPrice", () => {
     expect(store.price.mock.calls[0]![1].redemptions[0]).toMatchObject(picked);
   });
 
-  it("never charges more than was accepted, and cuts the stored discount to fit", async () => {
+  describe("a code cut since the accept", () => {
+    /** What one code took off, a row at a time: `[guest, night or null for the whole guest, cents, who benefited]`. */
+    type Row = [string, number | null, number | null, string?];
+    const recorded = (id: string, rows: Row[], freeNightsUsed = 0) => {
+      const off = (memberId: string) => rows.reduce((sum, [, , cents, who = SAM]) => (who === memberId ? sum + (cents ?? 0) : sum), 0);
+      const members = [...new Set(rows.map(([, , , who = SAM]) => who))];
+      return code({
+        id,
+        promoCodeId: `${id}-code`,
+        priceAdjustmentCents: 0 - members.reduce((sum, memberId) => sum + off(memberId), 0),
+        allocations: members.map((memberId) => ({ memberId, priceAdjustmentCents: 0 - off(memberId), freeNightsUsed })),
+        nightAdjustments: rows.map(([guestId, night, cents, who = SAM]) => ({
+          beneficiaryMemberId: who, amountCents: cents === null ? null : 0 - cents,
+          bookingGuestId: night === null ? guestId : null, bookingGuestNightId: night === null ? null : `${guestId}-${night}`,
+        })),
+      });
+    };
+    /** Approve on the 2nd, today's codes taking off `today` cents. */
+    async function approveWith(guests: ReturnType<typeof guest>[], codes: ReturnType<typeof code>[], today: number, over: object = {}) {
+      const total = guests.reduce((sum, { priceCents }) => sum + priceCents, 0);
+      const off = codes.reduce((sum, one) => sum - Number((one as { priceAdjustmentCents?: number }).priceAdjustmentCents), 0);
+      store.price.mockResolvedValue({ priced: {
+        priceAdjustmentCents: -today, outcomes: codes.map((redemption, applicationOrder) => ({ application: { redemption }, applicationOrder })),
+      } });
+      const cents = await charge(sam({
+        guests, promoRedemptions: codes, totalPriceCents: total, promoAdjustmentCents: -off, finalPriceCents: total - off, ...over,
+      }), 2);
+      return { cents, given: store.persist.mock.calls[0]?.[1].priced };
+    }
+    const g1 = guest("g1", { 1: 5000, 2: 5000, 3: 5000 });
+    const eighty = (guestId: string, nights: number[], who?: string): Row[] => nights.map((night) => [guestId, night, 4000, who]);
+
+    it("takes off the nights left what it did when they were accepted", async () => {
+      const { cents, given } = await approveWith([g1], [recorded("r1", eighty("g1", [1, 2, 3]))], 1000);
+      expect(cents).toBe(2000);
+      expect(written()).toMatchObject({ totalPriceCents: 10000, promoAdjustmentCents: -8000 });
+      expect(given).toMatchObject({ priceAdjustmentCents: -8000, discountCents: 8000 });
+      expect(given.adjustmentTargets).toEqual([2, 3].map((night) => ({
+        promoCodeId: "r1-code", guestIndex: 0, scope: "night", stayDate: day(night), beneficiaryMemberId: SAM, amountCents: -4000,
+      })));
+      expect(store.cap).not.toHaveBeenCalled();
+    });
+
+    it("costs no more cut a little than cut a lot", async () => {
+      expect((await approveWith([g1], [recorded("r1", eighty("g1", [1, 2, 3]))], 7000)).cents).toBe(2000);
+    });
+
+    it("gives today's discount when the code was raised", async () => {
+      expect((await approveWith([g1], [recorded("r1", eighty("g1", [1, 2, 3]))], 9000)).cents).toBe(1000);
+    });
+
+    it("drops the share of a member who has left, and charges nothing for them", async () => {
+      const { cents, given } = await approveWith(
+        [guest("kid", { 1: 5000 }), g1], [recorded("r1", [...eighty("kid", [1], KID), ...eighty("g1", [1, 2, 3])])], 1000,
+      );
+      expect(cents).toBe(2000);
+      expect(given.outcomes[0].result).toMatchObject({
+        beneficiaryMemberIds: [SAM], discount: { eligibleGuestCount: 1, allocations: [{ memberId: SAM, priceAdjustmentCents: -8000 }] },
+      });
+      // The guest who left was first: the row names who is staying by their place now.
+      expect(given.adjustmentTargets.map(({ guestIndex }: { guestIndex: number }) => guestIndex)).toEqual([0, 0]);
+    });
+
+    it("releases a code used only for a guest who has left", async () => {
+      const { cents, given } = await approveWith([guest("kid", { 1: 5000 }), g1], [
+        recorded("r1", [["kid", 1, 5000, KID]]), recorded("r2", eighty("g1", [1, 2, 3])),
+      ], 1000);
+      expect(cents).toBe(2000);
+      expect(given.outcomes[0].result.error).toBeTruthy();
+      expect(given.outcomes[1].result.error).toBeUndefined();
+    });
+
+    it("keeps a code that had nothing to take off yet", async () => {
+      const { given } = await approveWith([g1], [recorded("r1", []), recorded("r2", eighty("g1", [1, 2, 3]))], 1000);
+      expect(given.outcomes[0].result).toMatchObject({ discount: { priceAdjustmentCents: 0, allocations: [] } });
+    });
+
+    it.each([
+      ["whole", 6000, 4000],
+      ["up to what is left of that guest's nights", 12000, 0],
+    ])("leaves a fixed amount with its guest, %s", async (_, off, charged) => {
+      const friend = guest("friend", { 1: 5000, 2: 5000, 3: 5000 });
+      const { cents, given } = await approveWith([g1, friend], [recorded("r1", [["g1", null, off]])], 1000);
+      expect(cents).toBe(10000 + charged);
+      expect(given.adjustmentTargets).toMatchObject([{ guestIndex: 0, scope: "guest", stayDate: null, amountCents: charged - 10000 }]);
+    });
+
+    it("counts only the free nights still to come", async () => {
+      const { given } = await approveWith([g1], [recorded("r1", [["g1", 1, 5000], ["g1", 2, 5000]], 2)], 1000);
+      expect(given.outcomes[0].result.discount).toMatchObject({ freeNightsUsed: 1, allocations: [{ freeNightsUsed: 1 }] });
+    });
+
+    it.each([
+      ["a row's amount is not known", [["g1", 1, null], ["g1", 2, 6000]] as Row[], {}],
+      ["the rows do not come to the accepted discount", eighty("g1", [1, 2, 3]), { promoAdjustmentCents: -12500, finalPriceCents: 2500 }],
+    ])("cuts the whole discount to fit when %s", async (_, rows, over) => {
+      const { cents } = await approveWith([g1], [recorded("r1", rows)], 0, over);
+      expect(cents).toBe(over.finalPriceCents ?? 9000);
+      expect(store.persist).not.toHaveBeenCalled();
+      expect(store.cap).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("never charges more than was accepted, and cuts the stored discount to fit where no row says which night it came off", async () => {
     codesTakeOff(1000);
     const booking = sam({ promoRedemptions: [code()], promoAdjustmentCents: -12000, finalPriceCents: 3000 });
     expect(await charge(booking, 2)).toBe(3000);
