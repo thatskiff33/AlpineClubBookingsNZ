@@ -57,7 +57,7 @@ const POPULATION_PUBLISHERS = [
 ] as const;
 
 /** The published sentence, in the one wording both publishers use. */
-// Both publishers say "<n> test files, seven test helpers and one CI script
+// Both publishers say "<n> test files, seven test helpers and two CI scripts
 // import". The middle clause is what #2975's helper forced: the KIND of importer
 // changed, not just the count, and a regex that only reached the number would
 // have gone on matching a sentence that had become false.
@@ -68,7 +68,7 @@ const POPULATION_PUBLISHERS = [
 // made the identical edit, git merged them without a conflict, and `main`
 // published a wrong number three times. The KINDS are still exact.
 const PUBLISHED_POPULATION =
-  /\btest files across the suite,\s+seven\s+test\s+helpers and\s+one CI script import\b/i;
+  /\btest files across the suite,\s+seven\s+test\s+helpers and\s+two CI scripts import\b/i;
 /** A count of test files, in any wording close to the old sentence. */
 const PUBLISHED_COUNT = /\b\d+\s+test\s+files,\s+seven\s+test\s+helpers\b/;
 
@@ -566,12 +566,13 @@ describe("INV-SSOT-004: the stripper's importers are named by kind, and no count
       others,
       `The published sentence names these non-test importers and no others. Measured, they are: ${others.join(", ") || "(none)"}. If one has genuinely been added, name it in the sentence in ${POPULATION_PUBLISHERS.join(" and ")} AND here — do not widen this assertion to a length check or a prefix match to hide it.`,
     ).toEqual([
-      // The one CI script, and one test helper. The helper arrived from `main`
+      // The two CI scripts (the second since ALP-1240), and one test helper. The helper arrived from `main`
       // (#2975) while this epic was in flight, which is exactly the shape this
       // assertion exists to surface: it is not a count moving, it is the KIND of
       // importer changing, and a sentence saying "one CI script" would have gone
       // on being false while every number in it stayed right.
       "scripts/ci/check-website-render-modes.mjs",
+      "scripts/ci/check-workflow-suite-checkout-depth.mjs",
       "src/lib/__tests__/helpers/admin-route-explicit-permissions.ts",
       // #4920: lock inventories and isolation census share SQL masking.
       "src/lib/__tests__/support/advisory-lock-source.ts",
@@ -604,7 +605,7 @@ describe("INV-SSOT-004: the stripper's importers are named by kind, and no count
 
       expect(
         PUBLISHED_POPULATION.test(text),
-        `${publisher} no longer contains the sentence "test files across the suite, seven test helpers and one CI script import…". It is one of the two places ${INVARIANT_ID} states which KINDS of file import the stripper; if the kinds changed, change the list above, PUBLISHED_POPULATION and both publishers together.`,
+        `${publisher} no longer contains the sentence "test files across the suite, seven test helpers and two CI scripts import…". It is one of the two places ${INVARIANT_ID} states which KINDS of file import the stripper; if the kinds changed, change the list above, PUBLISHED_POPULATION and both publishers together.`,
       ).toBe(true);
 
       expect(

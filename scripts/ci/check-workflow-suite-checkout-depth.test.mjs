@@ -347,6 +347,22 @@ describe("deciding whether a targeted test reads this repository's history", () 
     ).toBe(false);
   });
 
+  it.each([
+    ["a line comment", '// git(REPO_ROOT, "rev-parse", "HEAD^1")'],
+    ["a block comment", '/*\n * execFileSync("git", ["log", "HEAD~5..HEAD"], { cwd: REPO_ROOT });\n */'],
+    ["a call that needs no history, with the revision only in a comment", 'execFileSync("git", ["status"], { cwd: REPO_ROOT }); // not HEAD^1'],
+  ])("says no for %s", (_, source) => {
+    expect(readsRepositoryHistory(source)).toBe(false);
+  });
+
+  it("still says yes for a real call beside a comment, or after a string that looks like one", () => {
+    expect(
+      readsRepositoryHistory(
+        ['const url = "https://example.test"; // the parent commit', 'git(REPO_ROOT, "rev-parse", "HEAD^1"); /* here */'].join("\n"),
+      ),
+    ).toBe(true);
+  });
+
   it("agrees with the real files on both sides of the distinction", () => {
     // The suite member that actually needs history…
     expect(
