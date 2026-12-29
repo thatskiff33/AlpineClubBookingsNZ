@@ -8,6 +8,7 @@ import type {
 } from "@prisma/client";
 
 import { chargeFamilyAxisKey } from "@/lib/membership-charge-axis";
+import { subscriptionFeeTier } from "@/lib/policies/subscription";
 import { isSubscriptionSettled } from "@/lib/subscription-charge-already-paid";
 
 /**
@@ -88,10 +89,15 @@ export function findFamilyInvoiceHolders(db: Store, { seasonYear, familyGroupId 
               // #2161 (D1): where an active coverage claim is the trigger, the
               // basis is derived from the CHARGE row it belongs to (simpler and
               // exact) — a PER_FAMILY charge for this group suppresses; a
-              // PER_MEMBER charge's coverage does not.
+              // PER_MEMBER charge's coverage does not. Its invoice and decision
+              // date say whether the live invoice is the one it raised, and at
+              // which tier (ALP-1330).
               chargeCoverage: {
                 where: { releasedAt: null },
-                select: { chargeId: true, charge: { select: { billingBasis: true, familyGroupId: true } } },
+                select: {
+                  chargeId: true,
+                  charge: { select: { billingBasis: true, familyGroupId: true, xeroInvoiceId: true, decisionDate: true } },
+                },
               },
             },
           },
@@ -148,6 +154,12 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
   roleDefaultType: (role: Role) => HolderMembershipType | undefined;
   /** The tier the main loop prices a BASED_ON_AGE_TIER member from (INV-SSOT-001). */
   liabilityTier: (member: { dateOfBirth: Date | null; ageTier: AgeTier }, behavior: MembershipTypeSubscriptionBehavior) => Promise<AgeTier | null>;
+  /** The tier a PER_MEMBER part-season charge decided on `decidedOn` was priced at; null when there is no such answer. */
+  partSeasonTierOn: (
+    member: { dateOfBirth: Date | null; ageTier: AgeTier },
+    membershipType: HolderMembershipType,
+    decidedOn: Date,
+  ) => Promise<AgeTier | null>;
   feeFor: (membershipTypeId: string, ageTier: AgeTier | null) => Promise<{ billingBasis: MembershipFeeBillingBasis } | null>;
   /** #4110 rounds 4 and 5: a member of the closed charge at this key whose bare invoice may be its difference invoice. */
   isDifferenceInvoiceHolder: (familyAxisKey: string, memberId: string) => boolean;
@@ -168,6 +180,25 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
     return category && category.isActive ? category : null;
   };
 
+  // ALP-1330: the tier the holder's live invoice was priced at. "Age today"
+  // bills a member who ages into owing at their new tier, so that is the tier of
+  // an invoice raised on their own part-season charge, and only of that one. An
+  // invoice no charge of theirs raised may be the family's from before they aged
+  // up: it keeps the season-start tier, where an exempt tier with no fee leaves
+  // the basis unknown and the family held. So the part-season tier can only
+  // clear a family, never hold one the season-start tier would clear.
+  const billedTierOf = async (holder: FamilyInvoiceHolder["member"], membershipType: HolderMembershipType) => {
+    const [sub] = holder.subscriptions;
+    const raisedOn = sub?.chargeCoverage.find(({ charge }) =>
+      charge.billingBasis === "PER_MEMBER" && charge.xeroInvoiceId !== null && charge.xeroInvoiceId === sub.xeroInvoiceId)?.charge;
+    const partSeasonTier = raisedOn ? await resolve.partSeasonTierOn(holder, membershipType, raisedOn.decisionDate) : null;
+    return partSeasonTier ?? subscriptionFeeTier(
+      membershipType.subscriptionBehavior,
+      await resolve.liabilityTier(holder, membershipType.subscriptionBehavior),
+      holder.ageTier,
+    );
+  };
+
   // #2161 (D1): resolve one member's OWN effective billing basis using the SAME
   // policy/fee resolution the main loop performs (assignment-first membership
   // type → per-tier fee → billingBasis). It must work for holders OUTSIDE the
@@ -185,10 +216,7 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
     // raise the rebill-beside-an-invoice warning (#4496 review, billing
     // defect 3).
     if (activeCategoryOf(holder)) return "PER_FAMILY";
-    const feeTier = membershipType.subscriptionBehavior === "BASED_ON_AGE_TIER"
-      ? await resolve.liabilityTier(holder, membershipType.subscriptionBehavior)
-      : holder.ageTier;
-    const fee = await resolve.feeFor(membershipType.id, feeTier);
+    const fee = await resolve.feeFor(membershipType.id, await billedTierOf(holder, membershipType));
     return fee?.billingBasis ?? null;
   };
 
