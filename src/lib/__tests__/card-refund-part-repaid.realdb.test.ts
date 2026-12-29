@@ -407,13 +407,14 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       return { paid, provider, r, f, x, plan, named };
     }
     it.each([
-      ["repaid that row", (f: Owed) => ({ debt: f }), LEFT],
-      ["repaid the other", (_f: Owed, r: Owed) => ({ debt: r }), 0],
-      ["repaid none of them", () => ({ paysNone: true }), LEFT],
-    ] as const)("MUTATION: the refund %s, as the officer answers then: the other is sent what is left of it, and no more", async (_what, says, sent) => {
+      ["repaid that row", (f: Owed) => ({ debt: f })],
+      ["repaid none of them", () => ({ paysNone: true })],
+    ] as const)("MUTATION: the refund %s, as the officer answers then: the other is sent what is left of it, and no more; that it repaid the other is refused", async (_what, says) => {
       const { paid, provider, r, f, x, named } = await closedOnTheRefund();
-      await answer(paid, r, x, { ...says(f, r), told: sent });
-      expect(appRefunds(provider)).toEqual(sent ? [sent] : []);
+      await expect(answer(paid, r, x, { debt: r })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("already paid another card refund") });
+      expect([appRefunds(provider), await stillOwed(paid, r.id)]).toEqual([[], LEFT]);
+      await answer(paid, r, x, { ...says(f), told: LEFT });
+      expect(appRefunds(provider)).toEqual([LEFT]);
       expect([await stillOwed(paid, r.id), (await rowOf(r.id)).status]).toEqual([0, "SUCCEEDED"]);
       expect(await planOf(f.id)).toEqual(named);
     });
@@ -1772,6 +1773,103 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
         expect(await run(d3)).toBe("succeeded");
         expect(await owedOnPayment(paid)).toBe(rest === "still-owed" ? 12_000 - byBank : 0);
       });
+
+    const PAID_ANOTHER = /already paid another card refund on this payment, so it cannot pay this one too/;
+    /** $80.00 owed, $30.00 of it by hand refund R and $50.00 by the bank payment that closed it; then $30.00 on D3 and $80.00 on D4, out of retries and asked about R. In all $190.00. */
+    async function countedThenAsked(closed: "planned" | "keeps no plan" | "closed by an earlier release" = "planned", twin = false) {
+      const { paid, provider, d0 } = await heldOn([], []);
+      const noPlan = closed === "keeps no plan";
+      const charge = noPlan ? paid.other : paid.charge;
+      if (noPlan) await db.paymentTransaction.update({ where: { id: charge.id }, data: { amountCents: OWED } });
+      const d1 = noPlan ? (await owesSuperseded(paid)).s : await owes(paid, "D1", 1);
+      const slices = [REST, HAND].map((amountCents) => ({ paymentTransactionId: charge.id, amountCents }));
+      if (!noPlan) await db.paymentRecoveryOperation.update({ where: { id: d1.id }, data: { allocationPlan: slices } });
+      const [d3, d4] = [await owes(paid, "D3", 0, twin ? OWED : REST), await owes(paid, "D4", 0)];
+      for (const debt of [d1, d3, d4]) await died(debt, "Request timed out");
+      const r = provider.dashboard("R", 61, REST, charge);
+      const all = twin ? [r, provider.dashboard("R2", 61, REST)] : [r];
+      clock(62);
+      await webhook(paid, all, charge);
+      expect(await stillOwed(paid, d1.id)).toBe(HAND);
+      await paidByBank(paid, d1, HAND);
+      if (closed === "closed by an earlier release") await db.paymentRecoveryOperation.update({ where: { id: d1.id }, data: { allocationPlan: slices } });
+      for (const debt of [d3, d4]) await db.paymentRecoveryOperation.update({ where: { id: debt.id }, data: { lastError: refundsToCheckSentence(all.map((each) => each.id)) } });
+      clock(120);
+      /** What the member has had for D1, D3 and D4 once the app has sent what it will. */
+      const hadInAll = async () => {
+        clock(180);
+        for (const debt of [d3, d4]) if ((await rowOf(debt.id)).status !== "SUCCEEDED") await run(debt);
+        return provider.out() - OWED + HAND;
+      };
+      return { paid, provider, d0, d1, d3, d4, r, all, hadInAll };
+    }
+    const IN_ALL = 19_000;
+    const rowsOn = (paid: Paid) => db.paymentRecoveryOperation.findMany({ where: { paymentId: paid.paymentId }, orderBy: { id: "asc" } });
+    /** Refused in the window and by the answer, with nothing written or sent. */
+    async function cannotPay({ paid, provider, r }: Awaited<ReturnType<typeof countedThenAsked>>, from: Owed, debt: Owed) {
+      const before = [await rowsOn(paid), await questions(r), provider.out()];
+      expect((await listed(from)).dashboardRefunds!.find((each) => each.stripeRefundId === r.id)!.options!.find((option) => option.debt?.operationId === debt.id)).toMatchObject({ refusal: expect.stringMatching(PAID_ANOTHER), rows: [] });
+      await expect(answer(paid, from, r, { debt })).rejects.toMatchObject({ status: 409, message: expect.stringMatching(PAID_ANOTHER) });
+      expect([await rowsOn(paid), await questions(r), provider.out()]).toEqual(before);
+    }
+
+    it.each(["planned", "keeps no plan", "closed by an earlier release"] as const)("MUTATION: a refund a bank close counted cannot be named for D4 or D3, which still owe: recorded as none, as the refusal says, the member has $190.00 of $190.00 (the closed card refund: %s)", async (closed) => {
+      const made = await countedThenAsked(closed);
+      const { paid, d3, d4, r, hadInAll } = made;
+      for (const from of [d3, d4]) for (const debt of [d3, d4]) await cannotPay(made, from, debt);
+      await answer(paid, d3, r, { paysNone: true });
+      expect([await hadInAll(), await owedOnPayment(paid)]).toEqual([IN_ALL, 0]);
+    });
+
+    it.each([["the card refund it was counted on", "d1"], ["one already paid", "d0"]] as const)("a refund a bank close counted can still be named for %s: the member has $190.00 of $190.00", async (_what, named) => {
+      const { paid, d3, r, hadInAll, ...debts } = await countedThenAsked();
+      await answer(paid, d3, r, { debt: debts[named] });
+      expect([await hadInAll(), await owedOnPayment(paid)]).toEqual([IN_ALL, 0]);
+    });
+
+    it("MUTATION: nor where an answer about it was undone since, which leaves it a question on what the close counted", async () => {
+      const made = await countedThenAsked();
+      const { paid, d3, d4, r, hadInAll } = made;
+      await db.cardRefundDashboardAnswer.updateMany({ where: { stripeRefundId: r.id }, data: { source: "undo" } }); // as an Undo of an earlier release's answer left it
+      for (const debt of [d3, d4]) await cannotPay(made, debt, debt);
+      await answer(paid, d3, r, { paysNone: true });
+      expect([await hadInAll(), await owedOnPayment(paid)]).toEqual([IN_ALL, 0]);
+    });
+
+    it("MUTATION: but one an Undo had taken off before the bank paid that card refund whole can be named: D4 is sent the $50.00 left, and the member has $190.00", async () => {
+      const { paid, provider } = await heldOn([], []);
+      const d1 = await owes(paid, "D1", 1);
+      await db.paymentRecoveryOperation.update({ where: { id: d1.id }, data: { allocationPlan: [REST, HAND].map((amountCents) => ({ paymentTransactionId: paid.charge.id, amountCents })) } });
+      const [d3, d4] = [await owes(paid, "D3", 0, REST), await owes(paid, "D4", 0)];
+      for (const debt of [d1, d3, d4]) await died(debt, "Request timed out");
+      const r = provider.dashboard("R", 61, REST);
+      clock(62);
+      await webhook(paid, [r]);
+      await answer(paid, d3, r);
+      await undo(d3, r);
+      expect(await stillOwed(paid, d1.id)).toBe(OWED);
+      await paidByBank(paid, d1);
+      clock(120);
+      await answer(paid, d4, r);
+      clock(180);
+      for (const debt of [d3, d4]) {
+        await waits(debt);
+        expect(await run(debt)).toBe("succeeded");
+      }
+      expect([provider.out(), await owedOnPayment(paid)]).toEqual([OWED + REST + REST + HAND, 0]);
+    });
+
+    it.each([
+      ["planned", "none"], ["planned", "undone"], ["closed by an earlier release", "none"], ["closed by an earlier release", "undone"],
+    ] as const)("MUTATION: once it is recorded as none, or its answer undone, a second refund of the same amount is not taken for the one the close counted: it can be named for D4, which is sent the $50.00 left (the closed card refund: %s; the first: %s)", async (closed, first) => {
+      const { paid, d3, d4, all, hadInAll } = await countedThenAsked(closed, true);
+      const [r, second] = all as [DashboardRefund, DashboardRefund];
+      if (first === "none") await answer(paid, d3, r, { paysNone: true });
+      else await db.cardRefundDashboardAnswer.updateMany({ where: { stripeRefundId: r.id }, data: { source: "undo" } });
+      await answer(paid, d4, second);
+      if (first === "undone") await answer(paid, d3, r, { paysNone: true });
+      expect([await hadInAll(), await owedOnPayment(paid)]).toEqual([3 * OWED, 0]);
+    });
 
     /** `made` by hand on a superseded payment of $80.00 in all, whose refund S keeps no plan: S owes the rest, and every answer says those refunds were for D0, already paid. */
     async function onSuperseded(made: readonly number[], bankFirst = false) {

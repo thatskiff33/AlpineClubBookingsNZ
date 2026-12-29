@@ -166,9 +166,55 @@ describe("a debt a bank payment closed while a refund counted on it", () => {
     expect(answer([both, other], [refund("re_x", 14_000)], "F", { bankCloses })).toMatchObject({ rows: [{ operationId: "R2", kind: "close", sendCents: 0 }] });
   });
 
-  it("said to have repaid none, the other card refund is sent whole; said to have repaid that one, it closes", () => {
+  it("said to have repaid none, the other card refund is sent whole", () => {
     expect(says({ countedAtClose: "re_x" }, null)).toMatchObject({ rows: [{ operationId: "R2", kind: "release", sendCents: 7_000 }] });
-    expect(says({ countedAtClose: "re_x" }, "R2")).toMatchObject({ rows: [{ operationId: "R2", kind: "close", sendCents: 0 }] });
+  });
+
+  describe("said to have repaid another card refund", () => {
+    const refused = { refusal: "paid-another-debt" };
+    const S = row("F", 0, { type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-1", stripeKeyPrefix: null, idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey("txn-1", "pi_1"), status: "SUCCEEDED", succeededAt: at(20), amountCents: 9_000 });
+    const X70 = refund("re_x", 7_000);
+    // Owes $80.00, so no $70.00 refund fits it by its amount.
+    const R2 = held("R2", 1, ["re_x"]);
+    const cutTo = (sendCents: number) => ({ rows: [{ operationId: "R2", kind: "part", sendCents }] });
+
+    it("MUTATION: one that still owes: refused, as the closed one would be left short with nobody told", () => {
+      expect(says({ countedAtClose: "re_x" }, "R2")).toEqual(refused); // named by the close
+      expect(answer([closed({}), R2], [X70], "R2", { bankCloses })).toEqual(refused); // closed by an earlier release, which named none
+      expect(answer([S, R2], [X70], "R2", { bankCloses })).toEqual(refused); // the row keeps no plan
+    });
+
+    it("MUTATION: whatever an Undo left: the question on the refund does not free it", () => {
+      const undone = { ...asked("re_x"), source: "undo" } as Answer;
+      expect(answer([closed({ countedAtClose: "re_x" }), other], [X70], "R2", { bankCloses, answers: [undone] })).toEqual(refused);
+    });
+
+    it("MUTATION: one already paid is let stand, and the closed one still takes the refund first", () => {
+      expect(answer([closed({ countedAtClose: "re_x" }), row("Q", 0, { status: "SUCCEEDED" }), other], [X70], "Q", { bankCloses })).toMatchObject({ rows: [{ operationId: "R2", kind: "release", sendCents: 7_000 }] });
+    });
+
+    it("MUTATION: allowed where the refund did not pay the closed one: the bank paid it whole, its debt is owed again, or another refund is marked there", () => {
+      expect(answer([closed({}), R2], [X70], "R2", { bankCloses: new Map([["F", { closedAt: at(20), paidCents: 9_000 }]]) })).toMatchObject(cutTo(1_000));
+      expect(answer([closed({ countedAtClose: "re_x", owedAgain: true }), R2], [X70], "R2", { bankCloses })).toMatchObject(cutTo(1_000));
+      expect(answer([closed({ countedAtClose: "re_x", madeRefundId: "re_y" }), held("R2", 1, ["re_x"])], [X70, refund("re_y", 7_000, 11)], "R2", { bankCloses })).toMatchObject(cutTo(1_000));
+    });
+
+    it.each([["recorded as none", said("re_x", null)], ["left a question by an Undo", { ...asked("re_x"), source: "undo" } as Answer]])("MUTATION: the one the close counted %s, a second refund of the same amount is not taken for it", (_what, first) => {
+      for (const over of [{ countedAtClose: "re_x" }, {}]) {
+        expect(answer([closed(over), held("R2", 1, ["re_y"])], [X70, refund("re_y", 7_000, 11)], "R2", { about: "re_y", bankCloses, answers: [first] })).toMatchObject({ rows: [{ operationId: "R2" }] });
+      }
+    });
+
+    it("MUTATION: once the first of two equal refunds is said to have repaid one that owed, the other is the closed one's", () => {
+      const named = held("R3", 2, ["re_y"], { status: "SUCCEEDED", allocationPlan: plan(slice(7_000, { madeRefundId: "re_x" })), amountCents: 7_000 });
+      expect(answer([closed({}), named, held("R2", 1, ["re_y"])], [X70, refund("re_y", 7_000, 11)], "R2", { about: "re_y", bankCloses, answers: [said("re_x", "R3")] })).toEqual(refused);
+    });
+
+    it("MUTATION: allowed where the refund has money left, and where the same answer is only given again", () => {
+      const large = refund("re_x", 14_000);
+      expect(answer([S, R2], [large], "R2", { bankCloses })).toMatchObject({ rows: [{ operationId: "R2" }] });
+      expect(answer([closed({ countedAtClose: "re_x" }), other], [X70], "R2", { bankCloses, answers: [said("re_x", "R2")] })).toMatchObject({ rows: [{ operationId: "R2", kind: "close" }] });
+    });
   });
 
   it("MUTATION: said since to have repaid another card refund, or none, it no longer paid that debt, so a second refund that did has nothing over for the other card refund", () => {

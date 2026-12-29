@@ -17,10 +17,11 @@ import type { PaymentRecoveryOperation } from "@prisma/client";
 import type Stripe from "stripe";
 import { debtCouldBePaidBy } from "@/lib/card-refund-dashboard-answer";
 import { deadCardRefundRowKind } from "@/lib/card-refund-dead-row";
-import { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
+import { centsClosedUnexplained, refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import type { DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { madeUnderFormerRequest } from "@/lib/card-refund-earlier-key-refund";
 import { refundsToCheckIn, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
+import { debtsNamedByAnswers } from "@/lib/card-refund-live-answers";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { landsOn, planPaidBy, planToCut, requestOfSlice, slicesPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
@@ -63,7 +64,7 @@ export interface AnswerPlan {
   rows: AnsweredRow[];
 }
 
-export type AnswerRefusal = "debt-changed" | "still-trying" | "being-sent" | "resends-failure" | "made-before-debt" | "whole-only";
+export type AnswerRefusal = "debt-changed" | "still-trying" | "being-sent" | "resends-failure" | "made-before-debt" | "whole-only" | "paid-another-debt";
 
 const resendsFailure = (row: Row) => (slice: RefundAllocationSlice) => cardRefundSliceFailedRefundIds(row, slice).length > 0;
 const unsentCents = (plan: readonly RefundAllocationSlice[]) => refundSliceCents(plan.filter(isUnmadeSlice));
@@ -108,6 +109,21 @@ export const answersOnceGiven = <T extends { stripeRefundId: string }>(answers: 
   { stripeRefundId: given.stripeRefundId, answered: true, source: "officer" as const, paymentRecoveryOperationId: given.debtId, sliceIndex: null },
 ];
 
+/**
+ * Whether closed card refunds counted every cent of this refund as paying them: without it, they are that much shorter of what they owed
+ * (`centsClosedUnexplained`). A bank close names it on the slice it paid, or leaves it to its amount where the row keeps no plan or an
+ * earlier release closed it. Only answers that name a debt are read: a refund said to have paid none, or one whose answer was undone, may be
+ * the one the close counted, and another of the same amount would else be taken for it. An answer let stand already stands when given again.
+ */
+function paidClosedDebts({ payment, ...closes }: DebtsTakenTogether, { stripeRefundId, amountCents }: GivenAnswer): boolean {
+  const named = debtsNamedByAnswers(payment.dashboardRefundAnswers);
+  const without = payment.refunds.filter((refund) => refund.stripeRefundId !== stripeRefundId);
+  const dashboardRefundAnswers = payment.dashboardRefundAnswers.filter((answer) => named.has(answer.stripeRefundId));
+  const closed = payment.recoveryOperations.filter((row) => !isOpenCardRefundOperationStatus(row.status));
+  const shortBy = (refunds: typeof without) => closed.reduce((cents, row) => cents + centsClosedUnexplained({ ...payment, refunds, dashboardRefundAnswers }, row, closes), 0);
+  return shortBy(without) - shortBy(payment.refunds) >= amountCents;
+}
+
 /** What the answer does, over the payment's debts as they stand. `listed` is every refund Stripe lists on the payment's charges. */
 export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed: readonly ListedRefund[]): AnswerPlan | { refusal: AnswerRefusal } {
   const rows = debts.payment.recoveryOperations;
@@ -119,6 +135,8 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
     if (!named || !refund?.stripeCreatedAt || deadCardRefundRowKind(named) === "not-a-card-refund") return { refusal: "debt-changed" };
     if (!couldRepay(named, refund)) return { refusal: "made-before-debt" };
     if (named.status === "PROCESSING") return { refusal: "being-sent" };
+    // Said of a debt that still owes, it would leave the one the refund paid short, with nobody told.
+    if (isOpenCardRefundOperationStatus(named.status) && paidClosedDebts(debts, given)) return { refusal: "paid-another-debt" };
   }
 
   const isAnswered = (id: string) => answers.some((answer) => answer.stripeRefundId === id && answer.answered);

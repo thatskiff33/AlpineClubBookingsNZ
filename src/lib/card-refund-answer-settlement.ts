@@ -76,12 +76,15 @@ export const recordedAnsweredRefunds = (debts: DebtsTakenTogether, stripeRefundI
     .filter((refund) => refund.stripeRefundId === stripeRefundId || debts.payment.dashboardRefundAnswers.some((answer) => answer.stripeRefundId === refund.stripeRefundId))
     .map((refund) => ({ id: refund.stripeRefundId, amount: refund.amountCents, status: refund.status, metadata: null, paymentTransactionId: refund.paymentTransactionId ?? "" }));
 
+const PAID_ANOTHER_DEBT =
+  "This Stripe refund already paid another card refund on this payment, so it cannot pay this one too. Record that it paid none of them, then settle what this one still owes.";
 const REFUSED: Record<Exclude<AnswerRefusal, "resends-failure">, string> = {
   "debt-changed": DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING,
   "made-before-debt": "This Stripe refund was made before that card refund was owed, so it cannot have repaid it. Choose another card refund, or record that it paid none of them.",
   "still-trying": "The app is still trying that card refund by itself, so part of it cannot be recorded as repaid yet. Wait until it is sent or the app stops trying it, then refresh the list.",
   "being-sent": DASHBOARD_REFUND_BEING_SENT,
   "whole-only": "The app cannot send the rest of that card refund by itself, so only a Stripe refund of its exact amount, on its own card payment, can be recorded as repaying it.",
+  "paid-another-debt": PAID_ANOTHER_DEBT,
 };
 /** A row that still owes can't be closed with Nothing left owed, and Paid another way would pay the member twice. */
 const resendsFailure = (owedCents: number) =>
@@ -89,8 +92,6 @@ const resendsFailure = (owedCents: number) =>
 /** In words, for the dialog and the answer's refusal. `owedCents`: what the row answered from still owes. */
 export const answerRefusedBecause = (refusal: AnswerRefusal, owedCents: number): string => (refusal === "resends-failure" ? resendsFailure(owedCents) : REFUSED[refusal]);
 
-const PAID_ANOTHER_DEBT =
-  "This Stripe refund already paid another card refund on this payment, so it cannot pay this one too. Record that it paid none of them, then settle what this one still owes.";
 /** After the reason and the advice an Undo is refused with: the way on, which the open question does not stop. */
 const PAYS_NONE_REFUSED_EXIT = "Then close the card refund it counts on with Nothing left owed.";
 
