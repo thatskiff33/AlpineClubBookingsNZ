@@ -179,13 +179,15 @@ const DOORS: Record<string, string> = {
   "src/app/api/admin/refund-requests/[id]/route.ts": "R05 (with its concession) for an approved appeal, rolled back with its claim when its card refund row cannot be written (ALP-921)",
   "src/lib/manual-refund-task-resolution.ts": "R05 for an edit review's card refund",
   // #4516 (M4d): moved out of the resolution for its size budget; the same steps, called from the same transaction.
-  "src/lib/manual-refund-task-hand-back-journal.ts": "R14 for a hand-back paid by hand (and a by-hand review's R05); an allowed dismissal (a part to check, a disputed hand-back once lost) withdraws its R05, and a reduction withdraws part of it; a dispute-loss hand-back's reopen restores it (#5197)",
+  "src/lib/manual-refund-task-hand-back-journal.ts": "R14 for a hand-back paid by hand (and a by-hand review's R05), a group organiser's once per joiner; an allowed dismissal (a part to check, a disputed hand-back once lost) withdraws its R05, and a reduction withdraws part of it; a dispute-loss hand-back's reopen restores it (#5197)",
   "src/lib/late-cash-never-arrived.ts": "R07 for a late bank transfer's receipt set to 0 because its money never arrived, and put back by the reopen (ALP-1136)",
   "src/lib/late-capture-refund-approval.ts": "R05 for a treasurer-approved late capture's return",
   // #4518 (M6b): a group joiner's refund out of its organiser's combined card payment.
   "src/lib/organiser-child-refund.ts": "R05 for a joiner's cancellation, edit or appeal refunded to the organiser's card, beside its row",
   "src/lib/organiser-child-refund-executor.ts": "R12 and R13 for a joiner's refund made on the organiser's card, or failed since",
   "src/lib/card-refund-group-paid-another-way.ts": "R14 for a joiner's dead card refund the club paid by bank",
+  "src/lib/group-cancel.ts": "R05 for each joiner's share of the hand-back the club owes the group's organiser",
+  "src/lib/organiser-extra-raced-cash.ts": "R05 for cash the organiser paid on a joiner's later invoice after its waiver was planned",
   "src/lib/card-refund-paid-another-way-rest.ts": "R14 for a paid-another-way close, its reservations closed, a kept rest's close-out",
   // #5268 review: a dead card refund row's debt lowered with the row by the developer's repair, after its claim.
   "src/lib/card-refund-dead-row-repair.ts": "the developer's repair: a dead card refund row's debt lowered (part withdrawal) by what the row stops owing",
@@ -261,7 +263,6 @@ const CONTEXT_RESOLVERS: readonly string[] = [
   "src/lib/member-credit.ts",
   "src/lib/cron-confirm-pending.ts",
   "src/app/api/payments/charge-saved-method/route.ts",
-  "src/lib/group-cancel.ts",
   "src/lib/group-settlement.ts",
   "src/lib/internet-banking-payment-cron.ts",
   "src/lib/member-guest-consent-service.ts",

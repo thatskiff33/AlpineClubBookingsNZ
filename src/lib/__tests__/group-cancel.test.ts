@@ -119,10 +119,16 @@ vi.mock("@/lib/promo", async (importOriginal) => ({
 // against PostgreSQL (booking-ledger-group-settlement.realdb.test.ts); here only
 // WHERE the organiser cancel books each share and WHEN it alerts.
 const handBack = vi.hoisted(() => ({
-  recordGroupOrganiserHandBackShare: vi.fn<(tx: unknown, input: unknown) => Promise<{ id: string; amountCents: number; created: boolean } | null>>(async () => null),
+  recordGroupOrganiserHandBackShare: vi.fn<(tx: unknown, input: unknown) => Promise<{ id: string; amountCents: number; shareCents: number; created: boolean } | null>>(async () => null),
   alertUnsentGroupOrganiserHandBacks: vi.fn<(input: unknown) => Promise<void>>(async () => {}),
 }));
 vi.mock("@/lib/group-organiser-hand-back", () => handBack);
+// M6b (#4518): each share's refund debt; its lines are proved in `member-money-group-hand-backs.test.ts`.
+const handBackDebt = vi.hoisted(() => ({ postHandBackObligation: vi.fn<(tx: unknown, journal: unknown, input: unknown) => Promise<null>>(async () => null) }));
+vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
+  ...handBackDebt,
+}));
 
 // M6b (#4518): the journal's one step before each group sender, run for real so what it decides is seen here.
 const journalStep = vi.hoisted(() => ({
@@ -1848,8 +1854,8 @@ describe("adult-member hosting on an organiser cancel (#3209)", () => {
 });
 
 describe("#4042: an organiser's Internet Banking group cancel books each share on the organiser's hand-back", () => {
-  const CREATED = { id: "task-1", amountCents: 4500, created: true };
-  const GROWN = { id: "task-1", amountCents: 7500, created: false };
+  const CREATED = { id: "task-1", amountCents: 4500, shareCents: 4500, created: true };
+  const GROWN = { id: "task-1", amountCents: 7500, shareCents: 3000, created: false };
 
   function ibGroup(overrides: Record<string, unknown> = {}) {
     mocks.groupBookingFindUnique.mockResolvedValue({
@@ -1892,6 +1898,13 @@ describe("#4042: an organiser's Internet Banking group cancel books each share o
     const [firstShare, secondShare] = handBack.recordGroupOrganiserHandBackShare.mock.invocationCallOrder;
     expect(mocks.paymentUpdate.mock.invocationCallOrder[0]).toBeLessThan(firstShare!);
     expect(mocks.enqueueXeroRefund.mock.invocationCallOrder[0]).toBeLessThan(firstShare!);
+    // M6b (#4518): each share's debt (R05) on the joiner's own booking, in the same claim, after its R04.
+    expect(handBackDebt.postHandBackObligation.mock.calls.map(([db, , input]) => [db, input])).toEqual([
+      [txClient, { bookingId: "child-1", taskId: "task-1:child-1", amountCents: 4500, origin: "APP", actorMemberId: ORGANISER, debtorRead: "booking-row" }],
+      [txClient, { bookingId: "child-2", taskId: "task-1:child-2", amountCents: 3000, origin: "APP", actorMemberId: ORGANISER, debtorRead: "booking-row" }],
+    ]);
+    handBackDebt.postHandBackObligation.mock.invocationCallOrder.forEach((order, index) =>
+      expect(order).toBeGreaterThan(groupLedger.postGroupCancelChildLedgerLines.mock.invocationCallOrder[index]!));
     // The alert sweep runs once, after every child - it sends any unsent alert, re-reading the final total.
     expect(handBack.alertUnsentGroupOrganiserHandBacks).toHaveBeenCalledTimes(1);
     expect(handBack.alertUnsentGroupOrganiserHandBacks).toHaveBeenCalledWith({ settlementId: "settle-ib", organiserBookingId: ORG_BOOKING, format: CLUB_FORMAT_TEST });
@@ -1982,6 +1995,7 @@ describe("#4042: an organiser's Internet Banking group cancel books each share o
     await settleGroupBookingOnOrganiserCancel(ORG_BOOKING, ORGANISER, "1.2.3.4", CLUB_FORMAT_TEST);
 
     expect(handBack.recordGroupOrganiserHandBackShare).not.toHaveBeenCalled();
+    expect(handBackDebt.postHandBackObligation).not.toHaveBeenCalled();
     // Only the Internet Banking groups run the sweep; a card group never does.
     expect(handBack.alertUnsentGroupOrganiserHandBacks.mock.calls.map(([input]) => input)).toEqual([
       { settlementId: "settle-ib", organiserBookingId: ORG_BOOKING, format: CLUB_FORMAT_TEST },

@@ -1,0 +1,124 @@
+/**
+ * Unit witnesses for M6b's hand-backs (#4518): a group organiser's bank hand-back owed and paid once per joiner, a
+ * joiner's own hand-back repaid to the organiser, and cash raced onto a joiner's later invoice, in exact cents. The
+ * completion's real journal step runs against an in-memory journal; the realdb suites prove the doors and locks.
+ */
+import { describe, expect, it, vi } from "vitest";
+import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
+import { memberMoneyEventKeys as keys } from "@/lib/member-money";
+import { groupHandBackShareId, postHandBackObligation } from "@/lib/member-money/doors";
+import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
+import { postHandBackCompletion, takesHandBackJournalLocksFirst } from "@/lib/manual-refund-task-hand-back-journal";
+import { GROUP_TEST_CONTEXT as context, GROUP_TEST_SETTLEMENT as SETTLEMENT, groupJournal, type GroupTestChild } from "./support/member-money-group-fixture";
+
+// The step takes its transaction as an argument; its module only imports the client.
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+
+const TASK = "task-1";
+const GROUP_KEY = `group-organiser-hand-back:${SETTLEMENT}`;
+const groupTask = (amountCents: number, shares: [string, number][]) => ({
+  id: TASK, bookingId: "organiser", paymentId: null, kind: "CANCELLED_BOOKING_HAND_BACK" as const, occurrenceKey: GROUP_KEY, partPaymentReviewPaymentId: null, reason: "Group cancelled",
+  amountCents, reviewContext: { groupOrganiserHandBack: { settlementId: SETTLEMENT, shares: shares.map(([bookingId, cents]) => ({ bookingId, name: bookingId, cents })) } },
+});
+const joinerTask = (bookingId: string, amountCents: number, occurrenceKey: string | null = null) => ({ ...groupTask(amountCents, []), bookingId, paymentId: `${bookingId}-payment`, occurrenceKey, reviewContext: null });
+
+async function bankGroup(children: Record<string, GroupTestChild>) {
+  const g = await groupJournal(children);
+  await g.settle();
+  return {
+    ...g,
+    owe: (bookingId: string, amountCents: number, taskId = groupHandBackShareId(TASK, bookingId)) =>
+      postHandBackObligation(g.db.tx, context, { bookingId, taskId, amountCents, origin: "APP", debtorRead: "booking-row" }),
+    complete: (task: Parameters<typeof postHandBackCompletion>[2]["task"], route: Partial<EditReviewSettlementRoute> | null = null, extra: { settled?: boolean; fundingTransactionIds?: string[] } = {}) =>
+      postHandBackCompletion(g.db.tx, context, { task, route: route as EditReviewSettlementRoute | null, settled: true, inCash: false, fundingTransactionIds: [], actingMemberId: "officer", ...extra }),
+    family: (bookingId: string, taskId = groupHandBackShareId(TASK, bookingId)) =>
+      memberMoneyApplicationTotals(g.db.applicationState(bookingId)).families.get(keys.refundObligation("hand-back", taskId)) ?? null,
+    problems: (bookingId: string) => memberMoneyConservationProblems(g.db.applicationState(bookingId)),
+  };
+}
+
+describe("M6b: a group organiser's hand-back in the journal", () => {
+  it("owes each joiner's share on its own booking, and one repayment pays each once from its line of the receipt", async () => {
+    const g = await bankGroup({ b: { cents: 4_000 }, a: { cents: 6_000 } });
+    expect(await g.owe("a", 4_500)).toBe(`refund-obligation|hand-back|${TASK}:a`);
+    await g.owe("b", 3_000);
+    // A retried claim posts nothing more.
+    const owed = g.db.writes.length;
+    await g.owe("a", 4_500);
+    expect(g.db.writes.length).toBe(owed);
+    const task = groupTask(7_500, [["b", 3_000], ["a", 4_500]]);
+    await g.complete(task);
+    for (const [child, cents] of [["a", 4_500], ["b", 3_000]] as const) {
+      const eventKey = keys.handBackPaid(`${TASK}:${child}`);
+      expect(eventKey).toBe(`hand-back-paid:${TASK}:${child}`);
+      expect(g.legs(eventKey)).toEqual([["BANK", "CREDIT", cents, null, child], ["REFUND_PAYABLE", "DEBIT", cents, `member-${child}`, child]]);
+      expect(g.family(child)).toMatchObject({ funded: cents, paid: cents, reserved: 0 });
+      expect(g.problems(child)).toEqual([]);
+    }
+    const paid = g.db.writes.length;
+    await g.complete(task);
+    expect(g.db.writes.length).toBe(paid);
+  });
+
+  it("takes every joiner's booking row, in id order, before the first share posts", async () => {
+    const g = await bankGroup({ b: { cents: 4_000 }, a: { cents: 6_000 } });
+    await g.owe("a", 4_500);
+    await g.owe("b", 3_000);
+    const locks: string[] = [];
+    const tx = Object.create(g.db.tx, { $executeRaw: { value: async (sql: TemplateStringsArray, ...values: unknown[]) => {
+      locks.push(`${/FROM "(\w+)"/.exec(sql.join("?"))?.[1]}:${values[0]}`);
+      return 1;
+    } } });
+    await postHandBackCompletion(tx, context, { task: groupTask(7_500, [["b", 3_000], ["a", 4_500]]), route: null, settled: true, inCash: false, fundingTransactionIds: [], actingMemberId: "officer" });
+    expect(locks.slice(0, 2)).toEqual(["Booking:a", "Booking:b"]);
+    expect([...new Set(locks.filter((lock) => lock.startsWith("Payment")))]).toEqual(["Payment:a", "Payment:b"]);
+  });
+
+  it("MUTATION: shares that do not add up to the task's amount post nothing: nobody can say whose money went back", async () => {
+    const g = await bankGroup({ a: { cents: 6_000 } });
+    await g.owe("a", 4_500);
+    const writes = g.db.writes.length;
+    await g.complete(groupTask(5_000, [["a", 4_500]]));
+    await g.complete({ ...groupTask(4_500, []), reviewContext: null });
+    // CONTROL: closed without being settled, it pays nothing either.
+    await g.complete(groupTask(4_500, [["a", 4_500]]), null, { settled: false });
+    expect(g.db.writes.length).toBe(writes);
+    expect(g.family("a")?.paid ?? 0).toBe(0);
+  });
+
+  it("a joiner whose share was booked before M6b has no debt to answer, so its cash posts on what the member owes", async () => {
+    const g = await bankGroup({ a: { cents: 6_000 } });
+    await g.complete(groupTask(4_500, [["a", 4_500]]));
+    expect(g.legs(keys.handBackPaid(`${TASK}:a`))).toEqual([["BANK", "CREDIT", 4_500, null, "a"], ["MEMBER_RECEIVABLE", "DEBIT", 4_500, "member-a", "a"]]);
+  });
+});
+
+describe("M6b: a joiner's own hand-back repaid to the organiser", () => {
+  it("is funded from the joiner's line of the group's receipt, as its payment has no transaction of its own", async () => {
+    const g = await bankGroup({ a: { cents: 6_000 }, b: { cents: 4_000 } });
+    await g.owe("a", 2_000, TASK);
+    await g.complete(joinerTask("a", 2_000, "edit-refund-hand-back:mod-1"), { kind: "group-settlement-mirror", refundCents: 2_000 });
+    expect(g.family("a", TASK)).toMatchObject({ funded: 2_000, paid: 2_000 });
+    expect(g.collected("b")).toBe(4_000);
+    expect(g.problems("a")).toEqual([]);
+  });
+
+  it("cash raced onto a joiner's later invoice is owed until repaid, then paid from that invoice's receipt", async () => {
+    const g = await bankGroup({ a: { cents: 6_000, charge: 8_000 } });
+    const extra = g.extra("a", 2_000);
+    await g.sync("a", [extra.id], { payments: [{ amount: 20, date: "2026-06-22" }] });
+    const task = joinerTask("a", 1_500, "edit-refund-hand-back:organiser-extra-cut-extra");
+    await g.owe("a", 1_500, TASK);
+    // The raise took the booking row before the Payment row, so its completion must too.
+    expect(takesHandBackJournalLocksFirst({ ...task, lateCaptureApprovalIntentId: null })).toBe(true);
+    // A dismissal settles nothing, so it posts nothing and the debt stays owed.
+    const writes = g.db.writes.length;
+    await g.complete(task, { kind: "local-allocation", refundCents: 1_500 }, { settled: false });
+    expect(g.db.writes.length).toBe(writes);
+    expect(g.family("a", TASK)?.paid ?? 0).toBe(0);
+    await g.complete(task, { kind: "local-allocation", refundCents: 1_500 }, { fundingTransactionIds: [extra.id] });
+    expect(g.legs(keys.handBackPaid(TASK))).toEqual([["BANK", "CREDIT", 1_500, null, "a"], ["REFUND_PAYABLE", "DEBIT", 1_500, "member-a", "a"]]);
+    expect(g.family("a", TASK)).toMatchObject({ funded: 1_500, paid: 1_500 });
+    expect(g.problems("a")).toEqual([]);
+  });
+});

@@ -88,7 +88,7 @@ import { cancelRefundableBaseCents, hasCapturedPayment } from "@/lib/booking-pay
 import { readCardPlanHeldBack, readRefundedAfterCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { cancelNotOwnedCents } from "@/lib/paid-cancellation-money";
 import { postGroupCancelChildLedgerLines, postGroupSettlementRefundLedgerLine } from "@/lib/booking-ledger-group-settlement-sync";
-import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
+import { groupHandBackShareId, postHandBackObligation, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { formatCents } from "@/lib/utils";
 import { reconcileHostingReviewForSystemCancellation } from "@/lib/adult-member-hosting-system-cancellation";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
@@ -739,6 +739,11 @@ export async function settleGroupBookingOnOrganiserCancel(
           plannedRefundCents: plannedMirrorRefunds.get(child.id) ?? 0,
           journal,
         });
+        // M6b (#4518, `INV-MONEY-058`): R05, after this child's R04 above: the club owes the share back until the organiser is repaid.
+        if (raised.handBack) {
+          await postHandBackObligation(tx, journal, { bookingId: child.id, taskId: groupHandBackShareId(raised.handBack.id, child.id),
+            amountCents: raised.handBack.shareCents, origin: "APP", actorMemberId: sessionUserId, debtorRead: "booking-row" });
+        }
         return queuedOperationId;
       }, LOCK1_HOLDER_TRANSACTION_BUDGET);
     } catch (err) {

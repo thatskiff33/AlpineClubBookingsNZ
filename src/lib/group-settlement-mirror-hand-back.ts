@@ -72,6 +72,13 @@ export function isBankTransferHandBackRoute(
   return route?.kind === "local-allocation" || route?.kind === "group-settlement-mirror";
 }
 
+/** M6b (#4518): the group settlement whose one payment paid for this joiner's booking, or null for any other booking. */
+export async function groupSettlementIdOfChild(store: Pick<Prisma.TransactionClient, "booking" | "groupBookingSettlement">, bookingId: string): Promise<string | null> {
+  const { parentBookingId } = await store.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { parentBookingId: true } });
+  if (!parentBookingId) return null;
+  return (await store.groupBookingSettlement.findFirst({ where: { groupBooking: { organiserBookingId: parentBookingId } }, select: { id: true } }))?.id ?? null;
+}
+
 /** The route a completion takes for such a hand-back (`EditReviewSettlementRoute`'s member). */
 export type GroupSettlementMirrorRoute = {
   kind: "group-settlement-mirror";

@@ -49,6 +49,8 @@ export { postHandBackCloseOut, postHandBackObligation, postHandBackPayment, post
 // #5197, #5480: a journal hand-back reopened by an officer (or a dispute-loss one after a late win) owes its debt again.
 export { lowerReopenedHandBackObligation, restoreHandBackObligation } from "./internal/hand-backs";
 export { recoveryRowSlices, reserveCardRefundSlice, type CardRefundObligationRef, type CardRefundReservationOutcome, type CardRefundSliceReservation } from "./internal/refund-reservations";
+// #4518 (M6b): one joiner's share of a group organiser's hand-back.
+export { groupHandBackShareId } from "./internal/keys";
 export { postCardRefundCash } from "./internal/refund-cash";
 export { postPaidAnotherWayClose, type PaidAnotherWayJournalClose, type PaidAnotherWayRest } from "./internal/refund-closes";
 // #5268 review: a dead card refund row's debt lowered with the row by the developer's repair (`INV-PAY-169`).
