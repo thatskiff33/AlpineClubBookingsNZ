@@ -4,7 +4,7 @@ import { countActiveGuestsForNight, type GuestStayRange } from "@/lib/booking-gu
 import { bookingHoldsCapacity } from "@/lib/booking-status";
 import { eachDateOnlyInRange, formatDateOnly } from "@/lib/date-only";
 import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
-import type { FreedNightRange } from "@/lib/waitlist-queue";
+import { waitlistOfferLodgeId, type FreedNightRange } from "@/lib/waitlist-queue";
 
 /**
  * Which nights an edit to a booking freed a bed on (ALP-1219).
@@ -74,7 +74,7 @@ export function nightsFreedByEdit(
   return {
     checkIn: runs[0]!.checkIn,
     checkOut: runs.at(-1)!.checkOut,
-    lodgeId: (gaveUpOffer ? before.waitlistOfferedLodgeId : null) ?? before.lodgeId,
+    lodgeId: gaveUpOffer ? waitlistOfferLodgeId(before) : before.lodgeId,
     ...(runs.length > 1 && { runs }),
   };
 }

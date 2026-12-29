@@ -93,6 +93,17 @@ describe("the deduction correction worker (#5241)", () => {
     expect(mocks.fail).not.toHaveBeenCalled();
   });
 
+  it("names the officer who holds the approval when it completes, not the one read before the Xero calls (ALP-1236)", async () => {
+    mocks.db.xeroSyncOperation.findFirst.mockResolvedValue({ id: "operation" });
+    mocks.db.adminCreditDeductionCorrectionLine.findMany.mockResolvedValue([]);
+    mocks.correct.mockImplementation(async () => {
+      mocks.db.adminCreditDeductionCorrection.findUnique.mockResolvedValue({ ...correction(), request: { ...correction().request, reviewedById: "officer-kept" } });
+      return { xeroInvoiceId: "invoice", xeroAllocationId: "allocation" };
+    });
+    await run();
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ memberId: "officer-kept" }), mocks.db);
+  });
+
   it("skips a line Xero already confirmed and still completes", async () => {
     mocks.db.adminCreditDeductionCorrection.findUnique.mockResolvedValue({ ...correction(), lines: [{ ...correction().lines[0], completedAt: new Date() }] });
     mocks.db.adminCreditDeductionCorrectionLine.findMany.mockResolvedValue([]);
@@ -232,7 +243,7 @@ describe("a member merge while the worker runs (ALP-1206)", () => {
     transactions = [];
     mocks.db.$transaction.mockImplementation(async (fn) => { transactions.push([]); return fn(mocks.db); });
     mocks.lock.mockImplementation(async (memberId: string) => did(`lock ${memberId}`));
-    mocks.db.adminCreditDeductionCorrection.findUnique.mockImplementation(async ({ include }) => (include ? correction() : { memberId: holder, status: "RESERVED" }));
+    mocks.db.adminCreditDeductionCorrection.findUnique.mockImplementation(async ({ include }) => (include ? correction() : { memberId: holder, status: "RESERVED", request: correction().request }));
     mocks.db.adminCreditDeductionCorrection.updateMany.mockImplementation(async ({ data }) => { did(data.status ?? "fence"); return { count: 1 }; });
     mocks.db.adminCreditDeductionCorrectionLine.update.mockImplementation(async () => did("line"));
     mocks.db.adminCreditDeductionCorrectionLine.findMany.mockResolvedValue([]);

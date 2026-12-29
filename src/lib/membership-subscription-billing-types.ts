@@ -126,7 +126,7 @@ export type SubscriptionBillingPreview = {
   alreadyCoveredMemberIds: string[];
   // Members skipped by a BASED_ON_AGE_TIER type because their season-start age
   // tier does not require a subscription (issue #2041). They mint no charge and
-  // no Xero op; confirm upserts a NOT_REQUIRED MemberSubscription row for them
+  // no Xero op; confirm finds or adds their NOT_REQUIRED MemberSubscription row
   // so their booking status stays consistent with billing (decision Q4). Not
   // part of the confirmation token — the set is derived deterministically from
   // members, age-tier settings, and per-type fees, so the in-transaction

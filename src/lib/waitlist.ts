@@ -19,6 +19,7 @@ import {
   orderWaitlistOffers,
   splitWaitlistOpportunities,
   waitlistCandidateWhere,
+  waitlistOfferLodgeId,
   waitlistOffersNeedCrossLodgeOrder,
   type FreedNightRange,
   type WaitlistLapse,
@@ -1316,13 +1317,12 @@ export async function expireStaleOffers(format: ClubFormat): Promise<{
   }
 
   // #5410 (`INV-CAP-042`): one offer pass per lapsed offer, in join order, each
-  // told whose place lapsed and what else lapsed in this run. The place is at
-  // the offered lodge (cross-lodge) or the entry's own, from the pre-revert
-  // snapshot (the revert nulled `waitlistOfferedLodgeId` in the database only).
+  // told whose place lapsed and what else lapsed in this run. Its lodge is read
+  // from the pre-revert snapshot (the revert nulled it in the database only).
   // A pass that fails (it throws, or its transaction failed: `failed`) is logged
   // and counted, and the rest still run; the reverts are already committed.
   const lapses = staleOffers
-    .map((offer) => ({ offer, key: { id: offer.id, createdAt: offer.createdAt, lodgeId: offer.lodgeId, offeredLodgeId: offer.waitlistOfferedLodgeId ?? offer.lodgeId } }))
+    .map((offer) => ({ offer, key: { id: offer.id, createdAt: offer.createdAt, lodgeId: offer.lodgeId, offeredLodgeId: waitlistOfferLodgeId(offer) } }))
     .sort((a, b) => compareWaitlistJoinOrder(a.key, b.key));
   const run = lapses.map(({ key }) => key);
   let failedReofferCount = 0;
