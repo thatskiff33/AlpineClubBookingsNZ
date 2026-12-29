@@ -6,10 +6,11 @@ import { BookingStatus, type Prisma } from "@prisma/client";
 
 import type { LoadedBookingForLifecycle } from "@/lib/booking-modify-validation";
 import { UNPAID_REVIEWABLE_STATUSES } from "@/lib/booking-review";
-import { bookingHasCapacityOverride, isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
+import { bookingHasCapacityOverride, bookingHoldsCapacity, isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
 import { checkCapacityForGuestRanges, type CapacityProposedGuest } from "@/lib/capacity";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
+import { InsufficientCapacityError, NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE } from "@/lib/over-capacity-confirmation";
 import { calculateBookingHoldDecision } from "@/lib/policies/booking-route-decisions";
 
 /**
@@ -71,6 +72,54 @@ export function bedsNotGivenBackNote(
   booking: { adminCapacityHoldAt: Date | null },
 ): { bedsNotGivenBack?: true } {
   return requestBeds === "taken" && !booking.adminCapacityHoldAt ? { bedsNotGivenBack: true } : {};
+}
+
+/**
+ * ALP-1276 (`INV-MOD-013`): refuse a guest removal that would park a booking
+ * holding no beds into beds the lodge does not have, since AWAITING_REVIEW holds
+ * them. The batch edit's check and refusal; only a park is asked, because no
+ * other removal takes a bed. A booking that already holds its beds, or that an
+ * officer let in over capacity, is never refused. The caller holds the lodge's
+ * capacity lock.
+ */
+export async function assertBedsForReviewPark(
+  tx: Prisma.TransactionClient,
+  {
+    booking,
+    lodgeId,
+    remainingGuests,
+    parkForReview,
+  }: {
+    booking: {
+      id: string;
+      status: BookingStatus;
+      checkIn: Date;
+      checkOut: Date;
+      originBookingRequest: { id: string } | null;
+      adminCapacityHoldAt: Date | null;
+      capacityOverriddenAt: Date | null;
+    };
+    lodgeId: string;
+    remainingGuests: CapacityProposedGuest[];
+    parkForReview: boolean;
+  },
+): Promise<void> {
+  if (
+    !parkForReview ||
+    !UNPAID_REVIEWABLE_STATUSES.includes(booking.status) ||
+    bookingHasCapacityOverride(booking) ||
+    bookingHoldsCapacity({
+      status: booking.status,
+      isRequestConverted: Boolean(booking.originBookingRequest),
+      hasAdminCapacityHold: Boolean(booking.adminCapacityHoldAt),
+    })
+  ) {
+    return;
+  }
+  const { available } = await checkCapacityForGuestRanges(
+    lodgeId, booking.checkIn, booking.checkOut, remainingGuests, booking.id, tx,
+  );
+  if (!available) throw new InsufficientCapacityError(NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE);
 }
 
 type EditedBookingHold = {

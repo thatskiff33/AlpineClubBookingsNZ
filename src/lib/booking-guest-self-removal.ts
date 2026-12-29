@@ -58,7 +58,11 @@ export type GuestSelfRemovalEligibility = {
  * election), so the page shows the action and the card surfaces the service's
  * plain-English 400 verbatim if it is refused.
  *
- * The second USED TO BE #3031's evidence gate (INV-MOD-028), and is not any more:
+ * The second is a lodge with no room (ALP-1276, `INV-MOD-013`): taking the last
+ * adult off an unpaid booking that holds no beds parks it for an officer, which
+ * holds them, so a full lodge refuses it (`assertBedsForReviewPark`).
+ *
+ * A third USED TO BE #3031's evidence gate (INV-MOD-028), and is not any more:
  * #3032 turned that gate from a refusal into a park, so a booking whose stored
  * sold-price rows cannot price the credit no longer refuses the removal at all —
  * the guest comes off and the amount is held for the club to confirm. There is no

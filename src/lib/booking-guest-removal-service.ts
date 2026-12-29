@@ -62,6 +62,7 @@ import {
 } from "@/lib/booking-modify";
 // Imported directly, not through the barrel: route tests mock the barrel whole.
 import { EDIT_DOOR_BOOKING_INCLUDE } from "@/lib/booking-modify-validation";
+import { assertBedsForReviewPark } from "@/lib/booking-modify-hold";
 import { readNightsFreedByEdit, type FreedBookingNights } from "@/lib/booking-edit-freed-nights";
 import { creditGiveBackHistory } from "@/lib/booking-credit-give-back-marker";
 import type { SupersededPrimaryPaymentIntent } from "@/lib/booking-payment-cleanup";
@@ -740,15 +741,21 @@ export async function removeBookingGuestInTransaction({
   const priceDiffCents = d3CompatibleBookingMoneyBuildUpCents(moneyBuildUpSelection);
   // Owner rule (#1100): a booking left with only non-adults must go through
   // admin approval, even if it was previously paid and approved for a
-  // different composition. The self-removing guest is never blocked — the
-  // removal proceeds and the booking is flagged with an automatic
-  // justification (no written reason can be demanded of someone leaving).
+  // different composition. The self-removing guest is never asked for a
+  // written reason — the removal proceeds and the booking is flagged with an
+  // automatic justification (nothing can be demanded of someone leaving).
   const reviewUpdate = resolveRemovalReviewUpdate({
     booking,
     actorRole,
     actorMemberId,
     nowFlagged: requiresAdultSupervisionReview(remainingGuests),
     removedGuestName: `${guestToRemove.firstName} ${guestToRemove.lastName}`,
+  });
+  await assertBedsForReviewPark(tx, {
+    booking,
+    lodgeId: bookingLodgeId,
+    remainingGuests,
+    parkForReview: reviewUpdate.parkForReview,
   });
 
   // Settle the reduction through the same policy-based machinery the batch

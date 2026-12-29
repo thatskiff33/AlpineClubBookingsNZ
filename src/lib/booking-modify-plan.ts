@@ -68,6 +68,7 @@ import {
 } from "@/lib/capacity";
 import {
   InsufficientCapacityError,
+  NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE,
   OverCapacityConfirmationRequiredError,
   overCapacityNights,
   wholeLodgeBlockedNights,
@@ -1267,14 +1268,23 @@ export async function prepareGuestPlan(
   };
 }
 
-function resolveModifyReviewUpdate({
+/** What an edit records about the no-adult review: the batch edit's answer and the guest-add route's. */
+export function resolveModifyReviewUpdate({
   booking,
   role,
   actorId,
   nowFlagged,
   memberReviewJustification,
 }: {
-  booking: LoadedBookingForModify;
+  booking: Pick<
+    LoadedBookingForModify,
+    | "requiresAdminReview"
+    | "memberReviewJustification"
+    | "adminReviewStatus"
+    | "adminReviewNotes"
+    | "adminReviewedById"
+    | "adminReviewedAt"
+  >;
   role: Role;
   actorId: string;
   nowFlagged: boolean;
@@ -1816,9 +1826,7 @@ export async function calculateModifiedPricing(
         // indistinguishable from a minimum-stay block or a Xero lock date, so the
         // "there are not beds for both" arm of the offer was unreachable and a
         // full lodge refused the member with nothing to do about it.
-        throw new InsufficientCapacityError(
-          "Not enough beds available for these changes",
-        );
+        throw new InsufficientCapacityError(NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE);
       }
       if (!confirmOverCapacity) {
         throw new OverCapacityConfirmationRequiredError(overCapacityNights(capacity));

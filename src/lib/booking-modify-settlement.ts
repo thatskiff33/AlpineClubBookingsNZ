@@ -532,7 +532,8 @@ export async function applyLifecycleTransitions(
   // before an admin approves it — booking-create likewise blocks the zero-dollar
   // path while a booking is under review. The release-from-review transition
   // lands PAYMENT_PENDING (PENDING for a request booking, ALP-1255), at which
-  // point the clamp runs.
+  // point the clamp runs. Its credit is only READ below (ALP-1276), so a card
+  // payment already open at what the booking owes is not taken for a stale one.
   const isRepriceablePrePayment = // #4019: an unpaid approved whole-lodge booking reprices like PAYMENT_PENDING
     newStatus === BookingStatus.PENDING || newStatus === BookingStatus.PAYMENT_PENDING ||
     (newStatus === BookingStatus.CONFIRMED && isUnpaidConfirmedWholeLodge(booking));
@@ -559,6 +560,8 @@ export async function applyLifecycleTransitions(
       appliedCreditCents = clamp.appliedCreditCents;
       refundedExcessCreditCents = clamp.refundedExcessCents;
     }
+  } else if (newStatus === BookingStatus.AWAITING_REVIEW) {
+    appliedCreditCents = await deriveBookingAppliedCreditCents(bookingId, tx);
   }
   const effectivePriceCents = bookingAmountOwedCents({
     finalPriceCents: newFinalPriceCents,
@@ -624,9 +627,9 @@ export async function applyLifecycleTransitions(
     // pending intent already at the correct effective amount is not stale and
     // must not be swept (the old raw-price comparison cancelled it
     // needlessly; benign — the pay page re-minted — but wasteful). Outside
-    // the pre-payment reprice arm appliedCreditCents is 0, so
-    // effectivePriceCents equals newFinalPriceCents and behaviour is
-    // unchanged there.
+    // the pre-payment reprice arm and a booking parked for review,
+    // appliedCreditCents is 0, so effectivePriceCents is what the booking is
+    // worth, before any credit.
     supersededPrimaryPaymentIntents =
       await queueSupersededPrimaryIntentCancellations(tx, {
         bookingId,
