@@ -52,6 +52,20 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
     expect(harness.paymentCents()).toEqual([15_997]);
   });
 
+  it("a row whose run died before it could say so is not closed as done without the payment", async () => {
+    const { row, first } = await doubleFailure();
+    // What the lost outcome write leaves: the link's own record, and a FAILED row naming only the later error.
+    await harness.prisma.xeroSyncOperation.update({ where: { id: first.id }, data: { status: "FAILED", lastErrorMessage: "Database unavailable", responsePayload: { message: "Database unavailable" }, xeroObjectType: null, xeroObjectId: null } });
+    await harness.retry(first.id);
+    expect(await row()).toMatchObject({ status: "PARTIAL", lastErrorMessage: expect.stringMatching(/card payment was not recorded/), xeroObjectId: first.xeroObjectId });
+    expect(harness.paymentCents()).toEqual([]);
+    await harness.retry(first.id);
+    expect(await row()).toMatchObject({ status: "SUCCEEDED" });
+    expect(harness.invoiceCents()).toEqual([20_000]);
+    expect(harness.allocationCents()).toEqual([4_003]);
+    expect(harness.paymentCents()).toEqual([15_997]);
+  });
+
   it("Retry cannot create a replacement or pay when the booking lost its link", async () => {
     const { row, first, payment } = await doubleFailure();
     await harness.prisma.payment.update({ where: { id: harness.PAYMENT }, data: { xeroInvoiceId: null } });

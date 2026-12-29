@@ -41,6 +41,12 @@ export interface PrimaryInvoiceFeeAtLink extends PrimaryInvoiceBilledFee {
    */
   readonly primaryInvoiceAttemptedCashCents?: number;
   /**
+   * ALP-1300: Xero refused that payment before the link was saved. Written only
+   * when it did, so a replay that finds the invoice linked never closes its row
+   * as done without the payment (`xero-unfinished-card-invoice.ts`).
+   */
+  readonly cardPaymentRefusedAtLink?: boolean;
+  /**
    * ALP-1198: the booking was already cancelled when the link was saved, so its
    * cancel had no invoice to clear. Written only when it was: a cancel after the
    * link sees the invoice and clears it itself.
@@ -162,6 +168,7 @@ export function parsePrimaryInvoiceFeeAtLink(
     ...(typeof record.primaryInvoiceAttemptedCashCents === "number"
       ? { primaryInvoiceAttemptedCashCents: record.primaryInvoiceAttemptedCashCents }
       : {}),
+    ...(record.cardPaymentRefusedAtLink === true ? { cardPaymentRefusedAtLink: true } : {}),
     ...(record.bookingCancelledAtLink === true ? { bookingCancelledAtLink: true } : {}),
     ...parseWorth(record.worth),
     ...parseStringList("paymentIntentIdsRecordedAtLink", record.paymentIntentIdsRecordedAtLink),

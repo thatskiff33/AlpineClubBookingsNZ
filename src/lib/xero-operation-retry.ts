@@ -76,6 +76,7 @@ import {
   readCashRefundMethod,
 } from "@/lib/xero-payment-credit-note-payload";
 import { partialInvoiceNotRepairableReason, partialInvoiceOperationHasPaymentFault } from "@/lib/xero-partial-invoice-retry";
+import { readUnfinishedInvoiceBookingId } from "@/lib/xero-unfinished-card-invoice";
 import { readAdditionalCaptureReceiptPayload } from "@/lib/additional-capture-receipt-payload";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import {
@@ -1496,12 +1497,15 @@ export async function retryXeroSyncOperation(
       operation.localModel &&
       operation.localId
     ) {
+      // #4256: claimed first, so a resolve or a second retry landing after the read makes this one write and send nothing.
       return runWithClaimedOriginal(
         operation.id,
         async (claim) => {
           const repair = partialInvoiceRepair;
-          const unfinishedBookingId = readString(asRecord(operation.responsePayload)?.unfinishedBookingId);
+          // ALP-1300: the steps that failed beside the payment go first; a throw leaves the row PARTIAL, nothing paid.
+          const unfinishedBookingId = readUnfinishedInvoiceBookingId(operation.responsePayload);
           if (unfinishedBookingId) await xero.createXeroInvoiceForBooking(unfinishedBookingId, { syncOperation: claim, createdByMemberId, resumeBeforePaymentRepair: repair.invoiceId });
+          // ALP-1119: a retry's own row holds no queued request; what the invoice pays for is on the row that was queued.
           const queued = await findSupplementaryRetrySource(operation);
           const receiptRow = queued ? { ...operation, requestPayload: queued.row.requestPayload } : operation;
           const close = (paymentOutcome: Record<string, unknown>, message: string, lostMessage = PARTIAL_REPAIR_CLAIM_LOST_MESSAGE) =>
@@ -1696,13 +1700,8 @@ export async function retryXeroSyncOperation(
       // permanently-FAILED row behind a false success message). #3462: the
       // claim and its abandon live in `runWithClaimedOriginal`.
       const invoiceId = await runWithClaimedOriginal(operation.id, (claim) =>
-        xero.createXeroInvoiceForBooking(bookingId, {
-          createdByMemberId,
-          repairExistingLink: true,
-          syncOperation: claim,
-        }),
-        { from: "FAILED" },
-      );
+        xero.createXeroInvoiceForBooking(bookingId, { createdByMemberId, repairExistingLink: true, syncOperation: claim }),
+      { from: "FAILED" });
       if (invoiceId === null) {
         // The handler abandoned the mint and already closed the operation
         // CANCELLED with the reason. Report honestly — this retry created

@@ -72,6 +72,7 @@ import {
 } from "./xero-invoice-helpers";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { handBackWaitingInvoiceRun, readWaitingInvoiceOutcome } from "@/lib/xero-booking-invoice-wait";
+import { cardPaymentRefusedAtLink, leaveCardPaymentForRepair } from "@/lib/xero-unfinished-card-invoice";
 import { primaryInvoicePaymentLinks, replayedPrimaryInvoicePaymentLinks } from "@/lib/xero-primary-invoice-payment-link";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import { finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, namedInvoiceAtLink, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines } from "@/lib/xero-named-invoice";
@@ -109,6 +110,7 @@ import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 export interface CreateXeroBookingInvoiceOptions
   extends FindOrCreateXeroContactOptions {
   syncOperation?: XeroOperationClaim;
+  /** ALP-1300: the linked invoice whose steps a payment repair runs again first; the repair closes the row. */
   resumeBeforePaymentRepair?: string;
   /**
    * #5204: set only by the outbox, whose catch gives a waiting operation back
@@ -240,7 +242,12 @@ export async function createXeroInvoiceForBooking(
   if (options?.resumeBeforePaymentRepair && booking.payment.xeroInvoiceId !== options.resumeBeforePaymentRepair) {
     throw new Error("The booking no longer links to the invoice awaiting card payment repair.");
   }
+  // Skip if invoice already created
   if (booking.payment.xeroInvoiceId) {
+    if (options?.syncOperation && !options.resumeBeforePaymentRepair && (await cardPaymentRefusedAtLink(options.syncOperation.id, booking.payment.xeroInvoiceId))) {
+      await leaveCardPaymentForRepair(options.syncOperation, bookingId, { xeroObjectType: "INVOICE", xeroObjectId: booking.payment.xeroInvoiceId, xeroObjectNumber: booking.payment.xeroInvoiceNumber ?? null }, { paymentError: { message: "Xero refused the card payment when this invoice was made." } });
+      return booking.payment.xeroInvoiceId;
+    }
     const moneyReconciliation = reconcileBookingMoney(booking);
     if (options?.syncOperation) {
       // Replay, not a raise: this operation's invoice already exists, so what
@@ -284,6 +291,7 @@ export async function createXeroInvoiceForBooking(
     await settleCardAppliedCreditAllocation(booking.payment, bookingId, options?.createdByMemberId);
     if (named && named.invoiceId === booking.payment.xeroInvoiceId) await finishNamedInvoice(named, { bookingId, paymentId: booking.payment.id, foundCancelled, createdByMemberId: options?.createdByMemberId });
     if (options?.resumeBeforePaymentRepair) return booking.payment.xeroInvoiceId;
+    // #2262 H3: a claimed operation is never stranded RUNNING on an invoice that exists; close it SUCCEEDED against it.
     if (options?.syncOperation) {
       // #5204 review C: a run that raised the invoice and handed itself back while its allocation
       // waited left its own outcome on the row; that, not "skipped", is what this run completes.
@@ -1043,7 +1051,7 @@ export async function createXeroInvoiceForBooking(
       billed: primaryInvoiceBilledFee(createdInvoice.invoiceID, createdInvoice.lineItems ?? lineItems),
       built: builtFrom,
       primaryInvoiceCashCents,
-      primaryInvoiceAttemptedCashCents: shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0, namedByOfficer: namedAtLink,
+      primaryInvoiceAttemptedCashCents: shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0, cardPaymentRefused: Boolean(paymentWriteError), namedByOfficer: namedAtLink,
     });
     const invoiceLink = {
       xeroObjectType: "INVOICE",
@@ -1065,14 +1073,7 @@ export async function createXeroInvoiceForBooking(
         ...primaryInvoicePaymentLinks(booking.payment, createdInvoice.invoiceID, paymentResponseBody),
       ],
     };
-    if (paymentWriteError) {
-      preservePaymentFault = () => completeXeroSyncOperation(operationClaim!, {
-        ...completion,
-        status: "PARTIAL",
-        lastErrorMessage: "The card payment was not recorded and the invoice checks did not finish. Retry to finish both.",
-        responsePayload: { ...paymentOutcome, unfinishedBookingId: bookingId },
-      });
-    }
+    if (paymentWriteError) preservePaymentFault = () => leaveCardPaymentForRepair(operationClaim!, bookingId, completion, paymentOutcome);
     // #4525 (M13): the Stripe payment's capture receipt, recordable once the link names its capture. One input, so
     // the end of this run and its catch record it under the same key (an earlier run's payment found on the invoice too).
     paymentReceipt = { bookingId, payment: booking.payment, invoiceId: createdInvoice.invoiceID, sent: paymentResponseBody,
@@ -1095,6 +1096,9 @@ export async function createXeroInvoiceForBooking(
       },
     });
 
+    // #3955 review X4, #3980: an edit during this create, or a lost response replayed, can leave the invoice billing other
+    // than the booking was worth at the link. A shortfall goes on a supplementary invoice; an overcharge, or a shortfall
+    // no edit anchors, is the treasurer's task. A second save keeps the first's figures; with none stored, this run's are measured.
     const worthGap = namedAtLink?.foundCancelled ? NO_GAP : feeAtLink
       ? await queuePrimaryInvoiceWorthGap({
           bookingId,
@@ -1122,6 +1126,8 @@ export async function createXeroInvoiceForBooking(
       );
     }
 
+    // #1641: the member's applied credit is allocated to this card invoice so it settles to PAID. The link is stored, so
+    // a throw here is retried against the same invoice. #5204: one that only has to wait goes back to the outbox's queue.
     // This run's outcome, kept on the row when the allocation below only has to wait (#5204 review C).
     const firstRunOutcome = {
         ...paymentOutcome,

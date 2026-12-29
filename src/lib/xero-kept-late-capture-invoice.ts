@@ -644,6 +644,9 @@ export async function createXeroKeptLateCaptureInvoice(
       xeroObjectUrl: buildXeroInvoiceUrl(invoiceId!),
       extraLinks: [receiptLink],
     };
+    // Round 7 (C9): after the link, on its own; a failure leaves the link standing, and the
+    // row's retry runs this again. ALP-1300: beside a refused payment it leaves the row PARTIAL.
+    // Imported here, not at the top: that module takes this one's task lock.
     try {
       const { queueWaitingPaidAnotherWayNote } = await import("@/lib/paid-another-way-receipt-note");
       await queueWaitingPaidAnotherWayNote(paymentIntentId);
