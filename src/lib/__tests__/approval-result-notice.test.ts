@@ -176,4 +176,11 @@ describe("bookingReviewNotice", () => {
       message: `Booking approved.${EMAILS_OFF}`,
     });
   });
+
+  it("says emails are off when the switch was turned on after the page loaded", () => {
+    expect(bookingReviewNotice({ ...review, approvalEmail: "withheld" })).toEqual({
+      tone: "success",
+      message: `Booking approved.${EMAILS_OFF}`,
+    });
+  });
 });

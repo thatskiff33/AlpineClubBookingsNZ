@@ -38,7 +38,7 @@ export const reviewApprovedCopy = {
     builtInWording: true,
   },
   signIn: (supportEmail: string) => ({
-    approvalNote: `${approved} It still needs to be paid for. Sign in to the website and open the booking to see how to pay, or contact the club at ${supportEmail} if you cannot sign in.`,
+    approvalNote: `${approved} It still needs to be paid for. Sign in to the website and open the booking to see what to do next, or contact the club at ${supportEmail} if you cannot sign in.`,
     buttonLabel: null,
   }),
   contact: (supportEmail: string) => ({

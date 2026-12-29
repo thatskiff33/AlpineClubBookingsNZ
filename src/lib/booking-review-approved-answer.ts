@@ -12,9 +12,12 @@ export type ApprovalEmailAnswer = ApprovalEmail | "not_known_yet";
 const AUDIT_SUMMARY: Record<ApprovalEmail, string> = {
   sent: "Booking approval email sent",
   contact_club: "Booking approval email sent, asking the member to contact the club about payment",
+  withheld: "Booking approval email withheld: emails are off for the booking",
   not_sent: "Booking approval email not sent",
   superseded: "Booking approval email not needed: the booking changed after it was approved",
 };
+
+const AUDIT_OUTCOME: { [email in ApprovalEmail]?: "failure" | "blocked" } = { not_sent: "failure", withheld: "blocked" };
 
 /**
  * Sends the approval email and answers within `APPROVAL_EMAIL_WAIT_MS`, so a
@@ -38,7 +41,7 @@ export async function answerWithReviewApprovedNotice(
       entityType: "Booking",
       entityId: bookingId,
       category: "booking",
-      outcome: approvalEmail === "not_sent" ? "failure" : "success",
+      outcome: AUDIT_OUTCOME[approvalEmail] ?? "success",
       summary: AUDIT_SUMMARY[approvalEmail],
       memberDisclosure: { visibility: "internal" },
       metadata: { approvalEmail },

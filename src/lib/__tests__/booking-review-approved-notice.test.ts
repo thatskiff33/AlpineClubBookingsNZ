@@ -179,10 +179,16 @@ it("leaves the old link alone when the owner has no address that receives mail",
 
 it("sends the ordinary email, to be withheld, when \"No emails\" is turned on meanwhile", async () => {
   mocks.lock.mockImplementationOnce(async () => { mocks.read.mockResolvedValue({ ...booking, noEmails: true }); });
-  mocks.send.mockResolvedValue({ status: "withheld_for_booking" });
-  expect(await notify()).toBe("not_sent");
+  mocks.send.mockResolvedValue({ status: "withheld_for_booking", reason: "booking_no_emails" });
+  expect(await notify()).toBe("withheld");
   expect(mocks.send.mock.calls[0][0].templateName).toBe("booking-review-approved");
   expect(mocks.update).not.toHaveBeenCalled();
+});
+
+it("calls an email whose \"No emails\" switch could not be read not sent, not withheld", async () => {
+  mocks.read.mockResolvedValue({ ...booking, status: "PAID" });
+  mocks.send.mockResolvedValue({ status: "withheld_for_booking", reason: "booking_flag_unreadable" });
+  expect(await notify()).toBe("not_sent");
 });
 
 it("asks the member to contact the club, never the raw error, when the link cannot be made", async () => {

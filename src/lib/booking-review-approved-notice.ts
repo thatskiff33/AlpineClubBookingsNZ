@@ -10,8 +10,11 @@ import { issueReviewApprovedPaymentLink, reviewNeedsPayment, reviewPaymentArrang
 import { prisma } from "@/lib/prisma";
 import { reviewApprovedCopy as copy, type ReviewApprovedMessage } from "@/lib/review-approved-copy";
 
-/** What became of the approval email, as the officer and the audit row see it. */
-export type ApprovalEmail = "sent" | "contact_club" | "not_sent" | "superseded";
+/**
+ * What became of the approval email, as the officer and the audit row see it.
+ * `withheld` is the booking's own "No emails" switch, not a failure.
+ */
+export type ApprovalEmail = "sent" | "contact_club" | "withheld" | "not_sent" | "superseded";
 
 /**
  * Tell a booking's owner their review was approved (ALP-1281), saying what they
@@ -42,6 +45,7 @@ export async function sendReviewApprovedNotice(
         recipientMemberId: message.buttonLabel ? memberId : null,
         ...message,
       });
+      if (result.status === "withheld_for_booking" && result.reason === "booking_no_emails") return "withheld";
       if (result.status !== "sent") return "not_sent";
       return contact ? "contact_club" : "sent";
     };

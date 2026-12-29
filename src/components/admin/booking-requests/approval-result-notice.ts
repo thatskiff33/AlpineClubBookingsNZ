@@ -50,7 +50,8 @@ export function bookingReviewNotice(review: {
   /** What became of the approval email; absent when the officer sent none. */
   approvalEmail?: ApprovalEmailAnswer;
 }): ApprovalResultNotice {
-  const suppressed = suppressedEmailSentence(review);
+  // "No emails" may have been turned on since the officer's page loaded.
+  const suppressed = suppressedEmailSentence({ ...review, noEmails: review.noEmails || review.approvalEmail === "withheld" });
   if (review.decision === "APPROVED" && review.bedsNotGivenBack) {
     let email = suppressed;
     if (!email && review.approvalEmail === "not_sent") email = " The approval email could not be sent. Contact the member.";

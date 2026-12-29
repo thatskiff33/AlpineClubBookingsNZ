@@ -125,6 +125,14 @@ describe("PATCH /api/admin/bookings/[id]/review notify choice (#1790) — approv
     });
   });
 
+  it.each([
+    ["sent", "success"], ["contact_club", "success"], ["superseded", "success"], ["withheld", "blocked"], ["not_sent", "failure"],
+  ])("audits what became of the email: %s as %s", async (approvalEmail, outcome) => {
+    h.sendApproved.mockResolvedValueOnce(approvalEmail);
+    await PATCH(req({ status: "APPROVED" }), { params });
+    expect(auditFor("booking.review.approval_email")).toMatchObject({ outcome, metadata: { approvalEmail } });
+  });
+
   it("audits the approval before the email, and answers when the mail server stalls", async () => {
     vi.useFakeTimers();
     try {

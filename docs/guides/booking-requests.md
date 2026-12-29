@@ -136,9 +136,18 @@ then Save or Cancel.
      could not check whether they can sign in.
    - **It is not known yet whether the approval email was sent.** The booking is
      approved, but the mail server had not answered after 10 seconds. The app
-     keeps waiting for it. Look for "Booking approval email sent" or "Booking
-     approval email not sent" on the booking in the
-     [audit log](audit-log.md), or ask the member whether they got it.
+     keeps waiting for it, then writes the answer in the
+     [audit log](audit-log.md):
+
+     | The audit log says | What to do |
+     |---|---|
+     | Booking approval email sent | Nothing |
+     | Booking approval email sent, asking the member to contact the club about payment | Arrange payment with the member |
+     | Booking approval email withheld | Emails are off for this booking, so tell the member yourself |
+     | Booking approval email not sent | Contact the member, as for the first warning |
+     | Booking approval email not needed | Nothing: the booking was paid, cancelled or changed first |
+
+     If there is no answer there, ask the member whether they got the email.
 
    A warning that the lodge no longer has enough beds stays on screen until you
    close it. The booking is approved but holds no beds, so payment will be

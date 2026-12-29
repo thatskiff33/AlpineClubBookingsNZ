@@ -12,7 +12,7 @@
  * transport. Runs only against the guarded, disposable realdb database.
  */
 import { NextRequest } from "next/server";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -55,6 +55,7 @@ async function clean(): Promise<void> {
   await prisma.auditLog.deleteMany({ where: { OR: [{ targetId: BOOKING }, { actorMemberId: OFFICER }] } });
   await prisma.emailLog.deleteMany({ where: { bookingId: BOOKING } });
   await prisma.paymentLink.deleteMany({ where: { bookingId: BOOKING } });
+  await prisma.payment.deleteMany({ where: { bookingId: BOOKING } });
   await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING } });
   await prisma.bookingGuest.deleteMany({ where: { bookingId: BOOKING } });
   await prisma.booking.deleteMany({ where: { id: BOOKING } });
@@ -226,22 +227,33 @@ async function expectStoredNowhere(token: string, reply = ""): Promise<void> {
     expect(noBeds.subject).not.toContain("Pay now");
   });
 
-  it("leaves the older link alone when a payment holding the lodge lock wins", async () => {
+  it.each([
+    ["a payment", "superseded", null, (tx: Prisma.TransactionClient) =>
+      tx.booking.update({ where: { id: BOOKING }, data: { status: "PAID" } })],
+    ["a switch to internet banking", "sent", "internet banking", (tx: Prisma.TransactionClient) =>
+      tx.payment.create({ data: { bookingId: BOOKING, amountCents: 30_000, source: "INTERNET_BANKING" } })],
+    ["a charge to the saved card", "sent", "an admin has approved your booking.", (tx: Prisma.TransactionClient) =>
+      tx.booking.update({ where: { id: BOOKING }, data: { status: "CONFIRMED", savedCardClaimAt: new Date() } })],
+  ] as const)("leaves the older link alone when %s holding the lodge lock wins", async (_what, outcome, text, change) => {
     await prisma.booking.update({ where: { id: BOOKING }, data: { status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED" } });
     let notice!: ReturnType<typeof notices.sendReviewApprovedNotice>;
     await prisma.$transaction(async (tx) => {
       await capacity.acquireLodgeCapacityLock(tx, LODGE);
       notice = notices.sendReviewApprovedNotice(BOOKING, NOTE, CLUB_FORMAT_TEST);
-      // The mint is queued on the lodge key before the payment is recorded.
+      // The mint is queued on the lodge key before the change is recorded.
       await vi.waitFor(async () => {
         const [{ waiting }] = await prisma.$queryRaw<{ waiting: number }[]>`
           SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
         expect(waiting).toBe(1);
       }, { timeout: 10_000 });
-      await tx.booking.update({ where: { id: BOOKING }, data: { status: "PAID" } });
+      await change(tx);
     }, { timeout: 30_000 });
-    expect(await notice).toBe("superseded");
-    expect(sendMail).not.toHaveBeenCalled();
+    expect(await notice).toBe(outcome);
+    expect(sendMail).toHaveBeenCalledTimes(text ? 1 : 0);
+    if (text) {
+      expect(sendMail.mock.calls[0][0].html).toContain(text);
+      expect(emailedTokens()).toEqual(["none"]);
+    }
     expect((await liveLinks()).map((link) => link.id)).toEqual([OLD_LINK]);
   });
 
