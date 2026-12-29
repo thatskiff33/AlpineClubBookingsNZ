@@ -349,6 +349,12 @@ const mockedKickOutbox = vi.mocked(kickQueuedXeroOutboxOperationsIfConnected);
 const mockedSendOwnerSubstitution = vi.mocked(sendAdminOwnerSubstitutionAlert);
 const mockedAssertNoConflicts = vi.mocked(assertNoBookingMemberNightConflicts);
 const mockedLogAudit = vi.mocked(logAudit);
+/** What the one hold entry of an approval records about overlapping bookings, and nothing else of it. */
+const holdSetOverlaps = () => {
+  const entries = mockedLogAudit.mock.calls.map(([entry]) => entry).filter((entry) => entry.action === "booking.exclusiveHold.set");
+  expect(entries).toHaveLength(1);
+  return Object.fromEntries(Object.entries(entries[0].metadata as Record<string, unknown>).filter(([key]) => key.startsWith("overlappingConflict")));
+};
 const mockedGenerateHutLeaderPin = vi.mocked(generateHutLeaderPin);
 const mockedHashHutLeaderPin = vi.mocked(hashHutLeaderPin);
 
@@ -1843,10 +1849,7 @@ describe("approveSchoolBookingRequest", () => {
       expect.anything(),
       expect.objectContaining({ excludeBookingId: "booking-1" }),
     );
-    const setAudit = mockedLogAudit.mock.calls
-      .map((call) => call[0])
-      .find((entry) => entry.action === "booking.exclusiveHold.set");
-    expect(setAudit?.metadata).toMatchObject({ overlappingConflictCount: 1 });
+    expect(holdSetOverlaps()).toEqual({ overlappingConflictCount: 1, overlappingConflictBookingIds: [conflicts[0].id] });
   });
 
   // ALP-1143: a hold placed for the quote is the booking the approval confirms,
@@ -1878,6 +1881,7 @@ describe("approveSchoolBookingRequest", () => {
       expect.anything(),
       expect.objectContaining({ excludeBookingId: "held-1" }),
     );
+    expect(holdSetOverlaps()).toEqual({ overlappingConflictCount: 0, overlappingConflictBookingIds: [] });
   });
 
   // ALP-1143: a failed check is not "nothing overlaps". What is saved is unchanged.
@@ -1891,12 +1895,8 @@ describe("approveSchoolBookingRequest", () => {
       approveSchoolBookingRequest({ requestId: "req-school", adminMemberId: "admin-1" }),
     ).resolves.toMatchObject({ type: "approved", exclusiveHoldConflicts: null });
 
-    expect(mockedLogAudit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "booking.exclusiveHold.set",
-        metadata: expect.objectContaining({ overlappingConflictCount: 0, overlappingConflictBookingIds: [] }),
-      }),
-    );
+    // ALP-1156: the audit entry says so too, and claims no "0 overlaps".
+    expect(holdSetOverlaps()).toEqual({ overlappingConflictCheckFailed: true });
   });
 
   it("leaves the booking non-exclusive when the request did not ask for exclusivity", async () => {
@@ -3404,10 +3404,10 @@ describe("approveMemberWholeLodgeRequest (#2263)", () => {
         action: "booking.exclusiveHold.set",
         metadata: expect.objectContaining({
           source: "member_request_approval",
-          overlappingConflictCount: 1,
         }),
       })
     );
+    expect(holdSetOverlaps()).toEqual({ overlappingConflictCount: 1, overlappingConflictBookingIds: ["booking-other"] });
   });
 
   it("emails the member a plain booking confirmation carrying nothing about occupancy", async () => {
@@ -3672,6 +3672,12 @@ describe("approveMemberWholeLodgeRequest (#2263)", () => {
     }
   });
 
+  it("records a count of 0 when the check ran and nothing overlaps (ALP-1156)", async () => {
+    await approveMemberWholeLodgeRequest({ requestId: "req-member", adminMemberId: "admin-1" });
+
+    expect(holdSetOverlaps()).toEqual({ overlappingConflictCount: 0, overlappingConflictBookingIds: [] });
+  });
+
   it("answers that the overlaps could not be read, and still records the hold (ALP-1143)", async () => {
     vi.mocked(findOverlappingCapacityHoldingBookings).mockRejectedValueOnce(new Error("connection lost"));
 
@@ -3679,12 +3685,8 @@ describe("approveMemberWholeLodgeRequest (#2263)", () => {
       approveMemberWholeLodgeRequest({ requestId: "req-member", adminMemberId: "admin-1" }),
     ).resolves.toMatchObject({ type: "approved", exclusiveHoldConflicts: null });
 
-    expect(mockedLogAudit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "booking.exclusiveHold.set",
-        metadata: expect.objectContaining({ overlappingConflictCount: 0, overlappingConflictBookingIds: [] }),
-      }),
-    );
+    // ALP-1156: the audit entry says so too, and claims no "0 overlaps".
+    expect(holdSetOverlaps()).toEqual({ overlappingConflictCheckFailed: true });
   });
 
   it("raises no second invoice and no second alert on an idempotent replay", async () => {

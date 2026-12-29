@@ -132,10 +132,12 @@ export async function completeAdminCreditDeductionCorrection(input: {
             role: "CREDIT_DEDUCTION_CORRECTION",
           }, { store: tx });
         }
+        // Read again here (ALP-1236): the approving officer's own record can be merged away during the Xero calls.
+        const approved = await tx.adminCreditDeductionCorrection.findUnique({ where: { id: correction.id }, select: { request: { select: { reviewedById: true } } } });
         await createAuditLog({
           action: "member.credit.deduction.xero_correction.complete", category: "payment",
           entityType: "AdminCreditAdjustmentRequest", entityId: correction.requestId,
-          targetId: owner.memberId, memberId: correction.request.reviewedById ?? undefined,
+          targetId: owner.memberId, memberId: approved?.request.reviewedById ?? undefined,
           details: "Approved credit deduction completed in Xero.",
           memberDisclosure: { visibility: "member-facing", text: creditDeductedDisclosureText(correction.request, format) },
         }, tx);
