@@ -122,7 +122,7 @@ export async function promoPreviewEditContext(params: {
     lodgeId: booking.lodgeId,
     consentById: new Map(rows.map((row) => [row.id, { memberId: row.memberId, consentStatus: row.consentStatus }])),
     edit: {
-      booking: { checkIn: booking.checkIn, checkOut: booking.checkOut },
+      booking,
       storedGuests: rows.map(({ id, memberId, otherLodgeMember, stayStart, stayEnd, priceCents, nights }) => ({
         id,
         memberId,
