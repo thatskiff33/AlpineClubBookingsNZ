@@ -50,8 +50,9 @@ import {
   isPrimaryInvoiceGapPayload,
 } from "@/lib/additional-capture-receipt-payload";
 import {
-  findPrimaryInvoiceGapInvoice,
+  isPrimaryInvoiceGapChange,
   readPrimaryInvoiceFeeAtLink,
+  readPrimaryInvoiceGapBilling,
   type GapAnchorStore,
 } from "@/lib/xero-primary-invoice-gap-anchors";
 import { SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
@@ -106,7 +107,9 @@ export type CaptureRecorder =
       kind: "receipt";
       figures: Awaited<ReturnType<typeof readPrimaryInvoiceFeeAtLink>>;
       /** The primary's gap invoice, whichever change it is anchored on, or null. */
-      gap: NonNullable<Awaited<ReturnType<typeof findPrimaryInvoiceGapInvoice>>> | null;
+      gap: Awaited<ReturnType<typeof readPrimaryInvoiceGapBilling>>["gap"];
+      /** ALP-1257: the capture's change is one the gap's invoice bills, or would bill once the app queues it. */
+      gapBillsChange: boolean;
       /** Oldest unpaid invoice naming the capture, then the gap, the change's own unpaid invoice, then the primary. No repeats. */
       targets: ReceiptChainTarget[];
       /**
@@ -294,8 +297,10 @@ async function readBaseCaptureRecorder(
   };
   if (unpaidNaming.length > 0) for (const row of payingNaming) countPaying(row);
 
-  const gap = figures ? await findPrimaryInvoiceGapInvoice(input.bookingId, figures, store) : null;
+  const gapBilling = figures ? await readPrimaryInvoiceGapBilling(input.bookingId, figures, store) : null;
+  const gap = gapBilling?.gap ?? null;
   const modificationId = input.bookingModificationId;
+  const gapBillsChange = isPrimaryInvoiceGapChange(gapBilling, modificationId);
   const seen = new Set<string>();
   const targets: ReceiptChainTarget[] = [];
   for (const row of unpaidNaming) {
@@ -306,7 +311,7 @@ async function readBaseCaptureRecorder(
       link: await supplementaryInvoiceLink(store, localModel, localId),
     });
   }
-  if (gap && modificationId && gap.anchorIds.includes(modificationId)) {
+  if (gap && gapBillsChange) {
     pushTarget(targets, seen, { kind: "GAP_INVOICE", operation: gap.operation, link: gap.link });
   }
   if (modificationId) {
@@ -353,6 +358,7 @@ async function readBaseCaptureRecorder(
     kind: "receipt",
     figures,
     gap,
+    gapBillsChange,
     targets,
     alreadyRecordedCents,
     ...(namingUnreadable ? { namingUnreadable: true } : {}),

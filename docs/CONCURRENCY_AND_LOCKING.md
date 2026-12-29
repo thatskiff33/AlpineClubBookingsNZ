@@ -1729,8 +1729,8 @@ without giving its number; a person's Resolve is never reopened. A gap that no r
 no key to take, and no invoice could be queued for it.
 
 **The card receipts go back in the same transaction.** While the app may still
-bill the shortfall, a receipt is refused whole, even where a first part of it
-fits an invoice (`appMayStillBillShortfall`): a part recorded would end the row,
+bill the shortfall (`appMayStillBillShortfall`), a receipt for one of its changes
+is refused whole where a part of it would be left over: a part recorded would end the row,
 and nothing brings an ended one back for its rest. That read takes no key and
 decides no write to Xero: a task the app closes meanwhile still counts, and the
 look below finds the invoice. A receipt refused because

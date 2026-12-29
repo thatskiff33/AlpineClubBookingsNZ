@@ -257,7 +257,8 @@ export async function paidAnotherWayCaptureReceiptRefusal(
  * since the worker would only close it (`capture-not-kept`) and the scheduled
  * check of open shortfalls would queue another each run. It is answered in
  * `notKept` instead, so the gap invoice still never pays itself from money that
- * may go back; a treasurer who keeps it queues its receipt then.
+ * may go back; a treasurer's keep then queues what records it, its receipt or
+ * a kept-payment invoice (`late-capture-kept-xero.ts`).
  */
 export async function queueReceiptsForUnrecordedCaptures(
   bookingId: string,

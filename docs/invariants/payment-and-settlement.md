@@ -1914,8 +1914,9 @@ refunded total it corrects).
   else sends on its key; a retry sends unlinked legs.
 - **Refused, never guessed.** Xero unreadable, nothing due, an uncertain
   recorder, changed figures: FAILED `ADDITIONAL_CAPTURE_RECEIPT_REFUSED`,
-  an officer told. Refused whole while the app may bill the gap, it waits
-  once queued (ALP-1257).
+  an officer told. While the app may bill the gap, a capture of a gap's
+  change that would leave some over is refused whole, and waits once the
+  gap is queued (ALP-1257).
 - **Refunds and repair.** A Stripe refund names leg 0's invoice. Repair
   queues missing receipts and flags unlinked legs; a missing or revived
   invoice a receipt records goes unpaid.

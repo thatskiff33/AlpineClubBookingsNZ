@@ -33,13 +33,15 @@
  * and an officer alert. A gap invoice being sent causes a wait. If the primary
  * cannot take the capture and no gap exists, `recheckPrimaryInvoiceWorthGap`
  * raises one (never a second) and the receipt waits. Where that gap is a
- * treasurer's task the receipt is refused WHOLE while the app may still bill the
- * gap, and goes back to wait once the app queues that invoice (ALP-1257,
- * `additional-capture-receipt-requeue.ts`): one part recorded would have ended,
- * and nothing would have recorded its rest. Where the app never bills the gap,
- * the part that fits is recorded and an officer is told of the rest. Cancelled or internet-
- * banking bookings close unsent, save a treasurer-kept capture whose change
- * the primary bills (#4324, `INV-PAY-144`, `kept-late-capture-change-receipt.ts`).
+ * treasurer's task, a payment for one of the gap's OWN changes that would leave
+ * some over is refused WHOLE while the app may still bill the gap, whichever
+ * invoice comes first, and goes back to wait once the app queues that invoice
+ * (ALP-1257, `additional-capture-receipt-requeue.ts`): one part recorded would
+ * have ended, and nothing would have recorded its rest. Any other payment, or
+ * where the app never bills the gap: the part that fits is recorded and an
+ * officer is told of the rest. Cancelled or internet-banking bookings close
+ * unsent, save a treasurer-kept capture whose change the primary bills (#4324,
+ * `INV-PAY-144`, `kept-late-capture-change-receipt.ts`).
  *
  * NEVER TWICE. One row per capture, queued under the per-anchor
  * supplementary-invoice lock; the payment link returns early; an earlier run's
@@ -160,7 +162,7 @@ const REFUSAL_TEXT = {
   "gap-invoice-not-in-xero":
     "the supplementary invoice that bills this change, which this payment belongs to, has not reached Xero (its operation failed or was resolved by hand). If you retry that operation and it succeeds, retry this one too; if the app queues the invoice afresh, this payment is recorded then. If you record it by hand, mark this operation resolved first",
   "gap-review-task":
-    "the booking's Xero invoice bills less than the booking is worth, and a Xero Operations task has that shortfall with the treasurer. None of this payment was recorded, even if part of it would fit an invoice in Xero now. If the app queues the shortfall's invoice later, this payment is tried again then, and you are told of any part no invoice can take. Once a person has resolved that task, the app sends no invoice for it: retry this operation, and any part that fits is recorded and you are told of the rest. If you record this payment by hand instead, mark this operation resolved first",
+    "the booking's Xero invoice bills less than the booking is worth, and a Xero Operations task has that shortfall with the treasurer; this payment is for a change in it. None of this payment was recorded, even if part of it would fit an invoice in Xero now. If the app queues the shortfall's invoice later, this payment is tried again then, and you are told of any part no invoice can take. Once a person has resolved that task, the app sends no invoice for it: retry this operation, and any part that fits is recorded and you are told of the rest. If you record this payment by hand instead, mark this operation resolved first",
   "own-payment-pending":
     "the invoice's own card payment has not been recorded in Xero yet (its operation is PARTIAL); retry this once that is repaired",
   "nothing-due":
@@ -177,6 +179,9 @@ const REFUSAL_TEXT = {
 /** "gap-review-task" in the words for a task the app sends no invoice for, where nothing fits. The row keeps that reason, so it goes back if the app ever does queue one. */
 const GAP_TASK_APP_SENDS_NOTHING_TEXT =
   "no invoice the app knows of has room for it, and the app sends none for the Xero Operations task on this booking's invoice: a person has resolved that task, or the app never sends one for it. Retrying this operation does not help until one of those has room. If an invoice raised by hand should take this payment, mark this operation resolved first, then record the payment on that invoice in Xero";
+/** "gap-review-task" in the words for a payment that shortfall's invoice would never take, where nothing fits. */
+const GAP_TASK_NOT_THIS_CHANGE_TEXT =
+  "no invoice the app knows of has room for it. A Xero Operations task has a shortfall on this booking's invoice with the treasurer, but this payment is not known to be for a change in that shortfall, so the app never records it on the shortfall's invoice. Retrying this operation does not help until another invoice has room. If an invoice raised by hand should take this payment, mark this operation resolved first, then record the payment on that invoice in Xero";
 
 export type AdditionalCaptureReceiptRefusal = keyof typeof REFUSAL_TEXT;
 
@@ -443,7 +448,7 @@ export async function recordAdditionalCaptureReceipt(
     }
     if (recorder.kind === "credit-release-sweep") return standDown("SUCCEEDED", `${RECORDED_BY_ANOTHER_WRITER_PREFIX}credit-release-sweep`);
     if (recorder.namingUnreadable) return closeRefused("naming-unreadable");
-    const { gap, targets, alreadyRecordedCents, creditReleaseCents = 0 } = recorder;
+    const { gap, gapBillsChange, targets, alreadyRecordedCents, creditReleaseCents = 0 } = recorder;
     // Only the part no other writer recorded. #4434: what is left is split
     // across the target invoices, each capped at its own room.
     const capturedCents = transaction.amountCents - alreadyRecordedCents;
@@ -523,10 +528,11 @@ export async function recordAdditionalCaptureReceipt(
     const legs = fillAdditionalCaptureReceiptLegs(capturedCents, withRoom);
     const recordedSoFar = legs.reduce((total, leg) => total + leg.amountCents, 0);
     const first = withRoom[0];
+    const primaryFirst = first?.target === "PRIMARY_INVOICE";
     // #4324: never on a cancelled booking - nothing new is billed there.
-    // Only the first leg may raise a gap. A remainder on the primary never does:
-    // the primary's figures at link time do not bill a later change.
-    if (!cancelled && !gap && first?.target === "PRIMARY_INVOICE" && recordedSoFar < capturedCents) {
+    // What another invoice leaves over raises a gap only for one of the gap's own
+    // changes: the primary's figures at link time do not bill a later change.
+    if (!cancelled && !gap && recordedSoFar < capturedCents && (primaryFirst || gapBillsChange)) {
       const { recheckPrimaryInvoiceWorthGap } = await import("@/lib/xero-primary-invoice-fee-gap");
       const recheck = await recheckPrimaryInvoiceWorthGap({ bookingId, xeroInvoiceId: primaryInvoiceId, createdByMemberId: params.createdByMemberId });
       if (recheck.queueOperationId) {
@@ -534,10 +540,12 @@ export async function recordAdditionalCaptureReceipt(
           `The supplementary invoice for this booking's gap (operation ${recheck.queueOperationId}) was queued; this card payment is recorded once it is in Xero`,
         );
       }
-      // ALP-1257: nor in part, while the app may still bill the shortfall: a receipt that ends is never brought back.
+      // ALP-1257: nor in part, while the app may still bill the shortfall this payment's change is in: a receipt that ends is never brought back.
       const mayBill = recheck.reviewOperationId !== null && (await appMayStillBillShortfall(recheck.reviewOperationId));
-      if (recheck.reviewOperationId && (mayBill || legs.length === 0)) {
-        return closeRefused("gap-review-task", { reviewOperationId: recheck.reviewOperationId }, { primaryInvoiceId, gap }, mayBill ? undefined : GAP_TASK_APP_SENDS_NOTHING_TEXT);
+      const held = mayBill && gapBillsChange;
+      if (recheck.reviewOperationId && (held || (primaryFirst && legs.length === 0))) {
+        const words = held ? undefined : mayBill ? GAP_TASK_NOT_THIS_CHANGE_TEXT : GAP_TASK_APP_SENDS_NOTHING_TEXT;
+        return closeRefused("gap-review-task", { reviewOperationId: recheck.reviewOperationId }, { primaryInvoiceId, gap }, words);
       }
     }
     if (legs.length === 0) {

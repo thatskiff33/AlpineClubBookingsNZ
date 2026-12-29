@@ -20,15 +20,16 @@
   invoice. The task stays open while another invoice may bill part of the shortfall,
   and its message says whether the app can still send this one or never will, so
   nobody waits for an invoice that is not coming. A cancelled booking gets none.
-  A run checks at most 25 shortfalls, those left longest first. A card payment for
-  the change that failed because the invoice was missing goes back in the queue once
+  A run checks at most 25 shortfalls, those left longest first. A card payment that
+  failed because the invoice was missing goes back in the queue once
   the app sends it, so Xero does not show the member owing what they have paid.
-  Until then none of that payment is recorded, even if part of it would fit an
-  invoice already in Xero. After Resolve, retry it and the part that fits is
-  recorded. If you record such a payment in Xero yourself, resolve its failed operation first.
+  Until then, none of a payment for one of the shortfall's own changes is recorded
+  unless all of it fits invoices already in Xero. After Resolve, retry it and the
+  part that fits is recorded. A payment for any other change is recorded as before:
+  the part that fits at once, and an officer is told of the rest. If you record such a payment in Xero yourself, resolve its failed operation first.
   Where the app can tell that a card payment no invoice has recorded holds the whole
   shortfall, the task says not to ask the member to pay again, and Xero Operations
   now shows the task's whole message. **Before you upgrade**, resolve every open task
   you have already billed by hand, and every failed card payment operation you have
-  already recorded in Xero. Extra invoices marked before the upgrade get no
+  already recorded in Xero, even in part. Extra invoices marked before the upgrade get no
   task on their own. The deploy step covers both (ALP-1257).

@@ -302,6 +302,17 @@ export async function readPrimaryInvoiceGapBilling(
 }
 
 /**
+ * ALP-1257 (`INV-SSOT`): IS THIS CHANGE ONE THE GAP'S INVOICE BILLS, or would
+ * bill once the app queues it? One of the gap's anchors, any of them. The one
+ * rule for what a gap invoice, queued or still to come, has to do with a change:
+ * the receipt's targets, whether a receipt is held for the shortfall, and
+ * {@link primaryInvoiceGapBillsChange} all ask here.
+ */
+export function isPrimaryInvoiceGapChange(billing: { anchorIds: readonly string[] } | null, changeId: string | null): boolean {
+  return changeId !== null && Boolean(billing?.anchorIds.includes(changeId));
+}
+
+/**
  * #4324 Codex re-review (`INV-PAY-144`): DID THE PRIMARY INVOICE MISS THIS
  * MARKED CHANGE? #3980's settlement marker says the edit expected the primary
  * to bill it; one that raced the primary's create was billed by the gap
@@ -315,7 +326,7 @@ export function primaryInvoiceMissedChange(
 ): boolean {
   if (billing.racingKnown) return billing.racingIds.includes(changeId);
   const { gap } = billing;
-  return Boolean(gap?.anchorIds.includes(changeId) && (gap.link !== null || gap.operation?.status !== "CANCELLED"));
+  return Boolean(gap && isPrimaryInvoiceGapChange(gap, changeId) && (gap.link !== null || gap.operation?.status !== "CANCELLED"));
 }
 
 /**
@@ -332,7 +343,7 @@ export function primaryInvoiceGapBillsChange(
   gap: Awaited<ReturnType<typeof findPrimaryInvoiceGapInvoice>>,
   changeId: string,
 ): boolean {
-  if (!gap || !gap.anchorIds.includes(changeId)) return false;
+  if (!gap || !isPrimaryInvoiceGapChange(gap, changeId)) return false;
   if (gap.link?.active) return true;
   return gap.operation !== null && !["CANCELLED", "SUCCEEDED", "PARTIAL"].includes(gap.operation.status);
 }

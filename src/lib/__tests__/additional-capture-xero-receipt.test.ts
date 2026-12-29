@@ -213,6 +213,7 @@ const receiptRecorder = (overrides: Record<string, unknown> = {}) => {
     kind: "receipt",
     figures: { operationId: "op_primary", atLink: { xeroInvoiceId: PRIMARY, paymentIntentIdsRecordedAtLink: ["pi_primary"] } },
     gap: null,
+    gapBillsChange: false,
     targets: chain,
     alreadyRecordedCents: 0,
     ...rest,
@@ -226,7 +227,7 @@ const gapInXero = (status = "SUCCEEDED", recordPayment = false) => ({
 /** The recorder's answer where the gap invoice bills the capture's change (C). */
 const gapTarget = (status = "SUCCEEDED") => {
   const gap = gapInXero(status);
-  return receiptRecorder({ gap, target: { kind: "GAP_INVOICE", operation: gap.operation, link: gap.link } });
+  return receiptRecorder({ gap, gapBillsChange: true, target: { kind: "GAP_INVOICE", operation: gap.operation, link: gap.link } });
 };
 
 beforeEach(() => {
@@ -1177,6 +1178,7 @@ describe("recordAdditionalCaptureReceipt", () => {
     invoices[PRIMARY] = { amountDue: 1000 };
     mocks.recheckPrimaryInvoiceWorthGap.mockResolvedValue({ gapCents: 5000, queueOperationId: null, reviewOperationId: "op_review" });
     mocks.appMayStillBillShortfall.mockResolvedValue(true);
+    mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ gapBillsChange: true }));
     const seam = providers();
 
     await run(seam);
@@ -1185,14 +1187,77 @@ describe("recordAdditionalCaptureReceipt", () => {
     expect(mocks.appMayStillBillShortfall).toHaveBeenCalledWith("op_review");
     expect(seam.createXeroPaymentForInvoice).not.toHaveBeenCalled();
     const told = mocks.sendAdminXeroSyncErrorAlert.mock.calls[0]?.[0].errorMessage;
+    expect(told).toContain("this payment is for a change in it");
     expect(told).toContain("None of this payment was recorded, even if part of it would fit an invoice in Xero now");
     expect(told).toContain("Once a person has resolved that task, the app sends no invoice for it: retry this operation, and any part that fits is recorded");
+  });
+
+  describe("a payment that would leave some over, while the app may still bill the shortfall (ALP-1257)", () => {
+    const OTHER = "inv_other_change";
+    const otherInvoiceFirst = { kind: "CHANGE_INVOICE", operation: { id: "op_other_change", status: "SUCCEEDED", requestPayload: { recordPayment: false }, responsePayload: {}, manuallyResolvedAt: null }, link: { id: "link_other", xeroObjectId: OTHER, active: true } };
+    beforeEach(() => {
+      invoices[PRIMARY] = { amountDue: 0 };
+      invoices[OTHER] = { amountDue: 1000 };
+      mocks.recheckPrimaryInvoiceWorthGap.mockResolvedValue({ gapCents: 5000, queueOperationId: null, reviewOperationId: "op_review" });
+      mocks.appMayStillBillShortfall.mockResolvedValue(true);
+    });
+
+    it("MUTATION: for another change, records the part that fits the first invoice and tells an officer of the rest", async () => {
+      invoices[PRIMARY] = { amountDue: 1000 };
+      const seam = providers();
+      await run(seam);
+      expect(seam.createXeroPaymentForInvoice).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ invoiceId: PRIMARY, amountCents: 1000 }));
+      expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledOnce();
+    });
+
+    it("MUTATION: for another change, where nothing fits, never says the shortfall's invoice may take it", async () => {
+      await run();
+      expectRefused("gap-review-task");
+      const told = mocks.sendAdminXeroSyncErrorAlert.mock.calls[0]?.[0].errorMessage;
+      expect(told).toContain("this payment is not known to be for a change in that shortfall");
+      expect(told).not.toContain("tried again then");
+      expect(told).not.toContain("a person has resolved that task");
+    });
+
+    it("MUTATION: for a change in the shortfall, records none of it though another change's invoice comes first and has room", async () => {
+      mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ gapBillsChange: true, target: otherInvoiceFirst }));
+      const seam = providers();
+      await run(seam);
+      expectRefused("gap-review-task");
+      expect(seam.createXeroPaymentForInvoice).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: for another change, asks for no shortfall where another invoice comes first", async () => {
+      mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ target: otherInvoiceFirst }));
+      const seam = providers();
+      await run(seam);
+      expect(mocks.recheckPrimaryInvoiceWorthGap).not.toHaveBeenCalled();
+      expect(seam.createXeroPaymentForInvoice).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ invoiceId: OTHER, amountCents: 1000 }));
+    });
+
+    it("MUTATION: for a change in the shortfall, asks nothing where another invoice takes all of it", async () => {
+      invoices[OTHER] = { amountDue: 8000 };
+      mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ gapBillsChange: true, target: otherInvoiceFirst }));
+      const seam = providers();
+      await run(seam);
+      expect(mocks.recheckPrimaryInvoiceWorthGap).not.toHaveBeenCalled();
+      expect(seam.createXeroPaymentForInvoice).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ invoiceId: OTHER, amountCents: 8000 }));
+    });
+
+    it("MUTATION: another invoice comes first with no room and the app never bills the shortfall: nothing is due, as before", async () => {
+      invoices[OTHER] = { amountDue: 0 };
+      mocks.appMayStillBillShortfall.mockResolvedValue(false);
+      mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ gapBillsChange: true, target: otherInvoiceFirst }));
+      await run();
+      expectRefused("nothing-due");
+    });
   });
 
   it("MUTATION: records the part that fits where the app never bills what the task is for, an overcharge included (ALP-1257)", async () => {
     invoices[PRIMARY] = { amountDue: 1000 };
     mocks.recheckPrimaryInvoiceWorthGap.mockResolvedValue({ gapCents: -5000, queueOperationId: null, reviewOperationId: "op_review" });
     mocks.appMayStillBillShortfall.mockResolvedValue(false);
+    mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ gapBillsChange: true }));
     const seam = providers();
 
     await run(seam);
