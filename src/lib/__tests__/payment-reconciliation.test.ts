@@ -1078,17 +1078,32 @@ describe("markBookingPaymentSucceeded", () => {
     expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
   });
 
-  it.each([
-    BookingStatus.AWAITING_REVIEW, BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED,
-  ])("does not settle a %s booking the officer has declined, whose cancel is still to commit", async (status) => {
-    mocks.bookingFindUnique.mockResolvedValue({ ...makeStaggeredBooking(), status, adminReviewStatus: "REJECTED" });
+  it("does not settle a parked booking the officer has declined, whose cancel is still to commit", async () => {
+    mocks.bookingFindUnique.mockResolvedValue({
+      ...makeStaggeredBooking(), status: BookingStatus.AWAITING_REVIEW, adminReviewStatus: "REJECTED",
+    });
     mocks.bookingFindMany.mockResolvedValue([]);
 
     await expect(markBookingPaymentSucceeded({
       format: CLUB_FORMAT_TEST, bookingId: "booking-1", paymentIntentId: "pi_declined", amountCents: 10000, paymentMethodId: "pm_123",
-    })).rejects.toThrow(`Booking is not payable from status ${status}`);
+    })).rejects.toThrow("Booking is not payable from status AWAITING_REVIEW");
     expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
   });
+
+  // A decline whose cancel failed leaves these live, so refusing would strand the money.
+  it.each([BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED])(
+    "records a card payment on a declined %s booking, so a cancel can refund it",
+    async (status) => {
+      mocks.bookingFindUnique.mockResolvedValue({ ...makeStaggeredBooking(), status, adminReviewStatus: "REJECTED" });
+      mocks.bookingFindMany.mockResolvedValue([]);
+
+      const result = await markBookingPaymentSucceeded({
+        format: CLUB_FORMAT_TEST, bookingId: "booking-1", paymentIntentId: "pi_declined", amountCents: 10000, paymentMethodId: "pm_123",
+      });
+
+      expect(result.outcome).toBe("paid");
+    },
+  );
 
   it("cancels and refunds a parked booking the lodge no longer has room for", async () => {
     mocks.bookingFindUnique.mockResolvedValue({ ...makeStaggeredBooking(), status: BookingStatus.AWAITING_REVIEW });

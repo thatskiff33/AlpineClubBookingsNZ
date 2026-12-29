@@ -7733,9 +7733,10 @@ leaves both review fields alone. The two orders end the same: `PAID`, beds held,
 review open. Raced both ways in `parked-review-edit.realdb.test.ts`.
 
 A decline commits `REJECTED` in one transaction and cancels in the next. A card
-capture that lands between them reads `REJECTED` under the lock and throws,
-whatever unpaid status the booking has (`settleableStatusesFor`), and the
-webhook's retry refunds it against the cancelled booking. No key, order or
+capture that lands between them on a parked booking reads `REJECTED` under the
+lock and throws (`settleableStatusesFor`); once the cancel has committed, the
+webhook's retry refunds it. An unpaid booking in any other status settles there,
+so a cancel that failed cannot leave the capture unrecorded. No key, order or
 participant changed.
 
 The confirm-pending cron's capacity bump (`resolveHoldWindowUnderLock`) writes

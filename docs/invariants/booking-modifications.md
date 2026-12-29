@@ -702,8 +702,8 @@ status. Pin: `awaiting-review-release-one-writer.test.ts`.
 While the review is open an unpaid booking takes no new payment
 (`openReviewBlocksNewPayment`; unpaid CONFIRMED is outside it, #1100). A card
 payment already taken is different: it settles the parked booking to PAID, beds
-kept, and leaves the review for the officer. Not once the officer has declined:
-the capture is refused and goes back when the cancel commits
+kept, and leaves the review for the officer. Not once the officer has declined
+the parked booking: the capture is refused and goes back when the cancel commits
 (`settleableStatusesFor`). One an edit's new price superseded goes back too
 (`INV-PAY-138`). Pin: `parked-review-edit.realdb.test.ts`.
 
