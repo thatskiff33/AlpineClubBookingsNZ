@@ -1,0 +1,1 @@
+- **The booking page shows a guest only what concerns their stay (ALP-1275).** Under **Change Requests**, a member who is only a guest on a booking sees that a change was asked for, the dates and the number of guests, and whether it was approved. The booking's owner and the club's officers see everything they saw before.

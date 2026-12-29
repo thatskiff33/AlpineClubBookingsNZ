@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   clearWizardWork,
   loadWizardWork,
+  peekWizardWork,
   reconcileRestoredWork,
   saveWizardWork,
   type SavedWizardWork,
@@ -55,6 +56,20 @@ function work(overrides: Partial<SavedWizardWork> = {}): SavedWizardWork {
 afterEach(() => window.sessionStorage.clear());
 
 describe("booking wizard work storage (#4950)", () => {
+  it("can be looked at before the member is known, whoever's it is, and is left in place", () => {
+    expect(peekWizardWork()).toBeNull();
+    saveWizardWork(work({ memberId: "member-2" }));
+    const raw = window.sessionStorage.getItem(STORAGE_KEY);
+    expect(peekWizardWork()).toEqual(work({ memberId: "member-2" }));
+    expect(window.sessionStorage.getItem(STORAGE_KEY)).toBe(raw);
+
+    for (const unreadable of ["{not json", JSON.stringify({ version: 1 })]) {
+      window.sessionStorage.setItem(STORAGE_KEY, unreadable);
+      expect(peekWizardWork()).toBeNull();
+      expect(window.sessionStorage.getItem(STORAGE_KEY)).toBe(unreadable);
+    }
+  });
+
   it("round-trips through sessionStorage and never localStorage", () => {
     saveWizardWork(work());
     expect(loadWizardWork("member-1")).toEqual(work());

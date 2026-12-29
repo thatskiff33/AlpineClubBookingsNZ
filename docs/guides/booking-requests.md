@@ -282,6 +282,11 @@ then Save or Cancel.
    Anything you would not want them to read goes in **Internal note**, which is
    optional and never leaves the admin screens (#2562). Each card keeps its own
    draft: a note you start on one request is never submitted with another.
+   Another member who is only a guest on the booking sees on its page that a
+   change was asked for, what it was and whether it was approved, but never the
+   member's reason or your explanation, nor the reason given when the booking
+   itself went for review. They are told how many guests were to be added or
+   removed, not who, and that a promo code was asked for, not which.
 4. For a stay that is still running, optionally paste the **Linked booking
    modification id** from the booking's audit trail so the request and the
    change are linked, then click **Acknowledge as approved** or **Reject**. A

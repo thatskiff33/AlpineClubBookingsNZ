@@ -16,6 +16,7 @@ export function DatesStep({
   lodgeId,
   lodgesLoading,
   lodgeScope,
+  bringingBackWork,
   retryLodgeOptions,
   handleLodgeChange,
   selectedLodge,
@@ -32,6 +33,8 @@ export function DatesStep({
   lodgeId: string | null;
   lodgesLoading: boolean;
   lodgeScope: SettledLodgeOptionScope;
+  // Work kept in this tab may still replace the lodge and dates (ALP-1247).
+  bringingBackWork: boolean;
   retryLodgeOptions: () => void;
   handleLodgeChange: (nextLodgeId: string | null) => void;
   selectedLodge: LodgeOption | null;
@@ -46,6 +49,7 @@ export function DatesStep({
     lodgeScope.kind !== "forbidden" &&
     lodgeScope.kind !== "empty" &&
     lodges.length > 0;
+  const heldForKeptWork = lodgeUniverseReady && bringingBackWork;
 
   return (
     <Card>
@@ -59,7 +63,7 @@ export function DatesStep({
           </p>
         ) : (
           <>
-            {lodgeUniverseReady ? <div className="max-w-xs">
+            {lodgeUniverseReady && !heldForKeptWork ? <div className="max-w-xs">
               <LodgeSelect
                 lodges={lodges}
                 value={lodgeId}
@@ -67,7 +71,11 @@ export function DatesStep({
                 loading={lodgesLoading}
               />
             </div> : null}
-            {lodgeScope.kind === "loading" ? (
+            {heldForKeptWork ? (
+              <p className="text-sm text-muted-foreground">
+                Checking for a booking kept in this tab...
+              </p>
+            ) : lodgeScope.kind === "loading" ? (
               <p className="text-sm text-muted-foreground">Loading lodge options...</p>
             ) : lodgeScope.kind === "failed" ? (
               <Alert variant="error" title="The lodge list could not be loaded">
@@ -94,7 +102,7 @@ export function DatesStep({
                 {selectedLodge.travelNote}
               </p>
             ) : null}
-            {lodgeScope.kind === "lodge" ? <BookingCalendar
+            {lodgeScope.kind === "lodge" && !heldForKeptWork ? <BookingCalendar
               onDateSelect={handleDateSelect}
               selectedCheckIn={checkIn}
               selectedCheckOut={checkOut}
