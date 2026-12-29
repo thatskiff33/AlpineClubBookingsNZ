@@ -56,7 +56,7 @@ describe("answer settlement writes (INV-PAY-190)", () => {
   it("writes every plan before rearming any row, and reads back the persisted plan", async () => {
     const { db, tx } = transaction();
     const debts = debtsOf([operation("A"), operation("B")]);
-    const plan: CheckedAnswerPlan = { recordedOn: null, rows: ["A", "B"].map((operationId) => ({ operationId, kind: "release", plan: [slice], sendCents: 8_000, reason: null })) };
+    const plan: CheckedAnswerPlan = { rows: ["A", "B"].map((operationId) => ({ operationId, kind: "release", plan: [slice], sendCents: 8_000, reason: null })) };
     vi.mocked(rearmDeadCardRefundRow).mockImplementation(async (_tx, input) => ({ operationId: input.operationId, bookingId: "booking-1", paymentId: "pay-1", owedCents: 8_000, sendAt: raised }));
     await expect(settleAnsweredRows(tx, { plan, debts, listed: [], stripeRefundId: "re_x", actingMemberId: "officer" })).resolves.toEqual([settled("A", raised), settled("B", raised)]);
     expect(db.paymentRecoveryOperation.updateMany).toHaveBeenNthCalledWith(1, {
@@ -72,7 +72,7 @@ describe("answer settlement writes (INV-PAY-190)", () => {
   it("losing a plan claim stops before audit or any rearm", async () => {
     const { db, tx } = transaction();
     db.paymentRecoveryOperation.updateMany.mockResolvedValue({ count: 0 });
-    const plan: CheckedAnswerPlan = { recordedOn: null, rows: [{ operationId: "A", kind: "close", plan: [slice], sendCents: 0, reason: null }] };
+    const plan: CheckedAnswerPlan = { rows: [{ operationId: "A", kind: "close", plan: [slice], sendCents: 0, reason: null }] };
     await expect(settleAnsweredRows(tx, { plan, debts: debtsOf(), listed: [], stripeRefundId: "re_x", actingMemberId: "officer" })).rejects.toMatchObject({ status: 409, message: DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING });
     expect(createAuditLog).not.toHaveBeenCalled();
     expect(rearmDeadCardRefundRow).not.toHaveBeenCalled();
@@ -81,7 +81,7 @@ describe("answer settlement writes (INV-PAY-190)", () => {
   it("closes a fully paid row and audits it without queueing a send", async () => {
     const { db, tx } = transaction();
     const paid = [{ ...slice, madeRefundId: "re_x" }];
-    const plan: CheckedAnswerPlan = { recordedOn: { operationId: "A", sliceIndex: 0 }, rows: [{ operationId: "A", kind: "close", plan: paid, sendCents: 0, reason: null }] };
+    const plan: CheckedAnswerPlan = { rows: [{ operationId: "A", kind: "close", plan: paid, sendCents: 0, reason: null }] };
     await expect(settleAnsweredRows(tx, { plan, debts: debtsOf(), listed: null, stripeRefundId: "re_x", actingMemberId: "officer" })).resolves.toEqual([{ operationId: "A", kind: "close", sendCents: 0, sendAt: null, on: [], reason: null }]);
     expect(db.paymentRecoveryOperation.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "SUCCEEDED", succeededAt: new Date(), nextRetryAt: null, processingStartedAt: null, allocationPlan: paid, lastError: expect.stringContaining(NOTHING_LEFT_OWED_MARKER) }) }));
     expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ memberId: "officer", actorMemberId: "officer", subjectMemberId: "owner", entityId: "A", category: "payment", action: "booking-payment.card-refund.nothing-left-owed" }), tx);
@@ -91,7 +91,7 @@ describe("answer settlement writes (INV-PAY-190)", () => {
   it("keeps an unchanged hold without refreshing its time, but guards a changed hold", async () => {
     const { db, tx } = transaction();
     const debts = debtsOf();
-    const plan: CheckedAnswerPlan = { recordedOn: null, rows: [{ operationId: "A", kind: "held", plan: null, sendCents: 0, on: ["re_x"], reason: null }] };
+    const plan: CheckedAnswerPlan = { rows: [{ operationId: "A", kind: "held", plan: null, sendCents: 0, on: ["re_x"], reason: null }] };
     await settleAnsweredRows(tx, { plan, debts, listed: [], stripeRefundId: "re_x", actingMemberId: "officer" });
     expect(db.paymentRecoveryOperation.updateMany).not.toHaveBeenCalled();
     plan.rows = [{ ...plan.rows[0], kind: "held", on: ["re_y"] }];
@@ -105,7 +105,7 @@ describe("answer settlement writes (INV-PAY-190)", () => {
   it("holds the row on the app's own late refund, and keeps the warning that an earlier try may have gone", async () => {
     const { db, tx } = transaction();
     const debts = debtsOf([operation("A", { lastError: `${refundsToCheckSentence(["re_app"])} ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` })]);
-    const plan: CheckedAnswerPlan = { recordedOn: null, rows: [{ operationId: "A", kind: "late", plan: null, sendCents: 0, on: ["re_app"], reason: null }] };
+    const plan: CheckedAnswerPlan = { rows: [{ operationId: "A", kind: "late", plan: null, sendCents: 0, on: ["re_app"], reason: null }] };
     await expect(settleAnsweredRows(tx, { plan, debts, listed: null, stripeRefundId: "re_x", actingMemberId: "officer" })).resolves.toMatchObject([{ kind: "late", on: ["re_app"], sendAt: null }]);
     const words = db.paymentRecoveryOperation.updateMany.mock.calls[0]![0].data.lastError as string;
     expect(refundsToCheckIn(words)).toEqual(["re_app"]);
@@ -118,7 +118,7 @@ describe("answer settlement writes (INV-PAY-190)", () => {
   it("marks a debt that waits for another refund, and leaves one with no mark as it stands", async () => {
     const { db, tx } = transaction();
     const waits = { kind: "waits" as const, sendCents: 0, for: ["re_y"], reason: null };
-    const plan: CheckedAnswerPlan = { recordedOn: null, rows: [{ operationId: "A", plan: [{ ...slice, madeRefundId: "re_x" }], ...waits }, { operationId: "B", plan: null, ...waits }] };
+    const plan: CheckedAnswerPlan = { rows: [{ operationId: "A", plan: [{ ...slice, madeRefundId: "re_x" }], ...waits }, { operationId: "B", plan: null, ...waits }] };
     await expect(settleAnsweredRows(tx, { plan, debts: debtsOf([operation("A"), operation("B")]), listed: [], stripeRefundId: "re_x", actingMemberId: "officer" })).resolves.toMatchObject([{ operationId: "A", on: ["re_y"] }, { operationId: "B", on: ["re_y"] }]);
     expect(db.paymentRecoveryOperation.updateMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: expect.objectContaining({ id: "A" }) }));
     expect(rearmDeadCardRefundRow).not.toHaveBeenCalled();
@@ -126,7 +126,7 @@ describe("answer settlement writes (INV-PAY-190)", () => {
 
   it("writes a refused part's cut but does not rearm it", async () => {
     const { db, tx } = transaction();
-    const plan: CheckedAnswerPlan = { recordedOn: null, rows: [{ operationId: "A", kind: "part", plan: [slice], sendCents: 0, reason: "The charge no longer holds the rest." }] };
+    const plan: CheckedAnswerPlan = { rows: [{ operationId: "A", kind: "part", plan: [slice], sendCents: 0, reason: "The charge no longer holds the rest." }] };
     await expect(settleAnsweredRows(tx, { plan, debts: debtsOf(), listed: [], stripeRefundId: "re_x", actingMemberId: "officer" })).resolves.toEqual([{ operationId: "A", kind: "part", sendCents: 0, sendAt: null, on: [], reason: plan.rows[0].reason }]);
     expect(db.paymentRecoveryOperation.updateMany).toHaveBeenCalledOnce();
     expect(rearmDeadCardRefundRow).not.toHaveBeenCalled();

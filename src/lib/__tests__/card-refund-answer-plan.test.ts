@@ -52,18 +52,17 @@ const A = held("A", 0, ["re_x"]);
 
 describe("the card refund held on the refund answered", () => {
   it("goodwill: it is sent whole, as it stood", () => {
-    expect(answer([A], [X], null)).toEqual({ rows: [{ operationId: "A", kind: "release", plan: null, sendCents: OWED }], recordedOn: null });
+    expect(answer([A], [X], null)).toEqual({ rows: [{ operationId: "A", kind: "release", plan: null, sendCents: OWED }] });
   });
 
-  it("it repaid $50.00 of $80.00: the $30.00 left is sent, and the answer is recorded on the piece it paid", () => {
+  it("it repaid $50.00 of $80.00: the $30.00 left is sent, and the piece it paid is marked", () => {
     expect(answer([A], [X], "A")).toMatchObject({
       rows: [{ operationId: "A", kind: "part", sendCents: REST, plan: [{ amountCents: REST }, { amountCents: HAND, madeRefundId: "re_x" }] }],
-      recordedOn: { operationId: "A", sliceIndex: 1 },
     });
   });
 
   it("it repaid all of it: the card refund closes and nothing is sent", () => {
-    expect(answer([A], [refund("re_x", OWED)], "A")).toMatchObject({ rows: [{ kind: "close", sendCents: 0, plan: [{ madeRefundId: "re_x" }] }], recordedOn: { operationId: "A", sliceIndex: 0 } });
+    expect(answer([A], [refund("re_x", OWED)], "A")).toMatchObject({ rows: [{ kind: "close", sendCents: 0, plan: [{ madeRefundId: "re_x" }] }] });
   });
 
   it("it was more than was owed: the card refund closes and nothing is sent", () => {
@@ -101,13 +100,13 @@ describe("while another refund it is held on has no answer", () => {
   });
 
   it("a refund of exactly the debt is marked on it at once", () => {
-    expect(answer([held("A", 0, ["re_x", "re_y"])], [refund("re_x", OWED), Y], "A")).toMatchObject({ rows: [{ kind: "waits", sendCents: 0, plan: [{ madeRefundId: "re_x" }] }], recordedOn: { operationId: "A", sliceIndex: 0 } });
+    expect(answer([held("A", 0, ["re_x", "re_y"])], [refund("re_x", OWED), Y], "A")).toMatchObject({ rows: [{ kind: "waits", sendCents: 0, plan: [{ madeRefundId: "re_x" }] }] });
   });
 
   it("MUTATION: that debt already paid in full, goodwill for the other closes it, and nothing is queued", () => {
     const paid = held("A", 0, ["re_x", "re_y"], { allocationPlan: plan(slice(OWED, { madeRefundId: "re_x" })) });
     expect(answer([paid], [refund("re_x", OWED), Y], null, { about: "re_y", answers: [said("re_x", "A")] })).toEqual({
-      rows: [{ operationId: "A", kind: "close", plan: [slice(OWED, { madeRefundId: "re_x" })], sendCents: 0 }], recordedOn: null,
+      rows: [{ operationId: "A", kind: "close", plan: [slice(OWED, { madeRefundId: "re_x" })], sendCents: 0 }],
     });
   });
 });
@@ -122,7 +121,7 @@ describe("several card refunds on the payment", () => {
   it("a card refund not held on the refund is left alone, unless the answer names it", () => {
     const other = row("B", 1);
     expect(answer([A, other], [X], null)).toMatchObject({ rows: [{ operationId: "A" }] });
-    expect(answer([other], [refund("re_x", OWED)], "B")).toMatchObject({ rows: [{ operationId: "B", kind: "marked", sendCents: 0, plan: [{ madeRefundId: "re_x" }] }], recordedOn: { operationId: "B", sliceIndex: 0 } });
+    expect(answer([other], [refund("re_x", OWED)], "B")).toMatchObject({ rows: [{ operationId: "B", kind: "marked", sendCents: 0, plan: [{ madeRefundId: "re_x" }] }] });
     expect(answer([other], [X], "B")).toMatchObject({ rows: [{ operationId: "B", kind: "marked", sendCents: 0, plan: [{ amountCents: REST }, { madeRefundId: "re_x" }] }] });
   });
 });
@@ -141,7 +140,7 @@ describe("a row owing what another could not pay, as an Undo or a part close lea
   });
 
   it("is left alone where the refund repaid none of it", () => {
-    expect(answer([closed, remainder()], [X], null, { carriedTo })).toEqual({ rows: [], recordedOn: null });
+    expect(answer([closed, remainder()], [X], null, { carriedTo })).toEqual({ rows: [] });
   });
 
   it("refuses the answer while the runner has that row, and where it re-sends a failed refund", () => {
@@ -159,7 +158,7 @@ describe("a debt a bank payment closed while a refund counted on it", () => {
   const says = (over: object, debt: string | null) => answer([closed(over), other], [refund("re_x", 7_000)], debt, { bankCloses });
 
   it("MUTATION: said to have repaid it, that refund paid what the bank did not, so none of it falls on the other card refund, which is sent whole", () => {
-    expect(says({ countedAtClose: "re_x" }, "F")).toEqual({ rows: [{ operationId: "R2", kind: "release", plan: null, sendCents: 7_000 }], recordedOn: { operationId: "F", sliceIndex: null } });
+    expect(says({ countedAtClose: "re_x" }, "F")).toEqual({ rows: [{ operationId: "R2", kind: "release", plan: null, sendCents: 7_000 }] });
   });
 
   it("MUTATION: marked there as well since, it is still taken off once", () => {
@@ -282,7 +281,7 @@ describe("what sends nothing after all", () => {
   it("cents no officer said were for it fall on it too: it is held on those refunds", () => {
     const Z = refund("re_z", 1_000, 12);
     const of80 = refund("re_80", OWED, 12);
-    expect(answer([A], [X, of80], "A")).toMatchObject({ rows: [{ kind: "held", plan: null, sendCents: 0, on: ["re_x", "re_80"] }], recordedOn: { operationId: "A", sliceIndex: null } });
+    expect(answer([A], [X, of80], "A")).toMatchObject({ rows: [{ kind: "held", plan: null, sendCents: 0, on: ["re_x", "re_80"] }] });
     const paid = row("B", 1, { status: "SUCCEEDED", allocationPlan: plan(slice(OWED, { madeRefundId: "re_paid" })) });
     const refunds = [X, Z, refund("re_paid", OWED, 5)];
     expect(answer([A, paid], refunds, "A", { answers: [{ ...said("re_z", "B"), source: "automatic" }] })).toMatchObject({ rows: [{ kind: "held" }] });
@@ -290,8 +289,8 @@ describe("what sends nothing after all", () => {
   });
 
   it("the debt named is closed, or was paid by this refund already: it is left as it stands", () => {
-    expect(answer([row("A", 0, { status: "SUCCEEDED" })], [X], "A")).toEqual({ rows: [], recordedOn: { operationId: "A", sliceIndex: null } });
-    expect(answer([row("A", 0, { allocationPlan: plan(slice(REST), slice(HAND, { madeRefundId: "re_x" })) })], [X], "A")).toEqual({ rows: [], recordedOn: { operationId: "A", sliceIndex: 1 } });
+    expect(answer([row("A", 0, { status: "SUCCEEDED" })], [X], "A")).toEqual({ rows: [] });
+    expect(answer([row("A", 0, { allocationPlan: plan(slice(REST), slice(HAND, { madeRefundId: "re_x" })) })], [X], "A")).toEqual({ rows: [] });
   });
 });
 

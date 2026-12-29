@@ -61,8 +61,6 @@ export type AnsweredRow = {
 
 export interface AnswerPlan {
   rows: AnsweredRow[];
-  /** The slice the answer is recorded on: null for goodwill, and with a debt while no slice is marked. */
-  recordedOn: { operationId: string; sliceIndex: number | null } | null;
 }
 
 export type AnswerRefusal = "debt-changed" | "still-trying" | "being-sent" | "resends-failure" | "made-before-debt" | "whole-only";
@@ -220,11 +218,11 @@ export function planAnswer(debts: DebtsTakenTogether, given: GivenAnswer, listed
     add({ operationId: row.id, kind: "marked", plan, sendCents: 0 });
   }
 
-  if (!named) return { rows: outcomes, recordedOn: null };
-  return { rows: outcomes, recordedOn: answerRecordedOn(now, given.stripeRefundId, named.id) };
+  return { rows: outcomes };
 }
 
 /**
+ * The slice an answer that names a debt is recorded on, with no slice while none is marked.
  * Keep the named debt even when another row took the remaining cents. Otherwise the next reading loses what the bank close kept.
  */
 export function answerRecordedOn(rows: readonly Pick<Row, "id" | "allocationPlan">[], stripeRefundId: string, debtId: string): { operationId: string; sliceIndex: number | null } {
