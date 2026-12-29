@@ -10,8 +10,10 @@
   Approval takes off any nights that have since passed. The member pays the price
   they accepted for the others, and never more. Credit no longer needed goes back,
   and a stay with nothing left to pay is booked when it is approved.
-  The offer says when approval is needed and how many guests came off, and so do
-  the officer's answer and the approval email.
+  The offer says when approval is needed and how many guests came off. The
+  approval email says which nights have passed, and the dates and price now. The
+  officer is told the same, whether the stay is now booked, and what credit went
+  back.
   Confirming a waitlisted booking by hand also books and charges only the nights
   left. A stay that has completely finished can still be confirmed by hand, whole,
   as before.

@@ -470,7 +470,11 @@ to pay, should not pay yet, or are asked to contact the club. The second goes to
 someone with no login who still has to pay, and carries their payment link
 (`{{payUrl}}`). In both, `{{approvalNote}}` is the sentence that says what
 happens next for that booking: pay, save a payment method, pay the club's
-invoice, sign in, wait because the lodge has no beds, or contact the club. Write
+invoice, sign in, wait because the lodge has no beds, or contact the club. When
+approving took nights or guests off a
+[stay from the waitlist](waitlist.md#when-you-approve-a-stay-from-the-waitlist),
+it goes on to say which nights have passed, the dates and price now, and how many
+guests came off. Write
 it after a comma, as in
 `Hi {{firstName}}, {{approvalNote}}`. The app chooses the sentence, so keep the
 token rather than typing one of them.

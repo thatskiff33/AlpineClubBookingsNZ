@@ -185,17 +185,22 @@ not matter whether 1 September was full.
 #### When you approve a stay from the waitlist
 
 Nights can pass while the booking waits for your review. Approving takes them off
-and shows you the new dates and price, and how many guests came off.
+and shows you the new dates and price, how many guests came off, whether the stay
+is now booked, and any credit that went back. The approval email tells the member
+which nights passed, and the dates and price now.
 
 - **The member pays the price they accepted**, less the nights that have passed.
   Each night left keeps its price, whatever the rates are now. A promo code they
   accepted still counts, even if it has since ended. The total is never more than
   they accepted. For example, Sam accepted three nights for $150. One night
   passes, then the rate goes up. You approve two nights for $100.
-- **If you changed who a promo code is for, or what it takes off, while the
-  booking waited**, check the new price. The booking does not always show who the
-  code was for when they accepted, and then the code's settings now are used. The
-  price can come out lower or higher, but never above the total they accepted.
+- **If you cut a promo code, or changed who it is for, while the booking
+  waited**, the nights and guests left keep what it took off them when the member accepted. If you made it
+  bigger, they get the bigger discount. On an older booking that does not record
+  what came off each night, check the new price: it can be higher than you expect,
+  but never above the total they accepted.
+- **A promo code used only for a guest who has come off** is given back, so that
+  member can use it again.
 - **Credit** used on the booking above the new price goes back to the member.
 - **If nothing is left to pay**, the stay is booked when you approve it. If the
   lodge has no bed, nothing changes: free a bed and approve again, or decline.
