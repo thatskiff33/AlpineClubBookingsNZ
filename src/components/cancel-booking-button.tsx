@@ -23,7 +23,7 @@ import {
 import { refusalMessageOr } from "@/lib/api-error-message";
 import { formatCents } from "@/lib/utils";
 import { useClubFormat } from "@/components/club-format-provider";
-import { CardRefundShortfallRows, CardRefundShortfallSentence, cardShortfallOptionLabel, ForcedRefundNote, HandBackRefundNote, NoRefundablePaymentNote } from "@/components/cancel-booking-payment-notes";
+import { cancelOnBehalfOf, cancelWhose, CardRefundShortfallRows, CardRefundShortfallSentence, cardShortfallOptionLabel, ForcedRefundNote, HandBackRefundNote, NoRefundablePaymentNote } from "@/components/cancel-booking-payment-notes";
 import type { CancelCardRefundSplit } from "@/lib/cancel-card-refund-shortfall";
 import type { CancelRefundMethod } from "@/lib/cancel-refund-method";
 
@@ -50,7 +50,7 @@ interface CancelPreview {
    * internet banking payment, decided in `cancel-refund-method.ts` and returned
    * by the preview. When set, the dialog shows only that option.
    */
-  refundMethodForced?: Parameters<typeof ForcedRefundNote>[0]["forced"] | null; // #3949: or organiser_by_hand
+  refundMethodForced?: Parameters<typeof ForcedRefundNote>[0]["forced"] | null; // #3949: or organiser_by_hand; ALP-1161: or an organisation's
   /**
    * #3643 DECISION 2: Xero shows a payment the app cannot hand back as credit,
    * so an officer's cancel treats the booking as unpaid and the treasurer
@@ -120,6 +120,8 @@ export function CancelBookingButton({
   // fact as this prop, so it is derived rather than passed twice.
   const audience: RefusalAudience = onBehalfOfMember ? "admin" : "member";
   const router = useRouter();
+  const onBehalfOf = cancelOnBehalfOf(onBehalfOfMember, preview?.refundMethodForced ?? null); // ALP-1161
+  const emailedParty = onBehalfOf ?? "member";
   // #2259: the notify choice only exists on the admin path, so the suppression
   // is scoped to it too — a member self-cancel never evaluates the switch.
   const noEmailsSuppressesChoice = canChooseMemberEmail && noEmails;
@@ -392,7 +394,7 @@ export function CancelBookingButton({
         idPrefix={idPrefix}
         headingRef={successHeadingRef}
         result={result}
-        onBehalfOfMember={onBehalfOfMember}
+        onBehalfOf={onBehalfOf}
         notifiedMember={notifiedMember}
         noEmailsSuppressesChoice={noEmailsSuppressesChoice}
         format={format}
@@ -420,24 +422,22 @@ export function CancelBookingButton({
           tabIndex={-1}
           className="text-sm font-medium text-danger-11 outline-none"
         >
-          {onBehalfOfMember
-            ? "Cancel on behalf of member"
-            : "Cancellation Summary"}
+          {onBehalfOf ? `Cancel on behalf of ${onBehalfOf}` : "Cancellation Summary"}
         </p>
 
-        {onBehalfOfMember && (
+        {onBehalfOf && (
           <p className="text-sm text-danger-11">
-            You are cancelling this booking on behalf of the member. Any refund
-            or account credit is applied to the member&apos;s account
+            You are cancelling this booking on behalf of the {onBehalfOf}.{" "}
+            {onBehalfOf === "organisation" ? "Any refund goes back to the organisation" : "Any refund or account credit is applied to the member's account"}
             {/*
               #2259: three cases, not two. With the switch on there is no
               choice to be offered at confirm time, so promising one here would
               be contradicted by the dialog a click later.
             */}
             {noEmailsSuppressesChoice
-              ? ". Emails are off for this booking, so the member will not be told — that is yours to do."
+              ? `. Emails are off for this booking, so the ${emailedParty} will not be told — that is yours to do.`
               : canChooseMemberEmail
-                ? " — you will choose whether the member is emailed when you confirm."
+                ? ` — you will choose whether the ${emailedParty} is emailed when you confirm.`
                 : " and they are notified by email."}
           </p>
         )}
@@ -449,7 +449,7 @@ export function CancelBookingButton({
               <p className="text-sm text-success-11">
                 {formatCents(preview.creditRestoredCents, format)} of previously applied
                 account credit will be returned to{" "}
-                {onBehalfOfMember ? "the member's" : "your"} account.
+                {cancelWhose(onBehalfOf)} account.
               </p>
             )}
           </div>
@@ -466,7 +466,7 @@ export function CancelBookingButton({
                 can be refunded. A credit-only cancel (#1164) has no card slice,
                 so the radios are hidden and only the restored-credit row shows. */}
             {handBack && hasCardRefund && (
-              <HandBackRefundNote disputed={preview.refundDisputed === true} amountCents={preview.creditRefundAmountCents} format={format} onBehalfOfMember={onBehalfOfMember} />
+              <HandBackRefundNote disputed={preview.refundDisputed === true} amountCents={preview.creditRefundAmountCents} format={format} onBehalfOf={onBehalfOf} />
             )}
             {!handBack && hasCardRefund && preview.refundMethodForced && (
               <ForcedRefundNote preview={preview} forced={preview.refundMethodForced} format={format} />
@@ -591,7 +591,7 @@ export function CancelBookingButton({
                 </div>
               )}
             </div>
-            {cardShortfall && <CardRefundShortfallSentence split={cardShortfall} format={format} onBehalfOfMember={onBehalfOfMember} />}
+            {cardShortfall && <CardRefundShortfallSentence split={cardShortfall} format={format} onBehalfOf={onBehalfOf} />}
           </div>
         )}
 
@@ -636,12 +636,12 @@ export function CancelBookingButton({
           title={
             noEmailsSuppressesChoice
               ? "Cancel this booking?"
-              : "Email the member about this cancellation?"
+              : `Email the ${emailedParty} about this cancellation?`
           }
           description={
             noEmailsSuppressesChoice
               ? "The booking will be cancelled and any refund or account credit applied as usual."
-              : "The booking will be cancelled either way, and any refund or account credit is applied regardless. Choose whether the member receives the standard cancellation email — your choice is recorded in the audit log."
+              : `The booking will be cancelled either way, and any refund or account credit is applied regardless. Choose whether the ${emailedParty} receives the standard cancellation email — your choice is recorded in the audit log.`
           }
           notice={noEmailsSuppressesChoice ? <BookingNoEmailsNotice /> : null}
           actions={
@@ -675,7 +675,7 @@ export function CancelBookingButton({
                     },
                   },
                   withEmail: {
-                    label: "Cancel booking and email member",
+                    label: `Cancel booking and email ${emailedParty}`,
                     variant: "destructive",
                     onSelect: () => {
                       setNotifyDialogOpen(false);

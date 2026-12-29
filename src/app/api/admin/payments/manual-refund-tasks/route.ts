@@ -154,8 +154,8 @@ export async function GET(request: NextRequest) {
         /*
           #3033/#3827. `kind` - with `occurrenceKey`, which marks an edit's or an
           appeal's hand-back (`INV-PAY-117`, `INV-PAY-118`) - decides the SENTENCE
-          the card prints: the standing "paid in cash or by a bank transfer that
-          never reached Xero" is untrue of those. `raisedAmountCents` shows an
+          the card prints: the standing "paid in cash or by bank transfer, and
+          have since been cancelled" is untrue of those. `raisedAmountCents` shows an
           amended amount on its face, not only in the audit log; `reviewContext`
           holds a group hand-back's or a re-confirmed bank refund's own facts and
           is never sent raw.
