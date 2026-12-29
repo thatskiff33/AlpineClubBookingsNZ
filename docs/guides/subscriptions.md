@@ -186,7 +186,7 @@ listed — with their invoice number — under the collapsed **Already invoiced*
 panel below the preview, so you can see exactly who was suppressed and why, and
 they are never included in a confirmed batch.
 
-**Families are never double-billed — but a mixed-basis family still bills.** When
+**Which invoices stop a second family charge?** When
 a family is invoiced once for a **per-family** fee, the preview suppresses a
 second family charge if a family member already holds a live season invoice or an
 active per-family coverage claim. That suppression is deliberately narrow: it
@@ -223,11 +223,16 @@ the covering invoice number). A marked family is suppressed from billing — sho
 in the **Already invoiced** panel with an **Operator marked** indicator — until
 you **Unmark** it there, which restores it to the next billing run. Marking keeps
 an audit row even after you unmark. Use it only when you know a real invoice
-covers the family; to re-bill, unmark it. A marker created while a confirm run is
-mid-flight can end up alongside a family that was billed by that same run — this
-is harmless: the resulting charge's own coverage suppresses the family in every
-future preview, so the redundant marker changes nothing. If that invoice is later
-voided, the marker simply becomes visible and unmarkable again.
+covers the family; to re-bill, unmark it.
+
+**If an invoice arrives during confirmation.** Just before billing each family,
+the run checks again for a marker and for invoices that would keep the family
+out of the preview. If it finds either, nobody is billed and you need a fresh
+preview. A marker or invoice saved after its own check can still arrive too
+late to stop the charge. Check what each invoice covers before voiding anything
+in Xero. Two invoices are not necessarily duplicates: a relative may owe a
+personal fee as well as the family owing its fee. Void only a confirmed duplicate
+of the same family fee for the same season.
 
 **Voided/deleted invoices re-open billing.** If you **void or delete** a
 member's subscription invoice in Xero, the next paid-status refresh clears the
@@ -318,7 +323,7 @@ stored exceptions.
 | A member who joined a family after its charge was closed as already paid is listed as **already billed** | A closed family charge keeps the family billed until a paid member's payment is reversed, so a later joiner is not invoiced for the family fee | Finance decides how to bill this member |
 | Straight after a member paid through a Xero invoice is moved to an exempt membership type and back, the preview offers their closed family for billing again | Moving them to the exempt type clears their invoice link, and moving them back reads **Not invoiced** until the paid-status refresh links that still-paid invoice again. In that window the preview reads their payment as reversed | Run **Incremental Sync** (or wait for the daily refresh) and refresh the preview before confirming |
 | **Mark as paid (manual)** isn't offered | The row already has a Xero invoice, is already paid, or is not required | Record the payment against the invoice in Xero instead |
-| **Confirm and queue annual batch** says "Billing configuration changed after preview." or "Billing preview changed; refresh and confirm the current preview." | Something the bill depends on changed after the preview was drawn up, such as a fee, a member's family, or a payment or Xero invoice recorded for one of the members at that moment. Nobody was billed | Press **Refresh preview**, check it, and confirm again |
+| **Confirm and queue annual batch** says "Billing configuration changed after preview." or "Billing preview changed; refresh and confirm the current preview." | Something the bill depends on changed after the preview was drawn up, such as a fee, a member's family, or a payment or Xero invoice recorded for one of the members, or for a relative in a family being billed, at that moment. Nobody was billed | Press **Refresh preview**, check it, and confirm again |
 | A member is missing from the preview | They are already paid, or already hold a live Xero invoice for the season | Check the collapsed **Already invoiced** panel; record payment against the existing invoice in Xero, or void it there to re-bill |
 | A voided-invoice member still won't re-bill | The paid-status refresh has not run since you voided the invoice in Xero | Run **Incremental Sync** (or the daily refresh), then refresh the preview — the member reappears with a new charge |
 | A per-family fee raised an exception | The club bills individually but the schedule is per-family | Re-base the schedule to per-member/no-invoice in [Fees](fees.md), or switch the family billing mode here |

@@ -36,6 +36,7 @@
  */
 import type { AdditionalAskEmailTerms } from "@/lib/additional-ask-email-terms";
 import { additionalAskEmailTerms } from "@/lib/additional-ask-email-terms";
+import { answerWithin } from "@/lib/answer-within";
 import { logAudit } from "@/lib/audit";
 import { bookingHasExternalSettlement } from "@/lib/booking-external-settlement";
 import type { RemoveBookingGuestResult } from "@/lib/booking-guest-removal-service";
@@ -189,15 +190,10 @@ const UNREADABLE_INVOICE_WAIT_MS = DAY_MS;
 const INVOICE_READ_DEADLINE_MS = 30_000;
 
 /** The booking's invoices as Xero shows them, or `unreadable` once the deadline passes. The read itself never rejects. */
-async function readInvoicesWithinDeadline(hold: Parameters<typeof readHoldPaymentEvidence>[0]): Promise<HoldPaymentEvidence> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<HoldPaymentEvidence>((resolve) => {
-    timer = setTimeout(
-      () => resolve({ kind: "unreadable", readStartedAt: new Date(), reason: `Xero did not answer within ${INVOICE_READ_DEADLINE_MS / 1000} seconds`, notFound: false }),
-      INVOICE_READ_DEADLINE_MS,
-    );
-  });
-  return Promise.race([readHoldPaymentEvidence(hold, DEFERRABLE_XERO_READ), deadline]).finally(() => clearTimeout(timer));
+function readInvoicesWithinDeadline(hold: Parameters<typeof readHoldPaymentEvidence>[0]): Promise<HoldPaymentEvidence> {
+  return answerWithin(readHoldPaymentEvidence(hold, DEFERRABLE_XERO_READ), INVOICE_READ_DEADLINE_MS, () => (
+    { kind: "unreadable", readStartedAt: new Date(), reason: `Xero did not answer within ${INVOICE_READ_DEADLINE_MS / 1000} seconds`, notFound: false }
+  ));
 }
 
 const CHECK_XERO = "check Xero, and ask the member yourself if it is still owing";

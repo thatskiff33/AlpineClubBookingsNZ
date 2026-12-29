@@ -337,6 +337,7 @@ export function BookingApprovalsPanel({
         emailed: notifyMember !== false,
         noEmails,
         bedsNotGivenBack: data?.bedsNotGivenBack === true,
+        approvalEmail: data?.approvalEmail,
       });
       if (notice.tone === "warning") {
         toast.warning(notice.message, {

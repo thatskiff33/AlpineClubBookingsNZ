@@ -1,5 +1,6 @@
 import { stripePaymentAlertSampleValue } from "@/lib/email-message-stripe-payment-samples";
 import { bookingChangeSampleValue } from "@/lib/email-message-booking-change-samples";
+import { BOOKING_REVIEW_TRIGGERS } from "@/lib/email-message-booking-review-triggers";
 import { EXTERNAL_ALERT_REQUIRED_TOKENS, EXTERNAL_ALERT_TOKENS, EXTERNAL_ALERT_TRIGGERS, externalAlertSampleValue } from "@/lib/email-message-external-alerts";
 import { BANK_TRANSFER_ALERT_REQUIRED_TOKENS, BANK_TRANSFER_ALERT_TOKENS, BANK_TRANSFER_ALERT_TRIGGERS, bankTransferAlertSampleValue } from "@/lib/email-message-bank-transfer-alerts";
 import { INVOICE_NOTICE_REQUIRED_TOKENS, INVOICE_NOTICE_TRIGGERS } from "@/lib/email-message-invoice-notices";
@@ -272,6 +273,7 @@ export const EXTRA_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, strin
   "age-up-parent-email-handoff": ["targetAgeTier", "targetAgeTierMinAge"],
   "booking-request-verification": ["verifyUrl"],
   "booking-request-approved": ["payUrl"],
+  "booking-review-approved-payment-link": ["payUrl"],
   "split-guest-payment-link": ["payUrl"],
   "booking-request-quote": ["respondUrl"],
 };
@@ -1045,18 +1047,7 @@ const TEMPLATE_TRIGGER_METADATA: Partial<
     frequency:
       "Once per fresh payment-link mint (idempotent across cron re-runs); also on the on-demand booking-detail issue action",
   },
-  "booking-review-approved": {
-    triggerSummary:
-      "Admin approved a booking held for minors review, releasing it for payment",
-    frequency:
-      "Once per approval decision, to the owner, unless the admin opts out of notifying (#1790)",
-  },
-  "booking-review-rejected": {
-    triggerSummary:
-      "Admin declined a booking held for minors review; the booking is cancelled",
-    frequency:
-      "Once per rejection decision, to the owner (suppressible #1790; the always-notify cancellation email still sends)",
-  },
+  ...BOOKING_REVIEW_TRIGGERS,
   "induction-sign-off-request": {
     triggerSummary:
       "Induction sign-off signer assigned (admin assignment or membership-application approval)",
@@ -1717,6 +1708,10 @@ const APPROVED_EMAIL_TEMPLATE_TOKENS = [
   "answeredSentence",
   "applicantEmail",
   "applicantName",
+  // ALP-1281: what an approved review means for this booking (pay, save a card,
+  // hold on, ask the club). Pre-composed because the render path has no
+  // conditional.
+  "approvalNote",
   // #2307: what is being asked, of whom, and why them — composed because the
   // reader may be the member being added OR a family delegate answering for a
   // member with no login (D-9), and the template language has no conditional.

@@ -250,6 +250,7 @@ describe("the payment path is DELIBERATELY ungated (#2779, INV-LOCKOUT-069)", ()
     "src/lib/payment-link-intent.ts",
     "src/lib/payment-link-reissue.ts",
     "src/lib/payment-link-split-guest.ts",
+    "src/lib/payment-link-review-approved.ts",
   ] as const;
 
   it.each(UNGATED_SETTLEMENT_MODULES)(

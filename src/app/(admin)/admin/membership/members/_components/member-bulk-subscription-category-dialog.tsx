@@ -24,6 +24,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { useClubSeason } from "@/components/club-season-provider"
 import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state"
 import type { SubscriptionCategoryOption } from "@/hooks/use-subscription-category-options"
+import type { BulkSubscriptionCategoryPreviewRow } from "@/lib/bulk-subscription-category-assignments"
 import {
   LinkedGuestBookingList,
   type LinkedGuestBookings,
@@ -68,10 +69,7 @@ interface PreviewMember {
   ageTierChanged: boolean
   linkedGuestBlocked: boolean
   linkedGuestBookings: LinkedGuestBookings
-  currentSeasonSubscription: {
-    status: string
-    hasInvoice: boolean
-  }
+  currentSeasonSubscription: BulkSubscriptionCategoryPreviewRow["currentSeasonSubscription"]
 }
 
 interface PreviewResponse {
@@ -130,14 +128,6 @@ const ATTENTION_OUTCOMES: ReadonlySet<MemberOutcome> = new Set([
 
 function categoryLabel(category: CategorySummary | null): string {
   return category?.name ?? "Individual"
-}
-
-/** Paid or invoiced for the season: the billing run will not re-bill them. */
-function isAlreadyBilled(member: PreviewMember): boolean {
-  return (
-    member.currentSeasonSubscription.status === "PAID" ||
-    member.currentSeasonSubscription.hasInvoice
-  )
 }
 
 type NameFor = (memberId: string, name?: string) => string
@@ -214,7 +204,7 @@ function BulkCategoryPreview({
                     age tier {member.currentAgeTier} → {member.resultingAgeTier}
                   </span>
                 )}
-                {member.categoryChanged && isAlreadyBilled(member) && (
+                {member.categoryChanged && member.currentSeasonSubscription.alreadyBilled && (
                   <span className="ml-2 text-muted-foreground">
                     (already billed this season)
                   </span>

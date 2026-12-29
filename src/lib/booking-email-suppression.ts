@@ -94,6 +94,7 @@ export const ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES: ReadonlySet<string> =
     "booking-cancelled",
     "split-guest-portion-cancelled",
     "booking-review-approved",
+    "booking-review-approved-payment-link",
     "booking-review-rejected",
     "checkin-reminder",
     "pre-arrival-reminder",

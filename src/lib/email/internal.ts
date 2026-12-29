@@ -243,6 +243,7 @@ export const SENSITIVE_EMAIL_LOG_TEMPLATES: ReadonlySet<string> = new Set([
   "pre-arrival-reminder",
   "booking-request-verification",
   "booking-request-approved",
+  "booking-review-approved-payment-link",
   "split-guest-payment-link",
   "booking-request-quote",
   "school-attendee-confirmation",
@@ -257,6 +258,8 @@ export const NON_RETRYABLE_EMAIL_LOG_TEMPLATES: ReadonlySet<string> = new Set([
   // The hosting incident/outbox is the retry authority for this message. Keeping
   // a second EmailLog retry authority could replay a successful incident send.
   "hosting-coverage-lost",
+  // The officer is told at once and contacts the member, so a later replay could ask for money already paid.
+  "booking-review-approved",
   "admin-email-failure",
   "admin-email-withheld",
   "admin-email-interrupted",

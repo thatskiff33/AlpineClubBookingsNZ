@@ -37,6 +37,14 @@ describe("sensitive EmailLog HTML classification", () => {
     expect(shouldPersistEmailHtml("magic-link-login")).toBe(false);
   });
 
+  it("keeps no booking-review-approved body to replay, though it holds no token (ALP-1281)", () => {
+    // The officer is told at once and contacts the member, so a later replay
+    // could ask for money already paid.
+    expect(NON_RETRYABLE_EMAIL_LOG_TEMPLATES.has("booking-review-approved")).toBe(true);
+    expect(SENSITIVE_EMAIL_LOG_TEMPLATES.has("booking-review-approved")).toBe(false);
+    expect(shouldPersistEmailHtml("booking-review-approved")).toBe(false);
+  });
+
   it("continues to retain HTML for a non-sensitive template", () => {
     expect(shouldPersistEmailHtml("booking-request-declined")).toBe(true);
   });

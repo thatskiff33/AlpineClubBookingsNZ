@@ -48,8 +48,10 @@ vi.mock("@/lib/booking-cancel", () => ({
 }));
 
 vi.mock("@/lib/email", () => ({
-  sendBookingReviewApprovedEmail: mocks.sendApprovedEmail,
   sendBookingReviewRejectedEmail: mocks.sendRejectedEmail,
+}));
+vi.mock("@/lib/booking-review-approved-notice", () => ({
+  sendReviewApprovedNotice: mocks.sendApprovedEmail,
 }));
 
 vi.mock("@/lib/audit", () => ({
@@ -109,7 +111,7 @@ beforeEach(() => {
   );
   mocks.requireAdmin.mockResolvedValue(adminSession);
   mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: true });
-  mocks.sendApprovedEmail.mockResolvedValue(undefined);
+  mocks.sendApprovedEmail.mockResolvedValue("sent");
   mocks.sendRejectedEmail.mockResolvedValue(undefined);
 });
 
@@ -197,11 +199,7 @@ describe("PATCH /api/admin/bookings/[id]/review", () => {
     });
 
     expect(mocks.sendApprovedEmail).toHaveBeenCalledWith(
-      expect.objectContaining({
-        email: "member@example.com",
-        bookingId: "b1",
-        adminNotes: "Approved on the condition that...",
-      }),
+      "b1", "Approved on the condition that...", CLUB_FORMAT_TEST, undefined,
     );
     expect(mocks.cancelBooking).not.toHaveBeenCalled();
     // Approval moves toward payment, so the member keeps the code (#4909).
@@ -274,7 +272,8 @@ describe("PATCH /api/admin/bookings/[id]/review", () => {
     expect(res.status).toBe(200);
     expect(mocks.bookingUpdateMany.mock.calls[0][0].data.status).toBe(released);
     expect(mocks.logAudit.mock.calls[0][0].metadata.bedsNotGivenBack).toBe(bedsNotGivenBack);
-    expect(await res.json()).toEqual({ success: true, decision: "APPROVED", ...(bedsNotGivenBack && { bedsNotGivenBack }) });
+    expect(await res.json()).toEqual({ success: true, decision: "APPROVED", approvalEmail: "sent", ...(bedsNotGivenBack && { bedsNotGivenBack }) });
+    expect(mocks.sendApprovedEmail.mock.calls[0][3]).toBe(bedsNotGivenBack);
     if (bedsNotGivenBack) {
       // Its own nights, leaving the booking itself out, under the lodge lock.
       expect(mocks.checkCapacityForGuestRanges).toHaveBeenCalledWith("lodge-1", checkIn, checkOut, guests, "b1", expect.anything());

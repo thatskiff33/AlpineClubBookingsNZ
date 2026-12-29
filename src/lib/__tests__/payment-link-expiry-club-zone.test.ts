@@ -33,8 +33,8 @@
  *
  * ## The lock guard is the other half
  *
- * Resolving the zone is a `clubTimeSettings` query, and three of the nine sites
- * run inside a `prisma.$transaction` already holding the per-lodge capacity
+ * Resolving the zone is a `clubTimeSettings` query, and some of the sites run
+ * inside a `prisma.$transaction` already holding the per-lodge capacity
  * lock. `does not read the club's zone inside the lock transaction` counts the
  * reads that happen while the callback is running, so an `await` that drifts
  * back under the lock fails here rather than in production as a lock held for
@@ -487,12 +487,13 @@ describe("every payment-link expiry goes through the one helper", () => {
   const OWNERS = [
     "src/lib/payment-link-reissue.ts",
     "src/lib/payment-link-split-guest.ts",
+    "src/lib/payment-link-review-approved.ts",
     "src/lib/booking-request.ts",
     "src/lib/group-booking.ts",
     "src/lib/cron-confirm-pending.ts",
   ] as const;
 
-  it("leaves no unzoned day-end derivation in the four files that mint or expire one", () => {
+  it("leaves no unzoned day-end derivation in the files that mint or expire one", () => {
     const offenders: string[] = [];
     for (const file of OWNERS) {
       const source = readFileSync(path.join(REPO_ROOT, file), "utf8");
@@ -556,7 +557,7 @@ describe("every payment-link expiry goes through the one helper", () => {
     client to key a refusal on. What is left to protect is a property of the
     CALLERS: each one's own `await` must sit outside its own transaction. That is
     an ordering fact about source, so a source contract is the honest guard for
-    it, and unlike a runtime count it covers all four writers — and any fifth
+    it, and unlike a runtime count it covers every writer — and any
     one somebody adds — at once.
 
     The failure it exists to stop, concretely: an edit moves the `await` in
@@ -565,7 +566,7 @@ describe("every payment-link expiry goes through the one helper", () => {
     capacity lock across a `clubTimeSettings` query, serialising every cancel,
     capture, hold-release and capacity claim behind a settings read.
   */
-  it("reads the club's zone outside every transaction, in all four writers", () => {
+  it("reads the club's zone outside every transaction, in every writer", () => {
     const offenders: string[] = [];
 
     for (const file of OWNERS) {
@@ -589,9 +590,9 @@ describe("every payment-link expiry goes through the one helper", () => {
   });
 
   it("found real transaction callbacks to inspect, so the ordering guard is not vacuous", () => {
-    // Without this, deleting `$transaction` from all four files — or a scanner
+    // Without this, deleting `$transaction` from all the files — or a scanner
     // that silently matched nothing — would leave the guard above passing while
-    // reading nothing at all. Nine callbacks across the four files today.
+    // reading nothing at all.
     const spans = OWNERS.flatMap((file) =>
       transactionCallbackSpans(
         readFileSync(path.join(REPO_ROOT, file), "utf8"),
