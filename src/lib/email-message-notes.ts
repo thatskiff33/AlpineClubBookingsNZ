@@ -331,7 +331,7 @@ export const DISPUTED_CANCELLATION_ALERT_BODY =
 
 /** ALP-1161: an organisation's own booking paid by bank transfer, cancelled: the HTML's warning box and the note's lead. */
 export const ORGANISATION_CANCELLATION_ALERT_LEAD =
-  "A booking owned by an organisation, and paid for by bank transfer, has been cancelled. The club has to repay the organisation by bank transfer - nothing has been refunded automatically.";
+  "A booking owned by an organisation, and paid by bank transfer or marked paid by hand, has been cancelled. The club has to repay the organisation by bank transfer - nothing has been refunded automatically.";
 
 /** Its paragraph after the lead, shared by the HTML and the note. */
 export const ORGANISATION_CANCELLATION_ALERT_BODY =

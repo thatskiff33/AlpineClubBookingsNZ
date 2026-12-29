@@ -926,6 +926,9 @@ const GENERATED_CASES: EmailRenderCase[] = [
     adminManualRefundTaskTemplate({ memberName: "memberName-1", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), refundAmountCents: 104, bookingId: "bookingId-5", reason: "reason-6", reviewUrl: "reviewUrl-7", situation: "group-organiser-internet-banking" }, CLUB_FORMAT_TEST) },
   { id: "adminManualRefundTaskTemplate:disputed-card", fn: "adminManualRefundTaskTemplate", render: () =>
     adminManualRefundTaskTemplate({ memberName: "memberName-1", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), refundAmountCents: 104, bookingId: "bookingId-5", reason: "reason-6", reviewUrl: "reviewUrl-7", situation: "disputed-card-cancellation" }, CLUB_FORMAT_TEST) },
+  // ALP-1161: a booking an organisation owns, handed back by bank transfer.
+  { id: "adminManualRefundTaskTemplate:organisation", fn: "adminManualRefundTaskTemplate", render: () =>
+    adminManualRefundTaskTemplate({ memberName: "memberName-1", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), refundAmountCents: 104, bookingId: "bookingId-5", reason: "reason-6", reviewUrl: "reviewUrl-7", situation: "organisation-cancellation" }, CLUB_FORMAT_TEST) },
   { id: "adminLateCaptureRefundedOutsideAppTemplate:minimal", fn: "adminLateCaptureRefundedOutsideAppTemplate", render: () =>
     adminLateCaptureRefundedOutsideAppTemplate({ memberName: "memberName-1", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), bookingId: "bookingId-4", paymentIntentId: "paymentIntentId-5", refundedCents: 106, reviewUrl: "reviewUrl-7" }, CLUB_FORMAT_TEST) },
   // #4532: a Stripe payment the app did not create.

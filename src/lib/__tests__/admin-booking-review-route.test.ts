@@ -377,6 +377,36 @@ describe("PATCH /api/admin/bookings/[id]/review", () => {
     );
   });
 
+  it("ALP-1161: rejects an organisation's paid booking by cancelling through the same flow", async () => {
+    mocks.bookingFindUnique.mockResolvedValue({
+      id: "b1",
+      memberId: null,
+      member: null,
+      organisationId: "org1",
+      organisation: { id: "org1", name: "Hill School", email: "office@hill.example" },
+      adminReviewStatus: "PENDING",
+      status: "PAID",
+      checkIn: new Date("2026-07-01"),
+      checkOut: new Date("2026-07-03"),
+    });
+    mocks.bookingUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.cancelBooking.mockResolvedValue({ status: 200, data: { success: true } });
+
+    const res = await PATCH(
+      makeRequest({ status: "REJECTED", adminNotes: "No adult attending." }),
+      { params },
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.cancelBooking).toHaveBeenCalledExactlyOnceWith(
+      "b1",
+      "admin1",
+      "ADMIN",
+      expect.anything(),
+      CLUB_FORMAT_TEST,
+      "card",
+    );
+  });
+
   it("reports that rejection committed when cancellation participant fencing contends", async () => {
     mocks.bookingFindUnique.mockResolvedValue({
       id: "b1",

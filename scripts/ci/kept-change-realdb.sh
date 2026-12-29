@@ -177,6 +177,8 @@ files=(
   src/lib/__tests__/find-or-add-setting-races.realdb.test.ts
   # ALP-1299: a member merge against a notice the kept member opens, and a school approval against that merge.
   src/lib/__tests__/member-merge-late-key-races.realdb.test.ts
+  # ALP-1161: an organisation's paid bank transfer cancelled by an officer or a rejection: handed back by hand once, as the preview said; its card payment goes back to the card.
+  src/lib/__tests__/organisation-paid-cancel-hand-back.realdb.test.ts
 )
 
 # Each background shell owns its cluster and EXIT trap. Separate servers also

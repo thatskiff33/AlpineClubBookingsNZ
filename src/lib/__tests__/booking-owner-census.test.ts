@@ -674,7 +674,7 @@ const OWNERSHIP_COMPARISON_SITES: readonly string[] = [
   "src/app/api/payments/switch-to-internet-banking/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !hasAdminAccess(session.user)) {#0",
   "src/lib/adult-member-hosting-review.ts::return actorMemberId !== null && actorMemberId === bookingOwner(booking).memberId#0",
   "src/lib/booking-batch-modification-service.ts::!(actor.role !== \"ADMIN\" && bookingOwner(booking).memberId !== actor.id)#0",
-  "src/lib/booking-cancel.ts::? `Booking cancelled. ${refundPercentage}% refund of ${formatCents(refundAmountCents, format)}: ${ownCardRefundWithShortfallSentence(plannedCardRefundCents, { ...shortfallParts, formatAmount: (cents) => formatCents(cents, format) }, !refundMade, sessionUserId === bookingOwner(fresh).memberId ? \"your\" : \"the member's\")}`#0",
+  "src/lib/booking-cancel.ts::? `Booking cancelled. ${refundPercentage}% refund of ${formatCents(refundAmountCents, format)}: ${ownCardRefundWithShortfallSentence(plannedCardRefundCents, { ...shortfallParts, formatAmount: (cents) => formatCents(cents, format) }, !refundMade, claim.organisationCard ? \"the organisation's\" : sessionUserId === bookingOwner(fresh).memberId ? \"your\" : \"the member's\")}`#0",
   "src/lib/booking-cancel.ts::bookingOwner(booking).memberId !== sessionUserId &&#0",
   "src/lib/booking-date-modification-service.ts::if (bookingOwner(booking).memberId !== actor.id && actor.role !== \"ADMIN\") {#0",
   "src/lib/booking-delete.ts::return actor.role === \"ADMIN\" || bookingOwner(booking).memberId === actor.memberId;#0",

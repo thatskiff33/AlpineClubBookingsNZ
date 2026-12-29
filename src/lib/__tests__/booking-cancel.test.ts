@@ -3181,6 +3181,51 @@ describe("cancelBooking credit refunds", () => {
         for (const words of [reason, alert.reason]) expect(words).not.toMatch(/#\d/);
       });
 
+      describe("ALP-1161 (`INV-PAY-044`): a booking an organisation owns", () => {
+        const primeOrganisation = async (payment: Record<string, unknown>) => {
+          const base = (await mocks.txBookingFindUnique()) as { payment: Record<string, unknown> };
+          const owned = { ...base, memberId: null, member: null, organisationId: "org_1", organisation: { id: "org_1", name: "Hill School", email: "office@hill.example" }, payment: { ...base.payment, ...payment } };
+          mocks.bookingFindUnique.mockResolvedValue(owned);
+          mocks.txBookingFindUnique.mockResolvedValue(owned);
+        };
+
+        it.each(["card", "credit"] as const)("MUTATION: its bank transfer is handed back by hand and names it, with %s asked for", async (method) => {
+          await primeOrganisation({ source: "INTERNET_BANKING", manuallyMarkedPaidAt: null });
+          mocks.txManualRefundTaskCreate.mockResolvedValue({ id: "task_org" });
+
+          const result = await cancelBooking("booking_1", "officer_1", "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, method);
+
+          expect(result).toMatchObject({ status: 200, data: { refundMethod: "manual", message: expect.stringContaining("to pay back to the organisation (Hill School) by bank transfer") } });
+          expect(mocks.txManualRefundTaskCreate).toHaveBeenCalledTimes(1);
+          const raised = mocks.txManualRefundTaskCreate.mock.calls[0][0].data as { reason: string; amountCents: number };
+          expect(receiptDoors.postHandBackObligation).toHaveBeenCalledExactlyOnceWith(mocks.lastTx, expect.anything(), expect.objectContaining({ taskId: "task_org", amountCents: raised.amountCents }));
+          expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
+          expect(mocks.sendAdminManualRefundTaskAlert).toHaveBeenCalledTimes(1);
+          const alert = mocks.sendAdminManualRefundTaskAlert.mock.calls[0][0] as { situation: string; memberName: string; reason: string };
+          expect(alert).toMatchObject({ situation: "organisation-cancellation", memberName: "Hill School" });
+          const audit = mocks.logAudit.mock.calls.map(([row]) => row as { details?: string; metadata?: { refundTo?: string } }).find((row) => row.metadata?.refundTo === "organisation");
+          for (const words of [raised.reason, alert.reason, audit?.details ?? ""]) {
+            expect(words).toMatch(/the organisation( that owns it)? \(Hill School\)/);
+            expect(words).not.toMatch(/\bcash\b|#\d|ALP-/);
+          }
+        });
+
+        it("MUTATION: its card payment goes back to that card with credit asked for, and a part the card cannot take names the organisation", async () => {
+          await primeOrganisation({});
+          prime(3000);
+          nonCardCharges(2000);
+
+          const result = await cancelBooking("booking_1", "officer_1", "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "credit");
+
+          expect(result).toMatchObject({
+            status: 200,
+            data: { refundMethod: "card", message: expect.stringContaining("processed to the organisation's original payment method, and the club will refund the remaining $20.00 to the organisation by bank transfer.") },
+          });
+          expect(mocks.refundPaymentTransactions).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 3000 }));
+          expect(mocks.txManualRefundTaskCreate).not.toHaveBeenCalled();
+        });
+      });
+
       it("a refund the plan carries in full raises no task and no alert", async () => {
         const result = await cancelBooking("booking_1", "member_1", "MEMBER", "127.0.0.1", CLUB_FORMAT_TEST, "card");
 

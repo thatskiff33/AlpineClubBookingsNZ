@@ -856,6 +856,78 @@ describe("CancelBookingButton — internet banking refunds as credit only", () =
   });
 });
 
+// ALP-1161: an organisation has no member account, so an officer cancelling its
+// booking is never offered account credit: a bank transfer goes back by hand,
+// a card payment goes back to that card, and the words name the organisation.
+describe("CancelBookingButton — an organisation's booking (ALP-1161)", () => {
+  function stubOrganisationFetch(preview: Record<string, unknown>, result: Record<string, unknown>) {
+    const fetchMock = vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () => (String(url).endsWith("/cancel-preview") ? { ...previewBody, ...preview } : result),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  /** Opens the dialog, confirms, and answers the email choice; returns what was posted. */
+  async function cancelAndEmail(fetchMock: ReturnType<typeof stubOrganisationFetch>) {
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Cancellation" }));
+    expect(screen.getByText("Email the organisation about this cancellation?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel booking and email organisation" }));
+    await waitFor(() => expect(screen.getByText("Booking cancelled on behalf of the organisation")).toBeTruthy());
+    const [, init] = fetchMock.mock.calls[1] as unknown as [string, { body: string }];
+    return JSON.parse(init.body) as Record<string, unknown>;
+  }
+
+  async function openDialog() {
+    render(<CancelBookingButton bookingId="bk_org" onBehalfOfMember canChooseMemberEmail />);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel on behalf of member" }));
+    await waitFor(() => expect(screen.getByText("Cancel on behalf of organisation")).toBeTruthy());
+    expect(screen.getByText(/on behalf of the organisation\. Any refund goes back to the organisation/)).toBeTruthy();
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(screen.queryByTestId("forced-credit-refund")).toBeNull();
+  }
+
+  it("MUTATION: a bank transfer: the club hands it back, on the bank-transfer figure, with no credit offered", async () => {
+    const fetchMock = stubOrganisationFetch(
+      { refundMethodForced: "organisation_by_hand", manualRefund: true },
+      { refundAmountCents: 5000, refundMethod: "manual" },
+    );
+    await openDialog();
+    expect(screen.getByText(/no account credit is added/).textContent).toMatch(/will arrange \$50\.00 back to the organisation directly/);
+
+    expect(await cancelAndEmail(fetchMock)).toMatchObject({ refundMethod: "card", notifyMember: true });
+    expect(screen.getByText(/arrange the organisation's refund of \$50\.00 directly/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/the member/);
+  });
+
+  it("MUTATION: a card payment: it goes back to that card, with the reason no credit is offered", async () => {
+    const fetchMock = stubOrganisationFetch(
+      { refundMethodForced: "organisation_card" },
+      { refundAmountCents: 4500, refundMethod: "card", ownCardRefund: { method: "card", amountCents: 4500 } },
+    );
+    await openDialog();
+    const note = screen.getByTestId("organisation-card-refund");
+    expect(note.textContent).toContain("Refund $45.00 to original payment method");
+    expect(note.textContent).toContain("(90% refund)");
+    expect(note.textContent).toContain("no refund can be held as account credit");
+
+    expect(await cancelAndEmail(fetchMock)).toMatchObject({ refundMethod: "card" });
+    expect(screen.getByText(/The refund of \$45\.00 has been processed to the organisation's original payment method/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/the member/);
+  });
+
+  it("a card payment the card cannot take back in full: the parts are shown, as for a member's card", async () => {
+    stubOrganisationFetch(
+      { refundMethodForced: "organisation_card", cardShortfall: { cardCents: 3000, bankCents: 1500, checkCents: 0 } },
+      {},
+    );
+    await openDialog();
+    expect(screen.getByTestId("organisation-card-refund").textContent).toContain("$30.00");
+    expect(screen.getByTestId("cancel-preview-card-shortfall").textContent).toMatch(/the organisation's original payment method.*\$15\.00/);
+  });
+});
+
 // #3973: the confirmation after a joiner's organiser-paid cancel names the
 // ORGANISER's card, in the "Booking Cancelled" email's own words and tone, keyed
 // off the cancel's `organiserRefund` answer rather than `refundMethod: "card"`.

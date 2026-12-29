@@ -789,7 +789,7 @@ describe("#2320 review — senders supply the composed notes their defaults rend
   );
 
   it("admin-manual-refund-task: {{handBackNote}} and {{handBackLabel}} say which hand-back it is (#4042)", async () => {
-    const send = async (situation?: "group-organiser-internet-banking" | "joiner-cancel-organiser") => {
+    const send = async (situation?: "group-organiser-internet-banking" | "joiner-cancel-organiser" | "organisation-cancellation") => {
       mocks.sendToAdmins.mockClear();
       await sendAdminManualRefundTaskAlert({
         memberName: "Alice Example",
@@ -848,6 +848,16 @@ describe("#2320 review — senders supply the composed notes their defaults rend
     expect(joiner.body).toContain("Organiser: Alice Example");
     expect(joiner.body).toContain("Amount to refund to the organiser: $75.00");
     expect(joiner.body).not.toContain("settled in cash");
+
+    // ALP-1161: an organisation's own booking, paid by bank transfer.
+    const organisation = await send("organisation-cancellation");
+    expect(organisation.subject).toBe("Manual refund needed — organisation booking cancelled: Alice Example");
+    expect(organisation.defaultSubject).toBe("Manual refund needed - organisation booking cancelled: Alice Example");
+    expect(organisation.body.startsWith("Manual Refund Needed - Organisation Booking Cancelled\n")).toBe(true);
+    expect(organisation.body).toContain("Organisation: Alice Example");
+    expect(organisation.body).toContain("Amount to refund: $75.00");
+    expect(organisation.body).not.toMatch(/\bcash\b|\bmember has been told\b|no Xero invoice to credit/);
+    expect(organisation.body).not.toMatch(/#\d|ALP-/);
   });
 
   it("admin-second-instrument-settlement-conflict: {{secondInstrumentConflictNote}} says what the card money already did (#3638)", async () => {
