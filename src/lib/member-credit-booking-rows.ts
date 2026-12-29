@@ -127,8 +127,7 @@ export type CreditRestoreEvidence = {
  * Readers: `cancelledBookingKeptCreditCents` below, the booking ledger's credit
  * line shape (`booking-ledger-credit-posting.ts`), the cancellation settlement
  * breakdown (`payment-status-display.ts`), the booking-ledger census's restore
- * lookups (through `isCancellationCreditRestoreOf` below), the organiser child-refund
- * audit (`organiser-child-refund-audit.ts`), and - as a query, through
+ * lookups (through `isCancellationCreditRestoreOf` below), and - as a query, through
  * `cancellationCreditRestoreWhere` below - an edit review's netting of a share
  * against the restore (`edit-financial-review-account-credit.ts`), the
  * back-post's replay of a kept figure (`booking-ledger-back-post.ts`), and the

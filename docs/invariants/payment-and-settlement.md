@@ -2326,8 +2326,7 @@ Internet Banking path) and **`INV-PAY-103`** (the one card-refund writer).
   - **A later refusal** reverses a recorded refund once (webhook; cron while
     pending). Keyed debts reopen once, after Stripe's key window; then
     dead ([INV-PAY-056]). Refused before its row: written refused.
-  - `pnpm run payments:audit-organiser-child-refunds` lists unbacked mirrors,
-    read-only. Home: `organiser-child-refund.ts`, its executor; proven by
+  - Home: `organiser-child-refund.ts`, its executor; proven by
     `organiser-child-refund.realdb.test.ts`.
 
 ## INV-PAY-123
