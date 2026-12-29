@@ -873,6 +873,7 @@ describe("CancelBookingButton — an organisation's booking (ALP-1161)", () => {
   async function cancelAndEmail(fetchMock: ReturnType<typeof stubOrganisationFetch>) {
     fireEvent.click(screen.getByRole("button", { name: "Confirm Cancellation" }));
     expect(screen.getByText("Email the organisation about this cancellation?")).toBeTruthy();
+    expect(screen.getByText(/either way, and any refund is applied regardless\./)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel booking and email organisation" }));
     await waitFor(() => expect(screen.getByText("Booking cancelled on behalf of the organisation")).toBeTruthy());
     const [, init] = fetchMock.mock.calls[1] as unknown as [string, { body: string }];

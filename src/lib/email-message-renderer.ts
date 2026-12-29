@@ -169,11 +169,11 @@ const REQUIRED_TOKEN_GUIDANCE: Record<string, string> = {
     "this email must tell the member why the amount is owed — keep {{askCauseSentence}}, which says whether it is account credit used elsewhere in the club's accounts or that and a change to their booking (a fixed sentence is wrong for one of the two)",
   refundSentence:
     "this email must tell the member how their refund reaches them — keep {{refundSentence}}, which says whether it goes back to their card or by bank transfer from the club (a fixed sentence around {{amount}} is wrong for one of the two)",
-  // #4042, #4097: the one alert for three hand-backs - a cash booking cancelled, an
+  // #4042, #4097: the one alert for several hand-backs - a cash booking cancelled, an
   // organiser's Internet Banking group cancelled (refunds already booked), and a
   // card cancel whose card refund could not carry all of the refund due.
   handBackNote:
-    "this email is sent for three different hand-backs — a cash booking that was cancelled, a group paid by Internet Banking that its organiser cancelled, whose joiners' refunds are already recorded, and a card booking whose card refund could not carry all of the refund due, part of which may need checking before anything is paid — so it must keep {{handBackNote}}, which explains whichever one it is. Wording typed in by hand would tell the treasurer the wrong thing for two of the three",
+    "this email is sent for several different hand-backs — a cash booking, or an organisation's booking paid by bank transfer, that was cancelled, a group paid by Internet Banking that its organiser cancelled, whose joiners' refunds are already recorded, and a card booking whose card refund could not carry all of the refund due, part of which may need checking before anything is paid — so it must keep {{handBackNote}}, which explains whichever one it is. Wording typed in by hand would tell the treasurer the wrong thing for the others",
 };
 
 // #2774: the same plain-English treatment for the SUBJECT requirements: what the

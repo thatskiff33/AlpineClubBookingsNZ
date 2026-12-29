@@ -628,6 +628,7 @@ describe("list_booking_reviews", () => {
         adultMemberHostingReviewReason: "No adult member host.",
         stripeSessionId: "cs_test_secret",
         member: { id: "member-1", firstName: "Ana", lastName: "Reid", email: "ana@example.test" },
+        organisation: null,
         adminReviewedBy: { id: "officer-9", firstName: "Olive", lastName: "Officer" },
         guests: [{ id: "guest-2", firstName: "Mia", lastName: "Reid", ageTier: "YOUTH", isMember: true }],
       },
@@ -658,6 +659,7 @@ describe("list_booking_reviews", () => {
           adultMemberHostingReviewStatus: "PENDING",
           adultMemberHostingReviewReason: "No adult member host.",
           member: { id: "member-1", firstName: "Ana", lastName: "Reid" },
+          organisation: null,
           adminReviewedBy: { firstName: "Olive", lastName: "Officer" },
           guests: [{ firstName: "Mia", lastName: "Reid", ageTier: "YOUTH", isMember: true }],
           reviewReasonCodes: ["ADULT_SUPERVISION", "ADULT_MEMBER_HOSTING_REQUIRED"],
@@ -672,6 +674,13 @@ describe("list_booking_reviews", () => {
     expect(browser).toMatchObject({
       data: [{ stripeSessionId: "cs_test_secret", member: { email: "ana@example.test" } }],
     });
+
+    // ALP-1161: a booking an organisation owns names it, and withholds its email too.
+    const [memberOwned] = await h.prisma.booking.findMany();
+    h.prisma.booking.findMany.mockResolvedValue([{ ...memberOwned, memberId: null, member: null, organisationId: "org-1", organisation: { name: "Hill School", email: "office@example.test" } }]);
+    const owned = await expectActionContract({ actionId: "list_booking_reviews", handler: listBookingReviews });
+    expect((owned.connection as { data: unknown[] }).data[0]).toMatchObject({ member: null, organisation: { name: "Hill School" } });
+    expect(JSON.stringify(owned.connection)).not.toContain("office@example.test");
   });
 });
 

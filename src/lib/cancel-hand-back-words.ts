@@ -5,7 +5,7 @@
  * ALP-1161's organisation, since that file may only stay its length or shrink
  * (#4926); every other arm's words are exactly what they were. Pure.
  */
-import { disputedRefundSentence } from "@/lib/booking-modified-email-copy";
+import { disputedRefundSentence, type OwnCardWhose } from "@/lib/booking-modified-email-copy";
 import type { ClubFormat } from "@/lib/club-format";
 import type { ManualRefundTaskAlertSituation } from "@/lib/email-message-notes";
 import { formatCents } from "@/lib/utils";
@@ -18,9 +18,16 @@ import { formatCents } from "@/lib/utils";
  */
 export type CancelHandBackFor = "member" | "organiser" | "organisation" | "treasurer";
 
+/** Whose card payment a cancel's answer names, to whoever cancelled it: their own, the member's or the organisation's. */
+export function cancelledCardWhose(ownerMemberId: string | null, sessionUserId: string): OwnCardWhose {
+  if (!ownerMemberId) return "the organisation's";
+  return ownerMemberId === sessionUserId ? "your" : "the member's";
+}
+
 export function cancelHandBackWords(
-  { handBackFor, ownerName, disputeIds, days, refundPercentage, refundAmountCents, refundableBaseCents, changeFeeCents }: {
+  { handBackFor, whose, ownerName, disputeIds, days, refundPercentage, refundAmountCents, refundableBaseCents, changeFeeCents }: {
     handBackFor: CancelHandBackFor;
+    whose: OwnCardWhose;
     /** The booking's owner (`bookingOwnerName`): the organisation itself, never the person who asked for the booking. */
     ownerName: string;
     disputeIds: readonly string[];
@@ -56,7 +63,7 @@ export function cancelHandBackWords(
         auditDetails: `Card payment disputed (${disputeIds.join(", ")}): no card refund or account credit; manual refund task for ${refundPercentage}% = ${refund} handed to the treasurer`,
         alertReason: `Booking cancelled ${days} day(s) before check-in while its card payment is disputed by the cardholder (Stripe dispute ${disputeIds.join(", ")}). No card refund or account credit was issued: check the dispute in Stripe before refunding any of the ${refundPercentage}% due.`,
         alertSituation: "disputed-card-cancellation",
-        message: `Booking cancelled. ${disputedRefundSentence(refund)}`,
+        message: `Booking cancelled. ${disputedRefundSentence(refund, whose)}`,
       };
     case "member":
       return {

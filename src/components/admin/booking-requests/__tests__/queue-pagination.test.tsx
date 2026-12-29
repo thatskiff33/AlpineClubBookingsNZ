@@ -259,6 +259,14 @@ describe("BookingApprovalsPanel paging", () => {
     expect(fetches.reads(route).filter((url) => pageOf(url) === "2")).toHaveLength(2);
   });
 
+  it("lists a booking an organisation owns by the organisation's name (ALP-1161)", async () => {
+    installFetch({ [route]: () => envelope([{ ...booking, member: null, organisation: { name: "Hill School", email: null } }], 1, 1) });
+    render(<BookingApprovalsPanel />);
+
+    expect(await screen.findByRole("heading", { name: "Hill School" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "view booking" })).toBeInTheDocument();
+  });
+
   it("shows the total line on a single page", async () => {
     installFetch({ [route]: () => envelope([booking], 1, 1) });
     render(<BookingApprovalsPanel />);

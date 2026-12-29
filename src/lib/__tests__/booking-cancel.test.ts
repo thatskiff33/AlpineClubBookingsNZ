@@ -3218,7 +3218,7 @@ describe("cancelBooking credit refunds", () => {
           disputeHold.now = { cents: 2000, disputes: [{ stripeDisputeId: "dp_1", status: "needs_response" }] };
           try {
             const result = await cancelBooking("booking_1", "officer_1", "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card");
-            expect(result).toMatchObject({ status: 200, data: { refundMethod: "manual" } });
+            expect(result).toMatchObject({ status: 200, data: { refundMethod: "manual", message: expect.stringContaining("The organisation's card payment for this booking is disputed") } });
           } finally {
             disputeHold.now = undisputed;
           }

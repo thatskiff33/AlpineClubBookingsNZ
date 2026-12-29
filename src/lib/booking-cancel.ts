@@ -117,7 +117,7 @@ import {
 import type { ClubFormat } from "@/lib/club-format";
 import { loadBookingClearingCoverage, unpaidInvoiceClearingAmountCents, type InvoiceClearingCoverage } from "@/lib/invoice-clearing-amount";
 import { cancelRefundDisposition, type CancelRefundMethod } from "@/lib/cancel-refund-method";
-import { cancelHandBackWords } from "@/lib/cancel-hand-back-words";
+import { cancelHandBackWords, cancelledCardWhose } from "@/lib/cancel-hand-back-words";
 import { ownCardRefundWithShortfallSentence } from "@/lib/booking-modified-email-copy";
 import { alertCancelCardShortfall, cancelRaisesCardShortfall, raiseCancelCardShortfallHandBack, type CancelCardShortfall } from "@/lib/cancel-card-refund-shortfall";
 import { foldRefundedTransferCorrection, readRefundedTransferHeldBack, writeMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold-write";
@@ -1608,7 +1608,7 @@ type PaidCancellationClaim = Pick<
   cardShortfall: CancelCardShortfall | null;
   clearingOperationId: string | null;
   branch: PaidCancellationBranch;
-  organisationByHand: boolean; organisationCard: boolean; // ALP-1161
+  organisationByHand: boolean; // ALP-1161
   disputes: HoldingDispute[];
 };
 
@@ -1920,7 +1920,7 @@ async function claimPaidCancellation(
       plannedCardRefundCents,
       cardShortfall,
       manualRefundTaskId, cancellationCreditId,
-      payeeName, organisationByHand, organisationCard: disposition.forced === "organisation_card",
+      payeeName, organisationByHand,
       clearingOperationId,
       branch,
       disputes: disputed ? disputeHold.disputes : [],
@@ -2334,7 +2334,7 @@ function settleManual({ ctx, claim }: { ctx: CancellationContext; claim: PaidCan
   const disputeIds = disputes.map((dispute) => dispute.stripeDisputeId);
   const ownerName = bookingOwnerName(fresh);
   const words = cancelHandBackWords({ handBackFor: toOrganiser ? "organiser" : disputed ? "treasurer" : organisationByHand ? "organisation" : "member",
-    ownerName, disputeIds, days, refundPercentage, refundAmountCents, refundableBaseCents, changeFeeCents: payment.changeFeeCents }, format);
+    whose: cancelledCardWhose(bookingOwner(fresh).memberId, sessionUserId), ownerName, disputeIds, days, refundPercentage, refundAmountCents, refundableBaseCents, changeFeeCents: payment.changeFeeCents }, format);
 
   logBookingCancellationAudit({
     booking: fresh,
@@ -2719,7 +2719,7 @@ async function settleCard({ ctx, claim }: { ctx: CancellationContext; claim: Pai
       stripeRefundId,
       // #4097: whose card, as the confirmation screen says it.
       message: cardShortfall
-        ? `Booking cancelled. ${refundPercentage}% refund of ${formatCents(refundAmountCents, format)}: ${ownCardRefundWithShortfallSentence(plannedCardRefundCents, { ...shortfallParts, formatAmount: (cents) => formatCents(cents, format) }, !refundMade, claim.organisationCard ? "the organisation's" : sessionUserId === bookingOwner(fresh).memberId ? "your" : "the member's")}`
+        ? `Booking cancelled. ${refundPercentage}% refund of ${formatCents(refundAmountCents, format)}: ${ownCardRefundWithShortfallSentence(plannedCardRefundCents, { ...shortfallParts, formatAmount: (cents) => formatCents(cents, format) }, !refundMade, cancelledCardWhose(bookingOwner(fresh).memberId, sessionUserId))}`
         : `Booking cancelled. ${refundPercentage}% refund of ${formatCents(refundAmountCents, format)} ${refundMade ? "processed" : "on its way"}.`,
     },
   };

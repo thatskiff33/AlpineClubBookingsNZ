@@ -215,7 +215,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - An organisation's bank transfer comes this way too (ALP-1161): it has no
   account to credit (#3369), so whatever method was asked for it is owed back by
   hand on the credit tier. Its card payment goes back to that card on the card
-  tier, never as credit.
+  tier, never as credit, unless it is disputed (`INV-PAY-154`).
 
 ## INV-PAY-045
 
