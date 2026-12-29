@@ -2,7 +2,7 @@ import { prisma } from "./prisma";
 import { BookingStatus, type Booking, type Prisma } from "@prisma/client";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "./capacity";
 import { bookingOwner } from "@/lib/booking-owner";
-import { alertAdminsOfParkedWaitlistAccept } from "@/lib/booking-create-notices";
+import { alertAdminsOfWaitlistAcceptToReview } from "@/lib/booking-create-notices";
 import { waitlistConfirmReviewPark } from "@/lib/booking-review";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
 import { getDefaultLodgeId } from "@/lib/lodges";
@@ -48,6 +48,7 @@ import {
   waitlistStayLeft,
 } from "@/lib/waitlist-nights-left";
 import {
+  WAITLIST_REVIEW_DECLINED_REFUSAL,
   WAITLIST_STAY_FINISHED_REFUSAL,
   auditOfferNightsChanged,
   guestNames,
@@ -687,7 +688,7 @@ export async function confirmWaitlistOffer(
   }
 
   let result: Awaited<ReturnType<typeof confirmWaitlistOffer>>;
-
+  let reviewPark: ReturnType<typeof waitlistConfirmReviewPark> = null;
   try {
     result = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -759,6 +760,7 @@ export async function confirmWaitlistOffer(
       const todayAtClub = clubToday(clubZone);
       const stay = waitlistStayLeft(booking, dateOnlyInstantOf(todayAtClub));
       if (!stay) return { ...WAITLIST_STAY_FINISHED_REFUSAL };
+      if (booking.adminReviewStatus === "REJECTED") return { ...WAITLIST_REVIEW_DECLINED_REFUSAL };
 
       // Re-check capacity
       const { available } = await checkCapacityForGuestRanges(
@@ -807,7 +809,7 @@ export async function confirmWaitlistOffer(
       });
       // A party with no adult waits for an officer before it can pay. With nothing
       // to pay it books, and lodge check-in waits for the officer instead (F27).
-      const reviewPark = waitlistConfirmReviewPark(booking);
+      reviewPark = waitlistConfirmReviewPark(booking);
       const newStatus = reviewPark && booking.finalPriceCents > 0
         ? BookingStatus.AWAITING_REVIEW
         : shouldBePending ? BookingStatus.PENDING : BookingStatus.PAYMENT_PENDING;
@@ -835,13 +837,10 @@ export async function confirmWaitlistOffer(
       if (claimed.count === 0) {
         return { success: false, error: "Waitlist offer has expired or is no longer available" };
       }
-        await reconcileBedAllocationsForBookingWithGlobalLockHeld({
+      await reconcileBedAllocationsForBookingWithGlobalLockHeld({
         bookingId,
         db: tx,
-        previousRange: {
-          checkIn: booking.checkIn,
-          checkOut: booking.checkOut,
-        },
+        previousRange: { checkIn: booking.checkIn, checkOut: booking.checkOut },
       });
 
       // #2364, for the same reason the minimum-stay check above re-runs here: an
@@ -911,7 +910,7 @@ export async function confirmWaitlistOffer(
   auditOfferNightsChanged(bookingId, memberId, result.nightsChanged);
 
   if (result.success) {
-    if (result.newStatus === BookingStatus.AWAITING_REVIEW) void alertAdminsOfParkedWaitlistAccept(bookingId, format);
+    if (reviewPark) void alertAdminsOfWaitlistAcceptToReview(bookingId, format);
     logAudit({
       action: "waitlist.offer_confirmed",
       memberId,

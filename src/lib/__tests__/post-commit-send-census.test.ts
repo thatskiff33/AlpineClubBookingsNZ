@@ -443,7 +443,7 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
   "src/lib/group-settlement.ts#createGroupSettlementInvoice#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/group-settlement.ts#settleConfirmedChildrenAndNotify#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/internet-banking-payment-cron.ts#releaseExpiredInternetBankingHolds#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
-  "src/lib/waitlist.ts#confirmWaitlistOffer#alertAdminsOfParkedWaitlistAccept": {
+  "src/lib/waitlist.ts#confirmWaitlistOffer#alertAdminsOfWaitlistAcceptToReview": {
     calls: 1,
     after: ["$transaction"],
     reason:

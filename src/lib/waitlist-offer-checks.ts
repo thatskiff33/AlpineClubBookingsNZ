@@ -107,6 +107,15 @@ export const WAITLIST_STAY_FINISHED_REFUSAL = Object.freeze({
 });
 
 /**
+ * The accept's answer when an officer has turned the party down: the booking is
+ * being cancelled, so nothing may ask for that review again. Nothing is written.
+ */
+export const WAITLIST_REVIEW_DECLINED_REFUSAL = Object.freeze({
+  success: false as const,
+  error: "The club has declined this booking, so this offer can no longer be confirmed. Please contact the club.",
+});
+
+/**
  * The accept's answer when the nights are not the ones the member was looking at:
  * the offer stands on its own deadline, nothing is booked, and they are asked
  * again at the nights and price here. Returned, never thrown, because the

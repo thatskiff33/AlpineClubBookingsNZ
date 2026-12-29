@@ -10,6 +10,7 @@
  */
 import type { Booking, Member } from "@prisma/client";
 
+import { bookingOwner } from "@/lib/booking-owner";
 import type { ClubFormat } from "@/lib/club-format";
 import { sendAdminNewBookingAlert } from "@/lib/email";
 import logger from "@/lib/logger";
@@ -63,17 +64,18 @@ export function alertAdminsOfNewBooking(
 }
 
 /**
- * The same email when a member accepts a waitlist offer and the booking waits for
- * an officer's review: theirs told officers when they joined, perhaps weeks ago.
+ * The same email when a member accepts a waitlist offer for a party an officer
+ * must review: officers were last told when it joined, perhaps weeks ago, and a
+ * night that has passed can be what left it without an adult.
  * Never throws, for the reason at the top of this file.
  */
-export async function alertAdminsOfParkedWaitlistAccept(bookingId: string, format: ClubFormat): Promise<void> {
+export async function alertAdminsOfWaitlistAcceptToReview(bookingId: string, format: ClubFormat): Promise<void> {
   try {
     const booking = await prisma.booking.findUnique({
       where: { id: bookingId },
-      include: { guests: { select: { id: true } }, member: { select: { firstName: true, lastName: true } } },
+      include: { guests: { select: { id: true } }, member: true, organisation: { select: { name: true, email: true } } },
     });
-    if (booking?.member) alertAdminsOfNewBooking(booking.member, booking, format);
+    if (booking) alertAdminsOfNewBooking(bookingOwner(booking).member, booking, format);
   } catch (err) {
     logger.error({ err, bookingId }, "Failed to read a waitlist booking for its review alert");
   }

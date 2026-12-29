@@ -524,17 +524,17 @@ async function clean() {
       await pass();
       expect(await accept("2026-09-01")).toMatchObject({ success: true, newStatus: "PAYMENT_PENDING" });
       expect(await row(SAM)).toMatchObject({ finalPriceCents: 0, requiresAdminReview: true, adminReviewStatus: "PENDING" });
-      expect(email.sendAdminNewBookingAlert).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(email.sendAdminNewBookingAlert).toHaveBeenCalledTimes(1));
     });
 
-    it("asks for the review again when an officer had turned the party down", async () => {
+    it("refuses a party an officer has turned down, and leaves its review decided", async () => {
       at(FIRST_AFTERNOON);
       await childRate();
       await booking(SAM, { guests: [guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" })] });
       await prisma.booking.update({ where: { id: SAM }, data: { requiresAdminReview: true, adminReviewStatus: "REJECTED" } });
       await pass();
-      expect(await accept("2026-09-01")).toMatchObject({ success: true, newStatus: "AWAITING_REVIEW" });
-      expect(await row(SAM)).toMatchObject({ adminReviewStatus: "PENDING" });
+      expect(await accept("2026-09-01")).toMatchObject({ success: false, error: expect.stringContaining("declined") });
+      expect(await row(SAM)).toMatchObject({ status: "WAITLIST_OFFERED", adminReviewStatus: "REJECTED" });
     });
 
     it("lets a party with no adult pay once an officer has approved it", async () => {

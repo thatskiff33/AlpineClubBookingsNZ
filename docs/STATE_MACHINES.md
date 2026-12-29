@@ -3867,6 +3867,7 @@ A night that has passed changes the stay, never the status (`INV-CAP-044`):
 WAITLISTED, first night passed -> WAITLIST_OFFERED for the nights left, repriced, check-in asked for kept
 WAITLISTED, nights left cannot be priced or are too few for the lodge's setting -> unchanged, next candidate tried
 WAITLIST_OFFERED, a night passed since the offer, accept -> WAITLIST_OFFERED, shorter stay and price commit, same deadline (OFFER_NIGHTS_CHANGED)
+WAITLIST_OFFERED, accept after an officer rejected its review -> unchanged (refused; the rejection cancels it)
 WAITLIST_OFFERED, accept naming another check-in, or none for a shortened stay -> unchanged (OFFER_NIGHTS_CHANGED)
 WAITLIST_OFFERED stamped "nights left", nights now too few, accept -> WAITLISTED, place kept
 WAITLIST_OFFERED, every night passed, accept -> unchanged, refused
