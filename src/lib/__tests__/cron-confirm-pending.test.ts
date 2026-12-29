@@ -886,7 +886,8 @@ describe("Cron: Confirm Pending Bookings", () => {
 
   // ALP-1276 (`INV-MOD-013`).
   it("leaves a booking alone while an officer still has to decide its review", async () => {
-    mockPendingBookings([{ ...makePendingBooking("b1"), requiresAdminReview: true, adminReviewStatus: "PENDING" }]);
+    const underReview = { ...makePendingBooking("b1"), requiresAdminReview: true, adminReviewStatus: "PENDING" };
+    mockPendingBookings([underReview]);
 
     const result = await confirmPendingBookings();
 
