@@ -32,6 +32,17 @@ be started again with the unused value left in place; the migration's
 `rollback.sql` changes nothing and passes. From the first `LINES_DIFFER` row
 on, `rollback.sql` raises and the previous release must not be started: stay on
 the new release and fix forward, or restore the backup taken in step 2.
+Everything from the new release must be stopped first. To run `rollback.sql`,
+in the folder that holds the compose file and the new release's code:
+
+```bash
+docker compose exec -T postgres \
+  sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' \
+  < prisma/migrations/20270110010000_member_money_lines_differ/rollback.sql
+```
+
+Keep `-v ON_ERROR_STOP=1`. Without it, `psql` prints the refusal and still ends
+as if it had worked.
 
 ## How to check it worked
 
