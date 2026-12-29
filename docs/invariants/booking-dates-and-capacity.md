@@ -1798,9 +1798,9 @@ capacity or double-booking violation.
 - Every offer, accept, hand confirm and approval shortens through
   `waitlist-nights-left.ts`. Guests with no nights left leave.
 - **A past night is never charged.** Offers and accepts reprice the nights left
-  (`INV-CAP-012`), because the member is asked again; one that cannot be priced is not offered or booked. A
-  finished stay is offered to nobody; an officer may still confirm it by hand,
-  whole and at its whole price (#1723).
+  (`INV-CAP-012`); one that cannot be priced is not offered or booked. A finished
+  stay is offered to nobody; an officer may still confirm it by hand, whole, at
+  its whole price (#1723).
 - **Never booked unseen.** If another night passes before the member accepts, or
   they name another check-in, or none for a shortened stay, nothing is booked:
   the offer and its deadline stay, and the answer is `OFFER_NIGHTS_CHANGED`
@@ -1808,16 +1808,16 @@ capacity or double-booking violation.
 - **Review before payment:** a paying party without an adult waits in
   `AWAITING_REVIEW`. **Approval never reprices.** It takes passed nights off,
   valued as an edit does (`INV-MOD-028`): sold night prices and accepted codes
-  stay, never above the accepted total. If the club has since changed a code
-  and the record cannot settle its reach, its terms now apply. Excess credit
-  returns; $0 is booked, or refused without a bed. If the price would fall, an
-  invoice, bank transfer or payment refuses it; a finished stay is refused.
+  stay, never above the accepted total. A code changed since, whose reach the
+  record cannot settle, takes today's terms. Excess credit returns; $0 is
+  booked, or refused without a bed. If the price would fall, an invoice, bank
+  transfer or payment refuses it; a finished stay is refused.
 - `waitlistRequestedCheckIn` keeps the arrival for promo eligibility, set when
   shortening or parking a still-live waitlist stay.
 - **The minimum stay is each club's or lodge's setting** (`INV-CONFIG-001`):
   `WaitlistMinimumStayPolicy`, lodge over club over the default, which counts
-  the nights asked for. The offer stamps it and accept reads only the stamp;
-  the rules stay live. Force-confirm never checks it.
+  the nights asked for. Accept reads only the offer's stamp; the rules stay
+  live. Force-confirm never checks it.
 - Guards: `waitlist-nights-left.test.ts`,
   `waitlist-nights-left.realdb.test.ts`,
   `waitlist-accepted-price.test.ts`, `waitlist-review-approval.test.ts`,
