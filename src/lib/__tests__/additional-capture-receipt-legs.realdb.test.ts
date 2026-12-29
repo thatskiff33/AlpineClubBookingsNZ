@@ -353,6 +353,17 @@ async function officerRetries(id: string) {
       });
     });
 
+    it("MUTATION: a person had resolved the task and nothing fits: the officer is not told to retry, or that the app may send the invoice", async () => {
+      const told = await toldOfTheShortfall();
+      await prisma.xeroSyncOperation.updateMany({ where: { localModel: "Booking", localId: BOOKING, lastErrorCode: "PRIMARY_INVOICE_UNDERBILLED" }, data: { manuallyResolvedAt: new Date(), manuallyResolvedById: OWNER, manuallyResolvedReason: "Billed by hand" } });
+      await told.run();
+      const row = await theRow();
+      expect(row).toMatchObject({ status: "FAILED", responsePayload: { refused: "gap-review-task" } });
+      expect(row.lastErrorMessage).toContain("the app sends none for the Xero Operations task on this booking's invoice");
+      expect(row.lastErrorMessage).not.toContain("tried again then");
+      expect(told.createPayment).not.toHaveBeenCalled();
+    });
+
     it("MUTATION: a receipt that comes after the other invoice is withdrawn and before the scheduled run queues the shortfall's itself and waits for it", async () => {
       const told = await toldOfTheShortfall();
       await told.withdrawTheOther();

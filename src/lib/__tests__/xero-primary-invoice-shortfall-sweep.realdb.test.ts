@@ -31,6 +31,7 @@ const leftSince = (minute: number) => new Date(Date.UTC(2026, 5, 1, 0, minute));
 let prisma: PrismaClient;
 let sweep: typeof import("@/lib/xero-primary-invoice-shortfall-sweep");
 let resolution: typeof import("@/lib/xero-operation-resolution");
+let reviewTask: typeof import("@/lib/xero-primary-invoice-review-task");
 let attempts: typeof import("@/lib/xero-supplementary-invoice-attempts");
 
 async function clean() {
@@ -84,6 +85,14 @@ async function aRunAsks() {
   return recheck.mock.calls.map(([{ bookingId }]) => (bookingId as string).slice(PREFIX.length));
 }
 
+/** The bookings a card receipt waits for, asked of every task: it must be the ones the run asks about, or it waits for an invoice never sent. */
+async function aReceiptWaitsFor() {
+  const tasks = await prisma.xeroSyncOperation.findMany({ where: { id: OURS, entityType: "REVIEW" }, orderBy: { id: "asc" }, select: { id: true, localId: true } });
+  const waits: string[] = [];
+  for (const task of tasks) if (await reviewTask.appMayStillBillShortfall(task.id)) waits.push(task.localId!.slice(PREFIX.length));
+  return waits;
+}
+
 (RUN ? describe : describe.skip)("whose turn it is in the shortfall check, on PostgreSQL (ALP-1257)", () => {
   beforeAll(async () => {
     assertSafeRaceDbUrl(RACE_DB_URL, "Shortfall sweep");
@@ -91,6 +100,7 @@ async function aRunAsks() {
     ({ prisma } = await import("@/lib/prisma"));
     sweep = await import("@/lib/xero-primary-invoice-shortfall-sweep");
     resolution = await import("@/lib/xero-operation-resolution");
+    reviewTask = await import("@/lib/xero-primary-invoice-review-task");
     attempts = await import("@/lib/xero-supplementary-invoice-attempts");
   }, 120_000);
 
@@ -159,6 +169,7 @@ async function aRunAsks() {
     await shortfall("named", { task: { manuallyResolvedAt: leftSince(0), manuallyResolvedReason: resolution.APP_SENDS_INVOICE_REASON_PREFIX, manuallyResolvedById: OWNER } });
     await shortfall("open");
     expect(await aRunAsks()).toEqual(["open"]);
+    expect(await aReceiptWaitsFor()).toEqual(["open"]);
   });
 
   it("MUTATION: what the app will never bill takes no turn, and is left as it was", async () => {
@@ -172,5 +183,8 @@ async function aRunAsks() {
     expect(await aRunAsks()).toEqual(["open"]);
     const untouched = await prisma.xeroSyncOperation.count({ where: { id: OURS, updatedAt: leftSince(0) } });
     expect(untouched).toBe(6);
+    // A receipt's check only ever answers with the task for the invoice the booking has now.
+    await prisma.xeroSyncOperation.delete({ where: { id: `${PREFIX}replaced-task` } });
+    expect(await aReceiptWaitsFor()).toEqual(["open"]);
   });
 });

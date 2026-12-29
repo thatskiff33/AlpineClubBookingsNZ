@@ -160,7 +160,7 @@ const REFUSAL_TEXT = {
   "gap-invoice-not-in-xero":
     "the supplementary invoice that bills this change, which this payment belongs to, has not reached Xero (its operation failed or was resolved by hand). If you retry that operation and it succeeds, retry this one too; if the app queues the invoice afresh, this payment is recorded then. If you record it by hand, mark this operation resolved first",
   "gap-review-task":
-    "the booking's Xero invoice bills less than the booking is worth, and a Xero Operations task has that shortfall with the treasurer. None of this payment was recorded, even if part of it would fit an invoice in Xero now. If the app queues the shortfall's invoice later, this payment is recorded then. Once a person has resolved that task, the app sends no invoice for it: retry this operation, and any part that fits is recorded and you are told of the rest. If you record this payment by hand instead, mark this operation resolved first",
+    "the booking's Xero invoice bills less than the booking is worth, and a Xero Operations task has that shortfall with the treasurer. None of this payment was recorded, even if part of it would fit an invoice in Xero now. If the app queues the shortfall's invoice later, this payment is tried again then, and you are told of any part no invoice can take. Once a person has resolved that task, the app sends no invoice for it: retry this operation, and any part that fits is recorded and you are told of the rest. If you record this payment by hand instead, mark this operation resolved first",
   "own-payment-pending":
     "the invoice's own card payment has not been recorded in Xero yet (its operation is PARTIAL); retry this once that is repaired",
   "nothing-due":
@@ -174,6 +174,10 @@ const REFUSAL_TEXT = {
   "naming-unreadable":
     "a Xero invoice that names this card payment is set to record part of it, but what that invoice bills could not be read, so nothing was guessed. Check that invoice, record the payment by hand, then mark this operation resolved",
 } as const;
+/** "gap-review-task" in the words for a task the app sends no invoice for, where nothing fits. The row keeps that reason, so it goes back if the app ever does queue one. */
+const GAP_TASK_APP_SENDS_NOTHING_TEXT =
+  "no invoice in Xero has room for it, and the app sends none for the Xero Operations task on this booking's invoice: a person has resolved that task, or the app never sends one for it. Retrying this operation does not help until an invoice in Xero has room. If an invoice raised by hand should take this payment, mark this operation resolved first, then record the payment on that invoice in Xero";
+
 export type AdditionalCaptureReceiptRefusal = keyof typeof REFUSAL_TEXT;
 
 async function alertOfficer(paymentIntentId: string, operationId: string, message: string): Promise<void> {
@@ -242,9 +246,9 @@ export async function recordAdditionalCaptureReceipt(
   const reference = additionalCapturePaymentReference(paymentIntentId);
   const paymentKey = (invoiceId: string) => additionalCapturePaymentKey(paymentIntentId, invoiceId);
 
-  const closeRefused = async (reason: AdditionalCaptureReceiptRefusal, details: Record<string, unknown> = {}, besideGap?: BesideGap) => { // not `refuse`: the INV-LOCK-005 census follows names
+  const closeRefused = async (reason: AdditionalCaptureReceiptRefusal, details: Record<string, unknown> = {}, besideGap?: BesideGap, text: string = REFUSAL_TEXT[reason]) => { // not `refuse`: the INV-LOCK-005 census follows names
     const recordedNote = typeof details.recordedNote === "string" && details.recordedNote ? ` ${details.recordedNote}` : "";
-    const message = `The card payment for this booking change was not recorded in Xero: ${REFUSAL_TEXT[reason]}.${recordedNote}`;
+    const message = `The card payment for this booking change was not recorded in Xero: ${text}.${recordedNote}`;
     logger.error({ operationId, bookingId, paymentIntentId, reason, ...details }, message);
     const failed = await failXeroSyncOperation(params.syncOperation, new Error(message), { refused: reason, ...details }, {
       lastErrorMessage: message,
@@ -524,19 +528,16 @@ export async function recordAdditionalCaptureReceipt(
     // the primary's figures at link time do not bill a later change.
     if (!cancelled && !gap && first?.target === "PRIMARY_INVOICE" && recordedSoFar < capturedCents) {
       const { recheckPrimaryInvoiceWorthGap } = await import("@/lib/xero-primary-invoice-fee-gap");
-      const recheck = await recheckPrimaryInvoiceWorthGap({
-        bookingId,
-        xeroInvoiceId: primaryInvoiceId,
-        createdByMemberId: params.createdByMemberId,
-      });
+      const recheck = await recheckPrimaryInvoiceWorthGap({ bookingId, xeroInvoiceId: primaryInvoiceId, createdByMemberId: params.createdByMemberId });
       if (recheck.queueOperationId) {
         throw waitFor(
           `The supplementary invoice for this booking's gap (operation ${recheck.queueOperationId}) was queued; this card payment is recorded once it is in Xero`,
         );
       }
       // ALP-1257: nor in part, while the app may still bill the shortfall: a receipt that ends is never brought back.
-      if (recheck.reviewOperationId && (legs.length === 0 || (await appMayStillBillShortfall(recheck.reviewOperationId)))) {
-        return closeRefused("gap-review-task", { reviewOperationId: recheck.reviewOperationId }, { primaryInvoiceId, gap });
+      const mayBill = recheck.reviewOperationId !== null && (await appMayStillBillShortfall(recheck.reviewOperationId));
+      if (recheck.reviewOperationId && (mayBill || legs.length === 0)) {
+        return closeRefused("gap-review-task", { reviewOperationId: recheck.reviewOperationId }, { primaryInvoiceId, gap }, mayBill ? undefined : GAP_TASK_APP_SENDS_NOTHING_TEXT);
       }
     }
     if (legs.length === 0) {
