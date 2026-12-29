@@ -159,11 +159,11 @@ describe("#3500: AWAITING_REVIEW -> PAYMENT_PENDING has one writer (INV-MOD-013)
       adminReviewedById: null,
       adminReviewedAt: null,
     };
-    expect(fields("MEMBER", flagged, false), "in-place review clearing survives (INV-ADDPAY-003)").toEqual(cleared);
+    expect(fields("USER", flagged, false), "in-place review clearing survives (INV-ADDPAY-003)").toEqual(cleared);
 
     // No answer it gives carries a status: still flagged, or an officer's own add.
     const unflagged: ReviewedBooking = { ...flagged, requiresAdminReview: false, adminReviewStatus: null };
-    for (const answer of [fields("MEMBER", flagged, true), fields("ADMIN", unflagged, true)]) {
+    for (const answer of [fields("USER", flagged, true), fields("ADMIN", unflagged, true)]) {
       expect(Object.keys(answer).sort()).toEqual(Object.keys(cleared).sort());
     }
 
