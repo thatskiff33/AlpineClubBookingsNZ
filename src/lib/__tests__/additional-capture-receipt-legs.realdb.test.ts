@@ -343,6 +343,21 @@ async function officerRetries(id: string) {
       await recordedOnce(told);
     });
 
+    it("MUTATION: the scheduled run has already put the refused receipt back when the refusal looks: no officer is told", async () => {
+      const told = await toldOfTheShortfall();
+      const requeue = await import("@/lib/additional-capture-receipt-requeue");
+      const look = requeue.refusedReceiptWaitsForNewGapInvoice;
+      vi.spyOn(requeue, "refusedReceiptWaitsForNewGapInvoice").mockImplementationOnce(async (input) => {
+        await told.withdrawTheOther();
+        expect(await sweepShortfalls()).toMatchObject({ queued: 1 });
+        return look(input);
+      });
+      await told.run();
+      expect(await theRow()).toMatchObject({ status: "PENDING" });
+      expect(alert).not.toHaveBeenCalled();
+      await recordedOnce(told);
+    });
+
     it("MUTATION: the shortfall's invoice was voided in Xero: the receipt is refused once, an officer is told, and it does not go round", async () => {
       const told = await toldOfTheShortfall();
       await told.withdrawTheOther();

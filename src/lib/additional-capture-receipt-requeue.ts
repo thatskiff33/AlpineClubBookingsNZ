@@ -37,9 +37,9 @@ const REFUSED_RECEIPT = {
 } satisfies Prisma.XeroSyncOperationWhereInput;
 
 /** Puts the booking's receipts refused for want of the gap's invoice back to PENDING. `tx` holds the gap's changes' keys. Answers how many. */
-export async function returnReceiptsWaitingForGapInvoice(tx: Prisma.TransactionClient, input: { bookingId: string; operationId?: string }): Promise<number> {
+export async function returnReceiptsWaitingForGapInvoice(tx: Prisma.TransactionClient, { bookingId }: { bookingId: string }): Promise<number> {
   const refused = await tx.xeroSyncOperation.findMany({
-    where: { ...REFUSED_RECEIPT, requestPayload: { path: ["bookingId"], equals: input.bookingId }, ...(input.operationId ? { id: input.operationId } : {}) },
+    where: { ...REFUSED_RECEIPT, requestPayload: { path: ["bookingId"], equals: bookingId } },
     orderBy: { id: "asc" },
     select: { id: true, requestPayload: true },
   });
@@ -74,7 +74,7 @@ export async function refusedReceiptWaitsForNewGapInvoice(input: { operationId: 
       await lockSupplementaryInvoiceAnchors(tx, { bookingId, billedChangeIds: anchorIds, mayRecordUnnamedCapture: false });
       const invoice = (await findPrimaryInvoiceGapInvoice(bookingId, figures, tx))?.operation;
       if (!invoice || invoice.id === decidedBeside) return false;
-      await returnReceiptsWaitingForGapInvoice(tx, { bookingId, operationId });
+      await returnReceiptsWaitingForGapInvoice(tx, { bookingId });
       const now = await tx.xeroSyncOperation.findUnique({ where: { id: operationId }, select: { status: true } });
       return now?.status !== "FAILED";
     });

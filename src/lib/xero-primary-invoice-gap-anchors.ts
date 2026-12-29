@@ -175,15 +175,20 @@ export async function readPrimaryInvoiceFeeAtLink(
   return operation && atLink ? { atLink, operationId: operation.id } : null;
 }
 
+type GapInvoiceAttempt = Pick<XeroSyncOperation, "id" | "status" | "xeroObjectId" | "correlationKey"> & { requestPayload: unknown };
+
 /**
  * ALP-1257 (`INV-SSOT`): A GAP INVOICE'S OWN ROW THAT BILLS THE GAP, OR STILL
- * MAY: marked as the gap's, and on its way, in Xero or refused. Not another
- * invoice for one of the same edits, not one withdrawn, and not one that ended
- * with no invoice (SKIPPED, or SUCCEEDED naming none). The card receipt and the
- * gap check both ask here, so neither takes for the gap's what the other does not.
+ * MAY: marked as the gap's, and on its way, in Xero or refused, by itself or by
+ * its Retry. Not another invoice for one of the same edits, not one withdrawn,
+ * and not one that ended with no invoice (SKIPPED, or SUCCEEDED naming none).
+ * The card receipt and the gap check both ask here, so neither takes for the
+ * gap's what the other does not.
  */
-const isGapInvoiceStillBilling = (row: Pick<XeroSyncOperation, "status" | "xeroObjectId"> & { requestPayload: unknown }) =>
-  isPrimaryInvoiceGapPayload(asRecord(row.requestPayload)) && (isActiveAttempt(row) || row.status === "FAILED" || reachedXero(row));
+const isGapInvoiceStillBilling = (row: GapInvoiceAttempt, rows: readonly GapInvoiceAttempt[]) =>
+  row.status !== "CANCELLED" &&
+  isPrimaryInvoiceGapPayload(asRecord(row.requestPayload)) &&
+  rows.some((other) => sharesKey(row, other) && (isActiveAttempt(other) || other.status === "FAILED" || reachedXero(other)));
 
 /**
  * The gap's supplementary invoice on these anchors: its newest row
@@ -212,7 +217,7 @@ async function readGapInvoiceOnAnchors(
       select: { id: true, localId: true, xeroObjectId: true, active: true },
     }),
   ]);
-  const operation = attempts.find(isGapInvoiceStillBilling) ?? null;
+  const operation = attempts.find((row) => isGapInvoiceStillBilling(row, attempts)) ?? null;
   const anothers = (found: (typeof links)[number]) => attempts.some((row) => row.xeroObjectId === found.xeroObjectId && operation && !sharesKey(operation, row));
   const link =
     (operation
@@ -240,7 +245,7 @@ export async function readQueuedGapInvoiceCovering(anchorIds: readonly string[],
   const asked = { localModel: "BookingModification", changeIds: anchorIds } as const;
   const attempts = await readSupplementaryInvoiceAttempts(store, asked);
   // At most one: the enqueue queues a gap invoice only where no other of its own is waiting, sent or refused.
-  const own = attempts.rows.filter((row) => isGapInvoiceStillBilling(row) && (attempts.cents(row) ?? 0) >= gapCents);
+  const own = attempts.rows.filter((row) => isGapInvoiceStillBilling(row, attempts.rows) && (attempts.cents(row) ?? 0) >= gapCents);
   // One on its way or in Xero, by its own row or its Retry's, bills the gap whatever is marked beside it.
   // Standing by itself, where nobody marked one: refused with its Retry open, or in Xero.
   const standing =

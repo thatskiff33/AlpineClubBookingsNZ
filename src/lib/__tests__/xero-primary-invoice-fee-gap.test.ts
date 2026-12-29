@@ -890,10 +890,19 @@ describe("the primary invoice's worth gap (#3980)", () => {
       );
     });
 
-    it("no change to carry the shortfall is not told of another invoice", async () => {
+    it("MUTATION: no change to carry the shortfall is not told of another invoice, and the task records that the app never bills it", async () => {
       mocks.bookingModification.findMany.mockResolvedValue([]);
       await expect(run()).resolves.toMatchObject({ reviewOperationId: "op_review" });
-      expect(mocks.review).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "UNDERBILLED", anotherInvoiceForChange: false }));
+      expect(mocks.review).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "UNDERBILLED", anotherInvoiceForChange: false, figures: expect.objectContaining({ noChangeCarriesShortfall: true }) }));
+    });
+
+    it.each([
+      ["another invoice is out for the change", { queueOperationId: null, outcome: "short-in-flight" }],
+      ["a kept late card payment's invoice bills the change", { queueOperationId: null, outcome: "none", refusedBy: "kept-late-capture-invoice", keptBilledChangeId: "mod_late" }],
+    ])("MUTATION: where %s, the task does not say that no change can carry it: the app may bill it later", async (_case, answer) => {
+      mocks.enqueue.mockResolvedValue(answer);
+      await expect(run()).resolves.toMatchObject({ reviewOperationId: "op_review" });
+      expect(mocks.review.mock.lastCall![0].figures).not.toHaveProperty("noChangeCarriesShortfall");
     });
 
     it("MUTATION: this gap's own invoice, queued by another run, is the gap's: no task, and its cash is counted", async () => {
