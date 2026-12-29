@@ -13,7 +13,7 @@
  * its counts. The club-wide `WaitlistMinimumStayPolicy` row is put back after.
  */
 import { NextRequest } from "next/server";
-import type { PrismaClient, WaitlistMinimumStayBasis } from "@prisma/client";
+import type { Prisma, PrismaClient, WaitlistMinimumStayBasis } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -980,7 +980,7 @@ async function clean() {
       await prisma.bookingGuest.deleteMany({ where: { bookingId: SAM } });
       const total = sum(party.flatMap(({ cents }) => each(cents)));
       const off = sum(party.flatMap((guest) => each(guest.off)));
-      const guests = [];
+      const guests: Array<Prisma.BookingGuestGetPayload<{ include: { nights: true } }>> = [];
       for (const { memberId, cents, agreed } of party) {
         const row = guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" });
         guests.push(await prisma.bookingGuest.create({
