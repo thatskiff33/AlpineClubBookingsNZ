@@ -13,11 +13,12 @@ import {
 
 /** The member's own columns that decide whose email they get, as a write that changes some of them. */
 export type EmailInheritanceChanges = Partial<Omit<EmailInheritanceSubject, "id">>;
+type SettledEmail = Partial<Pick<EmailInheritanceSubject, "inheritEmailFromId" | "inheritEmailChoiceId">>;
 
 /**
  * `reconcileEmailInheritanceForMemberChange` for one member whose own row
  * the caller is about to write, with their settled email in that SAME write
- * (ALP-1306). `write` sends the one UPDATE with the data it is given.
+ * (ALP-1306). `write` sends the one UPDATE: `data`, then the columns it is given.
  *
  * Settling it in a second UPDATE makes PostgreSQL check every foreign key on the
  * row again. That needs the billing family's row and the first parent's, which a
@@ -27,11 +28,11 @@ export type EmailInheritanceChanges = Partial<Omit<EmailInheritanceSubject, "id"
  * newly name as chosen or as source is held before that (`lockNamedMember` says
  * why). Call it after every family row the transaction takes.
  */
-export async function writeMemberWithSettledEmail<Data extends EmailInheritanceChanges, Written>(
+export async function writeMemberWithSettledEmail<Written>(
   tx: Prisma.TransactionClient,
-  member: { id: string; data: Data },
+  member: { id: string; data: EmailInheritanceChanges },
   origin: EmailInheritanceReconcileOrigin,
-  write: (data: Data) => Promise<Written>,
+  write: (settled: SettledEmail) => Promise<Written>,
 ): Promise<Written> {
   const { id, data } = member;
   const read = () =>
@@ -48,7 +49,6 @@ export async function writeMemberWithSettledEmail<Data extends EmailInheritanceC
   const settled = settledEmailColumns(saving, await readChosenEmailSources(tx, [saving]));
   const pointerMoves = settled.inheritEmailFromId !== saving.inheritEmailFromId;
   const written = await write({
-    ...data,
     ...(pointerMoves ? { inheritEmailFromId: settled.inheritEmailFromId } : {}),
     ...(settled.inheritEmailChoiceId !== saving.inheritEmailChoiceId
       ? { inheritEmailChoiceId: settled.inheritEmailChoiceId }

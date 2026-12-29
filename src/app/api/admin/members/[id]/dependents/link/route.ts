@@ -374,9 +374,9 @@ export async function POST(
         tx,
         { id: target.id, data: updateData },
         { trigger: "family-link-change", actorMemberId: session.user.id },
-        (settledData) => tx.member.update({
+        (settledEmail) => tx.member.update({
           where: { id: target.id },
-          data: settledData,
+          data: { ...updateData, ...settledEmail },
           select: {
             id: true,
             firstName: true,
