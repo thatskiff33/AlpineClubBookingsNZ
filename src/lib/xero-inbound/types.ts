@@ -111,6 +111,8 @@ export interface RunXeroInboundReconciliationCycleResult {
   invoiceReconciliation: IncrementalInvoiceReconciliationResult | null;
   /** #4531: the scheduled re-check of links pending a deleted-payment check; an error message when it failed. */
   deletedPaymentRecheck?: DeletedPaymentRecheckOutcome | { error: string } | null;
+  /** ALP-1342: the number, or null for none, of each invoice whose cash the cycle's last reading of it gave only in part. */
+  partReadInvoiceNumbers: (string | null)[];
 }
 
 export class XeroInboundReplayError extends Error {

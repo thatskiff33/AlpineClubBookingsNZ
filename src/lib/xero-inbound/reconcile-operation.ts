@@ -98,6 +98,8 @@ export async function startInboundReconcileOperation(
 }
 
 type InboundInvoiceAnswer = Partial<Awaited<ReturnType<typeof reconcileXeroInvoice>>>;
+/** ALP-1342: told what each invoice's reconcile answered, once it has finished. */
+export type InboundInvoiceAnswerListener = (answer: InboundInvoiceAnswer) => void;
 
 /**
  * What the finished reconcile of this invoice event answered, read from its operation row,

@@ -30,6 +30,7 @@ import { refreshLinkedSubscriptionsForInvoice, syncLinkedPaymentInvoiceMetadata 
 import { syncGroupSettlementForPaidInvoice, syncInternetBankingPaymentsForPaidInvoice } from "./invoice-paid-effects";
 import { loadAppCashAllocationsOfInvoice } from "./invoice-app-cash-allocations";
 import { alertUnrecountedInvoices, failIfRecountLeftUnsettled, type UnrecountedInvoice } from "./recount-left-unsettled";
+import type { InboundInvoiceAnswerListener } from "./reconcile-operation";
 
 import type { ClubFormat } from "@/lib/club-format";
 import { clubFormatValues } from "@/lib/club-format-server";
@@ -331,6 +332,7 @@ export async function reconcileXeroInvoice(
 export async function runIncrementalInvoiceReconciliation(options: {
   membershipReconciliation: IncrementalMembershipReconciliationResult | null;
   yearEndMonth?: number;
+  onInvoiceAnswer?: InboundInvoiceAnswerListener;
 }): Promise<IncrementalInvoiceReconciliationResult> {
   // The club's format (#3565), resolved once, before any transaction or
   // lock below — never per amount and never inside a transaction.
@@ -363,6 +365,7 @@ export async function runIncrementalInvoiceReconciliation(options: {
         unrecounted.push({ invoiceId, message: reconciled.recountLeftUnsettled });
       }
       failIfRecountLeftUnsettled(reconciled);
+      options.onInvoiceAnswer?.(reconciled);
       succeeded += 1;
     } catch (error) {
       failed += 1;
