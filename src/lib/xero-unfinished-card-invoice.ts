@@ -17,7 +17,7 @@
 import type { XeroSyncOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { asRecord, readString } from "@/lib/xero-json";
-import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { parsePrimaryInvoiceFeeAtLink, type PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
 import { XERO_REQUEST_TIME_LIMIT_MS, XeroRequestTimedOutError } from "@/lib/xero-request-time-limit";
@@ -38,6 +38,9 @@ export function cardPaymentAtLink(paymentError: unknown): PrimaryInvoiceFeeAtLin
   return wentUnanswered(paymentError) ? "unanswered" : "failed";
 }
 
+const cardPaymentEndedAtLink = (requestPayload: unknown, xeroInvoiceId: string) =>
+  parsePrimaryInvoiceFeeAtLink(requestPayload, xeroInvoiceId)?.cardPaymentAtLink;
+
 /**
  * The payment's error as the claimed row's link records it, or null where the
  * payment was recorded or none was sent. A read that fails throws: the row must
@@ -45,7 +48,7 @@ export function cardPaymentAtLink(paymentError: unknown): PrimaryInvoiceFeeAtLin
  */
 export async function readCardPaymentErrorAtLink(syncOperationId: string, xeroInvoiceId: string): Promise<Error | null> {
   const operation = await prisma.xeroSyncOperation.findUnique({ where: { id: syncOperationId }, select: { requestPayload: true } });
-  const ended = parsePrimaryInvoiceFeeAtLink(operation?.requestPayload, xeroInvoiceId)?.cardPaymentAtLink;
+  const ended = cardPaymentEndedAtLink(operation?.requestPayload, xeroInvoiceId);
   if (!ended) return null;
   return ended === "unanswered" ? unansweredWrite() : new Error("The card payment failed when this invoice was made.");
 }
@@ -76,12 +79,14 @@ export async function leaveCardPaymentForRepair(
  * Before a PARTIAL row's payment repair: the invoice steps the row left
  * unfinished, if any. One that fails again is thrown, and the row says so beside
  * the payment still missing, which the claim's own give-back would write over.
- * Nothing was sent again before it, so a step the row says went unanswered,
- * whichever run sent it, still is.
+ * No payment was sent again before it, so one that went unanswered still is:
+ * the row's code says so, or a dead run's code that it may have been, or the
+ * link, where a later error took the code's place.
  */
 export async function resumeUnfinishedCardInvoice(
-  operation: Pick<XeroSyncOperation, "lastErrorCode" | "responsePayload" | "xeroObjectType" | "xeroObjectId" | "xeroObjectNumber" | "xeroObjectUrl">,
+  operation: Pick<XeroSyncOperation, "lastErrorCode" | "requestPayload" | "responsePayload" | "xeroObjectType" | "xeroObjectId" | "xeroObjectNumber" | "xeroObjectUrl">,
   claim: XeroOperationClaim,
+  xeroInvoiceId: string,
   resume: (bookingId: string) => Promise<unknown>,
 ): Promise<void> {
   const stored = asRecord(operation.responsePayload);
@@ -90,11 +95,14 @@ export async function resumeUnfinishedCardInvoice(
   try {
     await resume(bookingId);
   } catch (error) {
-    const unansweredStep = operation.lastErrorCode === XERO_WRITE_UNANSWERED_ERROR_CODE ? unansweredWrite() : undefined;
+    const mayBeInXero =
+      operation.lastErrorCode === XERO_WRITE_UNANSWERED_ERROR_CODE ||
+      operation.lastErrorCode === XERO_ORPHANED_STALE_RUNNING_ERROR_CODE ||
+      cardPaymentEndedAtLink(operation.requestPayload, xeroInvoiceId) === "unanswered";
     const { xeroObjectType, xeroObjectId, xeroObjectNumber, xeroObjectUrl } = operation;
     await leaveCardPaymentForRepair(
       claim, bookingId, { xeroObjectType, xeroObjectId, xeroObjectNumber, xeroObjectUrl },
-      { ...stored, unansweredStep, laterStepError: error },
+      { ...stored, unansweredStep: mayBeInXero ? unansweredWrite() : undefined, laterStepError: error },
       error,
     );
     throw error;

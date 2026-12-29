@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
+import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { mayRepeatAnUnansweredWrite } from "@/lib/xero-unanswered-write";
 import { XeroValidationError } from "@/test/providers/xero-fake";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -99,6 +100,8 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
     await harness.retry(first.id);
     const held = { status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED", lastErrorMessage: expect.stringMatching(/card payment was not recorded.*timed out/) };
     expect(await row()).toMatchObject(held);
+    // A later Retry's plain error takes the code's place; the link still says it.
+    await harness.prisma.xeroSyncOperation.update({ where: { id: first.id }, data: { lastErrorCode: null, lastErrorMessage: "Database unavailable" } });
     allocation.mockImplementationOnce(() => { throw new XeroValidationError("The document date is before the period lock date"); });
     await harness.retry(first.id);
     expect(await row()).toMatchObject({ ...held, xeroObjectId: first.xeroObjectId, responsePayload: { laterStepError: expect.anything(), unfinishedBookingId: harness.BOOKING } });
@@ -111,12 +114,14 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
     expect(harness.paymentCents()).toEqual([15_997]);
   });
 
-  it("a repair's own payment Xero never answered is still said to be, when the next Retry stops before it", async () => {
+  it.each(["XERO_WRITE_UNANSWERED", "ORPHANED"] as const)("a repair's own payment Xero never answered is still said to be, when the next Retry stops before it (%s)", async (left) => {
     const { row, first } = await doubleFailure();
     harness.xero.loseNext("createPayments", "never-arrived"); // the repair's own call
     await harness.retry(first.id);
     expect(harness.xero.allLost()).toBe(true);
     expect(await row()).toMatchObject({ status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED" });
+    // What the stale reset leaves where the worker died with the payment sent.
+    if (left === "ORPHANED") await harness.prisma.xeroSyncOperation.update({ where: { id: first.id }, data: { lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } });
     const linkTo = (xeroInvoiceId: string | null) => harness.prisma.payment.update({ where: { id: harness.PAYMENT }, data: { xeroInvoiceId } });
     await linkTo(null);
     await harness.retry(first.id);
