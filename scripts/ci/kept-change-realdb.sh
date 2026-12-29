@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts a disposable, loopback-only PostgreSQL, migrates it, and runs the real-database suites listed in `files` below;
+# Runs the listed suites on two disposable, loopback-only PostgreSQL clusters;
 # it fails if any of them was skipped. Each suite is named beside what it proves.
 set -euo pipefail
 
@@ -8,19 +8,14 @@ set -euo pipefail
 # requires loopback, port 55442+ (the helper's range), and this DB marker.
 # shellcheck source=scripts/ci/disposable-postgres.sh
 source "$(dirname "${BASH_SOURCE[0]}")/disposable-postgres.sh"
-start_disposable_postgres kept-change-realdb
-race_dir=$pg_dir
-race_port=$pg_port
-"${pg_runner[@]}" createdb -h 127.0.0.1 -p "$race_port" -U postgres concurrency_race_1881
-export DATABASE_URL="postgresql://postgres@127.0.0.1:$race_port/concurrency_race_1881"
-export CONCURRENCY_RACE_DATABASE_URL="$DATABASE_URL"
 export RUN_CONCURRENCY_RACE_TESTS=1
 export TMPDIR=/tmp/scratch
 export NODE_OPTIONS=--max-old-space-size=1800
+mkdir -p "$TMPDIR"
+reports=$(mktemp -d "$TMPDIR/kept-change-reports.XXXXXX")
 # Regenerate the client from this tree's schema: a workspace generated before a
 # merge added an enum value rejects it client-side (PrismaClientValidationError).
-pnpm run db:generate
-pnpm run db:migrate
+DATABASE_URL=postgresql://localhost/unused pnpm run db:generate
 files=(
   # #5310: a writer adopting a refund note already recorded, raced against an inbound void.
   src/lib/__tests__/xero-refund-repair-lost-claim-void.realdb.test.ts
@@ -180,14 +175,54 @@ files=(
   src/lib/__tests__/review-approved-payment-link.realdb.test.ts
   # ALP-1265: a notice opened or acknowledged twice at once, and each against the other, one held just before its write.
   src/lib/__tests__/notice-receipt-races.realdb.test.ts
+  # ALP-1299: a settings row, or the default finance categories, added by two requests at once, one held just before its insert.
+  src/lib/__tests__/find-or-add-setting-races.realdb.test.ts
+  # ALP-1299: a member merge against a notice the kept member opens, and a school approval against that merge.
+  src/lib/__tests__/member-merge-late-key-races.realdb.test.ts
 )
-# An explicit report plus the existing validator rejects green describe.skip.
-pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"
-node --input-type=module - "$race_dir/report.json" "${files[@]}" <<'JS'
+
+# Each background shell owns its cluster and EXIT trap. Separate servers also
+# isolate tests that count waiting locks across the whole server.
+run_shard() {
+  local index=$1
+  start_disposable_postgres "kept-change-realdb-$index"
+  "${pg_runner[@]}" createdb -h 127.0.0.1 -p "$pg_port" -U postgres concurrency_race_1881
+  export DATABASE_URL="postgresql://postgres@127.0.0.1:$pg_port/concurrency_race_1881"
+  export CONCURRENCY_RACE_DATABASE_URL="$DATABASE_URL"
+  pnpm run db:migrate
+  pnpm exec vitest run --shard="$index/2" --maxWorkers=1 --no-cache --reporter=json --outputFile="$reports/$index.json" "${files[@]}"
+}
+
+# The gate may signal only this shell, so it takes both halves with it. Each
+# half's running command goes first, then the half, whose EXIT trap stops its
+# server.
+halves=()
+stop_halves() {
+  local half
+  for half in "${halves[@]}"; do
+    pkill -TERM -P "$half" 2>/dev/null || true
+    kill -TERM "$half" 2>/dev/null || true
+  done
+  wait
+}
+trap stop_halves EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+run_shard 1 & halves+=("$!")
+run_shard 2 & halves+=("$!")
+status=0
+for half in "${halves[@]}"; do wait "$half" || status=1; done
+halves=()
+if (( status )); then exit 1; fi
+
+# Check both reports against the original list, not just what Vitest collected.
+node --input-type=module - "$reports" "${files[@]}" <<'JS'
 import { readFileSync } from "node:fs";
 import { unexercisedRealdbFiles } from "./scripts/ci/check-realdb-ran.mjs";
-const [, , report, ...files] = process.argv;
-const problems = unexercisedRealdbFiles(JSON.parse(readFileSync(report, "utf8")), files);
+const [, , reports, ...files] = process.argv;
+const testResults = [1, 2].flatMap(index => JSON.parse(readFileSync(`${reports}/${index}.json`, "utf8")).testResults);
+const problems = unexercisedRealdbFiles({ testResults }, files);
 if (problems.length) throw new Error(problems.join("\n"));
 console.log(`All ${files.length} kept-change and adjacent PostgreSQL suites ran with no skips.`);
 JS

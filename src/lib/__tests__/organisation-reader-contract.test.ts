@@ -795,23 +795,22 @@ describe("#3367: each declared reader still plays its declared part", () => {
   it("approval resolves the school and links it from the booking and the request", () => {
     const source = read("src/lib/school-booking-request.ts");
     expect(source).toContain("resolveOrCreateSchoolOrganisation(tx, {");
-    // NINE sites, and the count is the point: a school approval that took the
+    // EIGHT sites, and the count is the point: a school approval that took the
     // held-conversion branch and silently lost its organisation would be
     // invisible without it. Measured on the tree — the fresh-create booking,
     // the held-conversion booking update, the teacher association's `where` and
     // its `create`, the converted booking request, the teacher RECONCILE and
-    // the audit row that records a removal, and — added by #3369 — both halves
-    // of the MAPPED CONTACT's own association, which is where an officer's
-    // "this person is who we deal with at that school" now lives instead of on
-    // the booking's owner. A number that moves means a site was added or lost,
+    // the audit row that records a removal, and — added by #3369 — the MAPPED
+    // CONTACT's own association (one insert, ALP-1299), which is where an
+    // officer's "this person is who we deal with at that school" now lives
+    // instead of on the booking's owner. A number that moves means a site was added or lost,
     // and either way somebody has to look.
     expect(
       [...source.matchAll(/organisationId: organisation\.id/g)].length,
       "the fresh booking, the held conversion, both halves of the teacher " +
         "association, the booking request, the teacher reconcile, its audit " +
-        "row and both halves of the mapped contact's association must all " +
-        "carry the school",
-    ).toBe(9);
+        "row and the mapped contact's association must all carry the school",
+    ).toBe(8);
     // The reconcile is not optional: appending teacher rows without removing
     // the ones no longer named is what froze a school's Xero contact on people
     // who had left.
