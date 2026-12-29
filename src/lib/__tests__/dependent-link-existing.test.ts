@@ -208,15 +208,13 @@ function setupTransaction(members: MockMember[]) {
             lastName: member.lastName,
             email: member.email,
             ageTier: member.ageTier,
-            parentMemberId: data.parent?.connect?.id ?? member.parentMemberId,
-            secondaryParentId:
-              data.secondaryParent?.connect?.id ?? member.secondaryParentId,
-            inheritEmailFromId:
-              data.inheritEmailFrom?.connect?.id ?? member.inheritEmailFromId,
-            inheritEmailChoiceId:
-              data.inheritEmailChoice?.connect?.id ??
-              member.inheritEmailChoiceId,
-            canLogin: data.canLogin ?? member.canLogin,
+            parentMemberId: member.parentMemberId,
+            secondaryParentId: member.secondaryParentId,
+            inheritEmailFromId: member.inheritEmailFromId,
+            inheritEmailChoiceId: member.inheritEmailChoiceId,
+            canLogin: member.canLogin,
+            // Spread, so a column the route clears reads back as null.
+            ...data,
           };
         },
       ),
@@ -287,9 +285,9 @@ describe("POST /api/admin/members/[id]/dependents/link", () => {
       expect.objectContaining({
         where: { id: "target-1" },
         data: expect.objectContaining({
-          parent: { connect: { id: "parent-1" } },
+          parentMemberId: "parent-1",
           inheritParentEmail: true,
-          inheritEmailFrom: { connect: { id: "parent-1" } },
+          inheritEmailFromId: "parent-1",
           canLogin: false,
         }),
       }),
@@ -335,7 +333,7 @@ describe("POST /api/admin/members/[id]/dependents/link", () => {
     expect(res.status).toBe(200);
     expect(tx.member.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: { parent: { connect: { id: "parent-1" } } },
+        data: { parentMemberId: "parent-1" },
       }),
     );
     expect(tx.familyGroupMember.createMany).not.toHaveBeenCalled();
@@ -359,9 +357,9 @@ describe("POST /api/admin/members/[id]/dependents/link", () => {
       expect.objectContaining({
         where: { id: "target-1" },
         data: expect.objectContaining({
-          secondaryParent: { connect: { id: "parent-1" } },
+          secondaryParentId: "parent-1",
           inheritParentEmail: true,
-          inheritEmailFrom: { connect: { id: "parent-1" } },
+          inheritEmailFromId: "parent-1",
         }),
       }),
     );
@@ -1048,8 +1046,8 @@ describe("POST /api/admin/members/[id]/dependents/link", () => {
       expect(tx.member.update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
-            inheritEmailFrom: { connect: { id: "parent-1" } },
-            inheritEmailChoice: { connect: { id: "parent-1" } },
+            inheritEmailFromId: "parent-1",
+            inheritEmailChoiceId: "parent-1",
           }),
         }),
       );
@@ -1244,7 +1242,7 @@ describe("POST /api/admin/members/[id]/dependents/link", () => {
         expect.objectContaining({
           where: { id: "target-1" },
           data: expect.objectContaining({
-            parent: { connect: { id: "parent-1" } },
+            parentMemberId: "parent-1",
           }),
         }),
       );
@@ -1587,7 +1585,7 @@ describe("POST /api/admin/members/[id]/dependents/link", () => {
       expect(res.status).toBe(200);
       expect(tx.member.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: { parent: { connect: { id: "parent-1" } } },
+          data: { parentMemberId: "parent-1" },
         }),
       );
     });

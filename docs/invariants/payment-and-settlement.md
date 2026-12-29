@@ -5014,10 +5014,11 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   again. One instance at a time runs the alert step; another skips it. Known
   classes are never emailed. A send that reached nobody is retried; its run
   warns on Background Jobs.
-- **No acknowledgements on the server.** Every finding is reported. Drift
+- **No acknowledgements on the server.** Drift
   (disagreements, coverage gaps, integrity findings, any other closed-gate
   reason) is a critical Stuck States item; known-class instances are an
-  info item, the census's unacknowledged count, outside the sidebar's count.
+  info item outside the sidebar's count; `NOTHING_CAPTURED` and
+  `REFUND_MIRROR_CREDIT_ALLOCATION` are not listed (#6181).
 - **A check that stopped never reads as clean.** A failed or stale latest
   run (the cron-health classifier's answer) shows "Money check did not run",
   beside the last good run's findings, without the error text.

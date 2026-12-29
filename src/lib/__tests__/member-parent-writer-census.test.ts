@@ -102,7 +102,7 @@ const REVIEWED_PARENT_WRITER_MANIFEST: readonly ReviewedSite[] = [
   },
   {
     file: "src/app/api/admin/members/[id]/dependents/[dependentId]/route.ts",
-    site: "DELETE/member.update/relation:parent.connect:parentMemberId",
+    site: "DELETE/member.update/scalar:parentMemberId",
     persistence: "member-persistence",
     classification: "topology-preserving",
     note:
@@ -110,7 +110,7 @@ const REVIEWED_PARENT_WRITER_MANIFEST: readonly ReviewedSite[] = [
   },
   {
     file: "src/app/api/admin/members/[id]/dependents/link/route.ts",
-    site: "POST/member.update/relation:parent.connect:parentMemberId",
+    site: "POST/member.update/scalar:parentMemberId",
     persistence: "member-persistence",
     classification: "guarded-existing-id",
     note:
@@ -118,7 +118,7 @@ const REVIEWED_PARENT_WRITER_MANIFEST: readonly ReviewedSite[] = [
   },
   {
     file: "src/app/api/admin/members/[id]/dependents/link/route.ts",
-    site: "POST/member.update/relation:secondaryParent.connect:secondaryParentId",
+    site: "POST/member.update/scalar:secondaryParentId",
     persistence: "member-persistence",
     classification: "guarded-existing-id",
     note:
@@ -136,7 +136,7 @@ const REVIEWED_PARENT_WRITER_MANIFEST: readonly ReviewedSite[] = [
   {
     file: "src/lib/admin-family-group-requests-service.ts",
     site:
-      "reviewAdminFamilyGroupRequest/member.update/relation:secondaryParent.connect:secondaryParentId",
+      "reviewAdminFamilyGroupRequest/member.update/scalar:secondaryParentId",
     persistence: "member-persistence",
     classification: "guarded-existing-id",
     note:
@@ -145,7 +145,7 @@ const REVIEWED_PARENT_WRITER_MANIFEST: readonly ReviewedSite[] = [
   {
     file: "src/lib/admin-family-group-requests-service.ts",
     site:
-      "reviewAdminFamilyGroupRequest/member.update/relation:parent.connect:parentMemberId",
+      "reviewAdminFamilyGroupRequest/member.update/scalar:parentMemberId",
     persistence: "member-persistence",
     classification: "guarded-existing-id",
     note:
