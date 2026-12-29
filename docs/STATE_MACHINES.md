@@ -3855,7 +3855,9 @@ standard creation path, and cancels the waitlist entry with audit links
 between the two (`WAITLIST_OFFERED -> CANCELLED` + new booking). Price
 drift at confirm refreshes the stored quote and asks the member to
 confirm the updated figure; every revert to `WAITLISTED` clears the
-offered-lodge fields.
+offered-lodge fields. When an offer lapses or its booking is cancelled, the
+offer pass runs for the lodge that made the offer (`waitlistOfferLodgeId`), not
+the entry's own (ALP-1261).
 
 The admin waitlist view decorates active `WAITLIST_OFFERED` rows with the latest
 `waitlist-offer` EmailLog status, read by the same rule the owed notices use

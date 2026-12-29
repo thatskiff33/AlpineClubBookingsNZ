@@ -141,6 +141,8 @@ is free on its new dates. Check the queue after you move one.
 The search covers the whole club. An older entry at another lodge can get the
 one offer at its own lodge if it has room. An offer **away** from the member's
 chosen lodge requires their opt-in to the lodge where the bed came free.
+When an offer at another lodge lapses or is cancelled, the place came free at
+that lodge.
 An entry can still get an offer after its first night if it overlaps a freed
 night. The waitlist job removes past stays on their checkout day, not on arrival.
 

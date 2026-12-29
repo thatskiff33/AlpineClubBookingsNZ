@@ -17,11 +17,12 @@
  *
  * EVERY CASE HAS ITS OWN BOOKING IDS AND ITS OWN NIGHTS. The writers this suite
  * calls leave work running after they return: the audit rows (`logAudit` is not
- * awaited) and, had a cancelled booking been offered, a waitlist pass. Cancelling
- * a WAITLISTED booking starts no pass, and `expireStaleOffers` and the cron await
- * theirs, but keeping every case on its own ids and nights means nothing left
- * running from one case can read or write another case's rows, whatever capacity
- * that case sets, and a later writer added to a case cannot break that.
+ * awaited) and, for a cancelled booking that held an offer, a waitlist pass.
+ * Those cases wait for it (`startedPassLodges`), cancelling a WAITLISTED booking
+ * starts none, and `expireStaleOffers` and the cron await theirs, but keeping
+ * every case on its own ids and nights means nothing left running from one case
+ * can read or write another case's rows, whatever capacity that case sets, and a
+ * later writer added to a case cannot break that.
  *
  * THE ADMIN API HAS NO LODGE OR ID FILTER, only a date window, so
  * `shownByAdminApi` pages through the whole window (`total` rows) and keeps this

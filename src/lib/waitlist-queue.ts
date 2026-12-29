@@ -224,9 +224,22 @@ function compareMergedOrder(
 }
 
 /**
+ * The lodge whose place an offered booking was offered: the one it names
+ * (`waitlistOfferedLodgeId`, set only for an offer at another lodge, ADR-004),
+ * else its own. An ended offer's pass runs for this lodge, so read it from the
+ * row as it was BEFORE the write that clears the offer (ALP-1261).
+ */
+export function waitlistOfferLodgeId<LodgeId extends string | null>(offer: {
+  lodgeId: LodgeId;
+  waitlistOfferedLodgeId: string | null;
+}): string | LodgeId {
+  return offer.waitlistOfferedLodgeId ?? offer.lodgeId;
+}
+
+/**
  * One offer that lapsed (#5410): the booking, its join time (its place in the
  * queue, `compareWaitlistJoinOrder`), its own lodge, and the lodge whose place it
- * was offered (`waitlistOfferedLodgeId` for a cross-lodge offer, else its own).
+ * was offered (`waitlistOfferLodgeId`).
  */
 export type WaitlistLapseKey = {
   id: string;
