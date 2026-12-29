@@ -112,13 +112,16 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
 
   it("measures only files a shard runs, and spreads the slow ones evenly (ALP-1321)", () => {
     // MUTATION: a misspelt or deleted file's entry in REALDB_FILE_SECONDS is named by the first
-    // check; `card-refund-earlier-key` at 2220 seconds fails the second.
+    // check, an entry of 5 seconds by the second; `card-refund-earlier-key` at 2220 fails the third.
     const listed = new Set(realdbFilesToRun());
     expect(
       Object.keys(REALDB_FILE_SECONDS).filter((file) => !listed.has(file)),
       "scripts/ci/realdb-file-seconds.mjs times a file no shard runs: rename or drop its entry",
     ).toEqual([]);
-    expect(Object.entries(REALDB_FILE_SECONDS).filter(([, s]) => !(s > REALDB_OTHER_FILE_SECONDS))).toEqual([]);
+    expect(
+      Object.entries(REALDB_FILE_SECONDS).filter(([, s]) => !(s > REALDB_OTHER_FILE_SECONDS)),
+      `An entry no slower than the ${REALDB_OTHER_FILE_SECONDS} seconds every other file counts as: drop it`,
+    ).toEqual([]);
     const totals = dealRealdbShards([...listed], SHARD_COUNT).map(({ seconds }) => seconds);
     expect(
       Math.max(...totals) - Math.min(...totals),
