@@ -482,6 +482,26 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       expect(await refreshed()).toMatchObject({ entries: [], alreadyInvoicedFamilies: [{ familyGroupId: FAMILY }] });
     });
 
+    it("the payment a closed charge rested on is recorded again: the confirm bills nobody, and the refreshed bill leaves the family out", async () => {
+      const paidThenReversed = await prisma.memberSubscription.create({ data: { memberId: RELATIVE, seasonYear: SEASON_YEAR, status: "NOT_INVOICED" }, select: { id: true } });
+      const day = new Date("2026-06-01T00:00:00.000Z");
+      await prisma.membershipSubscriptionCharge.create({
+        data: {
+          idempotencyKey: `${PREFIX}closed`, invoiceReference: `${PREFIX}closed`, seasonYear: SEASON_YEAR, source: "ANNUAL_BATCH", status: "NOT_REQUIRED",
+          membershipTypeId: TYPE_ID, membershipTypeKey: `${PREFIX}required`, membershipTypeName: "Race 1253 Required", billingBasis: "PER_FAMILY", prorationRule: "NONE", annualAmountCents: FEE_CENTS, chargedAmountCents: FEE_CENTS,
+          coveredMonths: 12, decisionDate: day, coverageStart: day, coverageEnd: day, familyGroupId: FAMILY, dueDays: 30,
+          recipientMemberId: RELATIVE, recipientName: "Family Relative", recipientEmail: `${RELATIVE}@example.invalid`,
+          coverage: { create: [{ subscriptionId: paidThenReversed.id, memberId: RELATIVE, memberName: "Family Relative", releasedAt: day, subscriptionStatusAtClose: "PAID" }] },
+        },
+      });
+
+      const outcome = await whileHeld(beforeAddingRow, () => prisma.memberSubscription.update({ where: { id: paidThenReversed.id }, data: { status: "PAID" }, select: { id: true } }));
+
+      expect(outcome).toMatchObject({ name: "SubscriptionBillingError", message: "Billing preview changed; refresh and confirm the current preview." });
+      expect(await billed()).toEqual([{ seasonYear: SEASON_YEAR, charges: [] }]);
+      expect(await refreshed()).toMatchObject({ entries: [] });
+    });
+
     it("a relative billed on their own gains their own invoice: the family is still billed, once", async () => {
       await prisma.membershipType.update({ where: { id: RELATIVE_TYPE }, data: { subscriptionBehavior: "REQUIRED" } });
       await prisma.membershipAnnualFee.create({

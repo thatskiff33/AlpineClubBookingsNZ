@@ -8,6 +8,7 @@ import type {
 } from "@prisma/client";
 
 import { chargeFamilyAxisKey } from "@/lib/membership-charge-axis";
+import { isSubscriptionSettled } from "@/lib/subscription-charge-already-paid";
 
 /**
  * What holds a family back from a (second) PER_FAMILY charge for a season
@@ -150,6 +151,8 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
   feeFor: (membershipTypeId: string, ageTier: AgeTier | null) => Promise<{ billingBasis: MembershipFeeBillingBasis } | null>;
   /** #4110 rounds 4 and 5: a member of the closed charge at this key whose bare invoice may be its difference invoice. */
   isDifferenceInvoiceHolder: (familyAxisKey: string, memberId: string) => boolean;
+  /** Per member a closed charge covered for this family, whether the preview read their subscription as settled. */
+  settledUnderClosedCharges: (familyGroupId: string) => ReadonlyMap<string, boolean> | undefined;
 }) {
   // The holder's effective membership type: the season's assignment, else
   // their role's default type — the main loop's own fallback.
@@ -258,11 +261,26 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
     return { holds: true, basisUnresolvable: basis == null };
   };
 
-  // The difference invoices the preview let past, and so warned the officer
-  // about (CLOSED_FAMILY_REBILL_BESIDE_INVOICE), as that warning names them.
+  // The difference invoices the preview let past, as its warning about an entry
+  // billed beside one names them (CLOSED_FAMILY_REBILL_BESIDE_INVOICE).
   const warnedInvoices = new Set<string>();
   const warnedInvoiceKey = ({ familyGroupId, memberId, member }: FamilyInvoiceHolder) =>
     JSON.stringify([familyGroupId, memberId, member.subscriptions[0]?.xeroInvoiceNumber ?? member.subscriptions[0]?.xeroInvoiceId]);
+
+  // Whether a charge closed as already paid still bills its family (#4110), and
+  // whose invoice may be its difference invoice, both turn on who it covered is
+  // settled. The preview worked that out from these answers, so a changed one
+  // means asking it again rather than deciding it a second time here.
+  const isClosedCoverUnchanged = async (familyGroupId: string): Promise<boolean> => {
+    const cover = resolve.settledUnderClosedCharges(familyGroupId);
+    if (!cover) return true;
+    const rows = await db.memberSubscription.findMany({
+      where: { seasonYear, memberId: { in: [...cover.keys()] } },
+      select: { memberId: true, status: true },
+    });
+    const settledNow = new Map(rows.map((row) => [row.memberId, isSubscriptionSettled(row.status)]));
+    return [...cover].every(([memberId, settled]) => settledNow.get(memberId) === settled);
+  };
 
   return {
     /** The preview's question, asked of every holder in the season. */
@@ -272,21 +290,23 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
       return verdict;
     },
     /**
-     * ALP-1303: whether the preview would still bill this family, on `db` as it
-     * stands now. A Xero check links an invoice, and an officer marks a family,
-     * without the season key, so either can commit after the confirm rebuilt its
-     * preview. A difference invoice the preview never warned about counts as a
-     * change too. These are plain reads that lock nothing: what commits after
-     * them is not seen.
+     * ALP-1303: whether nothing has come to hold this family back since the
+     * preview, on `db` as it stands now. A Xero check links an invoice, and an
+     * officer marks a family or a payment, without the season key, so any of
+     * them can commit after the confirm rebuilt its preview. A difference
+     * invoice this entry (`familyAxisKey`) should have warned about, and did
+     * not, counts too. These are plain reads that lock nothing: what commits
+     * after them is not seen.
      */
-    async isFamilyStillClear(familyGroupId: string, ownChargeIds: readonly string[]): Promise<boolean> {
+    async isFamilyStillClear(familyGroupId: string, familyAxisKey: string, ownChargeIds: readonly string[]): Promise<boolean> {
       if ((await findActiveFamilyInvoiceMarkers(db, { seasonYear, familyGroupId })).length > 0) return false;
+      if (!(await isClosedCoverUnchanged(familyGroupId))) return false;
       const holders = await findFamilyInvoiceHolders(db, { seasonYear, familyGroupId });
       await resolve.loadRoleDefaultTypes(holders.map((row) => row.member));
       for (const holder of holders) {
         const verdict = await judge(holder, ownChargeIds);
         if (verdict.holds) return false;
-        if (verdict.differenceInvoiceFor && !warnedInvoices.has(warnedInvoiceKey(holder))) return false;
+        if (verdict.differenceInvoiceFor === familyAxisKey && !warnedInvoices.has(warnedInvoiceKey(holder))) return false;
       }
       return true;
     },

@@ -618,6 +618,9 @@ export async function buildSubscriptionBillingPreview(input: {
   const partlyReversedClosedFamilies = new Map<string, { chargeId: string; reversedMemberNames: string[] }>();
   const decisionReasonByFamilyKey = new Map<string, Map<string, ClosedFamilyDecisionReason>>();
   const settledCoveredByFamilyKey = new Map<string, Set<string>>();
+  // Per family, every member the loop below judged and whether they were
+  // settled, so the confirm can see that one has changed since (ALP-1303).
+  const settledUnderClosedCharges = new Map<string, Map<string, boolean>>();
   // #4110 review round 5: per closed family/type, the members whose own bare
   // Xero invoice may be Finance's difference invoice (decision 4, choice 2) —
   // exempt at a close, or reversed under an OLDER charge and not paid at the
@@ -675,8 +678,11 @@ export async function buildSubscriptionBillingPreview(input: {
     const reversedAtNewest = new Set(reversed.map((row) => row.subscription.memberId));
     const decisions = new Map<string, ClosedFamilyDecisionReason>();
     const settled = new Set<string>();
+    const closedCover = settledUnderClosedCharges.get(newest.familyGroupId!) ?? new Map<string, boolean>();
+    settledUnderClosedCharges.set(newest.familyGroupId!, closedCover);
     for (const row of familyRows) {
       const memberId = row.subscription.memberId;
+      closedCover.set(memberId, isSubscriptionSettled(row.subscription.status));
       if (isSubscriptionSettled(row.subscription.status)) {
         settled.add(memberId);
       } else if (!decisions.has(memberId)) {
@@ -833,6 +839,7 @@ export async function buildSubscriptionBillingPreview(input: {
     liabilityTier: async (member, behavior) => (await resolveBillingLiability(member, behavior)).ageTier,
     feeFor: getMemoizedFee,
     isDifferenceInvoiceHolder: (familyKey, memberId) => differenceInvoiceHoldersByFamilyKey.get(familyKey)?.has(memberId) ?? false,
+    settledUnderClosedCharges: (familyGroupId) => settledUnderClosedCharges.get(familyGroupId),
   });
   input.onFamilyHoldRule?.(familyHoldRule);
   for (const row of familyInvoiceBlockers) {
@@ -2068,7 +2075,7 @@ export async function confirmSubscriptionBillingPreview(input: {
       // else in the family may have gained an invoice since the preview was
       // rebuilt, so its rule is asked again. It narrows that window; it locks
       // nothing, so a link that commits after this read is still not seen.
-      if (entry.familyGroupId && !(await familyHolds.rule?.isFamilyStillClear(entry.familyGroupId, chargeIds))) {
+      if (entry.familyGroupId && !(await familyHolds.rule?.isFamilyStillClear(entry.familyGroupId, entry.key, chargeIds))) {
         throw previewChangedError();
       }
       // #2147: fold each covered subscription's voidGeneration into the charge

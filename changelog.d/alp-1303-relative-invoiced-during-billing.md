@@ -7,6 +7,9 @@
   before writing its charge. If anyone in it now has an invoice that covers the
   family, or an officer has just marked the family as already invoiced, nobody
   is billed and the page asks for a fresh preview, which leaves that family
-  out. An invoice or mark saved after that last look, but before the run
-  finishes, is still not seen, the same as one saved just after the run.
+  out. Where the family's earlier charge was closed as already paid, a payment
+  just recorded or reversed for a member it covered also asks for a fresh
+  preview, which bills the family, leaves it out or warns you, as it always
+  has. An invoice, mark or payment saved after that last look, but before the
+  run finishes, is still not seen, the same as one saved just after the run.
   Nothing to do after upgrading.
