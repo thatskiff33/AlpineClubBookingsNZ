@@ -1496,13 +1496,12 @@ export async function retryXeroSyncOperation(
       operation.localModel &&
       operation.localId
     ) {
-      // #4256: claim the row first, so a resolve or a second retry landing
-      // after the read makes this one write nothing and call Xero for nothing.
       return runWithClaimedOriginal(
         operation.id,
         async (claim) => {
           const repair = partialInvoiceRepair;
-          // ALP-1119: a retry's own row holds no queued request; what the invoice pays for is on the row that was queued.
+          const unfinishedBookingId = readString(asRecord(operation.responsePayload)?.unfinishedBookingId);
+          if (unfinishedBookingId) await xero.createXeroInvoiceForBooking(unfinishedBookingId, { syncOperation: claim, createdByMemberId, resumeBeforePaymentRepair: repair.invoiceId });
           const queued = await findSupplementaryRetrySource(operation);
           const receiptRow = queued ? { ...operation, requestPayload: queued.row.requestPayload } : operation;
           const close = (paymentOutcome: Record<string, unknown>, message: string, lostMessage = PARTIAL_REPAIR_CLAIM_LOST_MESSAGE) =>

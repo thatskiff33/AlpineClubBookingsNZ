@@ -8,7 +8,7 @@ vi.mock("@/lib/schedule-after-response", async () => (await import("./support/af
 describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment recovery after linking the invoice", { timeout: 90_000 }, () => {
   const harness = unansweredCreatesHarness("race-1300", process.env.CONCURRENCY_RACE_DATABASE_URL ?? "");
 
-  it("Retry repairs the refused card payment and failed allocation once each", async () => {
+  async function doubleFailure() {
     const { prisma, BOOKING, MEMBER, PAYMENT, fake } = harness;
     await harness.bookingOfTwoNights(BOOKING, 20_000, { status: "PAID" });
     await prisma.payment.create({ data: { id: PAYMENT, bookingId: BOOKING, amountCents: 15_997, creditAppliedCents: 4_003, source: "STRIPE", status: "SUCCEEDED", stripePaymentIntentId: "race-1300-intent" } });
@@ -25,12 +25,38 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
     const row = () => prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: queueOperationId! } });
     await harness.runWorkers();
     expect(payment).toHaveBeenCalledBefore(allocation);
-    const first = await row();
+    return { row, payment, allocation, first: await row() };
+  }
+
+  it("Retry repairs the refused card payment and failed allocation once each", async () => {
+    const { row, first } = await doubleFailure();
     await harness.retry(first.id);
     expect(await row()).toMatchObject({ status: "SUCCEEDED" });
     expect(harness.invoiceCents()).toEqual([20_000]);
     expect(harness.allocationCents()).toEqual([4_003]);
     expect(harness.paymentCents()).toEqual([15_997]);
-    expect(first).toMatchObject({ status: "PARTIAL", xeroObjectId: fake.snapshot().invoices[0]!.invoiceID, responsePayload: { paymentError: expect.anything() } });
+    expect(first).toMatchObject({ status: "PARTIAL", xeroObjectId: harness.fake.snapshot().invoices[0]!.invoiceID, responsePayload: { paymentError: expect.anything() } });
+  });
+
+  it("a second payment refusal after credit succeeds still offers Retry, without allocating twice", async () => {
+    const { row, first, payment } = await doubleFailure();
+    payment.mockImplementationOnce(() => { throw new XeroValidationError("Still refused"); });
+    await harness.retry(first.id);
+    expect(await row()).toMatchObject({ status: "PARTIAL", responsePayload: { paymentError: expect.anything() } });
+    expect(harness.allocationCents()).toEqual([4_003]);
+    expect(harness.paymentCents()).toEqual([]);
+    await harness.retry(first.id);
+    expect(await row()).toMatchObject({ status: "SUCCEEDED" });
+    expect(harness.allocationCents()).toEqual([4_003]);
+    expect(harness.paymentCents()).toEqual([15_997]);
+  });
+
+  it("Retry cannot create a replacement or pay when the booking lost its link", async () => {
+    const { row, first, payment } = await doubleFailure();
+    await harness.prisma.payment.update({ where: { id: harness.PAYMENT }, data: { xeroInvoiceId: null } });
+    await harness.retry(first.id);
+    expect(await row()).toMatchObject({ status: "PARTIAL" });
+    expect(harness.invoiceCents()).toEqual([20_000]);
+    expect(payment).toHaveBeenCalledTimes(1);
   });
 });
