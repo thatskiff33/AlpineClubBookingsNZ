@@ -2,7 +2,7 @@
  * Creates the Xero credit note for one approved manual grant and stamps that
  * credit row (#4431). The outbox calls this. Approval only queues the row.
  */
-import { CreditType } from "@prisma/client";
+import { CreditType, type Prisma } from "@prisma/client";
 import { CreditNote } from "xero-node";
 import { ADMIN_GRANT_CREDIT_NOTE_ROLE } from "@/lib/admin-grant-credit-note";
 import { buildAdminGrantCreditNotePayload, type AdminGrantCreditNotePayload } from "@/lib/admin-grant-credit-note-payload";
@@ -23,12 +23,13 @@ import { completeXeroSyncOperation, failXeroSyncOperation, upsertXeroObjectLink 
  * not overwrite. The same id is success, so a replay after a crash between
  * the stamp and the link finishes the link.
  */
-async function stampAdminGrantCreditNote(
+export async function stampAdminGrantCreditNote(
   creditId: string,
   amountCents: number,
   noteId: string,
+  db: Pick<Prisma.TransactionClient, "memberCredit"> = prisma,
 ): Promise<void> {
-  const stamped = await prisma.memberCredit.updateMany({
+  const stamped = await db.memberCredit.updateMany({
     where: {
       id: creditId,
       type: CreditType.ADMIN_ADJUSTMENT,
@@ -38,7 +39,7 @@ async function stampAdminGrantCreditNote(
     data: { xeroCreditNoteId: noteId },
   });
   if (stamped.count === 1) return;
-  const row = await prisma.memberCredit.findUnique({
+  const row = await db.memberCredit.findUnique({
     where: { id: creditId },
     select: { type: true, amountCents: true, xeroCreditNoteId: true },
   });
@@ -97,6 +98,7 @@ export async function createAdminGrantCreditNote(input: {
         amountCents: true,
         type: true,
         description: true,
+        xeroCreditNoteId: true,
       },
     });
     if (
@@ -126,9 +128,11 @@ export async function createAdminGrantCreditNote(input: {
       },
       select: { xeroObjectId: true, xeroObjectNumber: true },
     });
-    if (existing?.xeroObjectId) {
-      await stampAdminGrantCreditNote(credit.id, payload.amountCents, existing.xeroObjectId);
-      await finishGrantNote(syncOperation, credit.id, existing.xeroObjectId, existing.xeroObjectNumber);
+    // ALP-1198: a credit that already names its note, whose link was never written, gets no second one.
+    const madeNoteId = existing?.xeroObjectId ?? credit.xeroCreditNoteId;
+    if (madeNoteId) {
+      await stampAdminGrantCreditNote(credit.id, payload.amountCents, madeNoteId);
+      await finishGrantNote(syncOperation, credit.id, madeNoteId, existing?.xeroObjectNumber ?? null);
       return;
     }
 

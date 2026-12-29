@@ -114,11 +114,14 @@ export const XERO_OPERATIONS_CONNECTION_SHAPE = connectionShapeFor<{
       staleRunning: boolean;
       resolveAsksCreditNoteNumber: boolean;
       resolveCreditNoteAmountCents: number | null;
+      resolveCreditNoteBacksCredit: boolean;
       resolveRefusal: string | null;
       resolveReversalInvoiceAmountCents: number | null;
       replaceReversalInvoiceAmountCents: number | null;
       reversalSaidNoneMade: boolean;
       reversalReplacedByInvoiceNumber: string | null;
+      resolveInvoiceAsk: "booking" | "extra" | null;
+      resolveInvoiceAmountCents: number | null;
     }
   >;
   total: number;
@@ -154,11 +157,14 @@ export const XERO_OPERATIONS_CONNECTION_SHAPE = connectionShapeFor<{
     staleRunning: true,
     resolveAsksCreditNoteNumber: true,
     resolveCreditNoteAmountCents: true,
+    resolveCreditNoteBacksCredit: true,
     resolveRefusal: true,
     resolveReversalInvoiceAmountCents: true,
     replaceReversalInvoiceAmountCents: true,
     reversalSaidNoneMade: true,
     reversalReplacedByInvoiceNumber: true,
+    resolveInvoiceAsk: true,
+    resolveInvoiceAmountCents: true,
   },
   total: true,
   hiddenFailedCount: true,

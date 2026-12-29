@@ -46,3 +46,22 @@ export function VoidedReversalNotice({ operation, children }: {
     </div>
   )
 }
+
+/**
+ * ALP-1198 (`INV-INT-028`): under a member credit's note resolved before the
+ * app asked for its number, which it still waits for. Nothing under any other
+ * row; `children` is the button, as above.
+ */
+export function ResolvedCreditNoteQuestion({ operation, children }: {
+  operation: Pick<XeroOperation, "resolveCreditNoteBacksCredit">
+  children: ReactNode
+}) {
+  if (!operation.resolveCreditNoteBacksCredit) return null
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <ToneChip tone="warning" icon={AlertTriangle}>Needs an answer</ToneChip>
+      <p className="text-xs text-muted-foreground">The app does not know this credit note&apos;s number, so it cannot use that note when the credit is spent.</p>
+      {children}
+    </div>
+  )
+}

@@ -184,6 +184,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       expect(resolveCreditNotePrompt(await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: rowId } }))).toMatchObject({
         resolveAsksCreditNoteNumber: true,
         resolveCreditNoteAmountCents: 20_000,
+        resolveCreditNoteBacksCredit: false,
       });
       return { h2, rowId, followUpId: outcome!.followUpTaskId! };
     }

@@ -2,11 +2,14 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { XeroClient } from "xero-node";
 
 import { createLeftNothingInXero, markXeroErrorAfterUnansweredTry, responseProvesXeroRefusedCreate, xeroConnectionNeverOpened } from "@/lib/xero-json";
-import { installXeroRequestTimeLimit, withXeroRequestTimeLimit } from "@/lib/xero-request-time-limit";
+import { withXeroRetry } from "@/lib/xero-api-client";
+import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { installXeroRequestTimeLimit, withXeroRequestTimeLimit, XeroRequestTimedOutError, XERO_REQUEST_TIME_LIMIT_MS } from "@/lib/xero-request-time-limit";
+import { namedXeroErrorCode } from "@/lib/xero-sync-error-text";
 import { XERO_CREATE_TIME_LIMIT_MS, XERO_KEY_REPLAY_MINUTES } from "@/lib/xero-supplementary-invoice-attempts";
 
 /**
@@ -110,6 +113,66 @@ describe("withXeroRequestTimeLimit, on the wire (ALP-1154)", () => {
     expect(xeroConnectionNeverOpened(thrown)).toBe(nothingSent);
     expect(xeroConnectionNeverOpened({ response: { statusCode: 503, body } })).toBe(false);
     expect(xeroConnectionNeverOpened(markXeroErrorAfterUnansweredTry({ response: { statusCode: 0, body } }))).toBe(false);
+  });
+
+  describe("every accounting call, through its wrapper (ALP-1198)", () => {
+    const realSetTimeout = globalThis.setTimeout;
+    /** The wrapper's own limit, shortened for the test; any other timer is left alone. */
+    const shortenTheLimit = () =>
+      vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) =>
+        realSetTimeout(run, ms === XERO_REQUEST_TIME_LIMIT_MS ? LIMIT_MS : ms)) as typeof setTimeout);
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    it.each([
+      ["read", (xero: XeroClient) => xero.accountingApi.getInvoices("tenant"), undefined],
+      ["write", (xero: XeroClient) => create(xero, "one"), XERO_WRITE_UNANSWERED_ERROR_CODE],
+    ])("MUTATION: a %s Xero never answers is ended on the wire, is not sent again, and only a write may have reached Xero", async (_which, send, code) => {
+      answer = () => undefined;
+      const xero = await client();
+      shortenTheLimit();
+      const failed = await withXeroRetry(() => send(xero)).catch((error: unknown) => error);
+      expect(failed).toBeInstanceOf(XeroRequestTimedOutError);
+      expect((failed as XeroRequestTimedOutError).code).toBe(code);
+      expect((failed as Error).message.includes("Xero may have received it")).toBe(code !== undefined);
+      expect(responseProvesXeroRefusedCreate(failed)).toBe(false);
+      await closed;
+      expect(heard).toHaveLength(1);
+    });
+
+    it("MUTATION: a write still counts as unanswered when a read came after it under the same limit", async () => {
+      answer = (request, response) => {
+        if (request.method === "GET") return;
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end('{"Invoices":[]}');
+      };
+      const xero = await client();
+      const failed = await withXeroRequestTimeLimit(LIMIT_MS, async () => { await create(xero, "one"); await xero.accountingApi.getInvoices("tenant"); }).catch((error: unknown) => error);
+      expect((failed as XeroRequestTimedOutError).code).toBe(XERO_WRITE_UNANSWERED_ERROR_CODE);
+    });
+
+    // The other limit is far past this test's own time, so only the first to pass can end it.
+    it.each([["the caller's shorter limit", 60_000, LIMIT_MS], ["the one around it", LIMIT_MS, 60_000]])("MUTATION: with one limit inside another the first to pass ends the request, and names itself: %s", async (_which, outerMs, innerMs) => {
+      answer = () => undefined;
+      const xero = await client();
+      const failed = await withXeroRequestTimeLimit(outerMs, () => withXeroRequestTimeLimit(innerMs, () => create(xero, "one"))).catch((error: unknown) => error);
+      expect((failed as Error).message).toContain(`within ${LIMIT_MS / 1000} seconds`);
+      expect((failed as XeroRequestTimedOutError).code).toBe(XERO_WRITE_UNANSWERED_ERROR_CODE);
+      await closed;
+    });
+
+    it("MUTATION: a request never sent, its limit already passed, is not one Xero may have", async () => {
+      answer = () => undefined;
+      const xero = await client();
+      const failed = await withXeroRequestTimeLimit(LIMIT_MS, async () => { await new Promise((resolve) => { realSetTimeout(resolve, LIMIT_MS * 2); }); await create(xero, "late"); }).catch((error: unknown) => error);
+      expect(failed).toBeInstanceOf(XeroRequestTimedOutError);
+      expect((failed as XeroRequestTimedOutError).code).toBeUndefined();
+      expect(heard).toEqual([]);
+    });
+
+    it("MUTATION: the failed operation keeps the write's code, and a read's has none", () => {
+      expect(namedXeroErrorCode(new XeroRequestTimedOutError(LIMIT_MS, true))).toBe(XERO_WRITE_UNANSWERED_ERROR_CODE);
+      expect(namedXeroErrorCode(new XeroRequestTimedOutError(LIMIT_MS, false))).toBeNull();
+    });
   });
 
   it("MUTATION: a create that starts at the last moment it may ends before Xero forgets its key, with a clock allowance", () => {

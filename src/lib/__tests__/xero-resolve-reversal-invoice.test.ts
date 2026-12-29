@@ -53,9 +53,11 @@ vi.mock("@/lib/prisma", () => {
         links().filter((link) => link.role === where.role && (typeof where.localId === "string" ? link.localId === where.localId : (where.localId?.in.includes(link.localId) ?? true))),
       findFirst: async ({ where }: { where: { xeroObjectId?: string; role?: string } }) => links().find((link) => (!where.xeroObjectId || link.xeroObjectId === where.xeroObjectId) && (!where.role || link.role === where.role)) ?? null,
     },
+    booking: { findFirst: async () => ({ id: "clxbbbbb2222" }) },
     payment: { findFirst: usedBy("payment"), findUniqueOrThrow: async () => ({ id: "pay-1", bookingId: "booking-1", refundedAmountCents: 5_000 }) },
     paymentTransaction: { findFirst: usedBy("transaction") },
     memberSubscription: { findFirst: usedBy("subscription") },
+    membershipSubscriptionCharge: { findFirst: async () => null },
   };
   return {
     prisma: {
@@ -131,7 +133,7 @@ beforeEach(() => {
     lastErrorCode: "VALIDATION", lastErrorMessage: "Xero refused it", xeroObjectType: null, xeroObjectId: null, xeroObjectNumber: null, xeroObjectUrl: null,
   };
   Object.assign(world, { links: [], usedBy: null, beforeClaim: undefined, loseClaim: false, retrying: false, precheck: null, askedAgainCents: 0, busy: undefined });
-  world.target = { ownerXeroContactId: "contact-owner", xeroInvoiceId: null };
+  world.target = { bookingId: "booking-1", ownerXeroContactId: "contact-owner", xeroInvoiceId: null };
   world.invoices.mockReset().mockResolvedValue({ body: { invoices: [MADE] } });
   world.invoice.mockReset();
   world.organisation.mockReset().mockResolvedValue({ baseCurrency: "USD", readFailure: null });
@@ -242,19 +244,28 @@ describe("the officer's invoice, read from Xero (ALP-1102)", () => {
   });
 
   it("refuses the booking's own invoice, and takes the contact of that invoice too", async () => {
-    world.target = { ownerXeroContactId: null, xeroInvoiceId: "inv-hand" };
+    world.target = { bookingId: "booking-1", ownerXeroContactId: null, xeroInvoiceId: "inv-hand" };
     world.invoice.mockResolvedValue({ body: { invoices: [{ contact: { contactID: "contact-owner" } }] } });
     expect(await number()).toEqual(refusal(/is the booking's own invoice/));
-    world.target = { ownerXeroContactId: null, xeroInvoiceId: "inv-booking" };
+    world.target = { bookingId: "booking-1", ownerXeroContactId: null, xeroInvoiceId: "inv-booking" };
+    expect(await number()).toMatchObject({ metadata: { reversalInvoiceId: "inv-hand" } });
+  });
+
+  it("ALP-1198: refuses one whose reference names another booking, and takes this booking's", async () => {
+    world.target = { bookingId: "clxaaaaa1111", ownerXeroContactId: "contact-owner", xeroInvoiceId: null };
+    world.invoices.mockResolvedValue({ body: { invoices: [{ ...MADE, reference: "Failed card refund back in Stripe, booking clxbbbbb, closed 2026-07-01" }] } });
+    expect(await number()).toEqual(refusal(/is for another booking.*does not reverse this refund/));
+    untouched();
+    world.invoices.mockResolvedValue({ body: { invoices: [{ ...MADE, reference: "Failed card refund back in Stripe, booking clxaaaaa, closed 2026-07-01" }] } });
     expect(await number()).toMatchObject({ metadata: { reversalInvoiceId: "inv-hand" } });
   });
 
   it("refuses it with no contact to check against, no payment, a number Xero cannot search, or no answer from Xero", async () => {
-    world.target = { ownerXeroContactId: null, xeroInvoiceId: null };
+    world.target = { bookingId: "booking-1", ownerXeroContactId: null, xeroInvoiceId: null };
     expect(await number()).toEqual(refusal(/cannot be checked/));
     world.target = null;
     expect(await number()).toEqual(refusal(/no longer exists/));
-    world.target = { ownerXeroContactId: "contact-owner", xeroInvoiceId: null };
+    world.target = { bookingId: "booking-1", ownerXeroContactId: "contact-owner", xeroInvoiceId: null };
     expect(await number(" INV-7")).toEqual(refusal(RESOLVE_REVERSAL_NUMBER_EDGE_SPACE_MESSAGE, 400));
     world.invoices.mockRejectedValue(new Error("socket hang up"));
     expect(await number()).toEqual(refusal(/could not reach Xero to check that invoice/));
@@ -265,7 +276,7 @@ describe("the officer's invoice, read from Xero (ALP-1102)", () => {
 describe("the currency of the officer's invoice (ALP-1123)", () => {
   const madeIn = (currencyCode: unknown, over: object = {}) => world.invoices.mockResolvedValue({ body: { invoices: [{ ...MADE, currencyCode, ...over }] } });
   const bookingIn = (currencyCode: unknown) => {
-    world.target = { ownerXeroContactId: "contact-owner", xeroInvoiceId: "inv-booking" };
+    world.target = { bookingId: "booking-1", ownerXeroContactId: "contact-owner", xeroInvoiceId: "inv-booking" };
     world.invoice.mockResolvedValue({ body: { invoices: [{ contact: { contactID: "contact-owner" }, currencyCode }] } });
   };
   const organisationIn = (baseCurrency: string | null, readFailure: object | null = null) => world.organisation.mockResolvedValue({ baseCurrency, readFailure });
@@ -302,7 +313,7 @@ describe("the currency of the officer's invoice (ALP-1123)", () => {
   });
 
   it("does not take the organisation's currency for a booking invoice Xero did not return", async () => {
-    world.target = { ownerXeroContactId: "contact-owner", xeroInvoiceId: "inv-booking" };
+    world.target = { bookingId: "booking-1", ownerXeroContactId: "contact-owner", xeroInvoiceId: "inv-booking" };
     world.invoice.mockResolvedValue({ body: { invoices: [] } });
     madeIn("NZD");
     expect(await number()).toMatchObject(recorded);

@@ -4,6 +4,7 @@ import {
   formatBookingXeroRepairHumanSummary,
   runBookingXeroRepair,
 } from "@/lib/xero-booking-repair";
+import { buildRetryAction } from "@/lib/xero-booking-repair-findings";
 import { applyActionsForPass } from "@/lib/xero-booking-repair-passes";
 import { LATE_CAPTURE_REPAIR_OWED_TO_ANOTHER_REFUND_MESSAGE } from "@/lib/late-capture-repair-result-message";
 import { applyKeptChangeCaptureRecordAction } from "@/lib/xero-booking-repair-additional-capture";
@@ -899,6 +900,21 @@ function createDependencies(state: {
 
 /** How the finding for a clearing note that cash retired begins: one test pins that it is there once, another that it is absent. */
 const RETIRED_CLEARING_NOTE_FINDING = "Cash was recorded on this cancelled booking's invoice";
+
+describe("the retry a repair offers for a create Xero never answered (ALP-1198, `INV-INT-058`)", () => {
+  const offered = (over: Record<string, unknown>) =>
+    buildRetryAction("booking_1", { kind: "retryable", operation: makeOperation({ status: "FAILED", manuallyResolvedAt: null, ...over }), retryMeta: { supported: true } } as unknown as Parameters<typeof buildRetryAction>[1]);
+
+  it("MUTATION: is offered but never auto-applied, and says to look in Xero first; one Xero refused, or an update, still is", () => {
+    const create = { entityType: "INVOICE", operationType: "CREATE" };
+    expect(offered({ ...create, lastErrorCode: "XERO_WRITE_UNANSWERED" })).toMatchObject({ safeToAutoApply: false, description: expect.stringContaining("check Xero first") });
+    // The document is there; a payment or an allocation after it went unanswered.
+    expect(offered({ ...create, status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED" })).toMatchObject({ safeToAutoApply: false, description: expect.stringContaining("check Xero first") });
+    expect(offered({ ...create, status: "PARTIAL", lastErrorCode: "400" })).toMatchObject({ safeToAutoApply: true });
+    expect(offered({ ...create, lastErrorCode: "400" })).toMatchObject({ safeToAutoApply: true, description: expect.not.stringContaining("check Xero first") });
+    expect(offered({ ...create, operationType: "UPDATE", lastErrorCode: "XERO_WRITE_UNANSWERED" })).toMatchObject({ safeToAutoApply: true, description: expect.not.stringContaining("check Xero first") });
+  });
+});
 
 describe("runBookingXeroRepair", () => {
   beforeEach(() => {
@@ -2537,6 +2553,18 @@ describe("runBookingXeroRepair", () => {
     expect(
       retiredBooking.findings.filter((f) => f.summary.startsWith(RETIRED_CLEARING_NOTE_FINDING)),
     ).toHaveLength(1);
+
+    // ALP-1198 (`INV-INT-058`): a copy closed because its note may be, or is, in Xero already retired nothing.
+    for (const skipped of ["earlier-send-unanswered", "resolved-in-xero"]) {
+      const heldCopy = await runBookingXeroRepair(CLUB_FORMAT_TEST, {
+        dependencies: createDependencies({
+          bookings: [cancelledPaidLate()],
+          operations: [clearingOp({ id: "op_copy", status: "CANCELLED", responsePayload: { skipped } })],
+        }),
+        scope: { all: true },
+      });
+      expect(heldCopy.passes[0].bookings[0].findings.filter((f) => f.summary.startsWith(RETIRED_CLEARING_NOTE_FINDING))).toEqual([]);
+    }
 
     const shortfall = await runBookingXeroRepair(CLUB_FORMAT_TEST, {
       dependencies: createDependencies({

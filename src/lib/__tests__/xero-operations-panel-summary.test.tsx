@@ -45,8 +45,11 @@ function makeOperation(overrides: Partial<XeroOperation> = {}): XeroOperation {
     staleRunning: false,
     resolveAsksCreditNoteNumber: false,
     resolveCreditNoteAmountCents: null,
+    resolveCreditNoteBacksCredit: false,
     resolveRefusal: null,
     resolveReversalInvoiceAmountCents: null,
+    resolveInvoiceAsk: null,
+    resolveInvoiceAmountCents: null,
     replaceReversalInvoiceAmountCents: null,
     reversalReplacedByInvoiceNumber: null,
     reversalSaidNoneMade: false,
@@ -114,6 +117,18 @@ describe("OperationItem summary + raw toggle", () => {
 
     renderItem(makeOperation(resolved));
     expect(screen.queryByRole("button", { name: /Say if it was made|Record its invoice/ })).toBeNull();
+  });
+  // ALP-1198 (`INV-INT-028`): the credit still waits for its note's number.
+  it("a member credit's note resolved without its number asks for it, and only for that row", () => {
+    const resolved = { status: "FAILED", entityType: "CREDIT_NOTE", manuallyResolvedAt: "2026-06-30T00:00:00.000Z" } as const;
+    const onResolve = vi.fn();
+    const asked = renderItem(makeOperation({ ...resolved, resolveCreditNoteBacksCredit: true }), { onResolve });
+    expect(screen.getByText("Needs an answer")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Give its credit note number" }));
+    expect(onResolve).toHaveBeenCalledTimes(1);
+    asked.unmount();
+    renderItem(makeOperation(resolved));
+    expect(screen.queryByRole("button", { name: "Give its credit note number" })).toBeNull();
   });
   it("a view-only officer cannot answer a resolved reversal's question", () => {
     renderItem(makeOperation({ status: "FAILED", manuallyResolvedAt: "2026-06-30T00:00:00.000Z", resolveReversalInvoiceAmountCents: 3_000 }), { canEdit: false });

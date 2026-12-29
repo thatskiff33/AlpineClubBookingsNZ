@@ -255,8 +255,8 @@ export const RESOLVE_NOTE_RETRY_RAN_MESSAGE =
 /** What a second officer is told when the job was resolved first by someone else (review: concurrency F6). */
 export function alreadyResolvedWithNoteMessage(recordedNumber: string | null): string {
   return recordedNumber
-    ? `This refund credit note was already resolved, recording credit note ${recordedNumber}. Check Xero: if that is not the note for this refund, ask the treasurer.`
-    : "This refund credit note was already resolved, with no credit note number recorded. Check Xero and ask the treasurer before making any other note for it.";
+    ? `This credit note was already resolved, recording credit note ${recordedNumber}. Check Xero: if that is not the right note, ask the treasurer.`
+    : "This credit note was already resolved, with no credit note number recorded. Check Xero and ask the treasurer before making any other note for it.";
 }
 
 /**

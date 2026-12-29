@@ -49,6 +49,8 @@ const mocks = vi.hoisted(() => ({
   getInvoice: vi.fn(),
   createCreditNotes: vi.fn(),
   createCreditNoteAllocation: vi.fn(),
+  getCreditNotes: vi.fn(),
+  getCreditNote: vi.fn(),
   getAuthenticatedXeroClient: vi.fn(),
   requireContained: vi.fn(),
   completeXeroSyncOperation: vi.fn(),
@@ -185,6 +187,8 @@ beforeEach(() => {
     body: { creditNotes: [{ creditNoteID: "note-1", creditNoteNumber: "CN-0042" }] },
   });
   mocks.createCreditNoteAllocation.mockResolvedValue({ body: {} });
+  mocks.getCreditNotes.mockResolvedValue({ body: { creditNotes: [] } });
+  mocks.getCreditNote.mockResolvedValue({ body: { creditNotes: [{ allocations: [] }] } });
   mocks.getAuthenticatedXeroClient.mockResolvedValue({
     tenantId: "tenant-1",
     xero: {
@@ -192,6 +196,8 @@ beforeEach(() => {
         getInvoice: mocks.getInvoice,
         createCreditNotes: mocks.createCreditNotes,
         createCreditNoteAllocation: mocks.createCreditNoteAllocation,
+        getCreditNotes: mocks.getCreditNotes,
+        getCreditNote: mocks.getCreditNote,
       },
     },
   });
@@ -343,6 +349,40 @@ describe("createAgeUpCredit: credit note on the season invoice (#5190 PR 3)", ()
     expect(store.adjustment).toMatchObject({ status: "CREDITED_ON_INVOICE", xeroCreditNoteId: "note-earlier" });
     // A lot beside the note would credit the member twice.
     expect(mocks.postAgeUpCreditLot).not.toHaveBeenCalled();
+  });
+
+  // ALP-1198: a reserved credit may already have a note in Xero the app never heard about.
+  const inXero = (over: Record<string, unknown> = {}) => ({ creditNoteID: "note-unheard", creditNoteNumber: "CN-0009", status: "AUTHORISED", total: 45, contact: { contactID: "contact-1" }, ...over });
+  const reserved = () => Object.assign(store.adjustment!, { creditInvoiceId: "inv-season", creditInvoiceAmountCents: CREDIT_CENTS });
+
+  it("asks Xero for nothing before the first send", async () => {
+    await run();
+    expect(mocks.getCreditNotes).not.toHaveBeenCalled();
+    expect(mocks.getCreditNote).not.toHaveBeenCalled();
+  });
+
+  it("takes up the note Xero made and never answered for", async () => {
+    reserved();
+    mocks.getCreditNotes.mockResolvedValue({ body: { creditNotes: [inXero({ creditNoteID: "note-gone", status: "VOIDED" }), inXero()] } });
+    await run();
+    expect(mocks.getCreditNotes.mock.calls[0]![2]).toBe(`Reference=="MEMSUB-AGEUP-${ADJUSTMENT_ID.slice(-8)}"`);
+    expect(mocks.createCreditNotes).not.toHaveBeenCalled();
+    expect(mocks.createCreditNoteAllocation.mock.calls.map((call) => call[1])).toEqual(["note-unheard"]);
+    expect(mocks.upsertXeroObjectLink).toHaveBeenCalledWith(expect.objectContaining({ xeroObjectId: "note-unheard", xeroObjectNumber: "CN-0009" }));
+    expect(store.adjustment).toMatchObject({ status: "CREDITED_ON_INVOICE", xeroCreditNoteId: "note-unheard" });
+  });
+
+  it.each([
+    ["another amount", [inXero({ total: 44.99 })]],
+    ["another contact", [inXero({ contact: { contactID: "contact-2" } })]],
+    ["two of them", [inXero(), inXero({ creditNoteID: "note-second" })]],
+  ])("sends nothing when the note under its reference is not its own: %s", async (_what, creditNotes) => {
+    reserved();
+    mocks.getCreditNotes.mockResolvedValue({ body: { creditNotes } });
+    await expect(run()).rejects.toThrow(/nothing was sent/);
+    expect(mocks.createCreditNotes).not.toHaveBeenCalled();
+    expect(mocks.createCreditNoteAllocation).not.toHaveBeenCalled();
+    expect(store.adjustment!.status).toBe("PENDING");
   });
 
   it.each([

@@ -24,7 +24,8 @@
  *     and any remainder becomes a credit lot in the same write
  *     (`settleAgeUpCreditOnInvoice`). A retry of a reserved credit sends the
  *     reserved part to the reserved invoice, whatever it owes by then: Xero
- *     may hold a note this app never recorded. A balance Xero did not send is
+ *     may hold a note this app never recorded, so the retry looks there for the
+ *     note, and for its allocation, before it sends either (ALP-1198). A balance Xero did not send is
  *     an error, never read as nothing owed; and an invoice Xero holds voided,
  *     deleted or not yet approved owes nothing without having been paid, so
  *     the credit goes on waiting (step 1).
@@ -61,6 +62,7 @@ import { ageUpCreditIdempotencyKey } from "@/lib/subscription-age-up-billing";
 import {
   allocateSubscriptionCreditNote,
   buildSubscriptionCreditNote,
+  findSubscriptionCreditNoteInXero,
   subscriptionCreditLineItem,
 } from "@/lib/subscription-credit-note";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
@@ -79,6 +81,7 @@ import {
   upsertXeroObjectLink,
 } from "@/lib/xero-sync";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
+import { creditNoteAllocationAlreadyInXero } from "@/lib/xero-unrecorded-allocation";
 import { scanSpacesWaitCode } from "@/lib/xero-operation-wait-spacing";
 
 /** `XeroObjectLink.role` of the credit note an adjustment raised. */
@@ -452,17 +455,38 @@ async function creditOnSeasonInvoice(input: {
   }
 
   const documentDate = xeroDocumentDateForClubToday(await readClubTimeZoneOutsideRequest());
+  // The id's tail: its head is a timestamp, the same for one run's credits.
+  const reference = `MEMSUB-AGEUP-${adjustment.id.slice(-8)}`;
   let creditNoteId = existingNote?.xeroObjectId ?? null;
   let creditNoteNumber = existingNote?.xeroObjectNumber ?? null;
-  // Resolved above exactly when no note is recorded yet.
-  if (taxRendering && lineItem) {
+  const recordNote = async (id: string, number: string | null) => {
+    creditNoteId = id;
+    creditNoteNumber = number;
+    await upsertXeroObjectLink({
+      localModel: AGE_UP_ADJUSTMENT_LOCAL_MODEL,
+      localId: adjustment.id,
+      xeroObjectType: "CREDIT_NOTE",
+      xeroObjectId: id,
+      xeroObjectNumber: number,
+      xeroObjectUrl: buildXeroCreditNoteUrl(id),
+      role: AGE_UP_CREDIT_NOTE_ROLE,
+      metadata: { invoiceId, amountCents: onInvoiceCents, seasonYear: adjustment.seasonYear },
+    });
+  };
+  // ALP-1198 (`INV-INT-058`): already reserved, so an earlier run may have sent the note and never heard back.
+  if (!existingNote && adjustment.creditInvoiceId) {
+    const found = await findSubscriptionCreditNoteInXero({ xero, tenantId, reference, contactId, amountCents: onInvoiceCents, workflow: "createAgeUpCredit" });
+    if (found) await recordNote(found.creditNoteId, found.creditNoteNumber);
+  }
+  const heldBeforeThisRun = creditNoteId !== null;
+  // Resolved above exactly when no note was recorded.
+  if (!heldBeforeThisRun && taxRendering && lineItem) {
     const creditNote = buildSubscriptionCreditNote({
       contactId,
       date: documentDate,
       taxRendering,
       lineItem,
-      // The id's tail: its head is a timestamp, the same for one run's credits.
-      reference: `MEMSUB-AGEUP-${adjustment.id.slice(-8)}`,
+      reference,
     });
     await prisma.xeroSyncOperation.update({
       where: { id: input.syncOperation.id },
@@ -480,31 +504,23 @@ async function creditOnSeasonInvoice(input: {
     );
     const created = response.body.creditNotes?.[0];
     if (!created?.creditNoteID) throw new Error("Xero did not return a credit note for this age-group change credit.");
-    creditNoteId = created.creditNoteID;
-    creditNoteNumber = created.creditNoteNumber ?? null;
-    await upsertXeroObjectLink({
-      localModel: AGE_UP_ADJUSTMENT_LOCAL_MODEL,
-      localId: adjustment.id,
-      xeroObjectType: "CREDIT_NOTE",
-      xeroObjectId: creditNoteId,
-      xeroObjectNumber: creditNoteNumber,
-      xeroObjectUrl: buildXeroCreditNoteUrl(creditNoteId),
-      role: AGE_UP_CREDIT_NOTE_ROLE,
-      metadata: { invoiceId, amountCents: onInvoiceCents, seasonYear: adjustment.seasonYear },
-    });
+    await recordNote(created.creditNoteID, created.creditNoteNumber ?? null);
   }
 
   if (!creditNoteId) throw new Error(`Age-group change credit ${adjustment.id} has no credit note to allocate.`);
-  await allocateSubscriptionCreditNote({
-    xero,
-    tenantId,
-    creditNoteId,
-    invoiceId,
-    amountCents: onInvoiceCents,
-    date: documentDate,
-    idempotencyKey: buildXeroIdempotencyKey("credit-note", creditNoteId, "age-up", "invoice", invoiceId, onInvoiceCents, "v1"),
-    workflow: "createAgeUpCredit",
-  });
+  // ALP-1198: Xero may have allocated a note from an earlier run, and refuses to allocate it again.
+  if (!heldBeforeThisRun || !(await creditNoteAllocationAlreadyInXero({ creditNoteId, invoiceId, cents: onInvoiceCents, localId: adjustment.id }))) {
+    await allocateSubscriptionCreditNote({
+      xero,
+      tenantId,
+      creditNoteId,
+      invoiceId,
+      amountCents: onInvoiceCents,
+      date: documentDate,
+      idempotencyKey: buildXeroIdempotencyKey("credit-note", creditNoteId, "age-up", "invoice", invoiceId, onInvoiceCents, "v1"),
+      workflow: "createAgeUpCredit",
+    });
+  }
   const settled = await settleAgeUpCreditOnInvoice(adjustment.id, creditNoteId);
   if (!settled) {
     // Only reachable if a second operation for this adjustment raced this one

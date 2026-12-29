@@ -8,6 +8,7 @@
 // supplementary-invoice arms, #1427 evidence-first credit-note sizing).
 import { bookingHasExternalSettlement, externalSettlementCause } from "@/lib/booking-external-settlement";
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
+import { isClosedCopyOfHeldDocument } from "@/lib/xero-unanswered-write";
 import { isClearingAllocationShortfall } from "@/lib/xero-clearing-allocations";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import type {
@@ -1516,8 +1517,7 @@ export function classifyBookingContext(
       (operation) =>
         operation.entityType === "CREDIT_NOTE" &&
         operation.operationType === "CREATE" &&
-        operation.queueType === XERO_OUTBOX_MODIFICATION_CREDIT_NOTE_TYPE &&
-        operation.status === "CANCELLED"
+        operation.queueType === XERO_OUTBOX_MODIFICATION_CREDIT_NOTE_TYPE && operation.status === "CANCELLED" && !isClosedCopyOfHeldDocument(operation)
     )
   );
   if (cashRetiredClearingNote && payment && primaryInvoice) addRetiredClearingNoteFinding(findings, payment, primaryInvoice.objectId);

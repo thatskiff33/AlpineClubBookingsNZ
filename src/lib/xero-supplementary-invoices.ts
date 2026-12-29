@@ -18,6 +18,7 @@ import { resolveOrganiserBilling, resolveOrganiserXeroContact } from "@/lib/orga
 import { sendSupplementaryInvoiceNotices } from "@/lib/xero-supplementary-invoice-notices";
 import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
+import { extraInvoiceReference, furtherExtraInvoiceReference, organiserExtraInvoiceReference } from "@/lib/xero-booking-invoice-reference";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { asRecord, markXeroErrorAfterUnansweredTry, storedInvoiceRequestLines } from "@/lib/xero-json";
 import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
@@ -354,10 +355,10 @@ export async function createXeroSupplementaryInvoice(params: {
     date: supplementaryInvoiceIssueDate,
     dueDate: supplementaryInvoiceDueDate,
     reference: organiserBilling
-      ? `Group place ${storedShortBookingId(bookingId)} extra (combined invoice: ${originalInvoiceId})`
+      ? organiserExtraInvoiceReference(bookingId, originalInvoiceId)
       : shortfallReviewTaskId
-      ? `Further supplementary for booking ${storedShortBookingId(bookingId)}${booking.payment?.xeroInvoiceId ? ` (original: ${booking.payment.xeroInvoiceId})` : ""}`
-      : `Supplementary for booking ${storedShortBookingId(bookingId)}${booking.payment?.xeroInvoiceId ? ` (original: ${booking.payment.xeroInvoiceId})` : ""}`,
+      ? furtherExtraInvoiceReference(bookingId, booking.payment?.xeroInvoiceId)
+      : extraInvoiceReference(bookingId, booking.payment?.xeroInvoiceId),
     status: Invoice.StatusEnum.AUTHORISED,
     lineAmountTypes: taxRendering.lineAmountTypes,
   }];

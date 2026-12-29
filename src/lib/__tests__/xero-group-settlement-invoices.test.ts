@@ -239,6 +239,7 @@ import {
   voidXeroInvoiceForCancelledGroupSettlement,
 } from "@/lib/xero-group-settlement-invoice-voids";
 import { TEST_XERO_CLAIMED_AT, xeroClaim } from "@/lib/__tests__/helpers/xero-claim";
+import { neverAnsweredXeroWrite } from "@/lib/__tests__/support/unanswered-xero-request";
 
 function settlement(status: GroupBookingStatus) {
   return {
@@ -602,7 +603,7 @@ describe("createXeroInvoiceForGroupSettlement cancellation fence", () => {
 
     it("ends a never-settling email at its 3 s deadline, well inside the transaction timeout", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      mocks.accountingApi.emailInvoice.mockImplementation(() => new Promise(() => {}));
+      mocks.accountingApi.emailInvoice.mockImplementation(neverAnsweredXeroWrite);
       const run = createXeroInvoiceForGroupSettlement("settle-1", { syncOperation: xeroClaim("op-1") });
       const settled = run.then(
         () => "resolved",

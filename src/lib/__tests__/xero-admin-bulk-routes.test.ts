@@ -312,9 +312,11 @@ describe("Xero admin bulk routes", () => {
     expect(response.status).toBe(202);
     expect(mocks.enqueueXeroSyncOperationRetry).toHaveBeenNthCalledWith(1, "op-1", {
       createdByMemberId: "admin-1",
+      unattended: true,
     });
     expect(mocks.enqueueXeroSyncOperationRetry).toHaveBeenNthCalledWith(2, "op-2", {
       createdByMemberId: "admin-1",
+      unattended: true,
     });
     expect(mocks.processQueuedXeroOperationRetries).toHaveBeenCalledWith({ limit: 1 }, CLUB_FORMAT_TEST);
     expect(mocks.logAudit).toHaveBeenCalledWith({

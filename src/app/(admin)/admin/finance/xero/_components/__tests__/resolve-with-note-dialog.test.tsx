@@ -10,17 +10,29 @@ import { useResolveWithNoteDialog, type ResolveWithNoteAnswer } from "../resolve
  * names the amount, stays open while the route checks Xero, and shows a
  * refusal in place with what was typed kept (review, security F3).
  */
-function Harness({ submit }: { submit: (answer: ResolveWithNoteAnswer) => Promise<string | null> }) {
+function Harness({ submit, backsCredit = false }: { submit: (answer: ResolveWithNoteAnswer) => Promise<string | null>; backsCredit?: boolean }) {
   const { openResolveWithNote, resolveWithNoteDialog } = useResolveWithNoteDialog()
   return (
     <div>
-      <button type="button" onClick={() => openResolveWithNote({ amountLabel: "$200.00", submit })}>open</button>
+      <button type="button" onClick={() => openResolveWithNote({ amountLabel: "$200.00", backsCredit, submit })}>open</button>
       {resolveWithNoteDialog}
     </div>
   )
 }
 
 describe("the refund credit note's resolve dialog (#4421)", () => {
+  it("ALP-1198: asks about an account credit's note as that, never as a refund's, and names the way out when it is not in Xero", async () => {
+    const submit = vi.fn(async () => null)
+    render(<Harness submit={submit} backsCredit />)
+    fireEvent.click(screen.getByText("open"))
+    const dialog = await screen.findByRole("dialog", { name: "Resolve this account credit note?" })
+    expect(dialog.textContent).toMatch(/backs a member's account credit.*for \$200\.00, for the member's Xero contact.*If it isn't in Xero, press Cancel, then Retry in background/s)
+    expect(dialog.textContent).not.toMatch(/refund/i)
+    fireEvent.change(screen.getByLabelText("Xero credit note number"), { target: { value: "CN-0123" } })
+    fireEvent.click(screen.getByRole("button", { name: "Resolve" }))
+    await waitFor(() => expect(submit).toHaveBeenCalledWith({ creditNoteNumber: "CN-0123", reason: "The credit note is in Xero" }))
+  })
+
   it("requires the number, names the amount, the contact and the currency, and sends the number and reason", async () => {
     const submit = vi.fn(async () => null)
     render(<Harness submit={submit} />)
