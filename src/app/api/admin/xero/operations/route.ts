@@ -10,6 +10,8 @@ import { getXeroOperationRetryMeta } from "@/lib/xero-operation-retry";
 import { heldCardNoteFields, readHeldCardNoteRows } from "@/lib/card-refund-void-retry";
 import { buildLocalAdminUrl } from "@/lib/xero-record-links";
 import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
+import { resolveInvoicePrompt } from "@/lib/xero-resolve-invoice";
+import { findMemberCreditNotesOnRecord } from "@/lib/xero-resolve-member-credit-note";
 import { refundNoteResolveShape, resolveCreditNotePrompt } from "@/lib/xero-resolve-refund-note";
 import { readResolveReversalPrompts } from "@/lib/xero-resolve-reversal-invoice";
 import { failuresToActOnWhere, readUnstatedReversalRowIds } from "@/lib/xero-card-refund-reversal-outbox";
@@ -166,6 +168,7 @@ export async function GET(request: NextRequest) {
       operations.filter((operation) => refundNoteResolveShape(operation).kind === "asks-number"),
     );
 
+    const creditNotesOnRecord = await findMemberCreditNotesOnRecord(operations);
     const reversalPrompt = await readResolveReversalPrompts(operations);
 
     // #6010 (`INV-ADDPAY-069`): a card note a voided note holds back waits for
@@ -197,7 +200,8 @@ export async function GET(request: NextRequest) {
         // #4421: the server decides whether "Resolve by hand" asks for the
         // note's number (and for what amount) or will be refused, so the
         // panel and the resolve route agree.
-        ...resolveCreditNotePrompt(operation, superseded.has(operation.id)),
+        ...resolveCreditNotePrompt(operation, superseded.has(operation.id), creditNotesOnRecord.has(operation.id)),
+        ...resolveInvoicePrompt(operation),
         ...reversalPrompt(operation.id),
       })),
       total,

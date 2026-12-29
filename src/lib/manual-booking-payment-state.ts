@@ -1,5 +1,6 @@
 import { XERO_ACTIVE_OPERATION_STATUSES } from "./xero-active-operation-statuses";
 import { NOT_CARD_REFUND_REVERSAL_INVOICE } from "@/lib/xero-card-refund-reversal-outbox";
+import { readNamedBookingInvoice } from "@/lib/xero-named-invoice";
 import "server-only";
 
 import { BookingStatus, PaymentSource } from "@prisma/client";
@@ -127,7 +128,8 @@ export async function getBookingManualPaymentState(
           select: { id: true },
         }),
       ]);
-      xeroBlocked = Boolean(stampedTransaction || activeLink || mintOperation);
+      // ALP-1198: an invoice an officer has named, not linked yet, blocks it too.
+      xeroBlocked = Boolean(stampedTransaction || activeLink || mintOperation) || (await readNamedBookingInvoice(bookingId)) !== null;
     }
   }
 

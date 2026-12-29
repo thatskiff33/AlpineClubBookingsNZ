@@ -44,13 +44,15 @@ export const XERO_UNRECORDED_DOCUMENT_ERROR_CODES = [XERO_REFUND_NOTE_UNRECORDED
  * waits in PENDING behind that fence (`XeroRefundCreditNoteUnrecordedError`),
  * so the outbox scan and the retry drain space it out
  * (`scanSpacesRefundNotesAwaitingResolve`) rather than hand it the head of
- * every oldest-first scan for as long as the resolve takes.
+ * every oldest-first scan for as long as the resolve takes. ALP-1198: also while
+ * it waits behind a note Xero never answered (`XeroRefundCreditNoteUnansweredError`).
  */
 export const XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE = "REFUND_NOTE_AWAITING_RESOLVE";
 
 /**
- * An applied-credit allocation is waiting because the grant's own note failed
- * and must be retried. Spacing matches a refund note waiting to be resolved.
+ * An applied-credit allocation is waiting because a credit note it needs, the
+ * grant's own or the one it makes itself (ALP-1198), failed and an officer must
+ * settle it. Spacing matches a refund note waiting to be resolved.
  */
 export const ADMIN_GRANT_NOTE_AWAITING_RETRY_CODE = "ADMIN_GRANT_NOTE_AWAITING_RETRY";
 
@@ -83,6 +85,14 @@ export const XERO_TAX_CATEGORY_AWAITING_MAPPING_CODE = "TAX_CATEGORY_AWAITING_MA
 export const GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE = "GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED";
 
 /**
+ * ALP-1198 (`INV-INT-058`): the code a group's replacement invoice carries while
+ * it waits in PENDING for an earlier invoice of the same settlement, which may
+ * be in Xero without the app knowing (`GroupInvoiceEarlierAttemptError`). Spaced
+ * by `scanSpacesGroupInvoicesAwaitingEarlier`: it can wait days for an officer.
+ */
+export const GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_CODE = "GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT";
+
+/**
  * #5228: the code the owner's release (`pnpm run xero:stuck-queued-report
  * --release`) stamps on a PENDING outbox row it fails because the stored
  * request was no queued request the outbox could claim. FAILED, so an officer
@@ -103,5 +113,14 @@ export const XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE = "SUPPLEMENTARY_INVOICE_ST
  * #3980 (`INV-PAY-136`): the treasurer's task where a booking's first Xero
  * invoice bills more, or less, than the booking is worth. No send failed: the
  * stored message is the app's own instructions, shown whole (ALP-1257).
+ * UNMATCHED_CASH (ALP-1198): cash on an invoice an officer named, to check.
  */
-export const PRIMARY_INVOICE_REVIEW_CODES = { OVERBILLED: "PRIMARY_INVOICE_OVERBILLED", UNDERBILLED: "PRIMARY_INVOICE_UNDERBILLED" } as const;
+export const PRIMARY_INVOICE_REVIEW_CODES = { OVERBILLED: "PRIMARY_INVOICE_OVERBILLED", UNDERBILLED: "PRIMARY_INVOICE_UNDERBILLED", UNMATCHED_CASH: "PRIMARY_INVOICE_UNMATCHED_CASH" } as const;
+
+/**
+ * ALP-1198 (`INV-INT-058`): the app ended a write to Xero at its time limit, so
+ * Xero may have made the change. On a FAILED create nobody has settled, the app
+ * sends no other copy of that document by itself: an officer checks Xero, then
+ * retries or resolves the row (`xero-unanswered-write.ts`).
+ */
+export const XERO_WRITE_UNANSWERED_ERROR_CODE = "XERO_WRITE_UNANSWERED";

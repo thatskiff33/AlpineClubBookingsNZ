@@ -596,6 +596,34 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-001",
   },
   {
+    site: "lockMemberCreditNoteRecord#1",
+    tier: "GLOBAL",
+    reason:
+      "ALP-1198 (INV-INT-028, INV-INT-058): 'Resolve by hand' on a FAILED create whose credit note backs a member's credit (an officer's grant, an edit's or a cancellation's account credit, an applied credit's remainder note) records that note with the mark: on the row, on its link and as the credit's stamp, so the credit does not wait for ever. The same helper locks the withdrawal, when the route's post-commit check finds a retry running beside the mark (findRetryOverlappingMark). Its counterparts are claimResolveRecordingRefundNote#1 and the #4162 answer (recordHandMadeRefundNoteLink), which check that no create row or link records the note on ANY payment before they record it, and the credit allocator, which reads and mints under the owner's member-credit key: under both keys whichever commits second sees the first and refuses, and one note is recorded once. lock(1) FIRST, then the owner's member-credit key (lockMemberCreditLedger), then the Payment row where the record has one (lockPaymentForRefundedTotal), then the row re-read, a retry running or since the read and a queued live copy refused, the note's create rows, links and stamps read one after the other, the status-guarded claim (FAILED, no note) and the credit's stamp and link last. A lost claim or a refusal rolls back having written nothing. The Xero check (verifyHandMadeRefundNote) runs before the transaction opens, so no provider call is held under it. No new advisory key.",
+    invariant: "INV-LOCK-002",
+  },
+  {
+    site: "nameInvoiceOnRow#1",
+    tier: "GLOBAL",
+    reason:
+      "ALP-1198 (INV-INT-058): 'Resolve by hand' on a booking invoice Xero never answered for writes the invoice an officer named on the unanswered row, for that row's own Retry to link. Its counterpart is recording the booking as paid by hand (settleBookingPaymentInTransaction), which holds the same key: this writer refuses a booking paid another way, and assertNoXeroInvoiceEvidence refuses the mark while an invoice is named and not linked, so whichever commits second sees the first. An officer naming the same invoice for a booking change's extra invoice is another (markSupplementaryInvoiceAttempt#1), and a failed card refund's reversal a third (claimResolveSayingReversal#1): under the one key the later sees the earlier's record and refuses. lock(1) FIRST, then the Payment row (lockPaymentForRefundedTotal), then the row, any retry running or since the read, the payment's invoice and any other record of that invoice re-read, and the guarded claim (id, status, updatedAt, not resolved) last. The Xero check runs before the transaction opens. No new advisory key.",
+    invariant: "INV-LOCK-001",
+  },
+  {
+    site: "markSupplementaryInvoiceAttempt#1",
+    tier: "GLOBAL",
+    reason:
+      "ALP-1198 (INV-INT-058, INV-PAY-183): 'Resolve by hand' on a booking change's extra invoice Xero never answered for, only where the officer names the invoice they found; every other mark of an extra invoice takes the changes' keys alone, as before. Its counterparts are the other answers that name an invoice, a booking's (nameInvoiceOnRow#1) and a failed card refund's reversal (claimResolveSayingReversal#1): each checks that nothing here records the invoice already (handMadeInvoiceUsedElsewhere), and holding different keys neither saw the other's uncommitted record, so one invoice was recorded for a booking and for a change. Under the one key the later sees the earlier and refuses. lock(1) FIRST, then the changes' supplementary-anchor keys, sorted, which stay the last advisory lock wherever they compose, then the clicked row by its guarded claim and its link. No holder of an anchor key or of the clicked row then waits for lock(1), so no cycle. The Xero check runs before the transaction opens. No new advisory key.",
+    invariant: "INV-LOCK-002",
+  },
+  {
+    site: "persistPrimaryInvoiceLink#1",
+    tier: "GLOBAL",
+    reason:
+      "ALP-1198 (INV-INT-058): the save of a booking invoice's link, only where an officer named that invoice; an ordinary create takes no advisory key, as before. Its counterparts are the cancel of an unpaid booking (booking-cancel) and the Internet Banking hold's expiry, which read the payment's invoice under this key and decide from it whether a clearing note is owed. An officer's invoice can be old, so a cancel can hold a read of 'no invoice' while the link is saved: neither would then clear it nor tell the treasurer. Under the one key the cancel either commits first, and the save reads the booking CANCELLED and records it (bookingCancelledAtLink), or waits and finds the link. lock(1) FIRST, then the Payment row by the guarded link write, then the booking and the operation row. No provider call inside. No new advisory key.",
+    invariant: "INV-LOCK-001",
+  },
+  {
     site: "claimResolveSayingReversal#1",
     tier: "GLOBAL",
     reason:
@@ -1564,7 +1592,8 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // invoice (`xero-supplementary-invoice-mark.ts`, for the mark non-replayable
   // and resolve routes): the changes sorted, then the clicked row, then a last
   // look for a retry. Opened holding nothing, no Xero call inside. No new raw
-  // site, no new key.
+  // site, no new key. ALP-1198: where the officer names the invoice, `lock(1)`
+  // first (`markSupplementaryInvoiceAttempt#1` in the global registry).
   // ALP-1225 (`INV-PAY-183`): a share billed on its own invoice, and an officer's
   // mark on one, take that share's change key beside the task's, sorted in the
   // one helper call; and the review charge's post-commit restate, which held

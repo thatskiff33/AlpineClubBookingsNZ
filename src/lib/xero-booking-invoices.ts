@@ -8,14 +8,12 @@
  */
 
 import { bookingHasExternalSettlement, externalSettlementSkipReason } from "@/lib/booking-external-settlement";
-import { storedShortBookingId } from "@/lib/booking-reference";
 import {
   Invoice,
   Invoices,
-  LineItem,
   Payment as XeroPayment,
 } from "xero-node";
-import { PaymentSource, PaymentTransactionKind } from "@prisma/client";
+import { BookingStatus, PaymentSource, PaymentTransactionKind } from "@prisma/client";
 import { prisma } from "./prisma";
 import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
@@ -51,6 +49,7 @@ import {
 } from "./xero-mappings";
 import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
 import { buildInvoiceLineItems } from "@/lib/xero-booking-invoice-lines";
+import { bookingInvoiceReference } from "@/lib/xero-booking-invoice-reference";
 import { buildPrimaryInvoiceLines } from "@/lib/xero-primary-invoice-lines";
 import { promoAdjustmentLineRecord } from "@/lib/xero-promo-adjustment-lines";
 import { mergeBookingInvoiceLineItemDescriptions } from "@/lib/xero-booking-invoice-line-descriptions";
@@ -75,6 +74,7 @@ import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { handBackWaitingInvoiceRun, readWaitingInvoiceOutcome } from "@/lib/xero-booking-invoice-wait";
 import { primaryInvoicePaymentLinks, replayedPrimaryInvoicePaymentLinks } from "@/lib/xero-primary-invoice-payment-link";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
+import { finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, namedInvoiceAtLink, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines } from "@/lib/xero-named-invoice";
 import { storedXeroInvoiceSendOutcome, type XeroInvoiceEmailFailureCause } from "@/lib/xero-booking-invoice-outcome";
 import {
   bookingMoneyBuildUpFromProjection,
@@ -82,13 +82,14 @@ import {
   selectLoadedBookingMoneyBuildUp,
 } from "@/lib/booking-money-build-up";
 import { reconcileBookingMoney } from "@/lib/booking-money-reconciliation";
-import { asRecord, storedInvoiceRequestLines } from "@/lib/xero-json";
+import { asRecord } from "@/lib/xero-json";
 import { bookingWorthCents, isCapturedPaymentStatus, recordedChangeFeeCents } from "@/lib/booking-payment-state";
 import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
 import {
   cardSettleAllocatesAppliedCredit,
   cardSettleAppliedCreditCents,
   existingPrimaryInvoiceStripePayment,
+  NO_GAP,
   persistPrimaryInvoiceLink,
   primaryInvoiceBilledFee,
   primaryInvoiceStripeCashCents,
@@ -97,7 +98,7 @@ import {
   recheckPrimaryInvoiceWorthGap,
   unrecordedPrimaryInvoiceCash,
 } from "@/lib/xero-primary-invoice-fee-gap";
-import { PRIMARY_INVOICE_NOTHING_LEFT_DUE_REASON } from "@/lib/xero-primary-invoice-fee-at-link";
+import { MARKED_EDITS_AT_BUILD_KEY, PRIMARY_INVOICE_NOTHING_LEFT_DUE_REASON } from "@/lib/xero-primary-invoice-fee-at-link";
 import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { readBookingForPrimaryInvoice } from "@/lib/xero-primary-invoice-read";
 import { planPrimaryInvoiceManifest, recordPrimaryInvoiceManifest, recordPrimaryInvoiceUpdateManifest } from "@/lib/member-money/doors";
@@ -225,25 +226,6 @@ async function enrichClaimedOperationMoneyReconciliation(
   });
 }
 
-/**
- * The lines the claimed operation sent, from its stored request (#4525), or
- * null where it stored none. A read failure is null too: the manifest waits.
- */
-async function readStoredPrimaryInvoiceLines(
-  syncOperationId: string,
-): Promise<{ storedLines: LineItem[] | null; storedLineAmountTypes: string | null }> {
-  try {
-    const operation = await prisma.xeroSyncOperation.findUnique({
-      where: { id: syncOperationId },
-      select: { requestPayload: true },
-    });
-    return storedInvoiceRequestLines(operation?.requestPayload);
-  } catch (error) {
-    logger.error({ err: error, syncOperationId }, "Could not read the stored primary invoice lines");
-    return { storedLines: null, storedLineAmountTypes: null };
-  }
-}
-
 export async function createXeroInvoiceForBooking(
   bookingId: string,
   options?: CreateXeroBookingInvoiceOptions
@@ -290,18 +272,14 @@ export async function createXeroInvoiceForBooking(
     // #3955 review X4 (round 3), #3980: a prior run that persisted the link but
     // died before or inside its gap check re-runs it here, from what the invoice
     // billed and the booking's worth as recorded with the link. Idempotent.
-    await recheckPrimaryInvoiceWorthGap({
-      bookingId,
-      xeroInvoiceId: booking.payment.xeroInvoiceId,
-      createdByMemberId: options?.createdByMemberId,
-    });
+    const named = options?.syncOperation ? await readNamedBookingInvoice(bookingId) : null; // ALP-1198
+    const foundCancelled = await foundAfterCancel(named, booking);
+    // Cancelled since the link: that cancel cleared the invoice, so no difference is owed on it.
+    if (!foundCancelled && !(named && booking.status === BookingStatus.CANCELLED)) await recheckPrimaryInvoiceWorthGap({ bookingId, xeroInvoiceId: booking.payment.xeroInvoiceId, createdByMemberId: options?.createdByMemberId });
     // Retry-safe: a prior run that raised the invoice but failed before/at the
     // applied-credit allocation re-drives the idempotent engine here (#1641).
-    await settleCardAppliedCreditAllocation(
-      booking.payment,
-      bookingId,
-      options?.createdByMemberId
-    );
+    await settleCardAppliedCreditAllocation(booking.payment, bookingId, options?.createdByMemberId);
+    if (named && named.invoiceId === booking.payment.xeroInvoiceId) await finishNamedInvoice(named, { bookingId, paymentId: booking.payment.id, foundCancelled, createdByMemberId: options?.createdByMemberId });
     // #2262 H3 — a CLAIMED operation (the operator retry claims FAILED/PARTIAL
     // -> RUNNING before calling in; the outbox claims PENDING -> RUNNING) must
     // not be stranded RUNNING when the invoice already exists: close it
@@ -532,11 +510,13 @@ export async function createXeroInvoiceForBooking(
   // journal's GST on each line unless paused (read outside any transaction, `INV-LOCK-004`); otherwise the builders'.
   const manifestPlan = await planPrimaryInvoiceManifest({ bookingId, ...primaryLineInput, taxOverrides: await readXeroTaxOverridePause() });
   const lineItems = manifestPlan?.outcome === "COVERED" ? manifestPlan.lines : primaryLines.lines;
+  // ALP-1198 (`INV-INT-058`): one an officer named is read, never sent again, and its row keeps the request it answered.
+  const named = await readNamedBookingInvoice(bookingId);
   // #3980: the worth this read gives and what its lines bill, stored with the link.
   const builtFrom = {
     worthCents: bookingWorthCents({ finalPriceCents: booking.finalPriceCents, changeFeeCents: booking.payment.changeFeeCents }),
     lineTotalCents: invoiceLineItemsTotalCents(lineItems),
-    markedModificationIdsAtBuild,
+    markedModificationIdsAtBuild: named ? named.markedModificationIdsAtBuild : markedModificationIdsAtBuild, // a named one was built by the send Xero never answered
     capturesAtBuild, // #3953: the captures its cash figure counts, oldest first
   };
 
@@ -551,7 +531,7 @@ export async function createXeroInvoiceForBooking(
     lineItems,
     date: getBookingInvoiceIssueDate(booking),
     dueDate: getBookingInvoiceDueDate(booking, clubZone),
-    reference: `Booking ${storedShortBookingId(bookingId)}`,
+    reference: bookingInvoiceReference(bookingId),
     status: Invoice.StatusEnum.AUTHORISED,
     lineAmountTypes: taxRendering.lineAmountTypes,
   });
@@ -567,18 +547,14 @@ export async function createXeroInvoiceForBooking(
     invoices: [buildInvoice(contactId)],
     moneyBuildUp: promoMoneyBuildUpSelection.historyMetadata,
     moneyReconciliation,
+    ...(markedModificationIdsAtBuild.length > 0 ? { [MARKED_EDITS_AT_BUILD_KEY]: markedModificationIdsAtBuild } : {}),
     ...(promoLineRecord ? { promoLines: promoLineRecord } : {}),
   };
 
   // #5208: what earlier attempts under this key sent; Xero may answer this one with that attempt's invoice.
   const earlierAttempts = await readEarlierXeroAttempts(invoiceIdempotencyKey);
   if (operationId) {
-    await prisma.xeroSyncOperation.update({
-      where: { id: operationId },
-      data: {
-        requestPayload: sanitizeForJson(requestPayload),
-      },
-    });
+    if (!named) await prisma.xeroSyncOperation.update({ where: { id: operationId }, data: { requestPayload: sanitizeForJson(requestPayload) } });
   } else {
     const operation = await startXeroSyncOperation({
       direction: "OUTBOUND",
@@ -637,7 +613,7 @@ export async function createXeroInvoiceForBooking(
   // #5204: the card allocation below only has to wait; the outbox's catch gives the row back to PENDING.
   let allocationWaits = false;
   try {
-    const response = await retryXeroWriteWithContactRepair({
+    const response = named ? await readNamedInvoiceFromXero(named, bookingId, { xero, tenantId }) : await retryXeroWriteWithContactRepair({
       memberId: bookingOwner(booking).memberId,
       currentContactId: contactId,
       // #3367 / `INV-INT-019`: THE REPAIR ENTITY MUST MATCH THE INVOICED PARTY.
@@ -659,16 +635,8 @@ export async function createXeroInvoiceForBooking(
       operationId: operationId!,
       repairExistingLink: options?.repairExistingLink,
       createdByMemberId: options?.createdByMemberId,
-      buildRequestPayload: (resolvedContactId) => ({
-        invoices: [buildInvoice(resolvedContactId)],
-        // Contact repair rewrites the stored operation request. Preserve the
-        // Stage 3 source verdict and Stage 4 reconciliation state with the
-        // rebuilt invoice instead of erasing evidence on the only retry that
-        // changes this payload.
-        moneyBuildUp: promoMoneyBuildUpSelection.historyMetadata,
-        moneyReconciliation,
-        ...(promoLineRecord ? { promoLines: promoLineRecord } : {}),
-      }),
+      // Contact repair rewrites the stored request: only its invoice changes, never the recorded evidence beside it.
+      buildRequestPayload: (resolvedContactId) => ({ ...requestPayload, invoices: [buildInvoice(resolvedContactId)], moneyBuildUp: promoMoneyBuildUpSelection.historyMetadata }),
       run: ({ contactId: resolvedContactId }) =>
         callXeroApi(
           () =>
@@ -688,12 +656,9 @@ export async function createXeroInvoiceForBooking(
         ),
     });
 
-    const createdInvoice = response.body.invoices?.[0];
-    if (!createdInvoice?.invoiceID) {
-      throw new Error("Failed to create Xero invoice");
-    }
-    // #5208: Xero must keep the GST sent on each line; a difference pauses the overrides. Never throws.
-    await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId!, bookingId, documentRole: "PRIMARY_BOOKING_INVOICE", providerInvoiceId: createdInvoice.invoiceID,
+    const createdInvoice = liveInvoiceFrom(response);
+    // #5208: Xero must keep the GST sent on each line; a difference pauses the overrides. Never throws. This run sent a named one nothing.
+    if (!named) await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId!, bookingId, documentRole: "PRIMARY_BOOKING_INVOICE", providerInvoiceId: createdInvoice.invoiceID,
       invoiceNumber: createdInvoice.invoiceNumber ?? null, documentKind: "CREATE", sent: lineItems, returned: createdInvoice.lineItems ?? [], earlierAttempts });
 
     // Record payment against the invoice in Xero when real funds moved.
@@ -723,22 +688,29 @@ export async function createXeroInvoiceForBooking(
     // #3955 round 4 (finding 3): capped so the applied credit the settle below
     // allocates still fits; cash it leaves over is a change-fee gap's. Round 5
     // (finding 2): that credit is the allocation engine's own figure.
+    const stripeCashToRecord =
+      paymentSource === PaymentSource.STRIPE && paymentCaptured && netCapturedCents > 0;
+    // #3955 round 6 (F1): the cash the returned invoice already holds. Where the
+    // cap is zero and the reference lookup missed, it is an earlier payment the
+    // lookup could not match - a floor for the stored figure, and the reason
+    // the skip below gives, rather than "nothing is left due".
+    const earlierInvoicePaymentCents = stripeCashToRecord ? Math.max(0, providerAmountToCents(createdInvoice.amountPaid) ?? 0) : 0;
+    // ALP-1198: an invoice an officer named may hold some of the card money already, put there by hand or by a run that died.
+    const cashOnNamedInvoiceCents = named ? earlierInvoicePaymentCents : 0;
     const invoicePaymentCents = primaryInvoiceStripeCashCents({
-      netCapturedCents,
+      netCapturedCents: Math.max(0, netCapturedCents - cashOnNamedInvoiceCents),
       amountDueCents: providerAmountToCents(createdInvoice.amountDue),
       appliedCreditCents: await cardSettleAppliedCreditCents(bookingId, booking.payment),
     });
     const stripePaymentReference = primaryInvoiceStripePaymentReference(
       booking.payment.stripePaymentIntentId ?? null,
     );
-    const stripeCashToRecord =
-      paymentSource === PaymentSource.STRIPE && paymentCaptured && netCapturedCents > 0;
     // #3955 round 5 (finding 4): a lost response retried under the same key
     // gets back the ORIGINAL invoice; where it shows this payment already
     // taken, the cap can reach zero. That payment is looked up and its link
     // recorded, rather than the cash being skipped as nothing took it.
     const existingStripePayment =
-      stripeCashToRecord && invoicePaymentCents === 0
+      stripeCashToRecord && (named || invoicePaymentCents === 0)
         ? existingPrimaryInvoiceStripePayment(createdInvoice, stripePaymentReference)
         : null;
     if (existingStripePayment) {
@@ -748,14 +720,7 @@ export async function createXeroInvoiceForBooking(
         "The Xero invoice already carries this booking's Stripe payment from an earlier run; its link is recorded rather than a second payment",
       );
     }
-    const shouldRecordStripeInvoicePayment = stripeCashToRecord && invoicePaymentCents > 0;
-    // #3955 round 6 (F1): the cash the returned invoice already holds. Where the
-    // cap is zero and the reference lookup missed, it is an earlier payment the
-    // lookup could not match - a floor for the stored figure, and the reason
-    // the skip below gives, rather than "nothing is left due".
-    const earlierInvoicePaymentCents = stripeCashToRecord
-      ? Math.max(0, providerAmountToCents(createdInvoice.amountPaid) ?? 0)
-      : 0;
+    const shouldRecordStripeInvoicePayment = stripeCashToRecord && invoicePaymentCents > 0 && !existingStripePayment;
     const earlierPaymentUnmatched =
       stripeCashToRecord &&
       invoicePaymentCents === 0 &&
@@ -860,7 +825,7 @@ export async function createXeroInvoiceForBooking(
     */
     let invoiceEmailFailureCause: XeroInvoiceEmailFailureCause | null = null;
     const shouldEmailInvoice = // #5288, #5603: not where a booking edit, before or during this run, asked the member, net of credit, itself
-      booking.payment.source === PaymentSource.INTERNET_BANKING && !(await bookingEditAskedForInvoice(operationId, queuedInvoiceEmailInstruction));
+      booking.payment.source === PaymentSource.INTERNET_BANKING && !(named && foundInvoiceNeedsNoEmail(createdInvoice, booking)) && !(await bookingEditAskedForInvoice(operationId, queuedInvoiceEmailInstruction));
 
     // #2258 (owner decision D10): the per-booking "No emails" switch withholds
     // EVERYTHING for the booking, including the invoice email XERO sends on our
@@ -1056,8 +1021,8 @@ export async function createXeroInvoiceForBooking(
     // figure it was sized at, floored (round 6, F1) at the cash the invoice
     // already held. A PARTIAL repair records the attempted figure instead (#4010).
     const primaryInvoiceCashCents = Math.max(
-      providerAmountToCents(paymentResponseBody?.amount) ??
-        (shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0),
+      (providerAmountToCents(paymentResponseBody?.amount) ?? (shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0)) +
+        (shouldRecordStripeInvoicePayment ? cashOnNamedInvoiceCents : 0),
       earlierInvoicePaymentCents,
     );
 
@@ -1065,7 +1030,11 @@ export async function createXeroInvoiceForBooking(
     // same transaction — what the invoice billed, the change fee the payment
     // held at that instant, the booking's worth then and the cash above (#3955
     // review X4, round 4 finding 1; #3980). The gap check and its retry read
-    // only those figures.
+    // only those figures. ALP-1198: a named invoice's tasks for finance commit with them.
+    const namedAtLink = named ? await namedInvoiceAtLink(named, booking, {
+      invoice: createdInvoice, paidByCard: paymentSource === PaymentSource.STRIPE, countedAsCardMoney: stripeCashToRecord, cardPaymentReference: stripePaymentReference,
+      cardPaymentWrite: paymentWriteError ? "failed" : shouldRecordStripeInvoicePayment || existingStripePayment ? "recorded" : undefined,
+    }, options?.createdByMemberId) : undefined;
     const feeAtLink = await persistPrimaryInvoiceLink({
       operationId: operationId!,
       paymentId: booking.payment.id,
@@ -1073,7 +1042,7 @@ export async function createXeroInvoiceForBooking(
       billed: primaryInvoiceBilledFee(createdInvoice.invoiceID, createdInvoice.lineItems ?? lineItems),
       built: builtFrom,
       primaryInvoiceCashCents,
-      primaryInvoiceAttemptedCashCents: shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0,
+      primaryInvoiceAttemptedCashCents: shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0, namedByOfficer: namedAtLink,
     });
     // #4525 (M13): the Stripe payment's capture receipt, recordable once the link names its capture. One input, so
     // the end of this run and its catch record it under the same key (an earlier run's payment found on the invoice too).
@@ -1105,7 +1074,7 @@ export async function createXeroInvoiceForBooking(
     // anchors, becomes a Xero Operations task for the treasurer.
     // #3980 review C3: a second save of this invoice keeps the first's figures.
     // Review round 2 F6: with no figures stored for it, this run's own are measured.
-    const worthGap = feeAtLink
+    const worthGap = namedAtLink?.foundCancelled ? NO_GAP : feeAtLink
       ? await queuePrimaryInvoiceWorthGap({
           bookingId,
           atLink: feeAtLink,
@@ -1174,15 +1143,13 @@ export async function createXeroInvoiceForBooking(
         }),
       };
     try {
-      await settleCardAppliedCreditAllocation(
-        booking.payment,
-        bookingId,
-        options?.createdByMemberId
-      );
+      await settleCardAppliedCreditAllocation(booking.payment, bookingId, options?.createdByMemberId);
     } catch (error) {
       allocationWaits = await handBackWaitingInvoiceRun(error, operationClaim!, firstRunOutcome, Boolean(options?.allocationWaitReturnsToQueue) && !paymentWriteError && !invoiceEmailError);
       throw error;
     }
+
+    if (named) await finishNamedInvoice(named, { bookingId, paymentId: booking.payment.id, faultOnRow: Boolean(paymentWriteError || invoiceEmailError), createdByMemberId: options?.createdByMemberId });
 
     await completeXeroSyncOperation(operationClaim!, {
       status: paymentWriteError || invoiceEmailError ? "PARTIAL" : "SUCCEEDED",
@@ -1441,7 +1408,7 @@ export async function updateXeroBookingInvoiceForBooking(
       dueDate:
         currentInvoice.dueDate ??
         getBookingInvoiceDueDate(booking, await readClubTimeZoneOutsideRequest()),
-      reference: currentInvoice.reference ?? `Booking ${storedShortBookingId(bookingId)}`,
+      reference: currentInvoice.reference ?? bookingInvoiceReference(bookingId),
       invoiceNumber: currentInvoice.invoiceNumber,
       // The basis it was issued under; one Xero did not echo is the booking's own (#4632).
       lineAmountTypes: currentInvoice.lineAmountTypes ?? taxRendering.lineAmountTypes,

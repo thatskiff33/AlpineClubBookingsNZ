@@ -221,9 +221,12 @@ async function readGapInvoiceOnAnchors(
  * marked, on its own row or its Retry's, nor one that ended with no invoice
  * (SKIPPED, or SUCCEEDED naming none): such a row goes no further, so calling it
  * queued left the gap unbilled with nobody told. One Xero refused and nobody
- * marked is still the gap's: its Retry may yet bill it. One voided in Xero after
- * it was sent stays the gap's too, as it was before. `store`: the caller's
- * transaction, where it holds the anchors' keys.
+ * marked is still the gap's: its Retry may yet bill it. So is one Xero never
+ * answered for (ALP-1198, `INV-INT-058`), until an officer answers: given its
+ * number, that invoice bills the gap, for the amount asked; billed another way,
+ * it is a mark like any other. One voided in Xero after it was sent stays the
+ * gap's too, as it was before. `store`: the caller's transaction, where it holds
+ * the anchors' keys.
  */
 export async function readQueuedGapInvoiceCovering(anchorIds: readonly string[], gapCents: number, store: Prisma.TransactionClient = prisma) {
   const asked = { localModel: "BookingModification", changeIds: anchorIds } as const;
@@ -235,7 +238,7 @@ export async function readQueuedGapInvoiceCovering(anchorIds: readonly string[],
   // One on its way or in Xero, by its own row or its Retry's, bills the gap whatever is marked beside it.
   // Standing by itself: refused with its Retry open, or in Xero. A SKIPPED row, or a SUCCEEDED one naming no invoice, billed nothing.
   const standing =
-    own.find((row) => attempts.rows.some((other) => sharesKey(row, other) && (isActiveAttempt(other) || attempts.standsInXero(other)))) ??
+    own.find((row) => attempts.rows.some((other) => sharesKey(row, other) && (isActiveAttempt(other) || attempts.standsInXero(other) || attempts.namedByOfficer(other)))) ??
     ((await readOfficerMarkedMoney(store, asked, attempts)) ? undefined : own.find((row) => row.status === "FAILED" || reachedXero(row)));
   return standing ? { queueOperationId: standing.id, alreadyQueued: true as const, cashTakenCents: cashTakenByQueuedInvoice(standing.requestPayload) } : null;
 }

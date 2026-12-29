@@ -48,7 +48,9 @@ import { releaseOnDisconnect } from "./support/release-on-disconnect";
 import { fakeXero, officerRetry, runOutboxRow, xeroRefusal, type SentDocument } from "./support/xero-queued-request-fixtures";
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { PRIMARY_INVOICE_FEE_AT_LINK_KEY } from "@/lib/xero-primary-invoice-fee-at-link";
+import { CREATE_SENDING_KEY } from "@/lib/xero-supplementary-invoice-attempts";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 
@@ -683,9 +685,9 @@ async function reviewTasks() {
 
     const mark = {
       "Mark non-replayable": async (id: string) => (await import("@/app/api/admin/xero/operations/[id]/mark-non-replayable/route")).POST(asked(), { params: Promise.resolve({ id }) }),
-      Resolve: async (id: string) => (await import("@/app/api/admin/xero/operations/[id]/resolve/route")).POST(asked(), { params: Promise.resolve({ id }) }),
+      Resolve: async (id: string, answer?: object) => (await import("@/app/api/admin/xero/operations/[id]/resolve/route")).POST(asked(answer), { params: Promise.resolve({ id }) }),
     };
-    const asked = () => new NextRequest("http://localhost/api/admin/xero/operations/mark", { method: "POST", body: JSON.stringify({ reason: "Raising it by hand" }) });
+    const asked = (answer?: object) => new NextRequest("http://localhost/api/admin/xero/operations/mark", { method: "POST", body: JSON.stringify({ reason: "Raising it by hand", ...answer }) });
     const buttons = Object.keys(mark) as Array<keyof typeof mark>;
 
     async function theTreasurerIsToldOnce() {
@@ -1041,6 +1043,65 @@ async function reviewTasks() {
         await theAppClosedTheTask(task, fresh.id);
       }, 60_000);
 
+      /** The invoice `id` goes to Xero and is never answered, so it is held for an officer (ALP-1198). */
+      async function xeroNeverAnswers(id: string, changeId: string) {
+        const { XeroRequestTimedOutError, XERO_REQUEST_TIME_LIMIT_MS } = await import("@/lib/xero-request-time-limit");
+        refuse.set("createInvoices", () => new XeroRequestTimedOutError(XERO_REQUEST_TIME_LIMIT_MS, true));
+        expect(await runOutboxRow(prisma, id, changeId)).toMatchObject({ processed: 1, failed: 1 });
+        // Held, and not only refused: it carries the time it was sent, and no answer.
+        expect(await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id } })).toMatchObject({
+          status: "FAILED",
+          lastErrorCode: XERO_WRITE_UNANSWERED_ERROR_CODE,
+          manuallyResolvedAt: null,
+          requestPayload: expect.objectContaining({ [CREATE_SENDING_KEY]: expect.objectContaining({ firstSentAt: expect.any(String) }) }),
+        });
+        expect(sent).toEqual([]);
+      }
+
+      it("MUTATION ALP-1198: Xero never answered for the other invoice: it may be there, so nothing goes to Xero and the task stays open", async () => {
+        const { task, ordinary, changeId } = await toldWhileAnotherWaits();
+        await xeroNeverAnswers(ordinary, changeId);
+        await scheduledRun();
+        await driveAgain();
+        expect(await standing()).toEqual([]);
+        await theTaskIsOpen(task);
+
+        // The queue's own run after it finds nothing of this change to send.
+        const waiting = await prisma.xeroSyncOperation.findMany({ where: { localModel: "BookingModification", localId: changeId, status: { in: ["PENDING", "RUNNING"] } } });
+        expect(waiting).toEqual([]);
+        expect(billedCents()).toEqual([]);
+
+        // An officer says it was billed another way: that part is theirs, so still nothing goes.
+        const answered = await mark.Resolve(ordinary, { billedAnotherWay: true });
+        expect(answered.status).toBe(200);
+        await scheduledRun();
+        await driveAgain();
+        expect(await standing()).toEqual([]);
+        await theTaskIsOpen(task);
+        expect(billedCents()).toEqual([]);
+      }, 60_000);
+
+      it("MUTATION ALP-1198: Xero never answered for the app's own invoice: nothing more is sent, held or once an officer gives its number, and the task stays closed", async () => {
+        const { task, own } = await theAppSendsIt();
+        await xeroNeverAnswers(own.id, own.localId!);
+        await scheduledRun();
+        await driveAgain();
+        expect(await standing()).toHaveLength(1);
+        await theAppClosedTheTask(task, own.id);
+
+        // What the officer's Resolve writes once it has checked the number with Xero (`xero-resolve-extra-invoice.ts`).
+        await prisma.xeroSyncOperation.update({
+          where: { id: own.id },
+          data: { manuallyResolvedAt: new Date(), manuallyResolvedById: OFFICER_ID, manuallyResolvedReason: "It is there", xeroObjectType: "INVOICE", xeroObjectId: "race-3980-found" },
+        });
+        await xeroSync.upsertXeroObjectLink({ localModel: "BookingModification", localId: own.localId!, xeroObjectType: "INVOICE", xeroObjectId: "race-3980-found", role: "SUPPLEMENTARY_INVOICE" });
+        await scheduledRun();
+        await driveAgain();
+        expect(await standing()).toHaveLength(1);
+        await theAppClosedTheTask(task, own.id);
+        expect(billedCents()).toEqual([]);
+      }, 60_000);
+
       it("MUTATION: the booking is cancelled: nothing new is billed on it and the task stays open", async () => {
         const { task, ordinary } = await toldWhileAnotherWaits();
         await withdraw(ordinary);
@@ -1089,4 +1150,55 @@ async function reviewTasks() {
       }, 60_000);
     });
   });
+
+  it("ALP-1198: the save of an invoice an officer named waits for a cancel that read no invoice, and then records the booking as cancelled", async () => {
+    const operation = await xeroSync.startXeroSyncOperation({
+      direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: PAYMENT_ID,
+      idempotencyKey: `${PAYMENT_ID}:named`, correlationKey: `${PAYMENT_ID}:named`, requestPayload: { invoices: [] },
+    });
+    // The cancel: lock(1), its read of the invoice, and (paused here) its status flip.
+    const holding = deferred();
+    const release = deferred();
+    let holderPid = 0;
+    let invoiceTheCancelSaw: string | null | undefined;
+    const cancel = prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        const rows = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+        holderPid = rows[0]?.pid ?? 0;
+        holding.resolve();
+        await release.promise;
+        invoiceTheCancelSaw = (await tx.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { xeroInvoiceId: true } })).xeroInvoiceId;
+        await tx.booking.update({ where: { id: BOOKING_ID }, data: { status: "CANCELLED" } });
+      },
+      { timeout: 30_000 },
+    );
+    await holding.promise;
+    // Read while the booking still stood, as the worker's own read was.
+    const { namedInvoiceAtLink } = await import("@/lib/xero-named-invoice");
+    const namedByOfficer = await namedInvoiceAtLink(
+      { operationId: operation.id, invoiceId: INVOICE_ID, invoiceNumber: "INV-3980", askedCents: PRICE_CENTS, markedModificationIdsAtBuild: [] },
+      { id: BOOKING_ID, status: "CONFIRMED" }, { invoice: { amountPaid: 40 }, paidByCard: true, countedAsCardMoney: true, cardPaymentReference: "Stripe pi_1" },
+    );
+    const save = gap.persistPrimaryInvoiceLink({
+      operationId: operation.id, paymentId: PAYMENT_ID, xeroInvoiceNumber: "INV-3980", billed: gap.primaryInvoiceBilledFee(INVOICE_ID, []),
+      built: { worthCents: PRICE_CENTS, lineTotalCents: PRICE_CENTS }, primaryInvoiceCashCents: 0, primaryInvoiceAttemptedCashCents: 0, namedByOfficer,
+    });
+    let queued = 0;
+    try {
+      // MUTATION: without lock(1) the save commits here, behind the cancel's back.
+      queued = await untilQueuedBehind(holderPid);
+    } finally {
+      release.resolve();
+      await cancel;
+    }
+    expect(queued).toBe(1);
+    expect(invoiceTheCancelSaw).toBeNull();
+    expect(await save).toMatchObject({ bookingCancelledAtLink: true });
+    // Money the app could not match is kept with the link, not in an answer a later failure replaces.
+    expect((await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: operation.id } })).requestPayload).toMatchObject({ unmatchedCashOnNamedInvoiceCents: 4_000 });
+    // Both tasks finance needs committed with that link.
+    const tasks = await prisma.xeroSyncOperation.findMany({ where: { entityType: "REVIEW", localId: BOOKING_ID }, orderBy: { lastErrorCode: "asc" }, select: { lastErrorCode: true } });
+    expect(tasks.map((task) => task.lastErrorCode)).toEqual(["PRIMARY_INVOICE_OVERBILLED", "PRIMARY_INVOICE_UNMATCHED_CASH"]);
+  }, 60_000);
 });

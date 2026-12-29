@@ -30,11 +30,13 @@
  * soon as it can be while their task is open, and never once a person has
  * resolved it (ALP-1257; `xero-primary-invoice-shortfall-sweep.ts` asks again).
  */
-import { PaymentSource } from "@prisma/client";
+import { BookingStatus, PaymentSource } from "@prisma/client";
 import type { Invoice, LineItem, Payment as XeroPayment } from "xero-node";
 
 import { bookingWorthCents, hasCapturedPayment, recordedChangeFeeCents } from "@/lib/booking-payment-state";
 import { getClubFormat } from "@/lib/club-format-settings";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import type { NamedInvoiceAtLink } from "@/lib/xero-named-invoice";
 import { closeShortfallTasksForInvoice, MEASURED_ON_WORTH_NOW, raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
 import {
   primaryInvoiceGapAnchors,
@@ -50,7 +52,7 @@ import { prisma } from "@/lib/prisma";
 import { asRecord } from "@/lib/xero-json";
 import { isLiveXeroPaymentStatus } from "@/lib/xero-payment-status";
 import {
-  intentsRecordedByPrimaryCash,
+  capturesRecordedAtLink,
   PRIMARY_INVOICE_FEE_AT_LINK_KEY,
   type PrimaryInvoiceBilledFee,
   type PrimaryInvoiceFeeAtLink,
@@ -199,23 +201,6 @@ export function unrecordedPrimaryInvoiceCash(input: {
   return { netCapturedCents, invoicePaymentCents: primaryInvoiceCashCents, gapInvoiceCashCents, unrecordedCashCents };
 }
 
-
-/** #3953: which captures the cash this invoice records covers, as stored with its link. */
-function capturesRecordedAtLink(
-  capturesAtBuild: ReadonlyArray<{ paymentIntentId: string; netCents: number }>,
-  primaryInvoiceCashCents: number,
-) {
-  const { recorded, partial } = intentsRecordedByPrimaryCash(capturesAtBuild, primaryInvoiceCashCents);
-  // #4322: a capture refunded in full before the build is on the list at no cents; say so. Always
-  // written, empty too: its presence tells a reader the build answered, so no timestamp is guessed.
-  const refundedAtBuild = capturesAtBuild.filter((capture) => capture.netCents <= 0).map((capture) => capture.paymentIntentId);
-  return {
-    paymentIntentIdsRecordedAtLink: recorded,
-    ...(partial ? { partiallyRecordedCaptureAtLink: partial } : {}),
-    paymentIntentIdsRefundedAtBuild: refundedAtBuild,
-  };
-}
-
 /**
  * Saves the payment's invoice link and, in the SAME transaction, records on
  * the create operation what the invoice billed, the fee the payment held at
@@ -255,8 +240,11 @@ export async function persistPrimaryInvoiceLink(input: {
   primaryInvoiceCashCents: number;
   /** The Stripe payment the create itself tried to write: what a repair records (#4010). */
   primaryInvoiceAttemptedCashCents: number;
+  /** ALP-1198: an officer named this invoice, so a cancel may have been told there was none. `lock(1)` orders the two: whichever commits second sees the other. What it holds, and the tasks finance needs for it, commit with the link. */
+  namedByOfficer?: NamedInvoiceAtLink;
 }): Promise<PrimaryInvoiceFeeAtLink | null> {
   return prisma.$transaction(async (tx) => {
+    if (input.namedByOfficer) await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const link = { xeroInvoiceId: input.billed.xeroInvoiceId, xeroInvoiceNumber: input.xeroInvoiceNumber };
     const fresh = await tx.payment.updateMany({ where: { id: input.paymentId, xeroInvoiceId: null }, data: link });
     if (fresh.count === 0) {
@@ -264,7 +252,10 @@ export async function persistPrimaryInvoiceLink(input: {
         where: { id: input.paymentId },
         select: { xeroInvoiceId: true },
       });
-      if (current.xeroInvoiceId === input.billed.xeroInvoiceId) return null;
+      if (current.xeroInvoiceId === input.billed.xeroInvoiceId) {
+        await input.namedByOfficer?.raiseTasks(tx, null);
+        return null;
+      }
       await tx.payment.update({ where: { id: input.paymentId }, data: link });
     }
     const linked = await tx.payment.findUniqueOrThrow({
@@ -273,13 +264,14 @@ export async function persistPrimaryInvoiceLink(input: {
     });
     const booking = await tx.booking.findUniqueOrThrow({
       where: { id: linked.bookingId },
-      select: { finalPriceCents: true },
+      select: { finalPriceCents: true, status: true },
     });
     const atLink: PrimaryInvoiceFeeAtLink = {
       ...input.billed,
       recordedChangeFeeCentsAtLink: recordedChangeFeeCents(linked),
       primaryInvoiceCashCents: input.primaryInvoiceCashCents,
       primaryInvoiceAttemptedCashCents: input.primaryInvoiceAttemptedCashCents,
+      ...(booking.status === BookingStatus.CANCELLED ? { bookingCancelledAtLink: true } : {}),
       worth: {
         atBuildCents: input.built.worthCents,
         builtTotalCents: input.built.lineTotalCents,
@@ -302,12 +294,14 @@ export async function persistPrimaryInvoiceLink(input: {
       data: {
         requestPayload: sanitizeForJson({
           ...(asRecord(operation?.requestPayload) ?? {}),
+          ...input.namedByOfficer?.stored,
           [PRIMARY_INVOICE_FEE_AT_LINK_KEY]: atLink,
         }),
       },
     });
+    await input.namedByOfficer?.raiseTasks(tx, atLink);
     return atLink;
-  });
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
 /**
@@ -368,7 +362,7 @@ export type PrimaryInvoiceWorthGapResult = {
   reviewOperationId: string | null;
 };
 
-const NO_GAP: PrimaryInvoiceWorthGapResult = {
+export const NO_GAP: PrimaryInvoiceWorthGapResult = {
   gapCents: 0,
   queueOperationId: null,
   alreadyQueued: false,
@@ -478,7 +472,7 @@ async function raiseUnderAnchorKeys(task: Parameters<typeof raisePrimaryInvoiceR
   return prisma.$transaction(async (tx) => {
     await lockSupplementaryInvoiceAnchors(tx, { bookingId: task.bookingId, billedChangeIds: anchorIds, mayRecordUnnamedCapture: false });
     const standing = await readQueuedGapInvoiceCovering(anchorIds, task.gapCents, tx);
-    return standing ? { standing } : { review: await raisePrimaryInvoiceReviewTask(task, { store: tx, format }) };
+    return standing ? { standing } : { review: await raisePrimaryInvoiceReviewTask(task, { tx, format }) };
   });
 }
 

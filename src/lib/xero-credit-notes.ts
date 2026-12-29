@@ -17,20 +17,15 @@
 import { retryOfOperationStamp } from "@/lib/refund-note-retry-group";
 import { reviewTaskKeyParts } from "@/lib/xero-review-task-key";
 import { assertNoRefundCreditNoteInFlight, passUnrecordedRefundNoteFence } from "@/lib/xero-refund-note-in-flight";
+import { assertNoUnansweredRefundNote } from "@/lib/xero-unanswered-write";
 import { recordCreatedRefundNote, RefundNoteNotRecordedError } from "@/lib/xero-refund-note-record";
 import { neverReceivedSizingStamp } from "@/lib/xero-payment-credit-note-payload";
 import { adoptExistingRefundNote } from "@/lib/xero-existing-refund-note";
 import { readCanonicalRefundNoteField, refundNoteKeyAfterVoidParts, refundRequestOwnNotes, type RefundNoteKeyScope, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { ACCOUNT_CREDIT_NOTE_ROLE, MODIFICATION_ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
-import {
-  XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE,
-  XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE,
-} from "@/lib/xero-operation-outbox-payload";
+import { XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE, XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { resolveRefundNoteCreditedInvoice } from "@/lib/refund-note-credited-invoice";
-import {
-  readResolvedRefundCreditNoteCoverage,
-  sumRefundCreditNoteCoverageCents,
-} from "@/lib/xero-resolved-in-xero-fences";
+import { readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents } from "@/lib/xero-resolved-in-xero-fences";
 import { CreditNote, type LineItem } from "xero-node";
 import { PaymentSource } from "@prisma/client";
 import { prisma } from "./prisma";
@@ -71,6 +66,7 @@ import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
 import { buildSyntheticAllocationId } from "./xero-invoice-helpers";
 import { failAllocation } from "@/lib/xero-credit-note-spent-detail";
+import { allocationWasSentBefore, creditNoteAllocationAlreadyInXero } from "@/lib/xero-unrecorded-allocation";
 import { resolveModificationDocumentLineItems } from "@/lib/xero-modification-line-items";
 import type { CashRefundMethod } from "./xero-invoice-payments";
 import {
@@ -340,8 +336,8 @@ export async function createXeroCreditNote(
   const cardRefundId = options?.paidAnotherWayTaskId ? null : options?.cardRefundId ?? null;
 
   if (isDeltaMode) {
-    // #3880: no other run on this payment between its coverage read and its record.
-    await assertNoRefundCreditNoteInFlight(paymentId, [queuedOperationId, options?.requeueOperationId]);
+    await assertNoRefundCreditNoteInFlight(paymentId, [queuedOperationId, options?.requeueOperationId]); // #3880: no other run on this payment between its coverage read and its record.
+    await assertNoUnansweredRefundNote(paymentId, options?.requeueOperationId); // ALP-1198 (`INV-INT-058`): second, so one of the two sees every other note.
     // Per-delta refunds (#1162): a payment refunded in steps has one active note
     // per delta. Skip only when an existing note already covers this watermark;
     // a lower-watermark note is an earlier, smaller delta and must not block this
@@ -1183,6 +1179,7 @@ export async function allocateCreditNoteToInvoice(
     role?: string;
     createdByMemberId?: string;
     syncOperation?: XeroOperationClaim;
+    lookFirst?: boolean; // ALP-1198: a repeat of an allocation first sent under another key, so Xero is asked for it before it is sent.
     appliedCreditContext?: {
       parentOperationId: string | null;
       bookingId: string;
@@ -1239,7 +1236,9 @@ export async function allocateCreditNoteToInvoice(
   }
 
   try {
-    const response = await callXeroApi(
+    // ALP-1198 (`INV-INT-058`): Xero may already hold what an earlier send was never answered for. It is recorded, not sent again.
+    const adopted = (options?.lookFirst || (await allocationWasSentBefore(idempotencyKey, operationClaim!.id))) && (await creditNoteAllocationAlreadyInXero({ creditNoteId, invoiceId, cents: amountCents, localId: options?.localId ?? null }));
+    const response = adopted ? { body: { adopted, creditNoteId, invoiceId, amountCents } } : await callXeroApi(
       () =>
         xero.accountingApi.createCreditNoteAllocation(
           tenantId,

@@ -2,15 +2,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   xeroSyncOperation: { findMany: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
+  payment: { findUnique: vi.fn() },
 }));
-vi.mock("@/lib/prisma", () => ({ prisma: { xeroSyncOperation: mocks.xeroSyncOperation } }));
+vi.mock("@/lib/prisma", () => ({ prisma: { xeroSyncOperation: mocks.xeroSyncOperation, payment: mocks.payment } }));
 vi.mock("@/lib/club-format-settings", async () => {
   const { CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture");
   return { getClubFormat: vi.fn(async () => CLUB_FORMAT_TEST) };
 });
 
-import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import type { Prisma } from "@prisma/client";
 
+import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { getClubFormat } from "@/lib/club-format-settings";
 import { prisma } from "@/lib/prisma";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
@@ -86,6 +89,21 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
     }));
     expect(mocks.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
     expect(mocks.xeroSyncOperation.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an overcharge, first told of a price drop", "OVERBILLED", { gapCents: -5_000, cancelledBeforeFound: true }],
+    ["cash on a named invoice", "UNMATCHED_CASH", { gapCents: 4_000 }],
+  ] as const)("MUTATION ALP-1257: %s: an earlier task is answered as it stands, open or resolved, and never sent for by the app", async (_case, kind, over) => {
+    for (const earlier of [held(), held(BY_A_PERSON)]) {
+      mocks.xeroSyncOperation.findMany.mockResolvedValue([earlier]);
+      await expect(raisePrimaryInvoiceReviewTask({ kind, bookingId: "booking_1", xeroInvoiceId: "inv_1", figures: {}, ...over })).resolves.toEqual({ operationId: "op_first", alreadyRaised: true });
+    }
+    expect(mocks.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
+    expect(mocks.xeroSyncOperation.create).not.toHaveBeenCalled();
+    for (const notCountedAsCardMoney of [false, true]) {
+      expect(primaryInvoiceReviewMessage({ kind, bookingId: "booking_1", notCountedAsCardMoney, cardAlreadyTaken: true, ...over }, CLUB_FORMAT_TEST)).not.toMatch(/the app sends|The app cannot send|FIRST|do not ask them to pay/);
+    }
   });
 
   describe("who bills the shortfall (ALP-1257, owner decision 29 Dec 2026)", () => {
@@ -200,12 +218,17 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
     ["another invoice is out", "UNDERBILLED", { anotherInvoiceForChange: true }],
     ["a kept late card payment's invoice bills the change", "UNDERBILLED", { keptInvoiceBillsChange: true }],
     ["an overcharge", "OVERBILLED", {}],
+    ["cash on a named invoice (ALP-1198)", "UNMATCHED_CASH", {}],
   ] as const)("MUTATION ALP-1257: the Xero panel shows the whole task and never calls it paid: %s", (_case, kind, over) => {
     for (const cardAlreadyTaken of [false, true]) {
-      const message = primaryInvoiceReviewMessage({ kind, bookingId: "abcdefgh-1", gapCents: kind === "UNDERBILLED" ? 8_000 : -8_000, cardAlreadyTaken, ...over }, CLUB_FORMAT_TEST);
+      const message = primaryInvoiceReviewMessage({ kind, bookingId: "abcdefgh-1", gapCents: kind === "OVERBILLED" ? -8_000 : 8_000, cardAlreadyTaken, ...over }, CLUB_FORMAT_TEST);
       const shown = explainXeroFailure({ code: PRIMARY_INVOICE_REVIEW_CODES[kind], message: redactSensitiveText(message), entityType: PRIMARY_INVOICE_REVIEW_ENTITY_TYPE });
       expect(shown).toMatchObject({ kind: "INVOICE_WORTH_GAP", whatItMeans: message });
-      expect(shown.headline).toBe(`This booking's first Xero invoice bills ${kind === "UNDERBILLED" ? "less" : "more"} than the booking is worth.`);
+      expect(shown.headline).toBe(
+        kind === "UNMATCHED_CASH"
+          ? "A payment on this booking's first Xero invoice needs checking."
+          : `This booking's first Xero invoice bills ${kind === "UNDERBILLED" ? "less" : "more"} than the booking is worth.`,
+      );
       expect(shown.nextStep).not.toMatch(/nothing more is needed|clear the row/);
       // Its message may say to retry ANOTHER operation, so this never says a retry is no use.
       expect(shown.nextStep).toContain("There is nothing to retry on this row itself.");
@@ -240,6 +263,64 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
     ).toBe(
       "The primary Xero invoice for Booking abcdefgh bills $80.00 less than the booking is worth: the booking was changed while the invoice was being raised, and the change that would carry the difference is already billed by the Xero invoice for a late card payment the club kept. Check both invoices in Xero: only the part of $80.00 that invoice does not already bill is still due. While this task is open, the app sends the invoice for this shortfall itself, and closes this task, but only if the late card payment's invoice is withdrawn before it reaches Xero, or finishes with no invoice there. Voiding an invoice in Xero does not count. In any other case, or if the booking is cancelled, it sends nothing, so do not wait for it. To bill it by hand, choose Resolve (fixed in Xero) FIRST and bill it after that: once this task is resolved, the app sends nothing for it. If nothing is due, choose Resolve as well.",
     );
+  });
+
+  describe("an invoice an officer named (ALP-1198)", () => {
+    const CANCELLED = { kind: "OVERBILLED", bookingId: "abcdefgh-1", xeroInvoiceId: "inv_1", gapCents: -20_000, figures: {}, cancelledBeforeFound: true } as const;
+    const wordsFor = async (payment: object | null) => {
+      mocks.payment.findUnique.mockResolvedValue(payment);
+      await raisePrimaryInvoiceReviewTask({ ...CANCELLED, cardPaymentWrite: "failed" });
+      return mocks.xeroSyncOperation.create.mock.calls.at(-1)![0].data.lastErrorMessage as string;
+    };
+
+    it("says to keep the invoice where the club kept some of the card payment", async () => {
+      // MUTATION: the kept money left out, so the task says only to void or credit what is not due.
+      expect(await wordsFor({ source: "STRIPE", status: "PARTIALLY_REFUNDED", amountCents: 20_000, refundedAmountCents: 10_000 })).toBe(
+        "Xero never answered for the primary invoice of Booking abcdefgh, and an officer has since found it there for $200.00. The booking was cancelled before the app knew of that invoice, so nothing has cleared it. The app's records show the club kept $100.00 of the card payment, and that money belongs on this invoice, so do not void the invoice. Check that Xero shows the card payment on it; if not, press Retry on this invoice's own operation first. Then credit only what is above $100.00 and the member does not owe (keep less if a refund is still on its way), and choose Resolve (fixed in Xero).",
+      );
+    });
+
+    it.each([
+      ["refunded in full", { source: "STRIPE", status: "REFUNDED", amountCents: 20_000, refundedAmountCents: 20_000 }],
+      ["not captured", { source: "STRIPE", status: "PENDING", amountCents: 20_000, refundedAmountCents: 0 }],
+      ["not by card", { source: "INTERNET_BANKING", status: "SUCCEEDED", amountCents: 20_000, refundedAmountCents: 0 }],
+      ["not there", null],
+    ])("says to void or credit what is not due where the payment is %s", async (_, payment) => {
+      expect(await wordsFor(payment)).toMatch(/for \$200\.00\..*void or credit what is not/);
+    });
+
+    it.each([
+      ["failed", "Check that the rest is there; if not, press Retry on this invoice's own operation. ", "; if not, press Retry on this invoice's own operation first. "],
+      [undefined, "recorded no additional card payment. ", "; if not, put the payments right in Xero by hand first. "],
+      ["recorded", "recorded only the rest. ", "shows the card payment on it. "],
+    ] as const)("says what to do about the card payment where its write was %s", (cardPaymentWrite, cashStep, keptStep) => {
+      expect(primaryInvoiceReviewMessage({ kind: "UNMATCHED_CASH", bookingId: "abcdefgh-1", gapCents: 4_000, cardPaymentWrite }, CLUB_FORMAT_TEST)).toContain(cashStep);
+      const kept = primaryInvoiceReviewMessage({ kind: "OVERBILLED", bookingId: "abcdefgh-1", gapCents: -20_000, cancelledBeforeFound: true, keptCardCents: 10_000, cardPaymentWrite }, CLUB_FORMAT_TEST);
+      expect(kept).toContain(keptStep);
+      // Retry sends a card payment only where the app's own did not go through.
+      expect(kept.includes("Retry")).toBe(cardPaymentWrite === "failed");
+    });
+
+    it("names the money on it that is not the card payment, as something to check", () => {
+      expect(primaryInvoiceReviewMessage({ kind: "UNMATCHED_CASH", bookingId: "abcdefgh-1", gapCents: 4_000, cardPaymentWrite: "recorded" }, CLUB_FORMAT_TEST)).toBe(
+        "Please check a payment on the primary Xero invoice of Booking abcdefgh. When the app linked the invoice it already held $40.00 that the app could not match to the booking's card payment by its reference. The app counted that $40.00 as part of the card payment and recorded only the rest. The $40.00 may be the same card payment typed in by hand, and then nothing is wrong. If it is separate money, such as a bank transfer, the member paid that $40.00 on top of the card payment: put the payments right in Xero, and refund the $40.00 or keep it as the member's credit if it is not owed. Then choose Resolve (fixed in Xero).",
+      );
+    });
+
+    it("does not say money was counted as a card payment the club no longer holds", () => {
+      // MUTATION: the ordinary words, which say the rest of the card payment was recorded.
+      expect(primaryInvoiceReviewMessage({ kind: "UNMATCHED_CASH", bookingId: "abcdefgh-1", gapCents: 4_000, notCountedAsCardMoney: true }, CLUB_FORMAT_TEST)).toBe(
+        "Please check a payment on the primary Xero invoice of Booking abcdefgh. When the app linked the invoice it already held $40.00 that the app could not match to the booking's card payment by its reference. The app's records show the club holds no card payment for this booking now, so it recorded none on the invoice. If that $40.00 is a card payment typed in by hand and refunded since, make sure Xero shows the refund. If it is separate money, such as a bank transfer, the club still holds it: put the payments right in Xero, and refund the $40.00 or keep it as the member's credit if it is not owed. Then choose Resolve (fixed in Xero).",
+      );
+    });
+
+    it("is written with its caller's transaction, in the club format that caller read", async () => {
+      // MUTATION: written on the shared client, so it outlives a link that is undone.
+      const tx = { xeroSyncOperation: { findMany: vi.fn(async () => []), create: vi.fn(async () => ({ id: "op_in_tx" })) }, payment: { findUnique: vi.fn(async () => null) } };
+      await expect(raisePrimaryInvoiceReviewTask(CANCELLED, { tx: tx as unknown as Prisma.TransactionClient, format: CLUB_FORMAT_TEST })).resolves.toEqual({ operationId: "op_in_tx", alreadyRaised: false });
+      expect(tx.payment.findUnique).toHaveBeenCalledTimes(1);
+      for (const shared of [mocks.xeroSyncOperation.findMany, mocks.xeroSyncOperation.create, mocks.payment.findUnique, vi.mocked(getClubFormat)]) expect(shared).not.toHaveBeenCalled();
+    });
   });
 
   it("MUTATION ALP-1125: where another invoice for one of the changes is out, asks for only what that one does not bill", () => {

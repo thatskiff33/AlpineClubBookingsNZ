@@ -8,8 +8,10 @@ import {
   XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE,
   XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE,
   XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE,
+  XERO_WRITE_UNANSWERED_ERROR_CODE,
 } from "@/lib/xero-operation-error-codes";
 import { RAISE_NOTHING_WHILE_ONE_MAY_GO, RAISE_ONLY_WHAT_IS_MISSING } from "@/lib/xero-supplementary-invoice-refusals";
+import { KEY_LASTS, unansweredCreateSteps, type UnansweredCreateRow } from "@/lib/xero-unanswered-exit";
 import { readUnrecordedReversalInvoiceMessage } from "@/lib/xero-unrecorded-reversal-invoice";
 
 /**
@@ -50,6 +52,10 @@ export interface XeroFailureInput {
   extraInvoice?: boolean;
   /** ALP-1154: that extra invoice is in Xero, with only its payment still to record. */
   invoiceInXero?: boolean;
+  /** ALP-1198: the row is PARTIAL, so its document is in Xero and only a later step of it did not finish. */
+  documentInXero?: boolean;
+  /** ALP-1198: the row itself, for the steps that settle a create Xero never answered. Left out, the general steps are said. */
+  unansweredRow?: UnansweredCreateRow;
   /** ALP-1154: Xero never answered a send of that invoice, on this row or the one its Retry repeats, whatever this failure says. */
   earlierSendUnanswered?: boolean;
   /** ALP-1154: nothing of that invoice is in Xero by this row: no send of it is unanswered, and it repeats none that is. A later Retry's own row may differ. Left out where the row cannot say. */
@@ -180,6 +186,9 @@ function known(kind: XeroFailureKind, headline: string, whatItMeans: string, nex
 const EXTRA_INVOICE_STEPS =
   `Retry is refused where this invoice may already be in Xero, because the member could be billed twice. ${RAISE_NOTHING_WHILE_ONE_MAY_GO} ${RAISE_ONLY_WHAT_IS_MISSING}`;
 
+/** ALP-1198: Resolve on one Xero never answered for. */
+const EXTRA_INVOICE_NUMBER_ASKED = "Once the change's full amount is billed, “Resolve (fixed in Xero)” asks for the invoice's number, so the app can match the member's payment to it, or whether the change was billed another way.";
+
 /** ALP-1154: no answer, or Xero's own error, on an extra invoice whose row shows it was never sent: only a lookup before it failed. */
 const ONLY_A_LOOKUP_FAILED =
   "Nothing is known to be wrong with this invoice. What failed was something the app looks up in Xero for it, such as the member's contact, so this attempt raised no invoice.";
@@ -191,6 +200,11 @@ const ONLY_A_LOOKUP_FAILED =
  */
 const ONLY_THE_PAYMENT_IS_LEFT =
   "This invoice is already in Xero. What did not finish is recording its payment there. Check the invoice in Xero: if the payment is on it, use “Resolve (fixed in Xero)”; if not, press Retry in background.";
+
+/** ALP-1198: the same for any other part-finished document, whose row does not say here which step is left. */
+function onlyALaterStepIsLeft(noun: string): string {
+  return `This ${noun} is already in Xero. What did not finish is a later step, such as recording its payment or applying it. Check the ${noun} in Xero: if that step is done there, use “Resolve (fixed in Xero)”; if not, press Retry in background. Do not retry without checking, because the step could be done twice.`;
+}
 
 /** ALP-1154: added to any other failure where Xero never answered an earlier send of the invoice. A Retry's own row is another operation, so it names the invoice. */
 const EARLIER_SEND_UNANSWERED = "Before you retry or raise anything: Xero never answered an earlier try of this invoice, so it may already be in Xero.";
@@ -312,7 +326,7 @@ function matchKnownWording(text: string, noun: string, { extraInvoice, nothingOf
       // ALP-1125: Xero forgets a request's key after about 6 minutes, so a repeat is not safe by itself.
       extraInvoice
         ? EXTRA_INVOICE_STEPS
-        : `Check Xero for the ${noun} first. If it is there, use “Resolve (fixed in Xero)”; if not, press Retry in background. Xero ignores a repeat of a request for only about 6 minutes, so do not retry without checking.`,
+        : `Check Xero for the ${noun} first. If it is there, use “Resolve (fixed in Xero)”; if not, press Retry in background. ${KEY_LASTS}`,
     );
   }
   return null;
@@ -401,7 +415,13 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
   const row: ExtraInvoice = { extraInvoice, nothingOfItInXero };
   /** ALP-1154: whatever failed this time, an earlier send may have raised the invoice, and the steps for that are added once. */
   const done = (template: Template): XeroFailureExplanation => {
-    if (invoiceInXero && (template.kind === "TIMED_OUT" || template.kind === "LOST_TRACK")) return { ...template, nextStep: ONLY_THE_PAYMENT_IS_LEFT, technicalDetail };
+    if ((invoiceInXero || input.documentInXero) && (template.kind === "TIMED_OUT" || template.kind === "LOST_TRACK")) {
+      return { ...template, nextStep: invoiceInXero ? ONLY_THE_PAYMENT_IS_LEFT : onlyALaterStepIsLeft(noun), technicalDetail };
+    }
+    const steps = code === XERO_WRITE_UNANSWERED_ERROR_CODE && !extraInvoice && input.unansweredRow && unansweredCreateSteps(input.unansweredRow);
+    if (steps) return { ...template, nextStep: steps, technicalDetail };
+    // Resolve asks where the change was billed (`resolveInvoicePrompt`).
+    if (code === XERO_WRITE_UNANSWERED_ERROR_CODE && input.unansweredRow?.resolveInvoiceAsk === "extra") template = { ...template, nextStep: `${template.nextStep} ${EXTRA_INVOICE_NUMBER_ASKED}` };
     const addSteps = extraInvoice && input.earlierSendUnanswered === true && template.kind !== "INVOICE_STOPPED" && !template.nextStep.includes(EXTRA_INVOICE_STEPS);
     return { ...template, nextStep: addSteps ? `${template.nextStep} ${EARLIER_SEND_UNANSWERED} ${EXTRA_INVOICE_STEPS}` : template.nextStep, technicalDetail };
   };
@@ -418,13 +438,13 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
         ),
       );
     }
-    // ALP-1257: likewise. Its card sentence says "already paid", which the wording below reads as nothing left to do.
-    if (code === PRIMARY_INVOICE_REVIEW_CODES.UNDERBILLED || code === PRIMARY_INVOICE_REVIEW_CODES.OVERBILLED) {
+    // ALP-1257: likewise, cash on a named invoice included (ALP-1198). Its card sentence says "already paid", which the wording below reads as nothing left to do.
+    if (Object.values(PRIMARY_INVOICE_REVIEW_CODES).some((task) => task === code)) {
       const compared = code === PRIMARY_INVOICE_REVIEW_CODES.UNDERBILLED ? "less" : "more";
       return done(
         known(
           "INVOICE_WORTH_GAP",
-          `This booking's first Xero invoice bills ${compared} than the booking is worth.`,
+          code === PRIMARY_INVOICE_REVIEW_CODES.UNMATCHED_CASH ? "A payment on this booking's first Xero invoice needs checking." : `This booking's first Xero invoice bills ${compared} than the booking is worth.`,
           ownMessage(message),
           "Follow the steps in that message, and look in Xero first. There is nothing to retry on this row itself.",
         ),
