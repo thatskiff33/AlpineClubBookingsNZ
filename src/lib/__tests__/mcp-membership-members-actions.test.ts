@@ -619,7 +619,7 @@ describe("dependants", () => {
     expect(browser).toMatchObject({ member: { canLogin: true } });
     const update = h.prisma.member.update.mock.calls[0]?.[0] as { where: unknown; data: Record<string, unknown> };
     expect(update.where).toEqual({ id: "member-3" });
-    expect(update.data).toMatchObject({ parent: { connect: { id: "parent-1" } } });
+    expect(update.data).toMatchObject({ parentMemberId: "parent-1" });
     expect(update.data).not.toHaveProperty("canLogin");
   });
 
