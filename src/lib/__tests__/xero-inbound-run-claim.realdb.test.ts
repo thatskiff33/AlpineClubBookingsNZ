@@ -10,7 +10,7 @@ let runner: typeof import("@/lib/xero-cron-runner");
 let service: typeof import("@/lib/xero-sync-now");
 let claim: typeof import("@/lib/cron-run-claim");
 const spies: Array<{ mockRestore(): void }> = [];
-const cycle = { inbound: { batches: 1, found: 0, processed: 0, succeeded: 0, failed: 0, skipped: 0 }, contactReconciliation: null, membershipReconciliation: null, invoiceReconciliation: null };
+const cycle = { inbound: { batches: 1, found: 0, processed: 0, succeeded: 0, failed: 0, skipped: 0 }, contactReconciliation: null, membershipReconciliation: null, invoiceReconciliation: null, partReadInvoiceNumbers: [] };
 
 (RUN ? describe : describe.skip)("Xero inbound shared run claim, real PostgreSQL", () => {
   beforeAll(async () => {
