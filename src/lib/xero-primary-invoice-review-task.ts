@@ -45,6 +45,7 @@ export const PRIMARY_INVOICE_REVIEW_ENTITY_TYPE = "REVIEW";
 export const PRIMARY_INVOICE_REVIEW_OPERATION_TYPE = "PRIMARY_INVOICE_WORTH_GAP";
 
 export type PrimaryInvoiceReviewKind = "OVERBILLED" | "UNDERBILLED" | "UNMATCHED_CASH";
+/** The booking's own card payment on an invoice an officer named: on it by this run or an earlier one, or not known to be. Left out where the app put none there. */
 export type CardPaymentWrite = "recorded" | "failed";
 
 /** The transaction a task commits with, and the club format its caller read before opening it. */
@@ -89,7 +90,7 @@ export function primaryInvoiceReviewMessage(
     const recorded = input.cardPaymentWrite === "recorded" ? "recorded only the rest"
       : input.cardPaymentWrite === "failed" ? "could not confirm whether Xero recorded the rest. Check that the rest is there; if not, press Retry on this invoice's own operation"
       : "recorded no additional card payment";
-    return `Please check a payment on the primary Xero invoice of ${reference}. When the app linked the invoice it already held ${amount} that the app could not match to the booking's card payment by its reference. The app counted that ${amount} as part of the card payment and ${recorded}. It may be the same card payment typed in by hand, and then nothing is wrong. If it is separate money, such as a bank transfer, the member paid that ${amount} on top of the card payment: put the payments right in Xero, and refund the ${amount} or keep it as the member's credit if it is not owed. Then choose Resolve (fixed in Xero).`;
+    return `Please check a payment on the primary Xero invoice of ${reference}. When the app linked the invoice it already held ${amount} that the app could not match to the booking's card payment by its reference. The app counted that ${amount} as part of the card payment and ${recorded}. The ${amount} may be the same card payment typed in by hand, and then nothing is wrong. If it is separate money, such as a bank transfer, the member paid that ${amount} on top of the card payment: put the payments right in Xero, and refund the ${amount} or keep it as the member's credit if it is not owed. Then choose Resolve (fixed in Xero).`;
   }
   if (input.cancelledBeforeFound && input.keptCardCents) {
     const kept = formatCents(input.keptCardCents, format);

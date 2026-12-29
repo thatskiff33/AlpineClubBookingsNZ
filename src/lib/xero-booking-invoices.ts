@@ -1033,7 +1033,7 @@ export async function createXeroInvoiceForBooking(
     // only those figures. ALP-1198: a named invoice's tasks for finance commit with them.
     const namedAtLink = named ? await namedInvoiceAtLink(named, booking, {
       invoice: createdInvoice, paidByCard: paymentSource === PaymentSource.STRIPE, countedAsCardMoney: stripeCashToRecord, cardPaymentReference: stripePaymentReference,
-      cardPaymentWrite: paymentWriteError ? "failed" : shouldRecordStripeInvoicePayment ? "recorded" : undefined,
+      cardPaymentWrite: paymentWriteError ? "failed" : shouldRecordStripeInvoicePayment || existingStripePayment ? "recorded" : undefined,
     }, options?.createdByMemberId) : undefined;
     const feeAtLink = await persistPrimaryInvoiceLink({
       operationId: operationId!,

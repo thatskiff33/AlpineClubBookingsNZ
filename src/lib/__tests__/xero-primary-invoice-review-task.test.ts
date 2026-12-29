@@ -153,7 +153,7 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
 
     it("names the money on it that is not the card payment, as something to check", () => {
       expect(primaryInvoiceReviewMessage({ kind: "UNMATCHED_CASH", bookingId: "abcdefgh-1", gapCents: 4_000, cardPaymentWrite: "recorded" }, CLUB_FORMAT_TEST)).toBe(
-        "Please check a payment on the primary Xero invoice of Booking abcdefgh. When the app linked the invoice it already held $40.00 that the app could not match to the booking's card payment by its reference. The app counted that $40.00 as part of the card payment and recorded only the rest. It may be the same card payment typed in by hand, and then nothing is wrong. If it is separate money, such as a bank transfer, the member paid that $40.00 on top of the card payment: put the payments right in Xero, and refund the $40.00 or keep it as the member's credit if it is not owed. Then choose Resolve (fixed in Xero).",
+        "Please check a payment on the primary Xero invoice of Booking abcdefgh. When the app linked the invoice it already held $40.00 that the app could not match to the booking's card payment by its reference. The app counted that $40.00 as part of the card payment and recorded only the rest. The $40.00 may be the same card payment typed in by hand, and then nothing is wrong. If it is separate money, such as a bank transfer, the member paid that $40.00 on top of the card payment: put the payments right in Xero, and refund the $40.00 or keep it as the member's credit if it is not owed. Then choose Resolve (fixed in Xero).",
       );
     });
 

@@ -348,7 +348,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
 
       await h.retry(unanswered.id);
       expect(h.paymentCents()).toEqual([4_000, 6_000]);
-      expect(await reviewTasks()).toMatchObject([{ status: "FAILED", replayable: false, localId: h.BOOKING, lastErrorCode: "PRIMARY_INVOICE_UNMATCHED_CASH", lastErrorMessage: expect.stringMatching(/^Please check .*already held \$40\.00 .*recorded no additional card payment.*typed in by hand.*on top of the card payment/), requestPayload: expect.objectContaining({ gapCents: 4_000 }) }]);
+      expect(await reviewTasks()).toMatchObject([{ status: "FAILED", replayable: false, localId: h.BOOKING, lastErrorCode: "PRIMARY_INVOICE_UNMATCHED_CASH", lastErrorMessage: expect.stringMatching(/^Please check .*already held \$40\.00 .*recorded only the rest.*typed in by hand.*on top of the card payment/), requestPayload: expect.objectContaining({ gapCents: 4_000 }) }]);
       expect(await row(unanswered.id)).toMatchObject({ status: "SUCCEEDED", requestPayload: expect.objectContaining({ unmatchedCashOnNamedInvoiceCents: 4_000 }) });
       await queueBookingInvoice();
       await h.runWorkers();
