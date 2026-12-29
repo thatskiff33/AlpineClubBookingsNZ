@@ -41,6 +41,7 @@ const OWNER_EMAIL = `${P}owner@example.test`;
 const LODGE = `${P}lodge`;
 const BOOKING = `${P}booking`;
 const OLD_LINK = `${P}oldlink`;
+const OVERRIDDEN = "booking-review-approved";
 const NOTE = "Bring a torch.";
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
@@ -57,6 +58,7 @@ async function clean(): Promise<void> {
   await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING } });
   await prisma.bookingGuest.deleteMany({ where: { bookingId: BOOKING } });
   await prisma.booking.deleteMany({ where: { id: BOOKING } });
+  await prisma.emailTemplateOverride.deleteMany({ where: { templateName: OVERRIDDEN } });
 }
 
 const approve = () =>
@@ -207,6 +209,21 @@ async function expectStoredNowhere(token: string, reply = ""): Promise<void> {
     expect(await liveLinks()).toEqual([]);
     expect(await prisma.paymentLink.count({ where: { bookingId: BOOKING } })).toBe(2);
     await expectStoredNowhere(emailedTokens()[0], reply);
+  });
+
+  it("leaves the club's saved wording out when the lodge has no beds, and only then", async () => {
+    await prisma.booking.update({ where: { id: BOOKING }, data: { status: "PAID", adminReviewStatus: "APPROVED" } });
+    await prisma.emailTemplateOverride.create({ data: {
+      templateName: OVERRIDDEN, subject: "Pay now", bodyText: "Hi {{firstName}}, you can now complete payment.",
+    } });
+    expect(await notices.sendReviewApprovedNotice(BOOKING, NOTE, CLUB_FORMAT_TEST, false)).toBe("sent");
+    expect(await notices.sendReviewApprovedNotice(BOOKING, NOTE, CLUB_FORMAT_TEST, true)).toBe("sent");
+    const [ordinary, noBeds] = sendMail.mock.calls.map(([mail]) => mail);
+    expect(ordinary.html).toContain("you can now complete payment");
+    expect(ordinary.subject).toContain("Pay now");
+    expect(noBeds.html).toContain("Please do not pay yet");
+    expect(noBeds.html).not.toContain("complete payment");
+    expect(noBeds.subject).not.toContain("Pay now");
   });
 
   it("leaves the older link alone when a payment holding the lodge lock wins", async () => {
