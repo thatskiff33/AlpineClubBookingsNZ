@@ -5,6 +5,7 @@
 import { BookingStatus, type Prisma } from "@prisma/client";
 
 import type { LoadedBookingForLifecycle } from "@/lib/booking-modify-validation";
+import { UNPAID_REVIEWABLE_STATUSES } from "@/lib/booking-review";
 import { bookingHasCapacityOverride, isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
 import { checkCapacityForGuestRanges, type CapacityProposedGuest } from "@/lib/capacity";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
@@ -115,12 +116,8 @@ export async function resolveEditedBookingHold(
   // clears draftExpiresAt (via clearDraftExpiresAt below), again matching
   // create. Approval then releases to PAYMENT_PENDING exactly like a
   // review-parked created draft.
-  const canParkForReview =
-    newStatus === BookingStatus.PENDING ||
-    newStatus === BookingStatus.PAYMENT_PENDING ||
-    newStatus === BookingStatus.DRAFT;
   let clearDraftExpiresAt = false;
-  if (parkForReview && canParkForReview) {
+  if (parkForReview && UNPAID_REVIEWABLE_STATUSES.includes(newStatus)) {
     clearDraftExpiresAt = newStatus === BookingStatus.DRAFT;
     newStatus = "AWAITING_REVIEW";
   }

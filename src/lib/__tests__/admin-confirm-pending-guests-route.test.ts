@@ -174,6 +174,7 @@ vi.mock("@/lib/club-format-server", async (importOriginal) => ({
 
 import { POST } from "@/app/api/admin/bookings/[id]/confirm-pending-guests/route";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { openReviewDoesNotBlockNewPaymentFilter } from "@/lib/booking-review";
 import { UNSUPPORTED_CHARGE_CURRENCY_ADMIN_MESSAGE } from "@/lib/stripe-charge-currency";
 import {
   HOSTING_COVERAGE_RETRY_CODE,
@@ -1834,7 +1835,7 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     expect(res.status).toBe(200);
     expect(body).toMatchObject({ status: "PAYMENT_PENDING", charged: false });
     expect(mocks.bookingUpdateMany).toHaveBeenCalledWith({
-      where: { id: "b1", status: "PENDING" },
+      where: { id: "b1", status: "PENDING", ...openReviewDoesNotBlockNewPaymentFilter() },
       data: { status: "PAYMENT_PENDING", nonMemberHoldUntil: null },
     });
     expect(mocks.chargePaymentMethod).not.toHaveBeenCalled();
@@ -2204,7 +2205,7 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
           code: TRANSACTION_CONTENDED_CODE,
         });
         expect(mocks.bookingUpdateMany).toHaveBeenCalledWith({
-          where: { id: "b1", status: "PENDING" },
+          where: { id: "b1", status: "PENDING", ...openReviewDoesNotBlockNewPaymentFilter() },
           data: { status: "PAYMENT_PENDING", nonMemberHoldUntil: null },
         });
       },

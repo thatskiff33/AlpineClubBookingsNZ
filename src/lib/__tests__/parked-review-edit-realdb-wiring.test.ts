@@ -14,6 +14,8 @@ describe("the parked review edit real-database proof stays wired into CI (ALP-12
     expect(read("scripts/ci/kept-change-realdb.sh")).toContain(SUITE);
     const suite = read(SUITE);
     expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
+    expect(suite).toContain("%s: beds kept, no payment offered, then approved and payable");
+    expect(suite).toContain("is not recorded over a decline whose cancel is still to commit, and goes back once it has");
     expect(suite).toContain("is recorded when the park commits first and the payment settles behind it");
     expect(suite).toContain("is refused at every saved-card door, and no card is charged");
   });

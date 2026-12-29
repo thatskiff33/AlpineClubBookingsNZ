@@ -10,7 +10,7 @@ import { bookingOwner } from "@/lib/booking-owner";
 import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
-import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
+import { openReviewPaymentRefusal } from "@/lib/open-review-payment-refusal";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
@@ -43,13 +43,14 @@ import {
 import { recordInternetBankingPaymentTransaction } from "@/lib/payment-transactions";
 import { postBindingCharge } from "@/lib/booking-ledger-pending-charge";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
-import { retireCardIntentBeforeElection } from "@/lib/card-intent-retirement";
+import { isRefundedPaymentIntentHistory, retireCardIntentBeforeElection } from "@/lib/card-intent-retirement";
 import {
   alreadySwitchedBody,
   isLiveSwitchState,
   queueSwitchInvoiceAfterCommit,
 } from "@/lib/internet-banking-switch-replay";
 import logger from "@/lib/logger";
+import { getPaymentIntent } from "@/lib/stripe";
 import { hasAdminAccess } from "@/lib/access-roles";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { consumeStoredCreditElection } from "@/lib/booking-credit-election";
@@ -86,6 +87,27 @@ class CreditCoversWholeBookingError extends Error {
  */
 // #4365: one refusal for a booking that can no longer switch, early or under the locks.
 const NOT_SWITCHABLE_BODY = { error: "This booking can no longer switch to Internet Banking." };
+
+const CARD_PAYMENT_CANCEL_UNCONFIRMED_BODY = {
+  error:
+    "We couldn't confirm your card payment was cancelled, so this booking has not been switched to Internet Banking. Please try again in a few minutes.",
+  code: "CARD_PAYMENT_CANCEL_UNCONFIRMED",
+};
+
+/** ALP-1276: the open-review refusal, once Stripe has said what the booking's card payment is doing. */
+async function openReviewRefusalBody(payment: { stripePaymentIntentId: string | null; status: PaymentStatus } | null) {
+  if (!payment?.stripePaymentIntentId) return openReviewPaymentRefusal(null, false);
+  try {
+    const intent = await getPaymentIntent(payment.stripePaymentIntentId);
+    const refunded =
+      intent.status === "succeeded" &&
+      (await isRefundedPaymentIntentHistory({ paymentIntentId: intent.id, paymentStatus: payment.status }));
+    return openReviewPaymentRefusal(refunded ? null : intent, false);
+  } catch (err) {
+    logger.error({ err }, "Could not read the card payment of a booking under review");
+    return CARD_PAYMENT_CANCEL_UNCONFIRMED_BODY;
+  }
+}
 
 export async function POST(request: NextRequest) {
   const session = await auth();
@@ -183,8 +205,8 @@ export async function POST(request: NextRequest) {
   }
 
   // ALP-1276 (`INV-MOD-013`): refused before the card intent is retired.
-  if (openReviewBlocksNewPayment(booking)) {
-    return NextResponse.json({ error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE }, { status: 409 });
+  if (openReviewBlocksNewPayment(booking) && booking.payment?.status !== PaymentStatus.SUCCEEDED) {
+    return NextResponse.json(await openReviewRefusalBody(booking.payment), { status: 409 });
   }
 
   // Only an immediately-payable (charge-now) booking can switch; a saved-card
@@ -249,11 +271,7 @@ export async function POST(request: NextRequest) {
                 "Your card payment for this booking has already gone through, so it can't be switched to Internet Banking. Refresh the page to see the latest status.",
               code: "CARD_PAYMENT_NOT_CANCELLABLE",
             }
-          : {
-              error:
-                "We couldn't confirm your card payment was cancelled, so this booking has not been switched to Internet Banking. Please try again in a few minutes.",
-              code: "CARD_PAYMENT_CANCEL_UNCONFIRMED",
-            },
+          : CARD_PAYMENT_CANCEL_UNCONFIRMED_BODY,
         { status: 409 },
       );
     }

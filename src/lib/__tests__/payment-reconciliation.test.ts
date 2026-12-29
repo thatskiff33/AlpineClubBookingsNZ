@@ -1062,11 +1062,6 @@ describe("markBookingPaymentSucceeded", () => {
     );
   });
 
-  // Regression for the R1 overbooking carried into #738: a lodge full of
-  // committed (PAID) bookings plus an overlapping PENDING booking (which holds
-  // no capacity and so is not in the occupancy query) must not let an
-  // all-member booking pay into a non-existent bed by bumping the PENDING hold.
-  // It must be cancelled-and-refunded instead.
   // ALP-1276 (`INV-MOD-013`): the member paid while an edit parked the booking.
   it("records a card payment on a booking parked for review, and writes nothing to the review", async () => {
     mocks.bookingFindUnique.mockResolvedValue({ ...makeStaggeredBooking(), status: BookingStatus.AWAITING_REVIEW });
@@ -1081,6 +1076,16 @@ describe("markBookingPaymentSucceeded", () => {
     expect(claim?.where.status.in).toContain(BookingStatus.AWAITING_REVIEW);
     expect(claim?.data).toEqual({ status: BookingStatus.PAID, draftExpiresAt: null, savedCardClaimAt: null });
     expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
+  });
+
+  it("does not settle a parked booking the officer has declined, whose cancel is still to commit", async () => {
+    mocks.bookingFindUnique.mockResolvedValue({ ...makeStaggeredBooking(), status: BookingStatus.AWAITING_REVIEW, adminReviewStatus: "REJECTED" });
+    mocks.bookingFindMany.mockResolvedValue([]);
+
+    await expect(markBookingPaymentSucceeded({
+      format: CLUB_FORMAT_TEST, bookingId: "booking-1", paymentIntentId: "pi_declined", amountCents: 10000, paymentMethodId: "pm_123",
+    })).rejects.toThrow("Booking is not payable from status AWAITING_REVIEW");
+    expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
   });
 
   it("cancels and refunds a parked booking the lodge no longer has room for", async () => {
@@ -1106,6 +1111,11 @@ describe("markBookingPaymentSucceeded", () => {
     expect(voided?.where.status.in).toContain(BookingStatus.AWAITING_REVIEW);
   });
 
+  // Regression for the R1 overbooking carried into #738: a lodge full of
+  // committed (PAID) bookings plus an overlapping PENDING booking (which holds
+  // no capacity and so is not in the occupancy query) must not let an
+  // all-member booking pay into a non-existent bed by bumping the PENDING hold.
+  // It must be cancelled-and-refunded instead.
   it("cancels-and-refunds an all-member booking that does not fit, never bumping a PENDING hold into room", async () => {
     mocks.bookingFindUnique.mockResolvedValue({
       id: "booking-1",

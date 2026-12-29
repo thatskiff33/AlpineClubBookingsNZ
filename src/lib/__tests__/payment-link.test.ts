@@ -1186,6 +1186,12 @@ describe("createPaymentIntentForPaymentLink", () => {
       mockedGetPaymentIntent.mockResolvedValue({ id: "pi_old", status, client_secret: "secret_old", currency: "nzd", amount: 12000, payment_method: null } as never);
     };
 
+    it.each([["a live link", {}], ["an expired link", { expiresAt: new Date("2000-01-01T00:00:00.000Z") }]])("tells %s that payment waits, and offers none", async (_name, link) => {
+      mockedFindUnique.mockResolvedValue(baseLink({ booking: underReview(), ...link }) as never);
+      vi.mocked(prisma.booking.findUnique).mockResolvedValue(underReview() as never);
+      expect(await getPaymentLinkContext(RAW_TOKEN)).toMatchObject({ state: "under_review", payable: null, canRequestFreshLink: false });
+    });
+
     it("is refused before the lock, a customer or a card payment", async () => {
       mockedFindUnique.mockResolvedValue(baseLink({ booking: underReview() }) as never);
       await expect(createPaymentIntentForPaymentLink(RAW_TOKEN)).rejects.toMatchObject(REFUSED);

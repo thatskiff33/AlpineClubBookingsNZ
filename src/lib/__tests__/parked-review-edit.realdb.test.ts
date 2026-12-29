@@ -214,8 +214,9 @@ type Seeded = Awaited<ReturnType<typeof seed>>;
 const asOwner = (booking: Seeded) => { raceSession.current = { user: { id: booking.ownerId, role: "USER", accessRoles: [{ role: "USER" }], canLogin: true } }; };
 const asOfficer = () => { raceSession.current = { user: { id: OFFICER, role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } }; };
 
+/** An address of its own per request: the rate limiter counts across runs on one database. */
 const send = (method: string, body: unknown) =>
-  new NextRequest("http://localhost/api", { method, headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.76" }, body: JSON.stringify(body) });
+  new NextRequest("http://localhost/api", { method, headers: { "content-type": "application/json", "x-forwarded-for": `2001:db8:${randomUUID().slice(9, 23).replaceAll("-", ":")}::1` }, body: JSON.stringify(body) });
 const params = (booking: Seeded) => ({ params: Promise.resolve({ id: booking.id }) });
 const answer = async (response: Response) => ({ http: response.status, body: (await response.json()) as Record<string, unknown> });
 
@@ -467,26 +468,45 @@ async function pendingApprovals(): Promise<string[]> {
       await expectParked(booking);
     });
 
+    it("is not recorded over a decline whose cancel is still to commit, and goes back once it has", async () => {
+      const booking = await awaitingPayment();
+      const intent = await mintAndCapture(booking);
+      await correctName(booking);
+      // Where the officer's decline stands between its two transactions.
+      await prisma.booking.update({ where: { id: booking.id }, data: { adminReviewStatus: "REJECTED" } });
+      capture(intent);
+      expect(await deliverSucceeded(intent)).toMatchObject({ init: { status: 500 } });
+      expect(await read(booking)).toMatchObject({ status: "AWAITING_REVIEW", adminReviewStatus: "REJECTED" });
+
+      await prisma.booking.update({ where: { id: booking.id }, data: { status: "CANCELLED" } });
+      await deliverSucceeded(intent);
+      await drainRecovery(booking);
+      expect(await read(booking)).toMatchObject({ status: "CANCELLED", adminReviewStatus: "REJECTED" });
+      expect(stripe.refunds).toEqual([{ paymentIntentId: intent, amountCents: PARTY_CENTS }]);
+    });
+
     /** Holds the global lock while two doors queue behind it, in this order. */
-    async function inOrder(first: () => Promise<unknown>, second: () => Promise<unknown>) {
+    async function inOrder<First, Second>(first: () => Promise<First>, second: () => Promise<Second>): Promise<[First, Second]> {
       restoreBudget = raiseRaceTransactionBudget(prisma);
-      const running: Array<Promise<unknown>> = [];
+      let ahead: Promise<First> | undefined;
+      let behind: Promise<Second> | undefined;
       await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
         const pid = await backendPid(tx);
-        running.push(first());
-        const [ahead] = await untilBlockedChain(prisma, pid);
-        running.push(second());
-        await untilBlockedBy(prisma, [pid, ahead!], 2);
+        ahead = first();
+        const [aheadPid] = await untilBlockedChain(prisma, pid);
+        behind = second();
+        await untilBlockedBy(prisma, [pid, aheadPid!], 2);
       });
-      return Promise.all(running);
+      return Promise.all([ahead!, behind!]);
     }
 
     it("is recorded when the park commits first and the payment settles behind it", async () => {
       const booking = await awaitingPayment();
       const intent = await mintAndCapture(booking);
       capture(intent);
-      await inOrder(() => correctName(booking), () => deliverSucceeded(intent));
+      const [edited] = await inOrder(() => correctName(booking), () => deliverSucceeded(intent));
+      expect(edited.booking.status).toBe("AWAITING_REVIEW");
       await expectPaidUnderReview(booking, PARTY_CENTS);
       expect(await sideEffects(booking)).toMatchObject({ captures: [PARTY_CENTS], refunds: 0 });
     });
@@ -495,7 +515,8 @@ async function pendingApprovals(): Promise<string[]> {
       const booking = await awaitingPayment();
       const intent = await mintAndCapture(booking);
       capture(intent);
-      await inOrder(() => deliverSucceeded(intent), () => correctName(booking));
+      const [, edited] = await inOrder(() => deliverSucceeded(intent), () => correctName(booking));
+      expect(edited.booking.status).toBe("PAID");
       await expectPaidUnderReview(booking, PARTY_CENTS);
       expect(await sideEffects(booking)).toMatchObject({ captures: [PARTY_CENTS], refunds: 0 });
     });

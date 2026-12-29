@@ -172,7 +172,7 @@ export async function loadBookingDetailHistory({
     additionalCollectionPending,
     ...cancelledCardRefund,
     booking: {
-      status: facts.booking.status,
+      status: facts.narrativeStatus,
       finalPriceCents: facts.booking.finalPriceCents,
       amountOwed,
       checkIn: facts.booking.checkIn,

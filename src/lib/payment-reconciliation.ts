@@ -6,6 +6,7 @@ import { reconcileHostingReviewForSystemCancellation } from "@/lib/adult-member-
 import { prisma } from "@/lib/prisma";
 import { DEPOSIT_SETTLE_REVERSAL_REFUSAL } from "@/lib/deposit-balance";
 import {
+  AdminReviewStatus,
   BookingEventType,
   BookingStatus,
   PaymentSource,
@@ -130,7 +131,9 @@ const PAYABLE_SUCCESS_STATUSES = new Set<string>(PAYABLE_SUCCESS_STATUS_LIST);
  * ALP-1276 (`INV-MOD-013`): the statuses a card payment already taken may settle
  * from. An edit can park the booking for an officer while the member is paying;
  * that payment is recorded, and the review stays open for the officer. An
- * officer's own "record as paid" keeps the shorter list.
+ * officer's own "record as paid" keeps the shorter list, and so does a payment
+ * landing after the officer declined: their cancel has yet to commit, and the
+ * webhook's retry meets the cancelled booking and refunds it.
  */
 const CARD_CAPTURE_SETTLEABLE_STATUS_LIST = [
   ...PAYABLE_SUCCESS_STATUS_LIST,
@@ -893,7 +896,9 @@ async function settleBookingPaymentInTransaction(
     }
 
     const settleableStatuses: readonly BookingStatus[] =
-      settlement.kind === "stripe" ? CARD_CAPTURE_SETTLEABLE_STATUS_LIST : PAYABLE_SUCCESS_STATUS_LIST;
+      settlement.kind === "stripe" && booking.adminReviewStatus !== AdminReviewStatus.REJECTED
+        ? CARD_CAPTURE_SETTLEABLE_STATUS_LIST
+        : PAYABLE_SUCCESS_STATUS_LIST;
     if (!settleableStatuses.includes(booking.status)) {
       throw new Error(`Booking is not payable from status ${booking.status}`);
     }

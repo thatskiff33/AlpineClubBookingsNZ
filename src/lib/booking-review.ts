@@ -131,8 +131,11 @@ export function checkinNotBlockedByPendingReviewFilter(): Prisma.BookingWhereInp
   };
 }
 
-/** The unpaid statuses a review keeps from being paid: CONFIRMED and paid bookings never are (#1100). */
-const REVIEW_BLOCKED_PAYMENT_STATUSES: readonly BookingStatus[] = [
+/**
+ * The unpaid statuses an edit parks for review, and a review keeps from being
+ * paid: CONFIRMED and paid bookings are neither (#1100).
+ */
+export const UNPAID_REVIEWABLE_STATUSES: readonly BookingStatus[] = [
   BookingStatus.DRAFT,
   BookingStatus.PENDING,
   BookingStatus.PAYMENT_PENDING,
@@ -151,7 +154,7 @@ export function openReviewBlocksNewPayment(
   return (
     booking.requiresAdminReview &&
     booking.adminReviewStatus !== AdminReviewStatus.APPROVED &&
-    REVIEW_BLOCKED_PAYMENT_STATUSES.some((status) => status === booking.status)
+    UNPAID_REVIEWABLE_STATUSES.some((status) => status === booking.status)
   );
 }
 
@@ -159,7 +162,7 @@ export function openReviewBlocksNewPayment(
 export function openReviewDoesNotBlockNewPaymentFilter(): Prisma.BookingWhereInput {
   return {
     OR: [
-      { status: { notIn: [...REVIEW_BLOCKED_PAYMENT_STATUSES] } },
+      { status: { notIn: [...UNPAID_REVIEWABLE_STATUSES] } },
       { requiresAdminReview: false },
       { adminReviewStatus: AdminReviewStatus.APPROVED },
     ],
