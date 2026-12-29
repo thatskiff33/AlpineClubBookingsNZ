@@ -7637,11 +7637,17 @@ composition.
 An edit can park a booking for review while the member is paying for it
 (ALP-1276, `INV-MOD-013`). Every door that takes new money therefore reads
 `requiresAdminReview` and `adminReviewStatus` again under `lock(1)`, and refuses
-through `openReviewBlocksNewPayment`. The capture does not refuse: its
+through `openReviewBlocksNewPayment`. Confirm-pending's no-saved-card move to
+PAYMENT_PENDING takes no lock, so its status-guarded write carries the same rule
+(`openReviewDoesNotBlockNewPaymentFilter`). The capture does not refuse: its
 status-guarded claim also accepts `AWAITING_REVIEW` for a card payment, and
 leaves both review fields alone. The two orders end the same: `PAID`, beds held,
-review open. No key, order or participant changed. Raced both ways in
-`parked-review-edit.realdb.test.ts`.
+review open. Raced both ways in `parked-review-edit.realdb.test.ts`.
+
+A decline commits `REJECTED` in one transaction and cancels in the next. A
+capture that lands between them reads `REJECTED` under the lock and throws, and
+the webhook's retry refunds it against the cancelled booking. No key, order or
+participant changed.
 
 The confirm-pending cron's capacity bump (`resolveHoldWindowUnderLock`) writes
 its `BUMPED` booking event inside its own transaction since #5433 PR 4: one

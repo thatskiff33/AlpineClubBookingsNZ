@@ -26,9 +26,10 @@ AWAITING_REVIEW -> PENDING or PAYMENT_PENDING (officer approval after quote acce
 ```
 
 A parked booking stays `AWAITING_REVIEW` until an officer decides, whatever the
-non-member hold setting. The one other way out is a card payment the member had
-already made, which settles it to `PAID` with the review still open
-(`INV-MOD-013`; ALP-1276).
+non-member hold setting (`INV-MOD-013`; ALP-1276). Two payments started before
+the park can still settle it to `PAID`, with the review left open: a card payment
+at the unchanged price, and a bank transfer Xero reports on an Internet Banking
+booking.
 
 An unpaid approved request booking stays `PENDING` through an edit that does not
 park it for review, and officer approval releases a parked one to `PENDING`, not
@@ -2158,7 +2159,9 @@ still drained. A duplicate-capture refund the retry finishes records the settler
 recorded on the payment in its history entry, as the inline refund does.
 
 A card capture also settles a booking parked in `AWAITING_REVIEW`, and its review
-stays open (`INV-MOD-013`); an officer's "record as paid" still throws there.
+stays open (`INV-MOD-013`). An officer's "record as paid" still throws there, and
+so does a capture once the review is `REJECTED`: its cancel commits next, and the
+webhook's retry refunds the capture against the `CANCELLED` booking.
 Every other status the settle cannot pay from (CANCELLED, BUMPED, WAITLISTED,
 WAITLIST_OFFERED) throws for both. The webhook's stale-amount check (#1161)
 still guards an unpaid booking; it skips a PAID or COMPLETED one, whose capture
