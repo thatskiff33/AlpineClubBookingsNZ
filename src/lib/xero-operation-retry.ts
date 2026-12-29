@@ -362,9 +362,9 @@ async function runWithClaimedOriginal<T>(
       ...MAY_RUN_AGAIN,
     },
     data: {
-      status: "RUNNING",
       startedAt: claimedAt,
-      ...(options?.from === "PARTIAL" ? { lastErrorCode: XERO_PARTIAL_REPAIR_RUNNING_CODE } : options?.marker ? { lastErrorCode: options.marker } : {}),
+      ...(options && options.from !== "FAILED" ? { lastErrorCode: options.from ? XERO_PARTIAL_REPAIR_RUNNING_CODE : options.marker } : {}),
+      status: "RUNNING",
     },
   });
   if (claimed.count !== 1) {
