@@ -227,7 +227,9 @@ as the invoice shows, no email goes. See [Internet Banking](internet-banking.md)
 When a booking that was paid in cash is cancelled, there is no card charge to
 reverse, so the system raises a task instead of pretending money moved. An
 imported paid booking is a cash booking here: its cancellation raises the same
-task, at the club's policy amount of what the member paid. It
+task, at the club's policy amount of what the member paid. So does an
+organisation's booking paid by bank transfer
+([Internet Banking](internet-banking.md)), which has no account to credit. It
 appears at the top of this page in the **Money to settle** card, and the
 member is told the club will arrange their refund.
 
@@ -467,8 +469,9 @@ appeal could still be approved for.
     approved: the app refuses the approval and says to settle any further
     refund with the treasurer.
   - **By internet banking, not marked paid by hand:** a further refund
-    appeal. Approving it raises a bank-transfer refund task for the member,
-    or for the group organiser on a joiner's booking the organiser paid for.
+    appeal. Approving it raises a bank-transfer refund task for the member or
+    organisation that owns the booking, or for the group organiser on a
+    joiner's booking the organiser paid for.
     Any part a card payment on the booking can carry is refunded to that
     card instead.
   - **By card, with a dispute open or lost on the payment:** a further refund
@@ -491,9 +494,10 @@ appeal could still be approved for.
   the group organiser paid for by card; and a member's own booking paid by
   internet banking and not marked paid by hand, whose cancellation refund
   always goes to account credit. In the internet-banking case above, the
-  bank-transfer task after a reduced reopen is therefore always the
-  organiser's, on a joiner's booking the organiser paid for. A Stripe Payment
-  Link payment is a card payment.
+  bank-transfer task after a reduced reopen is therefore either the
+  organiser's, on a joiner's booking the organiser paid for, or an
+  organisation's, on its own booking. A Stripe Payment Link payment is a card
+  payment.
 - **None of it still free:** the reopen is refused and nothing changes. The
   app says: "This refund can no longer be put back on the queue: since it was
   dismissed, the money it would return has been refunded or promised back

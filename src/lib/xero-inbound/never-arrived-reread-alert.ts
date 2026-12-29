@@ -25,7 +25,7 @@ import { NEVER_ARRIVED_REREAD_SOURCE, neverArrivedRereadToldKey, paymentIdOfRere
 import logger from "@/lib/logger";
 import { HAND_BACK_DISMISS_REASON_COPY } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { prisma } from "@/lib/prisma";
-import { finishedInboundInvoiceAnswer } from "./reconcile-operation";
+import { finishedInboundInvoiceAnswer, invoiceCashReadInPart } from "./reconcile-operation";
 
 /** How long after it finished a reading's alert is still offered, when nobody can receive it: as long as a replayable alert is. */
 const NEVER_ARRIVED_REREAD_ALERT_WINDOW_MS = ONCE_EVER_OWED_GIVE_UP_MS;
@@ -75,9 +75,9 @@ async function untoldFinishedReadings(finishedBefore: Date, now: Date): Promise<
 /** One reading's alert, when its answer was incomplete or missing. Answers whether it was sent. */
 async function tellOfPartReading(event: FinishedReading, now: Date): Promise<boolean> {
   const answer = await finishedInboundInvoiceAnswer(event.correlationKey);
-  // An answer that does not say so, an older server's, says nothing either way. No answer at all is an event finished
-  // unread: a run that stopped between marking it failed and releasing it, so the next took it for done.
-  if (answer && answer.internetBankingPaymentSync?.invoiceCashIncomplete !== true) return false;
+  // No answer at all is an event finished unread: a run that stopped between marking it failed and releasing it, so
+  // the next took it for done.
+  if (answer && !invoiceCashReadInPart(answer)) return false;
   const invoice = answer?.invoiceNumber ?? event.resourceId;
   const booking = await bookingOfReading(paymentIdOfReread(event.payload));
   return sendAdminAlertOnceEver({

@@ -124,10 +124,9 @@ describe("#3213 — a withheld share on the finance queue", () => {
       autoRefunded: [],
     });
 
-    // "paid in cash or by a bank transfer that never reached Xero, and have
-    // since been cancelled" is three claims, none of them true here: the
-    // booking is live, the change saved, and the money is an ask that may have
-    // gone out short.
+    // "paid in cash or by bank transfer, and have since been cancelled" is not
+    // true here: the booking is live, the change saved, and the money is an ask
+    // that may have gone out short.
     expect(
       screen.queryByTestId("manual-refund-task-hand-back-intro"),
     ).not.toBeInTheDocument();

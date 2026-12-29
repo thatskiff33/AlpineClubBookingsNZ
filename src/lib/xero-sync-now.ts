@@ -13,6 +13,7 @@ import { reconcileXeroCreditNote, XeroCreditNoteNotFoundError } from "@/lib/xero
 import { getXeroApiErrorInfo } from "@/lib/xero-api-errors";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { failIfRecountLeftUnsettled } from "@/lib/xero-inbound/recount-left-unsettled";
+import { invoiceCashReadInPart } from "@/lib/xero-inbound/reconcile-operation";
 import { runXeroInboundCronCycle } from "@/lib/xero-cron-runner";
 import type { CreditNote, Invoice } from "xero-node";
 import { REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
@@ -112,12 +113,16 @@ async function retiredAsNotFound(creditNoteId: string): Promise<boolean> {
 /**
  * Reconciles each document. A note Xero cannot find fails the sync unless this booking's payment links it (listed,
  * for the officer to retire) or an officer already retired it (#5233): listed again while its recount is owed,
- * otherwise passed over.
+ * otherwise passed over. Also answers the number of each invoice whose cash Xero gave only in part (ALP-1222).
  */
 async function reconcileDocuments(invoiceIds: Set<string>, noteIds: Set<string>, refundLinks?: RefundLinkOfBooking[]) {
   const missingRefundNotes: MissingRefundNote[] = [];
+  const partReadInvoices: (string | null)[] = [];
   const format = await clubFormatValues();
-  for (const id of invoiceIds) failIfRecountLeftUnsettled(await reconcileXeroInvoice(id, format));
+  for (const id of invoiceIds) {
+    const answer = failIfRecountLeftUnsettled(await reconcileXeroInvoice(id, format));
+    if (invoiceCashReadInPart(answer)) partReadInvoices.push(answer.invoiceNumber);
+  }
   // Includes allocation repair and the #4270 mirror, in their existing order.
   for (const id of noteIds) {
     try {
@@ -131,18 +136,18 @@ async function reconcileDocuments(invoiceIds: Set<string>, noteIds: Set<string>,
       else if (!(await retiredAsNotFound(id))) throw error;
     }
   }
-  return missingRefundNotes;
+  return { missingRefundNotes, partReadInvoices };
 }
 
 /** Names notes and invoices by their Xero number only: the message reaches AI apps, which see no Xero id (`INV-PRIV`). */
 function numbered(kind: "refund note" | "invoice", numbers: readonly (string | null)[]) {
-  const named = numbers.filter((number): number is string => number !== null);
+  const named = numbers.filter((number): number is string => Boolean(number));
   const unnamed = numbers.length - named.length;
   return [...named, ...(unnamed > 0 ? [`${unnamed === 1 ? (kind === "invoice" ? "an" : "a") : unnamed} ${kind}${unnamed === 1 ? "" : "s"} with no number`] : [])].join(", ");
 }
 
 function summary(
-  changed: number, invoices: number, creditNotes: number, contactFields = 0,
+  changed: number, invoices: number, creditNotes: number, partReadInvoices: (string | null)[], contactFields = 0,
   missingRefundNotes: MissingRefundNote[] = [], missingInvoices: { id: string; number: string | null }[] = [],
   retiredRefundNotes: RetiredRefundNote[] = [],
 ) {
@@ -151,9 +156,14 @@ function summary(
   return {
     changed, invoices, creditNotes, contactFields, missingRefundNotes, retiredRefundNotes, missingInvoiceIds: missingInvoices.map((invoice) => invoice.id),
     message: [
-      changed + contactFields > 0
-        ? `Updated ${changed} financial record(s) and ${contactFields} contact field(s); checked ${invoices} invoice(s) and ${creditNotes} credit note(s).`
-        : "Already in step.",
+      ...(changed + contactFields > 0
+        ? [`Updated ${changed} financial record(s) and ${contactFields} contact field(s); checked ${invoices} invoice(s) and ${creditNotes} credit note(s).`]
+        // Not known while an invoice's cash was read only in part.
+        : partReadInvoices.length > 0 ? [] : ["Already in step."]),
+      // Such an answer may settle a first payment (ALP-1224) or none at all, so this claims neither.
+      ...(partReadInvoices.length > 0
+        ? [`Xero did not give the payments in full for ${partReadInvoices.length} invoice(s): ${numbered("invoice", partReadInvoices)}, so the app may not have dealt with every payment. Check each invoice in Xero and the bank statement, or try again later.`]
+        : []),
       ...(toRetire.length > 0
         ? [`Xero has no such note for ${toRetire.length} refund-note link(s): ${numbered("refund note", toRetire.map((note) => note.number))}. Check the connected Xero organisation before retiring one.`]
         : []),
@@ -182,8 +192,8 @@ export async function syncMemberFromXeroNow(memberId: string) {
   const { invoices, notes } = await contactDocuments(member.xeroContactId);
   const invoiceIds = new Set(invoices.flatMap((invoice) => invoice.invoiceID ? [invoice.invoiceID] : []));
   const noteIds = new Set(notes.flatMap((note) => note.creditNoteID ? [note.creditNoteID] : []));
-  await reconcileDocuments(invoiceIds, noteIds);
-  return summary(changesBetween(before, await businessSnapshot(memberId, ids)), invoiceIds.size, noteIds.size,
+  const { partReadInvoices } = await reconcileDocuments(invoiceIds, noteIds);
+  return summary(changesBetween(before, await businessSnapshot(memberId, ids)), invoiceIds.size, noteIds.size, partReadInvoices,
     "backfilledFields" in contact ? contact.backfilledFields : 0);
 }
 
@@ -248,8 +258,8 @@ export async function syncBookingFromXeroNow(bookingId: string) {
     const parsed = z.object({ creditNoteId: z.string() }).safeParse(allocation.metadata);
     if (parsed.success) noteIds.add(parsed.data.creditNoteId);
   }
-  const missing = await reconcileDocuments(invoiceIds, noteIds, refundLinks);
-  return summary(changesBetween(before, await businessSnapshot(bookingOwner(booking).memberId, [bookingId])), invoiceIds.size + missingInvoices.length, noteIds.size, 0, missing, missingInvoices, refundLinks.flatMap((link) => link.retired ? [link.retired] : []));
+  const { missingRefundNotes, partReadInvoices } = await reconcileDocuments(invoiceIds, noteIds, refundLinks);
+  return summary(changesBetween(before, await businessSnapshot(bookingOwner(booking).memberId, [bookingId])), invoiceIds.size + missingInvoices.length, noteIds.size, partReadInvoices, 0, missingRefundNotes, missingInvoices, refundLinks.flatMap((link) => link.retired ? [link.retired] : []));
 }
 
 /** A retired link the booking sync lists for an explicit officer Undo, never restored by syncing. */
