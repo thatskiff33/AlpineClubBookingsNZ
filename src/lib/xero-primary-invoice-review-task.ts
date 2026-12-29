@@ -87,14 +87,15 @@ export function primaryInvoiceReviewMessage(
   }
   if (input.kind === "UNMATCHED_CASH") {
     const recorded = input.cardPaymentWrite === "recorded" ? "recorded only the rest"
-      : input.cardPaymentWrite === "failed" ? "could not confirm whether Xero recorded the rest"
+      : input.cardPaymentWrite === "failed" ? "could not confirm whether Xero recorded the rest. Check that the rest is there; if not, press Retry on this invoice's own operation"
       : "recorded no additional card payment";
     return `Please check a payment on the primary Xero invoice of ${reference}. When the app linked the invoice it already held ${amount} that the app could not match to the booking's card payment by its reference. The app counted that ${amount} as part of the card payment and ${recorded}. It may be the same card payment typed in by hand, and then nothing is wrong. If it is separate money, such as a bank transfer, the member paid that ${amount} on top of the card payment: put the payments right in Xero, and refund the ${amount} or keep it as the member's credit if it is not owed. Then choose Resolve (fixed in Xero).`;
   }
   if (input.cancelledBeforeFound && input.keptCardCents) {
     const kept = formatCents(input.keptCardCents, format);
-    const retry = input.cardPaymentWrite === "failed" ? "; if not, press Retry on this invoice's own operation first" : "";
-    return `Xero never answered for the primary invoice of ${reference}, and an officer has since found it there for ${amount}. The booking was cancelled before the app knew of that invoice, so nothing has cleared it. The app's records show the club kept ${kept} of the card payment, and that money belongs on this invoice, so do not void the invoice. Check that Xero shows the card payment on it${retry}. Then credit only what is above ${kept} and the member does not owe (keep less if a refund is still on its way), and choose Resolve (fixed in Xero).`;
+    const ifNot = input.cardPaymentWrite === "failed" ? "; if not, press Retry on this invoice's own operation first"
+      : input.cardPaymentWrite === "recorded" ? "" : "; if not, put the payments right in Xero by hand first";
+    return `Xero never answered for the primary invoice of ${reference}, and an officer has since found it there for ${amount}. The booking was cancelled before the app knew of that invoice, so nothing has cleared it. The app's records show the club kept ${kept} of the card payment, and that money belongs on this invoice, so do not void the invoice. Check that Xero shows the card payment on it${ifNot}. Then credit only what is above ${kept} and the member does not owe (keep less if a refund is still on its way), and choose Resolve (fixed in Xero).`;
   }
   if (input.cancelledBeforeFound) {
     return `Xero never answered for the primary invoice of ${reference}, and an officer has since found it there for ${amount}. The booking was cancelled before the app knew of that invoice, so nothing has cleared it. Check in Xero whether any of it is still due, and void or credit what is not, then choose Resolve (fixed in Xero).`;

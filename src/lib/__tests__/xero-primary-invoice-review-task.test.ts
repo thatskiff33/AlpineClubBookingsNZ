@@ -139,6 +139,18 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
       expect(await wordsFor(payment)).toMatch(/for \$200\.00\..*void or credit what is not/);
     });
 
+    it.each([
+      ["failed", "Check that the rest is there; if not, press Retry on this invoice's own operation. ", "; if not, press Retry on this invoice's own operation first. "],
+      [undefined, "recorded no additional card payment. ", "; if not, put the payments right in Xero by hand first. "],
+      ["recorded", "recorded only the rest. ", "shows the card payment on it. "],
+    ] as const)("says what to do about the card payment where its write was %s", (cardPaymentWrite, cashStep, keptStep) => {
+      expect(primaryInvoiceReviewMessage({ kind: "UNMATCHED_CASH", bookingId: "abcdefgh-1", gapCents: 4_000, cardPaymentWrite }, CLUB_FORMAT_TEST)).toContain(cashStep);
+      const kept = primaryInvoiceReviewMessage({ kind: "OVERBILLED", bookingId: "abcdefgh-1", gapCents: -20_000, cancelledBeforeFound: true, keptCardCents: 10_000, cardPaymentWrite }, CLUB_FORMAT_TEST);
+      expect(kept).toContain(keptStep);
+      // Retry sends a card payment only where the app's own did not go through.
+      expect(kept.includes("Retry")).toBe(cardPaymentWrite === "failed");
+    });
+
     it("names the money on it that is not the card payment, as something to check", () => {
       expect(primaryInvoiceReviewMessage({ kind: "UNMATCHED_CASH", bookingId: "abcdefgh-1", gapCents: 4_000, cardPaymentWrite: "recorded" }, CLUB_FORMAT_TEST)).toBe(
         "Please check a payment on the primary Xero invoice of Booking abcdefgh. When the app linked the invoice it already held $40.00 that the app could not match to the booking's card payment by its reference. The app counted that $40.00 as part of the card payment and recorded only the rest. It may be the same card payment typed in by hand, and then nothing is wrong. If it is separate money, such as a bank transfer, the member paid that $40.00 on top of the card payment: put the payments right in Xero, and refund the $40.00 or keep it as the member's credit if it is not owed. Then choose Resolve (fixed in Xero).",
