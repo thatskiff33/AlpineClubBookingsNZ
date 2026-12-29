@@ -126,6 +126,8 @@ describe("a card refund a bank payment closed, once the refund counted on it has
     for (const plan of plans) expect(names(plan, [namedFor("re_Y"), namedFor("re_Z")])).toEqual([[7_000, debt(7_000)], [3_000, debt(3_000)]]);
     // Not once its own failure has been decided, which releases its answer: what is left then is nobody's.
     for (const plan of plans) expect(names(plan, [namedFor("re_Y")])).toEqual([[3_000, debt(3_000)], [7_000, debt(7_000)]]);
+    // Nor where an officer has said it paid another row: its failure owes nothing here.
+    for (const plan of plans) expect(names(plan, [namedFor("re_Y"), namedFor("re_Z", "op-other")])).toEqual([[3_000, debt(3_000)], [7_000, debt(7_000)]]);
   });
 
   it("MUTATION: spends a refund once, across the row's slices and what is already marked with it", () => {
