@@ -5085,10 +5085,8 @@ recorded fee), not its fee alone:
   invoice is queued, sent, or refused and unmarked is not queued again. One an
   officer marked raises the task instead, and one withdrawn, or that ended with
   no invoice, is queued afresh (`readQueuedGapInvoiceCovering`, ALP-1257). No
-  other edit's queued figure is raised. A task already raised, resolved or not,
-  is found, not raised again, and no invoice is queued after it
-  (`findPrimaryInvoiceReviewTask`): the treasurer may have billed it by hand.
-  Where a card payment the primary did not record holds the whole shortfall, the
+  other edit's queued figure is raised. A task already raised is found, not
+  raised again. Where a card payment the primary did not record holds the whole shortfall, the
   task says not to ask the member again (`readPrimaryInvoiceGapCash`). `explainXeroFailure` shows the task's message
   whole, before it matches any wording (`PRIMARY_INVOICE_REVIEW_CODES`). A run that dies after recording its Stripe
   payment but before saving the link re-creates under the same keys; where the
@@ -5096,6 +5094,28 @@ recorded fee), not its fee alone:
   carries that payment (found by its `Stripe <intent>` reference) and the cap
   reaches zero, its `INVOICE_PAYMENT` link is recorded and its amount stored as the
   primary's cash, rather than the cash being skipped.
+- **The app sends a shortfall while its task is open** (ALP-1257; owner,
+  29 Dec 2026). The task does not stop the invoice; only a person's **Resolve**
+  does, for good. What holds the invoice back can end in many places (the outbox,
+  a Retry, a cancellation, an officer's mark), so the scheduled outbox task
+  (`xero-cron-runner`) first runs `queueShortfallInvoicesNowPossible`
+  (`xero-primary-invoice-shortfall-sweep.ts`). It puts every booking with an open
+  shortfall task, or one the app closed whose invoice is neither on its way nor in
+  Xero, through `recheckPrimaryInvoiceWorthGap`; an invoice it queues goes out in
+  the same run. It makes no Xero call and adds no schedule. It passes over
+  cancelled and deleted bookings, an invoice the booking has since replaced, and a
+  task with no stored figures. Where another invoice may bill part of the
+  shortfall, the task stays open.
+  - **The close** is in the transaction that queues the invoice: no resolver, a
+    reason opening "The app sends this invoice itself"
+    (`isClosedByAppSendingInvoice`), and the queue row's id on `responsePayload`.
+    The panel labels it "Closed by the app, not by a person", and Resolve on it
+    is refused 409.
+  - **If that invoice then fails**, it waits for its Retry and the task stays
+    closed. If an officer marks it, or its Retry, the next run opens the task
+    again. If it was withdrawn, skipped, or ended with no invoice, the next run
+    queues it afresh and the task names the new operation.
+  - **By hand:** Resolve first, then bill.
 - **Repaired at the attempted payment.** When the Stripe payment write fails,
   the create ends PARTIAL, and the Xero Operations repair records the payment
   that create tried to write (`primaryInvoiceAttemptedCashCents`, stored in the

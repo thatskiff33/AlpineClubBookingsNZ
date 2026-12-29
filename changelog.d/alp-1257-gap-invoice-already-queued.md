@@ -6,12 +6,19 @@
   neither billed nor put in front of the treasurer. Now, when that check runs, a
   marked one raises the usual `PRIMARY_INVOICE_UNDERBILLED` task in **Admin > Xero >
   Operations**, and one that was withdrawn, or ended with no invoice in Xero, is
-  queued again. Marking raises nothing by itself: the task appears the next time the
-  booking's first invoice operation runs, and one that has finished normally does not
-  run again. A failed one that can still be retried is left for its **Retry**, and no
-  second invoice is queued beside it. Once the treasurer has been given the task,
-  resolved or not, the app never queues an invoice for that difference. Where the
-  app can tell that a card payment no invoice has recorded holds the whole
-  difference, the task says not to ask the member to pay again. Xero Operations now shows that task's whole message. Extra
-  invoices marked before the upgrade get no task on their own: see the after-deploy
-  step (ALP-1257).
+  queued again. A failed one that can still be retried is left for its **Retry**,
+  and no second invoice is queued beside it. Marking raises nothing by itself: a
+  task the app had closed opens again at the next scheduled run, and otherwise one
+  appears only if the booking's first invoice operation runs again, which a finished
+  one normally does not.
+- **While the treasurer's task for a shortfall is open, the app sends the invoice
+  itself as soon as it can, and closes the task.** It checks at every scheduled Xero
+  run, about every 15 minutes. Once someone has pressed **Resolve (fixed in Xero)**
+  on the task, the app sends nothing for that shortfall. So to bill one by hand,
+  press Resolve first and bill after. Resolve is refused once the app is sending the
+  invoice. The task stays open while another invoice may bill part of the shortfall.
+  Where the app can tell that a card payment no invoice has recorded holds the whole
+  shortfall, the task says not to ask the member to pay again, and Xero Operations
+  now shows the task's whole message. **Before you upgrade**, resolve every open task
+  you have already billed by hand. Extra invoices marked before the upgrade get no
+  task on their own. The deploy step covers both (ALP-1257).
