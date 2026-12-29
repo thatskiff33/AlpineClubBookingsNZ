@@ -94,7 +94,7 @@ vi.mock("@/lib/prisma", () => ({
           name: args.data.name,
         })),
     },
-    organisationContact: { upsert: vi.fn(), deleteMany: vi.fn() },
+    organisationContact: { createMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
     payment: { create: vi.fn() },
     // #2263: stubbed so "no PaymentLink is created" is a REAL assertion. Left
     // off the mock it was vacuous — `expect(prisma.paymentLink).toBeUndefined()`
@@ -2006,21 +2006,10 @@ describe("approveSchoolBookingRequest", () => {
     // person is who we deal with at that school", and that is kept as exactly
     // that — an `OrganisationContact` — rather than by putting a person back in
     // the owner column, which is the model this programme ends.
-    expect(prisma.organisationContact.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          organisationId_memberId: {
-            organisationId: "org-1",
-            memberId: "existing-school",
-          },
-        },
-        create: expect.objectContaining({
-          organisationId: "org-1",
-          memberId: "existing-school",
-          role: "CONTACT",
-        }),
-      }),
-    );
+    expect(prisma.organisationContact.createMany).toHaveBeenCalledWith({
+      data: [{ organisationId: "org-1", memberId: "existing-school", role: "CONTACT" }],
+      skipDuplicates: true,
+    });
     const bookingArgs = vi.mocked(prisma.booking.create).mock.calls[0][0]
       .data as Record<string, unknown>;
     expect(bookingArgs.memberId).toBeNull();

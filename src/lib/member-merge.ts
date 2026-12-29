@@ -63,6 +63,7 @@ import {
 } from "@/lib/member-merge-field-rules";
 import { attachMergeDietaryRequirements, isDietaryFieldEnabled } from "@/lib/member-dietary";
 import { redactDietaryMergeRow } from "@/lib/member-dietary-field";
+import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 
 /**
  * E11 (#1937) — additive, master-wins member profile merge.
@@ -1964,6 +1965,18 @@ export async function executeMemberMerge(params: {
           409,
           "merge_drift_in_transaction",
           { driftFields: ["hostingCoverageParticipants"] },
+        );
+      }
+      // ALP-1299: the kept member gained a row, a notice they opened say, under the same key as one of the
+      // duplicate's, after the resolvers read both sides, so the move broke the unique key. A refusal, never a
+      // second try: the preview counted the collisions, and trying again would drop a row the admin was not shown.
+      if (isPrismaUniqueConstraintError(error)) {
+        const model = (error as { meta?: { modelName?: unknown } }).meta?.modelName;
+        throw new MemberMergeError(
+          "The surviving member's records changed while the merge was running. Nothing was saved. Re-run the preview and try again.",
+          409,
+          "merge_drift_in_transaction",
+          { driftFields: typeof model === "string" ? [model] : [] },
         );
       }
       throw error;

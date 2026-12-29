@@ -180,6 +180,8 @@ files=(
   src/lib/__tests__/notice-receipt-races.realdb.test.ts
   # ALP-1299: a settings row, or the default finance categories, added by two requests at once, one held just before its insert.
   src/lib/__tests__/find-or-add-setting-races.realdb.test.ts
+  # ALP-1299: a member merge against a notice the kept member opens, and a school approval against that merge.
+  src/lib/__tests__/member-merge-late-key-races.realdb.test.ts
 )
 # An explicit report plus the existing validator rejects green describe.skip.
 pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"

@@ -1568,22 +1568,20 @@ export async function approveSchoolBookingRequest(input: {
       // saying "this person is who we deal with at that school". Until this
       // stage that statement was expressed by making them the booking's owner,
       // which is the school-as-person model. It is kept as what it actually is:
-      // a contact OF the organisation. Upserted, not inserted, because the same
-      // person may already be on the school's list from an earlier approval.
+      // a contact OF the organisation, unless they are already on the school's
+      // list from an earlier approval, whose row this leaves as it is. One
+      // `INSERT ... ON CONFLICT DO NOTHING`, never an `upsert` with an empty
+      // `update`: Prisma runs that as a read and then a separate insert, so a
+      // member merge that put them on the list in between undid the whole
+      // approval (P2002, ALP-1299). Merge does not take the lock(1) held here.
       if (schoolMember.id) {
-        await tx.organisationContact.upsert({
-          where: {
-            organisationId_memberId: {
-              organisationId: organisation.id,
-              memberId: schoolMember.id,
-            },
-          },
-          create: {
+        await tx.organisationContact.createMany({
+          data: [{
             organisationId: organisation.id,
             memberId: schoolMember.id,
             role: OrganisationContactRole.CONTACT,
-          },
-          update: {},
+          }],
+          skipDuplicates: true,
         });
       }
 
