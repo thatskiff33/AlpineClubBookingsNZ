@@ -14,6 +14,9 @@ export type ResolveAnswer = { refused: ResolveRefusal } | { message: string; met
 
 export const refusedAnswer = (status: number, message: string): ResolveAnswer => ({ refused: { status, message } });
 
+/** Refused because the row is no longer as it was read; nothing was sent or recorded. */
+export const RESOLVE_ROW_CHANGED_MESSAGE = "This Xero operation changed while it was being resolved. Reload it and check before resolving.";
+
 /** What the resolve route hands each kind of answer: the row as it read it, and what the officer sent. */
 export interface ResolveAnswerInput<Offered> {
   operation: XeroSyncOperation;

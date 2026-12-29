@@ -82,7 +82,7 @@ export function mayRepeatAnUnansweredWrite(row: WriteOutcome): boolean {
  * payment to a kept one is never matched; and one a later attempt replaced would
  * let the replacement go while it is still owed.
  */
-export function unansweredGroupInvoiceResolveRefusal(
+function unansweredGroupInvoiceResolveRefusal(
   row: WriteOutcome & { entityType: string; localModel: string | null; xeroObjectId: string | null },
 ): string | null {
   return row.xeroObjectId === null && isUnansweredXeroCreate(row) && isGroupInvoiceCreate(row) ? GROUP_INVOICE_RESOLVE_REFUSAL : null;

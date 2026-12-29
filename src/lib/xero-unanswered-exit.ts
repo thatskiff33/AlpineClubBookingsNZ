@@ -31,7 +31,7 @@ const RETRY_LOOKS_FIRST_LOCAL_MODELS: readonly (string | null)[] = [
 /** Xero answers a repeated request with its first answer for about 6 minutes. A group's invoice voided inside that time would be handed back, so its Retry waits this long. */
 export const GROUP_INVOICE_RETRY_AFTER_MINUTES = 10;
 
-/** Why nobody retries without looking first. The one place that says how long Xero remembers. */
+/** Why nobody retries without looking first. The one place that tells an officer how long Xero remembers. */
 export const KEY_LASTS = "Xero ignores a repeat of a request for only about 6 minutes, so do not retry without checking.";
 
 /** After an invoice the app was told of was voided or deleted in Xero. */

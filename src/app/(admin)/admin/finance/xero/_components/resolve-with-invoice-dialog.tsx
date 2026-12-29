@@ -18,9 +18,9 @@ import { XERO_OPERATION_REASON_MAX, XERO_OPERATION_REASON_MIN } from "@/lib/xero
 import { EXAMPLE_INVOICE_NUMBER, HAND_MADE_INVOICE_NUMBER_MAX } from "@/lib/xero-resolve-reversal-copy"
 
 /** The invoice's number, or null: the officer gave the other answer. */
-export type ResolveWithInvoiceAnswer = { reason: string; number: string | null }
+type ResolveWithInvoiceAnswer = { reason: string; number: string | null }
 
-export interface ResolveWithInvoiceRequest {
+interface ResolveWithInvoiceRequest {
   title: string
   description: string
   /** The answers to choose between. Left out, only the number is asked. */

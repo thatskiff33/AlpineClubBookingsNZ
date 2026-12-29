@@ -17,6 +17,7 @@ import {
   resolveRecordingRefundNote,
   withdrawRecordedNoteOrAlert,
 } from "@/lib/xero-resolve-refund-note";
+import { RESOLVE_ROW_CHANGED_MESSAGE } from "@/lib/xero-resolve-answer";
 import { answerInvoiceResolve } from "@/lib/xero-resolve-invoice";
 import { answerMemberCreditNoteResolve } from "@/lib/xero-resolve-member-credit-note";
 import { answerReversalResolve } from "@/lib/xero-resolve-reversal-invoice";
@@ -174,7 +175,7 @@ export async function POST(
         return answerMark({ manuallyResolvedAt: current.manuallyResolvedAt, xeroObjectNumber: current.xeroObjectNumber });
       }
       if (current?.status === "RUNNING") return refuse(409, retryRunningRefusal(current));
-      return refuse(409, "This Xero operation changed while it was being resolved. Reload it and check before resolving.");
+      return refuse(409, RESOLVE_ROW_CHANGED_MESSAGE);
     }
 
     // #3635 decision 3: a retry already running, looked for after the mark. `markResolvedInXero` looks for its own; a note's takes the note back too.

@@ -23,7 +23,7 @@ import { isAccountCreditNotePayload } from "@/lib/xero-payment-credit-note-paylo
 import type { VerifiedHandMadeRefundNote } from "@/lib/xero-refund-note-check";
 import { creditNoteCreateRowsRecordingWhere, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { isRemainderNoteCreate, remainderNoteCents } from "@/lib/xero-remainder-note";
-import { auditResolveAnswer, refusedAnswer, type ResolveAnswer, type ResolveAnswerInput, type ResolveAudit } from "@/lib/xero-resolve-answer";
+import { auditResolveAnswer, refusedAnswer, RESOLVE_ROW_CHANGED_MESSAGE, type ResolveAnswer, type ResolveAnswerInput, type ResolveAudit } from "@/lib/xero-resolve-answer";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 
 /**
@@ -86,7 +86,6 @@ export const memberCreditNoteAlreadyOnRecord = (resolved: boolean) =>
   `The app already has this credit note's number, so nothing was recorded. ${resolved ? "There is nothing more to do here." : "Press Retry to finish this operation: it does not make another note."}`;
 const NO_LONGER_NEEDED = "This booking no longer needs this credit note, so it was not recorded. Void it in Xero if it is there, then press Retry: nothing more is sent.";
 const RETRY_RAN = "A retry of this credit note ran while you were resolving it, and it may have made one in Xero. Nothing was recorded. Wait for it to finish and check Xero before resolving again.";
-const CHANGED = "This Xero operation changed while it was being resolved. Reload it and check before resolving.";
 
 type Reader = Pick<Prisma.TransactionClient, "memberCredit" | "payment">;
 
@@ -154,7 +153,7 @@ async function recordMemberCreditNote(input: { operationId: string; note: Verifi
     await lockMemberCreditNoteRecord(input.record, tx);
     const row = await tx.xeroSyncOperation.findUnique({ where: { id: operationId } });
     const record = row && memberCreditNoteRecord(row);
-    if (!row || !record || record.localId !== input.record.localId || record.amountCents !== note.amountCents) return refuse(CHANGED);
+    if (!row || !record || record.localId !== input.record.localId || record.amountCents !== note.amountCents) return refuse(RESOLVE_ROW_CHANGED_MESSAGE);
     if (await findRetryRunningOrSince(operationId, input.readAt, tx)) return refuse(RETRY_RAN);
     if (await findQueuedLiveCopy(row, tx)) return refuse(QUEUED_LIVE_COPY_REFUSAL);
     if (await noteOnRecord(record, tx)) return refuse(memberCreditNoteAlreadyOnRecord(row.manuallyResolvedAt !== null));
@@ -176,7 +175,7 @@ async function recordMemberCreditNote(input: { operationId: string; note: Verifi
         xeroObjectType: "CREDIT_NOTE", xeroObjectId: note.creditNoteId, xeroObjectNumber: note.creditNoteNumber,
       },
     });
-    if (claimed.count !== 1) return refuse(CHANGED);
+    if (claimed.count !== 1) return refuse(RESOLVE_ROW_CHANGED_MESSAGE);
     await stampCredit(record, note.creditNoteId, tx);
     await upsertXeroObjectLink(
       { ...sameRecord(record), xeroObjectId: note.creditNoteId, xeroObjectNumber: note.creditNoteNumber, active: true, metadata: { ...xeroCreditNoteSnapshotMetadata(note), recordedByHand: true }, mergeMetadata: true },
