@@ -22,6 +22,7 @@ import { BookingAdminToolsSection } from "./_components/booking-admin-tools-sect
 import { BookingGuestDietaryCard } from "./_components/booking-guest-dietary-card";
 import { RemovedBookingNotice } from "@/components/removed-booking-notice";
 import { resolveBookingDetailEntry } from "./_lib/booking-detail-entry";
+import { bookingReviewNoticesFor } from "./_lib/booking-detail-review-notices";
 import { resolveBookingDetailViewer } from "./_lib/booking-detail-viewer";
 import { resolveBookingDetailConsent } from "./_lib/booking-detail-consent";
 import { loadBookingDetailHistory } from "./_lib/booking-detail-history";
@@ -411,7 +412,7 @@ export default async function BookingDetailPage({
       )}
 
       <BookingReviewNotices
-        booking={booking}
+        booking={bookingReviewNoticesFor(booking, viewer)}
         club={club}
         viewer={viewer}
         access={access}
