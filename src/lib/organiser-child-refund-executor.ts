@@ -652,6 +652,7 @@ export async function refundOrganiserCancelChildren({
   activeChildStatuses,
   todayAtClub,
   format,
+  actorMemberId,
 }: {
   settlementId: string;
   organiserBookingId: string;
@@ -659,6 +660,7 @@ export async function refundOrganiserCancelChildren({
   activeChildStatuses: readonly BookingStatus[];
   todayAtClub: CalendarDate;
   format: ClubFormat;
+  actorMemberId: string | null;
 }): Promise<OrganiserCancelChildRefunds> {
   // All children share the organiser's lodge (one booking = one lodge,
   // ADR-001). Read OUTSIDE the plan's lock(1) transaction (`INV-LOCK-004`).
@@ -671,6 +673,7 @@ export async function refundOrganiserCancelChildren({
     activeChildStatuses,
     daysUntilCheckIn: firstChild ? daysUntilDate(firstChild.checkIn, todayAtClub) : 0,
     policy,
+    actorMemberId,
   });
   const refunded = new Map<string, number>();
   const owed = new Map<string, number>();

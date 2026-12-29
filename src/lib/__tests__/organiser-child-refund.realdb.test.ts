@@ -261,6 +261,12 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
       return prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: SETTLEMENT_ID } });
     }
 
+    /** The journal context a door resolves before its transaction. */
+    async function resolveJournal() {
+      const { resolveBookingMoneyPostingContext } = await import("@/lib/member-money/doors");
+      return resolveBookingMoneyPostingContext();
+    }
+
     /** Write an edit's debt the way an edit door does: under lock(1), in its transaction. */
     async function reserveReduction(child: number, modificationId: string, amountCents: number) {
       return reserveFor(
@@ -277,6 +283,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
     ) {
       const row = await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: target.settlementId } });
       const plan = { settlement: { id: row.id, stripePaymentIntentId: target.pi, amountCents: row.amountCents }, amountCents };
+      const journal = await resolveJournal();
       return prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
         const payment = await tx.payment.findUniqueOrThrow({ where: { id: target.paymentId } });
@@ -285,6 +292,8 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
           bookingId: target.childId,
           payment,
           bookingModificationId: modificationId,
+          journal,
+          actorMemberId: MEMBER_ID,
         });
       });
     }
@@ -534,6 +543,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
         activeChildStatuses: ["PAYMENT_PENDING", "CONFIRMED", "PAID"],
         daysUntilCheckIn: 300,
         policy: [{ daysBeforeStay: 0, refundPercentage: 50, creditRefundPercentage: 50, fixedFeeCents: 0, creditFixedFeeCents: 0 }],
+        actorMemberId: MEMBER_ID,
       });
       // A 50% tier. Child 1 is fully refunded, so it gets nothing. Child 2 has
       // 3000 owed of 4500: 50% of the 1500 that remains is 750 (never 50% of
@@ -551,6 +561,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
         activeChildStatuses: ["PAYMENT_PENDING", "CONFIRMED", "PAID"],
         daysUntilCheckIn: 1,
         policy: [{ daysBeforeStay: 0, refundPercentage: 0, creditRefundPercentage: 0, fixedFeeCents: 0, creditFixedFeeCents: 0 }],
+        actorMemberId: MEMBER_ID,
       });
       expect(Object.fromEntries(again)).toEqual({ [CHILDREN[1]!]: 750, [CHILDREN[2]!]: 750 });
     });
@@ -583,6 +594,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
         activeChildStatuses: ["PAYMENT_PENDING", "CONFIRMED", "PAID"],
         daysUntilCheckIn: 300,
         policy: [{ daysBeforeStay: 0, refundPercentage: 100, creditRefundPercentage: 100, fixedFeeCents: 0, creditFixedFeeCents: 0 }],
+        actorMemberId: MEMBER_ID,
       });
 
       expect(Object.fromEntries(plan)).toEqual({ [Q.child]: 5_000 });
@@ -635,6 +647,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
         activeChildStatuses: ["PAYMENT_PENDING", "CONFIRMED", "PAID"],
         daysUntilCheckIn: 300,
         policy: [{ daysBeforeStay: 0, refundPercentage: 100, creditRefundPercentage: 100, fixedFeeCents: 0, creditFixedFeeCents: 0 }],
+        actorMemberId: MEMBER_ID,
       });
       expect(Object.fromEntries(plan)).toEqual({ [B.child]: 6_000 });
 
@@ -1316,6 +1329,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
         activeChildStatuses: ["PAYMENT_PENDING", "CONFIRMED", "PAID"],
         daysUntilCheckIn: 300,
         policy: [{ daysBeforeStay: 0, refundPercentage: 50, creditRefundPercentage: 50, fixedFeeCents: 0, creditFixedFeeCents: 0 }],
+        actorMemberId: MEMBER_ID,
       });
       expect(Object.fromEntries(plan)).toEqual({ [E.child]: 2_500 });
 
@@ -1351,6 +1365,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
        * request (the route claims the request between the two).
        */
       async function approveAppeal(refundRequestId: string, amountCents: number) {
+        const journal = await resolveJournal();
         return prisma.$transaction(async (tx) => {
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
           const payment = await tx.payment.findUniqueOrThrow({ where: { id: H.payment } });
@@ -1364,6 +1379,8 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
             childBookingId: H.child,
             childPayment: payment,
             amountCents,
+            journal,
+            actorMemberId: MEMBER_ID,
           });
           return { kind: "reserved" as const, debt };
         });
@@ -1381,6 +1398,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
           activeChildStatuses: ["PAYMENT_PENDING", "CONFIRMED", "PAID"],
           daysUntilCheckIn: 300,
           policy: [{ daysBeforeStay: 0, refundPercentage: 50, creditRefundPercentage: 50, fixedFeeCents: 0, creditFixedFeeCents: 0 }],
+          actorMemberId: MEMBER_ID,
         });
         expect(Object.fromEntries(plan)).toEqual({ [H.child]: 5_000 });
         const cancelDebt = await prisma.paymentRecoveryOperation.findFirstOrThrow({ where: { bookingId: H.child } });
@@ -1398,6 +1416,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
 
         expect(await approveAppeal(`${P}-h-rr-over`, 5_001)).toEqual({ kind: "refused", maxRefundableCents: 5_000 });
         // The reservation refuses on its own too, rather than clamping.
+        const journal = await resolveJournal();
         await expect(
           prisma.$transaction(async (tx) => {
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -1408,6 +1427,8 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
               childBookingId: H.child,
               childPayment: await tx.payment.findUniqueOrThrow({ where: { id: H.payment } }),
               amountCents: 5_001,
+              journal,
+              actorMemberId: MEMBER_ID,
             });
           }),
         ).rejects.toBeInstanceOf(core.OrganiserChildRefundRefusedError);

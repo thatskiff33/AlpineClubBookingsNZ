@@ -501,6 +501,7 @@ export async function repriceBookingAfterGuestAcceptance(
     bookingId,
     payment: booking.payment,
     bookingModificationId: bookingModification.id,
+    journal, actorMemberId: params.actorMemberId, // M6b (#4518): an organiser card debt's R05 posts with it
   });
 
   return {

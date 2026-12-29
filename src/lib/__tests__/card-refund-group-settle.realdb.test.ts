@@ -207,6 +207,7 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
     /** A joiner's reduction refund, written by the real reservation, then given up with every attempt spent. */
     async function deadPerJoinerRow(group: Group) {
       const settlement = await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: group.settlement } });
+      const journal = await (await import("@/lib/member-money/doors")).resolveBookingMoneyPostingContext();
       const row = await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
         const payment = await tx.payment.findUniqueOrThrow({ where: { id: group.payments[0]! } });
@@ -215,6 +216,8 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
           bookingId: group.children[0]!,
           payment,
           bookingModificationId: `${group.settlement}-modification`,
+          journal,
+          actorMemberId: null,
         });
       });
       if (!row) throw new Error("The reservation wrote no debt");

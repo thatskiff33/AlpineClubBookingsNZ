@@ -1015,6 +1015,7 @@ export async function removeBookingGuestInTransaction({
     bookingId,
     payment: booking.payment,
     bookingModificationId: bookingModification.id,
+    journal, actorMemberId, // M6b (#4518): an organiser card debt's R05 posts with it
   });
 
   // #2364. Removing a guest cuts both ways: taking out the only adult member

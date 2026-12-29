@@ -460,6 +460,7 @@ export async function settleGroupBookingOnOrganiserCancel(
       activeChildStatuses: ACTIVE_CHILD_STATUSES,
       todayAtClub,
       format,
+      actorMemberId: sessionUserId,
     }));
   }
   for (const cents of refundByChildId.values()) {
