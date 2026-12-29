@@ -25,8 +25,8 @@ save a small change, such as correcting a guest's name. That approves it in your
 name, and the member can pay. If not, cancel it.
 
 Only a non-member's name can be corrected. If every guest is a member, add a
-night and save, then take the night off again. The lodge needs room for that. If
-it is full, free some beds first, or cancel the booking.
+night and save, then take the night off again. The lodge needs room for that,
+and for any change when guests stay different nights. If it is full, free some beds first, or cancel the booking.
 
 ## How to check it worked
 

@@ -56,8 +56,8 @@ describe("describeConsentExceptionColumns", () => {
       why: "This stay has already started, so the place cannot be released.",
       fix: "Check who actually arrived and adjust the booking directly.",
     },
-    NO_BEDS_FOR_REVIEW: {
-      why: "Without Tui this booking needs an officer's review, which holds its beds, and the lodge is full.",
+    LODGE_FULL: {
+      why: "The lodge has no room for whoever would be left on this booking, so the change is refused.",
       fix: "Free some beds and then take Tui off, or cancel the booking.",
     },
     OTHER: {
@@ -111,7 +111,7 @@ describe("classifyLiveConsentExceptionReason", () => {
     bookingCheckIn: CHECK_IN,
     bookingGuestCount: 3,
     isQuotePriced: false,
-    hasBedsForReview: true,
+    lodgeHasRoom: true,
     hasSettledPayment: true,
     today: TODAY,
   };
@@ -148,9 +148,9 @@ describe("classifyLiveConsentExceptionReason", () => {
   });
 
   it("reports a full lodge before the money, and after every predictable blocker (ALP-1276)", () => {
-    const full = { ...base, hasBedsForReview: false };
-    expect(classifyLiveConsentExceptionReason(full)).toBe("NO_BEDS_FOR_REVIEW");
-    expect(classifyLiveConsentExceptionReason({ ...full, hasSettledPayment: false })).toBe("NO_BEDS_FOR_REVIEW");
+    const full = { ...base, lodgeHasRoom: false };
+    expect(classifyLiveConsentExceptionReason(full)).toBe("LODGE_FULL");
+    expect(classifyLiveConsentExceptionReason({ ...full, hasSettledPayment: false })).toBe("LODGE_FULL");
     expect(classifyLiveConsentExceptionReason({ ...full, bookingGuestCount: 1 })).toBe("LAST_GUEST");
   });
 
@@ -368,38 +368,28 @@ describe("listMemberGuestConsentExceptions", () => {
     expect(exception.why).toBe("The booking could not be repriced automatically.");
   });
 
-  describe("on a booking that holds no beds, in a full lodge (ALP-1276)", () => {
-    const ADULT = { id: "bg-1", ageTier: "ADULT", consentStatus: "DECLINED", memberId: "m-1" };
-    const CHILD = { id: "bg-2", ageTier: "CHILD", consentStatus: null, memberId: null };
-    const reasonFor = async (booking: Record<string, unknown>) => {
-      checkCapacityForGuestRanges.mockResolvedValue({ available: false });
-      const unpaid = row({
-        booking: {
-          status: "PAYMENT_PENDING", lodgeId: "lodge-1", payment: null, guests: [ADULT, CHILD],
-          originBookingRequest: null, adminCapacityHoldAt: null, capacityOverriddenAt: null,
-          requiresAdminReview: false, adminReviewStatus: null, ...booking,
-        },
+  describe("in a full lodge (ALP-1276)", () => {
+    const reasonFor = async (booking: Record<string, unknown>, available = false) => {
+      checkCapacityForGuestRanges.mockResolvedValue({ available });
+      const stuck = row({
+        booking: { status: "PAYMENT_PENDING", lodgeId: "lodge-1", payment: null, guests: [{ id: "bg-1" }, { id: "bg-2" }], ...booking },
       });
-      const [exception] = await listMemberGuestConsentExceptions(makeDb([unpaid]), { today: TODAY });
+      const [exception] = await listMemberGuestConsentExceptions(makeDb([stuck]), { today: TODAY });
       return exception.reason;
     };
 
-    it.each([
-      ["nobody has reviewed yet", {}],
-      ["whose review is open", { requiresAdminReview: true, adminReviewStatus: "PENDING" }],
-      ["left with a review no officer can see", { requiresAdminReview: true }],
-    ])("says there is no room for the review of one %s", async (_name, booking) => {
-      expect(await reasonFor(booking)).toBe("NO_BEDS_FOR_REVIEW");
-      // The party that would stay, not the guest who said no.
-      expect(checkCapacityForGuestRanges).toHaveBeenCalledWith("lodge-1", CHECK_IN, CHECK_OUT, [CHILD], "bk-1", expect.anything());
+    it.each(["PAYMENT_PENDING", "PENDING"])("says the lodge is full on a %s booking, counting only who would stay", async (status) => {
+      expect(await reasonFor({ status })).toBe("LODGE_FULL");
+      expect(checkCapacityForGuestRanges).toHaveBeenCalledWith("lodge-1", CHECK_IN, CHECK_OUT, [{ id: "bg-2" }], "bk-1", expect.anything());
     });
 
-    it.each([
-      ["another adult stays", { guests: [ADULT, CHILD, { ...ADULT, id: "bg-3", consentStatus: null }] }],
-      ["an officer has already approved it", { requiresAdminReview: true, adminReviewStatus: "APPROVED" }],
-      ["an officer has already let it in over capacity", { capacityOverriddenAt: CHECK_IN }],
-    ])("says nothing blocks it when %s", async (_name, booking) => {
-      expect(await reasonFor(booking)).toBe("NO_LONGER_BLOCKED");
+    it("says nothing blocks it once there is room", async () => {
+      expect(await reasonFor({}, true)).toBe("NO_LONGER_BLOCKED");
+    });
+
+    it("does not ask about a paid booking, which holds its beds", async () => {
+      expect(await reasonFor({ status: "PAID" })).toBe("NO_LONGER_BLOCKED");
+      expect(checkCapacityForGuestRanges).not.toHaveBeenCalled();
     });
   });
 });

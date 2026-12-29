@@ -1,9 +1,9 @@
-import { AdminReviewStatus, BookingStatus, type Prisma } from "@prisma/client";
-import { requiresAdultSupervisionReview } from "@/lib/adult-supervision";
-import { hasBedsForReviewPark } from "@/lib/booking-modify-hold";
+import { BookingStatus, type Prisma } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { isQuotePricedBooking } from "@/lib/booking-modify-quote-priced";
 import { hasCapturedPayment } from "@/lib/booking-payment-state";
+import { UNPAID_REVIEWABLE_STATUSES } from "@/lib/booking-review";
+import { checkCapacityForGuestRanges } from "@/lib/capacity";
 import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import type { MemberGuestConsentBlockedReason } from "@/lib/member-guest-consent-service";
 import {
@@ -114,10 +114,11 @@ export async function loadMemberGuestConsentQueueCounts(
  * What the exception list reports, which is D-15's five reasons PLUS two the
  * removal path itself never reports.
  *
- * `NO_BEDS_FOR_REVIEW` (ALP-1276, `INV-MOD-013`): taking the guest off would hand
- * a booking that holds no beds to an officer, which holds them, and the lodge is
- * full. The removal path reports it as `OTHER`; only the live booking can say
- * whether the lodge is still full.
+ * `LODGE_FULL` (ALP-1276): the booking is unpaid and the lodge has no room for
+ * whoever would be left. A decline is refused for it only when it would send the
+ * booking to an officer (`INV-MOD-013`), and is stored as `OTHER`. But Edit
+ * Booking, the officer's only screen for taking the guest off, checks beds on
+ * every such change, so this asks what that screen asks.
  *
  * `NO_LONGER_BLOCKED` exists because this column is re-derived from the live
  * booking (see the module docblock) and the booking moves on. A row refused as
@@ -130,7 +131,7 @@ export async function loadMemberGuestConsentQueueCounts(
  */
 export type LiveConsentExceptionReason =
   | MemberGuestConsentBlockedReason
-  | "NO_BEDS_FOR_REVIEW"
+  | "LODGE_FULL"
   | "NO_LONGER_BLOCKED";
 
 export interface MemberGuestConsentExceptionRow {
@@ -159,7 +160,7 @@ export interface MemberGuestConsentExceptionRow {
  * LAST_GUEST and QUOTE_PRICED sentences are the mockup's table copy verbatim;
  * BOOKING_STATUS, STAY_NOT_FUTURE and OTHER restate
  * `describeConsentBlockedRemedy`'s wording split into the same why/fix shape;
- * NO_BEDS_FOR_REVIEW and NO_LONGER_BLOCKED are composed in the same voice for
+ * LODGE_FULL and NO_LONGER_BLOCKED are composed in the same voice for
  * the cases only the live re-derivation can find (see `LiveConsentExceptionReason`).
  *
  * Every pair is pinned word for word by the tests, both ways round. Two of
@@ -193,9 +194,9 @@ export function describeConsentExceptionColumns(params: {
         why: "This stay has already started, so the place cannot be released.",
         fix: "Check who actually arrived and adjust the booking directly.",
       };
-    case "NO_BEDS_FOR_REVIEW":
+    case "LODGE_FULL":
       return {
-        why: `Without ${guestFirstName} this booking needs an officer's review, which holds its beds, and the lodge is full.`,
+        why: "The lodge has no room for whoever would be left on this booking, so the change is refused.",
         fix: `Free some beds and then take ${guestFirstName} off, or cancel the booking.`,
       };
     case "OTHER":
@@ -233,8 +234,8 @@ export function describeConsentExceptionColumns(params: {
  * `booking-guest-removal-exact-credit.test.ts`, has no consent-authority case in
  * it at all — a citation is a claim, and that one was never true.
  *
- * WHEN NO PREDICTABLE BLOCKER APPLIES, `hasBedsForReview` is asked next, since
- * the removal checks beds before it settles money (ALP-1276).
+ * WHEN NO PREDICTABLE BLOCKER APPLIES, `lodgeHasRoom` is asked next, since
+ * the edit checks beds before it settles money (ALP-1276).
  *
  * THEN `hasSettledPayment` DECIDES, and it is the honest divider rather than a
  * guess. The other refusal the prediction cannot see is the settled-payment
@@ -251,16 +252,16 @@ export function classifyLiveConsentExceptionReason(params: {
   bookingCheckIn: Date;
   bookingGuestCount: number;
   isQuotePriced: boolean;
-  /** False when the removal would be refused for want of beds — see above. */
-  hasBedsForReview: boolean;
+  /** False when Edit Booking would refuse the change for want of beds — see above. */
+  lodgeHasRoom: boolean;
   /** Whether the booking holds a captured payment — see above. */
   hasSettledPayment: boolean;
   today: Date;
 }): LiveConsentExceptionReason {
-  const { hasSettledPayment, hasBedsForReview, ...prediction } = params;
+  const { hasSettledPayment, lodgeHasRoom, ...prediction } = params;
   const blocker = predictConsentDeclineRefusal(prediction);
   if (blocker) return blocker;
-  if (!hasBedsForReview) return "NO_BEDS_FOR_REVIEW";
+  if (!lodgeHasRoom) return "LODGE_FULL";
   return hasSettledPayment ? "OTHER" : "NO_LONGER_BLOCKED";
 }
 
@@ -296,19 +297,12 @@ export async function listMemberGuestConsentExceptions(
           member: { select: { firstName: true, lastName: true } },
           // #3369: the owner may be an Organisation; bookingOwner() reads both.
           organisation: { select: { name: true, email: true } },
-          // Read by `hasBedsForReviewPark`, as the removal itself would.
+          // The party and lodge the bed check reads.
           lodgeId: true,
-          originBookingRequest: { select: { id: true } },
-          adminCapacityHoldAt: true,
-          capacityOverriddenAt: true,
-          requiresAdminReview: true,
-          adminReviewStatus: true,
           guests: {
             select: {
               id: true,
-              ageTier: true,
               memberId: true,
-              consentStatus: true,
               stayStart: true,
               stayEnd: true,
               nights: { select: { stayDate: true } },
@@ -337,17 +331,13 @@ export async function listMemberGuestConsentExceptions(
         bookingCheckIn: row.booking.checkIn,
         bookingGuestCount: row.booking.guests.length,
         isQuotePriced: await isQuotePricedBooking(db, row.booking.id),
-        hasBedsForReview: await hasBedsForReviewPark(db, {
-          booking: row.booking,
-          lodgeId: row.booking.lodgeId,
-          guests: remainingGuests,
-          // A decided review is kept, so only an open or a new one parks.
-          parkForReview:
-            requiresAdultSupervisionReview(remainingGuests) &&
-            (!row.booking.requiresAdminReview ||
-              row.booking.adminReviewStatus === null ||
-              row.booking.adminReviewStatus === AdminReviewStatus.PENDING),
-        }),
+        lodgeHasRoom:
+          !UNPAID_REVIEWABLE_STATUSES.includes(row.booking.status) ||
+          (
+            await checkCapacityForGuestRanges(
+              row.booking.lodgeId, row.booking.checkIn, row.booking.checkOut, remainingGuests, row.booking.id, db,
+            )
+          ).available,
         hasSettledPayment: hasCapturedPayment(row.booking.payment),
         today,
       });

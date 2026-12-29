@@ -819,7 +819,7 @@ async function pendingApprovals(): Promise<string[]> {
         bookingId: booking.id, guestId: invited.guestId, actorMemberId: invited.memberId, action: "DECLINE", format: CLUB_FORMAT_TEST,
       })).toMatchObject({ outcome: "BLOCKED", status: "DECLINED", message: NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE });
       expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING", requiresAdminReview: false });
-      expect(await listed()).toBe("NO_BEDS_FOR_REVIEW");
+      expect(await listed()).toBe("LODGE_FULL");
       await prisma.booking.update({ where: { id: others.id }, data: { status: "CANCELLED" } });
       expect(await listed()).toBe("NO_LONGER_BLOCKED");
       asOfficer();

@@ -16,13 +16,14 @@
   **Paid**, keeps its beds, and stays on the Approvals tab. If the change altered the price, that payment is cancelled, or
   refunded if it had already gone through.
 
-  Three related changes:
+  Four related changes:
 
-  - A change that sends a booking to an officer is refused when the booking holds
-    no beds yet and the lodge has no room for the party. This now covers taking
-    the only adult off, and a change that keeps the price, such as correcting a
-    name. An officer can free some beds first, or cancel the booking. If the only
-    adult says no to an invitation, **Consent needs attention** gives this reason.
+  - A member's change that sends a booking to an officer is refused when the
+    booking holds no beds yet and the lodge has no room for the party. This now
+    covers taking the only adult off, and a change that keeps the price, such as
+    correcting a name. An officer can free some beds first, or cancel the booking.
+  - **Consent needs attention** now says when a full lodge is why a guest who said
+    no is still on the booking. It used to say nothing was blocking it.
   - Adding a child when the only adult has not agreed to come yet could leave a
     booking that needed a review no officer could see. Edit Booking still accepts
     the change and asks the member why. The older way of adding guests, which has

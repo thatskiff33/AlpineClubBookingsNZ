@@ -792,8 +792,8 @@ export async function POST(
   };
 
   // Identity-only preview (#1099): a name fix never reprices, so the quote is
-  // the stored state with zero deltas — no pricing engine, no capacity check,
-  // safe for quoted and legacy bookings alike. #2266 routes a credit-only
+  // the stored state with zero deltas — no pricing engine, no capacity check (a
+  // save that parks makes its own, ALP-1276), safe for quoted and legacy bookings. #2266 routes a credit-only
   // election through the same echo for the same reason. The save holds the
   // stored final price on exactly these edits (ALP-573), so the zeros below
   // are what it settles.

@@ -74,32 +74,38 @@ export function bedsNotGivenBackNote(
   return requestBeds === "taken" && !booking.adminCapacityHoldAt ? { bedsNotGivenBack: true } : {};
 }
 
-type ReviewPark = {
-  booking: {
-    id: string;
-    status: BookingStatus;
-    checkIn: Date;
-    checkOut: Date;
-    originBookingRequest: { id: string } | null;
-    adminCapacityHoldAt: Date | null;
-    capacityOverriddenAt: Date | null;
-  };
-  lodgeId: string;
-  /** The party the edit leaves behind. */
-  guests: CapacityProposedGuest[];
-  parkForReview: boolean;
-};
-
 /**
- * ALP-1276 (`INV-MOD-013`): whether the lodge has the beds an edit would take by
- * parking this booking, since AWAITING_REVIEW holds them. Only a park is asked.
- * A booking that already holds its beds, or that an officer let in over
- * capacity, always has them.
+ * ALP-1276 (`INV-MOD-013`): refuse an edit that would park a booking holding no
+ * beds into beds the lodge does not have, since AWAITING_REVIEW holds them. For
+ * the two edits that reach a park without the batch edit's own bed check: a
+ * guest removal, and an edit that keeps the price. The same error and sentence
+ * as that check. Only a park is asked. A booking that already holds its beds, or
+ * that an officer let in over capacity, is never refused. The caller holds the
+ * lodge's capacity lock.
  */
-export async function hasBedsForReviewPark(
+export async function assertBedsForReviewPark(
   tx: Prisma.TransactionClient,
-  { booking, lodgeId, guests, parkForReview }: ReviewPark,
-): Promise<boolean> {
+  {
+    booking,
+    lodgeId,
+    guests,
+    parkForReview,
+  }: {
+    booking: {
+      id: string;
+      status: BookingStatus;
+      checkIn: Date;
+      checkOut: Date;
+      originBookingRequest: { id: string } | null;
+      adminCapacityHoldAt: Date | null;
+      capacityOverriddenAt: Date | null;
+    };
+    lodgeId: string;
+    /** The party the edit leaves behind. */
+    guests: CapacityProposedGuest[];
+    parkForReview: boolean;
+  },
+): Promise<void> {
   if (
     !parkForReview ||
     !UNPAID_REVIEWABLE_STATUSES.includes(booking.status) ||
@@ -110,23 +116,12 @@ export async function hasBedsForReviewPark(
       hasAdminCapacityHold: Boolean(booking.adminCapacityHoldAt),
     })
   ) {
-    return true;
+    return;
   }
   const { available } = await checkCapacityForGuestRanges(
     lodgeId, booking.checkIn, booking.checkOut, guests, booking.id, tx,
   );
-  return available;
-}
-
-/**
- * The refusal for the two edits that reach a park without the batch edit's own
- * bed check: a guest removal, and an edit that keeps the price. The same error
- * and sentence as that check. The caller holds the lodge's capacity lock.
- */
-export async function assertBedsForReviewPark(tx: Prisma.TransactionClient, park: ReviewPark): Promise<void> {
-  if (!(await hasBedsForReviewPark(tx, park))) {
-    throw new InsufficientCapacityError(NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE);
-  }
+  if (!available) throw new InsufficientCapacityError(NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE);
 }
 
 type EditedBookingHold = {
