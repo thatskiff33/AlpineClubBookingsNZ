@@ -34,6 +34,8 @@ const bodySchema = z
     rest: z.enum(PAID_BACK_REST_CHOICES).optional(),
     // #3924 round 7 (C7): what the dialog showed still owed; a mismatch is a 409.
     expectedOwedCents: nonNegativeCentsSchema,
+    // `INV-PAY-190`: what it warned a Stripe refund may already have paid, where it did; a mismatch is a 409 too.
+    expectedMayHavePaidCents: nonNegativeCentsSchema.optional(),
     note: z.string().max(MANUAL_PAYMENT_NOTE_MAX),
     confirmed: z.literal(true),
   })
@@ -94,7 +96,7 @@ export async function POST(
     };
     const result = group
       ? await closeGroupCardRefundPaidAnotherWay(shared)
-      : await closeCardRefundPaidAnotherWay({ ...shared, rest: parsed.data.rest ?? null });
+      : await closeCardRefundPaidAnotherWay({ ...shared, rest: parsed.data.rest ?? null, ...(parsed.data.expectedMayHavePaidCents ? { expectedMayHavePaidCents: parsed.data.expectedMayHavePaidCents } : {}) });
     revalidateAdminPage("stuck-states");
     revalidateAdminPage("payments");
     revalidateAdminPage("dashboard");

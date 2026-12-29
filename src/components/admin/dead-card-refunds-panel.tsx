@@ -331,6 +331,7 @@ export function DeadCardRefundsPanel({
   const wholeAmountHintId = useId();
   const [targetId, setTargetId] = useState<string | null>(null);
   const [seenOwedCents, setSeenOwedCents] = useState<number | null>(null);
+  const [seenMayBePaidCents, setSeenMayBePaidCents] = useState(0); // `INV-PAY-190`: what the warning said
   const [paidBack, setPaidBack] = useState<PaidBackChoice | null>(null);
   const [rest, setRest] = useState<PaidBackRestChoice | null>(null); // #4516: no default
   const [amountInput, setAmountInput] = useState("");
@@ -387,6 +388,15 @@ export function DeadCardRefundsPanel({
     );
   }
 
+  if (target !== null && (target.refundsMayHavePaidCents ?? 0) !== seenMayBePaidCents) {
+    setSeenMayBePaidCents(target.refundsMayHavePaidCents ?? 0);
+    setPaidBack(target.wholeAmountOnly ? "full" : null);
+    setRest(null);
+    setAmountInput("");
+    setAmountTouched(false);
+    setOwedChanged("What another Stripe refund may already have paid of this changed since you opened it. Check the amount before closing it.");
+  }
+
   const partialCents = target && paidBack === "partial" ? parseDecimalDollarsToCents(amountInput) : null;
   const amountCents = target === null || paidBack === null ? null : paidBack === "full" ? target.owedCents : partialCents;
   const amountProblem =
@@ -423,6 +433,7 @@ export function DeadCardRefundsPanel({
   function open(row: DeadCardRefundPanelRow) {
     setTargetId(row.operationId);
     setSeenOwedCents(row.owedCents);
+    setSeenMayBePaidCents(row.refundsMayHavePaidCents ?? 0);
     // A superseded payment's refund closes in full only.
     setPaidBack(row.wholeAmountOnly ? "full" : null);
     setRest(null);
@@ -461,6 +472,7 @@ export function DeadCardRefundsPanel({
             paidBack,
             ...(paidBack === "partial" && rest ? { rest } : {}),
             expectedOwedCents: seenOwedCents ?? target.owedCents,
+            ...(seenMayBePaidCents > 0 ? { expectedMayHavePaidCents: seenMayBePaidCents } : {}),
             note,
             confirmed: true,
           }),

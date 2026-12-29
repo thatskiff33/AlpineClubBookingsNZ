@@ -335,6 +335,24 @@ describe("the Paid another way dialog", () => {
     expect(mocks.refresh).toHaveBeenCalledTimes(1);
   });
 
+  it("MUTATION (INV-PAY-190): sends what the warning said a Stripe refund may have paid; where that moves, the choice is made again", async () => {
+    const warned = (refundsMayHavePaidCents: number) => row({ refundsMayHavePaidCents });
+    const { rerender } = openDialog(warned(6_000));
+    fireEvent.click(partChoice());
+    fireEvent.change(amountBox(), { target: { value: "90.00" } });
+    rerender(<DeadCardRefundsPanel rows={[warned(5_000)]} bankNoteWording={BANK_NOTE_WORDING} />);
+    expect(screen.getByText(/may already have paid of this changed since you opened it/)).toBeInTheDocument();
+    expect(partChoice()).not.toBeChecked();
+    fireEvent.click(partChoice());
+    fireEvent.change(amountBox(), { target: { value: "100.00" } });
+    fireEvent.click(keepsChoice());
+    fireEvent.change(noteBox(), { target: { value: "Bank transfer" } });
+    respond(200, { success: true, xeroQueued: "nothing" });
+    fireEvent.click(closeButton());
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalled());
+    expect(JSON.parse(mocks.fetch.mock.calls.at(-1)![1].body)).toMatchObject({ amountCents: 10_000, rest: "club-keeps", expectedMayHavePaidCents: 5_000 });
+  });
+
   it("MUTATION: sends 'partial' with the amount typed, and says what is no longer owed", async () => {
     openDialog();
     fireEvent.click(partChoice());

@@ -133,6 +133,11 @@ describe("what the close needs", () => {
     expect(mocks.closeCardRefundPaidAnotherWay).not.toHaveBeenCalled();
   });
 
+  it("MUTATION (INV-PAY-190): hands on what the list warned a Stripe refund may already have paid", async () => {
+    expect((await POST(request({ ...valid, expectedMayHavePaidCents: 2_000 }), { params })).status).toBe(200);
+    expect(mocks.closeCardRefundPaidAnotherWay).toHaveBeenCalledWith(expect.objectContaining({ expectedMayHavePaidCents: 2_000 }));
+  });
+
   it("hands the operation, amount, full-or-part answer, the owed figure seen, note and acting treasurer to the close", async () => {
     const response = await POST(request({ ...valid, paidBack: "partial", rest: "still-owed", amountCents: 4_000 }), { params });
 

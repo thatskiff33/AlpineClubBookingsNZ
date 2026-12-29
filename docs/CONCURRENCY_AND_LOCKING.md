@@ -10058,7 +10058,8 @@ makes every check it makes for any row. No new advisory key, tier or order
   the list both refuse an answered repayment still waiting for its mark, and a row
   that what is left of another row's repayment may still fall on, while a question
   is open or an answer given again would pay it there (`paidAnotherWayRefusal` with
-  `readSpareOnDebt`, read under those locks). A bank
+  `readSpareOnDebt`, read under those locks). Where neither can be done, the close is
+  refused only if the figure the list warned of has moved. A bank
   close that won first keeps its share: the answer names the original debt even
   when the journal posts from marks on other rows. A balance carried by that
   close or by Undo is marked or closed under the same guard, never re-armed.

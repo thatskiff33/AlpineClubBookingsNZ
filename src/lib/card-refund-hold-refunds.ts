@@ -102,10 +102,11 @@ export function saysWaitingWillNotHelp(lastError: string | null): boolean {
 
 /**
  * What `lastError` says once an officer closes a held row: the refunds it was held on, then how it was closed. What the officer
- * did not pay of it, those refunds paid, so they hold no later debt (`refundsBeyondDebtsOn`).
+ * did not pay of it, those refunds paid, so they hold no later debt (`refundsBeyondDebtsOn`). `alsoPaidBy`: others the officer was
+ * warned may have paid it, though it was not held on them (`INV-PAY-190`).
  */
-export function closedAfterHold(lastError: string | null, closedMarker: string): string {
-  const named = refundsToCheckIn(lastError);
+export function closedAfterHold(lastError: string | null, closedMarker: string, alsoPaidBy: readonly string[] = []): string {
+  const named = [...new Set([...refundsToCheckIn(lastError), ...alsoPaidBy])];
   return named.length === 0 ? closedMarker : `${refundsToCheckSentence(named)} ${closedMarker}`;
 }
 

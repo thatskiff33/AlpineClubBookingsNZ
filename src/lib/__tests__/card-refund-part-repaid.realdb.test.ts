@@ -130,10 +130,12 @@ const undo = async (debt: Owed, refund: Stripe.Refund) => {
   const live = await db.cardRefundDashboardAnswer.findFirstOrThrow({ where: { stripeRefundId: refund.id, answered: true, undoneAt: null }, select: { id: true } });
   await officer.undoDashboardRefundAnswer({ operationId: debt.id, stripeRefundId: refund.id, answerId: live.id, actingMemberId: names.officerId });
 };
-const paidByBank = async (paid: Paid, debt: { id: string }, amountCents = OWED, rest: "club-keeps" | "still-owed" = "still-owed") => {
+const paidByBank = async (paid: Paid, debt: { id: string }, amountCents = OWED, rest: "club-keeps" | "still-owed" = "still-owed", warned?: number) => {
   await dead(debt.id);
   const owed = await stillOwed(paid, debt.id);
-  await anotherWay.closeCardRefundPaidAnotherWay({ operationId: debt.id, amountCents, expectedOwedCents: owed, note: "Bank transfer, ref RACE 1203", actingMemberId: names.officerId, ...(amountCents === owed ? { paidBack: "full" as const } : { paidBack: "partial" as const, rest }) });
+  // What the list warns of just before, unless the officer opened it earlier (`warned`).
+  const expectedMayHavePaidCents = warned ?? (await anotherWay.listDeadCardRefunds()).find((row) => row.operationId === debt.id)?.refundsMayHavePaidCents ?? 0;
+  await anotherWay.closeCardRefundPaidAnotherWay({ operationId: debt.id, amountCents, expectedOwedCents: owed, expectedMayHavePaidCents, note: "Bank transfer, ref RACE 1203", actingMemberId: names.officerId, ...(amountCents === owed ? { paidBack: "full" as const } : { paidBack: "partial" as const, rest }) });
 };
 
 const HAND = 5_000;
@@ -1639,6 +1641,68 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       expect((await listed(d1)).tryCardAgainRefusal).not.toBeNull();
       await paidByBank(paid, d1, 2_000, "club-keeps");
       expect(await owedOnPayment(paid)).toBe(0);
+    });
+
+    /** D0 $80.00, paid by the app; D1 and D2, $80.00 each, held on nothing after a timeout; and `cents` by hand, recorded as D0's. */
+    async function twoTimedOut(cents: number) {
+      const { paid, provider, d0, later } = await heldOn([], []);
+      const [d1, d2] = [await owes(paid, "D1", 1), await owes(paid, "D2", 2)];
+      for (const debt of [d1, d2]) await died(debt, "Request timed out");
+      const h0 = await later(61, cents);
+      const answered = () => answer(paid, d2, h0, { debt: d0 });
+      return { paid, provider, d0, d1, d2, h0, later, answered };
+    }
+
+    it("MUTATION: what the club kept of one, that refund paid, so the next is owed whole: the member has all $240.00", async () => {
+      const { paid, provider, d1, d2, answered } = await twoTimedOut(6_000);
+      await answered();
+      await mayHavePaid(d1, 6_000);
+      await mayHavePaid(d2, 0); // each cent is on one of them
+      await paidByBank(paid, d1, 2_000, "club-keeps");
+      await mayHavePaid(d2, 0);
+      await paidByBank(paid, d2);
+      expect([provider.out() + 2_000 + OWED, await owedOnPayment(paid)]).toEqual([3 * OWED, 0]);
+    });
+
+    it("MUTATION: nor does it hold a debt raised after that: the app sends the whole of it", async () => {
+      const { paid, provider, d1, d2, answered } = await twoTimedOut(6_000);
+      await answered();
+      await paidByBank(paid, d1, 2_000, "club-keeps");
+      await paidByBank(paid, d2);
+      const d3 = await owes(paid, "D3", 70);
+      await waits(d3);
+      clock(75);
+      expect(await run(d3)).toBe("succeeded");
+      expect(provider.out()).toBe(OWED + 6_000 + OWED);
+    });
+
+    it("MUTATION: what the club kept of one is not taken off a balance left for a person beside it either", async () => {
+      const { paid, d1, d2, answered } = await twoTimedOut(REST);
+      await answered();
+      await paidByBank(paid, d1, 2_000);
+      const balance = await db.paymentRecoveryOperation.findFirstOrThrow({ where: { paymentId: paid.paymentId, amountCents: 6_000, status: "PENDING" } });
+      await mayHavePaid(d2, REST);
+      await mayHavePaid(balance, 0);
+      await paidByBank(paid, d2, HAND, "club-keeps");
+      await mayHavePaid(balance, 0); // it is owed whole
+    });
+
+    it("MUTATION: $100.00 to spare on two such debts: the older may be paid by it all, and $60.00 of the other is owed", async () => {
+      const { paid, provider, d1, d2, answered } = await twoTimedOut(10_000);
+      await answered();
+      await mayHavePaid(d1, OWED);
+      await mayHavePaid(d2, 2_000);
+      await paidByBank(paid, d2, 6_000, "club-keeps");
+      await mayHavePaid(d1, OWED);
+      expect(provider.out() + 6_000).toBe(3 * OWED);
+    });
+
+    it("MUTATION: another officer records the refund after the list was read: the bank payment is refused until the warning is seen", async () => {
+      const { paid, d1, answered } = await twoTimedOut(6_000);
+      await answered();
+      for (const warned of [0, 5_000]) await expect(paidByBank(paid, d1, OWED, "still-owed", warned)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("changed since you opened it") });
+      expect(await stillOwed(paid, d1.id)).toBe(OWED);
+      await paidByBank(paid, d1, OWED, "still-owed", 6_000); // an officer who has seen it decides
     });
 
     it("MUTATION: all the payment took is refunded, so the app already counts that refund in what is owed: the bank pays the $500.00 in full", async () => {

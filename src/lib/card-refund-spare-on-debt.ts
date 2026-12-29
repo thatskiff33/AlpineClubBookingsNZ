@@ -28,13 +28,18 @@ export function refundWithMoneyLeft(debts: DebtsTakenTogether, stripeRefundId: s
   return named && refund && centsLeftFor(debts.payment.recoveryOperations, named, refund) > 0 ? refund : null;
 }
 
-/** What those refunds could pay of this row, once the rows already held have had theirs, in the order an answer settles them. */
-function centsFallingOn(debts: DebtsTakenTogether, operationId: string): number {
+/**
+ * What each of those refunds could pay of this row, each cent on one row only: the rows already held have theirs first, in the order an
+ * answer settles them, then the open rows held on nothing, oldest first. So two of those are never both told of the same money.
+ */
+function centsFallingOn(debts: DebtsTakenTogether, operationId: string): ReadonlyMap<string, number> {
   const listed = new Map([...debtsNamedByAnswers(debts.payment.dashboardRefundAnswers).keys()].map((id) => [id, { metadata: null }] as const));
   const isHeld = (row: DebtsTakenTogether["payment"]["recoveryOperations"][number]) => isOpenCardRefundOperationStatus(row.status) && heldOnNamedRefunds(row);
   const order = debts.payment.recoveryOperations;
   const own = order.findIndex((row) => row.id === operationId);
-  const first = order.filter((row, index) => index !== own && isHeld(row) && (index < own || !isHeld(order[own]!)));
+  const isBefore = (row: (typeof order)[number], index: number) => (isHeld(row) === isHeld(order[own]!) ? index < own : isHeld(row));
+  const open = order.filter((row, index) => index !== own && isOpenCardRefundOperationStatus(row.status) && isBefore(row, index));
+  const first = [...open.filter(isHeld), ...open.filter((row) => !isHeld(row))];
   let now = order.map((row) => (row.id !== operationId && isHeld(row) ? { ...row, lastError: null } : row));
   const falls = (row: (typeof order)[number]) =>
     refundsBeyondDebtsOn({ ...debts, payment: { ...debts.payment, recoveryOperations: now }, operationId: row.id, plan: planToCut(row)?.plan ?? null, listed });
@@ -42,7 +47,7 @@ function centsFallingOn(debts: DebtsTakenTogether, operationId: string): number 
     const on = [...falls(row).keys()];
     if (on.length > 0) now = now.map((each) => (each.id === row.id ? { ...each, lastError: refundsToCheckSentence(on) } : each));
   }
-  return [...falls(order[own]!).values()].reduce((sum, cents) => sum + cents, 0);
+  return falls(order[own]!);
 }
 
 /** Whether an officer's answer, given once more, pays some of this row, or of one still held beside it where it was raised for a person. */
@@ -66,5 +71,10 @@ export async function readSpareOnDebt(
 ): Promise<SpareOnDebt | null> {
   const debts = spareMayPay(payment, operation.id) ? await readDebtsTakenTogether(tx, operation) : null;
   if (!debts?.payment.recoveryOperations.some((row) => row.id === operation.id)) return null;
-  return { cents: centsFallingOn(debts, operation.id), paidByAnAnswer: paidByAnAnswer(debts, payment, operation.id) };
+  const falls = centsFallingOn(debts, operation.id);
+  return { cents: [...falls.values()].reduce((sum, cents) => sum + cents, 0), refundIds: [...falls.keys()], paidByAnAnswer: paidByAnAnswer(debts, payment, operation.id) };
 }
+
+/** How much of what a row owes that may already have paid: only what the owed figure, capped at what the payment still holds, does not leave out. */
+export const mayHavePaidCents = ({ ownCents, owedCents }: { ownCents: number; owedCents: number }, spare: SpareOnDebt | null): number =>
+  spare ? Math.max(0, owedCents - Math.max(0, ownCents - spare.cents)) : 0;

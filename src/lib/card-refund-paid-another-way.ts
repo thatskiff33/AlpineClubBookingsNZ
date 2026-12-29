@@ -60,7 +60,7 @@ import {
 import { groupCardRefundXeroPromise } from "@/lib/card-refund-group-paid-another-way-xero";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { withAnswerOptions, type AnswerableRowFacts } from "@/lib/card-refund-answer-options";
-import { readSpareOnDebt } from "@/lib/card-refund-spare-on-debt";
+import { mayHavePaidCents, readSpareOnDebt } from "@/lib/card-refund-spare-on-debt";
 import { withListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
 import { prisma } from "@/lib/prisma";
 import { LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-group-copy";
@@ -363,8 +363,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         tryCardAgainRefusal: tryCardAgainRefusal(operation.payment, operation, owed, bankCloseRefusal),
         settleKind: "charge" as const,
         paidAnotherWayRefusal: bankCloseRefusal,
-        // Only what the owed figure does not already leave out: it is capped at what the payment still holds.
-        refundsMayHavePaidCents: bankCloseRefusal === null && spare ? Math.max(0, owedCents - Math.max(0, owed.ownCents - spare.cents)) : 0,
+        refundsMayHavePaidCents: bankCloseRefusal === null ? mayHavePaidCents(owed, spare) : 0,
       };
     }),
   )));
@@ -384,6 +383,8 @@ export interface CardRefundPaidAnotherWayInput {
    * with a 409, so the page refreshes and they choose again against the new one.
    */
   expectedOwedCents: number;
+  /** `INV-PAY-190`: what the list warned a Stripe refund may already have paid of it (`refundsMayHavePaidCents`), refused the same way; absent where it warned of nothing. */
+  expectedMayHavePaidCents?: number;
   /** How it was paid. Required. */
   note: string | null | undefined;
   actingMemberId: string;
@@ -520,8 +521,15 @@ export async function closeCardRefundPaidAnotherWay(
       select: { id: true, amountCents: true, refundedAmountCents: true, source: true, stripePaymentIntentId: true, status: true, createdAt: true, insertionSeq: true },
       orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
     });
-    const refusal = paidAnotherWayRefusal(payment, operation, owed, charges, await readSpareOnDebt(tx, payment, operation));
+    const spare = await readSpareOnDebt(tx, payment, operation);
+    const refusal = paidAnotherWayRefusal(payment, operation, owed, charges, spare);
     if (refusal) throw new CardRefundPaidAnotherWayError(refusal, 409);
+    if (mayHavePaidCents(owed, spare) !== (input.expectedMayHavePaidCents ?? 0)) {
+      throw new CardRefundPaidAnotherWayError(
+        "What another Stripe refund may already have paid of this card refund changed since you opened it. The list has been refreshed: check the warning and close it again.",
+        409,
+      );
+    }
     if (input.amountCents > owedCents) {
       throw new CardRefundPaidAnotherWayError(
         "That is more than this refund still owes. Refresh and check the amount.",
@@ -559,7 +567,8 @@ export async function closeCardRefundPaidAnotherWay(
         succeededAt: closedAt,
         nextRetryAt: null,
         processingStartedAt: null,
-        lastError: closedAfterHold(operation.lastError, PAID_ANOTHER_WAY_MARKER),
+        // `INV-PAY-190`: what the club keeps, those refunds paid, so the same money is not counted on another debt too.
+        lastError: closedAfterHold(operation.lastError, PAID_ANOTHER_WAY_MARKER, rest === "club-keeps" ? spare?.refundIds : []),
         allocationPlan: planAtBankClose(payment, operation),
       },
     });

@@ -801,9 +801,13 @@ warns how much may already be paid. For example: "may already have paid $60.00 o
 this". Check that refund in Stripe before you pay. If it did pay that much of an
 $80.00 card refund, pay the member the other $20.00 and choose that the club keeps the
 rest. The app then owes that rest nowhere. If you are later told that refund failed, pay
-the rest to the member yourself. If the refund paid all of it, don't pay the member again: tell
-whoever looks after the site. If **Try the card again** is there and the row names no Stripe refund to check,
-use that first: the app checks the refund before it sends anything.
+the rest to the member yourself. If the refund paid all of it, don't pay the member
+again: tell whoever looks after the site.
+
+Where the refund could pay two card refunds, each dollar is shown on one of them only. If
+the warning changes while the window is open, the app asks you to choose again. If **Try
+the card again** is there and the row names no Stripe refund to check, use that first:
+the app checks the refund before it sends anything.
 
 After **Undo** or a part bank payment, the balance may have its own row. Choose
 the original debt. The app counts the Stripe refund against that balance and

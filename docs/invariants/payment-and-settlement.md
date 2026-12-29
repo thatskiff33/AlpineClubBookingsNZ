@@ -5666,23 +5666,24 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - **None fall (goodwill):** sent whole, old key. **All:** closed. **Part:**
   the slice is cut (`cutFrom`) and the rest sent, under a key of its cents.
 - **It waits** for other answers. No bank close while a repayment awaits marking or
-  answering pays more there; otherwise it warns.
+  answering pays more there; otherwise it warns, once per cent, and a kept rest
+  uses that refund.
 - **A bank close** names the refund counted on each unmarked slice
   (`countedAtClose`): the bank never paid it. Others fill it by amount only
   for what the row's known refunds leave unpaid (`slicesClosedToOthers`).
-- **One refund of all a raised row owes** on its charge pays every debt.
+- **One refund of all a raised row owes** pays every debt.
 - **Only an answer queues a rest.** A part "Paid another way" leaves one
   unsent (`INV-PAY-149`).
-- **A rest waits** 30 minutes after the runner last had the row, lest the whole
-  still go; if so, nothing is sent.
+- **A rest waits** 30 minutes after the runner, lest the whole still go; if so,
+  nothing is sent.
 - **Stripe is read first.** Unreadable, an answer that sends records nothing.
   A row that can't be retried stays held.
 - **No row closes with its rest unsent.**
-- **The rest** is in the refunded total, history, email and Xero.
+- **The rest** is in refunded totals, history, email, Xero.
 - **Undo** puts the slice back whole unless its rest may have gone
   (`restNotUndoable`).
 - **Failing later:** goodwill owes nothing; a counted one is owed again once, by
-  debt on one row, less what other answered refunds have spare.
+  debt on one row, less other answered refunds' spare.
 - `lock(1)`, Payment row, then a status-guarded write (`INV-LOCK-001` to
   `INV-LOCK-003`).
 - **Limits:**
