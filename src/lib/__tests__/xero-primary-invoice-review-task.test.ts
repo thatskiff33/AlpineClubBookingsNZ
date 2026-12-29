@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  xeroSyncOperation: { findFirst: vi.fn(), create: vi.fn() },
+  xeroSyncOperation: { findMany: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: { xeroSyncOperation: mocks.xeroSyncOperation } }));
 vi.mock("@/lib/club-format-settings", async () => {
@@ -11,14 +11,18 @@ vi.mock("@/lib/club-format-settings", async () => {
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 
+import { prisma } from "@/lib/prisma";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
 import { PRIMARY_INVOICE_REVIEW_CODES } from "@/lib/xero-operation-error-codes";
+import { APP_SENDS_INVOICE_REASON_PREFIX, isClosedByAppSendingInvoice, resolutionLabel } from "@/lib/xero-operation-resolution";
 import {
+  closeShortfallTasksForInvoice,
   PRIMARY_INVOICE_REVIEW_ENTITY_TYPE,
   primaryInvoiceReviewCorrelationKey,
   primaryInvoiceReviewMessage,
   raisePrimaryInvoiceReviewTask,
+  resolvedByAPerson,
 } from "@/lib/xero-primary-invoice-review-task";
 import { withCard } from "@/lib/xero-supplementary-invoice-refusals";
 
@@ -30,7 +34,8 @@ import { withCard } from "@/lib/xero-supplementary-invoice-refusals";
 describe("the primary invoice's Xero Operations task (#3980)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.xeroSyncOperation.findFirst.mockResolvedValue(null);
+    mocks.xeroSyncOperation.findMany.mockResolvedValue([]);
+    mocks.xeroSyncOperation.updateMany.mockResolvedValue({ count: 1 });
     mocks.xeroSyncOperation.create.mockResolvedValue({ id: "op_review" });
   });
 
@@ -65,29 +70,91 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
     expect(mocks.xeroSyncOperation.create.mock.calls[0][0].data).not.toHaveProperty("idempotencyKey");
   });
 
-  it.each([
-    ["the same gap", 8_000],
-    ["a larger figure", 12_000],
-  ])("is raised once: a re-run with %s finds the first and writes nothing", async (_case, gapCents) => {
-    mocks.xeroSyncOperation.findFirst.mockResolvedValue({ id: "op_first" });
-    await expect(
-      raisePrimaryInvoiceReviewTask({
-        kind: "UNDERBILLED",
-        bookingId: "booking_1",
-        xeroInvoiceId: "inv_1",
-        gapCents,
-        figures: {},
-      }),
-    ).resolves.toEqual({ operationId: "op_first", alreadyRaised: true });
-    expect(mocks.xeroSyncOperation.findFirst).toHaveBeenCalledWith({
-      where: {
-        correlationKey: "primary-invoice-review:underbilled:booking_1:inv_1",
-        entityType: "REVIEW",
-        operationType: "PRIMARY_INVOICE_WORTH_GAP",
-      },
-      select: { id: true },
-    });
+  /** A task as the panel holds it: open, unless `over` closes it. */
+  const held = (over: Record<string, unknown> = {}) => ({ id: "op_first", manuallyResolvedAt: null, manuallyResolvedById: null, manuallyResolvedReason: null, lastErrorMessage: "earlier words", responsePayload: null, ...over });
+  const AT = new Date("2026-06-30T00:00:00.000Z");
+  const BY_A_PERSON = { manuallyResolvedAt: AT, manuallyResolvedById: "officer_1", manuallyResolvedReason: "Billed by hand" };
+  const BY_THE_APP = { manuallyResolvedAt: AT, manuallyResolvedReason: `${APP_SENDS_INVOICE_REASON_PREFIX}, as Xero operation op_sent. Do not bill it by hand.`, responsePayload: { queueOperationId: "op_sent" } };
+  const NOT_A_PERSONS = { OR: [{ manuallyResolvedAt: null }, { manuallyResolvedById: null, manuallyResolvedReason: { startsWith: APP_SENDS_INVOICE_REASON_PREFIX } }] };
+  const raise = (gapCents = 8_000) => raisePrimaryInvoiceReviewTask({ kind: "UNDERBILLED", bookingId: "booking_1", xeroInvoiceId: "inv_1", gapCents, figures: {} });
+
+  it("an open task already saying it is found, and nothing is written", async () => {
+    mocks.xeroSyncOperation.findMany.mockResolvedValue([held({ lastErrorMessage: redactSensitiveText(primaryInvoiceReviewMessage({ kind: "UNDERBILLED", bookingId: "booking_1", gapCents: 8_000 }, CLUB_FORMAT_TEST)) })]);
+    await expect(raise()).resolves.toEqual({ operationId: "op_first", alreadyRaised: true });
+    expect(mocks.xeroSyncOperation.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { correlationKey: "primary-invoice-review:underbilled:booking_1:inv_1", entityType: "REVIEW", operationType: "PRIMARY_INVOICE_WORTH_GAP" },
+    }));
+    expect(mocks.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
     expect(mocks.xeroSyncOperation.create).not.toHaveBeenCalled();
+  });
+
+  describe("who bills the shortfall (ALP-1257, owner decision 29 Dec 2026)", () => {
+    const close = () => closeShortfallTasksForInvoice(prisma, { bookingId: "booking_1", xeroInvoiceId: "inv_1", gapCents: 8_000, queueOperationId: "op_sent" }, CLUB_FORMAT_TEST);
+
+    it("an open task whose words have changed is brought up to date, never raised twice", async () => {
+      mocks.xeroSyncOperation.findMany.mockResolvedValue([held()]);
+      await expect(raise(12_000)).resolves.toEqual({ operationId: "op_first", alreadyRaised: true });
+      expect(mocks.xeroSyncOperation.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: { id: "op_first", status: "FAILED", ...NOT_A_PERSONS },
+        data: expect.objectContaining({ lastErrorMessage: expect.stringContaining("bills $120.00 less") }),
+      });
+      expect(mocks.xeroSyncOperation.updateMany.mock.calls[0][0].data).not.toHaveProperty("manuallyResolvedAt");
+      expect(mocks.xeroSyncOperation.create).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: one a person resolved is never opened again", async () => {
+      mocks.xeroSyncOperation.findMany.mockResolvedValue([held(), held({ id: "op_second", ...BY_A_PERSON })]);
+      await expect(raise()).resolves.toEqual({ operationId: "op_second", alreadyRaised: true });
+      expect(mocks.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
+      expect(mocks.xeroSyncOperation.create).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: one the app closed is opened again, so the treasurer is told", async () => {
+      mocks.xeroSyncOperation.findMany.mockResolvedValue([held(BY_THE_APP)]);
+      await expect(raise()).resolves.toEqual({ operationId: "op_first", alreadyRaised: false });
+      expect(mocks.xeroSyncOperation.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: { id: "op_first", status: "FAILED", ...NOT_A_PERSONS },
+        data: expect.objectContaining({ manuallyResolvedAt: null, manuallyResolvedReason: null, lastErrorMessage: expect.stringContaining("FIRST and bill it after that") }),
+      });
+    });
+
+    it("MUTATION: closing says the app sends it, names the operation, and leaves no person's name on it", async () => {
+      mocks.xeroSyncOperation.findMany.mockResolvedValue([held()]);
+      await expect(close()).resolves.toEqual({ resolvedTaskId: null });
+      const [{ where, data }] = mocks.xeroSyncOperation.updateMany.mock.calls[0];
+      expect(where).toEqual({ id: { in: ["op_first"] }, status: "FAILED", ...NOT_A_PERSONS });
+      expect(data).toMatchObject({ manuallyResolvedAt: expect.any(Date), manuallyResolvedById: null, responsePayload: { queueOperationId: "op_sent" } });
+      expect(data.manuallyResolvedReason).toBe("The app sends this invoice itself, as Xero operation op_sent. Do not bill it by hand.");
+      expect(data.lastErrorMessage).toBe(
+        "The primary Xero invoice for Booking booking_ bills $80.00 less than the booking is worth, and the app sends the invoice for that shortfall itself, as Xero operation op_sent. Do not bill it by hand. If that operation fails, retry it in Xero Operations. If it can no longer be sent, this task opens again and says what to do.",
+      );
+      expect(isClosedByAppSendingInvoice({ manuallyResolvedById: null, manuallyResolvedReason: data.manuallyResolvedReason })).toBe(true);
+      expect(resolutionLabel(data.manuallyResolvedReason)).toBe("Closed by the app, not by a person");
+      expect(resolutionLabel("Billed by hand")).toBe("Resolved in Xero");
+    });
+
+    it("no task was ever raised, or it already names this invoice: nothing is written", async () => {
+      await expect(close()).resolves.toEqual({ resolvedTaskId: null });
+      mocks.xeroSyncOperation.findMany.mockResolvedValue([held(BY_THE_APP)]);
+      await expect(close()).resolves.toEqual({ resolvedTaskId: null });
+      expect(mocks.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: a task a person resolved, seen or found by the lost claim, is answered so the caller queues nothing", async () => {
+      mocks.xeroSyncOperation.findMany.mockResolvedValue([held(BY_A_PERSON)]);
+      await expect(close()).resolves.toEqual({ resolvedTaskId: "op_first" });
+      expect(mocks.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
+      mocks.xeroSyncOperation.findMany.mockResolvedValue([held()]);
+      mocks.xeroSyncOperation.updateMany.mockResolvedValue({ count: 0 });
+      await expect(close()).resolves.toEqual({ resolvedTaskId: "op_first" });
+    });
+
+    it("a person's Resolve stays theirs once their member record is gone, and whatever words they typed", () => {
+      expect(resolvedByAPerson({ ...held(BY_A_PERSON), manuallyResolvedById: null })).toBe(true);
+      expect(resolvedByAPerson({ ...held(BY_THE_APP), manuallyResolvedById: "officer_1" })).toBe(true);
+      expect(resolvedByAPerson(held(BY_THE_APP))).toBe(false);
+      expect(resolvedByAPerson(held())).toBe(false);
+    });
   });
 
   it.each([
@@ -135,13 +202,13 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
       ),
     ).toContain("The change was settled by a refund of $30.00 paid out, $20.00 taken off an unpaid payment request; account for that too.");
     expect(primaryInvoiceReviewMessage({ kind: "UNDERBILLED", bookingId: "abcdefgh-1", gapCents: 8_000 }, CLUB_FORMAT_TEST)).toContain(
-      "bills $80.00 less than the booking is worth",
+      "Check the invoice in Xero to see whether the $80.00 is due. While this task is open, the app sends the invoice for this shortfall itself if it becomes able to, and then closes this task. To bill it by hand instead, choose Resolve (fixed in Xero) FIRST and bill it after that: once this task is resolved, the app sends nothing for it. If nothing is due, choose Resolve as well.",
     );
     // #4324 (`INV-PAY-144`): the change that would carry it is billed by a kept late capture's own invoice.
     expect(
       primaryInvoiceReviewMessage({ kind: "UNDERBILLED", bookingId: "abcdefgh-1", gapCents: 8_000, keptInvoiceBillsChange: true }, CLUB_FORMAT_TEST),
     ).toBe(
-      "The primary Xero invoice for Booking abcdefgh bills $80.00 less than the booking is worth: the booking was changed while the invoice was being raised, and the change that would carry the difference is already billed by the Xero invoice for a late card payment the club kept. Check both invoices and bill in Xero whatever part of $80.00 that invoice does not already bill, then choose Resolve (fixed in Xero).",
+      "The primary Xero invoice for Booking abcdefgh bills $80.00 less than the booking is worth: the booking was changed while the invoice was being raised, and the change that would carry the difference is already billed by the Xero invoice for a late card payment the club kept. Check both invoices in Xero: only the part of $80.00 that invoice does not already bill is still due. While this task is open, the app sends the invoice for this shortfall itself if it becomes able to, and then closes this task. To bill it by hand instead, choose Resolve (fixed in Xero) FIRST and bill it after that: once this task is resolved, the app sends nothing for it. If nothing is due, choose Resolve as well.",
     );
   });
 
@@ -151,7 +218,7 @@ describe("the primary invoice's Xero Operations task (#3980)", () => {
       CLUB_FORMAT_TEST,
     );
     expect(text).toBe(
-      "The primary Xero invoice for Booking abcdefgh bills $80.00 less than the booking is worth: the booking was changed while the invoice was being raised, and another Xero invoice for one of those changes is on its way, was already sent, failed and may still be retried, may be in Xero from an attempt Xero never answered, or was marked by an officer resolved or non-replayable because that part is theirs to bill. Look in Xero first for what was billed by hand. If one is on its way, wait for it to finish. Before you raise anything by hand, press Mark non-replayable on every failed operation for those booking changes in Xero Operations, so that none of them can be sent again beside yours. Leave a PARTIAL one: its invoice is already in Xero. An amount settled after that on one of them is billed on an invoice of its own or left to an officer in the booking's history, never added to the part you marked. Check Xero for what the app sent. Then check Xero for that invoice and bill by hand only whatever part of $80.00 it does not cover. Once that is billed, mark every failed operation for those changes resolved, then choose Resolve (fixed in Xero).",
+      "The primary Xero invoice for Booking abcdefgh bills $80.00 less than the booking is worth: the booking was changed while the invoice was being raised, and another Xero invoice for one of those changes is on its way, was already sent, failed and may still be retried, may be in Xero from an attempt Xero never answered, or was marked by an officer resolved or non-replayable because that part is theirs to bill. Look in Xero first for what was billed by hand. If one is on its way, wait for it to finish. Before you raise anything by hand, press Mark non-replayable on every failed operation for those booking changes in Xero Operations, so that none of them can be sent again beside yours. Leave a PARTIAL one: its invoice is already in Xero. An amount settled after that on one of them is billed on an invoice of its own or left to an officer in the booking's history, never added to the part you marked. Check Xero for what the app sent. Then check Xero for that invoice: only the part of $80.00 it does not cover is still due. While this task is open, the app sends the invoice for this shortfall itself if it becomes able to, and then closes this task. To bill it by hand instead, choose Resolve (fixed in Xero) FIRST and bill it after that: once this task is resolved, the app sends nothing for it. If nothing is due, choose Resolve as well. Once you have billed it, mark every failed operation for those changes resolved too.",
     );
     expect(text).not.toContain("no change could carry the difference");
   });

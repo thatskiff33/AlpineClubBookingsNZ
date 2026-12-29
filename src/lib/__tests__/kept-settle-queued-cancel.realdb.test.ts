@@ -547,7 +547,7 @@ async function expectCancelEmail({ excess, keptAbove }: { excess: string; keptAb
     const { enqueueXeroSupplementaryInvoiceOperation } = await import("@/lib/xero-supplementary-invoice-enqueue");
     const { queueOperationId } = await enqueueXeroSupplementaryInvoiceOperation(
       { bookingId: BOOKING_ID, priceDiffCents: 9_000, changeFeeCents: 0, bookingModificationId: RISE_MODIFICATION_ID },
-      { recordPayment: false, primaryInvoiceGap: { coveredCaptures: [], billedChangeIds: [RISE_MODIFICATION_ID, secondId] } },
+      { recordPayment: false, primaryInvoiceGap: { coveredCaptures: [], billedChangeIds: [RISE_MODIFICATION_ID, secondId], shortfallOfInvoiceId: "inv-first" } },
     );
     const xeroObjectId = link ? `${RISE_MODIFICATION_ID}-gap-invoice` : null;
     await prisma.xeroSyncOperation.update({ where: { id: queueOperationId! }, data: { status: operation as "PENDING" | "SUCCEEDED", xeroObjectId } });

@@ -43,6 +43,10 @@ vi.mock("@/lib/xero-operation-outbox", () => ({
   processQueuedXeroOutboxOperations: vi.fn(),
 }));
 
+vi.mock("@/lib/xero-primary-invoice-shortfall-sweep", () => ({
+  queueShortfallInvoicesNowPossible: vi.fn(async () => ({ asked: 0, queued: 0, failed: 0 })),
+}));
+
 vi.mock("@/lib/xero-operation-queue", () => ({
   processQueuedXeroOperationRetries: vi.fn(),
 }));
@@ -61,6 +65,41 @@ import {
 } from "@/lib/xero-cron-runner";
 
 describe("xero cron runner", () => {
+  describe("a shortfall the treasurer's task still holds (ALP-1257)", () => {
+    const SENT = { found: 1, processed: 1, succeeded: 1, failed: 0, skipped: 0 };
+    const outbox = (queueShortfallInvoicesNowPossible: () => Promise<{ asked: number; queued: number; failed: number }>, processQueuedXeroOutboxOperations = vi.fn(async () => SENT), connected = true) =>
+      runXeroCronTaskList(["outbox"], {
+        taskLabel: "xero-queue",
+        recordCronRun: vi.fn(),
+        isModuleEnabled: vi.fn(async () => true),
+        isConnected: vi.fn(async () => connected),
+        tasks: { queueShortfallInvoicesNowPossible, processQueuedXeroOutboxOperations },
+      });
+
+    it("MUTATION: is asked for before the queue is sent, so its invoice goes out in the same run", async () => {
+      const order: string[] = [];
+      const result = await outbox(
+        async () => (order.push("ask"), { asked: 2, queued: 1, failed: 0 }),
+        vi.fn(async () => (order.push("send"), SENT)),
+      );
+      expect(order).toEqual(["ask", "send"]);
+      expect(result.queuedOutboxOperations).toEqual({ ...SENT, shortfallInvoices: { asked: 2, queued: 1, failed: 0 } });
+    });
+
+    it("MUTATION: a check that fails warns and never holds the queue up", async () => {
+      const failing = await outbox(async () => { throw new Error("connect ECONNREFUSED"); });
+      expect(failing.queuedOutboxOperations).toEqual({ ...SENT, warning: expect.stringContaining("could not be checked") });
+      const one = await outbox(async () => ({ asked: 2, queued: 1, failed: 1 }));
+      expect(one.queuedOutboxOperations).toMatchObject({ warning: expect.stringContaining("could not be checked") });
+    });
+
+    it("is not asked for while Xero is not connected", async () => {
+      const ask = vi.fn(async () => ({ asked: 0, queued: 0, failed: 0 }));
+      await outbox(ask, undefined, false);
+      expect(ask).not.toHaveBeenCalled();
+    });
+  });
+
   it("records outbox and replay as separate jobs in the scheduled queue cycle", async () => {
     const recordCronRun = vi.fn();
 

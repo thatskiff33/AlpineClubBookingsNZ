@@ -1377,7 +1377,7 @@ describe("enqueueXeroSupplementaryInvoiceOperation", () => {
     await expect(
       enqueueXeroSupplementaryInvoiceOperation(
         { bookingId: "booking_1", priceDiffCents: 16000, changeFeeCents: 0, bookingModificationId: "mod_b_first" },
-        { recordPayment: false, primaryInvoiceGap: { coveredCaptures: [], billedChangeIds: ["mod_b_first", "mod_a_second"] } },
+        { recordPayment: false, primaryInvoiceGap: { coveredCaptures: [], billedChangeIds: ["mod_b_first", "mod_a_second"], shortfallOfInvoiceId: "inv_first" } },
       ),
     ).resolves.toMatchObject({ queueOperationId: null, outcome: "none", refusedBy: "kept-late-capture-invoice", keptBilledChangeId: "mod_a_second" });
     expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
@@ -1514,7 +1514,7 @@ describe("enqueueXeroSupplementaryInvoiceOperation", () => {
     try {
       await enqueueXeroSupplementaryInvoiceOperation(
         { bookingId: "booking_1", priceDiffCents: 2500, changeFeeCents: 500, bookingModificationId: "mod_gap" },
-        { recordPayment: true, primaryInvoiceGap: { coveredCaptures: [] } },
+        { recordPayment: true, primaryInvoiceGap: { coveredCaptures: [], shortfallOfInvoiceId: "inv_first" } },
       );
       expect(mocks.startXeroSyncOperation).toHaveBeenLastCalledWith(
         expect.objectContaining({ requestPayload: expect.objectContaining({ recordPayment: true, primaryInvoiceGap: true }) }),
@@ -7758,7 +7758,7 @@ describe("enqueueXeroSupplementaryInvoiceOperation: what already bills the chang
     const askGap = (cents: number) =>
       enqueueXeroSupplementaryInvoiceOperation(
         { bookingId: "booking_1", priceDiffCents: cents, changeFeeCents: 0, bookingModificationId: "mod_1" },
-        { recordPayment: false, primaryInvoiceGap: { coveredCaptures: [], billedChangeIds: ["mod_1"] } },
+        { recordPayment: false, primaryInvoiceGap: { coveredCaptures: [], billedChangeIds: ["mod_1"], shortfallOfInvoiceId: "inv_first" } },
       );
     const changePayload = (cents: number) => ({ queueType: "SUPPLEMENTARY_INVOICE", bookingId: "booking_1", bookingModificationId: "mod_1", priceDiffCents: cents, changeFeeCents: 0, recordPayment: false });
 
@@ -7793,6 +7793,47 @@ describe("enqueueXeroSupplementaryInvoiceOperation: what already bills the chang
       // The caller reads the refused row this Retry replays, and finds the gap already queued.
       await expect(askGap(10000)).resolves.toMatchObject({ queueOperationId: "op_retry", outcome: "short-in-flight" });
       expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    });
+
+    describe("beside the treasurer's task for the shortfall (owner decision, 29 Dec 2026)", () => {
+      const task = (over: Record<string, unknown> = {}) =>
+        attemptRow("op_task", { entityType: "REVIEW", operationType: "PRIMARY_INVOICE_WORTH_GAP", queueType: null, localModel: "Booking", localId: "booking_1", status: "FAILED", correlationKey: "primary-invoice-review:underbilled:booking_1:inv_first", manuallyResolvedById: null, manuallyResolvedReason: null, lastErrorMessage: "told", ...over });
+      const LEFT = { queueOperationId: null, outcome: "none", refusedBy: "shortfall-task", shortfallTaskId: "op_task" };
+
+      it("MUTATION: an open one is closed with the invoice, naming it", async () => {
+        stageAttempts(task());
+        await expect(askGap(10000)).resolves.toMatchObject({ queueOperationId: "op_new", outcome: "covers-total" });
+        expect(mocks.updateManyOperation).toHaveBeenCalledExactlyOnceWith({
+          where: expect.objectContaining({ id: { in: ["op_task"] }, status: "FAILED" }),
+          data: expect.objectContaining({ manuallyResolvedById: null, responsePayload: { queueOperationId: "op_new" } }),
+        });
+      });
+
+      it("MUTATION: one a person resolved stops it before anything is written", async () => {
+        stageAttempts(task({ manuallyResolvedAt: new Date("2026-06-30T00:00:00.000Z"), manuallyResolvedById: "officer_1", manuallyResolvedReason: "Billed by hand" }));
+        await expect(askGap(10000)).resolves.toMatchObject(LEFT);
+        expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+        expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+      });
+
+      it("MUTATION: one a person resolves in the same moment takes the claim, and the transaction is thrown away", async () => {
+        stageAttempts(task());
+        mocks.updateManyOperation.mockResolvedValue({ count: 0 });
+        await expect(askGap(10000)).resolves.toMatchObject(LEFT);
+      });
+
+      it("MUTATION: on a cancelled booking an open one stays the treasurer's", async () => {
+        stageAttempts(task());
+        mocks.findUniqueBooking.mockResolvedValue({ id: "booking_1", status: "CANCELLED", payment: { xeroInvoiceId: "inv_first" } });
+        await expect(askGap(10000)).resolves.toMatchObject(LEFT);
+        expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+      });
+
+      it("another invoice out for the change leaves it open", async () => {
+        stageAttempts(task(), attemptRow("op_change", { status: "PENDING", requestPayload: changePayload(3000) }));
+        await expect(askGap(10000)).resolves.toMatchObject({ outcome: "short-in-flight" });
+        expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+      });
     });
 
     it("a withdrawn one leaves it to be queued afresh", async () => {

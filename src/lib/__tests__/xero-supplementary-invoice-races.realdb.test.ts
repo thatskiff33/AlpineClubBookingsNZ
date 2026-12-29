@@ -196,7 +196,7 @@ function latch() {
       const { enqueueXeroSupplementaryInvoiceOperation } = await import("@/lib/xero-supplementary-invoice-enqueue");
       return enqueueXeroSupplementaryInvoiceOperation(
         { bookingId: input.bookingId, priceDiffCents: input.cents - (input.feeCents ?? 0), changeFeeCents: input.feeCents ?? 0, bookingModificationId: input.anchor },
-        { recordPayment: false, ...(input.bills ? { primaryInvoiceGap: { coveredCaptures: [], billedChangeIds: input.bills } } : {}), ...(input.paymentIntentId ? { paymentIntentId: input.paymentIntentId } : {}) },
+        { recordPayment: false, ...(input.bills ? { primaryInvoiceGap: { coveredCaptures: [], billedChangeIds: input.bills, shortfallOfInvoiceId: "inv-first" } } : {}), ...(input.paymentIntentId ? { paymentIntentId: input.paymentIntentId } : {}) },
       );
     }
 

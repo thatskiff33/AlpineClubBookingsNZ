@@ -118,7 +118,7 @@ let sequence = 0;
         {
           recordPayment: Boolean(intent),
           ...(input.bills
-            ? { primaryInvoiceGap: { coveredCaptures: intent ? [{ paymentIntentId: intent, cents: input.cents }] : [], billedChangeIds: input.bills } }
+            ? { primaryInvoiceGap: { coveredCaptures: intent ? [{ paymentIntentId: intent, cents: input.cents }] : [], billedChangeIds: input.bills, shortfallOfInvoiceId: "inv-first" } }
             : { paymentIntentId: intent }),
         },
       );
