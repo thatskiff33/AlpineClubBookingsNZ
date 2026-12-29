@@ -1896,6 +1896,8 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // deletion and (the duplicate's groups) member merge. `lockFamilyJoiner`
   // (ALP-1279) follows the insert: any other named member FOR KEY SHARE, then
   // the joiner FOR SHARE, against those removers' writes of `active`.
+  // `lockNamedMember` is that FOR KEY SHARE; a dependant unlink also calls it
+  // (ALP-1267), on the parent who stays, before it writes the dependant.
   // Keyed on an immutable cuid; no advisory key. Counterparts that write the
   // row itself, through `billingMembershipId`: fee configuration, which takes
   // `lockFamilyGroup` first, and merge.

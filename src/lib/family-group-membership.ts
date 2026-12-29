@@ -79,9 +79,10 @@ export async function lockFamilyGroup(
  * `leaveEveryFamilyGroup` would then meet a group row nobody had queued for.
  *
  * Do not move `leaveEveryFamilyGroup` up here instead. Its full-strength lock
- * makes a foreign key check on `billingFamilyGroupId` wait, so an unlink of a
- * dependant billed through the group, already holding their `Member` row, would
- * then deadlock with a cancellation. `NO KEY UPDATE` lets that check through.
+ * makes a foreign key check on `billingFamilyGroupId` wait, so a save that
+ * writes the `Member` row of someone billed through the group a second time
+ * would then deadlock with a cancellation. `NO KEY UPDATE` lets that check
+ * through.
  */
 export async function lockFamilyGroupsOf(
   tx: Pick<Prisma.TransactionClient, "$executeRaw">,
@@ -108,7 +109,7 @@ export async function lockFamilyGroupsOf(
  * first, the order every other writer uses. The fee screen, which sets the
  * pointer, takes the row with `lockFamilyGroup`: it waits for a caller that
  * holds `lockFamilyGroupsOf`, and then finds the member gone. Not covered: a
- * group joined after that early lock and then billed to them (ALP-1280).
+ * group joined after that early lock and then billed to them (ALP-1305).
  *
  * The rows are taken in id order, so two callers that meet on several groups
  * queue instead of crossing. In full (`FOR UPDATE`) at once, because the
