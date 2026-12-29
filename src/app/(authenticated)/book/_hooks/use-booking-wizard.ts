@@ -1521,12 +1521,14 @@ export function useBookingWizard() {
    * it did move there; a check that did not answer stays on the dates and says
    * so, whichever check it was (ALP-1186).
    *
-   * `keepPartyDates` leaves each guest's own dates, and the credit tick, alone.
-   * They were chosen for these very dates when kept work resumes (#4950) and when
-   * the member chooses the dates already on the page again, which is the way on
-   * after a check that failed (ALP-1234). Any other pick clears them, because
-   * they belong to the dates being replaced. `resuming` is kept work alone: its
-   * dates go when the rules no longer allow them.
+   * `keepPartyDates` leaves each guest's own dates or chosen nights, and the
+   * credit tick, alone. They were chosen for these very dates when kept work
+   * resumes (#4950) and when the member chooses the dates already on the page
+   * again, which is the way on after a check that failed (ALP-1234). Any other
+   * pick clears them, because they belong to the dates being replaced, and the
+   * server widens a stay to cover a night outside it (ALP-1244). "Multiple date
+   * ranges" itself stays on, with every new night ticked. `resuming` is kept
+   * work alone: its dates go when the rules no longer allow them.
    */
   async function selectDates(
     ci: string,
@@ -1559,7 +1561,7 @@ export function useBookingWizard() {
     discardPrice({ keepCredit: keepPartyDates });
     if (!keepPartyDates) {
       setPerGuestDatesEnabled(false);
-      setGuests((current) => clearGuestStayRanges(current));
+      setGuests((current) => clearGuestNights(clearGuestStayRanges(current)));
     }
     setActiveWorkPartyEvents([]);
     setWorkPartyError("");

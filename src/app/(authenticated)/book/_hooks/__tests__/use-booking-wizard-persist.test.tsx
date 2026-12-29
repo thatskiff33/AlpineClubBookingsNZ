@@ -1060,3 +1060,41 @@ describe("choosing the same dates again after the check on return failed (ALP-12
     await waitFor(() => expect(storedRecord()).toMatchObject({ step: "guests", checkIn: "2026-09-05" }));
   });
 });
+
+/**
+ * ALP-1244: a create widens the stay to cover any guest night outside it, so
+ * nights chosen for replaced dates would be booked, priced and given beds.
+ */
+describe("choosing different dates after choosing each guest's nights (ALP-1244)", () => {
+  it("prices and books the new dates alone, with every guest on every night", async () => {
+    const calls = stubFetch();
+    const lastAsked = (path: string) =>
+      calls.filter((call) => call.url.endsWith(path)).at(-1)?.body as {
+        checkIn: string;
+        checkOut: string;
+        guests: Array<{ nights?: string[] }>;
+      };
+    const { result } = renderHook(() => useBookingWizard());
+    await waitFor(() => expect(result.current.familyMembersLoaded).toBe(true));
+    await act(async () => result.current.handleLodgeChange("lodge-b"));
+    await act(async () => result.current.handleDateSelect(CHECK_IN, CHECK_OUT));
+    act(() => result.current.handleMultiDateRangesEnabledChange(true));
+    act(() => result.current.handleGuestsChange([SELF, { ...FRIEND, nights: [CHECK_IN] }]));
+    await act(async () => result.current.handleGuestsDone());
+    expect(lastAsked("/api/bookings/quote").guests.map((g) => g.nights)).toEqual([undefined, [CHECK_IN]]);
+
+    // Sam's one chosen night is not in the new stay.
+    act(() => result.current.setStep("dates"));
+    await act(async () => result.current.handleDateSelect("2026-08-02", "2026-08-05"));
+    await act(async () => result.current.handleGuestsDone());
+    await act(async () => result.current.handleSubmit());
+    for (const path of ["/api/bookings/quote", "/api/bookings"]) {
+      const asked = lastAsked(path);
+      expect(asked).toMatchObject({ checkIn: "2026-08-02", checkOut: "2026-08-05" });
+      // No nights named is every night of the stay.
+      expect(asked.guests.map((g) => g.nights)).toEqual([undefined, undefined]);
+    }
+    // The nights grid stays open for the new dates.
+    expect(result.current.multiDateRangesEnabled).toBe(true);
+  });
+});
