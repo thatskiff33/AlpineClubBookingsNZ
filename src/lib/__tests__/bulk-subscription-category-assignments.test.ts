@@ -1,3 +1,4 @@
+import type { MemberSubscription } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // #5248: bulk set / clear of a subscription category. The wrapper must reuse
@@ -101,7 +102,7 @@ interface MemberConfig {
   categoryId?: string | null;
   ageTier?: string;
   archived?: boolean;
-  subscriptionStatus?: string;
+  subscription?: Pick<MemberSubscription, "status" | "xeroInvoiceId" | "xeroInvoiceNumber">;
   /** The assignment upsert rejects, as a deadlock would. */
   throwOnSave?: boolean;
 }
@@ -197,9 +198,9 @@ function makeDb(members: Record<string, MemberConfig>) {
     bookingGuest: { findMany: vi.fn().mockResolvedValue([]) },
     memberSubscription: {
       findMany: vi.fn(async ({ where }: any) => {
-        const status = members[where.memberId]?.subscriptionStatus;
-        return status
-          ? [{ id: "sub", seasonYear: SEASON, status, xeroInvoiceId: "inv", xeroInvoiceNumber: "INV-1", paidAt: null }]
+        const subscription = members[where.memberId]?.subscription;
+        return subscription
+          ? [{ id: "sub", seasonYear: SEASON, ...subscription, paidAt: null }]
           : [];
       }),
       findUnique: vi.fn().mockResolvedValue(null),
@@ -259,8 +260,8 @@ describe("bulk subscription category (#5248)", () => {
   it("previews who changes, from what to what, and flags members already billed", async () => {
     const { db } = makeDb({
       "m-1": { typeId: "full" },
-      "m-2": { typeId: "full", categoryId: "cat-couple" },
-      "m-3": { typeId: "full", subscriptionStatus: "PAID" },
+      "m-2": { typeId: "full", categoryId: "cat-couple", subscription: { status: "PAID", xeroInvoiceId: null, xeroInvoiceNumber: null } },
+      "m-3": { typeId: "full", subscription: { status: "PAID", xeroInvoiceId: null, xeroInvoiceNumber: null } },
     });
 
     const body = (await preview(db, ["m-1", "m-2", "m-3"], "cat-couple")).body as any;
@@ -271,6 +272,23 @@ describe("bulk subscription category (#5248)", () => {
       ["m-3", null, "Couple", true],
     ]);
     expect(body.summary).toMatchObject({ requested: 3, changed: 2, unchanged: 1, alreadyBilled: 1 });
+    expect(body.members[0].currentSeasonSubscription.alreadyBilled).toBe(false);
+    expect(body.members[2].currentSeasonSubscription.alreadyBilled).toBe(true);
+  });
+
+  it("counts an unpaid row with a Xero id but not one with only an invoice number", async () => {
+    const { db } = makeDb({
+      "m-1": { typeId: "full", subscription: { status: "UNPAID", xeroInvoiceId: null, xeroInvoiceNumber: "INV-1" } },
+      "m-2": { typeId: "full", subscription: { status: "UNPAID", xeroInvoiceId: "inv", xeroInvoiceNumber: null } },
+    });
+    const { body } = await preview(db, ["m-1", "m-2"], "cat-couple");
+    expect(body).toMatchObject({
+      summary: { alreadyBilled: 1 },
+      members: [
+        { memberId: "m-1", currentSeasonSubscription: { hasInvoice: true, alreadyBilled: false } },
+        { memberId: "m-2", currentSeasonSubscription: { hasInvoice: true, alreadyBilled: true } },
+      ],
+    });
   });
 
   it("sets the category, keeps each member's own membership type, and audits per member plus one summary", async () => {
