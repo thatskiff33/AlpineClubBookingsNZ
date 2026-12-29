@@ -2962,8 +2962,8 @@ Counterpart analysis — no cycles are possible:
     twice, and the second write needs the group's row and the parents'. That
     deadlocked an unlink, a link and an approved child request, the last two
     when they gave the child their own email, with a group edit or delete, an
-    approved removal, and the parent's or the dependant's archive, cancellation
-    or account deletion.
+    approved removal, the parent's archive, cancellation or account deletion,
+    and the dependant's archive.
   - An unlink can leave the dependant with their other parent. It takes that
     parent's `Member` row with `lockNamedMember`, `FOR KEY SHARE`, then the
     dependant's `FOR NO KEY UPDATE`, then reads the dependant and writes them:

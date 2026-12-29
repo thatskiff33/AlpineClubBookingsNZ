@@ -51,11 +51,9 @@ export async function DELETE(
         throw new UnlinkDependentError("Parent member not found", 404);
       }
 
-      // The write below can name the parent who stays, so their row is held
-      // before the dependant's is written, and before anything that decides the
-      // write is read (ALP-1267): they may be on their way out of the club. The
-      // dependant's row comes second, so another officer unlinking the other
-      // parent waits, or is waited for, and only the read below decides.
+      // The parent who stays may be leaving the club, and another officer may be
+      // unlinking them (ALP-1267). So their row is held, then the dependant's,
+      // before the read below that decides the one write.
       const links = await tx.member.findUnique({
         where: { id: dependentId },
         select: { parentMemberId: true, secondaryParentId: true },
@@ -144,13 +142,9 @@ export async function DELETE(
       // pointer naming somebody who is neither parent is the retired transitive
       // shape, which the migration re-seated and the daily sweep converges; it
       // is deliberately not special-cased here.
-      const unlinkedParentId = isPrimaryParent
-        ? dependent.parentMemberId
-        : dependent.secondaryParentId;
       const decisionSourceId =
         dependent.inheritEmailChoiceId ?? dependent.inheritEmailFromId;
-      const shouldClearEmailInheritance =
-        decisionSourceId !== null && decisionSourceId === unlinkedParentId;
+      const shouldClearEmailInheritance = decisionSourceId === parent.id;
       // Re-resolve through the same transitive resolver the link route uses, so
       // a dependant who falls back onto a middle-generation parent with no
       // mailbox of their own lands on that parent's nearest reachable ancestor
@@ -232,21 +226,13 @@ export async function DELETE(
       );
 
       return {
-        updated,
+        member: updated,
         clearedEmailInheritance: shouldClearEmailInheritance,
         promotedSecondaryParent: isPrimaryParent && Boolean(dependent.secondaryParentId),
       };
     });
 
-    return connectionJson(
-      req,
-      {
-        member: result.updated,
-        clearedEmailInheritance: result.clearedEmailInheritance,
-        promotedSecondaryParent: result.promotedSecondaryParent,
-      },
-      DEPENDENT_UNLINKED_CONNECTION_SHAPE,
-    );
+    return connectionJson(req, result, DEPENDENT_UNLINKED_CONNECTION_SHAPE);
   } catch (error) {
     if (error instanceof UnlinkDependentError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
