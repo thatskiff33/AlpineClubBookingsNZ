@@ -1,6 +1,7 @@
 import { readdirSync } from "node:fs";
 import path from "node:path";
 
+import { dealBySeconds } from "./deal-by-seconds.mjs";
 import { E2E_SPEC_SECONDS } from "./e2e-spec-durations.mjs";
 import { escapeRegex } from "./escape-regex.mjs";
 
@@ -65,23 +66,12 @@ function secondsFor(durations) {
   return (file) => durations[file] ?? median;
 }
 
-/**
- * Each shard's files, in sorted order: the longest-first greedy deal described
- * above. Ties go to the lower-numbered shard, and equal durations deal in name
- * order, so the result never depends on iteration order.
- */
+/** Each shard's files, in sorted order, dealt by `dealBySeconds` as described above. */
 export function dealShards(files, total, durations = E2E_SPEC_SECONDS) {
   const seconds = secondsFor(durations);
   const preSetup = Object.keys(durations).filter((file) => file.startsWith(`${PRE_SETUP_DIR}/`));
-  const loads = Array.from({ length: total }, (_, i) => (i === 0 && total > 1 ? preSetup.reduce((sum, file) => sum + seconds(file), 0) : 0));
-  const shards = Array.from({ length: total }, () => []);
-  const order = [...files].sort((a, b) => seconds(b) - seconds(a) || (a < b ? -1 : a > b ? 1 : 0));
-  for (const file of order) {
-    const lightest = loads.indexOf(Math.min(...loads));
-    shards[lightest].push(file);
-    loads[lightest] += seconds(file);
-  }
-  return shards.map((shard) => shard.sort());
+  const charged = total > 1 ? preSetup.reduce((sum, file) => sum + seconds(file), 0) : 0;
+  return dealBySeconds(files, total, seconds, [charged]).map((shard) => shard.files);
 }
 
 export function specsForShard(files, { index, total }, durations = E2E_SPEC_SECONDS) {

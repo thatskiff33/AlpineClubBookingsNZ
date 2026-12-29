@@ -30,12 +30,13 @@ export interface BookingReviewNoticesData
 }
 
 /**
- * WHAT THIS VIEWER READS IN THE REVIEW NOTICES (ALP-1275). The booking's owner
+ * WHAT THIS VIEWER READS IN THE REVIEW NOTICES (ALP-1275, ALP-1318). The booking's owner
  * and admin-type viewers read everything. A member who is only a guest on the
  * booking reads that a change was asked for, what it was in
  * `linkedGuestChangeRequestSummary`'s words, and its status; not the request's
  * reason or the club's reply. The review reason goes with them, because an
- * approved request's own reason is saved into `memberReviewJustification`.
+ * approved request's own reason is saved into `memberReviewJustification`. Of
+ * the review itself they read the decision and not the officer's note.
  *
  * Decided here, where the page's data is built, so the component is never
  * handed the withheld text. `canSeeOwnerCredit` is the page's one rule for who
@@ -52,7 +53,7 @@ export function bookingReviewNoticesFor(
     requiresAdminReview: booking.requiresAdminReview,
     adminReviewStatus: booking.adminReviewStatus,
     adminReviewReason: booking.adminReviewReason,
-    adminReviewNotes: booking.adminReviewNotes,
+    adminReviewNotes: readsAll ? booking.adminReviewNotes : null,
     memberReviewJustification: readsAll ? booking.memberReviewJustification : null,
     changeRequests: booking.changeRequests.map((request) => ({
       id: request.id,
