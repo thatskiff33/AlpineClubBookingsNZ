@@ -184,7 +184,7 @@ async function childRate(pricePerNightCents = NIGHT_CENTS, lodgeId = LODGE_A) {
 
 /** A bed for every guest-night, with the bed module on until `clean` puts the club's setting back. */
 async function giveBeds(id = SAM) {
-  await prisma.clubModuleSettings.upsert({ where: { id: "default" }, create: { bedAllocation: true }, update: { bedAllocation: true } });
+  await prisma.clubModuleSettings.upsert({ where: { id: "default" }, create: { bedAllocation: true }, update: { bedAllocation: true }, select: { id: true } });
   const { lodgeId } = await row(id);
   const room = await prisma.lodgeRoom.create({ data: { id: `${PREFIX}room`, name: "Room", lodgeId } });
   const guests = await prisma.bookingGuest.findMany({ where: { bookingId: id }, include: { nights: true } });
@@ -278,7 +278,7 @@ async function clean() {
     email = await import("@/lib/email");
     ({ cancelBooking } = await import("@/lib/booking-cancel"));
     ({ POST: forceConfirmRoute } = await import("@/app/api/admin/bookings/[id]/force-confirm/route"));
-    clubBeds = (await prisma.clubModuleSettings.findUnique({ where: { id: "default" } }))?.bedAllocation ?? false;
+    clubBeds = (await prisma.clubModuleSettings.findUnique({ where: { id: "default" }, select: { bedAllocation: true } }))?.bedAllocation ?? false;
     clubSetting = await prisma.waitlistMinimumStayPolicy.findFirst({ where: { lodgeId: null }, select: { basis: true } });
     await clean();
     const nonMember = await prisma.membershipType.findUniqueOrThrow({ where: { key: "NON_MEMBER" } });
