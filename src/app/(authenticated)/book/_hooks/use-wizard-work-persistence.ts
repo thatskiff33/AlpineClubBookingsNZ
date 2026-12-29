@@ -13,6 +13,7 @@ import type { CalendarDate } from "@/lib/club-time";
 import {
   clearWizardWork,
   loadWizardWork,
+  peekWizardWork,
   reconcileRestoredWork,
   saveWizardWork,
   type SavedWizardWork,
@@ -26,14 +27,34 @@ import {
 const SAVE_DEBOUNCE_MS = 250;
 
 /**
+ * How long kept work holds the dates back, once the lodges are listed, for a
+ * sign-in check that has not answered. That check is one small read, so this is
+ * well past a slow one, and it is only ever reached with work kept in the tab.
+ */
+export const MEMBER_WAIT_LIMIT_MS = 8_000;
+
+/**
  * What the member is told about work brought back from the tab: `kept` when it
  * came back whole, `datesDropped` when the dates had to go (they have passed or
- * no longer make a range) and the party was kept.
+ * no longer make a range) and the party was kept, `notBroughtBack` when the
+ * sign-in check failed or took too long, so whose work it is was never known.
  */
-export type RestoredWorkNotice = "kept" | "datesDropped";
+export type RestoredWorkNotice = "kept" | "datesDropped" | "notBroughtBack";
 
 /** The wizard's own inputs; this hook adds whose they are and the attempt key. */
 type KeepableWork = Omit<SavedWizardWork, "memberId" | "attemptKey">;
+
+/**
+ * A copy holding only the lodge and the member themselves is what a fresh visit
+ * would show anyway, so nothing is said about it.
+ */
+function worthMentioning(saved: SavedWizardWork): boolean {
+  return (
+    saved.checkIn !== null ||
+    saved.notes.trim() !== "" ||
+    saved.guests.some((guest) => guest.memberId !== saved.memberId)
+  );
+}
 
 /**
  * Keeps the booking wizard's inputs in this tab and brings them back (#4950).
@@ -57,11 +78,20 @@ type KeepableWork = Omit<SavedWizardWork, "memberId" | "attemptKey">;
  * It also holds the key of the create press the server has not answered for yet
  * (`INV-PAY-182`, `use-booking-attempt.ts`), so a reload presses with the same one.
  * A Join visit takes over that key and nothing else.
+ *
+ * The lodge list alone can open the calendar, so while there is a kept copy and
+ * no member yet, `bringingBack` holds the dates back: dates chosen then would be
+ * replaced by the kept ones (ALP-1247). The wait always ends. A sign-in check
+ * that fails, or has not answered within {@link MEMBER_WAIT_LIMIT_MS} of the
+ * lodges being listed, turns this into a fresh visit as above: the member is
+ * told, a late answer brings nothing back over their choice, and the kept copy
+ * stays as it was until this visit has dates.
  */
 export function useWizardWorkPersistence({
   enabled,
   freshEntry = false,
   memberId,
+  memberUnavailable,
   lodges,
   lodgesLoading,
   lodgesFailed,
@@ -74,6 +104,8 @@ export function useWizardWorkPersistence({
   /** Bring back only the press key, and keep this visit's work once it has dates. */
   freshEntry?: boolean;
   memberId: string | null;
+  /** The sign-in check has ended without saying who the member is. */
+  memberUnavailable: boolean;
   lodges: readonly LodgeOption[];
   lodgesLoading: boolean;
   lodgesFailed: boolean;
@@ -89,6 +121,12 @@ export function useWizardWorkPersistence({
   const stoppedRef = useRef(false);
   /** The same, for what the page says: a sentence on screen must change when the keeping ends. */
   const [stopped, setStopped] = useState(false);
+  const [copyFound, setCopyFound] = useState(false);
+  const [gaveUp, setGaveUp] = useState(false);
+  const startsFresh = freshEntry || gaveUp;
+  // Asked of the visit as it is now: the page stays mounted when only its query changes.
+  const bringingBack =
+    enabled && !startsFresh && copyFound && !restoreSettled && !stopped;
   const leftRef = useRef(false);
   const pendingSaveRef = useRef<Omit<SavedWizardWork, "attemptKey"> | null>(null);
   /** The inputs as last rendered, saved or not, for a save that cannot wait. */
@@ -96,11 +134,36 @@ export function useWizardWorkPersistence({
   const attemptKeyRef = useRef<string | null>(null);
   const applyRestoredWork = useEffectEvent(onRestore);
 
+  // In an effect, not while rendering: the server cannot see the tab, and a
+  // wizard being left writes its last change as it unmounts, just before this.
+  useEffect(() => {
+    if (peekWizardWork()) setCopyFound(true);
+  }, []);
+
+  // With no lodge list there are no dates to hold back, so no time is counted.
+  const waitingForMember =
+    bringingBack && !memberId && !lodgesLoading && !lodgesFailed && !lodgesForbidden;
+  useEffect(() => {
+    if (!waitingForMember) return;
+    function giveUp() {
+      const kept = peekWizardWork();
+      if (kept && worthMentioning(kept)) setRestoredWorkNotice("notBroughtBack");
+      setGaveUp(true);
+    }
+    if (memberUnavailable) return giveUp();
+    const timer = window.setTimeout(giveUp, MEMBER_WAIT_LIMIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [waitingForMember, memberUnavailable]);
+
   useEffect(() => {
     if (restoreSettled || !enabled || stoppedRef.current) return;
-    if (freshEntry) {
+    if (startsFresh) {
       if (!memberId) return;
-      attemptKeyRef.current = loadWizardWork(memberId)?.attemptKey ?? null;
+      const saved = loadWizardWork(memberId);
+      // A press already made on this visit keeps the key it was sent with.
+      attemptKeyRef.current ??= saved?.attemptKey ?? null;
+      // It was another member's, so it was never this one's to be told about.
+      if (!saved) setRestoredWorkNotice(null);
       setRestoreSettled(true);
       return;
     }
@@ -122,12 +185,7 @@ export function useWizardWorkPersistence({
     if (saved && restored) {
       applyRestoredWork(restored);
       const datesDropped = saved.checkIn !== null && restored.checkIn === null;
-      // A copy holding only the lodge and the member themselves is what a fresh
-      // visit would show anyway, so it comes back without a notice.
-      const worthMentioning =
-        saved.checkIn !== null ||
-        restored.guests.some((guest) => guest.memberId !== memberId);
-      if (worthMentioning) {
+      if (worthMentioning(saved)) {
         setRestoredWorkNotice(datesDropped ? "datesDropped" : "kept");
       }
     }
@@ -135,7 +193,7 @@ export function useWizardWorkPersistence({
   }, [
     restoreSettled,
     enabled,
-    freshEntry,
+    startsFresh,
     memberId,
     lodges,
     lodgesLoading,
@@ -158,13 +216,16 @@ export function useWizardWorkPersistence({
     const pending = pendingSaveRef.current;
     pendingSaveRef.current = null;
     // Every way of stopping empties the pending save, so none is left here.
-    if (pending) saveWizardWork({ ...pending, attemptKey: attemptKeyRef.current });
+    if (!pending) return;
+    saveWizardWork({ ...pending, attemptKey: attemptKeyRef.current });
+    // This visit's work has now taken the place of the copy the notice is about.
+    setRestoredWorkNotice((current) => (current === "notBroughtBack" ? null : current));
   }, []);
 
   // Serialised so the save effect runs when the CONTENT changes, not on every
   // render that rebuilds the object.
   const serialisedWork =
-    restoreSettled && memberId && work && (!freshEntry || work.checkIn !== null)
+    restoreSettled && memberId && work && (!startsFresh || work.checkIn !== null)
       ? JSON.stringify({ ...work, memberId })
       : null;
   useEffect(() => {
@@ -246,7 +307,12 @@ export function useWizardWorkPersistence({
     /** Has the member gone to another page, so that this one can no longer show them anything? */
     hasLeft: () => leftRef.current,
     restoreSettled,
-    restoredWorkNotice,
+    /** Kept work may still replace the dates, so none are to be offered yet. */
+    bringingBack,
+    // Both of the others ask for new dates, so they have had their say once the
+    // member has chosen some.
+    restoredWorkNotice:
+      restoredWorkNotice !== "kept" && work?.checkIn ? null : restoredWorkNotice,
     noteDatesDropped,
     readAttemptKey,
     keepAttemptKey,

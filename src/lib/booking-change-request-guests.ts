@@ -424,6 +424,40 @@ export function namesStayRangeChange(
 }
 
 /**
+ * The parts of a request's one-line summary, in order. `added` and `removed`
+ * are the words for those guests: their names in `buildChangeRequestSummary`,
+ * a count in `linkedGuestChangeRequestSummary`.
+ */
+export function changeRequestSummaryParts({
+  checkIn,
+  checkOut,
+  added,
+  removed,
+  guestStayRanges,
+  requestedEffectiveDate,
+}: {
+  checkIn?: string | null;
+  checkOut?: string | null;
+  added: string | null;
+  removed: string | null;
+  guestStayRanges?: ReadonlyArray<unknown> | null;
+  requestedEffectiveDate?: string | null;
+}): string[] {
+  const parts: string[] = [];
+  if (checkIn) parts.push(`check-in to ${checkIn}`);
+  if (checkOut) parts.push(`check-out to ${checkOut}`);
+  if (added) parts.push(`add ${added}`);
+  if (removed) parts.push(`remove ${removed}`);
+  if (guestStayRanges?.length) {
+    parts.push(`update ${guestStayRanges.length} guest stay range${guestStayRanges.length === 1 ? "" : "s"}`);
+  }
+  if (requestedEffectiveDate) {
+    parts.push(`effective ${requestedEffectiveDate}`);
+  }
+  return parts;
+}
+
+/**
  * The one-line summary a request is listed and emailed under. Moved here from
  * the member route (#4030) so the officer's entry on an existing request is
  * summarised by the same words a member's own request is.
@@ -443,25 +477,16 @@ export function buildChangeRequestSummary({
   guestStayRanges?: ReadonlyArray<unknown>;
   requestedEffectiveDate?: string | null;
 }): string {
-  const parts: string[] = [];
-  if (checkIn) parts.push(`check-in to ${checkIn}`);
-  if (checkOut) parts.push(`check-out to ${checkOut}`);
-  if (addGuests?.length) {
-    parts.push(
-      `add ${addGuests.map((guest) => `${guest.firstName} ${guest.lastName}`).join(", ")}`
-    );
-  }
-  if (removedGuests.length) {
-    parts.push(
-      `remove ${removedGuests.map((guest) => `${guest.firstName} ${guest.lastName}`).join(", ")}`
-    );
-  }
-  if (guestStayRanges?.length) {
-    parts.push(`update ${guestStayRanges.length} guest stay range${guestStayRanges.length === 1 ? "" : "s"}`);
-  }
-  if (requestedEffectiveDate) {
-    parts.push(`effective ${requestedEffectiveDate}`);
-  }
+  const names = (guests: ReadonlyArray<{ firstName: string; lastName: string }>) =>
+    guests.map((guest) => `${guest.firstName} ${guest.lastName}`).join(", ");
+  const parts = changeRequestSummaryParts({
+    checkIn,
+    checkOut,
+    added: addGuests?.length ? names(addGuests) : null,
+    removed: removedGuests.length ? names(removedGuests) : null,
+    guestStayRanges,
+    requestedEffectiveDate,
+  });
   return parts.length ? parts.join("; ") : "Locked-period booking change";
 }
 
