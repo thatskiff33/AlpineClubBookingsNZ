@@ -422,8 +422,9 @@ cannot sign in, and who still has something to pay (`PENDING`, or owed as
 `isBookingOwnAmountOwed` reads it, `CONFIRMED` included), mints a fresh link after the
 approval commits and emails it (`payment-link-review-approved.ts`). The older
 link is revoked only by that mint. If the new link's email is not sent, the new
-link is revoked **by row id** and the officer is told to contact the member. The
-officer's request waits 10 seconds for the email; after that the answer is "not
+link is revoked **by row id** and the officer is told to contact the member, or,
+if "No emails" held it back, that emails are off for the booking. The officer's
+request waits 10 seconds for the email; after that the answer is "not
 known yet", and the send, its audit row and any revoke still finish
 (`booking-review-approved-answer.ts`).
 Nothing sends that email again later, though the confirm-pending job may send a
