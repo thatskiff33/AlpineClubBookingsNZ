@@ -94,7 +94,7 @@ vi.mock("@/lib/prisma", () => ({
           name: args.data.name,
         })),
     },
-    organisationContact: { findUnique: vi.fn(async () => null), createMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
+    organisationContact: { findUnique: vi.fn(async () => null), createMany: vi.fn(), update: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
     payment: { create: vi.fn() },
     // #2263: stubbed so "no PaymentLink is created" is a REAL assertion. Left
     // off the mock it was vacuous — `expect(prisma.paymentLink).toBeUndefined()`
@@ -1969,6 +1969,28 @@ describe("approveSchoolBookingRequest", () => {
       unknown
     >;
     expect(seasonWhere.lodgeId).toBe("lodge-2");
+  });
+
+  it("does not report an unrelated foreign key failure as a missing contact", async () => {
+    mockedFindUnique.mockResolvedValue(schoolRequest() as never);
+    vi.mocked(prisma.member.findUnique).mockResolvedValue({
+      id: "returning", canLogin: false, role: "SCHOOL", archivedAt: null, active: true,
+    } as never);
+    const failure = { code: "P2003", message: "OrganisationContact_organisationId_fkey" };
+    vi.mocked(prisma.organisationContact.createMany).mockRejectedValueOnce(failure);
+    await expect(approveSchoolBookingRequest({ requestId: "req-school", adminMemberId: "admin-1", ownerContactMemberId: "returning" }))
+      .rejects.toBe(failure);
+  });
+
+  it("keeps a mapped former teacher on the school list when replacing last year's teachers", async () => {
+    mockedFindUnique.mockResolvedValue(schoolRequest() as never);
+    vi.mocked(prisma.member.findUnique).mockResolvedValue({
+      id: "returning", canLogin: false, role: "SCHOOL", archivedAt: null, active: true,
+    } as never);
+    vi.mocked(prisma.organisationContact.findUnique).mockResolvedValueOnce({ id: "listed", role: "TEACHER" } as never);
+    await approveSchoolBookingRequest({ requestId: "req-school", adminMemberId: "admin-1", ownerContactMemberId: "returning" });
+    expect(prisma.organisationContact.update).toHaveBeenCalledWith({ where: { id: "listed" }, data: { role: "CONTACT" } });
+    expect(prisma.organisationContact.update).toHaveBeenCalledBefore(vi.mocked(prisma.organisationContact.deleteMany));
   });
 
   it("maps the school owner to an existing non-login SCHOOL contact instead of creating one (#1255)", async () => {
