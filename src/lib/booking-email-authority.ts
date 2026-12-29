@@ -15,8 +15,12 @@ import { prisma } from "@/lib/prisma";
 export interface BookingEmailLinkDecision {
   authority: BookingEmailRecipientAuthority;
   bookingUrl: string | null;
-  /** The recipient could not be judged, which is not a finding that they cannot sign in. */
-  readFailed?: true;
+  /**
+   * Why a member got no link. Only `cannot_sign_in` finds that they have no way
+   * to sign in: `address_mismatch` says this message goes to an address that is
+   * no longer theirs, and `read_failed` that they could not be judged.
+   */
+  noLinkReason?: "cannot_sign_in" | "address_mismatch" | "read_failed";
 }
 
 const NO_LINK_DECISIONS: Record<
@@ -67,7 +71,7 @@ export async function resolveBookingEmailLink(params: {
         },
       },
     });
-    if (!booking) return { authority: "unauthorized", bookingUrl: null, readFailed: true };
+    if (!booking) return { authority: "unauthorized", bookingUrl: null, noLinkReason: "read_failed" };
 
     const recipientMemberId = params.recipient.memberId;
     const member = await prisma.member.findUnique({
@@ -85,11 +89,15 @@ export async function resolveBookingEmailLink(params: {
       },
     });
 
-    if (!member) return { authority: "unauthorized", bookingUrl: null, readFailed: true };
+    if (!member) return { authority: "unauthorized", bookingUrl: null, noLinkReason: "read_failed" };
     if (
       member.active !== true ||
       member.canLogin !== true ||
-      member.archivedAt != null ||
+      member.archivedAt != null
+    ) {
+      return { authority: "unauthorized", bookingUrl: null, noLinkReason: "cannot_sign_in" };
+    }
+    if (
       normalizeEmailAddress(params.deliveryAddress) !==
         normalizeEmailAddress(
           member.inheritEmailFromId
@@ -97,7 +105,7 @@ export async function resolveBookingEmailLink(params: {
             : member.email,
         )
     ) {
-      return { authority: "unauthorized", bookingUrl: null };
+      return { authority: "unauthorized", bookingUrl: null, noLinkReason: "address_mismatch" };
     }
 
     const permissionInput = {
@@ -145,6 +153,6 @@ export async function resolveBookingEmailLink(params: {
       },
       "Failed to classify a booking-email recipient; omitting the booking detail link",
     );
-    return { authority: "unauthorized", bookingUrl: null, readFailed: true };
+    return { authority: "unauthorized", bookingUrl: null, noLinkReason: "read_failed" };
   }
 }

@@ -66,6 +66,7 @@ import { bankTransferNoteText, type BankTransferOffer } from "@/lib/credit-relea
 import { EMAIL_DEFAULT_LODGE_NAME } from "@/lib/email-message-settings";
 import { appliedCreditGiveBackNote, unpaidAskCancelledNote } from "@/lib/booking-credit-give-back-copy";
 import { supersededPaymentRefundedTemplate } from "@/lib/email-templates/refunds";
+import type { ReviewApprovedMessage } from "@/lib/review-approved-copy";
 import { supersededRefundOwingSentence } from "@/lib/superseded-additional-refund-event";
 import { formatCents as formatMoneyCents } from "@/lib/utils";
 import { loadEmailMessageSettingsForLodge } from "@/lib/email-message-settings";
@@ -986,9 +987,7 @@ export async function sendSplitGuestPortionCancelledEmail(params: {
   });
 }
 
-export async function sendBookingReviewApprovedEmail(params: {
-  approvalNote: string;
-  buttonLabel: string | null;
+export async function sendBookingReviewApprovedEmail(params: ReviewApprovedMessage & {
   email: string;
   firstName: string;
   checkIn: Date;
@@ -1020,6 +1019,7 @@ export async function sendBookingReviewApprovedEmail(params: {
     )),
     bookingContext: bookingOwnerEmailContext(params.bookingId, params.recipientMemberId),
     templateName: "booking-review-approved",
+    builtInWording: params.builtInWording,
     lodgeId: params.lodgeId,
     templateData: {
       approvalNote: params.approvalNote,

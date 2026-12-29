@@ -1,3 +1,12 @@
+/** One approval message. */
+export interface ReviewApprovedMessage {
+  approvalNote: string;
+  /** Null when the message has no button, so it goes out without a booking link. */
+  buttonLabel: string | null;
+  /** Leave the club's saved wording out: it may say something untrue here. */
+  builtInWording?: boolean;
+}
+
 /**
  * The approval sentence and button for each case, after "Hi {{firstName}}, ".
  * Shared by the HTML email and the `{{approvalNote}}` token.
@@ -14,15 +23,29 @@ export const reviewApprovedCopy = {
     approvalNote: `${approved} You can now complete payment to confirm it.`,
     buttonLabel: "Complete Payment",
   },
+  payConfirmed: {
+    approvalNote: `${approved} It still needs to be paid for.`,
+    buttonLabel: "Complete Payment",
+  },
+  invoiced: {
+    approvalNote: `${approved} It still needs to be paid for by internet banking. Please pay it using the club's invoice, and contact the club if you do not have one.`,
+    buttonLabel: "View Booking",
+  },
+  // A club's saved wording can ask for payment, which would be refused here.
   noBeds: {
     approvalNote: "an admin has approved your booking, but the lodge does not have beds for it at the moment. Please do not pay yet. The club will contact you about what happens next.",
     buttonLabel: null,
+    builtInWording: true,
   },
+  signIn: (supportEmail: string) => ({
+    approvalNote: `${approved} It still needs to be paid for. Sign in to the website and open the booking to see how to pay, or contact the club at ${supportEmail} if you cannot sign in.`,
+    buttonLabel: null,
+  }),
   contact: (supportEmail: string) => ({
     approvalNote: `an admin has approved your booking, but it still needs to be paid for. Contact the club at ${supportEmail} and we will help you pay.`,
     buttonLabel: null,
   }),
   link: (held: boolean) => held
-    ? "the club has approved your booking and is holding your beds. Pay using the secure link below to confirm your stay."
+    ? "the club has approved your booking and is holding your beds. Please pay using the secure link below."
     : "the club has approved your booking. Your beds are not held until you pay, so please pay using the secure link below to confirm your stay.",
 };

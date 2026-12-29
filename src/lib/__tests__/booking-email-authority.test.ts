@@ -99,7 +99,7 @@ describe("booking email detail-link authority", () => {
         recipient: { kind: "member", memberId: "owner_1" },
         deliveryAddress: "old-address@example.test",
       }),
-    ).resolves.toEqual({ authority: "unauthorized", bookingUrl: null });
+    ).resolves.toEqual({ authority: "unauthorized", bookingUrl: null, noLinkReason: "address_mismatch" });
   });
 
   it("matches inherited delivery against the current flattened mailbox source", async () => {
@@ -127,7 +127,7 @@ describe("booking email detail-link authority", () => {
         recipient: { kind: "member", memberId: "guest_member_1" },
         deliveryAddress: "dependent-stale-copy@example.test",
       }),
-    ).resolves.toEqual({ authority: "unauthorized", bookingUrl: null });
+    ).resolves.toEqual({ authority: "unauthorized", bookingUrl: null, noLinkReason: "address_mismatch" });
   });
 
   it("allows a bookings-view admin but not an unrelated member", async () => {
@@ -182,7 +182,7 @@ describe("booking email detail-link authority", () => {
         recipient: { kind: "member", memberId: "owner_1" },
         deliveryAddress: "member@example.test",
       }),
-    ).resolves.toEqual({ authority: "unauthorized", bookingUrl: null });
+    ).resolves.toEqual({ authority: "unauthorized", bookingUrl: null, noLinkReason: "cannot_sign_in" });
 
     mocks.bookingFindUnique.mockResolvedValue(booking({ deleted: true }));
     mocks.memberFindUnique.mockResolvedValue(ACTIVE_MEMBER);
@@ -203,9 +203,24 @@ describe("booking email detail-link authority", () => {
         recipient: { kind: "member", memberId: "owner_1" },
         deliveryAddress: "member@example.test",
       }),
-    ).resolves.toEqual({ authority: "unauthorized", bookingUrl: null, readFailed: true });
+    ).resolves.toEqual({ authority: "unauthorized", bookingUrl: null, noLinkReason: "read_failed" });
     expect(mocks.loggerError).toHaveBeenCalledTimes(1);
   });
+
+  it.each([{ canLogin: false }, { active: false }, { archivedAt: new Date() }])(
+    "says the member cannot sign in, whatever the address: %j",
+    async (over) => {
+      mocks.memberFindUnique.mockResolvedValue({ ...ACTIVE_MEMBER, ...over });
+      await expect(
+        resolveBookingEmailLink({
+          bookingId: "bk_1",
+          templateName: "booking-confirmed",
+          recipient: { kind: "member", memberId: "owner_1" },
+          deliveryAddress: "other@example.test",
+        }),
+      ).resolves.toEqual({ authority: "unauthorized", bookingUrl: null, noLinkReason: "cannot_sign_in" });
+    },
+  );
 
   it("does not classify templates outside the booking-scoped inventory", async () => {
     await expect(

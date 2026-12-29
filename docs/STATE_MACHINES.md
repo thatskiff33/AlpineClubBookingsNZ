@@ -418,16 +418,22 @@ issue path refuses (`not_payable`) whenever a saved card exists for the same
 reason.
 
 A review approval's payment link (ALP-1281). Approving a booking whose owner
-cannot sign in, and who still has something to pay, mints a fresh link after the
+cannot sign in, and who still has something to pay (`PENDING`, or owed as
+`isBookingOwnAmountOwed` reads it, `CONFIRMED` included), mints a fresh link after the
 approval commits and emails it (`payment-link-review-approved.ts`). The older
 link is revoked only by that mint. If the new link's email is not sent, the new
-link is revoked **by row id** and the officer is told to contact the member.
+link is revoked **by row id** and the officer is told to contact the member. The
+officer's request waits 10 seconds for the email; after that the answer is "not
+known yet", and the send, its audit row and any revoke still finish
+(`booking-review-approved-answer.ts`).
 Nothing sends that email again later, though the confirm-pending job may send a
 split guest booking its own link. The older link is left alone when no email is
 wanted (the officer chose not to send one, or "No emails" is on), when the
 owner's address cannot receive mail, when the booking has been paid or cancelled
-meanwhile, when a `PENDING` booking has a saved card to charge, when a group's
-organiser pays for it, and when no link can be made: the check-in day is over,
+meanwhile, when a `PENDING` booking has a saved card to charge or that charge is
+in flight, when the booking is paid by internet banking (the club's invoice asks
+for it), when a group's organiser pays for it, when the owner may sign in but the
+email goes to another address, and when no link can be made: the check-in day is over,
 an account-credit choice is unspent, or the owner's sign-in state could not be
 read. In that last group the ordinary approval email asks them to contact the
 club.

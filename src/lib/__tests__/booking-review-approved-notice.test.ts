@@ -48,6 +48,8 @@ it.each([
   ["PAYMENT_PENDING", true, true, "holding your beds"],
   // A PENDING booking holds beds only when it came from a booking request (#737).
   ["PENDING", false, false, "not held until you pay"],
+  // An edit can send a confirmed booking to review while it still owes its price.
+  ["CONFIRMED", false, false, "holding your beds"],
 ] as const)("replaces even expired links after locking: %s, hold %s, from a request %s", async (status, hold, requested, text) => {
   mocks.read.mockResolvedValue({ ...booking, status, adminCapacityHoldAt: hold ? new Date() : null,
     originBookingRequest: requested ? booking.originBookingRequest : null });
@@ -75,6 +77,8 @@ it.each([
   ["PENDING", null, "Save Payment Method"], ["PAYMENT_PENDING", null, "Complete Payment"],
   ["PAID", null, "View Booking"], ["PENDING", { source: "INTERNET_BANKING" }, "View Booking"],
   ["PENDING", { stripeCustomerId: "customer", stripeSetupIntentId: "setup", stripePaymentMethodId: "card" }, "View Booking"],
+  ["CONFIRMED", null, "Complete Payment"], ["CONFIRMED", { status: "SUCCEEDED" }, "View Booking"],
+  ["CONFIRMED", { source: "INTERNET_BANKING" }, "View Booking"], ["PAYMENT_PENDING", { source: "INTERNET_BANKING" }, "View Booking"],
 ] as const)("matches the signed-in page for %s / %j", async (status, payment, action) => {
   mocks.member.mockResolvedValue({ ...member, canLogin: true });
   mocks.read.mockResolvedValue({ ...booking, status, payment });
@@ -82,7 +86,7 @@ it.each([
   const { html, templateData, bookingContext } = mocks.send.mock.calls[0][0];
   expect(html).toContain(action);
   expect(html).toContain("/bookings/stay");
-  expect(html).toContain(templateData.approvalNote);
+  expect(html.replaceAll("&#39;", "'")).toContain(templateData.approvalNote);
   expect(renderTemplateString(EMAIL_AUDIT_DEFAULTS["booking-review-approved"].defaultBody, templateData)).toContain(templateData.approvalNote);
   expect(bookingContext.recipient.memberId).toBe("owner");
   expect(mocks.update).not.toHaveBeenCalled();
@@ -106,6 +110,47 @@ it.each([
   else expect(html).not.toContain("complete payment");
   if (reason === "no beds") expect(html).toContain("Please do not pay yet");
   expect(html).not.toContain("/pay/");
+});
+
+it.each([
+  ["CONFIRMED", { memberId: "owner" }], ["PAYMENT_PENDING", { memberId: "owner" }],
+  ["CONFIRMED", { memberId: null, member: null, organisation: { name: "Hill School", email: "office@school.test" } }],
+])("points a %s booking paid by internet banking at its invoice, never at a card: %j", async (status, owner) => {
+  mocks.read.mockResolvedValue({ ...booking, ...owner, status, payment: { source: "INTERNET_BANKING", status: "PENDING" } });
+  expect(await notify()).toBe("sent");
+  const { templateName, html } = mocks.send.mock.calls[0][0];
+  expect(templateName).toBe("booking-review-approved");
+  expect(html).toContain("the club&#39;s invoice");
+  expect(html).not.toContain("/pay/");
+  expect(mocks.update).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["a switch to internet banking", { payment: { source: "INTERNET_BANKING", status: "PENDING" } }, "the club&#39;s invoice"],
+  ["a charge to the saved card", { status: "CONFIRMED", savedCardClaimAt: new Date() }, "an admin has approved your booking."],
+])("makes no card link after %s that wins the lodge lock", async (_what, change, text) => {
+  mocks.lock.mockImplementationOnce(async () => { mocks.read.mockResolvedValue({ ...booking, ...change }); });
+  expect(await notify()).toBe("sent");
+  expect(mocks.send.mock.calls[0][0].html).toContain(text);
+  expect(mocks.send.mock.calls[0][0].html).not.toContain("/pay/");
+  expect(mocks.update).not.toHaveBeenCalled();
+});
+
+it.each(["PENDING", "PAYMENT_PENDING", "CONFIRMED"])("tells an owner who may sign in at another address to sign in, and keeps their link: %s", async (status) => {
+  mocks.read.mockResolvedValue({ ...booking, status });
+  mocks.member.mockResolvedValue({ ...member, canLogin: true, inheritEmailFromId: "parent", inheritEmailFrom: { email: "parent@example.test" } });
+  expect(await notify()).toBe("sent");
+  const { templateName, html } = mocks.send.mock.calls[0][0];
+  expect(templateName).toBe("booking-review-approved");
+  expect(html).toContain("Sign in to the website");
+  expect(html).not.toContain("/pay/");
+  expect(mocks.update).not.toHaveBeenCalled();
+});
+
+it.each([[true], [false]])("sends the built-in wording only when the lodge has no beds: %s", async (noBeds) => {
+  mocks.read.mockResolvedValue({ ...booking, status: "PAID" });
+  expect(await notify(noBeds)).toBe("sent");
+  expect(mocks.send.mock.calls[0][0].builtInWording ?? false).toBe(noBeds);
 });
 
 it.each(["PAID", "CANCELLED"])("does not mint or email after a concurrent change to %s", async (status) => {

@@ -469,15 +469,20 @@ sign in, and to anyone with no login who gets no payment link: they have nothing
 to pay, should not pay yet, or are asked to contact the club. The second goes to
 someone with no login who still has to pay, and carries their payment link
 (`{{payUrl}}`). In both, `{{approvalNote}}` is the sentence that says what
-happens next for that booking: pay, save a payment method, wait because the
-lodge has no beds, or contact the club. Write it after a comma, as in
+happens next for that booking: pay, save a payment method, pay the club's
+invoice, sign in, wait because the lodge has no beds, or contact the club. Write
+it after a comma, as in
 `Hi {{firstName}}, {{approvalNote}}`. The app chooses the sentence, so keep the
 token rather than typing one of them.
+
+When the lodge has no beds for the booking, **Booking Review Approved** always
+goes out in its built-in wording, even if you saved your own. Your wording could
+ask for a payment that would be refused.
 
 > **Upgrade note (ALP-1281).** If you saved your own **Booking Review Approved**
 > wording before `{{approvalNote}}` existed, it still says "You can now complete
 > payment to confirm it" to everyone who gets that message, including members who
-> must save a card, wait for beds or contact the club. Replace that sentence with
+> must save a card, pay an invoice or contact the club. Replace that sentence with
 > `{{approvalNote}}`, or press **Restore Default**. The new payment-link message
 > starts from its built-in wording.
 

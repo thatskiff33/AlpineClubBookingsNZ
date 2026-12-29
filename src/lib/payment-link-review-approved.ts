@@ -7,7 +7,7 @@
  */
 import { bookingOwner } from "@/lib/booking-owner";
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
-import { bookingHoldsCapacity } from "@/lib/booking-status";
+import { bookingHoldsCapacity, isBookingOwnAmountOwed } from "@/lib/booking-status";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import type { ClubFormat } from "@/lib/club-format";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
@@ -28,8 +28,23 @@ import { savedPaymentMethodForBooking } from "@/lib/saved-payment-method";
 export function reviewNeedsPayment(
   booking: { status: string; organiserSettled: boolean; payment: { status: string } | null },
 ) {
-  return (booking.status === "PENDING" || booking.status === "PAYMENT_PENDING") &&
-    !booking.organiserSettled && booking.payment?.status !== "SUCCEEDED";
+  return !booking.organiserSettled && (isBookingOwnAmountOwed(booking) ||
+    (booking.status === "PENDING" && booking.payment?.status !== "SUCCEEDED"));
+}
+
+/**
+ * How a booking that is still owed is already going to be paid, so that the
+ * owner is not asked for a card as well: on the club's `invoice` (internet
+ * banking, and every booking on account), or on the saved `card` that the
+ * confirm-pending job charges (#1967), or is charging at this moment (#4993).
+ */
+export function reviewPaymentArranged(
+  booking: Parameters<typeof savedPaymentMethodForBooking>[0] &
+    { status: string; savedCardClaimAt: Date | null; payment: { source: string } | null },
+): "invoice" | "card" | null {
+  if (booking.payment?.source === "INTERNET_BANKING") return "invoice";
+  if (booking.savedCardClaimAt) return "card";
+  return booking.status === "PENDING" && savedPaymentMethodForBooking(booking) ? "card" : null;
 }
 
 async function prepareLink(bookingId: string, lodgeId: string, email: string) {
@@ -51,9 +66,9 @@ async function prepareLink(bookingId: string, lodgeId: string, email: string) {
         !reviewNeedsPayment(booking)) return "superseded";
     // The address was judged unable to sign in; a different one was not.
     if (bookingOwner(booking).member.email !== email || !canReceiveEmail(email)) return "not_sent";
-    // A saved card is charged by the confirm-pending job, never beside a live
-    // link (#1967).
-    if (booking.noEmails || (booking.status === "PENDING" && savedPaymentMethodForBooking(booking))) return "no_link";
+    const arranged = reviewPaymentArranged(booking);
+    if (arranged === "invoice") return "invoiced";
+    if (booking.noEmails || arranged) return "no_link";
     const expiresAt = paymentLinkExpiryForCheckIn(booking.checkIn, zone);
     const now = new Date();
     if (booking.creditElectionCents != null || isBornExpired(expiresAt, now)) return "contact_club";
@@ -66,7 +81,7 @@ async function prepareLink(bookingId: string, lodgeId: string, email: string) {
 
 export async function issueReviewApprovedPaymentLink(
   bookingId: string, lodgeId: string, email: string, adminNotes: string, format: ClubFormat,
-): Promise<"superseded" | "no_link" | "contact_club" | "sent" | "not_sent"> {
+): Promise<"superseded" | "invoiced" | "no_link" | "contact_club" | "sent" | "not_sent"> {
   const prepared = await prepareLink(bookingId, lodgeId, email).catch((err) => {
     logger.error({ err, bookingId }, "Could not issue a review payment link");
     return "contact_club" as const;

@@ -450,14 +450,16 @@ the confirm-pending job, the split-guest button and the `/pay` re-issue. All
 four share `mintFreshPaymentLink` (`payment-link-mint.ts`), so one booking never
 has two live links. Under the key it reads the booking again: deleted, no longer
 approved, paid, cancelled or nothing owed means no link and no email, and the
-older link stays as it was. So it does when "No emails" is on, a `PENDING`
+older link stays as it was. So it does when "No emails" is on, the booking has
+switched to internet banking (its invoice asks for the money), a `PENDING`
 booking has a saved card (the confirm-pending job charges that, never beside a
-live link), the stay's check-in day is over, an account-credit choice is unspent,
+live link), a charge to that card is in flight (`savedCardClaimAt`), the stay's check-in day is over, an account-credit choice is unspent,
 or the owner's address has changed since the caller judged it or cannot receive
 mail. The lodge never changes, so the id read before the key still holds.
 
 The email goes after that transaction commits. If it was not sent, the new link
-is revoked by row id, so a newer one survives. Stated limits: a payment between
+is revoked by row id, so a newer one survives. The officer's reply waits at most
+10 seconds for this; the send and the revoke then finish without it. Stated limits: a payment between
 the mint and the send leaves an email whose link says there is nothing to pay,
 and a stop between them leaves a live link nobody was sent, which the next mint
 revokes. Raced against PostgreSQL by

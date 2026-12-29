@@ -72,6 +72,8 @@ const approve = () =>
 const liveLinks = () =>
   prisma.paymentLink.findMany({ where: { bookingId: BOOKING, revokedAt: null, usedAt: null } });
 
+const audited = (action: string) => prisma.auditLog.findFirst({ where: { targetId: BOOKING, action } });
+
 /** Every `/pay/` token in the emails handed to the transport, one per email. */
 const emailedTokens = () =>
   sendMail.mock.calls.map(([mail]) => (mail.html as string).match(/href="[^"]*\/pay\/([^"/?]+)"/)?.[1] ?? "none");
@@ -162,10 +164,35 @@ async function expectStoredNowhere(token: string, reply = ""): Promise<void> {
     expect(await prisma.emailLog.findFirstOrThrow({ where: { bookingId: BOOKING } })).toMatchObject({
       templateName: "booking-review-approved-payment-link", status: "SENT", htmlBody: null,
     });
-    await vi.waitFor(async () =>
-      expect(await prisma.auditLog.findFirst({ where: { targetId: BOOKING, action: "booking.review.approve" } }))
-        .toMatchObject({ metadata: expect.objectContaining({ approvalEmail: "sent" }) }));
+    await vi.waitFor(async () => {
+      expect(await audited("booking.review.approve")).toMatchObject({ metadata: expect.objectContaining({ decision: "APPROVED" }) });
+      expect(await audited("booking.review.approval_email")).toMatchObject({ metadata: expect.objectContaining({ approvalEmail: "sent" }) });
+    });
     await expectStoredNowhere(token, reply);
+  });
+
+  it("emails a link for a confirmed booking an edit sent to review while its price is owed", async () => {
+    await prisma.booking.update({ where: { id: BOOKING }, data: { status: "CONFIRMED" } });
+    expect(await (await approve()).json()).toEqual({ success: true, decision: "APPROVED", approvalEmail: "sent" });
+    expect(sendMail.mock.calls[0][0].html).toContain("is holding your beds");
+    expect((await liveLinks()).map((link) => link.tokenHash)).toEqual([tokens.hashActionToken(emailedTokens()[0])]);
+    expect(await prisma.booking.findUniqueOrThrow({ where: { id: BOOKING } })).toMatchObject({ status: "CONFIRMED" });
+  });
+
+  it("answers the officer while the mail server stalls, then takes the unsent link back", async () => {
+    let refuse!: (err: Error) => void;
+    sendMail.mockImplementation(() => new Promise((_resolve, reject) => { refuse = reject; }));
+    const reply = await (await approve()).text();
+    expect(JSON.parse(reply)).toEqual({ success: true, decision: "APPROVED", approvalEmail: "not_known_yet" });
+    expect(await audited("booking.review.approve")).not.toBeNull();
+    expect(await audited("booking.review.approval_email")).toBeNull();
+    expect(await liveLinks()).toHaveLength(1);
+    refuse(new Error("mail server refused"));
+    await vi.waitFor(async () =>
+      expect(await audited("booking.review.approval_email")).toMatchObject({ metadata: expect.objectContaining({ approvalEmail: "not_sent" }) }),
+    { timeout: 20_000 });
+    expect(await liveLinks()).toEqual([]);
+    await expectStoredNowhere(emailedTokens()[0], reply);
   });
 
   it("keeps the approval and leaves no live link when the mail server refuses the email", async () => {

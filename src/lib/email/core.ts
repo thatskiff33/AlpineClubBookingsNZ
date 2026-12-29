@@ -268,6 +268,7 @@ type SendEmailOptions<N extends string, D extends EmailTemplateData> = {
   // Lodge whose identity this message carries (multi-lodge phase 8);
   // omitted/null resolves the club's default lodge identity.
   lodgeId?: string | null;
+  builtInWording?: boolean; // ALP-1281: send as written, without the club's saved wording
   // Which booking this message belongs to (#2258). REQUIRED and a discriminated
   // union on purpose: every new send site is a compile error until its author
   // states either the real booking id or the explicit `"none"`. A booking-scoped
@@ -310,6 +311,7 @@ export async function sendEmail<
   attachments,
   logRecipient,
   lodgeId,
+  builtInWording,
   bookingContext,
   idempotencyKey,
   deferDelivery,
@@ -344,6 +346,7 @@ export async function sendEmail<
       bookingUrl: bookingLink?.bookingUrl ?? "",
     },
     lodgeId,
+    builtInWording,
   });
   prepared.html = finalizeBookingEmailHtml({
     html: prepared.html,

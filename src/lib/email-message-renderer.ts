@@ -861,6 +861,7 @@ export async function prepareEmailMessage({
   html,
   templateData,
   lodgeId,
+  builtInWording = false,
 }: {
   templateName: string;
   subject: string;
@@ -869,9 +870,10 @@ export async function prepareEmailMessage({
   // Lodge whose identity (name, travel note, door code) this message carries
   // (multi-lodge phase 8). Omitted/null resolves the default lodge identity.
   lodgeId?: string | null;
+  builtInWording?: boolean; // Leaves out the club's saved wording, where it could say something untrue (ALP-1281).
 }): Promise<PreparedEmailMessage> {
   const settings = await loadEmailMessageSettingsForLodge(lodgeId);
-  const override = getEmailTemplateDefinition(templateName)
+  const override = !builtInWording && getEmailTemplateDefinition(templateName)
     ? usableTemplateOverride(await loadTemplateOverride(templateName))
     : null;
   const pass = settingsPassFor(templateName);

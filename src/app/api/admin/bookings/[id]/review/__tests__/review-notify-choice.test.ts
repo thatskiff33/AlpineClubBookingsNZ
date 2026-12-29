@@ -119,7 +119,33 @@ describe("PATCH /api/admin/bookings/[id]/review notify choice (#1790) — approv
     const response = await PATCH(req({ status: "APPROVED" }), { params });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ success: true, decision: "APPROVED", approvalEmail: "not_sent" });
-    expect(auditFor("booking.review.approve").metadata).toEqual({ decision: "APPROVED", approvalEmail: "not_sent" });
+    expect(auditFor("booking.review.approve").metadata).toEqual({ decision: "APPROVED" });
+    expect(auditFor("booking.review.approval_email")).toMatchObject({
+      targetId: "b1", memberDisclosure: { visibility: "internal" }, metadata: { approvalEmail: "not_sent" },
+    });
+  });
+
+  it("audits the approval before the email, and answers when the mail server stalls", async () => {
+    vi.useFakeTimers();
+    try {
+      let settle!: (outcome: string) => void;
+      h.sendApproved.mockImplementationOnce(() => {
+        expect(auditFor("booking.review.approve")).toBeDefined();
+        return new Promise((resolve) => { settle = resolve; });
+      });
+      let answered = false;
+      const reply = PATCH(req({ status: "APPROVED" }), { params }).finally(() => { answered = true; });
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(answered).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await (await reply).json()).toEqual({ success: true, decision: "APPROVED", approvalEmail: "not_known_yet" });
+      expect(auditFor("booking.review.approval_email")).toBeUndefined();
+      settle("not_sent");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(auditFor("booking.review.approval_email")).toMatchObject({ metadata: { approvalEmail: "not_sent" } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("emails the member and records no notify field when the flag is omitted (default = notify)", async () => {
@@ -139,6 +165,7 @@ describe("PATCH /api/admin/bookings/[id]/review notify choice (#1790) — approv
 
     expect(res.status).toBe(200);
     expect(h.sendApproved).not.toHaveBeenCalled();
+    expect(auditFor("booking.review.approval_email")).toBeUndefined();
     // The review state change (atomic claim) still happens.
     expect(h.updateMany).toHaveBeenCalledTimes(1);
     const call = auditFor("booking.review.approve");

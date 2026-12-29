@@ -6,10 +6,9 @@ import type { ClubFormat } from "@/lib/club-format";
 import { sendBookingReviewApprovedEmail } from "@/lib/email/booking";
 import { SUPPORT_EMAIL } from "@/lib/email-sender";
 import logger from "@/lib/logger";
-import { issueReviewApprovedPaymentLink, reviewNeedsPayment } from "@/lib/payment-link-review-approved";
+import { issueReviewApprovedPaymentLink, reviewNeedsPayment, reviewPaymentArranged } from "@/lib/payment-link-review-approved";
 import { prisma } from "@/lib/prisma";
-import { reviewApprovedCopy as copy } from "@/lib/review-approved-copy";
-import { savedPaymentMethodForBooking } from "@/lib/saved-payment-method";
+import { reviewApprovedCopy as copy, type ReviewApprovedMessage } from "@/lib/review-approved-copy";
 
 /** What became of the approval email, as the officer and the audit row see it. */
 export type ApprovalEmail = "sent" | "contact_club" | "not_sent" | "superseded";
@@ -37,7 +36,7 @@ export async function sendReviewApprovedNotice(
         booking.status === "CANCELLED") return "superseded";
     const { memberId, member: { email, firstName } } = bookingOwner(booking);
     const { checkIn, checkOut, lodgeId } = booking;
-    const ordinary = async (message: { approvalNote: string; buttonLabel: string | null }, contact = false): Promise<ApprovalEmail> => {
+    const ordinary = async (message: ReviewApprovedMessage, contact = false): Promise<ApprovalEmail> => {
       const result = await sendBookingReviewApprovedEmail({
         bookingId, email, firstName, checkIn, checkOut, lodgeId, adminNotes,
         recipientMemberId: message.buttonLabel ? memberId : null,
@@ -50,17 +49,21 @@ export async function sendReviewApprovedNotice(
     if (!reviewNeedsPayment(booking) || (await readBookingAmountOwed(booking)).dueCents <= 0) {
       return await ordinary(copy.view);
     }
+    const arranged = reviewPaymentArranged(booking);
+    if (arranged) return await ordinary(arranged === "invoice" ? copy.invoiced : copy.view);
     const link = await resolveBookingEmailLink({
       ...bookingOwnerEmailContext(bookingId, memberId),
       templateName: "booking-review-approved", deliveryAddress: email,
     });
     if (link.bookingUrl) {
-      if (booking.status === "PAYMENT_PENDING") return await ordinary(copy.pay);
-      const arranged = booking.payment?.source === "INTERNET_BANKING" || savedPaymentMethodForBooking(booking);
-      return await ordinary(arranged ? copy.view : copy.save);
+      if (booking.status === "PENDING") return await ordinary(copy.save);
+      return await ordinary(booking.status === "CONFIRMED" ? copy.payConfirmed : copy.pay);
     }
-    if (!link.readFailed) {
+    if (link.noLinkReason === "address_mismatch") return await ordinary(copy.signIn(SUPPORT_EMAIL));
+    // A payment link goes only to an owner who has no way to sign in.
+    if (link.noLinkReason === "cannot_sign_in" || link.authority === "non-login-public-contact") {
       const outcome = await issueReviewApprovedPaymentLink(bookingId, lodgeId, email, adminNotes, format);
+      if (outcome === "invoiced") return await ordinary(copy.invoiced);
       if (outcome === "no_link") return await ordinary(copy.view);
       if (outcome !== "contact_club") return outcome;
     }

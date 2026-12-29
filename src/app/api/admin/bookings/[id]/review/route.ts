@@ -16,7 +16,7 @@ import {
 import { cancelBooking } from "@/lib/booking-cancel";
 import { bedsNotGivenBackNote, requestBedsAtRelease } from "@/lib/booking-modify-hold";
 import { sendBookingReviewRejectedEmail } from "@/lib/email";
-import { sendReviewApprovedNotice } from "@/lib/booking-review-approved-notice";
+import { answerWithReviewApprovedNotice } from "@/lib/booking-review-approved-answer";
 import logger from "@/lib/logger";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
@@ -213,14 +213,6 @@ export async function PATCH(
 
     if (!reviewedBooking) return alreadyReviewedResponse();
 
-    // #1790: approve always emails the member unless the admin chose not to
-    // notify (default is notify; the suppression is audited below).
-    const notice = parsed.data.notifyMember === false ? {} : {
-      approvalEmail: await sendReviewApprovedNotice(
-        bookingId, parsed.data.adminNotes, format, reviewedBooking.bedsNote.bedsNotGivenBack,
-      ),
-    };
-
     logAudit({
       action: "booking.review.approve",
       memberId: session.user.id,
@@ -242,9 +234,18 @@ export async function PATCH(
       memberDisclosure: parsed.data.adminNotes
         ? { visibility: "member-facing", text: parsed.data.adminNotes }
         : { visibility: "internal" },
-      metadata: { decision: "APPROVED", ...reviewedBooking.bedsNote, ...notifyAuditFields, ...notice },
+      metadata: { decision: "APPROVED", ...reviewedBooking.bedsNote, ...notifyAuditFields },
       ipAddress,
     });
+
+    // #1790: approve always emails the member unless the admin chose not to
+    // notify (default is notify; the suppression is audited above).
+    const notice = parsed.data.notifyMember === false ? {} : {
+      approvalEmail: await answerWithReviewApprovedNotice(
+        [bookingId, parsed.data.adminNotes, format, reviewedBooking.bedsNote.bedsNotGivenBack],
+        { memberId: session.user.id, subjectMemberId: bookingOwner(reviewedBooking).memberId, ipAddress },
+      ),
+    };
 
     return NextResponse.json({ success: true, decision: "APPROVED", ...reviewedBooking.bedsNote, ...notice });
   }
