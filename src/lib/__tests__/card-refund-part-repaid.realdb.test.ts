@@ -1863,7 +1863,7 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       ["planned", "none"], ["planned", "undone"], ["closed by an earlier release", "none"], ["closed by an earlier release", "undone"],
     ] as const)("MUTATION: once it is recorded as none, or its answer undone, a second refund of the same amount is not taken for the one the close counted: it can be named for D4, which is sent the $50.00 left (the closed card refund: %s; the first: %s)", async (closed, first) => {
       const { paid, d3, d4, all, hadInAll } = await countedThenAsked(closed, true);
-      const [r, second] = all as [DashboardRefund, DashboardRefund];
+      const [r, second] = all as [Stripe.Refund, Stripe.Refund];
       if (first === "none") await answer(paid, d3, r, { paysNone: true });
       else await db.cardRefundDashboardAnswer.updateMany({ where: { stripeRefundId: r.id }, data: { source: "undo" } });
       await answer(paid, d4, second);
