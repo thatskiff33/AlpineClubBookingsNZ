@@ -1773,6 +1773,38 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
         expect(await owedOnPayment(paid)).toBe(rest === "still-owed" ? 12_000 - byBank : 0);
       });
 
+    /** `made` by hand on a superseded payment of $80.00 in all, whose refund S keeps no plan: S owes the rest, and every answer says those refunds were for D0, already paid. */
+    async function onSuperseded(made: readonly number[]) {
+      const { paid, provider, d0 } = await heldOn([], []);
+      await db.paymentTransaction.update({ where: { id: paid.other.id }, data: { amountCents: OWED } });
+      const { s } = await owesSuperseded(paid);
+      const a = await owes(paid, "A", 1);
+      for (const debt of [s, a]) await died(debt, "Request timed out");
+      const refunds = made.map((cents, index) => provider.dashboard(`R${index}`, 61 + index, cents, paid.other));
+      clock(64);
+      await webhook(paid, refunds, paid.other);
+      return { paid, provider, s, a, left: OWED - made.reduce((sum, cents) => sum + cents, 0), answered: async () => { for (const each of refunds) await answer(paid, a, each, { debt: d0 }); } };
+    }
+
+    it.each([[[2_000]], [[2_000, 3_000]]])("MUTATION: made on a superseded payment, they came off what its own refund owes, so the next debt is owed whole and is sent: %j cents", async (made) => {
+      const { paid, provider, s, a, left, answered } = await onSuperseded(made);
+      await paidByBank(paid, s, left);
+      await answered();
+      await mayHavePaid(a, 0);
+      await waits(a);
+      clock(75);
+      expect(await run(a)).toBe("succeeded");
+      expect([provider.out() + left, await owedOnPayment(paid)]).toEqual([3 * OWED, 0]);
+    });
+
+    it("MUTATION: and nor is the superseded payment's own refund told of them while it is open", async () => {
+      const { paid, s, a, left, answered } = await onSuperseded([2_000]);
+      await answered();
+      expect(await stillOwed(paid, s.id)).toBe(left);
+      await mayHavePaid(s, 0);
+      await mayHavePaid(a, 0);
+    });
+
     it("MUTATION: held only on a refund the app made itself, which fails: the answer given for another refund is offered, and closes it", async () => {
       const { paid, provider, d0, later } = await heldOn([], []);
       const d1 = await owes(paid, "D1", 1);

@@ -236,12 +236,12 @@ export function carriedDebtOf(rowKey: string, plan: readonly RefundAllocationSli
   return slice && plan.length > 1 && isRowRaisedForAPerson(rowKey) ? { carriedDebt: raisedDebtKey(rowKey, slice) } : {};
 }
 
-/** The refunds the owed figure counts on this row by amount, on no slice's mark, by slice: a bank payment that closes it is for less by that much. */
+/** The refund the owed figure counts by amount on each slice no refund is marked on: a bank payment that closes the row is for less by that much. */
 function refundsCountedUnmarked(payment: DeadCardRefundPayment, operation: Pick<DeadCardRefundOperation, "id" | "allocationPlan">): ReadonlyMap<number, string> {
   const plan = parseRefundAllocationPlan(operation.allocationPlan);
   const counted = new Map<number, string>();
   attributeRecordedRefunds(payment, (refund, { id }, sliceIndex, cents) => {
-    if (id === operation.id && cents > 0 && !plan?.[sliceIndex]?.madeRefundId) counted.set(sliceIndex, refund.stripeRefundId);
+    if (id === operation.id && cents > 0 && plan?.[sliceIndex] && !plan[sliceIndex].madeRefundId) counted.set(sliceIndex, refund.stripeRefundId);
   });
   return counted;
 }

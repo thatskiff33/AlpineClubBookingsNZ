@@ -438,10 +438,14 @@ export function refundsBeyondDebtsOn({
   const counted = new Map(payment.refunds.filter(isCountedCardRefund).map((refund) => [refund.stripeRefundId, refund]));
   const filledBy = new Map<string, string>();
   const placedOn = new Map<string, string>();
+  /** What each refund is counted for on a row that keeps no plan: it came off what that row's charge still had to give, whoever names it. */
+  const onPlanless = new Map<string, Map<string, number>>();
+  const planless = new Set(rows.filter((row) => parseRefundAllocationPlan(row.allocationPlan) === null).map((row) => row.id));
   const { operations } = attributeRecordedRefunds(now, (refund, operation, sliceIndex, cents) => {
     if (cents <= 0) return;
     filledBy.set(at(operation.id, sliceIndex), refund.stripeRefundId);
     if (!placedOn.has(refund.stripeRefundId)) placedOn.set(refund.stripeRefundId, operation.id);
+    if (planless.has(operation.id)) onPlanless.set(refund.stripeRefundId, new Map(onPlanless.get(refund.stripeRefundId)).set(operation.id, cents));
   });
   const marked = refundIdsMarkedOnRows(rows);
   const paidNone = new Set(payment.dashboardRefundAnswers.filter(answeredPaidNone).map((each) => each.stripeRefundId));
@@ -513,6 +517,8 @@ export function refundsBeyondDebtsOn({
       left -= takes;
       if (named && takes > 0 && ends.some(({ end }) => end.row.id === operationId && at(end.row.id, end.sliceIndex) === spot)) onThisRow.set(id, (onThisRow.get(id) ?? 0) + takes);
     }
+    // After the debt it was named for has had its own.
+    if (named) for (const [rowId, cents] of onPlanless.get(id) ?? []) if (rowId !== named.id) left -= cents;
     if (left <= 0) continue;
     const countedByCancellation = keptNothingAt !== null && refund.createdAt < keptNothingAt && (!named || !isOpen(named)) && ends.every(({ paid }) => paid instanceof Date && paid < keptNothingAt);
     if (!countedByCancellation) spare.set(id, left);

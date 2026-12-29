@@ -18,7 +18,7 @@ import { refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import { debtsNamedByAnswers } from "@/lib/card-refund-live-answers";
 import { centsLeftFor } from "@/lib/card-refund-marks";
 import { planToCut } from "@/lib/card-refund-part-repaid";
-import { isCountedCardRefund, isOpenCardRefundOperationStatus } from "@/lib/open-card-refund-owed";
+import { attributeRecordedRefunds, isCountedCardRefund, isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { isRowRaisedForAPerson } from "@/lib/payment-recovery-keys";
 
 /** The refund, where it is counted and has money left once the debt named for it has had what is marked there. */
@@ -47,7 +47,14 @@ function centsFallingOn(debts: DebtsTakenTogether, operationId: string): Readonl
     const on = [...falls(row).keys()];
     if (on.length > 0) now = now.map((each) => (each.id === row.id ? { ...each, lastError: refundsToCheckSentence(on) } : each));
   }
-  return falls(order[own]!);
+  const on = new Map(falls(order[own]!));
+  // A row that keeps no plan is one sum, less whatever its charge gave back: the owed figure has left those cents out already.
+  if (parseRefundAllocationPlan(order[own]!.allocationPlan) === null) {
+    attributeRecordedRefunds(debts.payment, ({ stripeRefundId: id }, row, _sliceIndex, cents) => {
+      if (row.id === operationId && on.has(id)) on.set(id, on.get(id)! - cents);
+    });
+  }
+  return new Map([...on].filter(([, cents]) => cents > 0));
 }
 
 /** Whether an officer's answer, given once more, pays some of this row, or of one still held beside it where it was raised for a person. */
