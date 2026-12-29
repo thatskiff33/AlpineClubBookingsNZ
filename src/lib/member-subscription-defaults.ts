@@ -13,6 +13,7 @@ import {
   isSubscriptionNotRequiredForMembershipType,
   loadRoleDefaultSubscriptionBehaviors,
 } from "@/lib/membership-types";
+import { ensureMemberSeasonSubscription } from "@/lib/member-season-subscription";
 import { memberDisplayName } from "@/lib/member-serialization";
 import {
   hasChosenLiabilityRule,
@@ -37,16 +38,7 @@ import { compareOrdinal } from "@/lib/ordinal-order";
 // Structural client type so the helper works with PrismaClient, a transaction
 // client, and the seed script alike. `membershipType` reads the club's stored
 // role-default type (#5451).
-interface MemberSubscriptionUpsertDb
-  extends Pick<Prisma.TransactionClient, "membershipType"> {
-  memberSubscription: {
-    upsert(args: {
-      where: { memberId_seasonYear: { memberId: string; seasonYear: number } };
-      update: Record<string, never>;
-      create: { memberId: string; seasonYear: number; status: "NOT_REQUIRED" };
-    }): Promise<unknown>;
-  };
-}
+type NewMemberSubscriptionDb = Pick<Prisma.TransactionClient, "membershipType" | "memberSubscription">;
 
 /**
  * Create-if-missing a NOT_REQUIRED subscription row for the current season when a
@@ -64,10 +56,10 @@ interface MemberSubscriptionUpsertDb
  * but a club that changed a role-default type's subscription behaviour gets its
  * own answer, and the seed no longer encodes its own role authority.
  *
- * Never overwrites an existing row (`update: {}`), so re-runs are no-ops.
+ * Never overwrites an existing row, so re-runs are no-ops.
  */
 export async function ensureDefaultSeasonSubscriptionForNewMember(
-  db: MemberSubscriptionUpsertDb,
+  db: NewMemberSubscriptionDb,
   member: { id: string; role: Role },
   /**
    * The club's current season year.
@@ -88,11 +80,7 @@ export async function ensureDefaultSeasonSubscriptionForNewMember(
     return;
   }
 
-  await db.memberSubscription.upsert({
-    where: { memberId_seasonYear: { memberId: member.id, seasonYear } },
-    update: {},
-    create: { memberId: member.id, seasonYear, status: "NOT_REQUIRED" },
-  });
+  await ensureMemberSeasonSubscription(db, { memberId: member.id, seasonYear, status: "NOT_REQUIRED" });
 }
 
 type LiabilityReadDb = Pick<
