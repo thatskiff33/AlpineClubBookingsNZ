@@ -438,14 +438,15 @@ export function refundsBeyondDebtsOn({
   const counted = new Map(payment.refunds.filter(isCountedCardRefund).map((refund) => [refund.stripeRefundId, refund]));
   const filledBy = new Map<string, string>();
   const placedOn = new Map<string, string>();
-  /** What each refund is counted for on a row that keeps no plan: it came off what that row's charge still had to give, whoever names it. */
+  /** What each refund is counted for on a row that keeps no plan: it came off what that row still had to pay, whoever names it, unless a bank payment had paid the row before the refund was recorded. */
   const onPlanless = new Map<string, Map<string, number>>();
-  const planless = new Set(rows.filter((row) => parseRefundAllocationPlan(row.allocationPlan) === null).map((row) => row.id));
+  const planless = new Map(rows.filter((row) => parseRefundAllocationPlan(row.allocationPlan) === null).map((row) => [row.id, row]));
   const { operations } = attributeRecordedRefunds(now, (refund, operation, sliceIndex, cents) => {
     if (cents <= 0) return;
     filledBy.set(at(operation.id, sliceIndex), refund.stripeRefundId);
     if (!placedOn.has(refund.stripeRefundId)) placedOn.set(refund.stripeRefundId, operation.id);
-    if (planless.has(operation.id)) onPlanless.set(refund.stripeRefundId, new Map(onPlanless.get(refund.stripeRefundId)).set(operation.id, cents));
+    const row = planless.get(operation.id);
+    if (row && !(bankCloses.has(row.id) && recordedAfterClose(row, refund.createdAt))) onPlanless.set(refund.stripeRefundId, new Map(onPlanless.get(refund.stripeRefundId)).set(operation.id, cents));
   });
   const marked = refundIdsMarkedOnRows(rows);
   const paidNone = new Set(payment.dashboardRefundAnswers.filter(answeredPaidNone).map((each) => each.stripeRefundId));

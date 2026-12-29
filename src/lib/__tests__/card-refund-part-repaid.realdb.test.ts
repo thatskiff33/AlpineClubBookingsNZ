@@ -1774,7 +1774,7 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       });
 
     /** `made` by hand on a superseded payment of $80.00 in all, whose refund S keeps no plan: S owes the rest, and every answer says those refunds were for D0, already paid. */
-    async function onSuperseded(made: readonly number[]) {
+    async function onSuperseded(made: readonly number[], bankFirst = false) {
       const { paid, provider, d0 } = await heldOn([], []);
       await db.paymentTransaction.update({ where: { id: paid.other.id }, data: { amountCents: OWED } });
       const { s } = await owesSuperseded(paid);
@@ -1782,6 +1782,8 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       for (const debt of [s, a]) await died(debt, "Request timed out");
       const refunds = made.map((cents, index) => provider.dashboard(`R${index}`, 61 + index, cents, paid.other));
       clock(64);
+      if (bankFirst) await paidByBank(paid, s, OWED);
+      clock(66);
       await webhook(paid, refunds, paid.other);
       return { paid, provider, s, a, left: OWED - made.reduce((sum, cents) => sum + cents, 0), answered: async () => { for (const each of refunds) await answer(paid, a, each, { debt: d0 }); } };
     }
@@ -1795,6 +1797,17 @@ async function expectRestSentOnce(paid: Paid, provider: Provider, a: Owed) {
       clock(75);
       expect(await run(a)).toBe("succeeded");
       expect([provider.out() + left, await owedOnPayment(paid)]).toEqual([3 * OWED, 0]);
+    });
+
+    it.each([[[2_000]], [[2_000, 3_000]], [[8_000]]])("MUTATION: but recorded only after a bank payment had paid that refund whole, they are money to spare, and the next debt waits for a person: %j cents", async (made) => {
+      const { provider, a, answered } = await onSuperseded(made, true);
+      await answered();
+      const spare = made.reduce((sum, cents) => sum + cents, 0);
+      await mayHavePaid(a, spare);
+      const sent = provider.out();
+      clock(75);
+      await run(a);
+      expect(provider.out()).toBe(sent);
     });
 
     it("MUTATION: and nor is the superseded payment's own refund told of them while it is open", async () => {
