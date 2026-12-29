@@ -6,6 +6,7 @@
   fixed for linking a dependant, or approving a child request, with the
   dependant's own email address chosen. An unlink that leaves the dependant with
   their other parent now also waits if that parent is being cancelled, archived
-  or deleted at that moment, so it no longer links the dependant back to them or
-  sends their email there. If the unlink is first, the other officer can be
-  asked to try again. Nothing to do after upgrading.
+  or deleted at that moment, and then works from what was saved: it no longer
+  sends the dependant's email to someone who has just left. If the unlink is
+  first, the other officer can be asked to try again. Nothing to do after
+  upgrading.
