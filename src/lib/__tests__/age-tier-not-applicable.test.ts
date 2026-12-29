@@ -346,7 +346,7 @@ describe("#1440 — server-side NOT_APPLICABLE enforcement on member writes", ()
           },
           familyGroupMember: { createMany: vi.fn() },
           // SCHOOL-role creates seed a NOT_REQUIRED subscription row.
-          memberSubscription: { upsert: vi.fn().mockResolvedValue({}) },
+          memberSubscription: { createMany: vi.fn(), findUniqueOrThrow: vi.fn() },
         }),
       );
 
@@ -373,7 +373,7 @@ describe("#1440 — server-side NOT_APPLICABLE enforcement on member writes", ()
         financialYearEndMonthOverride: 8,
       } as any);
       vi.mocked(prisma.member.findFirst).mockResolvedValue(null);
-      const upsert = vi.fn().mockResolvedValue({});
+      const createSeasonRow = vi.fn();
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) =>
         fn({
           // #5451: the new member's stored role-default type; none here.
@@ -383,7 +383,7 @@ describe("#1440 — server-side NOT_APPLICABLE enforcement on member writes", ()
             createMany: vi.fn().mockResolvedValue({ count: 1 }),
           },
           familyGroupMember: { createMany: vi.fn() },
-          memberSubscription: { upsert },
+          memberSubscription: { createMany: createSeasonRow, findUniqueOrThrow: vi.fn() },
         }),
       );
 
@@ -395,7 +395,7 @@ describe("#1440 — server-side NOT_APPLICABLE enforcement on member writes", ()
       });
 
       expect(res.status).toBe(201);
-      expect(JSON.stringify(upsert.mock.calls[0]?.[0])).toContain('"seasonYear":2025');
+      expect(JSON.stringify(createSeasonRow.mock.calls[0]?.[0])).toContain('"seasonYear":2025');
     });
 
     it("rejects NOT_APPLICABLE with 422 when creating a non-organisation member", async () => {

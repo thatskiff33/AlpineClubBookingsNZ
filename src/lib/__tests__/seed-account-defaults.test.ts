@@ -301,10 +301,10 @@ describe("ensureDefaultSeasonSubscriptionForNewMember", () => {
   // `stored` is the club's own built-in rows; empty means the seeded values.
   function makeDb(stored: Array<{ key: string; subscriptionBehavior: string }> = []) {
     return {
-      memberSubscription: { upsert: vi.fn().mockResolvedValue({}) },
+      memberSubscription: { createMany: vi.fn().mockResolvedValue({ count: 1 }), findUniqueOrThrow: vi.fn().mockResolvedValue({}) },
       membershipType: { findMany: vi.fn().mockResolvedValue(stored) },
     } as unknown as Parameters<typeof ensureDefaultSeasonSubscriptionForNewMember>[0] & {
-      memberSubscription: { upsert: ReturnType<typeof vi.fn> };
+      memberSubscription: { createMany: ReturnType<typeof vi.fn> };
     };
   }
 
@@ -312,10 +312,9 @@ describe("ensureDefaultSeasonSubscriptionForNewMember", () => {
     const db = makeDb();
     await ensureDefaultSeasonSubscriptionForNewMember(db, { id: "m1", role: "ADMIN" }, 2026);
 
-    expect(db.memberSubscription.upsert).toHaveBeenCalledWith({
-      where: { memberId_seasonYear: { memberId: "m1", seasonYear: 2026 } },
-      update: {},
-      create: { memberId: "m1", seasonYear: 2026, status: "NOT_REQUIRED" },
+    expect(db.memberSubscription.createMany).toHaveBeenCalledWith({
+      data: [{ memberId: "m1", seasonYear: 2026, status: "NOT_REQUIRED" }],
+      skipDuplicates: true,
     });
   });
 
@@ -323,14 +322,14 @@ describe("ensureDefaultSeasonSubscriptionForNewMember", () => {
     const db = makeDb();
     await ensureDefaultSeasonSubscriptionForNewMember(db, { id: "m2", role: "LODGE" }, 2026);
 
-    expect(db.memberSubscription.upsert).toHaveBeenCalledTimes(1);
+    expect(db.memberSubscription.createMany).toHaveBeenCalledTimes(1);
   });
 
   it("creates a NOT_REQUIRED subscription for NON_MEMBER and SCHOOL", async () => {
     for (const role of ["NON_MEMBER", "SCHOOL"] as const) {
       const db = makeDb();
       await ensureDefaultSeasonSubscriptionForNewMember(db, { id: role, role }, 2026);
-      expect(db.memberSubscription.upsert).toHaveBeenCalledTimes(1);
+      expect(db.memberSubscription.createMany).toHaveBeenCalledTimes(1);
     }
   });
 
@@ -338,7 +337,7 @@ describe("ensureDefaultSeasonSubscriptionForNewMember", () => {
     const db = makeDb();
     await ensureDefaultSeasonSubscriptionForNewMember(db, { id: "m3", role: "USER" }, 2026);
 
-    expect(db.memberSubscription.upsert).not.toHaveBeenCalled();
+    expect(db.memberSubscription.createMany).not.toHaveBeenCalled();
   });
 
   // #5451: billing reads the club's stored role-default type, so the new
@@ -346,14 +345,13 @@ describe("ensureDefaultSeasonSubscriptionForNewMember", () => {
   it("follows the club's stored role-default type, not the seed value", async () => {
     const owingAdmins = makeDb([{ key: "ADMIN", subscriptionBehavior: "REQUIRED" }]);
     await ensureDefaultSeasonSubscriptionForNewMember(owingAdmins, { id: "m4", role: "ADMIN" }, 2026);
-    expect(owingAdmins.memberSubscription.upsert).not.toHaveBeenCalled();
+    expect(owingAdmins.memberSubscription.createMany).not.toHaveBeenCalled();
 
     const exemptMembers = makeDb([{ key: "FULL", subscriptionBehavior: "NOT_REQUIRED" }]);
     await ensureDefaultSeasonSubscriptionForNewMember(exemptMembers, { id: "m5", role: "USER" }, 2026);
-    expect(exemptMembers.memberSubscription.upsert).toHaveBeenCalledWith({
-      where: { memberId_seasonYear: { memberId: "m5", seasonYear: 2026 } },
-      update: {},
-      create: { memberId: "m5", seasonYear: 2026, status: "NOT_REQUIRED" },
+    expect(exemptMembers.memberSubscription.createMany).toHaveBeenCalledWith({
+      data: [{ memberId: "m5", seasonYear: 2026, status: "NOT_REQUIRED" }],
+      skipDuplicates: true,
     });
   });
 });

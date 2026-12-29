@@ -15,6 +15,7 @@ import {
   type AgeTierSettingData,
 } from "@/lib/age-tier";
 import { DEFAULT_MEMBERSHIP_SUBSCRIPTION_BILLING_SETTINGS } from "@/config/club-settings-defaults";
+import { ensureMemberSeasonSubscription, isPaidOrInvoicedSeasonRow, PAID_OR_INVOICED_SEASON_ROW } from "@/lib/member-season-subscription";
 import { createAuditLog } from "@/lib/audit";
 import { getEffectiveMembershipAnnualFee, getEffectiveSubscriptionCategoryFee, getFamilyBillingMode } from "@/lib/authoritative-fees";
 import { calendarDateOfDateOnlyInstant, clubToday, dateOnlyInstantOf } from "@/lib/club-time";
@@ -303,7 +304,7 @@ export async function buildSubscriptionBillingPreview(input: {
     db.memberSubscription.findMany({
       where: {
         seasonYear: input.seasonYear,
-        OR: [{ status: "PAID" }, { xeroInvoiceId: { not: null } }],
+        ...PAID_OR_INVOICED_SEASON_ROW,
         ...(input.memberIds?.length ? { memberId: { in: input.memberIds } } : {}),
       },
       select: {
@@ -2142,6 +2143,8 @@ export async function reconcileSubscriptionBillingExceptions(input: {
   }, { timeout: SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS });
 }
 
+const previewChangedError = () => new SubscriptionBillingError("Billing preview changed; refresh and confirm the current preview.");
+
 export async function confirmSubscriptionBillingPreview(input: {
   preview: SubscriptionBillingPreview;
   expectedConfirmationToken: string;
@@ -2149,7 +2152,7 @@ export async function confirmSubscriptionBillingPreview(input: {
   confirmedByMemberId?: string;
 }) {
   if (input.preview.confirmationToken !== input.expectedConfirmationToken) {
-    throw new SubscriptionBillingError("Billing preview changed; refresh and confirm the current preview.");
+    throw previewChangedError();
   }
   const chargeIds: string[] = [];
   await prisma.$transaction(async (tx) => {
@@ -2183,7 +2186,7 @@ export async function confirmSubscriptionBillingPreview(input: {
         chargeIds.push(...existing.map((row) => row.chargeId));
         return;
       }
-      throw new SubscriptionBillingError("Billing preview changed; refresh and confirm the current preview.");
+      throw previewChangedError();
     }
     const withholdWarnings = confirmWithholdsInvoicingWarnings(input.source);
     const warnings = preview.exceptions.filter((item) => isInvoicingPreviewWarning(item.code));
@@ -2216,26 +2219,20 @@ export async function confirmSubscriptionBillingPreview(input: {
     for (const entry of confirmedEntries) {
       const subscriptions = [];
       for (const covered of entry.coveredMembers) {
-        const subscription = await tx.memberSubscription.upsert({
-          where: { memberId_seasonYear: { memberId: covered.id, seasonYear: entry.seasonYear } },
-          update: {},
-          create: {
-            memberId: covered.id,
-            seasonYear: entry.seasonYear,
-            status: entry.billingBasis === "NO_INVOICE" ? "NOT_REQUIRED" : "NOT_INVOICED",
-          },
-          // #2147: voidGeneration discriminates a post-void re-bill's idempotency
-          // key from the original (released) charge's.
-          select: { id: true, memberId: true, voidGeneration: true },
+        const subscription = await ensureMemberSeasonSubscription(tx, {
+          memberId: covered.id,
+          seasonYear: entry.seasonYear,
+          status: entry.billingBasis === "NO_INVOICE" ? "NOT_REQUIRED" : "NOT_INVOICED",
         });
         // #2147: only an ACTIVE coverage claim means "already billed". A released
         // claim (its invoice was voided) must NOT suppress the re-bill.
         const coveredAlready = await tx.membershipSubscriptionChargeCoverage.findFirst({
           where: { subscriptionId: subscription.id, releasedAt: null }, select: { id: true },
         });
-        if (!coveredAlready) {
-          subscriptions.push({ ...subscription, memberName: covered.name });
-        }
+        if (coveredAlready) continue;
+        // ALP-1263: paid or invoiced since the preview above read it, by a writer without the season key.
+        if (isPaidOrInvoicedSeasonRow(subscription)) throw previewChangedError();
+        subscriptions.push({ ...subscription, memberName: covered.name });
       }
       if (subscriptions.length === 0) continue;
       // #2147: fold each covered subscription's voidGeneration into the charge
@@ -2359,24 +2356,11 @@ export async function confirmSubscriptionBillingPreview(input: {
     // season row (decision Q4) so their booking status stays consistent with
     // billing even if the stored tier is promoted mid-season. Uses the fresh
     // in-transaction preview, so members that became PAID/covered since the
-    // admin previewed are already excluded. upsert with an empty update NEVER
-    // overwrites an existing row (PAID/history stays intact — history-intact
-    // invariant), so re-runs are no-ops. No charge and no Xero op are created.
+    // admin previewed are already excluded. An existing row is NEVER overwritten
+    // (PAID/history stays intact — history-intact invariant), so re-runs are
+    // no-ops. No charge and no Xero op are created.
     for (const exemptMemberId of preview.exemptMemberIds) {
-      await tx.memberSubscription.upsert({
-        where: {
-          memberId_seasonYear: {
-            memberId: exemptMemberId,
-            seasonYear: preview.seasonYear,
-          },
-        },
-        update: {},
-        create: {
-          memberId: exemptMemberId,
-          seasonYear: preview.seasonYear,
-          status: "NOT_REQUIRED",
-        },
-      });
+      await ensureMemberSeasonSubscription(tx, { memberId: exemptMemberId, seasonYear: preview.seasonYear, status: "NOT_REQUIRED" });
     }
     if (input.confirmedByMemberId) {
       await createAuditLog({
