@@ -291,7 +291,7 @@ const previewed = () =>
       expect(await cancelledEvent()).toMatchObject({ refundMethod: "manual", settledAmountCents: preview.creditRefundAmountCents });
     });
 
-    it.each(["card", "credit"] as const)("MUTATION: a card payment, %s asked for: the $60 the preview shows is the refund the cancel plans and makes, and no credit is offered", async (method) => {
+    it.each(["card", "credit"] as const)("MUTATION: a card payment, %s asked for: the amount the preview shows is the refund the cancel plans and makes, and no credit is offered", async (method) => {
       const sent: number[] = [];
       stripeRaceHooks.refund = async (args) => {
         sent.push(args.amountCents);
