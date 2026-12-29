@@ -15,7 +15,6 @@
 import type { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 import { ENVIRONMENT_ROLE_ENV_VAR } from "@/lib/environment-role-declaration";
-import { primaryInvoiceStripePaymentReference } from "@/lib/xero-primary-invoice-fee-gap";
 import { invoiceUsedElsewhereMessage } from "@/lib/xero-resolve-invoice-copy";
 import { GROUP_INVOICE_RESOLVE_REFUSAL } from "@/lib/xero-unanswered-exit";
 import { unansweredCreatesHarness } from "./support/unanswered-creates-harness";
@@ -418,6 +417,8 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
     it("refunded in full, the card payment itself on the invoice needs no cash review", async () => {
       const unanswered = await cardBookingUnanswered(10_000);
       const payment = await h.prisma.payment.update({ where: { id: h.PAYMENT }, data: { status: "REFUNDED", refundedAmountCents: 10_000 } });
+      // Imported here, not at the top: it loads the Prisma client, which must not happen before the harness sets DATABASE_URL.
+      const { primaryInvoiceStripePaymentReference } = await import("@/lib/xero-primary-invoice-fee-gap");
       h.fake.payInvoice("card", h.fake.snapshot().invoices[0]!.invoiceID, 10_000, primaryInvoiceStripePaymentReference(payment.stripePaymentIntentId));
       await h.resolve(unanswered.id, await h.invoiceNumber());
       await h.runWorkers();
