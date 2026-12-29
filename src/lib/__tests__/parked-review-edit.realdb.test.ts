@@ -22,6 +22,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import type { BatchModifyInput } from "@/lib/booking-modify";
 import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
+import { NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE } from "@/lib/over-capacity-confirmation";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -84,6 +85,10 @@ let switchRoute: typeof import("@/app/api/payments/switch-to-internet-banking/ro
 let chargeRoute: typeof import("@/app/api/payments/charge-saved-method/route");
 let confirmRoute: typeof import("@/app/api/admin/bookings/[id]/confirm-pending-guests/route");
 let guestsRoute: typeof import("@/app/api/bookings/[id]/guests/route");
+let removeRoute: typeof import("@/app/api/bookings/[id]/guests/[guestId]/route");
+let confirmPaymentRoute: typeof import("@/app/api/bookings/[id]/confirm-payment/route");
+let lateJoiner: typeof import("@/lib/group-late-joiner");
+let consent: typeof import("@/lib/member-guest-consent-service");
 let reviewRoute: typeof import("@/app/api/admin/bookings/[id]/review/route");
 let queueRoute: typeof import("@/app/api/admin/booking-reviews/route");
 let role: SuiteEnvironmentRoleDeclaration | undefined;
@@ -211,6 +216,26 @@ async function seed([checkIn, checkOut]: Stay, { status: at = "PENDING", party =
 }
 type Seeded = Awaited<ReturnType<typeof seed>>;
 
+/** Its only adult becomes a member from another family who has not agreed to come yet. */
+async function adultStillToAgree(booking: Seeded): Promise<{ guestId: string; memberId: string }> {
+  const invited = await prisma.member.create({ data: {
+    email: `${PREFIX}${randomUUID()}@example.invalid`, passwordHash: "not-a-password", firstName: "Invited", lastName: "Adult", ageTier: "ADULT", role: Role.USER, canLogin: true,
+  } });
+  await prisma.memberAccessRole.create({ data: { memberId: invited.id, role: "USER" } });
+  const guest = booking.guests.find((row) => row.ageTier === "ADULT")!;
+  await prisma.bookingGuest.update({ where: { id: guest.id }, data: {
+    memberId: invited.id, isMember: true, firstName: "Invited", lastName: "Adult",
+    consentStatus: "PENDING", consentRequestedAt: day("2026-06-30"), consentExpiresAt: day("2026-08-01"),
+  } });
+  return { guestId: guest.id, memberId: invited.id };
+}
+/** Account credit already applied to the booking. */
+const applyCredit = (booking: Seeded, cents: number) =>
+  prisma.memberCredit.createMany({ data: [
+    { memberId: booking.ownerId, amountCents: cents, type: "ADMIN_ADJUSTMENT", description: "Credit for the proof" },
+    { memberId: booking.ownerId, amountCents: -cents, type: "BOOKING_APPLIED", description: "Applied for the proof", appliedToBookingId: booking.id },
+  ] });
+
 const asOwner = (booking: Seeded) => { raceSession.current = { user: { id: booking.ownerId, role: "USER", accessRoles: [{ role: "USER" }], canLogin: true } }; };
 const asOfficer = () => { raceSession.current = { user: { id: OFFICER, role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } }; };
 
@@ -239,6 +264,18 @@ async function payByLink(booking: Seeded) {
   await prisma.paymentLink.create({ data: { bookingId: booking.id, tokenHash, expiresAt: day("2027-01-01") } });
   return answer(await linkRoute.POST(send("POST", {}), { params: Promise.resolve({ token }) }));
 }
+const CHILD = { firstName: "Little", lastName: "Late", ageTier: "CHILD" as const, isMember: false };
+/** The guest-add door, as whoever is signed in. */
+const addChild = async (booking: Seeded) => answer(await guestsRoute.POST(send("POST", { guests: [CHILD] }), params(booking)));
+/** The guest-removal door, as whoever is signed in. */
+const takeOffAdult = async (booking: Seeded) => {
+  const guestId = booking.guests.find((guest) => guest.ageTier === "ADULT")!.id;
+  return answer(await removeRoute.DELETE(send("DELETE", {}), { params: Promise.resolve({ id: booking.id, guestId }) }));
+};
+const confirmPayment = async (booking: Seeded, paymentIntentId: string) => {
+  asOwner(booking);
+  return answer(await confirmPaymentRoute.POST(send("POST", { paymentIntentId }), params(booking)));
+};
 async function decide(booking: Seeded, decision: "APPROVED" | "REJECTED", notifyMember = false) {
   asOfficer();
   return answer(await reviewRoute.PATCH(send("PATCH", { status: decision, adminNotes: "Looked at it.", notifyMember }), params(booking)));
@@ -330,6 +367,10 @@ async function pendingApprovals(): Promise<string[]> {
     chargeRoute = await import("@/app/api/payments/charge-saved-method/route");
     confirmRoute = await import("@/app/api/admin/bookings/[id]/confirm-pending-guests/route");
     guestsRoute = await import("@/app/api/bookings/[id]/guests/route");
+    removeRoute = await import("@/app/api/bookings/[id]/guests/[guestId]/route");
+    confirmPaymentRoute = await import("@/app/api/bookings/[id]/confirm-payment/route");
+    lateJoiner = await import("@/lib/group-late-joiner");
+    consent = await import("@/lib/member-guest-consent-service");
     reviewRoute = await import("@/app/api/admin/bookings/[id]/review/route");
     queueRoute = await import("@/app/api/admin/booking-reviews/route");
     await clean();
@@ -410,10 +451,7 @@ async function pendingApprovals(): Promise<string[]> {
 
     it("neither spends nor returns credit that covers the new price", async () => {
       const booking = await seed(SEPTEMBER);
-      await prisma.memberCredit.createMany({ data: [
-        { memberId: booking.ownerId, amountCents: 30_000, type: "ADMIN_ADJUSTMENT", description: "Credit for the proof" },
-        { memberId: booking.ownerId, amountCents: -20_000, type: "BOOKING_APPLIED", description: "Applied for the proof", appliedToBookingId: booking.id },
-      ] });
+      await applyCredit(booking, 20_000);
       const before = await credits(booking);
       await removeAdult(booking);
       await expectParked(booking);
@@ -501,24 +539,73 @@ async function pendingApprovals(): Promise<string[]> {
       return Promise.all([ahead!, behind!]);
     }
 
-    it("is recorded when the park commits first and the payment settles behind it", async () => {
+    /** The card is asked for the price less any credit applied. */
+    const CREDIT: ReadonlyArray<readonly [name: string, creditCents: number]> = [["no credit applied", 0], ["$50 of credit applied", 5_000]];
+
+    it.each(CREDIT)("is recorded when the park commits first and the payment settles behind it, %s", async (_name, creditCents) => {
       const booking = await awaitingPayment();
+      if (creditCents > 0) await applyCredit(booking, creditCents);
+      const before = await credits(booking);
       const intent = await mintAndCapture(booking);
       capture(intent);
       const [edited] = await inOrder(() => correctName(booking), () => deliverSucceeded(intent));
       expect(edited.booking.status).toBe("AWAITING_REVIEW");
-      await expectPaidUnderReview(booking, PARTY_CENTS);
-      expect(await sideEffects(booking)).toMatchObject({ captures: [PARTY_CENTS], refunds: 0 });
+      await drainRecovery(booking);
+      await expectPaidUnderReview(booking, PARTY_CENTS - creditCents);
+      expect(await sideEffects(booking)).toMatchObject({ captures: [PARTY_CENTS - creditCents], refunds: 0 });
+      expect(await credits(booking)).toEqual(before);
     });
 
-    it("keeps the booking paid when it settles first and the edit lands behind it", async () => {
+    it.each(CREDIT)("keeps the booking paid when it settles first and the edit lands behind it, %s", async (_name, creditCents) => {
       const booking = await awaitingPayment();
+      if (creditCents > 0) await applyCredit(booking, creditCents);
+      const before = await credits(booking);
       const intent = await mintAndCapture(booking);
       capture(intent);
       const [, edited] = await inOrder(() => deliverSucceeded(intent), () => correctName(booking));
       expect(edited.booking.status).toBe("PAID");
+      await drainRecovery(booking);
+      await expectPaidUnderReview(booking, PARTY_CENTS - creditCents);
+      expect(await sideEffects(booking)).toMatchObject({ captures: [PARTY_CENTS - creditCents], refunds: 0 });
+      expect(await credits(booking)).toEqual(before);
+    });
+
+    it("keeps an open card page that already asks for the price less the credit", async () => {
+      const booking = await awaitingPayment();
+      await applyCredit(booking, 5_000);
+      const before = await credits(booking);
+      const intent = await mintAndCapture(booking);
+      expect(stripe.intents.get(intent)!.amount).toBe(PARTY_CENTS - 5_000);
+      await correctName(booking);
+      await drainRecovery(booking);
+      expect(stripe.intents.get(intent)!.status).toBe("requires_payment_method");
+      await expectParked(booking);
+      expect(await credits(booking)).toEqual(before);
+    });
+
+    it("is recorded by the member's own page while the booking is parked, and only once", async () => {
+      const booking = await awaitingPayment();
+      const intent = await mintAndCapture(booking);
+      await correctName(booking);
+      expect((await confirmPayment(booking, intent)).http).toBe(400);
+      await expectParked(booking);
+      capture(intent);
+      expect(await confirmPayment(booking, intent)).toMatchObject({ http: 200, body: { success: true } });
       await expectPaidUnderReview(booking, PARTY_CENTS);
-      expect(await sideEffects(booking)).toMatchObject({ captures: [PARTY_CENTS], refunds: 0 });
+      const settled = await sideEffects(booking);
+      expect(settled).toMatchObject({ captures: [PARTY_CENTS], refunds: 0 });
+      await deliverSucceeded(intent);
+      expect(await sideEffects(booking)).toEqual(settled);
+    });
+
+    it("is not recorded by the member's own page once an officer has declined", async () => {
+      const booking = await awaitingPayment();
+      const intent = await mintAndCapture(booking);
+      await correctName(booking);
+      await prisma.booking.update({ where: { id: booking.id }, data: { adminReviewStatus: "REJECTED" } });
+      capture(intent);
+      expect((await confirmPayment(booking, intent)).http).toBe(400);
+      expect(await read(booking)).toMatchObject({ status: "AWAITING_REVIEW", adminReviewStatus: "REJECTED" });
     });
   });
 
@@ -581,6 +668,24 @@ async function pendingApprovals(): Promise<string[]> {
       expect(settleable).not.toContain(waiting.id);
     });
 
+    it("is not emailed to pay when a paid group leaves it behind, and is asked once an officer approves", async () => {
+      const organiser = await seed(SEPTEMBER, { status: "PAID", party: ["ADULT"] });
+      const joined = { organiserSettled: true, parentBookingId: organiser.id };
+      const waiting = await unreviewed(SEPTEMBER, { party: ["YOUTH"], data: joined });
+      const approved = await unreviewed(SEPTEMBER, { party: ["YOUTH"], data: { ...joined, adminReviewStatus: "APPROVED" } });
+      const switched = await prisma.$transaction((tx) =>
+        lateJoiner.releaseUnpaidJoinersToMemberPaysInTx(tx, { groupBookingId: `${PREFIX}group`, organiserBookingId: organiser.id }, day("2026-07-01")));
+      expect(switched).toEqual({ switchedCount: 2, emailToPay: [approved.id], startedStay: [] });
+      expect(await read(waiting)).toMatchObject({ status: "PAYMENT_PENDING", organiserSettled: false });
+      expect(await pay(waiting)).toMatchObject(REFUSED);
+
+      expect(await decide(waiting, "APPROVED", true)).toMatchObject({ http: 200, body: { approvalEmail: "sent" } });
+      const [approval] = sendMail.mock.calls.map(([mail]) => mail.html as string);
+      expect(approval).toMatch(/pay/i);
+      expect(approval).toContain(`/bookings/${waiting.id}`);
+      expect(await pay(waiting)).toMatchObject({ http: 200, body: { chargedAmountCents: GUEST_CENTS } });
+    });
+
     it("still records a payment the member had already made", async () => {
       const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING", party: ["YOUTH", "YOUTH"] });
       const intent = await mintAndCapture(booking);
@@ -592,6 +697,113 @@ async function pendingApprovals(): Promise<string[]> {
       capture(intent);
       expect(await pay(booking)).toMatchObject({ http: 200, body: { alreadyPaid: true } });
       await expectPaidUnderReview(booking, PARTY_CENTS);
+    });
+  });
+
+  describe("adding a child while the only adult has still to agree", () => {
+    const invitedParty = async (data: Seed["data"] = {}) => {
+      const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING", data });
+      await adultStillToAgree(booking);
+      return booking;
+    };
+
+    it("is refused at the guest-add door, and goes through Edit Booking to an officer and then to payment", async () => {
+      const booking = await invitedParty();
+      const before = await read(booking);
+      asOwner(booking);
+      const refused = await addChild(booking);
+      expect(refused.http).toBe(400);
+      expect(refused.body.error).toMatch(/Open Edit Booking/);
+      expect(await read(booking)).toEqual(before);
+      expect(await prisma.bookingGuest.count({ where: { bookingId: booking.id } })).toBe(2);
+
+      await edit(booking, { addGuests: [CHILD] });
+      await expectParked(booking);
+      expect(await pendingApprovals()).toContain(booking.id);
+      expect((await decide(booking, "APPROVED")).http).toBe(200);
+      expect((await pay(booking)).http).toBe(200);
+    });
+
+    it("is recorded approved when an officer adds the child, so the member can pay", async () => {
+      const booking = await invitedParty();
+      asOfficer();
+      const added = await addChild(booking);
+      expect(added.http, JSON.stringify(added.body)).toBe(200);
+      expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING", requiresAdminReview: true, adminReviewStatus: "APPROVED", adminReviewedById: OFFICER });
+      expect((await pay(booking)).http).toBe(200);
+    });
+
+    it("is repaired by an officer's own edit when an older add left no decision to make", async () => {
+      const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING", party: ["YOUTH", "YOUTH"], data: { requiresAdminReview: true } });
+      expect((await pay(booking)).http).toBe(409);
+      expect(await pendingApprovals()).not.toContain(booking.id);
+      await batches.modifyBookingBatch({
+        bookingId: booking.id, actor: { id: OFFICER, role: Role.ADMIN }, ipAddress: "127.0.0.1",
+        input: { guestUpdates: [{ guestId: booking.guests[0]!.id, firstName: "Yung", lastName: "Guest0" }] },
+        todayAtClub: clubTime.requireCalendarDate("2026-07-01"), format: CLUB_FORMAT_TEST,
+      });
+      expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED" });
+      expect((await pay(booking)).http).toBe(200);
+    });
+  });
+
+  describe("taking the only adult off a booking that holds no beds", () => {
+    const NO_ROOM = { http: 400, body: { error: NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE } };
+    /** Other people's paid bookings take this many of the lodge's four beds. */
+    const taken = (beds: number, stay = SEPTEMBER) => seed(stay, { status: "PAID", party: Array.from({ length: beds }, () => "ADULT" as const) });
+
+    it.each(HOLDS)("%s: refused when the lodge is full, with nothing changed", async (_name, hold, stay) => {
+      await setHold(hold);
+      const booking = await seed(stay);
+      expect(await holdsBeds(booking)).toBe(false);
+      await taken(4, stay);
+      const before = await read(booking);
+      asOwner(booking);
+      expect(await takeOffAdult(booking)).toMatchObject(NO_ROOM);
+      expect(await read(booking)).toEqual(before);
+      expect(await prisma.bookingGuest.count({ where: { bookingId: booking.id } })).toBe(2);
+    });
+
+    it("parks it when the lodge has room for whoever is left", async () => {
+      const booking = await seed(SEPTEMBER);
+      await taken(3);
+      asOwner(booking);
+      const removed = await takeOffAdult(booking);
+      expect(removed.http, JSON.stringify(removed.body)).toBe(200);
+      await expectParked(booking);
+    });
+
+    it.each([
+      ["held by an officer", { adminCapacityHoldAt: day("2026-06-30") }],
+      ["let in over capacity", { capacityOverriddenAt: day("2026-06-30") }],
+    ])("never refuses one %s", async (_name, data) => {
+      const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING", data });
+      await taken(4);
+      asOwner(booking);
+      expect((await takeOffAdult(booking)).http).toBe(200);
+      await expectParked(booking);
+    });
+
+    it("never refuses an officer, whose removal parks nothing", async () => {
+      const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING" });
+      await taken(4);
+      asOfficer();
+      expect((await takeOffAdult(booking)).http).toBe(200);
+      expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED" });
+      expect(await holdsBeds(booking)).toBe(false);
+    });
+
+    it("hands an invited adult's decline to an officer, who can then take them off", async () => {
+      const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING" });
+      const invited = await adultStillToAgree(booking);
+      await taken(4);
+      expect(await consent.respondToMemberGuestConsent({
+        bookingId: booking.id, guestId: invited.guestId, actorMemberId: invited.memberId, action: "DECLINE", format: CLUB_FORMAT_TEST,
+      })).toMatchObject({ outcome: "BLOCKED", status: "DECLINED", message: NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE });
+      expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING", requiresAdminReview: false });
+      asOfficer();
+      expect((await takeOffAdult(booking)).http).toBe(200);
+      expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED" });
     });
   });
 
