@@ -18,6 +18,7 @@ type SettledEmail = Partial<Pick<EmailInheritanceSubject, "inheritEmailFromId" |
  * `reconcileEmailInheritanceForMemberChange` for one member whose own row
  * the caller is about to write, with their settled email in that SAME write
  * (ALP-1306). `write` sends the one UPDATE: `data`, then the columns it is given.
+ * It must send the SAME `data` object: the email is settled for a row holding it.
  *
  * Settling it in a second UPDATE makes PostgreSQL check every foreign key on the
  * row again. That needs the billing family's row and the first parent's, which a

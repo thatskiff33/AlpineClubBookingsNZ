@@ -3040,6 +3040,8 @@ Counterpart analysis — no cycles are possible:
     name, their removal can be refused, as for an unlink.
   - Still open (ALP-1315), where PostgreSQL can end one side: an edit of a
     member's record that moves whose email they get still writes their row twice.
+    By reading only, a family's login-holder transfer can too, for a member of
+    the family who has a parent.
   - Also open (ALP-1308), by reading only: an approved child request for a dependant
     already linked to the requester takes the pair's
     `MemberParentPartnerExclusion` row and then the dependant's `Member` row. An
