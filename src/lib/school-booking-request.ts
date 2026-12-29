@@ -45,7 +45,7 @@ import {
   type SchoolChildCounts,
 } from "@/lib/admin-bookings-schemas/requests";
 import { isEffectiveModuleEnabled } from "@/lib/admin-modules";
-import { readApprovalHoldOverlaps } from "@/lib/approval-hold-overlaps";
+import { approvalHoldOverlapsAudit, readApprovalHoldOverlaps } from "@/lib/approval-hold-overlaps";
 import { readApprovalPaymentModules } from "@/lib/approval-payment-modules";
 import type { ManualInvoiceReason } from "@/lib/manual-invoice-reason";
 import {
@@ -1960,8 +1960,7 @@ export async function approveSchoolBookingRequest(input: {
           source: "school_request_approval",
           setByMemberId: input.adminMemberId,
           // Overlapping bookings the officer must resolve (issue #119).
-          overlappingConflictCount: exclusiveHoldConflicts?.length ?? 0,
-          overlappingConflictBookingIds: exclusiveHoldConflicts?.map((c) => c.id) ?? [],
+          ...approvalHoldOverlapsAudit(exclusiveHoldConflicts),
         },
       });
     }
@@ -2913,8 +2912,7 @@ export async function approveMemberWholeLodgeRequest(input: {
         requestId: request.id,
         source: "member_request_approval",
         setByMemberId: input.adminMemberId,
-        overlappingConflictCount: exclusiveHoldConflicts?.length ?? 0,
-        overlappingConflictBookingIds: exclusiveHoldConflicts?.map((c) => c.id) ?? [],
+        ...approvalHoldOverlapsAudit(exclusiveHoldConflicts),
       },
     });
 

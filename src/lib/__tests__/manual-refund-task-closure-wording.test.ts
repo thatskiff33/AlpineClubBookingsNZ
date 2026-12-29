@@ -243,3 +243,34 @@ describe("#3213 fix round: the durable summary names the money's direction", () 
     }
   });
 });
+
+describe("ALP-1208: a re-confirmed bank refund's closure names the credit note it settled on", () => {
+  const note = { creditNoteId: "cn-1", creditNoteNumber: "CN-0456", amountCents: 12_000, status: "AUTHORISED", total: 120, updatedDateUTC: null };
+  const by = { actorId: "admin-1", reason: "Retired by mistake", bookingId: "booking-1", organisationName: "Example Club", tenantId: ["tenant", "club"].join("-") };
+  const named = { handMadeCreditNoteId: "cn-1", handMadeCreditNoteNumber: "CN-0456" };
+
+  it.each([
+    ["recorded-in-xero", { answer: "recorded-in-xero", note }, named],
+    // MUTATION: name the note for "recorded-in-xero" only and this case fails.
+    ["retirement-undone", { answer: "retirement-undone", note, by }, named],
+    ["fresh-note, which has no note yet", { answer: "fresh-note" }, {}],
+  ])("%s", async (_answer, bankRefundVoidAnswer, expected) => {
+    await recordManualRefundTaskClosureAudit({
+      task: {
+        id: "task-1", bookingId: "booking-1", paymentId: "pay-1", amountCents: 12_000, raisedAmountCents: 12_000,
+        kind: "CANCELLED_BOOKING_HAND_BACK" as never, partPaymentReviewPaymentId: null, occurrenceKey: null, booking: { memberId: "member-1" },
+      },
+      resolution: "completed",
+      actingMemberId: "admin-1",
+      note: "Checked in Xero.",
+      settlement: { amountCents: 12_000, amended: false },
+      settlementRoute: { kind: "local-allocation" } as never,
+      settlementDirection: null as never,
+      bankRefundVoidAnswer: bankRefundVoidAnswer as never,
+      store: {} as never,
+    });
+    const [entry] = mocks.createAuditLog.mock.calls[0] as [{ metadata: Record<string, unknown> }];
+    expect(entry.metadata.bankRefundVoidAnswer).toBe(bankRefundVoidAnswer.answer);
+    expect(Object.fromEntries(Object.entries(entry.metadata).filter(([key]) => key.startsWith("handMade")))).toEqual(expected);
+  });
+});
