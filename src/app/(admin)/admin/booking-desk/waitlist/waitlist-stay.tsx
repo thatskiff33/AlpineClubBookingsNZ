@@ -3,6 +3,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import type { ClubFormat } from "@/lib/club-format";
 import type { ClubDateFormat } from "@/lib/club-time";
 import { formatCents } from "@/lib/utils";
+import { departedGuestsNote } from "@/lib/waitlist-nights-passed-wording";
 import { describeNightsLeft, priceIncludesPastNights, type WaitlistStayFields } from "./waiting-wording";
 
 /** The stay an entry is waiting for, with the nights left once a night has passed. */
@@ -35,8 +36,9 @@ export function WaitlistPrice({ entry, format }: { entry: WaitlistStayFields & {
   );
 }
 
-/** What a hand confirm says of the guests it took off (`departedGuestsNote`). */
-export function DepartedGuestsCard({ note }: { note: string | null | undefined }) {
+/** What a hand confirm says of the guests it took off. */
+export function DepartedGuestsCard({ count }: { count: number }) {
+  const note = departedGuestsNote(count);
   if (!note) return null;
   return (
     <Card className="border-warning/20 bg-warning-muted">

@@ -206,6 +206,10 @@ describe("INV-PAY-143: whole-lodge unpaid readers load the shared include and po
     expect(read("src/lib/waitlist-accepted-price.ts")).toMatch(
       new RegExp(`WAITLIST_APPROVAL_INCLUDE = \\{\\s*\\.\\.\\.${SHARED_INCLUDE},\\s*promoRedemptions: `),
     );
+    // What it widens it still takes from the shared include.
+    for (const part of ["promoRedemptions.include", "guests.include.nights", "guests.include.nights.select"]) {
+      expect(read("src/lib/waitlist-accepted-price.ts")).toContain(`...${SHARED_INCLUDE}.${part},`);
+    }
     expect(read(WAITLIST_APPROVAL)).toMatch(
       new RegExp(`\\n {2}if \\(lifecycle\\.zeroDollarAutoPaid\\) \\{\\n(?: {4}.*\\n)*? {4}await ${CONFIRMATION_POSTER}\\(`),
     );

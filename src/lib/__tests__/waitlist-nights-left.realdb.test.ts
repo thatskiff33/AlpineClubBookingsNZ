@@ -968,23 +968,25 @@ async function clean() {
     });
 
     /**
-     * Sam staying beside others for three nights, on a code that took `off` cents a
-     * night to each guest it reached.
+     * Sam staying beside others for three nights, at one price or one for each night,
+     * on a code that took `off` cents a night from each guest it reached.
      */
-    async function stayWith(party: Array<{ memberId?: string; cents: number; off?: number }>, promo: object) {
+    async function stayWith(party: Array<{ memberId?: string; cents: number | number[]; off?: number | number[] }>, promo: object) {
+      const each = (cents: number | number[] = 0) => (Array.isArray(cents) ? cents : [cents, cents, cents]);
+      const sum = (cents: number[]) => cents.reduce((total, one) => total + one, 0);
       await park();
       await booking(PAT, { status: "PAID", lodgeId: LODGE_B });
       await prisma.bookingGuest.deleteMany({ where: { bookingId: SAM } });
-      const total = 3 * party.reduce((sum, { cents }) => sum + cents, 0);
-      const off = 3 * party.reduce((sum, guest) => sum + (guest.off ?? 0), 0);
+      const total = sum(party.flatMap(({ cents }) => each(cents)));
+      const off = sum(party.flatMap((guest) => each(guest.off)));
       const guests = [];
       for (const { memberId, cents } of party) {
         const row = guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" });
         guests.push(await prisma.bookingGuest.create({
           include: { nights: true },
           data: {
-            ...row, bookingId: SAM, memberId, priceCents: 3 * cents,
-            nights: { create: row.nights.create.map((night) => ({ ...night, priceCents: cents })) },
+            ...row, bookingId: SAM, memberId, priceCents: sum(each(cents)),
+            nights: { create: row.nights.create.map((night, index) => ({ ...night, priceCents: each(cents)[index]! })) },
           },
         }));
       }
@@ -997,8 +999,8 @@ async function clean() {
       return {
         /** Each guest's rows, in the name of whoever benefited. */
         spent: (beneficiary: (memberId: string | null) => string) => prisma.bookingGuestNightAdjustment.createMany({
-          data: guests.flatMap((guest, index) => (party[index]!.off === undefined ? [] : guest.nights.map((night) => ({
-            kind: "PROMO" as const, amountCents: -party[index]!.off!, bookingGuestNightId: night.id, bookingId: SAM,
+          data: guests.flatMap((guest, index) => (party[index]!.off === undefined ? [] : guest.nights.map((night, at) => ({
+            kind: "PROMO" as const, amountCents: -each(party[index]!.off)[at]!, bookingGuestNightId: night.id, bookingId: SAM,
             promoRedemptionId, promoCodeId, beneficiaryMemberId: beneficiary(guest.memberId),
           })))),
         }),
@@ -1072,6 +1074,33 @@ async function clean() {
       await assignTo(`${PAT}m`);
       at(SECOND_MORNING);
       expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 5000 } });
+    });
+
+    it("moves a code for one guest to whoever is dearest now, and the next code to the other", async () => {
+      const { spent } = await stayWith([
+        { memberId: `${SAM}m`, cents: 5000 }, { cents: [10000, 4000, 4000], off: [10000, 4000, 4000] },
+      ], { maxGuestsPerBooking: 1 });
+      await spent(() => `${SAM}m`);
+      // The second code, open to anyone, took half of what the first had left.
+      const { id: promoCodeId } = await prisma.promoCode.create({ data: { id: `${PREFIX}promo2`, code: "ALP1269B", type: "PERCENTAGE", percentOff: 50 } });
+      const { id: promoRedemptionId } = await prisma.promoRedemption.create({ data: {
+        promoCodeId, bookingId: SAM, memberId: `${SAM}m`, applicationOrder: 1, eligibleGuestCount: 1, discountCents: 7500, priceAdjustmentCents: -7500,
+      } });
+      await prisma.promoRedemptionAllocation.updateMany({ where: { promoRedemptionId }, data: { priceAdjustmentCents: -7500 } });
+      const nights = await prisma.bookingGuestNight.findMany({ where: { bookingGuest: { bookingId: SAM, memberId: `${SAM}m` } } });
+      await prisma.bookingGuestNightAdjustment.createMany({ data: nights.map((night) => ({
+        kind: "PROMO" as const, amountCents: -2500, bookingGuestNightId: night.id, bookingId: SAM, promoRedemptionId, promoCodeId, beneficiaryMemberId: `${SAM}m`,
+      })) });
+      await prisma.booking.update({ where: { id: SAM }, data: { discountCents: 25500, promoAdjustmentCents: -25500, finalPriceCents: 7500 } });
+      at(SECOND_MORNING);
+      expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 4000 } });
+    });
+
+    it("keeps a code for one guest with the booker it was given to, not a dearer friend, once it is open", async () => {
+      const { spent } = await stayWith([{ memberId: `${SAM}m`, cents: 5000, off: 5000 }, { cents: 8000 }], { maxGuestsPerBooking: 1 });
+      await spent(() => `${SAM}m`);
+      at(SECOND_MORNING);
+      expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 16000 } });
     });
 
     const twoFreeNights = () => givePromo(SAM, { type: "FREE_NIGHTS", percentOff: null, freeNightsPerIndividual: 2 }, -10000);

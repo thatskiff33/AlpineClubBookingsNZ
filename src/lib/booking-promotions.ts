@@ -128,9 +128,9 @@ export function promotionApplicationOrder<A extends { promoCode: { internal?: bo
   ];
 }
 
-type GuestClaim = { wholeGuestBy: string | null; nights: Map<string, string> };
+export type GuestClaim = { wholeGuestBy: string | null; nights: Map<string, string> };
 
-function nightKey(stayDate: Date): string {
+export function nightKey(stayDate: Date): string {
   return calendarDateOfDateOnlyInstant(stayDate);
 }
 
@@ -141,7 +141,7 @@ function nightKey(stayDate: Date): string {
  * guest nobody has claimed from is passed as the caller's own object, which is
  * what keeps the first code's arguments byte-identical.
  */
-function promotionView(
+export function promotionView(
   guests: readonly PromotionGuest[],
   claims: ReadonlyMap<number, GuestClaim> | null,
 ): { view: PromotionGuest[]; toOriginal: number[] } {
