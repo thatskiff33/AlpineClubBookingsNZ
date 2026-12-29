@@ -135,6 +135,7 @@ export async function restartWaitlistOfferWindow({
     if (!offer) return { kind: "moved-on", why: "the booking is gone" };
     const movedOn = waitlistOfferMovedOn(offer, offeredAt); // the one rule (round 5, F3)
     if (movedOn !== null) return { kind: "moved-on", why: movedOn };
+    // The joined row of `waitlistOfferLodgeId(offer)`, read for its `active`.
     if (!(offer.waitlistOfferedLodge ?? offer.lodge).active) {
       if (!(await revertOfferToWaitlisted(tx, offer))) {
         throw new Error("The waitlist offer changed while it was being put back on the waitlist");
