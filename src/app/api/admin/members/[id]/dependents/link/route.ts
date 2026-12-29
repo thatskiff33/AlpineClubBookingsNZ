@@ -261,9 +261,7 @@ export async function POST(
       const linkType = target.parentMemberId ? "SECONDARY" : "PRIMARY";
       // Plain columns, so that one UPDATE goes out: the unlink route says why (ALP-1267).
       const updateData: Prisma.MemberUncheckedUpdateInput =
-        linkType === "PRIMARY"
-          ? { parentMemberId: parent.id }
-          : { secondaryParentId: parent.id };
+        linkType === "PRIMARY" ? { parentMemberId: parent.id } : { secondaryParentId: parent.id };
 
       const explicitInheritEmailFromId =
         Object.prototype.hasOwnProperty.call(data, "inheritEmailFromId")
