@@ -49,6 +49,7 @@ const mocks = vi.hoisted(() => ({
   manualRefundTaskFindFirst: vi.fn(),
   xeroObjectLinkFindFirst: vi.fn(),
   xeroSyncOperationFindFirst: vi.fn(),
+  xeroSyncOperationFindMany: vi.fn(),
   lodgeFindFirst: vi.fn(),
   acquireLodgeCapacityLock: vi.fn(),
   checkCapacityForGuestRanges: vi.fn(),
@@ -179,6 +180,7 @@ vi.mock("@/lib/adult-member-hosting-coverage-drain", () => ({
 vi.mock("@/lib/financial-year-server", () => ({}));
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
+import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import {
   MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND,
   MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON,
@@ -253,6 +255,7 @@ const tx = {
   },
   xeroSyncOperation: {
     findFirst: (...args: unknown[]) => mocks.xeroSyncOperationFindFirst(...args),
+    findMany: (...args: unknown[]) => mocks.xeroSyncOperationFindMany(...args),
   },
   auditLog: {
     findFirst: (...args: unknown[]) => mocks.auditLogFindFirst(...args),
@@ -309,6 +312,7 @@ function primeNoXeroEvidence() {
   mocks.paymentTransactionFindFirst.mockResolvedValue(null);
   mocks.xeroObjectLinkFindFirst.mockResolvedValue(null);
   mocks.xeroSyncOperationFindFirst.mockResolvedValue(null);
+  mocks.xeroSyncOperationFindMany.mockResolvedValue([]);
 }
 
 beforeEach(() => {
@@ -760,6 +764,22 @@ describe("#2262 guard 2 — Xero refusals", () => {
       status: 409,
       message: expect.stringMatching(/already queued/),
     });
+    expect(mocks.paymentUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses while an officer has named the booking's invoice and the app has not linked it (ALP-1198)", async () => {
+    // MUTATION: the named-invoice read removed from `assertNoXeroInvoiceEvidence`.
+    mocks.xeroSyncOperationFindMany.mockResolvedValue([
+      { id: "op-3", status: "FAILED", xeroObjectId: "inv-1", xeroObjectNumber: "INV-0042", requestPayload: { invoiceNamedByOfficer: true } },
+    ]);
+
+    await expect(settle()).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringMatching(/given the number of this booking’s Xero invoice.*Retry that operation/),
+    });
+    expect(mocks.xeroSyncOperationFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ correlationKey: buildXeroBookingInvoiceCorrelationKey("booking-1") }),
+    }));
     expect(mocks.paymentUpdateMany).not.toHaveBeenCalled();
   });
 

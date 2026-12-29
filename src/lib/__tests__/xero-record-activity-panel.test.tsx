@@ -177,6 +177,18 @@ describe("XeroRecordActivityPanel", () => {
   });
 
   it.each([
+    ["PARTIAL", /This invoice is already in Xero\. What did not finish is a later step/],
+    ["FAILED", /Check Xero for the invoice first/],
+  ])("MUTATION ALP-1198: a %s booking invoice Xero did not answer in time says what to look for there", (status, shown) => {
+    const data = makeActivityData();
+    data.operations = [{ ...failedOperation, status, lastErrorCode: "XERO_WRITE_UNANSWERED", lastErrorMessage: "The request to Xero timed out: no answer within 60 seconds, so it was ended." }];
+
+    render(<XeroRecordActivityPanel localModel="Payment" localId="pay_1" initialData={data} />);
+
+    expect(screen.getByText(shown)).toBeTruthy();
+  });
+
+  it.each([
     ["failed", { status: "FAILED", staleRunning: false }, 1],
     ["stuck", { status: "RUNNING", staleRunning: true }, 1],
     ["resolved", { status: "FAILED", staleRunning: false, manuallyResolvedAt: "2026-07-06T01:00:00.000Z" }, 0],

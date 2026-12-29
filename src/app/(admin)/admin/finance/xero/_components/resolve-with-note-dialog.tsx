@@ -26,8 +26,10 @@ export interface ResolveWithNoteAnswer {
 }
 
 export interface ResolveWithNoteRequest {
-  /** The refund's amount, formatted for the club, that the note must be for. */
+  /** The amount, formatted for the club, that the note must be for. */
   amountLabel: string | null
+  /** The note backs a member's account credit, not a refund: the app may have made it itself. */
+  backsCredit: boolean
   /**
    * Sends the answer to the resolve route. Resolves to null when it was
    * recorded (the dialog closes), or to the route's refusal, which the dialog
@@ -56,7 +58,7 @@ export function useResolveWithNoteDialog(): {
 
   const openResolveWithNote = useCallback((next: ResolveWithNoteRequest) => {
     setCreditNoteNumber("")
-    setReason("Made the credit note by hand in Xero")
+    setReason(next.backsCredit ? "The credit note is in Xero" : "Made the credit note by hand in Xero")
     setRefusal(null)
     setChecking(false)
     setRequest(next)
@@ -99,14 +101,22 @@ export function useResolveWithNoteDialog(): {
     <Dialog open={request !== null} onOpenChange={(nextOpen) => { if (!nextOpen) close() }}>
       <DialogContent className="max-w-md" showCloseButton={false}>
         <DialogHeader>
-          <DialogTitle>Resolve this refund credit note?</DialogTitle>
-          <DialogDescription>
-            Give the number of the credit note you made for this refund in Xero. The app checks it in Xero
-            (approved or paid, {request?.amountLabel ? `for ${request.amountLabel}, ` : "for this refund's amount, "}
-            for the booking&apos;s Xero contact (the member&apos;s, or the organisation&apos;s), in the refund&apos;s currency,
-            and not allocated to another invoice) and records it, so the same note can&apos;t also be recorded against another refund.{" "}
-            {resolveDialogDescription("CREDIT_NOTE")}
-          </DialogDescription>
+          <DialogTitle>{request?.backsCredit ? "Resolve this account credit note?" : "Resolve this refund credit note?"}</DialogTitle>
+          {request?.backsCredit ? (
+            <DialogDescription>
+              This credit note backs a member&apos;s account credit. Look for it in Xero and give its number. The app checks it in Xero
+              (approved or paid, {request.amountLabel ? `for ${request.amountLabel}, ` : ""}for the member&apos;s Xero contact, and not
+              allocated to another invoice) and records it, so no second note is made. If it isn&apos;t in Xero, press Cancel, then Retry in background.
+            </DialogDescription>
+          ) : (
+            <DialogDescription>
+              Give the number of the credit note you made for this refund in Xero. The app checks it in Xero
+              (approved or paid, {request?.amountLabel ? `for ${request.amountLabel}, ` : "for this refund's amount, "}
+              for the booking&apos;s Xero contact (the member&apos;s, or the organisation&apos;s), in the refund&apos;s currency,
+              and not allocated to another invoice) and records it, so the same note can&apos;t also be recorded against another refund.{" "}
+              {resolveDialogDescription("CREDIT_NOTE")}
+            </DialogDescription>
+          )}
         </DialogHeader>
         <div className="space-y-3">
           <div className="space-y-1.5">

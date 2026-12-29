@@ -25,7 +25,7 @@ import logger from "@/lib/logger";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import type { XeroInvoiceEmailInstruction } from "@/lib/xero-invoice-email-instruction";
-import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
+import { unansweredStepErrorFields, xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 import { REFUND_REQUEST_CREDIT_NOTE_ROLE } from "@/lib/refund-request-credit-note";
 import { keepRetiredModificationNote } from "@/lib/xero-missing-refund-note";
 import { isClosedByCreditSpentOutsideApp } from "@/lib/xero-operation-resolution";
@@ -978,9 +978,9 @@ export async function completeXeroSyncOperation(
     const status = completion.status ?? "SUCCEEDED";
     const data = {
       status,
-      // #4049: no earlier wait's or failure's error stays on a SUCCEEDED row (PARTIAL keeps it).
-      ...(status === "SUCCEEDED" ? { lastErrorCode: null, lastErrorMessage: null } : {}),
       ...(status !== "SUCCEEDED" && options?.retryClaim ? { lastErrorCode: null } : {}),
+      // #4049: no earlier wait's or failure's error stays on a SUCCEEDED row (PARTIAL keeps it, or names its own step Xero never answered, ALP-1198).
+      ...(status === "SUCCEEDED" ? { lastErrorCode: null, lastErrorMessage: null } : unansweredStepErrorFields(completion.responsePayload)),
       ...(status !== "SUCCEEDED" && completion.lastErrorMessage ? { lastErrorMessage: completion.lastErrorMessage } : {}),
       responsePayload: sanitizeForJson(completion.responsePayload),
       xeroObjectType: completion.xeroObjectType ?? null,
@@ -1031,16 +1031,12 @@ export async function completeXeroSyncOperation(
 
   if (operation?.status === "PARTIAL" && options?.alert !== false) {
     try {
+      const { alertUnansweredXeroWrite } = await import("./xero-unanswered-write-alert");
+      await alertUnansweredXeroWrite(operation); // ALP-1198: told the first time (`INV-INT-058`).
       const { maybeNotifyXeroRepeatedFailure } = await import("./xero-hardening");
       await maybeNotifyXeroRepeatedFailure(operation);
     } catch (error) {
-      logger.error(
-        {
-          err: error,
-          operationId,
-        },
-        "Failed to process repeated Xero failure alert for partial operation"
-      );
+      logger.error({ err: error, operationId }, "Failed to process repeated Xero failure alert for partial operation");
     }
   }
 
@@ -1107,16 +1103,12 @@ export async function failXeroSyncOperation(
   if (!operation) return refusedOutcomeWrite(prisma, claim, "FAILED", options ?? {});
 
   try {
+    const { alertUnansweredXeroWrite } = await import("./xero-unanswered-write-alert");
+    await alertUnansweredXeroWrite(operation); // ALP-1198: told the first time (`INV-INT-058`).
     const { maybeNotifyXeroRepeatedFailure } = await import("./xero-hardening");
     await maybeNotifyXeroRepeatedFailure(operation);
   } catch (alertError) {
-    logger.error(
-      {
-        err: alertError,
-        operationId,
-      },
-      "Failed to process repeated Xero failure alert for failed operation"
-    );
+    logger.error({ err: alertError, operationId }, "Failed to process repeated Xero failure alert for failed operation");
   }
 
   return operation;

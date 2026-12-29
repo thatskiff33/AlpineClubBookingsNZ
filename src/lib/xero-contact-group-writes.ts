@@ -48,7 +48,7 @@ export async function applyManagedContactGroupWrites(params: {
     const contacts: Contacts = { contacts: [{ contactID: xeroContactId }] };
     // Include the operation id as a per-operation nonce: retries inside
     // this operation share the key, but a legitimate later re-add (e.g.
-    // tier flips back within Xero's 24h idempotency window) gets a fresh
+    // tier flips back in the 6 minutes or so Xero remembers a key) gets a fresh
     // key instead of being silently swallowed by Xero.
     const addIdempotencyKey = buildXeroIdempotencyKey(
       "contact",

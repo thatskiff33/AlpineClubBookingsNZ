@@ -11,11 +11,14 @@
  *   (`STALE_PROCESSING_XERO_INBOUND_EVENT_MINUTES` in `xero-stale-operations.ts`
  *   is this value): the automatic worker takes it over.
  *
- * Sized well above a live attempt's runtime (seconds; a Xero reconcile makes a
- * few calls of at most `XERO_HTTP_TIMEOUT_MS` each, plus rate-limit waits) and
- * far below Stripe's redelivery backoff, so a live attempt is not normally
- * pre-empted. A pre-empted one is replay-safe (every handler behind a lease is
- * idempotent), though a still-live Xero attempt can overlap its successor.
+ * Sized well above a live attempt's usual runtime (seconds) and far below
+ * Stripe's redelivery backoff, so a live attempt is not normally pre-empted. A
+ * Xero reconcile makes a few calls. Each request is ended at
+ * `XERO_REQUEST_TIME_LIMIT_MS` (ALP-1198), so one call, with every retry and
+ * rate-limit wait, takes ten minutes at the very most
+ * (`xero-request-time-limit-windows.test.ts`). Several such calls in a row can
+ * still outlast the lease: a pre-empted attempt is replay-safe (every handler
+ * behind a lease is idempotent), though a still-live one can overlap its successor.
  *
  * SNS's default HTTP/S delivery policy gives up within about a minute, before
  * this lease expires, so an SES/SNS takeover only happens under the longer

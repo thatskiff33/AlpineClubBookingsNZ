@@ -25,6 +25,7 @@ import { isRefundRequestNoteOperation, readRefundRequestIdFromOperation } from "
 import { refundRequestNoteVoidedWithNoLive } from "@/lib/xero-refund-note-status";
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
 import { isXeroCashCreditRefusalCode } from "@/lib/xero-cash-credit-refusal";
+import { mayRepeatAnUnansweredWrite } from "@/lib/xero-unanswered-write";
 import { toRetryableOperationMatch } from "./xero-booking-repair-object-resolution";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
@@ -59,19 +60,22 @@ export function addFinding(
  * Xero, or one the retry helper refuses, cannot reach here. #5204
  * (`INV-PAY-168`): an overpayment spend or return that stopped for finance is
  * offered but never auto-applied, whichever arm offers it; it would only be
- * refused again until finance has acted in Xero.
+ * refused again until finance has acted in Xero. ALP-1198 (`INV-INT-058`): nor is
+ * a create, or a step after one, that Xero never answered: it could be done a
+ * second time, so its text says to look in Xero first.
  */
 export function buildRetryAction(
   bookingId: string,
   match: RetryableOperationMatch
 ) {
   const { operation } = match;
+  const unanswered = mayRepeatAnUnansweredWrite(operation);
   return {
     key: `retry:${operation.id}`,
     bookingId,
     type: "REQUEUE_XERO_OPERATION" as const,
-    description: `Requeue Xero operation ${operation.id} (${operation.entityType}/${operation.operationType}).`,
-    safeToAutoApply: match.retryMeta.supported && !isXeroCashCreditRefusalCode(operation.lastErrorCode),
+    description: `Requeue Xero operation ${operation.id} (${operation.entityType}/${operation.operationType}).${unanswered ? " Xero did not answer it, so what it sent may already be there: check Xero first." : ""}`,
+    safeToAutoApply: match.retryMeta.supported && !isXeroCashCreditRefusalCode(operation.lastErrorCode) && !unanswered,
     payload: {
       operationId: operation.id,
     },

@@ -42,6 +42,8 @@ import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { asRecord } from "@/lib/xero-json";
+import { unansweredInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
+import { memberCreditNoteAlreadyOnRecord, memberCreditNoteRecord } from "@/lib/xero-resolve-member-credit-note";
 import {
   findQueuedLiveCopy,
   findRetryOverlappingMark,
@@ -126,24 +128,32 @@ export function refundNoteResolveShape(row: RefundNoteResolveRow): RefundNoteRes
  * row: whether it asks for the note's number and for what amount (review,
  * money F6), or why it will be refused (review, money F2) - including a row a
  * later run superseded, which the list reads for the page
- * (`findSupersededRefundNoteRowIds`) and passes in.
+ * (`findSupersededRefundNoteRowIds`) and passes in, and one whose credit already
+ * has its note on record (`findMemberCreditNotesOnRecord`), which asks nothing.
  */
 export function resolveCreditNotePrompt(
-  row: RefundNoteResolveRow,
+  row: RefundNoteResolveRow & { manuallyResolvedAt: Date | null } & Parameters<typeof unansweredInvoiceResolveRefusal>[0],
   superseded = false,
+  creditNoteOnRecord = false,
 ): {
   resolveAsksCreditNoteNumber: boolean;
   resolveCreditNoteAmountCents: number | null;
+  /** ALP-1198: the note backs a member's account credit, not a refund; a resolved row without its number asks too. */
+  resolveCreditNoteBacksCredit: boolean;
   resolveRefusal: string | null;
 } {
+  const credit = memberCreditNoteRecord(row);
   const shape = refundNoteResolveShape(row);
-  if (shape.kind === "asks-number" && superseded) {
-    return { resolveAsksCreditNoteNumber: false, resolveCreditNoteAmountCents: null, resolveRefusal: RESOLVE_NOTE_SUPERSEDED_MESSAGE };
+  if (credit && creditNoteOnRecord) {
+    return { resolveAsksCreditNoteNumber: false, resolveCreditNoteAmountCents: null, resolveCreditNoteBacksCredit: true, resolveRefusal: row.manuallyResolvedAt ? null : memberCreditNoteAlreadyOnRecord(false) };
   }
+  const asks = credit ?? (shape.kind === "asks-number" && !superseded ? shape : null);
+  const refused = shape.kind === "asks-number" && superseded ? RESOLVE_NOTE_SUPERSEDED_MESSAGE : null;
   return {
-    resolveAsksCreditNoteNumber: shape.kind === "asks-number",
-    resolveCreditNoteAmountCents: shape.kind === "asks-number" ? shape.amountCents : null,
-    resolveRefusal: shape.kind === "refused" ? shape.message : null,
+    resolveAsksCreditNoteNumber: asks !== null,
+    resolveCreditNoteAmountCents: asks?.amountCents ?? null,
+    resolveCreditNoteBacksCredit: credit !== null,
+    resolveRefusal: shape.kind === "refused" ? shape.message : refused ?? unansweredInvoiceResolveRefusal(row),
   };
 }
 

@@ -41,6 +41,7 @@ import {
   type RetryableOperation,
 } from "@/lib/xero-operation-retry-requeue-payloads";
 import { XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE } from "@/lib/admin-grant-credit-note-payload";
+import { isRemainderNoteCreate, releaseRemainderNote } from "@/lib/xero-remainder-note";
 import { organisationContactDetailsRetryLabel } from "@/lib/organisation-contact-details-payload";
 import { ageUpCreditRetryLabel } from "@/lib/age-up-credit-payload";
 import { ownMoneyOverpaymentRetryLabel } from "@/lib/own-money-overpayment-payload";
@@ -564,11 +565,11 @@ function isLegacyContextlessAppliedCreditAllocationChild(
   const payload = asRecord(operation.requestPayload);
   // Before appliedCreditContext was added, the only direct (non-queue-shaped)
   // Payment allocation emitted by the codebase was the #1620 minted-remainder
-  // child. Explicit queueType payloads remain eligible for their normal repair
-  // path, preserving unrelated CREDIT_NOTE_ALLOCATION retries.
+  // child. An explicit queueType, on the row too because a run rewrites the
+  // payload (ALP-1198), keeps unrelated CREDIT_NOTE_ALLOCATION retries eligible.
   return (
     operation.localModel === "Payment" &&
-    !readString(payload?.queueType)
+    !(operation.queueType ?? readString(payload?.queueType))
   );
 }
 
@@ -1528,7 +1529,7 @@ export async function retryXeroSyncOperation(
               },
               select: { xeroObjectId: true, xeroObjectType: true, role: true, metadata: true },
             }),
-            repair,
+            repair, operation.requestPayload,
           );
           if (recorded) {
             const result = await close(
@@ -1602,7 +1603,7 @@ export async function retryXeroSyncOperation(
         for (const [allocated, target] of targets.entries()) {
           // #4259 review F2 (as #4680): each allocation goes only while this run still holds its claim.
           if (!(await holdsXeroOperationClaim(claim))) return { message: lostMessage(allocated) };
-          await xero.allocateCreditNoteToInvoice(repair.creditNoteId, target.invoiceId, target.amountCents, { ...local, role: repair.allocationRole, createdByMemberId });
+          await xero.allocateCreditNoteToInvoice(repair.creditNoteId, target.invoiceId, target.amountCents, { ...local, role: repair.allocationRole, createdByMemberId, lookFirst: true });
         }
         return closeRepairOnClaim(claim, {
           status: "SUCCEEDED",
@@ -1832,6 +1833,7 @@ export async function retryXeroSyncOperation(
   }
 
   if (operation.entityType === "CREDIT_NOTE" && operation.operationType === "CREATE") {
+    if (isRemainderNoteCreate(operation)) return releaseRemainderNote(operation.id);
     if (operation.localModel === "Payment") {
       const refundCreditNoteRepair = parseRefundCreditNoteRepairInput(operation);
       if (refundCreditNoteRepair) {
@@ -1842,9 +1844,7 @@ export async function retryXeroSyncOperation(
       }
 
       const retryInput = parsePaymentCreditNoteRetryInput(operation);
-      if (!retryInput) {
-        throw new XeroOperationRetryError("Stored credit note payload is incomplete.");
-      }
+      if (!retryInput) throw new XeroOperationRetryError("Stored credit note payload is incomplete.");
 
       if (retryInput.kind === "refund") {
         // F4 (#1354): re-enter delta mode when the payload carries a
@@ -2064,7 +2064,7 @@ export async function retryXeroSyncOperation(
       {
         localModel: operation.localModel ?? undefined,
         localId: operation.localId ?? undefined,
-        createdByMemberId,
+        createdByMemberId, lookFirst: true,
       }
     );
 
