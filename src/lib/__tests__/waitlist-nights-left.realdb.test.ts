@@ -1007,7 +1007,7 @@ async function clean() {
         spent: (beneficiary: (memberId: string | null) => string) => prisma.bookingGuestNightAdjustment.createMany({
           data: guests.flatMap((guest, index) => (party[index]!.off === undefined ? [] : guest.nights.map((night, at) => ({
             kind: "PROMO" as const, amountCents: -each(party[index]!.off)[at]!, bookingGuestNightId: night.id, bookingId: SAM,
-            promoRedemptionId, promoCodeId, beneficiaryMemberId: beneficiary(guest.memberId), createdAt: new Date(),
+            promoRedemptionId, promoCodeId, beneficiaryMemberId: beneficiary(guest.memberId),
           })))),
         }),
         pick: (index: number) => prisma.promoRedemptionGuestTarget.create({ data: { promoRedemptionId, bookingId: SAM, bookingGuestId: guests[index]!.id } }),

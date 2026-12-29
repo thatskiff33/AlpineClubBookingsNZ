@@ -1012,6 +1012,8 @@ describe("consent columns have exactly one writer", () => {
       "the strand reader carries each strand's stored consent to the promo re-price",
     "src/lib/edit-night-valuation.ts":
       "the valued strand reader (#4317) carries each guest's stored consent to the acceptance promo re-price",
+    "src/lib/waitlist-accepted-price.ts":
+      "the waitlist approval hides a guest who had yet to agree when it works out what an accepted code gave",
     "src/lib/waitlist-nights-left.ts":
       "the waitlist offer hands each guest's stored consent to the promo re-price",
     "src/lib/waitlist-offer-notices.ts":

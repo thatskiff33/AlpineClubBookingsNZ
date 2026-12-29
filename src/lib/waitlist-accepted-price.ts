@@ -25,6 +25,7 @@ import {
   recordBookingNightAdjustments,
   restoreBookingNightAdjustments,
   snapshotBookingNightAdjustments,
+  type PromoAdjustmentTarget,
 } from "@/lib/night-adjustment-write";
 import { calculatePromoDiscountForGuestRates } from "@/lib/promo";
 import {
@@ -42,7 +43,7 @@ export const WAITLIST_APPROVAL_INCLUDE = {
     include: {
       ...EDIT_DOOR_BOOKING_INCLUDE.promoRedemptions.include,
       allocations: { select: { memberId: true } },
-      nightAdjustments: { select: { beneficiaryMemberId: true, bookingGuestId: true, bookingGuestNightId: true, createdAt: true } },
+      nightAdjustments: { select: { beneficiaryMemberId: true, bookingGuestId: true, bookingGuestNightId: true } },
     },
   },
   guests: {
@@ -69,8 +70,9 @@ type CodeTerms = Pick<AcceptedRedemption["promoCode"], "assignedMembersOnlyOwnNi
  * given it to others, or changed what being given it means, and what it was then
  * is not stored; what it took off, and for whom, is. So each reading is put
  * through the engine over the stay as accepted, today's first, and the first to
- * give what was recorded is the answer. Two may, on a code for fewer guests than
- * are staying whose members the club has since changed: today's then stands.
+ * give what was recorded is the answer. Two may, where the club has since changed
+ * whose the code is and it is for fewer guests than are staying, or a guest had to
+ * agree to the stay: today's then stands.
  */
 function termsAsAccepted(
   booking: WaitlistApprovalBooking,
@@ -79,7 +81,7 @@ function termsAsAccepted(
   held: readonly StrandNightPrices[],
 ): CodeTerms | undefined {
   const { promoCode, memberId: booker, eligibleGuestCount } = redemption;
-  const places = new Map(booking.guests.flatMap((guest, guestIndex) => [
+  const places = new Map<string, Pick<PromoAdjustmentTarget, "guestIndex" | "scope" | "stayDate">>(booking.guests.flatMap((guest, guestIndex) => [
     [guest.id, { guestIndex, scope: "guest", stayDate: null }] as const,
     ...guest.nights.map((night) => [night.id, { guestIndex, scope: "night", stayDate: night.stayDate }] as const),
   ]));
@@ -95,13 +97,12 @@ function termsAsAccepted(
 
   const claims: PromotionClaims = new Map();
   for (const other of earlier) claimForPromotion(claims, other.promoCode.code, recorded(other));
-  // A guest who agreed after this was recorded was not shown to it (D-3813-4).
-  const { view, toOriginal } = promotionView(held.map((strand, index) => {
-    const agreedAt = booking.guests[index]!.consentRespondedAt;
-    return agreedAt && redemption.nightAdjustments.some((row) => row.createdAt < agreedAt)
+  // A guest who had yet to agree was not shown to the code (D-3813-4). When each did, against
+  // when it was priced, is not reliably stored: so as they are now, then as if still to agree.
+  const parties = [held, held.map((strand, index) =>
+    booking.guests[index]!.consentRespondedAt && !rows.some((row) => row.guestIndex === index)
       ? { ...strand, consentStatus: "PENDING" as const }
-      : strand;
-  }), claims);
+      : strand)].map((guests) => promotionView(guests, claims));
   const picked = new Set(redemption.guestTargets.map(({ bookingGuestId }) => bookingGuestId));
 
   const read = (terms: CodeTerms) => {
@@ -111,17 +112,19 @@ function termsAsAccepted(
     // Only a member's own booking may use a code that is not for its members' own nights.
     const refused = booker === null || (assignmentRequiresAssignedBooker(code, memberIds) && !memberIds.includes(booker));
     if (refused && !hasAssignedMembers(ownNightsOf)) return [];
-    const shown = assignmentRequiresGuestSelection(code, memberIds) && picked.size > 0
-      ? view.filter((_, index) => picked.has(booking.guests[toOriginal[index]!]!.id))
-      : view;
-    const result = calculatePromoDiscountForGuestRates(code, booking.totalPriceCents, booker, shown, ownNightsOf);
-    const given = result.targets.map(({ guest, beneficiaryMemberId }) => ({
-      guestIndex: toOriginal[view.findIndex((other) => other === guest)], beneficiaryMemberId,
-    }));
-    if (![...holders].every((memberId) => given.some((one) => one.beneficiaryMemberId === memberId))) return [];
-    const matches = result.eligibleGuestCount === (eligibleGuestCount ?? new Set(rows.map((row) => row.guestIndex)).size) &&
-      rows.every((row) => given.some((one) => one.guestIndex === row.guestIndex && one.beneficiaryMemberId === row.beneficiaryMemberId));
-    return [{ terms, matches }];
+    return parties.flatMap(({ view, toOriginal }) => {
+      const shown = assignmentRequiresGuestSelection(code, memberIds) && picked.size > 0
+        ? view.filter((_, index) => picked.has(booking.guests[toOriginal[index]!]!.id))
+        : view;
+      const result = calculatePromoDiscountForGuestRates(code, booking.totalPriceCents, booker, shown, ownNightsOf);
+      const given = result.targets.map(({ guest, beneficiaryMemberId }) => ({
+        guestIndex: toOriginal[view.findIndex((other) => other === guest)], beneficiaryMemberId,
+      }));
+      if (![...holders].every((memberId) => given.some((one) => one.beneficiaryMemberId === memberId))) return [];
+      const matches = result.eligibleGuestCount === (eligibleGuestCount ?? new Set(rows.map((row) => row.guestIndex)).size) &&
+        rows.every((row) => given.some((one) => one.guestIndex === row.guestIndex && one.beneficiaryMemberId === row.beneficiaryMemberId));
+      return [{ terms, matches }];
+    });
   };
   const givenTo = (memberIds: string[], assignedMembersOnlyOwnNights: boolean): CodeTerms => ({
     assignedMembersOnlyOwnNights, assignments: memberIds.map((memberId) => ({ memberId })),
