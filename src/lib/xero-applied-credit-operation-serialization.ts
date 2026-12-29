@@ -7,6 +7,8 @@ import {
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { asRecord, readString } from "./xero-json";
 import {
+  ADMIN_GRANT_NOTE_AWAITING_RETRY_CODE,
+  GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_CODE,
   GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE,
   XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE,
 } from "./xero-operation-error-codes";
@@ -163,6 +165,25 @@ export class GroupSettlementInvoiceEmailDeferredError extends XeroAppliedCreditO
 }
 
 /**
+ * ALP-1198 (`INV-INT-058`): an earlier invoice of this group settlement is being
+ * sent, or Xero never answered for it. The settlement points at neither, so
+ * nothing would void it once this one is raised. The outbox returns the row to
+ * PENDING until the earlier one is recorded or an officer settles it.
+ */
+export class GroupInvoiceEarlierAttemptError extends XeroAppliedCreditOperationBusyError {
+  constructor(settlementId: string | null, earlierOperationId: string, earlier: "sending" | "unanswered") {
+    super(
+      earlier === "sending"
+        ? `Group invoice operation ${earlierOperationId}, an earlier invoice for group settlement ${settlementId}, is still being sent; this invoice waits for it to finish`
+        : `Xero did not answer group invoice operation ${earlierOperationId}, an earlier invoice for group settlement ${settlementId}, so that invoice may already be in Xero; this invoice waits until an officer checks Xero, voids the earlier invoice if it is there, then retries ${earlierOperationId}`,
+      null,
+      GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_CODE,
+    );
+    this.name = "GroupInvoiceEarlierAttemptError";
+  }
+}
+
+/**
  * #3880 (`INV-PAY-111`): another refund credit note on this payment is being
  * sized, raised or recorded right now. A subclass of the applied-credit busy
  * error so the outbox treats it the same way: the row goes back to PENDING,
@@ -192,6 +213,35 @@ export class XeroRefundCreditNoteUnrecordedError extends XeroRefundCreditNoteInF
     super(paymentId, unrecordedOperationId, XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE);
     this.message = `Xero made a refund credit note on payment ${paymentId} that operation ${unrecordedOperationId} could not record; this note waits until an officer resolves ${unrecordedOperationId} by hand with that note's number`;
     this.name = "XeroRefundCreditNoteUnrecordedError";
+  }
+}
+
+/**
+ * ALP-1198 (`INV-INT-058`): Xero never answered for a refund note on this
+ * payment, so it may be there, and any note sized now could cover the same
+ * cash. Held in PENDING as above, until that note's operation is settled.
+ */
+export class XeroRefundCreditNoteUnansweredError extends XeroRefundCreditNoteInFlightError {
+  constructor(paymentId: string, unansweredOperationId: string) {
+    super(paymentId, unansweredOperationId, XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE);
+    this.message = `Xero did not answer refund credit note operation ${unansweredOperationId} on payment ${paymentId}, so that note may already be in Xero; this note waits until an officer checks Xero, then retries or resolves ${unansweredOperationId}`;
+    this.name = "XeroRefundCreditNoteUnansweredError";
+  }
+}
+
+/**
+ * ALP-1198 (`INV-INT-058`): Xero never answered for the credit note this
+ * booking's credit allocation makes, so it may be there and a second is not
+ * made. The allocation waits in PENDING until an officer settles that note.
+ */
+export class XeroRemainderNoteUnansweredError extends XeroAppliedCreditOperationBusyError {
+  constructor(paymentId: string, unansweredOperationId: string) {
+    super(
+      `Xero did not answer credit note operation ${unansweredOperationId} for the credit applied to payment ${paymentId}, so that credit note may already be in Xero; this allocation waits until an officer checks Xero, then resolves ${unansweredOperationId} with the credit note's number, or retries it if the note is not there`,
+      null,
+      ADMIN_GRANT_NOTE_AWAITING_RETRY_CODE,
+    );
+    this.name = "XeroRemainderNoteUnansweredError";
   }
 }
 

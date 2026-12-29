@@ -333,6 +333,15 @@ describe("nobody can tell whether Xero has it", () => {
     });
   });
 
+  it("ALP-1198: reports a create Xero never answered as unknown, not as 'not raised'", () => {
+    expect(
+      classifyBookingInvoiceSyncFault(
+        operation({ status: "FAILED", lastErrorCode: "XERO_WRITE_UNANSWERED", lastErrorMessage: "Xero did not answer." }),
+        noEvidence(),
+      ),
+    ).toMatchObject({ kind: "INVOICE_STATE_UNKNOWN", action: { type: "RESOLVE" } });
+  });
+
   it("is NOT unknown once the club's own records show the invoice", () => {
     expect(
       classifyBookingInvoiceSyncFault(

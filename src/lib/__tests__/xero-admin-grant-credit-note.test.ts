@@ -282,8 +282,11 @@ describe("createAdminGrantCreditNote (#4431)", () => {
     expect(state.credits.get(CREDIT_ID)?.xeroCreditNoteId).toBeNull();
   });
 
-  it("MUTATION: a credit that already holds a different note id is not overwritten", async () => {
-    seedCredit({ xeroCreditNoteId: "cn-existing" });
+  it("MUTATION: a credit given a different note id while this one was being made is not overwritten", async () => {
+    mocks.createCreditNotes.mockImplementationOnce(async () => {
+      seedCredit({ xeroCreditNoteId: "cn-existing" });
+      return { body: { creditNotes: [{ creditNoteID: "cn-new", creditNoteNumber: "CN-1" }] } };
+    });
     await expect(
       createAdminGrantCreditNote({ syncOperation: xeroClaim("op-grant"), payload }),
     ).rejects.toThrow(/different Xero credit note/);
@@ -293,11 +296,12 @@ describe("createAdminGrantCreditNote (#4431)", () => {
     expect(mocks.failXeroSyncOperation).toHaveBeenCalled();
   });
 
-  it("a replay that already stamped this note id finishes the link without a second note", async () => {
+  it("MUTATION (ALP-1198): a credit that already names its note, whose link was never written, has the link finished and no second note made", async () => {
     seedCredit({ xeroCreditNoteId: "cn-new" });
     await createAdminGrantCreditNote({ syncOperation: xeroClaim("op-grant"), payload });
-    expect(mocks.createCreditNotes).toHaveBeenCalledTimes(1);
+    expect(mocks.createCreditNotes).not.toHaveBeenCalled();
     expect(state.credits.get(CREDIT_ID)?.xeroCreditNoteId).toBe("cn-new");
+    expect(mocks.upsertXeroObjectLink).toHaveBeenCalledWith(expect.objectContaining({ xeroObjectId: "cn-new" }));
     expect(mocks.completeXeroSyncOperation).toHaveBeenCalled();
   });
 });

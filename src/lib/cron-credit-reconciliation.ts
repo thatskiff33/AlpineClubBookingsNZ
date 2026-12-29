@@ -16,6 +16,7 @@ import { queueWaitingPaidAnotherWayNotesForPayment } from "@/lib/paid-another-wa
 import { recoverLostLateCaptureRecordsForPayment } from "@/lib/late-capture-record-recovery";
 import { findPaymentsWithUnrecordedLateCaptures } from "@/lib/late-capture-unrecorded-refunds";
 import { findUnrecordedRefundNoteOperation } from "@/lib/xero-refund-note-in-flight";
+import { findUnansweredRefundNote } from "@/lib/xero-unanswered-write";
 import {
   enqueueXeroRefundCreditNoteOperation,
   kickQueuedXeroOutboxOperationsIfConnected,
@@ -112,6 +113,9 @@ export async function reconcileCreditBalances(): Promise<{
     // the payment, a close's or a card one, until an officer resolves it by
     // hand. It stays in the alert below.
     //
+    // ALP-1198 (`INV-INT-058`): nor one whose note Xero never answered for: that
+    // note may be the gap too, until an officer retries or resolves it.
+    //
     // #6010 (`INV-ADDPAY-069`): nor is a note a person voided in Xero made
     // again. What it holds back is out of the ask (`cardNoteRaisableCents`), and
     // a payment with nothing else to raise is not in this list at all: an
@@ -126,6 +130,14 @@ export async function reconcileCreditBalances(): Promise<{
         logger.warn(
           { paymentId: missing.paymentId, unrecordedOperationId: unrecordedNote.id },
           "Self-heal queued no refund credit note: Xero holds a note on this payment the app could not record; resolve its operation by hand first (#4688)"
+        );
+        continue;
+      }
+      const unansweredNote = await findUnansweredRefundNote(missing.paymentId);
+      if (unansweredNote) {
+        logger.warn(
+          { paymentId: missing.paymentId, unansweredOperationId: unansweredNote.id },
+          "Self-heal queued no refund credit note: Xero never answered for a note on this payment, which may be there; check Xero, then retry or resolve its operation first (ALP-1198)"
         );
         continue;
       }

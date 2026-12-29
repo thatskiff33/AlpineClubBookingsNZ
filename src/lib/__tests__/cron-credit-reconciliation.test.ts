@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   findPaymentsWithUnrecordedLateCaptures: vi.fn(),
   readRefundCreditNoteGap: vi.fn(),
   findUnrecordedRefundNoteOperation: vi.fn(),
+  findUnansweredRefundNote: vi.fn(),
   markSpareCardRefundVoids: vi.fn(),
   readCardRefundVoidsToAnswer: vi.fn(),
   logger: {
@@ -74,6 +75,9 @@ vi.mock("@/lib/late-capture-unrecorded-refunds", () => ({
   findPaymentsWithUnrecordedLateCaptures: mocks.findPaymentsWithUnrecordedLateCaptures,
 }));
 
+// ALP-1198: nor does one whose refund note Xero never answered for.
+vi.mock("@/lib/xero-unanswered-write", () => ({ findUnansweredRefundNote: mocks.findUnansweredRefundNote }));
+
 // #4688: a payment holding an unrecorded refund note gets no note from the self-heal.
 vi.mock("@/lib/xero-refund-note-in-flight", () => ({
   findUnrecordedRefundNoteOperation: mocks.findUnrecordedRefundNoteOperation,
@@ -108,6 +112,7 @@ beforeEach(() => {
   mocks.recoverLostLateCaptureRecordsForPayment.mockResolvedValue({ recovered: [], unresolved: false });
   mocks.findPaymentsWithUnrecordedLateCaptures.mockResolvedValue([]);
   mocks.findUnrecordedRefundNoteOperation.mockResolvedValue(null);
+  mocks.findUnansweredRefundNote.mockResolvedValue(null);
   mocks.enqueueXeroRefundCreditNoteOperation.mockResolvedValue({
     queueOperationId: "op_heal_1",
     message: "queued",
@@ -356,6 +361,30 @@ describe("reconcileCreditBalances", () => {
       expect.stringContaining("#4688"),
     );
     // Still in the alert: the divergence stands until the officer resolves it.
+    expect(result.refundsMissingXeroCreditNotes).toBe(2);
+  });
+
+  it("MUTATION (ALP-1198): queues no note for a payment whose refund note Xero never answered for, and still heals the others", async () => {
+    const flagged = (paymentId: string) => ({
+      paymentId,
+      bookingId: `booking_${paymentId}`,
+      refundedAmountCents: 8000,
+      cashRefundedCents: 8000,
+      uncoveredCents: 8000,
+      paidAnotherWayUncoveredCents: 3000,
+      cardNoteRaisableCents: 5000,
+      refundedAt: new Date("2026-07-01T00:00:00.000Z"),
+    });
+    mocks.getRefundsMissingXeroCreditNotes.mockResolvedValue({ count: 2, payments: [flagged("pay_held"), flagged("pay_open")] });
+    mocks.findUnansweredRefundNote.mockImplementation(async (paymentId: string) => (paymentId === "pay_held" ? { id: "op_unanswered", group: new Set() } : null));
+    mocks.isXeroConnected.mockResolvedValue(true);
+
+    const result = await reconcileCreditBalances();
+
+    expect(mocks.enqueueXeroRefundCreditNoteOperation.mock.calls).toEqual([["pay_open", 5000]]);
+    expect(mocks.queueWaitingPaidAnotherWayNotesForPayment.mock.calls).toEqual([["pay_open"]]);
+    expect(mocks.logger.warn).toHaveBeenCalledWith({ paymentId: "pay_held", unansweredOperationId: "op_unanswered" }, expect.stringContaining("ALP-1198"));
+    // Still in the alert: the gap stands until an officer settles the note.
     expect(result.refundsMissingXeroCreditNotes).toBe(2);
   });
 

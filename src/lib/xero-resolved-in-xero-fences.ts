@@ -426,7 +426,8 @@ export async function sumRefundCreditNoteCoverageOfRowsCents(
  * The payment's LATEST booking-invoice create, when an officer resolved it in
  * Xero; null otherwise. The latest, not any: a newer create means someone chose
  * to raise the invoice again (the force-sync override), and a resolved row never
- * outranks a live one.
+ * outranks a live one. ALP-1198: a copy closed CANCELLED raised nothing and
+ * nobody chose it, so it never hides the row an officer resolved.
  */
 export async function findResolvedBookingInvoiceCreate(
   paymentId: string,
@@ -439,6 +440,7 @@ export async function findResolvedBookingInvoiceCreate(
       operationType: "CREATE",
       localModel: "Payment",
       localId: paymentId,
+      status: { not: "CANCELLED" },
       ...NOT_CARD_REFUND_REVERSAL_INVOICE,
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -449,15 +451,15 @@ export async function findResolvedBookingInvoiceCreate(
 
 /**
  * #3635 round 4 (`INV-INT-025`): the response of a copy closed CANCELLED
- * because an officer resolved a sibling for the same document after it was
- * queued - by the outbox at its claim, or by a refund-note create once the
- * fence its sibling held reads lifted (#4692 review).
+ * because an officer resolved a sibling for the same document - by the outbox
+ * at its claim, or by a refund-note create once the fence its sibling held
+ * reads lifted (#4692 review).
  */
 export function resolvedSiblingCopySkippedPayload(resolvedOperationId: string) {
   return {
     skipped: "resolved-in-xero",
     resolvedOperationId,
-    reason: "An officer resolved this document by hand in Xero after this copy was queued, so it was not sent.",
+    reason: "An officer resolved this document by hand in Xero, so this copy was not sent.",
   } as const;
 }
 

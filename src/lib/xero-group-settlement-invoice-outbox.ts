@@ -27,7 +27,7 @@ import {
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { GROUP_SETTLEMENT_INVOICE_ROLE } from "@/lib/group-settlement-invoice-binding";
-import { GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE } from "@/lib/xero-operation-error-codes";
+import { GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_CODE, GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE } from "@/lib/xero-operation-error-codes";
 import { groupInvoiceChildrenNamedByRun, namedGroupInvoiceChildBookingIds, storedGroupInvoiceChildBookingIds } from "@/lib/xero-group-settlement-invoice-children";
 import { asRecord } from "@/lib/xero-json";
 import { scanSpacesWaitCode } from "@/lib/xero-operation-wait-spacing";
@@ -167,7 +167,7 @@ export function boundGroupSettlementInvoiceCompletion(invoice: { id: string; num
 }
 
 /** The settlement's CREATE rows, every attempt. */
-function createRowsOf(settlementId: string) {
+export function groupSettlementInvoiceCreateRowsWhere(settlementId: string) {
   return {
     direction: "OUTBOUND",
     entityType: "INVOICE",
@@ -187,7 +187,7 @@ export async function currentGroupSettlementInvoiceAttempt(
   settlementId: string
 ): Promise<number | null> {
   const rows = await db.xeroSyncOperation.findMany({
-    where: createRowsOf(settlementId),
+    where: groupSettlementInvoiceCreateRowsWhere(settlementId),
     select: { correlationKey: true },
   });
   let current: number | null = null;
@@ -245,7 +245,7 @@ export async function childBookingIdsOnGroupInvoice(
   if (attempt === null) return null;
   const rows = await tx.xeroSyncOperation.findMany({
     where: {
-      ...createRowsOf(settlement.id),
+      ...groupSettlementInvoiceCreateRowsWhere(settlement.id),
       correlationKey: groupSettlementInvoiceCreateKey(settlement.id, attempt),
       ...(settlement.xeroInvoiceId ? {} : { status: "RUNNING" }),
     },
@@ -314,7 +314,7 @@ export async function enqueueXeroGroupSettlementInvoiceOperation(
   if (!options.newAttempt) {
     const active = await db.xeroSyncOperation.findFirst({
       where: {
-        ...createRowsOf(settlementId),
+        ...groupSettlementInvoiceCreateRowsWhere(settlementId),
         correlationKey,
         status: { in: ["PENDING", "RUNNING"] },
       },
@@ -330,7 +330,7 @@ export async function enqueueXeroGroupSettlementInvoiceOperation(
   }
 
   const queuedOperation = await startXeroSyncOperation({
-    ...createRowsOf(settlementId),
+    ...groupSettlementInvoiceCreateRowsWhere(settlementId),
     status: "PENDING",
     idempotencyKey: correlationKey,
     correlationKey,
@@ -380,6 +380,18 @@ export function scanSpacesGroupInvoiceEmailsDeferred(now: Date) {
   return scanSpacesWaitCode(
     GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE,
     GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_RECHECK_MS,
+    now,
+  );
+}
+
+/** How long a group invoice waiting for an earlier one (`INV-INT-058`) stays out of the scan. */
+export const GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_RECHECK_MS = 5 * 60 * 1000;
+
+/** Leave a group invoice waiting for an earlier one out of the scan until its recheck is due. */
+export function scanSpacesGroupInvoicesAwaitingEarlier(now: Date) {
+  return scanSpacesWaitCode(
+    GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_CODE,
+    GROUP_INVOICE_AWAITING_EARLIER_ATTEMPT_RECHECK_MS,
     now,
   );
 }

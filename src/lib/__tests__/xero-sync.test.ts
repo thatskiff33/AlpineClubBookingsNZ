@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
 import { CreditNoteSpentOutsideAppError } from "@/lib/xero-credit-note-spent-outside-app";
+import { XeroRequestTimedOutError } from "@/lib/xero-request-time-limit";
 import type { Prisma } from "@prisma/client";
 import {
   applyLinkMetadataMerge,
@@ -1947,6 +1948,26 @@ describe("completeXeroSyncOperation clears a stale error on success", () => {
     const [{ data }] = tx.xeroSyncOperation.updateMany.mock.calls[0] as [{ data: Record<string, unknown> }];
     expect(data).not.toHaveProperty("lastErrorCode");
     expect(data).not.toHaveProperty("lastErrorMessage");
+  });
+
+  // ALP-1198 (`INV-INT-058`): the first run stores the later step's error as thrown.
+  it.each(["paymentError", "allocationError", "refundPaymentError"])("MUTATION: a PARTIAL completion whose %s Xero never answered says so on its row", async (key) => {
+    const tx = store();
+    await completeXeroSyncOperation(xeroClaim("op_note"), { status: "PARTIAL", responsePayload: { payment: null, [key]: new XeroRequestTimedOutError(60_000, true) } }, { store: tx as never });
+    expect(tx.xeroSyncOperation.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "op_note" }),
+      data: expect.objectContaining({ status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED", lastErrorMessage: expect.stringContaining("Xero may have received it") }),
+    });
+  });
+
+  it.each([
+    ["Xero refused", new Error("Xero rejected the payment")],
+    ["was only a read", new XeroRequestTimedOutError(60_000, false)],
+  ])("MUTATION: a PARTIAL completion whose later step %s is not said to be unanswered", async (_which, paymentError) => {
+    const tx = store();
+    await completeXeroSyncOperation(xeroClaim("op_note"), { status: "PARTIAL", responsePayload: { paymentError } }, { store: tx as never });
+    const [{ data }] = tx.xeroSyncOperation.updateMany.mock.calls[0] as [{ data: Record<string, unknown> }];
+    expect(data).not.toHaveProperty("lastErrorCode");
   });
 });
 

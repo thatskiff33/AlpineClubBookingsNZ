@@ -92,6 +92,8 @@ let retry: typeof import("@/lib/xero-operation-retry");
   { timeout: RACE_TEST_TIMEOUT_MS },
   () => {
     const createCreditNoteAllocation = vi.fn();
+    // A repair looks on the note before it allocates again (`INV-INT-058`).
+    const getCreditNote = vi.fn();
 
     async function clearFixtures() {
       await prisma.xeroSyncOperation.deleteMany({ where: { localId: MODIFICATION_ID } });
@@ -179,12 +181,14 @@ let retry: typeof import("@/lib/xero-operation-retry");
     beforeEach(async () => {
       await clearFixtures();
       createCreditNoteAllocation.mockReset();
+      getCreditNote.mockReset();
+      getCreditNote.mockResolvedValue({ body: { creditNotes: [{ creditNoteID: CREDIT_NOTE_ID, allocations: [] }] } });
       createCreditNoteAllocation.mockImplementation(async () => ({
         body: { allocations: [{ amount: 25, invoice: { invoiceID: INVOICE_ID } }] },
       }));
       const apiClient = await import("@/lib/xero-api-client");
       vi.spyOn(apiClient, "getAuthenticatedXeroClient").mockResolvedValue({
-        xero: { accountingApi: { createCreditNoteAllocation } },
+        xero: { accountingApi: { createCreditNoteAllocation, getCreditNote } },
         tenantId: "tenant-4259",
       } as never);
       vi.spyOn(apiClient, "callXeroApi").mockImplementation(((call: () => unknown) => call()) as never);
@@ -289,6 +293,20 @@ let retry: typeof import("@/lib/xero-operation-retry");
         message: "Repaired Xero modification credit note allocation.",
       });
       expect(createCreditNoteAllocation).toHaveBeenCalledTimes(2);
+      expect(await allocationLinks()).toBe(1);
+      expect(await readRow()).toMatchObject({ status: "SUCCEEDED", lastErrorCode: null });
+    });
+
+    it("an allocation Xero made but never answered for is recorded, not sent again (ALP-1198)", async () => {
+      await seedPartial();
+      getCreditNote.mockResolvedValue({
+        body: { creditNotes: [{ creditNoteID: CREDIT_NOTE_ID, allocations: [{ amount: 25, invoice: { invoiceID: INVOICE_ID } }] }] },
+      });
+
+      await expect(retry.retryXeroSyncOperation(OPERATION_ID, CLUB_FORMAT_TEST)).resolves.toEqual({
+        message: "Repaired Xero modification credit note allocation.",
+      });
+      expect(createCreditNoteAllocation).not.toHaveBeenCalled();
       expect(await allocationLinks()).toBe(1);
       expect(await readRow()).toMatchObject({ status: "SUCCEEDED", lastErrorCode: null });
     });

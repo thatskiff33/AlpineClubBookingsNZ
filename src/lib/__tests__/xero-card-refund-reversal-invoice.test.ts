@@ -71,11 +71,11 @@ import { LineAmountTypes } from "xero-node";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import { BASELINE_XERO_TAX_RENDERING } from "@/lib/xero-tax-rendering";
 import {
-  cardRefundReversalReference,
   createXeroCardRefundReversalInvoice,
   REVERSAL_RUN_STOOD_DOWN,
   enqueueCardRefundReversalInvoiceOperation,
 } from "@/lib/xero-card-refund-reversal-invoice";
+import { refundReversalInvoiceReference } from "@/lib/xero-booking-invoice-reference";
 import { NO_LIVE_REVERSAL_ADVICE } from "@/lib/xero-resolve-reversal-copy";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
 import { ReversalInvoiceNotRecordedError } from "@/lib/xero-reversal-invoice-record";
@@ -154,7 +154,7 @@ describe("the failed-card-refund reversal invoice (#4369)", () => {
       dueDate: CLOSED_ON,
       status: "AUTHORISED",
       lineAmountTypes: "Inclusive",
-      reference: cardRefundReversalReference(PAYLOAD.bookingId, CLOSED_ON),
+      reference: refundReversalInvoiceReference(PAYLOAD.bookingId, CLOSED_ON),
     });
     expect(invoice).not.toHaveProperty("sentToContact");
     const line = (invoice.lineItems as Array<Record<string, unknown>>)[0]!;
@@ -217,7 +217,7 @@ describe("the failed-card-refund reversal invoice (#4369)", () => {
     await createXeroCardRefundReversalInvoice({ syncOperation: xeroClaim("op-1") }, providers() as never);
     const invoice = invoiceFrom(mocks.createInvoices.mock.calls[0]!);
     expect(invoice.date).toBe("2026-07-02");
-    expect(invoice.reference).toBe(cardRefundReversalReference(PAYLOAD.bookingId, CLOSED_ON));
+    expect(invoice.reference).toBe(refundReversalInvoiceReference(PAYLOAD.bookingId, CLOSED_ON));
     expect(mocks.createPayment).toHaveBeenCalledWith(expect.objectContaining({ date: "2026-07-02" }));
     expect(mocks.createInvoices).toHaveBeenCalledTimes(1);
   });

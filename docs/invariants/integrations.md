@@ -527,17 +527,17 @@ Pinned by `xero-operation-retry.test.ts`, `xero-operation-queue.test.ts`,
 ### INV-INT-028
 
 A payment refund credit-note create resolved by hand names the Xero note the
-officer made, and that note records no other refund: one note, one refund
-(#4421, owner decision 26 Oct 2026).
+officer made: one note, one refund (#4421, owner decision 26 Oct 2026).
 
 - **Asked of one population.** `refundNoteResolveShape`
   (`xero-resolve-refund-note.ts`) asks for the number on a FAILED row naming no
   note, among the rows `readResolvedRefundCreditNoteCoverage` reads that are
-  their own refund's (`countsTowardRefundNoteCoverage`). A refund request's
-  note (#4391), a row naming its note and every other row resolve as
+  their own refund's (`countsTowardRefundNoteCoverage`). A member credit's note
+  asks too (ALP-1198, `xero-resolve-member-credit-note.ts`): its credit is
+  stamped with it, under the owner's credit key. Every other row resolves as
   `INV-INT-025` says; a number sent for one is refused. Refused too: a PARTIAL
-  row naming no note, an unreadable amount (Mark non-replayable), and a row a
-  retry or same-key run already raised.
+  row naming no note, an unreadable amount, and a row a retry or same-key run
+  already raised.
 - **Checked as the hand-made answer is.** `verifyHandMadeRefundNote`
   (`INV-ADDPAY-042`), before any transaction: approved or paid, a sales credit
   note for the booking's contact, the row's exact amount in the refund's
@@ -547,7 +547,7 @@ officer made, and that note records no other refund: one note, one refund
   any link recording the note refuses with a 409, writing nothing; then the
   status-guarded claim writes the mark and the note, and the answer's own
   writer (`writeHandMadeRefundNoteLink`) its live link, so a void is caught and
-  the note counted once. Either order of resolve and answer records once. A
+  the note counted once. A
   withdrawn mark retires its link (audited; a failed withdrawal alerts); only
   that row takes it back. Refusals are audited.
 - **Legacy.** Rows resolved before #4421 name none.
@@ -821,24 +821,24 @@ as a duplicate and never applied twice by racing takeovers.
   one `updateMany` guarded on status and the stale `updatedAt`, and the winner
   deletes the event's `xero` dedup row in the same transaction: left in place,
   it would mark the reprocess PROCESSED unapplied. A loser counts it skipped.
-- **Replay shares the helper.** A Replay of a stale PROCESSING event takes it
-  over through the same guard; losing it answers 409. A fresh one is refused.
+- **Replay shares the guard** for a stale PROCESSING event; losing answers
+  409. A fresh one is refused.
 - **The operation row** the dead attempt left is recovered by `INV-INT-038`.
-- **Replays are harmless.** Handlers are idempotent; the same SES feedback
-  (message id and event type) is not counted twice toward suppression; what
+- **Replays are harmless.** Handlers are idempotent; one SES feedback
+  (message id and event type) counts once toward suppression; what
   a report changes is `INV-INT-044`.
 - **A poison event stops being retaken.** After three dead attempts (the
   `INV-INT-038` row's `attemptCount`), the worker leaves the event PROCESSING
   and logs an error each run; only Replay retries it.
-- **Limits.** Xero
-  outcome writes are not fenced, so a live attempt past the lease can overlap
-  its successor. SNS's default HTTP/S policy stops retrying within a minute, so
+- **Limits.** One Xero call ends inside the lease (ALP-1198); several may
+  not. Xero outcome writes are not fenced, so a live attempt past the lease
+  can overlap its successor. SNS's default HTTP/S policy stops retrying within a minute, so
   SES takeover needs the longer delivery policy `CONFIGURATION.md` gives. The
   operation threshold must not exceed the lease.
 
 Pinned by `ses-sns-webhook.test.ts`, `stripe-webhook-events.test.ts`,
-`xero-inbound-stale-event-takeover.test.ts`, `email-suppression-replay.test.ts`
-and, against real PostgreSQL, `xero-inbound-stale-event-takeover.realdb.test.ts`.
+`xero-inbound-stale-event-takeover.test.ts`, `email-suppression-replay.test.ts`,
+`xero-request-time-limit-windows.test.ts` and, against real PostgreSQL, `xero-inbound-stale-event-takeover.realdb.test.ts`.
 
 ## Stored outbox payloads (#3971)
 
@@ -1581,3 +1581,41 @@ Providers' rules:
 [Google](https://developers.google.com/identity/protocols/oauth2#expiration).
 Pinned by `bounce-mailbox-job.test.ts`, `bounce-mailbox-config.test.ts`,
 `bounce-mailbox-section.test.tsx` and `bounce-mailbox.realdb.test.ts`.
+
+## A create Xero never answered is not sent again unseen (ALP-1198)
+
+### INV-INT-058
+
+Every Xero accounting request ends at a time limit. A write ended so may have
+been made, and Xero forgets its key in 6 minutes. So the app never raises it
+again itself, and either answer in Xero ends with one document.
+
+- **Unanswered is never a refusal.** The operation fails under
+  `XERO_WRITE_UNANSWERED`. A read carries no code.
+- **What it holds** (`xero-unanswered-write.ts`). A queued copy closes CANCELLED
+  unsent, and never speaks for the document. A payment's other refund notes and
+  a group's replacement invoice wait in PENDING. The self-heal, Retry all and
+  booking repair never repeat it, nor a PARTIAL row whose later payment or
+  allocation went unanswered. A later run or an officer settles it.
+- **Told once.** Each money document alerts officers (`INV-INT-042`).
+- **There: Resolve asks which.** A booking's invoice is named by number; its
+  row's Retry links it, sending none. An extra invoice takes its number or
+  "billed another way"; a member credit's note, `INV-INT-028`. Refused: a number
+  whose reference names another booking or a membership fee; a group's invoice
+  (void, then Retry); entrance fees, subscriptions and age-group credits (Retry
+  looks first).
+- **Finance's task commits with the named invoice's link:** the booking was
+  cancelled, or the invoice holds money its card payment does not explain.
+- **An allocation sent again looks first,** and records one there.
+- **Card payments.** The credit-release sweep sends no second one and alerts daily.
+- **Not held:** updates, voids and removals; creates that look in Xero first
+  (subscriptions, age-group credits, Stripe postings, receipts); extra
+  invoices (`INV-PAY-183`).
+- **Limits.** A dropped connection, a 5xx or a dead worker is not marked. One
+  that failed on its contact is held.
+
+Pinned by `xero-request-time-limit.test.ts`, `xero-unanswered-write.test.ts`,
+`xero-unanswered-exit.test.ts`, `xero-unanswered-write-alert.test.ts`,
+`xero-operation-outbox.test.ts` and, on PostgreSQL,
+`xero-held-documents-both-answers.realdb.test.ts` and
+`xero-unanswered-answers.realdb.test.ts`.

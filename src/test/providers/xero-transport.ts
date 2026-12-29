@@ -199,7 +199,8 @@ function bankTransactionApi(fake: XeroFake, { call, key, one, takeRecalculate }:
   } satisfies Partial<Record<keyof Api, unknown>>;
 }
 
-export function xeroTransport(fake: XeroFake) {
+/** `numberCreditNotes` numbers every note as Xero does, for a suite whose officer reads the number there and types it (ALP-1198). */
+export function xeroTransport(fake: XeroFake, { numberCreditNotes = false } = {}) {
   let sequence = 0;
   const key = (value?: string) => value ?? `transport:${++sequence}`;
   const failures: XeroHttpFailure[] = [];
@@ -255,10 +256,18 @@ export function xeroTransport(fake: XeroFake) {
 
   const paymentWire = (p: Snapshot["payments"][number]) => ({
     PaymentID: p.paymentID, Amount: p.amountCents / 100, Status: p.status,
+    ...(p.reference === undefined ? {} : { Reference: p.reference }),
     ...(p.invoiceID !== undefined
       ? { PaymentType: "ACCRECPAYMENT", Invoice: { InvoiceID: p.invoiceID } }
       : { PaymentType: "ARCREDITPAYMENT", CreditNote: { CreditNoteID: p.creditNoteID } }),
   });
+  const pay = (input: Args<"createPayment">[1], idempotencyKey?: string) => {
+    const invoiceID = input.invoice?.invoiceID;
+    const payment = invoiceID
+      ? fake.payInvoice(key(idempotencyKey), invoiceID, cents(input.amount), input.reference)
+      : fake.payCreditNote(key(idempotencyKey), input.creditNote?.creditNoteID ?? "", cents(input.amount));
+    return { Payments: [paymentWire(payment)] };
+  };
   const appliedCashCredits = (state: Snapshot, invoiceID: string, kind: "OVERPAYMENT" | "PREPAYMENT") =>
     state.cashCredits.filter(c => c.kind === kind).flatMap(c => {
       const appliedCents = state.cashAllocations.filter(a => a.cashCreditID === c.cashCreditID && a.invoiceID === invoiceID).reduce((sum, a) => sum + a.amountCents, 0);
@@ -284,7 +293,7 @@ export function xeroTransport(fake: XeroFake) {
     const state = fake.snapshot();
     return state.creditNotes.map(n => ({
       ...noteInputs.get(n.creditNoteID),
-      CreditNoteID: n.creditNoteID, Type: "ACCRECCREDIT", CurrencyCode: "NZD", Contact: { ContactID: n.contactID },
+      CreditNoteID: n.creditNoteID, ...(numberCreditNotes ? { CreditNoteNumber: `CN-${n.creditNoteID}` } : {}), Type: "ACCRECCREDIT", CurrencyCode: "NZD", Contact: { ContactID: n.contactID },
       Status: n.status, Total: n.totalCents / 100, RemainingCredit: n.remainingCreditCents / 100,
       Allocations: state.allocations.filter(a => a.creditNoteID === n.creditNoteID).map(allocationWire),
       Payments: state.payments.filter(p => p.creditNoteID === n.creditNoteID && p.status !== "DELETED").map(paymentWire),
@@ -351,9 +360,9 @@ export function xeroTransport(fake: XeroFake) {
     getInvoice: (...[, id]: Args<"getInvoice">) =>
       call("Invoices", () => ({ Invoices: invoices().filter(i => i.InvoiceID === id) })),
     getInvoices: (...[, , where, , iDs, , contactIDs, statuses, page, , , , , pageSize]: Args<"getInvoices">) => call("Invoices", () => {
-      const reference = where === undefined ? undefined : /^Reference=="([^"\\]*)"$/.exec(where)?.[1];
-      if (where !== undefined && reference === undefined) throw new Error(`The Xero test transport does not model the where clause ${where}`);
-      return { Invoices: paged(invoices().filter(i => (reference === undefined || i.Reference === reference) && (!iDs?.length || iDs.includes(i.InvoiceID)) && (!contactIDs?.length || contactIDs.includes(i.Contact.ContactID)) && (!statuses?.length || statuses.includes(i.Status))), page, pageSize) };
+      const [, field, value] = /^(Reference|InvoiceNumber)=="([^"\\]*)"$/.exec(where ?? "") ?? [];
+      if (where !== undefined && field === undefined) throw new Error(`The Xero test transport does not model the where clause ${where}`);
+      return { Invoices: paged(invoices().filter(i => (field === undefined || (field === "Reference" ? i.Reference : i.InvoiceNumber) === value) && (!iDs?.length || iDs.includes(i.InvoiceID)) && (!contactIDs?.length || contactIDs.includes(i.Contact.ContactID)) && (!statuses?.length || statuses.includes(i.Status))), page, pageSize) };
     }),
     createInvoices: (...[, body, , , idempotencyKey]: Args<"createInvoices">) => call("Invoices", () => {
       const input = one(body.invoices);
@@ -412,14 +421,8 @@ export function xeroTransport(fake: XeroFake) {
       contactInputs.set(id, { ...contactInputs.get(id), ...ObjectSerializer.serialize(one(body.contacts), "Contact") });
       return { Contacts: contacts().filter(c => c.ContactID === id) };
     }),
-    createPayment: (...[, input, idempotencyKey]: Args<"createPayment">) => call("Payments", () => {
-      const invoiceID = input.invoice?.invoiceID;
-      const creditNoteID = input.creditNote?.creditNoteID;
-      const payment = invoiceID
-        ? fake.payInvoice(key(idempotencyKey), invoiceID, cents(input.amount))
-        : fake.payCreditNote(key(idempotencyKey), creditNoteID ?? "", cents(input.amount));
-      return { Payments: [paymentWire(payment)] };
-    }),
+    createPayment: (...[, input, idempotencyKey]: Args<"createPayment">) => call("Payments", () => pay(input, idempotencyKey)),
+    createPayments: (...[, body, , idempotencyKey]: Args<"createPayments">) => call("Payments", () => pay(one(body.payments), idempotencyKey)),
     getPayment: (...[, id]: Args<"getPayment">) =>
       call("Payments", () => ({ Payments: fake.snapshot().payments.filter(p => p.paymentID === id).map(paymentWire) })),
     createCreditNotes: (...[, body, , , idempotencyKey]: Args<"createCreditNotes">) => call("CreditNotes", () => {
@@ -451,6 +454,11 @@ export function xeroTransport(fake: XeroFake) {
     ...bankTransactionApi(fake, { call, key, one, takeRecalculate }),
     getCreditNote: (...[, id]: Args<"getCreditNote">) =>
       call("CreditNotes", () => ({ CreditNotes: notes().filter(n => n.CreditNoteID === id) })),
+    getCreditNotes: (...[, , where]: Args<"getCreditNotes">) => {
+      const [, field, value] = /^(CreditNoteNumber|Reference)=="([^"]*)"$/.exec(where ?? "") ?? [];
+      if (field === undefined) throw new Error(`The Xero test transport does not model the credit note list ${where}`);
+      return call("CreditNotes", () => ({ CreditNotes: notes().filter((n: Record<string, unknown>) => n[field] === value) }));
+    },
     createCreditNoteAllocation: (...[, id, body, , idempotencyKey]: Args<"createCreditNoteAllocation">) => call("Allocations", () => {
       const input = one(body.allocations);
       const allocation = fake.allocate(key(idempotencyKey), id, input.invoice.invoiceID ?? "", cents(input.amount));

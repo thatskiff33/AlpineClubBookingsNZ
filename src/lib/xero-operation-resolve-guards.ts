@@ -3,14 +3,17 @@
 // route stays a thin handler and the reads have one home.
 import { XERO_ACTIVE_OPERATION_STATUSES } from "./xero-active-operation-statuses";
 import { XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE } from "@/lib/admin-credit-deduction-payload";
+import { XERO_OUTBOX_AGE_UP_CREDIT_TYPE } from "@/lib/age-up-credit-payload";
 import { XERO_OUTBOX_OWN_MONEY_OVERPAYMENT_TYPE } from "@/lib/own-money-overpayment-payload";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-operation-queue";
+import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-requeue-key";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
 import { isAppliedCreditLedgerOperation } from "@/lib/xero-applied-credit-operation-serialization";
 import { holdsUnrecordedRefundNote } from "@/lib/xero-refund-note-in-flight";
+import { AGE_UP_CREDIT_RESOLVE_REFUSAL } from "@/lib/xero-unanswered-exit";
+import { isUnansweredCreatingRow, isUnansweredXeroCreate, unansweredInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
 import { MARK_WHILE_ONE_IS_STUCK_REASON, MARK_WHILE_ONE_RAN_REASON, RESOLVE_WHILE_ONE_MAY_GO_REASON, SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 
 type OperationReader = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
@@ -188,11 +191,15 @@ export const QUEUED_LIVE_COPY_REFUSAL =
  * it waits on the fence until this very resolve, and its next claim then
  * closes it CANCELLED, before any Xero call (`findResolvedSiblingSince`).
  * Refusing over it would leave the payment with no way out, so only a copy
- * running now counts against such a row.
+ * running now counts against such a row. ALP-1198 (`INV-INT-058`): the same
+ * for a create Xero never answered, whose PENDING copy never goes either
+ * (`closeCopyOfHeldDocument`).
  */
 export async function findQueuedLiveCopy(
   operation: {
     id: string;
+    status: string;
+    queueType: string | null;
     correlationKey: string | null;
     entityType: string;
     operationType: string;
@@ -203,7 +210,7 @@ export async function findQueuedLiveCopy(
   db: OperationReader = prisma,
 ): Promise<{ id: string } | null> {
   if (!operation.correlationKey) return null;
-  const fenced = holdsUnrecordedRefundNote(operation);
+  const fenced = holdsUnrecordedRefundNote(operation) || (operation.xeroObjectId === null && isUnansweredXeroCreate(operation));
   return db.xeroSyncOperation.findFirst({
     where: {
       id: { not: operation.id },
@@ -257,6 +264,7 @@ export async function resolvePrecheckRefusal(operation: {
   lastErrorCode: string | null;
   manuallyResolvedAt: Date | null;
   xeroObjectId: string | null;
+  localModel: string | null;
 }): Promise<string | null> {
   if (operation.queueType === XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE) {
     return "A credit deduction correction cannot be marked resolved. Retry it, or cancel an untouched correction from the member’s credit history.";
@@ -277,6 +285,9 @@ export async function resolvePrecheckRefusal(operation: {
   if (isAppliedCreditLedgerOperation(operation)) {
     return "An applied-credit allocation or deallocation cannot be marked resolved in Xero, because fixing Xero by hand does not bring the club's own credit ledger back in line. Retry it instead.";
   }
+  const heldInvoice = unansweredInvoiceResolveRefusal(operation);
+  if (heldInvoice) return heldInvoice;
+  if (operation.queueType === XERO_OUTBOX_AGE_UP_CREDIT_TYPE && isUnansweredCreatingRow(operation)) return AGE_UP_CREDIT_RESOLVE_REFUSAL;
   // #3635 review N3: a live copy of the same document queued beside this one
   // would mint a second document after the mark (re-checked under the claim's
   // locks for a recorded note, #4421).

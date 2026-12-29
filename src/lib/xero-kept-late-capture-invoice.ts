@@ -49,6 +49,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
 import { bookingOwner } from "@/lib/booking-owner";
+import { keptLatePaymentInvoiceReference } from "@/lib/xero-booking-invoice-reference";
 import { asRecord } from "@/lib/xero-json";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import {
@@ -546,7 +547,7 @@ export async function createXeroKeptLateCaptureInvoice(
         lineItems: [line],
         date: capturedOn,
         dueDate: capturedOn,
-        reference: `Kept late payment for booking ${storedShortBookingId(bookingId)}`,
+        reference: keptLatePaymentInvoiceReference(bookingId),
         status: Invoice.StatusEnum.AUTHORISED,
         lineAmountTypes: taxRendering.lineAmountTypes,
       });

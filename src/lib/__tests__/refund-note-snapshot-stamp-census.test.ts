@@ -64,6 +64,8 @@ const STAMPED_WRITERS: Record<string, number> = {
   "src/lib/xero-refund-note-status-recorder.ts": 1,
   // The hand-made note answer (#4162), stamped with the reading it checked.
   "src/lib/bank-refund-void-answer.ts": 1,
+  // ALP-1198: the note an officer named for a member's account credit, stamped with the reading that was checked.
+  "src/lib/xero-resolve-member-credit-note.ts": 1,
 };
 
 /** Credit-note link literals that name a status that is not a Xero reading, by `file:status expression`. */

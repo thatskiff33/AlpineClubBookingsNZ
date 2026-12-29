@@ -13,7 +13,7 @@ type CreditNote = {
   creditNoteID: string; contactID: string; totalCents: number;
   status: "AUTHORISED" | "PAID" | "VOIDED";
 };
-type Payment = { paymentID: string; amountCents: number; status: "AUTHORISED" | "DELETED" } &
+type Payment = { paymentID: string; amountCents: number; status: "AUTHORISED" | "DELETED"; reference?: string } &
   ({ invoiceID: string; creditNoteID?: never } | { creditNoteID: string; invoiceID?: never });
 type Allocation = { allocationID: string; creditNoteID: string; invoiceID: string; amountCents: number };
 /** A receive overpayment or prepayment: money a contact paid that no invoice has taken (#5204). */
@@ -162,13 +162,14 @@ export class XeroFake {
     if (invoice.status !== "VOIDED") invoice.status = invoice.totalCents === this.paid(invoice.invoiceID) + this.credited(invoice.invoiceID) ? "PAID" : "AUTHORISED";
   }
 
-  payInvoice(key: string, invoiceID: string, amountCents: number) {
+  payInvoice(key: string, invoiceID: string, amountCents: number, reference?: string) {
+    // As with an invoice, the reference is not part of the replay identity.
     return this.write(key, ["payment", invoiceID, amountCents], () => {
       this.cents(amountCents);
       const invoice = this.get(this.invoices, invoiceID);
       if (invoice.status !== "AUTHORISED") throw new XeroValidationError("Invoice not of valid status for payment");
       if (amountCents > invoice.totalCents - this.paid(invoiceID) - this.credited(invoiceID)) throw new XeroValidationError("Payment amount exceeds the amount outstanding on this document");
-      const payment: Payment = { paymentID: `${this.idPrefix}payment-${this.payments.size + 1}`, invoiceID, amountCents, status: "AUTHORISED" };
+      const payment: Payment = { paymentID: `${this.idPrefix}payment-${this.payments.size + 1}`, invoiceID, amountCents, reference, status: "AUTHORISED" };
       this.payments.set(payment.paymentID, payment);
       this.refresh(invoice);
       return payment;

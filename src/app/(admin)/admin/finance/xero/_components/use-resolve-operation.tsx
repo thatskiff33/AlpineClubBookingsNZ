@@ -5,8 +5,10 @@ import type { PromptOptions } from "@/components/confirm-dialog"
 import type { ActionFailure } from "@/hooks/use-action-failure"
 import { useClubFormat } from "@/components/club-format-provider"
 import { formatCents } from "@/lib/utils"
+import { RESOLVE_EXTRA_INVOICE_ANSWERS, resolveInvoiceNumberHelp, resolveInvoiceQuestionContext } from "@/lib/xero-resolve-invoice-copy"
 import { postJson } from "./api"
 import { resolveDialogDescription } from "./resolve-dialog-copy"
+import { useResolveWithInvoiceDialog } from "./resolve-with-invoice-dialog"
 import { useResolveWithNoteDialog } from "./resolve-with-note-dialog"
 import { useResolveWithReversalDialog, type ResolveWithReversalAnswer, type ResolveWithReversalRequest } from "./resolve-with-reversal-dialog"
 import type { XeroOperation } from "./types"
@@ -17,7 +19,8 @@ import type { XeroOperation } from "./types"
  * before anything is typed; a refund credit note the app never raised is
  * resolved with the number of the note made in Xero, through a dialog that
  * stays open while the route checks it; a failed card refund's reversal asks
- * whether its invoice was made (ALP-1102); every other row asks only for a
+ * whether its invoice was made (ALP-1102); an invoice Xero never answered for
+ * asks which it is (ALP-1198); every other row asks only for a
  * reason. "Record its replacement" gives the number of the invoice made in
  * place of a voided reversal (ALP-1160). Its own module so the panel stays within its file-size budget.
  */
@@ -33,10 +36,11 @@ export function useResolveOperation(input: {
   const { prompt, failAction, clearActionError, onMessage, setResolvingOperationId, fetchOperations, onRefreshDiagnostics } = input
   const { openResolveWithNote, resolveWithNoteDialog } = useResolveWithNoteDialog()
   const { openResolveWithReversal, resolveWithReversalDialog } = useResolveWithReversalDialog()
+  const { openResolveWithInvoice, resolveWithInvoiceDialog } = useResolveWithInvoiceDialog()
   const clubFormat = useClubFormat()
 
   /** Sends one resolve; resolves to the route's refusal, or null once it is marked. */
-  const send = async (operationId: string, body: { reason: string; creditNoteNumber?: string } | (ResolveWithReversalAnswer & { operationUpdatedAt: string })): Promise<string | null> => {
+  const send = async (operationId: string, body: { reason: string; creditNoteNumber?: string } | { reason: string; invoiceNumber: string } | { reason: string; billedAnotherWay: true } | (ResolveWithReversalAnswer & { operationUpdatedAt: string })): Promise<string | null> => {
     setResolvingOperationId(operationId)
     clearActionError()
     onMessage("")
@@ -81,12 +85,34 @@ export function useResolveOperation(input: {
     if (operation.resolveAsksCreditNoteNumber) {
       openResolveWithNote({
         amountLabel: operation.resolveCreditNoteAmountCents === null ? null : formatCents(operation.resolveCreditNoteAmountCents, clubFormat),
+        backsCredit: operation.resolveCreditNoteBacksCredit,
         submit: (answer) => send(operation.id, answer),
       })
       return
     }
     if (operation.resolveReversalInvoiceAmountCents !== null) {
       openReversal(operation, operation.resolveReversalInvoiceAmountCents, operation.reversalSaidNoneMade ? "found-since" : "whether-made")
+      return
+    }
+    // ALP-1198: which invoice this is, checked and linked by the route.
+    const ask = operation.resolveInvoiceAsk
+    if (ask) {
+      const amount = operation.resolveInvoiceAmountCents === null ? null : formatCents(operation.resolveInvoiceAmountCents, clubFormat)
+      const numberHelp = resolveInvoiceNumberHelp(amount)
+      openResolveWithInvoice({
+        title: ask === "booking" ? "Which invoice is this booking's?" : "Where was this change billed?",
+        description: resolveInvoiceQuestionContext(ask, amount),
+        ...(ask === "booking"
+          ? { numberHelp }
+          : {
+              choices: [
+                { gives: "number", label: RESOLVE_EXTRA_INVOICE_ANSWERS.found.label, help: numberHelp },
+                { gives: "other", ...RESOLVE_EXTRA_INVOICE_ANSWERS["another-way"] },
+              ],
+            }),
+        submitLabel: "Record the answer",
+        submit: ({ number, reason }) => send(operation.id, number === null ? { billedAnotherWay: true, reason } : { invoiceNumber: number, reason }),
+      })
       return
     }
     const reason = await prompt({
@@ -101,5 +127,5 @@ export function useResolveOperation(input: {
     if (refused !== null) failAction(refused)
   }
 
-  return { resolveOperation, recordReplacement, resolveDialogs: <>{resolveWithNoteDialog}{resolveWithReversalDialog}</> }
+  return { resolveOperation, recordReplacement, resolveDialogs: <>{resolveWithNoteDialog}{resolveWithReversalDialog}{resolveWithInvoiceDialog}</> }
 }

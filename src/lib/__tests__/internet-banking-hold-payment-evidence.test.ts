@@ -10,6 +10,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   linkFindMany: vi.fn(),
+  operationFindMany: vi.fn(),
+  operationFindFirst: vi.fn(),
   modificationFindMany: vi.fn(),
   getInvoice: vi.fn(),
   getAuthenticatedXeroClient: vi.fn(),
@@ -21,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     xeroObjectLink: { findMany: mocks.linkFindMany },
+    xeroSyncOperation: { findMany: mocks.operationFindMany, findFirst: mocks.operationFindFirst },
     bookingModification: { findMany: mocks.modificationFindMany },
     memberCreditCashAllocation: { findMany: mocks.cashSliceFindMany },
   },
@@ -69,6 +72,8 @@ function paymentLink(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.linkFindMany.mockResolvedValue([]);
+  mocks.operationFindMany.mockResolvedValue([]);
+  mocks.operationFindFirst.mockResolvedValue(null);
   mocks.modificationFindMany.mockResolvedValue([]);
   mocks.findBookingSupplementaryInvoiceIds.mockResolvedValue([]);
   mocks.cashSliceFindMany.mockResolvedValue([]);
@@ -335,6 +340,27 @@ describe("readHoldPaymentEvidence (#3643)", () => {
     const evidence = await readHoldPaymentEvidence({ ...HOLD, xeroInvoiceId: null });
 
     expect(evidence).toMatchObject({ kind: "no-invoice" });
+    expect(mocks.getInvoice).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION (ALP-1198): reads the invoice an officer named, though the payment does not name it yet", async () => {
+    mocks.operationFindMany.mockResolvedValue([{ id: "op_1", status: "FAILED", xeroObjectId: "inv_named", xeroObjectNumber: "INV-002", requestPayload: { invoiceNamedByOfficer: true } }]);
+    mocks.getInvoice.mockResolvedValue(invoiceResponse({ invoiceNumber: "INV-002", total: 200, amountDue: 0, amountPaid: 200 }));
+
+    const evidence = await readHoldPaymentEvidence({ ...HOLD, xeroInvoiceId: null });
+
+    expect(evidence).toMatchObject({ kind: "paid" });
+    expect(mocks.getInvoice.mock.calls[0]).toContain("inv_named");
+  });
+
+  it("MUTATION (ALP-1198): never calls a hold unpaid while Xero has not answered for its invoice, nor when that cannot be read", async () => {
+    const unanswered = { id: "op_1", status: "FAILED", entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: "pay_1", lastErrorCode: "XERO_WRITE_UNANSWERED", xeroObjectId: null, manuallyResolvedAt: null, requestPayload: null, responsePayload: null, idempotencyKey: "k", correlationKey: "k", createdAt: new Date("2026-06-30T00:00:00Z"), startedAt: null, completedAt: null };
+    mocks.operationFindFirst.mockResolvedValueOnce({ id: "op_1" });
+    mocks.operationFindMany.mockResolvedValue([unanswered]);
+    expect(await readHoldPaymentEvidence({ ...HOLD, xeroInvoiceId: null })).toMatchObject({ kind: "unreadable", reason: expect.stringContaining("op_1") });
+
+    mocks.operationFindMany.mockRejectedValue(new Error("connection lost"));
+    expect(await readHoldPaymentEvidence({ ...HOLD, xeroInvoiceId: null })).toMatchObject({ kind: "unreadable" });
     expect(mocks.getInvoice).not.toHaveBeenCalled();
   });
 });
