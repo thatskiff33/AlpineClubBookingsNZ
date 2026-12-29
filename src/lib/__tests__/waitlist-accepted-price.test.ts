@@ -404,11 +404,11 @@ describe("chargeNightsLeftAtAcceptedPrice", () => {
     });
 
     it.each([
-      ["a row's amount is not known", [["g1", 1, null], ["g1", 2, 6000]] as Row[], {}],
-      ["the rows do not come to the accepted discount", eighty("g1", [1, 2, 3]), { promoAdjustmentCents: -12500, finalPriceCents: 2500 }],
-    ])("cuts the whole discount to fit when %s", async (_, rows, over) => {
+      ["a row's amount is not known", [["g1", 1, null], ["g1", 2, 6000]] as Row[], {}, 9000],
+      ["the rows do not come to the accepted discount", eighty("g1", [1, 2, 3]), { promoAdjustmentCents: -12500, finalPriceCents: 2500 }, 2500],
+    ])("cuts the whole discount to fit when %s", async (_, rows, over, charged) => {
       const { cents } = await approveWith([g1], [recorded("r1", rows)], 0, over);
-      expect(cents).toBe(over.finalPriceCents ?? 9000);
+      expect(cents).toBe(charged);
       expect(store.persist).not.toHaveBeenCalled();
       expect(store.cap).toHaveBeenCalledTimes(1);
     });
