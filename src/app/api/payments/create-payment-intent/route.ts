@@ -64,7 +64,7 @@ import { intentCurrencyDiffers } from "@/lib/additional-intent-currency";
 import { handPaidConfirmationToMember, intentAwaitsMember } from "@/lib/paid-booking-confirmation-owed";
 import { staleIntentAction } from "@/lib/stale-intent-action";
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
-import { openReviewPaymentRefusal } from "@/lib/open-review-payment-refusal";
+import { OPEN_REVIEW_BLOCKS_PAYMENT_BODY, openReviewPaymentRefusal } from "@/lib/open-review-payment-refusal";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import {
   TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
@@ -876,11 +876,11 @@ export async function POST(request: NextRequest) {
     }
     if (
       error instanceof PaymentIntentCapacityError ||
-      error instanceof PaymentIntentConflictError ||
-      error instanceof PaymentIntentReviewPendingError
+      error instanceof PaymentIntentConflictError
     ) {
       return NextResponse.json({ error: error.message }, { status: 409 });
     }
+    if (error instanceof PaymentIntentReviewPendingError) return NextResponse.json(OPEN_REVIEW_BLOCKS_PAYMENT_BODY, { status: 409 });
     // The $0 settlement lost its status-guarded claim: a concurrent cancel got
     // there first and the whole transaction rolled back (including the credit
     // application), so nothing was settled and nothing was spent.

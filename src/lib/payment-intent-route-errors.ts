@@ -31,10 +31,10 @@ export class CreditElectionIntentConflictError extends Error {}
 
 /**
  * Defence in depth (#2266, ALP-1276): an unpaid booking carrying an unresolved
- * admin review must not become payable here. The writers park a flagged booking
- * to AWAITING_REVIEW (booking-create and the modify path alike), so this state
- * should not exist — but the no-adult review rule is a child-safety gate, so
- * the pay door checks it too rather than trusting every writer forever.
+ * admin review must not become payable here. Booking-create and the edit path
+ * park a flagged booking to AWAITING_REVIEW, but an accepted waitlist offer or
+ * an edit from before ALP-1276 can leave one unpaid, and the no-adult review
+ * rule is a child-safety gate, so the pay door checks it too.
  */
 export class PaymentIntentReviewPendingError extends Error {
   constructor() {

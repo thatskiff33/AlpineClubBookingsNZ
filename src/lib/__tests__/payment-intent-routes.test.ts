@@ -2631,6 +2631,7 @@ describe("generic-catch error-message leak (F31 #1888)", () => {
   // ALP-1276 (`INV-MOD-013`): a booking whose review is still open takes no new money.
   describe("a booking left payable with its review open", () => {
     const REVIEW_MESSAGE = "An officer needs to look at this booking before it can be paid. No money was taken.";
+    const REVIEW_REFUSAL = { code: "OPEN_REVIEW_BLOCKS_PAYMENT", error: REVIEW_MESSAGE };
     const underReview = (overrides: Record<string, unknown> = {}) => ({
       id: "booking-1",
       memberId: "member-1",
@@ -2658,14 +2659,14 @@ describe("generic-catch error-message leak (F31 #1888)", () => {
 
     it("is refused before Stripe is asked for a customer or a card payment", async () => {
       mockPrisma.booking.findUnique.mockResolvedValue(underReview());
-      expect(await press()).toEqual({ status: 409, body: { error: REVIEW_MESSAGE, creditElection: null } });
+      expect(await press()).toEqual({ status: 409, body: { ...REVIEW_REFUSAL, creditElection: null } });
       expect(mockFindOrCreateCustomer).not.toHaveBeenCalled();
       expect(mockStripeCreatePaymentIntent).not.toHaveBeenCalled();
     });
 
     it.each([
-      ["requires_payment_method", 12500, { error: REVIEW_MESSAGE }],
-      ["requires_payment_method", 9900, { error: REVIEW_MESSAGE }],
+      ["requires_payment_method", 12500, REVIEW_REFUSAL],
+      ["requires_payment_method", 9900, REVIEW_REFUSAL],
       ["processing", 12500, PAYMENT_PROCESSING_BODY],
     ])("answers for its earlier card payment (%s, %i) without handing it out or replacing it", async (status, amount, answer) => {
       mockPrisma.booking.findUnique.mockResolvedValue(underReview({ payment: { id: "pay-1", stripePaymentIntentId: "pi_old", status: "PENDING" } }));
@@ -2690,7 +2691,7 @@ describe("generic-catch error-message leak (F31 #1888)", () => {
         .mockResolvedValueOnce(underReview({ ...fields, requiresAdminReview: false, adminReviewStatus: null }))
         .mockResolvedValueOnce(underReview(fields));
       mockPrisma.$transaction.mockImplementation(async (fn: (tx: typeof mockPrisma) => Promise<unknown>) => fn(mockPrisma));
-      expect(await press()).toEqual({ status: 409, body: { error: REVIEW_MESSAGE } });
+      expect(await press()).toEqual({ status: 409, body: REVIEW_REFUSAL });
       expect(mocks.checkCapacityForGuestRanges).not.toHaveBeenCalled();
       expect(mockPrisma.booking.updateMany).not.toHaveBeenCalled();
     });

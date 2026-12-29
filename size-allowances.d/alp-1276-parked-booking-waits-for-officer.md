@@ -55,3 +55,8 @@ function: src/lib/payment-reconciliation.ts#settleBookingPaymentInTransaction
 lines: 966
 reason: one line, reading which statuses this settlement may settle from. Its
   check, its no-room arm and its claim all use that one value.
+
+function: src/components/stripe/BookingPaymentWrapper.tsx#BookingPaymentWrapper
+lines: 441
+reason: one arm for the open-review refusal, written like the coded refusals
+  beside it, so the member is told instead of shown a fault.

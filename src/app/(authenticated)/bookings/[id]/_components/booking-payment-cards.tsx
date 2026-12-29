@@ -13,6 +13,7 @@ import { WaitlistOfferCard } from "@/components/waitlist-offer-card";
 import { getBookingPaymentMode } from "@/lib/booking-payment-flow";
 import { WAITLIST_OFFER_HOURS } from "@/lib/waitlist";
 import { isBookingOwnAmountOwed } from "@/lib/booking-status";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import type { BookingDetailRecord } from "../_lib/load-booking-detail";
 import type { BoundClubTime } from "@/lib/club-time";
 import type { BookingDetailViewer } from "../_lib/booking-detail-viewer";
@@ -208,7 +209,8 @@ export function BookingPaymentCards({
       {!isDeleted &&
         canManageBooking &&
         internetBankingPayment &&
-        isBookingOwnAmountOwed(booking) && (
+        isBookingOwnAmountOwed(booking) &&
+        !openReviewBlocksNewPayment(booking) && (
           <InternetBankingPaymentCard booking={booking} viewer={viewer} access={access} payment={payment} money={money} description={internetBankingPendingDescription} />
         )}
 

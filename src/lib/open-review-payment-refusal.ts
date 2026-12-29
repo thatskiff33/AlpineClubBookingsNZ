@@ -8,6 +8,20 @@ import { staleIntentAction } from "@/lib/stale-intent-action";
 export const OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE =
   "An officer needs to look at this booking before it can be paid. No money was taken.";
 
+/** The coded body, so the pay page can tell a review from a fault (`BookingPaymentWrapper`). */
+export const OPEN_REVIEW_BLOCKS_PAYMENT_BODY = Object.freeze({
+  code: "OPEN_REVIEW_BLOCKS_PAYMENT",
+  error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE,
+});
+
+export function isOpenReviewPaymentRefusal(value: unknown): boolean {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    (value as Record<string, unknown>).code === OPEN_REVIEW_BLOCKS_PAYMENT_BODY.code
+  );
+}
+
 /**
  * A card door's 409 for a booking whose review is still open. "No money was
  * taken" is never said over an earlier card payment that is still going through,
@@ -19,5 +33,5 @@ export function openReviewPaymentRefusal(
 ): { error: string; code?: string } {
   if (earlierPaymentGoingBack) return SUPERSEDED_PAYMENT_PROCESSING_BODY;
   if (existingIntent && staleIntentAction(existingIntent) === "in_flight") return PAYMENT_PROCESSING_BODY;
-  return { error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE };
+  return OPEN_REVIEW_BLOCKS_PAYMENT_BODY;
 }

@@ -111,7 +111,7 @@ vi.mock("@/lib/module-settings", async () => {
 });
 
 import { POST } from "@/app/api/payments/switch-to-internet-banking/route";
-import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
+import { OPEN_REVIEW_BLOCKS_PAYMENT_BODY } from "@/lib/open-review-payment-refusal";
 import { SUPERSEDED_PAYMENT_PROCESSING_BODY } from "@/lib/payment-recovery-contract";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import {
@@ -254,8 +254,8 @@ describe("POST /api/payments/switch-to-internet-banking", () => {
 
   // ALP-1276 (`INV-MOD-013`).
   it.each([
-    ["it was never paid", "requires_payment_method", PaymentStatus.PENDING, { error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE }],
-    ["it was paid and refunded", "succeeded", PaymentStatus.REFUNDED, { error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE }],
+    ["it was never paid", "requires_payment_method", PaymentStatus.PENDING, OPEN_REVIEW_BLOCKS_PAYMENT_BODY],
+    ["it was paid and refunded", "succeeded", PaymentStatus.REFUNDED, OPEN_REVIEW_BLOCKS_PAYMENT_BODY],
     ["it is still going through", "processing", PaymentStatus.PENDING, { code: "PAYMENT_PROCESSING", error: expect.any(String) }],
     ["it has just gone through", "succeeded", PaymentStatus.PENDING, { code: "PAYMENT_PROCESSING", error: expect.any(String) }],
   ])("refuses a booking under review and leaves its card payment alone when %s", async (_name, intentStatus, status, body) => {

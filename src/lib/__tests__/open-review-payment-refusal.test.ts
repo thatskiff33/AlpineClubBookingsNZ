@@ -7,6 +7,7 @@ import { PAYMENT_PROCESSING_BODY, SUPERSEDED_PAYMENT_PROCESSING_BODY } from "@/l
 describe("openReviewPaymentRefusal", () => {
   it.each([null, { status: "requires_payment_method" }, { status: "canceled" }])("names the officer over %o", (intent) => {
     expect(openReviewPaymentRefusal(intent, false)).toEqual({
+      code: "OPEN_REVIEW_BLOCKS_PAYMENT",
       error: "An officer needs to look at this booking before it can be paid. No money was taken.",
     });
   });
