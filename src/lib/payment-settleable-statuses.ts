@@ -13,15 +13,15 @@ export const PAYABLE_SUCCESS_STATUS_LIST: readonly BookingStatus[] = [
  * ALP-1276 (`INV-MOD-013`): the statuses this settlement may settle from. An
  * edit can park the booking for an officer while the member is paying; a card
  * payment already taken is recorded, and the review stays open for the officer.
- * An officer's own "record as paid" keeps the shorter list, and so does a
- * payment landing after the officer declined: their cancel has yet to commit,
- * and the webhook's retry meets the cancelled booking and refunds it.
+ * An officer's own "record as paid" keeps the shorter list. Once the officer has
+ * declined, a card payment settles from none: their cancel has yet to commit, and
+ * the webhook's retry meets the cancelled booking and refunds it.
  */
 export function settleableStatusesFor(
   settlement: { kind: string },
   booking: { adminReviewStatus: AdminReviewStatus | null },
 ): readonly BookingStatus[] {
-  return settlement.kind === "stripe" && booking.adminReviewStatus !== AdminReviewStatus.REJECTED
-    ? [...PAYABLE_SUCCESS_STATUS_LIST, BookingStatus.AWAITING_REVIEW]
-    : PAYABLE_SUCCESS_STATUS_LIST;
+  if (settlement.kind !== "stripe") return PAYABLE_SUCCESS_STATUS_LIST;
+  if (booking.adminReviewStatus === AdminReviewStatus.REJECTED) return [];
+  return [...PAYABLE_SUCCESS_STATUS_LIST, BookingStatus.AWAITING_REVIEW];
 }

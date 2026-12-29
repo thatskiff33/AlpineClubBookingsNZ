@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   cancelPaymentIntentIfCancellableWithResult: vi.fn(),
   getPaymentIntent: vi.fn(),
   findPaymentTransactionByIntentId: vi.fn(),
+  supersededMachineryOwnsCapture: vi.fn(async () => false),
   txPaymentFindUnique: vi.fn(),
   enqueueXeroBookingInvoiceOperation: vi.fn(),
   enqueueXeroAppliedCreditAllocationOperation: vi.fn(),
@@ -39,6 +40,7 @@ vi.mock("@/lib/booking-ledger-pending-charge", () => ({ postBindingCharge: mocks
 vi.mock("@/lib/session-guards", () => ({
   requireActiveSessionUser: mocks.requireActiveSessionUser,
 }));
+vi.mock("@/lib/superseded-capture-ownership", () => ({ supersededMachineryOwnsCapture: mocks.supersededMachineryOwnsCapture }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     lodge: {
@@ -110,6 +112,7 @@ vi.mock("@/lib/module-settings", async () => {
 
 import { POST } from "@/app/api/payments/switch-to-internet-banking/route";
 import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
+import { SUPERSEDED_PAYMENT_PROCESSING_BODY } from "@/lib/payment-recovery-contract";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import {
   TRANSACTION_CONTENDED_CODE,
@@ -265,6 +268,16 @@ describe("POST /api/payments/switch-to-internet-banking", () => {
     expect(await res.json()).toEqual(body);
     expect(mocks.cancelPaymentIntentIfCancellableWithResult).not.toHaveBeenCalled();
     expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("says a booking under review has an earlier payment going back, when an edit superseded it", async () => {
+    mocks.findUnique.mockResolvedValue(stripeBooking({ requiresAdminReview: true, adminReviewStatus: "PENDING" }));
+    mocks.getPaymentIntent.mockResolvedValue({ id: "pi_123", status: "succeeded" });
+    mocks.findPaymentTransactionByIntentId.mockResolvedValue(null);
+    mocks.supersededMachineryOwnsCapture.mockResolvedValueOnce(true);
+    const res = await POST(postRequest());
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual(SUPERSEDED_PAYMENT_PROCESSING_BODY);
   });
 
   it("does not say no money was taken on a booking recorded as paid", async () => {

@@ -11,7 +11,7 @@ reason: one refusal on the read this route already makes under the lock,
   before its claim. It cannot sit outside the transaction it guards.
 
 file: src/app/api/payments/switch-to-internet-banking/route.ts
-lines: 597
+lines: 603
 reason: the refusal before the card payment is retired. The part that asks
   Stripe is already a function of its own.
 

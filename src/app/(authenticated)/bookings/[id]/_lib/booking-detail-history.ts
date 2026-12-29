@@ -257,7 +257,7 @@ export async function loadBookingDetailHistory({
 
   return {
     amountOwed,
-    narrativeStatus: facts.booking.status,
+    narrativeStatus: facts.narrativeStatus,
     bookingNarrative,
     bookingHistory,
     latestAppealOutcome,

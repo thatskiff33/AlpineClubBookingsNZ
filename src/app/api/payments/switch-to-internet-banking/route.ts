@@ -12,6 +12,8 @@ import { getDefaultLodgeId } from "@/lib/lodges";
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { openReviewPaymentRefusal } from "@/lib/open-review-payment-refusal";
 import { prisma } from "@/lib/prisma";
+import { staleIntentAction } from "@/lib/stale-intent-action";
+import { supersededMachineryOwnsCapture } from "@/lib/superseded-capture-ownership";
 import { auth } from "@/lib/auth";
 import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
@@ -95,14 +97,18 @@ const CARD_PAYMENT_CANCEL_UNCONFIRMED_BODY = {
 };
 
 /** ALP-1276: the open-review refusal, once Stripe has said what the booking's card payment is doing. */
-async function openReviewRefusalBody(payment: { stripePaymentIntentId: string | null; status: PaymentStatus } | null) {
+async function openReviewRefusalBody(payment: { id: string; stripePaymentIntentId: string | null; status: PaymentStatus } | null) {
   if (!payment?.stripePaymentIntentId) return openReviewPaymentRefusal(null, false);
   try {
     const intent = await getPaymentIntent(payment.stripePaymentIntentId);
     const refunded =
       intent.status === "succeeded" &&
       (await isRefundedPaymentIntentHistory({ paymentIntentId: intent.id, paymentStatus: payment.status }));
-    return openReviewPaymentRefusal(refunded ? null : intent, false);
+    if (refunded) return openReviewPaymentRefusal(null, false);
+    const goingBack =
+      staleIntentAction(intent) === "in_flight" &&
+      (await supersededMachineryOwnsCapture(prisma, { paymentId: payment.id, paymentIntentId: intent.id }));
+    return openReviewPaymentRefusal(intent, goingBack);
   } catch (err) {
     logger.error({ err }, "Could not read the card payment of a booking under review");
     return CARD_PAYMENT_CANCEL_UNCONFIRMED_BODY;

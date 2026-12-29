@@ -7644,9 +7644,10 @@ status-guarded claim also accepts `AWAITING_REVIEW` for a card payment, and
 leaves both review fields alone. The two orders end the same: `PAID`, beds held,
 review open. Raced both ways in `parked-review-edit.realdb.test.ts`.
 
-A decline commits `REJECTED` in one transaction and cancels in the next. A
-capture that lands between them reads `REJECTED` under the lock and throws, and
-the webhook's retry refunds it against the cancelled booking. No key, order or
+A decline commits `REJECTED` in one transaction and cancels in the next. A card
+capture that lands between them reads `REJECTED` under the lock and throws,
+whatever unpaid status the booking has (`settleableStatusesFor`), and the
+webhook's retry refunds it against the cancelled booking. No key, order or
 participant changed.
 
 The confirm-pending cron's capacity bump (`resolveHoldWindowUnderLock`) writes

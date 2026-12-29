@@ -1078,13 +1078,15 @@ describe("markBookingPaymentSucceeded", () => {
     expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
   });
 
-  it("does not settle a parked booking the officer has declined, whose cancel is still to commit", async () => {
-    mocks.bookingFindUnique.mockResolvedValue({ ...makeStaggeredBooking(), status: BookingStatus.AWAITING_REVIEW, adminReviewStatus: "REJECTED" });
+  it.each([
+    BookingStatus.AWAITING_REVIEW, BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED,
+  ])("does not settle a %s booking the officer has declined, whose cancel is still to commit", async (status) => {
+    mocks.bookingFindUnique.mockResolvedValue({ ...makeStaggeredBooking(), status, adminReviewStatus: "REJECTED" });
     mocks.bookingFindMany.mockResolvedValue([]);
 
     await expect(markBookingPaymentSucceeded({
       format: CLUB_FORMAT_TEST, bookingId: "booking-1", paymentIntentId: "pi_declined", amountCents: 10000, paymentMethodId: "pm_123",
-    })).rejects.toThrow("Booking is not payable from status AWAITING_REVIEW");
+    })).rejects.toThrow(`Booking is not payable from status ${status}`);
     expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
   });
 
