@@ -444,13 +444,13 @@ describe("club-module-settings singleton reads use the explicit column select", 
     });
   });
 
-  it("passes the select through on apply (create branch, no existing row)", async () => {
+  it("passes the select through on apply, and reads no other column back (create branch, no existing row)", async () => {
     const findUnique = vi.fn().mockResolvedValue(null);
-    const upsert = vi.fn().mockResolvedValue(null);
+    const createMany = vi.fn().mockResolvedValue({ count: 1 });
     const tx = {
       clubModuleSettings: {
         findUnique,
-        upsert,
+        createMany,
       },
     } as unknown as TxDb;
     const files = new Map<string, Uint8Array>();
@@ -474,12 +474,9 @@ describe("club-module-settings singleton reads use the explicit column select", 
       where: { id: "default" },
       select: CLUB_MODULE_SETTINGS_COLUMN_SELECT,
     });
-    expect(upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: "default" },
-        select: CLUB_MODULE_SETTINGS_COLUMN_SELECT,
-      }),
-    );
+    // A `createMany` answers with a count alone, and the row is not read again.
+    expect(findUnique).toHaveBeenCalledTimes(1);
+    expect(createMany).toHaveBeenCalledTimes(1);
   });
 
   it("passes the select through on apply (update branch, existing row changed)", async () => {
@@ -647,10 +644,11 @@ describe("club-settings allowlists account for every column (reverse guard)", ()
 
 type SingletonSpy = {
   findUnique: ReturnType<typeof vi.fn>;
+  createMany: ReturnType<typeof vi.fn>;
   upsert: ReturnType<typeof vi.fn>;
 };
 
-/** Apply-side stub: every singleton delegate with a findUnique + upsert spy. */
+/** Apply-side stub: every singleton delegate with a findUnique, a createMany (a new row) and an upsert (a changed one) spy. */
 function stubTx(rows: Record<string, Record<string, unknown> | null>): {
   tx: TxDb;
   delegates: Record<string, SingletonSpy>;
@@ -659,6 +657,7 @@ function stubTx(rows: Record<string, Record<string, unknown> | null>): {
   for (const name of SINGLETON_DELEGATES) {
     delegates[name] = {
       findUnique: vi.fn().mockResolvedValue(rows[name] ?? null),
+      createMany: vi.fn().mockResolvedValue({ count: 1 }),
       upsert: vi.fn().mockResolvedValue(null),
     };
   }
@@ -838,16 +837,14 @@ describe("club-settings exports effective defaults for an unsaved singleton (#21
       [...DEFAULTS_INTENTIONALLY_PARTIAL, "privacy-hosting-settings"].sort(),
     );
     expect(result.created).toBe(SINGLETONS.length - allNullDefaults.length);
-    expect(delegates.bookingRequestSettings.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        create: { id: "default", ...DEFAULT_BOOKING_REQUEST_SETTINGS },
-      }),
-    );
-    expect(delegates.groupDiscountSetting.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        create: { id: "default", ...DEFAULT_GROUP_DISCOUNT_SETTING },
-      }),
-    );
+    expect(delegates.bookingRequestSettings.createMany).toHaveBeenCalledWith({
+      data: [{ id: "default", ...DEFAULT_BOOKING_REQUEST_SETTINGS }],
+      skipDuplicates: true,
+    });
+    expect(delegates.groupDiscountSetting.createMany).toHaveBeenCalledWith({
+      data: [{ id: "default", ...DEFAULT_GROUP_DISCOUNT_SETTING }],
+      skipDuplicates: true,
+    });
   });
 
   it.each(["merge", "overwrite"] as const)(
@@ -864,10 +861,10 @@ describe("club-settings exports effective defaults for an unsaved singleton (#21
       const { tx, delegates } = stubTx({});
       await clubSettingsImporter.apply(applyCtx(tx, files, mode));
 
-      expect(delegates.clubIdentitySettings.upsert).not.toHaveBeenCalled();
-      expect(delegates.emailMessageSetting.upsert).not.toHaveBeenCalled();
+      expect(delegates.clubIdentitySettings.createMany).not.toHaveBeenCalled();
+      expect(delegates.emailMessageSetting.createMany).not.toHaveBeenCalled();
       // A singleton with real defaults is unaffected — it still materialises.
-      expect(delegates.groupDiscountSetting.upsert).toHaveBeenCalledTimes(1);
+      expect(delegates.groupDiscountSetting.createMany).toHaveBeenCalledTimes(1);
     },
   );
 
@@ -913,9 +910,9 @@ describe("club-settings exports effective defaults for an unsaved singleton (#21
     const { tx, delegates } = stubTx({});
     const result = await clubSettingsImporter.apply(applyCtx(tx, files, "merge"));
     expect(result.created).toBe(1);
-    expect(delegates.clubIdentitySettings.upsert).toHaveBeenCalledWith(
+    expect(delegates.clubIdentitySettings.createMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        create: expect.objectContaining({ name: "Source Alpine Club" }),
+        data: [expect.objectContaining({ name: "Source Alpine Club" })],
       }),
     );
   });
@@ -951,8 +948,8 @@ describe("club-settings exports effective defaults for an unsaved singleton (#21
     const { tx, delegates } = stubTx({});
     const result = await clubSettingsImporter.apply(applyCtx(tx, files, "merge"));
     expect(result.created).toBe(1);
-    expect(delegates.groupDiscountSetting.upsert).toHaveBeenCalledTimes(1);
-    expect(delegates.bookingRequestSettings.upsert).not.toHaveBeenCalled();
+    expect(delegates.groupDiscountSetting.createMany).toHaveBeenCalledTimes(1);
+    expect(delegates.bookingRequestSettings.createMany).not.toHaveBeenCalled();
   });
 });
 
@@ -1269,8 +1266,8 @@ describe("#2200 portable singletons export/import and stay schema-bound", () => 
     const { tx, delegates } = stubTx({});
     await clubSettingsImporter.apply(applyCtx(tx, files, "merge"));
     // A `false` gate is non-blank, so it is written on create.
-    expect(delegates.publicContentSettings.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({ create: { id: "default", ...saved } }),
+    expect(delegates.publicContentSettings.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: [{ id: "default", ...saved }] }),
     );
   });
 
@@ -1295,9 +1292,9 @@ describe("#2200 portable singletons export/import and stay schema-bound", () => 
     const { tx, delegates } = stubTx({});
     await clubSettingsImporter.apply(applyCtx(tx, files, "merge"));
     // Files-first: the three new singletons are absent, so none is written.
-    expect(delegates.loginSecuritySetting.upsert).not.toHaveBeenCalled();
-    expect(delegates.publicContentSettings.upsert).not.toHaveBeenCalled();
-    expect(delegates.membershipSubscriptionBillingSettings.upsert).not.toHaveBeenCalled();
+    expect(delegates.loginSecuritySetting.createMany).not.toHaveBeenCalled();
+    expect(delegates.publicContentSettings.createMany).not.toHaveBeenCalled();
+    expect(delegates.membershipSubscriptionBillingSettings.createMany).not.toHaveBeenCalled();
   });
 
   it("keeps each new singleton's effective default bound to the Prisma schema column default", () => {
@@ -1494,10 +1491,11 @@ describe("a config import never switches AI Diagnostics on (#5243)", () => {
     await clubSettingsImporter.apply(applyCtx(tx, handEditedModules(), mode));
 
     // The rest of the row still moves, so the write is real and inspected.
-    expect(delegates.clubModuleSettings.upsert).toHaveBeenCalledTimes(1);
-    const args = delegates.clubModuleSettings.upsert.mock.calls[0][0];
-    expect(args.create).not.toHaveProperty("aiDiagnostics");
-    expect(args.update).not.toHaveProperty("aiDiagnostics");
+    const { createMany, upsert } = delegates.clubModuleSettings;
+    const [[args]] = (target === "no row" ? createMany : upsert).mock.calls;
+    const writes = target === "no row" ? args.data : [args.create, args.update];
+    expect(writes[0].bedAllocation).toBe(MODULES.bedAllocation);
+    for (const write of writes) expect(write).not.toHaveProperty("aiDiagnostics");
   });
 
   it.each(["merge", "overwrite"] as const)("reports no change to the flag in the %s dry-run", async (mode) => {
@@ -1996,7 +1994,7 @@ describe("privacy hosting config portability (#4918)", () => {
     expect(JSON.parse(strFromU8(files.get("club-settings/privacy-hosting-settings.json")!))).toEqual(values);
     const { tx, delegates } = stubTx({});
     await clubSettingsImporter.apply(applyCtx(tx, files, "merge"));
-    expect(delegates.privacyHostingSettings.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: { id: "default", ...values } }));
+    expect(delegates.privacyHostingSettings.createMany).toHaveBeenCalledWith(expect.objectContaining({ data: [{ id: "default", ...values }] }));
   });
   it("normalizes disclosure values even when the bundle has unknown fields", async () => {
     const files = new Map([["club-settings/privacy-hosting-settings.json", strToU8(JSON.stringify({
@@ -2004,8 +2002,8 @@ describe("privacy hosting config portability (#4918)", () => {
     }))]]);
     const fresh = stubTx({});
     await clubSettingsImporter.apply(applyCtx(fresh.tx, files, "merge"));
-    expect(fresh.delegates.privacyHostingSettings.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      create: { id: "default", hostingProvider: "Example Host", dataLocation: null },
+    expect(fresh.delegates.privacyHostingSettings.createMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: [{ id: "default", hostingProvider: "Example Host", dataLocation: null }],
     }));
     const existing = stubTx({ privacyHostingSettings: { hostingProvider: "Old Host", dataLocation: "Old Place" } });
     await clubSettingsImporter.apply(applyCtx(existing.tx, files, "overwrite"));

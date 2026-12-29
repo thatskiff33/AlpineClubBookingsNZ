@@ -252,21 +252,28 @@ function snapshotOverlapsRange(
   return snapshotEnd(snapshot) >= fromDate && snapshotStart(snapshot) <= toDate;
 }
 
+/**
+ * Adds the default categories that are missing. One `INSERT ... ON CONFLICT DO
+ * NOTHING`, never an `upsert` with an empty `update`: Prisma runs that as a read
+ * and then a separate insert, so a second request at the same moment failed on
+ * the unique key (P2002). The read first is not the guard: that insert waits for
+ * an open save of a category it names, and every page view comes through here.
+ */
 async function ensureDefaultFinanceReportCategories(
   db: Prisma.TransactionClient | typeof prisma = prisma
 ) {
-  for (const category of DEFAULT_FINANCE_REPORT_CATEGORIES) {
-    await db.financeReportCategory.upsert({
-      where: {
-        kind_name: {
-          kind: category.kind,
-          name: category.name,
-        },
-      },
-      update: {},
-      create: category,
-    });
-  }
+  const existing = await db.financeReportCategory.findMany({
+    select: { kind: true, name: true },
+  });
+  const missing = DEFAULT_FINANCE_REPORT_CATEGORIES.filter(
+    ({ kind, name }) =>
+      !existing.some((row) => row.kind === kind && row.name === name)
+  );
+  if (missing.length === 0) return;
+  await db.financeReportCategory.createMany({
+    data: missing,
+    skipDuplicates: true,
+  });
 }
 
 function toCategoryDto(category: {
