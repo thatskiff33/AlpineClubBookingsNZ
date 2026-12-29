@@ -306,9 +306,9 @@ export async function resolveOrCreateSchoolOrganisation(
 }
 
 /**
- * Put a member on a school's contact list unless they are already on it, in the
- * approval's transaction. A row already there is left as it is, whatever its
- * role: one as a TEACHER is not made a CONTACT (ALP-1313).
+ * Lock the rows the teacher clean-up can delete before claiming a new key.
+ * Merge moves a teacher by locking that row and then claiming the survivor's
+ * key. Taking them in reverse order can deadlock (ALP-1313).
  *
  * `skipDuplicates`, because a member merge can put them on the list after the
  * read: it does not take the lock(1) an approval holds (ALP-1299, "Adding a row
@@ -320,11 +320,21 @@ export async function addSchoolContactOnce(
   tx: Prisma.TransactionClient,
   contact: { organisationId: string; memberId: string },
 ): Promise<void> {
+  await tx.$executeRaw`
+    SELECT 1 FROM "OrganisationContact"
+    WHERE "organisationId" = ${contact.organisationId} AND "role" = 'TEACHER'
+    ORDER BY "id" FOR UPDATE
+  `;
   const listed = await tx.organisationContact.findUnique({
     where: { organisationId_memberId: contact },
-    select: { id: true },
+    select: { id: true, role: true },
   });
-  if (listed) return;
+  if (listed) {
+    if (listed.role === OrganisationContactRole.TEACHER) {
+      await tx.organisationContact.update({ where: { id: listed.id }, data: { role: OrganisationContactRole.CONTACT } });
+    }
+    return;
+  }
   await tx.organisationContact.createMany({
     data: [{ ...contact, role: OrganisationContactRole.CONTACT }],
     skipDuplicates: true,
