@@ -15,6 +15,7 @@ export const BOOKING_URL_TEMPLATE_NAMES: ReadonlySet<string> = new Set([
   "booking-cancelled",
   "split-guest-portion-cancelled",
   "booking-review-approved",
+  "booking-review-approved-payment-link",
   "booking-review-rejected",
   "checkin-reminder",
   "pre-arrival-reminder",

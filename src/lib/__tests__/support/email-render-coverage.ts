@@ -231,6 +231,7 @@ export const REGISTRY_KEY_RENDERERS: Record<string, string> = {
   "booking-request-declined": "bookingRequestDeclinedTemplate",
   "booking-request-payment-expired": "bookingRequestPaymentExpiredTemplate",
   "booking-request-quote": "bookingRequestQuoteTemplate",
+  "booking-review-approved-payment-link": "bookingReviewApprovedPaymentLinkTemplate",
   "booking-request-verification": "bookingRequestVerificationTemplate",
   "school-attendee-confirmation": "schoolAttendeeConfirmationTemplate",
   "split-guest-payment-link": "splitGuestPaymentLinkTemplate",

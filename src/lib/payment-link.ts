@@ -10,8 +10,9 @@
  * the revocation helpers. The flows over it live beside it, one per
  * responsibility (#2956): `payment-link-context.ts` (what the public pay page
  * shows), `payment-link-intent.ts` (the Stripe intent a token may mint),
- * `payment-link-reissue.ts` (the expired-link "email me a fresh one" action)
- * and `payment-link-split-guest.ts` (the split non-member child's link). None
+ * `payment-link-reissue.ts` (the expired-link "email me a fresh one" action),
+ * `payment-link-split-guest.ts` (the split non-member child's link) and
+ * `payment-link-review-approved.ts` (the review-approval email's link). None
  * of those is imported here, so the family has no cycle.
  */
 import { BookingStatus, Prisma } from "@prisma/client";

@@ -60,6 +60,7 @@ describe("withheldEmailNextStep", () => {
     expect(steps).toEqual({
       "booking-confirmed": "by-hand",
       "booking-request-approved": "by-hand",
+      "booking-review-approved-payment-link": "by-hand",
       "chore-roster": "by-hand",
       "school-attendee-confirmation": "by-hand",
       "hosting-coverage-lost": "own-feature",

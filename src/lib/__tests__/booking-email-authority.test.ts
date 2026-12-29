@@ -203,7 +203,7 @@ describe("booking email detail-link authority", () => {
         recipient: { kind: "member", memberId: "owner_1" },
         deliveryAddress: "member@example.test",
       }),
-    ).resolves.toEqual({ authority: "unauthorized", bookingUrl: null });
+    ).resolves.toEqual({ authority: "unauthorized", bookingUrl: null, readFailed: true });
     expect(mocks.loggerError).toHaveBeenCalledTimes(1);
   });
 

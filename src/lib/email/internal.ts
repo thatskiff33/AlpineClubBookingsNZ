@@ -243,6 +243,7 @@ export const SENSITIVE_EMAIL_LOG_TEMPLATES: ReadonlySet<string> = new Set([
   "pre-arrival-reminder",
   "booking-request-verification",
   "booking-request-approved",
+  "booking-review-approved-payment-link",
   "split-guest-payment-link",
   "booking-request-quote",
   "school-attendee-confirmation",

@@ -15,10 +15,8 @@ import {
 } from "@/lib/transaction-contended-response";
 import { cancelBooking } from "@/lib/booking-cancel";
 import { bedsNotGivenBackNote, requestBedsAtRelease } from "@/lib/booking-modify-hold";
-import {
-  sendBookingReviewApprovedEmail,
-  sendBookingReviewRejectedEmail,
-} from "@/lib/email";
+import { sendBookingReviewRejectedEmail } from "@/lib/email";
+import { sendReviewApprovedNotice } from "@/lib/booking-review-approved-notice";
 import logger from "@/lib/logger";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
@@ -217,20 +215,11 @@ export async function PATCH(
 
     // #1790: approve always emails the member unless the admin chose not to
     // notify (default is notify; the suppression is audited below).
-    if (parsed.data.notifyMember !== false) {
-      sendBookingReviewApprovedEmail({
-        email: bookingOwner(reviewedBooking).member.email,
-        firstName: bookingOwner(reviewedBooking).member.firstName,
-        checkIn: reviewedBooking.checkIn,
-        checkOut: reviewedBooking.checkOut,
-        adminNotes: parsed.data.adminNotes,
-        bookingId,
-        recipientMemberId: bookingOwner(reviewedBooking).memberId,
-        lodgeId: reviewedBooking.lodgeId,
-      }).catch((err) =>
-        logger.error({ err, bookingId }, "Failed to send booking review approved email"),
-      );
-    }
+    const notice = parsed.data.notifyMember === false ? {} : {
+      approvalEmail: await sendReviewApprovedNotice(
+        bookingId, parsed.data.adminNotes, format, reviewedBooking.bedsNote.bedsNotGivenBack,
+      ),
+    };
 
     logAudit({
       action: "booking.review.approve",
@@ -253,11 +242,11 @@ export async function PATCH(
       memberDisclosure: parsed.data.adminNotes
         ? { visibility: "member-facing", text: parsed.data.adminNotes }
         : { visibility: "internal" },
-      metadata: { decision: "APPROVED", ...reviewedBooking.bedsNote, ...notifyAuditFields },
+      metadata: { decision: "APPROVED", ...reviewedBooking.bedsNote, ...notifyAuditFields, ...notice },
       ipAddress,
     });
 
-    return NextResponse.json({ success: true, decision: "APPROVED", ...reviewedBooking.bedsNote });
+    return NextResponse.json({ success: true, decision: "APPROVED", ...reviewedBooking.bedsNote, ...notice });
   }
 
   // A rejected review remains operationally ineligible until cancellation has

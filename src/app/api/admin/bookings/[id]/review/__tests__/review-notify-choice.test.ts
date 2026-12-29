@@ -40,8 +40,8 @@ vi.mock("@/lib/bed-allocation-lifecycle", () => ({
   reconcileBedAllocationsForBookingWithLodgeLockHeld: h.reconcile,
 }));
 vi.mock("@/lib/booking-cancel", () => ({ cancelBooking: h.cancelBooking }));
+vi.mock("@/lib/booking-review-approved-notice", () => ({ sendReviewApprovedNotice: h.sendApproved }));
 vi.mock("@/lib/email", () => ({
-  sendBookingReviewApprovedEmail: h.sendApproved,
   sendBookingReviewRejectedEmail: h.sendRejected,
 }));
 vi.mock("@/lib/audit", () => ({ logAudit: h.logAudit }));
@@ -94,7 +94,7 @@ beforeEach(() => {
   h.updateMany.mockResolvedValue({ count: 1 });
   h.reconcile.mockResolvedValue(undefined);
   h.cancelBooking.mockResolvedValue({ status: 200, data: { success: true } });
-  h.sendApproved.mockResolvedValue(undefined);
+  h.sendApproved.mockResolvedValue("sent");
   h.sendRejected.mockResolvedValue(undefined);
 });
 afterEach(() => {
@@ -102,6 +102,26 @@ afterEach(() => {
 });
 
 describe("PATCH /api/admin/bookings/[id]/review notify choice (#1790) — approve", () => {
+  it("reports a failed notice after commit without undoing approval", async () => {
+    let committed = false;
+    h.transaction.mockImplementationOnce(async (callback) => {
+      const result = await callback({
+        $executeRaw: h.executeRaw,
+        booking: { findUnique: h.findUnique, updateMany: h.updateMany },
+      });
+      committed = true;
+      return result;
+    });
+    h.sendApproved.mockImplementationOnce(async () => {
+      expect(committed).toBe(true);
+      return "not_sent";
+    });
+    const response = await PATCH(req({ status: "APPROVED" }), { params });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true, decision: "APPROVED", approvalEmail: "not_sent" });
+    expect(auditFor("booking.review.approve").metadata).toEqual({ decision: "APPROVED", approvalEmail: "not_sent" });
+  });
+
   it("emails the member and records no notify field when the flag is omitted (default = notify)", async () => {
     const res = await PATCH(req({ status: "APPROVED" }), { params });
 

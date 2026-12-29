@@ -114,7 +114,7 @@ export type EmailSendOutcome =
   //   capture_transport_in_production — the live site declares a capture mailbox.
   //                                Also a FAULT; it clears when the transport
   //                                flags are corrected.
-  // BOTH FAULTS ARE REPLAYABLE ONLY IF THE ROW HOLDS A BODY — not so for the 26
+  // BOTH FAULTS ARE REPLAYABLE ONLY IF THE ROW HOLDS A BODY — not so for the
   // SENSITIVE_EMAIL_LOG_TEMPLATES or a redacted recipient, where the gate writes
   // the retry ceiling instead so it lands in the review queue for a manual
   // re-send. Reasoning: `environment-gate.ts`.

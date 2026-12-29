@@ -15,6 +15,8 @@ import { prisma } from "@/lib/prisma";
 export interface BookingEmailLinkDecision {
   authority: BookingEmailRecipientAuthority;
   bookingUrl: string | null;
+  /** The recipient could not be judged, which is not a finding that they cannot sign in. */
+  readFailed?: true;
 }
 
 const NO_LINK_DECISIONS: Record<
@@ -65,7 +67,7 @@ export async function resolveBookingEmailLink(params: {
         },
       },
     });
-    if (!booking) return { authority: "unauthorized", bookingUrl: null };
+    if (!booking) return { authority: "unauthorized", bookingUrl: null, readFailed: true };
 
     const recipientMemberId = params.recipient.memberId;
     const member = await prisma.member.findUnique({
@@ -83,8 +85,8 @@ export async function resolveBookingEmailLink(params: {
       },
     });
 
+    if (!member) return { authority: "unauthorized", bookingUrl: null, readFailed: true };
     if (
-      !member ||
       member.active !== true ||
       member.canLogin !== true ||
       member.archivedAt != null ||
@@ -143,6 +145,6 @@ export async function resolveBookingEmailLink(params: {
       },
       "Failed to classify a booking-email recipient; omitting the booking detail link",
     );
-    return { authority: "unauthorized", bookingUrl: null };
+    return { authority: "unauthorized", bookingUrl: null, readFailed: true };
   }
 }

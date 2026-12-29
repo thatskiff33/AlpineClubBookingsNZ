@@ -1,0 +1,72 @@
+import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
+import { resolveBookingEmailLink } from "@/lib/booking-email-authority";
+import { bookingOwnerEmailContext } from "@/lib/booking-email-contract";
+import { bookingOwner } from "@/lib/booking-owner";
+import type { ClubFormat } from "@/lib/club-format";
+import { sendBookingReviewApprovedEmail } from "@/lib/email/booking";
+import { SUPPORT_EMAIL } from "@/lib/email-sender";
+import logger from "@/lib/logger";
+import { issueReviewApprovedPaymentLink, reviewNeedsPayment } from "@/lib/payment-link-review-approved";
+import { prisma } from "@/lib/prisma";
+import { reviewApprovedCopy as copy } from "@/lib/review-approved-copy";
+import { savedPaymentMethodForBooking } from "@/lib/saved-payment-method";
+
+/** What became of the approval email, as the officer and the audit row see it. */
+export type ApprovalEmail = "sent" | "contact_club" | "not_sent" | "superseded";
+
+/**
+ * Tell a booking's owner their review was approved (ALP-1281), saying what they
+ * can do next from the page they can reach: sign in and pay, use a fresh payment
+ * link, or ask the club. Call it after the approval commits; it never throws, so
+ * a mail failure cannot undo or misreport the decision.
+ */
+export async function sendReviewApprovedNotice(
+  bookingId: string, adminNotes: string, format: ClubFormat, bedsNotGivenBack = false,
+): Promise<ApprovalEmail> {
+  try {
+    const booking = await prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        member: { select: { email: true, firstName: true } },
+        organisation: { select: { name: true, email: true } },
+        payment: true,
+        parentBooking: { select: { payment: true } },
+      },
+    });
+    if (!booking || booking.deletedAt || booking.adminReviewStatus !== "APPROVED" ||
+        booking.status === "CANCELLED") return "superseded";
+    const { memberId, member: { email, firstName } } = bookingOwner(booking);
+    const { checkIn, checkOut, lodgeId } = booking;
+    const ordinary = async (message: { approvalNote: string; buttonLabel: string | null }, contact = false): Promise<ApprovalEmail> => {
+      const result = await sendBookingReviewApprovedEmail({
+        bookingId, email, firstName, checkIn, checkOut, lodgeId, adminNotes,
+        recipientMemberId: message.buttonLabel ? memberId : null,
+        ...message,
+      });
+      if (result.status !== "sent") return "not_sent";
+      return contact ? "contact_club" : "sent";
+    };
+    if (bedsNotGivenBack) return await ordinary(copy.noBeds);
+    if (!reviewNeedsPayment(booking) || (await readBookingAmountOwed(booking)).dueCents <= 0) {
+      return await ordinary(copy.view);
+    }
+    const link = await resolveBookingEmailLink({
+      ...bookingOwnerEmailContext(bookingId, memberId),
+      templateName: "booking-review-approved", deliveryAddress: email,
+    });
+    if (link.bookingUrl) {
+      if (booking.status === "PAYMENT_PENDING") return await ordinary(copy.pay);
+      const arranged = booking.payment?.source === "INTERNET_BANKING" || savedPaymentMethodForBooking(booking);
+      return await ordinary(arranged ? copy.view : copy.save);
+    }
+    if (!link.readFailed) {
+      const outcome = await issueReviewApprovedPaymentLink(bookingId, lodgeId, email, adminNotes, format);
+      if (outcome === "no_link") return await ordinary(copy.view);
+      if (outcome !== "contact_club") return outcome;
+    }
+    return await ordinary(copy.contact(SUPPORT_EMAIL), true);
+  } catch (err) {
+    logger.error({ err, bookingId }, "Could not send booking review approval");
+    return "not_sent";
+  }
+}

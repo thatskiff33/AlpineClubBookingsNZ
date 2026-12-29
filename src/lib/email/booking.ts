@@ -987,6 +987,8 @@ export async function sendSplitGuestPortionCancelledEmail(params: {
 }
 
 export async function sendBookingReviewApprovedEmail(params: {
+  approvalNote: string;
+  buttonLabel: string | null;
   email: string;
   firstName: string;
   checkIn: Date;
@@ -1004,7 +1006,7 @@ export async function sendBookingReviewApprovedEmail(params: {
   // default lodge identity — always thread the booking's own lodgeId.
   lodgeId?: string | null;
 }) {
-  await sendEmail({
+  return sendEmail({
     to: params.email,
     subject: `Your booking has been approved - ${EMAIL_DEFAULT_LODGE_NAME}`,
     html: await renderEmailHtml(() => bookingReviewApprovedTemplate(
@@ -1013,11 +1015,14 @@ export async function sendBookingReviewApprovedEmail(params: {
       params.checkOut,
       params.adminNotes,
       params.bookingId,
+      params.approvalNote,
+      params.buttonLabel,
     )),
     bookingContext: bookingOwnerEmailContext(params.bookingId, params.recipientMemberId),
     templateName: "booking-review-approved",
     lodgeId: params.lodgeId,
     templateData: {
+      approvalNote: params.approvalNote,
       firstName: params.firstName,
       checkIn: emailCalendarDay(params.checkIn),
       checkOut: emailCalendarDay(params.checkOut),

@@ -1,3 +1,4 @@
+import type { ApprovalEmail } from "@/lib/booking-review-approved-notice";
 import type { ClubDateFormat } from "@/lib/club-time";
 import type { AdminBookingRequestApprovalAnswer } from "@/lib/connection-shapes/bookings-requests";
 import {
@@ -42,16 +43,24 @@ export function bookingReviewNotice(review: {
   noEmails: boolean;
   /** Approved, but the lodge no longer has enough beds for it (ALP-1255). */
   bedsNotGivenBack: boolean;
+  /** What became of the approval email; absent when the officer sent none. */
+  approvalEmail?: ApprovalEmail;
 }): ApprovalResultNotice {
   const suppressed = suppressedEmailSentence(review);
   if (review.decision === "APPROVED" && review.bedsNotGivenBack) {
-    const refused = suppressed
-      ? "Payment will be refused until it has beds."
-      : "The approval email says they can pay, but payment will be refused until it has beds.";
+    const failed = review.approvalEmail === "not_sent" && !suppressed
+      ? " The approval email could not be sent. Contact the member."
+      : "";
     return {
       tone: "warning",
-      message: `Booking approved, but the lodge no longer has enough beds for it, so it holds none. ${refused} Open the booking to cancel it, or hold capacity once beds are free. Overbook only if every other party on those nights has paid and the lodge can sleep everyone.${suppressed}`,
+      message: `Booking approved, but the lodge no longer has enough beds for it, so it holds none. Payment will be refused until it has beds. Open the booking to cancel it, or hold capacity once beds are free. Overbook only if every other party on those nights has paid and the lodge can sleep everyone.${suppressed}${failed}`,
     };
+  }
+  if (!suppressed && review.approvalEmail === "not_sent") {
+    return { tone: "warning", message: "Booking approved, but the approval email could not be sent. Contact the member, who has not been told how to pay." };
+  }
+  if (review.approvalEmail === "contact_club") {
+    return { tone: "warning", message: "Booking approved, but no payment link could be made. Contact the member to arrange payment." };
   }
   return {
     tone: "success",
