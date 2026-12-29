@@ -89,6 +89,13 @@ describe("a hand-made refund that fails after its answer", () => {
       expect(failedAfterAnswer([row(null)], answer(), failed(), 7_000)).toEqual({ owes: "own-row", slices: [owed(5_000)] });
       expect(failedAfterAnswer([row([marked(3_000)], { id: "other" }), row(null)], answer(), failed(), 7_000)).toEqual({ owes: "own-row", slices: [owed(3_000, { madeByOperationId: "other" }), owed(2_000)] });
     });
+
+    it("MUTATION: owes a debt listed twice on one slice, and cents no debt is listed for with none", () => {
+      const listed = [{ amountCents: 2_000, carriedDebt: "first" }, { amountCents: 1_000, carriedDebt: "second" }, { amountCents: 1_500, carriedDebt: "first" }];
+      const slices = (cents: number) => failedAfterAnswer([row(null)], answer(), failed(), cents, listed);
+      expect(slices(4_000)).toEqual({ owes: "own-row", slices: [owed(3_000, { carriedDebt: "first" }), owed(1_000, { carriedDebt: "second" })] });
+      expect(slices(5_000)).toEqual({ owes: "own-row", slices: [owed(3_500, { carriedDebt: "first" }), owed(1_000, { carriedDebt: "second" }), owed(500)] });
+    });
   });
 });
 

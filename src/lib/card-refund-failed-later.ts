@@ -538,6 +538,7 @@ export async function keepFailedLaterCardRefundOwed(
     paymentIntentId,
     cutoffSeconds,
     alsoFailing = new Set(),
+    before,
   }: {
     paymentId: string;
     paymentTransactionId: string;
@@ -548,6 +549,8 @@ export async function keepFailedLaterCardRefundOwed(
     cutoffSeconds: number | null;
     /** #5535: the other refunds the same delivery reports failed, each decided on its own. */
     alsoFailing?: ReadonlySet<string>;
+    /** The payment before any of them failed. */
+    before?: CardRefundOwedPaymentRow;
   },
 ): Promise<Decision> {
   const payment = await tx.payment.findUnique({
@@ -562,7 +565,7 @@ export async function keepFailedLaterCardRefundOwed(
   const answersBefore = await liveDashboardAnswersOf(tx, paymentId);
   const answeredDebtIds = await releaseDashboardAnswersForFailedRefunds(tx, [refund.id], { clearMark: false });
   // `INV-PAY-190`: the app acted on an officer's answer, so what that refund had paid is an officer's to settle, never sent again by itself.
-  const answered = await readFailedAfterAnswer(tx, payment, answersBefore, failure);
+  const answered = await readFailedAfterAnswer(tx, payment, answersBefore, failure, before);
   if (answered && answered.owes !== "its-slice") return owedAfterAnswer(tx, failure, answered);
   const found = await findOwner(tx, payment, refund, paymentTransactionId, answeredDebtIds, answersBefore, alsoFailing);
   if (found === "owed") return {};
@@ -662,7 +665,7 @@ export async function keepFailedLaterCardRefundsOwed(
   const namedLast = [...seen].sort((left, right) => Number(named.has(left.refund.id)) - Number(named.has(right.refund.id)));
   for (const { refund, kind } of namedLast) {
     const paymentIntentId = stripeReferenceId(refund.payment_intent) ?? fallbackPaymentIntentId ?? null;
-    const decided = await keepFailedLaterCardRefundOwed(tx, { paymentId, paymentTransactionId, refund, kind, paymentIntentId, cutoffSeconds, alsoFailing: failing });
+    const decided = await keepFailedLaterCardRefundOwed(tx, { paymentId, paymentTransactionId, refund, kind, paymentIntentId, cutoffSeconds, alsoFailing: failing, before: before?.payment });
     if (decided.debt) (decided.debt.outcome === "owed-where-counted" ? alsoOwing : decisions.debts).push(decided.debt);
     if (decided.alsoOwing) alsoOwing.push(decided.alsoOwing);
     // A replay re-plans a slice once, so a held row that owes for it is told of once too.

@@ -23,6 +23,7 @@ import { alertFailedLaterCardRefunds } from "@/lib/card-refund-failed-later-aler
 import { failedLaterLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
 import { escapeRegExp } from "@/lib/escape-regexp";
 import { APP_REFUND_HOLD_REASON, heldOnAppRefund, refundsToCheckIn, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
+import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import {
   bookingModificationRefundReasonForKeyPrefix,
@@ -1008,6 +1009,34 @@ describe("#5535: a debt refunded twice", () => {
       expect(debts).toContainEqual(expect.objectContaining({ outcome: "raised-after-paid-another-way", stripeRefundId: "re_1", amountCents: 4_000 }));
       expect(debts).toContainEqual(expect.objectContaining({ outcome: "not-resent-answered", stripeRefundId: "re_dash", operationId: null }));
       expect(tx.paymentRecoveryOperation.createMany).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  // The refunds the close counted on both debts have failed and lapsed since; an officer named the row for two more, which now fail together.
+  it("MUTATION: two an officer named for one such row fail in one delivery: each names the debt it was told as paying, whichever comes first", async () => {
+    const close = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "card-refund-paid-another-way:op-c", createdAt: at(10), amountCents: 1_000, raisedAmountCents: 1_000 };
+    const cases = [
+      { debts: [3_000, 5_000], ofY: 4_000, ofZ: 3_000, owed: { re_y: [[4_000, 5_000]], re_z: [[3_000, 3_000]] } },
+      { debts: [3_000, 7_000], ofY: 3_000, ofZ: 4_000, owed: { re_y: [[3_000, 3_000]], re_z: [[4_000, 7_000]] } },
+    ];
+    for (const { debts, ofY, ofZ, owed } of cases) for (const plan of [debts, [...debts].reverse()]) for (const order of [["re_y", "re_z"], ["re_z", "re_y"]]) {
+      const cents: Record<string, number> = { re_y: ofY, re_z: ofZ };
+      const rows = [closed("re_1", { amountCents: debts[0]! + debts[1]! + 1_000, allocationPlan: [...plan.map((amountCents) => slice({ amountCents, countedAtClose: `re_${amountCents}` })), slice({ amountCents: 1_000 })] })];
+      const answers = Object.keys(cents).map((stripeRefundId) => ({ stripeRefundId, answered: true, source: "officer", paymentRecoveryOperationId: "op-c", sliceIndex: null }));
+      const recorded = [...plan.map((amountCents) => ({ ...refundRow(`re_${amountCents}`, "failed"), amountCents })), ...Object.entries(cents).map(([id, amountCents], index) => ({ ...refundRow(id, "failed", 20 + index), amountCents }))];
+      const tx = twiceTx(rows, recorded, { closedRowIds: ["op-c"] });
+      tx.payment.findUniqueOrThrow = vi.fn(async () => ({ ...figures(rows, recorded), dashboardRefundAnswers: answers }) as never);
+      Object.assign(tx.cardRefundDashboardAnswer, { create: vi.fn(), findMany: vi.fn(async ({ where }: { where: { stripeRefundId?: { in: string[] } } }) => answers.filter((each) => where.stripeRefundId?.in.includes(each.stripeRefundId) ?? true)) });
+      Object.assign(tx.paymentRecoveryOperation, { findUnique: vi.fn(async () => rows[0]) });
+      tx.manualRefundTask = { ...tx.manualRefundTask, findMany: vi.fn(async () => [close]) } as never;
+      tx.paymentRecoveryOperation.createMany = vi.fn(async (args: unknown) => {
+        rows.push(row({ id: `op-new-${rows.length}`, ...(args as { data: Array<Partial<Row>> }).data[0], createdAt: at(30 + rows.length) }));
+        return { count: 1 };
+      });
+      await keepFailedLaterCardRefundsOwed(tx as never, { paymentId: "pay-1", paymentTransactionId: "txn-1", seen: order.map((id) => ({ refund: { ...DASHBOARD, id, amount: cents[id]! }, kind: "transition" as const })), fallbackPaymentIntentId: "pi_1" });
+      const debtOf = (amountCents: number) => raisedDebtKey(rows[0]!.idempotencyKey, slice({ amountCents }) as never);
+      const raised = rows.slice(1).map((each) => [each.idempotencyKey, (each.allocationPlan as Array<{ amountCents: number; carriedDebt?: string }>).map(({ amountCents, carriedDebt }) => [amountCents, carriedDebt])]);
+      expect(Object.fromEntries(raised)).toEqual(Object.fromEntries(Object.entries(owed).map(([id, of]) => [`card_refund_failed_later_${id}`, of.map(([amountCents, debt]) => [amountCents, debtOf(debt!)])])));
     }
   });
 });
