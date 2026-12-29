@@ -2,7 +2,7 @@
  * Real-PostgreSQL proof of ALP-1299: two requests adding the same settings row,
  * or the same default categories, at the same moment.
  *
- * Each site added a missing row with an empty-update `upsert`, which Prisma runs
+ * The theme import used a plain insert. Other sites used an empty-update `upsert`, which Prisma runs
  * as a read and then a separate insert. The second request read "no row" before
  * the first one's was saved, and its insert failed on the unique key (P2002): a
  * 500, a nightly job that did not run, or a whole configuration import undone.
@@ -11,13 +11,14 @@
  * shows that a page only reading the same row does not wait for it.
  *
  * Runs on the guarded, disposable loopback PostgreSQL (#1881). It owns the rows
- * of the four tables below while it runs and puts back what it found.
+ * of the tables below while it runs and puts back what it found.
  */
 import type { PrismaClient } from "@prisma/client";
 import { strToU8 } from "fflate";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_FINANCE_REPORT_CATEGORIES } from "@/lib/finance-report-mapping-defaults";
+import { DEFAULT_CLUB_THEME_VALUES } from "@/lib/club-theme-schema";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { holdInAnotherSession } from "./support/member-merge-race";
 import { gateStatements } from "./support/race-statement-gate";
@@ -39,12 +40,15 @@ let health: typeof import("@/lib/xero-webhook-health");
 let retention: typeof import("@/lib/privacy-retention-jobs");
 let finance: typeof import("@/lib/finance-report-mappings");
 let clubSettings: typeof import("@/lib/config-transfer/categories/club-settings");
+let siteContent: typeof import("@/lib/config-transfer/categories/site-content");
+let theme: typeof import("@/lib/club-theme");
 
 (RUN ? describe : describe.skip)("a settings row added by two requests at once, on real PostgreSQL (ALP-1299)", () => {
   let gates: ReturnType<typeof gateStatements>;
   let putBack: Array<() => Promise<unknown>> = [];
 
   async function clear() {
+    await prisma.clubTheme.deleteMany();
     await prisma.xeroInboundSettings.deleteMany();
     await prisma.privacyRetentionSettings.deleteMany();
     await prisma.financeReportCategory.deleteMany();
@@ -76,11 +80,15 @@ let clubSettings: typeof import("@/lib/config-transfer/categories/club-settings"
     retention = await import("@/lib/privacy-retention-jobs");
     finance = await import("@/lib/finance-report-mappings");
     clubSettings = await import("@/lib/config-transfer/categories/club-settings");
-    const [inbound, privacy, categories, billing] = await Promise.all([
+    theme = await import("@/lib/club-theme");
+    siteContent = await import("@/lib/config-transfer/categories/site-content");
+    const [inbound, privacy, categories, billing, themes] = await Promise.all([
       prisma.xeroInboundSettings.findMany(), prisma.privacyRetentionSettings.findMany(),
       prisma.financeReportCategory.findMany(), prisma.membershipSubscriptionBillingSettings.findMany(),
+      prisma.clubTheme.findMany(),
     ]);
     putBack = [
+      () => prisma.clubTheme.createMany({ data: themes }),
       () => prisma.xeroInboundSettings.createMany({ data: inbound }),
       () => prisma.privacyRetentionSettings.createMany({ data: privacy }),
       () => prisma.financeReportCategory.createMany({ data: categories }),
@@ -151,6 +159,27 @@ let clubSettings: typeof import("@/lib/config-transfer/categories/club-settings"
     expect(first).toMatchObject({ created: 0, updated: 1 });
     expect(await prisma.membershipSubscriptionBillingSettings.findUniqueOrThrow(DEFAULT_ROW))
       .toMatchObject({ invoiceDueDays: 45, familyBillingMode: "BILL_MEMBERS_INDIVIDUALLY" });
+  });
+
+  it("two first Site Style views both see the same saved defaults", async () => {
+    const { first, second } = await atOnce("ClubTheme", theme.getClubThemeForAdmin, theme.getClubThemeForAdmin);
+    expect(first).toEqual(second);
+    expect(first).toMatchObject(DEFAULT_CLUB_THEME_VALUES);
+    expect(await prisma.clubTheme.findMany()).toMatchObject([DEFAULT_CLUB_THEME_VALUES]);
+  });
+
+  it("a first Site Style view during import leaves the import free to update the new row", async () => {
+    const file = { ...DEFAULT_CLUB_THEME_VALUES, brandGold: "#112233" };
+    const { first, second } = await atOnce(
+      "ClubTheme",
+      () => prisma.$transaction((tx) => siteContent.siteContentImporter.apply({
+        tx, mode: "merge", files: new Map([["site-content/theme.json", strToU8(JSON.stringify(file))]]), imageRemap: new Map(),
+      } as unknown as Parameters<typeof siteContent.siteContentImporter.apply>[0])),
+      theme.getClubThemeForAdmin,
+    );
+    expect(second).toMatchObject(DEFAULT_CLUB_THEME_VALUES);
+    expect(first).toMatchObject({ created: 0, updated: 1, unchanged: 0 });
+    expect(await prisma.clubTheme.findUniqueOrThrow(DEFAULT_ROW)).toMatchObject(file);
   });
 
   it("a finance page does not wait for a save that is still open", async () => {
