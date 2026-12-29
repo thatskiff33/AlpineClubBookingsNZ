@@ -13,10 +13,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * pinned a launch-state lie into every anonymous visitor's cache.
  */
 
-const mocks = vi.hoisted(() => ({ findUnique: vi.fn() }));
+const mocks = vi.hoisted(() => ({ findUnique: vi.fn(), createMany: vi.fn(), findUniqueOrThrow: vi.fn() }));
 
 vi.mock("@/lib/prisma", () => ({
-  prisma: { clubTheme: { findUnique: mocks.findUnique } },
+  prisma: { clubTheme: mocks },
 }));
 
 vi.mock("@/lib/club-theme-schema", async (importOriginal) => {
@@ -34,6 +34,7 @@ import {
   buildClubThemeCss,
 } from "@/lib/club-theme-schema";
 import {
+  getClubThemeForAdmin,
   getWebsiteThemeRenderState,
   readSetupCompletion,
   resetThemeStylesheetCache,
@@ -42,6 +43,21 @@ import {
 beforeEach(() => {
   vi.clearAllMocks();
   resetThemeStylesheetCache();
+});
+
+describe("getClubThemeForAdmin", () => {
+  it("returns the theme saved by another writer instead of the proposed defaults", async () => {
+    mocks.findUnique.mockResolvedValueOnce(null);
+    mocks.createMany.mockResolvedValueOnce({ count: 0 });
+    mocks.findUniqueOrThrow.mockResolvedValueOnce({ brandGold: "#123456" });
+    expect(await getClubThemeForAdmin()).toMatchObject({ brandGold: "#123456" });
+  });
+
+  it("reads a saved theme without queuing an insert behind an open import", async () => {
+    mocks.findUnique.mockResolvedValueOnce({ brandGold: "#654321" });
+    expect(await getClubThemeForAdmin()).toMatchObject({ brandGold: "#654321" });
+    expect(mocks.createMany).not.toHaveBeenCalled();
+  });
 });
 
 describe("getWebsiteThemeRenderState", () => {
