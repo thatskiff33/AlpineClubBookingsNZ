@@ -122,23 +122,13 @@ function setupTransaction(members: MockMember[]) {
       update: vi.fn(async ({ where, data }: { where: { id: string }; data: any }) => {
         const member = membersById.get(where.id);
         if (!member) return null;
-        return {
-          ...member,
-          parentMemberId: data.parent?.disconnect ? null : member.parentMemberId,
-          secondaryParentId: data.secondaryParent?.disconnect ? null : member.secondaryParentId,
-          inheritParentEmail: data.inheritParentEmail ?? member.inheritParentEmail,
-          inheritEmailFromId: data.inheritEmailFrom?.disconnect
-            ? null
-            : (data.inheritEmailFrom?.connect?.id ?? member.inheritEmailFromId),
-          inheritEmailChoiceId: data.inheritEmailChoice?.disconnect
-            ? null
-            : (data.inheritEmailChoice?.connect?.id ?? member.inheritEmailChoiceId),
-        };
+        return { ...member, ...data };
       }),
     },
     auditLog: {
       create: vi.fn(async () => ({})),
     },
+    $executeRaw: vi.fn(async () => 1),
   };
 
   vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => fn(tx));
@@ -169,9 +159,9 @@ describe("DELETE /api/admin/members/[id]/dependents/[dependentId]", () => {
       expect.objectContaining({
         where: { id: "child-1" },
         data: expect.objectContaining({
-          parent: { disconnect: true },
+          parentMemberId: null,
           inheritParentEmail: false,
-          inheritEmailFrom: { disconnect: true },
+          inheritEmailFromId: null,
         }),
       })
     );
@@ -209,7 +199,7 @@ describe("DELETE /api/admin/members/[id]/dependents/[dependentId]", () => {
     expect(tx.member.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: {
-          parent: { disconnect: true },
+          parentMemberId: null,
         },
       })
     );
@@ -244,9 +234,9 @@ describe("DELETE /api/admin/members/[id]/dependents/[dependentId]", () => {
       expect(tx.member.update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
-            parent: { disconnect: true },
+            parentMemberId: null,
             inheritParentEmail: false,
-            inheritEmailFrom: { disconnect: true },
+            inheritEmailFromId: null,
           }),
         })
       );
@@ -272,7 +262,7 @@ describe("DELETE /api/admin/members/[id]/dependents/[dependentId]", () => {
         expect.objectContaining({
           data: expect.objectContaining({
             inheritParentEmail: false,
-            inheritEmailFrom: { disconnect: true },
+            inheritEmailFromId: null,
           }),
         })
       );
@@ -293,11 +283,11 @@ describe("DELETE /api/admin/members/[id]/dependents/[dependentId]", () => {
       expect(tx.member.update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
-            parent: { connect: { id: "parent-2" } },
-            secondaryParent: { disconnect: true },
+            parentMemberId: "parent-2",
+            secondaryParentId: null,
             inheritParentEmail: true,
-            inheritEmailFrom: { connect: { id: "parent-2" } },
-            inheritEmailChoice: { connect: { id: "parent-2" } },
+            inheritEmailFromId: "parent-2",
+            inheritEmailChoiceId: "parent-2",
           }),
         })
       );
@@ -326,11 +316,11 @@ describe("DELETE /api/admin/members/[id]/dependents/[dependentId]", () => {
       expect(tx.member.update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
-            parent: { connect: { id: "parent-2" } },
-            secondaryParent: { disconnect: true },
+            parentMemberId: "parent-2",
+            secondaryParentId: null,
             inheritParentEmail: false,
-            inheritEmailFrom: { disconnect: true },
-            inheritEmailChoice: { disconnect: true },
+            inheritEmailFromId: null,
+            inheritEmailChoiceId: null,
           }),
         })
       );
@@ -363,8 +353,8 @@ describe("DELETE /api/admin/members/[id]/dependents/[dependentId]", () => {
         expect.objectContaining({
           data: expect.objectContaining({
             inheritParentEmail: false,
-            inheritEmailFrom: { disconnect: true },
-            inheritEmailChoice: { disconnect: true },
+            inheritEmailFromId: null,
+            inheritEmailChoiceId: null,
           }),
         })
       );
@@ -392,7 +382,7 @@ describe("DELETE /api/admin/members/[id]/dependents/[dependentId]", () => {
       expect(res.status).toBe(200);
       expect(tx.member.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: { parent: { disconnect: true } },
+          data: { parentMemberId: null },
         })
       );
       expect((await res.json()).clearedEmailInheritance).toBe(false);
@@ -418,7 +408,7 @@ describe("DELETE /api/admin/members/[id]/dependents/[dependentId]", () => {
       expect(res.status).toBe(200);
       expect(tx.member.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: { parent: { disconnect: true } },
+          data: { parentMemberId: null },
         })
       );
       expect((await res.json()).clearedEmailInheritance).toBe(false);

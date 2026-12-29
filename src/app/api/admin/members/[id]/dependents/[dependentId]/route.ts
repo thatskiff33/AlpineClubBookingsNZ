@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
 import { requireAdmin } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
+import { lockNamedMember } from "@/lib/family-group-membership";
 import { resolveInheritedEmailSourceId } from "@/lib/member-parent-links";
 import logger from "@/lib/logger";
 import { dependentRouteParamsSchema } from "@/lib/admin-membership-api/members";
@@ -47,6 +49,17 @@ export async function DELETE(
       if (!parent) {
         throw new UnlinkDependentError("Parent member not found", 404);
       }
+
+      // The write below can name the parent who stays, so their row is held
+      // before the dependant's is written, and before anything that decides the
+      // write is read (ALP-1267): they may be on their way out of the club.
+      const links = await tx.member.findUnique({
+        where: { id: dependentId },
+        select: { parentMemberId: true, secondaryParentId: true },
+      });
+      const stayingParentId =
+        links?.parentMemberId === parent.id ? links.secondaryParentId : links?.parentMemberId;
+      if (stayingParentId) await lockNamedMember(tx, stayingParentId);
 
       const dependent = await tx.member.findUnique({
         where: { id: dependentId },
@@ -136,15 +149,17 @@ export async function DELETE(
           : null
         : dependent.inheritEmailFromId;
 
+      // Plain columns, never `connect` or `disconnect` (ALP-1267). Prisma sends
+      // each `disconnect` as its own UPDATE, and PostgreSQL checks every foreign
+      // key on a row again when one transaction writes it twice. That needs the
+      // billing family's row and the parent's, which a group delete or a removal
+      // of the parent can hold while it waits for this row.
       const updateData = {
         ...(isPrimaryParent
           ? dependent.secondaryParentId
-            ? {
-                parent: { connect: { id: dependent.secondaryParentId } },
-                secondaryParent: { disconnect: true },
-              }
-            : { parent: { disconnect: true } }
-          : { secondaryParent: { disconnect: true } }),
+            ? { parentMemberId: dependent.secondaryParentId, secondaryParentId: null }
+            : { parentMemberId: null }
+          : { secondaryParentId: null }),
         // #2716: the CHOICE moves with the pointer. Unlinking a parent retires
         // the decision that named them, and the remaining parent — if there is
         // one and they can receive mail — becomes the new choice. Where nobody
@@ -152,19 +167,13 @@ export async function DELETE(
         // parent, so keeping one that names the parent just removed would leave
         // a decision that can never resolve.
         ...(shouldClearEmailInheritance
-          ? nextEmailSourceId
-            ? {
-                inheritParentEmail: true,
-                inheritEmailFrom: { connect: { id: nextEmailSourceId } },
-                inheritEmailChoice: { connect: { id: nextEmailSourceId } },
-              }
-            : {
-                inheritParentEmail: false,
-                inheritEmailFrom: { disconnect: true },
-                inheritEmailChoice: { disconnect: true },
-              }
+          ? {
+              inheritParentEmail: nextEmailSourceId !== null,
+              inheritEmailFromId: nextEmailSourceId,
+              inheritEmailChoiceId: nextEmailSourceId,
+            }
           : {}),
-      };
+      } satisfies Prisma.MemberUncheckedUpdateInput;
 
       const updated = await tx.member.update({
         where: { id: dependent.id },

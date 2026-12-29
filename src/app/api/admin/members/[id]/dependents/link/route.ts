@@ -259,10 +259,11 @@ export async function POST(
       }
 
       const linkType = target.parentMemberId ? "SECONDARY" : "PRIMARY";
-      const updateData: Prisma.MemberUpdateInput =
+      // Plain columns, so that one UPDATE goes out: the unlink route says why (ALP-1267).
+      const updateData: Prisma.MemberUncheckedUpdateInput =
         linkType === "PRIMARY"
-          ? { parent: { connect: { id: parent.id } } }
-          : { secondaryParent: { connect: { id: parent.id } } };
+          ? { parentMemberId: parent.id }
+          : { secondaryParentId: parent.id };
 
       const explicitInheritEmailFromId =
         Object.prototype.hasOwnProperty.call(data, "inheritEmailFromId")
@@ -325,18 +326,18 @@ export async function POST(
           }
 
           updateData.inheritParentEmail = true;
-          updateData.inheritEmailFrom = { connect: { id: inheritEmailFromId } };
+          updateData.inheritEmailFromId = inheritEmailFromId;
           // #2716: the pointer and the CHOICE are written together. Under one
           // hop they are the same member — the chosen parent IS the mailbox —
           // but they are stored separately because they answer different
           // questions later: the pointer is who receives mail today, the choice
           // is who the admin picked, and only the choice survives that parent's
           // address being removed and brought back.
-          updateData.inheritEmailChoice = { connect: { id: inheritEmailFromId } };
+          updateData.inheritEmailChoiceId = inheritEmailFromId;
         } else {
           updateData.inheritParentEmail = false;
-          updateData.inheritEmailFrom = { disconnect: true };
-          updateData.inheritEmailChoice = { disconnect: true };
+          updateData.inheritEmailFromId = null;
+          updateData.inheritEmailChoiceId = null;
         }
       }
 
