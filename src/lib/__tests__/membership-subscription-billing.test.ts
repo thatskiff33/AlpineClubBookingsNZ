@@ -3513,6 +3513,147 @@ describe("subscription liability rule on billing (#5190)", () => {
       ]);
     });
 
+    // ALP-1330: Tom's part-season charge is a personal one, priced at Youth, and
+    // Child has no fee. His relative Ann is on a family-billed type.
+    describe("a relative billed a part-season charge of their own", () => {
+      const relative = (id: string) => ({
+        ...typed(id, "REQUIRED", "1986-01-01"),
+        familyGroupMemberships: [familyMembership()],
+      });
+      const tomsCharge = (overrides: Record<string, unknown> = {}) => ({
+        chargeId: "charge-tom",
+        charge: { billingBasis: "PER_MEMBER", familyGroupId: null, decisionDate: storedDateOfBirth("2026-06-15"), xeroInvoiceId: "xi-tom", ...overrides },
+      });
+      const holding = (xeroInvoiceId: string | null, chargeCoverage: Array<Record<string, unknown>>) => {
+        const holder = tom();
+        mocks.familyGroupMembers.findMany.mockResolvedValue([{
+          familyGroupId: "family-1",
+          memberId: "tom",
+          member: { ...holder, subscriptions: [{ xeroInvoiceId, xeroInvoiceNumber: xeroInvoiceId && "INV-TOM", status: "UNPAID", chargeCoverage }] },
+        }]);
+      };
+
+      beforeEach(() => {
+        mocks.effectiveFee.mockImplementation(async ({ membershipTypeId, ageTier }: { membershipTypeId: string; ageTier: string | null }) => {
+          if (membershipTypeId === "type-REQUIRED") return fee({ id: "fee-family", billingBasis: "PER_FAMILY", prorationRule: "NONE" });
+          return ageTier === "CHILD" ? null : fee({ id: "fee-youth", amountCents: 6_000, prorationRule: "NONE" });
+        });
+        mocks.members.findMany.mockResolvedValue([relative("ann")]);
+      });
+
+      it.each([
+        ["before its invoice is raised", null],
+        ["once its invoice is linked", "xi-tom"],
+      ])("does not hold back the family fee %s", async (_when, xeroInvoiceId) => {
+        holding(xeroInvoiceId, [tomsCharge({ xeroInvoiceId })]);
+
+        const built = await preview();
+
+        expect(built.alreadyInvoicedFamilies).toEqual([]);
+        expect(built.entries).toEqual([expect.objectContaining({ billingBasis: "PER_FAMILY", familyGroupId: "family-1" })]);
+        // Reading his charge raises nothing about him: he is not being billed.
+        expect(built.exceptions).toEqual([]);
+        expect(built.ageUpAdjustments).toEqual([]);
+      });
+
+      it("does not hold back the family fee from a run scoped to named members either", async () => {
+        holding("xi-tom", [tomsCharge()]);
+
+        const built = await previewOn("2026-07-13", ["ann"]);
+
+        expect(built.alreadyInvoicedFamilies).toEqual([]);
+        expect(built.entries).toEqual([expect.objectContaining({ billingBasis: "PER_FAMILY", familyGroupId: "family-1" })]);
+      });
+
+      it("does not hold back the family fee where the Child fee sends no invoice", async () => {
+        mocks.effectiveFee.mockImplementation(async ({ membershipTypeId, ageTier }: { membershipTypeId: string; ageTier: string | null }) =>
+          membershipTypeId === "type-REQUIRED"
+            ? fee({ id: "fee-family", billingBasis: "PER_FAMILY", prorationRule: "NONE" })
+            : ageTier === "CHILD" ? fee({ id: "fee-child", billingBasis: "NO_INVOICE", amountCents: 0 }) : fee({ id: "fee-youth", amountCents: 6_000 }));
+        holding("xi-tom", [tomsCharge()]);
+
+        const built = await preview();
+
+        expect(built.alreadyInvoicedFamilies).toEqual([]);
+        expect(built.entries).toHaveLength(1);
+      });
+
+      it("reads the charge by the day it was decided, so a run dated before the birthday gives the same answer", async () => {
+        holding("xi-tom", [tomsCharge()]);
+
+        expect((await previewOn("2026-06-01")).alreadyInvoicedFamilies).toEqual([]);
+      });
+
+      const familyFeeAt = (tier: string) => async ({ membershipTypeId, ageTier }: { membershipTypeId: string; ageTier: string | null }) =>
+        membershipTypeId === "type-REQUIRED" || ageTier === tier
+          ? fee({ id: "fee-family", billingBasis: "PER_FAMILY", prorationRule: "NONE" })
+          : ageTier === "CHILD" ? null : fee({ id: "fee-youth", amountCents: 6_000, prorationRule: "NONE" });
+      const noYouthFee = async ({ membershipTypeId }: { membershipTypeId: string }) =>
+        membershipTypeId === "type-REQUIRED" ? fee({ id: "fee-family", billingBasis: "PER_FAMILY", prorationRule: "NONE" }) : null;
+
+      // Each invoice could be the family's, so billing the family again is the
+      // mistake to avoid. The first three are among those "a Youth today" would let past.
+      it.each<[string, { charges: Array<Record<string, unknown>>; fees?: ReturnType<typeof familyFeeAt>; unknown: boolean }]>([
+        ["an invoice no charge of his raised", { charges: [], unknown: true }],
+        ["an invoice other than the one his charge raised", { charges: [tomsCharge({ xeroInvoiceId: "xi-other" })], unknown: true }],
+        ["his charge has no invoice yet, but another is linked", { charges: [tomsCharge({ xeroInvoiceId: null })], unknown: true }],
+        ["his charge was decided before his birthday", { charges: [tomsCharge({ decisionDate: storedDateOfBirth("2026-06-14") })], unknown: true }],
+        ["his new tier no longer has a fee", { charges: [tomsCharge()], fees: noYouthFee, unknown: true }],
+        ["his new tier is now billed to the family", { charges: [tomsCharge()], fees: familyFeeAt("YOUTH"), unknown: true }],
+        ["his season-start tier is billed to the family", { charges: [tomsCharge()], fees: familyFeeAt("CHILD"), unknown: false }],
+        ["the family's own charge covers him", { charges: [tomsCharge({ billingBasis: "PER_FAMILY", familyGroupId: "family-1" })], unknown: false }],
+        ["another family's charge raised it", { charges: [tomsCharge({ billingBasis: "PER_FAMILY", familyGroupId: "family-2" })], unknown: true }],
+        ["a no-invoice charge covers him", { charges: [tomsCharge({ billingBasis: "NO_INVOICE" })], unknown: true }],
+      ])("still holds back the family fee: %s", async (_what, { charges, fees, unknown }) => {
+        if (fees) mocks.effectiveFee.mockImplementation(fees);
+        holding("xi-tom", charges);
+
+        const built = await preview();
+
+        expect(built.entries).toEqual([]);
+        expect(built.alreadyInvoicedFamilies).toEqual([
+          expect.objectContaining({ familyGroupId: "family-1", holderMemberId: "tom", holderBasisUnresolvable: unknown }),
+        ]);
+        expect(built.exceptions).toEqual([]);
+      });
+
+      // A club that bills a Child on their own already took any invoice of his as
+      // his: that answer does not move, whatever his new tier's fee is by now.
+      const perMemberChildFee = (youth: ReturnType<typeof fee> | null) => async ({ membershipTypeId, ageTier }: { membershipTypeId: string; ageTier: string | null }) =>
+        membershipTypeId === "type-REQUIRED"
+          ? fee({ id: "fee-family", billingBasis: "PER_FAMILY", prorationRule: "NONE" })
+          : ageTier === "CHILD" ? fee({ id: "fee-child", amountCents: 3_000, prorationRule: "NONE" }) : youth;
+      it.each<[string, Record<string, unknown>, ReturnType<typeof fee> | null]>([
+        ["his new tier no longer has a fee", {}, null],
+        ["his new tier now sends no invoice", {}, fee({ id: "fee-youth", billingBasis: "NO_INVOICE", amountCents: 0, prorationRule: "NONE" })],
+        ["the linked invoice is not the one his charge raised", { xeroInvoiceId: "xi-other" }, fee({ id: "fee-youth", amountCents: 6_000, prorationRule: "NONE" })],
+      ])("still bills the family where the Child fee is per member: %s", async (_what, charge, youth) => {
+        mocks.effectiveFee.mockImplementation(perMemberChildFee(youth));
+        holding("xi-tom", [tomsCharge(charge)]);
+
+        const built = await preview();
+
+        expect(built.alreadyInvoicedFamilies).toEqual([]);
+        expect(built.entries).toEqual([expect.objectContaining({ billingBasis: "PER_FAMILY", familyGroupId: "family-1" })]);
+      });
+
+      it.each([
+        // Judged a Child all season: an invoice on him stays unexplained.
+        ["AGE_TIER_EXEMPTS", "SEASON_START", true],
+        ["NOT_CHOSEN", "NOT_CHOSEN", true],
+        // Judged a Youth all season: his invoice is his own, as it always was.
+        ["AGE_TIER_EXEMPTS", "SEASON_END", false],
+      ])("changes nothing under %s, %s", async (requiredTypeAgeRule, liabilityAgeSource, held) => {
+        chosen(requiredTypeAgeRule, liabilityAgeSource);
+        holding("xi-tom", [tomsCharge()]);
+
+        const built = await preview();
+
+        expect(built.alreadyInvoicedFamilies).toHaveLength(held ? 1 : 0);
+        expect(built.entries).toHaveLength(held ? 0 : 1);
+      });
+    });
+
     it("binds the confirmation to the adjustments shown", async () => {
       mocks.members.findMany.mockResolvedValue([ella()]);
       const shown = await preview();

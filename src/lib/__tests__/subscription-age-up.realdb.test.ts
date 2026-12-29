@@ -24,6 +24,9 @@
  * 7. ANOTHER SUITE'S LEFTOVER MEMBER does not decide any of the above (#5667).
  *    Every whole-club case seeds one who raises a billing exception, and the
  *    exceptions are read for this suite's members only.
+ * 8. A PART-SEASON INVOICE IS THE MEMBER'S OWN (ALP-1330): once it is linked,
+ *    the next run still bills their family's fee, once. Any other invoice linked
+ *    to them may be the family's, and holds it back.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL the shard provisions (#1881); it owns and cleans its own
@@ -55,7 +58,9 @@ const CHEAPER_TYPE_ID = `${PREFIX}type-cheaper`;
 const OFFICER_TYPE_ID = `${PREFIX}type-officer`;
 /** Members must pay, and it has no fee: the run names its member instead of billing them. */
 const UNPRICED_TYPE_ID = `${PREFIX}type-unpriced`;
-const TYPE_IDS = [DEARER_TYPE_ID, CHEAPER_TYPE_ID, OFFICER_TYPE_ID, UNPRICED_TYPE_ID];
+/** Billed to the family on one invoice, at any age. */
+const FAMILY_TYPE_ID = `${PREFIX}type-family`;
+const TYPE_IDS = [DEARER_TYPE_ID, CHEAPER_TYPE_ID, OFFICER_TYPE_ID, UNPRICED_TYPE_ID, FAMILY_TYPE_ID];
 const SEASON_YEAR = 2026;
 const YEAR_END_MONTH = 3;
 /** The run's day, and the birthday two weeks before it: ten months left, June included. */
@@ -75,6 +80,9 @@ const MAPPING_KEY = "subscriptionIncome";
 const ELLA = `${PREFIX}ella`;
 const TOM = `${PREFIX}tom`;
 const CARA = `${PREFIX}cara`;
+/** Tom's mother, on the family-billed type. */
+const ANN = `${PREFIX}ann`;
+const FAMILY_ID = `${PREFIX}family`;
 /**
  * Stands for a member another suite left in the shared race database (#5667):
  * outside `PREFIX` on purpose, so nothing here that reads "this suite's
@@ -178,6 +186,7 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
         where: { OR: [{ membershipTypeId: { in: TYPE_IDS } }, { id: FULL_CHILD_FEE_ID }] },
       });
       await prisma.membershipType.deleteMany({ where: { id: { in: TYPE_IDS } } });
+      await prisma.familyGroup.deleteMany({ where: { id: owned } });
       await prisma.member.deleteMany({ where: { OR: [{ id: owned }, { id: LEFTOVER_MEMBER_ID }] } });
     }
 
@@ -584,6 +593,70 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
       // ...and so does a double-submit of the first confirmation.
       await confirm(preview);
       expect(await counts()).toEqual(afterFirstRun);
+    });
+
+    describe("a family beside a member with a part-season invoice (ALP-1330)", () => {
+      /** Tom's part-season charge is raised by a real run, then Ann joins him in a family billed on one invoice. */
+      async function seedTomsFamily() {
+        await seedClub();
+        await confirm(await wholeClubPreview());
+        await createMember(ANN, "ADULT");
+        await prisma.membershipType.create({ data: { id: FAMILY_TYPE_ID, key: FAMILY_TYPE_ID, name: "Race 5190 Family", subscriptionBehavior: "REQUIRED" } });
+        await prisma.membershipAnnualFee.create({
+          data: {
+            membershipTypeId: FAMILY_TYPE_ID, ageTier: null, amountCents: 20_000, billingBasis: "PER_FAMILY", prorationRule: "NONE",
+            effectiveFrom: new Date("2026-04-01T00:00:00.000Z"),
+            components: { create: [{ label: "Subscription", amountCents: 20_000, prorate: false }] },
+          },
+        });
+        await prisma.seasonalMembershipAssignment.create({
+          data: { memberId: ANN, seasonYear: SEASON_YEAR, membershipTypeId: FAMILY_TYPE_ID, createdAt: ROLLED_FORWARD },
+        });
+        await prisma.familyGroup.create({ data: { id: FAMILY_ID, name: "Race 1330 family" } });
+        const { id: billingMembershipId } = await prisma.familyGroupMember.create({ data: { familyGroupId: FAMILY_ID, memberId: ANN }, select: { id: true } });
+        await prisma.familyGroupMember.create({ data: { familyGroupId: FAMILY_ID, memberId: TOM } });
+        await prisma.familyGroup.update({ where: { id: FAMILY_ID }, data: { billingMembershipId } });
+      }
+
+      /** What saving a raised invoice writes: its identifier on the charge, and on the season row it covers. */
+      async function linkInvoice(onCharge: string, onSeasonRow: string) {
+        const [charge] = (await written(TOM)).charges;
+        await prisma.membershipSubscriptionCharge.update({ where: { id: charge!.id }, data: { status: "EMAILED", xeroInvoiceId: onCharge } });
+        await prisma.memberSubscription.updateMany({ where: { memberId: TOM }, data: { status: "UNPAID", xeroInvoiceId: onSeasonRow } });
+      }
+
+      const familyCharges = () => prisma.membershipSubscriptionCharge.findMany({
+        where: { familyGroupId: FAMILY_ID }, select: { chargedAmountCents: true, recipientMemberId: true },
+      });
+
+      it("its own invoice does not hold the family back: the next run bills the family fee, and the one after bills nobody", async () => {
+        await seedTomsFamily();
+        await linkInvoice(`${PREFIX}invoice-tom`, `${PREFIX}invoice-tom`);
+
+        const preview = await wholeClubPreview();
+        expect(preview.entries).toEqual([expect.objectContaining({ billingBasis: "PER_FAMILY", familyGroupId: FAMILY_ID, chargedAmountCents: 20_000 })]);
+        expect(preview.alreadyInvoicedFamilies).toEqual([]);
+        await confirm(preview);
+        expect(await familyCharges()).toEqual([{ chargedAmountCents: 20_000, recipientMemberId: ANN }]);
+
+        const again = await wholeClubPreview();
+        expect(again.entries).toEqual([]);
+        await confirm(again);
+        expect(await familyCharges()).toHaveLength(1);
+        // Tom is billed the once, too.
+        expect((await written(TOM)).charges).toHaveLength(1);
+      });
+
+      it("another invoice linked to them holds the family back, because it may be the family's", async () => {
+        await seedTomsFamily();
+        await linkInvoice(`${PREFIX}invoice-tom`, `${PREFIX}invoice-legacy`);
+
+        const preview = await wholeClubPreview();
+        expect(preview.entries).toEqual([]);
+        expect(preview.alreadyInvoicedFamilies).toEqual([
+          expect.objectContaining({ familyGroupId: FAMILY_ID, holderMemberId: TOM, holderBasisUnresolvable: true }),
+        ]);
+      });
     });
 
     it("a member another suite left behind raises an exception in the whole-club run, and none of it counts as this suite's (#5667)", async () => {
