@@ -176,7 +176,7 @@ describe("chargeNightsLeftAtAcceptedPrice", () => {
   const held = (...memberIds: Array<string | null>) => ({ allocations: memberIds.map((memberId) => ({ memberId })) });
   /** A row on one night of `guestId`, or on the whole guest when the code is a fixed amount. */
   const spent = (guestId: string, beneficiaryMemberId: string, whole = false) => ({
-    beneficiaryMemberId, bookingGuestId: whole ? guestId : null, bookingGuestNightId: whole ? null : `${guestId}-1`,
+    beneficiaryMemberId, createdAt: day(1), bookingGuestId: whole ? guestId : null, bookingGuestNightId: whole ? null : `${guestId}-1`,
   });
   const picks = (...guestIds: string[]) => ({ guestTargets: guestIds.map((bookingGuestId) => ({ bookingGuestId })) });
   const samStays = [
@@ -217,10 +217,11 @@ describe("chargeNightsLeftAtAcceptedPrice", () => {
     ["the booker's own nights, with only the rows to go by", { ...held(SAM), nightAdjustments: [spent("g1", SAM)], nowGivenTo: [] }, [true, SAM]],
     ["anyone, when the holder it has now is not staying", { ...held(SAM), guests: samStays.slice(1), nowGivenTo: [SAM] }, OPEN],
     ["the booker, given a fixed amount off", { ...used([SAM], 1, [spent("g1", SAM, true)]), promo: FIXED, guests: dearer }, [true, SAM]],
+    ["the guests the booker picked, all still to agree then, on a code others have now", { ...held(), ...picks("friend"), ownNights: false }, [false, SAM]],
     ["whom it does now, with no member recorded", { ...held(), guests: samStays.slice(1) }, [true, "member-new"]],
     ["whom it does now, where no reading matches the record", { ...used([SAM], 2, [spent("g1", SAM)]), nowGivenTo: [SAM] }, [true, SAM]],
     ["the holder recorded, where no reading matches and others have it now", used([SAM], 2, [spent("g1", SAM)]), [true, SAM]],
-    ["whom it does now, where the guest is no longer the member recorded", used([KID], 1, [spent("friend", KID)]), [true, "member-new"]],
+    ["the member recorded, though the guest it discounted is no longer them", used([KID], 1, [spent("friend", KID)]), [true, KID]],
   ] as Array<[string, Record<string, unknown> & {
     nowGivenTo?: string[]; ownNights?: boolean; maxGuests?: number; guests?: typeof samStays; promo?: object;
   }, [boolean, ...string[]]]>)("an accepted code reaches %s", async (_, { nowGivenTo = ["member-new"], ownNights = true, maxGuests, guests = samStays, promo, ...redemption }, [own, ...members]) => {
@@ -248,6 +249,29 @@ describe("chargeNightsLeftAtAcceptedPrice", () => {
     );
     await charge(sam({ promoRedemptions: [first, second], totalPriceCents: 26000, finalPriceCents: 3000, guests: dearer }), 2);
     expect(store.price.mock.calls[0]![1].redemptions.map(({ promoCode }: { promoCode: { assignments: unknown[] } }) => promoCode.assignments)).toEqual([[], []]);
+  });
+
+  // Pat was asked before the stay was accepted, and agreed while it waited for approval.
+  const pat = guest("pat", { 1: 5000, 2: 5000 }, { memberId: KID, consentStatus: "CONFIRMED", consentRespondedAt: day(2) });
+  it.each([
+    ["open to anyone", used([SAM], 2, [spent("g1", SAM), spent("friend", SAM)]), [], true],
+    ["given to its members' own nights", used([SAM], 1, [spent("g1", SAM)]), [SAM, KID], true],
+    ["with guests picked", { ...used([SAM], 1, [spent("g1", SAM)]), ...picks("g1", "pat") }, [SAM], false],
+  ])("reaches a guest who has agreed since, with a code %s", async (_, redemption, memberIds, assignedMembersOnlyOwnNights) => {
+    codesTakeOff(8000);
+    const terms = { assignments: memberIds.map((memberId) => ({ memberId })), assignedMembersOnlyOwnNights };
+    await charge(sam({ promoRedemptions: [code(redemption, terms)], totalPriceCents: 30000, finalPriceCents: 9000, guests: [samStays[0]!, pat, samStays[2]!] }), 2);
+    expect(store.price.mock.calls[0]![1].redemptions[0].promoCode).toMatchObject(terms);
+    expect(store.price.mock.calls[0]![1].guests[1]).toMatchObject({ consentStatus: "CONFIRMED" });
+  });
+
+  it("knows a guest who had agreed before the code was used", async () => {
+    codesTakeOff(8000);
+    const agreed = { ...pat, consentRespondedAt: new Date(day(1).getTime() - 1) };
+    const accepted = code(used([SAM], 1, [spent("g1", SAM)]), { assignments: [], assignedMembersOnlyOwnNights: true });
+    await charge(sam({ promoRedemptions: [accepted], totalPriceCents: 20000, finalPriceCents: 9000, guests: [samStays[0]!, agreed] }), 2);
+    // Opened since: Pat was there, and was given nothing.
+    expect(store.price.mock.calls[0]![1].redemptions[0].promoCode.assignments).toEqual([{ memberId: SAM }]);
   });
 
   it("leaves the guests picked as they are stored, one still awaiting consent included", async () => {

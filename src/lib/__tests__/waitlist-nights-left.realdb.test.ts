@@ -969,9 +969,10 @@ async function clean() {
 
     /**
      * Sam staying beside others for three nights, at one price or one for each night,
-     * on a code that took `off` cents a night from each guest it reached.
+     * on a code that took `off` cents a night from each guest it reached. One who
+     * `agreed` was still to be asked when the stay was accepted, and has said yes since.
      */
-    async function stayWith(party: Array<{ memberId?: string; cents: number | number[]; off?: number | number[] }>, promo: object) {
+    async function stayWith(party: Array<{ memberId?: string; cents: number | number[]; off?: number | number[]; agreed?: boolean }>, promo: object) {
       const each = (cents: number | number[] = 0) => (Array.isArray(cents) ? cents : [cents, cents, cents]);
       const sum = (cents: number[]) => cents.reduce((total, one) => total + one, 0);
       await park();
@@ -980,12 +981,17 @@ async function clean() {
       const total = sum(party.flatMap(({ cents }) => each(cents)));
       const off = sum(party.flatMap((guest) => each(guest.off)));
       const guests = [];
-      for (const { memberId, cents } of party) {
+      for (const { memberId, cents, agreed } of party) {
         const row = guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" });
         guests.push(await prisma.bookingGuest.create({
           include: { nights: true },
           data: {
-            ...row, bookingId: SAM, memberId, priceCents: sum(each(cents)),
+            ...row, bookingId: SAM, memberId,
+            ...(agreed && {
+              consentStatus: "CONFIRMED", consentRequestedAt: new Date(FIRST_AFTERNOON),
+              consentRespondedAt: new Date("2026-09-01T06:00:00Z"), consentRespondedByMemberId: memberId,
+            }),
+            priceCents: sum(each(cents)),
             nights: { create: row.nights.create.map((night, index) => ({ ...night, priceCents: each(cents)[index]! })) },
           },
         }));
@@ -1001,7 +1007,7 @@ async function clean() {
         spent: (beneficiary: (memberId: string | null) => string) => prisma.bookingGuestNightAdjustment.createMany({
           data: guests.flatMap((guest, index) => (party[index]!.off === undefined ? [] : guest.nights.map((night, at) => ({
             kind: "PROMO" as const, amountCents: -each(party[index]!.off)[at]!, bookingGuestNightId: night.id, bookingId: SAM,
-            promoRedemptionId, promoCodeId, beneficiaryMemberId: beneficiary(guest.memberId),
+            promoRedemptionId, promoCodeId, beneficiaryMemberId: beneficiary(guest.memberId), createdAt: new Date(),
           })))),
         }),
         pick: (index: number) => prisma.promoRedemptionGuestTarget.create({ data: { promoRedemptionId, bookingId: SAM, bookingGuestId: guests[index]!.id } }),
@@ -1074,6 +1080,20 @@ async function clean() {
       await assignTo(`${PAT}m`);
       at(SECOND_MORNING);
       expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 5000 } });
+    });
+
+    it.each([
+      ["open to anyone", { percentOff: 50 }, 2500, [], []],
+      ["for its members' own nights", { assignedMembersOnlyOwnNights: true }, 5000, [`${SAM}m`, `${PAT}m`], []],
+      ["with guests picked", { assignedMembersOnlyOwnNights: false }, 5000, [`${SAM}m`], [0, 1]],
+    ])("gives a guest who agreed while it waited a code %s", async (_, promo, off, members, picked) => {
+      const party = [{ memberId: `${SAM}m`, cents: 5000, off }, { memberId: `${PAT}m`, cents: 5000, agreed: true }];
+      const { spent, pick } = await stayWith(off === 5000 ? [...party, { cents: 5000 }] : party, promo);
+      await spent(() => `${SAM}m`);
+      for (const memberId of members) await assignTo(memberId);
+      for (const index of picked) await pick(index);
+      at(SECOND_MORNING);
+      expect(await approve()).toMatchObject({ status: 200, body: { priceCents: 10000 } });
     });
 
     it("moves a code for one guest to whoever is dearest now, and the next code to the other", async () => {
