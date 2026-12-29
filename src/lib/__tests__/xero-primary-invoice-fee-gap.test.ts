@@ -934,6 +934,7 @@ describe("the primary invoice's worth gap (#3980)", () => {
       await expect(run()).resolves.toEqual({ gapCents: 8_000, queueOperationId: null, alreadyQueued: false, cashTakenCents: 0, reviewOperationId: "op_first" });
       expect(mocks.enqueue).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ primaryInvoiceGap: expect.objectContaining({ shortfallOfInvoiceId: "inv_1" }) }));
       expect(mocks.review).not.toHaveBeenCalled();
+      expect(mocks.logger.warn).not.toHaveBeenCalled();
     });
 
     it("MUTATION: the gap's own invoice still going closes a task left open beside it", async () => {

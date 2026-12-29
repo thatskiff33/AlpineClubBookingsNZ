@@ -638,7 +638,7 @@ export async function queuePrimaryInvoiceWorthGap(input: {
     enqueueOutcome: queued.outcome,
   };
   if (queued.refusedBy === "shortfall-task") {
-    logger.warn({ ...outcome, reviewOperationId: queued.shortfallTaskId }, "The booking's primary Xero invoice bills less than the booking was worth when its link was saved, and nothing was queued: a person resolved its Xero Operations task and may have billed it by hand, or the booking is cancelled (ALP-1257)");
+    logger.info({ ...outcome, reviewOperationId: queued.shortfallTaskId }, "The booking's primary Xero invoice bills less than the booking was worth when its link was saved, and nothing was queued: a person resolved its Xero Operations task and may have billed it by hand, or the booking is cancelled (ALP-1257)");
     return { ...NO_GAP, gapCents, reviewOperationId: queued.shortfallTaskId };
   }
   // ALP-1125: another invoice may have got there while the anchor's key was waited for. One this gap
