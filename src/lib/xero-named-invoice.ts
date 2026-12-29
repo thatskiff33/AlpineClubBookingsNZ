@@ -27,7 +27,7 @@ import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
 import { existingPrimaryInvoiceStripePayment } from "@/lib/xero-primary-invoice-fee-gap";
 import { markedEditsAtBuild, PAYMENTS_BEFORE_LINK_KEY, type PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
 import { readPrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-gap-anchors";
-import { raisePrimaryInvoiceReviewTask, type ReviewTaskTransaction } from "@/lib/xero-primary-invoice-review-task";
+import { raisePrimaryInvoiceReviewTask, type CardPaymentWrite, type ReviewTaskTransaction } from "@/lib/xero-primary-invoice-review-task";
 import { sanitizeForJson, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { VOIDED_INVOICE_RETRY_STEP } from "@/lib/xero-unanswered-exit";
 
@@ -118,7 +118,7 @@ export async function foundAfterCancel(named: NamedBookingInvoice | null, bookin
 }
 
 /** A booking cancelled while nobody knew of its invoice: its cancel had no invoice to clear, so all of it is the treasurer's. */
-async function raiseFoundAfterCancelTask(named: NamedBookingInvoice, bookingId: string, createdByMemberId: string | undefined, within?: ReviewTaskTransaction) {
+async function raiseFoundAfterCancelTask(named: NamedBookingInvoice, bookingId: string, createdByMemberId: string | undefined, within?: ReviewTaskTransaction, cardPaymentWrite?: CardPaymentWrite) {
   await raisePrimaryInvoiceReviewTask({
     kind: "OVERBILLED",
     bookingId,
@@ -126,6 +126,7 @@ async function raiseFoundAfterCancelTask(named: NamedBookingInvoice, bookingId: 
     gapCents: -named.askedCents,
     figures: { foundInvoiceOperationId: named.operationId, askedCents: named.askedCents, bookingCancelled: true },
     cancelledBeforeFound: true,
+    cardPaymentWrite,
     createdByMemberId,
   }, within);
 }
@@ -147,6 +148,7 @@ export interface CashOnNamedInvoice {
   paidByCard: boolean;
   /** The booking still holds card money, so the app counts what is on the invoice as part of it. */
   countedAsCardMoney: boolean;
+  cardPaymentWrite?: CardPaymentWrite;
   /** The reference the app gives the booking's card payment. */
   cardPaymentReference: string;
 }
@@ -174,7 +176,7 @@ export async function namedInvoiceAtLink(
     foundCancelled: false,
     async raiseTasks(tx, atLink) {
       saved.foundCancelled = atLink ? atLink.bookingCancelledAtLink === true : await foundAfterCancel(named, booking, tx);
-      if (saved.foundCancelled) await raiseFoundAfterCancelTask(named, booking.id, createdByMemberId, { tx, format });
+      if (saved.foundCancelled) await raiseFoundAfterCancelTask(named, booking.id, createdByMemberId, { tx, format }, cash.cardPaymentWrite);
       const unmatchedCents = stored.unmatchedCashOnNamedInvoiceCents;
       if (unmatchedCents) {
         await raisePrimaryInvoiceReviewTask({
@@ -184,6 +186,7 @@ export async function namedInvoiceAtLink(
           gapCents: unmatchedCents,
           figures: { foundInvoiceOperationId: named.operationId, cashOnInvoiceCents: providerAmountToCents(cash.invoice.amountPaid) },
           notCountedAsCardMoney: !cash.countedAsCardMoney,
+          cardPaymentWrite: cash.cardPaymentWrite,
           createdByMemberId,
         }, { tx, format });
       }

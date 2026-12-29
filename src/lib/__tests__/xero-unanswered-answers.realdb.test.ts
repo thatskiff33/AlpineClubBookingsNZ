@@ -15,6 +15,7 @@
 import type { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 import { ENVIRONMENT_ROLE_ENV_VAR } from "@/lib/environment-role-declaration";
+import { primaryInvoiceStripePaymentReference } from "@/lib/xero-primary-invoice-fee-gap";
 import { invoiceUsedElsewhereMessage } from "@/lib/xero-resolve-invoice-copy";
 import { GROUP_INVOICE_RESOLVE_REFUSAL } from "@/lib/xero-unanswered-exit";
 import { unansweredCreatesHarness } from "./support/unanswered-creates-harness";
@@ -328,7 +329,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       await h.resolve(unanswered.id, await h.invoiceNumber());
       await h.runWorkers();
       expect(await row(unanswered.id)).toMatchObject({ status: "PARTIAL" });
-      expect((await reviewTasks()).map((task) => task.lastErrorMessage)).toEqual([expect.stringMatching(/kept \$100\.00 of the card payment.*do not void the invoice.*credit only what is above \$100\.00/)]);
+      expect((await reviewTasks()).map((task) => task.lastErrorMessage)).toEqual([expect.stringMatching(/kept \$100\.00 of the card payment.*do not void the invoice.*press Retry.*credit only what is above \$100\.00/)]);
 
       await h.retry(unanswered.id);
       expect(h.paymentCents()).toEqual([10_000]);
@@ -348,7 +349,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
 
       await h.retry(unanswered.id);
       expect(h.paymentCents()).toEqual([4_000, 6_000]);
-      expect(await reviewTasks()).toMatchObject([{ status: "FAILED", replayable: false, localId: h.BOOKING, lastErrorCode: "PRIMARY_INVOICE_UNMATCHED_CASH", lastErrorMessage: expect.stringMatching(/^Please check .*already held \$40\.00 .*typed in by hand.*on top of the card payment/), requestPayload: expect.objectContaining({ gapCents: 4_000 }) }]);
+      expect(await reviewTasks()).toMatchObject([{ status: "FAILED", replayable: false, localId: h.BOOKING, lastErrorCode: "PRIMARY_INVOICE_UNMATCHED_CASH", lastErrorMessage: expect.stringMatching(/^Please check .*already held \$40\.00 .*recorded no additional card payment.*typed in by hand.*on top of the card payment/), requestPayload: expect.objectContaining({ gapCents: 4_000 }) }]);
       expect(await row(unanswered.id)).toMatchObject({ status: "SUCCEEDED", requestPayload: expect.objectContaining({ unmatchedCashOnNamedInvoiceCents: 4_000 }) });
       await queueBookingInvoice();
       await h.runWorkers();
@@ -364,6 +365,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       await h.runWorkers();
       expect(h.paymentCents()).toEqual([10_000]);
       expect(await row(unanswered.id)).toMatchObject({ status: "PARTIAL" });
+      expect(await reviewTasks()).toMatchObject([{ lastErrorMessage: expect.stringContaining("could not confirm whether Xero recorded the rest") }]);
 
       await h.retry(unanswered.id);
       expect(h.paymentCents()).toEqual([10_000, 10_000]);
@@ -383,14 +385,45 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       await h.nothingWaiting();
     });
 
-    it("MUTATION: a card booking refunded in full, whose named invoice holds a 40 dollar bank transfer, records no card payment and still asks finance to check the 40 dollars", async () => {
+    it("a transfer covers all the kept card money: no card payment is recorded and neither task offers Retry", async () => {
+      const unanswered = await cardBookingUnanswered(20_000);
+      await cancelledKeeping(10_000);
+      h.fake.payInvoice("bank transfer", h.fake.snapshot().invoices[0]!.invoiceID, 10_000);
+      await h.resolve(unanswered.id, await h.invoiceNumber());
+      await h.runWorkers();
+      expect(h.paymentCents()).toEqual([10_000]);
+      expect(await row(unanswered.id)).toMatchObject({ status: "SUCCEEDED" });
+      const tasks = await reviewTasks();
+      expect(tasks).toHaveLength(2);
+      expect(tasks.find((task) => task.lastErrorCode === "PRIMARY_INVOICE_OVERBILLED")?.lastErrorMessage).toContain("do not void");
+      expect(tasks.find((task) => task.lastErrorCode === "PRIMARY_INVOICE_UNMATCHED_CASH")?.lastErrorMessage).toContain("recorded no additional card payment");
+      for (const task of tasks) expect(task.lastErrorMessage).not.toContain("Retry");
+      await h.nothingWaiting();
+    });
+
+    it.each([false, true])("MUTATION: refunded in full, cancelled: %s, a bank transfer still needs a cash review", async (cancelled) => {
       const unanswered = await cardBookingUnanswered(10_000);
+      if (cancelled) await h.prisma.booking.update({ where: { id: h.BOOKING }, data: { status: "CANCELLED" } });
       await h.prisma.payment.update({ where: { id: h.PAYMENT }, data: { status: "REFUNDED", refundedAmountCents: 10_000 } });
       h.fake.payInvoice("bank transfer", h.fake.snapshot().invoices[0]!.invoiceID, 4_000);
       await h.resolve(unanswered.id, await h.invoiceNumber());
       await h.runWorkers();
       expect(h.paymentCents()).toEqual([4_000]);
-      expect(await reviewTasks()).toMatchObject([{ lastErrorCode: "PRIMARY_INVOICE_UNMATCHED_CASH", lastErrorMessage: expect.stringMatching(/already held \$40\.00 .*holds no card payment for this booking now, so it recorded none/) }]);
+      const tasks = await reviewTasks();
+      expect(tasks).toHaveLength(cancelled ? 2 : 1);
+      expect(tasks.filter((task) => task.lastErrorCode === "PRIMARY_INVOICE_UNMATCHED_CASH")).toMatchObject([{ lastErrorMessage: expect.stringMatching(/already held \$40\.00 .*holds no card payment for this booking now, so it recorded none/) }]);
+      await h.nothingWaiting();
+    });
+
+    it("refunded in full, the card payment itself on the invoice needs no cash review", async () => {
+      const unanswered = await cardBookingUnanswered(10_000);
+      const payment = await h.prisma.payment.update({ where: { id: h.PAYMENT }, data: { status: "REFUNDED", refundedAmountCents: 10_000 } });
+      h.fake.payInvoice("card", h.fake.snapshot().invoices[0]!.invoiceID, 10_000, primaryInvoiceStripePaymentReference(payment.stripePaymentIntentId));
+      await h.resolve(unanswered.id, await h.invoiceNumber());
+      await h.runWorkers();
+      expect(await row(unanswered.id)).toMatchObject({ status: "SUCCEEDED" });
+      expect(h.paymentCents()).toEqual([10_000]);
+      expect(await reviewTasks()).toEqual([]);
       await h.nothingWaiting();
     });
   });
@@ -457,7 +490,10 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       const beside = h.resolve(two.id, number);
       try {
         await vi.waitFor(async () => {
-          const [locks] = await h.prisma.$queryRaw<Array<{ waiting: number }>>`SELECT COUNT(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+          const [locks] = await h.prisma.$queryRaw<Array<{ waiting: number }>>`
+            SELECT COUNT(*)::int AS waiting FROM pg_locks
+            WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
+              AND locktype = 'advisory' AND NOT granted`;
           expect(locks!.waiting).toBe(1);
         }, 5_000);
       } finally {

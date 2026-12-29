@@ -1031,7 +1031,10 @@ export async function createXeroInvoiceForBooking(
     // held at that instant, the booking's worth then and the cash above (#3955
     // review X4, round 4 finding 1; #3980). The gap check and its retry read
     // only those figures. ALP-1198: a named invoice's tasks for finance commit with them.
-    const namedAtLink = named ? await namedInvoiceAtLink(named, booking, { invoice: createdInvoice, paidByCard: paymentSource === PaymentSource.STRIPE, countedAsCardMoney: stripeCashToRecord, cardPaymentReference: stripePaymentReference }, options?.createdByMemberId) : undefined;
+    const namedAtLink = named ? await namedInvoiceAtLink(named, booking, {
+      invoice: createdInvoice, paidByCard: paymentSource === PaymentSource.STRIPE, countedAsCardMoney: stripeCashToRecord, cardPaymentReference: stripePaymentReference,
+      cardPaymentWrite: paymentWriteError ? "failed" : shouldRecordStripeInvoicePayment ? "recorded" : undefined,
+    }, options?.createdByMemberId) : undefined;
     const feeAtLink = await persistPrimaryInvoiceLink({
       operationId: operationId!,
       paymentId: booking.payment.id,
