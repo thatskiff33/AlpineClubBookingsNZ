@@ -332,7 +332,7 @@ async function expectStoredNowhere(token: string, reply = ""): Promise<void> {
     it("emails the nights left and the new amount, and the payment page agrees", async () => {
       vi.setSystemTime(new Date("2026-09-01T22:00:00Z"));
       expect(await (await approve()).json()).toEqual({
-        success: true, decision: "APPROVED", approvalEmail: "sent", checkIn: "2026-09-02", checkOut: "2026-09-04", priceCents: 10_000,
+        success: true, decision: "APPROVED", approvalEmail: "sent", checkIn: "2026-09-02", checkOut: "2026-09-04", priceCents: 10_000, removedGuestCount: 0,
       });
       const { html } = sendMail.mock.calls[0][0];
       expect(html).toContain("Pay for My Stay");
