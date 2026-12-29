@@ -1608,8 +1608,9 @@ jobs:
   # one after another.
   #
   # #5670: four shards, each with its own PostgreSQL service, each running
-  # `scripts/ci/realdb-files.mjs --shard <i>/4`: the sorted list dealt
-  # round-robin, so each file on it runs in exactly one shard. The shard count is
+  # `scripts/ci/realdb-files.mjs --shard <i>/4`: the list dealt by measured
+  # time (ALP-1321), so each file on it runs in exactly one shard and the slow
+  # ones (`realdb-file-seconds.mjs`) are spread. The shard count is
   # in the matrix, the `name:` and `REALDB_SHARD`; the census and the gate's
   # tests hold all three to the gate's one shard count
   # (`EXPECTED_SHARD_COUNT` in `require-test-shards.mjs`, shared with the unit
@@ -1647,8 +1648,12 @@ jobs:
     # install and migrate; 25 is about twice that, for an uneven deal and growth.
     # The four shards' first times are recorded on #5670's PR. By 25 Dec 2026
     # shard 3 took 15-24 minutes because the protocol imported other suites.
-    # Since #5679 each race file runs only its own tests. A shard that
-    # nears 25 needs a deal by measured time or a fifth shard (which means
+    # Since #5679 each race file runs only its own tests. On 29 Dec 2026 the
+    # round-robin had put the three slowest files on shard 4, which took 14-21
+    # minutes and was cancelled at 25 once. ALP-1321 cut the slowest of them by
+    # five minutes and deals the files by measured time: about 11 minutes of
+    # files a shard. A shard that nears 25 needs its slow files' times
+    # refreshed in `realdb-file-seconds.mjs`, or a fifth shard (which means
     # giving the gate a count of its own for this matrix), not a longer limit
     # (the `verify` gate's run allowance stays the test shards' 45).
     timeout-minutes: 25

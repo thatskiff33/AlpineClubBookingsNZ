@@ -6,6 +6,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "../lib/is-main-module.mjs";
+import { dealBySeconds } from "./deal-by-seconds.mjs";
+import { REALDB_FILE_SECONDS, REALDB_OTHER_FILE_SECONDS } from "./realdb-file-seconds.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const REALDB_FILE = /\.realdb\.test\.[cm]?[jt]sx?$/;
@@ -61,14 +63,16 @@ export function parseRealdbShard(value) {
 }
 
 /**
- * Shard `index` of `total`: the sorted list dealt round-robin, so file k goes
- * to shard (k mod total) + 1. A pure function of the list, so every shard
- * computes the same partition: the shares are disjoint and together are the
- * whole list, for any shard count. It may be empty when there are fewer files
- * than shards; `realdbFilesForShard` refuses that.
+ * All `total` shards of the list as `{ files, seconds }`: dealt by
+ * `dealBySeconds`, with the slow files at their measured seconds and every
+ * other file at one small equal figure (ALP-1321), so the slow ones are spread.
+ * A pure function of the list, so every shard computes the same partition: the
+ * shares are disjoint and together are the whole list, for any shard count. A
+ * share may be empty when there are fewer files than shards;
+ * `realdbFilesForShard` refuses that.
  */
-export function dealRealdbShard(files, { index, total }) {
-  return [...files].sort().filter((_, position) => position % total === index - 1);
+export function dealRealdbShards(files, total, seconds = REALDB_FILE_SECONDS) {
+  return dealBySeconds(files, total, (file) => seconds[file] ?? REALDB_OTHER_FILE_SECONDS);
 }
 
 /**
@@ -77,7 +81,7 @@ export function dealRealdbShard(files, { index, total }) {
  */
 export function realdbFilesForShard(shard, repoRoot = REPO_ROOT) {
   const files = realdbFilesToRun(repoRoot);
-  const share = dealRealdbShard(files, shard);
+  const share = dealRealdbShards(files, shard.total)[shard.index - 1].files;
   if (share.length === 0) {
     throw new Error(`Realdb shard ${shard.index}/${shard.total} has no files (${files.length} to run in all)`);
   }

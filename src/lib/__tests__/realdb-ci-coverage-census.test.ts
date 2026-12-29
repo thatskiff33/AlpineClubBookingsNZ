@@ -5,10 +5,12 @@ import { describe, expect, it } from "vitest";
 import { parseWorkflowYaml, type WorkflowJob } from "../../../scripts/lib/workflow-yaml.mjs";
 import {
   QUARANTINE_FILE,
+  dealRealdbShards,
   readQuarantine,
   realdbFilesForShard,
   realdbFilesToRun,
 } from "../../../scripts/ci/realdb-files.mjs";
+import { REALDB_FILE_SECONDS, REALDB_OTHER_FILE_SECONDS } from "../../../scripts/ci/realdb-file-seconds.mjs";
 import { jobBlock, stepBlock, VERIFY_GATE } from "./helpers/ci-workflow";
 import { importedTestFiles } from "./helpers/imported-test-files";
 import { ONE_COMMIT_CHECKOUT, oneCommitCheckoutProblems } from "./helpers/one-commit-checkout";
@@ -107,6 +109,22 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
     expect(misplacedFiles([a, b, c], { ...placed, shards: [[a], [a, b]] })).toEqual(["a: shard 1, shard 2"]);
     expect(misplacedFiles([a, b, c], { ...placed, quarantine: [c, gone] })).toEqual(["gone: not on disk, quarantine"]);
   });
+
+  it("measures only files a shard runs, and spreads the slow ones evenly (ALP-1321)", () => {
+    // MUTATION: a misspelt or deleted file's entry in REALDB_FILE_SECONDS is named by the first
+    // check; `card-refund-earlier-key` at 2220 seconds fails the second.
+    const listed = new Set(realdbFilesToRun());
+    expect(
+      Object.keys(REALDB_FILE_SECONDS).filter((file) => !listed.has(file)),
+      "scripts/ci/realdb-file-seconds.mjs times a file no shard runs: rename or drop its entry",
+    ).toEqual([]);
+    expect(Object.entries(REALDB_FILE_SECONDS).filter(([, s]) => !(s > REALDB_OTHER_FILE_SECONDS))).toEqual([]);
+    const totals = dealRealdbShards([...listed], SHARD_COUNT).map(({ seconds }) => seconds);
+    expect(
+      Math.max(...totals) - Math.min(...totals),
+      `Expected seconds per shard: ${totals.join(", ")}. The small files no longer even the shards out: one file is slower than a whole shard's share, so make it faster or split it.`,
+    ).toBeLessThanOrEqual(REALDB_OTHER_FILE_SECONDS);
+  }, CENSUS_TIMEOUT_MS);
 
   it("never runs a realdb suite by importing it into another file (#5679)", () => {
     const imports = realdbFilesToRun().flatMap((file) =>

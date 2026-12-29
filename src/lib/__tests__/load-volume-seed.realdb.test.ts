@@ -26,6 +26,15 @@ const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 const SCRATCH = `concurrency_race_1881_loadvolume_${randomBytes(4).toString("hex")}`;
 
+/**
+ * ALP-1321: a script that leaves a database client open lives on until the
+ * pool drops its idle connection, five minutes after its last line (as #4412).
+ * The seeder did, which was most of this file's 5.3 minutes. This limit is
+ * under the pool's five minutes, so a script that waits for it is stopped and
+ * the test fails.
+ */
+const SCRIPT_TIMEOUT_MS = 240_000;
+
 let admin: Client;
 let scratchUrl = "";
 
@@ -48,6 +57,7 @@ function tsx(script: string, extra: EnvOverrides = {}): string {
     env: scratchEnv(extra),
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
+    timeout: SCRIPT_TIMEOUT_MS,
   });
 }
 
