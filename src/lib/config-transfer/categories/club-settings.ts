@@ -64,6 +64,14 @@ interface SingletonDelegate {
     where: { id: string };
     select?: Record<string, boolean>;
   }): Promise<Record<string, unknown> | null>;
+  findUniqueOrThrow(args: {
+    where: { id: string };
+    select?: Record<string, boolean>;
+  }): Promise<Record<string, unknown>>;
+  createMany(args: {
+    data: Record<string, unknown>[];
+    skipDuplicates: true;
+  }): Promise<{ count: number }>;
   upsert(args: {
     where: { id: string };
     create: Record<string, unknown>;
@@ -1184,10 +1192,8 @@ async function applyClubSettings(
       if (f in incoming) data[f] = incoming[f];
     }
     const delegate = delegateOf(ctx.tx, spec.delegate);
-    const existing = await delegate.findUnique({
-      where: { id: "default" },
-      select: spec.select,
-    });
+    const row = { where: { id: "default" }, select: spec.select };
+    let existing = await delegate.findUnique(row);
     if (!existing) {
       // An all-null file plants nothing but a row, and that row would defeat
       // the boot-time identity self-heal for good — see carriesNoValue.
@@ -1195,14 +1201,19 @@ async function applyClubSettings(
         result.unchanged += 1;
         continue;
       }
-      await delegate.upsert({
-        where: { id: "default" },
-        create: { id: "default", ...data },
-        update: {},
-        select: spec.select,
+      // Never an `upsert`, which an admin's first save of these settings at the
+      // same moment failed, undoing the whole import: the locking guide's
+      // "Adding a row two requests can add" (ALP-1299).
+      const { count } = await delegate.createMany({
+        data: [{ id: "default", ...data }],
+        skipDuplicates: true,
       });
-      result.created += 1;
-      continue;
+      if (count === 1) {
+        result.created += 1;
+        continue;
+      }
+      // That save added the row first: update it below, like any other row.
+      existing = await delegate.findUniqueOrThrow(row);
     }
     const write = updateDataForMode(ctx.mode, incoming, data);
     const changed = changedFields(write, existing);

@@ -157,6 +157,7 @@ export default function BookPage() {
     cancellationSchedule,
     waitlistAlternateLodgeIds,
     setWaitlistAlternateLodgeIds,
+    bringingBackWork,
     restoredWorkNotice,
     startAgain,
   } = useBookingWizard();
@@ -392,9 +393,7 @@ export default function BookPage() {
       <BookingProgress step={step} requiresAdminReview={requiresAdminReviewLocal} />
 
       {/* #4950 — never on the pay step, where the booking already exists. */}
-      {restoredWorkNotice && step !== "pay" && (
-        <RestoredWorkNotice notice={restoredWorkNotice} onStartAgain={startAgain} />
-      )}
+      <RestoredWorkNotice notice={step === "pay" ? null : restoredWorkNotice} onStartAgain={startAgain} />
 
       {/* Step 1: Dates */}
       {step === "dates" && (
@@ -407,6 +406,7 @@ export default function BookPage() {
           lodgeId={lodgeId}
           lodgesLoading={lodgesLoading}
           lodgeScope={lodgeScope}
+          bringingBackWork={bringingBackWork}
           retryLodgeOptions={retryLodgeOptions}
           handleLodgeChange={handleLodgeChange}
           selectedLodge={selectedLodge}

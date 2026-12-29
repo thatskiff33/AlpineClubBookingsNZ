@@ -27,7 +27,8 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/prisma", () => ({
-  prisma: { xeroSyncOperation: { update: mocks.xeroSyncOperationUpdate } },
+  // ALP-1198: no earlier send of these allocations was left unanswered, so nothing is looked up in Xero first.
+  prisma: { xeroSyncOperation: { update: mocks.xeroSyncOperationUpdate, findFirst: async () => null } },
 }));
 vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },

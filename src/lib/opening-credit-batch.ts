@@ -7,7 +7,7 @@
  *    corrected re-upload never doubles the rows that did match.
  *  - **One confirmation posts the whole file atomically**: one
  *    `OpeningCreditBatch` row, one `ADMIN_ADJUSTMENT` credit per member taken
- *    under that member's `lockMemberCreditLedger` (sorted ids,
+ *    under that member's credit-ledger key (`lockMemberCreditLedgers`,
  *    `INV-LOCK-002`), and one audit row carrying the total. The credit rows,
  *    and a reversal's negative rows, are written by `member-credit.ts`
  *    (`postOpeningCreditRows`, `reverseOpeningCreditRows`), the one module
@@ -30,7 +30,8 @@ import { createAuditLog, type StructuredAuditEvent } from "@/lib/audit";
 import { assertDeductionLeavesNotedCreditUntouched } from "@/lib/admin-grant-credit-note";
 import { clubFormatValues } from "@/lib/club-format-server";
 import logger from "@/lib/logger";
-import { lockMemberCreditLedger, postOpeningCreditRows, reverseOpeningCreditRows } from "@/lib/member-credit";
+import { postOpeningCreditRows, reverseOpeningCreditRows } from "@/lib/member-credit";
+import { lockMemberCreditLedgers } from "@/lib/member-credit-ledger-lock";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { memberName } from "@/lib/member-serialization";
 import { OPENING_CREDIT_REVERSAL_REASON_MAX_LENGTH, parseOpeningCreditCsv } from "@/lib/opening-credit-csv";
@@ -300,9 +301,7 @@ export async function postOpeningCreditBatch(input: {
 
   try {
     const batch = await prisma.$transaction(async (tx) => {
-      for (const credit of credits) {
-        await lockMemberCreditLedger(credit.memberId, tx);
-      }
+      await lockMemberCreditLedgers(credits.map((credit) => credit.memberId), tx);
       // Credit rows are insert-only. Counting deductions under the locks records
       // ledger order; createdAt records transaction start and can predate a post
       // even when that transaction spends the credit after it.
@@ -402,18 +401,16 @@ export async function reverseOpeningCreditBatch(input: {
     if (!batch) throw new ApiError("Opening-credit batch not found", 404);
     if (batch.reversedAt) throw new ApiError("This opening-credit batch has already been reversed", 409);
 
-    // The same ordinal order as posting (INV-LOCK-002), not the database collation.
+    // Rows are written and spent credits listed in this order, not the database collation's.
     batch.credits.sort((a, b) => compareOrdinal(a.memberId, b.memberId));
-    for (const credit of batch.credits) {
-      await lockMemberCreditLedger(credit.memberId, tx);
-    }
+    const memberIds = batch.credits.map((credit) => credit.memberId);
+    await lockMemberCreditLedgers(memberIds, tx);
     // A concurrent reversal that won the locks has already posted its rows;
     // say so rather than reporting them as a deduction.
     const current = await tx.openingCreditBatch.findUnique({ where: { id: batch.id }, select: { reversedAt: true } });
     if (current?.reversedAt) throw new ApiError("This opening-credit batch has already been reversed", 409);
     // After the locks, and before the claim stamps the batch reversed (a
     // reversed batch's credits are no longer lots): what each member holds now.
-    const memberIds = batch.credits.map((credit) => credit.memberId);
     const lots = await loadFreeCreditLots(tx, memberIds);
     // Under the same member locks as posting and spending, any new negative
     // row means some credit may have been used. Do not infer order from dates:

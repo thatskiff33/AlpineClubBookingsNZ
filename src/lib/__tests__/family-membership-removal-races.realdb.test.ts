@@ -24,6 +24,11 @@
  * they join must end up out of the family in either order, and a refused join
  * spends no invitation and approves no request.
  *
+ * ALP-1267: an officer who unlinks a dependant, or gives one their own email,
+ * writes that dependant's `Member` row while those same writers hold the
+ * family's row or a parent's. Both save in either order. ALP-1306: so does one
+ * who links a dependant to a second parent and says nothing about email.
+ *
  * Only the session is a double. The suite owns and cleans its `race-1253f-`
  * rows on the guarded, disposable loopback PostgreSQL (#1881).
  */
@@ -56,6 +61,15 @@ const REQUEST = `${PREFIX}request`;
 const owned = { startsWith: PREFIX };
 
 let prisma: PrismaClient;
+
+/** Every audit insert sent outside a transaction, which is how `logAudit` sends one: it returns before the row lands. */
+const auditWrites: Array<PromiseLike<unknown>> = [];
+
+/** Counts audit rows once those inserts have landed, so neither a missing row nor an extra one is a matter of timing. */
+async function auditRows(where: Prisma.AuditLogWhereInput) {
+  await Promise.all(auditWrites);
+  return prisma.auditLog.count({ where });
+}
 
 async function deleteFixtures() {
   await prisma.auditLog.deleteMany({
@@ -174,22 +188,25 @@ async function preparePartnerClaim({ createPartnerLink = false, from = PARENT, t
 }
 
 /** The officer links `memberId` as a dependant, of the parent unless told otherwise, and adds them to the family. */
-async function linkToParent(memberId: string, { inheritEmail, groups = [GROUP], parentId = PARENT }: { inheritEmail: boolean; groups?: string[]; parentId?: string }) {
+async function linkToParent(
+  memberId: string,
+  { groups = [GROUP], parentId = PARENT, ...email }: { inheritEmail: boolean; inheritEmailFromId?: string; groups?: string[]; parentId?: string },
+) {
   const { POST } = await import("@/app/api/admin/members/[id]/dependents/link/route");
   raceSession.current = OFFICER_SESSION;
   const response = await POST(new NextRequest(`http://localhost/api/admin/members/${parentId}/dependents/link`, {
-    method: "POST", body: JSON.stringify({ memberId, addToFamilyGroupIds: groups, inheritEmail, disableLogin: false }),
+    method: "POST", body: JSON.stringify({ memberId, addToFamilyGroupIds: groups, ...email, disableLogin: false }),
     headers: { "content-type": "application/json" },
   }), { params: Promise.resolve({ id: parentId }) });
   return response.status;
 }
 
-/** The officer unlinks `memberId` from the parent. */
-async function unlinkFromParent(memberId: string) {
+/** The officer unlinks `memberId` from the parent, or from `parentId`. */
+async function unlinkFromParent(memberId: string, parentId = PARENT) {
   const { DELETE } = await import("@/app/api/admin/members/[id]/dependents/[dependentId]/route");
   raceSession.current = OFFICER_SESSION;
-  const url = `http://localhost/api/admin/members/${PARENT}/dependents/${memberId}`;
-  return (await DELETE(new NextRequest(url, { method: "DELETE" }), { params: Promise.resolve({ id: PARENT, dependentId: memberId }) })).status;
+  const url = `http://localhost/api/admin/members/${parentId}/dependents/${memberId}`;
+  return (await DELETE(new NextRequest(url, { method: "DELETE" }), { params: Promise.resolve({ id: parentId, dependentId: memberId }) })).status;
 }
 
 /** The officer deletes the family: the real admin delete. */
@@ -227,11 +244,11 @@ async function billingFamily(memberId: string) {
 }
 
 /** The officer approves the pending request, as the child it names when it is a child request. */
-async function approveRequest(linkedMemberId?: string, inheritEmailFromId = "") {
+async function approveRequest(linkedMemberId?: string, inheritEmailFromId = "", requestId = REQUEST) {
   const { reviewAdminFamilyGroupRequest } = await import("@/lib/admin-family-group-requests-service");
   const answer = await reviewAdminFamilyGroupRequest({
     adminMemberId: OFFICER,
-    data: { requestId: REQUEST, action: "approve", linkedMemberId, inheritEmailFromId, notifyMember: false },
+    data: { requestId, action: "approve", linkedMemberId, inheritEmailFromId, notifyMember: false },
   });
   expect(answer.init?.status ?? 200, JSON.stringify(answer.body)).toBe(200);
 }
@@ -296,14 +313,15 @@ async function deactivate(ids: string[]) {
 
 /**
  * The four writers that take a member out of every family they are in. Each
- * takes the adult out, and all but the archive write their `Member` row first.
+ * takes the adult out unless told otherwise, and all but the archive write their
+ * `Member` row first.
  */
-const REMOVERS: Array<{ remover: string; prepare: () => Promise<() => Promise<unknown>> }> = [
+const REMOVERS: Array<{ remover: string; prepare: (memberId?: string) => Promise<() => Promise<unknown>> }> = [
   {
     remover: "an approved membership cancellation",
-    prepare: async () => {
+    prepare: async (memberId = ADULT) => {
       const request = await prisma.membershipCancellationRequest.create({
-        data: { requestedByMemberId: ADULT, participants: { create: { memberId: ADULT, confirmedAt: new Date("2026-06-01T00:00:00.000Z") } } },
+        data: { requestedByMemberId: memberId, participants: { create: { memberId, confirmedAt: new Date("2026-06-01T00:00:00.000Z") } } },
         select: { id: true, participants: { select: { id: true } } },
       });
       const { reviewMembershipCancellationParticipant } = await import("@/lib/membership-cancellation-admin");
@@ -312,11 +330,11 @@ const REMOVERS: Array<{ remover: string; prepare: () => Promise<() => Promise<un
       });
     },
   },
-  { remover: "a bulk deactivation", prepare: async () => () => deactivate([ADULT]) },
+  { remover: "a bulk deactivation", prepare: async (memberId = ADULT) => () => deactivate([memberId]) },
   {
     remover: "an approved account deletion",
-    prepare: async () => {
-      const { id } = await prisma.deletionRequest.create({ data: { memberId: ADULT }, select: { id: true } });
+    prepare: async (memberId = ADULT) => {
+      const { id } = await prisma.deletionRequest.create({ data: { memberId }, select: { id: true } });
       const { POST } = await import("@/app/api/admin/deletion-requests/[id]/route");
       return async () => {
         raceSession.current = OFFICER_SESSION;
@@ -330,12 +348,12 @@ const REMOVERS: Array<{ remover: string; prepare: () => Promise<() => Promise<un
   {
     // Only a cancelled member is archived; an officer can still have them in a family.
     remover: "an approved archive",
-    prepare: async () => {
+    prepare: async (memberId = ADULT) => {
       await prisma.member.update({
-        where: { id: ADULT }, data: { active: false, canLogin: false, cancelledAt: new Date("2026-06-01T00:00:00.000Z") }, select: { id: true },
+        where: { id: memberId }, data: { active: false, canLogin: false, cancelledAt: new Date("2026-06-01T00:00:00.000Z") }, select: { id: true },
       });
       const { createMemberArchiveRequest, reviewMemberArchiveRequest } = await import("@/lib/member-lifecycle-actions");
-      const { request } = await createMemberArchiveRequest({ memberId: ADULT, requestedByMemberId: PARENT, reason: "Left the club" });
+      const { request } = await createMemberArchiveRequest({ memberId, requestedByMemberId: memberId === PARENT ? ADULT : PARENT, reason: "Left the club" });
       return () => reviewMemberArchiveRequest({ requestId: request.id, reviewedByMemberId: OFFICER, action: "approve", notifyMember: false });
     },
   },
@@ -349,11 +367,19 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
 
 (RUN ? describe : describe.skip)("adding a member while a family edit removes them — real PostgreSQL (ALP-1253)", () => {
   let gates: ReturnType<typeof gateStatements>;
+  let restoreAuditCreate: (() => void) | undefined;
 
   beforeAll(async () => {
     assertSafeRaceDbUrl(RACE_DB_URL, "Family membership removal race");
     process.env.DATABASE_URL = RACE_DB_URL;
     ({ prisma } = await import("@/lib/prisma"));
+    const createAudit = prisma.auditLog.create.bind(prisma.auditLog);
+    const auditCreate = vi.spyOn(prisma.auditLog, "create").mockImplementation((args) => {
+      const write = createAudit(args);
+      auditWrites.push(write);
+      return write;
+    });
+    restoreAuditCreate = () => auditCreate.mockRestore();
   });
 
   beforeEach(async () => {
@@ -362,12 +388,15 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     gates = gateStatements();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     gates.restore();
     raceSession.current = null;
+    // An insert still on its way would land after the next case has cleaned up.
+    await Promise.all(auditWrites.splice(0));
   });
 
   afterAll(async () => {
+    restoreAuditCreate?.();
     if (prisma) await deleteFixtures();
   });
 
@@ -787,7 +816,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       expect(await prisma.familyGroupMember.count({ where: { memberId: ADULT } })).toBe(0);
       expect(await prisma.familyGroupMember.count({ where: { memberId: PARENT } })).toBe(2);
       // Nor does it leave an entry of its own: clearing the pointer was never audited.
-      expect(await prisma.auditLog.count({ where: { OR: [{ entityType: "FamilyGroup" }, { targetId: { in: [GROUP, LATER_GROUP] } }], createdAt: { gte: billed!.createdAt } } })).toBe(0);
+      expect(await auditRows({ OR: [{ entityType: "FamilyGroup" }, { targetId: { in: [GROUP, LATER_GROUP] } }], createdAt: { gte: billed!.createdAt } })).toBe(0);
     });
   });
 
@@ -912,7 +941,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
   type FamilySave = { save: keyof typeof FAMILY_SAVES; by: Array<keyof typeof MEMBER_ROW_FIRST>; refusedAfter?: string };
   const ALL_THREE = Object.keys(MEMBER_ROW_FIRST) as FamilySave["by"];
   const eachBy = (saves: FamilySave[]) => saves.flatMap(({ save, by, refusedAfter }) => by.map((remover) => ({ save, remover, refusedAfter })));
-  const prepareRemover = (name: string) => REMOVERS.find(({ remover }) => remover === name)!.prepare();
+  const prepareRemover = (name: string, memberId?: string) => REMOVERS.find(({ remover }) => remover === name)!.prepare(memberId);
   const removerHasMemberRow = (remover: FamilySave["by"][number], row = MEMBER_ROW_FIRST[remover].row) =>
     gates.hold("after", ({ text, values }) => text.includes(MEMBER_ROW_FIRST[remover].takes) && values.includes(row));
 
@@ -1121,7 +1150,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
 
     expect(await first).toBe("saved");
     expect(await second).toBe("saved");
-    expect(await prisma.auditLog.count({ where: { action: "FAMILY_GROUP_DELETED", targetId: GROUP } })).toBe(1);
+    expect(await auditRows({ action: "FAMILY_GROUP_DELETED", targetId: GROUP })).toBe(1);
   });
 
   it("the family is deleted as another officer renames it: the rename is told it is gone", async () => {
@@ -1134,7 +1163,7 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
 
     expect(await deleted).toBe("saved");
     expect(await renamed).toBe("saved");
-    expect(await prisma.auditLog.count({ where: { action: "FAMILY_GROUP_UPDATED", targetId: GROUP } })).toBe(0);
+    expect(await auditRows({ action: "FAMILY_GROUP_UPDATED", targetId: GROUP })).toBe(0);
   });
 
   it("two claims of one invitation at once: one saves, the other is told it was used", async () => {
@@ -1212,5 +1241,310 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     expect(await claimed).toMatchObject({ ok: true });
     expect(await inFamily(ADULT)).toBe(true);
     expect(await prisma.memberPartnerLink.count({ where: { OR: [{ memberAId: ADULT }, { memberBId: ADULT }] } })).toBe(0);
+  });
+
+  // One write of the child's row is what keeps these apart (ALP-1267). A second
+  // one checks its foreign keys again, so it needs the family's row and the
+  // parent's while the other save holds them and waits for the child's.
+  const takesMembership = ({ text }: { text: string }) => text.startsWith("DELETE") && text.includes('"FamilyGroupMember"');
+  const fencesParent = ({ text, values }: { text: string; values: readonly unknown[] }) => text.includes("FOR UPDATE NOWAIT") && values.includes(PARENT);
+  const removalOfTheChild = async () => {
+    await prisma.familyGroupJoinRequest.create({
+      data: { id: REQUEST, familyGroupId: GROUP, requesterId: ADULT, type: "REMOVAL_REQUEST", subjectMemberId: CHILD }, select: { id: true },
+    });
+    return () => approveRequest();
+  };
+  const AGAINST: Record<string, { billed?: string; prepare: () => Promise<() => Promise<unknown>>; has: Parameters<typeof gates.hold>[1]; stays: boolean }> = {
+    "a delete of the family": { billed: PARENT, prepare: async () => () => deleteFamily(), has: takesMembership, stays: false },
+    "an edit that takes out the parent and the child": { billed: PARENT, prepare: async () => () => saveFamily([ADULT]), has: takesMembership, stays: false },
+    "an approved archive of the parent": { billed: PARENT, prepare: () => prepareRemover("an approved archive", PARENT), has: takesMembership, stays: true },
+    "an approved cancellation of the parent": { billed: PARENT, prepare: () => prepareRemover("an approved membership cancellation", PARENT), has: takesMembership, stays: true },
+    "a deletion of the parent's account": { billed: PARENT, prepare: () => prepareRemover("an approved account deletion", PARENT), has: fencesParent, stays: true },
+    "a deletion of the account of a parent billed for nothing": { prepare: () => prepareRemover("an approved account deletion", PARENT), has: fencesParent, stays: true },
+    "an approved request to take out the child": { billed: CHILD, prepare: removalOfTheChild, has: takesMembership, stays: false },
+    "an approved archive of the child": { billed: CHILD, prepare: () => prepareRemover("an approved archive", CHILD), has: takesMembership, stays: false },
+  };
+  const TAKES_THE_CHILDS_CHOICE = ["an approved archive of the parent", "an approved cancellation of the parent", "a deletion of the parent's account", "a deletion of the account of a parent billed for nothing"];
+  /** The officer's saves that write the child's row, with the parent and email the child is left with when nobody else is about. */
+  const CHILD_WRITERS: Record<string, { prepare: () => Promise<() => Promise<unknown>>; leaves: string[]; choice?: string; moves?: number; against: string[] }> = {
+    "an unlink from the parent": {
+      prepare: async () => async () => expect(await unlinkFromParent(CHILD)).toBe(200),
+      leaves: [],
+      against: Object.keys(AGAINST),
+    },
+    "a link to a second parent that gives the child their own email": {
+      prepare: async () => async () =>
+        expect(await linkToParent(CHILD, { inheritEmail: false, inheritEmailFromId: "", groups: [], parentId: ADULT })).toBeLessThan(300),
+      leaves: [PARENT, ADULT],
+      against: ["a delete of the family", "an approved archive of the parent", "a deletion of the account of a parent billed for nothing"],
+    },
+    // The first parent can no longer be the child's email contact, so the link settles that too (ALP-1306).
+    "a link to a second parent with no choice about email": {
+      prepare: async () => {
+        await noAddressLeft(PARENT);
+        return async () => expect(await secondParentWithNoChoice()).toBeLessThan(300);
+      },
+      leaves: [PARENT, ADULT],
+      choice: PARENT,
+      moves: 1,
+      against: Object.keys(AGAINST).filter((other) => other !== "an approved archive of the child"),
+    },
+    // The usual state once the club has no address for the first parent: the child is off their email already, and the link
+    // names nobody new, so it must not hold that parent's row. A removal of them would be refused.
+    "a link to a second parent, the child already off the first one's email": {
+      prepare: async () => {
+        await noAddressLeft(PARENT);
+        await prisma.member.update({ where: { id: CHILD }, data: { inheritEmailFromId: null }, select: { id: true } });
+        return async () => expect(await secondParentWithNoChoice()).toBeLessThan(300);
+      },
+      leaves: [PARENT, ADULT],
+      choice: PARENT,
+      against: TAKES_THE_CHILDS_CHOICE,
+    },
+    "an approved request for the child that gives them their own email": {
+      prepare: async () => {
+        await prisma.familyGroup.create({ data: { id: LATER_GROUP, name: "The other parent's" }, select: { id: true } });
+        await prisma.familyGroupMember.create({ data: { familyGroupId: LATER_GROUP, memberId: ADULT } });
+        await prisma.familyGroupJoinRequest.create({
+          data: { id: `${REQUEST}-child`, familyGroupId: LATER_GROUP, requesterId: ADULT, type: "CHILD_REQUEST", childFirstName: "Family", childLastName: "child" },
+          select: { id: true },
+        });
+        return () => approveRequest(CHILD, "", `${REQUEST}-child`);
+      },
+      leaves: [PARENT, ADULT],
+      against: ["a delete of the family", "an approved archive of the parent", "a deletion of the account of a parent billed for nothing"],
+    },
+  };
+  const emailMoves = () => auditRows({ action: "member.email-inheritance-source.changed", subjectMemberId: CHILD });
+  const secondParentWithNoChoice = () => linkToParent(CHILD, { inheritEmail: false, groups: [], parentId: ADULT });
+  /** The club has no address for this member any more, so nobody can get their email. */
+  const noAddressLeft = (id: string) => prisma.member.update({ where: { id }, data: { email: `${id}@no-email.invalid` }, select: { id: true } });
+  /** The officer edits a member's record: the real admin edit. */
+  const editMember = async (id: string, data: Record<string, unknown>) => {
+    const { PUT } = await import("@/app/api/admin/members/[id]/route");
+    raceSession.current = OFFICER_SESSION;
+    const response = await PUT(new NextRequest(`http://localhost/api/admin/members/${id}`, {
+      method: "PUT", body: JSON.stringify(data), headers: { "content-type": "application/json" },
+    }), { params: Promise.resolve({ id }) });
+    expect(response.status, await response.clone().text()).toBe(200);
+  };
+  /** The child is the parent's dependant and gets their email, on an address of their own. */
+  const childOnTheParentsEmail = (secondaryParentId: string | null = null) => prisma.member.update({
+    where: { id: CHILD },
+    data: { parentMemberId: PARENT, secondaryParentId, inheritParentEmail: true, inheritEmailFromId: PARENT, inheritEmailChoiceId: PARENT },
+    select: { id: true },
+  });
+  const childLinks = () => prisma.member.findUniqueOrThrow({
+    where: { id: CHILD },
+    select: { parentMemberId: true, secondaryParentId: true, inheritParentEmail: true, inheritEmailFromId: true, inheritEmailChoiceId: true, billingFamilyGroupId: true },
+  });
+  const writesMember = ({ text }: { text: string }) => text.startsWith('UPDATE "public"."Member"');
+
+  describe.each(Object.entries(CHILD_WRITERS).flatMap(([writer, { against }]) => against.map((other) => ({ writer, other }))))("$writer, against $other", ({ writer, other }) => {
+    const { billed, has, stays } = AGAINST[other]!;
+    let write: () => Promise<unknown>;
+    let change: () => Promise<unknown>;
+
+    beforeEach(async () => {
+      await childOnTheParentsEmail();
+      if (billed) await billThrough(billed);
+      write = await CHILD_WRITERS[writer]!.prepare();
+      change = await AGAINST[other]!.prepare();
+    });
+
+    const expectBothSaved = async (...saves: Array<Promise<unknown>>) => {
+      expect(await Promise.all(saves)).toEqual(["saved", "saved"]);
+      const child = await childLinks();
+      const { leaves, choice, moves = 0 } = CHILD_WRITERS[writer]!;
+      expect(child).toMatchObject({
+        inheritEmailFromId: null, inheritEmailChoiceId: choice && !TAKES_THE_CHILDS_CHOICE.includes(other) ? choice : null,
+        billingFamilyGroupId: stays ? GROUP : null,
+      });
+      expect(await emailMoves()).toBe(moves);
+      // An archive or a cancellation also drops the parent; the link to the other one must be there either way.
+      const parents = [child.parentMemberId, child.secondaryParentId].filter((id) => id !== null);
+      expect(parents).toEqual(["an approved archive of the parent", "an approved cancellation of the parent"].includes(other) ? leaves.filter((id) => id !== PARENT) : leaves);
+    };
+
+    it("the child's row is written first: both save", async () => {
+      const writing = gates.hold("after", writesMember);
+      const written = settled(write());
+      const writerPid = await writing.reached;
+      const changed = settled(change());
+      await waitsBehind(writerPid, changed);
+      writing.release();
+      await expectBothSaved(written, changed);
+    });
+
+    it("the other save is first: both save", async () => {
+      const changing = gates.hold("after", has);
+      const changed = settled(change());
+      const changePid = await changing.reached;
+      const written = settled(write());
+      await settledOrBlockedBy(prisma, written, changePid, writer);
+      changing.release();
+      await expectBothSaved(changed, written);
+    });
+  });
+
+  it.each([null, PARENT])("a parent is deactivated as their dependant is unlinked, with the family billed to %s: both save", async (billed) => {
+    await childOnTheParentsEmail();
+    if (billed) await billThrough(billed);
+    const remove = await prepareRemover("a bulk deactivation", PARENT);
+    const recording = gates.hold("after", ({ text }) => text.startsWith("INSERT") && text.includes('"AuditLog"'));
+    const unlinked = unlinkFromParent(CHILD);
+    await recording.reached;
+    // Nothing of the parent's or the family's is held, so the officer is not told to try again.
+    await remove();
+    recording.release();
+    expect(await unlinked).toBe(200);
+    expect(await childLinks()).toMatchObject({ parentMemberId: null, inheritEmailFromId: null });
+  });
+
+  it("an unlink clears the parent, the email they gave and the choice of them in one write, and leaves the billing family alone", async () => {
+    await childOnTheParentsEmail();
+    await billThrough(PARENT);
+    const writes: string[] = [];
+    gates.hold("before", (statement) => {
+      if (writesMember(statement)) writes.push(statement.text);
+      return false;
+    });
+    expect(await unlinkFromParent(CHILD)).toBe(200);
+    expect(writes).toHaveLength(1);
+    expect(await childLinks()).toEqual({
+      parentMemberId: null, secondaryParentId: null, inheritParentEmail: false, inheritEmailFromId: null, inheritEmailChoiceId: null, billingFamilyGroupId: GROUP,
+    });
+    expect(await prisma.auditLog.count({ where: { action: "member.dependent.unlink", targetId: CHILD } })).toBe(1);
+  });
+
+  it("a link with no choice about email settles whose email the child gets in one write", async () => {
+    await childOnTheParentsEmail();
+    await billThrough(PARENT);
+    await noAddressLeft(PARENT);
+    const writes: string[] = [];
+    gates.hold("before", (statement) => {
+      if (writesMember(statement)) writes.push(statement.text);
+      return false;
+    });
+    expect(await secondParentWithNoChoice()).toBeLessThan(300);
+    expect(writes).toHaveLength(1);
+    expect(await childLinks()).toEqual({
+      parentMemberId: PARENT, secondaryParentId: ADULT, inheritParentEmail: true, inheritEmailFromId: null, inheritEmailChoiceId: PARENT, billingFamilyGroupId: GROUP,
+    });
+    expect(await emailMoves()).toBe(1);
+  });
+
+  it("the chosen parent's account is being deleted as a link would put the child back on their email: both save, on nobody's email", async () => {
+    await childOnTheParentsEmail();
+    // Their choice stood while the club had no address for the parent, and now it has one.
+    await prisma.member.update({ where: { id: CHILD }, data: { inheritEmailFromId: null }, select: { id: true } });
+    const remove = await prepareRemover("an approved account deletion", PARENT);
+    const removing = gates.hold("after", fencesParent);
+    const removed = settled(remove());
+    const removerPid = await removing.reached;
+    const linked = secondParentWithNoChoice();
+    await waitsBehind(removerPid, linked);
+    removing.release();
+
+    expect(await removed).toBe("saved");
+    expect(await linked).toBeLessThan(300);
+    expect(await childLinks()).toMatchObject({ secondaryParentId: ADULT, inheritEmailFromId: null, inheritEmailChoiceId: null });
+  });
+
+  it("the child is given their own email as they are linked: the link waits, and the move is recorded once", async () => {
+    await childOnTheParentsEmail();
+    await noAddressLeft(PARENT);
+    const editing = gates.hold("after", writesMember);
+    const edited = settled(editMember(CHILD, { inheritEmailFromId: "" }));
+    const editPid = await editing.reached;
+    const linked = secondParentWithNoChoice();
+    await waitsBehind(editPid, linked);
+    editing.release();
+
+    expect(await edited).toBe("saved");
+    expect(await linked).toBeLessThan(300);
+    expect(await childLinks()).toMatchObject({ secondaryParentId: ADULT, inheritEmailFromId: null, inheritEmailChoiceId: null });
+    expect(await emailMoves()).toBe(0);
+  });
+
+  describe("an unlink that leaves the child with their other parent, who is leaving the club", () => {
+    beforeEach(() => childOnTheParentsEmail(ADULT));
+
+    // What the child is left with is what an unlink after the removal gives. The
+    // cancellation and the archive took that link off, so the unlink must not put
+    // it back. A deactivated parent can still be the email contact (#2716).
+    const LEAVING = [
+      { remover: "an approved account deletion", leaves: ADULT, email: null },
+      { remover: "an approved membership cancellation", leaves: null, email: null },
+      { remover: "a bulk deactivation", leaves: ADULT, email: ADULT },
+      { remover: "an approved archive", leaves: null, email: null },
+    ];
+
+    it.each(LEAVING)("$remover is first and the unlink waits: both save, and the child is left with parent $leaves and email from $email", async ({ remover, leaves, email }) => {
+      const remove = await prepareRemover(remover);
+      const removing = gates.hold("after", ({ text, values }) => text.includes("FOR UPDATE NOWAIT") && values.includes(ADULT));
+      const removed = settled(remove());
+      const removerPid = await removing.reached;
+      const unlinked = unlinkFromParent(CHILD);
+      await waitsBehind(removerPid, unlinked);
+      removing.release();
+
+      expect(await removed).toBe("saved");
+      expect(await unlinked).toBe(200);
+      expect(await childLinks()).toMatchObject({ parentMemberId: leaves, secondaryParentId: null, inheritEmailFromId: email, inheritEmailChoiceId: email });
+    });
+
+    // Not the cancellation or the archive: each clears its member from the two
+    // parent columns in two statements, which an unlink can still slip between (ALP-1307).
+    it.each(LEAVING.filter(({ leaves }) => leaves))("the unlink is first: $remover waits or is told to try again, and once saved leaves the child with parent $leaves and email from $email", async ({ remover, leaves, email }) => {
+      const remove = await prepareRemover(remover);
+      const unlinking = gates.hold("after", writesMember);
+      const unlinked = unlinkFromParent(CHILD);
+      const unlinkPid = await unlinking.reached;
+      const removed = settled(remove());
+      await settledOrBlockedBy(prisma, removed, unlinkPid, remover);
+      unlinking.release();
+
+      expect(await unlinked).toBe(200);
+      const answer = await removed;
+      if (answer !== "saved") {
+        expect(String(answer)).toContain("HOSTING_COVERAGE_PARTICIPANT_RETRY");
+        await remove();
+      }
+      expect(await childLinks()).toMatchObject({ parentMemberId: leaves, secondaryParentId: null, inheritEmailFromId: email, inheritEmailChoiceId: email });
+    });
+  });
+
+  it.each([
+    { first: PARENT, second: ADULT },
+    { first: ADULT, second: PARENT },
+  ])("two officers unlink the child from both parents, $first first: both save, and neither link is put back", async ({ first, second }) => {
+    await childOnTheParentsEmail(ADULT);
+    const unlinking = gates.hold("before", writesMember);
+    const unlinked = unlinkFromParent(CHILD, first);
+    const firstPid = await unlinking.reached;
+    const alsoUnlinked = unlinkFromParent(CHILD, second);
+    await settledOrBlockedBy(prisma, alsoUnlinked, firstPid, "the second unlink");
+    unlinking.release();
+
+    expect(await unlinked).toBe(200);
+    expect(await alsoUnlinked).toBe(200);
+    expect(await childLinks()).toMatchObject({ parentMemberId: null, secondaryParentId: null, inheritEmailFromId: null, inheritEmailChoiceId: null });
+  });
+
+  it("a second parent is linked first: the unlink waits, saves nothing and says to try again, and then leaves the child with them", async () => {
+    await childOnTheParentsEmail();
+    const linking = gates.hold("after", writesMember);
+    const linked = linkToParent(CHILD, { parentId: ADULT, inheritEmail: false, groups: [] });
+    const linkPid = await linking.reached;
+    const unlinked = unlinkFromParent(CHILD);
+    await waitsBehind(linkPid, unlinked);
+    linking.release();
+
+    expect(await linked).toBeLessThan(300);
+    expect(await unlinked).toBe(409);
+    expect(await childLinks()).toMatchObject({ parentMemberId: PARENT, secondaryParentId: ADULT });
+    expect(await unlinkFromParent(CHILD)).toBe(200);
+    expect(await childLinks()).toMatchObject({ parentMemberId: ADULT, secondaryParentId: null });
   });
 });

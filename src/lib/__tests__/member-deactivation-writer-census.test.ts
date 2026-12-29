@@ -156,6 +156,7 @@ const OPAQUE_PAYLOADS = {
   "approveMemberApplication: pickMemberPhoneValues()": "the three phone columns only, from MEMBER_PHONE_FIELDS",
   "importMembersFromXeroGroups: pickMemberAddressValues()": "the twelve address columns only, from STREET_ADDRESS_FIELDS and POSTAL_ADDRESS_FIELDS",
   "importMembersFromXeroGroups: pickMemberPhoneValues()": "the three phone columns only, from MEMBER_PHONE_FIELDS",
+  "src/app/api/admin/members/[id]/dependents/link/route.ts: settledEmail": "the two email-source columns only, from writeMemberWithSettledEmail (ALP-1306)",
 };
 
 const WRITERS = [

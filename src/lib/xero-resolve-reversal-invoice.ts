@@ -32,7 +32,6 @@
  * taken only once Xero shows it voided or deleted, or while it is on record as
  * another failed refund's reversal, where it is rightly live.
  */
-import type { Invoice } from "xero-node";
 import type { Prisma, XeroSyncOperation } from "@prisma/client";
 
 import { offeredHandMadeNoteNumber, RESOLVE_NOTE_NOT_ASKED_MESSAGE } from "@/lib/bank-refund-void-follow-up-copy";
@@ -43,11 +42,8 @@ import { clubFormatValues } from "@/lib/club-format-server";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import logger from "@/lib/logger";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
-import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
-import { isPostgresLockNotAvailable } from "@/lib/prisma-errors";
-import { formatCents } from "@/lib/utils";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import {
   cardRefundReversalInvoiceLink,
@@ -63,15 +59,14 @@ import {
   type QueuedCardRefundReversalInvoiceOutboxPayload,
 } from "@/lib/xero-card-refund-reversal-outbox";
 import { cancelledInvoiceStatus } from "@/lib/xero-cancelled-invoice-status";
-import { HAND_MADE_DOCUMENT_READ, handMadeDocumentNumberWhere, refuseHandMadeDocumentInAnotherCurrency, theLiveHandMadeDocument, wrongHandMadeAmountMessage, xeroReadFailureMessage } from "@/lib/xero-hand-made-document";
+import { HAND_MADE_DOCUMENT_READ, xeroReadFailureMessage } from "@/lib/xero-hand-made-document";
+import { handMadeInvoiceUsedElsewhere, verifyHandMadeInvoice, type VerifiedHandMadeInvoice } from "@/lib/xero-hand-made-invoice";
 import { buildXeroInvoiceUrl, stripXeroOrgShortCode } from "@/lib/xero-links";
 import { XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { findRetryRunningOrSince, resolvePrecheckRefusal } from "@/lib/xero-operation-resolve-guards";
-import { xeroCalendarDateText } from "@/lib/xero-provider-dates";
 import { readRefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
-import type { ResolveRefusal } from "@/lib/xero-resolve-refund-note";
+import { auditResolveAnswer, refusalOfResolveError, refusedAnswer, type ResolveAnswer, type ResolveAnswerInput, type ResolveAudit } from "@/lib/xero-resolve-answer";
 import {
-  HAND_MADE_INVOICE_NUMBER_MAX,
   REPLACE_REVERSAL_NONE_REFUSED_MESSAGE,
   RESOLVE_REVERSAL_ALREADY_SAID_NONE_MESSAGE,
   RESOLVE_REVERSAL_ANSWER_REQUIRED_MESSAGE,
@@ -79,8 +74,6 @@ import {
   RESOLVE_REVERSAL_CHANGED_MESSAGE,
   RESOLVE_REVERSAL_NAMED_INVOICE_LIVE_MESSAGE,
   RESOLVE_REVERSAL_NOT_ASKED_MESSAGE,
-  RESOLVE_REVERSAL_NUMBER_EDGE_SPACE_MESSAGE,
-  RESOLVE_REVERSAL_NUMBER_INVALID_MESSAGE,
   RESOLVE_REVERSAL_ONE_ANSWER_MESSAGE,
   RESOLVE_REVERSAL_SAID_NONE_MESSAGE,
   RESOLVE_REVERSAL_STALE_MESSAGE,
@@ -94,15 +87,6 @@ import { rereadTellingOfficers, reversalVoidedBeforeReceipt } from "@/lib/xero-r
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 
 type ReversalPayload = QueuedCardRefundReversalInvoiceOutboxPayload;
-
-/** An invoice an officer made, as Xero reported it, checked. */
-export interface VerifiedHandMadeReversalInvoice {
-  invoiceId: string;
-  invoiceNumber: string;
-  amountCents: number;
-  /** `YYYY-MM-DD`, or null when Xero sent none. */
-  documentDate: string | null;
-}
 
 type ReversalRow = { queueType: string | null; status: string; requestPayload: unknown };
 
@@ -179,60 +163,26 @@ function reversalAnswerRefusal(row: Pick<ReversalRow, "status">, onRecord: Close
  * payment's invoice's or the booking owner's: the worker bills the owner, so an
  * invoice it made before its job failed carries that one. Refuses with a 400/409 the officer reads.
  */
-export async function verifyHandMadeReversalInvoice(input: { paymentId: string; invoiceNumber: string; expectedAmountCents: number; format: ClubFormat }): Promise<VerifiedHandMadeReversalInvoice> {
-  const { invoiceNumber: number } = input;
-  const where = handMadeDocumentNumberWhere("InvoiceNumber", number, {
-    maxLength: HAND_MADE_INVOICE_NUMBER_MAX,
-    invalid: RESOLVE_REVERSAL_NUMBER_INVALID_MESSAGE,
-    edgeSpace: RESOLVE_REVERSAL_NUMBER_EDGE_SPACE_MESSAGE,
-  });
+export async function verifyHandMadeReversalInvoice(input: { paymentId: string; invoiceNumber: string; expectedAmountCents: number; format: ClubFormat }): Promise<VerifiedHandMadeInvoice> {
   const target = await readPaymentHandMadeNoteExpectation(input.paymentId);
   if (!target) throw new ManualBookingPaymentError("The payment this reversal belongs to no longer exists, so there is nothing to check the invoice against.", 409);
-  let invoices: Invoice[];
-  let paymentInvoice: Pick<Invoice, "currencyCode"> | null = null;
-  const contactIds = new Set<string>(target.ownerXeroContactId ? [target.ownerXeroContactId] : []);
-  try {
-    const { xero, tenantId } = await getAuthenticatedXeroClient();
-    const call = { resourceType: "INVOICE", workflow: "verifyHandMadeReversalInvoice", ...HAND_MADE_DOCUMENT_READ } as const;
-    const response = await callXeroApi(() => xero.accountingApi.getInvoices(tenantId, undefined, where), { operation: "getInvoices", context: `verifyHandMadeReversalInvoice(${number})`, ...call });
-    invoices = response.body.invoices ?? [];
-    if (target.xeroInvoiceId) {
-      const own = await callXeroApi(() => xero.accountingApi.getInvoice(tenantId, target.xeroInvoiceId!), { operation: "getInvoice", context: `verifyHandMadeReversalInvoice(${number}) invoice`, ...call });
-      paymentInvoice = own.body.invoices?.[0] ?? {};
-      const contactId = own.body.invoices?.[0]?.contact?.contactID;
-      if (contactId) contactIds.add(contactId);
-    }
-  } catch (error) {
-    logger.error({ err: error, invoiceNumber: number }, "Could not read a hand-made reversal invoice from Xero (ALP-1102)");
-    throw new ManualBookingPaymentError(xeroReadFailureMessage(error, "invoice"), 409);
-  }
-  const refuse = (message: string) => new ManualBookingPaymentError(message, 409);
-  const asked = { number, kind: "invoice", purpose: "reverse this refund" } as const;
-  const { document: invoice } = theLiveHandMadeDocument(
-    invoices.map((found) => ({ document: found, id: found.invoiceID, number: found.invoiceNumber, status: found.status })),
-    asked,
-  );
-  if (String(invoice.type ?? "") !== "ACCREC") throw refuse(`Invoice ${number} is not a sales invoice in Xero, so it does not reverse this refund.`);
-  if (invoice.invoiceID === target.xeroInvoiceId) throw refuse(`Invoice ${number} is the booking's own invoice, so it does not reverse this refund.`);
-  if (contactIds.size === 0) throw refuse(`Invoice ${number} cannot be checked: neither this booking's Xero invoice nor its owner has a Xero contact to check it against.`);
-  if (!invoice.contact?.contactID || !contactIds.has(invoice.contact.contactID)) throw refuse(`Invoice ${number} is for a different contact in Xero than this booking, so it does not reverse this refund.`);
-  await refuseHandMadeDocumentInAnotherCurrency(asked, invoice, paymentInvoice);
-  const amountCents = providerAmountToCents(invoice.total);
-  if (amountCents !== input.expectedAmountCents) throw refuse(wrongHandMadeAmountMessage(asked, amountCents, formatCents(input.expectedAmountCents, input.format), input.format));
-  return { invoiceId: invoice.invoiceID!, invoiceNumber: number, amountCents, documentDate: xeroCalendarDateText(invoice.date) };
+  return verifyHandMadeInvoice({
+    number: input.invoiceNumber,
+    purpose: "reverse this refund",
+    bookingId: target.bookingId,
+    bookingInvoiceId: target.xeroInvoiceId,
+    contactIds: [target.ownerXeroContactId],
+    noContact: "neither this booking's Xero invoice nor its owner has a Xero contact to check it against.",
+    expectedAmountCents: input.expectedAmountCents,
+    workflow: "verifyHandMadeReversalInvoice",
+    format: input.format,
+  });
 }
 
-/** Refuse an invoice anything here already records: a link, a job that made it, or a payment or subscription billed by it. */
-async function refuseInvoiceUsedElsewhere(tx: Prisma.TransactionClient, operationId: string, invoice: VerifiedHandMadeReversalInvoice): Promise<void> {
-  const { invoiceId } = invoice;
-  if (await isRecordedReversalInvoice(tx, invoiceId)) throw new ManualBookingPaymentError(reversalInvoiceForAnotherRefundMessage(invoice.invoiceNumber), 409);
-  const used =
-    (await tx.xeroObjectLink.findFirst({ where: { xeroObjectId: invoiceId, xeroObjectType: { in: ["INVOICE", "SUBSCRIPTION"] } }, select: { id: true } })) ??
-    (await tx.xeroSyncOperation.findFirst({ where: { id: { not: operationId }, direction: "OUTBOUND", xeroObjectType: "INVOICE", xeroObjectId: invoiceId }, select: { id: true } })) ??
-    (await tx.payment.findFirst({ where: { xeroInvoiceId: invoiceId }, select: { id: true } })) ??
-    (await tx.paymentTransaction.findFirst({ where: { xeroInvoiceId: invoiceId }, select: { id: true } })) ??
-    (await tx.memberSubscription.findFirst({ where: { xeroInvoiceId: invoiceId }, select: { id: true } }));
-  if (used) throw new ManualBookingPaymentError(reversalInvoiceUsedElsewhereMessage(invoice.invoiceNumber), 409);
+/** Refuse an invoice anything here already records. */
+async function refuseInvoiceUsedElsewhere(tx: Prisma.TransactionClient, operationId: string, { invoiceId, invoiceNumber }: VerifiedHandMadeInvoice): Promise<void> {
+  if (await isRecordedReversalInvoice(tx, invoiceId)) throw new ManualBookingPaymentError(reversalInvoiceForAnotherRefundMessage(invoiceNumber), 409);
+  if (await handMadeInvoiceUsedElsewhere(tx, operationId, invoiceId)) throw new ManualBookingPaymentError(reversalInvoiceUsedElsewhereMessage(invoiceNumber), 409);
 }
 
 /** An unrecorded invoice a row names, as Xero reported it: `refusal` says why an answer that leaves it out cannot be taken, null once it is voided or deleted. */
@@ -273,7 +223,7 @@ async function readNamedReversalInvoice(invoiceId: string): Promise<NamedReversa
 export async function claimResolveSayingReversal(input: {
   operation: Pick<XeroSyncOperation, "id" | "updatedAt">;
   reversal: ReversalPayload;
-  invoice: VerifiedHandMadeReversalInvoice | null;
+  invoice: VerifiedHandMadeInvoice | null;
   named: NamedReversalInvoice | null;
   readAt: Date;
   reason: string;
@@ -319,33 +269,17 @@ export async function claimResolveSayingReversal(input: {
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
-export type ReversalResolveResult = { refused: ResolveRefusal } | { message: string; metadata: Record<string, unknown> };
-
-const refused = (status: number, message: string): ReversalResolveResult => ({ refused: { status, message } });
-
-/** The resolve route's own audit writers. */
-type ResolveAudit = {
-  audit: (entry: { outcome: "success"; summary: string; details: string; metadata: Record<string, unknown> }) => Promise<unknown>;
-  auditFailure: (summary: string, details: string, metadata: Record<string, unknown>) => Promise<unknown>;
-};
+type ReversalAnswerInput = ResolveAnswerInput<{ reversalInvoiceNumber?: string; noReversalInvoiceMade?: true; operationUpdatedAt?: string; creditNoteNumber?: string }>;
 
 /** The resolve route's reversal half: refused or recorded with its own claim ({@link resolveReversalInvoice}), and audited either way. */
-export async function answerReversalResolve(input: Parameters<typeof resolveReversalInvoice>[0], { audit, auditFailure }: ResolveAudit): Promise<ReversalResolveResult | null> {
-  const { operation, offered } = input;
+export async function answerReversalResolve(input: ReversalAnswerInput, audit: ResolveAudit): Promise<ResolveAnswer | null> {
+  const { offered } = input;
   const result = await resolveReversalInvoice(input);
-  if (!result) return null;
-  if ("refused" in result) {
-    const { status, message } = result.refused;
-    await auditFailure("Xero operation not marked resolved: its reversal invoice was refused", message, { operationId: operation.id, reversalInvoiceNumber: offered.reversalInvoiceNumber ?? null, noReversalInvoiceMade: offered.noReversalInvoiceMade ?? false, status });
-    return result;
-  }
-  await audit({
-    outcome: "success",
-    summary: "Failed card refund's reversal invoice answered by hand",
-    details: input.reason,
-    metadata: { operationId: operation.id, localModel: operation.localModel, localId: operation.localId, previousStatus: operation.status, ...result.metadata },
-  });
-  return result;
+  return result && auditResolveAnswer(result, input, {
+    refused: "Xero operation not marked resolved: its reversal invoice was refused",
+    recorded: "Failed card refund's reversal invoice answered by hand",
+    offered: { reversalInvoiceNumber: offered.reversalInvoiceNumber ?? null, noReversalInvoiceMade: offered.noReversalInvoiceMade ?? false },
+  }, audit);
 }
 
 /**
@@ -353,26 +287,20 @@ export async function answerReversalResolve(input: Parameters<typeof resolveReve
  * or its answer was given, and neither answer came with the request. Otherwise
  * refused, or recorded.
  */
-export async function resolveReversalInvoice(input: {
-  operation: XeroSyncOperation;
-  offered: { reversalInvoiceNumber?: string; noReversalInvoiceMade?: true; operationUpdatedAt?: string; creditNoteNumber?: string };
-  readAt: Date;
-  reason: string;
-  resolvedById: string;
-}): Promise<ReversalResolveResult | null> {
+export async function resolveReversalInvoice(input: ReversalAnswerInput): Promise<ResolveAnswer | null> {
   const { operation, offered } = input;
   const offeredNumber = offeredHandMadeNoteNumber(offered.reversalInvoiceNumber);
   const saysNone = offered.noReversalInvoiceMade === true;
   const answered = offeredNumber !== undefined || saysNone;
   const reversal = readReversalToResolve(operation);
-  if (!reversal) return answered ? refused(409, RESOLVE_REVERSAL_NOT_ASKED_MESSAGE) : null;
+  if (!reversal) return answered ? refusedAnswer(409, RESOLVE_REVERSAL_NOT_ASKED_MESSAGE) : null;
   const rereadHere = (invoiceId: string) => rereadTellingOfficers({ operationId: operation.id, invoiceId, bookingId: reversal.bookingId });
   const onRecord = (await readReversalStandingByClose(prisma, reversal.paymentId)).get(reversal.closeTaskId);
   const finished = operation.status === "SUCCEEDED";
   if (answered) {
-    if (offeredNumber !== undefined && saysNone) return refused(400, RESOLVE_REVERSAL_ONE_ANSWER_MESSAGE);
+    if (offeredNumber !== undefined && saysNone) return refusedAnswer(400, RESOLVE_REVERSAL_ONE_ANSWER_MESSAGE);
     const refusal = reversalAnswerRefusal(operation, onRecord, saysNone);
-    if (refusal) return refused(409, refusal);
+    if (refusal) return refusedAnswer(409, refusal);
   } else if (onRecord || finished) {
     // A resolved row takes no Retry, so nothing later reads an invoice voided before it was linked (`INV-INT-055`).
     if (!finished && !operation.manuallyResolvedAt) await reversalVoidedBeforeReceipt(operation.id, reversal, rereadHere);
@@ -380,14 +308,14 @@ export async function resolveReversalInvoice(input: {
   }
   const saidNone = saysNoReversalInvoiceWasMade(operation);
   if (saidNone && !answered && !offered.creditNoteNumber) return null;
-  if (offered.creditNoteNumber) return refused(409, RESOLVE_NOTE_NOT_ASKED_MESSAGE);
-  if (!answered) return refused(400, RESOLVE_REVERSAL_ANSWER_REQUIRED_MESSAGE);
-  if (saidNone && saysNone) return refused(409, RESOLVE_REVERSAL_ALREADY_SAID_NONE_MESSAGE);
+  if (offered.creditNoteNumber) return refusedAnswer(409, RESOLVE_NOTE_NOT_ASKED_MESSAGE);
+  if (!answered) return refusedAnswer(400, RESOLVE_REVERSAL_ANSWER_REQUIRED_MESSAGE);
+  if (saidNone && saysNone) return refusedAnswer(409, RESOLVE_REVERSAL_ALREADY_SAID_NONE_MESSAGE);
   // Either answer rests on what the officer read, and a late invoice may have been named on the row since (`standAfterFailedRecord`).
-  if (offered.operationUpdatedAt !== operation.updatedAt.toISOString()) return refused(409, RESOLVE_REVERSAL_STALE_MESSAGE);
+  if (offered.operationUpdatedAt !== operation.updatedAt.toISOString()) return refusedAnswer(409, RESOLVE_REVERSAL_STALE_MESSAGE);
   // Neither a resolved nor a finished row is marked resolved here, so what guards that mark does not apply.
   const precheck = operation.manuallyResolvedAt || finished ? null : await resolvePrecheckRefusal(operation);
-  if (precheck) return refused(409, precheck);
+  if (precheck) return refusedAnswer(409, precheck);
   try {
     const format = await clubFormatValues();
     const invoice = offeredNumber === undefined ? null : await verifyHandMadeReversalInvoice({ paymentId: reversal.paymentId, invoiceNumber: offeredNumber, expectedAmountCents: reversal.amountCents, format });
@@ -402,8 +330,6 @@ export async function resolveReversalInvoice(input: {
       metadata: { ...about, reversalInvoiceId: invoice.invoiceId, reversalInvoiceNumber: invoice.invoiceNumber, askedAgainCents },
     };
   } catch (error) {
-    if (error instanceof ManualBookingPaymentError) return refused(error.status, error.message);
-    if (isPostgresLockNotAvailable(error)) return refused(409, RESOLVE_REVERSAL_BUSY_MESSAGE);
-    throw error;
+    return refusalOfResolveError(error, RESOLVE_REVERSAL_BUSY_MESSAGE);
   }
 }

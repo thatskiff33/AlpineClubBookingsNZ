@@ -60,14 +60,12 @@ import {
 import { createXeroCreditNoteForModification } from "@/lib/xero-modification-credit-notes";
 import { allocateAppliedCreditForBooking } from "@/lib/xero-applied-credit-allocation";
 import { isCreditLotOutboxPayload, runCreditLotOutboxOperation, scanSpacesCreditLotWaits } from "@/lib/xero-credit-lot-outbox";
-import { scanSpacesGroupInvoiceEmailsDeferred } from "@/lib/xero-group-settlement-invoice-outbox";
+import { scanSpacesGroupInvoiceEmailsDeferred, scanSpacesGroupInvoicesAwaitingEarlier } from "@/lib/xero-group-settlement-invoice-outbox";
 import { unallocatedAppliedCreditCentsByBooking } from "@/lib/xero-applied-credit-ledger-state";
 import { isAppliedCreditRemovalPayload, runAppliedCreditRemovalOperation } from "@/lib/xero-applied-credit-removal-outbox";
 import { outboxScanLeavesAwaitingOwnNote, OWN_NOTE_EXPECTED_KEY } from "@/lib/unpaid-ask-billed-offset-order";
 import {
   findResolvedBookingInvoiceCreate,
-  findResolvedSiblingSince,
-  resolvedSiblingCopySkippedPayload,
   readResolvedRefundCreditNoteCoverage,
   sumRefundCreditNoteCoverageCents,
 } from "@/lib/xero-resolved-in-xero-fences";
@@ -80,6 +78,7 @@ import { runStripeXeroPostingOperation } from "@/lib/xero-stripe-provider-postin
 import { recordAdditionalCaptureReceipt } from "@/lib/additional-capture-xero-receipt";
 import { outboxScanSpacesWaitingReceipts } from "@/lib/additional-capture-receipt-gate";
 import { scanSpacesRefundNotesAwaitingResolve } from "@/lib/xero-refund-note-in-flight";
+import { closeCopyOfHeldDocument } from "@/lib/xero-outbox-held-copy";
 import { scanSpacesTaxCategoriesAwaitingMapping, xeroOutboxWaitOf } from "@/lib/xero-tax-category-hold";
 import { organisationContactDetailsOrganisationId, XERO_OUTBOX_ORGANISATION_CONTACT_DETAILS_TYPE } from "@/lib/organisation-contact-details-payload";
 import { syncOrganisationContactDetails } from "@/lib/organisation-xero-contact-details";
@@ -2098,7 +2097,7 @@ export async function processQueuedXeroOutboxOperations(options?: {
     where: {
       ...OUTBOX_PENDING_WHERE,
       // Rows waiting their turn are looked at only every few minutes, not on every kick (#3954, #3953, #4692 `INV-INT-035`); an owed group invoice email every minute (#4919); a line whose tax category is not mapped yet, every five (#4988).
-      AND: [outboxScanLeavesAwaitingOwnNote(new Date()), outboxScanSpacesWaitingReceipts(new Date()), scanSpacesRefundNotesAwaitingResolve(new Date()), scanSpacesCreditLotWaits(new Date()), scanSpacesGroupInvoiceEmailsDeferred(new Date()), scanSpacesTaxCategoriesAwaitingMapping(new Date())],
+      AND: [outboxScanLeavesAwaitingOwnNote(new Date()), outboxScanSpacesWaitingReceipts(new Date()), scanSpacesRefundNotesAwaitingResolve(new Date()), scanSpacesCreditLotWaits(new Date()), scanSpacesGroupInvoiceEmailsDeferred(new Date()), scanSpacesGroupInvoicesAwaitingEarlier(new Date()), scanSpacesTaxCategoriesAwaitingMapping(new Date())],
       // #5228: never a row whose request names no queue type - it is not sent
       // from a guess, and must not fill the batch ahead of the work behind it.
       NOT: NAMES_NO_QUEUE_TYPE,
@@ -2163,12 +2162,8 @@ export async function processQueuedXeroOutboxOperations(options?: {
     const payload = claimedPayload ?? scannedPayload;
     const claimedRequest = claimedPayload ? claimedOperation!.requestPayload : scannedPayload ? queuedOperation.requestPayload : null;
 
-    // #3635 round 4 (review N3, `INV-INT-025`): a copy queued before an
-    // officer resolved a sibling for the same document is stale - the
-    // hand-made document stands for it. Closed CANCELLED, before any Xero call.
-    const resolvedSibling = await findResolvedSiblingSince(queuedOperation);
-    if (resolvedSibling) {
-      await completeXeroSyncOperation(claimed, { status: "CANCELLED", responsePayload: resolvedSiblingCopySkippedPayload(resolvedSibling.id) });
+    const heldBack = await closeCopyOfHeldDocument(queuedOperation, claimed);
+    if (heldBack === "closed") {
       result.skipped += 1;
       continue;
     }
@@ -2184,6 +2179,7 @@ export async function processQueuedXeroOutboxOperations(options?: {
     let outcomeClaim: XeroOperationClaim = claimed;
 
     try {
+      if (heldBack) throw heldBack;
       if (
         payload?.queueType === XERO_OUTBOX_ENTRANCE_FEE_TYPE &&
         queuedOperation.localId &&
@@ -2365,6 +2361,7 @@ export async function processQueuedXeroOutboxOperations(options?: {
             role: payload.role,
             createdByMemberId: queuedOperation.createdByMemberId ?? undefined,
             syncOperation: claimed,
+            lookFirst: true,
           }
         );
       } else if (

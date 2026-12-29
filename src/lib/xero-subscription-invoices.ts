@@ -10,6 +10,8 @@ import { chargeAxisDisplayName } from "@/lib/membership-charge-axis";
 import { prisma } from "@/lib/prisma";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { findOrCreateXeroContact } from "@/lib/xero-contacts";
+import { LIVE_XERO_DOCUMENT_STATUSES } from "@/lib/xero-hand-made-document";
+import { takeUpPaymentsOnAdopted } from "@/lib/xero-take-up-payments";
 import { xeroWhereEquals } from "@/lib/xero-where";
 import {
   addDaysDateOnly,
@@ -142,7 +144,7 @@ function lineCents(
 // A legacy single-line invoice adopts against a backfilled single-component
 // charge because that charge reproduces exactly one line. Line description is
 // deliberately NOT compared — it is derived at build time and must not make a
-// pre-existing AUTHORISED invoice fail to adopt.
+// pre-existing live invoice fail to adopt.
 export function subscriptionInvoiceMatchesSnapshot(input: {
   invoice: Invoice;
   contactId: string;
@@ -170,7 +172,8 @@ export function subscriptionInvoiceMatchesSnapshot(input: {
     && xeroDocumentCarriesTax(invoice, taxRendering)
     && invoiceDueIntervalDays(invoice) === dueDays
     && invoice.type === Invoice.TypeEnum.ACCREC
-    && invoice.status === Invoice.StatusEnum.AUTHORISED;
+    // ALP-1198: a member may pay an invoice Xero never answered for before it is adopted.
+    && LIVE_XERO_DOCUMENT_STATUSES.includes(String(invoice.status ?? ""));
 }
 
 function subscriptionInvoiceCorrelationKey(chargeId: string) {
@@ -620,11 +623,10 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
     return null;
   }
   if (recorded.kind === "skipped") {
-    await completeXeroSyncOperation(input.syncOperation, {
-      responsePayload: { skipped: true, reason: recorded.reason },
-    });
+    await completeXeroSyncOperation(input.syncOperation, { responsePayload: { skipped: true, reason: recorded.reason } });
     return null;
   }
+  if (adopted) await takeUpPaymentsOnAdopted(providerInvoice, { chargeId: charge.id });
 
   const emailIdempotencyKey = buildXeroIdempotencyKey("membership-charge", charge.id, "invoice-email", invoiceId, "v1");
   /*

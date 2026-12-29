@@ -1216,7 +1216,9 @@ signals come from it, or from the daily credit check:
   club's owner has not yet signed off. These are not new faults. The server
   has no copy of the owner's sign-off file, so they stay listed. They are
   never emailed. Nothing you do in the app clears them, so they are left out
-  of the Stuck States number in the admin sidebar.
+  of the Stuck States number in the admin sidebar. Two kinds are not listed,
+  because the check accounts for them to the cent: a refund given as account
+  credit, and a booking with no payment recorded as received.
 - **Money check did not run** (Warning): the latest nightly run failed, or
   there has been no good run for more than 36 hours. Anything else the check
   shows is from its last good run. Open [Background Jobs](background-jobs.md)
@@ -1229,7 +1231,7 @@ signals come from it, or from the daily credit check:
 
 The same nightly run also counts bookings whose price records do not
 reconcile. That count names no booking, so it is a sentence on the first two
-signals and never a signal alone. A Finance report shows the same count for
+signals and never a signal alone; when neither shows, nor does the count. A Finance report shows the same count for
 the dates it covers, and `pnpm run booking-money:census` prints the breakdown.
 
 ## Settings reference

@@ -594,16 +594,18 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
     const previewedMerge = () => previewMerge(SURVIVOR, MEMBER, APPROVER);
     const mergeIntoSurvivor = async () => { await (await previewedMerge())(); };
 
-    /** Runs `work` once, just before the named Xero call is sent. */
-    function beforeXeroCall(name: string, work: () => Promise<void>) {
+    /** Runs `work` once, just before the named Xero call is sent, or before the first call of any name once `when` holds. */
+    function beforeXeroCall(name: string | { when: () => Promise<boolean> }, work: () => Promise<void>) {
       let ran = false;
       override.setXeroClientForTests({ tenantId: session.tenantId, xero: { accountingApi: new Proxy(session.xero.accountingApi, {
         get(target, key) {
           const method = Reflect.get(target, key) as (...args: unknown[]) => Promise<unknown>;
-          if (key !== name || ran) return method;
+          if (ran || typeof method !== "function" || (typeof name === "string" && key !== name)) return method;
           return async (...args: unknown[]) => {
-            ran = true;
-            await work();
+            if (typeof name === "string" || await name.when()) {
+              ran = true;
+              await work();
+            }
             return method.apply(target, args);
           };
         },
@@ -727,6 +729,65 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
       await run;
       await merging;
       await expectCompletedOnSurvivor(seeded);
+    });
+
+    it("a merge between the two notes of one correction: the worker finishes the second on the surviving member (ALP-1236)", async () => {
+      const { noteId } = await seedNotedGrant();
+      const second = await session.xero.accountingApi.createCreditNotes(session.tenantId, { creditNotes: [{
+        type: CreditNote.TypeEnum.ACCRECCREDIT, status: CreditNote.StatusEnum.AUTHORISED,
+        contact: { contactID: contactId }, lineAmountTypes: LineAmountTypes.Inclusive,
+        lineItems: [{ description: "Second grant", quantity: 1, unitAmount: 50, accountCode: "400", taxType: "OUTPUT2" }],
+      }] });
+      const secondNoteId = second.body.creditNotes![0]!.creditNoteID!;
+      await db.memberCredit.create({ data: { memberId: MEMBER, amountCents: 5_000, type: "ADMIN_ADJUSTMENT", description: "Second grant", xeroCreditNoteId: secondNoteId } });
+      const { request } = await approvedDeduction(12_000);
+      const { id: correctionId } = await correctionOf(request.id);
+      const doneLines = async () => (await correctionOf(request.id)).lines.filter((line) => line.completedAt !== null).length;
+      let doneAtMerge = 0;
+      beforeXeroCall({ when: async () => (await doneLines()) === 1 }, async () => {
+        await mergeIntoSurvivor();
+        doneAtMerge = await doneLines();
+      });
+
+      await runWorker(correctionId);
+      expect(doneAtMerge, "the merge ran between the two notes").toBe(1);
+      const finished = await correctionOf(request.id);
+      expect(finished).toMatchObject({ status: "COMPLETED", memberId: SURVIVOR });
+      expect(finished.lines.every((line) => line.completedAt !== null)).toBe(true);
+      expect(fake.snapshot().invoices).toHaveLength(1);
+      expect(await credit.getMemberCreditBalance(SURVIVOR)).toBe(3_000);
+      expect(await freeOnNote(noteId, SURVIVOR) + await freeOnNote(secondNoteId, SURVIVOR)).toBe(3_000);
+      await expectNoticeOnSurvivor(request.id);
+    });
+
+    it("the approving officer's duplicate is merged away while the worker calls Xero: the entry names the record that stays (ALP-1236)", async () => {
+      await seedNotedGrant();
+      const { request } = await approvedDeduction(2_501, SECOND_APPROVER);
+      const { id: correctionId } = await correctionOf(request.id);
+      beforeXeroCall("createCreditNoteAllocation", async () => { await (await previewMerge(APPROVER, SECOND_APPROVER, REQUESTER))(); });
+      // The officer who merges is a third administrator who can sign in.
+      await db.member.update({ where: { id: REQUESTER }, data: { canLogin: true, accessRoles: { create: { role: "ADMIN" } } } });
+
+      await runWorker(correctionId);
+      expect(await db.member.findUnique({ where: { id: SECOND_APPROVER } })).toBeNull();
+      expect(await db.auditLog.findMany({ where: { action: COMPLETE, entityId: request.id }, select: { memberId: true } })).toEqual([{ memberId: APPROVER }]);
+    });
+
+    it("a cancel on the survivor of a deduction that took credit with a note and credit without one restores both (ALP-1236)", async () => {
+      const { noteId } = await seedNotedGrant();
+      await db.memberCredit.create({ data: { memberId: MEMBER, amountCents: 5_000, type: "ADMIN_ADJUSTMENT", description: "No note" } });
+      const { request } = await approvedDeduction(12_000);
+      const { id: correctionId, lines } = await correctionOf(request.id);
+      const notedCents = lines.reduce((sum, line) => sum + line.amountCents, 0);
+      expect(notedCents).toBeGreaterThan(0);
+      expect(notedCents, "some of it came from the credit with no note").toBeLessThan(12_000);
+      await mergeIntoSurvivor();
+      expect(await credit.getMemberCreditBalance(SURVIVOR)).toBe(3_000);
+
+      await cancelFor(SURVIVOR, correctionId);
+      expect((await correctionOf(request.id)).status).toBe("CANCELLED");
+      expect(await credit.getMemberCreditBalance(SURVIVOR)).toBe(15_000);
+      expect(await freeOnNote(noteId, SURVIVOR)).toBe(10_000);
     });
 
     /** A correction whose first run Xero refused before any write, so it can be cancelled. */

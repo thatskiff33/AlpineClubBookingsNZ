@@ -12,7 +12,8 @@ const mocks = vi.hoisted(() => ({
   familyGroupMemberGroupBy: vi.fn(),
   familyMarkerFindMany: vi.fn(),
   chargeUpsert: vi.fn(),
-  subscriptionUpsert: vi.fn(),
+  subscriptionCreateMany: vi.fn(),
+  subscriptionFind: vi.fn(),
   subscriptionFindMany: vi.fn(),
   exceptionUpdateMany: vi.fn(),
   exceptionUpsert: vi.fn(),
@@ -45,7 +46,7 @@ vi.mock("@/lib/prisma", () => {
     membershipBillingException: { updateMany: mocks.exceptionUpdateMany, upsert: mocks.exceptionUpsert },
     member: { findMany: mocks.memberFindMany },
     membershipType: { findMany: mocks.typeFindMany },
-    memberSubscription: { upsert: mocks.subscriptionUpsert, findMany: mocks.subscriptionFindMany },
+    memberSubscription: { createMany: mocks.subscriptionCreateMany, findUniqueOrThrow: mocks.subscriptionFind, findMany: mocks.subscriptionFindMany },
     xeroSyncOperation: { count: mocks.operationCount, create: mocks.operationCreate },
   };
   mocks.client = client;
@@ -71,6 +72,11 @@ import {
   SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS,
 } from "@/lib/subscription-billing-season-lock";
 
+/** The member's season row as the confirm reads it back after adding it. */
+const seasonRow = (over: Record<string, unknown> = {}) => ({
+  id: "subscription-1", memberId: "member-1", status: "NOT_INVOICED", xeroInvoiceId: null, voidGeneration: 0, ...over,
+});
+
 describe("membership subscription confirmation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -95,7 +101,7 @@ describe("membership subscription confirmation", () => {
       id: "fee-1", amountCents: 12_000, billingBasis: "PER_MEMBER", prorationRule: "NONE",
     });
     mocks.mapping.mockResolvedValue({ code: "203", itemCode: "SUB", codeExplicitlyConfigured: true });
-    mocks.subscriptionUpsert.mockResolvedValue({ id: "subscription-1", memberId: "member-1" });
+    mocks.subscriptionFind.mockResolvedValue(seasonRow());
     mocks.chargeUpsert.mockResolvedValue({ id: "charge-1" });
     mocks.operationCount.mockResolvedValue(0);
     mocks.operationCreate.mockResolvedValue({ id: "operation-1" });
@@ -142,6 +148,26 @@ describe("membership subscription confirmation", () => {
     expect(mocks.operationCreate).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["PAID", { status: "PAID" }],
+    ["on a Xero invoice", { status: "UNPAID", xeroInvoiceId: "invoice-1" }],
+  ])("bills nobody when the season row turns up %s after the bill was drawn up (ALP-1263)", async (_what, over) => {
+    const preview = await buildSubscriptionBillingPreview({
+      seasonYear: 2026, decisionDate: new Date("2026-07-13T00:00:00.000Z"),
+    });
+    mocks.subscriptionFind.mockResolvedValue(seasonRow(over));
+
+    await expect(confirmSubscriptionBillingPreview({
+      preview, expectedConfirmationToken: preview.confirmationToken, source: "ANNUAL_BATCH",
+    })).rejects.toThrow("Billing preview changed; refresh and confirm the current preview.");
+
+    expect(mocks.subscriptionCreateMany).toHaveBeenCalledWith({
+      data: [{ memberId: "member-1", seasonYear: 2026, status: "NOT_INVOICED" }], skipDuplicates: true,
+    });
+    expect(mocks.chargeUpsert).not.toHaveBeenCalled();
+    expect(mocks.operationCreate).not.toHaveBeenCalled();
+  });
+
   it("rechecks an archived stored role default during confirm and snapshots one charge", async () => {
     mocks.memberFindMany.mockResolvedValue([{
       id: "member-1", firstName: "Member", lastName: "One", email: "member@example.test",
@@ -174,7 +200,7 @@ describe("membership subscription confirmation", () => {
     });
 
     // voidGeneration 0 (never voided) — key is byte-identical to the pre-#2147 shape.
-    mocks.subscriptionUpsert.mockResolvedValue({ id: "subscription-1", memberId: "member-1", voidGeneration: 0 });
+    mocks.subscriptionFind.mockResolvedValue(seasonRow({ voidGeneration: 0 }));
     await confirmSubscriptionBillingPreview({
       preview, expectedConfirmationToken: preview.confirmationToken, source: "ANNUAL_BATCH",
     });
@@ -188,7 +214,7 @@ describe("membership subscription confirmation", () => {
     // Same member/amount but voidGeneration 1 after a void → a DIFFERENT key, so
     // the confirm upsert creates a NEW charge instead of no-op-ing onto the
     // released (VOIDED) one.
-    mocks.subscriptionUpsert.mockResolvedValue({ id: "subscription-1", memberId: "member-1", voidGeneration: 1 });
+    mocks.subscriptionFind.mockResolvedValue(seasonRow({ voidGeneration: 1 }));
     await confirmSubscriptionBillingPreview({
       preview, expectedConfirmationToken: preview.confirmationToken, source: "ANNUAL_BATCH",
     });
@@ -407,10 +433,8 @@ describe("membership subscription confirmation", () => {
       expect(result.chargeIds).toEqual([]);
       expect(mocks.chargeUpsert).not.toHaveBeenCalled();
       expect(mocks.operationCreate).not.toHaveBeenCalled();
-      expect(mocks.subscriptionUpsert).toHaveBeenCalledWith({
-        where: { memberId_seasonYear: { memberId: "child-1", seasonYear: 2026 } },
-        update: {},
-        create: { memberId: "child-1", seasonYear: 2026, status: "NOT_REQUIRED" },
+      expect(mocks.subscriptionCreateMany).toHaveBeenCalledWith({
+        data: [{ memberId: "child-1", seasonYear: 2026, status: "NOT_REQUIRED" }], skipDuplicates: true,
       });
     });
 
@@ -438,14 +462,12 @@ describe("membership subscription confirmation", () => {
       expect(result.chargeIds).toEqual([]);
       expect(mocks.chargeUpsert).not.toHaveBeenCalled();
       expect(mocks.operationCreate).not.toHaveBeenCalled();
-      expect(mocks.subscriptionUpsert).toHaveBeenCalledWith({
-        where: { memberId_seasonYear: { memberId: "child-1", seasonYear: 2026 } },
-        update: {},
-        create: { memberId: "child-1", seasonYear: 2026, status: "NOT_REQUIRED" },
+      expect(mocks.subscriptionCreateMany).toHaveBeenCalledWith({
+        data: [{ memberId: "child-1", seasonYear: 2026, status: "NOT_REQUIRED" }], skipDuplicates: true,
       });
     });
 
-    it("never rewrites an already-PAID member (no upsert, no charge) — history intact", async () => {
+    it("never rewrites an already-PAID member (no row added, no charge) — history intact", async () => {
       mocks.memberFindMany.mockResolvedValue([{
         id: "paid-child", firstName: "Paid", lastName: "Kid", email: "paidkid@example.test",
         role: "USER", dateOfBirth: null, ageTier: "CHILD", billingFamilyGroupId: null,
@@ -454,7 +476,7 @@ describe("membership subscription confirmation", () => {
         } }], familyGroupMemberships: [],
       }]);
       // Already PAID for the season (manual mark-paid): excluded from the sweep
-      // entirely, so they are never listed exempt and never re-upserted.
+      // entirely, so they are never listed exempt and never given a row again.
       mocks.subscriptionFindMany.mockResolvedValue([{ memberId: "paid-child" }]);
       const preview = await buildSubscriptionBillingPreview({
         seasonYear: 2026,
@@ -467,7 +489,7 @@ describe("membership subscription confirmation", () => {
         expectedConfirmationToken: preview.confirmationToken,
         source: "ANNUAL_BATCH",
       });
-      expect(mocks.subscriptionUpsert).not.toHaveBeenCalled();
+      expect(mocks.subscriptionCreateMany).not.toHaveBeenCalled();
       expect(mocks.chargeUpsert).not.toHaveBeenCalled();
     });
   });

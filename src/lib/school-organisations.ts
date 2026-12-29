@@ -71,7 +71,7 @@
  * trusting this paragraph.
  */
 
-import { OrganisationKind, type Prisma } from "@prisma/client";
+import { OrganisationContactRole, OrganisationKind, type Prisma } from "@prisma/client";
 
 import { normalizeXeroContactMatchValue } from "@/lib/xero-contact-name-match";
 
@@ -303,4 +303,44 @@ export async function resolveOrCreateSchoolOrganisation(
     select: { id: true, name: true },
   });
   return { id: created.id, name: created.name, created: true };
+}
+
+/**
+ * Put the officer's chosen contact on a school's list as a CONTACT, in the
+ * approval's transaction. A TEACHER row becomes one, or the approval's teacher
+ * clean-up would delete the person just chosen (ALP-1313).
+ *
+ * The rows that clean-up can delete are locked first. Merge moves a teacher by
+ * locking that row and then claiming the survivor's key; claiming the key first
+ * here can deadlock.
+ *
+ * `skipDuplicates`, because a member merge can put them on the list after the
+ * read: it does not take the lock(1) an approval holds (ALP-1299, "Adding a row
+ * two requests can add" in the locking guide). The read first, because that
+ * insert would wait for a merge moving a row this member already has, and then
+ * fail when the merge deletes them.
+ */
+export async function addSchoolContactOnce(
+  tx: Prisma.TransactionClient,
+  contact: { organisationId: string; memberId: string },
+): Promise<void> {
+  await tx.$executeRaw`
+    SELECT 1 FROM "OrganisationContact"
+    WHERE "organisationId" = ${contact.organisationId} AND "role" = 'TEACHER'
+    ORDER BY "id" FOR UPDATE
+  `;
+  const listed = await tx.organisationContact.findUnique({
+    where: { organisationId_memberId: contact },
+    select: { id: true, role: true },
+  });
+  if (listed) {
+    if (listed.role === OrganisationContactRole.TEACHER) {
+      await tx.organisationContact.update({ where: { id: listed.id }, data: { role: OrganisationContactRole.CONTACT } });
+    }
+    return;
+  }
+  await tx.organisationContact.createMany({
+    data: [{ ...contact, role: OrganisationContactRole.CONTACT }],
+    skipDuplicates: true,
+  });
 }

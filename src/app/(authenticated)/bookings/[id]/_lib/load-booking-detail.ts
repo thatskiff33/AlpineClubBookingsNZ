@@ -290,6 +290,8 @@ export async function loadBookingDetail(
             operationType: "CREATE",
             localModel: "GroupBookingSettlement",
             localId: settlement.id,
+            // ALP-1198: a copy closed CANCELLED sent nothing, so the row it was a copy of still says how the invoice went.
+            status: { not: "CANCELLED" },
           },
           orderBy: { createdAt: "desc" },
           select: { status: true, responsePayload: true },

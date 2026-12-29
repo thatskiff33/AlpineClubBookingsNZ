@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const h = vi.hoisted(() => ({ settings: vi.fn(), connected: vi.fn(), enabled: vi.fn(), connection: vi.fn(), upsert: vi.fn(), update: vi.fn() }));
+const h = vi.hoisted(() => ({ settings: vi.fn(), connected: vi.fn(), enabled: vi.fn(), connection: vi.fn(), addMissing: vi.fn(), added: vi.fn(), update: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: {
-  xeroInboundSettings: { findUnique: h.settings, upsert: h.upsert, updateMany: h.update },
+  xeroInboundSettings: { findUnique: h.settings, createMany: h.addMissing, findUniqueOrThrow: h.added, updateMany: h.update },
   xeroConnection: { findUnique: h.connection },
 } }));
 vi.mock("@/lib/xero-token-store", () => ({ isXeroConnected: h.connected }));
@@ -11,7 +11,7 @@ import { getXeroWebhookHealth, recordXeroWebhookReceived } from "@/lib/xero-webh
 describe("Xero webhook health", () => {
   const at = new Date("2026-07-01T00:00:00.000Z");
   beforeEach(() => {
-    h.upsert.mockResolvedValue({ createdAt: at, silentWebhookHours: 24, lastWebhookReceivedAt: null });
+    h.added.mockResolvedValue({ createdAt: at, silentWebhookHours: 24, lastWebhookReceivedAt: null });
     h.enabled.mockResolvedValue(true); h.connected.mockResolvedValue(true);
     h.connection.mockResolvedValue({ createdAt: new Date(at.getTime() - 48 * 3600000) });
     h.settings.mockResolvedValue({ createdAt: at, silentWebhookHours: 24, lastWebhookReceivedAt: new Date(at.getTime() - 24 * 3600000) });
@@ -43,7 +43,7 @@ describe("Xero webhook health", () => {
   it("persists a missing control row so the observation window does not reset", async () => {
     h.settings.mockResolvedValue(null);
     expect((await getXeroWebhookHealth(at)).silent).toBe(false);
-    expect(h.upsert).toHaveBeenCalledWith({ where: { id: "default" }, create: { id: "default" }, update: {} });
+    expect(h.addMissing).toHaveBeenCalledWith({ data: [{ id: "default" }], skipDuplicates: true });
     expect((await getXeroWebhookHealth(new Date(at.getTime() + 24 * 3600000 + 1))).silent).toBe(true);
   });
   it.each(["disconnected", "disabled"])("never warns while %s", async (state) => {

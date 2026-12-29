@@ -85,7 +85,7 @@ export function MemberPicker({
   if (selected) {
     return (
       <div className="flex items-center gap-3 p-3 bg-info-3 border border-info-6 rounded-lg">
-        <div className="flex-1">
+        <div className="min-w-0 flex-1 break-words">
           {/* Explicit text roles rather than inherited: this card's fill is
               `bg-info-3`, which the #1248 colored-callout pass re-tints to a
               dark blue in dark mode, so `--foreground`/`--muted-foreground`

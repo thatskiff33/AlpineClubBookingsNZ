@@ -96,6 +96,8 @@ export function resolveBookingDetailViewer({
   // admin-type viewers including read-only ones. In practice everyone the page
   // admits except a linked guest — and it is decided HERE, once, so a read-only
   // admin who is also a guest on the booking gets one answer on every surface.
+  // ALP-1275: `bookingReviewNoticesFor` reads it too, for who reads a change
+  // request's own words, so narrowing it for money narrows those as well.
   const canSeeOwnerCredit = canManageBooking || nonOwnerAdminViewer;
   return {
     isAdmin,

@@ -6,6 +6,20 @@ export function canJoinFamilyByLogin(member: Pick<Member, "active" | "canLogin">
 }
 
 /**
+ * Hold another member's row before writing a row that names them (ALP-1279,
+ * ALP-1267). It is the strength their foreign key check takes anyway, taken
+ * early: a deletion of their account holds that row and goes on to the rows of
+ * members who get their email from them, so whoever wrote one of those first
+ * and then asked for this row would be a deadlock.
+ */
+export async function lockNamedMember(
+  tx: Pick<Prisma.TransactionClient, "$executeRaw">,
+  memberId: string,
+): Promise<void> {
+  await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${memberId} FOR KEY SHARE`;
+}
+
+/**
  * Read a joining member again on their own row (ALP-1279), after
  * `ensureFamilyGroupMember` and before anything records the join as done. The
  * caller applies its own rule to the answer and throws to take the join back.
@@ -16,17 +30,15 @@ export function canJoinFamilyByLogin(member: Pick<Member, "active" | "canLogin">
  * foreign key check behind the insert, would not wait for that write.
  *
  * `otherMemberId` is another member whose row the caller's later inserts name,
- * such as who sent the invitation. Their row is taken FIRST. A deletion of
- * their account holds it and goes on to clear the email link on the joiner's
- * row, so a join that held the joiner and then asked for the other would be a
- * deadlock.
+ * such as who sent the invitation. Their row is taken FIRST, for the reason
+ * `lockNamedMember` gives.
  */
 export async function lockFamilyJoiner(
   tx: Pick<Prisma.TransactionClient, "$executeRaw" | "member">,
   memberId: string,
   otherMemberId?: string,
 ) {
-  if (otherMemberId) await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${otherMemberId} FOR KEY SHARE`;
+  if (otherMemberId) await lockNamedMember(tx, otherMemberId);
   await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${memberId} FOR SHARE`;
   return tx.member.findUnique({
     where: { id: memberId },
@@ -67,9 +79,10 @@ export async function lockFamilyGroup(
  * `leaveEveryFamilyGroup` would then meet a group row nobody had queued for.
  *
  * Do not move `leaveEveryFamilyGroup` up here instead. Its full-strength lock
- * makes a foreign key check on `billingFamilyGroupId` wait, so an unlink of a
- * dependant billed through the group, already holding their `Member` row, would
- * then deadlock with a cancellation. `NO KEY UPDATE` lets that check through.
+ * makes a foreign key check on `billingFamilyGroupId` wait, so a save that
+ * writes the `Member` row of someone billed through the group a second time
+ * would then deadlock with a cancellation. `NO KEY UPDATE` lets that check
+ * through.
  */
 export async function lockFamilyGroupsOf(
   tx: Pick<Prisma.TransactionClient, "$executeRaw">,
@@ -96,7 +109,7 @@ export async function lockFamilyGroupsOf(
  * first, the order every other writer uses. The fee screen, which sets the
  * pointer, takes the row with `lockFamilyGroup`: it waits for a caller that
  * holds `lockFamilyGroupsOf`, and then finds the member gone. Not covered: a
- * group joined after that early lock and then billed to them (ALP-1280).
+ * group joined after that early lock and then billed to them (ALP-1305).
  *
  * The rows are taken in id order, so two callers that meet on several groups
  * queue instead of crossing. In full (`FOR UPDATE`) at once, because the

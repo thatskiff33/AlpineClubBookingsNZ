@@ -19,6 +19,7 @@ vi.mock("@/lib/prisma", () => {
     occurrence: { bookingId: "booking-1", bookingGuestId: "guest-1", cause: "NO_STORED_NIGHT_PRICES", surrenderedNightDates: [], addedNightDates: ["2026-08-02"], storedEvidence: { guestTotalCents: null, nightPrices: [] } },
   });
   const tx = {
+    $executeRaw: async (sql: TemplateStringsArray) => { world.steps.push(sql.join("?")); return 0; },
     xeroSyncOperation: {
       findMany: async ({ where }: { where: { operationType: string; correlationKey: { in: string[] } } }) =>
         world.requeues.filter((row) => row.operationType === where.operationType && where.correlationKey.in.includes(row.correlationKey as string)).map((row) => ({ ...row })),
@@ -83,6 +84,18 @@ it.each(both)("MUTATION: %s takes the keys of every change the invoice bills, wr
   // A look at the shares' own invoices follows the look at the change's.
   expect(world.steps.filter((step, at) => step !== world.steps[at - 1]).slice(-4)).toEqual(["look", "keys", "write", "look"]);
   expect(world.committed).toHaveBeenCalledTimes(1);
+});
+
+it("MUTATION: a mark that names an invoice takes lock(1) before the changes' keys, and no other mark takes it (ALP-1198)", async () => {
+  const LOCK1 = "SELECT pg_advisory_xact_lock(1)";
+  const row = attempt("clicked");
+  await expect(mark(row, "made-by-hand")).resolves.toEqual({ outcome: "marked" });
+  expect(world.steps).not.toContain(LOCK1);
+  const beside = await readAttemptsBeside(row);
+  world.steps.length = 0;
+  await expect(markSupplementaryInvoiceAttempt(row, beside, { says: "made-by-hand", namesAnInvoice: true, write })).resolves.toEqual({ outcome: "marked" });
+  expect(world.steps[0]).toBe(LOCK1);
+  expect(world.steps.filter((step) => step === LOCK1 || step === "keys")).toEqual([LOCK1, "keys"]);
 });
 
 it.each(both)("MUTATION: %s of one share's own invoice takes the key of its booking change too (ALP-1225)", async (says) => {

@@ -45,10 +45,11 @@ import {
   type SchoolChildCounts,
 } from "@/lib/admin-bookings-schemas/requests";
 import { isEffectiveModuleEnabled } from "@/lib/admin-modules";
-import { readApprovalHoldOverlaps } from "@/lib/approval-hold-overlaps";
+import { approvalHoldOverlapsAudit, readApprovalHoldOverlaps } from "@/lib/approval-hold-overlaps";
 import { readApprovalPaymentModules } from "@/lib/approval-payment-modules";
 import type { ManualInvoiceReason } from "@/lib/manual-invoice-reason";
 import {
+  addSchoolContactOnce,
   resolveOrCreateSchoolOrganisation,
   schoolXeroContactName,
   type ResolvedSchoolOrganisation,
@@ -147,6 +148,7 @@ import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { getDefaultLodgeId, lodgeNullTolerantScope } from "@/lib/lodges";
 import { prisma } from "@/lib/prisma";
+import { collectPrismaErrorText, isPrismaForeignKeyConstraintError } from "@/lib/prisma-errors";
 import { planAcceptedSchoolHeldPrices, readAcceptedSchoolTerms } from "@/lib/school-pending-adult-price-plan";
 import {
   enqueueXeroAppliedCreditAllocationOperation,
@@ -1564,26 +1566,12 @@ export async function approveSchoolBookingRequest(input: {
       // #4628 (R01): pay-on-account binds the school's charge now, under lock(1) and the lodge key.
       await postBindingCharge(tx, schoolJournal, booking.id, bookingLodgeId);
 
-      // #3369: an officer who MAPPED this request to an existing contact was
-      // saying "this person is who we deal with at that school". Until this
-      // stage that statement was expressed by making them the booking's owner,
-      // which is the school-as-person model. It is kept as what it actually is:
-      // a contact OF the organisation. Upserted, not inserted, because the same
-      // person may already be on the school's list from an earlier approval.
       if (schoolMember.id) {
-        await tx.organisationContact.upsert({
-          where: {
-            organisationId_memberId: {
-              organisationId: organisation.id,
-              memberId: schoolMember.id,
-            },
-          },
-          create: {
-            organisationId: organisation.id,
-            memberId: schoolMember.id,
-            role: OrganisationContactRole.CONTACT,
-          },
-          update: {},
+        await addSchoolContactOnce(tx, { organisationId: organisation.id, memberId: schoolMember.id }).catch((error: unknown) => {
+          if (isPrismaForeignKeyConstraintError(error) && collectPrismaErrorText(error).includes("OrganisationContact_memberId_fkey")) {
+            throw BookingRequestError.missingContact();
+          }
+          throw error;
         });
       }
 
@@ -1650,12 +1638,9 @@ export async function approveSchoolBookingRequest(input: {
           this inserts; the upsert is what keeps that an implementation detail
           rather than a constraint this code depends on.
 
-          WRITING THE NEW ROWS IS ONLY HALF OF IT. Because a fresh teacher
-          `Member` is minted on every approval — even for the same returning
-          human — an approval that only ever added rows would accumulate one
-          association per approval and never remove one, and the derived contact
-          list would name people who left years ago. The other half is
-          `reconcileOrganisationTeachers` after this loop.
+          Each approval creates fresh teacher members. The upsert keeps TEACHER
+          if an id is shared with the mapped contact. `reconcileOrganisationTeachers`
+          then removes former teachers, not the contact protected above.
 
           THE TEACHER STILL CARRIES `Role.SCHOOL` above. That is not an oversight
           and a reader who notices it deserves the reason: the owner declined
@@ -1960,8 +1945,7 @@ export async function approveSchoolBookingRequest(input: {
           source: "school_request_approval",
           setByMemberId: input.adminMemberId,
           // Overlapping bookings the officer must resolve (issue #119).
-          overlappingConflictCount: exclusiveHoldConflicts?.length ?? 0,
-          overlappingConflictBookingIds: exclusiveHoldConflicts?.map((c) => c.id) ?? [],
+          ...approvalHoldOverlapsAudit(exclusiveHoldConflicts),
         },
       });
     }
@@ -2913,8 +2897,7 @@ export async function approveMemberWholeLodgeRequest(input: {
         requestId: request.id,
         source: "member_request_approval",
         setByMemberId: input.adminMemberId,
-        overlappingConflictCount: exclusiveHoldConflicts?.length ?? 0,
-        overlappingConflictBookingIds: exclusiveHoldConflicts?.map((c) => c.id) ?? [],
+        ...approvalHoldOverlapsAudit(exclusiveHoldConflicts),
       },
     });
 

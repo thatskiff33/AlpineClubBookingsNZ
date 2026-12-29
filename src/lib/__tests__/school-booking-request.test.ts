@@ -94,7 +94,7 @@ vi.mock("@/lib/prisma", () => ({
           name: args.data.name,
         })),
     },
-    organisationContact: { upsert: vi.fn(), deleteMany: vi.fn() },
+    organisationContact: { findUnique: vi.fn(async () => null), createMany: vi.fn(), update: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
     payment: { create: vi.fn() },
     // #2263: stubbed so "no PaymentLink is created" is a REAL assertion. Left
     // off the mock it was vacuous — `expect(prisma.paymentLink).toBeUndefined()`
@@ -349,6 +349,12 @@ const mockedKickOutbox = vi.mocked(kickQueuedXeroOutboxOperationsIfConnected);
 const mockedSendOwnerSubstitution = vi.mocked(sendAdminOwnerSubstitutionAlert);
 const mockedAssertNoConflicts = vi.mocked(assertNoBookingMemberNightConflicts);
 const mockedLogAudit = vi.mocked(logAudit);
+/** What the one hold entry of an approval records about overlapping bookings, and nothing else of it. */
+const holdSetOverlaps = () => {
+  const entries = mockedLogAudit.mock.calls.map(([entry]) => entry).filter((entry) => entry.action === "booking.exclusiveHold.set");
+  expect(entries).toHaveLength(1);
+  return Object.fromEntries(Object.entries(entries[0].metadata as Record<string, unknown>).filter(([key]) => key.startsWith("overlappingConflict")));
+};
 const mockedGenerateHutLeaderPin = vi.mocked(generateHutLeaderPin);
 const mockedHashHutLeaderPin = vi.mocked(hashHutLeaderPin);
 
@@ -1843,10 +1849,7 @@ describe("approveSchoolBookingRequest", () => {
       expect.anything(),
       expect.objectContaining({ excludeBookingId: "booking-1" }),
     );
-    const setAudit = mockedLogAudit.mock.calls
-      .map((call) => call[0])
-      .find((entry) => entry.action === "booking.exclusiveHold.set");
-    expect(setAudit?.metadata).toMatchObject({ overlappingConflictCount: 1 });
+    expect(holdSetOverlaps()).toEqual({ overlappingConflictCount: 1, overlappingConflictBookingIds: [conflicts[0].id] });
   });
 
   // ALP-1143: a hold placed for the quote is the booking the approval confirms,
@@ -1878,6 +1881,7 @@ describe("approveSchoolBookingRequest", () => {
       expect.anything(),
       expect.objectContaining({ excludeBookingId: "held-1" }),
     );
+    expect(holdSetOverlaps()).toEqual({ overlappingConflictCount: 0, overlappingConflictBookingIds: [] });
   });
 
   // ALP-1143: a failed check is not "nothing overlaps". What is saved is unchanged.
@@ -1891,12 +1895,8 @@ describe("approveSchoolBookingRequest", () => {
       approveSchoolBookingRequest({ requestId: "req-school", adminMemberId: "admin-1" }),
     ).resolves.toMatchObject({ type: "approved", exclusiveHoldConflicts: null });
 
-    expect(mockedLogAudit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "booking.exclusiveHold.set",
-        metadata: expect.objectContaining({ overlappingConflictCount: 0, overlappingConflictBookingIds: [] }),
-      }),
-    );
+    // ALP-1156: the audit entry says so too, and claims no "0 overlaps".
+    expect(holdSetOverlaps()).toEqual({ overlappingConflictCheckFailed: true });
   });
 
   it("leaves the booking non-exclusive when the request did not ask for exclusivity", async () => {
@@ -1971,6 +1971,28 @@ describe("approveSchoolBookingRequest", () => {
     expect(seasonWhere.lodgeId).toBe("lodge-2");
   });
 
+  it("does not report an unrelated foreign key failure as a missing contact", async () => {
+    mockedFindUnique.mockResolvedValue(schoolRequest() as never);
+    vi.mocked(prisma.member.findUnique).mockResolvedValue({
+      id: "returning", canLogin: false, role: "SCHOOL", archivedAt: null, active: true,
+    } as never);
+    const failure = { code: "P2003", message: "OrganisationContact_organisationId_fkey" };
+    vi.mocked(prisma.organisationContact.createMany).mockRejectedValueOnce(failure);
+    await expect(approveSchoolBookingRequest({ requestId: "req-school", adminMemberId: "admin-1", ownerContactMemberId: "returning" }))
+      .rejects.toBe(failure);
+  });
+
+  it("keeps a mapped former teacher on the school list when replacing last year's teachers", async () => {
+    mockedFindUnique.mockResolvedValue(schoolRequest() as never);
+    vi.mocked(prisma.member.findUnique).mockResolvedValue({
+      id: "returning", canLogin: false, role: "SCHOOL", archivedAt: null, active: true,
+    } as never);
+    vi.mocked(prisma.organisationContact.findUnique).mockResolvedValueOnce({ id: "listed", role: "TEACHER" } as never);
+    await approveSchoolBookingRequest({ requestId: "req-school", adminMemberId: "admin-1", ownerContactMemberId: "returning" });
+    expect(prisma.organisationContact.update).toHaveBeenCalledWith({ where: { id: "listed" }, data: { role: "CONTACT" } });
+    expect(prisma.organisationContact.update).toHaveBeenCalledBefore(vi.mocked(prisma.organisationContact.deleteMany));
+  });
+
   it("maps the school owner to an existing non-login SCHOOL contact instead of creating one (#1255)", async () => {
     mockedFindUnique.mockResolvedValue(schoolRequest() as never);
     // The chosen contact is a valid non-login SCHOOL organisation contact.
@@ -2006,21 +2028,10 @@ describe("approveSchoolBookingRequest", () => {
     // person is who we deal with at that school", and that is kept as exactly
     // that — an `OrganisationContact` — rather than by putting a person back in
     // the owner column, which is the model this programme ends.
-    expect(prisma.organisationContact.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          organisationId_memberId: {
-            organisationId: "org-1",
-            memberId: "existing-school",
-          },
-        },
-        create: expect.objectContaining({
-          organisationId: "org-1",
-          memberId: "existing-school",
-          role: "CONTACT",
-        }),
-      }),
-    );
+    expect(prisma.organisationContact.createMany).toHaveBeenCalledWith({
+      data: [{ organisationId: "org-1", memberId: "existing-school", role: "CONTACT" }],
+      skipDuplicates: true,
+    });
     const bookingArgs = vi.mocked(prisma.booking.create).mock.calls[0][0]
       .data as Record<string, unknown>;
     expect(bookingArgs.memberId).toBeNull();
@@ -3415,10 +3426,10 @@ describe("approveMemberWholeLodgeRequest (#2263)", () => {
         action: "booking.exclusiveHold.set",
         metadata: expect.objectContaining({
           source: "member_request_approval",
-          overlappingConflictCount: 1,
         }),
       })
     );
+    expect(holdSetOverlaps()).toEqual({ overlappingConflictCount: 1, overlappingConflictBookingIds: ["booking-other"] });
   });
 
   it("emails the member a plain booking confirmation carrying nothing about occupancy", async () => {
@@ -3683,6 +3694,12 @@ describe("approveMemberWholeLodgeRequest (#2263)", () => {
     }
   });
 
+  it("records a count of 0 when the check ran and nothing overlaps (ALP-1156)", async () => {
+    await approveMemberWholeLodgeRequest({ requestId: "req-member", adminMemberId: "admin-1" });
+
+    expect(holdSetOverlaps()).toEqual({ overlappingConflictCount: 0, overlappingConflictBookingIds: [] });
+  });
+
   it("answers that the overlaps could not be read, and still records the hold (ALP-1143)", async () => {
     vi.mocked(findOverlappingCapacityHoldingBookings).mockRejectedValueOnce(new Error("connection lost"));
 
@@ -3690,12 +3707,8 @@ describe("approveMemberWholeLodgeRequest (#2263)", () => {
       approveMemberWholeLodgeRequest({ requestId: "req-member", adminMemberId: "admin-1" }),
     ).resolves.toMatchObject({ type: "approved", exclusiveHoldConflicts: null });
 
-    expect(mockedLogAudit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "booking.exclusiveHold.set",
-        metadata: expect.objectContaining({ overlappingConflictCount: 0, overlappingConflictBookingIds: [] }),
-      }),
-    );
+    // ALP-1156: the audit entry says so too, and claims no "0 overlaps".
+    expect(holdSetOverlaps()).toEqual({ overlappingConflictCheckFailed: true });
   });
 
   it("raises no second invoice and no second alert on an idempotent replay", async () => {

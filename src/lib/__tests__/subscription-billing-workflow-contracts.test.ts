@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   emailInvoice: vi.fn(),
   complete: vi.fn(),
   findContact: vi.fn(),
+  takeUp: vi.fn(),
   events: [] as string[],
 }));
 
@@ -41,6 +42,7 @@ vi.mock("@/lib/xero-api-client", () => ({
   }),
   callXeroApi: vi.fn(async (callback: () => Promise<unknown>) => callback()),
 }));
+vi.mock("@/lib/xero-take-up-payments", () => ({ takeUpPaymentsOnAdopted: mocks.takeUp }));
 vi.mock("@/lib/xero-contacts", () => ({ findOrCreateXeroContact: mocks.findContact }));
 vi.mock("@/lib/xero-sync", () => ({
   buildXeroIdempotencyKey: vi.fn((...parts: unknown[]) => parts.join(":")),
@@ -487,11 +489,25 @@ describe("subscription invoice delivery behavior", () => {
     }));
   });
 
+  it("adopts the charge's own invoice the member has already paid: nothing is made, and its payment is taken up (ALP-1198)", async () => {
+    // Xero made it and never answered. Its reference, contact, amount and lines are
+    // the charge's own, so a conflict here would leave a paid member unpaid for ever.
+    mocks.chargeFind.mockResolvedValue(charge());
+    const paid = providerInvoice({ status: Invoice.StatusEnum.PAID, amountPaid: 120, amountDue: 0 });
+    mocks.getInvoices.mockResolvedValue({ body: { invoices: [paid] } });
+    await createXeroMembershipSubscriptionInvoice({ chargeId: "charge-1", syncOperation: xeroClaim("op-1") });
+    expect(mocks.createInvoices).not.toHaveBeenCalled();
+    expect(mocks.chargeUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "CONFLICT" }) }));
+    expect(mocks.txChargeUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ xeroInvoiceId: paid.invoiceID }) }));
+    expect(mocks.takeUp).toHaveBeenCalledTimes(1);
+    expect(mocks.takeUp).toHaveBeenCalledWith(paid, { chargeId: "charge-1" });
+  });
+
   it.each([
     ["mismatched amount", providerInvoice({ total: 119 })],
     ["draft", providerInvoice({ status: Invoice.StatusEnum.DRAFT })],
     ["submitted", providerInvoice({ status: Invoice.StatusEnum.SUBMITTED })],
-    ["paid", providerInvoice({ status: Invoice.StatusEnum.PAID })],
+    ["paid, for another amount", providerInvoice({ status: Invoice.StatusEnum.PAID, total: 119, amountPaid: 119 })],
   ])("records provider conflict for %s without rewriting or emailing", async (_label, invoice) => {
     mocks.chargeFind.mockResolvedValue(charge());
     mocks.getInvoices.mockResolvedValue({ body: { invoices: [invoice] } });

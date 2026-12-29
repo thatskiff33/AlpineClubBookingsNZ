@@ -3659,7 +3659,8 @@ describe("Phase 3: Admin Member Management", () => {
             }),
           },
           memberSubscription: {
-            upsert: vi.fn().mockResolvedValue({}),
+            createMany: vi.fn().mockResolvedValue({ count: 1 }),
+            findUniqueOrThrow: vi.fn().mockResolvedValue({}),
           },
           familyGroupMember: { createMany: vi.fn() },
         };

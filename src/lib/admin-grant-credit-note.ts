@@ -30,8 +30,9 @@ export const ADMIN_GRANT_CREDIT_NOTE_ROLE = "ADMIN_GRANT_CREDIT_NOTE";
 /** Same spacing as a refund note waiting to be resolved: five minutes. */
 export const ADMIN_GRANT_NOTE_AWAITING_RETRY_RECHECK_MS = 5 * 60 * 1000;
 
-const GRANT_NOTE_RETRY_MESSAGE =
-  "Retry the admin grant credit note for this credit before allocating it. A new note would be a second note.";
+/** ALP-1198: names both ways out, as a note Xero never answered for may be there already (`INV-INT-028`). */
+const grantNoteWaitMessage = (operationId: string) =>
+  `This credit waits for its admin grant credit note (operation ${operationId}), so no second note is made. Look for that note in Xero: if it is there, press Resolve on that operation and give its credit note number; if it is not, press Retry on it.`;
 
 /**
  * Leave a row returned to wait on a failed grant note until its recheck is
@@ -132,13 +133,13 @@ export async function assertMintSlicesWaitForAdminGrantNotes(
   if (creditIds.length === 0) return;
   const operations = await prisma.xeroSyncOperation.findMany({
     where: adminGrantCreditNoteOperationWhere(creditIds),
-    select: { status: true },
+    select: { id: true, status: true },
   });
   if (operations.length === 0) return;
   const blocked = operations.find((operation) => operation.status === "FAILED" || operation.status === "PARTIAL");
   if (blocked) {
     throw new XeroAppliedCreditOperationBusyError(
-      GRANT_NOTE_RETRY_MESSAGE,
+      grantNoteWaitMessage(blocked.id),
       blocked.status,
       ADMIN_GRANT_NOTE_AWAITING_RETRY_CODE,
     );

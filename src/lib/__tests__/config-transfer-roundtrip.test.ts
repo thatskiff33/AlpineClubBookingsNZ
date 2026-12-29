@@ -60,8 +60,9 @@ function makeStore() {
     mediaImage: { findMany: async () => [] },
     clubTheme: {
       findUnique: async () => theme,
-      create: async ({ data }: { data: Record<string, unknown> }) => {
-        theme = { ...data };
+      createMany: async ({ data }: { data: Record<string, unknown>[] }) => {
+        theme = { ...data[0] };
+        return { count: 1 };
       },
       update: async ({ data }: { data: Record<string, unknown> }) => {
         theme = { ...(theme ?? {}), ...data };

@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { memberCancelRefusal } from "@/lib/booking-cancel-eligibility";
 import { BookingReviewNotices } from "@/app/(authenticated)/bookings/[id]/_components/booking-review-notices";
-import type { BookingDetailRecord } from "@/app/(authenticated)/bookings/[id]/_lib/load-booking-detail";
+import type { BookingReviewNoticesData } from "@/app/(authenticated)/bookings/[id]/_lib/booking-detail-review-notices";
 import type { BookingDetailViewer } from "@/app/(authenticated)/bookings/[id]/_lib/booking-detail-viewer";
 import type { BookingDetailEditAccess } from "@/app/(authenticated)/bookings/[id]/_lib/booking-detail-edit-access";
 import type { BoundClubTime } from "@/lib/club-time";
@@ -43,7 +43,7 @@ function render({
     memberReviewJustification: null,
     adminReviewNotes: null,
     changeRequests: [],
-  } as unknown as BookingDetailRecord;
+  } as unknown as BookingReviewNoticesData;
   return renderToStaticMarkup(
     <BookingReviewNotices
       booking={booking}

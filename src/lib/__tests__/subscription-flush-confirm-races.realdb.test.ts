@@ -15,9 +15,13 @@
  * It now holds the season key the confirm holds. Whichever goes first, both
  * save and a billed member keeps the subscription row their charge points to.
  *
- * The last two cases are ALP-1264: an officer marks the row paid by hand while
+ * Two cases are ALP-1264: an officer marks the row paid by hand while
  * the clear-up is running. That mark takes no season key, so the clear-up's
  * delete asks again whether the row is marked.
+ *
+ * The last group is ALP-1263: a Xero check, which takes no season key either,
+ * ADDS the member's season row while the confirm is about to add it. The
+ * confirm failed whole on the row's unique key (P2002).
  *
  * It owns and cleans its `race-1253b-` rows on the guarded, disposable loopback
  * PostgreSQL (#1881) and restores the club singletons it changes. No case
@@ -27,7 +31,7 @@ import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
-import { untilBlockedBy } from "./support/race-lock-waits";
+import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
 import { gateStatements } from "./support/race-statement-gate";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
@@ -121,7 +125,7 @@ const BILLED_ONCE = [{ seasonYear: SEASON_YEAR, charges: [{ status: "QUEUED", ch
 /** The outcome of a promise whose rejection may land before it is awaited. */
 const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unknown) => error);
 
-(RUN ? describe : describe.skip)("clearing a member's unbilled subscription rows while billing charges them — real PostgreSQL (ALP-1253)", () => {
+(RUN ? describe : describe.skip)("a billing confirm while another writer changes the member's season row — real PostgreSQL (ALP-1253)", () => {
   let gates: ReturnType<typeof gateStatements>;
 
   beforeAll(async () => {
@@ -158,19 +162,19 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
     else await prisma.clubModuleSettings.deleteMany({ where: { id: "default" } });
   });
 
-  it("the confirm is part-way through its upsert: the clear-up waits, then keeps the row it billed", async () => {
+  it("the confirm has just read the member's row: the clear-up waits, then keeps the row it billed", async () => {
     const confirm = await preparedConfirm();
-    // The upsert's own read is the only one that asks for this one member and season by equality.
-    const upserting = gates.hold("after", ({ text, values }) =>
+    // The read of the row it is about to charge is the only one that asks for this one member and season by equality.
+    const reading = gates.hold("after", ({ text, values }) =>
       text.startsWith("SELECT") && text.includes('FROM "public"."MemberSubscription"') && text.includes('"seasonYear" = ') &&
       text.includes('"memberId" = ') && values.includes(MEMBER));
     const confirmed = settled(confirm());
-    const confirmPid = await upserting.reached;
+    const confirmPid = await reading.reached;
 
     const flushed = sync.flushMemberSubscriptionHistory(MEMBER);
     const flushOutcome = settled(flushed);
     await Promise.race([untilBlockedBy(prisma, [confirmPid]), flushOutcome]);
-    upserting.release();
+    reading.release();
 
     expect(await Promise.all([flushOutcome, confirmed])).toEqual(["saved", "saved"]);
     expect(await flushed).toEqual({ seasonYears: [SEASON_YEAR], deletedCount: 0, deactivatedLinkCount: 0 });
@@ -280,5 +284,142 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
 
     expect(await flushed).toBe("saved");
     expect(await billed()).toEqual([]);
+  });
+
+  describe("another writer adds the member's season row first (ALP-1263)", () => {
+    const REFRESH = { name: "SubscriptionBillingError", message: "Billing preview changed; refresh and confirm the current preview." };
+    const MANUALLY_PAID = { status: "PAID", manuallyMarkedPaidAt: new Date("2026-06-30T00:00:00.000Z"), manualPaymentNote: "Cash" } as const;
+    const INVOICED = { status: "UNPAID", xeroInvoiceId: `${PREFIX}invoice`, xeroInvoiceNumber: "INV-1263" } as const;
+    type SeasonRow = { status: "NOT_INVOICED" | "NOT_REQUIRED" } | typeof MANUALLY_PAID | typeof INVOICED;
+
+    beforeEach(() => prisma.memberSubscription.deleteMany({ where: { memberId: owned } }));
+
+    const addRow = (row: SeasonRow, db: Pick<PrismaClient, "memberSubscription"> = prisma) =>
+      db.memberSubscription.create({ data: { memberId: MEMBER, seasonYear: SEASON_YEAR, ...row }, select: { id: true } });
+
+    /** Hold the next statement that adds this member's season row, before it is sent. */
+    const beforeAddingRow = () => gates.hold("before", ({ text, values }) =>
+      text.startsWith("INSERT") && text.includes('"MemberSubscription"') && values.includes(MEMBER));
+
+    /** Run `work`, and add the row on another connection just before `work` adds it. */
+    async function whileAdding(row: SeasonRow, work: () => Promise<unknown>) {
+      const adding = beforeAddingRow();
+      const outcome = settled(work());
+      await adding.reached;
+      const { id } = await addRow(row);
+      adding.release();
+      return { id, outcome: await outcome };
+    }
+
+    const seasonRows = () => prisma.memberSubscription.findMany({
+      where: { memberId: MEMBER }, select: { id: true, status: true, xeroInvoiceId: true, manualPaymentNote: true },
+    });
+
+    it.each(["NOT_INVOICED", "NOT_REQUIRED"] as const)("a %s row: the confirm bills the member once, on that row", async (status) => {
+      const { id, outcome } = await whileAdding({ status }, await preparedConfirm());
+
+      expect(outcome).toBe("saved");
+      expect(await billed()).toEqual(BILLED_ONCE);
+      expect(await seasonRows()).toEqual([{ id, status, xeroInvoiceId: null, manualPaymentNote: null }]);
+    });
+
+    it("a NOT_REQUIRED row that was there before the bill was drawn up is billed the same way", async () => {
+      await addRow({ status: "NOT_REQUIRED" });
+      const confirm = await preparedConfirm();
+
+      expect(await settled(confirm())).toBe("saved");
+      expect(await billed()).toEqual(BILLED_ONCE);
+    });
+
+    it.each([
+      ["already PAID", MANUALLY_PAID, { status: "PAID", xeroInvoiceId: null, manualPaymentNote: "Cash" }],
+      ["already on a Xero invoice", INVOICED, { status: "UNPAID", xeroInvoiceId: INVOICED.xeroInvoiceId, manualPaymentNote: null }],
+    ] as const)("a row %s: the confirm bills nobody and asks for a refresh, which leaves the member out", async (_what, row, kept) => {
+      const { id, outcome } = await whileAdding(row, await preparedConfirm());
+
+      expect(outcome).toMatchObject(REFRESH);
+      expect(await billed()).toEqual([{ seasonYear: SEASON_YEAR, charges: [] }]);
+      expect(await seasonRows()).toEqual([{ id, ...kept }]);
+      expect(await prisma.membershipSubscriptionCharge.count({ where: { recipientMemberId: owned } })).toBe(0);
+      const refreshed = await billing.buildSubscriptionBillingPreview({
+        seasonYear: SEASON_YEAR, decisionDate: new Date("2026-07-01T00:00:00.000Z"), memberIds: [MEMBER], yearEndMonth: YEAR_END_MONTH,
+      });
+      expect(refreshed.entries).toEqual([]);
+    });
+
+    it("a row that was there, and is marked paid after the confirm drew up its bill, is not billed either", async () => {
+      const { id } = await addRow({ status: "NOT_INVOICED" });
+      const confirm = await preparedConfirm();
+      const adding = beforeAddingRow();
+      const outcome = settled(confirm());
+      await adding.reached;
+      await prisma.memberSubscription.update({ where: { id }, data: MANUALLY_PAID });
+      adding.release();
+
+      expect(await outcome).toMatchObject(REFRESH);
+      expect(await billed()).toEqual([{ seasonYear: SEASON_YEAR, charges: [] }]);
+    });
+
+    it.each(["adding", "marking"] as const)("the other writer is still %s the paid row: the confirm waits for it, then judges the row it saved", async (change) => {
+      if (change === "marking") await addRow({ status: "NOT_INVOICED" });
+      const confirm = await preparedConfirm();
+      const outcome = await prisma.$transaction(async (tx) => {
+        if (change === "adding") await addRow(MANUALLY_PAID, tx);
+        else await tx.memberSubscription.updateMany({ where: { memberId: MEMBER }, data: MANUALLY_PAID });
+        const confirmed = settled(confirm());
+        await untilBlockedBy(prisma, [await backendPid(tx)]);
+        return { confirmed };
+      }, { timeout: 30_000 });
+
+      expect(await outcome.confirmed).toMatchObject(REFRESH);
+      expect(await billed()).toEqual([{ seasonYear: SEASON_YEAR, charges: [] }]);
+    });
+
+    /** A confirm for the member once their age group owes nothing: no bill, only a NOT_REQUIRED row. */
+    async function preparedExemptConfirm() {
+      await prisma.membershipType.update({ where: { id: TYPE_ID }, data: { subscriptionBehavior: "BASED_ON_AGE_TIER" } });
+      await prisma.member.update({ where: { id: MEMBER }, data: { ageTier: "CHILD" }, select: { id: true } });
+      const preview = await billing.buildSubscriptionBillingPreview({
+        seasonYear: SEASON_YEAR, decisionDate: new Date("2026-07-01T00:00:00.000Z"), memberIds: [MEMBER], yearEndMonth: YEAR_END_MONTH,
+      });
+      expect(preview).toMatchObject({ entries: [], exemptMemberIds: [MEMBER] });
+      return () => billing.confirmSubscriptionBillingPreview({
+        preview, expectedConfirmationToken: preview.confirmationToken, source: "ANNUAL_BATCH", confirmedByMemberId: OFFICER,
+      });
+    }
+
+    it.each([
+      ["NOT_REQUIRED", { status: "NOT_REQUIRED" }],
+      ["PAID", MANUALLY_PAID],
+    ] as const)("a member whose age group owes nothing: a %s row is kept as it is and nothing is billed", async (status, row) => {
+      const confirm = await preparedExemptConfirm();
+
+      const { id, outcome } = await whileAdding(row, confirm);
+
+      expect(outcome).toBe("saved");
+      expect(await seasonRows()).toMatchObject([{ id, status }]);
+      expect(await billed()).toEqual([{ seasonYear: SEASON_YEAR, charges: [] }]);
+    });
+
+    it("a member whose age group owes nothing, with a row another writer is still changing: the confirm does not wait for it", async () => {
+      await addRow({ status: "NOT_INVOICED" });
+      const confirm = await preparedExemptConfirm();
+      await prisma.$transaction(async (tx) => {
+        await tx.memberSubscription.updateMany({ where: { memberId: MEMBER }, data: MANUALLY_PAID });
+        expect(await settled(confirm())).toBe("saved");
+      }, { timeout: 15_000 });
+
+      expect(await seasonRows()).toMatchObject([{ status: "PAID" }]);
+      expect(await billed()).toEqual([{ seasonYear: SEASON_YEAR, charges: [] }]);
+    });
+
+    it("a new lodge account's NOT_REQUIRED row: one already there is kept as it is", async () => {
+      const { ensureDefaultSeasonSubscriptionForNewMember } = await import("@/lib/member-subscription-defaults");
+      const { id, outcome } = await whileAdding(MANUALLY_PAID, () =>
+        ensureDefaultSeasonSubscriptionForNewMember(prisma, { id: MEMBER, role: "LODGE" }, SEASON_YEAR));
+
+      expect(outcome).toBe("saved");
+      expect(await seasonRows()).toMatchObject([{ id, status: "PAID", manualPaymentNote: "Cash" }]);
+    });
   });
 });

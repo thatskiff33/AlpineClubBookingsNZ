@@ -1627,14 +1627,14 @@ describe("Admin Family Group Join Requests", () => {
       expect(txMemberUpdate).toHaveBeenCalledWith({
         where: { id: "child-1" },
         data: expect.objectContaining({
-          parent: { connect: { id: "parent-1" } },
+          parentMemberId: "parent-1",
           inheritParentEmail: true,
-          inheritEmailFrom: { connect: { id: "parent-1" } },
+          inheritEmailFromId: "parent-1",
           // #2716: every writer records WHO WAS CHOSEN beside the mailbox the
           // choice currently resolves to. Under one hop the two are the same
           // member here — the requester — but they are separate columns, and
           // pinning the choice is what proves the writer did not skip it.
-          inheritEmailChoice: { connect: { id: "parent-1" } },
+          inheritEmailChoiceId: "parent-1",
         }),
       });
       expect(txMembershipCreateMany).toHaveBeenCalledWith({

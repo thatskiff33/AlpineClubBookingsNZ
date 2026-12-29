@@ -162,7 +162,7 @@ export async function verifyHandMadeRefundNote(
   }
   const { document: note, status } = theLiveHandMadeDocument(
     creditNotes.map((found) => ({ document: found, id: found.creditNoteID, number: found.creditNoteNumber, status: found.status })),
-    refundNoteAsked(number),
+    refundNoteAsked(number, input.records),
   );
   return checkRefundNoteAgainstPayment({ number, note, status, expectedContactId, paymentInvoice, expectation: input, format: input.format });
 }
@@ -187,16 +187,18 @@ function bookingOwnerXeroContactId(booking: {
 export async function readPaymentHandMadeNoteExpectation(
   paymentId: string,
   creditsInvoiceId?: string,
-): Promise<Omit<HandMadeNoteExpectation, "expectedAmountCents"> | null> {
+): Promise<(Omit<HandMadeNoteExpectation, "expectedAmountCents"> & { bookingId: string }) | null> {
   const payment = await prisma.payment.findUnique({
     where: { id: paymentId },
     select: {
+      bookingId: true,
       xeroInvoiceId: true,
       booking: { select: { member: { select: { xeroContactId: true } }, organisation: { select: { name: true, xeroContactId: true } } } },
     },
   });
   if (!payment) return null;
   return {
+    bookingId: payment.bookingId,
     xeroInvoiceId: creditsInvoiceId ?? payment.xeroInvoiceId ?? null,
     ownerXeroContactId: bookingOwnerXeroContactId(payment.booking),
   };
