@@ -56,6 +56,7 @@ const SECTION_EDIT_ADOPTERS = [
   "src/components/admin/booking-policies/default-cancellation-policy-section.tsx",
   "src/components/admin/booking-policies/group-discount-section.tsx",
   "src/components/admin/booking-policies/public-booking-requests-section.tsx",
+  "src/components/admin/booking-policies/waitlist-minimum-stay-card.tsx",
   "src/components/admin/club-identity-panel.tsx",
   "src/components/admin/club-posts/club-post-retention-section.tsx",
   "src/components/admin/food-orders/food-order-settings-section.tsx",

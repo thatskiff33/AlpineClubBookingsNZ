@@ -586,6 +586,8 @@ item 1).
 | `update_group_discount_policy` | Change the group discount policy | destructive | edit | `PUT /api/admin/booking-policies/group-discount` |
 | `get_adult_member_hosting_policy` | Read the adult-member hosting policy | read | view | `GET /api/admin/booking-policies/adult-member-hosting` |
 | `update_adult_member_hosting_policy` | Change the adult-member hosting policy | destructive | edit | `PUT /api/admin/booking-policies/adult-member-hosting` |
+| `get_waitlist_minimum_stay_setting` | Read the waitlist minimum-stay setting | read | view | `GET /api/admin/booking-policies/waitlist-minimum-stay` |
+| `update_waitlist_minimum_stay_setting` | Change the waitlist minimum-stay setting | destructive | edit | `PUT /api/admin/booking-policies/waitlist-minimum-stay` |
 | `get_age_tier_settings` | Read the age group settings | read | view | `GET /api/admin/age-tier-settings` |
 | `update_age_tier_settings` | Change the age group settings | destructive | edit | `PUT /api/admin/age-tier-settings` |
 | `get_booking_request_settings` | Read the booking request settings | read | view | `GET /api/admin/booking-requests/settings` |

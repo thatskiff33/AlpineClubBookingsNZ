@@ -58,6 +58,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/app/api/admin/booking-policies/periods/[id]/route.ts::DELETE#0": {"category":"booking","sink":"logAudit","action":"booking-period.delete","reviewed":["2581-applied"]},
   "src/app/api/admin/booking-policies/periods/[id]/route.ts::PUT#0": {"category":"booking","sink":"logAudit","action":"booking-period.update","reviewed":["2581-applied"]},
   "src/app/api/admin/booking-policies/periods/route.ts::POST#0": {"category":"booking","sink":"logAudit","action":"booking-period.create","reviewed":["2581-applied"]},
+  "src/app/api/admin/booking-policies/waitlist-minimum-stay/route.ts::PUT#0": {"category":"booking","sink":"logAudit","action":"waitlist-minimum-stay-policy.update"},
   "src/app/api/admin/bookings/[id]/capacity-hold/route.ts::DELETE.result#0": {"category":"booking","sink":"createAuditLog","action":"booking.admin_capacity_hold.released"},
   "src/app/api/admin/bookings/[id]/capacity-hold/route.ts::POST.result#0": {"category":"booking","sink":"createAuditLog","action":"(dynamic) overbooked ? \"booking.admin_capacity_hold.placed_overbook\" : \"booking.admin_capacity_hold.placed\""},
   "src/app/api/admin/bookings/[id]/confirm-pending-guests/route.ts::POST.audit#0": {"category":"booking","sink":"createStructuredAuditLog","action":"booking.confirm_pending_guests"},

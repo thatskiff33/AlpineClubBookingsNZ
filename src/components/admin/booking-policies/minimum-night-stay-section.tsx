@@ -18,14 +18,12 @@ import {
   POLICY_SCOPE_NOT_READY_REASON,
   PolicyScopeSelect,
   usePolicyScopeOptions,
+  type PolicyScopeOptions,
 } from "./policy-scope-select"
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
 import { sendWrite, type WriteReply } from "@/hooks/refused-write"
 import { loadRefusalFromResponse, useSectionEditState } from "@/hooks/use-section-edit-state"
-import {
-  AdminViewOnlySectionBanner,
-  ViewOnlyActionButton,
-} from "@/components/admin/view-only-action"
+import { AdminViewOnlySectionBanner, ViewOnlyActionButton } from "@/components/admin/view-only-action"
 import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message"
 import {
   MIN_STAY_LOAD_FAILED, MIN_STAY_SAVE_FAILED,
@@ -34,29 +32,18 @@ import {
   minimumStaySavedNotReloaded,
   type MinimumStayWrite,
 } from "./minimum-stay-refusals"
+import {
+  draftsEqual,
+  NEW_MIN_STAY_DRAFT,
+  parseMinStayPolicy,
+  toDraft,
+  type MinStayDraft,
+} from "./minimum-stay-draft"
 import { reloadAfterSaved, useWriteInFlight } from "./policy-list-writes"
-import { dateOnlyFromIsoString } from "@/lib/date-only"
+import { WaitlistMinimumStayCard } from "./waitlist-minimum-stay-card"
 import { formatStayDateOrNull } from "@/lib/club-time"
 import { useClubFormat } from "@/components/club-format-provider"
 import { DAY_LABELS, type MinStayPolicy } from "./types"
-
-/**
- * One open minimum-stay editor's draft. Like the booking-periods section, the
- * section's own snapshot is a LIST, so the draft/snapshot pair that
- * `useSectionEditState` owns is scoped to the ROW being edited: the form below
- * mounts one hook instance per open editor, keyed on the row id.
- */
-interface MinStayDraft {
-  name: string
-  startDate: string
-  endDate: string
-  triggerDays: number[]
-  minimumNights: number
-  /** Empty only for a new row: the admin must make an explicit decision. */
-  capacityMode: "" | "HOLD" | "NO_HOLD"
-  /** Immutable CAS token carried by the open editor, not an editable field. */
-  version: number | null
-}
 
 /**
  * The scope of a list that was never loaded (#2142 review). Club-wide scope is
@@ -65,61 +52,16 @@ interface MinStayDraft {
  */
 const UNLOADED_SCOPE = "__unloaded__"
 
-const NEW_MIN_STAY_DRAFT: MinStayDraft = {
-  name: "",
-  startDate: "",
-  endDate: "",
-  triggerDays: [6], // default Saturday
-  minimumNights: 2,
-  capacityMode: "",
-  version: null,
-}
-
-function toDraft(policy: MinStayPolicy): MinStayDraft {
-  return {
-    name: policy.name,
-    startDate: dateOnlyFromIsoString(policy.startDate),
-    endDate: dateOnlyFromIsoString(policy.endDate),
-    triggerDays: [...policy.triggerDays].sort((a, b) => a - b),
-    minimumNights: policy.minimumNights,
-    capacityMode: policy.capacityMode,
-    version: policy.version,
-  }
-}
-
-/** Accept only a complete server row that is safe to render and re-seed. */
-function parseMinStayPolicy(value: unknown): MinStayPolicy | null {
-  if (!value || typeof value !== "object") return null
-  const row = value as Record<string, unknown>
-  if (
-    typeof row.id !== "string" ||
-    typeof row.name !== "string" ||
-    typeof row.startDate !== "string" ||
-    typeof row.endDate !== "string" ||
-    !Array.isArray(row.triggerDays) ||
-    !row.triggerDays.every((day) => Number.isInteger(day)) ||
-    !Number.isInteger(row.minimumNights) ||
-    (row.capacityMode !== "HOLD" && row.capacityMode !== "NO_HOLD") ||
-    !Number.isInteger(row.version) ||
-    typeof row.active !== "boolean"
-  ) {
-    return null
-  }
-  return row as unknown as MinStayPolicy
-}
-
-function draftsEqual(a: MinStayDraft, b: MinStayDraft) {
-  return (
-    a.name === b.name &&
-    a.startDate === b.startDate &&
-    a.endDate === b.endDate &&
-    a.minimumNights === b.minimumNights &&
-    a.capacityMode === b.capacityMode &&
-    // Both sides are kept sorted ascending, so index-wise comparison is a set
-    // comparison here — ticking a day and unticking it again is not a change.
-    a.triggerDays.length === b.triggerDays.length &&
-    a.triggerDays.every((day, i) => day === b.triggerDays[i])
-  )
+/** What each card on the Minimum Stay page is told about the scope chosen above it. */
+interface MinimumStayScope {
+  /**
+   * Null lists the club-wide rules; a lodge lists its own, which replace the
+   * club-wide set entirely at runtime (ADR-001 resolved question 3).
+   */
+  scopeLodgeId: string | null
+  policyScope: PolicyScopeOptions
+  /** Run a write with the scope select disabled until its outcome is on screen. */
+  track: <T>(write: () => Promise<T>) => Promise<T>
 }
 
 function MinStayForm({
@@ -296,16 +238,11 @@ function MinStayForm({
   )
 }
 
-export function MinimumNightStaySection() {
+function MinimumNightStaySection({ scopeLodgeId, policyScope, track }: MinimumStayScope) {
   const format = useClubFormat()
   // Booking-policy config gates on the bookings area (its write route enforces
   // bookings:edit); a bookings:view admin sees it read-only (#1940).
   const canEdit = useAdminAreaEditAccess("bookings")
-  // Per-lodge override scope (ADR-001 resolved question 3): null lists the
-  // club-wide policies; a lodge lists its override set, which replaces the
-  // club-wide set entirely at runtime. Hidden with fewer than two lodges.
-  const [scopeLodgeId, setScopeLodgeId] = useState<string | null>(null)
-  const policyScope = usePolicyScopeOptions(scopeLodgeId)
   const policyScopeReady = isPolicyScopeReady(policyScope)
   const scopeLodgeName =
     policyScope.state.kind === "lodge" ? policyScope.state.lodgeName : null
@@ -346,7 +283,6 @@ export function MinimumNightStaySection() {
   const rowHeadings = useRowHeadings()
   const [error, setError] = useState("")
   const [success, setSuccess] = useState("")
-  const { writing, track } = useWriteInFlight()
 
   const resetMinStayForm = useCallback(() => {
     setShowMinStayForm(false)
@@ -639,22 +575,6 @@ export function MinimumNightStaySection() {
     void fetchMinStay({ scopeLoad: true })
   }
 
-  /*
-    #2142: the view-only explanation lives here, once, at the top of the
-    section — announced on arrival and in the reading order — instead of on each
-    disabled button below. It is rendered in every state below, in the same
-    position, so the polite live region is registered in the accessibility tree
-    from the first paint and only its CONTENT changes when `canEdit` resolves. A
-    region injected already-populated is silently dropped by some
-    screen-reader/browser pairings.
-  */
-  const viewOnlyBanner = (
-    <AdminViewOnlySectionBanner canEdit={canEdit} className="mb-6">
-      Your admin role can view minimum-stay policies but cannot change them.
-      Bookings edit access is required.
-    </AdminViewOnlySectionBanner>
-  )
-
   // See `loadedScope`: the list is authoritative only for the scope it was
   // loaded for, and anything else is unknown rather than editable.
   const scopeKnown = loadedScope === scopeLodgeId
@@ -662,16 +582,13 @@ export function MinimumNightStaySection() {
   /*
     #2142 review (round 4): there is deliberately NO early return for the
     loading state — see the identical note in `booking-periods-section.tsx`.
-    A scope change is a `scopeLoad`, so an early return unmounted
-    `PolicyScopeSelect` (dropping the keyboard user's focus to `<body>` for the
-    whole round trip) and pushed `PolicyFeedback` below it, so a failed FIRST
-    load mounted its live regions already populated. The frame — banner,
-    feedback, scope select — is rendered in every state; loading replaces only
-    the list card.
+    An early return pushed `PolicyFeedback` below it, so a failed FIRST load
+    mounted its live regions already populated. Feedback is rendered in every
+    state, as the banner and scope select above it are
+    (`minimum-stay-policies.tsx`); loading replaces only the list card.
   */
   return (
     <div>
-      {viewOnlyBanner}
       <PolicyFeedback
         error={error}
         success={success}
@@ -679,14 +596,6 @@ export function MinimumNightStaySection() {
         onClearSuccess={() => setSuccess("")}
       />
       <div className="space-y-6">
-        <PolicyScopeSelect
-          options={policyScope}
-          value={scopeLodgeId}
-          onChange={setScopeLodgeId}
-          disabled={writing}
-          id="min-stay-scope"
-        />
-
         {policyScopeReady && loadingMinStay ? (
           <div className="text-center py-8">Loading...</div>
         ) : null}
@@ -838,6 +747,51 @@ export function MinimumNightStaySection() {
               )}
             </CardContent>
           </Card>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The Minimum Stay page's cards under one view-only banner and one "Rules for"
+ * select. Both are rendered in every state, so the banner's live region is
+ * registered from the first paint (#2142) and the select keeps its focus while
+ * a card loads.
+ */
+export function MinimumStayPolicies() {
+  const canEdit = useAdminAreaEditAccess("bookings")
+  const [scopeLodgeId, setScopeLodgeId] = useState<string | null>(null)
+  const policyScope = usePolicyScopeOptions(scopeLodgeId)
+  const { writing, track } = useWriteInFlight()
+
+  return (
+    <div>
+      <AdminViewOnlySectionBanner canEdit={canEdit} className="mb-6">
+        Your admin role can view minimum-stay policies but cannot change them.
+        Bookings edit access is required.
+      </AdminViewOnlySectionBanner>
+      <div className="space-y-6">
+        <PolicyScopeSelect
+          options={policyScope}
+          value={scopeLodgeId}
+          onChange={setScopeLodgeId}
+          disabled={writing}
+          id="min-stay-scope"
+        />
+        <MinimumNightStaySection
+          scopeLodgeId={scopeLodgeId}
+          policyScope={policyScope}
+          track={track}
+        />
+        {/* Keyed on the scope, so a card never shows one lodge's answer under another's name. */}
+        {isPolicyScopeReady(policyScope) ? (
+          <WaitlistMinimumStayCard
+            key={scopeLodgeId ?? "club-wide"}
+            ancestorRendersViewOnlyBanner
+            scopeLodgeId={scopeLodgeId}
+            track={track}
+          />
         ) : null}
       </div>
     </div>

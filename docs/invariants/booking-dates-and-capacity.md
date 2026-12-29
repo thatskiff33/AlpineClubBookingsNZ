@@ -1784,6 +1784,35 @@ capacity or double-booking violation.
   `waitlist-offer-window-restart.test.ts`, `waitlist-offer-notices.test.ts`,
   `waitlist.test.ts`, `waitlist-owed-notices.realdb.test.ts`.
 
+### INV-CAP-044
+
+- **Once a waiting member's first night has passed, the waitlist offers only the
+  nights left** (ALP-1269, #4480, owner decisions of 28 and 29 Dec 2026). A
+  night has passed when the club's own day is after it (`INV-DATE-002`), so at
+  11pm on the 2nd the night of the 2nd is still left. The place is kept:
+  `createdAt` never moves (`INV-CAP-041`).
+- **One rule, one module**: `waitlist-nights-left.ts`. The offer pass, both
+  accept paths and an officer's force-confirm all shorten through it, in their
+  own transaction, under the locks they already hold. A guest whose nights have
+  all passed leaves the party.
+- **A past night is never charged.** The nights left are repriced
+  (`INV-CAP-012`); one that cannot be priced is not offered or booked. A stay
+  that has finished outright is offered to nobody, but an officer may still
+  confirm it by hand, whole and at its whole price (#1723).
+- **Never booked unseen.** If another night passes before the member accepts,
+  nothing is booked: the shorter stay commits, the offer and its deadline stay,
+  and the answer is `OFFER_NIGHTS_CHANGED` with the new nights and price.
+- **What the member asked for is kept**: `waitlistRequestedCheckIn`, set at the
+  first shortening. An arrival-limited promo code is judged on it.
+- **The minimum stay is each club's or lodge's setting** (`INV-CONFIG-001`):
+  `WaitlistMinimumStayPolicy`, lodge over club over the default, which counts
+  the nights asked for. The offered lodge's answer is stamped on the offer and
+  accept reads only the stamp; the rules themselves stay live. Force-confirm
+  never checks it.
+- Guards: `waitlist-nights-left.test.ts`,
+  `waitlist-nights-left.realdb.test.ts`,
+  `waitlist-minimum-stay-policy-route.test.ts`.
+
 ### INV-LIFE-062
 
 A `HutLeaderAssignment` may additionally hold ONE bed (`bedId`), which makes it

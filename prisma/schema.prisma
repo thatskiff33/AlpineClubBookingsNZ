@@ -2243,6 +2243,14 @@ model Booking {
   // exactly as before ADR-004. Money in integer cents.
   waitlistOfferedLodgeId    String?
   waitlistOfferedPriceCents Int?
+  // The check-in this entry asked for, set the first time an offer or a hand
+  // confirm covers only the nights left and kept by every later one
+  // (`INV-CAP-044`). Null: the stay was never shortened, so `checkIn` is it.
+  waitlistRequestedCheckIn     DateTime?                  @db.Date
+  // Which nights the minimum stay counts for the offer that stands, frozen when
+  // it was made. Null with an offer open: made before the column, so the nights
+  // asked for. Cleared with the other offer columns.
+  waitlistOfferMinimumStayBasis WaitlistMinimumStayBasis?
   deletedAt                 DateTime?
   deletedById               String?
   deletedReason             String?            @db.VarChar(500)
@@ -4582,6 +4590,36 @@ model MinimumStayPolicy {
   @@index([lodgeId])
 }
 
+// Which nights the minimum stay counts when the waitlist offers somebody whose
+// first night has passed (`INV-CAP-044`): the nights they asked for, or only
+// the nights that are left. It never changes which nights are offered.
+enum WaitlistMinimumStayBasis {
+  NIGHTS_ASKED_FOR
+  NIGHTS_LEFT
+}
+
+// One row per scope: the club's, and any lodge that answers for itself.
+model WaitlistMinimumStayPolicy {
+  id       String                    @id @default(cuid())
+  // Null = the club-wide row.
+  lodgeId  String?
+  // `COALESCE(lodgeId, 'club-wide')`, held by a CHECK, because a unique index on
+  // a nullable `lodgeId` would admit two club-wide rows
+  // (`AdultMemberHostingPolicy.scopeKey`).
+  scopeKey String                    @unique
+  // Null = "use the club's setting", which a CHECK refuses on the club's row.
+  basis    WaitlistMinimumStayBasis?
+  // The compare-and-swap token: every writer that changes `basis` adds one.
+  version  Int                       @default(1)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lodge Lodge? @relation(fields: [lodgeId], references: [id], onDelete: Restrict)
+
+  @@index([lodgeId])
+}
+
 // ---------------------------------------------------------------------------
 // Adult-member hosting policy (#2364, epic decision D-R3/D-R4)
 // ---------------------------------------------------------------------------
@@ -6202,6 +6240,7 @@ model Lodge {
   bookingPeriods           BookingPeriod[]
   minimumStayPolicies      MinimumStayPolicy[]
   adultMemberHostingPolicy AdultMemberHostingPolicy[]
+  waitlistMinimumStayPolicies WaitlistMinimumStayPolicy[]
   hutLeaderAssignments     HutLeaderAssignment[]
   memberAccess             MemberLodgeAccess[]
   promoCodes               PromoCodeLodge[]

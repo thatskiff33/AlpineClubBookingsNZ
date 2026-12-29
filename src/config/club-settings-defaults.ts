@@ -260,6 +260,13 @@ export const DEFAULT_MAINTENANCE_REPORT_SETTINGS = {
 } as const;
 
 /**
+ * Which nights a minimum stay counts when the waitlist offers somebody whose
+ * first night has passed, until a club or lodge answers (`INV-CAP-044`, owner
+ * decision 29 Dec 2026). Read by `resolveWaitlistMinimumStayBasis`.
+ */
+export const DEFAULT_WAITLIST_MINIMUM_STAY_BASIS = "NIGHTS_ASKED_FOR" as const;
+
+/**
  * Inclusive bounds for `photoRetentionDays`, declared in this dependency-free
  * leaf so the admin route, the config-transfer spec and the retention helper all
  * enforce the same two numbers without importing the Prisma-backed module.

@@ -2544,6 +2544,13 @@ lodge context to the active default and rejects an unknown/inactive explicit
 lodge. All evaluators receive the resolved booking lodge, so a lodge-specific
 policy cannot silently fall back to the club default.
 
+`WaitlistMinimumStayPolicy` (`INV-CAP-044`) sits beside it: one row per scope
+saying which nights the minimum stay counts when the waitlist offers somebody
+whose first night has passed. `src/lib/waitlist-minimum-stay-policy.ts` resolves
+lodge, then club, then the built-in default, and the card on the Minimum Stay
+page shares that page's **Rules for** select and view-only banner
+(`minimum-night-stay-section.tsx`).
+
 This is intentionally not the approval workflow. No exception row is persisted,
 no `HOLD` capacity is reserved, no hard failure becomes reviewable, and no
 caller continues into admission after a minimum-stay block. Durable requests,
