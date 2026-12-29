@@ -22,14 +22,13 @@ const db = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
-// The real row writers (`postOpeningCreditRows`, `reverseOpeningCreditRows`) and
-// their shared balance rule run; only the advisory lock is recorded instead.
-vi.mock("@/lib/member-credit", async (importOriginal) => ({
-  ...((await importOriginal()) as typeof import("@/lib/member-credit")),
-  lockMemberCreditLedger: vi.fn(async (memberId: string) => {
-    ledger.locked.push(memberId);
-  }),
-}));
+// The real row writers (`postOpeningCreditRows`, `reverseOpeningCreditRows`),
+// their shared balance rule and the real `lockMemberCreditLedgers` run; the
+// transaction's `$executeRaw` records each member whose key it is asked to take.
+const recordKeyTaken = async (_sql: TemplateStringsArray, ...key: Array<{ values: unknown[] }>) => {
+  ledger.locked.push(String(key[1]?.values[0]));
+  return 1;
+};
 const audit = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/audit", () => ({ createAuditLog: audit }));
 vi.mock("@/lib/club-format-server", () => ({ clubFormatValues: vi.fn().mockResolvedValue({}) }));
@@ -92,7 +91,7 @@ beforeEach(() => {
   db.memberCredit.findMany.mockResolvedValue([]);
   db.memberCredit.count.mockResolvedValue(0);
   db.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
-    fn({ openingCreditBatch: db.openingCreditBatch, memberCredit: db.memberCredit }),
+    fn({ openingCreditBatch: db.openingCreditBatch, memberCredit: db.memberCredit, $executeRaw: recordKeyTaken }),
   );
 });
 
