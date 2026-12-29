@@ -5340,6 +5340,18 @@ first one's place, before the D4 transfer. It refuses rather than moving: a late
 move would lock those rows after the Member rows, the order #4840 forbids, and
 would absorb rows the preview never showed (#2437). Reads take no row locks.
 
+The surviving member has the opposite case, and no Member row lock can stop it: a
+write naming them that commits between merge's read of both sides' rows and its
+move can take the key one of the duplicate's rows is about to move to (a notice
+they open mid-merge). The move then breaks the unique index. Merge catches that
+P2002 and refuses with the same `merge_drift_in_transaction`, the model in
+`driftFields` (ALP-1299). It does not try again: the preview counted the
+collisions, and a second try would drop a row the admin was never shown. The
+other side is the writer's to handle. An approval adding its mapped school
+contact holds `lock(1)`, which merge does not take, so that insert is one
+`INSERT ... ON CONFLICT DO NOTHING`. Both are proved against real PostgreSQL by
+`member-merge-late-key-races.realdb.test.ts`.
+
 So in every such race the writer commits what it recorded, against a duplicate
 who still exists, and merge returns its 409; the operator re-runs the preview.
 No advisory key is added and no writer changes. Merge's order is in "Member

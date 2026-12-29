@@ -63,7 +63,7 @@ import {
 } from "@/lib/member-merge-field-rules";
 import { attachMergeDietaryRequirements, isDietaryFieldEnabled } from "@/lib/member-dietary";
 import { redactDietaryMergeRow } from "@/lib/member-dietary-field";
-import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
+import { bookingOwnershipDrift, lateKeyCollisionRefusal, MemberMergeError, partnerShareLodgeDrift } from "@/lib/member-merge-refusals";
 
 /**
  * E11 (#1937) — additive, master-wins member profile merge.
@@ -120,28 +120,7 @@ import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
  */
 
 export type MergeDbClient = Prisma.TransactionClient | typeof prisma;
-
-export class MemberMergeError extends Error {
-  constructor(
-    message: string,
-    public readonly statusCode = 400,
-    public readonly code?: string,
-    public readonly details?: unknown,
-  ) {
-    super(message);
-    this.name = "MemberMergeError";
-  }
-}
-
-/** The booking-ownership 409. The count check and a spent booking wait both use it (#4860). */
-function bookingOwnershipDrift(): MemberMergeError {
-  return new MemberMergeError(
-    "Booking ownership changed while the merge was running. Nothing was saved. Re-run the preview and try again.",
-    409,
-    "merge_drift_in_transaction",
-    { driftFields: ["Booking.member"] },
-  );
-}
+export { MemberMergeError };
 
 // ---------------------------------------------------------------------------
 // Relation classification (the declarative FK universe)
@@ -1553,16 +1532,6 @@ async function refuseMergeOrRethrow(
   throw error;
 }
 
-/** The #2672 refusal: a lodge this merge does not hold the capacity key for. */
-function partnerShareLodgeDrift(lodgeIds: readonly string[]): MemberMergeError {
-  return new MemberMergeError(
-    "A lodge booking for one of these members changed while the merge was running. Nothing was merged — please try again.",
-    409,
-    "partner_share_lodge_drift",
-    { lodgeIds: [...lodgeIds] },
-  );
-}
-
 export async function executeMemberMerge(params: {
   masterId: string;
   loserId: string;
@@ -1967,19 +1936,7 @@ export async function executeMemberMerge(params: {
           { driftFields: ["hostingCoverageParticipants"] },
         );
       }
-      // ALP-1299: the kept member gained a row, a notice they opened say, under the same key as one of the
-      // duplicate's, after the resolvers read both sides, so the move broke the unique key. A refusal, never a
-      // second try: the preview counted the collisions, and trying again would drop a row the admin was not shown.
-      if (isPrismaUniqueConstraintError(error)) {
-        const model = (error as { meta?: { modelName?: unknown } }).meta?.modelName;
-        throw new MemberMergeError(
-          "The surviving member's records changed while the merge was running. Nothing was saved. Re-run the preview and try again.",
-          409,
-          "merge_drift_in_transaction",
-          { driftFields: typeof model === "string" ? [model] : [] },
-        );
-      }
-      throw error;
+      throw lateKeyCollisionRefusal(error) ?? error;
     }
 
     // #4855: under the Member rows, nothing may still name the duplicate. A

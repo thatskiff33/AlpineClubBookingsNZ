@@ -1,0 +1,53 @@
+/** The error a member merge refuses with, and the 409s its engine (`member-merge.ts`) raises from more than one place or by reading an error. */
+import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
+
+export class MemberMergeError extends Error {
+  constructor(
+    message: string,
+    public readonly statusCode = 400,
+    public readonly code?: string,
+    public readonly details?: unknown,
+  ) {
+    super(message);
+    this.name = "MemberMergeError";
+  }
+}
+
+/** The booking-ownership 409. The count check and a spent booking wait both use it (#4860). */
+export function bookingOwnershipDrift(): MemberMergeError {
+  return new MemberMergeError(
+    "Booking ownership changed while the merge was running. Nothing was saved. Re-run the preview and try again.",
+    409,
+    "merge_drift_in_transaction",
+    { driftFields: ["Booking.member"] },
+  );
+}
+
+/** The #2672 refusal: a lodge this merge does not hold the capacity key for. */
+export function partnerShareLodgeDrift(lodgeIds: readonly string[]): MemberMergeError {
+  return new MemberMergeError(
+    "A lodge booking for one of these members changed while the merge was running. Nothing was merged — please try again.",
+    409,
+    "partner_share_lodge_drift",
+    { lodgeIds: [...lodgeIds] },
+  );
+}
+
+/**
+ * The refusal for a P2002 from a merge attempt, or null for any other error
+ * (ALP-1299). The kept member gained a row, a notice they opened say, under the
+ * same key as one of the duplicate's after the resolvers read both sides, so
+ * the move broke the unique key. A refusal, never a second try: the preview
+ * counted the collisions, and trying again would drop a row the admin was not
+ * shown.
+ */
+export function lateKeyCollisionRefusal(error: unknown): MemberMergeError | null {
+  if (!isPrismaUniqueConstraintError(error)) return null;
+  const model = (error as { meta?: { modelName?: unknown } }).meta?.modelName;
+  return new MemberMergeError(
+    "The surviving member's records changed while the merge was running. Nothing was saved. Re-run the preview and try again.",
+    409,
+    "merge_drift_in_transaction",
+    { driftFields: typeof model === "string" ? [model] : [] },
+  );
+}
