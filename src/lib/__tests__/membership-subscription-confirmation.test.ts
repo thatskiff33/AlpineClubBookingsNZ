@@ -222,6 +222,10 @@ describe("membership subscription confirmation", () => {
     expect(keyV1).not.toBe(keyV0);
   });
 
+  /** What the confirm's last read finds for the members a closed charge covered; the previews ask for paid or invoiced rows (`OR`) instead. */
+  const closedCoverNow = (statusByMember: Record<string, string>) => mocks.subscriptionFindMany.mockImplementation(
+    async ({ where }: { where: { OR?: unknown } }) => (where.OR ? [] : Object.entries(statusByMember).map(([memberId, status]) => ({ memberId, status }))));
+
   /** A kid whose closed family charge had only the kid's payment reversed (#4110). */
   function seedPartlyReversedClosedFamily() {
     mocks.fee.mockResolvedValue({ id: "fee-family", amountCents: 30_000, billingBasis: "PER_FAMILY", prorationRule: "NONE" });
@@ -243,6 +247,7 @@ describe("membership subscription confirmation", () => {
         { memberName: "Kid Member", subscriptionStatusAtClose: "PAID", subscription: { memberId: "member-1", status: "NOT_INVOICED", member: { billingFamilyGroupId: null, familyGroupMemberships: [{ familyGroupId: "family-1" }] } } },
       ],
     }]);
+    closedCoverNow({ "parent-1": "PAID", "member-1": "NOT_INVOICED" });
     mocks.chargeUpsert.mockResolvedValue({ id: "charge-rebill" });
   }
 
@@ -283,6 +288,16 @@ describe("membership subscription confirmation", () => {
     // #5190 PR 3: a batch with no age-ups writes the row exactly as before.
     expect(JSON.parse(entry.details)).not.toHaveProperty("ageUpTopUpCents");
     expect(JSON.parse(entry.details)).not.toHaveProperty("ageUpCreditCents");
+  });
+
+  it("bills nobody when the payment still standing under that charge is reversed too while the confirm runs (ALP-1303)", async () => {
+    seedPartlyReversedClosedFamily();
+    closedCoverNow({ "parent-1": "NOT_INVOICED", "member-1": "NOT_INVOICED" });
+    const preview = await buildSubscriptionBillingPreview({ seasonYear: 2026, decisionDate: new Date("2026-07-13T00:00:00.000Z") });
+
+    await expect(confirmSubscriptionBillingPreview({ preview, expectedConfirmationToken: preview.confirmationToken, source: "ANNUAL_BATCH" }))
+      .rejects.toThrow("Billing preview changed; refresh and confirm the current preview.");
+    expect(mocks.chargeUpsert).not.toHaveBeenCalled();
   });
 
   it("membership approval withholds a partly-reversed closed family: no charge, the warning OPEN for Finance, and counted (#4110 review F2)", async () => {
@@ -715,6 +730,191 @@ describe("membership subscription confirmation", () => {
           },
         }),
       }));
+    });
+  });
+
+  describe("the family's holds are asked again just before its charge is written (ALP-1303)", () => {
+    const CHANGED = "Billing preview changed; refresh and confirm the current preview.";
+    const FAMILY_TYPE = { id: "type-family", key: "FAMILY", name: "Family", subscriptionBehavior: "REQUIRED" };
+    const OWN_TYPE = { id: "type-own", key: "OWN", name: "Own", subscriptionBehavior: "REQUIRED" };
+    const LIFE_TYPE = { id: "type-life", key: "LIFE", name: "Life", subscriptionBehavior: "NOT_REQUIRED" };
+    const INVOICED = { xeroInvoiceId: "xi-1", xeroInvoiceNumber: "INV-1", status: "UNPAID", chargeCoverage: [] };
+
+    const familyMember = (id: string, assignment: Record<string, unknown>) => ({
+      id, firstName: id, lastName: "Member", email: `${id}@example.test`, role: "USER", ageTier: "ADULT",
+      seasonalMembershipAssignments: [assignment],
+      familyGroupMemberships: [{ familyGroupId: "family-1", familyGroup: { billingMembership: {
+        familyGroupId: "family-1",
+        member: { id: "member-1", firstName: "Billing", lastName: "Member", email: "billing@example.test", active: true, archivedAt: null },
+      } } }],
+    });
+
+    /** A relative in the same family, and what their season row says. */
+    const relative = (assignments: unknown[], subscription: Record<string, unknown>, role = "USER") => ({
+      familyGroupId: "family-1", memberId: "relative-1",
+      member: {
+        firstName: "Relative", lastName: "Member", role, dateOfBirth: null, ageTier: "ADULT",
+        seasonalMembershipAssignments: assignments, subscriptions: [subscription],
+      },
+    });
+    const claim = (charge: { billingBasis: string; familyGroupId: string | null }, chargeId = "charge-other") =>
+      ({ xeroInvoiceId: null, xeroInvoiceNumber: null, status: "NOT_INVOICED", chargeCoverage: [{ chargeId, charge }] });
+
+    beforeEach(() => {
+      mocks.memberFindMany.mockResolvedValue([familyMember("member-1", { membershipType: FAMILY_TYPE })]);
+      mocks.fee.mockImplementation(async ({ membershipTypeId }: { membershipTypeId: string }) => ({
+        id: `fee-${membershipTypeId}`, amountCents: 30_000, prorationRule: "NONE",
+        billingBasis: membershipTypeId === OWN_TYPE.id ? "PER_MEMBER" : "PER_FAMILY",
+      }));
+    });
+
+    /** Only a read scoped to this family sees them: both previews, which read every family, ran before they were saved. */
+    const holdersSavedLater = (...rows: unknown[]) => mocks.familyGroupMemberFindMany.mockImplementation(
+      async ({ where }: { where: { familyGroupId?: string } }) => (where.familyGroupId === "family-1" ? rows : []));
+
+    async function previewAndConfirm() {
+      const preview = await buildSubscriptionBillingPreview({ seasonYear: 2026, decisionDate: new Date("2026-07-13T00:00:00.000Z") });
+      expect(preview.entries.map((entry) => entry.familyGroupId)).toContain("family-1");
+      return confirmSubscriptionBillingPreview({ preview, expectedConfirmationToken: preview.confirmationToken, source: "ANNUAL_BATCH" });
+    }
+
+    async function expectNobodyBilled() {
+      await expect(previewAndConfirm()).rejects.toThrow(CHANGED);
+      expect(mocks.chargeUpsert).not.toHaveBeenCalled();
+      expect(mocks.operationCreate).not.toHaveBeenCalled();
+    }
+
+    it.each([
+      ["an invoice, on a membership type that owes nothing", relative([{ membershipType: LIFE_TYPE }], INVOICED)],
+      ["an invoice, on a family-billed type", relative([{ membershipType: { ...FAMILY_TYPE, id: "type-family-2" } }], INVOICED)],
+      ["an invoice, on a subscription category", relative([{ membershipType: OWN_TYPE, subscriptionCategory: { id: "cat-1", isActive: true } }], INVOICED)],
+      ["an invoice, and no membership type can be found for them", relative([], INVOICED)],
+      ["another charge for this family", relative([{ membershipType: LIFE_TYPE }], claim({ billingBasis: "PER_FAMILY", familyGroupId: "family-1" }))],
+    ])("bills nobody when a relative the charge does not cover turns up with %s", async (_what, row) => {
+      holdersSavedLater(row);
+
+      await expectNobodyBilled();
+    });
+
+    it("bills nobody when an officer marks the family as already invoiced meanwhile", async () => {
+      mocks.familyMarkerFindMany.mockImplementation(async ({ where }: { where: { familyGroupId?: string } }) =>
+        (where.familyGroupId === "family-1" ? [{ familyGroupId: "family-1", note: null, markedAt: new Date("2026-07-13T00:00:00.000Z"), markedBy: null }] : []));
+
+      await expectNobodyBilled();
+      expect(mocks.familyMarkerFindMany).toHaveBeenLastCalledWith(expect.objectContaining({
+        where: { seasonYear: 2026, releasedAt: null, familyGroupId: "family-1" },
+      }));
+    });
+
+    it("bills nobody when the family is billed through a subscription category", async () => {
+      mocks.categoryFee.mockResolvedValue({ id: "cat-fee-1", amountCents: 20_000, prorationRule: "NONE" });
+      mocks.memberFindMany.mockResolvedValue([familyMember("member-1", {
+        membershipType: OWN_TYPE, subscriptionCategory: { id: "cat-1", key: "couple", name: "Couple", isActive: true },
+      })]);
+      holdersSavedLater(relative([{ membershipType: LIFE_TYPE }], INVOICED));
+
+      await expectNobodyBilled();
+    });
+
+    it.each([
+      ["their own invoice, on a type billed per member", relative([{ membershipType: OWN_TYPE }], INVOICED)],
+      ["a charge of their own", relative([{ membershipType: OWN_TYPE }], claim({ billingBasis: "PER_MEMBER", familyGroupId: null }))],
+      ["a charge for another family they belong to", relative([{ membershipType: LIFE_TYPE }], claim({ billingBasis: "PER_FAMILY", familyGroupId: "family-2" }))],
+    ])("still bills the family when a relative turns up with %s", async (_what, row) => {
+      holdersSavedLater(row);
+
+      expect((await previewAndConfirm()).chargeIds).toEqual(["charge-1"]);
+    });
+
+    it("looks up the role-default type of a relative no preview read, and only then", async () => {
+      mocks.typeFindMany.mockResolvedValue([{ ...OWN_TYPE, key: "FULL" }]);
+      holdersSavedLater(relative([], INVOICED));
+
+      expect((await previewAndConfirm()).chargeIds).toEqual(["charge-1"]);
+      expect(mocks.typeFindMany).toHaveBeenCalledTimes(1);
+    });
+
+    describe("a family on two family-billed types, billed one charge for each", () => {
+      beforeEach(() => {
+        mocks.memberFindMany.mockResolvedValue([
+          familyMember("member-1", { membershipType: FAMILY_TYPE }),
+          familyMember("relative-1", { membershipType: { ...FAMILY_TYPE, id: "type-family-2" } }),
+        ]);
+        mocks.subscriptionFind.mockImplementation(async ({ where }: { where: { memberId_seasonYear: { memberId: string } } }) =>
+          seasonRow({ id: `subscription-${where.memberId_seasonYear.memberId}`, memberId: where.memberId_seasonYear.memberId }));
+        mocks.chargeUpsert.mockImplementation(async () => ({ id: mocks.chargeUpsert.mock.calls.length === 1 ? "charge-first" : "charge-second" }));
+      });
+      const firstCharge = claim({ billingBasis: "PER_FAMILY", familyGroupId: "family-1" }, "charge-first");
+      const afterFirstCharge = (row: unknown) => mocks.familyGroupMemberFindMany.mockImplementation(
+        async ({ where }: { where: { familyGroupId?: string } }) =>
+          (where.familyGroupId === "family-1" && mocks.chargeUpsert.mock.calls.length > 0 ? [row] : []));
+
+      it("this confirm's own first charge does not hold back the second", async () => {
+        afterFirstCharge(relative([{ membershipType: FAMILY_TYPE }], firstCharge));
+
+        expect((await previewAndConfirm()).chargeIds).toEqual(["charge-first", "charge-second"]);
+      });
+
+      it("an invoice that lands between the two refuses the whole confirm", async () => {
+        afterFirstCharge(relative([{ membershipType: FAMILY_TYPE }], { ...firstCharge, xeroInvoiceId: "xi-1", xeroInvoiceNumber: "INV-1" }));
+
+        await expect(previewAndConfirm()).rejects.toThrow(CHANGED);
+        expect(mocks.chargeUpsert).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe("a family billed again after its charge was closed as already paid (#4110)", () => {
+      const coverage = (memberId: string, statusAtClose: string) => ({
+        memberName: memberId, subscriptionStatusAtClose: statusAtClose,
+        subscription: { memberId, status: "NOT_INVOICED", member: { billingFamilyGroupId: null, familyGroupMemberships: [{ familyGroupId: "family-1" }] } },
+      });
+      const differenceInvoice = relative([{ membershipType: FAMILY_TYPE }], INVOICED);
+      const closedCharge = (over: Record<string, unknown> = {}) => ({
+        id: "charge-closed", createdAt: new Date("2026-06-01T00:00:00.000Z"), familyGroupId: "family-1",
+        membershipTypeId: FAMILY_TYPE.id, subscriptionCategoryId: null, billingBasis: "PER_FAMILY", status: "NOT_REQUIRED",
+        coverage: [coverage("member-1", "PAID"), coverage("relative-1", "NOT_REQUIRED")],
+        ...over,
+      });
+      beforeEach(() => {
+        mocks.chargeFindMany.mockResolvedValue([closedCharge()]);
+        closedCoverNow({ "member-1": "NOT_INVOICED", "relative-1": "NOT_INVOICED" });
+      });
+
+      it("a difference invoice the officer was warned about does not hold it back", async () => {
+        mocks.familyGroupMemberFindMany.mockResolvedValue([differenceInvoice]);
+
+        expect((await previewAndConfirm()).chargeIds).toEqual(["charge-1"]);
+        expect(mocks.familyGroupMemberFindMany).toHaveBeenCalledTimes(3);
+      });
+
+      it("one nobody was warned about refuses, so the officer sees the warning first", async () => {
+        holdersSavedLater(differenceInvoice);
+
+        await expectNobodyBilled();
+      });
+
+      it("one for a charge this family is not being billed for has no warning to show, and does not refuse", async () => {
+        mocks.chargeFindMany.mockResolvedValue([closedCharge({ membershipTypeId: "type-family-2" })]);
+        holdersSavedLater(relative([{ membershipType: { ...FAMILY_TYPE, id: "type-family-2" } }], INVOICED));
+
+        expect((await previewAndConfirm()).chargeIds).toEqual(["charge-1"]);
+      });
+
+      it.each(["PAID", "NOT_REQUIRED"])("bills nobody when a member the closed charge covered is saved as %s meanwhile", async (status) => {
+        closedCoverNow({ "member-1": "NOT_INVOICED", "relative-1": status });
+
+        await expectNobodyBilled();
+      });
+    });
+
+    it("asks nothing more for a member who is not billed through a family", async () => {
+      mocks.memberFindMany.mockResolvedValue([{ ...familyMember("member-1", { membershipType: OWN_TYPE }), familyGroupMemberships: [] }]);
+      const preview = await buildSubscriptionBillingPreview({ seasonYear: 2026, decisionDate: new Date("2026-07-13T00:00:00.000Z") });
+      await confirmSubscriptionBillingPreview({ preview, expectedConfirmationToken: preview.confirmationToken, source: "ANNUAL_BATCH" });
+
+      expect(mocks.chargeUpsert).toHaveBeenCalledTimes(1);
+      expect(mocks.familyGroupMemberFindMany).toHaveBeenCalledTimes(2);
+      expect(mocks.familyMarkerFindMany).toHaveBeenCalledTimes(2);
     });
   });
 });
