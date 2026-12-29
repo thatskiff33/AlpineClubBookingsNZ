@@ -1051,7 +1051,13 @@ export async function createXeroInvoiceForBooking(
       xeroObjectNumber: createdInvoice.invoiceNumber ?? null,
       xeroObjectUrl: buildXeroInvoiceUrl(createdInvoice.invoiceID),
     };
-    const paymentOutcome = { invoice: response.body, payment: paymentResponseBody, paymentError: paymentWriteError, paymentSkipped, paymentSkipReason };
+    const paymentOutcome = {
+      invoice: response.body,
+      payment: paymentResponseBody,
+      paymentError: paymentWriteError,
+      paymentSkipped,
+      paymentSkipReason,
+    };
     const completion = {
       ...invoiceLink,
       extraLinks: [
@@ -1116,15 +1122,6 @@ export async function createXeroInvoiceForBooking(
       );
     }
 
-    // #1641 — allocate the member's applied credit against this just-raised card
-    // invoice so it settles to PAID (effective cash + credit note) and is never left
-    // with the applied slice outstanding. xeroInvoiceId is already persisted above,
-    // so a throw here fails the op and the retry short-circuits on it (no duplicate
-    // invoice). No-op for IB / no-credit / legacy full-price captures.
-    // #5204: an allocation that only has to wait (a cancel's overpayment return on
-    // this payment is unfinished) goes back to the outbox's queue rather than
-    // failing, when nothing else this run did needs an officer: the next run
-    // replays against the linked invoice and allocates once the return is done.
     // This run's outcome, kept on the row when the allocation below only has to wait (#5204 review C).
     const firstRunOutcome = {
         ...paymentOutcome,
