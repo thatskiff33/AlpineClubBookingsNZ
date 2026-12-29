@@ -35,6 +35,11 @@ vi.mock("@/lib/xero-operation-outbox", () => ({
   processQueuedXeroOutboxOperations: mocks.processQueuedXeroOutboxOperations,
 }));
 
+// ALP-1257: the shortfall check the outbox task runs first; none is waiting here.
+vi.mock("@/lib/xero-primary-invoice-shortfall-sweep", () => ({
+  queueShortfallInvoicesNowPossible: vi.fn(async () => ({ asked: 0, queued: 0, failed: 0 })),
+}));
+
 vi.mock("@/lib/xero-operation-queue", () => ({
   processQueuedXeroOperationRetries: mocks.processQueuedXeroOperationRetries,
 }));

@@ -32,9 +32,16 @@
  * retry with insufficient room causes FAILED `ADDITIONAL_CAPTURE_RECEIPT_REFUSED`
  * and an officer alert. A gap invoice being sent causes a wait. If the primary
  * cannot take the capture and no gap exists, `recheckPrimaryInvoiceWorthGap`
- * raises one (never a second) and the receipt waits. Cancelled or internet-
- * banking bookings close unsent, save a treasurer-kept capture whose change
- * the primary bills (#4324, `INV-PAY-144`, `kept-late-capture-change-receipt.ts`).
+ * raises one (never a second) and the receipt waits. Where that gap is a
+ * treasurer's task, a payment for one of the gap's OWN changes that would leave
+ * some over is refused WHOLE while the app may still bill the gap, whichever
+ * invoice comes first, and goes back to wait once the app queues that invoice
+ * (ALP-1257, `additional-capture-receipt-requeue.ts`): one part recorded would
+ * have ended, and nothing would have recorded its rest. Any other payment, or
+ * where the app never bills the gap: the part that fits is recorded and an
+ * officer is told of the rest. Cancelled or internet-banking bookings close
+ * unsent, save a treasurer-kept capture whose change the primary bills (#4324,
+ * `INV-PAY-144`, `kept-late-capture-change-receipt.ts`).
  *
  * NEVER TWICE. One row per capture, queued under the per-anchor
  * supplementary-invoice lock; the payment link returns early; an earlier run's
@@ -62,6 +69,7 @@ import { XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-o
 import { asRecord } from "@/lib/xero-json";
 import { buildXeroIdempotencyKey, completeXeroSyncOperation, failXeroSyncOperation, sanitizeForJson } from "@/lib/xero-sync";
 import { readCaptureRecorder } from "@/lib/additional-capture-recorder";
+import { refusedReceiptWaitsForNewGapInvoice } from "@/lib/additional-capture-receipt-requeue";
 import {
   ADDITIONAL_CAPTURE_RECEIPT_PLANNING_CODE,
   passPlanningGate,
@@ -81,6 +89,7 @@ import {
   lateCaptureReceiptOwed,
 } from "@/lib/kept-late-capture-change-receipt";
 import { amountDueOn, ownPaymentPending, type InvoiceRead } from "@/lib/additional-capture-receipt-invoice-read";
+import { recordedElsewhereNote, GAP_TASK_HELD_TEXT, gapTaskRefusal } from "@/lib/additional-capture-receipt-gap-task";
 import { completeRecordedReceipt, findReceiptLegPayment, sendAdditionalCaptureReceiptLegs, type OtherRecorder } from "@/lib/additional-capture-receipt-send";
 import {
   buildStoredReceiptPlan,
@@ -104,7 +113,6 @@ type CardSettlePayment = Parameters<typeof cardSettleAppliedCreditCents>[1];
 /** Stamped on a row the worker refused: an officer checks Xero and records it by hand, or retries. */
 export const ADDITIONAL_CAPTURE_RECEIPT_REFUSED_CODE = "ADDITIONAL_CAPTURE_RECEIPT_REFUSED";
 
-
 /** The outbox row's key: one per capture. */
 export function additionalCaptureReceiptKey(paymentIntentId: string): string {
   return buildXeroIdempotencyKey("payment-intent", paymentIntentId, "additional-capture-receipt", "v1");
@@ -114,7 +122,6 @@ export function additionalCaptureReceiptKey(paymentIntentId: string): string {
 export function additionalCapturePaymentKey(paymentIntentId: string, invoiceId: string): string {
   return buildXeroIdempotencyKey("payment-intent", paymentIntentId, "additional-capture-payment", invoiceId, "v1");
 }
-
 
 /** The reference the payment is recorded under, as every Stripe payment the app records is. */
 export function additionalCapturePaymentReference(paymentIntentId: string): string {
@@ -151,9 +158,8 @@ const REFUSAL_TEXT = {
   "xero-unreadable":
     "Xero did not return the invoice it belongs to, so how much is still due could not be read; retry this once Xero answers",
   "gap-invoice-not-in-xero":
-    "the supplementary invoice that bills this change, which this payment belongs to, has not reached Xero (its operation failed or was resolved by hand)",
-  "gap-review-task":
-    "the booking's Xero invoice bills less than the booking is worth and no change explains it; a Xero Operations task asks the treasurer to bill it",
+    "the supplementary invoice that bills this change, which this payment belongs to, has not reached Xero (its operation failed or was resolved by hand). If you retry that operation and it succeeds, retry this one too; if the app queues the invoice afresh, this payment is recorded then. If you record it by hand, mark this operation resolved first",
+  "gap-review-task": GAP_TASK_HELD_TEXT,
   "own-payment-pending":
     "the invoice's own card payment has not been recorded in Xero yet (its operation is PARTIAL); retry this once that is repaired",
   "nothing-due":
@@ -167,6 +173,7 @@ const REFUSAL_TEXT = {
   "naming-unreadable":
     "a Xero invoice that names this card payment is set to record part of it, but what that invoice bills could not be read, so nothing was guessed. Check that invoice, record the payment by hand, then mark this operation resolved",
 } as const;
+
 export type AdditionalCaptureReceiptRefusal = keyof typeof REFUSAL_TEXT;
 
 async function alertOfficer(paymentIntentId: string, operationId: string, message: string): Promise<void> {
@@ -180,6 +187,16 @@ async function alertOfficer(paymentIntentId: string, operationId: string, messag
   } catch (err) {
     logger.error({ err, operationId }, "Failed to send the unrecorded card payment alert");
   }
+}
+
+/** The gap's invoice as the receipt's worker read it, where its refusal is for want of that invoice. */
+type BesideGap = { primaryInvoiceId: string; gap: { operation: { id: string } | null } | null };
+
+/** ALP-1257: the gap's invoice was queued while the worker was deciding, so the refused receipt waits for it. */
+async function waitsForNewGapInvoice({ bookingId }: { bookingId: string }, operationId: string, besideGap?: BesideGap): Promise<boolean> {
+  if (!besideGap) return false;
+  const { primaryInvoiceId, gap } = besideGap;
+  return refusedReceiptWaitsForNewGapInvoice({ operationId, bookingId, primaryInvoiceId, decidedBeside: gap?.operation?.id ?? null });
 }
 
 async function readInvoice(
@@ -225,9 +242,9 @@ export async function recordAdditionalCaptureReceipt(
   const reference = additionalCapturePaymentReference(paymentIntentId);
   const paymentKey = (invoiceId: string) => additionalCapturePaymentKey(paymentIntentId, invoiceId);
 
-  const closeRefused = async (reason: AdditionalCaptureReceiptRefusal, details: Record<string, unknown> = {}) => { // not `refuse`: the INV-LOCK-005 census follows names
+  const closeRefused = async (reason: AdditionalCaptureReceiptRefusal, details: Record<string, unknown> = {}, besideGap?: BesideGap, text: string = REFUSAL_TEXT[reason]) => { // not `refuse`: the INV-LOCK-005 census follows names
     const recordedNote = typeof details.recordedNote === "string" && details.recordedNote ? ` ${details.recordedNote}` : "";
-    const message = `The card payment for this booking change was not recorded in Xero: ${REFUSAL_TEXT[reason]}.${recordedNote}`;
+    const message = `The card payment for this booking change was not recorded in Xero: ${text}.${recordedNote}`;
     logger.error({ operationId, bookingId, paymentIntentId, reason, ...details }, message);
     const failed = await failXeroSyncOperation(params.syncOperation, new Error(message), { refused: reason, ...details }, {
       lastErrorMessage: message,
@@ -239,7 +256,7 @@ export async function recordAdditionalCaptureReceipt(
       where: { id: operationId, status: "FAILED", startedAt: params.syncOperation.startedAt },
       data: { lastErrorCode: ADDITIONAL_CAPTURE_RECEIPT_REFUSED_CODE },
     });
-    await alertOfficer(paymentIntentId, operationId, message);
+    if (!(await waitsForNewGapInvoice(queued, operationId, besideGap))) await alertOfficer(paymentIntentId, operationId, message);
     return null;
   };
   /** Finished with nothing to send: another writer records it, or it is not this app's to record. */
@@ -422,10 +439,11 @@ export async function recordAdditionalCaptureReceipt(
     }
     if (recorder.kind === "credit-release-sweep") return standDown("SUCCEEDED", `${RECORDED_BY_ANOTHER_WRITER_PREFIX}credit-release-sweep`);
     if (recorder.namingUnreadable) return closeRefused("naming-unreadable");
-    const { gap, targets, alreadyRecordedCents, creditReleaseCents = 0 } = recorder;
+    const { gap, gapBillsChange, targets, alreadyRecordedCents, creditReleaseCents = 0 } = recorder;
     // Only the part no other writer recorded. #4434: what is left is split
     // across the target invoices, each capped at its own room.
     const capturedCents = transaction.amountCents - alreadyRecordedCents;
+    const counted = { alreadyRecordedCents, creditReleaseCents, restCents: capturedCents };
     const waiting = targets.find(
       (target) => target.kind !== "PRIMARY_INVOICE" && target.operation && OUTSTANDING_STATUSES.has(target.operation.status),
     );
@@ -445,7 +463,7 @@ export async function recordAdditionalCaptureReceipt(
       }
       const invoiceId = target.link?.active ? target.link.xeroObjectId : null;
       if (!invoiceId) {
-        if (candidates.length === 0) return closeRefused("gap-invoice-not-in-xero", { supplementaryOperationId: target.operation?.id ?? null });
+        if (candidates.length === 0) return closeRefused("gap-invoice-not-in-xero", { supplementaryOperationId: target.operation?.id ?? null, ...(await recordedElsewhereNote(counted)) }, { primaryInvoiceId, gap });
         // An invoice billing the capture that is not in Xero: its room cannot be
         // read, so nothing is recorded past it. The rest goes to an officer.
         break;
@@ -453,7 +471,7 @@ export async function recordAdditionalCaptureReceipt(
       if (target.operation) operationByInvoice.set(invoiceId, target.operation);
       candidates.push({ target: target.kind, invoiceId });
     }
-    if (candidates.length === 0) return closeRefused("gap-invoice-not-in-xero");
+    if (candidates.length === 0) return closeRefused("gap-invoice-not-in-xero", await recordedElsewhereNote(counted), { primaryInvoiceId, gap });
 
     const client = await providers.getAuthenticatedXeroClient();
     const reads = new Map<string, InvoiceRead>();
@@ -502,24 +520,20 @@ export async function recordAdditionalCaptureReceipt(
     const legs = fillAdditionalCaptureReceiptLegs(capturedCents, withRoom);
     const recordedSoFar = legs.reduce((total, leg) => total + leg.amountCents, 0);
     const first = withRoom[0];
+    const primaryFirst = first?.target === "PRIMARY_INVOICE";
     // #4324: never on a cancelled booking - nothing new is billed there.
-    // Only the first leg may raise a gap. A remainder on the primary never does:
-    // the primary's figures at link time do not bill a later change.
-    if (!cancelled && !gap && first?.target === "PRIMARY_INVOICE" && recordedSoFar < capturedCents) {
+    // What another invoice leaves over raises a gap only for one of the gap's own
+    // changes: the primary's figures at link time do not bill a later change.
+    if (!cancelled && !gap && recordedSoFar < capturedCents && (primaryFirst || gapBillsChange)) {
       const { recheckPrimaryInvoiceWorthGap } = await import("@/lib/xero-primary-invoice-fee-gap");
-      const recheck = await recheckPrimaryInvoiceWorthGap({
-        bookingId,
-        xeroInvoiceId: primaryInvoiceId,
-        createdByMemberId: params.createdByMemberId,
-      });
+      const recheck = await recheckPrimaryInvoiceWorthGap({ bookingId, xeroInvoiceId: primaryInvoiceId, createdByMemberId: params.createdByMemberId });
       if (recheck.queueOperationId) {
         throw waitFor(
           `The supplementary invoice for this booking's gap (operation ${recheck.queueOperationId}) was queued; this card payment is recorded once it is in Xero`,
         );
       }
-      if (recheck.reviewOperationId && legs.length === 0) {
-        return closeRefused("gap-review-task", { reviewOperationId: recheck.reviewOperationId });
-      }
+      const refusal = await gapTaskRefusal({ reviewOperationId: recheck.reviewOperationId, gapBillsChange, nothingFits: primaryFirst && legs.length === 0, counted });
+      if (refusal) return closeRefused("gap-review-task", refusal.details, { primaryInvoiceId, gap }, refusal.text);
     }
     if (legs.length === 0) {
       return closeRefused("nothing-due", { invoiceId: first?.invoiceId ?? primaryInvoiceId, target: first?.target ?? "PRIMARY_INVOICE", capturedCents });

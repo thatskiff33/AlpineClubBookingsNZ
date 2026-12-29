@@ -8,7 +8,7 @@ import { connectionJson } from "@/lib/mcp-connection-request";
 import { requireAdmin } from "@/lib/session-guards";
 import { TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE, transactionContendedResponse } from "@/lib/transaction-contended-response";
 import logger from "@/lib/logger";
-import { isResolvedInXero } from "@/lib/xero-operation-resolution";
+import { isClosedByAppSendingInvoice, isResolvedInXero } from "@/lib/xero-operation-resolution";
 import { handMadeNoteNumberRefusal, reconcileHandMadeNoteAfterRecording } from "@/lib/bank-refund-void-answer";
 import type { VerifiedHandMadeRefundNote } from "@/lib/xero-refund-note-check";
 import {
@@ -90,7 +90,9 @@ export async function POST(
     }
     return NextResponse.json({ error: message }, { status });
   };
-  const answerMark = async (mark: { manuallyResolvedAt: Date; xeroObjectNumber: string | null }) => {
+  const answerMark = async (mark: { manuallyResolvedAt: Date; manuallyResolvedById: string | null; manuallyResolvedReason: string | null; xeroObjectNumber: string | null }) => {
+    // ALP-1257 (`INV-PAY-136`): the app closed this shortfall's task to bill it itself. "Already resolved" would send the officer off to bill it a second time.
+    if (isClosedByAppSendingInvoice(mark)) return refuse(409, `This was not marked resolved. ${mark.manuallyResolvedReason}`);
     // Compared as typed below, so a padded number is told what to fix rather
     // than that the row recorded a note that looks the same.
     const numberRefusal = offeredNumber === undefined ? null : handMadeNoteNumberRefusal(offeredNumber);
@@ -127,7 +129,7 @@ export async function POST(
     auditsRefusals ||= shape.kind === "asks-number" || shape.kind === "refused";
 
     if (isResolvedInXero(operation) && operation.manuallyResolvedAt) {
-      return answerMark({ manuallyResolvedAt: operation.manuallyResolvedAt, xeroObjectNumber: operation.xeroObjectNumber });
+      return answerMark({ ...operation, manuallyResolvedAt: operation.manuallyResolvedAt });
     }
 
     // #3635: a running retry, a status that cannot be resolved, an
@@ -169,10 +171,10 @@ export async function POST(
     if (!claimed) {
       const current = await prisma.xeroSyncOperation.findUnique({
         where: { id },
-        select: { manuallyResolvedAt: true, status: true, startedAt: true, xeroObjectNumber: true },
+        select: { manuallyResolvedAt: true, manuallyResolvedById: true, manuallyResolvedReason: true, status: true, startedAt: true, xeroObjectNumber: true },
       });
       if (current?.manuallyResolvedAt) {
-        return answerMark({ manuallyResolvedAt: current.manuallyResolvedAt, xeroObjectNumber: current.xeroObjectNumber });
+        return answerMark({ ...current, manuallyResolvedAt: current.manuallyResolvedAt });
       }
       if (current?.status === "RUNNING") return refuse(409, retryRunningRefusal(current));
       return refuse(409, RESOLVE_ROW_CHANGED_MESSAGE);

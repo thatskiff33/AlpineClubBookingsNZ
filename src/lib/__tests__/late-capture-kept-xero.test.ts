@@ -24,7 +24,6 @@ const mocks = vi.hoisted(() => ({
   enqueueAdditionalCaptureReceiptOperation: vi.fn(),
   readCreditReleaseCaptureShare: vi.fn(),
   readPrimaryInvoiceFeeAtLink: vi.fn(),
-  findPrimaryInvoiceGapInvoice: vi.fn(),
   readPrimaryInvoiceGapBilling: vi.fn(),
   lateCaptureInvoiceClearedAtCancel: vi.fn(),
   actualGapAnchors: {} as Record<string, (...a: unknown[]) => unknown>,
@@ -39,7 +38,6 @@ vi.mock("@/lib/xero-primary-invoice-gap-anchors", async (importOriginal) => {
   return {
     ...actual,
     readPrimaryInvoiceFeeAtLink: (...a: unknown[]) => mocks.readPrimaryInvoiceFeeAtLink(...a),
-    findPrimaryInvoiceGapInvoice: (...a: unknown[]) => mocks.findPrimaryInvoiceGapInvoice(...a),
     readPrimaryInvoiceGapBilling: (...a: unknown[]) => mocks.readPrimaryInvoiceGapBilling(...a),
   };
 });
@@ -178,7 +176,6 @@ beforeEach(() => {
   mocks.readCreditReleaseCaptureShare.mockResolvedValue({ ownCents: 0, held: false });
   mocks.lateCaptureInvoiceClearedAtCancel.mockReset().mockResolvedValue(false);
   mocks.readPrimaryInvoiceFeeAtLink.mockImplementation((...a: unknown[]) => mocks.actualGapAnchors.readPrimaryInvoiceFeeAtLink!(...a));
-  mocks.findPrimaryInvoiceGapInvoice.mockImplementation((...a: unknown[]) => mocks.actualGapAnchors.findPrimaryInvoiceGapInvoice!(...a));
   mocks.readPrimaryInvoiceGapBilling.mockImplementation((...a: unknown[]) => mocks.actualGapAnchors.readPrimaryInvoiceGapBilling!(...a));
   mocks.enqueueAdditionalCaptureReceiptOperation.mockResolvedValue({ outcome: "queued", queueOperationId: "op_receipt" });
   mocks.enqueueXeroKeptLateCaptureInvoiceOperation.mockResolvedValue({
@@ -502,7 +499,7 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
       });
     });
 
-    describe("MUTATION review N2 (`INV-SSOT`): the gap invoice bills the change by the recorder's own reading (`findPrimaryInvoiceGapInvoice` and its anchors)", () => {
+    describe("MUTATION review N2 (`INV-SSOT`): the gap invoice bills the change by the recorder's own reading (`readPrimaryInvoiceGapBilling` and its anchors)", () => {
       const figures = { atLink: {}, operationId: "op_primary" };
       const gap = (over: { anchorIds?: string[]; status?: string | null; linkActive?: boolean | null }) => ({
         anchorIds: over.anchorIds ?? ["mod_change"],
@@ -987,13 +984,12 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
         link: linkActive === null ? null : { id: "link_gap", xeroObjectId: "inv_gap", active: linkActive },
       });
       const billing = (found: ReturnType<typeof gapOn>) =>
-        mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ racingKnown: true, racingIds: found.anchorIds, gap: found });
+        mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ racingKnown: true, racingIds: found.anchorIds, anchorIds: found.anchorIds, gap: found });
       beforeEach(() => {
         mocks.readPrimaryInvoiceFeeAtLink.mockResolvedValue({ atLink: {}, operationId: "op_primary" });
       });
 
       it("own invoices withdrawn, a second racing anchor of a live gap invoice: its receipt, never a kept invoice beside the gap", async () => {
-        mocks.findPrimaryInvoiceGapInvoice.mockResolvedValue(gapOn(["mod_first", "mod_change"], "SUCCEEDED", true));
         billing(gapOn(["mod_first", "mod_change"], "SUCCEEDED", true));
         mocks.operationFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{ status: "CANCELLED", requestPayload: {} }]);
         await expect(plan()).resolves.toEqual({ kind: "receipt-queued", queueOperationId: "op_receipt" });
@@ -1001,7 +997,6 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
       });
 
       it("own invoices withdrawn, the gap invoice voided in Xero: billed nowhere, so the kept invoice - never a receipt the worker would refuse", async () => {
-        mocks.findPrimaryInvoiceGapInvoice.mockResolvedValue(gapOn(["mod_change"], "SUCCEEDED", false));
         billing(gapOn(["mod_change"], "SUCCEEDED", false));
         mocks.operationFindMany
           .mockResolvedValueOnce([])
@@ -1015,7 +1010,6 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
         mocks.modificationFindUnique.mockResolvedValue({
           newData: { primaryInvoiceSettlement: { settledAgainstPrimaryInvoice: true } },
         });
-        mocks.findPrimaryInvoiceGapInvoice.mockResolvedValue(gapOn(["mod_change"], "SUCCEEDED", false));
         billing(gapOn(["mod_change"], "SUCCEEDED", false));
         mocks.operationFindMany
           .mockResolvedValueOnce([])
@@ -1032,7 +1026,7 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
         mocks.modificationFindUnique.mockResolvedValue({
           newData: { primaryInvoiceSettlement: { settledAgainstPrimaryInvoice: true } },
         });
-        mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ racingKnown: true, racingIds: [], gap: null });
+        mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ racingKnown: true, racingIds: [], anchorIds: [], gap: null });
         mocks.operationFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{ status: "CANCELLED", requestPayload: {} }]);
         await expect(plan()).resolves.toEqual({ kind: "receipt-queued", queueOperationId: "op_receipt" });
         expect(mocks.enqueueXeroKeptLateCaptureInvoiceOperation).not.toHaveBeenCalled();

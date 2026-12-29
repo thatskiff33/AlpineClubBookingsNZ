@@ -120,7 +120,6 @@
     "xero:stuck-queued-report": "tsx --conditions=react-server scripts/xero-stuck-queued-request-report.ts",
     "xero:shared-note-owner-report": "tsx --conditions=react-server scripts/xero-shared-note-owner-report.ts",
     "xero:deleted-payment-link-backfill": "tsx --conditions=react-server scripts/xero-deleted-payment-link-backfill.ts",
-    "xero:applied-credit-account-note-link-repair": "tsx --conditions=react-server scripts/xero-applied-credit-account-note-link-repair.ts",
     "calendar:diagnose-access": "tsx --conditions=react-server scripts/diagnose-calendar-access.ts",
     "finance:backfill-monthly-facts": "tsx --conditions=react-server scripts/backfill-finance-monthly-facts.ts",
     "payments:backfill-orphaned-credits": "tsx --conditions=react-server scripts/backfill-orphaned-applied-credits.ts",
@@ -132,7 +131,6 @@
     "payments:audit-ib-hold-clearing": "tsx --conditions=react-server scripts/audit-ib-hold-clearing.ts",
     "payments:audit-booking-ledger": "tsx --conditions=react-server scripts/audit-booking-ledger-residual.ts",
     "payments:audit-ib-settled-cash": "tsx --conditions=react-server scripts/audit-ib-settled-cash.ts",
-    "payments:audit-organiser-child-refunds": "tsx --conditions=react-server scripts/audit-organiser-child-refunds.ts",
     "payments:audit-refunded-total": "tsx --conditions=react-server scripts/audit-refunded-total-shortfall.ts",
     "payments:audit-restore-disposition": "tsx --conditions=react-server scripts/measure-restore-disposition.ts"
   },

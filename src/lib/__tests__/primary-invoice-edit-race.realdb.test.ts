@@ -27,19 +27,35 @@
  *  3. An edit arriving while the link's save holds the Payment row: it queues
  *     on the row, finds the link and is refused (409, try again) with nothing
  *     applied; its retry reads the link and adjusts the invoice like any edit.
+ *  4. Sekreton ALP-1257: the gap's invoice was refused by Xero and the create
+ *     is driven again. While it may still be retried it is the only one. Once
+ *     an officer has marked it, or its retry, the treasurer is told; once it is
+ *     withdrawn, the gap is queued afresh. Never two invoices for one gap.
+ *     While the treasurer's task is open the app sends the invoice as soon as
+ *     it can and closes the task; once a person resolved it, it sends nothing
+ *     (owner decision, 29 Dec 2026), whichever of the two commits first.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL the shard provisions (#1881); it cleans its own
  * uniquely-namespaced `race-3980-` fixtures.
  */
+import { NextRequest } from "next/server";
 import { type Prisma, Role, type PrismaClient } from "@prisma/client";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
+import { raceSession } from "./support/race-session-double";
 import { releaseOnDisconnect } from "./support/release-on-disconnect";
+import { fakeXero, officerRetry, runOutboxRow, xeroRefusal, type SentDocument } from "./support/xero-queued-request-fixtures";
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { PRIMARY_INVOICE_FEE_AT_LINK_KEY } from "@/lib/xero-primary-invoice-fee-at-link";
+import { CREATE_SENDING_KEY } from "@/lib/xero-supplementary-invoice-attempts";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
+
+// The harness's one `@/lib/auth` double: the mark routes read the officer's session from it.
+vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -312,7 +328,7 @@ async function supplementaryInvoices() {
 async function reviewTasks() {
   return prisma.xeroSyncOperation.findMany({
     where: { localModel: "Booking", localId: BOOKING_ID, entityType: "REVIEW" },
-    select: { status: true, replayable: true, lastErrorCode: true, lastErrorMessage: true, requestPayload: true },
+    select: { id: true, status: true, replayable: true, manuallyResolvedAt: true, manuallyResolvedById: true, manuallyResolvedReason: true, lastErrorCode: true, lastErrorMessage: true, requestPayload: true },
   });
 }
 
@@ -622,6 +638,518 @@ async function reviewTasks() {
       requestPayload: expect.objectContaining({ priceDiffCents: GUEST_CENTS }),
     });
   }, 60_000);
+
+  describe("the gap's invoice is not going out, and the create is driven again (ALP-1257)", () => {
+    const sent: SentDocument[] = [];
+    const refuse = new Map<string, () => Error>();
+    let undoFakeXero: () => void;
+
+    beforeEach(async () => {
+      sent.length = 0;
+      refuse.clear();
+      undoFakeXero = await fakeXero("race-3980-", sent, refuse);
+      raceSession.current = { user: { id: OFFICER_ID, role: "ADMIN", accessRoles: [{ role: "ADMIN" }], canLogin: true } };
+    });
+
+    afterEach(() => {
+      raceSession.current = null;
+      undoFakeXero();
+    });
+
+    const REFUSED = () => xeroRefusal("Xero refused the invoice");
+    /** What each supplementary invoice Xero took bills. */
+    const billedCents = () => sent.map((document) => document.cents);
+
+    /** Every attempt at the change's invoice, an officer's Retry included. */
+    const attempts = async () =>
+      prisma.xeroSyncOperation.findMany({
+        where: { localModel: "BookingModification", localId: { in: await modificationIds() }, entityType: "INVOICE", operationType: "CREATE" },
+      });
+
+    /** The racing edit's $100.00 gap, queued by the create and refused by Xero. */
+    async function refusedGap() {
+      await raceTheCreate(() => edit(ADD_GUEST));
+      await drainXeroWork();
+      const [queued] = await attempts();
+      expect(queued).toMatchObject({ status: "PENDING", requestPayload: expect.objectContaining({ primaryInvoiceGap: true, priceDiffCents: GUEST_CENTS }) });
+      refuse.set("createInvoices", REFUSED);
+      // The row is anchored on the change, so that is the name this suite's queued row goes by.
+      expect(await runOutboxRow(prisma, queued.id, queued.localId!)).toMatchObject({ processed: 1, failed: 1 });
+      expect(await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: queued.id } })).toMatchObject({ status: "FAILED", replayable: true, manuallyResolvedAt: null });
+      expect(sent).toEqual([]);
+      return queued.id;
+    }
+
+    /** The create's own retry: its "invoice already exists" exit, which checks the gap again. */
+    const driveAgain = () => expect(invoices.createXeroInvoiceForBooking(BOOKING_ID)).resolves.toBe(INVOICE_ID);
+
+    const mark = {
+      "Mark non-replayable": async (id: string) => (await import("@/app/api/admin/xero/operations/[id]/mark-non-replayable/route")).POST(asked(), { params: Promise.resolve({ id }) }),
+      Resolve: async (id: string, answer?: object) => (await import("@/app/api/admin/xero/operations/[id]/resolve/route")).POST(asked(answer), { params: Promise.resolve({ id }) }),
+    };
+    const asked = (answer?: object) => new NextRequest("http://localhost/api/admin/xero/operations/mark", { method: "POST", body: JSON.stringify({ reason: "Raising it by hand", ...answer }) });
+    const buttons = Object.keys(mark) as Array<keyof typeof mark>;
+
+    async function theTreasurerIsToldOnce() {
+      const tasks = await reviewTasks();
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0]).toMatchObject({
+        status: "FAILED",
+        replayable: false,
+        lastErrorCode: "PRIMARY_INVOICE_UNDERBILLED",
+        requestPayload: expect.objectContaining({ kind: "UNDERBILLED", gapCents: GUEST_CENTS, xeroInvoiceId: INVOICE_ID }),
+      });
+      expect(tasks[0].lastErrorMessage).toContain("$100.00");
+    }
+
+    it.each(buttons)("MUTATION: %s of the refused gap invoice: the treasurer is told of the $100.00, once, and nothing is queued beside it", async (button) => {
+      const gapRow = await refusedGap();
+      expect((await mark[button](gapRow)).status).toBe(200);
+
+      await driveAgain();
+      await theTreasurerIsToldOnce();
+      await driveAgain();
+      await theTreasurerIsToldOnce();
+      expect(await attempts()).toHaveLength(1);
+      expect(billedCents()).toEqual([]);
+    }, 60_000);
+
+    it.each(buttons)("MUTATION: %s of its refused Retry, a row of its own: the treasurer is told", async (button) => {
+      const gapRow = await refusedGap();
+      refuse.set("createInvoices", REFUSED);
+      expect(await officerRetry(gapRow, OFFICER_ID)).toMatchObject({ succeeded: 0 });
+      const retry = (await attempts()).find((row) => row.id !== gapRow)!;
+      expect(retry).toMatchObject({ status: "FAILED", queueType: null });
+      expect((await mark[button](retry.id)).status).toBe(200);
+
+      await driveAgain();
+      await theTreasurerIsToldOnce();
+      expect(await attempts()).toHaveLength(2);
+      expect(billedCents()).toEqual([]);
+    }, 60_000);
+
+    it("MUTATION: refused and still open to a Retry: nothing goes beside it, no task is raised, and its Retry bills the $100.00 once", async () => {
+      const gapRow = await refusedGap();
+
+      await driveAgain();
+      expect(await attempts()).toHaveLength(1);
+      expect(await reviewTasks()).toHaveLength(0);
+
+      expect(await officerRetry(gapRow, OFFICER_ID)).toMatchObject({ succeeded: 1 });
+      expect(billedCents()).toEqual([GUEST_CENTS]);
+      await driveAgain();
+      expect(await attempts()).toHaveLength(2);
+      expect(await reviewTasks()).toHaveLength(0);
+      expect(billedCents()).toEqual([GUEST_CENTS]);
+    }, 60_000);
+
+    it("MUTATION: the enqueue itself, asked by a run that saw no invoice, queues none beside a refused one", async () => {
+      const gapRow = await refusedGap();
+      const [{ localId }] = await attempts();
+      const { enqueueXeroSupplementaryInvoiceOperation } = await import("@/lib/xero-supplementary-invoice-enqueue");
+      const ask = { bookingId: BOOKING_ID, bookingModificationId: localId!, priceDiffCents: GUEST_CENTS, changeFeeCents: 0 };
+      const answer = await enqueueXeroSupplementaryInvoiceOperation(ask, { recordPayment: false, primaryInvoiceGap: { coveredCaptures: [], billedChangeIds: [localId!], shortfallOfInvoiceId: INVOICE_ID } });
+      expect(answer).toMatchObject({ outcome: "short-in-flight", queueOperationId: null });
+      expect((await attempts()).map((row) => row.id)).toEqual([gapRow]);
+    }, 60_000);
+
+    it("MUTATION: withdrawn before it was sent: the $100.00 is queued again, and billed once", async () => {
+      await raceTheCreate(() => edit(ADD_GUEST));
+      await drainXeroWork();
+      const [withdrawn] = await attempts();
+      await prisma.xeroSyncOperation.update({ where: { id: withdrawn.id }, data: { status: "CANCELLED", completedAt: new Date() } });
+
+      await driveAgain();
+      const [fresh, ...others] = (await attempts()).filter((row) => row.id !== withdrawn.id);
+      expect(others).toEqual([]);
+      expect(fresh).toMatchObject({ status: "PENDING", localId: withdrawn.localId, requestPayload: expect.objectContaining({ primaryInvoiceGap: true, priceDiffCents: GUEST_CENTS, changeFeeCents: 0 }) });
+      expect(await reviewTasks()).toHaveLength(0);
+
+      expect(await runOutboxRow(prisma, fresh.id, fresh.localId!)).toMatchObject({ processed: 1, failed: 0 });
+      await driveAgain();
+      expect(await attempts()).toHaveLength(2);
+      expect(billedCents()).toEqual([GUEST_CENTS]);
+    }, 60_000);
+
+    it.each([
+      ["skipped", { status: "SKIPPED" }],
+      ["finished with no invoice in Xero", { status: "SUCCEEDED", xeroObjectId: null }],
+    ] as const)("MUTATION: %s: it billed nothing, so the $100.00 is queued again", async (_case, over) => {
+      await raceTheCreate(() => edit(ADD_GUEST));
+      await drainXeroWork();
+      const [ended] = await attempts();
+      await prisma.xeroSyncOperation.update({ where: { id: ended.id }, data: { ...over, completedAt: new Date() } });
+
+      await driveAgain();
+      const [fresh, ...others] = (await attempts()).filter((row) => row.id !== ended.id);
+      expect(others).toEqual([]);
+      expect(fresh).toMatchObject({ status: "PENDING", requestPayload: expect.objectContaining({ primaryInvoiceGap: true, priceDiffCents: GUEST_CENTS }) });
+      expect(await reviewTasks()).toHaveLength(0);
+    }, 60_000);
+
+    const withdraw = (id: string) => prisma.xeroSyncOperation.update({ where: { id }, data: { status: "CANCELLED", completedAt: new Date() } });
+    /** What the scheduled outbox run asks before it sends anything. */
+    const scheduledRun = async () => (await import("@/lib/xero-primary-invoice-shortfall-sweep")).queueShortfallInvoicesNowPossible();
+
+    /** An ordinary $30.00 invoice waits on the racing edit in place of the gap's own, so the treasurer is told of the gap. */
+    async function toldWhileAnotherWaits() {
+      await raceTheCreate(() => edit(ADD_GUEST));
+      await drainXeroWork();
+      const [gapRow] = await attempts();
+      await withdraw(gapRow.id);
+      const { enqueueXeroSupplementaryInvoiceOperation } = await import("@/lib/xero-supplementary-invoice-enqueue");
+      const ordinary = await enqueueXeroSupplementaryInvoiceOperation({ bookingId: BOOKING_ID, bookingModificationId: gapRow.localId!, priceDiffCents: 3_000, changeFeeCents: 0 }, { recordPayment: false });
+      expect(ordinary).toMatchObject({ outcome: "covers-total" });
+      await driveAgain();
+      await theTreasurerIsToldOnce();
+      const [task] = await reviewTasks();
+      return { task: task.id, ordinary: ordinary.queueOperationId!, changeId: gapRow.localId! };
+    }
+
+    describe("the treasurer's task is still open (owner decision, 29 Dec 2026)", () => {
+      /** The gap's own invoices that may still bill it. */
+      const standing = async () => (await attempts()).filter((row) => row.status !== "CANCELLED" && (row.requestPayload as Prisma.JsonObject).primaryInvoiceGap === true);
+
+      async function theAppClosedTheTask(task: string, invoiceOperation: string) {
+        const tasks = await reviewTasks();
+        expect(tasks).toMatchObject([{ id: task, status: "FAILED", manuallyResolvedAt: expect.any(Date), manuallyResolvedById: null }]);
+        expect(tasks[0].manuallyResolvedReason).toMatch(/^The app sends this invoice itself/);
+        expect(tasks[0].lastErrorMessage).toContain(`the app sends the invoice for that shortfall itself, as Xero operation ${invoiceOperation}. Do not bill it by hand.`);
+      }
+      const theTaskIsOpen = async (task: string) => expect(await reviewTasks()).toMatchObject([{ id: task, status: "FAILED", manuallyResolvedAt: null }]);
+
+      /** Told, the other invoice withdrawn, and the app's own queued: the task is closed for it. */
+      async function theAppSendsIt() {
+        const { task, ordinary } = await toldWhileAnotherWaits();
+        await withdraw(ordinary);
+        await scheduledRun();
+        const [own, ...others] = await standing();
+        expect(others).toEqual([]);
+        expect(own).toMatchObject({ status: "PENDING", requestPayload: expect.objectContaining({ priceDiffCents: GUEST_CENTS, changeFeeCents: 0 }) });
+        await theAppClosedTheTask(task, own.id);
+        return { task, own };
+      }
+
+      /** Runs `beside` while the app's transaction has closed the task and not committed; `beside` starts what must wait for it. */
+      async function whileTheAppIsClosing<T>(check: () => Promise<unknown>, beside: () => Promise<T>) {
+        const tasksModule = await import("@/lib/xero-primary-invoice-review-task");
+        const close = tasksModule.closeShortfallTasksForInvoice;
+        const closed = deferred();
+        const release = deferred();
+        let pid = 0;
+        const spy = vi.spyOn(tasksModule, "closeShortfallTasksForInvoice").mockImplementationOnce(async (store, ...rest) => {
+          const answer = await close(store, ...rest);
+          [{ pid }] = await (store as unknown as PrismaClient).$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+          closed.resolve();
+          await release.promise;
+          return answer;
+        });
+        try {
+          const first = check();
+          await closed.promise;
+          const second = beside();
+          let waiting = 0;
+          try {
+            waiting = await untilQueuedBehind(pid);
+          } finally {
+            release.resolve();
+          }
+          const answer = await second;
+          await first;
+          expect(waiting).toBe(1);
+          return answer;
+        } finally {
+          spy.mockRestore();
+        }
+      }
+
+      it.each([
+        ["the first invoice's create, driven again,", () => driveAgain()],
+        ["the scheduled run", () => scheduledRun()],
+      ] as const)("MUTATION: the obstacle clears: %s queues the $100.00 once, closes the task, and it is billed once", async (_who, asksAgain) => {
+        const { task, ordinary } = await toldWhileAnotherWaits();
+        await withdraw(ordinary);
+
+        await asksAgain();
+        const [own, ...others] = await standing();
+        expect(others).toEqual([]);
+        expect(own).toMatchObject({ status: "PENDING", requestPayload: expect.objectContaining({ priceDiffCents: GUEST_CENTS, changeFeeCents: 0 }) });
+        await theAppClosedTheTask(task, own.id);
+
+        expect(await runOutboxRow(prisma, own.id, own.localId!)).toMatchObject({ processed: 1, failed: 0 });
+        await scheduledRun();
+        await driveAgain();
+        expect(billedCents()).toEqual([GUEST_CENTS]);
+        expect(await standing()).toHaveLength(1);
+        await theAppClosedTheTask(task, own.id);
+      }, 60_000);
+
+      it("the other invoice is still waiting: nothing is queued beside it and the task stays open", async () => {
+        const { task } = await toldWhileAnotherWaits();
+        await scheduledRun();
+        expect(await standing()).toEqual([]);
+        await theTaskIsOpen(task);
+        expect((await reviewTasks())[0].lastErrorMessage).toContain("choose Resolve (fixed in Xero) FIRST and bill it after that");
+      }, 60_000);
+
+      it("MUTATION: another invoice billed $30.00 of it: the app cannot tell what is left, sends nothing, and the task stays open", async () => {
+        const { task, ordinary, changeId } = await toldWhileAnotherWaits();
+        expect(await runOutboxRow(prisma, ordinary, changeId)).toMatchObject({ processed: 1, failed: 0 });
+        await scheduledRun();
+        await driveAgain();
+        expect(await standing()).toEqual([]);
+        expect(billedCents()).toEqual([3_000]);
+        await theTaskIsOpen(task);
+      }, 60_000);
+
+      it.each(buttons)("%s of the other invoice, refused: that part is the officer's to bill, so nothing is queued and the task stays open", async (button) => {
+        const { task, ordinary, changeId } = await toldWhileAnotherWaits();
+        refuse.set("createInvoices", REFUSED);
+        expect(await runOutboxRow(prisma, ordinary, changeId)).toMatchObject({ processed: 1, failed: 1 });
+        expect((await mark[button](ordinary)).status).toBe(200);
+        await scheduledRun();
+        await driveAgain();
+        expect(await standing()).toEqual([]);
+        await theTaskIsOpen(task);
+      }, 60_000);
+
+      it("MUTATION: a person's Resolve commits while the check is queuing: the check waits, loses and queues nothing", async () => {
+        const { task, ordinary } = await toldWhileAnotherWaits();
+        await withdraw(ordinary);
+        const { claimResolvedInXeroMark } = await import("@/lib/xero-operation-resolve-guards");
+        const marked = deferred();
+        const release = deferred();
+        let pid = 0;
+        // The officer's own write, held uncommitted.
+        const resolve = prisma.$transaction(async (tx) => {
+          expect(await claimResolvedInXeroMark({ id: task, resolvedAt: new Date(), reason: "Billed by hand", resolvedById: OFFICER_ID }, tx)).toBe(true);
+          [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+          marked.resolve();
+          await release.promise;
+        }, { timeout: 20_000 });
+        await marked.promise;
+        const check = driveAgain();
+        let waiting = 0;
+        try {
+          waiting = await untilQueuedBehind(pid);
+        } finally {
+          release.resolve();
+        }
+        await resolve;
+        await check;
+        expect(waiting).toBe(1);
+
+        await scheduledRun();
+        expect((await attempts()).map((row) => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
+        expect(await reviewTasks()).toMatchObject([{ id: task, manuallyResolvedById: OFFICER_ID, manuallyResolvedReason: "Billed by hand" }]);
+      }, 60_000);
+
+      it("MUTATION: the check commits while a person's Resolve waits: one invoice, and the officer is refused and told not to bill it", async () => {
+        const { task, ordinary } = await toldWhileAnotherWaits();
+        await withdraw(ordinary);
+        const answer = await whileTheAppIsClosing(driveAgain, () => mark.Resolve(task));
+        const [own, ...others] = await standing();
+        expect(others).toEqual([]);
+        expect(answer.status).toBe(409);
+        expect((await answer.json()).error).toBe(`This was not marked resolved. The app sends this invoice itself, as Xero operation ${own.id}. Do not bill it by hand.`);
+        await theAppClosedTheTask(task, own.id);
+        // Pressed again from a page not reloaded since: the same answer.
+        expect((await mark.Resolve(task)).status).toBe(409);
+      }, 60_000);
+
+      it("MUTATION: two checks at once queue one invoice between them", async () => {
+        const { task, ordinary } = await toldWhileAnotherWaits();
+        await withdraw(ordinary);
+        await whileTheAppIsClosing(driveAgain, scheduledRun);
+        const [own, ...others] = await standing();
+        expect(others).toEqual([]);
+        await theAppClosedTheTask(task, own.id);
+      }, 60_000);
+
+      it("MUTATION: a check refused because of the other invoice raises no task once a second check has queued the gap's own", async () => {
+        const { task, ordinary } = await toldWhileAnotherWaits();
+        const enqueueModule = await import("@/lib/xero-supplementary-invoice-enqueue");
+        const lock = enqueueModule.lockSupplementaryInvoiceAnchors;
+        const spy = vi.spyOn(enqueueModule, "lockSupplementaryInvoiceAnchors").mockImplementationOnce(async (...args) => {
+          await withdraw(ordinary);
+          await scheduledRun();
+          return lock(...args);
+        });
+        try {
+          await driveAgain();
+          expect(spy).toHaveBeenCalledOnce();
+        } finally {
+          spy.mockRestore();
+        }
+        const [own, ...others] = await standing();
+        expect(others).toEqual([]);
+        await theAppClosedTheTask(task, own.id);
+      }, 60_000);
+
+      it("MUTATION: the app's invoice is refused by Xero: it waits for its Retry, the task stays closed, and the Retry bills it once", async () => {
+        const { task, own } = await theAppSendsIt();
+        refuse.set("createInvoices", REFUSED);
+        expect(await runOutboxRow(prisma, own.id, own.localId!)).toMatchObject({ processed: 1, failed: 1 });
+        await scheduledRun();
+        expect(await standing()).toHaveLength(1);
+        await theAppClosedTheTask(task, own.id);
+
+        expect(await officerRetry(own.id, OFFICER_ID)).toMatchObject({ succeeded: 1 });
+        await scheduledRun();
+        expect(billedCents()).toEqual([GUEST_CENTS]);
+        await theAppClosedTheTask(task, own.id);
+      }, 60_000);
+
+      it.each(buttons)("MUTATION: the app's invoice is refused and an officer presses %s on it: the task opens again and nothing more is queued", async (button) => {
+        const { task, own } = await theAppSendsIt();
+        refuse.set("createInvoices", REFUSED);
+        await runOutboxRow(prisma, own.id, own.localId!);
+        expect((await mark[button](own.id)).status).toBe(200);
+
+        await scheduledRun();
+        await theTreasurerIsToldOnce();
+        await theTaskIsOpen(task);
+        await scheduledRun();
+        expect(await standing()).toHaveLength(1);
+        expect(billedCents()).toEqual([]);
+
+        // Theirs now: resolved by a person, it is never opened or sent for again.
+        expect((await mark.Resolve(task)).status).toBe(200);
+        await scheduledRun();
+        expect(await reviewTasks()).toMatchObject([{ id: task, manuallyResolvedById: OFFICER_ID }]);
+        expect(await standing()).toHaveLength(1);
+      }, 60_000);
+
+      it("MUTATION: the app's invoice and its Retry are both refused and the Retry's own row is marked: the task opens again", async () => {
+        const { task, own } = await theAppSendsIt();
+        refuse.set("createInvoices", REFUSED);
+        await runOutboxRow(prisma, own.id, own.localId!);
+        refuse.set("createInvoices", REFUSED);
+        expect(await officerRetry(own.id, OFFICER_ID)).toMatchObject({ succeeded: 0 });
+        const retry = (await attempts()).find((row) => row.status === "FAILED" && row.id !== own.id)!;
+        expect((await mark.Resolve(retry.id)).status).toBe(200);
+        await scheduledRun();
+        await theTaskIsOpen(task);
+        expect(billedCents()).toEqual([]);
+      }, 60_000);
+
+      it("MUTATION: the app's invoice is withdrawn before it is sent: the next run queues it afresh and the task names the new one", async () => {
+        const { task, own } = await theAppSendsIt();
+        await withdraw(own.id);
+        await scheduledRun();
+        const [fresh, ...others] = await standing();
+        expect(others).toEqual([]);
+        expect(fresh.id).not.toBe(own.id);
+        await theAppClosedTheTask(task, fresh.id);
+      }, 60_000);
+
+      /** The invoice `id` goes to Xero and is never answered, so it is held for an officer (ALP-1198). */
+      async function xeroNeverAnswers(id: string, changeId: string) {
+        const { XeroRequestTimedOutError, XERO_REQUEST_TIME_LIMIT_MS } = await import("@/lib/xero-request-time-limit");
+        refuse.set("createInvoices", () => new XeroRequestTimedOutError(XERO_REQUEST_TIME_LIMIT_MS, true));
+        expect(await runOutboxRow(prisma, id, changeId)).toMatchObject({ processed: 1, failed: 1 });
+        // Held, and not only refused: it carries the time it was sent, and no answer.
+        expect(await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id } })).toMatchObject({
+          status: "FAILED",
+          lastErrorCode: XERO_WRITE_UNANSWERED_ERROR_CODE,
+          manuallyResolvedAt: null,
+          requestPayload: expect.objectContaining({ [CREATE_SENDING_KEY]: expect.objectContaining({ firstSentAt: expect.any(String) }) }),
+        });
+        expect(sent).toEqual([]);
+      }
+
+      it("MUTATION ALP-1198: Xero never answered for the other invoice: it may be there, so nothing goes to Xero and the task stays open", async () => {
+        const { task, ordinary, changeId } = await toldWhileAnotherWaits();
+        await xeroNeverAnswers(ordinary, changeId);
+        await scheduledRun();
+        await driveAgain();
+        expect(await standing()).toEqual([]);
+        await theTaskIsOpen(task);
+
+        // The queue's own run after it finds nothing of this change to send.
+        const waiting = await prisma.xeroSyncOperation.findMany({ where: { localModel: "BookingModification", localId: changeId, status: { in: ["PENDING", "RUNNING"] } } });
+        expect(waiting).toEqual([]);
+        expect(billedCents()).toEqual([]);
+
+        // An officer says it was billed another way: that part is theirs, so still nothing goes.
+        const answered = await mark.Resolve(ordinary, { billedAnotherWay: true });
+        expect(answered.status).toBe(200);
+        await scheduledRun();
+        await driveAgain();
+        expect(await standing()).toEqual([]);
+        await theTaskIsOpen(task);
+        expect(billedCents()).toEqual([]);
+      }, 60_000);
+
+      it("MUTATION ALP-1198: Xero never answered for the app's own invoice: nothing more is sent, held or once an officer gives its number, and the task stays closed", async () => {
+        const { task, own } = await theAppSendsIt();
+        await xeroNeverAnswers(own.id, own.localId!);
+        await scheduledRun();
+        await driveAgain();
+        expect(await standing()).toHaveLength(1);
+        await theAppClosedTheTask(task, own.id);
+
+        // What the officer's Resolve writes once it has checked the number with Xero (`xero-resolve-extra-invoice.ts`).
+        await prisma.xeroSyncOperation.update({
+          where: { id: own.id },
+          data: { manuallyResolvedAt: new Date(), manuallyResolvedById: OFFICER_ID, manuallyResolvedReason: "It is there", xeroObjectType: "INVOICE", xeroObjectId: "race-3980-found" },
+        });
+        await xeroSync.upsertXeroObjectLink({ localModel: "BookingModification", localId: own.localId!, xeroObjectType: "INVOICE", xeroObjectId: "race-3980-found", role: "SUPPLEMENTARY_INVOICE" });
+        await scheduledRun();
+        await driveAgain();
+        expect(await standing()).toHaveLength(1);
+        await theAppClosedTheTask(task, own.id);
+        expect(billedCents()).toEqual([]);
+      }, 60_000);
+
+      it("MUTATION: the booking is cancelled: nothing new is billed on it and the task stays open", async () => {
+        const { task, ordinary } = await toldWhileAnotherWaits();
+        await withdraw(ordinary);
+        await prisma.booking.update({ where: { id: BOOKING_ID }, data: { status: "CANCELLED" } });
+        await driveAgain();
+        await scheduledRun();
+        expect(await standing()).toEqual([]);
+        await theTaskIsOpen(task);
+      }, 60_000);
+    });
+
+    describe("the treasurer was told of the $100.00, billed it by hand and resolved the task", () => {
+      async function billedByHand() {
+        const { task, ordinary } = await toldWhileAnotherWaits();
+        expect((await mark.Resolve(task)).status).toBe(200);
+        await withdraw(ordinary);
+        return task;
+      }
+
+      it("MUTATION: the first invoice driven again queues nothing: $200.00 is never asked for", async () => {
+        const task = await billedByHand();
+        await driveAgain();
+        await scheduledRun();
+        await driveAgain();
+        expect((await attempts()).map((row) => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
+        expect(await reviewTasks()).toMatchObject([{ id: task, manuallyResolvedAt: expect.any(Date), manuallyResolvedById: OFFICER_ID }]);
+        expect(billedCents()).toEqual([]);
+      }, 60_000);
+
+      it("MUTATION: a second check that measures $50.00 more finds that same task, raises no second and queues nothing", async () => {
+        const task = await billedByHand();
+        const { readPrimaryInvoiceFeeAtLink } = await import("@/lib/xero-primary-invoice-gap-anchors");
+        const { atLink, operationId } = (await readPrimaryInvoiceFeeAtLink(BOOKING_ID, INVOICE_ID))!;
+        const { requestPayload } = await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: operationId } });
+        const larger = { ...atLink, worth: { ...atLink.worth!, atLinkCents: atLink.worth!.atLinkCents + 5_000 } };
+        await prisma.xeroSyncOperation.update({
+          where: { id: operationId },
+          data: { requestPayload: { ...(requestPayload as Prisma.JsonObject), [PRIMARY_INVOICE_FEE_AT_LINK_KEY]: larger as unknown as Prisma.JsonObject } },
+        });
+
+        await driveAgain();
+        await driveAgain();
+        expect(await reviewTasks()).toMatchObject([{ id: task, manuallyResolvedAt: expect.any(Date), requestPayload: { gapCents: GUEST_CENTS } }]);
+        expect((await attempts()).map((row) => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
+        expect(billedCents()).toEqual([]);
+      }, 60_000);
+    });
+  });
 
   it("ALP-1198: the save of an invoice an officer named waits for a cancel that read no invoice, and then records the booking as cancelled", async () => {
     const operation = await xeroSync.startXeroSyncOperation({

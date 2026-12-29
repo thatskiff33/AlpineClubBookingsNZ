@@ -28,6 +28,7 @@ import { XERO_CRON_JOB_NAMES, XERO_CRON_TASKS, type XeroCronTask } from "@/lib/x
 import { runCreditNoteMirrorSweep } from "@/lib/xero-credit-note-mirror-sweep";
 import { refreshXeroCashCredits } from "@/lib/xero-cash-credits";
 import { processQueuedXeroOutboxOperations } from "@/lib/xero-operation-outbox";
+import { queueShortfallInvoicesNowPossible, type ShortfallSweepResult } from "@/lib/xero-primary-invoice-shortfall-sweep";
 import { processQueuedXeroOperationRetries } from "@/lib/xero-operation-queue";
 import { refreshAllMembershipStatuses } from "@/lib/xero-membership-sync";
 import { isXeroConnected } from "@/lib/xero-token-store";
@@ -62,6 +63,7 @@ export interface XeroCronRunnerDependencies {
   tasks?: Partial<{
     refreshAllMembershipStatuses: typeof refreshAllMembershipStatuses;
     processQueuedXeroOutboxOperations: typeof processQueuedXeroOutboxOperations;
+    queueShortfallInvoicesNowPossible: typeof queueShortfallInvoicesNowPossible;
     processQueuedXeroOperationRetries: typeof processQueuedXeroOperationRetries;
     runXeroInboundReconciliationCycle: typeof runXeroInboundReconciliationCycle;
     backfillHistoricalXeroObjectLinks: typeof backfillHistoricalXeroObjectLinks;
@@ -151,6 +153,25 @@ function withQueueRunWarning<T extends { failed: number; cooldownDeferred?: numb
       : null,
   ].filter((reason): reason is string => reason !== null);
   return reasons.length === 0 ? result : { ...result, warning: reasons.join(" ") };
+}
+
+/**
+ * ALP-1257: a shortfall the treasurer's task still holds is asked for first, so
+ * an invoice that has become possible goes out in this same pass. A check that
+ * fails is warned about and never holds the queue up.
+ */
+async function runOutboxTask(tasks: NonNullable<XeroCronRunnerDependencies["tasks"]>) {
+  let shortfallInvoices: ShortfallSweepResult | null = null;
+  try {
+    shortfallInvoices = await (tasks.queueShortfallInvoicesNowPossible ?? queueShortfallInvoicesNowPossible)();
+  } catch (error) {
+    logger.error({ err: error }, "Could not look for primary invoice shortfalls to bill; the queue still runs (ALP-1257)");
+  }
+  const run = withQueueRunWarning(await (tasks.processQueuedXeroOutboxOperations ?? processQueuedXeroOutboxOperations)());
+  if (shortfallInvoices?.asked === 0) return run;
+  const unasked = !shortfallInvoices || shortfallInvoices.failed > 0;
+  const warning = [run.warning, unasked ? "Some bookings' unbilled shortfalls could not be checked; the next run asks again." : null].filter(Boolean).join(" ");
+  return { ...run, ...(shortfallInvoices ? { shortfallInvoices } : {}), ...(warning ? { warning } : {}) };
 }
 
 function resultSummaryFor(result: unknown) {
@@ -322,10 +343,7 @@ async function runXeroCronTaskListUnderClaim(
           recordCronRun,
           work: async () =>
             connected
-              ? withQueueRunWarning(
-                  await (taskDependencies.processQueuedXeroOutboxOperations ??
-                    processQueuedXeroOutboxOperations)()
-                )
+              ? await runOutboxTask(taskDependencies)
               : { skipped: true, reason: "Xero not connected" },
         });
       } else if (task === "retries") {

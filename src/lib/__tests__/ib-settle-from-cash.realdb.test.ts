@@ -549,7 +549,7 @@ async function cancellationCreditCents(): Promise<number> {
     const { enqueueXeroSupplementaryInvoiceOperation } = await import("@/lib/xero-supplementary-invoice-enqueue");
     const { queueOperationId } = await enqueueXeroSupplementaryInvoiceOperation(
       { bookingId: BOOKING_ID, priceDiffCents: 9_000, changeFeeCents: 0, bookingModificationId: MODIFICATION_ID },
-      { recordPayment: false, primaryInvoiceGap: { coveredCaptures: [], billedChangeIds: [MODIFICATION_ID, LATER_MODIFICATION_ID] } },
+      { recordPayment: false, primaryInvoiceGap: { coveredCaptures: [], billedChangeIds: [MODIFICATION_ID, LATER_MODIFICATION_ID], shortfallOfInvoiceId: "inv-first" } },
     );
     await prisma.xeroSyncOperation.update({ where: { id: queueOperationId! }, data: { status: "SUCCEEDED", xeroObjectId: "race-3979-gap-invoice" } });
     await prisma.xeroObjectLink.create({
