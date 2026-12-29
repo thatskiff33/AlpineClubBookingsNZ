@@ -193,6 +193,7 @@ import {
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 import { BOOKING_ALREADY_PAID_CODE, SWITCHED_TO_INTERNET_BANKING_BODY } from "@/lib/payment-recovery-contract";
+import { OPEN_REVIEW_BLOCKS_PAYMENT_BODY } from "@/lib/open-review-payment-refusal";
 import { UNSUPPORTED_CHARGE_CURRENCY_MEMBER_MESSAGE } from "@/lib/stripe-charge-currency";
 
 const mockedFindUnique = vi.mocked(prisma.paymentLink.findUnique);
@@ -1043,6 +1044,36 @@ describe("reissuePaymentLinkForToken", () => {
       expect.objectContaining({ priceCents: 30000, amountDueCents: 32500 }),
       CLUB_FORMAT_TEST,
     );
+  });
+
+  // ALP-1276 (`INV-MOD-013`): every pay door refuses it, so no link is sent.
+  it.each(["PENDING", "REJECTED", null])("refuses while an officer's review is %s: no link, no email, the old link untouched", async (adminReviewStatus) => {
+    mockedFindUnique.mockResolvedValue(
+      baseLink({
+        expiresAt: new Date("2000-01-01T00:00:00.000Z"),
+        booking: baseBooking({ status: BookingStatus.PAYMENT_PENDING, requiresAdminReview: true, adminReviewStatus }),
+      }) as never
+    );
+
+    await expect(reissuePaymentLinkForToken(RAW_TOKEN)).rejects.toMatchObject({
+      status: 409,
+      code: OPEN_REVIEW_BLOCKS_PAYMENT_BODY.code,
+      message: OPEN_REVIEW_BLOCKS_PAYMENT_BODY.error,
+    });
+    expect(vi.mocked(prisma.paymentLink.create)).not.toHaveBeenCalled();
+    expect(mockedUpdateMany).not.toHaveBeenCalled();
+    expect(sendBookingRequestApprovedEmail).not.toHaveBeenCalled();
+  });
+
+  it("CONTROL: issues a fresh link once an officer has approved", async () => {
+    mockedFindUnique.mockResolvedValue(
+      baseLink({
+        expiresAt: new Date("2000-01-01T00:00:00.000Z"),
+        booking: baseBooking({ status: BookingStatus.PAYMENT_PENDING, requiresAdminReview: true, adminReviewStatus: "APPROVED" }),
+      }) as never
+    );
+
+    expect((await reissuePaymentLinkForToken(RAW_TOKEN)).emailed).toBe(true);
   });
 
   it("returns emailed:false when the requester's address is actively suppressed (F25, #1885)", async () => {

@@ -18,5 +18,12 @@ describe("the parked review edit real-database proof stays wired into CI (ALP-12
     expect(suite).toContain("is not recorded over a decline whose cancel is still to commit, and goes back once it has");
     expect(suite).toContain("is recorded when the park commits first and the payment settles behind it");
     expect(suite).toContain("is refused at every saved-card door, and no card is charged");
+    // The review's fixes: account credit, the pay page's own confirm, a group
+    // joiner, a child added with no agreed adult, and beds a park would take.
+    expect(suite).toContain("keeps an open card page that already asks for the price less the credit");
+    expect(suite).toContain("is recorded by the member's own page while the booking is parked, and only once");
+    expect(suite).toContain("is not emailed to pay when a paid group leaves it behind, and is asked once an officer approves");
+    expect(suite).toContain("adding a child while the only adult has still to agree");
+    expect(suite).toContain("taking the only adult off a booking that holds no beds");
   });
 });

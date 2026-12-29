@@ -2056,6 +2056,34 @@ describe("payment intent routes", () => {
     expect(mocks.logAudit).not.toHaveBeenCalled();
   });
 
+  // ALP-1276 (`INV-MOD-013`): an edit can park the booking while the card is
+  // being charged. The member's own page records what was taken, as the webhook does.
+  it.each([
+    { adminReviewStatus: "PENDING", status: 200, recorded: 1 },
+    { adminReviewStatus: "REJECTED", status: 400, recorded: 0 },
+  ])("a payment taken on a booking parked with its review $adminReviewStatus answers $status", async ({ adminReviewStatus, status, recorded }) => {
+    mockPrisma.payment.findUnique.mockResolvedValue({
+      id: "payment-1",
+      stripePaymentIntentId: "pi_parked",
+      status: "PROCESSING",
+      booking: { memberId: "member-1", finalPriceCents: 12500, status: "AWAITING_REVIEW", hasNonMembers: false, adminReviewStatus },
+    });
+    mockGetPaymentIntent.mockResolvedValue({ id: "pi_parked", amount: 12500, payment_method: "pm_123", status: "succeeded" });
+
+    const res = await confirmPaymentRoute(
+      new NextRequest("http://localhost/api/bookings/booking-1/confirm-payment", {
+        method: "POST",
+        body: JSON.stringify({ paymentIntentId: "pi_parked" }),
+        headers: { "Content-Type": "application/json" },
+      }),
+      { params: Promise.resolve({ id: "booking-1" }) },
+    );
+
+    expect(res.status).toBe(status);
+    expect(mocks.markBookingPaymentSucceeded).toHaveBeenCalledTimes(recorded);
+    expect(mockGetPaymentIntent).toHaveBeenCalledTimes(recorded);
+  });
+
   it("#4300: refuses to settle with an intent the superseded machinery is refunding, and says so", async () => {
     mockPrisma.payment.findUnique.mockResolvedValue({
       id: "payment-1",

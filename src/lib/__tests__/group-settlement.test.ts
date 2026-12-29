@@ -2096,7 +2096,7 @@ describe("applyGroupSettlementSucceeded", () => {
         },
       },
       data: { organiserSettled: false },
-      select: { id: true, status: true, checkIn: true },
+      select: { id: true, status: true, checkIn: true, requiresAdminReview: true, adminReviewStatus: true },
     });
     // Switched after the settlement is marked paid, in the same transaction,
     // with one payer-switch record each.
