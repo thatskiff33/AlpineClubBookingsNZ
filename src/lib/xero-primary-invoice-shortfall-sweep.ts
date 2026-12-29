@@ -13,15 +13,29 @@
  * create runs (`recheckPrimaryInvoiceWorthGap`), which claims the task in the
  * transaction that queues the invoice and leaves it open where the app still
  * cannot send. No Xero call is made here and no key is taken.
+ *
+ * A BOUNDED TURN. The outbox waits for this, so a run asks about at most
+ * {@link SHORTFALLS_ASKED_PER_RUN} tasks, the ones left longest first, and puts
+ * each at the back of the line BEFORE it asks. One that fails every time, or
+ * cannot be sent yet, does not keep a newer one from its turn.
  */
+import { Prisma } from "@prisma/client";
+import { z } from "zod";
+
 import { recheckPrimaryInvoiceWorthGap } from "@/lib/xero-primary-invoice-fee-gap";
-import { invoiceOperationSentForTask, MEASURED_ON_WORTH_NOW, PRIMARY_INVOICE_REVIEW_ENTITY_TYPE, PRIMARY_INVOICE_REVIEW_OPERATION_TYPE, resolvedByAPerson, SHORTFALL_BILLABLE_BOOKING } from "@/lib/xero-primary-invoice-review-task";
+import {
+  MEASURED_ON_WORTH_NOW,
+  NO_CHANGE_CARRIES_SHORTFALL,
+  PRIMARY_INVOICE_REVIEW_ENTITY_TYPE,
+  PRIMARY_INVOICE_REVIEW_OPERATION_TYPE,
+  SHORTFALL_BILLABLE_BOOKING,
+} from "@/lib/xero-primary-invoice-review-task";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
-import { asRecord, readString } from "@/lib/xero-json";
+import { decodeRawRows } from "@/lib/raw-sql-rows";
+import { XERO_ACTIVE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
 import { PRIMARY_INVOICE_REVIEW_CODES } from "@/lib/xero-operation-error-codes";
-import { isResolvedInXero } from "@/lib/xero-operation-resolution";
-import { isActiveAttempt, reachedXero } from "@/lib/xero-supplementary-invoice-attempts";
+import { APP_SENDS_INVOICE_REASON_PREFIX } from "@/lib/xero-operation-resolution";
 
 export type ShortfallSweepResult = {
   /** Shortfalls whose invoice was asked for again. */
@@ -31,66 +45,75 @@ export type ShortfallSweepResult = {
   failed: number;
 };
 
+/** The most tasks one run asks about: each is several reads, one after another, before the outbox starts. */
+export const SHORTFALLS_ASKED_PER_RUN = 25;
+
+const SHORTFALL_ROW = z.object({ id: z.string(), bookingId: z.string(), xeroInvoiceId: z.string() });
+
 /**
- * The tasks worth asking about: every open one, and every one the app closed
- * whose invoice is not on its way or in Xero. A person's Resolve is never here.
+ * The tasks whose turn it is. Every open one, and every one the app closed whose
+ * invoice is not on its way or in Xero (`isActiveAttempt`, `reachedXero`); a
+ * refused one is asked about too, since its mark, or its Retry's, may be on
+ * another row. Left out in the query itself, so none takes a place in the turn:
+ * a person's Resolve (`resolvedByAPerson`), a cancelled or deleted booking, an
+ * invoice the booking has since replaced, and a shortfall the app never bills -
+ * one with no stored figures, or one no change can carry.
  */
-async function shortfallsStillUnbilled(): Promise<Array<{ bookingId: string; xeroInvoiceId: string }>> {
-  const tasks = (
-    await prisma.xeroSyncOperation.findMany({
-      where: {
-        status: "FAILED",
-        entityType: PRIMARY_INVOICE_REVIEW_ENTITY_TYPE,
-        operationType: PRIMARY_INVOICE_REVIEW_OPERATION_TYPE,
-        localModel: "Booking",
-        lastErrorCode: PRIMARY_INVOICE_REVIEW_CODES.UNDERBILLED,
-        manuallyResolvedById: null,
-      },
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      select: { localId: true, requestPayload: true, responsePayload: true, manuallyResolvedAt: true, manuallyResolvedById: true, manuallyResolvedReason: true },
-    })
-  ).filter((task) => !resolvedByAPerson(task));
-  if (tasks.length === 0) return [];
-
-  const sentAs = tasks.flatMap((task) => (isResolvedInXero(task) ? (invoiceOperationSentForTask(task) ?? []) : []));
-  // A refused one is asked about too: its mark, or its Retry's, may be on another row.
-  const goingOrInXero = new Set(
-    (await prisma.xeroSyncOperation.findMany({ where: { id: { in: sentAs } }, select: { id: true, status: true, xeroObjectId: true } }))
-      .filter((operation) => isActiveAttempt(operation) || reachedXero(operation))
-      .map((operation) => operation.id),
+async function shortfallsWhoseTurnItIs() {
+  return decodeRawRows(
+    await prisma.$queryRaw`
+      SELECT task."id", booking."id" AS "bookingId", payment."xeroInvoiceId"
+      FROM "XeroSyncOperation" task
+      JOIN "Booking" booking ON booking."id" = task."localId"
+      JOIN "Payment" payment ON payment."bookingId" = booking."id"
+      WHERE task."entityType" = ${PRIMARY_INVOICE_REVIEW_ENTITY_TYPE}
+        AND task."operationType" = ${PRIMARY_INVOICE_REVIEW_OPERATION_TYPE}
+        AND task."localModel" = 'Booking'
+        AND task."status" = 'FAILED'
+        AND task."lastErrorCode" = ${PRIMARY_INVOICE_REVIEW_CODES.UNDERBILLED}
+        AND booking."status"::text <> ${SHORTFALL_BILLABLE_BOOKING.status.not}
+        AND booking."deletedAt" IS NULL
+        AND payment."xeroInvoiceId" = task."requestPayload"->>'xeroInvoiceId'
+        AND task."requestPayload"->>'measuredOn' IS DISTINCT FROM ${MEASURED_ON_WORTH_NOW}
+        AND task."requestPayload"->>${NO_CHANGE_CARRIES_SHORTFALL}::text IS DISTINCT FROM 'true'
+        AND (
+          task."manuallyResolvedAt" IS NULL
+          OR (
+            task."manuallyResolvedById" IS NULL
+            AND starts_with(task."manuallyResolvedReason", ${APP_SENDS_INVOICE_REASON_PREFIX})
+            AND NOT EXISTS (
+              SELECT 1 FROM "XeroSyncOperation" invoice
+              WHERE invoice."id" = task."responsePayload"->>'queueOperationId'
+                AND (
+                  invoice."status" IN (${Prisma.join([...XERO_ACTIVE_OPERATION_STATUSES, "PARTIAL"])})
+                  OR (invoice."status" = 'SUCCEEDED' AND COALESCE(invoice."xeroObjectId", '') <> '')
+                )
+            )
+          )
+        )
+      ORDER BY task."updatedAt", task."id"
+      LIMIT ${SHORTFALLS_ASKED_PER_RUN}`,
+    SHORTFALL_ROW,
+    "shortfall tasks whose turn it is",
   );
-  // Nothing new is billed against an invoice the booking has since replaced.
-  const bookings = await prisma.booking.findMany({
-    where: { id: { in: tasks.flatMap((task) => task.localId ?? []) }, ...SHORTFALL_BILLABLE_BOOKING },
-    select: { id: true, payment: { select: { xeroInvoiceId: true } } },
-  });
-  const invoiceOf = new Map(bookings.map((booking) => [booking.id, booking.payment?.xeroInvoiceId ?? null]));
-
-  const asked = new Map<string, { bookingId: string; xeroInvoiceId: string }>();
-  for (const task of tasks) {
-    const figures = asRecord(task.requestPayload);
-    const xeroInvoiceId = readString(figures?.xeroInvoiceId);
-    const queuedAs = invoiceOperationSentForTask(task);
-    // One measured against the worth of the day has no stored figures, so the app never bills it.
-    if (!task.localId || !xeroInvoiceId || figures?.measuredOn === MEASURED_ON_WORTH_NOW) continue;
-    if (invoiceOf.get(task.localId) !== xeroInvoiceId) continue;
-    if (isResolvedInXero(task) && queuedAs && goingOrInXero.has(queuedAs)) continue;
-    asked.set(`${task.localId}:${xeroInvoiceId}`, { bookingId: task.localId, xeroInvoiceId });
-  }
-  return [...asked.values()];
 }
 
-/** Asks again for every shortfall's invoice the app may now be able to send. One that fails does not stop the others. */
+/** Asks again for the shortfalls' invoices the app may now be able to send, in turn. One that fails does not stop the others. */
 export async function queueShortfallInvoicesNowPossible(): Promise<ShortfallSweepResult> {
-  const shortfalls = await shortfallsStillUnbilled();
-  const result: ShortfallSweepResult = { asked: shortfalls.length, queued: 0, failed: 0 };
-  for (const shortfall of shortfalls) {
+  const tasks = await shortfallsWhoseTurnItIs();
+  if (tasks.length === 0) return { asked: 0, queued: 0, failed: 0 };
+  // To the back of the line first, so a run that stops part-way does not start with the same ones. Nothing else of the task changes.
+  await prisma.xeroSyncOperation.updateMany({ where: { id: { in: tasks.map((task) => task.id) } }, data: { updatedAt: new Date() } });
+  // Two tasks can stand for one shortfall.
+  const shortfalls = new Map(tasks.map(({ bookingId, xeroInvoiceId }) => [`${bookingId}:${xeroInvoiceId}`, { bookingId, xeroInvoiceId }]));
+  const result: ShortfallSweepResult = { asked: shortfalls.size, queued: 0, failed: 0 };
+  for (const shortfall of shortfalls.values()) {
     try {
       const answer = await recheckPrimaryInvoiceWorthGap(shortfall);
       if (answer.queueOperationId && !answer.alreadyQueued) result.queued += 1;
     } catch (error) {
       result.failed += 1;
-      logger.error({ err: error, ...shortfall }, "Could not check again whether a primary invoice's shortfall can be billed; the next scheduled run asks again (ALP-1257)");
+      logger.error({ err: error, ...shortfall }, "Could not check again whether a primary invoice's shortfall can be billed; a later scheduled run asks again (ALP-1257)");
     }
   }
   return result;

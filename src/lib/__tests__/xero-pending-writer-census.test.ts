@@ -41,7 +41,7 @@ const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
 const PENDING_WRITERS: Readonly<Record<string, { writes: number; why: string }>> = {
   "src/lib/xero-outbox-pending-request.ts": {
     writes: 1,
-    why: "the one guarded write: the outbox's cooldown and busy-wait give-backs, every Retry requeue and the kept late-capture requeues go through it",
+    why: "the one guarded write: the outbox's cooldown and busy-wait give-backs, every Retry requeue, the kept late-capture requeues and the card receipts put back to wait for a gap's invoice (ALP-1257, `additional-capture-receipt-requeue.ts`) go through it",
   },
   "src/lib/xero-supplementary-invoice-revive.ts": {
     writes: 1,

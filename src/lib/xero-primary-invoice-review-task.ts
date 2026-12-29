@@ -192,6 +192,13 @@ const reviewTaskWhere = (input: ReviewTaskKey) => ({
 /** ALP-1257: `measuredOn` where a shortfall has no stored figures (`reviewUnstoredRelink`), so the app never bills it. */
 export const MEASURED_ON_WORTH_NOW = "worth-now";
 
+/**
+ * ALP-1257: the figure `true` on a shortfall's task that no change can carry, so
+ * the app never bills it. Which edits raced the create, and which of those had a
+ * review of their own, is settled by the time the task is raised.
+ */
+export const NO_CHANGE_CARRIES_SHORTFALL = "noChangeCarriesShortfall";
+
 /** ALP-1257: a booking a shortfall's open task may still be billed on: nothing new is billed on a cancelled or deleted one. */
 export const SHORTFALL_BILLABLE_BOOKING = { status: { not: "CANCELLED" }, deletedAt: null } as const satisfies Prisma.BookingWhereInput;
 

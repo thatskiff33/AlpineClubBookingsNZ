@@ -37,7 +37,7 @@ import { bookingWorthCents, hasCapturedPayment, recordedChangeFeeCents } from "@
 import { getClubFormat } from "@/lib/club-format-settings";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import type { NamedInvoiceAtLink } from "@/lib/xero-named-invoice";
-import { closeShortfallTasksForInvoice, MEASURED_ON_WORTH_NOW, raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
+import { closeShortfallTasksForInvoice, MEASURED_ON_WORTH_NOW, NO_CHANGE_CARRIES_SHORTFALL, raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
 import {
   primaryInvoiceGapAnchors,
   primaryInvoiceReplayCutoff,
@@ -552,7 +552,9 @@ export async function queuePrimaryInvoiceWorthGap(input: {
       ? { ...context, reductionModificationIds: racing.modificationIds, reductionsSettledBy: racing.settledBy }
       : keptInvoiceBillsAnchorId
         ? { ...context, keptLateCaptureInvoiceBillsModificationId: keptInvoiceBillsAnchorId }
-        : context;
+        : kind === "UNDERBILLED" && underKeysOf.length === 0
+          ? { ...context, [NO_CHANGE_CARRIES_SHORTFALL]: true }
+          : context;
     const task = {
       kind,
       bookingId,
