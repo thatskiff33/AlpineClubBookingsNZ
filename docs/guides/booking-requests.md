@@ -107,6 +107,23 @@ then Save or Cancel.
    member in the dialog. A rejection always sends the member the standard
    cancellation notice.
 
+   The approval email tells the member what to do next. A member who can sign in
+   gets a button to their booking, to save a payment method or pay. Someone with
+   no login, such as a person who booked through the public request form, gets a
+   payment link instead, unless they have nothing to do, for example because a
+   card is already saved or a group's organiser is paying. The link replaces any
+   earlier payment link, and works until the end of their check-in day. If the
+   lodge no longer has beds for the booking, the email asks them not to pay yet.
+
+   Two warnings mean the member still needs to hear from you:
+
+   - **The approval email could not be sent.** Contact the member, who has not
+     been told how to pay. Any payment link they had may have stopped working.
+   - **No payment link could be made.** The email asked them to contact the club.
+     Arrange payment with them. This happens when the check-in day is over, when
+     they chose to use account credit that has not been used yet, or when the app
+     could not check whether they can sign in.
+
    A warning that the lodge no longer has enough beds stays on screen until you
    close it. The booking is approved but holds no beds, so payment will be
    refused. Choose **Open booking** in the warning, then cancel it, or hold

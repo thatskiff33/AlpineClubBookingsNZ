@@ -100,7 +100,7 @@ row, in the same section.
 
 | Writer class | Read |
 | --- | --- |
-| Capacity claim, per-lodge key | [The discipline](#capacity-claim--per-lodge-lock-read-key--lock--re-read) · [who claims, who releases](#capacity-who-claims-who-releases-under-which-lock) · [lodge admission and hut leaders (#2701)](#composition-lodge-admission-deactivation-and-hut-leader-assignments-2701) |
+| Capacity claim, per-lodge key | [The discipline](#capacity-claim--per-lodge-lock-read-key--lock--re-read) · [who claims, who releases](#capacity-who-claims-who-releases-under-which-lock) · [review approval payment link (ALP-1281)](#the-review-approvals-payment-link-alp-1281) · [lodge admission and hut leaders (#2701)](#composition-lodge-admission-deactivation-and-hut-leader-assignments-2701) |
 | Global-cohort money or status transition, `lock(1)` | [The cohort](#the-global-cohort-cancel-capture-settle-release-and-refund-writers) · [additional ask's queue (#4442)](#an-additional-asks-queue-excludes-a-capture-of-its-balance-4442) · [organiser child refunds (#3653)](#organiser-child-refunds-from-the-combined-card-payment-3653-3956) · [ledger lines (#3854)](#booking-ledger-lines-join-the-cohort-3854) · [unpaid ask retirement (#3954)](#retiring-an-unpaid-ask-at-every-reduction-door-3954) · [ended booking (#4316)](#retiring-an-ask-on-an-ended-booking-and-the-never-captured-cancel-4316) · [organiser hand-back (#4042)](#the-organisers-hand-back-joins-the-claim-4042) · [late-capture holds (#2700)](#deleted-modification-refund-tasks-and-late-capture-holds-2700-3639) · [shortfall tasks (#4097)](#refund-shortfall-tasks-in-the-paid-cancel-and-the-capacity-void-4097-4154) · [deleted-modification webhook counterpart (#2760)](#the-deleted-modification-tasks-webhook-counterpart-in-deleted-booking-modification-paymentts-close-or-create-under-lock1-2760) · [late-capture read and edit review settle (#4149, #3032)](#the-late-capture-handlers-shared-writer-and-unlocked-read-and-settling-an-edit-review-on-that-lockless-path-4149-3032) · [night prices (#3191)](#night-prices-on-the-lockless-path-3191-3214) · [money columns (#3219)](#the-bookings-money-columns-and-the-promo-row-lock-3219) · [review completion (#3582, #3791)](#an-edit-reviews-completion-takes-lock1-then-the-members-credit-key-and-its-hand-backs-3582-3791) · [promo row timing (#3257)](#when-the-promo-row-lock-is-taken-and-the-bookings-payment-re-read-3257-3194) · [review reopen (#3498)](#reopening-a-dismissed-edit-review-takes-lock1-3498) · [key scopes (#3170)](#refund-and-charge-key-scopes-and-two-officers-settling-shares-3170) · [charge raise (#3402)](#the-charge-raise-is-single-flight-per-edit-3402) · [refunded total (#3640)](#the-refunded-total-a-safe-write-and-one-lock-order-3640) · [a voided note with no proof of capture (#3911)](#a-voided-note-on-a-payment-with-no-proof-of-capture-3911) · [Payment row first (#4217)](#ledger-row-writers-take-the-payment-row-first-4217) · [booking-edit read](#one-read-inside-the-booking-edit-lock-envelope) · [booking soft-delete](#booking-soft-delete-cancels-its-paymentintents-after-the-commit-never-under-lock1) · [global, lodge, member credit (#2262)](#three-tier-composition-global--lodge--member-credit-2262) |
 | Both tiers, `lock(1)` then per-lodge | [Capture, approvals, Internet Banking](#capture-confirm-pending-approvals-and-the-internet-banking-switch) · [waitlist offer window restart (#5433)](#the-waitlist-offer-windows-restart-5433) · [compensating transaction (#2623)](#a-compensating-transaction-gets-its-own-budget-its-own-guard-and-an-operator-door-2623) · [group settlement (#3672)](#group-settlement-initiation-its-combined-invoice-and-joiner-payers-3672) · [race harness (#1881)](#the-postgresql-race-harness-ci-wiring-and-its-probes-1881) |
 | Member-night guard, per-member key | [Across lodges](#member-night-guard--per-member-lock-across-lodges) |
@@ -434,6 +434,34 @@ offers were never told (three primary-key reads), so a lapse and its marker
 (the member's "offer expired" email, or for an offer never told the officers'
 alert, owner decision D5) are one decision, written in one insert. Forced in both orders against
 PostgreSQL by `waitlist-owed-notices.realdb.test.ts`.
+
+#### The review approval's payment link (ALP-1281)
+
+`issueReviewApprovedPaymentLink` (`payment-link-review-approved.ts`) mints the
+payment link an approved review emails to an owner who cannot sign in. It takes
+one key, the booking's lodge through `acquireLodgeCapacityLock`
+(`INV-LOCK-001`, `INV-LOCK-002`), in its own short transaction after the
+approval's `lock(1)` then lodge transaction has committed. It claims no bed and
+changes no status or money, so it does not take `lock(1)`, and it adds no key,
+tier or global site (`INV-LOCK-003`).
+
+It takes the lodge key because every revoke-then-create of a payment link does:
+the confirm-pending job, the split-guest button and the `/pay` re-issue. All
+four share `mintFreshPaymentLink` (`payment-link-mint.ts`), so one booking never
+has two live links. Under the key it reads the booking again: deleted, no longer
+approved, paid, cancelled or nothing owed means no link and no email, and the
+older link stays as it was. So it does when "No emails" is on, a `PENDING`
+booking has a saved card (the confirm-pending job charges that, never beside a
+live link), the stay's check-in day is over, an account-credit choice is unspent,
+or the owner's address has changed since the caller judged it or cannot receive
+mail. The lodge never changes, so the id read before the key still holds.
+
+The email goes after that transaction commits. If it was not sent, the new link
+is revoked by row id, so a newer one survives. Stated limits: a payment between
+the mint and the send leaves an email whose link says there is nothing to pay,
+and a stop between them leaves a live link nobody was sent, which the next mint
+revokes. Raced against PostgreSQL by
+`review-approved-payment-link.realdb.test.ts`.
 
 ### Tier 2 — global booking-status / money serialisation
 
@@ -2831,11 +2859,12 @@ The same rule again, and the one place it decides whether a member keeps a bed.
 A payment link expires at the end of the check-in day in the club's **persisted**
 timezone (`INV-CONFIG-002`), and four decisions read that one boundary: the mint
 in `payment-link-reissue.ts` / `payment-link-split-guest.ts` /
-`booking-request.ts` / `group-booking.ts`, the refusal to
-mint a link that would be born expired, and the two capacity-releasing
-`PENDING -> CANCELLED` terminal cancels in `cron-confirm-pending.ts`. Three of
-those sites are inside a `prisma.$transaction` already holding
-`acquireLodgeCapacityLock`, one of them under `lock(1)` as well.
+`payment-link-review-approved.ts` / `booking-request.ts` / `group-booking.ts`,
+the refusal to mint a link that would be born expired, and the two
+capacity-releasing `PENDING -> CANCELLED` terminal cancels in
+`cron-confirm-pending.ts`. Four of those sites are inside a
+`prisma.$transaction` already holding `acquireLodgeCapacityLock`, one of them
+under `lock(1)` as well.
 
 Resolving the zone is a `clubTimeSettings.findUnique`. So the zone is **resolved
 once, outside the transaction, and passed as a value** to
@@ -2843,7 +2872,7 @@ once, outside the transaction, and passed as a value** to
 `mintSplitGuestPaymentLinkIfAbsent` and `resolveHoldWindowUnderLock` both take
 the zone as a parameter rather than reading it. The reader is
 `readClubTimeZoneOutsideRequest()` from `club-time-zone-runtime`, not
-`clubTime()`, because all four files are reachable from
+`clubTime()`, because those files are reachable from
 `src/instrumentation.node.ts`; `docs/CLUB_TIME_KERNEL.md` -> "Where the zone
 comes from" is the rule and the measurement.
 
@@ -2856,13 +2885,13 @@ booking's hold and extend another's on different boundaries.
 imports no reader at all, so it cannot resolve the zone under a lock however it is
 called — the refuse-when-handed-a-transaction-client shape used by
 `buildSubscriptionBillingPreview` has nothing to key on here, because there is no
-client to key on. What is left to protect is a property of the four **callers**:
+client to key on. What is left to protect is a property of the **callers**:
 each one's own `await` must sit outside its own transaction. Two guards hold it.
 
 - `payment-link-expiry-club-zone.test.ts` -> `reads the club's zone outside every
-  transaction, in all four writers` reads the four files off disk, paren-matches
+  transaction, in every writer` reads the owner files off disk, paren-matches
   every `$transaction(...)` argument list, and fails on a
-  `readClubTimeZoneOutsideRequest(` found inside one. It covers all four writers
+  `readClubTimeZoneOutsideRequest(` found inside one. It covers every writer
   at once, including `approveBookingRequest` and `verifyAndCreateNonMemberJoin`,
   which no runtime test reaches — measured: a read added straight after
   `acquireLodgeCapacityLock` in both of those files left every suite covering them
@@ -2873,7 +2902,7 @@ each one's own `await` must sit outside its own transaction. Two guards hold it.
   cannot stand in for that: a read that moved inside the transaction but still ran
   once per run keeps the count at 1 and passes.
 
-If you add a fifth writer on this boundary, the first guard already covers it the
+If you add a writer on this boundary, the first guard already covers it the
 moment its file joins that census's list; add the file, do not add a bespoke test.
 
 #### Which client reads the cancellation and non-member-hold policy (#3110)
