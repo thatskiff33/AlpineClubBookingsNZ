@@ -4,7 +4,7 @@ operator
 
 ## What to do
 
-During the deploy, while the old and new versions both run, ask the finance officers not to use **Undo match** on **Admin → Help & system → Stuck States**. The old version does not know a debt that an Undo raised again, so if it closed that row in those minutes it would leave the closing entry unmatched in the member money journal.
+Before or during the deploy, and until the old version has fully stopped, ask the finance officers not to use **Undo match** on **Admin → Help & system → Stuck States**. The old version does not know a debt that an Undo raised again, so if it closed that row in those minutes it would leave the closing entry unmatched in the member money journal.
 
 A page opened before the switch gets an error on **Undo**. Ask officers to refresh Stuck States after the deploy.
 

@@ -4,8 +4,8 @@ officer
 
 ## What to do
 
-Until the old version has stopped, do not ask for or approve a **Deduct the
-duplicate** request on Finance → Xero → Unallocated Payments. v0.15.0 does not
+Before or during the deploy, and until the old version has stopped, do not ask for
+or approve a **Deduct the duplicate** request on Finance → Xero → Unallocated Payments. v0.15.0 does not
 know these requests. It lists one as a plain deduction, with no grant and no
 overpayment or prepayment named. It can approve it as an ordinary deduction, or
 refuse it while the member has unspent credit on a Xero credit note. If it
