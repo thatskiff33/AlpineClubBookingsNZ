@@ -31,7 +31,7 @@ function baseTheme(overrides: Record<string, unknown> = {}) {
 }
 
 /** Minimal tx store capturing what the importer writes to ClubTheme. */
-function makeStore(existingTheme: Record<string, unknown> | null = null) {
+function makeStore(existingTheme: Record<string, unknown> | null = null, concurrentTheme?: Record<string, unknown>) {
   let theme = existingTheme;
   const db = {
     pageContent: { findMany: async () => [], create: async () => ({}) },
@@ -39,8 +39,12 @@ function makeStore(existingTheme: Record<string, unknown> | null = null) {
     clubTheme: {
       findUnique: async () => theme,
       findMany: async () => (theme ? [theme] : []),
-      create: async ({ data }: { data: Record<string, unknown> }) => {
-        theme = { ...data };
+      createMany: async ({ data }: { data: Record<string, unknown>[] }) => {
+        theme = concurrentTheme ?? { ...data[0] };
+        return { count: concurrentTheme ? 0 : 1 };
+      },
+      findUniqueOrThrow: async () => {
+        if (!theme) throw new Error("Missing theme");
         return theme;
       },
       update: async ({ data }: { data: Record<string, unknown> }) => {
@@ -60,7 +64,12 @@ async function applyTheme(
   existing: Record<string, unknown> | null = null,
 ) {
   const store = makeStore(existing);
-  await siteContentImporter.apply({
+  await importInto(store, theme, mode, imageRemap);
+  return store.written();
+}
+
+function importInto(store: ReturnType<typeof makeStore>, theme: Record<string, unknown>, mode: "merge" | "overwrite", imageRemap = new Map<string, string>()) {
+  return siteContentImporter.apply({
     format: CLUB_FORMAT_TEST,
     tx: store.db as unknown as TxDb,
     files: themeFiles(theme),
@@ -71,7 +80,6 @@ async function applyTheme(
     imageRemap,
     notes: { doorCodesWritten: [] as string[] },
   });
-  return store.written();
 }
 
 async function planTheme(
@@ -89,6 +97,18 @@ async function planTheme(
 }
 
 describe("config-transfer import validates the theme it writes (#2322)", () => {
+  it.each([
+    ["merge", "#112233", "body { color: red; }", 1],
+    ["merge", "#e0a800", "body { color: red; }", 0],
+    ["overwrite", "#e0a800", "", 1],
+  ] as const)("%s after an admin first saved %s uses update rules and counts", async (mode, brandGold, rawCss, updated) => {
+    const logoUrl = "/api/images/admin123";
+    const store = makeStore(null, baseTheme({ brandGold, rawCss: "body { color: red; }", logoUrl }));
+    const result = await importInto(store, baseTheme(), mode);
+    expect(result).toMatchObject({ created: 0, updated, unchanged: 1 - updated });
+    expect(store.written()).toMatchObject({ brandGold: "#e0a800", rawCss, logoUrl });
+  });
+
   it("drops a logoUrl whose media the bundle does not carry", async () => {
     // recreateBundleMedia mints fresh ids; an id absent from the map has no
     // bytes in this deployment, so storing it would leave a dangling reference

@@ -20,6 +20,11 @@
  * on the list. An insert without a read first would wait for the merge and then
  * fail, because the merge deletes the member it names.
  *
+ * The last three are ALP-1313, that school list again. The duplicate is on it as
+ * a former teacher, whose row the approval clears out and the merge moves: once
+ * with each side first. Then the approval names a duplicate who is not listed,
+ * and the merge deletes them.
+ *
  * Owns and cleans its `race-1299-` rows on the guarded, disposable loopback
  * PostgreSQL (#1881).
  */
@@ -28,7 +33,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import logger from "@/lib/logger";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
-import { createRaceMember, previewMerge } from "./support/member-merge-race";
+import { createRaceMember, expectFulfilled, previewMerge } from "./support/member-merge-race";
+import { untilBlockedChain } from "./support/race-lock-waits";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { gateStatements } from "./support/race-statement-gate";
 
@@ -82,13 +88,13 @@ let approve: typeof import("@/lib/school-booking-request")["approveSchoolBooking
   });
 
   /** A school request ready to approve, at a school whose contact list holds only `listed`. */
-  async function requestForSchoolListing(listed: string) {
+  async function requestForSchoolListing(listed: string, role: "TEACHER" | "CONTACT" = "CONTACT") {
     const contact = { role: "SCHOOL", canLogin: false };
     await createRaceMember(prisma, MASTER, contact);
     await createRaceMember(prisma, LOSER, contact);
     await prisma.lodge.create({ data: { id: LODGE, name: LODGE, slug: LODGE } });
     await prisma.lodgeSettings.create({ data: { id: LODGE, lodgeId: LODGE, capacity: 20 } });
-    await prisma.organisation.create({ data: { id: SCHOOL, name: SCHOOL, contacts: { create: { memberId: listed } } } });
+    await prisma.organisation.create({ data: { id: SCHOOL, name: SCHOOL, contacts: { create: { memberId: listed, role } } } });
     await prisma.bookingRequest.create({
       data: {
         id: REQUEST, lodgeId: LODGE, type: "SCHOOL", status: "VERIFIED", schoolName: SCHOOL, priceCents: 600,
@@ -211,5 +217,61 @@ let approve: typeof import("@/lib/school-booking-request")["approveSchoolBooking
     moved.release();
     await Promise.allSettled([merging, approving]);
     expect(first).toMatchObject({ bookingId: expect.any(String) });
+  });
+
+  it("removes a former teacher while a merge moves them to the new contact without deadlocking", async () => {
+    await requestForSchoolListing(LOSER, "TEACHER");
+    const merge = await previewMerge(MASTER, LOSER, ADMIN);
+    const added = gates.hold("after", ({ text }) => text.startsWith("INSERT") && text.includes('"OrganisationContact"'));
+    const approving = approve({ requestId: REQUEST, adminMemberId: ADMIN, ownerContactMemberId: MASTER });
+    const pid = await added.reached;
+    const merging = merge();
+    try {
+      await untilBlockedChain(prisma, pid);
+    } finally {
+      added.release();
+    }
+    const [approved, merged] = await Promise.allSettled([approving, merging]);
+    expectFulfilled(approved);
+    expectFulfilled(merged);
+    expect(await prisma.organisationContact.findMany({ where: { organisationId: SCHOOL, memberId: { in: [MASTER, LOSER] } } }))
+      .toMatchObject([{ memberId: MASTER, role: "CONTACT" }]);
+  });
+
+  it("keeps the selected contact when a merge gives them a teacher's row before clean-up", async () => {
+    await requestForSchoolListing(LOSER, "TEACHER");
+    const merge = await previewMerge(MASTER, LOSER, ADMIN);
+    const moved = gates.hold("after", ({ text }) => text.startsWith("UPDATE") && text.includes('"OrganisationContact"'));
+    const merging = merge();
+    const pid = await moved.reached;
+    const approving = approve({ requestId: REQUEST, adminMemberId: ADMIN, ownerContactMemberId: MASTER });
+    try {
+      await untilBlockedChain(prisma, pid);
+    } finally {
+      moved.release();
+    }
+    const [merged, approved] = await Promise.allSettled([merging, approving]);
+    expectFulfilled(merged);
+    expectFulfilled(approved);
+    expect(await prisma.organisationContact.findMany({ where: { organisationId: SCHOOL, memberId: MASTER } }))
+      .toMatchObject([{ role: "CONTACT" }]);
+  });
+
+  it("reports a missing contact on the first approval when a merge deletes the unlisted member", async () => {
+    await requestForSchoolListing(MASTER);
+    const merge = await previewMerge(MASTER, LOSER, ADMIN);
+    const deleted = gates.hold("after", ({ text }) => text.startsWith("DELETE") && text.includes('"Member" '));
+    const merging = merge();
+    const pid = await deleted.reached;
+    const approving = approve({ requestId: REQUEST, adminMemberId: ADMIN, ownerContactMemberId: LOSER });
+    try {
+      await untilBlockedChain(prisma, pid);
+    } finally {
+      deleted.release();
+    }
+    const [merged, approved] = await Promise.allSettled([merging, approving]);
+    expectFulfilled(merged);
+    expect(approved).toMatchObject({ status: "rejected", reason: { status: 404, message: "The selected contact could not be found" } });
+    expect(await prisma.booking.count({ where: { lodgeId: LODGE } })).toBe(0);
   });
 });

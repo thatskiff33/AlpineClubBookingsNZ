@@ -396,7 +396,7 @@ export const EMAIL_INHERITANCE_SOURCE_CHANGED_ACTION =
  *  - `summary` is generic and names no source and no address, because it is the
  *    only event text a member may see on their own timeline.
  */
-async function auditEmailInheritanceSourceChange(
+export async function auditEmailInheritanceSourceChange(
   db: EmailInheritanceClient,
   origin: EmailInheritanceReconcileOrigin,
   change: {
@@ -427,6 +427,33 @@ async function auditEmailInheritanceSourceChange(
     },
     db,
   );
+}
+
+/** Whoever these members have chosen, or would adopt as their choice, by id. */
+export async function readChosenEmailSources(
+  db: EmailInheritanceClient,
+  members: EmailInheritanceSubject[],
+): Promise<Map<string, EmailSourceRow>> {
+  const ids = Array.from(
+    new Set(members.map(adoptedEmailInheritanceChoiceId).filter((id): id is string => Boolean(id))),
+  );
+  if (ids.length === 0) return new Map();
+  const rows = await db.member.findMany({ where: { id: { in: ids } }, select: EMAIL_SOURCE_SELECT });
+  return new Map(rows.map((row) => [row.id, row]));
+}
+
+/** The two email columns this member should hold, given the rows of whoever is chosen. */
+export function settledEmailColumns(
+  member: EmailInheritanceSubject,
+  choiceById: Map<string, EmailSourceRow>,
+): Pick<EmailInheritanceSubject, "inheritEmailFromId" | "inheritEmailChoiceId"> {
+  // Adoption first: from here the member either has a choice or has nothing.
+  const inheritEmailChoiceId = adoptedEmailInheritanceChoiceId(member);
+  const choice = choiceById.get(inheritEmailChoiceId ?? "") ?? null;
+  return {
+    inheritEmailFromId: effectiveEmailSourceId({ ...member, inheritEmailChoiceId }, choice),
+    inheritEmailChoiceId,
+  };
 }
 
 /**
@@ -471,28 +498,7 @@ async function convergeSubjects(
 ): Promise<EmailInheritanceReconciliation> {
   if (subjects.length === 0) return EMPTY_RECONCILIATION;
 
-  // Adoption first, so the rest of the pass sees one shape: every subject either
-  // has a choice or has nothing.
-  const adopted = subjects.map((subject) => ({
-    ...subject,
-    inheritEmailChoiceId: adoptedEmailInheritanceChoiceId(subject),
-  }));
-
-  const choiceIds = Array.from(
-    new Set(
-      adopted
-        .map((subject) => subject.inheritEmailChoiceId)
-        .filter((id): id is string => Boolean(id)),
-    ),
-  );
-  const choices =
-    choiceIds.length === 0
-      ? []
-      : await db.member.findMany({
-          where: { id: { in: choiceIds } },
-          select: EMAIL_SOURCE_SELECT,
-        });
-  const choiceById = new Map(choices.map((row) => [row.id, row]));
+  const choiceById = await readChosenEmailSources(db, subjects);
 
   const result: EmailInheritanceReconciliation = {
     examined: subjects.length,
@@ -501,18 +507,12 @@ async function convergeSubjects(
     unresolved: [],
   };
 
-  for (let index = 0; index < subjects.length; index += 1) {
-    const before = subjects[index]!;
-    const subject = adopted[index]!;
-    const choice = subject.inheritEmailChoiceId
-      ? (choiceById.get(subject.inheritEmailChoiceId) ?? null)
-      : null;
-    const next = effectiveEmailSourceId(subject, choice);
-    const choiceChanged =
-      subject.inheritEmailChoiceId !== before.inheritEmailChoiceId;
+  for (const before of subjects) {
+    const { inheritEmailFromId: next, inheritEmailChoiceId } = settledEmailColumns(before, choiceById);
+    const choiceChanged = inheritEmailChoiceId !== before.inheritEmailChoiceId;
 
-    if (next === null && subject.inheritEmailChoiceId) {
-      result.unresolved.push(subject.id);
+    if (next === null && inheritEmailChoiceId) {
+      result.unresolved.push(before.id);
     }
     if (next === before.inheritEmailFromId && !choiceChanged) continue;
 
@@ -522,12 +522,10 @@ async function convergeSubjects(
     const pointerChanged = next !== before.inheritEmailFromId;
     try {
       await db.member.update({
-        where: { id: subject.id },
+        where: { id: before.id },
         data: {
           inheritEmailFromId: next,
-          ...(choiceChanged
-            ? { inheritEmailChoiceId: subject.inheritEmailChoiceId }
-            : {}),
+          ...(choiceChanged ? { inheritEmailChoiceId } : {}),
         },
       });
       // In the SAME client as the update above, and only after it has returned:
@@ -536,7 +534,7 @@ async function convergeSubjects(
       // land (#2822).
       if (pointerChanged && options.audit) {
         await auditEmailInheritanceSourceChange(db, options.audit, {
-          subjectMemberId: subject.id,
+          subjectMemberId: before.id,
           previousSourceMemberId: before.inheritEmailFromId,
           newSourceMemberId: next,
         });
@@ -547,7 +545,7 @@ async function convergeSubjects(
       // the source it names was. Either way the row this pass computed no longer
       // exists as read, and the next run recomputes it from whatever is there.
       logger.warn(
-        { err: error, memberId: subject.id },
+        { err: error, memberId: before.id },
         "email inheritance: sweep swallowed an error for a member — either its " +
           "row moved during the sweep, or its audit write failed after the " +
           "pointer update had already committed",
@@ -644,13 +642,15 @@ export async function reconcileEmailInheritanceAfterSourceChange(
  *
  * WHAT IS ACTUALLY WIRED, stated honestly because an earlier version of this
  * comment claimed the set was closed and it is not. Every address write, the
- * three departure sweeps, member merge, the dependant link and unlink routes,
- * the login-holder transfer and — as of #2821 — every age-tier writer call it
- * in the SAME transaction as the change. That last set is the admin member edit,
- * self-service profile, delegated family details, both seasonal-assignment
+ * three departure sweeps, member merge, the login-holder transfer and — as of
+ * #2821 — every age-tier writer call it in the SAME transaction as the change.
+ * The dependant link and unlink routes settle the same columns inside their one
+ * write of the child's row instead (ALP-1306, ALP-1267); the unlink leaves those
+ * who depend on the child to the daily sweep. The age-tier set is the admin
+ * member edit, self-service profile, delegated family details, both seasonal
  * paths, the admin bulk update, the age-up cron and the nomination promotion:
- * each re-resolves at the moment it moves a member across the usable-source
- * line. Before #2821 only the admin member edit and the age-up cron did; the
+ * each re-resolves as it moves a member across the usable-source line.
+ * Before #2821 only the admin member edit and the age-up cron did; the
  * self-service profile, delegated family details, both seasonal paths, the admin
  * bulk update and the nomination promotion set a tier WITHOUT re-resolving, so a
  * source who dropped out of ADULT there kept live pointers until the daily sweep
