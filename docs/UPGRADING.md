@@ -494,7 +494,8 @@ Work in this order. Have the lists from steps 13 and 14 beside you.
     review, nearest check-in first, and look in **Bookings** for the older ones
     that tab does not show (#6202). Their members cannot pay until you decide.
     Last, where automatic bed allocation is on, look over the bed board for the
-    warning about a child in a room with an adult from a different booking (#6211).
+    warning about a child in a room with an adult from a different booking
+    (pull request #6211, which has no step of its own in the list).
     The upgrade does not change rooms already shared.
 
 **Owner: decisions that come out of the reports**
@@ -1309,7 +1310,7 @@ Do these once the release is deployed, except a step marked "before or during th
 
   How to check it worked: Signed in as a Full Admin, an old bookmark such as `/admin/bookings` or `/admin/booking-approvals` opens the matching hub page (`/admin/booking-desk/bookings`, or Booking Requests on its Approvals tab) with the query kept. Signed in as an officer with a restricted role, the menu lists only that role's hubs and pages, and every link in it opens.
 
-  From `changelog.d/alp-631-admin-hubs-live.deploy.md`.
+  From [#5800](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5800).
 
 - [ ] **Owner:** Before or during the deploy, run the read-only census
   `pnpm run bookings:edit-review-cleanup` against the live database and read its
@@ -1324,19 +1325,19 @@ Do these once the release is deployed, except a step marked "before or during th
 
   How to check it worked: The census reports 0 open edit reviews.
 
-  From `changelog.d/alp-633-open-edit-review-census.deploy.md`.
+  From [#5571](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5571).
 
 - [ ] **Owner:** Before or during the deploy, add `accounting.banktransactions` to the allowed scopes of the club's Xero app in the Xero developer portal (https://developer.xero.com/app/manage). The new release asks Xero for that scope on every connect, and Xero is expected to refuse a connect that asks for a scope the app does not allow.
 
   How to check it worked: The Xero app's allowed scopes in the developer portal list `accounting.banktransactions`.
 
-  From `changelog.d/alp-641-xero-scope-allow-before-deploy.deploy.md`.
+  From [#5798](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5798).
 
 - [ ] **Owner:** Once the new release is serving, reconnect Xero from Admin > Finance > Xero Setup so the connection is granted `accounting.banktransactions`. A reconnect before the deploy grants nothing new, because the old release still asks Xero for the old scopes. Until the reconnect, Xero is expected to refuse the member's-own-money receipt (#5527) and, once it is built, the Stripe fee and payout poster (#4997).
 
   How to check it worked: The Operational Xero step on Admin > Club settings > Setup no longer says "Reconnect Xero", and shows the connection as connected.
 
-  From `changelog.d/alp-641-xero-scope-reconnect.deploy.md`.
+  From [#5798](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5798).
 
 - [ ] **Owner:** Run `pnpm run xero:booking-repair --dry-run` and look for `HISTORICAL_CARD_REFUND_MISSING_NOTE`. Each one is a card refund the app never noted, that still has no credit note of its own in the app's records. While a refund credit note on its payment can still be sent or retried, or Xero has made a note the app has not recorded, the same refund is listed as `HISTORICAL_CARD_REFUND_MAYBE_COVERED` and names that operation. Retry it, or mark it resolved, before raising a note. When the operation is one Xero already completed and the app has not recorded, do not retry it: mark it resolved.
 
@@ -1350,7 +1351,7 @@ Do these once the release is deployed, except a step marked "before or during th
 
   How to check it worked: A refund you recorded no longer appears as `HISTORICAL_CARD_REFUND_MISSING_NOTE`, and the credit note is on the invoice in Xero.
 
-  From `changelog.d/alp-717-historical-card-refund-notes.deploy.md`.
+  From [#5781](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5781).
 
 - [ ] **Operator:** If you run the app without Docker Compose, set `ADMIN_ALERT_SPOOL_DIR` to a
   directory that survives restarts, is owned by the user the app runs as, and is
@@ -1361,7 +1362,7 @@ Do these once the release is deployed, except a step marked "before or during th
   the database has been unreachable. On Docker, `docker volume ls` lists a volume
   ending in `admin_alert_spool`.
 
-  From `changelog.d/alp-735-admin-alert-outage-spool.deploy.md`.
+  From [#5573](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5573).
 
 - [ ] **Owner:** Once only the new version is running, list any refund debt an earlier withdrawal left unbalanced after a member merge (#5438). Run `pnpm run member-money:refund-reservations --dry-run` against the production database and read every `REFUND_PAYABLE_UNBALANCED` row it prints: each names the booking and the refund debt, the amount it is out of balance by, each member's balance on it (`nets`: member ids and cents, no names), and `repairable`, whether the repair will close it. Also run `pnpm run booking-ledger:census` and note any `MERGED_DEBTOR_BALANCE` rows for the same bookings.
 
@@ -1371,7 +1372,7 @@ Do these once the release is deployed, except a step marked "before or during th
 
   How to check it worked: Run `pnpm run member-money:refund-reservations --dry-run` again. It prints no `REFUND_PAYABLE_UNBALANCED` row with `repairable: true`, and the repair run's output shows how many closes it posted (`posted`), an empty `refused` and `failed: null`. If `failed` is set, a fault stopped the run part-way: run the dry run again, and if repairable rows remain run the repair once more (it skips anything already closed). If it fails again at the same booking, stop and ask for help. Any `REFUND_PAYABLE_UNBALANCED` row still listed (with `repairable: false`), or any refused booking, is not something a re-run fixes: ask for help instead of running the repair again. If you ask in public, give only the number of rows and the reason printed, never a booking, a member id or an amount. If the first dry run listed nothing, there is nothing to repair and this step is done.
 
-  From `changelog.d/alp-803-refund-family-survivor.deploy.md`.
+  From [#5653](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5653).
 
 - [ ] **Operator:** Before or during the deploy, tell every Full Admin and every officer whose role can edit Finance or Support & System that from this release they must set up an authenticator app or a passkey, and that they have a grace period (14 days unless the club changed it under Admin, Login & Security) before the admin pages are held back until they do.
 
@@ -1389,7 +1390,7 @@ Do these once the release is deployed, except a step marked "before or during th
 
   How to check it worked: A Full Admin opening Admin, Login & Security sees the Officer two-factor card, and its list of officers who have not set up an app or a passkey shows only the people you expect.
 
-  From `changelog.d/alp-814-officer-sign-in-on.deploy.md`.
+  From [#5770](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5770).
 
 - [ ] **Operator:** Only if you open a staging stack's app from another computer by the staging
   machine's network address (not through Caddy and not on the machine itself):
@@ -1401,19 +1402,19 @@ Do these once the release is deployed, except a step marked "before or during th
   How to check it worked: The staging app's login page opens from the other computer again, or you never
   reach staging that way and there was nothing to do.
 
-  From `changelog.d/alp-823-staging-app-loopback.deploy.md`.
+  From [#5659](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5659).
 
 - [ ] **Owner:** After the upgrade, on the server, run the read-only stay-range report: first `pnpm run --silent bookings:audit-stay-range-drift --summary`, then the full list to your home directory with `pnpm run --silent bookings:audit-stay-range-drift > ~/stay-range-drift.txt`. It never writes. Keep the full list off the public repository and issues. See "Audit guest stay ranges that disagree with their nights" in `docs/MAINTENANCE.md`.
 
   How to check it worked: The first line of the output gives the counts and the last line reads "Nothing was changed." Zero drifted means there is nothing to do. If any guest is listed, take the summary to the owner's repair decision; do not edit the rows by hand.
 
-  From `changelog.d/alp-918-guest-stay-range-drift-report.deploy.md`.
+  From [#5833](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5833).
 
 - [ ] **Owner:** After the upgrade, run the read-only refunded-total report against a restored backup, not the live database: `docker compose --profile migrate run --rm --no-deps -T -e DATABASE_URL="<restored backup>" migrate pnpm run --silent payments:audit-refunded-total > ~/refunded-total.txt`. It never writes. On a server with only Docker, give the restored copy's address with `-e`, as shown. A `DATABASE_URL=` typed in front of `docker compose` is ignored, and the report then reads the live database. Look for payments whose line shows `invoice corrections` above $0.00. For a booking that is not cancelled, replay the correction's credit note event on the live site (Xero, Inbound events, Replay). A cancelled booking on the list may be right: the cancel may have been made before the app read the correction. The amount shown as short is what the payment's records lack, not what anyone owes. To tell what was right (if nothing had been paid when the booking was cancelled, skip steps 1 and 2: the cash that arrived is the right figure): (1) take the captured amount, less the invoice corrections, less anything handed back, or already owed back, before the cancel, less any cash that arrived after it, less any change fee, and no more than the booking's price; (2) apply the refund share of the cancellation policy that applied, then take off its fixed fee, not below zero; (3) add in full any cash that arrived after the cancel. Compare that with what was given back at the cancel and after it, leaving out account credit the booking had used and got back, the hand-backs step 1 took off, and any refund appeal an officer approved. Up to that figure was right, and nothing is owed. Only what is above it was given twice: work it out before asking anyone for money, and decide what to do, as the app takes nothing back. Do not refund money on a booking in the last section, "Cancelled bookings whose stored total the next recount would lower". Keep the list off the public repository and issues. See "Audit refunded totals left short by the old refund arithmetic (#3640)" in `docs/MAINTENANCE.md`.
 
   How to check it worked: After any replay, run the report again on a newer backup. No booking that is still live should be listed with an invoice correction above $0.00; cancelled ones stay listed, right or wrong. An empty list the first time means no replay is needed. It does not prove every cancelled booking is right: one the old version refunded in full, cancelled and then recounted already cannot be told apart from any other cancelled booking, so the report cannot list it. Before refunding more on a cancelled bank-transfer booking that had an invoice correction, check its credit notes in Xero.
 
-  From `changelog.d/alp-1068-recounted-refunded-total.deploy.md`.
+  From [#6053](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6053).
 
 - [ ] **Operator:** Before or during the deploy, and until the old version has fully stopped, ask the finance officers not to use **Undo match** on **Admin → Help & system → Stuck States**. The old version does not know a debt that an Undo raised again, so if it closed that row in those minutes it would leave the closing entry unmatched in the member money journal.
 
@@ -1447,7 +1448,7 @@ Do these once the release is deployed, except a step marked "before or during th
 
   Then look at **Refunds matched automatically** on the same page. A match made while the old version was still running may have sent no email, so read through any made during the switch and tell a finance officer about them.
 
-  From `changelog.d/alp-1077-dashboard-refund-matches.deploy.md`.
+  From [#6049](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6049).
 
 - [ ] **Operator:** Open **Admin → Finance → Xero Sync → Operations** and set the status filter to **FAILED**, then to **PARTIAL**. For each job marked **Needs an answer**, look in Xero on the member's contact for the invoice, then press **Say if it was made**: give its number, or say no invoice was made. These are the reversal invoices of failed card refunds that were resolved by hand before this release. If none is marked, there is nothing to do. If you find one invoice made for two failed refunds, its amount matches neither job: void it in Xero, make one invoice for each, and give each job its own number.
 
@@ -1455,13 +1456,13 @@ Do these once the release is deployed, except a step marked "before or during th
 
   How to check it worked: No job under **Admin → Finance → Xero Sync → Operations** is marked **Needs an answer**.
 
-  From `changelog.d/alp-1102-reversal-resolved-by-hand.deploy.md`.
+  From [#6072](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6072).
 
 - [ ] **Owner:** Once the old version has fully stopped, take a backup, restore it and run the read-only settled-cash report against that copy, not the live database: `docker compose --profile migrate run --rm --no-deps -T -e DATABASE_URL="<restored backup>" migrate pnpm run --silent payments:audit-ib-settled-cash > ~/settled-cash.txt`. It never writes. On a server with only Docker, give the restored copy's address with `-e`, as shown. A `DATABASE_URL=` typed in front of `docker compose` is ignored, and the report then reads the live database. Read only its last section, "Organisations' bank transfers reported as account credit that was never given". Settle each booking there by the steps under "Organisations' transfers once reported as credited (ALP-1111)" in `docs/MAINTENANCE.md`: find how much arrived, then look in **Money to settle** for any task for the booking, whatever it was raised for. If one is open, settle the money through it and do not pay separately; otherwise pay the organisation what is still owed by bank transfer. Then settle its one credit note in Xero. A booking on the list may have been put right already, and never means anyone owes the club money. Keep the list off the public repository and issues.
 
   How to check it worked: An empty section means there is nothing to do. Otherwise, for each booking listed, the organisation has been paid what it was owed and Xero holds one credit note for that amount with nothing left on it. The booking stays on the report after that, because the report lists what the old version wrote, not what is owed.
 
-  From `changelog.d/alp-1111-organisation-late-transfer.deploy.md`.
+  From [#6065](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6065).
 
 - [ ] **Operator:** Before or during the deploy, and before the new version takes a payment, if the club's Stripe secret key is a restricted key (`rk_…`), do this step. Confirm the key can create refunds. In Stripe's permission reference that access includes reading charges. The app now checks that a group's card payment was not refunded before it marks the group as paid. A standard secret key, or a club without Stripe, needs nothing.
 
@@ -1469,7 +1470,7 @@ Do these once the release is deployed, except a step marked "before or during th
 
   How to check it worked: The key's permissions in the Stripe dashboard show it can create refunds, and no recent `payment_intent.succeeded` webhook delivery is failing there. The exact name of that permission is unverified until the owner's sandbox capture.
 
-  From `changelog.d/alp-1113-group-payment-charge-access.deploy.md`.
+  From [#6074](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6074).
 
 - [ ] **Owner:** Until the old version has fully stopped, do not mark a cancelled booking's hand-back task in **Money to settle** as paid back. This part is for before or during the deploy, and for as long as the old version runs after a rollback, because a server on the old version can close a later-transfer task that the new version raised and then sends Xero the old kind of refund note, which can be too small: $60 in Xero for $180 paid back, although the member still gets the $180.
 
@@ -1477,7 +1478,7 @@ Do these once the release is deployed, except a step marked "before or during th
 
   How to check it worked: Each cancelled booking on that list has a task in **Money to settle** for the extra, or somebody has checked that nothing more is owed on it. An empty list means there is nothing to do.
 
-  From `changelog.d/alp-1117-later-transfer-check.deploy.md`.
+  From [#6079](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6079).
 
 - [ ] **Owner:** Before or during the deploy, tell every finance officer to leave late bank transfer refunds in **Money to settle** alone until the old version has fully stopped: not to mark one paid, give it as account credit, close it or put it back. This also holds for as long as the old version runs after a rollback. A server on the old version does not know the new choice **The money never arrived**. If it puts back a refund closed that way, the bank transfer stays out of the booking's payments, and closing or paying the refund there can leave the payments wrong or the same money owed twice.
 
@@ -1509,7 +1510,7 @@ Do these once the release is deployed, except a step marked "before or during th
 
   How to check it worked: Each task you closed again reads "The money never arrived" in the closed list, and the booking's payments no longer count that transfer.
 
-  From `changelog.d/alp-1136-late-transfer-never-arrived.deploy.md`.
+  From [#6112](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6112).
 
 - [ ] **Officer:** Only if someone has voided a failed card refund's reversal invoice in Xero: open **Admin → Finance → Xero Sync → Operations** and find that refund's job with **All statuses** and **All failures** chosen (it can show as succeeded, partial or failed). If the button below is not there, open **Inbound Events** and replay the notice for the voided invoice first.
 
@@ -1521,13 +1522,13 @@ Do these once the release is deployed, except a step marked "before or during th
 
   How to check it worked: Once a replacement is recorded, the job no longer offers **Record its replacement**. A succeeded or partial job then shows **Replaced by** and the new invoice's number.
 
-  From `changelog.d/alp-1160-voided-reversal-made-again.deploy.md`.
+  From [#6101](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6101).
 
 - [ ] **Officer:** Nothing is needed before the deploy. After it, look once for an organisation's booking that was rejected but never cancelled: open **Booking Requests**, choose the **Approvals** tab and the **Rejected** filter, and look for an organisation's card that still reads "Status: PAID" or "Status: COMPLETED". Where it reads PAID, choose **view booking** and cancel it; once the stay has started, only a Full Admin can. COMPLETED means the stay has passed and the app can no longer cancel the booking: ask the treasurer to work out what the club still owes and settle it by hand. The refund on a booking you cancel is worked out on the day you cancel, so it can differ from what it would have been on the day the booking was rejected; if it does, decide with the treasurer what the club will pay. If the policy gives money back on a bank transfer, a task appears in **Money to settle** on the admin payments page: pay the organisation by bank transfer, then mark the task paid back.
 
   How to check it worked: No organisation's card under the **Rejected** filter still reads "Status: PAID", and the treasurer has dealt with any that read "Status: COMPLETED", which stay on the list. Each bank-transfer booking you cancelled with money due back has one task in **Money to settle**, for the amount the cancel dialog showed.
 
-  From `changelog.d/alp-1161-organisation-paid-cancel.deploy.md`.
+  From [#6198](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6198).
 
 - [ ] **Officer:** Before or during the deploy, and until the old version has stopped, do not deduct,
   convert, or ask for or approve a mark from the list on Finance → Xero → Unallocated Payments. v0.15.0 does not
@@ -1554,7 +1555,7 @@ Do these once the release is deployed, except a step marked "before or during th
   grant was for other money, or it is one of the cases in the Xero guide under
   "Cases to watch".
 
-  From `changelog.d/alp-1168-credit-duplicate-warnings.deploy.md`.
+  From [#6116](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6116).
 
 - [ ] **Officer:** Before or during the deploy, and until the old version has fully stopped, leave every failed extra invoice for a booking change under Xero Operations alone. Do not press Retry, Mark non-replayable or Resolve (fixed in Xero) on one, and raise none by hand. The old version does not take the new checks, so a mark and a retry made at the same time could still bill a member twice. Also do not settle a booking-change review as money owed until the old version has stopped. No screen in v0.15.0 or in this release settles one any more. The clean-up command `pnpm run bookings:edit-review-cleanup -- --apply` still can, so do not run it before then. Version v0.15.0 does not look at failed extra invoices, and a later one takes none of the new checks. So v0.15.0 could bill the change's full total beside one that may already be in Xero: $90 lost on the new version and a $30 share settled on the old one would send $120. Do the same after a rollback, until the version you rolled back from has fully stopped. After a rollback to v0.15.0, keep the rule about settling for as long as v0.15.0 runs. Before you settle such a review, look in Xero Operations for a failed extra invoice for that change. If there is one, do not settle until the fixed version is back.
 
@@ -1562,7 +1563,7 @@ Do these once the release is deployed, except a step marked "before or during th
 
   How to check it worked: For each booking change touched during the deploy, the invoices in Xero add up to what the change should bill, once, and no failed operation for it is still waiting for an answer. If nobody touched one, there is nothing to check.
 
-  From `changelog.d/alp-1179-hands-off-extra-invoices.deploy.md`.
+  From [#6138](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6138).
 
 - [ ] **Operator:** Before or during the deploy, if the club's bounces are read from a mailbox, check that the live site is declared as live: its `.env` says `APP_ENVIRONMENT_ROLE=production`, and Admin → Club settings → Environment Safety says Production. From this release only a declared live site reads the mailbox. The standard deploy script already refuses to run without that line, so this matters most for a site deployed another way, or with the safer override switched on. If it is not declared, follow [Declare a live site](https://github.com/thatskiff33/AlpineClubBookingsNZ/blob/main/docs/guides/environment-role.md#declare-a-live-site).
 
@@ -1573,13 +1574,13 @@ Do these once the release is deployed, except a step marked "before or during th
 
   On a copy of the site the warning and the skipped runs are expected, and nothing needs doing.
 
-  From `changelog.d/alp-1181-bounce-mailbox-live-site-check.deploy.md`.
+  From [#6113](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6113).
 
 - [ ] **Operator:** Going forward, nothing. This step is only for putting the earlier release back once this one has run. The earlier release does not know that a document may already be in Xero: it would send a group's replacement invoice that this release holds back, and its **Retry all** would send every unanswered document again. It would also send a booking's invoice again where an officer has given its number and the app has not linked it yet. So before going back, open Admin → Xero operations and settle every failed operation, and every part-finished (**PARTIAL**) one, that says Xero did not answer in time: check Xero, then retry the operation, or resolve it, as its own text says. Where you gave a booking invoice's number, wait until the operation shows **SUCCEEDED**, and retry it if it failed again. Then check that no group's combined invoice is still waiting for an earlier one.
 
   How to check it worked: Admin → Xero operations lists no failed or part-finished operation that says Xero did not answer in time, and no group invoice waiting for an earlier one, and no failed booking invoice whose number an officer gave. The code behind the first is `XERO_WRITE_UNANSWERED`.
 
-  From `changelog.d/alp-1198-xero-request-time-limit.deploy.md`.
+  From [#6155](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6155).
 
 - [ ] **Operator:** Before or during the deploy, ask the finance officers not to use **Record the Stripe refund** on Stuck States until only the new version is running. An answer can now send the rest of a card refund, and the version before this one does not know about a card refund that was cut that way.
 
@@ -1605,7 +1606,7 @@ Do these once the release is deployed, except a step marked "before or during th
 
   How to check it worked: Stuck States opens with no error for an officer with Finance view and Support view. **Record the Stripe refund**, where a row offers it, opens a window titled "What was this Stripe refund for?" that says what the app will send before anything is recorded. You can close it with **Cancel**.
 
-  From `changelog.d/alp-1203-hand-made-refund-answers.deploy.md`.
+  From [#6152](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6152).
 
 - [ ] **Officer:** Before or during the deploy, and until the old version has stopped, do not ask for
   or approve a **Deduct the duplicate** request on Finance → Xero → Unallocated Payments. v0.15.0 does not
@@ -1629,7 +1630,7 @@ Do these once the release is deployed, except a step marked "before or during th
   as sorted in Xero**, or a reason why one of them cannot be used now. If the
   member has none of that credit left to deduct, the entry says so instead.
 
-  From `changelog.d/alp-1205-deduct-the-duplicate.deploy.md`.
+  From [#6136](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6136).
 
 - [ ] **Officer:** Before or during the deploy, and until the old version has fully stopped, do not settle a booking-change review as money owed where an extra invoice for that change was marked non-replayable or resolved in Xero Operations. No screen in v0.15.0 or in this release settles one any more. The clean-up command `pnpm run bookings:edit-review-cleanup -- --apply` still can, so do not run it before then. The old version still bills the change's full total beside a marked one: $90 raised by hand and a $30 share settled on it would send $120. Do the same after a rollback, for as long as the older version runs. The steps for ALP-1179 in this list also say to leave failed extra invoices alone during a deploy: keep to those too.
 
@@ -1637,7 +1638,7 @@ Do these once the release is deployed, except a step marked "before or during th
 
   How to check it worked: For each booking change settled during the deploy that had a marked extra invoice, the invoices in Xero add up to what the change should bill, once. If there is none, there is nothing to check.
 
-  From `changelog.d/alp-1225-later-share-beside-a-marked-invoice.deploy.md`.
+  From [#6149](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6149).
 
 - [ ] **Officer:** On **Booking requests**, choose **Converted** and open each stay still to come.
   A booking marked **Confirmed (Unpaid)** needs nothing.
@@ -1675,7 +1676,7 @@ Do these once the release is deployed, except a step marked "before or during th
   **Payment Pending**, and each **Pending** one that shows neither "It will be
   auto-confirmed on" nor "The hold period ended on".
 
-  From `changelog.d/alp-1255-request-booking-edit-keeps-beds.deploy.md`.
+  From [#6159](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6159).
 
 - [ ] **Officer:** Before the deploy, the treasurer resolves every open `PRIMARY_INVOICE_UNDERBILLED` task that has already been billed by hand. From this release the app sends the invoice for an open one itself as soon as it can, and its first scheduled run can come while the deploy is still switching over, or within about 15 minutes of it. A task billed by hand but left open could then bill the member twice.
 
@@ -1707,7 +1708,7 @@ Do these once the release is deployed, except a step marked "before or during th
 
   How to check it worked: For each booking you found, the invoices in Xero add up to what the booking should bill, once. No open `PRIMARY_INVOICE_UNDERBILLED` task is left for a shortfall already billed by hand. If you found no task and no extra invoice of this kind, there is nothing to check.
 
-  From `changelog.d/alp-1257-marked-gap-invoices.deploy.md`.
+  From [#6153](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6153).
 
 - [ ] **Officer:** On **Booking requests**, open the **Approvals** tab and choose **Pending**. Look
   for cards whose **Status** is `PAYMENT_PENDING`, `PENDING` or `DRAFT`. An earlier edit or
@@ -1751,7 +1752,7 @@ Do these once the release is deployed, except a step marked "before or during th
   off a booking while the lodge is full, or accepts a free stay from the waitlist
   that needs a review. Decide it the same way.
 
-  From `changelog.d/alp-1276-parked-booking-waits-for-officer.deploy.md`.
+  From [#6202](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6202).
 
 - [ ] **Officer:** This applies only if your club saved its own wording for the "Booking Review
   Approved" email. That wording still tells everyone they can complete payment,
@@ -1766,7 +1767,7 @@ Do these once the release is deployed, except a step marked "before or during th
   that says what the member does next, and no other sentence about paying. If your
   club never saved its own wording, there is nothing to do.
 
-  From `changelog.d/alp-1281-review-approval-saved-wording.deploy.md`.
+  From [#6188](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/6188).
 <!-- deploy-steps:end -->
 
 ---
