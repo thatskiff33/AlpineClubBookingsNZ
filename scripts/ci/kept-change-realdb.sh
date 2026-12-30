@@ -131,6 +131,8 @@ files=(
   src/lib/__tests__/late-capture-in-flight-hold-back.realdb.test.ts
   # #5355: the hand-back suites whose dismissal now needs a reason.
   src/lib/__tests__/member-money-hand-backs.realdb.test.ts
+  # #4518 (M6b): two joiners refunded at once from one group payment, one share raced, and a payment that settled nothing.
+  src/lib/__tests__/member-money-group-refunds.realdb.test.ts
   # #5553: two refund notes recording one debt at once; the loser retries and records ALREADY_COVERED.
   src/lib/__tests__/refund-note-manifest-race.realdb.test.ts
   # #5478: a group child's primary invoice under live combined cover records ALREADY_COVERED, covered after release.
@@ -181,6 +183,8 @@ files=(
   src/lib/__tests__/request-booking-edit-keeps-beds.realdb.test.ts
   # ALP-1276: an edit that needs an officer keeps the booking parked with its beds, no new payment starts meanwhile, and a card payment already taken is recorded; raced both ways.
   src/lib/__tests__/parked-review-edit.realdb.test.ts
+  # ALP-1350: the unpaid-group clean-up leaves a joiner whose review waits for an officer until their check-in day is over; raced against a review opening.
+  src/lib/__tests__/group-clean-up-open-review.realdb.test.ts
   # ALP-1281: a review approval's payment link is the booking's one live link, and its token is stored nowhere.
   src/lib/__tests__/review-approved-payment-link.realdb.test.ts
   # ALP-1265: a notice opened or acknowledged twice at once, and each against the other, one held just before its write.

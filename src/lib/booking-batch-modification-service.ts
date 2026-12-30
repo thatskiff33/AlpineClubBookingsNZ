@@ -1572,9 +1572,9 @@ export async function modifyBookingBatch({
         // capacity against the new nights/guests, so RECONCILE the marker —
         // stamp when admitted over capacity behind a confirm, CLEAR a prior
         // stamp when the change fits, so a stale flag can't suppress a
-        // legitimate cancel later. A price-preserving edit checked nothing, so an
-        // unpaid approved request, which keeps its beds, keeps it too (ALP-1255).
-        ...(pricePreservingModification && editsUnpaidApprovedRequest
+        // legitimate cancel later. A price-preserving edit moved no guest or night
+        // and re-checked nothing, so the approval still stands (ALP-1282).
+        ...(pricePreservingModification
           ? {}
           : { capacityOverriddenAt: capacityOverridden ? new Date() : null, capacityOverriddenByMemberId: capacityOverridden ? actor.id : null }),
         // #2266: the stored credit election (#2265). A conditional spread so
@@ -1863,7 +1863,7 @@ export async function modifyBookingBatch({
       plan: payments.organiserChildRefund,
       bookingId,
       payment: booking.payment,
-      bookingModificationId: bookingModification.id,
+      bookingModificationId: bookingModification.id, journal: preparation.journal, actorMemberId: actor.id,
     });
 
     // Fire the deferred envelope constraint triggers here so a violation is

@@ -471,10 +471,11 @@ export type LifecycleTransitionResult = {
 export async function clampAppliedCreditOutsideReview(
   booking: Parameters<typeof openReviewBlocksNewPayment>[0],
   appliedBeforeClampCents: number,
-  ...clamp: Parameters<typeof clampAppliedCreditToBookingPrice>
+  clamp: Parameters<typeof clampAppliedCreditToBookingPrice>[0],
+  tx: Prisma.TransactionClient,
 ): Promise<{ appliedCreditCents: number; reviewOpen: boolean }> {
   if (openReviewBlocksNewPayment(booking)) return { appliedCreditCents: appliedBeforeClampCents, reviewOpen: true };
-  return { appliedCreditCents: (await clampAppliedCreditToBookingPrice(...clamp)).appliedCreditCents, reviewOpen: false };
+  return { appliedCreditCents: (await clampAppliedCreditToBookingPrice({ ...clamp, journal: clamp.journal }, tx)).appliedCreditCents, reviewOpen: false };
 }
 
 export async function applyLifecycleTransitions(

@@ -14,7 +14,7 @@ import { isPrismaKnownUniqueConstraintError } from "../../prisma-known-errors";
 import { capProblem } from "./cap-problems";
 import { checkMemberCreditBatch } from "./credit-caps";
 import { applicationRoleOf, sameApplicationDebtor, memberMoneyConservationProblems, memberMoneyApplicationTotals, refundFamilyKey, type ApplicationState } from "./application-state";
-import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
+import { CAPTURE_EVIDENCE_KEYS, evidenceIntent, lockMemberMoneyPayment, readMemberMoneyApplicationState, sourceCapture } from "./application-read";
 import { readBookingLiveChargeCents } from "./booking-journal-read";
 import { dateOnlyInstantOf } from "../../club-time";
 import { assertGlobalLockHeld } from "../../global-lock-held";
@@ -362,15 +362,6 @@ export async function readMemberMoneyJournalToReverse(db: Db, journalId: string)
   };
 }
 
-async function sourceCapture(db: Db, kind: string, id: string, bookingId: string): Promise<string | null> {
-  if (kind !== "PAYMENT" && kind !== "REFUND") return null;
-  const source = kind === "PAYMENT"
-    ? await db.paymentTransaction.findUnique({ where: { id }, select: { stripePaymentIntentId: true, payment: { select: { bookingId: true } } } })
-    : await db.paymentRefund.findUnique({ where: { stripeRefundId: id }, select: { stripePaymentIntentId: true, payment: { select: { bookingId: true } } } });
-  if (!source || source.payment.bookingId !== bookingId) throw new MemberMoneyPlanError(["application cash source must belong to its booking"]);
-  return source.stripePaymentIntentId;
-}
-
 /**
  * C2's live charge as the applying caller read it, in this transaction and under the booking's Payment row,
  * when it sized the application from that read. A price edit moves the charge under `lock(1)` without that row,
@@ -403,7 +394,7 @@ async function prepareApplications(db: Db, batch: BuiltBatch, lineIds: string[],
     const source = batch.sources[line.source]!;
     state.sources.push({ ...line, sourceKind: source.kind, id: lineIds[index]!, currency: batch.journal.currency, reversed: false,
       obligationId: state.obligations.find((o) => o.key === line.obligationKey)?.id ?? null,
-      capture: await sourceCapture(db, source.kind, source.id, bookingId) });
+      capture: await sourceCapture(db, source, line.evidence, bookingId) });
   }
   const problems: string[] = [];
   const consumed = new Set<string>();
@@ -450,9 +441,19 @@ export interface MemberMoneyReservationPlan {
   attemptKey: string;
   obligationKey: string;
   stripePaymentIntentId: string;
+  /** The source id of the receipt that funds it: a PaymentTransaction's, or a group or superseded-intent receipt's (M6b). */
   paymentTransactionId: string;
   amountCents: number;
   fundingJournalId: string;
+}
+
+/** The capture a reservation names is this booking's: its PaymentTransaction, or a receipt line no transaction holds (M6b, #4518). */
+async function captureIsOnBooking(db: Db, plan: MemberMoneyReservationPlan): Promise<boolean> {
+  const transaction = await db.paymentTransaction.findUnique({ where: { id: plan.paymentTransactionId }, select: { stripePaymentIntentId: true, payment: { select: { bookingId: true } } } });
+  if (transaction) return transaction.stripePaymentIntentId === plan.stripePaymentIntentId && transaction.payment.bookingId === plan.bookingId;
+  const receipts = await db.memberMoneyLine.findMany({ where: { bookingId: plan.bookingId, account: "MEMBER_RECEIVABLE", side: "CREDIT",
+    source: { sourceKind: "PROVIDER_FACT", sourceId: plan.paymentTransactionId } }, select: { evidence: true } });
+  return receipts.some((line) => evidenceIntent(line.evidence, CAPTURE_EVIDENCE_KEYS.receipt) === plan.stripePaymentIntentId);
 }
 
 /**
@@ -474,8 +475,7 @@ export async function reserveMemberMoneyRefund(db: Db, plan: MemberMoneyReservat
   }
   const state = await readMemberMoneyApplicationState(db, plan.bookingId);
   const obligation = state.obligations.find((o) => o.key === plan.obligationKey && o.kind === "REFUND");
-  const transaction = await db.paymentTransaction.findUnique({ where: { id: plan.paymentTransactionId }, select: { stripePaymentIntentId: true, payment: { select: { bookingId: true } } } });
-  if (!obligation || transaction?.stripePaymentIntentId !== plan.stripePaymentIntentId || transaction.payment.bookingId !== plan.bookingId) {
+  if (!obligation || !(await captureIsOnBooking(db, plan))) {
     throw new MemberMoneyReservationRefused(["reservation obligation and capture must belong to the booking"]);
   }
   const funding = await db.memberMoneyApplication.findMany({ where: { journalId: plan.fundingJournalId }, select: { sourceLineId: true, obligationId: true, amountCents: true, reversesApplicationId: true } });

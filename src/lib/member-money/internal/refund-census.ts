@@ -6,8 +6,8 @@ import { isBookingJournalInactive, type BookingJournalContext } from "./journal-
 import { memberMoneyEventKeys } from "./keys";
 import { MemberMoneyPlanError } from "./plan";
 import { releaseMemberMoneyRefundReservation } from "./post";
-import { dashboardAnswers, dashboardPayAgrees, postCardRefundCash } from "./refund-cash";
-import { cardReceiptLine, closeWithdrawnRefundFamily, familyRefundPayable, planRefundFamilyClose, refundAnswerChain, refundFamily, reservationGenerationsWhere, stripeKeyOfReservation,
+import { dashboardAnswers, dashboardPayAgrees, journalCardRefundRowsWhere, postCardRefundCash } from "./refund-cash";
+import { cardReceiptLine, closeWithdrawnRefundFamily, familyRefundPayable, OPEN_RESERVATION_WHERE, planRefundFamilyClose, refundAnswerChain, refundFamily, reservationGenerationsWhere, stripeKeyOfReservation,
   type RefundFamilyClose } from "./refund-family";
 import { recoveryRowSlices } from "./refund-reservations";
 import { refundFamilyKey, type ApplicationObligation, type ApplicationState } from "./application-state";
@@ -63,6 +63,7 @@ export const HAND_BACK_CENSUS_CLASSES = [
   "HAND_BACK_PAID_WITHOUT_EVENT",
   "UNAPPLIED_HAND_BACK",
   "HAND_BACK_OBLIGATION_DRIFT",
+  "GROUP_HAND_BACK_SHARES_DRIFT",
   "KEEP_WITHOUT_EVENT",
 ] as const;
 export type HandBackCensusClass = (typeof HAND_BACK_CENSUS_CLASSES)[number];
@@ -99,7 +100,7 @@ export async function readBookingRefundCensus(tx: Db, paymentId: string): Promis
   const add = (kind: RefundCensusClass, identity: string, cents: number) => findings.push({ bookingId: payment.bookingId, identity, kind, cents });
   const state = await readMemberMoneyApplicationState(tx, payment.bookingId);
   const made = await madeRefundKeys(tx, paymentId);
-  const refunds = await tx.paymentRefund.findMany({ where: { paymentId, paymentTransactionId: { not: null } },
+  const refunds = await tx.paymentRefund.findMany({ where: journalCardRefundRowsWhere(paymentId),
     select: { stripeRefundId: true, stripePaymentIntentId: true, status: true, amountCents: true } });
   for (const reservation of state.reservations) {
     const refund = refunds.find((r) => r.stripeRefundId === made.get(stripeKeyOfReservation(reservation.attemptKey)));
@@ -125,7 +126,7 @@ export async function readBookingRefundCensus(tx: Db, paymentId: string): Promis
       if (recorded && !(await dashboardPayAgrees(tx, paymentId, refund, recorded.live, pay))) add("DASHBOARD_ANSWER_DISAGREES", refund.stripeRefundId, refund.amountCents);
       continue;
     }
-    const receipt = refund.stripePaymentIntentId ? await cardReceiptLine(tx, refund.stripePaymentIntentId) : null;
+    const receipt = refund.stripePaymentIntentId ? await cardReceiptLine(tx, refund.stripePaymentIntentId, payment.bookingId) : null;
     add(receipt ? "UNAPPLIED_CARD_REFUND" : "RESERVATION_SKIPPED_NO_RECEIPT", refund.stripeRefundId, refund.amountCents);
   }
   const operationIds = (await tx.paymentRecoveryOperation.findMany({ where: { paymentId }, select: { id: true } })).map((row) => row.id);
@@ -171,17 +172,15 @@ export async function reconcileMadeRefundReservations(tx: Db, context: BookingJo
 export async function releaseReservationByOperator(tx: Db, context: BookingJournalContext, input: { reservationId: string }): Promise<{ bookingId: string; attemptKey: string; amountCents: number }> {
   if (isBookingJournalInactive(context)) throw new MemberMoneyPlanError(["the member-money journal is inactive"]);
   const reservation = await tx.memberMoneyRefundReservation.findUnique({ where: { id: input.reservationId },
-    select: { attemptKey: true, amountCents: true, paymentTransactionId: true, release: { select: { reason: true } } } });
+    select: { attemptKey: true, amountCents: true, obligation: { select: { lines: { where: { account: "REFUND_PAYABLE", side: "CREDIT" }, select: { bookingId: true } } } } } });
   if (!reservation) throw new MemberMoneyPlanError([`reservation ${input.reservationId} does not exist`]);
-  const transaction = await tx.paymentTransaction.findUniqueOrThrow({ where: { id: reservation.paymentTransactionId }, select: { payment: { select: { bookingId: true } } } });
-  const bookingId = transaction.payment.bookingId;
+  // The debt's own booking: a group organiser's capture (M6b, #4518) is on no PaymentTransaction to read one from.
+  const bookingId = reservation.obligation.lines[0]?.bookingId;
+  if (!bookingId) throw new MemberMoneyPlanError([`reservation ${input.reservationId}'s debt is on no booking`]);
   await releaseMemberMoneyRefundReservation(tx, context, { bookingId, reservationId: input.reservationId, reason: "OPERATOR",
     source: { kind: "OFFICER_FACT", id: input.reservationId, version: `operator:${reservation.attemptKey}` } });
   return { bookingId, attemptKey: reservation.attemptKey, amountCents: reservation.amountCents };
 }
-
-/** ALP-1054 review (`INV-SSOT`): an open reservation, one no release answers yet. Both readers below ask it. */
-const OPEN_RESERVATION_WHERE = { release: { is: null } } as const satisfies Prisma.MemberMoneyRefundReservationWhereInput;
 
 /** Whether a Stripe key holds an open reservation, of any generation: a request made and never answered. */
 export async function isRefundReservationOpen(db: Pick<Db, "memberMoneyRefundReservation">, stripeKey: string): Promise<boolean> {

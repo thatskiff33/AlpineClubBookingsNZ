@@ -41,9 +41,9 @@ export const MEMBER_MONEY_DATABASE_SHAPE = {
   functions: {
     member_money_require_export_coverage: {"source":"4a0a39b22c1c55e82b0eeb18c3c04986","volatility":"volatile","securityDefiner":false,"config":["search_path=pg_catalog, public"]},
     member_money_require_export_generation: {"source":"d6ed5d71f916df42fd6a2b9609752509","volatility":"volatile","securityDefiner":false,"config":["search_path=pg_catalog, public"]},
-    member_money_application_state: {"source":"5cc318ede0f6b1b24e0c37d4b213cbc9","volatility":"stable","securityDefiner":false,"config":["search_path=pg_catalog, public"]},
+    member_money_application_state: {"source":"dd8d613ea862f026ccaab3a0bdf81fe7","volatility":"stable","securityDefiner":false,"config":["search_path=pg_catalog, public"]},
     member_money_require_reservation: {"source":"dfa3c9cf89ec21379d47739531fce19f","volatility":"volatile","securityDefiner":false,"config":["search_path=pg_catalog, public"]},
-    member_money_reservation_errors: {"source":"30967e7cec4e6f34f100a0fc631cfc9e","volatility":"stable","securityDefiner":false,"config":["search_path=pg_catalog, public"]},
+    member_money_reservation_errors: {"source":"78f2c36c9ef0cc8ce4e864c0ff88d679","volatility":"stable","securityDefiner":false,"config":["search_path=pg_catalog, public"]},
     member_money_system_identifier: {
       source: "84a6311f30559828a65a0fcfb6e46c4b", volatility: "stable", securityDefiner: false,
       config: ["search_path=pg_catalog"],

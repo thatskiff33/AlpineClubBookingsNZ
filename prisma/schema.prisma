@@ -2173,11 +2173,12 @@ model Booking {
   organiserSettled          Boolean            @default(false)
   // ALP-1164: when an organiserSettled joiner came to stand where they do in the
   // group: joined, bed claimed or given back; approved while waiting for payment, or
-  // released from review by the approval; given an officer's capacity hold while
-  // waiting for payment; or, on a free place held or waited for, first given
-  // something to pay. The trigger
-  // "Booking_stamp_group_place_since" (20270115050000_group_place_since) is its one
-  // writer, and ignores a value the application supplies. Kept, and meaning
+  // released from review by the approval; open review closed by an edit while waiting
+  // for payment (ALP-1350); given an officer's capacity hold while waiting for
+  // payment; or, on a free place held or waited for, first given something to pay.
+  // The trigger "Booking_stamp_group_place_since" (20270115050000_group_place_since,
+  // its function replaced by 20270115120000_group_place_since_review_cleared) is its
+  // one writer, and ignores a value the application supplies. Kept, and meaning
   // something, ONLY while organiserSettled is true: a joiner switched to paying for
   // themselves keeps their last value. NULL on a joiner not saved since the column
   // was added. `src/lib/group-settlement-clean-up.ts` is the one reader, and falls
@@ -10550,6 +10551,9 @@ model MemberMoneySourcePosting {
 }
 
 /// M4a: a durable claim on a refund family, using Stripe's attempt key verbatim.
+/// `paymentTransactionId` holds the source id of the receipt that funds it (M6b,
+/// #4518): the capture's PaymentTransaction, or, where none holds the capture, the
+/// group settlement or the payment intent the receipt was posted for. Not a foreign key.
 model MemberMoneyRefundReservation {
   id String @id @default(cuid())
   attemptKey String @unique

@@ -40,8 +40,9 @@ describe("when the clean-up may release a settlement's beds", () => {
 
 describe("whether a joiner has had their own time", () => {
   const settlement = { updatedAt: START };
+  const waiting = { checkIn: FAR_OFF, status: "PAYMENT_PENDING", deletedAt: null, adminReviewStatus: null } as const;
   const asked = (status: "FAILED" | "REFUNDED", joinedAfter: number, placedAfter: number, nowAfter: number) =>
-    joinerHasHadTheirTime({ createdAt: after(joinedAfter), groupPlaceSince: after(placedAfter), updatedAt: after(400) }, { ...settlement, status }, { checkIn: FAR_OFF, now: after(nowAfter) });
+    joinerHasHadTheirTime({ ...waiting, createdAt: after(joinedAfter), groupPlaceSince: after(placedAfter), updatedAt: after(400) }, { ...settlement, status }, { checkIn: FAR_OFF, now: after(nowAfter), clubToday: START });
 
   it.each(["FAILED", "REFUNDED"] as const)("%s: 48 hours since they were last given back or approved, however old the settlement and whatever was saved since", (status) => {
     expect(asked(status, -1, 100, 147)).toBe(false);
@@ -54,10 +55,37 @@ describe("whether a joiner has had their own time", () => {
   });
 
   it("goes by the booking's last save when nothing says when they came to be there", () => {
-    const unstamped = { createdAt: START, groupPlaceSince: null, updatedAt: after(10) };
+    const unstamped = { ...waiting, createdAt: START, groupPlaceSince: null, updatedAt: after(10) };
     const hadTheirTime = (nowAfter: number) =>
-      joinerHasHadTheirTime(unstamped, { ...settlement, status: "FAILED" }, { checkIn: FAR_OFF, now: after(nowAfter) });
+      joinerHasHadTheirTime(unstamped, { ...settlement, status: "FAILED" }, { checkIn: FAR_OFF, now: after(nowAfter), clubToday: START });
     expect([hadTheirTime(57), hadTheirTime(58)]).toEqual([false, true]);
+  });
+
+  /** ALP-1350. The joiner's stay starts on day ten and the organiser's on day thirty: the joiner's own day decides. */
+  it.each([
+    ["PENDING", 9, false],
+    ["PENDING", 10, false],
+    ["PENDING", 11, true],
+    ["APPROVED", 9, true],
+    [null, 9, true],
+  ] as const)("with their review %s on day %i: %s", (adminReviewStatus, today, expected) => {
+    const joiner = { ...waiting, checkIn: after(10 * 24), adminReviewStatus, createdAt: after(-1), groupPlaceSince: START, updatedAt: START };
+    const clubToday = after(today * 24);
+    expect(joinerHasHadTheirTime(joiner, { ...settlement, status: "FAILED" }, { checkIn: FAR_OFF, now: clubToday, clubToday })).toBe(expected);
+  });
+
+  /** The clean-up stops looking at a refunded group at its check-out, so there the earlier of the two days decides. */
+  it.each([
+    ["FAILED", 10, 20, 11, false],
+    ["FAILED", 10, 20, 21, true],
+    ["REFUNDED", 10, 20, 10, false],
+    ["REFUNDED", 10, 20, 11, true],
+    ["REFUNDED", 20, 10, 10, false],
+    ["REFUNDED", 20, 10, 11, true],
+  ] as const)("%s, the group's stay from day %i and theirs from day %i, their review open on day %i: %s", (status, groupFrom, theirsFrom, today, expected) => {
+    const joiner = { ...waiting, checkIn: after(theirsFrom * 24), adminReviewStatus: "PENDING", createdAt: after(-1), groupPlaceSince: START, updatedAt: START } as const;
+    const clubToday = after(today * 24);
+    expect(joinerHasHadTheirTime(joiner, { ...settlement, status }, { checkIn: after(groupFrom * 24), now: clubToday, clubToday })).toBe(expected);
   });
 });
 
@@ -82,13 +110,15 @@ it("a claim is moments old for two hours", () => {
 /** ALP-1190: what the clean-up's cancel is written on. The trigger's part of it is proved on a real database. */
 describe("whether a joiner still stands where they did when they were judged", () => {
   it("goes by the time they came to stand there, not by their last save", () => {
-    expect(groupPlaceUnchangedWhere({ groupPlaceSince: after(1), updatedAt: after(90) })).toEqual({
+    expect(groupPlaceUnchangedWhere({ groupPlaceSince: after(1), updatedAt: after(90), adminReviewStatus: null })).toEqual({
+      adminReviewStatus: null,
       OR: [{ groupPlaceSince: after(1) }, { groupPlaceSince: null, updatedAt: after(1) }],
     });
   });
 
   it("goes by the last save while nothing says when, whether or not a save has since stamped it", () => {
-    expect(groupPlaceUnchangedWhere({ groupPlaceSince: null, updatedAt: after(3) })).toEqual({
+    expect(groupPlaceUnchangedWhere({ groupPlaceSince: null, updatedAt: after(3), adminReviewStatus: "PENDING" })).toEqual({
+      adminReviewStatus: "PENDING",
       OR: [{ groupPlaceSince: after(3) }, { groupPlaceSince: null, updatedAt: after(3) }],
     });
   });

@@ -945,7 +945,7 @@ export async function removeBookingGuestInTransaction({
     plan: paymentImpact.organiserChildRefund,
     bookingId,
     payment: booking.payment,
-    bookingModificationId: bookingModification.id,
+    bookingModificationId: bookingModification.id, journal, actorMemberId,
   });
 
   // #2364. Removing a guest cuts both ways: taking out the only adult member

@@ -53,11 +53,16 @@ const WRITE_DOWN_REVERSAL_VERSION_PREFIX = "reverses:";
 export const writeDownReversalSource = (rowId: string, reversedRowId: string) =>
   ({ kind: "CREDIT" as const, id: rowId, version: `${WRITE_DOWN_REVERSAL_VERSION_PREFIX}${reversedRowId}` });
 
+/** Every source link such a reversal wrote: the one test of "journaled by a reversal". */
+export const writeDownReversalLinkWhere = {
+  sourceKind: "CREDIT", sourceVersion: exactPrefix(WRITE_DOWN_REVERSAL_VERSION_PREFIX),
+} satisfies Prisma.MemberMoneySourceLinkWhereInput;
+
 /** The credit rows, of these, that a posted reversal names as its source. */
 export async function rowsJournaledByReversal(db: Db, rowIds: readonly string[]): Promise<Set<string>> {
   if (rowIds.length === 0) return new Set();
   const links = await db.memberMoneySourceLink.findMany({
-    where: { sourceKind: "CREDIT", sourceId: { in: [...rowIds] }, sourceVersion: exactPrefix(WRITE_DOWN_REVERSAL_VERSION_PREFIX) },
+    where: { ...writeDownReversalLinkWhere, sourceId: { in: [...rowIds] } },
     select: { sourceId: true },
   });
   return new Set(links.map((link) => link.sourceId));
@@ -66,6 +71,10 @@ export async function rowsJournaledByReversal(db: Db, rowIds: readonly string[])
 export interface UnjournaledCreditFinding {
   creditId: string;
   memberId: string;
+  /** The row's own signed cents: what the journal still lacks for this member. */
+  amountCents: number;
+  /** When the row was written: one newer than M5's release is a skip or a missed posting, not old credit. */
+  createdAt: Date;
   class: CreditRowClass;
   reason: CreditSkipReason;
 }
@@ -509,7 +518,7 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
       id: true, memberId: true, amountCents: true, type: true, description: true, openingCreditBatchId: true,
       restoredFromBookingId: true, approvalRequestId: true, appliedToBookingId: true, sourceBookingId: true,
       outsideSpendConvergedAt: true, requestedById: true, approvedById: true, ageUpAdjustment: { select: { id: true } },
-      xeroCreditNoteId: true, xeroCashCreditId: true,
+      xeroCreditNoteId: true, xeroCashCreditId: true, createdAt: true,
     },
   });
   const keys = rows.flatMap((row) => [memberMoneyEventKeys.credit(row.id), memberMoneyEventKeys.creditRestore(row.id)]);
@@ -519,7 +528,7 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
   });
   const posted = new Map(events.map((event) => [event.eventKey, event.journal?.reversedBy != null]));
   const reversing = await rowsJournaledByReversal(db, rows.map((row) => row.id));
-  const openingGrants = new Map<string, { id: string; reversed: boolean }>();
+  const openingGrants = new Map<string, { id: string; reversed: boolean }[]>();
   const withdrawnLots = new Map<string, string>();
   const releasePosted = new Map<string, boolean>();
   const pairedNotes = new Map<string, string>();
@@ -532,8 +541,8 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
     const withdrawn = withdrawnLotKey(row, "lot");
     if (withdrawn) withdrawnLots.set(withdrawn, row.id);
     if (!row.openingCreditBatchId || row.amountCents <= 0) continue;
-    const key = `${row.memberId}\0${row.openingCreditBatchId}`;
-    if (!openingGrants.has(key)) openingGrants.set(key, { id: row.id, reversed: posted.get(memberMoneyEventKeys.credit(row.id)) === true });
+    const key = openingGrantKey(row);
+    openingGrants.set(key, [...(openingGrants.get(key) ?? []), { id: row.id, reversed: posted.get(memberMoneyEventKeys.credit(row.id)) === true }]);
   }
   const cache = emptyReadCache();
   const findings: UnjournaledCreditFinding[] = [];
@@ -541,7 +550,7 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
     if (posted.has(memberMoneyEventKeys.credit(row.id)) || posted.has(memberMoneyEventKeys.creditRestore(row.id)) || reversing.has(row.id)) continue;
     const creditClass = creditRowClass(row);
     const openingGrant = creditClass === "opening" && row.amountCents < 0 && row.openingCreditBatchId
-      ? openingGrants.get(`${row.memberId}\0${row.openingCreditBatchId}`) : undefined;
+      ? openingGrants.get(openingGrantKey(row))?.shift() : undefined;
     if (openingGrant?.reversed) continue;
     const pair = convergePairKey(row);
     const withdrawn = withdrawnLotKey(row, "withdrawal");
@@ -551,10 +560,18 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
       : creditClass === "write-down" && pair && releasePosted.get(pair) === false ? "unjournaled give-back"
         : await skipReasonForRow(db, row, creditClass, cache, pair ? pairedNotes.get(pair) : undefined);
     if (reason === "reversed") continue;
-    findings.push({ creditId: row.id, memberId: row.memberId, class: creditClass, reason: reason ?? "unposted grant" });
+    findings.push({ creditId: row.id, memberId: row.memberId, amountCents: row.amountCents, createdAt: row.createdAt, class: creditClass, reason: reason ?? "unposted grant" });
   }
   return findings;
 }
+
+/**
+ * Pairs an opening reversal's row with the grant it reverses: same member, batch and cents, each grant taken once.
+ * A merge can leave one member two grants of one batch, one reversed in the journal and one skipped; two of equal
+ * cents are interchangeable, because only how many are reversed changes what the journal holds.
+ */
+const openingGrantKey = (row: Pick<CensusRow, "memberId" | "openingCreditBatchId" | "amountCents">) =>
+  JSON.stringify([row.memberId, row.openingCreditBatchId, Math.abs(row.amountCents)]);
 
 /**
  * An officer's deduction row, as `postMemberCreditDeduction` would take it. A noted row draws only on the note's

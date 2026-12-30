@@ -1205,6 +1205,7 @@ describe("AID-6C finance pack: the recovery scenario catalogue (#4076)", () => {
     LATE_CAPTURE_REFUND_METADATA_REASON: "Stripe refund metadata",
     LATE_CAPTURE_REPAIR_REFUND_METADATA_REASON: "Stripe refund metadata (#4170)",
     ORGANISER_CHILD_REFUND_KEY_WHERE: "query fragment over mapped prefixes",
+    organiserChildRefundOwedBy: "parser of a mapped key (#4518)",
     REISSUED_ASK_REASON: "ledger reason",
     bookingModificationIdForAdditionalIntentRecoveryKey: "parser of a mapped key",
     bookingModificationRefundReasonForKeyPrefix: "Stripe metadata reason",

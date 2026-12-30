@@ -25,6 +25,9 @@ const joiner = (status: BookingStatus, over: Row = {}) => ({
   updatedAt: NOW,
   finalPriceCents: 4500,
   payment: null,
+  checkIn: CHECK_IN,
+  deletedAt: null,
+  adminReviewStatus: null,
   ...over,
 });
 const holding = (over: Row = {}) => joiner(BookingStatus.CONFIRMED, over);
@@ -62,6 +65,8 @@ describe("loadOverdueGroups", () => {
     ["a declined payment whose joiners still hold beds", settlement(FAILED, [holding()])],
     ["a declined payment whose joiners' time is up", settlement(FAILED, [waiting()])],
     ["the same past its check-in day, which only a refund is kept for", settlement(FAILED, [waiting()], {}, YESTERDAY)],
+    ["a declined payment whose joiner's review nobody answered by the end of check-in day", settlement(FAILED, [waiting({ adminReviewStatus: "PENDING", checkIn: YESTERDAY })], {}, YESTERDAY)],
+    ["a declined payment whose joiner's review was approved long ago", settlement(FAILED, [waiting({ adminReviewStatus: "APPROVED" })])],
     ["a declined payment with an old invoice to retire", settlement(FAILED, [], { xeroInvoiceId: "inv-1" })],
     ["a refunded group still holding beds", settlement(REFUNDED, [holding()])],
     ["a refunded group kept past its check-in day with beds held", settlement(REFUNDED, [holding()], {}, YESTERDAY)],
@@ -81,6 +86,7 @@ describe("loadOverdueGroups", () => {
     ["a declined payment with nobody left on it", settlement(FAILED, [])],
     ["a declined payment with only a free joiner confirmed", settlement(FAILED, [holding({ finalPriceCents: 0 })])],
     ["a declined payment with only a recent joiner", settlement(FAILED, [waiting({ groupPlaceSince: hoursAgo(1) })])],
+    ["a declined payment whose only joiner's review waits for an officer (ALP-1350)", settlement(FAILED, [waiting({ adminReviewStatus: "PENDING" })])],
     ["a declined payment closed an hour ago", settlement(FAILED, [waiting()], { updatedAt: hoursAgo(1) })],
     ["a cancelled group's old invoice", settlement(FAILED, [], { xeroInvoiceId: "inv-1", groupBooking: { status: GroupBookingStatus.CANCELLED, organiserBooking: organiser([]) } })],
     ["a refunded group joined since", settlement(REFUNDED, [waiting({ createdAt: hoursAgo(99) })])],

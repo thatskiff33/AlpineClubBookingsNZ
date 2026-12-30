@@ -2236,32 +2236,32 @@ and **`INV-PAY-147`** (slice evidence).
 
 ## INV-PAY-033
 
-- The reverted children have a terminal path too (#1094): joiners cannot pay
-  an organiser-settled booking themselves, so if the FAILED settlement sits
-  unretried through a second full reap window the same cron cancels the
-  PAYMENT_PENDING children, exactly once, with a joiner notification. A
-  settlement retry (which flips the row back to PENDING and resets its clock)
-  always keeps the children alive — both are re-checked on the fresh row
-  under the shared lock.
+- The reverted children have a terminal path (#1094): a joiner cannot pay an
+  organiser-settled booking, so if the FAILED settlement sits unretried through a
+  second full window the cron cancels the PAYMENT_PENDING children, once, and tells
+  them. A settlement retry (PENDING again, clock reset) keeps them: both are
+  re-checked under the lock.
 - **Each joiner has a full window of their own first** (ALP-1144): the row keeps its
-  old clock while people go on joining, so a new joiner would otherwise be cancelled
-  at the next run. It runs from when they joined, were last given back or were
-  released from review by an officer's approval, or, while they wait for payment,
-  from an approval or an officer's capacity hold; the clean-up clears a hold with
-  the place it cancels, but one saved between its read and that write
-  keeps the place (ALP-1190; `group-clean-up-capacity-hold-race.realdb.test.ts`).
+  old clock, so a new joiner would be cancelled at the next run. It runs from when
+  they joined, were last given back or were
+  released from review by an approval, or, while they wait for payment, from an
+  approval, an edit that closes their open review, or an officer's capacity hold.
   Releasing a hold starts no window.
+- **Nor while their own review waits for an officer** (ALP-1350), until their own
+  check-in day is over or, in a REFUNDED group, the group's if sooner
+  (`group-clean-up-open-review.realdb.test.ts`). Their bed still goes back.
+- A hold or a review saved between the clean-up's read and its write keeps the place
+  (ALP-1190; `group-clean-up-capacity-hold-race.realdb.test.ts`).
 - **A save that does not move them on restarts no wait** (ALP-1164), a dearer edit
-  included: the organiser pays. The exception is an edit that first charges for a
-  free place, held or waited for. Behind an expired settlement a held bed then has
-  only a new claim's two hours.
+  included: the organiser pays. An edit that first charges for a free place does;
+  behind an expired settlement a held bed then has only a new claim's two hours.
 - A REFUNDED settlement's joiners expire the same way (ALP-1126), but only those
-  who joined before its clock last started: the row stays REFUNDED for good. Not
+  who joined before its clock last started: the row stays REFUNDED. Not
   once check-in day has passed ([INV-PAY-016]).
 - A retry that starts no payment and gives its joiners back restarts the clock.
 - `Booking.groupPlaceSince` holds that time, and a claim's ([INV-PAY-032]). Only a
-  database trigger writes it. A joiner not saved since it was added has none, and
-  their booking's last change stands in.
+  database trigger writes it. A joiner not saved since it was added has none: their
+  booking's last change stands in.
 
 ## INV-PAY-034
 
@@ -2364,8 +2364,8 @@ Internet Banking path) and **`INV-PAY-103`** (the one card-refund writer).
   - **A later refusal** reverses a recorded refund once (webhook; cron while
     pending). Keyed debts reopen once, after Stripe's key window; then
     dead ([INV-PAY-056]). Refused before its row: written refused.
-  - Home: `organiser-child-refund.ts`, its executor; proven by
-    `organiser-child-refund.realdb.test.ts`.
+  - Home: `organiser-child-refund.ts`, its executor; journal:
+    `INV-MONEY-058`; proven by `organiser-child-refund.realdb.test.ts`.
 
 ## INV-PAY-123
 
@@ -2431,7 +2431,8 @@ Internet Banking path) and **`INV-PAY-103`** (the one card-refund writer).
   prices that cannot make the invoice release the binding and alert. A paid
   invoice settles the group only for the settlement's total read under
   `lock(1)` while it is still the settlement's invoice; a card capture only
-  while the settlement is still on that intent (otherwise it is refunded).
+  while the settlement is still on that intent (otherwise refunded,
+  `INV-MONEY-058`).
 - Pinned by `group-settlement.test.ts`, `cron-group-settlement-reaper.test.ts`,
   `xero-group-settlement-invoices.test.ts`,
   `xero-group-settlement-invoice-outbox.test.ts`,
@@ -3127,10 +3128,11 @@ _Legacy: settles tasks raised before #4317._
     cancellation's); raises `refundedAmountCents`, posts `BANK_REFUND` and
     `REFUNDED`. The `GroupBookingSettlement` is untouched. A payment a
     transaction backs keeps the ledger route.
+    Journal: `INV-MONEY-058`.
   - **Not while the organiser's group cancel is part-way through**
     (`groupCancelInProgress`): no hand-back is completed or raised, and no
-    edit, the guest-add door included, changes the price or charges a change
-    fee; the quote shows that refusal.
+    edit, guest-add included, changes the price or charges a change
+    fee; the quote shows that.
   - **No Xero note yet** (#4292): admins credit the group's invoice by hand.
   - **The mirror is capture evidence** (`paymentShowsCaptureEvidence`, Net
     Collected's included): never read as unpaid or flipped FAILED.
@@ -4310,8 +4312,8 @@ _Split from `INV-PAY-057` (#3220)._
     the reaper retries unsent ones, stopping after three that reach nobody.
   - A cancel straddling the release folds in joiners old code refunded on the
     ledger; a cancel made entirely before it raises no task.
-  - **No `paymentId`, so completion moves nothing**: no allocation, ledger
-    line, Xero note or `REFUNDED` event. It closes under `lock(1)` and must
+  - **No `paymentId`, so completion moves nothing** but the journal
+    (`INV-MONEY-058`): no allocation, ledger line, Xero note or `REFUNDED` event. It closes under `lock(1)` and must
     name the total its screen showed; a missing or grown total is refused.
     **Never dismissed**: not repaying is the treasurer's correction.
   - `isGroupOrganiserHandBackTask` marks it. Refunds owed counts it at its own
@@ -4941,8 +4943,8 @@ settlement body), **`INV-PAY-040`** (the manual capacity refusal),
   only; a lost claim writes nothing. Then the refund is allocated against the
   payment, the credit written by `createCancellationCredit` (its ledger line and
   `CREDITED` event), the task's `settledAsCreditId` set, and the journal's
-  refund debt withdrawn exactly: no bank refund is owed, and the credit waits
-  for ledger M5 as every cancelled bank-transfer booking's does.
+  refund debt withdrawn exactly: no bank refund is owed, and the credit's
+  own R09 posts with it, or waits for M9 where that door skips it.
 - **The Xero account-credit note** every account credit carries is queued in
   the same transaction when the Xero module is on, and not otherwise. After
   commit the member is emailed (`imported-refund-credited`).
