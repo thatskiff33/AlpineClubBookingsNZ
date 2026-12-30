@@ -35,7 +35,7 @@ export {
 } from "./internal/credit-write-downs";
 // #4628 (M3c): a bank-transfer booking's charge before settlement, planned by the legacy side.
 export type { StandingChargeLine } from "./internal/booking-pending-charges";
-export { resolveBookingDoorClock, resolveBookingMoneyPostingContext } from "./internal/door-context";
+export { resolveBookingDoorClock, resolveBookingMoneyPostingContext, resolveSubscriptionMoneyPostingContext } from "./internal/door-context";
 
 export { postBookingReceipts, type BookingReceiptDecision } from "./internal/booking-receipts";
 export { postGroupSettlementReceipt } from "./internal/group-receipt";
@@ -91,3 +91,17 @@ export { sweepVoidedCombinedGroupInvoiceCover, type CombinedCoverSweepResult } f
 // #4520 (M8 PR 2): Stripe fees (R16) and payouts (R17) from the balance evidence, each fact in its own short transaction.
 export { readStripeProviderFactCandidates, postStripeProviderFact, type StripeProviderFact } from "./internal/provider-facts";
 export { resolveStripeProviderFactClock } from "./internal/door-context";
+
+// #4519 (M7): subscription charges (R18), exemptions, joining fees (R19), their receipts (R07, R08), a close, and what is let off (R20).
+export {
+  closeSubscriptionCharge,
+  lockSubscriptionCharges,
+  postJoiningFee,
+  postSubscriptionCharge,
+  postSubscriptionExemption,
+  postSubscriptionManualReceipt,
+  postSubscriptionXeroReceipt,
+  reverseSubscriptionManualReceipt,
+  reverseSubscriptionXeroReceipt,
+  waiveSubscriptionCharge,
+} from "./internal/subscription-posting";

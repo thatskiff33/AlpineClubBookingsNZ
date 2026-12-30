@@ -62,3 +62,6 @@ export { classifyHandBacks, heldCaptureReturnOwedCents, heldHandBackOwedCents, r
 export { isCardRefundReservationRefusal } from "./internal/refund-refusal";
 // M8 PR 1b (#5069): every Stripe clearing leg with its event, for the read-only clearing report.
 export { countStripeFeeInputGstDatedBetween, journalHoldsInputGstLegs, journalKeysOfStripeClearingLegs, readStripeClearingLegs, readStripeFeeInputGstCents, readStripeGroupReceiptKeys, type StripeClearingLeg } from "./internal/stripe-clearing-read";
+// #4519 (M7): cash a subscription charge received that pays nothing (a read), and the pure plans M9 (#4521) back-posts history through.
+export { readSubscriptionHeldCents } from "./internal/subscription-receipt-read";
+export { planJoiningFee, planSubscriptionCharge, planSubscriptionReceipt, planSubscriptionReduction, type SubscriptionChargeFacts } from "./internal/subscription-charges";

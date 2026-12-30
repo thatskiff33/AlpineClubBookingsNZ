@@ -69,8 +69,8 @@ describe("splitTaxInclusiveGross", () => {
     expect(source).not.toMatch(/\b\d+\.\d+\b/);
     // Every division is between BigInt operands: its divisor is a parenthesised product ending in a bigint literal or variable.
     for (const division of source.matchAll(/\)\s*\/\s*([^/\n;]+)/g)) expect(division[1]).toMatch(/^\(2n \* divisor\)/);
-    // #5208: the allocator divides a BigInt product by the BigInt gross, and nothing else.
-    for (const division of source.matchAll(/\b(\w+)\s*[/%]\s*(\w+)\b/g)) expect([division[1], division[2]]).toEqual(["scaled", "gross"]);
+    // #5208: the allocator divides a BigInt product by the BigInt sum of its weights, and nothing else.
+    for (const division of source.matchAll(/\b(\w+)\s*[/%]\s*(\w+)\b/g)) expect([division[1], division[2]]).toEqual(["scaled", "sum"]);
   });
 });
 
