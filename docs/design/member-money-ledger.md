@@ -1663,7 +1663,8 @@ posts nothing and leaves the debt open, so the census goes on listing it
 A refund owed between M6a's deploy and M6b's has a receipt and no R05, so it is
 listed. A group settled before M6a has no receipt, so its refunds post unapplied
 and are listed for M9, as the owner decided for M6a. No Stripe request, Xero
-document, share or email changes.
+document or share changes, nor any email to a member or organiser. The officers'
+emails about a late group payment gain the two refusals above.
 
 ### M5a member-credit engine
 

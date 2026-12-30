@@ -233,6 +233,7 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
 
     it("MUTATION: an answer whose refund, on no refund row, went back to another payment than the reservation's", async () => {
       const g = groupHistory(PREFIX, "sqlanswer", "STRIPE", 1);
+      stripeRaceHooks.listRefunds = async () => [];
       await createGroupHistory(db, names, g);
       await chargeOrganiser(g);
       const { recordSupersededGroupRefund, reserveSupersededGroupRefund, supersededGroupRefundKey } = await import("@/lib/superseded-group-refund-journal");
@@ -254,6 +255,7 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
   describe("a payment that settled nothing", () => {
     it("is recorded, owed back and reserved before Stripe is asked; two deliveries at once, and a third, post each once", async () => {
       const g = groupHistory(PREFIX, "nothing", "STRIPE", 2);
+      stripeRaceHooks.listRefunds = async () => [];
       await createGroupHistory(db, names, g);
       await chargeOrganiser(g);
       const { recordSupersededGroupRefund, reserveSupersededGroupRefund, supersededGroupRefundKey } = await import("@/lib/superseded-group-refund-journal");
@@ -296,7 +298,7 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
       await reserveSupersededGroupRefund(intentOf(g), supersededGroupRefundKey(g.pi!), []);
       await catchUpSupersededGroupRefund(intentOf(g));
       await catchUpSupersededGroupRefund(intentOf(g));
-      expect(listRefunds).toHaveBeenCalledTimes(1); // nothing is open the second time, so Stripe is not asked
+      expect(listRefunds).toHaveBeenCalledTimes(2); // twice by the first delivery (the refund, then any late failure of it); answered by the second, so Stripe is not asked
       expect(await family(owedKey("capture-return", g.pi!), g.organiser)).toMatchObject({ paid: GROUP_CHILD_CENTS, reserved: 0 });
       expect(await events("refund:re_m6b_lost")).toBe(1);
     });

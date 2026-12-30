@@ -1264,8 +1264,8 @@ async function refundSupersededGroupSettlementIntent(
   const mark = await markGroupSettlementIntentRefunded(paymentIntent.id);
   // #4518 (M6b): the journal's record. For a refund this delivery made it comes last, so the mark, audit and alert never
   // wait on the journal. One an earlier delivery made is recorded first, so a journal that keeps failing does not audit and
-  // alert again each time Stripe redelivers. That delivery told the officers of the refund, or, when Stripe's answer was
-  // lost, that it failed and to look in Stripe before refunding it by hand.
+  // alert again each time Stripe redelivers. That delivery told the officers of the refund, unless it stopped before it
+  // could, or, when Stripe's answer was lost, that it failed and to look in Stripe before refunding it by hand.
   // A failure rethrows, and the redelivery records it (`catchUpSupersededGroupRefund`, or the refund it finds in Stripe).
   const record = () => recordSupersededGroupRefund(paymentIntent, refunded.refund, refunded.idempotencyKey);
   if (refunded.madeEarlier) await record();

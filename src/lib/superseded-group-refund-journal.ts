@@ -154,7 +154,8 @@ export async function recordSupersededGroupRefund(paymentIntent: Stripe.PaymentI
  * only then is Stripe asked for that refund, by the app's own reason.
  *
  * With none of the app's standing, staff may have refunded it by hand while no `charge.refunded` reached the journal
- * (the previous release took it, or it came before the reservation did), so a hand-made one is recorded next.
+ * (the previous release took it, or it came before the reservation did), so a hand-made one is recorded next, and the
+ * app's own is taken back if Stripe failed it after all. Both whether or not the reservation is still open.
  *
  * Stripe may also have failed that refund since. Its failure event is refused while the reservation is open
  * (`recordRefusedSupersededGroupRefund`), and no delivery that reaches here sends another refund, so nothing else can
@@ -169,8 +170,8 @@ export async function catchUpSupersededGroupRefund(paymentIntent: Stripe.Payment
   const ours = inStripe.filter(isAppSupersededGroupRefund);
   const live = ours.find(isLiveSupersededGroupRefund);
   if (live) return recordSupersededGroupRefund(paymentIntent, live, asked.stripeKey);
-  if (!asked.open) return;
   await recordHandMadeSupersededGroupRefunds(paymentIntent.id, inStripe);
+  if (!asked.open) return;
   const newest = ours.reduce<Stripe.Refund | undefined>((last, each) => (last && last.created >= each.created ? last : each), undefined);
   if (newest && (await unanswered())?.open) await recordSupersededGroupRefund(paymentIntent, newest, asked.stripeKey);
 }

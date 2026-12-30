@@ -1444,14 +1444,12 @@ A group card payment that settled nothing is held on the ORGANISER's booking
 (R06, R05 `capture-return`, a reservation), written under `lock(1)` before Stripe
 is asked. A refund staff make by hand in Stripe pays the same debt. If the payment
 settles its group after all, those come off first, whether or not the group can
-have a receipt, so its cash is counted once. If a refund already answered them,
+have a receipt, so its cash counts once. If a refund already answered them,
 both stand and the census names the payment.
 
 The refunds of one group payment never exceed it, and no joiner is counted
-twice; the group and hand-back censuses check both. The group total leaves out a
-joiner's refund paid another way: a card refund that then goes out as well is
-`UNAPPLIED_CARD_REFUND`. Stripe requests, keys and
-metadata, Xero documents, shares and emails are unchanged.
+twice; the censuses check both, except refunds paid another way. Stripe requests,
+Xero documents, shares and members' emails are unchanged.
 
 Pins: `member-money-group-refunds.realdb.test.ts`,
 `member-money-group-refunds.test.ts`, `member-money-group-hand-backs.test.ts`,

@@ -315,6 +315,15 @@ describe("M6b: staff refund the payment by hand in Stripe", () => {
     expect(await g.named()).toEqual([]);
   });
 
+  it("MUTATION: and does so when Stripe had refused the app's own, which released its request", async () => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    await recordSupersededGroupRefund(INTENT, refund("re_1", "failed"), KEY);
+    mocks.listRefunds.mockResolvedValue([refund("re_1", "failed"), byHand("re_hand")]);
+    await catchUpSupersededGroupRefund(INTENT);
+    expect(g.family()).toMatchObject({ paid: 10_000, reserved: 0 });
+  });
+
   it("MUTATION: a failed hand-made refund does not release the app's own open request", async () => {
     const g = await unsettledGroup();
     await reserveSupersededGroupRefund(INTENT, KEY, []);
@@ -418,6 +427,18 @@ describe("M6b: the payment settles its group after a delivery recorded it as owe
     mocks.listRefunds.mockResolvedValue([refund("re_1")]);
     await catchUpSupersededGroupRefund(INTENT);
     expect(await g.named()).toEqual(["GROUP_CAPTURE_SETTLED_AND_REFUNDED"]);
+  });
+
+  it("MUTATION: the next delivery takes the app's refund back when the second look at Stripe failed", async () => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    await g.settleAfterAll();
+    mocks.listRefunds.mockRejectedValueOnce(new Error("Stripe is down"));
+    await expect(recordSupersededGroupRefund(INTENT, refund("re_1"), KEY)).rejects.toThrow("Stripe is down");
+    mocks.listRefunds.mockResolvedValue([refund("re_1", "failed")]);
+    await catchUpSupersededGroupRefund(INTENT);
+    expect(g.reversed(keys.refund("re_1"))).toBe(true);
+    expect(await g.named()).toEqual([]);
   });
 
   it("MUTATION: takes the debt off even when the group can have no receipt", async () => {
