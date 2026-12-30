@@ -176,19 +176,19 @@ export async function readGapForCapture(input: RecorderInput, capture: GapShareC
   const figures = await readPrimaryInvoiceFeeAtLink(bookingId, input.primaryInvoiceId, store);
   const { gap, anchorIds } = figures ? await readPrimaryInvoiceGapBilling(bookingId, figures, store) : { gap: null, anchorIds: [] };
   const gapBillsChange = isPrimaryInvoiceGapChange({ anchorIds }, changeId);
-  if (!capture) return { figures, gap, anchorIds, gapBillsChange, share: { gapMayTakeCents: 0, heldForGap: gapBillsChange }, disputed: null };
+  if (!capture) return { figures, gap, gapBillsChange, share: { gapMayTakeCents: 0, heldForGap: gapBillsChange }, disputed: null };
   // Other invoices are read only where the answer turns on them.
   const asksOthers = !gapBillsChange && anchorIds.length > 0 && !capture.bookingCancelled;
   const claim = asksOthers ? await readOtherInvoicesClaim({ bookingId, paymentIntentId, changeId }, store) : null;
   const how = capture.carriedAskCents > 0 ? "carried" : changeId === null ? "unnamed" : null;
   const disputed: DisputedMoney | null =
     asksOthers && how && (claim === null || claim.unlinkedCents > 0) ? { how, waitingOnIntentIds: claim?.waitingOnIntentIds ?? [] } : null;
-  return { figures, gap, anchorIds, gapBillsChange, share: gapShareOfCapture({ capture, changeId, gapBillsChange, claim }), disputed };
+  return { figures, gap, gapBillsChange, share: gapShareOfCapture({ capture, changeId, gapBillsChange, claim }), disputed };
 }
 
 /** Whether money the capture carried may be the gap's, or nobody can say whose it is: its receipt then records it, or tells an officer. */
 export const leavesCarriedMoney = (read: Awaited<ReturnType<typeof readGapForCapture>>): boolean =>
-  read.anchorIds.length > 0 && (read.share.gapMayTakeCents > 0 || read.disputed !== null);
+  read.share.gapMayTakeCents > 0 || read.disputed !== null;
 
 /** The paying invoices read so far, each one's billed cents counted once. */
 export function payingInvoiceCount() {
