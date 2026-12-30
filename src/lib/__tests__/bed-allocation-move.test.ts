@@ -64,6 +64,9 @@ function booking(
     deletedAt: Date | null;
     wholeLodgeHold: boolean;
     originBookingRequest: { id: string } | null;
+    memberId: string | null;
+    parentBookingId: string | null;
+    groupBookingJoin: { id: string } | null;
   }> = {},
 ) {
   return {
@@ -71,6 +74,9 @@ function booking(
     status: overrides.status ?? "CONFIRMED",
     deletedAt: overrides.deletedAt ?? null,
     lodgeId: overrides.lodgeId ?? "lodge-1",
+    memberId: overrides.memberId ?? "owner-1",
+    parentBookingId: overrides.parentBookingId ?? null,
+    groupBookingJoin: overrides.groupBookingJoin ?? null,
     wholeLodgeHold: overrides.wholeLodgeHold ?? false,
     checkIn: new Date("2026-01-01T00:00:00.000Z"),
     checkOut: new Date("2028-01-01T00:00:00.000Z"),
@@ -105,6 +111,10 @@ function allocationRow(
     memberAgeTier: "INFANT" | "CHILD" | "YOUTH" | "ADULT" | "NOT_APPLICABLE";
     consentStatus: "PENDING" | "CONFIRMED" | "DECLINED" | "EXPIRED" | null;
     explicitNights: string[];
+    bookingLink: Pick<
+      NonNullable<Parameters<typeof booking>[0]>,
+      "memberId" | "parentBookingId" | "groupBookingJoin"
+    >;
   }> = {},
 ) {
   const id = input.id ?? "allocation-1";
@@ -117,6 +127,7 @@ function allocationRow(
     id: bookingId,
     status: input.bookingStatus,
     lodgeId: input.bookingLodgeId,
+    ...input.bookingLink,
     originBookingRequest: input.bookingOrigin ? { id: "request-1" } : null,
   });
   const [firstName, ...last] = (input.guestName ?? "Ada Guest").split(" ");
@@ -890,4 +901,32 @@ describe("authoritative bed-allocation move", () => {
     );
     },
   );
+
+  // The queries behind this are proved in `bed-allocation-linked-halves.realdb.test.ts`.
+  it.each([
+    ["accepts the linked half's adult", {}, []],
+    ["refuses a joiner under another member", { memberId: "owner-2" }, ["ADULT_MINOR_MIX"]],
+    ["refuses a joiner merged into the organiser", { groupBookingJoin: { id: "join-1" } }, ["ADULT_MINOR_MIX"]],
+    ["refuses a booking with no link", { parentBookingId: null }, ["ADULT_MINOR_MIX"]],
+  ])("a child moving in beside an adult: %s (ALP-1360)", async (_name, link, expected) => {
+    install({
+      rows: [
+        allocationRow({
+          guestAgeTier: "CHILD",
+          bookingLink: { parentBookingId: "booking-2", ...link },
+        }),
+        allocationRow({
+          id: "other-allocation",
+          bookingId: "booking-2",
+          bookingGuestId: "guest-2",
+          roomId: "room-destination",
+          bedId: "other-bed",
+          guestAgeTier: "ADULT",
+        }),
+      ],
+    });
+
+    const preview = await previewBedAllocationMove(request(), prismaMock as never);
+    expect(preview.conflicts.map((item) => item.code)).toEqual(expected);
+  });
 });

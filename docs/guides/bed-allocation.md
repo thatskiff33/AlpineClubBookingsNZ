@@ -202,6 +202,11 @@ are taken, never by whom.
    **Manual** drafts and must be approved again. The preview also shows a
    shared-double promotion or any hold, occupancy, age-mix, booking, consent,
    lodge, member, or partner conflict that prevents the whole move.
+   An age-mix conflict means the move would put a child in a room with an adult
+   from another booking. When members and non-members booked together are stored
+   as two linked bookings, those two count as one, so a child can move in with the
+   adult on their linked booking. An adult from any other booking still blocks the
+   move, including the organiser or another joiner of a group trip.
 5. Click **Confirm move**. Every changed night moves together or none does; the
    system never auto-allocates replacement beds. If anything relevant changed
    since preview, the dialog keeps your scope, shows the refreshed details, and
