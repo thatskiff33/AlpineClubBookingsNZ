@@ -51,6 +51,12 @@ partly paid by another booking's credit note, look at that other booking:
   its policy, or part of a cancellation the $50 was refunded after, or of a whole
   group its organiser cancelled? The app can mistake the money kept for the
   note's, and give B back $400 when $350 is right.
+- Is a refund by hand still open on booking A for the price cut its note came from?
+  Complete or dismiss it first, or B gives back $400 as well as the $50.
+- Was a refund by hand on A dismissed after A was cancelled? B may still show $50
+  refunded that is its member's, and give back $50 too little.
+- Were A's notes used on more than one booking? Check them all together before
+  cancelling any.
 - Was it paid by bank transfer, partly with account credit? Once it is cancelled,
   B can show $50 refunded that is still its member's, and give back $50 too little.
 

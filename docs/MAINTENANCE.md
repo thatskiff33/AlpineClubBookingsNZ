@@ -4234,6 +4234,8 @@ pnpm run xero:shared-note-owner-report --json # the same, machine-readable
      group, and the note's $50 has also gone back.** The app can take the money kept as the
      note's and give B back $400 where $350 is right. It never gives back more than
      came in this way, but the club loses the $50 it was entitled to keep.
+   - **A has an open refund task for the price cut its note came from.** Complete or
+     dismiss it before cancelling B, or B gives back $400 as well as the $50.
    - **A refund by hand was promised on A, and dismissed after A was cancelled.** B
      still shows the $50 as refunded, so its member is paid $50 too little.
    - **A's notes were used on more than one booking.** Check all of them together:

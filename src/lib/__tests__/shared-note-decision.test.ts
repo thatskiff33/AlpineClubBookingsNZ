@@ -381,6 +381,25 @@ describe("a card booking's note on another booking's invoice (owner decision, 30
     expect(await centsOf()).toEqual({ a: 5_000, b: 3_000 });
   });
 
+  it("MUTATION: more returned and owed than A paid holds nothing, never something", async () => {
+    // MUTATION: drop the cap at what is still there from `liveHeldCents` and the $50 owed past it reads as held: B 0.
+    db.payments.push(pay("a", "STRIPE"), pay("b"));
+    db.notOwnedCents = 5_000;
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    returned("pay-a", PAID);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 5_000 });
+  });
+
+  it("credit A's payment does not count is owed back by hand, so it is not held for the note", async () => {
+    db.payments.push(pay("a", "STRIPE"), pay("b"));
+    db.appliedCents = 10_000;
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    returned("pay-a", 5_000);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 5_000 });
+  });
+
   it("the change fee is the club's, not held for the note", async () => {
     db.payments.push({ ...pay("a", "STRIPE"), changeFeeCents: 1_000 }, pay("b"));
     editNote("a");

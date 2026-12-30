@@ -3131,7 +3131,8 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
 - **$50 refunded on A's card after B is finished.** B cancelled first gave back
   $400, rightly then. Refund $50 on A's card afterwards, and cancel A at $350:
   $800 out of $750. Nothing can be taken back from a finished cancellation; the
-  owner report lists the note under CHECK.
+  owner report lists the note under CHECK. Refunded or approved before B is
+  cancelled, B gives back $350.
 - **More than one recipient.** A cut twice to $300, one $50 note on B and one on
   C, came to $1,100 with A's $400. B is cancelled and gives back $400; $50 then
   goes back on A's card. The $50 counts by note order, so where B's note comes
@@ -3145,6 +3146,12 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
   as held for the note. A cancelled at 50% with the $50 already back gives $175
   and keeps $175; B then gives back $400 and its member is $50 ahead: $625 out of
   $750.
+- **The note's own cut still to be paid back by hand.** Where a dispute held A's
+  card, or Stripe has no record of it, the treasurer pays the cut's $50 by hand.
+  Until that task is completed the note is no refund yet (#4315), so B counts
+  nothing: B cancelled first gives back $400, the $50 is paid, and A gives back
+  $350, $800 out of $750. Once the task is completed B counts the $50 at once.
+  Complete or dismiss it before cancelling B.
 - **A hand-back promised on A, then dismissed after A was cancelled.** The $50 was
   promised by hand while A was cancelled, so A's record holds nothing for its note
   and B counts the $50. Dismissing it later does not change that record: B gives

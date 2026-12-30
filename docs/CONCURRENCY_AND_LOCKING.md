@@ -11520,8 +11520,9 @@ Who recounts what, after its own commit:
   edit note of that payment's booking.
 - **Money recorded as gone back on a card A, or owed back on it,** recounts B,
   never A, after the commit (`recountAfterCardReturn`), outside every lock and
-  transaction. A replay runs it again and moves nothing, so a run lost to a crash
-  is made good by the retry, and it never fails its writer. A is left out, and no
+  transaction. It never fails its writer. A replay moves nothing: a Stripe refund's
+  or a recovery row's retry makes good a run lost to a crash, while one lost after
+  an officer's action or a joiner's cancel waits for A's next recount. A is left out, and no
   spill is followed back to it, because deciding it before its refund note exists
   would alert that Xero shows less than Stripe. The writers
   (`shared-note-recount-callers.test.ts`):
@@ -11538,7 +11539,12 @@ Who recounts what, after its own commit:
     refund closed as paid another way (`card-refund-paid-another-way.ts`,
     `card-refund-group-paid-another-way.ts`);
   - a refund request approved, which owes the money from then
-    (`refund-requests/[id]/route.ts`).
+    (`refund-requests/[id]/route.ts`);
+  - a card refund debt closed, lowered or owed again with no refund made: nothing
+    left owed (`card-refund-dead-row-actions.ts`), a dashboard refund matched to a
+    debt, answered or undone (`card-refund-dashboard-answer-store.ts`,
+    `card-refund-dashboard-answer-officer.ts`), and the developer's repair
+    (`card-refund-dead-row-repair.ts`).
   These move money too, but not what A holds for its note, so they recount
   nothing: a cancellation settled as credit or by hand (what it returns was owed,
   not held), an edit's refund raised, or taken as account credit (the price falls

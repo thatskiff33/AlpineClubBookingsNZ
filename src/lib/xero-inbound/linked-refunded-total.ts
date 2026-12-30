@@ -522,7 +522,7 @@ export async function readAnchorSharedNotes(store: Store, anchorPaymentId: strin
   if (decided.spillable.length === 0) return { ...read, overflowCents: 0 };
   if (cardReturnedCents !== null && rule !== "card-cap-spill") {
     const sharedCents = decided.spillable.reduce((sum, note) => sum + note.cents, 0);
-    return { ...read, overflowCents: cardAnchorOverflowCents({ sharedCents, heldCents: await readCardAnchorHeldCents(store, anchor, cardReturnedCents) }) };
+    return { ...read, overflowCents: cardAnchorOverflowCents({ sharedCents, heldCents: await readCardAnchorHeldCents(store, anchor) }) };
   }
   const kept = await decideXeroRefundedColumns(store, { payment: anchor, decidedCents: decided.cents, correctionCents: decided.correctionCents, creditNoteId: null });
   return { ...read, overflowCents: Math.max(0, decided.cents - kept.refundedAmountCents) };
