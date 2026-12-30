@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { AdminReviewStatus, BookingStatus } from "@prisma/client";
 import { ADMIN_LIST_DEFAULT_PAGE_SIZE } from "@/lib/admin-list-page";
+import { matchesWhere } from "./support/prisma-where";
 
 // #4969 review (INV-SSOT): the where-clause behind each Booking Requests queue
 // is built once, and the list a tab shows and the count that badges it both
@@ -72,11 +73,8 @@ describe("booking request queue where-builders (#4969)", () => {
     for (const status of Object.values(BookingStatus)) {
       for (const adminReviewStatus of [...Object.values(AdminReviewStatus), null]) {
         for (const deletedAt of [null, new Date("2026-06-30T00:00:00.000Z")]) {
-          const selected =
-            deletedAt === where.deletedAt &&
-            adminReviewStatus === where.adminReviewStatus &&
-            !(where.status.notIn as string[]).includes(status);
           const row = { status, adminReviewStatus, deletedAt };
+          const selected = matchesWhere(row, where);
           expect(reviewAwaitsOfficer(row), JSON.stringify(row)).toBe(selected);
           if (selected) waiting.add(status);
         }
