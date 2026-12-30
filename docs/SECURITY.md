@@ -645,10 +645,9 @@ keyed hash of a token whose prefix is the kind (`TOTP`, `TOTP_ENROLMENT`,
 kind. The five minutes
 is a security floor, not a club setting (`INV-AUTH-008`).
 
-**Failed attempts.** A wrong authenticator code counts toward the existing
-two-factor lockout (five failures, then fifteen minutes). Failed attempts
-recorded at the same moment are each counted, because the count is kept by
-the database rather than read and written back (#5610). A wrong password
+**Failed attempts.** An authenticator code counts toward the existing
+two-factor lockout (five tries, then fifteen minutes), before it is checked
+(`INV-AUTH-018`); a right one clears the count. A wrong password
 counts toward the per-account password throttle, the same budget as sign-in.
 A proof the person is not allowed to use still counts, so the dialog is not a
 free guessing oracle.
@@ -739,25 +738,25 @@ section 5.2 recommends (`INV-AUTH-014`).
 it is them, twice inside the same half-minute is told the code did not match
 the second time, and enters the next code their app shows. The refusal is the
 same answer as a wrong code and counts toward the same two-factor lockout (five
-failures, then fifteen minutes). At sign-in, the failure that locks the account,
-a code or a passkey, is now answered with the lockout message straight away, as
-confirming it is you already was; the two enrolment pages still answer that
-failure as a wrong code, and show the lockout on the next try.
+tries, then fifteen minutes). The failure that locks the account, a code or a
+passkey, is answered with the lockout message straight away, at sign-in, when
+confirming it is you, and on both enrolment pages.
 
-**Refused while locked out.** A correct authenticator code, emailed code or
-recovery code is refused while a lock is in force, by the claim itself, so a
-lock another request wrote after this request's own check is honoured too. A
-passkey is not given that condition: its assertion is a signature, not a code
-that can be guessed, and it is still refused by the lockout check every passkey
-sign-in starts with.
+**Counted before it is checked.** Two-factor sign-in counts each try before it
+checks the code (`INV-AUTH-018`). Sign-in, confirming it is you and both
+enrolment pages share the one rule: at most five codes are checked, then the
+account is locked for fifteen minutes. A right code works on any of the five
+and clears the count. A try made while a lock is in force is refused without
+checking its code, leaves an emailed or recovery code unused, and does not make
+the lock longer. If the server stops part-way through a check, that try stays
+spent. A passkey is counted only when it fails: its assertion is a signature,
+not a code that can be guessed, and it is still refused by the lockout check
+every passkey sign-in starts with.
 
 **What is stored.** `Member.totpLastAcceptedStep`, the time step of the last
 code accepted: a whole number, not a secret, and never logged with a code. A
 correct code is accepted by one guarded update that records its step only while
-the stored step is lower and the member is not locked out; a code for that
-step or an earlier one is refused, and so is a correct code while the account
-is locked out, even when the lock was written after the request checked for
-one. Enrolment saves the step of the code that enrolled the app, so that code
+the stored step is lower; a code for that step or an earlier one is refused. Enrolment saves the step of the code that enrolled the app, so that code
 cannot then be used to sign in; enrolling the same app again never moves its
 step backwards. Clearing the app (an officer reset, an account
 erasure, retention anonymisation, or a switch to emailed codes) clears the
@@ -783,16 +782,13 @@ step with it.
   between this request's read and its update is refused by the update itself,
   one database step later. The difference in time says only that the code's
   step is already spent, which makes the code useless.
-- **An emailed or recovery code sees a lock as committed when its claim
-  runs.** Those claims read the member's lock inside their own update, so a
-  lock committed before then is honoured; a lock still being written at that
-  same instant is not waited for. The authenticator claim updates the member
-  row itself, so it does wait, and re-checks.
 - **The failed-attempt counter is reset only beside a lock.** When failures
   reach the ceiling at the same moment as a successful sign-in, the success
-  wins and no lock is set; failures counted after it count afresh. Failures
-  recorded while a lock is in force still count, and reaching the ceiling
-  again moves the lock to fifteen minutes from that failure, never earlier.
+  wins and no lock is set; failures counted after it count afresh. A code
+  refused while a lock is in force is not counted. A failed passkey, or a proof
+  the member may not use, recorded in that time still counts, and reaching the
+  ceiling again moves the lock to fifteen minutes from that failure, never
+  earlier.
 
 ## Officer two-factor (#4618)
 

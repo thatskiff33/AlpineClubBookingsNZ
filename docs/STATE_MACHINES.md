@@ -7443,27 +7443,33 @@ challenge owed, not yet passed, a factor already held (a passkey counts) -> a ne
 challenge owed, not yet passed, no factor held -> an emailed code or an app may be enrolled, the member's first factor
 challenge owed, not yet passed -> add a passkey -> 403 whatever is held (registrationAllowed)
 valid TOTP/email/recovery code -> server mints `<KIND>.<secret>` (the whole token is hashed, short TTL)
-TOTP code -> its time step claimed once (stored step null or lower, and no lock in force -> set; else refused as a wrong code)
+any code -> its try counted first (INV-AUTH-018): under five and no lock in force -> then checked; no room -> refused unchecked
+TOTP code -> its time step claimed once (stored step null or lower -> set; else refused as a wrong code)
 session update carrying that token -> jwt callback consumes it -> twoFactorVerified=true, twoFactorChallengeKind = its kind
 refresh, officer challenge now owed (switch-on, new officer role), earlier pass not an app, app enrolment, passkey or recovery code -> twoFactorVerified=false -> /login/verify (passedChallengeStillStands, #4620)
 client-forged session update without a valid token -> ignored, session stays unverified
-invalid attempts -> per-member counter increments -> 15 minute lockout after 5 failures
+fifth try counted -> 15 minute lockout stored and counter back at 0, before the code is checked -> a right code clears both
+failed passkey -> the same counter increments -> 15 minute lockout at the fifth
 enrollment accepted -> recovery codes stay visible until Continue -> replace document at server-resolved destination
 verification accepted -> replace document at server-resolved destination
 rejected or failed request -> retain challenge and correction flow, no navigation
 ```
 
-Failed attempts recorded at the same moment are each counted: the counter is a
-database-side increment, and it is reset only beside a lock, which never moves
-backwards. No authenticator, emailed or recovery code is accepted while the
-member is locked out, even when the lock was written after the request checked
-for one; a passkey (a signature, not a guessable code) is refused by the
-lockout check its sign-in starts with (#5610).
+Two-factor sign-in counts each try before it checks the code (`INV-AUTH-018`),
+at sign-in, the identity re-check and both enrolment pages. Tries made at the
+same moment are each counted by the database, so at most five codes are checked
+before the lockout. A try refused while the member is locked out adds no count
+and does not extend the lockout. A successful sign-in, re-check or enrolment
+clears the counter and the lockout. The counter is otherwise reset only beside
+a lockout, which never moves backwards. A passkey (a signature, not a guessable
+code) is counted when it fails, and is refused by the lockout check its sign-in
+starts with (#5610).
 
 To verify: Auth.js JWT callback claim handling, challenge-token single-use
 consumption, protected route-group layout redirects, API guard rejection,
 email-code expiry, TOTP skew window, TOTP single use (`INV-AUTH-014`:
-`two-factor-totp-single-use.test.ts` and its `.realdb.test.ts` race), recovery
+`two-factor-totp-single-use.test.ts` and its `.realdb.test.ts` race), the
+counted try (`INV-AUTH-018`: `two-factor-counted-try.realdb.test.ts`), recovery
 code single-use consumption, lockout reset after successful verification, and
 a new factor waiting for the sign-in challenge (`INV-AUTH-009`: "enrolment
 while a member's sign-in challenge is open" in `two-factor-routes.test.ts`). The two successful panel exits share
@@ -7504,7 +7510,7 @@ session update carrying that challenge -> jwt callback claims the row (consumedA
   and, when the proof was an app or a passkey (prefix in the hashed token), lastFactorProvedAt = now
 authenticator-app or passkey sign-in challenge -> lastAuthenticatedAt and lastFactorProvedAt = now
 replay, expiry, another member, or a forged token -> claim matches nothing, stamp unchanged
-five wrong authenticator proofs -> the existing two-factor lockout
+five authenticator tries, each counted before it is checked -> the existing two-factor lockout
 wrong password proofs -> the existing per-account password throttle
 requireRecentAuth -> pass while the stamp is at most 5 minutes old; otherwise 403 REAUTH_REQUIRED
 add an app, passkey or emailed-code factor, remove a passkey, or regenerate recovery codes -> requireEnrolmentProof
