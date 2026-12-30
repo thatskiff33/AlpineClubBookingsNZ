@@ -464,6 +464,19 @@ export type LifecycleTransitionResult = {
   clearDraftExpiresAt: boolean;
 };
 
+/**
+ * The date change's credit clamp (ALP-1276, `INV-MOD-013`). While the booking's
+ * review is open its credit is only read, and the caller settles nothing at $0.
+ */
+export async function clampAppliedCreditOutsideReview(
+  booking: Parameters<typeof openReviewBlocksNewPayment>[0],
+  appliedBeforeClampCents: number,
+  ...clamp: Parameters<typeof clampAppliedCreditToBookingPrice>
+): Promise<{ appliedCreditCents: number; reviewOpen: boolean }> {
+  if (openReviewBlocksNewPayment(booking)) return { appliedCreditCents: appliedBeforeClampCents, reviewOpen: true };
+  return { appliedCreditCents: (await clampAppliedCreditToBookingPrice(...clamp)).appliedCreditCents, reviewOpen: false };
+}
+
 export async function applyLifecycleTransitions(
   tx: Prisma.TransactionClient,
   {

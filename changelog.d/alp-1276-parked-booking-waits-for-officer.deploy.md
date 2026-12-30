@@ -5,7 +5,7 @@ officer
 ## What to do
 
 On **Booking requests**, open the **Approvals** tab and choose **Pending**. Look
-for cards whose **Status** is `PAYMENT_PENDING` or `PENDING`. An earlier edit or
+for cards whose **Status** is `PAYMENT_PENDING`, `PENDING` or `DRAFT`. An earlier edit or
 waitlist offer left these bookings payable before anyone had reviewed them, or
 someone took themselves off one while the lodge was full. They
 usually hold no beds unless an officer has placed a hold, and their members can
@@ -34,12 +34,13 @@ In **Edit Booking**, tick **Move locked/past dates (admin override)**, choose
 **Recalculate price**, move check-out one day later and save. That approves it.
 Then do the same again to move check-out back, so the member pays for the right
 nights. If the lodge is full, each save first asks you to tick that you are
-overbooking it. **Shift dates only** does not approve it.
+overbooking it; a whole-lodge hold on those nights refuses it. **Shift dates
+only** does not approve it.
 
 ## How to check it worked
 
 No unpaid booking under **Requires review** still says **Admin review
-required.** None of the `PAYMENT_PENDING` or `PENDING` cards you found is still on the
+required.** None of the unpaid cards you found is still on the
 **Pending** list. A new one can appear later, when a member accepts a waitlist
 offer before their review is decided, or takes themselves off a booking while the
 lodge is full. Decide it the same way.

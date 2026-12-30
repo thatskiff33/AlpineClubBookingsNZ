@@ -982,6 +982,25 @@ async function pendingApprovals(): Promise<string[]> {
       expect(await credits(booking)).toEqual(before);
     });
 
+    // A stated limit (ALP-1277, ALP-1324): approval settles nothing, so the officer's save does.
+    it("approved with credit that covers it, it cannot be paid by card, and an officer's small edit marks it paid", async () => {
+      const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING" });
+      const leaving = await adultHasAgreed(booking);
+      await applyCredit(booking, 20_000);
+      await fill();
+      await takeSelfOff(booking, leaving);
+      expect((await decide(booking, "APPROVED")).http).toBe(200);
+      expect((await pay(booking)).http).toBe(400);
+      const young = await prisma.bookingGuest.findFirstOrThrow({ where: { bookingId: booking.id } });
+      await batches.modifyBookingBatch({
+        bookingId: booking.id, actor: { id: OFFICER, role: Role.ADMIN }, ipAddress: "127.0.0.1",
+        input: { guestUpdates: [{ guestId: young.id, firstName: "Yung", lastName: young.lastName }] },
+        todayAtClub: clubTime.requireCalendarDate("2026-07-01"), format: CLUB_FORMAT_TEST,
+      });
+      expect(await read(booking)).toMatchObject({ status: "PAID", adminReviewStatus: "APPROVED", payment: { status: "SUCCEEDED", amountCents: 0 } });
+      expect((await credits(booking)).reduce((sum, row) => sum + row.amountCents, 0)).toBe(5_000);
+    });
+
     it.each(["DECLINE", "LAPSE"] as const)("an invited adult's %s takes them off, and nothing needs attention", async (how) => {
       const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING" });
       const invited = await adultStillToAgree(booking);

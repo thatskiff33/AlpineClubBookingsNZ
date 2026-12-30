@@ -5,7 +5,7 @@ import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
-import { clampAppliedCreditOutsideReview } from "@/lib/booking-modify-review";
+import { clampAppliedCreditOutsideReview } from "@/lib/booking-modify-settlement";
 import { bookingAmountOwedCents, bookingWorthCents, feeOwedAfterEditCents } from "@/lib/booking-payment-state";
 import { type AgeTier, type BookingStatus, PaymentStatus, type Role } from "@prisma/client";
 

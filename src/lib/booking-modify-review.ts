@@ -10,8 +10,7 @@ import {
   BookingModifyReviewJustificationRequiredError,
   type LoadedBookingForModify,
 } from "@/lib/booking-modify-validation";
-import { ADULT_SUPERVISION_REVIEW_REASON, openReviewBlocksNewPayment } from "@/lib/booking-review";
-import { clampAppliedCreditToBookingPrice } from "@/lib/member-credit";
+import { ADULT_SUPERVISION_REVIEW_REASON } from "@/lib/booking-review";
 
 /** What an edit records about the no-adult review: the batch edit's answer, and through `resolveGuestAddReviewFields` the guest-add route's. */
 export function resolveModifyReviewUpdate({
@@ -99,19 +98,6 @@ export function resolveModifyReviewUpdate({
     adminReviewedAt: null,
     parkForReview: true,
   };
-}
-
-/**
- * The date change's credit clamp (ALP-1276, `INV-MOD-013`). While the booking's
- * review is open its credit is only read, and the caller settles nothing at $0.
- */
-export async function clampAppliedCreditOutsideReview(
-  booking: Parameters<typeof openReviewBlocksNewPayment>[0],
-  appliedBeforeClampCents: number,
-  ...clamp: Parameters<typeof clampAppliedCreditToBookingPrice>
-): Promise<{ appliedCreditCents: number; reviewOpen: boolean }> {
-  if (openReviewBlocksNewPayment(booking)) return { appliedCreditCents: appliedBeforeClampCents, reviewOpen: true };
-  return { appliedCreditCents: (await clampAppliedCreditToBookingPrice(...clamp)).appliedCreditCents, reviewOpen: false };
 }
 
 const GUEST_ADD_NEEDS_REVIEW_REASON_MESSAGE =

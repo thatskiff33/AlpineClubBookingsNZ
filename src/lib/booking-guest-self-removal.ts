@@ -56,7 +56,7 @@ export type GuestSelfRemovalEligibility = {
  * election), so the page shows the action and the card surfaces the service's
  * plain-English 400 verbatim if it is refused.
  *
- * A full lodge is not one: the last adult can always leave (ALP-1276,
+ * A full lodge is not one: it never stops the last adult leaving (ALP-1276,
  * `INV-MOD-013`), and the review they leave open blocks payment instead.
  *
  * Another USED TO BE #3031's evidence gate (INV-MOD-028), and is not any more:

@@ -19,8 +19,8 @@ import { memberCancelRefusal } from "@/lib/booking-cancel-eligibility";
  * include an adult" promised what the tree cannot do; and a PAID booking FLAGGED
  * for review (which can be amended, and clears in place) has already been paid,
  * so "payment cannot be taken" was wrong there. Each sentence now shows only
- * where it is true. ALP-1276: an old unpaid booking left out of
- * `AWAITING_REVIEW` with its review open waits for payment too, and says so.
+ * where it is true. ALP-1276: an unpaid booking outside `AWAITING_REVIEW` with
+ * its review open (an old one, or one a guest left) waits too, and says so.
  */
 export function BookingReviewNotices({
   booking,

@@ -263,7 +263,7 @@ export async function PATCH(
     );
     if (!current) return null;
 
-    const legacyDraft = current.status === BookingStatus.DRAFT;
+    const legacyDraft = current.status === BookingStatus.DRAFT; // or one a guest left in a full lodge (ALP-1276)
     const claim = await tx.booking.updateMany({
       where: {
         id: bookingId,
@@ -293,7 +293,7 @@ export async function PATCH(
 
   if (!reviewedBooking) return alreadyReviewedResponse();
 
-  // Legacy PENDING+DRAFT rows are rejected and cancelled in the claim above;
+  // PENDING+DRAFT rows are rejected and cancelled in the claim above;
   // every other status uses the shared cancellation/refund flow after commit.
   if (reviewedBooking.status !== BookingStatus.DRAFT) {
     let cancelResult;

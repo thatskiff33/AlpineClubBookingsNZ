@@ -269,9 +269,9 @@ export async function POST(request: NextRequest) {
 
               // #2266: the review invariant, CHECKED, not just stated — a
               // review-flagged booking is created in (or edit-parked to)
-              // AWAITING_REVIEW and only an admin approval releases it toward
-              // payment, so a DRAFT with an unresolved review must never
-              // advance. Fail closed on any non-APPROVED review state.
+              // AWAITING_REVIEW, or left a DRAFT when a guest leaves a full
+              // lodge (ALP-1276), so a DRAFT with an unresolved review must
+              // never advance. Fail closed on any non-APPROVED review state.
               if (openReviewBlocksNewPayment(freshBooking)) {
                 throw new PaymentIntentReviewPendingError();
               }
