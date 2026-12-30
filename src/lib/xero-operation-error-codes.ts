@@ -124,3 +124,8 @@ export const PRIMARY_INVOICE_REVIEW_CODES = { OVERBILLED: "PRIMARY_INVOICE_OVERB
  * retries or resolves the row (`xero-unanswered-write.ts`).
  */
 export const XERO_WRITE_UNANSWERED_ERROR_CODE = "XERO_WRITE_UNANSWERED";
+
+/** The row's last run ended without the app hearing: a dead worker, or a write ended at the time limit. What it sent may be in Xero. */
+export function endedWithoutAnAnswer(code: string | null): boolean {
+  return code === XERO_ORPHANED_STALE_RUNNING_ERROR_CODE || code === XERO_WRITE_UNANSWERED_ERROR_CODE;
+}

@@ -489,6 +489,17 @@ describe("booking page history narrative tells a status change from its snapshot
     expect(history.narrativeStatus).toBe("PAID");
   });
 
+  // ALP-1276 (`INV-MOD-013`): every pay door refuses it, so the headline may not ask for payment.
+  it.each([
+    ["PENDING", "under_review", "AWAITING_REVIEW"],
+    ["APPROVED", "payable", "PAYMENT_PENDING"],
+  ])("words an unpaid booking whose review is %s as %s", async (adminReviewStatus, state, status) => {
+    mocks.cashCover.mockResolvedValueOnce({ kind: "owes", cents: 20000 });
+    const history = await historyFor({ ...(bookingWith(null) as object), requiresAdminReview: true, adminReviewStatus } as never);
+    expect(history.bookingNarrative.state).toBe(state);
+    expect(history.narrativeStatus).toBe(status);
+  });
+
   it("a credit-paid booking cancelled after the page's read says its credit came back", async () => {
     ledgerCredit(20000);
     const record = bookingWith(null);

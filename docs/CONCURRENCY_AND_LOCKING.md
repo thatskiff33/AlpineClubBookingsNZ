@@ -910,7 +910,9 @@ the joining fee invoice replay (#5419),
 the PARTIAL invoice payment repair, the PARTIAL and FAILED refund-note
 repairs, and the PARTIAL modification credit-note repair (#4259) - first claims it with a status-guarded `updateMany`
 (`runWithClaimedOriginal`, `xero-operation-retry.ts`): FAILED/PARTIAL
-(PARTIAL only for a PARTIAL repair) -> RUNNING, unresolved and replayable. The
+(PARTIAL only for a PARTIAL repair, FAILED only for a booking invoice replay)
+-> RUNNING, unresolved and replayable. A booking replay that read FAILED cannot
+claim a row that now needs its card payment repaired (ALP-1300). The
 resolve route refuses a RUNNING row, and the mark non-replayable route writes
 only onto a FAILED or PARTIAL row (a status-guarded `updateMany`, 409 and no
 audit otherwise), so either mark lands before the claim, which then loses with
@@ -924,9 +926,13 @@ carries `lastErrorCode = PARTIAL_REPAIR_RUNNING`, so if its process dies the
 stale reset and Mark failed return it to PARTIAL rather than FAILED. No
 advisory key and no lock is held across the Xero call. The booking invoice
 replay hands its claim to `createXeroInvoiceForBooking`, whose completion is
-written under it (#4373). A repair whose process died after its payment was recorded is
-closed by the next retry from the payment's link (live, this invoice, this
-amount), with no second Xero call.
+written under it (#4373). An extra invoice's repair whose process died after its
+payment was recorded is closed by the next retry from the payment's link (live,
+this invoice, this amount), with no second Xero call. A booking invoice's repair
+reads the invoice in Xero before it pays, under its claim and outside any
+transaction (ALP-1300): a live payment under the app's own reference, or the one
+the repair's own PAYMENT operation recorded, closes the row with nothing sent.
+After a dead worker the payment's link alone never closes it.
 A PARTIAL gap invoice raised by an officer's Retry is repaired from the row it
 was queued on (ALP-1119, `INV-PAY-183`): the repair claims the PARTIAL row, and
 where the payment must not be recorded it sets the FAILED queued row unpaid with
@@ -1732,6 +1738,14 @@ lock of its transaction, and no Xero call under it. Who asks it:
   review charge's own caller after its commit, which held nothing and took no key
   before, it now opens one short transaction under the change's key;
 - **the late-capture requeue**, under the keys it already holds;
+- **an officer's Retry of a change's own invoice** (ALP-1258), in its plan, in the
+  plan made again under the keys its claim holds, and last in the send gate under
+  the same keys: a mark on any other attempt, whatever its amount, refuses it. A
+  non-replayable mark on another amount that commits after the claim and before the
+  gate stands, and the gate stops that Retry. One that commits after the gate
+  stands, and that Retry goes. A resolve is refused from the claim on. The gate asks
+  only a row that says which request it replays (`replayedRequestId`), so a queued
+  invoice still goes beside such a mark, a late capture's requeued one included;
 - **the mark, and the Retry claim,** of a second ask's own row each take that
   share's change key as well as the task's, sorted (`keysOfAttempt`), so they
   exclude the readers above, and the Retry is refused after a resolve of the
@@ -1744,7 +1758,8 @@ change's key and a task's key cannot cross. A request queued BEFORE the mark is 
 undone by it: a resolve is refused beside it, and a mark non-replayable on another
 attempt stands while it goes. Proven against real PostgreSQL by
 `xero-supplementary-invoice-races.realdb.test.ts`, the mark and the enqueue each
-waiting on the other's key in both orders.
+waiting on the other's key in both orders, and the mark landing between a Retry's
+claim and its gate.
 
 ### Supplementary invoice anchor: a gap checked again beside its own earlier invoice (ALP-1257)
 
@@ -7770,6 +7785,35 @@ switch-to-internet-banking hold, the officer's held-request conversion
 `xero-inbound/invoice-paid-effects.ts` is the in-tree precedent for this
 composition.
 
+An edit can park a booking for review while the member is paying for it
+(ALP-1276, `INV-MOD-013`). Every door that takes new money therefore reads
+`requiresAdminReview` and `adminReviewStatus` again under `lock(1)`, and refuses
+through `openReviewBlocksNewPayment`. Confirm-pending's no-saved-card move to
+PAYMENT_PENDING takes no lock, so its status-guarded write carries the same rule
+(`openReviewDoesNotBlockNewPaymentFilter`). The capture does not refuse: its
+status-guarded claim also accepts `AWAITING_REVIEW` for a card payment, and
+leaves both review fields alone. The two orders end the same: `PAID`, beds held,
+review open. Raced both ways in `parked-review-edit.realdb.test.ts`, with and
+without account credit: the edit reads the parked booking's credit under the
+locks it already holds and never gives any back, so a card payment open at price
+less credit is not queued for cancelling as stale.
+
+An edit that parks a booking holding no beds takes them. A guest removal and an
+edit that keeps the price skip the batch edit's own bed check, so
+`assertBedsForReviewPark` checks the lodge has room under the lodge lock each
+already holds. A booking that holds its beds is not asked. Someone leaving is not
+refused: on the same answer (`reviewParkLacksBeds`) the removal opens the review
+and leaves the status and hold alone, so nothing takes a bed. Until the officer
+decides, every edit reads that booking's credit without moving it and never
+settles it at $0.
+
+A decline commits `REJECTED` in one transaction and cancels in the next. A card
+capture that lands between them on a parked booking reads `REJECTED` under the
+lock and throws (`settleableStatusesFor`); once the cancel has committed, the
+webhook's retry refunds it. An unpaid booking in any other status settles there,
+so a cancel that failed cannot leave the capture unrecorded. No key, order or
+participant changed.
+
 The confirm-pending cron's capacity bump (`resolveHoldWindowUnderLock`) writes
 its `BUMPED` booking event inside its own transaction since #5433 PR 4: one
 direct, un-swallowed `bookingEvent.create` with `occurredAt` set to the bump's
@@ -7946,7 +7990,7 @@ dead before its transaction, and under the lock it refuses when the payment
 points at a different intent from the one it retired; each mint door attaches
 its freshly minted intent through `attachMintedCardIntent`, a global-only
 transaction that re-reads the payment's source and the booking's status and
-refuses an Internet Banking or no-longer-payable one.
+review, and refuses an Internet Banking, no-longer-payable or under-review one.
 Waitlist offer confirmation resolves only the immutable lodge key
 before locking, then re-reads status and expiry under the lodge lock and fuses
 those checks with its update. The expiry reaper returns side effects only for

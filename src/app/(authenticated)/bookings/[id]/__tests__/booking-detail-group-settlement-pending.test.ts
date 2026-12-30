@@ -19,9 +19,10 @@ import type { BookingDetailEditAccess } from "../_lib/booking-detail-edit-access
 // `xero-sync` is imported for `sanitizeForJson` alone, the real one; nothing here touches the database.
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-function organiserSettlement(
+function organiserGroup(
   settlement: Record<string, unknown> | null,
-  groupSettlementInvoiceCreate: { status: string; responsePayload: unknown } | null = null
+  groupSettlementInvoiceCreate: { status: string; responsePayload: unknown } | null = null,
+  joins: Record<string, unknown>[] = []
 ) {
   const record = {
     checkIn: new Date("2026-08-10T00:00:00.000Z"),
@@ -40,7 +41,7 @@ function organiserSettlement(
       joinDeadline: null,
       maxJoiners: null,
       settlement,
-      joins: [],
+      joins,
     },
     groupSettlementInvoiceCreate,
   } as unknown as BookingDetailRecord;
@@ -53,8 +54,37 @@ function organiserSettlement(
       canSeeAdminTools: false,
     } as unknown as BookingDetailViewer,
     access: { isDeleted: false } as unknown as BookingDetailEditAccess,
-  }).organiserGroupState!.settlement;
+  }).organiserGroupState!;
 }
+
+const organiserSettlement = (...args: Parameters<typeof organiserGroup>) => organiserGroup(...args).settlement;
+
+// ALP-1276 (`INV-MOD-013`): the card adds up PAYMENT_PENDING joiners as what the
+// organiser would pay, and the settlement leaves out one whose review is open.
+describe("a joiner whose review is still open", () => {
+  const join = (adminReviewStatus: string) => ({
+    id: "join-1",
+    isMember: true,
+    joinerMember: { firstName: "Kiri", lastName: "Tane" },
+    booking: {
+      status: "PAYMENT_PENDING",
+      requiresAdminReview: true,
+      adminReviewStatus,
+      finalPriceCents: 9000,
+      organiserSettled: true,
+      guests: [],
+      promoRedemption: null,
+      nightAdjustments: [],
+    },
+  });
+
+  it.each([
+    ["PENDING", "AWAITING_REVIEW"],
+    ["APPROVED", "PAYMENT_PENDING"],
+  ])("with the review %s reads %s on the organiser's card", (adminReviewStatus, status) => {
+    expect(organiserGroup(null, null, [join(adminReviewStatus)]).joiners).toMatchObject([{ status }]);
+  });
+});
 
 describe("the organiser's pending Internet Banking settlement (#3642)", () => {
   it("hands the card the bank-transfer reference while the invoice is outstanding", () => {

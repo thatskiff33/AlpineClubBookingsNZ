@@ -461,7 +461,7 @@ describe("ALP-1125: the next step where a retry could bill twice", () => {
       for (const input of [{ code: "XERO_WRITE_UNANSWERED", message: "The request to Xero timed out: no answer within 60 seconds, so it was ended. Xero may have received it.", entityType }, { code: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, message: null, entityType }]) {
         const { nextStep } = explainXeroFailure({ ...input, documentInXero: true });
         expect(nextStep.startsWith(`This ${noun} is already in Xero. What did not finish is a later step`)).toBe(true);
-        expect(nextStep).toContain("if that step is done there, use “Resolve (fixed in Xero)”");
+        expect(nextStep).toContain("if every such step is done there, use “Resolve (fixed in Xero)”");
         expect(explainXeroFailure({ ...input, documentInXero: false })).toEqual(explainXeroFailure(input));
       }
     }

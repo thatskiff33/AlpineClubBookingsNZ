@@ -498,6 +498,13 @@ const PERMITTED_STATUS_SETS: Record<string, { reason: string; expressions: strin
       "[ BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED, BookingStatus.PAID, ]",
     ],
   },
+  "src/lib/member-guest-consent-exceptions.ts": {
+    reason:
+      "which stuck guests the bookings list shows: a draft or a cancelled " +
+      "booking is left out. It gates no edit; what Edit Booking would answer is " +
+      "asked of `usesActiveBookingEditLifecycle` (ALP-1276).",
+    expressions: ["[BookingStatus.DRAFT, BookingStatus.CANCELLED]"],
+  },
   "src/lib/diagnostics/tools/packs/booking-evidence.ts": {
     reason:
       "a read-only diagnostics pack. These are display filters over booking " +

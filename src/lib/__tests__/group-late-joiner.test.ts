@@ -340,7 +340,15 @@ describe("group-late-joiner helpers (#3672)", () => {
 
   // Decision 3: every left-behind joiner is switched, started stay or not;
   // the club's today (`bookingStayHasStarted`) only decides who is told.
-  function switchTx(rows: Array<{ id: string; status: BookingStatus; checkIn: Date }>) {
+  function switchTx(
+    rows: Array<{
+      id: string;
+      status: BookingStatus;
+      checkIn: Date;
+      requiresAdminReview?: boolean;
+      adminReviewStatus?: "PENDING" | "APPROVED" | "REJECTED" | null;
+    }>,
+  ) {
     return {
       booking: { updateManyAndReturn: vi.fn().mockResolvedValue(rows) },
       bookingEvent: { createMany: vi.fn().mockResolvedValue({ count: rows.length }) },
@@ -381,7 +389,7 @@ describe("group-late-joiner helpers (#3672)", () => {
         },
       },
       data: { organiserSettled: false },
-      select: { id: true, status: true, checkIn: true },
+      select: { id: true, status: true, checkIn: true, requiresAdminReview: true, adminReviewStatus: true },
     });
     // One payer-switch marker per switched joiner, in the same transaction.
     const data = tx.bookingEvent.createMany.mock.calls[0][0].data;
@@ -403,6 +411,33 @@ describe("group-late-joiner helpers (#3672)", () => {
       },
     });
     expect(data[2].snapshot).toMatchObject({ stayStarted: false });
+  });
+
+  // ALP-1276 (`INV-MOD-013`): the pay page refuses a booking under an open
+  // review, so "please pay" is not sent to one. It is still switched, and the
+  // officer's approval email is what asks for the money.
+  it.each([
+    { review: "PENDING", emailed: false },
+    { review: "REJECTED", emailed: false },
+    { review: null, emailed: false },
+    { review: "APPROVED", emailed: true },
+  ] as const)("switches a joiner whose review is $review and emails them to pay: $emailed", async ({ review, emailed }) => {
+    const tx = switchTx([
+      {
+        id: "flagged",
+        status: BookingStatus.PAYMENT_PENDING,
+        checkIn: new Date("2026-10-02T00:00:00.000Z"),
+        requiresAdminReview: true,
+        adminReviewStatus: review,
+      },
+    ]);
+    await expect(
+      releaseUnpaidJoinersToMemberPaysInTx(
+        tx as never,
+        { groupBookingId: "group-1", organiserBookingId: "booking-1" },
+        CLUB_TODAY
+      )
+    ).resolves.toEqual({ switchedCount: 1, emailToPay: emailed ? ["flagged"] : [], startedStay: [] });
   });
 
   it("writes no event when the paid bill left nobody behind", async () => {

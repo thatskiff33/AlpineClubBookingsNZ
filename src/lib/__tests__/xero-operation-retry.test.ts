@@ -65,6 +65,15 @@ const mocks = vi.hoisted(() => ({
   skipPartialGapRepairPayment: vi.fn(),
 }));
 
+// ALP-1300: a booking invoice's payment repair looks at the invoice in Xero first. Here it holds, live and under no
+// reference of the app's, each payment the suite's links name: a link stands only while its payment is on the invoice.
+vi.mock("@/lib/xero-invoice-balance", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-invoice-balance")),
+  readXeroInvoice: vi.fn(async (invoiceID: string) => {
+    const links: { xeroObjectId: string; xeroObjectType?: string }[] = (await mocks.findManyXeroObjectLink()) ?? [];
+    return { invoiceID, payments: links.filter((link) => link.xeroObjectType === "PAYMENT").map((link) => ({ paymentID: link.xeroObjectId, reference: "Recorded earlier", status: "AUTHORISED" })) };
+  }),
+}));
 vi.mock("@/lib/xero-invoicing-guard", () =>
   import("@/lib/__tests__/helpers/xero-invoicing-guard-mock"),
 );
@@ -130,11 +139,14 @@ vi.mock("@/lib/prisma", () => {
     },
     // #3535: a PARTIAL clearing note's repair skips targets already allocated.
     xeroObjectLink: {
-      findMany: mocks.findManyXeroObjectLink,
+      // ALP-1300: no payment here is another writer's (the repair asks by those writers' roles).
+      findMany: (args?: { where?: { role?: { in?: string[] } } }) => (args?.where?.role?.in?.includes("CREDIT_RELEASE_PAYMENT") ? Promise.resolve([]) : mocks.findManyXeroObjectLink(args)),
       findFirst: mocks.findFirstXeroObjectLink,
     },
     manualRefundTask: {
       findUnique: mocks.findUniqueManualRefundTask,
+      // ALP-1258: no share of the change was billed on an invoice of its own.
+      findMany: async () => [],
     },
   };
   return { prisma };
@@ -1285,7 +1297,7 @@ describe("retryXeroSyncOperation", () => {
       // #3635: a resolve landing after the read makes the claim lose.
       where: {
         id: "op_123",
-        status: { in: ["FAILED", "PARTIAL"] },
+        status: "FAILED",
         manuallyResolvedAt: null,
         // #4256: a mark non-replayable landing after the read loses it too.
         replayable: true,
@@ -4871,6 +4883,60 @@ describe("PARTIAL repairs claim the original before they write or call Xero (#42
       lastErrorCode: "503",
       lastErrorMessage: "Service Unavailable",
     });
+  });
+
+  it.each([
+    ["AUTHORISED", 0],
+    ["DELETED", 1],
+  ])("MUTATION: ALP-1300: the booking's own payment on the invoice in Xero, %s, is paid again %i times", async (status, sends) => {
+    const { readXeroInvoice } = await import("@/lib/xero-invoice-balance");
+    vi.mocked(readXeroInvoice).mockResolvedValueOnce({ invoiceID: "inv_123", payments: [{ paymentID: "xpay_there", reference: "Stripe payment", amount: 45.67, status }] } as never);
+    mocks.findUniqueOperation.mockResolvedValue(partialInvoice(45.67));
+    await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
+    expect(mocks.createXeroPaymentForInvoice).toHaveBeenCalledTimes(sends);
+  });
+
+  it("MUTATION: ALP-1300: a payment with no reference is not ours because an earlier send stored none", async () => {
+    const { readXeroInvoice } = await import("@/lib/xero-invoice-balance");
+    vi.mocked(readXeroInvoice).mockResolvedValueOnce({ invoiceID: "inv_123", payments: [{ paymentID: "xpay_bank", amount: 45.67, status: "AUTHORISED" }] } as never);
+    mocks.findUniqueOperation.mockResolvedValue(partialInvoice(45.67));
+    mocks.findManyOperation.mockResolvedValueOnce([{ status: "FAILED", xeroObjectId: null, requestPayload: null }]);
+    await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
+    expect(mocks.createXeroPaymentForInvoice).toHaveBeenCalledTimes(1);
+  });
+
+  // Xero can answer a blank reference as null, which is also how a stored send with none is read: the two must not match.
+  it("MUTATION: ALP-1300: a null reference in Xero beside an earlier send that stored none does not close the row", async () => {
+    const { readXeroInvoice } = await import("@/lib/xero-invoice-balance");
+    vi.mocked(readXeroInvoice).mockResolvedValueOnce({ invoiceID: "inv_123", payments: [{ paymentID: "xpay_bank", reference: null, amount: 45.67, status: "AUTHORISED" }] } as never);
+    mocks.findUniqueOperation.mockResolvedValue(partialInvoice(45.67));
+    mocks.findManyOperation.mockResolvedValueOnce([{ status: "FAILED", xeroObjectId: null, requestPayload: { payments: [{ amount: 45.67 }] } }]);
+    await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
+    expect(mocks.createXeroPaymentForInvoice).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(mocks.completeXeroSyncOperation.mock.calls)).not.toContain("xpay_bank");
+  });
+
+  it("MUTATION: ALP-1300: a link whose payment is no longer on the invoice in Xero does not close the row: it is paid", async () => {
+    const { readXeroInvoice } = await import("@/lib/xero-invoice-balance");
+    vi.mocked(readXeroInvoice).mockResolvedValueOnce({ invoiceID: "inv_123", payments: [] } as never);
+    mocks.findUniqueOperation.mockResolvedValue(partialInvoice(45.67));
+    mocks.findManyXeroObjectLink.mockResolvedValue([{ xeroObjectId: "xpay_deleted_since", xeroObjectType: "PAYMENT", role: "INVOICE_PAYMENT", metadata: { invoiceId: "inv_123", amountCents: 4567 } }]);
+    await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
+    expect(mocks.createXeroPaymentForInvoice).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["an extra invoice's payment repair", () => ({ ...partialInvoice(45.67), localModel: "BookingModification", localId: "mod_123" }), mocks.createXeroPaymentForInvoice],
+    ["the refund-note repair", partialRefundNote, mocks.finishRefundCreditNoteSettlement],
+    ["the modification credit-note repair", partialModificationNote, mocks.allocateCreditNoteToInvoice],
+  ])("MUTATION: ALP-1300: a write that may be in Xero stays unanswered when %s is refused", async (_label, row, send) => {
+    for (const lastErrorCode of ["XERO_WRITE_UNANSWERED", "ORPHANED_STALE_RUNNING"]) {
+      mocks.updateManyOperation.mockClear();
+      mocks.findUniqueOperation.mockResolvedValue({ ...row(), lastErrorCode });
+      send.mockRejectedValueOnce(Object.assign(new Error("Before the lock date"), { response: { statusCode: 400 } }));
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).rejects.toThrow("Before the lock date");
+      expect(mocks.updateManyOperation.mock.calls[1][0].data).toMatchObject({ status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED", lastErrorMessage: expect.stringMatching(/timed out.*Before the lock date/) });
+    }
   });
 
   it.each([

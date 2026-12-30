@@ -11,6 +11,7 @@ import logger from "@/lib/logger";
 import { readCaptureReceiptManifestPayment, recordCaptureReceiptManifest } from "@/lib/member-money/doors";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { asRecord, readString } from "@/lib/xero-json";
+import { primaryCashIntentsAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
 import { primaryInvoiceStripePaymentReference } from "@/lib/xero-primary-invoice-fee-gap";
 import { readPrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-gap-anchors";
 import { buildXeroIdempotencyKey } from "@/lib/xero-sync";
@@ -39,8 +40,7 @@ async function primaryInvoiceCashCapture(
 ): Promise<{ capture: string | null } | null> {
   try {
     const atLink = (await readPrimaryInvoiceFeeAtLink(bookingId, invoiceId))?.atLink;
-    const partial = atLink?.partiallyRecordedCaptureAtLink;
-    const named = [...(atLink?.paymentIntentIdsRecordedAtLink ?? []), ...(partial ? [partial.paymentIntentId] : [])];
+    const named = primaryCashIntentsAtLink(atLink);
     if (named.length === 0) return { capture: paymentIntentId };
     return { capture: named.length === 1 ? named[0]! : null };
   } catch (error) {

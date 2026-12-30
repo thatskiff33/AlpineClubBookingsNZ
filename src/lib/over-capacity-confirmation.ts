@@ -98,6 +98,9 @@ export class InsufficientCapacityError extends ApiError {
   }
 }
 
+/** What an edit is refused with when the lodge has no room for its party. */
+export const NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE = "Not enough beds available for these changes";
+
 /**
  * Non-confirmable capacity refusal (ADR-001, issue #118). Raised when an admin
  * over-capacity override (`confirmOverCapacity`) would admit a guest onto a
