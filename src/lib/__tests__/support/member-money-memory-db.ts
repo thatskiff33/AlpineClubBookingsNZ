@@ -3,7 +3,7 @@
  * real plan builder, store, receipt hook and receipt census call that a unit test runs them unmocked, and asserts
  * on the journal rows they write. `where` is the shared `prisma-where.ts` evaluator; relations resolve through
  * foreign keys, as PostgreSQL's would. The application-state projection mirrors
- * `member_money_application_state` (migration 20270115100000). The realdb suites prove the database itself: its
+ * `member_money_application_state` (migration 20270115130000). The realdb suites prove the database itself: its
  * deferred checks, locks and the real projection. This double models only the unique keys a writer here relies on.
  */
 import type { Prisma } from "@prisma/client";
