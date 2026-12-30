@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
-import { isAdultAgeTier } from "@/lib/bed-allocation";
+import { isAdultAgeTier } from "@/lib/bed-allocation-age-mix";
 import { BED_ALLOCATABLE_BOOKING_STATUSES } from "@/lib/bed-allocation-lifecycle";
 import {
   bookingHoldsCapacity,

@@ -144,6 +144,9 @@ export function GuestChip({
           <div className="font-mono text-xs text-muted-foreground">
             {nightsLabel}
           </div>
+          {group.unplacedReason ? (
+            <p className="mt-1 text-xs text-warning">{group.unplacedReason}</p>
+          ) : null}
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2">
