@@ -843,7 +843,6 @@ export async function buildSubscriptionBillingPreview(input: {
   });
   input.onFamilyHoldRule?.(familyHoldRule);
   for (const row of familyInvoiceBlockers) {
-    const sub = row.member.subscriptions[0];
     const verdict = await familyHoldRule.judgeForPreview(row);
     if (!verdict.holds) {
       if (verdict.differenceInvoiceFor && verdict.invoice) {

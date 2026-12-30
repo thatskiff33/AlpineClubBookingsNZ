@@ -18,7 +18,8 @@
  *
  * No season, lodge or global key is taken. The covered season rows are locked
  * in id order and read again, so nothing puts another invoice on a row between
- * that read and the move, and the two writers cannot both raise the task (`INV-LOCK-001`..`003`, `docs/CONCURRENCY_AND_LOCKING.md`).
+ * that read and the move, and the two writers cannot both raise the task
+ * (`INV-LOCK-001`..`003`, `docs/CONCURRENCY_AND_LOCKING.md`).
  */
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { Invoice, type XeroClient } from "xero-node";
