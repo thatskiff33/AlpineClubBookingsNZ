@@ -38,7 +38,9 @@ the booking keeps its `DRAFT`, `PENDING` or `PAYMENT_PENDING` status and its hol
 It holds no beds and takes no new payment, no edit settles it at $0, and the
 confirm-pending job skips it, until an officer decides. A later date change or
 guest add still recalculates its hold as for any unpaid booking, and a `DRAFT`
-still expires. Approval keeps the status too; the next step then checks for room
+still expires. A `PENDING` or `PAYMENT_PENDING` one cancelled before an officer
+decides leaves the Approvals tab, its review stays `PENDING`, and neither
+decision can be made on it (`INV-MOD-057`). Approval keeps the status too; the next step then checks for room
 as it does for any booking without beds. An owner's or officer's own edit is
 refused instead.
 
