@@ -9,8 +9,10 @@
  * stay has started (orchestrator decision 3). So no organiser-settled booking
  * is ever left behind a paid settlement, where nothing could settle it.
  *
- * Who is told differs. A joiner who can pay now (`PAYMENT_PENDING`) and whose
- * stay has not started is emailed to pay, at most once. A joiner whose stay has
+ * Who is told differs. A joiner who can pay now (`PAYMENT_PENDING`, with no
+ * review open) and whose stay has not started is emailed to pay, at most once.
+ * One whose review is still open cannot pay yet, so the officer's approval
+ * notice asks them instead (ALP-1276, `INV-MOD-013`). A joiner whose stay has
  * started is not emailed mid-stay: the treasurer is alerted once per group and
  * collects by hand, through the ordinary admin mark-paid or card paths the
  * switched booking now accepts. Every switch writes a payer-switch booking
@@ -38,6 +40,7 @@ import {
   isPaidLikeBookingStatus,
 } from "@/lib/booking-status";
 import { bookingStayHasStarted } from "@/lib/booking-edit-policy";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { sendAdminAlertOnceEver } from "@/lib/admin-alert-once";
 import { clubTodayForStartedStay } from "@/lib/club-today-for-started-stay";
 import {
@@ -120,7 +123,7 @@ const LEFT_BEHIND_CHILD = {
 export interface JoinerPayerSwitch {
   /** Every joiner switched to paying for themselves. */
   switchedCount: number;
-  /** Switched, awaiting payment, stay not started: email each to pay. */
+  /** Switched, able to pay now, stay not started: email each to pay. */
   emailToPay: string[];
   /** Switched, stay started: not emailed; the treasurer is told once per group. */
   startedStay: string[];
@@ -151,7 +154,13 @@ export async function releaseUnpaidJoinersToMemberPaysInTx(
   const switched = await tx.booking.updateManyAndReturn({
     where: { parentBookingId: group.organiserBookingId, ...LEFT_BEHIND_CHILD },
     data: { organiserSettled: false },
-    select: { id: true, status: true, checkIn: true },
+    select: {
+      id: true,
+      status: true,
+      checkIn: true,
+      requiresAdminReview: true,
+      adminReviewStatus: true,
+    },
   });
   if (switched.length === 0) return NO_PAYER_SWITCH;
   const rows = switched.map((booking) => ({
@@ -181,7 +190,12 @@ export async function releaseUnpaidJoinersToMemberPaysInTx(
   return {
     switchedCount: rows.length,
     emailToPay: rows
-      .filter((b) => !b.stayStarted && b.status === BookingStatus.PAYMENT_PENDING)
+      .filter(
+        (b) =>
+          !b.stayStarted &&
+          b.status === BookingStatus.PAYMENT_PENDING &&
+          !openReviewBlocksNewPayment(b)
+      )
       .map((b) => b.id),
     startedStay: rows.filter((b) => b.stayStarted).map((b) => b.id),
   };

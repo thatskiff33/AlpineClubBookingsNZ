@@ -16,6 +16,9 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE } from "@/lib/xero-operation-error-codes";
+import { RETRY_BESIDE_OFFICER_MARKED_REASON } from "@/lib/xero-supplementary-invoice-refusals";
+
 import { FROZEN_TEST_CLOCK_BASE_ISO } from "./helpers/clock";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -1653,6 +1656,86 @@ function latch() {
 
           expect(await attemptsOn(share.taskId)).toHaveLength(1);
           expect(invoicesCents()).toEqual([]);
+        });
+
+        it("MUTATION: the $90.00 and a later $120.00 were both refused, and only the $90.00 was marked non-replayable: a Retry of the $120.00 sends nothing (ALP-1258)", async () => {
+          const { bookingId, anchor, row } = await refusedNinety();
+          const larger = await failTheSend((await settleShare(bookingId, anchor, 3_000)).queueOperationId!);
+          expect(await press["Mark non-replayable"](row)).toEqual(MARKED);
+
+          const reason = await refusedRetry(larger);
+
+          expect(reason).toMatch(/an officer marked .*Look in Xero first/i);
+          expect(reason).toContain(`(operation ${row})`);
+          expect(await attemptsOn(anchor)).toHaveLength(2);
+          expect(invoicesCents()).toEqual([]);
+
+          // The way out, whether or not the $90.00 was ever raised: every failed one marked, the rest raised by hand, then each resolved.
+          expect(await press["Mark non-replayable"](larger)).toEqual(MARKED);
+          for (const id of [row, larger]) expect(await press.Resolve(id)).toEqual(MARKED);
+        });
+
+        it("the same with no mark on the $90.00: the Retry of the $120.00 bills it once (ALP-1258)", async () => {
+          const { bookingId, anchor } = await refusedNinety();
+          const larger = await failTheSend((await settleShare(bookingId, anchor, 3_000)).queueOperationId!);
+          expect(await retry(larger)).toMatchObject({ succeeded: 1 });
+          expect(invoicesCents()).toEqual([12_000]);
+        });
+
+        it("MUTATION: the mark on the $90.00 is written but not committed as the $120.00's Retry starts: the Retry waits for it, and sends nothing (ALP-1258)", async () => {
+          const { bookingId, anchor, row } = await refusedNinety();
+          const larger = await failTheSend((await settleShare(bookingId, anchor, 3_000)).queueOperationId!);
+          const commit = holdBeforeCommit();
+          const marking = press["Mark non-replayable"](row);
+          await commit.arrived;
+          const running = refusedRetry(larger);
+          await waitingForAKey(1);
+          commit.open();
+
+          expect(await marking).toEqual(MARKED);
+          expect(await running).toMatch(/an officer marked .*Look in Xero first/i);
+          expect(await attemptsOn(anchor)).toHaveLength(2);
+          expect(invoicesCents()).toEqual([]);
+        });
+
+        it("MUTATION: the $90.00 is marked non-replayable while the $120.00's claimed Retry looks its contact up: the mark stands, the Retry sends nothing, and its row says why (ALP-1258)", async () => {
+          const { bookingId, anchor, row } = await refusedNinety();
+          const larger = await failTheSend((await settleShare(bookingId, anchor, 3_000)).queueOperationId!);
+          const lookup = holdAtLookup();
+          const running = retry(larger);
+          await lookup.arrived;
+          const claimed = (await attemptsOn(anchor)).find((each) => each.id !== row && each.id !== larger)!;
+          expect(claimed).toMatchObject({ status: "RUNNING" });
+          expect(await press["Mark non-replayable"](row)).toEqual(MARKED);
+          lookup.open();
+          const ran = await running;
+
+          expect(invoicesCents()).toEqual([]);
+          expect(ran).toMatchObject({ succeeded: 0 });
+          // The stopped row is an ordinary failed one, in the words a Retry pressed after the mark is refused in.
+          const stopped = await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: claimed.id } });
+          expect(stopped).toMatchObject({ status: "FAILED", replayable: true, manuallyResolvedAt: null, lastErrorCode: XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE });
+          expect(stopped.lastErrorMessage).toContain(RETRY_BESIDE_OFFICER_MARKED_REASON(row));
+          for (const id of [larger, claimed.id]) expect(await refusedRetry(id)).toContain(RETRY_BESIDE_OFFICER_MARKED_REASON(row));
+          // The way out that sentence gives is open: each marked, then each resolved.
+          for (const id of [larger, claimed.id]) expect(await press["Mark non-replayable"](id)).toEqual(MARKED);
+          for (const id of [row, larger, claimed.id]) expect(await press.Resolve(id)).toEqual(MARKED);
+          expect(invoicesCents()).toEqual([]);
+        });
+
+        it("a share's own $30.00 is being retried as another failed invoice of its change is marked non-replayable: the $30.00 still goes (ALP-1258)", async () => {
+          const { bookingId, anchor, row, sibling } = await twiceRefusedNinety();
+          expect(await press["Mark non-replayable"](row)).toEqual(MARKED);
+          const share = await settleShare(bookingId, anchor, 3_000);
+          const alone = await refuseTheShare(share.taskId);
+          const lookup = holdAtLookup();
+          const running = retry(alone);
+          await lookup.arrived;
+          expect(await press["Mark non-replayable"](sibling)).toEqual(MARKED);
+          lookup.open();
+
+          expect(await running).toMatchObject({ succeeded: 1 });
+          expect(invoicesCents()).toEqual([3_000]);
         });
 
         it("MUTATION: a queued $100.00 beside a marked $90.00 is not raised to $130.00, by the settlement or by the restate before it", async () => {

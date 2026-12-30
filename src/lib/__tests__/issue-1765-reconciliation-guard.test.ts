@@ -311,6 +311,7 @@ describe("#1765 markBookingPaymentSucceeded refund-history guard", () => {
             BookingStatus.CONFIRMED,
             BookingStatus.PENDING,
             BookingStatus.DRAFT,
+            BookingStatus.AWAITING_REVIEW,
           ],
         },
       },

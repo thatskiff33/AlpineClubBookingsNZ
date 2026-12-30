@@ -316,6 +316,37 @@ describe("applyLifecycleTransitions — F20 applied-credit clamp (#1887)", () =>
     );
   });
 
+  // ALP-1276 (`INV-MOD-013`): a booking parked for an officer keeps its credit
+  // where it is, but a card payment open at price-less-credit is not a stale one.
+  it.each([
+    { credit: 5000, owed: 25000 },
+    { credit: 30000, owed: 0 },
+    { credit: 45000, owed: -15000 }, // more credit than price: no open payment can match
+  ])("parked for review with $credit of credit: compares open payments with $owed owed and gives nothing back", async ({ credit, owed }) => {
+    mockDerive.mockResolvedValue(credit);
+
+    const result = await applyLifecycleTransitions(makeTx(), {
+      booking: { ...baseBooking({ creditAppliedCents: credit }), status: "AWAITING_REVIEW" },
+      bookingId: "bk-1",
+      newCheckIn: new Date("2026-08-01"),
+      newFinalPriceCents: 30000,
+      feeRecordedByThisEditCents: 0,
+      format: CLUB_FORMAT_TEST,
+      guestsForPricing: [{ isMember: true }],
+      skipBookingLifecycleRules: true,
+    });
+
+    expect(mockClamp).not.toHaveBeenCalled();
+    expect(mockPaymentUpsert).not.toHaveBeenCalled();
+    expect(result.newStatus).toBe("AWAITING_REVIEW");
+    expect(result.zeroDollarAutoPaid).toBe(false);
+    expect(result.refundedExcessCreditCents).toBe(0);
+    expect(mockQueueSuperseded).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ newFinalPriceCents: owed }),
+    );
+  });
+
   it("leaves a partially-credit-covered card reprice payable (clamp no-op, no $0 path)", async () => {
     // Applied 4000, reprice to 5000 (still above credit): clamp is a no-op, the
     // booking stays PAYMENT_PENDING with a positive effective price to charge.

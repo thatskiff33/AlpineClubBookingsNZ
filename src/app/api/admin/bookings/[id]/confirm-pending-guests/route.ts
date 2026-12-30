@@ -13,6 +13,8 @@ import {
   TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
   transactionContendedResponse,
 } from "@/lib/transaction-contended-response";
+import { openReviewBlocksNewPayment, openReviewDoesNotBlockNewPaymentFilter } from "@/lib/booking-review";
+import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
 import { prisma } from "@/lib/prisma";
 import { stripeReferenceId } from "@/lib/stripe-references";
 import { readStripeErrorFields } from "@/lib/stripe-errors";
@@ -44,7 +46,6 @@ import {
   acquireLodgeCapacityLock,
   checkCapacityForGuestRanges,
 } from "@/lib/capacity";
-import { wholeLodgeBlockedNights } from "@/lib/over-capacity-confirmation";
 import {
   enqueueXeroBookingInvoiceOperation,
   kickQueuedXeroOutboxOperationsIfConnected,
@@ -65,8 +66,8 @@ import { chargeCurrencyRefusal, UNSUPPORTED_CHARGE_CURRENCY_ADMIN_MESSAGE as CUR
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import {
+  capacityRefusal,
   confirmPendingGuestsSchema,
-  getOverbookedNightDates,
   lockedClaimRefusalBody,
   REQUEST_BEDS_ALREADY_HELD_MESSAGE,
   requestBedsAlreadyHeld,
@@ -252,6 +253,10 @@ export async function POST(
         if (!locked || locked.status !== BookingStatus.PENDING) {
           return { error: "Booking is no longer pending" as const, status: 409 };
         }
+        // ALP-1276 (`INV-MOD-013`): an officer decides the review first.
+        if (openReviewBlocksNewPayment(locked)) {
+          return { error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE, status: 409 };
+        }
         if (savedCardChargeCents(locked) !== 0) {
           return {
             error: "This booking's amount changed while you were confirming it - refresh and try again." as const,
@@ -268,27 +273,9 @@ export async function POST(
           tx
         );
 
-        // Exclusive whole-lodge hold (ADR-001 decision 5, issue #118): refuse
-        // even under allowOverbook, before any status advance. Held nights are
-        // pinned to 0 so they never appear in overbookDates — this is the only
-        // guard that catches them.
-        const blockedNights = wholeLodgeBlockedNights({ nightDetails });
-        if (blockedNights.length > 0) {
-          return {
-            error: "WHOLE_LODGE_HOLD_BLOCKED" as const,
-            code: "WHOLE_LODGE_HOLD_BLOCKED" as const,
-            blockedNights,
-            status: 409,
-          };
-        }
-
-        if (!available && !allowOverbook) {
-          return {
-            error: "CAPACITY_EXCEEDED" as const,
-            overbookDates: getOverbookedNightDates(nightDetails),
-            status: 409,
-          };
-        }
+        // Refused before any status advance.
+        const noRoom = capacityRefusal({ available, nightDetails }, allowOverbook);
+        if (noRoom) return noRoom;
 
         const claimed = await tx.booking.updateMany({
           where: { id: bookingId, status: BookingStatus.PENDING },
@@ -354,8 +341,9 @@ export async function POST(
     if (requestBedsAlreadyHeld(booking, savedPayment)) return NextResponse.json({ error: REQUEST_BEDS_ALREADY_HELD_MESSAGE }, { status: 409 });
     // No saved card: never charge — move to payment-owed; payment is arranged separately.
     if (!savedPayment) {
+      if (openReviewBlocksNewPayment(booking)) return NextResponse.json({ error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE }, { status: 409 });
       const claimed = await prisma.booking.updateMany({
-        where: { id: bookingId, status: BookingStatus.PENDING },
+        where: { id: bookingId, status: BookingStatus.PENDING, ...openReviewDoesNotBlockNewPaymentFilter() },
         data: {
           status: BookingStatus.PAYMENT_PENDING,
           nonMemberHoldUntil: null,
@@ -429,6 +417,9 @@ export async function POST(
       if (!locked || locked.status !== BookingStatus.PENDING) {
         return { error: "Booking is no longer pending" as const, status: 409 };
       }
+      if (openReviewBlocksNewPayment(locked)) {
+        return { error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE, status: 409 };
+      }
       const lockedCard = savedPaymentMethodForBooking({
         payment: locked.payment,
         parentBooking: locked.parentBooking,
@@ -448,24 +439,9 @@ export async function POST(
         bookingId,
         tx
       );
-      // Exclusive whole-lodge hold (ADR-001 decision 5, issue #118): refuse even
-      // under allowOverbook, before the CONFIRMED claim and any Stripe charge.
-      const blockedNights = wholeLodgeBlockedNights({ nightDetails });
-      if (blockedNights.length > 0) {
-        return {
-          error: "WHOLE_LODGE_HOLD_BLOCKED" as const,
-          code: "WHOLE_LODGE_HOLD_BLOCKED" as const,
-          blockedNights,
-          status: 409,
-        };
-      }
-      if (!available && !allowOverbook) {
-        return {
-          error: "CAPACITY_EXCEEDED" as const,
-          overbookDates: getOverbookedNightDates(nightDetails),
-          status: 409,
-        };
-      }
+      // Refused before the CONFIRMED claim and any Stripe charge.
+      const noRoom = capacityRefusal({ available, nightDetails }, allowOverbook);
+      if (noRoom) return noRoom;
 
       const claimed = await tx.booking.updateMany({
         where: { id: bookingId, status: BookingStatus.PENDING },

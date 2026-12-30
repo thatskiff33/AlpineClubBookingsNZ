@@ -14,7 +14,7 @@ import { savedCardChargeCents } from "@/lib/booking-payment-state";
 import { isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
 import type { NightAvailability } from "@/lib/capacity";
 import logger from "@/lib/logger";
-import { overCapacityNights } from "@/lib/over-capacity-confirmation";
+import { overCapacityNights, wholeLodgeBlockedNights } from "@/lib/over-capacity-confirmation";
 import { describeUnreleasedClaim, type SavedCardReleaseOutcome } from "@/lib/saved-card-charge-claim";
 import { describeUnsettledPaymentIntent } from "@/lib/saved-card-charge-settle";
 
@@ -28,8 +28,38 @@ export const confirmPendingGuestsSchema = z.object({
 });
 
 /** This 409 carries dates alone; the ONE definition supplies them (#2930). */
-export const getOverbookedNightDates = (nightDetails: NightAvailability[]): string[] =>
+const getOverbookedNightDates = (nightDetails: NightAvailability[]): string[] =>
   overCapacityNights({ nightDetails }).map((night) => night.date);
+
+/**
+ * The refusal both locked branches (the $0 confirm and the charge claim) make
+ * when the stay does not fit, or null when it may go ahead. An exclusive
+ * whole-lodge hold (ADR-001 decision 5, issue #118) refuses even under
+ * `allowOverbook`: held nights are pinned to 0, so they never appear in
+ * `overbookDates` and this is the only guard that catches them.
+ */
+export function capacityRefusal(
+  { available, nightDetails }: { available: boolean; nightDetails: NightAvailability[] },
+  allowOverbook: boolean,
+) {
+  const blockedNights = wholeLodgeBlockedNights({ nightDetails });
+  if (blockedNights.length > 0) {
+    return {
+      error: "WHOLE_LODGE_HOLD_BLOCKED" as const,
+      code: "WHOLE_LODGE_HOLD_BLOCKED" as const,
+      blockedNights,
+      status: 409,
+    };
+  }
+  if (!available && !allowOverbook) {
+    return {
+      error: "CAPACITY_EXCEEDED" as const,
+      overbookDates: getOverbookedNightDates(nightDetails),
+      status: 409,
+    };
+  }
+  return null;
+}
 
 /** ALP-1255: the 409 when `requestBedsAlreadyHeld`, for a page opened before the button went. */
 export const REQUEST_BEDS_ALREADY_HELD_MESSAGE =

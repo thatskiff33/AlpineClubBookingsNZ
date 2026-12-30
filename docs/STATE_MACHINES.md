@@ -25,6 +25,23 @@ WAITLISTED -> WAITLIST_OFFERED -> CONFIRMED/PAID or WAITLISTED/CANCELLED
 AWAITING_REVIEW -> PENDING or PAYMENT_PENDING (officer approval after quote acceptance, the only writer of this transition, #3415) or CONFIRMED/PAID or CANCELLED
 ```
 
+A parked booking stays `AWAITING_REVIEW` until an officer decides, whatever the
+non-member hold setting (`INV-MOD-013`; ALP-1276). Two payments started before
+the park can still settle it to `PAID`, with the review left open: a card payment
+at the unchanged price, and a bank transfer Xero reports on an Internet Banking
+booking.
+
+One edit opens a review without parking. When someone leaves an unpaid booking
+that holds no beds (a self-removal, a declined or a lapsed consent) and the lodge
+has no room for whoever is left, they come off, the review opens `PENDING`, and
+the booking keeps its `DRAFT`, `PENDING` or `PAYMENT_PENDING` status and its hold.
+It holds no beds and takes no new payment, no edit settles it at $0, and the
+confirm-pending job skips it, until an officer decides. A later date change or
+guest add still recalculates its hold as for any unpaid booking, and a `DRAFT`
+still expires. Approval keeps the status too; the next step then checks for room
+as it does for any booking without beds. An owner's or officer's own edit is
+refused instead.
+
 An unpaid approved request booking stays `PENDING` through an edit that does not
 park it for review, and officer approval releases a parked one to `PENDING`, not
 `PAYMENT_PENDING`, so it keeps its beds and payment deadline (`INV-MOD-013`,
@@ -2152,9 +2169,12 @@ whole is logged and recorded in the run's result while the owed alerts are
 still drained. A duplicate-capture refund the retry finishes records the settler then
 recorded on the payment in its history entry, as the inline refund does.
 
-Every other status the
-settle cannot pay from (CANCELLED, BUMPED, WAITLISTED, WAITLIST_OFFERED,
-AWAITING_REVIEW) still throws, and the webhook's stale-amount check (#1161)
+A card capture also settles a booking parked in `AWAITING_REVIEW`, and its review
+stays open (`INV-MOD-013`). An officer's "record as paid" still throws there, and
+so does a capture once the review is `REJECTED`: its cancel commits next, and the
+webhook's retry refunds the capture against the `CANCELLED` booking.
+Every other status the settle cannot pay from (CANCELLED, BUMPED, WAITLISTED,
+WAITLIST_OFFERED) throws for both. The webhook's stale-amount check (#1161)
 still guards an unpaid booking; it skips a PAID or COMPLETED one, whose capture
 the settle only keeps or refunds.
 
@@ -3859,7 +3879,7 @@ receipt, a booking that used the credit remains short by that amount in Xero.
 capacity unavailable -> WAITLISTED
 capacity opens/admin offers -> WAITLIST_OFFERED
 offer accepted -> confirmed or paid booking
-offer accepted with a price to pay, or force-confirmed, for a party with no adult and no approval -> AWAITING_REVIEW
+offer accepted with a price to pay, or force-confirmed, for a party with no adult and no approval, or at its own lodge with its review still open -> AWAITING_REVIEW
 offer accepted at another lodge for a party with no adult, approved before or not -> AWAITING_REVIEW
 offer expires/declined -> WAITLISTED or CANCELLED
 stranded free confirm, admin repair -> WAITLISTED

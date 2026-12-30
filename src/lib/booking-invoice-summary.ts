@@ -1,6 +1,7 @@
 import { BookingStatus, PaymentStatus } from "@prisma/client";
 
 import { recordedChangeFeeCents, type BookingAmountOwed } from "@/lib/booking-payment-state";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { isBookingOwnAmountOwed } from "@/lib/booking-status";
 import { getNetCollectedCashParts, type NetCollectedCashRow } from "@/lib/payment-net-collected";
 
@@ -53,6 +54,8 @@ export type BookingInvoiceSummary = {
 /** The booking page's loaded record satisfies this (`loadBookingDetail`). */
 export type BookingInvoiceSummaryBooking = NetCollectedCashRow["booking"] & {
   finalPriceCents: number;
+  requiresAdminReview: boolean;
+  adminReviewStatus: string | null;
   payment: (Omit<NetCollectedCashRow, "booking"> & { status: string; changeFeeCents: number }) | null;
 };
 
@@ -62,8 +65,10 @@ const DUE_LATER: Readonly<Partial<Record<string, BookingInvoiceSummary["balanceW
 };
 
 function balanceOf(booking: BookingInvoiceSummaryBooking, amountOwed: BookingAmountOwed): Pick<BookingInvoiceSummary, "balanceCents" | "balanceWhen"> {
-  if (isBookingOwnAmountOwed(booking)) return { balanceCents: amountOwed.dueCents, balanceWhen: "NOW" };
-  const later = DUE_LATER[booking.status];
+  // ALP-1276 (`INV-MOD-013`): an open review keeps an unpaid booking from being paid.
+  const reviewBlocksPayment = openReviewBlocksNewPayment(booking);
+  if (isBookingOwnAmountOwed(booking) && !reviewBlocksPayment) return { balanceCents: amountOwed.dueCents, balanceWhen: "NOW" };
+  const later = reviewBlocksPayment ? "AFTER_REVIEW" : DUE_LATER[booking.status];
   if (later && booking.payment?.status !== PaymentStatus.SUCCEEDED) return { balanceCents: amountOwed.dueCents, balanceWhen: later };
   return { balanceCents: 0, balanceWhen: "NOW" };
 }

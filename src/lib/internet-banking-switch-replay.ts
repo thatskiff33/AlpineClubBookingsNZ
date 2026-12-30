@@ -1,5 +1,6 @@
 import type { Payment } from "@prisma/client";
 
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { isXeroConnected } from "@/lib/xero-token-store";
@@ -66,16 +67,17 @@ export function alreadySwitchedBody(
  * transaction with no lock held (the early replay read its booking with none at
  * all), so a cancellation can commit between the caller's read and this line.
  * The booking's live state is therefore read again here, and a booking no
- * longer live (`isLiveSwitchState`) queues nothing. A cancel landing after this
+ * longer live (`isLiveSwitchState`), or waiting for an officer's review
+ * (`INV-MOD-013`), queues nothing. A cancel landing after this
  * re-read is the same narrow window the first switch's own enqueue always had.
  */
 export async function queueSwitchInvoiceAfterCommit(bookingId: string, memberId: string): Promise<void> {
   try {
     const current = await prisma.booking.findUnique({
       where: { id: bookingId },
-      select: { status: true, deletedAt: true, organiserSettled: true },
+      select: { status: true, deletedAt: true, organiserSettled: true, requiresAdminReview: true, adminReviewStatus: true },
     });
-    if (!current || !isLiveSwitchState(current)) return;
+    if (!current || !isLiveSwitchState(current) || openReviewBlocksNewPayment(current)) return;
     const queued = await enqueueXeroBookingInvoiceOperation(bookingId, {
       createdByMemberId: memberId,
       invoiceEmailDelivery: null,

@@ -193,6 +193,7 @@ import {
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 import { BOOKING_ALREADY_PAID_CODE, SWITCHED_TO_INTERNET_BANKING_BODY } from "@/lib/payment-recovery-contract";
+import { OPEN_REVIEW_BLOCKS_PAYMENT_BODY } from "@/lib/open-review-payment-refusal";
 import { UNSUPPORTED_CHARGE_CURRENCY_MEMBER_MESSAGE } from "@/lib/stripe-charge-currency";
 
 const mockedFindUnique = vi.mocked(prisma.paymentLink.findUnique);
@@ -1045,6 +1046,36 @@ describe("reissuePaymentLinkForToken", () => {
     );
   });
 
+  // ALP-1276 (`INV-MOD-013`): every pay door refuses it, so no link is sent.
+  it.each(["PENDING", "REJECTED", null])("refuses while an officer's review is %s: no link, no email, the old link untouched", async (adminReviewStatus) => {
+    mockedFindUnique.mockResolvedValue(
+      baseLink({
+        expiresAt: new Date("2000-01-01T00:00:00.000Z"),
+        booking: baseBooking({ status: BookingStatus.PAYMENT_PENDING, requiresAdminReview: true, adminReviewStatus }),
+      }) as never
+    );
+
+    await expect(reissuePaymentLinkForToken(RAW_TOKEN)).rejects.toMatchObject({
+      status: 409,
+      code: OPEN_REVIEW_BLOCKS_PAYMENT_BODY.code,
+      message: OPEN_REVIEW_BLOCKS_PAYMENT_BODY.error,
+    });
+    expect(vi.mocked(prisma.paymentLink.create)).not.toHaveBeenCalled();
+    expect(mockedUpdateMany).not.toHaveBeenCalled();
+    expect(sendBookingRequestApprovedEmail).not.toHaveBeenCalled();
+  });
+
+  it("CONTROL: issues a fresh link once an officer has approved", async () => {
+    mockedFindUnique.mockResolvedValue(
+      baseLink({
+        expiresAt: new Date("2000-01-01T00:00:00.000Z"),
+        booking: baseBooking({ status: BookingStatus.PAYMENT_PENDING, requiresAdminReview: true, adminReviewStatus: "APPROVED" }),
+      }) as never
+    );
+
+    expect((await reissuePaymentLinkForToken(RAW_TOKEN)).emailed).toBe(true);
+  });
+
   it("returns emailed:false when the requester's address is actively suppressed (F25, #1885)", async () => {
     mockedFindUnique.mockResolvedValue(
       baseLink({ expiresAt: new Date("2000-01-01T00:00:00.000Z") }) as never
@@ -1172,6 +1203,56 @@ describe("createPaymentIntentForPaymentLink", () => {
     });
     expect(mockedFindOrCreateCustomer).not.toHaveBeenCalled();
     expect(mockedCreatePaymentIntent).not.toHaveBeenCalled();
+  });
+
+  // ALP-1276 (`INV-MOD-013`): a booking left payable with its review still open.
+  describe("a booking whose review is still open", () => {
+    const REFUSED = { status: 409, message: "An officer needs to look at this booking before it can be paid. No money was taken." };
+    const underReview = (overrides: Record<string, unknown> = {}) =>
+      baseBooking({ status: BookingStatus.PAYMENT_PENDING, requiresAdminReview: true, adminReviewStatus: "PENDING", ...overrides });
+    const withIntent = (status: string) => {
+      mockedFindUnique.mockResolvedValue(
+        baseLink({ booking: underReview({ payment: { id: "pay-1", stripePaymentIntentId: "pi_old", status: PaymentStatus.PENDING } }) }) as never,
+      );
+      mockedGetPaymentIntent.mockResolvedValue({ id: "pi_old", status, client_secret: "secret_old", currency: "nzd", amount: 12000, payment_method: null } as never);
+    };
+
+    it.each([["a live link", {}], ["an expired link", { expiresAt: new Date("2000-01-01T00:00:00.000Z") }]])("tells %s that payment waits, and offers none", async (_name, link) => {
+      mockedFindUnique.mockResolvedValue(baseLink({ booking: underReview(), ...link }) as never);
+      vi.mocked(prisma.booking.findUnique).mockResolvedValue(underReview() as never);
+      expect(await getPaymentLinkContext(RAW_TOKEN)).toMatchObject({ state: "under_review", payable: null, canRequestFreshLink: false });
+    });
+
+    it("is refused before the lock, a customer or a card payment", async () => {
+      mockedFindUnique.mockResolvedValue(baseLink({ booking: underReview() }) as never);
+      await expect(createPaymentIntentForPaymentLink(RAW_TOKEN)).rejects.toMatchObject(REFUSED);
+      expect(mockedTransaction).not.toHaveBeenCalled();
+      expect(mockedCreatePaymentIntent).not.toHaveBeenCalled();
+    });
+
+    it("is refused on the read under the lock when the review opened just before", async () => {
+      mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status: BookingStatus.PAYMENT_PENDING }) }) as never);
+      vi.mocked(prisma.booking.findUnique).mockResolvedValue(underReview() as never);
+      await expect(createPaymentIntentForPaymentLink(RAW_TOKEN)).rejects.toMatchObject(REFUSED);
+      expect(mockedFindOrCreateCustomer).not.toHaveBeenCalled();
+    });
+
+    it("does not hand out its earlier unpaid card payment", async () => {
+      withIntent("requires_payment_method");
+      await expect(createPaymentIntentForPaymentLink(RAW_TOKEN)).rejects.toMatchObject(REFUSED);
+    });
+
+    it("says an earlier card payment is still going through", async () => {
+      withIntent("processing");
+      await expect(createPaymentIntentForPaymentLink(RAW_TOKEN)).rejects.toMatchObject({ status: 409, code: "PAYMENT_PROCESSING" });
+    });
+
+    it("still records an earlier card payment that went through", async () => {
+      withIntent("succeeded");
+      mockedMarkSucceeded.mockResolvedValue({ outcome: "paid" } as never);
+      expect(await createPaymentIntentForPaymentLink(RAW_TOKEN)).toEqual({ type: "alreadyPaid" });
+      expect(mockedMarkSucceeded).toHaveBeenCalledWith(expect.objectContaining({ paymentIntentId: "pi_old" }));
+    });
   });
 
   it("throws NOT_PAYABLE_MESSAGE for a CANCELLED booking", async () => {

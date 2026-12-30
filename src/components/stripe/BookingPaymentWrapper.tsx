@@ -32,6 +32,7 @@ import {
   SUPERSEDED_CARD_PAYMENT_REFUNDING_MESSAGE,
   SWITCHED_TO_INTERNET_BANKING_MESSAGE,
 } from "@/lib/payment-recovery-contract";
+import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE, isOpenReviewPaymentRefusal } from "@/lib/open-review-payment-refusal";
 import { BELOW_STRIPE_MINIMUM_MEMBER_MESSAGE, isBelowStripeMinimum } from "@/lib/stripe-charge-currency";
 
 /**
@@ -327,6 +328,12 @@ export default function BookingPaymentWrapper({
           if (response.status === 409 && isSwitchedToInternetBanking(data)) {
             setRecoveryHeading("Paying by Internet Banking");
             setInitRecoveryError(SWITCHED_TO_INTERNET_BANKING_MESSAGE);
+            return;
+          }
+          // ALP-1276: a review opened while this page was. Not a fault to report.
+          if (response.status === 409 && isOpenReviewPaymentRefusal(data)) {
+            setRecoveryHeading("Waiting for an officer");
+            setInitRecoveryError(OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE);
             return;
           }
           // #3567: an earlier payment is still processing. The server's own copy,

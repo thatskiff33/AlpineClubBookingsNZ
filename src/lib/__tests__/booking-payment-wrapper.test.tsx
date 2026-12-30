@@ -22,6 +22,7 @@ import {
   SWITCHED_TO_INTERNET_BANKING_BODY,
   SWITCHED_TO_INTERNET_BANKING_MESSAGE,
 } from "@/lib/payment-recovery-contract";
+import { OPEN_REVIEW_BLOCKS_PAYMENT_BODY, OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
 import { BELOW_STRIPE_MINIMUM_MEMBER_BODY, BELOW_STRIPE_MINIMUM_MEMBER_MESSAGE } from "@/lib/stripe-charge-currency";
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
 
@@ -500,6 +501,30 @@ describe("BookingPaymentWrapper", () => {
       expect(alert).toHaveTextContent("Paying by Internet Banking"),
     );
     expect(alert).toHaveTextContent(SWITCHED_TO_INTERNET_BANKING_MESSAGE);
+    expect(alert).not.toHaveTextContent(/pay later/i);
+    expect(screen.queryByText("payment-form")).toBeNull();
+    expect(Sentry.captureException).not.toHaveBeenCalled();
+  });
+
+  it("says the booking waits for an officer, with no card form and no error report (ALP-1276)", async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: async () => ({ ...OPEN_REVIEW_BLOCKS_PAYMENT_BODY, creditElection: null }),
+    });
+
+    render(
+      <BookingPaymentWrapper
+        bookingId="booking-1"
+        amountCents={12500}
+        paymentMode="payment"
+        onPaymentComplete={vi.fn()}
+      />,
+    );
+
+    const alert = screen.getByRole("alert", { hidden: true });
+    await waitFor(() => expect(alert).toHaveTextContent("Waiting for an officer"));
+    expect(alert).toHaveTextContent(OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE);
     expect(alert).not.toHaveTextContent(/pay later/i);
     expect(screen.queryByText("payment-form")).toBeNull();
     expect(Sentry.captureException).not.toHaveBeenCalled();

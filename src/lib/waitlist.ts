@@ -807,7 +807,7 @@ export async function confirmWaitlistOffer(
         holdDays: holdPolicy.holdDays,
         holdEnabled: holdPolicy.enabled,
       });
-      // A party with no adult waits for an officer before it can pay. With nothing
+      // A party with no adult, or a review still open, waits for an officer before it can pay. With nothing
       // to pay it books, and lodge check-in waits for the officer instead (F27).
       reviewPark = waitlistConfirmReviewPark(booking);
       const newStatus = waitlistOfferWaitsForReview(booking, booking.finalPriceCents)
