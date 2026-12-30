@@ -2889,14 +2889,14 @@ section says "unavailable" with the reason, and the verdict and exit status
 stand.
 
 - **Unjournaled member credit**: each account-credit row the member-money
-  journal has never recorded, with its kind and why. Rows from before this release
-  are expected; Ledger M9 posts them.
+  journal has never recorded, with its kind and why. Rows from before the
+  release that added these sections (#4517) are expected; Ledger M9 posts them.
 - **Member credit, rows against the journal**: for each member, the total of
   their credit rows, less the rows waiting for M9, against the credit the journal
   holds for them. "0 difference(s)" is the expected answer, on a database with
   old credit too. `--json` has every line under `creditBalance`. Each waiting line
-  prints when its newest row was written (UTC). A row written since the release was
-  either left out on purpose, for the reason printed, or missed by a fault, and the
+  prints when its newest row was written (UTC), newest line first. A row written
+  since the release that added these sections (#4517) was either left out on purpose, for the reason printed, or missed by a fault, and the
   report cannot tell which: send it to the developer.
 
 | Difference | What it means |

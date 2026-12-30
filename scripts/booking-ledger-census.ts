@@ -202,7 +202,7 @@ function creditBalanceSection(census: CreditBalanceCensus, format: ClubFormat): 
   ];
   for (const row of census.differences.slice(0, EXAMPLES * 2)) out.push(`  ${row.class}  ${describeDifference(row, money)}`);
   if (census.differences.length > EXAMPLES * 2) out.push("  … (--json for all)");
-  if (census.waiting.length > 0) out.push("  waiting for M9, per member (not a difference):");
+  if (census.waiting.length > 0) out.push("  waiting for M9, per member, newest first (not a difference):");
   for (const row of census.waiting.slice(0, EXAMPLES)) out.push(`    member ${row.memberId}  ${row.class}  ${row.reason}  ${row.rows} row(s)  ${money(row.cents)}  newest ${row.newestAt.toISOString()}`);
   if (census.waiting.length > EXAMPLES) out.push("    … (--json for all)");
   return out.join("\n");

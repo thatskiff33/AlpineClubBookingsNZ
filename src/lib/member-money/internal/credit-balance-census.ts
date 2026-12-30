@@ -101,7 +101,8 @@ export function compareCreditBalances(facts: CreditBalanceFacts): CreditBalanceC
   return {
     members: members.size, rows: facts.rows.length, lots: facts.lotBalances.size,
     rowCents: total(rowTotals), journalCents: total(journalTotals), waitingCents: total(waitingTotals),
-    waiting: [...waiting.values()].sort((a, b) => compareOrdinal(order(a), order(b))),
+    // Newest first: a short printed list must show the row most likely to be a missed posting.
+    waiting: [...waiting.values()].sort((a, b) => b.newestAt.getTime() - a.newestAt.getTime() || compareOrdinal(order(a), order(b))),
     differences: differences.sort((a, b) => compareOrdinal(order(a), order(b))),
   };
 }

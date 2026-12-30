@@ -41,14 +41,14 @@ describe("credit histories that agree report no difference", () => {
 });
 
 describe("rows the journal has never recorded", () => {
-  it("are taken out of the member's total and listed by class and reason, never as a difference", () => {
+  it("are taken out of the member's total and listed by class and reason, newest first, never as a difference", () => {
     const [oldLot, older, spent] = [row("old", 3_000), row("older", 1_000), row("spent", -500)];
     const census = compare([row("lot", 2_000), oldLot, older, spent], { lot: { ana: 2_000 } },
       { unjournaled: [waitingRow(oldLot), waitingRow(older, undefined, "2026-06-30"), waitingRow(spent, "older unposted lot")] });
     expect(census.differences).toEqual([]);
     expect(census.waiting).toEqual([
-      { memberId: "ana", class: "application", reason: "older unposted lot", rows: 1, cents: -500, newestAt: new Date("2026-05-01T00:00:00.000Z") },
       { memberId: "ana", class: "grant", reason: "no charge obligation", rows: 2, cents: 4_000, newestAt: new Date("2026-06-30T00:00:00.000Z") },
+      { memberId: "ana", class: "application", reason: "older unposted lot", rows: 1, cents: -500, newestAt: new Date("2026-05-01T00:00:00.000Z") },
     ]);
     expect(census).toMatchObject({ members: 1, rows: 4, lots: 1, rowCents: 5_500, waitingCents: 3_500, journalCents: 2_000 });
   });

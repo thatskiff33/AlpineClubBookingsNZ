@@ -116,10 +116,10 @@ interface FileScan {
   mentions: number;
   uses: Map<FunctionId, Map<string, number>>;
   /** Functions whose parameters make the journal optional, so a caller that leaves it out compiles and posts nothing. */
-  journalOptional: string[];
+  journalOptional: FunctionId[];
   /** Calls by plain name that name no journal in their arguments. */
   callsWithoutJournal: { at: FunctionId; name: string }[];
-  /** Names reached so that a call by name would not be seen: renamed, re-exported, or a property of a module object. */
+  /** Names reached so that a call by name would not be seen: renamed, re-exported, passed as a value, or a property of a module object. */
   indirect: { at: FunctionId; name: string }[];
 }
 
@@ -149,19 +149,30 @@ function isValueUse(node: ts.Identifier): boolean {
   return !(("name" in parent && parent.name === node) || ts.isExportSpecifier(parent) || ts.isTypeNode(parent));
 }
 
-/** `module.name`, `{ name: other }` taken from a module, or `export { name }`: a use a search for calls by name misses. */
-function reachesIndirectly(node: ts.Identifier): boolean {
+/** `module.name`, `module["name"]`, `{ name: other }`, `export { name }` or the bare value: a use a search for calls by name misses. */
+function reachesIndirectly(node: ts.Identifier | ts.StringLiteralLike): boolean {
   const { parent } = node;
-  if (ts.isPropertyAccessExpression(parent)) return parent.name === node;
+  if (ts.isElementAccessExpression(parent) && parent.argumentExpression === node) return ts.isStringLiteralLike(node);
+  if (!ts.isIdentifier(node)) return false;
+  if (ts.isPropertyAccessExpression(parent) && parent.name === node) return true;
   if (ts.isBindingElement(parent)) return parent.propertyName === node;
-  return ts.isExportSpecifier(parent);
+  return ts.isExportSpecifier(parent) || (isValueUse(node) && !(ts.isCallExpression(parent) && parent.expression === node));
 }
 
+/** One parse per text: the cases below re-check the whole tree with one file changed. */
+const scanned = new Map<string, FileScan>();
 function scanFile(file: string, source: string): FileScan {
+  const key = `${file}\0${source}`;
+  const scan = scanned.get(key) ?? parseFile(file, source);
+  scanned.set(key, scan);
+  return scan;
+}
+
+function parseFile(file: string, source: string): FileScan {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const writes: FoundWrite[] = [];
   const uses: FileScan["uses"] = new Map();
-  const journalOptional: string[] = [];
+  const journalOptional: FunctionId[] = [];
   const callsWithoutJournal: FileScan["callsWithoutJournal"] = [];
   const indirect: FileScan["indirect"] = [];
   const visit = (node: ts.Node): void => {
@@ -174,12 +185,12 @@ function scanFile(file: string, source: string): FileScan {
     }
     const at: FunctionId = `${file}#${topLevelName(node)}`;
     if (ts.isFunctionDeclaration(node) && node.name && node.parameters.some((parameter) => /\bjournal\?\s*:/.test(parameter.getText()))) {
-      journalOptional.push(node.name.text);
+      journalOptional.push(`${file}#${node.name.text}`);
     }
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !node.arguments.some((argument) => /\bjournal\b/.test(argument.getText()))) {
       callsWithoutJournal.push({ at, name: node.expression.text });
     }
-    if (ts.isIdentifier(node) && reachesIndirectly(node)) indirect.push({ at, name: node.text });
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && reachesIndirectly(node)) indirect.push({ at, name: node.text });
     if (ts.isIdentifier(node) && isValueUse(node)) {
       const made = uses.get(at) ?? new Map<string, number>();
       uses.set(at, made.set(node.text, (made.get(node.text) ?? 0) + 1));
@@ -199,6 +210,17 @@ const nameOf = (id: FunctionId) => id.slice(id.indexOf("#") + 1);
 
 /** Every posting writer, and every function on the way from one to its door. */
 const FOLLOWED = new Set(POSTING.flatMap(({ at, via }) => [at, ...(via ?? []).flat()]).map(nameOf));
+
+/** Followed functions whose journal is optional, and every function with an optional journal that calls one, however far up. */
+function journalWriters(scans: readonly FileScan[]): Set<string> {
+  const optional = scans.flatMap(({ journalOptional, uses }) => journalOptional.map((id) => ({ name: nameOf(id), made: uses.get(id) })));
+  const need = new Set(optional.map(({ name }) => name).filter((name) => FOLLOWED.has(name)));
+  for (let size = -1; size !== need.size;) {
+    size = need.size;
+    for (const { name, made } of optional) if ([...need].some((writer) => made?.has(writer))) need.add(name);
+  }
+  return need;
+}
 
 /** Everything wrong with these files against the lists above, in words. */
 function problems(sources: ReadonlyMap<string, string>): string[] {
@@ -235,8 +257,8 @@ function problems(sources: ReadonlyMap<string, string>): string[] {
   for (const { at, name } of scans.flatMap((scan) => scan.indirect)) {
     if (FOLLOWED.has(name)) found.push(`${at} reaches ${name} other than by its own name, so its callers cannot be followed`);
   }
-  // ...and a writer that posts only when given a journal is always given one.
-  const needJournal = new Set(scans.flatMap((scan) => scan.journalOptional).filter((name) => FOLLOWED.has(name)));
+  // ...and a writer that posts only when given a journal, or a function that hands one on to it, is always given one.
+  const needJournal = journalWriters(scans);
   for (const { at, name } of scans.flatMap((scan) => scan.callsWithoutJournal)) {
     if (needJournal.has(name)) found.push(`${at} calls ${name} with no journal, so the credit row it writes is never posted`);
   }
@@ -270,13 +292,18 @@ function problems(sources: ReadonlyMap<string, string>): string[] {
   return [...new Set(found)];
 }
 
-/** Every production file under `src/` that names the delegate, a posting function or a door. */
+/** Every production file under `src/` that names the delegate, a followed function, or one that hands a journal on to it. */
 function creditSources(): Map<string, string> {
-  const relevant = new RegExp(`\\b(?:memberCredit|${[...FOLLOWED].join("|")})\\b`);
-  return new Map(productionSourceFiles(ROOT).filter((file) => file.startsWith("src/")).flatMap((file) => {
-    const source = readFileSync(join(ROOT, file), "utf8");
-    return relevant.test(source) ? [[file, source] as const] : [];
-  }));
+  const all = productionSourceFiles(ROOT).filter((file) => file.startsWith("src/")).map((file) => [file, readFileSync(join(ROOT, file), "utf8")] as const);
+  const scans = new Map<string, FileScan>();
+  let names = new Set(["memberCredit", ...FOLLOWED]);
+  for (let size = -1; size !== names.size;) {
+    size = names.size;
+    const relevant = new RegExp(`\\b(?:${[...names].join("|")})\\b`);
+    for (const [file, source] of all) if (!scans.has(file) && relevant.test(source)) scans.set(file, scanFile(file, source));
+    names = new Set([...names, ...journalWriters([...scans.values()])]);
+  }
+  return new Map(all.filter(([file]) => scans.has(file)));
 }
 
 describe("every memberCredit write under src/ is posting or metadata-only (#4517)", { timeout: CENSUS_TIMEOUT_MS }, () => {
@@ -332,7 +359,16 @@ describe("every memberCredit write under src/ is posting or metadata-only (#4517
       .toEqual(["src/lib/silent.ts#give calls createCancellationCredit with no journal, so the credit row it writes is never posted"]);
   });
 
+  it("FAILS on a caller that gives no journal to a function handing one on, and to a function handing it to that", () => {
+    const wrapped = 'export function outer(input: { journal?: J }) { return inner({ journal: input.journal }); } export function inner(input: { journal?: J }) { return giveBackAppliedCredit({ journal: input.journal }, tx); }';
+    expect(problems(new Map([...sources, ["src/lib/wrap.ts", wrapped], ["src/lib/silent.ts", "export const a = () => outer({}); export const b = () => clampAppliedCreditToBookingPrice({ bookingId }, tx);"]])))
+      .toEqual([expect.stringContaining("silent.ts#a calls outer with no journal"), expect.stringContaining("silent.ts#b calls clampAppliedCreditToBookingPrice with no journal")]);
+  });
+
   it.each([
+    ["a value", 'import { writeNotelessCreditDeduction } from "./x"; export const take = writeNotelessCreditDeduction;'],
+    ["its own call method", 'import { writeNotelessCreditDeduction } from "./x"; export const take = (tx) => writeNotelessCreditDeduction.call(null, tx, {});'],
+    ["a string key", 'import * as r from "./x"; export const take = (tx) => r["writeNotelessCreditDeduction"](tx, {});'],
     ["a renamed import", 'import { writeNotelessCreditDeduction as w } from "./x"; export const take = (tx) => w(tx, {});'],
     ["a module object", 'import * as r from "./x"; export const take = (tx) => r.writeNotelessCreditDeduction(tx, {});'],
     ["a dynamic import", 'export const take = async (tx) => (await import("./x")).writeNotelessCreditDeduction(tx, {});'],

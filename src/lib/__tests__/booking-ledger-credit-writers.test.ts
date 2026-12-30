@@ -55,12 +55,15 @@ const CALLED_OR_READ = /^\s*\??\./;
 
 /** Every relation field in `schema.prisma` that leads to a credit row, read from the schema so a new one is covered. */
 const CREDIT_RELATIONS = [...new Set([...readFileSync(join(REPO_ROOT, "prisma/schema.prisma"), "utf8")
-  .matchAll(/^\s+(\w+)\s+MemberCredit(?:\[\]|\?)?(?=\s|$)/gm)].map((match) => match[1]!))];
+  .matchAll(/^[ \t]+(\w+)[ \t]+MemberCredit(?:\[\]|\?)?(?=\s|$)/gm)].map((match) => match[1]!))];
 
 /** A nested write through a relation that holds credit rows. */
 const NESTED_WRITE = new RegExp(
   `\\b(?:${CREDIT_RELATIONS.join("|")})\\s*:\\s*\\{\\s*(?:create|createMany|connect|connectOrCreate|set|disconnect|update|updateMany|upsert|delete|deleteMany)\\b`,
 );
+
+/** A file worth auditing: it names the model in any case, or a relation that leads to it. Nothing else can write a credit row. */
+const NAMES_CREDIT = new RegExp(`membercredit|\\b(?:${CREDIT_RELATIONS.join("|")})\\b`, "i");
 
 /** Raw SQL writing the table, read from the UNSTRIPPED source (the stripper blanks template literals). */
 const RAW_SQL_WRITE = /(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:public\.)?"MemberCredit"/i;
@@ -198,7 +201,7 @@ function scan() {
   const syncedFiles = new Set<string>();
   for (const full of sourceFiles()) {
     const source = readFileSync(full, "utf8");
-    if (!/memberCredit/.test(source)) continue;
+    if (!NAMES_CREDIT.test(source)) continue;
     const file = relative(REPO_ROOT, full).split("\\").join("/");
     if (NOT_PRODUCTION.has(file)) continue;
     const code = stripCommentsAndStrings(source);
@@ -260,6 +263,11 @@ describe("every booking credit row reaches the ledger, and none is rewritten (#3
     expect(auditCreditWriters(f, "await tx.booking.update({ where, data: { creditsApplied: { set: [] } } });")).toHaveLength(1);
     // Relations the first list did not name (#4517 review): each comes from the schema now.
     expect(CREDIT_RELATIONS).toEqual(expect.arrayContaining(["credits", "creditsApplied", "approvedCredit", "backedCredits"]));
+    expect(CREDIT_RELATIONS).not.toContain("model");
+    // A file that writes only this way, and never says `memberCredit`, is still audited.
+    for (const alone of ["data: { approvedCredit: { create: {} } }", "data: { backedCredits: { create: {} } }", 'UPDATE "MemberCredit" SET x = 1']) {
+      expect(NAMES_CREDIT.test(alone), alone).toBe(true);
+    }
     expect(auditCreditWriters(f, "await tx.adminCreditAdjustmentRequest.update({ where, data: { approvedCredit: { create: { amountCents: 5 } } } });")).toHaveLength(1);
     expect(auditCreditWriters(f, "await tx.xeroCashCredit.update({ where, data: { backedCredits: { create: { amountCents: 5 } } } });")).toHaveLength(1);
     expect(auditCreditWriters(f, 'await tx.$executeRaw`UPDATE "MemberCredit" SET "amountCents" = 0`;')).toHaveLength(1);

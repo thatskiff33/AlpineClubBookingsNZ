@@ -106,7 +106,7 @@ describe("booking-ledger:census and its member-credit sections", () => {
         "  ROW_CENTS_DIFFER  member ana  row old  row +$7.00  journal +$6.00",
         "  JOURNAL_LOT_WITHOUT_ROW  member bo  lot gone  journal +$3.00",
         "  LOT_ON_ANOTHER_MEMBER  member bo  lot moved, whose row names member ana  journal +$4.00",
-        "  waiting for M9, per member (not a difference):",
+        "  waiting for M9, per member, newest first (not a difference):",
         "    member ana  grant  no charge obligation  2 row(s)  +$7.00  newest 2026-05-01T00:00:00.000Z",
       ]);
     });
