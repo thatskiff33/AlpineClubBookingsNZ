@@ -5,11 +5,12 @@
  * cannot take still commits with no event. M5c adds an officer's approved grant and deduction,
  * the deduction's cancellation, a Xero applied-credit repair, and a real member merge whose
  * credit transfer lets the survivor's later application and give-back post, raced against a
- * holder of the merged-away member's credit key. Ordinary Vitest runs skip the file. It uses the
+ * holder of the merged-away member's credit key. Every case ends with the credit conservation report (#4517
+ * section 5), read in a READ ONLY snapshot: whatever the writers did, it must find no difference. Ordinary Vitest runs skip the file. It uses the
  * guarded race database, like `booking-ledger-credit-sync.realdb.test.ts`.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { releaseBookingJournalForTeardown, releaseMemberJournalsForTeardown } from "./support/booking-financial-history-teardown";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { MEMBER_MONEY_TEST_TAX_ANCHOR, memberMoneyTestContext } from "./support/member-money-fixtures";
@@ -155,7 +156,26 @@ async function clean(): Promise<void> {
     await prisma.payment.create({ data: { id: "m5b-payment", bookingId: BOOKING_ID, amountCents: 20_000, status: "PENDING" } }).catch(() => undefined);
   });
 
-  beforeEach(clean);
+  /** What the closing conservation report must find, by class. Only a case that breaks the books on purpose sets it. */
+  let expectedDifferences: string[] = [];
+
+  beforeEach(async () => {
+    expectedDifferences = [];
+    await clean();
+  });
+
+  /** The report as `booking-ledger:census` runs it: PostgreSQL refuses any write inside this snapshot. */
+  async function creditBalanceDifferences() {
+    const { listUnjournaledCreditRows, readCreditBalanceCensus } = await import("@/lib/member-money");
+    const { withReadOnlySnapshot } = await import("@/lib/read-only-snapshot");
+    const census = await withReadOnlySnapshot(prisma, async (tx) => readCreditBalanceCensus(tx, await listUnjournaledCreditRows(tx)));
+    return census.differences.filter(({ memberId }) => memberId === MEMBER_ID || memberId === WINNER_ID || memberId?.startsWith(M5C_PREFIX));
+  }
+
+  // MUTATION: post any writer's event at other cents than its row, or drop the unjournaled subtraction, and the cases fail here.
+  afterEach(async () => {
+    expect((await creditBalanceDifferences()).map((difference) => difference.class).sort()).toEqual(expectedDifferences);
+  });
 
   afterAll(async () => {
     if (!prisma) return;
@@ -330,6 +350,8 @@ async function clean(): Promise<void> {
     });
     const applied = await prisma.memberCredit.findFirstOrThrow({ where: { appliedToBookingId: BOOKING_ID, amountCents: { lt: 0 } }, select: { id: true } });
     expect(await creditEvents(applied.id)).toHaveLength(1);
+    // Without the merge's credit transfer the report names the lot left behind and both members' totals.
+    expectedDifferences = ["LOT_ON_ANOTHER_MEMBER", "MEMBER_BALANCE_UNEXPLAINED", "MEMBER_BALANCE_UNEXPLAINED"];
     // The merge as `member-merge.ts` leaves it: D4's receivable transfer, the rows and the booking on the winner,
     // and the credit lines and the root charge still naming the merged-away member.
     await prisma.$transaction(async (tx) => {
@@ -443,6 +465,8 @@ async function clean(): Promise<void> {
       await credit.lockMemberCreditLedger(MEMBER_ID, tx);
       return credit.createCancellationCredit(tx, MEMBER_ID, 2_000, BOOKING_ID, undefined, journal);
     });
+    // A spend with no credit row behind it: exactly what the closing report exists to name.
+    expectedDifferences = ["MEMBER_BALANCE_UNEXPLAINED"];
     await prisma.$transaction(async (tx) => {
       await lockMemberCreditLedger(MEMBER_ID, tx);
       await postMemberMoneyEvent(tx, journal, planCreditApplication({
@@ -544,7 +568,7 @@ async function clean(): Promise<void> {
     expect(await creditEvents(row.id)).toEqual([]);
     const { listUnjournaledCreditRows } = await import("@/lib/member-money");
     expect(await prisma.$transaction((tx) => listUnjournaledCreditRows(tx))).toContainEqual({
-      creditId: row.id, memberId: MEMBER_ID, class: "officer-grant", reason: "incomplete approval",
+      creditId: row.id, memberId: MEMBER_ID, amountCents: 500, class: "officer-grant", reason: "incomplete approval",
     });
   });
 
@@ -645,6 +669,25 @@ async function clean(): Promise<void> {
     const mirrored = await prisma.memberCredit.findFirstOrThrow({ where: { appliedToBookingId: BOOKING_ID, amountCents: -300 }, select: { id: true } });
     expect(await creditEvents(mirrored.id)).toHaveLength(1);
     expect(await lotRemaining(MEMBER_ID, lot)).toBe(100);
+  });
+
+  it("the conservation report names a row's changed cents, a lot moved to another member and a lot whose row is gone", async () => {
+    await postCharge(20_000);
+    const changed = await postedLot(300);
+    const moved = await postedLot(500);
+    const gone = await postedLot(700);
+    expect(await creditBalanceDifferences()).toEqual([]);
+    await prisma.memberCredit.update({ where: { id: changed }, data: { amountCents: 310 } });
+    await prisma.memberCredit.update({ where: { id: moved }, data: { memberId: WINNER_ID } });
+    await prisma.memberCredit.delete({ where: { id: gone } });
+    expect(await creditBalanceDifferences()).toEqual([
+      { class: "JOURNAL_LOT_WITHOUT_ROW", memberId: MEMBER_ID, creditLotId: gone, journalCents: 700 },
+      { class: "LOT_ON_ANOTHER_MEMBER", memberId: MEMBER_ID, creditLotId: moved, rowMemberId: WINNER_ID, journalCents: 500 },
+      { class: "MEMBER_BALANCE_UNEXPLAINED", memberId: MEMBER_ID, rowCents: 310, waitingCents: 0, journalCents: 1_500, differenceCents: -1_190 },
+      { class: "MEMBER_BALANCE_UNEXPLAINED", memberId: WINNER_ID, rowCents: 500, waitingCents: 0, journalCents: 0, differenceCents: 500 },
+      { class: "ROW_CENTS_DIFFER", memberId: MEMBER_ID, creditId: changed, rowCents: 310, journalCents: 300 },
+    ]);
+    expectedDifferences = ["JOURNAL_LOT_WITHOUT_ROW", "LOT_ON_ANOTHER_MEMBER", "MEMBER_BALANCE_UNEXPLAINED", "MEMBER_BALANCE_UNEXPLAINED", "ROW_CENTS_DIFFER"];
   });
 
   /** Xero's read of note `m5c-note`, `spentCents` of its `totalCents` allocated to an invoice the app has no record of, settled. */

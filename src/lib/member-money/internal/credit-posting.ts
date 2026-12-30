@@ -53,11 +53,16 @@ const WRITE_DOWN_REVERSAL_VERSION_PREFIX = "reverses:";
 export const writeDownReversalSource = (rowId: string, reversedRowId: string) =>
   ({ kind: "CREDIT" as const, id: rowId, version: `${WRITE_DOWN_REVERSAL_VERSION_PREFIX}${reversedRowId}` });
 
+/** Every source link such a reversal wrote: the one test of "journaled by a reversal". */
+export const writeDownReversalLinkWhere = {
+  sourceKind: "CREDIT", sourceVersion: exactPrefix(WRITE_DOWN_REVERSAL_VERSION_PREFIX),
+} satisfies Prisma.MemberMoneySourceLinkWhereInput;
+
 /** The credit rows, of these, that a posted reversal names as its source. */
 export async function rowsJournaledByReversal(db: Db, rowIds: readonly string[]): Promise<Set<string>> {
   if (rowIds.length === 0) return new Set();
   const links = await db.memberMoneySourceLink.findMany({
-    where: { sourceKind: "CREDIT", sourceId: { in: [...rowIds] }, sourceVersion: exactPrefix(WRITE_DOWN_REVERSAL_VERSION_PREFIX) },
+    where: { ...writeDownReversalLinkWhere, sourceId: { in: [...rowIds] } },
     select: { sourceId: true },
   });
   return new Set(links.map((link) => link.sourceId));
@@ -66,6 +71,8 @@ export async function rowsJournaledByReversal(db: Db, rowIds: readonly string[])
 export interface UnjournaledCreditFinding {
   creditId: string;
   memberId: string;
+  /** The row's own signed cents: what the journal still lacks for this member. */
+  amountCents: number;
   class: CreditRowClass;
   reason: CreditSkipReason;
 }
@@ -551,7 +558,7 @@ export async function listUnjournaledCreditRows(db: Db): Promise<UnjournaledCred
       : creditClass === "write-down" && pair && releasePosted.get(pair) === false ? "unjournaled give-back"
         : await skipReasonForRow(db, row, creditClass, cache, pair ? pairedNotes.get(pair) : undefined);
     if (reason === "reversed") continue;
-    findings.push({ creditId: row.id, memberId: row.memberId, class: creditClass, reason: reason ?? "unposted grant" });
+    findings.push({ creditId: row.id, memberId: row.memberId, amountCents: row.amountCents, class: creditClass, reason: reason ?? "unposted grant" });
   }
   return findings;
 }
