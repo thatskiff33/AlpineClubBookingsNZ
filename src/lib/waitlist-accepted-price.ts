@@ -175,14 +175,12 @@ function acceptedCodes(booking: WaitlistApprovalBooking, held: readonly StrandNi
  * whole guest with the guest, up to what is left of the nights no earlier code
  * holds (`INV-MONEY-039`). A member with no row left loses their share, and a
  * code with none is released. `null` where the rows do not add up to what was
- * accepted (`INV-MONEY-029`), or would take off more than the nights left cost:
- * a booking's total can be below its guests' (`editedBookingTotalCents`).
+ * accepted (`INV-MONEY-029`).
  */
 function acceptedDiscountLeft(
   booking: WaitlistApprovalBooking,
   { priced }: PricedBookingPromotions,
   strands: readonly (StrandNightPrices & { nightDates: Date[] })[],
-  totalPriceCents: number,
 ): PricedBookingPromotions["priced"] | null {
   const recorded = new Map(booking.promoRedemptions.map((redemption) => [redemption.id, redemption]));
   const known = booking.promoRedemptions.every(({ nightAdjustments, priceAdjustmentCents, allocations }) =>
@@ -242,7 +240,6 @@ function acceptedDiscountLeft(
   });
   const adjustmentTargets = outcomes.flatMap(({ result }) => result.discount?.adjustmentTargets ?? []);
   const priceAdjustmentCents = centsOf(adjustmentTargets.map((target) => target.amountCents!));
-  if (bookingFinalPriceCents({ totalPriceCents, promoAdjustmentCents: priceAdjustmentCents }) < 0) return null;
   return {
     outcomes, adjustmentTargets, priceAdjustmentCents,
     discountCents: bookingDiscountCents({ promoAdjustmentCents: priceAdjustmentCents }),
@@ -256,7 +253,9 @@ function acceptedDiscountLeft(
  * price stays, group discount included, and the season's rates are not read. The
  * codes are worked out again over those nights, and where they now take off less
  * in all than they did there at the accept, what they did stands. Never more than
- * was accepted, whatever the records say.
+ * was accepted, whatever the records say, and never below nothing: a booking's
+ * total can be below its guests' (`editedBookingTotalCents`), and a fixed nightly
+ * price is not capped at the total.
  *
  * The caller holds `lock(1)` and the lodge key; the code rows are locked here.
  */
@@ -299,15 +298,15 @@ export async function chargeNightsLeftAtAcceptedPrice(
     lodgeId: booking.lodgeId,
     todayAtClub,
   });
-  const accepted = decided && acceptedDiscountLeft(booking, decided, strands, totalPriceCents);
+  const accepted = decided && acceptedDiscountLeft(booking, decided, strands);
   const promotions = decided && accepted && accepted.priceAdjustmentCents < decided.priced.priceAdjustmentCents
     ? { ...decided, priced: accepted }
     : decided;
   const decidedCents = promotions?.priced.priceAdjustmentCents ?? 0;
-  const finalPriceCents = Math.min(
+  const finalPriceCents = Math.max(0, Math.min(
     bookingFinalPriceCents({ totalPriceCents, promoAdjustmentCents: decidedCents }),
     booking.finalPriceCents,
-  );
+  ));
   const promoAdjustmentCents = finalPriceCents - totalPriceCents;
 
   if (promoAdjustmentCents === decidedCents) {
@@ -320,9 +319,9 @@ export async function chargeNightsLeftAtAcceptedPrice(
     });
     return finalPriceCents;
   }
-  // No record says what was taken off which night, so the whole stored discount is
-  // cut to fit, as an edit under way carries it: every code stays used, one whose
-  // guest has come off included.
+  // No record says what was taken off which night, or the codes would take off more
+  // than the nights left cost, so the whole stored discount is cut to fit, as an edit
+  // under way carries it: every code stays used, one whose guest has come off included.
   const snapshot = await snapshotBookingNightAdjustments(tx, bookingId);
   const scaled = await capCarriedPromotionRecords(tx, {
     bookingId, storedPromoAdjustmentCents: booking.promoAdjustmentCents, cappedPromoAdjustmentCents: promoAdjustmentCents,

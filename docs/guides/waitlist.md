@@ -207,7 +207,8 @@ which nights passed, and the dates and price now.
   accepted.
 - **A promo code used only for a guest who has come off** is given back, so that
   member can use it again. The exception is an older booking that does not record
-  what its codes took off: if you have cut a code since, the code can stay used.
+  what its codes took off: if you have cut a code since, or changed who it is for,
+  the code can stay used.
 - **Credit** used on the booking above the new price goes back to the member.
 - **If nothing is left to pay**, the stay is booked when you approve it. If the
   lodge has no bed, nothing changes: free a bed and approve again, or decline.

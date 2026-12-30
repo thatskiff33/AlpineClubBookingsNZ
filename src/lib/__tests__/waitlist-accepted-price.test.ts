@@ -411,6 +411,16 @@ describe("chargeNightsLeftAtAcceptedPrice", () => {
       });
     });
 
+    it("charges nothing, not today's lower discount, where the record covers more than the nights left cost", async () => {
+      // $40, $50 and $50 on a total of $110; two free nights accepted for $10, since cut to one.
+      const { cents } = await approveWith(
+        [guest("g1", { 1: 4000, 2: 5000, 3: 5000 })], [recorded("r1", [["g1", 2, 5000], ["g1", 3, 5000]], 2)], 5000,
+        { totalPriceCents: 11000, finalPriceCents: 1000 },
+      );
+      expect(cents).toBe(0);
+      expect(written()).toMatchObject({ totalPriceCents: 7000, promoAdjustmentCents: -7000 });
+    });
+
     it("counts only the free nights still to come", async () => {
       const { given } = await approveWith([g1], [recorded("r1", [["g1", 1, 5000], ["g1", 2, 5000]], 2)], 1000);
       expect(given.outcomes[0].result.discount).toMatchObject({ freeNightsUsed: 1, allocations: [{ freeNightsUsed: 1 }] });
@@ -439,6 +449,18 @@ describe("chargeNightsLeftAtAcceptedPrice", () => {
     expect(store.persist).not.toHaveBeenCalled();
     // Read before the nights are written, or the rows of the nights gone are lost.
     expect(store.snapshot.mock.invocationCallOrder[0]!).toBeLessThan(store.write.mock.invocationCallOrder[0]!);
+  });
+
+  it("never goes below nothing where today's codes take off more than the nights left cost", async () => {
+    // A fixed nightly price is not capped at the total: $80 off the $70 left.
+    codesTakeOff(8000);
+    const booking = sam({ promoRedemptions: [code()], totalPriceCents: 12000, promoAdjustmentCents: -12000, finalPriceCents: 0 });
+    expect(await charge(booking, 2)).toBe(0);
+    expect(written()).toMatchObject({ totalPriceCents: 7000, promoAdjustmentCents: -7000 });
+    expect(store.cap).toHaveBeenCalledWith(tx, {
+      bookingId: "sam", storedPromoAdjustmentCents: -12000, cappedPromoAdjustmentCents: -7000,
+    });
+    expect(store.persist).not.toHaveBeenCalled();
   });
 
   it("can come to nothing", async () => {
