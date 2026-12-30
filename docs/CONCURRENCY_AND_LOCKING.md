@@ -13662,30 +13662,37 @@ consumes succeeds.
 
 Accepting an authenticator code is one `updateMany` on the member row
 (`claimStoredTotpCode` in `src/lib/two-factor.ts`, `INV-AUTH-014`) whose
-`where` requires that member, the stored secret it read,
-`totpLastAcceptedStep` null or lower than the code's step, and no
-`twoFactorLockedUntil` in force at the instant the code was matched, and which
-sets the step. The count must also be below `TWO_FACTOR_MAX_FAILED_ATTEMPTS`:
-once five failed tries are counted, a code is refused even before the lock is
-saved. A lock written by another request after the route's own
-lockout check (an earlier read) is therefore seen by the claim: a correct code
-queued behind that write is refused and the lock stays. The emailed-code and
-recovery-code claims (`verifyTwoFactorEmailCode`, `consumeRecoveryCode`) carry
-the same condition, `memberNotLockedOutAt` in `two-factor-lockout.ts`, as a
-relation filter on the member inside their own `updateMany` on their own
-tables. That reads the member's row as committed when the claim runs and takes
-no row lock on it. Passkey verification carries no lock condition (an assertion is a
-signature, not a guessable code); its route's lockout check refuses it. Two requests with one code: PostgreSQL updates the row for one; the
+`where` requires that member, the stored secret it read and
+`totpLastAcceptedStep` null or lower than the code's step, and which sets the
+step. Two requests with one code: PostgreSQL updates the row for one; the
 other waits on the row, re-checks the guard against the committed step,
-matches nothing and is refused, having written nothing and minted no
+matches nothing and is refused, having recorded no step and minted no
 challenge. No advisory lock, no transaction and no `FOR UPDATE`, so the lock
 inventory is unchanged (`INV-LOCK-001`, `INV-LOCK-003`); a single row claim,
 not the global → lodge → member tiers (`INV-LOCK-002`).
 
-A refused claim then records a two-factor failure through
-`recordTwoFactorFailure` (`src/lib/two-factor-lockout.ts`), which is also a set
-of single-row statements with no lock: a database-side `increment` that returns the new count, so failed
-attempts recorded at the same moment are each counted; at the ceiling, one
+Two-factor sign-in counts each try before it checks the code
+(`INV-AUTH-018`). `checkCodeAsCountedTry` (`src/lib/two-factor-lockout.ts`)
+takes the try, then runs the check: the claim above, or the emailed-code or
+recovery-code claim, each one guarded `updateMany` on its own table. The try is
+up to three guarded single-row `updateMany` calls on the member row, each
+requiring no `twoFactorLockedUntil` in force: fewer than four counted, add one;
+exactly four, set the count to 0 and a fifteen-minute lock in the same write;
+otherwise refuse without checking, and turn a full count with no lock into a
+lock. The first two are what admits a try. Each update carries its own
+condition, and the database decides it on the committed row: at most five tries
+are admitted before the lock, and a refused one writes no count and moves no
+lock. No advisory lock, no transaction and no `FOR UPDATE`, so the lock
+inventory is unchanged here too. The code checks carry no lock condition: the
+fifth try has itself just stored the lock. A success clears the count and the
+lock where it is recorded (`clearTwoFactorLockout`, or the enrolment write),
+never in the try. A success landing between two of the three writes can refuse
+that one try uncounted, and the next is counted afresh.
+
+A failed passkey, and a proof the member may not use, are counted after they
+fail, in the same count, by `recordTwoFactorFailure` (same file), which is also
+a set of single-row statements with no lock: a database-side `increment` that returns the new count, so every
+failure is counted; at the ceiling, one
 `updateMany` guarded on the count still being at the ceiling and on no later
 lock being stored sets the lock and resets the counter. Of several failures
 over the ceiling the first such write wins and the rest report its lock; a
@@ -13702,5 +13709,6 @@ by its secret guard; the data-key re-wrap's guarded
 ciphertext loses to it and is refused. `two-factor-totp-single-use.realdb.test.ts`
 queues two claims of one code on the row and proves exactly one is accepted,
 queues failures on the row and proves each is counted and the ceiling locks
-once, and queues a correct claim behind a write of the lock and proves it is
-refused.
+once, and queues a try with a correct code behind a write of the lock and
+proves it is refused. `two-factor-counted-try.realdb.test.ts` drives
+every route that takes a code and proves at most five are checked.

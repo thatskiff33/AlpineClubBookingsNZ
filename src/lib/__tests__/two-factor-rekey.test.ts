@@ -82,6 +82,7 @@ vi.mock("@/lib/prisma", () => {
 
 import { createAuditLog } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
+import { countedTry } from "./support/counted-two-factor-try";
 import { assertTwoFactorActorMayAct } from "@/lib/two-factor-audit";
 import { DataKeyRingError } from "@/lib/data-encryption-key-material";
 import {
@@ -212,17 +213,17 @@ describe("retiring legacy recovery codes (#4456 PR 2, owner decision of 1 Nov 20
     const legacyCode = seedCodes();
     await retireLegacyRecoveryCodes("m1");
 
-    expect(await consumeRecoveryCode("m1", legacyCode)).toBe(false);
+    expect(await consumeRecoveryCode(countedTry("m1"), legacyCode)).toBe(false);
     // The instance without the ring, which still computes the legacy hash.
     delete process.env.DATA_ENCRYPTION_KEYS;
-    expect(await consumeRecoveryCode("m1", legacyCode)).toBe(false);
+    expect(await consumeRecoveryCode(countedTry("m1"), legacyCode)).toBe(false);
     expect(await memberHoldsRetiredRecoveryCodes("m1")).toBe(true);
     process.env.DATA_ENCRYPTION_KEYS = RING;
     expect(await memberHoldsRetiredRecoveryCodes("m1")).toBe(true);
     // The witness: an unretired legacy code is still accepted without the ring.
     delete process.env.DATA_ENCRYPTION_KEYS;
     db.codes.push({ id: "c9", memberId: "m2", codeHash: hashRecoveryCode(legacyCode), usedAt: null });
-    expect(await consumeRecoveryCode("m2", legacyCode)).toBe(true);
+    expect(await consumeRecoveryCode(countedTry("m2"), legacyCode)).toBe(true);
   });
 
   it("counts only codes it actually claimed: one used meanwhile is not retired", async () => {
@@ -245,7 +246,7 @@ describe("retiring legacy recovery codes (#4456 PR 2, owner decision of 1 Nov 20
       row.codeHash = `retired.legacy-auth-secret:${row.codeHash}`;
     };
 
-    await expect(consumeRecoveryCode("m1", legacyCode)).resolves.toBe(false);
+    await expect(consumeRecoveryCode(countedTry("m1"), legacyCode)).resolves.toBe(false);
     expect(db.codes[0]!.usedAt).toBeNull();
   });
 
