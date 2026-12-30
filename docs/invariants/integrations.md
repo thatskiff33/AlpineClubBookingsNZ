@@ -1604,8 +1604,7 @@ with one document.
   whose reference names another booking or membership fee; a group's invoice
   (void, then Retry); entrance fees, subscriptions and age-group credits (Retry
   looks first).
-- **The app names an invoice it made** on its row at once; a Retry links that
-  one. Unwritten, it ends unanswered.
+- **An invoice the app made** is named on its row; a Retry links it.
 - **Finance's task commits with the link:** booking cancelled
   (`INV-PAY-192`), or unexplained money on it.
 - **An allocation sent again looks first,** and records one there.
