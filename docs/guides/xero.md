@@ -1494,8 +1494,8 @@ Follow this order, so that no failed one can be sent again beside yours
    invoice's number if it is in Xero, so the app can match the member's payment
    to it, or say the change was billed another way (ALP-1198).
 
-If a message tells you to **Retry** an operation, do that instead and do not mark
-it: an operation marked non-replayable can never be sent again.
+If a message tells you to **Retry** an operation, do that instead. Do not mark it,
+or any other operation for that change: a mark cannot be undone.
 
 **What a mark stops, and what it does not.** It stops that one invoice from being
 sent again, by **Retry**, **Retry all** or the queue. If the same invoice is
@@ -1503,6 +1503,22 @@ already waiting for a card payment, it is stopped when its turn comes and shows 
 a failed operation: raise it by hand if it is missing. A few failed operations
 stopped before the app had settled what to send. Marking one of those stops
 whichever invoice for that change's total is waiting in the same way.
+
+It also stops **Retry** of any failed invoice for the same change at another
+amount (ALP-1258). For example, Xero refuses a $90 invoice, then $30 more settles
+and Xero refuses the full $120 too. You raise the $90 by hand and mark it. A
+**Retry** of the $120 would bill the $90 twice, so the app refuses it and says that
+an officer marked an earlier part. Mark the $120 non-replayable too, look in Xero,
+and raise the missing $30 by hand. An amount the app billed alone, on an invoice of
+its own, can still be retried until you resolve the change's own invoice.
+
+**If you marked an invoice but nobody raised it.** The app cannot tell, and a mark
+cannot be undone, so that amount is yours to bill by hand. First wait for any
+operation for the change that is queued, running or waiting for a card payment: it
+may still bill the amount. Then look in Xero to be sure the invoice is not there.
+Mark every failed operation for the change non-replayable, then raise by hand
+everything that is missing: in the example, the full $120. Then press **Resolve
+(fixed in Xero)** on each of them.
 
 **What happens to an amount settled later on the same change** (ALP-1225). Your
 mark, or **Resolve (fixed in Xero)**, means that part is yours to bill. The app
@@ -1527,8 +1543,13 @@ way. It refuses to retry a later amount's own failed invoice too, because the fu
 amount was billed by hand. It also refuses to resolve while any invoice for the change is queued or being
 sent, one for a later amount included.
 
-An invoice already queued when you press **Mark non-replayable** is not changed by
-it. So look in Xero again after any later amount on that change settles.
+An invoice already queued when you press **Mark non-replayable** on another one is
+not changed by it. That includes a late card payment's invoice that a **Retry** put
+back on the queue. Any other **Retry** of the change's own invoice looks for your
+mark once more just before it sends. If it finds one it sends nothing, and the
+operation goes back to failed with the same message. A **Retry** already past that
+last check still goes. So look in Xero again once nothing for the change is queued or
+running, and after any later amount on that change settles.
 
 **When the app asks Xero again by itself.** Where Xero never answered, and
 another amount on the same change settles within 5 minutes, the app asks Xero
