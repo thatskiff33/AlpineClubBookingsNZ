@@ -13576,13 +13576,15 @@ Accepting an authenticator code is one `updateMany` on the member row
 `where` requires that member, the stored secret it read,
 `totpLastAcceptedStep` null or lower than the code's step, and no
 `twoFactorLockedUntil` in force at the instant the code was matched, and which
-sets the step. A lock written by another request after the route's own
+sets the step. The count must also be below `TWO_FACTOR_MAX_FAILED_ATTEMPTS`:
+once five failed tries are counted, a code is refused even before the lock is
+saved. A lock written by another request after the route's own
 lockout check (an earlier read) is therefore seen by the claim: a correct code
 queued behind that write is refused and the lock stays. The emailed-code and
 recovery-code claims (`verifyTwoFactorEmailCode`, `consumeRecoveryCode`) carry
 the same condition, `memberNotLockedOutAt` in `two-factor-lockout.ts`, as a
 relation filter on the member inside their own `updateMany` on their own
-tables. That reads the lock as committed when the claim runs: it takes no row
+tables. That reads the count and lock as committed when the claim runs: it takes no row
 lock on the member, so a lock write still in flight at that instant is not
 waited for. Passkey verification carries no lock condition (an assertion is a
 signature, not a guessable code); its route's lockout check refuses it. Two requests with one code: PostgreSQL updates the row for one; the
