@@ -6224,6 +6224,19 @@ retry claims original FAILED/PARTIAL -> RUNNING -> handler completes it
   handler throws before completing -> original RUNNING -> FAILED with the
   run's error (guarded: still RUNNING, still this claim's startedAt) (#3462)
   queued retry (REQUEUE) -> FAILED, naming the original and its status
+Booking invoice linked, card payment refused and a later check fails
+  -> PARTIAL with the payment fault and unfinishedBookingId (ALP-1300).
+  The claimed repair below first repeats the linked invoice checks, including
+  credit allocation, without closing the row. A changed link stops the repair.
+  The link's record keeps cardPaymentAtLink (failed or unanswered) too, so if
+  that PARTIAL write is lost and the row ends FAILED, its replay moves it to
+  PARTIAL instead of SUCCEEDED, and the next Retry runs the repair. A step
+  Xero never answered keeps XERO_WRITE_UNANSWERED on the row (INV-INT-058)
+  through every Retry that stops (a repair worker that dies leaves
+  ORPHANED_STALE_RUNNING instead, which is read the same way). A Retry that stops, at the invoice checks, at the look
+  in Xero or at the payment, adds its own error after the time-out's words.
+  A kept late payment whose refund note check also fails stays PARTIAL too;
+  its own worker retries both steps against the linked invoice.
 PARTIAL invoice payment repair, refund-note repair or modification
   credit-note repair claims PARTIAL -> RUNNING with code
   PARTIAL_REPAIR_RUNNING (#4256, #4259) -> invoice repair records the
@@ -6236,13 +6249,27 @@ PARTIAL invoice payment repair, refund-note repair or modification
   claim (still RUNNING, still its startedAt), so it never lands over an
   officer's Mark failed
   handler throws first -> RUNNING -> PARTIAL, payload kept, with the run's
-  error (guarded on the claim), so the row stays repairable
+  error (guarded on the claim), so the row stays repairable. Where the claimed
+  row's last run ended unanswered or died (or the invoice link says the card
+  payment went unanswered), the code is XERO_WRITE_UNANSWERED and the new error
+  follows the time-out's words (ALP-1300)
   process dies mid-repair -> stuck RUNNING -> Mark failed / Reset stale running
-  -> PARTIAL (above) -> Retry repairs it, under the payment's one key; a
-  payment the dead run already recorded (a live INVOICE_PAYMENT link for the
-  invoice at the repair's amount; a DELETED or other-amount one does not
-  count) closes the row with no second Xero call; Xero refusing an
+  -> PARTIAL (above) -> Retry repairs it, under the payment's one key; for
+  an extra invoice, a payment the dead run already recorded (a live payment
+  link for the invoice at the repair's amount; a DELETED or other-amount one
+  does not count) closes the row with no Xero call; Xero refusing an
   overpayment -> resolve in Xero
+  booking invoice (ALP-1300) -> the repair reads the invoice in Xero before it
+  pays, whatever the last error: a live payment under the app's own reference
+  (the create's, the repair's, or one an earlier repair send stored),
+  or the one the repair's own PAYMENT operation recorded, is linked and closes
+  the row, nothing sent (not one another writer linked as a credit-release or
+  additional-capture payment); one of ours at another amount, or a failed
+  read, sends nothing and stays PARTIAL. None of ours there: where the payment
+  may be in Xero (unanswered, or a dead run's ORPHANED_STALE_RUNNING) it pays,
+  and the amount alone never makes a payment ours; otherwise the link rule
+  above applies first, to a link whose payment is live on the invoice just
+  read and not another writer's
   completion lost its claim -> row stays as the operator set it; the retry says
   "Retry it once to close it", never "Repaired"
   Reset stale running reports FAILED and PARTIAL counts separately

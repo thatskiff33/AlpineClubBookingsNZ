@@ -11,9 +11,9 @@ import { asRecord } from "@/lib/xero-json";
  * link written since the late-capture verdicts began reading them. A leaf, so
  * every reader of a capture's links - the sweep's gap check and receipt invoice, the capture's own
  * receipt and the late-capture verdict (#4380) - reads them one way without
- * importing the sweep. Two reads ask other questions and keep their own
- * query: the sweep's done-check, by ask row, and the receipt send's "is this
- * Xero payment the sweep's", by Xero payment id.
+ * importing the sweep. Three reads ask other questions and keep their own
+ * query: the sweep's done-check, by ask row, and, by Xero payment id, the receipt
+ * send's and the booking invoice repair's "is this Xero payment the sweep's".
  */
 export const CREDIT_RELEASE_PAYMENT_ROLE = "CREDIT_RELEASE_PAYMENT";
 export const CREDIT_RELEASE_PAYMENT_LOCAL_MODEL = "PaymentTransaction";

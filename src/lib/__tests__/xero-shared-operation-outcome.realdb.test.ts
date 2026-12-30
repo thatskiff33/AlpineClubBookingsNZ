@@ -40,6 +40,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { fakeXeroInvoiceOfPayments } from "./support/fake-xero-invoice-of-payments";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { FROZEN_TEST_CLOCK_BASE_ISO, realElapsedMs } from "./helpers/clock";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -171,7 +172,8 @@ let sync: typeof import("@/lib/xero-sync");
       repeatedFailureAlert.mockResolvedValue({ triggered: false, failureCount: 0 });
       const apiClient = await import("@/lib/xero-api-client");
       vi.spyOn(apiClient, "getAuthenticatedXeroClient").mockResolvedValue({
-        xero: { accountingApi: { createPayments } },
+        // ALP-1300: the repair looks at the invoice in Xero before it pays.
+        xero: { accountingApi: { createPayments, getInvoice: fakeXeroInvoiceOfPayments(createPayments) } },
         tenantId: "tenant-4356",
       } as never);
       vi.spyOn(apiClient, "callXeroApi").mockImplementation(((call: () => unknown) => call()) as never);

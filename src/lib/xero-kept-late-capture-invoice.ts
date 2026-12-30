@@ -95,6 +95,7 @@ import {
 } from "@/lib/xero-operation-outbox-payload";
 import { lateCaptureReceiptOwed, lockKeptCaptureAnchor, withdrawUndecidedKeptCaptureReceipt } from "@/lib/kept-late-capture-change-receipt";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { unfinishedStepsMessage } from "@/lib/xero-sync-error-text";
 import { returnOutboxRowToPending, UNCLAIMED } from "@/lib/xero-outbox-pending-request";
 
 /** Stamped on a row withdrawn because the task stopped keeping the money. */
@@ -636,21 +637,33 @@ export async function createXeroKeptLateCaptureInvoice(
     if (!invoiceLink) {
       await recordKeptLateCaptureReceiptLink({ taskId, receiptLink });
     }
-    // Round 7 (C9): after the link, on its own; a failure fails this row with
-    // the link standing, and the row's retry runs only this again.
-    // Imported here, not at the top: that module takes this one's task lock.
-    const { queueWaitingPaidAnotherWayNote } = await import("@/lib/paid-another-way-receipt-note");
-    await queueWaitingPaidAnotherWayNote(paymentIntentId);
-
-    await completeXeroSyncOperation(syncOperation, {
-      status: paymentError ? "PARTIAL" : "SUCCEEDED",
+    const completion = {
       responsePayload: { invoice: invoiceBody, paymentId, paymentError },
       xeroObjectType: "INVOICE",
       xeroObjectId: invoiceId,
       xeroObjectNumber: invoiceNumber,
       xeroObjectUrl: buildXeroInvoiceUrl(invoiceId!),
       extraLinks: [receiptLink],
-    });
+    };
+    // Round 7 (C9): after the link, on its own; a failure leaves the link standing, and the
+    // row's retry runs this again. ALP-1300: beside a refused payment it leaves the row PARTIAL.
+    // Imported here, not at the top: that module takes this one's task lock.
+    try {
+      const { queueWaitingPaidAnotherWayNote } = await import("@/lib/paid-another-way-receipt-note");
+      await queueWaitingPaidAnotherWayNote(paymentIntentId);
+    } catch (error) {
+      if (!paymentError) throw error;
+      logger.warn({ err: error, taskId, invoiceId }, "The kept card payment and its refund note both need Retry");
+      const responsePayload = { ...completion.responsePayload, laterStepError: error };
+      await completeXeroSyncOperation(syncOperation, {
+        ...completion,
+        status: "PARTIAL",
+        lastErrorMessage: unfinishedStepsMessage("The card payment was not recorded and the refund note check failed.", responsePayload),
+        responsePayload,
+      });
+      return invoiceId;
+    }
+    await completeXeroSyncOperation(syncOperation, { ...completion, status: paymentError ? "PARTIAL" : "SUCCEEDED" });
     // #4525 (Ledger M13): the payment's capture receipt, once its id is stored - this run's,
     // or the link an earlier run left. Nothing when the payment failed. Never throws.
     const storedPaymentId = paymentId ?? paymentLink?.xeroObjectId ?? null;
