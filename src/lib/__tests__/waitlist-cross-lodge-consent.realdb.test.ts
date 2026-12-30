@@ -309,6 +309,23 @@ async function clean() {
     expect(await booking(ENTRY)).toMatchObject({ status: "WAITLIST_OFFERED", waitlistOfferedLodgeId: null });
   });
 
+  it.each(["before acceptance", "between validation and creation"])("keeps Anna on the original waitlist when member guests switch off %s", async (when) => {
+    await waiting(AGREED);
+    await pass();
+    expect((await booking(ENTRY)).status).toBe("WAITLIST_OFFERED");
+    const switchOff = () => clubSets({ memberGuests: false });
+    if (when === "before acceptance") await switchOff();
+    const beforeCreate = vi.fn(switchOff);
+    h.beforeCreate = beforeCreate;
+
+    expect(await accept()).toMatchObject({ success: false, error: expect.stringContaining("returned to the waitlist") });
+    expect(beforeCreate).toHaveBeenCalledTimes(when === "before acceptance" ? 0 : 1);
+    expect(await booking(ENTRY)).toMatchObject({ status: "WAITLISTED", waitlistOfferedLodgeId: null });
+    expect(await annaOn(ENTRY)).toEqual(AGREED);
+    expect(await prisma.booking.count({ where: { memberId: SAM, lodgeId: LODGE_B } })).toBe(0);
+    expect(h.guestMail).toEqual([]);
+  });
+
   it("gives at least two hours to answer when the old deadline is nearly up or past", async () => {
     await waiting({ ...NOT_ANSWERED, consentExpiresAt: day("2026-08-28") });
     expect(await annaOn(await offeredAndAccepted())).toEqual({

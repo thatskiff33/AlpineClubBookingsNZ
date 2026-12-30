@@ -105,9 +105,9 @@ export async function sendWaitlistOfferEmail(
     departedGuestsNote(details?.removedGuestCount ?? 0),
     waitlistMembersAskedAgainNote({
       membersAskedAgain: details?.membersAskedAgain,
-      reviewBeforePayment: details?.reviewBeforePayment,
     }),
     waitlistReviewNote({
+      membersAskedAgain: details?.membersAskedAgain,
       reviewBeforePayment: details?.reviewBeforePayment,
       priceCents,
     }),

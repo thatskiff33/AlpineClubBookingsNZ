@@ -61,11 +61,14 @@ export function losesAgreementAtAnotherLodge(
   guests: readonly GuestWithConsent[],
   policy: MemberGuestReplacementPolicy,
 ): boolean {
-  return (
-    !policy.membersCanAnswer &&
-    guests.some(({ consentStatus }) => consentStatus !== consentAtAnotherLodge(consentStatus, policy))
-  );
+  return !policy.membersCanAnswer && needsFreshAgreement(guests, policy);
 }
+
+export function needsFreshAgreement(guests: readonly GuestWithConsent[], policy: MemberGuestReplacementPolicy): boolean {
+  return guests.some(({ consentStatus }) => consentStatus !== consentAtAnotherLodge(consentStatus, policy));
+}
+
+export class MemberGuestsSwitchedOffError extends Error {}
 
 /** Whether the new booking puts the question to any invited member. */
 export function asksMembersAtAnotherLodge(
@@ -119,7 +122,7 @@ export function planReplacementConsent({
     if (guest.consentStatus === "CONFIRMED") {
       const { columns, notification, subState } = buildMemberGuestConsentWrite({
         scope: "BEYOND_FAMILY",
-        approvalRequired: policy.approvalRequired,
+        approvalRequired: consentAtAnotherLodge(guest.consentStatus, policy) === "PENDING",
         actor: { kind: "MEMBER" },
         now,
         consentExpiresAt: computeMemberGuestConsentExpiry({

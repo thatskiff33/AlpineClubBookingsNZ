@@ -33,6 +33,9 @@ import { getNonMemberHoldDays } from "@/lib/cancellation";
 import { loadMemberGuestReplacementPolicy } from "@/lib/member-guest-add-policy";
 import {
   closeReplacedConsentRequests,
+  losesAgreementAtAnotherLodge,
+  MemberGuestsSwitchedOffError,
+  needsFreshAgreement,
   planReplacementConsent,
 } from "@/lib/member-guest-consent-replace";
 import { evaluateOtherLodgePricing } from "@/lib/waitlist-other-lodge-pricing";
@@ -257,11 +260,11 @@ const CROSS_LODGE_MINIMUM_STAY_ERROR =
  * A refused cross-lodge offer back to the waitlist in its own transaction, so the
  * entry keeps its place. Never throws: the member's refusal stands either way.
  */
-async function returnCrossLodgeOffer(bookingId: string, offeredLodgeId: string, after: string): Promise<void> {
+async function returnCrossLodgeOffer(bookingId: string, offeredLodgeId: string, after: string, validated?: CrossLodgeOfferEntry): Promise<void> {
   try {
     await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-      const current = await tx.booking.findUnique({
+      const current = validated ?? await tx.booking.findUnique({
         where: { id: bookingId },
         select: {
           id: true,
@@ -315,6 +318,10 @@ export async function confirmCrossLodgeWaitlistOffer(
   // where `server-only` throws at import.
   const clubZone = await readClubTimeZoneOutsideRequest();
   const memberGuestPolicy = await loadMemberGuestReplacementPolicy();
+  const memberGuestsOff = {
+    success: false as const,
+    error: "The club has switched off member invitations, so we can't ask your guests to agree to this lodge. You've been returned to the waitlist.",
+  };
   // Phase 0 — #2363 minimum stay at the OFFERED lodge, evaluated OUTSIDE any
   // transaction (the house pattern for pre-write policy checks; Phase 1 below
   // holds that lodge's capacity lock, and a policy read on a second pool
@@ -507,6 +514,10 @@ export async function confirmCrossLodgeWaitlistOffer(
       // The nights left, with the locks held (`INV-CAP-044`).
       const stay = waitlistStayLeft(entry, clubTodayAsStoredDate(clubZone));
       if (!stay) return { ok: false as const, result: { ...WAITLIST_STAY_FINISHED_REFUSAL } };
+      if (losesAgreementAtAnotherLodge(stay.guests, memberGuestPolicy)) {
+        await revertOfferToWaitlisted(tx, entry);
+        return { ok: false as const, result: memberGuestsOff };
+      }
       if (entry.adminReviewStatus === "REJECTED") return { ok: false as const, result: { ...WAITLIST_REVIEW_DECLINED_REFUSAL } };
 
       // Duplicate-stay guard — layer 1 of 2 (#1587 item 2). If Phase 3 (cancel
@@ -723,6 +734,7 @@ export async function confirmCrossLodgeWaitlistOffer(
       // so a fully-concurrent confirm of the same offer that slipped past
       // Phase 1 rolls back here instead of committing a duplicate booking.
       duplicateStayGuard: { excludeBookingId: entry.id },
+      requiresFreshMemberAgreement: needsFreshAgreement(entry.guests, memberGuestPolicy),
       waitlistRequestedCheckIn: entry.waitlistRequestedCheckIn ?? entry.checkIn,
       // #3029: every row carries (above), so this only matters for a source
       // row gone by the time the create transaction reads it — then seeded like
@@ -733,6 +745,10 @@ export async function confirmCrossLodgeWaitlistOffer(
     // The create rolled back and the validation above wrote nothing on its way
     // here (INV-LOCK-006): the route answers its retryable 503.
     if (isTransactionContention(err)) throw err;
+    if (err instanceof MemberGuestsSwitchedOffError) {
+      await returnCrossLodgeOffer(bookingId, offeredLodgeId, "member guests switched off", entry);
+      return memberGuestsOff;
+    }
     if (isHostingCoverageParticipantRetry(err)) {
       return {
         success: false,

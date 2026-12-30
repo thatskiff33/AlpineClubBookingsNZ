@@ -80,12 +80,14 @@ describe("WaitlistOfferCard nights left (ALP-1269)", () => {
     expect(screen.queryByText(/prompted to complete payment/)).toBeNull();
   });
 
-  it("says before the member accepts that invited members will be asked again (ALP-1363)", async () => {
+  it.each([true, false])("warns about hosting when members are asked again (review: %s)", async (reviewBeforePayment) => {
     answers({ status: 409, body: { ...NIGHTS_CHANGED, membersAskedAgain: false } });
-    card({ membersAskedAgain: true, offeredLodgeName: "River Lodge", offeredPriceCents: 15000 });
+    card({ membersAskedAgain: true, reviewBeforePayment, offeredLodgeName: "River Lodge", offeredPriceCents: 15000 });
+    expect(screen.getByText(/will be asked again/)).toBeVisible();
     expect(screen.getByText(
-      "The members you invited will be asked again, because this is a different lodge. The club may need to approve the booking.",
+      "The new booking may need an officer's approval. It may be refused if the lodge requires an adult member to stay.",
     )).toBeVisible();
+    expect(screen.queryByText(/must approve|prompted to complete payment/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Confirm at River Lodge/ }));
     await screen.findByText("This offer has changed");
     expect(screen.queryByText(/will be asked again/)).toBeNull();

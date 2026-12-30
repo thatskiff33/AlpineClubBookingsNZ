@@ -15,7 +15,9 @@ import {
   type MemberGuestConsentColumns,
   type MemberGuestConsentSubStateId,
 } from "@/lib/member-guest-consent";
-import type { MemberGuestReplacementPolicy } from "@/lib/member-guest-consent-replace";
+import { MemberGuestsSwitchedOffError, type MemberGuestReplacementPolicy } from "@/lib/member-guest-consent-replace";
+import { CLUB_MODULE_SETTINGS_ID } from "@/config/modules";
+import type { PrismaTransactionClient } from "@/lib/db-transaction";
 import { loadMemberGuestSettings } from "@/lib/member-guest-settings";
 
 /**
@@ -147,6 +149,11 @@ export async function loadMemberGuestReplacementPolicy(): Promise<MemberGuestRep
     loadMemberGuestSettings(),
   ]);
   return { membersCanAnswer, approvalRequired, pendingHoldExpiryDays };
+}
+
+export async function assertMemberGuestsCanStillAnswer(tx: PrismaTransactionClient): Promise<void> {
+  await tx.$executeRaw`SELECT 1 FROM "ClubModuleSettings" WHERE "id" = ${CLUB_MODULE_SETTINGS_ID} FOR SHARE`;
+  if (!(await isEffectiveModuleEnabled(MEMBER_GUEST_MODULE_KEY, tx))) throw new MemberGuestsSwitchedOffError();
 }
 
 /**

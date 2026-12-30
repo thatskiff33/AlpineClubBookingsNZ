@@ -297,6 +297,7 @@ interface ConfirmedBookingInputFields extends BaseInput {
    * guest and must not count against the booking replacing it.
    */
   duplicateStayGuard?: { excludeBookingId: string };
+  requiresFreshMemberAgreement?: boolean;
   /**
    * The check-in the waitlist entry asked for, from the cross-lodge confirm only.
    * Stored when the party parks for review, so the approval knows the booking came

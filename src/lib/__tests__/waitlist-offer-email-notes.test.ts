@@ -46,13 +46,15 @@ describe("the offer email", () => {
     expect((await offer({ priceCents: 0, otherLodge: false })).html).not.toContain("must approve");
   });
 
-  it("says invited members will be asked again at another lodge, and that the club may or must approve", async () => {
+  it("warns about approval and possible refusal when invited members are asked again", async () => {
     const asked = "The members you invited will be asked again, because this is a different lodge.";
     const { html } = await offer({ priceCents: 10000, otherLodge: true, membersAskedAgain: true });
-    expect(html).toContain(`${asked} The club must approve this booking before you can pay.`);
+    const warning = "The new booking may need an officer's approval. It may be refused if the lodge requires an adult member to stay.";
+    expect(html).toContain(`${asked} ${warning}`);
+    expect(html).not.toContain("must approve");
     send.mockClear();
     const { templateData } = await offer({ priceCents: 10000, otherLodge: true, membersAskedAgain: true, adult: true });
-    expect(templateData.nightsPassedNote).toContain(`${asked} The club may need to approve the booking.`);
+    expect(templateData.nightsPassedNote).toContain(`${asked} ${warning}`);
   });
 
   it("asks for approval before payment, and counts the guests but not the nights", async () => {

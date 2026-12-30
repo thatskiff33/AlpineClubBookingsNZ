@@ -281,6 +281,7 @@ export function WaitlistOfferCard({
 
   const isExpired = timeLeft === "Expired";
   const reviewNote = waitlistReviewNote({
+    membersAskedAgain: terms.membersAskedAgain,
     reviewBeforePayment: terms.reviewBeforePayment,
     priceCents: displayPriceCents,
   });
