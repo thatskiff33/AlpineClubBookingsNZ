@@ -15,6 +15,9 @@ import {
 } from "@/lib/member-money/doors";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { prisma } from "@/lib/prisma";
+import { countOtherLiveMembersCoveredByCharge } from "@/lib/membership-cancellation-subscription-credit";
+import { SETTLED_SUBSCRIPTION_STATUSES } from "@/lib/subscription-charge-already-paid";
+import { SUBSCRIPTION_PAYMENT_ROLE } from "@/lib/xero-inbound/object-links";
 import { isDeletedXeroPaymentStatus } from "@/lib/xero-payment-status";
 import { xeroCalendarDate } from "@/lib/xero-provider-dates";
 
@@ -107,7 +110,7 @@ export async function reverseManualSubscriptionReceipts(tx: Tx, journal: Booking
  * whole-cent amount and the invoice's currency, is cash received: an invoice
  * reading PAID, a credit note or a balance of zero never is. A payment Xero
  * reports deleted, in the read or by the deleted-payment check
- * (`deletedPaymentIds`), is reversed once.
+ * (`deletedPaymentIds`, or a payment link it has retired), is reversed once.
  *
  * Its own short transaction after the provider call, holding the charge row and
  * no advisory key: it moves no revenue (`INV-LOCK-001`).
@@ -120,10 +123,18 @@ export async function recordSubscriptionInvoicePayments(input: {
   const { tenantId, invoice } = input;
   const listed = (invoice.payments ?? []).flatMap((payment) => (payment.paymentID ? [{ ...payment, paymentID: payment.paymentID }] : []));
   const deleted = new Set([...(input.deletedPaymentIds ?? []), ...listed.filter((payment) => isDeletedXeroPaymentStatus(payment.status)).map((payment) => payment.paymentID)]);
-  if (!invoice.invoiceID || (listed.length === 0 && deleted.size === 0)) return;
+  if (!invoice.invoiceID) return;
   const invoiceId = invoice.invoiceID;
   const charge = await prisma.membershipSubscriptionCharge.findUnique({ where: { xeroInvoiceId: invoiceId }, select: { id: true } });
   if (!charge) return;
+  // One the deleted-payment re-check confirmed since the last read: its link is retired, and Xero no longer lists it.
+  const retired = await prisma.xeroObjectLink.findMany({
+    where: { localModel: "MembershipSubscriptionCharge", localId: charge.id, xeroObjectType: "PAYMENT", role: SUBSCRIPTION_PAYMENT_ROLE, active: false,
+      xeroObjectId: { notIn: listed.map((payment) => payment.paymentID) } },
+    select: { xeroObjectId: true },
+  });
+  for (const link of retired) deleted.add(link.xeroObjectId);
+  if (listed.length === 0 && deleted.size === 0) return;
   const received = listed.flatMap((payment) => {
     const amountCents = providerAmountToCents(payment.amount);
     // Exact cents only: an amount that had to be rounded is not a figure to post.
@@ -158,4 +169,31 @@ export async function postCancellationCreditNoteWaiver(input: { invoiceId: strin
     await waiveSubscriptionCharge(tx, journal, { chargeId: charge.id, waiver: { kind: "cancellation", participantId: input.participantId },
       cents: input.creditedCents, actorMemberId: input.actorMemberId ?? null });
   });
+}
+
+/** The charges billed in the app only that a leaving member's cancellation may let off: unpaid, covering them now. */
+const appOnlyChargesOf = (db: Pick<Tx, "membershipSubscriptionCharge">, memberId: string, seasonYear: number) =>
+  db.membershipSubscriptionCharge.findMany({
+    where: { appOnly: true, coverage: { some: { releasedAt: null, subscription: { memberId, seasonYear, status: { notIn: [...SETTLED_SUBSCRIPTION_STATUSES] } } } } },
+    orderBy: { id: "asc" }, select: { id: true },
+  });
+
+/** Whether approving this member's cancellation may let a charge off here, so its transaction takes `lock(1)` first. Read before that transaction. */
+export async function cancellationMayLetOffAppOnlyCharge(memberId: string, seasonYear: number): Promise<boolean> {
+  return (await appOnlyChargesOf(prisma, memberId, seasonYear)).length > 0;
+}
+
+/**
+ * R20 for a charge billed in the app only (#4519), in the approval's own
+ * transaction: there is no Xero credit note to wait for. The rule is the one a
+ * Xero bill follows (#2400): only the last member it covers who is still with the
+ * club lets it off, the leaver must not have paid, and what was paid is kept. The
+ * caller holds `lock(1)`, so two of a family leaving at once are judged in turn.
+ */
+export async function letOffAppOnlyChargesOnCancellation(tx: Tx, journal: BookingJournalContext,
+  input: { memberId: string; seasonYear: number; participantId: string; actorMemberId: string }): Promise<void> {
+  const [charge] = await appOnlyChargesOf(tx, input.memberId, input.seasonYear);
+  if (!charge || (await countOtherLiveMembersCoveredByCharge(tx, { chargeId: charge.id, leavingMemberId: input.memberId })) > 0) return;
+  await waiveSubscriptionCharge(tx, journal, { chargeId: charge.id, waiver: { kind: "cancellation", participantId: input.participantId },
+    cents: "unpaid", actorMemberId: input.actorMemberId });
 }

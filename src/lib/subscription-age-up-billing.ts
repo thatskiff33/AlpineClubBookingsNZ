@@ -74,7 +74,9 @@ import {
   type AgeUpEvent,
   type SubscriptionLiabilityRule,
 } from "@/lib/policies/subscription";
+import type { BookingJournalContext } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
+import { postConfirmedSubscriptionCharge, SUBSCRIPTION_CHARGE_JOURNAL_SELECT } from "@/lib/subscription-journal-postings";
 import { stableDigest } from "@/lib/stable-digest";
 import { ageUpPricing, feeTierOf, isOwnPartSeasonCharge, type AgedMember, type PricedType } from "@/lib/subscription-age-up-pricing";
 import { compareOrdinal } from "@/lib/ordinal-order";
@@ -263,7 +265,7 @@ export function createAgeUpPlanner(input: {
   rule: SubscriptionLiabilityRule;
   /** A scoped (membership approval) run never settles an age-up. */
   scoped: boolean;
-  /** The read-only view while Xero is off resolves no account mapping (#4986). */
+  /** While Xero is off an age-up is shown, never raised, so it needs no account mapping (#4986, #4519). */
   xeroInvoicingOff: boolean;
   ageTierSettings: () => Promise<AgeTierSettingData[]>;
   /** The preview's memoised fee on its decision date. */
@@ -395,6 +397,7 @@ export function createAgeUpPlanner(input: {
         select: {
           id: true,
           memberId: true,
+          status: true,
           chargeCoverage: {
             where: { releasedAt: null },
             take: 1,
@@ -402,6 +405,7 @@ export function createAgeUpPlanner(input: {
               charge: {
                 select: {
                   billingBasis: true,
+                  appOnly: true,
                   prorationRule: true,
                   membershipTypeId: true,
                   membershipAnnualFeeId: true,
@@ -515,8 +519,13 @@ export function createAgeUpPlanner(input: {
         const part = priceAgeUpEvent(event, input.seasonYear, input.yearEndMonth, (tier) =>
           tier === event.fromTier ? season.annualCents : toAnnualCents, season.coveredMonths);
         if (!part) continue;
-        warnIfJoinedDateUnsure(member, type, event, true);
         const kind = part.signedDifferenceCents > 0 ? "TOP_UP" : "CREDIT";
+        if (kind === "CREDIT" && seasonCharge?.appOnly && row?.status !== "PAID") {
+          // #4519: no Xero invoice to credit, and nothing paid to give back yet.
+          warnShared(member, type, event, "their season subscription was billed in the app only and is not paid, so there is nothing to credit yet");
+          continue;
+        }
+        warnIfJoinedDateUnsure(member, type, event, true);
         planned.push({
           key: `${input.seasonYear}:age-up:${member.id}:${part.ageUpDate}`,
           kind,
@@ -595,6 +604,8 @@ export async function confirmAgeUpAdjustments(
     preview: Pick<SubscriptionBillingPreview, "ageUpAdjustments" | "dueDays" | "yearEndMonth">;
     source: MembershipSubscriptionChargeSource;
     confirmedByMemberId?: string;
+    /** #4519: resolved by the confirm before its transaction; a top-up posts R18 through it. */
+    journal: BookingJournalContext;
   },
 ): Promise<string[]> {
   const chargeIds: string[] = [];
@@ -645,6 +656,7 @@ export async function confirmAgeUpAdjustments(
     }
     const idempotencyKey = ageUpTopUpChargeKey(subscription.id);
     const annualDifferenceCents = item.toAnnualCents - item.fromAnnualCents;
+    const repeated = await tx.membershipSubscriptionCharge.findUnique({ where: { idempotencyKey }, select: { id: true } });
     const charge = await tx.membershipSubscriptionCharge.upsert({
       where: { idempotencyKey },
       update: {},
@@ -688,9 +700,10 @@ export async function confirmAgeUpAdjustments(
           }],
         },
       },
-      select: { id: true },
+      select: SUBSCRIPTION_CHARGE_JOURNAL_SELECT,
     });
     await tx.memberSubscriptionAgeUpAdjustment.create({ data: { ...adjustment, chargeId: charge.id } });
+    if (!repeated) await postConfirmedSubscriptionCharge(tx, input.journal, { charge, coveredSubscriptionIds: [], actorMemberId: input.confirmedByMemberId ?? null });
     await enqueueTopUpInvoice(tx, charge.id, input.confirmedByMemberId);
     chargeIds.push(charge.id);
   }

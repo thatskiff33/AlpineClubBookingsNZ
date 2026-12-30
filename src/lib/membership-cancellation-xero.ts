@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { Contact, type Contacts, type CreditNote } from "xero-node";
 import { getManagedGroupUniverse } from "@/lib/xero-member-grouping";
 import { buildMembershipCancellationApprovalBlockedMessage } from "@/lib/membership-cancellation-blocker-messages";
@@ -14,6 +15,7 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
 import { prisma } from "@/lib/prisma";
+import { postCancellationCreditNoteWaiver } from "@/lib/subscription-journal-postings";
 import {
   buildXeroIdempotencyKey,
   buildXeroPayloadHash,
@@ -319,6 +321,21 @@ async function findStrandedSubscriptionInvoice(subscription: {
   };
 }
 
+/** The cents of a cancellation credit note already allocated to its invoice, as this app recorded both; 0 when it did not. */
+async function allocatedCancellationCents(subscriptionId: string, note: { xeroObjectId: string; metadata: Prisma.JsonValue }, invoiceId: string): Promise<number> {
+  const { metadata } = note;
+  const cents = metadata !== null && typeof metadata === "object" && !Array.isArray(metadata) ? metadata.amountCents : null;
+  if (typeof cents !== "number" || !Number.isSafeInteger(cents)) return 0;
+  const allocated = await prisma.xeroObjectLink.findFirst({
+    where: {
+      localModel: "MemberSubscription", localId: subscriptionId, xeroObjectType: "ALLOCATION", active: true,
+      xeroObjectId: buildAllocationId(note.xeroObjectId, invoiceId, cents), role: MEMBERSHIP_CANCELLATION_CREDIT_ALLOCATION_ROLE,
+    },
+    select: { id: true },
+  });
+  return allocated ? cents : 0;
+}
+
 export async function createXeroMembershipCancellationCreditNote(
   params: {
     subscriptionId: string;
@@ -496,6 +513,7 @@ export async function createXeroMembershipCancellationCreditNote(
       xeroObjectId: true,
       xeroObjectNumber: true,
       xeroObjectUrl: true,
+      metadata: true,
     },
   });
 
@@ -619,6 +637,13 @@ export async function createXeroMembershipCancellationCreditNote(
 
   const amountCents = centsFromAmount(invoice.amountDue ?? invoice.total);
   if (amountCents <= 0) {
+    // #4519: an earlier run put this note on the invoice and stopped before its
+    // journal entry. Only its recorded allocation proves that: a balance of zero
+    // can as well be the member paying.
+    const creditedCents = existingCreditLink ? await allocatedCancellationCents(subscription.id, existingCreditLink, invoiceId) : 0;
+    if (creditedCents > 0) {
+      await postCancellationCreditNoteWaiver({ invoiceId, participantId: params.participantId, creditedCents, actorMemberId: params.createdByMemberId });
+    }
     if (operationClaim) {
       await completeXeroSyncOperation(operationClaim, {
         responsePayload: {
@@ -682,6 +707,7 @@ export async function createXeroMembershipCancellationCreditNote(
       memberId: subscription.memberId,
       createdByMemberId: params.createdByMemberId,
     });
+    await postCancellationCreditNoteWaiver({ invoiceId, participantId: params.participantId, creditedCents: amountCents, actorMemberId: params.createdByMemberId });
     if (operationClaim) {
       await completeXeroSyncOperation(operationClaim, {
         responsePayload: {
@@ -861,6 +887,12 @@ export async function createXeroMembershipCancellationCreditNote(
       });
     } catch (error) {
       allocationError = error;
+    }
+
+    // R20 (#4519): only once the note is on the invoice. An allocation that failed
+    // leaves the debt standing in Xero, so it stands here until the retry.
+    if (!allocationError) {
+      await postCancellationCreditNoteWaiver({ invoiceId, participantId: params.participantId, creditedCents: amountCents, actorMemberId: params.createdByMemberId });
     }
 
     await completeXeroSyncOperation(creditOperationClaim!, {

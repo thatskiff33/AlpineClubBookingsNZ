@@ -1,6 +1,7 @@
 import { reconcileOrganiserExtraInvoiceCash } from "@/lib/organiser-extra-receipt";
 import { type Invoice } from "xero-node";
 import { prisma } from "@/lib/prisma";
+import { recordSubscriptionInvoicePayments } from "@/lib/subscription-journal-postings";
 import { clubToday } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import {
@@ -237,6 +238,10 @@ export async function reconcileXeroInvoice(
   if (!options?.skipSubscriptionRefresh) {
     await syncAgeUpTopUpInvoices([invoice], clubToday(await readClubTimeZoneOutsideRequest()));
   }
+
+  // R07 (#4519): a subscription or top-up charge's payments, from this full read,
+  // and those the check above confirmed deleted.
+  await recordSubscriptionInvoicePayments({ tenantId, invoice, deletedPaymentIds: deletedPaymentLinks.confirmedDeleted });
 
   const seasonYear = await buildSeasonYearFromInvoice(invoice, yearEndMonth);
   // Member-less inbound gate (#2109 FIX-3): the reconciler sees ONE invoice at a

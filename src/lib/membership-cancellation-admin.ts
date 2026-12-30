@@ -53,6 +53,10 @@ import {
   serializeMember,
 } from "@/lib/member-serialization";
 import { prisma } from "@/lib/prisma";
+import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
+import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
+import { cancellationMayLetOffAppOnlyCharge, letOffAppOnlyChargesOnCancellation } from "@/lib/subscription-journal-postings";
 import { adminListPage, adminQueueCreatedOrder } from "@/lib/admin-list-page";
 import { queueApprovedMembershipCancellationXeroOperations } from "@/lib/xero-operation-outbox";
 
@@ -817,8 +821,17 @@ export async function reviewMembershipCancellationParticipant({
   // under the lock.
   const clubTodayForFanout = await clubTodayDateOnlyInstant();
 
+  // #4519 (`INV-MONEY-060`): a subscription billed in the app only is let off here,
+  // in the approval, because no Xero credit note will do it. Resolved first, like
+  // the club's day; the season is the one the Xero credit reads.
+  const seasonYear = await clubCurrentSeasonYear(await readClubTimeZoneOutsideRequest());
+  const letsOffAppOnlyCharge = action === "approve" && await cancellationMayLetOffAppOnlyCharge(participant.memberId, seasonYear);
+  const journal = letsOffAppOnlyCharge ? await resolveSubscriptionMoneyPostingContext() : null;
+
   const now = new Date();
   await prisma.$transaction(async (tx) => {
+    // Before every other lock, and only then (`INV-LOCK-002`): it takes revenue back.
+    if (journal) await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     if (action === "approve") {
       // Admin-account guards (issue #1604/#1622). Approving a cancellation
       // clears active/canLogin on the target, a de-login of the same class the
@@ -949,6 +962,12 @@ export async function reviewMembershipCancellationParticipant({
           confirmationTokenExpiresAt: null,
         },
       });
+
+      if (journal) {
+        await letOffAppOnlyChargesOnCancellation(tx, journal, {
+          memberId: participant.memberId, seasonYear, participantId: participant.id, actorMemberId: adminMemberId,
+        });
+      }
 
       // #2576 §8. A CANCELLED MEMBERSHIP CAN LEAVE A CONFIRMED BOOKING UNCOVERED,
       // and "membership becoming inactive, lapsed, cancelled or archived" is the

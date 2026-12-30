@@ -31,13 +31,14 @@ import {
   everyActiveCoveredSubscriptionSettled,
   isChargeClosableAsAlreadyPaid,
   isChargeClosedAsAlreadyPaid,
+  isSubscriptionSettled,
   isOfficerDecisionException,
   isInvoicingPreviewWarning,
   STRAY_INVOICE_AFTER_CLOSE_CODE,
 } from "@/lib/subscription-charge-already-paid";
 import {
   MISSING_XERO_ACCOUNT_MAPPING_CODE,
-  SUBSCRIPTION_INVOICING_XERO_OFF_MESSAGE,
+  SUBSCRIPTION_BILLED_IN_APP_ONLY_MESSAGE,
 } from "@/lib/xero-invoicing-off";
 
 type BillingData = {
@@ -143,6 +144,10 @@ type BillingData = {
     xeroInvoiceNumber: string | null;
     lastErrorCode: string | null;
     lastErrorMessage: string | null;
+    // #4519: billed in the app only (no Xero invoice, ever), and cash recorded on
+    // it that pays nothing now. Optional for an older cached payload.
+    appOnly?: boolean;
+    heldCents?: number;
     // #4098: an older cached payload may omit releasedAt/subscription; the
     // close is then not offered, and the server would refuse it anyway.
     coverage: Array<{ memberName: string; releasedAt?: string | null; subscription?: { status: string } }>;
@@ -154,6 +159,13 @@ type BillingData = {
   xeroInvoicing?: { enabled: boolean; awaitingXeroCount: number };
   settings: { invoiceDueDays: number; familyBillingMode: FamilyBillingMode };
 };
+
+/** A charge's state in words. One billed in the app only has no delivery to report: it is owed, or it is paid. */
+function chargeBadge(charge: BillingData["charges"][number]): string {
+  if (!charge.appOnly) return charge.status.replaceAll("_", " ");
+  const active = charge.coverage.filter((row) => row.releasedAt == null);
+  return active.length > 0 && active.every((row) => isSubscriptionSettled(row.subscription?.status ?? "")) ? "In the app: paid" : "In the app: owed";
+}
 
 export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number }) {
   const format = useClubFormat();
@@ -188,8 +200,8 @@ export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number })
   const xeroInvoicingOff = data?.xeroInvoicing?.enabled === false;
   const awaitingXeroCount = data?.xeroInvoicing?.awaitingXeroCount ?? 0;
   const adjustments = data?.preview.ageUpAdjustments ?? [];
-  // #4986: with Xero off the missing account mapping is not why nothing can be
-  // invoiced, and the screen that sets it is hidden; the notice says why instead.
+  // #4986, #4519: with Xero off no account mapping is needed, and the screen that
+  // sets it is hidden, so an exception saved while it was on is not shown.
   const visibleItems = data
     ? [...new Map([...data.preview.exceptions, ...data.exceptions].map((item) => [item.fingerprint, item])).values()]
         .filter((item) => !(xeroInvoicingOff && item.code === MISSING_XERO_ACCOUNT_MAPPING_CODE))
@@ -332,13 +344,15 @@ export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number })
     // #5190 PR 3: the age-up wording only for a batch that carries age-ups, so a
     // club not on "Age today" sees the dialog exactly as before.
     const { ageUpTopUpCents, ageUpCreditCents } = ageUpAdjustmentTotals(adjustments);
-    const amountSentence = adjustments.length
+    const amountSentence = xeroInvoicingOff
+      ? `${formatCents(data.preview.totalCents, format)} will be billed in the app only. Later fee or family changes cannot undo it. ${SUBSCRIPTION_BILLED_IN_APP_ONLY_MESSAGE}${adjustments.length ? ` The ${adjustments.length} age-group adjustment${adjustments.length === 1 ? "" : "s"} below ${adjustments.length === 1 ? "is" : "are"} not raised while Xero is off.` : ""}`
+      : adjustments.length
       ? `This batch will invoice ${formatCents(data.preview.totalCents + ageUpTopUpCents, format)}${ageUpCreditCents ? ` and credit ${formatCents(ageUpCreditCents, format)}` : ""}. Later fee or family changes cannot undo it.`
       : `${formatCents(data.preview.totalCents, format)} will be snapshotted. This creates durable Xero invoice work and cannot be undone by later fee or family changes.`;
     const accepted = await confirm({
-      title: `Create ${data.preview.entries.length} annual membership charge${data.preview.entries.length === 1 ? "" : "s"}${adjustments.length ? ` and ${adjustments.length} age-group adjustment${adjustments.length === 1 ? "" : "s"}` : ""}?`,
-      description: `${amountSentence} ${withheldCount} exception${withheldCount === 1 ? "" : "s"} will be recorded without invoicing${decisionCount > 0 ? `, ${decisionCount} of them needing your decision` : ""}.${warningCount > 0 ? ` ${warningCount} warning${warningCount === 1 ? "" : "s"} below: confirming invoices ${warningCount === 1 ? "that charge" : "those charges"}.` : ""}`,
-      confirmLabel: "Confirm annual batch",
+      title: `Create ${data.preview.entries.length} annual membership charge${data.preview.entries.length === 1 ? "" : "s"}${xeroInvoicingOff ? " in the app only" : ""}${adjustments.length && !xeroInvoicingOff ? ` and ${adjustments.length} age-group adjustment${adjustments.length === 1 ? "" : "s"}` : ""}?`,
+      description: `${amountSentence} ${withheldCount} exception${withheldCount === 1 ? "" : "s"} will be recorded without ${xeroInvoicingOff ? "billing" : "invoicing"}${decisionCount > 0 ? `, ${decisionCount} of them needing your decision` : ""}.${warningCount > 0 ? ` ${warningCount} warning${warningCount === 1 ? "" : "s"} below: confirming ${xeroInvoicingOff ? "bills" : "invoices"} ${warningCount === 1 ? "that charge" : "those charges"}.` : ""}`,
+      confirmLabel: xeroInvoicingOff ? "Confirm in the app only" : "Confirm annual batch",
     });
     if (!accepted) return;
     await post({
@@ -375,7 +389,7 @@ export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number })
         {viewOnlyBanner}
         <div className="space-y-4">
         <p className="text-sm text-muted-foreground">
-          Preview first, then explicitly confirm. Confirmation freezes fee, proration, recipient, family coverage, due days, and amount before Xero work is queued.
+          Preview first, then explicitly confirm. Confirmation freezes fee, proration, recipient, family coverage, due days, and amount{xeroInvoicingOff ? "." : " before Xero work is queued."}
         </p>
         <div className="flex flex-wrap items-end gap-3">
           <div className="space-y-1"><Label htmlFor="subscription-decision-date">Decision date</Label><Input id="subscription-decision-date" type="date" value={decisionDate} onChange={(event) => { setData(null); setDecisionDate(event.target.value); }} /></div>
@@ -412,8 +426,8 @@ export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number })
         {loading ? <Spinner label="Building subscription billing preview…" /> : data ? (
           <>
             {xeroInvoicingOff ? (
-              <Alert variant="info" title="Subscription invoicing needs Xero">
-                {SUBSCRIPTION_INVOICING_XERO_OFF_MESSAGE} The preview below shows what is owed, but no batch can be confirmed. When a member listed for this season in the subscriptions list pays, record it there with Mark as paid (manual). A member with no row for this season cannot be recorded in the app yet.
+              <Alert variant="info" title="Confirming bills in the app only">
+                {SUBSCRIPTION_BILLED_IN_APP_ONLY_MESSAGE} Tell each member what they owe. When they pay, record it in the subscriptions list with Mark as paid (manual).
               </Alert>
             ) : null}
             {xeroInvoicingOff && awaitingXeroCount > 0 ? (
@@ -458,7 +472,7 @@ export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number })
                   </div>
                 ))}
                 <AgeUpAdjustmentsList adjustments={adjustments} format={format} />
-                <ViewOnlyActionButton canEdit={canEditFinance} describeReason={false} type="button" onClick={() => void confirmBatch()} disabled={working || xeroInvoicingOff}>Confirm and queue annual batch</ViewOnlyActionButton>
+                <ViewOnlyActionButton canEdit={canEditFinance} describeReason={false} type="button" onClick={() => void confirmBatch()} disabled={working || (xeroInvoicingOff && data.preview.entries.length === 0)}>{xeroInvoicingOff ? "Confirm in the app only" : "Confirm and queue annual batch"}</ViewOnlyActionButton>
               </div>
             ) : <Alert variant="info">No new charges are available for this preview. Existing immutable coverage is not regenerated.</Alert>}
             {(data.preview.exemptMembers ?? []).length > 0 ? (
@@ -571,10 +585,10 @@ export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number })
                 <h3 className="font-medium">Durable charge queue</h3>
                 {data.charges.map((charge) => (
                   <div key={charge.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm">
-                    <div><p className="font-medium">{chargeAxisDisplayName({ membershipTypeName: charge.membershipTypeName, subscriptionCategoryName: charge.subscriptionCategoryName ?? null })} · {charge.recipientName} · {formatCents(charge.chargedAmountCents, format)}</p><p className="text-muted-foreground">{charge.coverage.map((row) => row.memberName).join(", ")} · {charge.xeroInvoiceNumber ?? "No Xero number yet"}</p>{charge.lastErrorMessage ? <p className="text-danger">{charge.lastErrorMessage}</p> : null}{isChargeClosedAsAlreadyPaid(charge) ? <p className="text-muted-foreground">{charge.lastErrorCode === STRAY_INVOICE_AFTER_CLOSE_CODE ? "Closed as already paid." : "Closed as already paid. No Xero invoice is raised for this charge."}</p> : null}</div>
+                    <div><p className="font-medium">{chargeAxisDisplayName({ membershipTypeName: charge.membershipTypeName, subscriptionCategoryName: charge.subscriptionCategoryName ?? null })} · {charge.recipientName} · {formatCents(charge.chargedAmountCents, format)}</p><p className="text-muted-foreground">{charge.coverage.map((row) => row.memberName).join(", ")} · {charge.appOnly ? "Billed in the app only" : charge.xeroInvoiceNumber ?? "No Xero number yet"}</p>{charge.heldCents ? <p>{formatCents(charge.heldCents, format)} held for {charge.recipientName}. It is not refunded and is not credit they can spend.</p> : null}{charge.lastErrorMessage ? <p className="text-danger">{charge.lastErrorMessage}</p> : null}{isChargeClosedAsAlreadyPaid(charge) ? <p className="text-muted-foreground">{charge.lastErrorCode === STRAY_INVOICE_AFTER_CLOSE_CODE ? "Closed as already paid." : "Closed as already paid. No Xero invoice is raised for this charge."}</p> : null}</div>
                     <div className="flex items-center gap-2">
-                      <Badge variant="secondary">{charge.status.replaceAll("_", " ")}</Badge>
-                      {charge.status === "EMAIL_FAILED" || charge.status === "CONFLICT" || charge.status === "QUEUED" || charge.status === "INVOICE_CREATED" ? <ViewOnlyActionButton canEdit={canEditFinance} describeReason={false} size="sm" variant="outline" disabled={working || xeroInvoicingOff} onClick={() => void post({ action: "RETRY_CHARGE", chargeId: charge.id })}>{charge.status === "EMAIL_FAILED" ? <MailWarning className="mr-1 h-4 w-4" /> : charge.status === "CONFLICT" ? <AlertTriangle className="mr-1 h-4 w-4" /> : <CheckCircle2 className="mr-1 h-4 w-4" />} Retry</ViewOnlyActionButton> : null}
+                      <Badge variant="secondary">{chargeBadge(charge)}</Badge>
+                      {!charge.appOnly && (charge.status === "EMAIL_FAILED" || charge.status === "CONFLICT" || charge.status === "QUEUED" || charge.status === "INVOICE_CREATED") ? <ViewOnlyActionButton canEdit={canEditFinance} describeReason={false} size="sm" variant="outline" disabled={working || xeroInvoicingOff} onClick={() => void post({ action: "RETRY_CHARGE", chargeId: charge.id })}>{charge.status === "EMAIL_FAILED" ? <MailWarning className="mr-1 h-4 w-4" /> : charge.status === "CONFLICT" ? <AlertTriangle className="mr-1 h-4 w-4" /> : <CheckCircle2 className="mr-1 h-4 w-4" />} Retry</ViewOnlyActionButton> : null}
                       {canOfferClose(charge) && closingChargeId !== charge.id ? <ViewOnlyActionButton canEdit={canEditFinance} describeReason={false} type="button" size="sm" variant="outline" disabled={working} onClick={() => { setClosingChargeId(charge.id); setCloseReason(""); }}>Close: already paid</ViewOnlyActionButton> : null}
                     </div>
                     {canOfferClose(charge) && closingChargeId === charge.id ? (

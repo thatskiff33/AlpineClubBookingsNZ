@@ -4,6 +4,12 @@ import type { MembershipFeeBillingBasis, SubscriptionStatus } from "@prisma/clie
 import { createAuditLog } from "@/lib/audit";
 import { sendMembershipPaymentRecordedEmail } from "@/lib/email/membership";
 import logger from "@/lib/logger";
+import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
+import {
+  lockChargesCovering,
+  postManualSubscriptionReceiptWhenSettled,
+  reverseManualSubscriptionReceipts,
+} from "@/lib/subscription-journal-postings";
 import { prisma } from "@/lib/prisma";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { enqueueHostingCoverageReevaluationForMember } from "@/lib/adult-member-hosting-review";
@@ -36,6 +42,13 @@ import { clubFormatValues } from "@/lib/club-format-server";
  * Both writes are status-fenced (conditional updateMany, 409 when no row
  * matches) so two admins clicking concurrently — or a Xero sync landing between
  * read and write — can never double-apply or clobber each other.
+ *
+ * #4519 (Ledger M7, `INV-MONEY-060`): both directions also post to the money
+ * journal in the same transaction. Marking paid records the charge's cash once
+ * every member it covers is settled; marking unpaid takes that cash back, on a
+ * charge closed since too. Each holds the charge's row before the subscription's
+ * (`INV-LOCK-002`), so two officers marking one family cannot both be, or both
+ * miss being, the last.
  *
  * #2260: marking paid now offers the club's standard "email the member or not"
  * choice. The choice is REQUIRED on the paid path (a discriminated union, so
@@ -199,6 +212,8 @@ export async function applyManualSubscriptionPayment(
   // `clubTimeSettings.findUnique` and would take a second pooled connection
   // under the lock.
   const clubTodayForFanout = await clubTodayDateOnlyInstant();
+  // #4519: resolved before the transaction for the same reason.
+  const journal = await resolveSubscriptionMoneyPostingContext();
 
   // The write commits first; the member email is dispatched afterwards, never
   // inside the transaction (no provider call inside a database transaction).
@@ -271,6 +286,7 @@ export async function applyManualSubscriptionPayment(
         );
       }
       const now = new Date();
+      const [coveringChargeId] = await lockChargesCovering(tx, subscription.id, { active: true });
       // Status-fenced write: re-assert every guard inside the WHERE so a
       // concurrent second click, manual mark-paid, or Xero sync between the
       // read above and this write cannot double-apply or clobber (F4).
@@ -294,6 +310,9 @@ export async function applyManualSubscriptionPayment(
           "This subscription changed while you were marking it paid — refresh and try again.",
           409,
         );
+      }
+      if (coveringChargeId) {
+        await postManualSubscriptionReceiptWhenSettled(tx, journal, { chargeId: coveringChargeId, paidAt: now, actorMemberId: input.actingMemberId });
       }
       const updated = await tx.memberSubscription.findUniqueOrThrow({
         where: { id: subscription.id },
@@ -371,6 +390,7 @@ export async function applyManualSubscriptionPayment(
         409,
       );
     }
+    const coveringChargeIds = await lockChargesCovering(tx, subscription.id, { active: false });
     const restoredStatus: SubscriptionStatus = subscription.xeroInvoiceId
       ? "UNPAID"
       : "NOT_INVOICED";
@@ -396,6 +416,7 @@ export async function applyManualSubscriptionPayment(
         409,
       );
     }
+    await reverseManualSubscriptionReceipts(tx, journal, { chargeIds: coveringChargeIds, actorMemberId: input.actingMemberId });
     const updated = await tx.memberSubscription.findUniqueOrThrow({
       where: { id: subscription.id },
       select: { id: true, memberId: true, seasonYear: true, status: true },

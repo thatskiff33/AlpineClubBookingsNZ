@@ -218,7 +218,7 @@ export async function enqueueMembershipSubscriptionChargeOperation(
   await assertSubscriptionInvoicingEnabled();
   const charge = await prisma.membershipSubscriptionCharge.findUnique({
     where: { id: chargeId },
-    select: { id: true, status: true, billingBasis: true, xeroInvoiceId: true, emailSentAt: true },
+    select: { id: true, status: true, billingBasis: true, appOnly: true, xeroInvoiceId: true, emailSentAt: true },
   });
   if (!charge) throw new Error(`Membership subscription charge not found: ${chargeId}`);
   // #2147: a VOIDED charge (its Xero invoice was voided/deleted and its coverage
@@ -304,9 +304,10 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
   }
   // #2147: skip a VOIDED charge if a stale queued op is drained after the void,
   // and (#4098) a charge an officer closed as already paid. NO_INVOICE returned
-  // above, so only the no-invoice statuses reach this skip.
+  // above, so only the no-invoice statuses and an app-only charge (#4519) reach
+  // this skip.
   if (membershipChargeNeedsNoInvoice(charge)) {
-    await completeXeroSyncOperation(input.syncOperation, { responsePayload: { skipped: true, reason: charge.status } });
+    await completeXeroSyncOperation(input.syncOperation, { responsePayload: { skipped: true, reason: charge.appOnly ? "APP_ONLY" : charge.status } });
     return null;
   }
   // #3971: the enqueue's `emailSentAt` fence, again at the claim. A FAILED row

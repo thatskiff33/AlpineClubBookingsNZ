@@ -10,6 +10,7 @@
 import { Invoice, type XeroClient } from "xero-node";
 import logger from "@/lib/logger";
 import { prisma } from "./prisma";
+import { recordSubscriptionInvoicePayments } from "@/lib/subscription-journal-postings";
 import { clubSeasonYear } from "./financial-year";
 import { SEASON_YEAR_MAX, SEASON_YEAR_MIN } from "@/lib/season-year-range";
 import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
@@ -926,6 +927,10 @@ export async function checkMembershipStatus(
       }
     }
 
+    // R07 (#4519, `INV-MONEY-060`): the payments on the charge's own invoice, from
+    // the full read above, never from the discovery list, whose rows can be partial.
+    if (immutableChargeInvoiceId) await recordSubscriptionInvoicePayments({ tenantId, invoice: subscriptionInvoice });
+
     await completeXeroSyncOperation(operation, {
       responsePayload: {
         fetchedInvoices: invoices.length,
@@ -987,7 +992,9 @@ export async function checkMembershipStatus(
  *
  * Every write is status/link-guarded and keyed on the voided invoice id, so a
  * repeat sync run, a manual-mark-paid row (null xeroInvoiceId), or a concurrent
- * release is a no-op. Note the deliberate lockout-reading change: a voided
+ * release is a no-op. #4519: it posts nothing to the money journal. A void is a
+ * fact about a document, not a decision to let the member off, so the debt
+ * stands until a new bill replaces it. Note the deliberate lockout-reading change: a voided
  * invoice now reads as NOT_INVOICED (not locked out) rather than the pre-#2147
  * UNPAID (locked out) — see docs/guides/subscriptions.md and
  * docs/guides/subscription-lockout.md. Exported for a realdb proof (#4110 F8).

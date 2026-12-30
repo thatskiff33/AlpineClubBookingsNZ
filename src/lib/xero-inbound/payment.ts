@@ -2,6 +2,7 @@ import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { prisma } from "@/lib/prisma";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { syncAgeUpTopUpInvoiceById } from "@/lib/subscription-age-up-sync";
+import { recordSubscriptionInvoicePayments } from "@/lib/subscription-journal-postings";
 import { checkMembershipStatus } from "@/lib/xero-membership-sync";
 import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { invoicePaymentLinkMetadataFromXero } from "@/lib/xero-payment-link-metadata";
@@ -201,8 +202,15 @@ export async function reconcileXeroPayment(paymentId: string, resolvedYearEndMon
         workflow: "reconcileXeroPayment",
         context: `reconcileXeroPayment(${paymentId}) top-up invoice ${invoiceId}`,
       });
-      return invoiceResponse.body.invoices?.[0];
+      const topUpInvoice = invoiceResponse.body.invoices?.[0];
+      // R07 (#4519) for a top-up, from this full read; a season charge's posts in the refresh above.
+      if (topUpInvoice) await recordSubscriptionInvoicePayments({ tenantId, invoice: topUpInvoice });
+      return topUpInvoice;
     });
+    // This payment was itself deleted: its receipt, if any, is reversed.
+    if (isDeletedXeroPaymentStatus(payment.status)) {
+      await recordSubscriptionInvoicePayments({ tenantId, invoice: { invoiceID: invoiceId, payments: [] }, deletedPaymentIds: [paymentId] });
+    }
   }
 
   await writeXeroInboundAuditLogs({

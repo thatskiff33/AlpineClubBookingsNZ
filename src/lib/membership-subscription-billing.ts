@@ -15,6 +15,12 @@ import {
   type AgeTierSettingData,
 } from "@/lib/age-tier";
 import { DEFAULT_MEMBERSHIP_SUBSCRIPTION_BILLING_SETTINGS } from "@/config/club-settings-defaults";
+import {
+  confirmBillsVoidedChargeAgain,
+  postConfirmedSubscriptionCharge,
+  SUBSCRIPTION_CHARGE_JOURNAL_SELECT,
+} from "@/lib/subscription-journal-postings";
+import { postSubscriptionExemption, resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
 import { ensureMemberSeasonSubscription, isPaidOrInvoicedSeasonRow, PAID_OR_INVOICED_SEASON_ROW } from "@/lib/member-season-subscription";
 import { createAuditLog } from "@/lib/audit";
 import { getEffectiveMembershipAnnualFee, getEffectiveSubscriptionCategoryFee, getFamilyBillingMode } from "@/lib/authoritative-fees";
@@ -218,10 +224,10 @@ export async function buildSubscriptionBillingPreview(input: {
    */
   yearEndMonth?: number;
   /**
-   * #4986: the Subscriptions page's read-only view while Xero is off. Nothing
-   * can be confirmed then (`INV-INT-040`), so the account-mapping check is
-   * skipped and the officer sees what is owed rather than an empty preview.
-   * Never passed on a confirm path.
+   * #4519 (`INV-INT-040`): the Xero module is off, so confirming this preview
+   * bills in the app only. No account mapping has to be set first: a line takes
+   * the resolved code, the application default included, as evidence. The mode
+   * is frozen on the preview and in its token.
    */
   xeroInvoicingOff?: boolean;
   /**
@@ -1773,9 +1779,9 @@ export async function buildSubscriptionBillingPreview(input: {
   }
   entries.sort((left, right) => compareOrdinal(left.key, right.key));
   const invoiceEntries = entries.filter((entry) => entry.billingBasis !== "NO_INVOICE");
-  if (invoiceEntries.length > 0 && !input.xeroInvoicingOff) {
+  if (invoiceEntries.length > 0) {
     const mapping = await getResolvedAccountMapping("subscriptionIncome", db);
-    if (!mapping.code || !mapping.codeExplicitlyConfigured) {
+    if (!mapping.code || !(mapping.codeExplicitlyConfigured || input.xeroInvoicingOff)) {
       // Drop every invoiceable entry, keeping the NO_INVOICE ones. The
       // descending splice loop this replaces was CORRECT — descending is the
       // safe direction for splicing — and this is an equivalent rewrite, not a
@@ -1842,6 +1848,9 @@ export async function buildSubscriptionBillingPreview(input: {
     seasonYear: input.seasonYear, decisionDate: decisionDateOnly, dueDays, scopeMemberIds, entries, exceptions,
     // #5190 PR 3: only when there are any, so every other club's token is unchanged.
     ...(ageUpAdjustments.length > 0 ? { ageUpAdjustments } : {}),
+    // #4519: only while Xero is off, so every other token is unchanged. A switch
+    // either way since the preview then reads as "preview changed".
+    ...(input.xeroInvoicingOff ? { xeroInvoicingOff: true } : {}),
   };
   return {
     seasonYear: input.seasonYear,
@@ -1849,6 +1858,7 @@ export async function buildSubscriptionBillingPreview(input: {
     yearEndMonth,
     dueDays,
     scopeMemberIds,
+    xeroInvoicingOff: Boolean(input.xeroInvoicingOff),
     entries,
     exceptions,
     alreadyCoveredMemberIds: [...coveredSet].sort(),
@@ -1958,6 +1968,8 @@ export async function reconcileSubscriptionBillingExceptions(input: {
    * (#3116).
    */
   yearEndMonth: number;
+  /** The mode the refreshed page previews in, read by that same request (#4519). */
+  xeroInvoicingOff: boolean;
 }): Promise<{ resolvedCount: number }> {
   return prisma.$transaction(async (tx) => {
     await lockSubscriptionBillingSeason(tx, input.seasonYear);
@@ -1965,6 +1977,7 @@ export async function reconcileSubscriptionBillingExceptions(input: {
       seasonYear: input.seasonYear,
       decisionDate: input.decisionDate,
       yearEndMonth: input.yearEndMonth,
+      xeroInvoicingOff: input.xeroInvoicingOff,
       store: tx,
     });
     const result = await resolveSupersededExceptions(tx, {
@@ -1979,6 +1992,16 @@ export async function reconcileSubscriptionBillingExceptions(input: {
 
 const previewChangedError = () => new SubscriptionBillingError("Billing preview changed; refresh and confirm the current preview.");
 
+/**
+ * Confirms a preview: freezes its charges and, with Xero on, queues their
+ * invoices, in one transaction.
+ *
+ * #4519 (Ledger M7; `INV-MONEY-059`): the same transaction posts each new charge
+ * to the money journal, whether or not anything is ever sent to Xero. A preview
+ * made with the Xero module off confirms app-only charges with no outbox row
+ * (`INV-INT-040`). Billing a voided season again takes `lock(1)` first, before
+ * the season key, because it takes the old debt out of the journal.
+ */
 export async function confirmSubscriptionBillingPreview(input: {
   preview: SubscriptionBillingPreview;
   expectedConfirmationToken: string;
@@ -1988,8 +2011,17 @@ export async function confirmSubscriptionBillingPreview(input: {
   if (input.preview.confirmationToken !== input.expectedConfirmationToken) {
     throw previewChangedError();
   }
+  const appOnly = input.preview.xeroInvoicingOff;
+  // #4519: the module was switched since the officer previewed.
+  if ((await isXeroInvoicingEnabled()) === appOnly) throw previewChangedError();
   const chargeIds: string[] = [];
+  const expectedMemberIds = [...new Set(input.preview.entries.flatMap((entry) => entry.coveredMembers.map((member) => member.id)))];
+  // Both before the transaction and its locks (`INV-LOCK-004`).
+  const journal = await resolveSubscriptionMoneyPostingContext();
+  const billsVoidedAgain = await confirmBillsVoidedChargeAgain(input.preview.seasonYear, expectedMemberIds);
+  const actorMemberId = input.confirmedByMemberId ?? null;
   await prisma.$transaction(async (tx) => {
+    if (billsVoidedAgain) await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     await lockSubscriptionBillingSeason(tx, input.preview.seasonYear);
     const familyHolds: { rule?: FamilyInvoiceHoldRule } = {};
     const preview = await buildSubscriptionBillingPreview({
@@ -2001,12 +2033,11 @@ export async function confirmSubscriptionBillingPreview(input: {
       // year-end change between preview and confirm into a token mismatch that
       // reads as "someone else edited the plan" (#3116).
       yearEndMonth: input.preview.yearEndMonth,
+      xeroInvoicingOff: appOnly,
       store: tx,
       onFamilyHoldRule: (rule) => { familyHolds.rule = rule; },
     });
     if (preview.confirmationToken !== input.expectedConfirmationToken) {
-      const expectedMemberIds = [...new Set(input.preview.entries.flatMap((entry) =>
-        entry.coveredMembers.map((member) => member.id)))];
       const coveredMemberIds = new Set(preview.alreadyCoveredMemberIds);
       if (expectedMemberIds.length > 0 && expectedMemberIds.every((memberId) => coveredMemberIds.has(memberId))) {
         const existing = await tx.membershipSubscriptionChargeCoverage.findMany({
@@ -2096,6 +2127,7 @@ export async function confirmSubscriptionBillingPreview(input: {
       const idempotencyKey = voidGenerations.some((generation) => generation > 0)
         ? digest([entry.key, sortedMemberIds, entry.chargedAmountCents, { voidGenerations }])
         : digest([entry.key, sortedMemberIds, entry.chargedAmountCents]);
+      const repeated = await tx.membershipSubscriptionCharge.findUnique({ where: { idempotencyKey }, select: { id: true } });
       const charge = await tx.membershipSubscriptionCharge.upsert({
         where: { idempotencyKey },
         update: {},
@@ -2104,6 +2136,7 @@ export async function confirmSubscriptionBillingPreview(input: {
           seasonYear: entry.seasonYear,
           source: input.source,
           status: entry.billingBasis === "NO_INVOICE" ? "NOT_REQUIRED" : "QUEUED",
+          appOnly: appOnly && entry.billingBasis !== "NO_INVOICE",
           membershipAnnualFeeId: entry.membershipAnnualFeeId,
           membershipTypeId: entry.membershipTypeId,
           membershipTypeKey: entry.membershipTypeKey,
@@ -2176,10 +2209,13 @@ export async function confirmSubscriptionBillingPreview(input: {
                 },
               }),
         },
-        select: { id: true },
+        select: SUBSCRIPTION_CHARGE_JOURNAL_SELECT,
       });
       chargeIds.push(charge.id);
-      if (entry.billingBasis !== "NO_INVOICE") {
+      if (!repeated) {
+        await postConfirmedSubscriptionCharge(tx, journal, { charge, coveredSubscriptionIds: subscriptions.map((row) => row.id), actorMemberId });
+      }
+      if (entry.billingBasis !== "NO_INVOICE" && !appOnly) {
         const correlationKey = buildXeroIdempotencyKey("membership-charge", charge.id, "invoice-and-email", "v1");
         await startXeroSyncOperation({
           ...subscriptionInvoiceOutboxRow(charge.id),
@@ -2191,10 +2227,15 @@ export async function confirmSubscriptionBillingPreview(input: {
         });
       }
     }
-    // #5190 PR 3: age-up top-ups and credits, from the same fresh preview.
-    chargeIds.push(...await confirmAgeUpAdjustments(tx, {
-      preview, source: input.source, confirmedByMemberId: input.confirmedByMemberId,
-    }));
+    // #5190 PR 3: age-up top-ups and credits, from the same fresh preview. #4519:
+    // none while Xero is off. A top-up covers no season row, so the app has no
+    // way to record its payment, and a credit is settled by the outbox; the
+    // preview goes on showing them, and a confirm with Xero on raises them.
+    if (!appOnly) {
+      chargeIds.push(...await confirmAgeUpAdjustments(tx, {
+        preview, source: input.source, confirmedByMemberId: input.confirmedByMemberId, journal,
+      }));
+    }
     // #2041: give each BASED_ON_AGE_TIER tier-exempt member a NOT_REQUIRED
     // season row (decision Q4) so their booking status stays consistent with
     // billing even if the stored tier is promoted mid-season. Uses the fresh
@@ -2207,7 +2248,9 @@ export async function confirmSubscriptionBillingPreview(input: {
       where: { seasonYear: preview.seasonYear, memberId: { in: preview.exemptMemberIds } }, select: { memberId: true },
     })).map((row) => row.memberId));
     for (const exemptMemberId of preview.exemptMemberIds) {
-      if (!withRow.has(exemptMemberId)) await ensureMemberSeasonSubscription(tx, { memberId: exemptMemberId, seasonYear: preview.seasonYear, status: "NOT_REQUIRED" });
+      if (withRow.has(exemptMemberId)) continue;
+      const exempt = await ensureMemberSeasonSubscription(tx, { memberId: exemptMemberId, seasonYear: preview.seasonYear, status: "NOT_REQUIRED" });
+      if (exempt.status === "NOT_REQUIRED") await postSubscriptionExemption(tx, journal, { subscriptionId: exempt.id, actorMemberId });
     }
     if (input.confirmedByMemberId) {
       await createAuditLog({
@@ -2219,6 +2262,7 @@ export async function confirmSubscriptionBillingPreview(input: {
           source: input.source,
           confirmationToken: input.expectedConfirmationToken,
           chargeCount: chargeIds.length,
+          ...(appOnly ? { appOnly: true } : {}),
           exceptionCount: countWithheldExceptions(preview.exceptions, input.source),
           // #4110: warnings the officer confirmed through, so the audit row
           // records that a partly reversed family was knowingly re-billed. An
@@ -2229,7 +2273,7 @@ export async function confirmSubscriptionBillingPreview(input: {
           totalCents: totalChargedCents(confirmedEntries),
           // Only a batch with age-ups names them, so a club not on "Age
           // today" writes the audit row exactly as before.
-          ...(preview.ageUpAdjustments.length ? ageUpAdjustmentTotals(preview.ageUpAdjustments) : {}),
+          ...(preview.ageUpAdjustments.length && !appOnly ? ageUpAdjustmentTotals(preview.ageUpAdjustments) : {}),
         }),
       }, tx);
     }
@@ -2283,26 +2327,27 @@ export async function queueApprovedMembershipSubscriptionCharges(input: {
   // behind it, which took a self-consistent Denver deployment from right to
   // wrong. The club's day is minted here and decoded as an encoding, in UTC, by
   // `seasonYearOfStoredDate`.
-  // #4986 (`INV-INT-040`): with Xero off no charge is frozen and nothing is
-  // queued, because the invoice would wait out the pause and go out unchecked.
-  // The approval still succeeds and turns this into its plain warning. The
-  // seam M7 (#4519) replaces when charges can post locally without Xero.
-  if (!(await isXeroInvoicingEnabled())) {
-    return { chargeIds: [], exceptionCount: 0, xeroInvoicingOff: true as const };
-  }
+  // #4519 (`INV-INT-040`): with Xero off the charge is billed in the app only.
+  // It is frozen and posted to the journal like any other, nothing is queued,
+  // and the approval tells the officer so.
+  const xeroInvoicingOff = !(await isXeroInvoicingEnabled());
   const decisionDate =
     input.decisionDate ??
     dateOnlyInstantOf(clubToday(await readClubTimeZoneOutsideRequest()));
   const yearEndMonth = await refreshFinancialYearConfig();
-  const preview = await buildSubscriptionBillingPreview({ seasonYear: seasonYearOfStoredDate(decisionDate, yearEndMonth), yearEndMonth, decisionDate, memberIds: input.memberIds });
+  const preview = await buildSubscriptionBillingPreview({ seasonYear: seasonYearOfStoredDate(decisionDate, yearEndMonth), yearEndMonth, decisionDate, memberIds: input.memberIds, xeroInvoicingOff });
   const result = await confirmSubscriptionBillingPreview({
     preview,
     expectedConfirmationToken: preview.confirmationToken,
     source: "NEW_MEMBER_APPROVAL",
     confirmedByMemberId: input.approvedByMemberId,
   });
+  if (xeroInvoicingOff) {
+    const billedInAppOnly = (await prisma.membershipSubscriptionCharge.count({ where: { id: { in: result.chargeIds }, appOnly: true } })) > 0;
+    return { ...result, billedInAppOnly };
+  }
   const { enqueueMembershipSubscriptionChargeOperation } = await import("@/lib/xero-subscription-invoices");
   await Promise.all(result.chargeIds.map((chargeId) =>
     enqueueMembershipSubscriptionChargeOperation(chargeId, { createdByMemberId: input.approvedByMemberId })));
-  return { ...result, xeroInvoicingOff: false as const };
+  return { ...result, billedInAppOnly: false };
 }

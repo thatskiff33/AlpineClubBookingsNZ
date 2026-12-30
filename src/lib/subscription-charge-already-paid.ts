@@ -26,11 +26,18 @@ export const MEMBERSHIP_CHARGE_NO_INVOICE_STATUSES = [
   "VOIDED",
 ] as const satisfies readonly MembershipSubscriptionChargeStatus[];
 
+/**
+ * `appOnly` (#4519, owner decision 31 Dec 2026): confirmed while the Xero module
+ * was off, so it is billed in the app and never invoiced, then or once Xero is
+ * switched back on. Required here so a caller cannot forget to read it.
+ */
 export function membershipChargeNeedsNoInvoice(charge: {
   status: MembershipSubscriptionChargeStatus | string;
   billingBasis: MembershipFeeBillingBasis | string;
+  appOnly: boolean;
 }): boolean {
   return (
+    charge.appOnly ||
     charge.billingBasis === "NO_INVOICE" ||
     (MEMBERSHIP_CHARGE_NO_INVOICE_STATUSES as readonly string[]).includes(charge.status)
   );
@@ -40,11 +47,11 @@ export function membershipChargeNeedsNoInvoice(charge: {
  * The WHERE for every charge-status write the invoice pipeline makes — the
  * enqueue, the worker and the outbox failure handler: this charge, and still
  * able to be invoiced. A charge in a no-invoice status (closed as already paid,
- * #4098, or VOIDED, #2147) matches nothing, so no pipeline write can reopen it,
- * however late it lands.
+ * #4098, or VOIDED, #2147), or billed in the app only (#4519), matches nothing,
+ * so no pipeline write can reopen or invoice it, however late it lands.
  */
 export function liveChargeWhere(chargeId: string) {
-  return { id: chargeId, status: { notIn: [...MEMBERSHIP_CHARGE_NO_INVOICE_STATUSES] } };
+  return { id: chargeId, appOnly: false, status: { notIn: [...MEMBERSHIP_CHARGE_NO_INVOICE_STATUSES] } };
 }
 
 /** The `lastErrorCode` the invoice worker writes when a covered subscription is already PAID. */

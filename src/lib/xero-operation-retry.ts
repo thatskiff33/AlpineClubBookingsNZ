@@ -186,7 +186,7 @@ const supplementaryRefusal = (reason: string) => new XeroOperationRetryError(rea
 async function refuseSubscriptionInvoiceRetryWithNothingToDo(chargeId: string): Promise<void> {
   const charge = await prisma.membershipSubscriptionCharge.findUnique({
     where: { id: chargeId },
-    select: { status: true, billingBasis: true, xeroInvoiceId: true, xeroInvoiceNumber: true },
+    select: { status: true, billingBasis: true, appOnly: true, xeroInvoiceId: true, xeroInvoiceNumber: true },
   });
   if (!charge) {
     throw new XeroOperationRetryError("The membership subscription charge this operation invoices no longer exists.", 404);
