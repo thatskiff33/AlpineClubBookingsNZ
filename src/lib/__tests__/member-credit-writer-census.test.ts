@@ -7,7 +7,8 @@
  * What it leaves to `booking-ledger-credit-writers.test.ts` (#3599, `INV-MONEY-035`): the bans on rewriting a row's
  * money or booking link, on raw SQL and on nested relation writes, and the booking-ledger sync beside each create.
  * STATED LIMIT: it proves the door is called where the write is made and the journal is named in each call to a
- * writer, not that every branch posts or that the journal named is live; that each writer posts its row once, at the
+ * writer, not that every branch posts or that the journal named is live, and it follows a function that hands a
+ * journal on only when that is a `function` declaring `journal?` in its own parameters; that each writer posts its row once, at the
  * row's cents, is proven by `member-money-credit-writers.realdb.test.ts`.
  */
 import { readFileSync } from "node:fs";
@@ -254,11 +255,11 @@ function problems(sources: ReadonlyMap<string, string>): string[] {
   }
 
   // Each function followed is only ever called by its own name...
+  const needJournal = journalWriters(scans);
   for (const { at, name } of scans.flatMap((scan) => scan.indirect)) {
-    if (FOLLOWED.has(name)) found.push(`${at} reaches ${name} other than by its own name, so its callers cannot be followed`);
+    if (FOLLOWED.has(name) || needJournal.has(name)) found.push(`${at} reaches ${name} other than by its own name, so its callers cannot be followed`);
   }
   // ...and a writer that posts only when given a journal, or a function that hands one on to it, is always given one.
-  const needJournal = journalWriters(scans);
   for (const { at, name } of scans.flatMap((scan) => scan.callsWithoutJournal)) {
     if (needJournal.has(name)) found.push(`${at} calls ${name} with no journal, so the credit row it writes is never posted`);
   }
@@ -369,13 +370,14 @@ describe("every memberCredit write under src/ is posting or metadata-only (#4517
     ["a value", 'import { writeNotelessCreditDeduction } from "./x"; export const take = writeNotelessCreditDeduction;'],
     ["its own call method", 'import { writeNotelessCreditDeduction } from "./x"; export const take = (tx) => writeNotelessCreditDeduction.call(null, tx, {});'],
     ["a string key", 'import * as r from "./x"; export const take = (tx) => r["writeNotelessCreditDeduction"](tx, {});'],
+    ["a renamed import of a function that hands a journal on", 'import { clampAppliedCreditToBookingPrice as writeNotelessCreditDeduction } from "./x";', "clampAppliedCreditToBookingPrice"],
     ["a renamed import", 'import { writeNotelessCreditDeduction as w } from "./x"; export const take = (tx) => w(tx, {});'],
     ["a module object", 'import * as r from "./x"; export const take = (tx) => r.writeNotelessCreditDeduction(tx, {});'],
     ["a dynamic import", 'export const take = async (tx) => (await import("./x")).writeNotelessCreditDeduction(tx, {});'],
     ["a renamed destructuring", 'export const take = async (tx) => { const { writeNotelessCreditDeduction: w } = await import("./x"); return w(tx, {}); };'],
     ["a re-export", 'export { writeNotelessCreditDeduction as take } from "./x";'],
-  ])("FAILS on a writer reached through %s", (_form, source) => {
-    expect(problems(new Map([...sources, ["src/lib/hidden.ts", source]]))).toContainEqual(expect.stringContaining("reaches writeNotelessCreditDeduction other than by its own name"));
+  ])("FAILS on a writer reached through %s", (_form, source, name = "writeNotelessCreditDeduction") => {
+    expect(problems(new Map([...sources, ["src/lib/hidden.ts", source]]))).toContainEqual(expect.stringContaining(`reaches ${name} other than by its own name`));
   });
 
   it("FAILS on a second hand-over inside a caller that posts for one", () => {

@@ -140,6 +140,7 @@ const MUTATE = /\bmemberCredit\s*\.\s*(update|updateMany|upsert|delete|deleteMan
  * test hold the handoff itself.
  */
 function auditCreditWriters(file: string, source: string): Finding[] {
+  if (!NAMES_CREDIT.test(source)) return [];
   const code = stripCommentsAndStrings(source);
   const findings: Finding[] = [];
 
@@ -201,13 +202,13 @@ function scan() {
   const syncedFiles = new Set<string>();
   for (const full of sourceFiles()) {
     const source = readFileSync(full, "utf8");
-    if (!NAMES_CREDIT.test(source)) continue;
     const file = relative(REPO_ROOT, full).split("\\").join("/");
     if (NOT_PRODUCTION.has(file)) continue;
+    findings.push(...auditCreditWriters(file, source));
+    if (!source.includes("memberCredit")) continue;
     const code = stripCommentsAndStrings(source);
     creates += [...code.matchAll(CREATE)].length;
     if (/\bsyncBookingLedgerCredits\s*\(/.test(code)) syncedFiles.add(file);
-    findings.push(...auditCreditWriters(file, source));
   }
   cached = { findings, creates, syncedFiles };
   return cached;
@@ -264,10 +265,7 @@ describe("every booking credit row reaches the ledger, and none is rewritten (#3
     // Relations the first list did not name (#4517 review): each comes from the schema now.
     expect(CREDIT_RELATIONS).toEqual(expect.arrayContaining(["credits", "creditsApplied", "approvedCredit", "backedCredits"]));
     expect(CREDIT_RELATIONS).not.toContain("model");
-    // A file that writes only this way, and never says `memberCredit`, is still audited.
-    for (const alone of ["data: { approvedCredit: { create: {} } }", "data: { backedCredits: { create: {} } }", 'UPDATE "MemberCredit" SET x = 1']) {
-      expect(NAMES_CREDIT.test(alone), alone).toBe(true);
-    }
+    // Neither file below says `memberCredit`, so these also hold the audit's own first test of which files to read.
     expect(auditCreditWriters(f, "await tx.adminCreditAdjustmentRequest.update({ where, data: { approvedCredit: { create: { amountCents: 5 } } } });")).toHaveLength(1);
     expect(auditCreditWriters(f, "await tx.xeroCashCredit.update({ where, data: { backedCredits: { create: { amountCents: 5 } } } });")).toHaveLength(1);
     expect(auditCreditWriters(f, 'await tx.$executeRaw`UPDATE "MemberCredit" SET "amountCents" = 0`;')).toHaveLength(1);
