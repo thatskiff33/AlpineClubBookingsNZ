@@ -6,6 +6,7 @@ import type { BookingDetailViewer } from "../_lib/booking-detail-viewer";
 import type { BookingDetailEditAccess } from "../_lib/booking-detail-edit-access";
 import type { BoundClubTime } from "@/lib/club-time";
 import { memberCancelRefusal } from "@/lib/booking-cancel-eligibility";
+import { editSkipsBookingLifecycle } from "@/lib/booking-edit-policy";
 
 /**
  * WHO MADE IT AND WHAT WAS ASKED (#2958): the created-on-behalf note, the
@@ -22,7 +23,9 @@ import { memberCancelRefusal } from "@/lib/booking-cancel-eligibility";
  * where it is true. ALP-1276: an unpaid booking outside `AWAITING_REVIEW` with
  * its review open (an old one, or one a guest left) waits too, and says so.
  * ALP-1356: once the booking has ended nobody will decide its review, so the
- * notice says that instead of promising a decision.
+ * notice says that instead of promising a decision. ALP-1283: one holding no
+ * beds says so, and says when a draft is removed, since its pay card is hidden;
+ * and adding an adult to it needs room, unless this viewer's edit skips that check.
  */
 export function BookingReviewNotices({
   booking,
@@ -49,6 +52,8 @@ export function BookingReviewNotices({
       ? memberCancelRefusal(booking.status)
       : null;
   const endedBeforeReview = booking.adminReviewStatus === "PENDING" && !booking.reviewAwaitsOfficer;
+  const amendNeedsRoom =
+    !booking.holdsBeds && !editSkipsBookingLifecycle(booking.status, viewer.viewerAuthorizationRole);
   return (
     <>
       {booking.createdBy && (
@@ -82,9 +87,25 @@ export function BookingReviewNotices({
                     : "Payment cannot be taken until an admin approves.")}
                 {booking.paymentWaitsForReview && access.canModify && " "}
                 {access.canModify &&
-                  "You can amend the booking to include an adult guest if you would like to clear this flag."}
+                  (amendNeedsRoom
+                    ? "You can amend the booking to include an adult guest, which clears this flag, once the lodge has room for the whole party, or on other dates."
+                    : "You can amend the booking to include an adult guest if you would like to clear this flag.")}
               </p>
             )}
+          {booking.reviewAwaitsOfficer && booking.paymentWaitsForReview && !booking.holdsBeds && (
+            <p data-testid="review-no-beds-notice">
+              <strong>No beds are held for this booking.</strong> Once an admin
+              approves it, it can be paid only if the lodge has room then.
+              {booking.status === "DRAFT" && booking.draftExpiresAt && (
+                <>
+                  {" "}
+                  This draft is removed after {club.instantDateTime(booking.draftExpiresAt)}{" "}
+                  unless it has been paid by then, even if an admin has not
+                  decided.
+                </>
+              )}
+            </p>
+          )}
           {booking.memberReviewJustification && (
             <p>
               <span className="font-medium">Your reason:</span>{" "}

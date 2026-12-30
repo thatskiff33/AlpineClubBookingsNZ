@@ -31,7 +31,15 @@ import { backendPid, raiseRaceTransactionBudget, untilBlockedBy, untilBlockedCha
 import { raceSession } from "./support/race-session-double";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
-const { sendMail } = vi.hoisted(() => ({ sendMail: vi.fn() }));
+const { sendMail, cronJobs } = vi.hoisted(() => ({ sendMail: vi.fn(), cronJobs: new Map<string, () => Promise<void>>() }));
+
+/** The app's own schedule, held here: only the job a case names is ever run. */
+vi.mock("node-cron", () => ({
+  default: { schedule: (expression: string, job: () => Promise<void>) => { cronJobs.set(expression, job); return { stop: () => undefined }; } },
+}));
+
+/** Start-up also fills in missing settings rows, which would outlive this suite in the database it shares. */
+vi.mock("@/lib/config-self-heal", () => ({ runConfigSelfHeal: async () => undefined }));
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 vi.mock("@/lib/stripe", async (importOriginal) =>
@@ -92,6 +100,7 @@ let consentList: typeof import("@/lib/member-guest-consent-exceptions");
 let reviewRoute: typeof import("@/app/api/admin/bookings/[id]/review/route");
 let queueRoute: typeof import("@/app/api/admin/booking-reviews/route");
 let cancelRoute: typeof import("@/app/api/bookings/[id]/cancel/route");
+let createRoute: typeof import("@/app/api/bookings/route");
 let role: SuiteEnvironmentRoleDeclaration | undefined;
 let restoreBudget: (() => void) | undefined;
 let priorModules: { xeroIntegration: boolean; internetBankingPayments: boolean } | null | undefined;
@@ -133,6 +142,7 @@ async function clean(): Promise<void> {
   await prisma.bookingGuestNightAdjustment.deleteMany({ where: { bookingId } });
   await prisma.bookingGuest.deleteMany({ where: { bookingId } });
   await prisma.booking.deleteMany({ where: { id: bookingId } });
+  await prisma.memberSubscription.deleteMany({ where: { memberId } });
   await prisma.member.deleteMany({ where: { id: memberId, NOT: { id: OFFICER } } });
 }
 
@@ -274,6 +284,12 @@ async function drainRecovery(booking: Seeded): Promise<void> {
   throw new Error("recovery did not settle in six passes");
 }
 
+const officerEdit = (booking: Seeded, input: BatchModifyInput) =>
+  batches.modifyBookingBatch({
+    bookingId: booking.id, actor: { id: OFFICER, role: Role.ADMIN }, ipAddress: "127.0.0.1", input,
+    todayAtClub: clubTime.requireCalendarDate("2026-07-01"), format: CLUB_FORMAT_TEST,
+  });
+
 const read = (booking: Seeded) => prisma.booking.findUniqueOrThrow({ where: { id: booking.id }, include: { payment: { include: { transactions: true } } } });
 const holdsBeds = async (booking: Seeded) =>
   (await prisma.booking.count({ where: { AND: [{ id: booking.id }, status.capacityHoldingBookingFilter()] } })) === 1;
@@ -308,6 +324,22 @@ async function pendingApprovals(): Promise<string[]> {
   return (JSON.stringify(listed.body).match(/"id":"([^"]+)"/g) ?? []).map((id) => id.slice(6, -1));
 }
 
+/** Holds the global lock while two doors queue behind it, in this order. */
+async function inOrder<First, Second>(first: () => Promise<First>, second: () => Promise<Second>): Promise<[First, Second]> {
+  restoreBudget = raiseRaceTransactionBudget(prisma);
+  let ahead: Promise<First> | undefined;
+  let behind: Promise<Second> | undefined;
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    const pid = await backendPid(tx);
+    ahead = first();
+    const [aheadPid] = await untilBlockedChain(prisma, pid);
+    behind = second();
+    await untilBlockedBy(prisma, [pid, aheadPid!], 2);
+  });
+  return Promise.all([ahead!, behind!]);
+}
+
 (RUN ? describe : describe.skip)("ALP-1276 a booking an edit parks for review waits for the officer, real PostgreSQL", { timeout: 60_000 }, () => {
   beforeAll(async () => {
     assertSafeRaceDbUrl(RACE_DB_URL, "ALP-1276 parked review edit");
@@ -338,6 +370,7 @@ async function pendingApprovals(): Promise<string[]> {
     reviewRoute = await import("@/app/api/admin/bookings/[id]/review/route");
     queueRoute = await import("@/app/api/admin/booking-reviews/route");
     cancelRoute = await import("@/app/api/bookings/[id]/cancel/route");
+    createRoute = await import("@/app/api/bookings/route");
     await clean();
     await prisma.member.upsert({ where: { id: OFFICER }, create: {
       id: OFFICER, email: `${OFFICER}@example.invalid`, passwordHash: "not-a-password", firstName: "Review", lastName: "Officer", ageTier: "ADULT", role: Role.ADMIN, canLogin: true,
@@ -520,22 +553,6 @@ async function pendingApprovals(): Promise<string[]> {
         expect(stripe.refunds).toEqual([{ paymentIntentId: intent, amountCents: PARTY_CENTS }]);
       });
     });
-
-    /** Holds the global lock while two doors queue behind it, in this order. */
-    async function inOrder<First, Second>(first: () => Promise<First>, second: () => Promise<Second>): Promise<[First, Second]> {
-      restoreBudget = raiseRaceTransactionBudget(prisma);
-      let ahead: Promise<First> | undefined;
-      let behind: Promise<Second> | undefined;
-      await prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-        const pid = await backendPid(tx);
-        ahead = first();
-        const [aheadPid] = await untilBlockedChain(prisma, pid);
-        behind = second();
-        await untilBlockedBy(prisma, [pid, aheadPid!], 2);
-      });
-      return Promise.all([ahead!, behind!]);
-    }
 
     /** The card is asked for the price less any credit applied. */
     const CREDIT: ReadonlyArray<readonly [name: string, creditCents: number]> = [["no credit applied", 0], ["$50 of credit applied", 5_000]];
@@ -1048,11 +1065,6 @@ async function pendingApprovals(): Promise<string[]> {
     const stuck = (stay: Stay, data: Seed["data"] = {}) => seed(stay, { status: "PAYMENT_PENDING", party: ["YOUTH", "YOUTH"], data: { requiresAdminReview: true, ...data } });
     const TODAY: Stay = ["2026-07-01", "2026-07-04"];
     const BEGUN: Stay = ["2026-06-30", "2026-07-03"];
-    const officerEdit = (booking: Seeded, input: BatchModifyInput) =>
-      batches.modifyBookingBatch({
-        bookingId: booking.id, actor: { id: OFFICER, role: Role.ADMIN }, ipAddress: "127.0.0.1", input,
-        todayAtClub: clubTime.requireCalendarDate("2026-07-01"), format: CLUB_FORMAT_TEST,
-      });
     const longer = (stay: Stay) => new Date(day(stay[1]).getTime() + 86_400_000).toISOString().slice(0, 10);
 
     it.each([["today", TODAY], ["yesterday", BEGUN]])("checked in %s: a small edit is refused, and a night added with the date override records the approval", async (_name, stay) => {
@@ -1088,6 +1100,182 @@ async function pendingApprovals(): Promise<string[]> {
       const booking = await stuck(TODAY);
       await dates.adminShiftBookingDates({ bookingId: booking.id, actor: { id: OFFICER, role: Role.ADMIN }, ipAddress: "127.0.0.1", input: { checkIn: "2026-07-02", checkOut: "2026-07-05" } });
       expect(await read(booking)).toMatchObject({ adminReviewStatus: null });
+    });
+  });
+
+  /** ALP-1283 (`INV-MOD-013`): `AWAITING_REVIEW` holds beds, so nothing gets there into beds the lodge does not have. */
+  describe("a lodge with no room for a booking about to be parked", () => {
+    const FREE: Stay = ["2026-09-10", "2026-09-13"];
+    /** Other people's paid booking takes this many of the lodge's four beds. */
+    const taken = (beds: number, stay = SEPTEMBER) => seed(stay, { status: "PAID", party: Array.from({ length: beds }, () => "ADULT" as const) });
+    const free = (others: Seeded) => prisma.booking.update({ where: { id: others.id }, data: { status: "CANCELLED" } });
+    const bedsHeld = async () =>
+      prisma.bookingGuest.count({ where: { booking: { AND: [{ lodgeId: LODGE, checkIn: day(SEPTEMBER[0]) }, status.capacityHoldingBookingFilter()] } } });
+
+    describe("a member saves a draft with no adult", () => {
+      /** Two children for the September nights, $300, saved from the booking wizard. */
+      async function saveDraft(guests: Array<Record<string, unknown>> = [CHILD, { ...CHILD, firstName: "Second" }]): Promise<Seeded> {
+        const owner = await prisma.member.create({ data: {
+          email: `${PREFIX}${randomUUID()}@example.invalid`, passwordHash: "not-a-password", firstName: "Draft", lastName: "Owner", ageTier: "ADULT", role: Role.USER, canLogin: true,
+          emailVerified: true, xeroContactId: `${PREFIX}${randomUUID()}`, subscriptions: { create: { seasonYear: 2026, status: "PAID" } },
+        } });
+        await prisma.memberAccessRole.create({ data: { memberId: owner.id, role: "USER" } });
+        raceSession.current = { user: { id: owner.id, role: "USER", accessRoles: [{ role: "USER" }], canLogin: true } };
+        const saved = await answer(await createRoute.POST(send("POST", {
+          lodgeId: LODGE, checkIn: SEPTEMBER[0], checkOut: SEPTEMBER[1], draft: true, memberReviewJustification: "Their parents are next door.",
+          requestKey: randomUUID(), guests,
+        })));
+        expect(saved.http, JSON.stringify(saved.body)).toBe(201);
+        const row = await prisma.booking.findUniqueOrThrow({ where: { id: saved.body.id as string }, include: { guests: true } });
+        return { ...row, ownerId: owner.id };
+      }
+      async function expectWaitingWithoutBeds(booking: Seeded): Promise<void> {
+        expect(await read(booking)).toMatchObject({ status: "DRAFT", requiresAdminReview: true, adminReviewStatus: "PENDING", finalPriceCents: PARTY_CENTS, payment: null });
+        expect(await holdsBeds(booking)).toBe(false);
+        expect(await pendingApprovals()).toContain(booking.id);
+      }
+
+      it("full: it is saved without beds, waits for an officer, and keeps the ordinary 72 hours", async () => {
+        await taken(4);
+        const booking = await saveDraft();
+        await expectWaitingWithoutBeds(booking);
+        expect(await bedsHeld()).toBe(4);
+        const waits = (await read(booking)).draftExpiresAt!.getTime() - booking.createdAt.getTime();
+        expect(Math.abs(waits - 72 * 3_600_000)).toBeLessThan(120_000);
+        expect(await pay(booking)).toMatchObject({ http: 409, body: { error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } });
+      });
+
+      it.each([["room for all of them", 2], ["an empty lodge", 0]])("%s: it is parked with its beds, and never expires", async (_name, beds) => {
+        if (beds > 0) await taken(beds);
+        const booking = await saveDraft();
+        await expectParked(booking);
+        expect((await read(booking)).draftExpiresAt).toBeNull();
+        expect(await bedsHeld()).toBe(beds + 2);
+      });
+
+      it("room on the nights each child stays is room, even if the whole party would not fit every night", async () => {
+        const [first, second, last] = ["2026-09-01", "2026-09-02", "2026-09-04"];
+        await taken(3);
+        const booking = await saveDraft([{ ...CHILD, stayStart: first, stayEnd: second }, { ...CHILD, firstName: "Second", stayStart: second, stayEnd: last }]);
+        await expectParked(booking);
+      });
+
+      it("approved while still full it cannot be paid, and can once there is room", async () => {
+        const others = await taken(4);
+        const booking = await saveDraft();
+        expect((await decide(booking, "APPROVED")).http).toBe(200);
+        expect(await read(booking)).toMatchObject({ status: "DRAFT", adminReviewStatus: "APPROVED" });
+        expect((await pay(booking)).http).toBe(409);
+        expect(stripe.intents.size).toBe(0);
+        await free(others);
+        expect(await pay(booking)).toMatchObject({ http: 200, body: { chargedAmountCents: PARTY_CENTS } });
+      });
+
+      it("declined, it is cancelled", async () => {
+        await taken(4);
+        const booking = await saveDraft();
+        expect((await decide(booking, "REJECTED")).http).toBe(200);
+        expect(await read(booking)).toMatchObject({ status: "CANCELLED", adminReviewStatus: "REJECTED", draftExpiresAt: null });
+      });
+
+      it("the nightly clean-up removes it after its 72 hours, still undecided, and never one that holds beds", async () => {
+        const parked = await saveDraft([CHILD]);
+        await taken(3);
+        const waiting = await saveDraft();
+        const RUNTIME = ["NEXT_RUNTIME", "CRON_ENABLED", "NEXT_OTEL_FETCH_DISABLED"] as const;
+        const priorRuntime = RUNTIME.map((name) => process.env[name]);
+        Object.assign(process.env, { NEXT_RUNTIME: "nodejs", CRON_ENABLED: "true" });
+        try {
+          await (await import("@/instrumentation.node")).register();
+        } finally {
+          for (const [index, name] of RUNTIME.entries()) {
+            if (priorRuntime[index] === undefined) delete process.env[name];
+            else process.env[name] = priorRuntime[index];
+          }
+        }
+        const cleanUp = cronJobs.get("0 4 * * *")!;
+        const runs = { jobName: "draft-cleanup" };
+        const earlierRuns = (await prisma.cronJobRun.findMany({ where: runs, select: { id: true } })).map((row) => row.id);
+        await cleanUp();
+        await expectWaitingWithoutBeds(waiting);
+        await prisma.booking.update({ where: { id: waiting.id }, data: { draftExpiresAt: day("2026-06-30") } });
+        await cleanUp();
+        expect(await prisma.booking.findUnique({ where: { id: waiting.id } })).toBeNull();
+        await expectParked(parked);
+        await prisma.cronJobRun.deleteMany({ where: { ...runs, id: { notIn: earlierRuns } } });
+      });
+
+      it.each([["the payment", true], ["the draft", false]])("racing a payment for the last two beds, %s first: only one party gets them", async (_name, paymentFirst) => {
+        await taken(2);
+        const payer = await seed(SEPTEMBER, { status: "PAYMENT_PENDING", party: ["ADULT", "ADULT"] });
+        const intent = await mintAndCapture(payer);
+        capture(intent);
+        const save = () => saveDraft();
+        const settle = () => deliverSucceeded(intent);
+        const booking = paymentFirst ? (await inOrder(settle, save))[1] : (await inOrder(save, settle))[0];
+        await drainRecovery(payer);
+        expect(await bedsHeld()).toBe(4);
+        if (paymentFirst) {
+          expect(await read(payer)).toMatchObject({ status: "PAID" });
+          await expectWaitingWithoutBeds(booking);
+          expect(stripe.refunds).toEqual([]);
+        } else {
+          await expectParked(booking);
+          expect(await read(payer)).toMatchObject({ status: "CANCELLED" });
+          expect(stripe.refunds).toEqual([{ paymentIntentId: intent, amountCents: PARTY_CENTS }]);
+        }
+      });
+    });
+
+    describe("an officer edits a draft whose review is open", () => {
+      const NO_ROOM = { status: 400, message: NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE };
+      /** Its only adult took themselves off while the lodge was full: two young people, no beds, waiting for an officer. */
+      async function draftUnderReview(stay: Stay = SEPTEMBER): Promise<{ booking: Seeded; others: Seeded }> {
+        const booking = await seed(stay, { status: "DRAFT", party: ["ADULT", "YOUTH", "YOUTH"] });
+        const leaving = await adultHasAgreed(booking);
+        const others = await taken(4, stay);
+        expect((await takeSelfOff(booking, leaving)).http).toBe(200);
+        expect(await read(booking)).toMatchObject({ status: "DRAFT", adminReviewStatus: "PENDING" });
+        return { booking, others };
+      }
+      const takeOneOff = (booking: Seeded) => officerEdit(booking, { removeGuestIds: [booking.guests.find((guest) => guest.ageTier === "YOUTH")!.id] });
+      const move = (booking: Seeded, [checkIn, checkOut]: Stay) => officerEdit(booking, { checkIn, checkOut });
+
+      it("changing the price: refused while the lodge is full, with nothing changed, and parked once it is not", async () => {
+        const { booking, others } = await draftUnderReview();
+        const before = await read(booking);
+        await expect(takeOneOff(booking)).rejects.toMatchObject(NO_ROOM);
+        expect(await read(booking)).toEqual(before);
+        expect(await prisma.bookingGuest.count({ where: { bookingId: booking.id } })).toBe(2);
+        await free(others);
+        await takeOneOff(booking);
+        await expectParked(booking);
+        expect(await read(booking)).toMatchObject({ finalPriceCents: GUEST_CENTS, draftExpiresAt: null });
+      });
+
+      it("changing the dates: refused into full nights, and parked on free ones though the old nights are full", async () => {
+        const { booking } = await draftUnderReview(THIS_WEEK);
+        await taken(4);
+        const before = await read(booking);
+        await expect(move(booking, SEPTEMBER)).rejects.toMatchObject(NO_ROOM);
+        expect(await read(booking)).toEqual(before);
+        await move(booking, FREE);
+        await expectParked(booking);
+      });
+
+      it("never refuses one let in over capacity", async () => {
+        const { booking } = await draftUnderReview();
+        await prisma.booking.update({ where: { id: booking.id }, data: { capacityOverriddenAt: day("2026-06-30") } });
+        await takeOneOff(booking);
+        await expectParked(booking);
+      });
+
+      it("never refuses an edit that parks nothing", async () => {
+        const booking = await seed(SEPTEMBER, { status: "DRAFT", party: ["ADULT", "YOUTH"] });
+        await taken(4);
+        await officerEdit(booking, { removeGuestIds: [booking.guests.find((guest) => guest.ageTier === "YOUTH")!.id] });
+        expect(await read(booking)).toMatchObject({ status: "DRAFT", requiresAdminReview: false });
+      });
     });
   });
 

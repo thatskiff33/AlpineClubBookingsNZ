@@ -4,6 +4,7 @@ import {
 } from "@/lib/booking-change-request-guest-view";
 import { reviewAwaitsOfficer } from "@/lib/booking-request-queue-where";
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
+import { bookingHoldsCapacity } from "@/lib/booking-status";
 import type { BookingDetailViewer } from "./booking-detail-viewer";
 import type { BookingDetailRecord } from "./load-booking-detail";
 
@@ -27,11 +28,14 @@ export interface BookingReviewNoticesData
     | "adminReviewReason"
     | "adminReviewNotes"
     | "memberReviewJustification"
+    | "draftExpiresAt"
   > {
   /** ALP-1356: an officer can still decide it: open, on a booking that has not ended. */
   reviewAwaitsOfficer: boolean;
   /** ALP-1276: an officer must decide before it can be paid, parked or not. */
   paymentWaitsForReview: boolean;
+  /** ALP-1283: false when the lodge had no room for it, so approval alone does not make it payable. */
+  holdsBeds: boolean;
   changeRequests: BookingChangeRequestNotice[];
 }
 
@@ -64,6 +68,12 @@ export function bookingReviewNoticesFor(
     reviewAwaitsOfficer: reviewAwaitsOfficer(booking),
     paymentWaitsForReview:
       booking.status === "AWAITING_REVIEW" || openReviewBlocksNewPayment(booking),
+    holdsBeds: bookingHoldsCapacity({
+      status: booking.status,
+      isRequestConverted: Boolean(booking.originBookingRequest),
+      hasAdminCapacityHold: Boolean(booking.adminCapacityHoldAt),
+    }),
+    draftExpiresAt: booking.draftExpiresAt,
     changeRequests: booking.changeRequests.map((request) => ({
       id: request.id,
       status: request.status,

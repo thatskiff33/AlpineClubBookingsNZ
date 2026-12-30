@@ -3,6 +3,8 @@ import { isCurrentMemberAddress, resolveBookingEmailLink } from "@/lib/booking-e
 import { bookingOwnerEmailContext } from "@/lib/booking-email-contract";
 import { bookingOwner } from "@/lib/booking-owner";
 import type { ClubFormat } from "@/lib/club-format";
+import { bindClubTime } from "@/lib/club-time";
+import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { sendBookingReviewApprovedEmail } from "@/lib/email/booking";
 import { isWithheldByNoEmails } from "@/lib/email/send-outcome";
 import { SUPPORT_EMAIL } from "@/lib/email-sender";
@@ -54,6 +56,10 @@ export async function sendReviewApprovedNotice(
       return contact ? "contact_club" : "sent";
     };
     if (bedsNotGivenBack) return await ordinary(copy.noBeds);
+    if (booking.status === "DRAFT" && booking.draftExpiresAt) {
+      const club = bindClubTime(await readClubTimeZoneOutsideRequest(), format);
+      return await ordinary(copy.draft(club.instantDateTime(booking.draftExpiresAt)));
+    }
     if (!reviewNeedsPayment(booking) || (await readBookingAmountOwed(booking)).dueCents <= 0) {
       return await ordinary(copy.view);
     }
