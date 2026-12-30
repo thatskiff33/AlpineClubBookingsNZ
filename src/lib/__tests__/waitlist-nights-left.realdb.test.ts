@@ -1393,14 +1393,15 @@ async function clean() {
       expect(await stored(newBookingId!)).toEqual({ status: "PAYMENT_PENDING", ...SHORTENED });
     });
 
-    it("lets an officer clear the review of a booking already cancelled, and changes nothing else", async () => {
+    // ALP-1356 (`INV-MOD-057`): a cancelled booking has no review left to decide.
+    it("refuses to approve a booking already cancelled, and changes nothing", async () => {
       await park();
       at(SECOND_MORNING);
       expect((await cancelBooking(SAM, `${SAM}m`, "MEMBER", "127.0.0.1", CLUB_FORMAT_TEST)).status).toBe(200);
       const before = await stored(SAM);
-      expect((await approve()).status).toBe(200);
+      expect((await approve()).status).toBe(409);
       expect(await stored(SAM)).toEqual(before);
-      expect(await row(SAM)).toMatchObject({ status: "CANCELLED", adminReviewStatus: "APPROVED" });
+      expect(await row(SAM)).toMatchObject({ status: "CANCELLED", adminReviewStatus: "PENDING" });
     });
 
     it("does not revive a cancelled booking", async () => {

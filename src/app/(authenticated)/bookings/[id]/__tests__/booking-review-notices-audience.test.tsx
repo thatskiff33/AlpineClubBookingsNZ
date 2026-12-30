@@ -9,6 +9,7 @@ import type { BookingDetailEditAccess } from "../_lib/booking-detail-edit-access
 import { bookingReviewNoticesFor } from "../_lib/booking-detail-review-notices";
 import { resolveBookingDetailViewer } from "../_lib/booking-detail-viewer";
 import type { BoundClubTime } from "@/lib/club-time";
+import { ADULT_SUPERVISION_REVIEW_REASON } from "@/lib/booking-review";
 
 /**
  * ALP-1275, ALP-1318: the booking page shows a guest only what concerns their
@@ -53,7 +54,7 @@ const BOOKING = {
   guests: [{ memberId: OWNER_ID }, { memberId: GUEST_ID }, { memberId: "readonly-1" }],
   createdBy: null,
   requiresAdminReview: true,
-  adminReviewReason: "No adult guest on the booking",
+  adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
   adminReviewNotes: REVIEW_NOTE,
   memberReviewJustification: REVIEW_REASON,
   changeRequests: CHANGE_REQUESTS,
@@ -62,9 +63,10 @@ const BOOKING = {
 const club = { instantDate: () => "20 Jun 2026" } as unknown as BoundClubTime;
 
 type Decision = "APPROVED" | "REJECTED";
+type Row = { status?: string; deletedAt?: Date | null };
 
-function pageFor(id: string, role = "USER", adminReviewStatus: Decision = "APPROVED") {
-  const booking = { ...BOOKING, adminReviewStatus } as never;
+function pageFor(id: string, role = "USER", adminReviewStatus: Decision | "PENDING" = "APPROVED", row: Row = {}, canModify = false) {
+  const booking = { ...BOOKING, deletedAt: null, adminReviewStatus, ...row } as never;
   const session = {
     user: { id, role: role === "ADMIN" ? "ADMIN" : "MEMBER", accessRoles: [{ role }] },
   } as never;
@@ -75,7 +77,7 @@ function pageFor(id: string, role = "USER", adminReviewStatus: Decision = "APPRO
       booking={notices}
       club={club}
       viewer={viewer}
-      access={{ canCancel: false, canModify: false } as BookingDetailEditAccess}
+      access={{ canCancel: false, canModify } as BookingDetailEditAccess}
     />,
   );
   return { html, data: JSON.stringify(notices) };
@@ -94,7 +96,7 @@ describe("the booking page shows a guest only what concerns their stay (ALP-1275
     expect(html).toContain("check-out to 2026-06-30; add 1 guest; remove 1 guest");
     expect(html).toContain("Rejected");
     expect(html).toContain("Submitted 20 Jun 2026");
-    expect(html).toContain("No adult guest on the booking");
+    expect(html).toContain(ADULT_SUPERVISION_REVIEW_REASON);
   });
 
   it.each([REASON, REPLY, REVIEW_REASON, "Newcomer", "Leaver"])("gives a linked guest a page without: %s", (text) => {
@@ -115,6 +117,32 @@ describe("the booking page shows a guest only what concerns their stay (ALP-1275
     ]) {
       expect(html).toContain(text);
     }
+  });
+
+  describe.each([["the owner", OWNER_ID], ["a linked guest", GUEST_ID]])("a review nobody decided, read by %s (ALP-1356)", (_label, id) => {
+    const ENDED = "This booking ended before an admin reviewed it.";
+    const WAITING = "Awaiting admin review.";
+    const AMEND = "You can amend the booking";
+
+    it.each<[string, Row]>([
+      ["cancelled", { status: "CANCELLED" }],
+      ["bumped", { status: "BUMPED" }],
+      ["deleted", { deletedAt: new Date("2026-06-30T00:00:00.000Z") }],
+    ])("says a %s booking ended first, and promises no decision", (_ending, row) => {
+      const { html } = pageFor(id, "USER", "PENDING", row, true);
+      expect(html).toContain(ENDED);
+      expect(html).not.toContain(ADULT_SUPERVISION_REVIEW_REASON);
+      expect(html).not.toContain(WAITING);
+      expect(html).not.toContain(AMEND);
+    });
+
+    it("says it is waiting while the booking has not ended", () => {
+      const { html } = pageFor(id, "USER", "PENDING", {}, true);
+      expect(html).toContain(WAITING);
+      expect(html).toContain(ADULT_SUPERVISION_REVIEW_REASON);
+      expect(html).toContain(AMEND);
+      expect(html).not.toContain(ENDED);
+    });
   });
 
   const DECISIONS: [Decision, string][] = [

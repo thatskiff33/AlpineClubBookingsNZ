@@ -402,7 +402,7 @@ describe("getAdminPendingCounts", () => {
       where: { status: "PENDING" },
     });
     expect(mocks.bookingCount).toHaveBeenCalledWith({
-      where: { deletedAt: null, adminReviewStatus: "PENDING" },
+      where: { deletedAt: null, adminReviewStatus: "PENDING", status: { notIn: ["CANCELLED", "BUMPED"] } },
     });
     // Unpaid finished stays (#1709/#1731): mirrors the dashboard attention
     // card via the shared src/lib/unpaid-finished-stays.ts predicate.

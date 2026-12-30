@@ -103,6 +103,8 @@ files=(
   src/lib/__tests__/card-refund-dead-row-repair.realdb.test.ts
   # #5466: a credit note direct on one payment and allocated to another's invoice counts once.
   src/lib/__tests__/xero-shared-note-counted-once.realdb.test.ts
+  # ALP-1352: what the two bookings sharing it give back, through the real preview and cancellation, by card and by bank.
+  src/lib/__tests__/shared-note-cancellation.realdb.test.ts
   # #5562: an edit's note voided in Xero hands the card payment on its invoice to the recount.
   src/lib/__tests__/voided-modification-note-card-recount.realdb.test.ts
   # #3911: the same void on a bank transfer with no proof of capture, raced under lock(1).

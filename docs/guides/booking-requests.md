@@ -131,6 +131,11 @@ then Save or Cancel.
      one asks the member for nothing more. Rejecting a `PAID` one refunds by the
      club's normal cancellation rules, so the member may not get all of it back.
 
+   A booking that is cancelled before you decide leaves this tab, under every
+   filter, because there is nothing left to decide. It stays on the **Bookings**
+   page. If its card was already on your screen, deciding it is refused, nothing
+   is recorded and no email goes out.
+
    A few older bookings need a review but are missing from this tab, because
    an earlier version did not record that anyone was waiting to decide. To find
    and fix them, see

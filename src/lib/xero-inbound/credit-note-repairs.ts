@@ -387,7 +387,7 @@ async function repairRefundedPaymentsDeciding(input: RefundedPaymentRepairInput,
     }
   }
 
-  // #5466 D2: a payment's figure decides what of the edit notes it anchors spills into the payments whose invoices carry
+  // #5466 D2: what a payment has given back (a card), or its figure (a bank transfer), decides what of the edit notes it anchors spills into the payments whose invoices carry
   // them, so those are recounted after it, once (they follow no further). A lost claim there is returned like this one's.
   if (input.followSpills !== false && !input.retryPaymentIds) {
     const spillNoteIds = [...new Set([...linkedRefundedCentsByPaymentId.values()].flatMap((linked) => linked.spillNoteIds ?? []))];

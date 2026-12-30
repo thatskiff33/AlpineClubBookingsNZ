@@ -31,6 +31,7 @@ function booking(overrides: Record<string, unknown>) {
     adminReviewReason: "No adult guest on the booking",
     memberReviewJustification: null,
     adminReviewNotes: null,
+    reviewAwaitsOfficer: true,
     paymentWaitsForReview: false,
     changeRequests: [],
     ...overrides,
@@ -139,7 +140,7 @@ describe("BookingReviewNotices pending-review copy (#3500)", () => {
   it("an approved review shows neither sentence", () => {
     const { container } = render(
       <BookingReviewNotices
-        booking={booking({ status: "PAID", adminReviewStatus: "APPROVED" })}
+        booking={booking({ status: "PAID", adminReviewStatus: "APPROVED", reviewAwaitsOfficer: false })}
         club={club}
         viewer={viewer}
         access={accessWith(true)}

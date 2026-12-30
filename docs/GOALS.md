@@ -148,10 +148,18 @@ The flow:
 
 **Ships when:** [the release gate](#order-and-its-risk) is met.
 
+**How often:** "There should be a new release every month if there has ben at
+least 20 new merges in that month" (owner, 29 Dec 2026,
+[recorded on #4898](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4898#issuecomment-8182946699)).
+A month is a calendar month in New Zealand, and a merge is a pull request merged
+to `main`. The count is taken in the month's last week. The release gate still
+applies, the owner is asked before a release is published, and the owner deploys
+it.
+
 **Done when:** a new tested release is published and the
-[adopter guide](adopters/README.md) points to it. The last release was
-v0.13.2, on 23 July 2026 (see [`releases/README.md`](releases/README.md) and
-[`UPGRADING.md`](UPGRADING.md)).
+[adopter guide](adopters/README.md) points to it.
+[`releases/README.md`](releases/README.md) lists the releases, and
+[`UPGRADING.md`](UPGRADING.md) covers moving to one.
 
 ### Out of scope
 

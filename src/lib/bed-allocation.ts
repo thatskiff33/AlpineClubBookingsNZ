@@ -1,4 +1,3 @@
-import type { AgeTier } from "@prisma/client";
 import { formatDateOnly, parseDateOnly } from "@/lib/date-only";
 import { expandStayEnvelopeToNightKeys } from "@/lib/booking-guest-stay-ranges";
 import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
@@ -8,14 +7,22 @@ import {
   type BedAllocationPriority,
 } from "@/lib/bed-allocation-settings";
 import { compareOrdinal } from "@/lib/ordinal-order";
+import {
+  isAdultAgeTier,
+  isSameParty,
+  partsLinkedHalves,
+  linkedHalfRoomsByNight,
+  otherRoomNightBookingsWith,
+  roomNightBlocksAdults,
+  roomNightBlocksMinors,
+  roomNightMixKey,
+  trackRoomNightOccupant,
+  type BedAllocationAgeTier,
+  type RoomNightAgeCounts,
+  type RoomNightAgeMixState,
+} from "@/lib/bed-allocation-age-mix";
 
 type BedAllocationSource = "AUTO" | "MANUAL";
-// Matches the DB enum so freshly-read guest rows type-check. Guests are
-// people, so NOT_APPLICABLE (the organisation tier, #1440) cannot enter
-// through validated inputs; if legacy data ever carries it, the guest is
-// simply grouped as a non-adult by isAdultAgeTier.
-export type BedAllocationAgeTier = AgeTier;
-
 interface BedAllocationBed {
   id: string;
   roomId: string;
@@ -82,12 +89,25 @@ export interface BedAllocationBooking {
    * one-adult-per-room pairing. Undefined = family behaviour.
    */
   isSchoolGroup?: boolean;
+  /**
+   * The party this booking belongs to (ALP-1354): the two halves of a split
+   * booking (#738) share one, from `splitBookingParties`. Absent means the
+   * booking is a party of its own.
+   */
+  partyId?: string;
+  /**
+   * Nights on which any half of the party has an adult staying, with or without
+   * a bed. Absent means only this booking's own adults are known.
+   */
+  partyAdultNights?: ReadonlySet<string>;
 }
 
 interface OccupiedBedNight {
   bedId: string;
   stayDate: string | Date;
   bookingId?: string | null;
+  /** The occupying booking's party; see `BedAllocationBooking.partyId`. */
+  partyId?: string;
   bookingGuestId?: string | null;
   roomId?: string | null;
   ageTier?: BedAllocationAgeTier | null;
@@ -373,10 +393,6 @@ function guestStayNights(guest: BedAllocationGuest): string[] {
   return expandStayEnvelopeToNightKeys(guest.stayStart, guest.stayEnd);
 }
 
-export function isAdultAgeTier(ageTier?: BedAllocationAgeTier | null): boolean {
-  return !ageTier || ageTier === "ADULT";
-}
-
 /** A booking guest reduced to what per-night placement needs. */
 interface PartyGuest {
   id: string;
@@ -489,12 +505,7 @@ interface OccupantInfo {
   stayExtendsBeyondWindow: boolean;
 }
 
-interface RoomNightAgeCounts {
-  adults: number;
-  minors: number;
-}
-
-interface PlannerState {
+interface PlannerState extends RoomNightAgeMixState {
   activeRooms: SortedRoomWithBeds[];
   /** Every active bed (all rooms) — the NO_ACTIVE_BEDS vs NO_BED_AVAILABLE signal. */
   allBeds: BedAllocationBed[];
@@ -564,17 +575,6 @@ interface PlannerState {
   unallocatedGuestNights: UnallocatedGuestNight[];
   displacementByGuestNight: Map<string, BedAllocationDisplacement>;
   /**
-   * Live room-night age composition (#1768): roomId|date → bookingId →
-   * {adults, minors}, maintained at every occupancy COMMIT (seeding, new
-   * allocations, evictions, relocation re-adds) and never inside trial or
-   * rollback paths. Backs the owner's hard invariant: a room-night holding
-   * minors from booking X never also holds an adult from a different booking
-   * — in either placement direction. Occupant rows without a bookingId are
-   * keyed "" (unknown): they can never be evicted, and an unknown row with no
-   * age tier counts as an adult (blocking minors, not adults — conservative).
-   */
-  roomNightAgeMix: Map<string, Map<string, RoomNightAgeCounts>>;
-  /**
    * Seed-only snapshot of the unknown (no-bookingId) occupant rows, kept so
    * the test-only recount assertion can rebuild the composition index from
    * scratch. Never mutated after seeding.
@@ -586,110 +586,6 @@ interface PlannerState {
   }>;
   allocationPriorityOrder: BedAllocationPriority[];
   bookingById: Map<string, BedAllocationBooking>;
-}
-
-function roomNightMixKey(roomId: string, stayDate: string) {
-  return `${roomId}:${stayDate}`;
-}
-
-/**
- * Adjusts the live composition index for one occupant row (#1768). `delta`
- * is +1 on commit (seed, allocation, relocation re-add) and -1 on eviction.
- * Rows whose room cannot be resolved are skipped — they cannot collide with
- * planner placements, which only ever use active-room beds.
- */
-function trackRoomNightOccupant(
-  state: PlannerState,
-  roomId: string,
-  stayDate: string,
-  bookingId: string | null,
-  ageTier: BedAllocationAgeTier | null | undefined,
-  delta: 1 | -1,
-) {
-  if (!roomId) return;
-  const key = roomNightMixKey(roomId, stayDate);
-  const bookingKey = bookingId ?? "";
-  let byBooking = state.roomNightAgeMix.get(key);
-  if (!byBooking) {
-    if (delta < 0) return;
-    byBooking = new Map();
-    state.roomNightAgeMix.set(key, byBooking);
-  }
-  let counts = byBooking.get(bookingKey);
-  if (!counts) {
-    if (delta < 0) return;
-    counts = { adults: 0, minors: 0 };
-    byBooking.set(bookingKey, counts);
-  }
-  if (isAdultAgeTier(ageTier)) {
-    counts.adults += delta;
-  } else {
-    counts.minors += delta;
-  }
-  if (counts.adults <= 0 && counts.minors <= 0) {
-    byBooking.delete(bookingKey);
-    if (byBooking.size === 0) state.roomNightAgeMix.delete(key);
-  }
-}
-
-/**
- * Whether placing a MINOR of `bookingId` into this room-night would break the
- * cross-booking invariant (#1768): true when any OTHER booking (or an unknown
- * occupant) holds an adult there.
- */
-function roomNightBlocksMinors(
-  state: PlannerState,
-  roomId: string,
-  stayDate: string,
-  bookingId: string,
-): boolean {
-  const byBooking = state.roomNightAgeMix.get(roomNightMixKey(roomId, stayDate));
-  if (!byBooking) return false;
-  for (const [key, counts] of byBooking) {
-    if (key !== bookingId && counts.adults > 0) return true;
-  }
-  return false;
-}
-
-/**
- * Whether placing an ADULT of `bookingId` into this room-night would break the
- * cross-booking invariant (#1768): true when any OTHER booking (or an unknown
- * occupant) holds a minor there.
- */
-function roomNightBlocksAdults(
-  state: PlannerState,
-  roomId: string,
-  stayDate: string,
-  bookingId: string,
-): boolean {
-  const byBooking = state.roomNightAgeMix.get(roomNightMixKey(roomId, stayDate));
-  if (!byBooking) return false;
-  for (const [key, counts] of byBooking) {
-    if (key !== bookingId && counts.minors > 0) return true;
-  }
-  return false;
-}
-
-/**
- * The OTHER bookings (or "" for unknown occupants) contributing `tier` rows to
- * this room-night (#1768). The per-night displacement path may only evict its
- * way past a composition conflict when this list is exactly the one booking
- * being evicted.
- */
-function otherRoomNightBookingsWith(
-  state: PlannerState,
-  roomId: string,
-  stayDate: string,
-  bookingId: string,
-  tier: keyof RoomNightAgeCounts,
-): string[] {
-  const byBooking = state.roomNightAgeMix.get(roomNightMixKey(roomId, stayDate));
-  if (!byBooking) return [];
-  const conflicting: string[] = [];
-  for (const [key, counts] of byBooking) {
-    if (key !== bookingId && counts[tier] > 0) conflicting.push(key);
-  }
-  return conflicting;
 }
 
 /** Drops one occupant slot from the identity view. Touches no capacity state. */
@@ -764,7 +660,7 @@ function setOccupant(state: PlannerState, info: OccupantInfo) {
 }
 
 /**
- * Rooms in which `bookingId` currently has an ADULT allocation on `stayDate`
+ * Rooms in which `bookingId`'s party currently has an ADULT allocation on `stayDate`
  * (room-specific, from the LIVE occupancy view). A minor may only be
  * auto-placed into one of these rooms when no party adult shares the night.
  */
@@ -777,10 +673,14 @@ function liveExistingAdultRoomIds(
   // Read the live composition index rather than only seeded DB occupants:
   // allocations created earlier in this same plan also contribute here.
   for (const room of state.activeRooms) {
-    const counts = state.roomNightAgeMix
-      .get(roomNightMixKey(room.id, stayDate))
-      ?.get(bookingId);
-    if ((counts?.adults ?? 0) > 0) rooms.add(room.id);
+    const byBooking = state.roomNightAgeMix.get(
+      roomNightMixKey(room.id, stayDate),
+    );
+    for (const [key, counts] of byBooking ?? []) {
+      if (counts.adults > 0 && isSameParty(state, key, bookingId)) {
+        rooms.add(room.id);
+      }
+    }
   }
   return rooms;
 }
@@ -995,7 +895,13 @@ function allocateSplitBookingNight(
     return;
   }
 
-  if (adults.length === 0 && existingAdultRooms.size === 0) {
+  if (
+    adults.length === 0 &&
+    existingAdultRooms.size === 0 &&
+    // The linked half's adult is staying but has no bed (ALP-1354): the minors
+    // still go into rooms of their own, as when this booking's own adult has none.
+    !booking.partyAdultNights?.has(stayDate)
+  ) {
     addUnallocatedGuestNights(
       bookingId,
       minors,
@@ -1203,10 +1109,9 @@ function removeUnallocatedGuestNight(
 
 /**
  * Phase 0 (issue #1677): the adult-coverage carve-out. A minor's night is
- * coverable iff a party adult also stays that night (the whole party lands in
- * one room, so the adult covers it) or the booking already has an adult
- * allocation on that night (room-specific pinning is enforced later, in the
- * room feasibility check). Uncoverable minor-nights are removed from the
+ * coverable iff an adult of the party also stays that night, in this booking or
+ * its linked half (ALP-1354), or the party already has an adult allocation on
+ * that night. The adult need not share the room. Uncoverable minor-nights are removed from the
  * demand and reported NO_BOOKING_ADULT — matching the legacy per-night rule.
  */
 function applyAdultCoverageCarveOut(
@@ -1214,7 +1119,7 @@ function applyAdultCoverageCarveOut(
   booking: BedAllocationBooking,
   guests: StayGuest[],
 ): StayGuest[] {
-  const adultNights = new Set<string>();
+  const adultNights = new Set<string>(booking.partyAdultNights);
   for (const guest of guests) {
     if (!isAdultGuest(guest)) continue;
     for (const night of guest.nights) adultNights.add(night);
@@ -1277,6 +1182,7 @@ function candidateRoomPriorityVector(
   state: PlannerState,
   booking: BedAllocationBooking,
   demand: BookingStayDemand,
+  linkedRooms: ReadonlyMap<string, ReadonlySet<string>>,
   room: SortedRoomWithBeds,
 ): number[] {
   const rows = state.occupantsByBooking.get(booking.id);
@@ -1292,6 +1198,7 @@ function candidateRoomPriorityVector(
             .filter((row) => row.stayDate === night)
             .map((row) => row.roomId),
         );
+        for (const roomId of linkedRooms.get(night) ?? []) roomIds.add(roomId);
         if ((demand.guestsByNight.get(night)?.length ?? 0) > 0) roomIds.add(room.id);
         distinctRoomTotal += roomIds.size;
       }
@@ -1384,10 +1291,12 @@ function orderedCandidateRooms(
   const base = roomsForBooking(state.activeRooms, booking);
   if (state.allocationPriorityOrder.length === 0) return base;
 
+  // Once for the whole sort: it reads every room and night.
+  const linkedRooms = linkedHalfRoomsByNight(state, booking.id, demand);
   return [...base].sort((a, b) =>
     compareNumberVectors(
-      candidateRoomPriorityVector(state, booking, demand, a),
-      candidateRoomPriorityVector(state, booking, demand, b),
+      candidateRoomPriorityVector(state, booking, demand, linkedRooms, a),
+      candidateRoomPriorityVector(state, booking, demand, linkedRooms, b),
     ),
   );
 }
@@ -2351,6 +2260,7 @@ function freeSpaceStrategyScore(
       isNew: true,
     })),
   ];
+  const linkedRooms = linkedHalfRoomsByNight(state, booking.id, demand);
   const score: number[] = [];
   const rowsByNight = new Map<string, typeof rows>();
   const rowsByGuest = new Map<string, typeof rows>();
@@ -2398,8 +2308,11 @@ function freeSpaceStrategyScore(
   for (const priority of state.allocationPriorityOrder) {
     if (priority === "BOOKING_COHESION") {
       let roomCount = 0;
-      for (const nightRows of rowsByNight.values()) {
-        roomCount += new Set(nightRows.map((row) => row.roomId)).size;
+      for (const [night, nightRows] of rowsByNight) {
+        roomCount += new Set([
+          ...nightRows.map((row) => row.roomId),
+          ...(linkedRooms.get(night) ?? []),
+        ]).size;
       }
       score.push(roomCount);
       continue;
@@ -2610,11 +2523,14 @@ function chooseFreeSpaceStrategy(
   }
 
   if (allowDisplacement) {
+    const freeCount = Math.max(...strategies.map((row) => row.placementCount));
     for (const room of rooms) {
       const trial = clonePlannerState(state);
-      if (tryWholeStayWithDisplacement(trial, booking, demand, [room])) {
-        addStrategy(trial, false);
-      }
+      if (!tryWholeStayWithDisplacement(trial, booking, demand, [room])) continue;
+      // Free beds that serve as many come before parting linked halves (ALP-1354).
+      const placedCount = trial.allocations.length - allocationStart;
+      if (freeCount >= placedCount && partsLinkedHalves(state, trial)) continue;
+      addStrategy(trial, false);
     }
   }
 
@@ -2955,7 +2871,7 @@ function planEvictionsForRoom(
     );
     if (!byBooking) continue;
     for (const [key, counts] of byBooking) {
-      if (key === booking.id) continue;
+      if (isSameParty(state, key, booking.id)) continue;
       const conflicts =
         (hasMinor && counts.adults > 0) || (hasAdult && counts.minors > 0);
       if (!conflicts) continue;
@@ -3057,7 +2973,8 @@ function planEvictionsForRoom(
         // one a single-entry lookup happened to return (#2656): on a shared
         // double the only wholly-displaceable occupant may be either of them.
         for (const occupant of occupantsOnBedNight(state, key)) {
-          if (occupant.bookingId !== booking.id) {
+          // Nobody is evicted for their own party (ALP-1354).
+          if (!isSameParty(state, occupant.bookingId, booking.id)) {
             candidateIds.add(occupant.bookingId);
           }
         }
@@ -3242,45 +3159,54 @@ function tryDisplaceForHeldGuestNight(
     }
   }
 
-  for (const room of orderedRooms) {
-    for (const bed of room.beds) {
-      const key = occupiedKey(bed.id, stayDate);
-      // An attribution-less hold (custodian #2286, whole-lodge #2317) shares
-      // this key with any real row on the same bed-night. Evicting that row
-      // would NOT free the bed, so the bed is not a displacement target — the
-      // guest-night stays unallocated instead (#2317 review).
-      if (state.permanentlyOccupied.has(key)) continue;
-      // Claim a bed-night only when ONE booking owns every occupant of it and
-      // that whole booking is displaceable (#2656). A shared DOUBLE split
-      // across two bookings is never a displacement target: evicting one of
-      // them frees no bed, and taking it anyway is exactly how a stranger ends
-      // up written in beside someone else's second occupant.
-      // An empty bed-night is not a displacement target; reading the first
-      // occupant is what says the bed-night has one at all (#2800).
-      const occupants = occupantsOnBedNight(state, key);
-      const occupant = occupants[0];
-      if (occupant === undefined) continue;
-      if (occupants.some((row) => row.bookingId !== occupant.bookingId)) {
-        continue;
-      }
-      if (occupant.bookingId === booking.id) continue;
-      if (!isBookingWhollyDisplaceable(state, occupant.bookingId)) continue;
-      // Evicting this occupant must clear the room-night's composition
-      // conflict for the incoming guest: any conflicting row from a booking
-      // OTHER than the one being evicted keeps the room off-limits.
-      const conflicting = otherRoomNightBookingsWith(
-        state,
-        room.id,
-        stayDate,
-        booking.id,
-        isMinor ? "adults" : "minors",
-      );
-      if (conflicting.some((id) => id !== occupant.bookingId)) continue;
+  // Other parties' provisional beds are searched first. Only when none of them can
+  // be taken may an adult take a bed from their own unpaid half, because the booking
+  // that holds its place comes first. A minor never may: the beds there can be their
+  // own parents' (ALP-1354).
+  for (const ownParty of isMinor ? [false] : [false, true]) {
+    for (const room of orderedRooms) {
+      for (const bed of room.beds) {
+        const key = occupiedKey(bed.id, stayDate);
+        // An attribution-less hold (custodian #2286, whole-lodge #2317) shares
+        // this key with any real row on the same bed-night. Evicting that row
+        // would NOT free the bed, so the bed is not a displacement target — the
+        // guest-night stays unallocated instead (#2317 review).
+        if (state.permanentlyOccupied.has(key)) continue;
+        // Claim a bed-night only when ONE booking owns every occupant of it and
+        // that whole booking is displaceable (#2656). A shared DOUBLE split
+        // across two bookings is never a displacement target: evicting one of
+        // them frees no bed, and taking it anyway is exactly how a stranger ends
+        // up written in beside someone else's second occupant.
+        // An empty bed-night is not a displacement target; reading the first
+        // occupant is what says the bed-night has one at all (#2800).
+        const occupants = occupantsOnBedNight(state, key);
+        const occupant = occupants[0];
+        if (occupant === undefined) continue;
+        if (occupants.some((row) => row.bookingId !== occupant.bookingId)) {
+          continue;
+        }
+        if (occupant.bookingId === booking.id) continue;
+        if (isSameParty(state, occupant.bookingId, booking.id) !== ownParty) {
+          continue;
+        }
+        if (!isBookingWhollyDisplaceable(state, occupant.bookingId)) continue;
+        // Evicting this occupant must clear the room-night's composition
+        // conflict for the incoming guest: any conflicting row from a booking
+        // OTHER than the one being evicted keeps the room off-limits.
+        const conflicting = otherRoomNightBookingsWith(
+          state,
+          room.id,
+          stayDate,
+          booking.id,
+          isMinor ? "adults" : "minors",
+        );
+        if (conflicting.some((id) => id !== occupant.bookingId)) continue;
 
-      const snapshot = evictBooking(state, occupant.bookingId);
-      placeGuestNight(state, booking, guest, room, bed, stayDate);
-      relocateOrUnallocateBooking(state, snapshot, booking.id);
-      return true;
+        const snapshot = evictBooking(state, occupant.bookingId);
+        placeGuestNight(state, booking, guest, room, bed, stayDate);
+        relocateOrUnallocateBooking(state, snapshot, booking.id);
+        return true;
+      }
     }
   }
 
@@ -3438,6 +3364,14 @@ export function buildFirstFitBedAllocationPlan({
       "allocationPriorityOrder",
     ),
     bookingById: new Map(bookings.map((booking) => [booking.id, booking])),
+    partyIdByBookingId: new Map([
+      ...occupiedBedNights.flatMap(({ bookingId, partyId }) =>
+        bookingId && partyId ? [[bookingId, partyId] as const] : [],
+      ),
+      ...bookings.flatMap(({ id, partyId }) =>
+        partyId ? [[id, partyId] as const] : [],
+      ),
+    ]),
   };
 
   // Age-tier fallback for occupant rows that do not carry their own tier:
