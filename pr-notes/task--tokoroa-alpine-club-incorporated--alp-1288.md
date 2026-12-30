@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-- None
+- The deadline job still cancels an approved, unpaid request when an officer has cut the lodge's capacity below what is booked. The plan's rule would have kept that request. The owner ratified the cancellation in #1317 (`INV-ADDPAY-007`), so that decision stands. Being overbooked by somebody else no longer cancels the request, as planned.
 
 ## Concurrency And Lock Impact
 
