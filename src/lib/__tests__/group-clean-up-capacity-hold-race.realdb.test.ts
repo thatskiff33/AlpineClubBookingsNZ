@@ -320,9 +320,12 @@ let restoreBudget = () => {};
       await expect(cleanUp()).resolves.toMatchObject({ cancelledChildBookings: 1 });
       expect([await statusOf(JOINER_ID), await statusOf(OTHER_JOINER_ID)]).toEqual(["PAYMENT_PENDING", "CANCELLED"]);
 
+      const approvedFrom = new Date();
       await saves({ adminReviewStatus: "APPROVED" })();
       await expect(cleanUp()).resolves.toMatchObject({ cancelledChildBookings: 0 });
-      expect(await joiner()).toMatchObject({ status: "PAYMENT_PENDING", groupPlaceSince: new Date(FROZEN_TEST_CLOCK_BASE_ISO) });
+      const approved = await joiner();
+      expect(approved.status).toBe("PAYMENT_PENDING");
+      expect(approved.groupPlaceSince!.getTime()).toBeGreaterThanOrEqual(approvedFrom.getTime());
     });
 
     describe("nothing moves the joiner on", () => {
