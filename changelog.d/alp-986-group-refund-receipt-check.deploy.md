@@ -28,6 +28,11 @@ release fills them in:
 - `GROUP_REFUND_WITHOUT_OBLIGATION` for a refund that was owed before this release
   was running.
 
+A refund that went out while the old and new versions were both running, during the
+deploy itself, can also be listed: the old version sent it without recording it in
+the journal. No money is wrong. Give it to a developer with the others below, who
+closes it with `pnpm run member-money:refund-reservations`.
+
 Give these to a developer:
 
 - any finding for a group paid since that release, other than the last one above;

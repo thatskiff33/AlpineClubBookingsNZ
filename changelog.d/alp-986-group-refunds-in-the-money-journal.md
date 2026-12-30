@@ -12,6 +12,9 @@
   refunded in full, is recorded too.
 
   Nothing changes in what members or organisers are refunded, in the emails they get,
-  or in what is sent to Stripe and Xero. The read-only money checks now also list
+  or in what is sent to Xero. Each refund request the app sends to Stripe is the same
+  as before. For a group card payment that arrived too late, the app now sends none in
+  three cases: Stripe already holds the app's refund of it, staff have already refunded
+  it by hand, or the group was paid with it in the meantime. The read-only money checks now also list
   group refunds that do not match the group's payment; groups paid for before the
   journal recorded their payment are listed as history, to be filled in later.

@@ -9,7 +9,7 @@ import { classifyHandBacks, heldHandBackOwedCents, memberMoneyEventKeys as keys,
 import { groupHandBackShareId, postHandBackObligation } from "@/lib/member-money/doors";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
 import { postHandBackCompletion, takesHandBackJournalLocksFirst } from "@/lib/manual-refund-task-hand-back-journal";
-import { GROUP_TEST_CONTEXT as context, GROUP_TEST_SETTLEMENT as SETTLEMENT, groupJournal, type GroupTestChild } from "./support/member-money-group-fixture";
+import { GROUP_TEST_CONTEXT as context, GROUP_TEST_LODGE, GROUP_TEST_SETTLEMENT as SETTLEMENT, groupJournal, type GroupTestChild } from "./support/member-money-group-fixture";
 
 // The step takes its transaction as an argument; its module only imports the client.
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
@@ -155,6 +155,45 @@ describe("M6b: the hand-back census reads a joiner's share as its own booking's"
     await g.owe("a", 4_500);
     for (const booking of g.db.tables.booking!) booking.parentBookingId = null;
     expect(await g.census("a")).toEqual({ findings: [], openCents: 4_500, owedCents: 4_500 });
+  });
+
+  /** Move a posted debt's event to the day the journal is said to have recorded it. */
+  const recordedOn = (g: Awaited<ReturnType<typeof bankGroup>>, taskId: string, day: string) => {
+    g.db.rows("memberMoneyEvent", { eventKey: keys.refundObligation("hand-back", taskId) })[0]!.recordedAt = new Date(`${day}T00:00:00.000Z`);
+  };
+  const raisedOn = (day: string) => ({ createdAt: new Date(`${day}T00:00:00.000Z`) });
+
+  it("MUTATION: an organiser's task whose shares do not add up is listed on the organiser's own booking, read from the stored task", async () => {
+    const g = await bankGroup({ a: { cents: 6_000 } });
+    g.db.seed("booking", { id: "organiser", lodgeId: GROUP_TEST_LODGE, memberId: "member-organiser" });
+    const row = seedTask(g, groupTask(5_000, [["a", 4_500]]));
+    expect((await g.census("organiser")).findings).toEqual([`GROUP_HAND_BACK_SHARES_DRIFT ${TASK}`]);
+    // CONTROL: the same task with shares that add up is not.
+    row.amountCents = 4_500;
+    expect((await g.census("organiser")).findings).toEqual([]);
+  });
+
+  it("MUTATION: a share raised after ordinary hand-backs began, but before the first share was ever posted, is history; one raised after is listed", async () => {
+    const g = await bankGroup({ a: { cents: 6_000 }, b: { cents: 4_000 } });
+    // An ordinary hand-back's debt (M4d), long before any group share's.
+    await g.owe("a", 100, "ordinary-task");
+    recordedOn(g, "ordinary-task", "2026-06-01");
+    seedTask(g, groupTask(7_500, [["a", 4_500], ["b", 3_000]]), raisedOn("2026-06-15"));
+    expect((await g.census("b")).findings).toEqual([]);
+    await g.owe("a", 4_500);
+    recordedOn(g, groupHandBackShareId(TASK, "a"), "2026-06-20");
+    expect((await g.census("b")).findings).toEqual([]);
+    seedTask(g, { ...groupTask(3_000, [["b", 3_000]]), id: "task-2", occurrenceKey: `${GROUP_KEY}:2` }, raisedOn("2026-06-25"));
+    expect((await g.census("b")).findings).toEqual([`HAND_BACK_WITHOUT_EVENT ${groupHandBackShareId("task-2", "b")}`]);
+  });
+
+  it("MUTATION: raced cash's debt starts the same history, so a share raised after it with no debt is listed", async () => {
+    const g = await bankGroup({ a: { cents: 6_000 }, b: { cents: 4_000 } });
+    seedTask(g, joinerTask("a", 1_500, "edit-refund-hand-back:organiser-extra-cut-extra"), raisedOn("2026-06-20"));
+    await g.owe("a", 1_500, TASK);
+    recordedOn(g, TASK, "2026-06-20");
+    seedTask(g, { ...groupTask(3_000, [["b", 3_000]]), id: "task-2" }, raisedOn("2026-06-25"));
+    expect((await g.census("b")).findings).toEqual([`HAND_BACK_WITHOUT_EVENT ${groupHandBackShareId("task-2", "b")}`]);
   });
 
   it("raced cash dismissed in place of being repaid is still owed", async () => {
