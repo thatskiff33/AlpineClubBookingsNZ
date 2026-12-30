@@ -25,7 +25,8 @@ import { claimCardRefundSlice, type CardRefundSliceReservation } from "./refund-
  * - **R06** `capture:<intent>`: the cash Stripe holds, owed to nobody yet, sourced on the intent itself.
  * - **R05** `capture-return` and the reservation: posted by the one reservation step (`reserveCardRefundSlice`), which
  *   finds this receipt by its intent, under Stripe's own key for the refund.
- * - **R12** `refund:<refund>` once Stripe answers, and **R13** when Stripe fails it later.
+ * - **R12** `refund:<refund>` once Stripe answers, or for a refund staff made by hand in Stripe, and **R13** when Stripe
+ *   fails it later.
  *
  * A booking with no R01, or no payment, posts nothing, and its refund is sent as before M6b.
  */
@@ -162,8 +163,9 @@ export async function reverseSupersededGroupRefund(tx: Db, context: BookingJourn
 /**
  * THE PAYMENT SETTLED ITS GROUP AFTER ALL. A delivery recorded it as owed back and stopped before Stripe refunded it,
  * and the group's own receipt is about to count the same money, so what that delivery posted comes off first: its open
- * reservation, its R05 and its R06. A refund that has answered it did go back, so nothing is taken off and the group
- * census names the payment (`GROUP_CAPTURE_SETTLED_AND_REFUNDED`). Inside the settle's transaction, holding `lock(1)`.
+ * reservation, its R05 and its R06. A refund that has answered it, in whole or in part, did go back, so nothing is taken
+ * off and the group census names what was refunded (`GROUP_CAPTURE_SETTLED_AND_REFUNDED`) and what is still counted
+ * twice (`GROUP_CAPTURE_COUNTED_TWICE`). Inside the settle's transaction, holding `lock(1)`.
  */
 export async function unwindSupersededGroupCapture(tx: Db, context: MemberMoneyPostingContext, input: { bookingId: string; paymentIntentId: string }): Promise<void> {
   const eventKey = memberMoneyEventKeys.capture(input.paymentIntentId);

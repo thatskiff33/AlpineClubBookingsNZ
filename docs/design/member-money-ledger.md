@@ -1623,7 +1623,11 @@ Nothing the app or staff did with that payment is lost to a crash:
 - A refund staff make by hand in Stripe pays the same debt, reserved and answered at
   once under a key naming that refund. One already there when the payment is delivered
   is recorded, and the app sends no refund of its own: the officers are told to give
-  back whatever is left.
+  back whatever is left. A refund it replaces that Stripe failed is taken back first,
+  and one Stripe failed while it was being recorded is taken back after. A joiner's own
+  refund from the same payment is never read as hand-made: the app stamps a reason on it.
+- If staff refunded part and the payment then settles its group, nothing is taken off:
+  the census names the refunded part and the rest, which is counted twice.
 - A refund Stripe fails before the app recorded making it is refused at the webhook
   while its reservation is open, so Stripe sends the failure again later.
 

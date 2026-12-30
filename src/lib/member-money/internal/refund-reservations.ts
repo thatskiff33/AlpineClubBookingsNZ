@@ -197,7 +197,7 @@ async function sliceCapture(tx: Db, input: CardRefundSliceReservation): Promise<
   return transaction?.paymentId === input.paymentId ? transaction.stripePaymentIntentId : null;
 }
 
-/** Steps 1-6, without step 0: the claim the journal makes for a dashboard refund's own answer (`applyDashboardAnswer`), which that record names. */
+/** Steps 1-6, without step 0: the claim the journal makes for a refund staff made in Stripe: a dashboard answer's (`applyDashboardAnswer`), which that record names, or a superseded group payment's (`postHandMadeSupersededGroupRefund`). */
 export async function claimCardRefundSlice(tx: Db, context: BookingJournalContext, input: CardRefundSliceReservation): Promise<CardRefundReservationOutcome> {
   if (isBookingJournalInactive(context)) return { outcome: "skipped", reason: "inactive" };
   const payment = await tx.payment.findUnique({ where: { id: input.paymentId }, select: { bookingId: true } });

@@ -1,5 +1,5 @@
 /**
- * #5185 (Ledger M4d): the five hand-back classes (`classifyHandBacks`) and comparison report v3
+ * #5185 (Ledger M4d): the six hand-back classes (`classifyHandBacks`) and comparison report v3
  * (`JOURNAL_REFUND_PAYABLE`), judged from the facts the census reads. Pure. The same over real door postings on
  * PostgreSQL is in `member-money-hand-backs.realdb.test.ts` and `booking-ledger-projection-census.realdb.test.ts`.
  */

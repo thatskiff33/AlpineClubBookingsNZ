@@ -20,6 +20,10 @@ import { formatCents } from "@/lib/utils";
 /** What the webhook's refund of a group payment that settled nothing says of itself in Stripe. */
 export const SUPERSEDED_REFUND_REASON = "group_settlement_superseded";
 
+/** The app's own refund of such a payment, which Stripe has not refused: money it already sent back. */
+export const isLiveSupersededGroupRefund = ({ status, metadata }: Pick<Stripe.Refund, "status" | "metadata">) =>
+  metadata?.reason === SUPERSEDED_REFUND_REASON && !isRefusedRefundStatus(status);
+
 /**
  * ALP-1126: a refund the apply found already made in Stripe, by what its mark
  * did. Silent when there was nothing to record: another delivery has told them.
@@ -43,9 +47,7 @@ export async function alertGroupSettlementFoundRefunded(
 export async function alertPaidGroupIfAlreadyRefunded(paymentIntent: Stripe.PaymentIntent, format: ClubFormat) {
   const organiserBookingId = await organiserBookingPaidByIntent(prisma, paymentIntent.id);
   if (!organiserBookingId) return;
-  const refunded = (await listRefundsForPaymentIntent(paymentIntent.id)).some(
-    ({ status, metadata }) => metadata?.reason === SUPERSEDED_REFUND_REASON && !isRefusedRefundStatus(status)
-  );
+  const refunded = (await listRefundsForPaymentIntent(paymentIntent.id)).some(isLiveSupersededGroupRefund);
   if (refunded) await alertPaidGroupSettlementRefundedOnce(paymentIntent, organiserBookingId, format);
 }
 

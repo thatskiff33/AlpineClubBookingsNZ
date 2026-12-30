@@ -6,10 +6,12 @@
  * Nothing here asks Stripe for a refund, and Stripe is never called inside a transaction. While the
  * journal is inactive, or the organiser's booking is not in it, every step does nothing and the refund is sent as before.
  */
+import type { Prisma } from "@prisma/client";
 import type Stripe from "stripe";
+import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { organiserBookingPaidByIntent } from "@/lib/group-settlement-children";
-import { SUPERSEDED_REFUND_REASON } from "@/lib/group-settlement-refund-alert";
+import { isLiveSupersededGroupRefund, SUPERSEDED_REFUND_REASON } from "@/lib/group-settlement-refund-alert";
 import logger from "@/lib/logger";
 import {
   isBookingJournalInactive,
@@ -22,6 +24,7 @@ import {
   reverseSupersededGroupRefund,
   supersededGroupCaptureOwedBack,
   unansweredSupersededGroupRefund,
+  type BookingJournalContext,
   type CardRefundSliceReservation,
 } from "@/lib/member-money/doors";
 import { isRecordedRefundStatus, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
@@ -32,23 +35,36 @@ import { receiptCaptureTime } from "@/lib/stripe-capture-date";
 import { stripeReferenceId } from "@/lib/stripe-references";
 
 type RefundAnswer = Pick<Stripe.Refund, "id" | "amount" | "status"> & Partial<Pick<Stripe.Refund, "created">>;
+type ActiveJournal = Extract<BookingJournalContext, { effectiveAt: Date }>;
 type RefundInStripe = RefundAnswer & Pick<Stripe.Refund, "metadata">;
 
 /** The key the webhook refunds a superseded payment under; a refusal moves it on (`keyAfterStripeRefusals`). */
 export const supersededGroupRefundKey = (paymentIntentId: string) => `group_settlement_superseded_refund_${paymentIntentId}`;
 
-/** A refund of ours of such a payment, which Stripe has not refused: money the app already sent back. */
-export const isLiveSupersededGroupRefund = ({ status, metadata }: Pick<Stripe.Refund, "status" | "metadata">) =>
-  metadata?.reason === SUPERSEDED_REFUND_REASON && !isRefusedRefundStatus(status);
-
-/** One made by staff in Stripe itself, and standing. */
-const isStandingHandMadeRefund = ({ status, metadata }: RefundInStripe) => metadata?.reason !== SUPERSEDED_REFUND_REASON && isRecordedRefundStatus(status ?? "pending");
+/** One made by staff in Stripe itself, and standing. A joiner's refund comes out of the same payment once it settles its group, and is the app's. */
+const isStandingHandMadeRefund = ({ status, metadata }: RefundInStripe) => cardRefundDoorOf(metadata) === "outside-app" && isRecordedRefundStatus(status ?? "pending");
 
 /** The debt a superseded payment leaves: all of it, owed back to the organiser. */
 const captureReturnDebt = (paymentIntentId: string) => ({ obligation: { scope: "capture-return" as const, id: paymentIntentId }, senderKeyPrefix: supersededGroupRefundKey(paymentIntentId) });
 
 const refundFact = (paymentIntentId: string, refund: RefundAnswer, heardAt: Date) => ({ stripeRefundId: refund.id, paymentIntentId, amountCents: refund.amount,
   status: refund.status ?? "pending", at: refund.created ? new Date(refund.created * 1000) : heardAt });
+
+/**
+ * The payment's refunds Stripe failed after making them, taken back: `refund.failed` may come late or never, and until
+ * then each still reads as paying the debt, so the refund that replaces it would be refused. One the journal never held changes nothing.
+ */
+async function takeBackFailedRefunds(tx: Prisma.TransactionClient, journal: ActiveJournal, paymentIntentId: string, inStripe: readonly RefundInStripe[]) {
+  for (const refund of inStripe.filter(({ status }) => isRefusedRefundStatus(status))) {
+    await reverseSupersededGroupRefund(tx, journal, { stripeRefundId: refund.id, paymentIntentId, failedAt: journal.effectiveAt });
+  }
+}
+
+/** A hand-made refund Stripe failed while it was being recorded told the app before there was anything to take back, so Stripe is read once more. */
+async function takeBackHandMadeFailedSince(journal: ActiveJournal, paymentIntentId: string) {
+  const inStripe = await listRefundsForPaymentIntent(paymentIntentId);
+  await prisma.$transaction((tx) => takeBackFailedRefunds(tx, journal, paymentIntentId, inStripe), PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
+}
 
 export type SupersededGroupRefundStep = "send" | "group-paid" | "refused";
 
@@ -70,8 +86,7 @@ async function organiserPayment(paymentIntent: Stripe.PaymentIntent) {
  * - `refused`: the journal holds no room for this refund, so it is already reserved or made, or staff have refunded the
  *   payment by hand, which is recorded here. Logged and audited here; the caller tells the officers and asks Stripe for nothing.
  *
- * `inStripe` is what Stripe already holds of the payment's refunds: one it failed after making it (`refund.failed` late
- * or never delivered) is reversed first, or the debt would still read as paid and this refund be refused.
+ * `inStripe` is what Stripe already holds of the payment's refunds.
  */
 export async function reserveSupersededGroupRefund(paymentIntent: Stripe.PaymentIntent, idempotencyKey: string,
   inStripe: readonly RefundInStripe[]): Promise<SupersededGroupRefundStep> {
@@ -79,7 +94,6 @@ export async function reserveSupersededGroupRefund(paymentIntent: Stripe.Payment
   if (isBookingJournalInactive(journal)) return "send";
   const held = await organiserPayment(paymentIntent);
   if (!held) return "send";
-  const failed = inStripe.filter((refund) => refund.metadata?.reason === SUPERSEDED_REFUND_REASON && isRefusedRefundStatus(refund.status));
   const { obligation, senderKeyPrefix } = captureReturnDebt(paymentIntent.id);
   const slice: CardRefundSliceReservation = {
     paymentId: held.paymentId,
@@ -97,7 +111,7 @@ export async function reserveSupersededGroupRefund(paymentIntent: Stripe.Payment
       if (await organiserBookingPaidByIntent(tx, paymentIntent.id)) return "group-paid";
       await postSupersededGroupCapture(tx, journal, { bookingId: held.bookingId, groupBookingId: held.groupBookingId, paymentIntentId: paymentIntent.id,
         amountCents: paymentIntent.amount, capturedAt: receiptCaptureTime(paymentIntent) });
-      for (const refund of failed) await reverseSupersededGroupRefund(tx, journal, { stripeRefundId: refund.id, paymentIntentId: paymentIntent.id, failedAt: journal.effectiveAt });
+      await takeBackFailedRefunds(tx, journal, paymentIntent.id, inStripe);
       let byHand: string | null = null;
       for (const refund of inStripe.filter(isStandingHandMadeRefund)) {
         const recorded = await postHandMadeSupersededGroupRefund(tx, journal, { bookingId: held.bookingId, paymentId: held.paymentId,
@@ -109,6 +123,7 @@ export async function reserveSupersededGroupRefund(paymentIntent: Stripe.Payment
       return "send";
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
     if (typeof step === "string") return step;
+    await takeBackHandMadeFailedSince(journal, paymentIntent.id);
     await reportCardRefundReservationRefused(slice, new MemberMoneyReservationRefused([`Stripe refund ${step.byHand}, made by hand, already gave back some or all of this payment`]));
     return "refused";
   } catch (error) {
@@ -149,17 +164,22 @@ export async function catchUpSupersededGroupRefund(paymentIntent: Stripe.Payment
 export async function recordHandMadeSupersededGroupRefunds(paymentIntentId: string, refunds: readonly RefundInStripe[]): Promise<void> {
   const journal = await resolveBookingMoneyPostingContext();
   if (isBookingJournalInactive(journal)) return;
+  let recorded = false;
   for (const refund of refunds.filter(isStandingHandMadeRefund)) {
     try {
-      await prisma.$transaction(async (tx) => {
+      const posted = await prisma.$transaction(async (tx) => {
         const held = await supersededGroupCaptureOwedBack(tx, paymentIntentId);
-        if (held) await postHandMadeSupersededGroupRefund(tx, journal, { ...held, ...captureReturnDebt(paymentIntentId), refund: refundFact(paymentIntentId, refund, journal.effectiveAt) });
+        if (!held) return false;
+        await takeBackFailedRefunds(tx, journal, paymentIntentId, refunds);
+        return postHandMadeSupersededGroupRefund(tx, journal, { ...held, ...captureReturnDebt(paymentIntentId), refund: refundFact(paymentIntentId, refund, journal.effectiveAt) });
       }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
+      recorded ||= posted;
     } catch (error) {
       if (!(error instanceof MemberMoneyReservationRefused)) throw error;
       logger.error({ err: error, paymentIntentId, stripeRefundId: refund.id }, "A hand-made refund of a group payment that settled nothing is more than the journal owes back; it is not recorded there (#4518)");
     }
   }
+  if (recorded) await takeBackHandMadeFailedSince(journal, paymentIntentId);
 }
 
 /**

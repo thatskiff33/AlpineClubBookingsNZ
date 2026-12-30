@@ -2515,10 +2515,12 @@ money that went back out of a group's one payment (Ledger M6b, #4518):
   refund stands there, the group is marked paid with money the club no longer holds,
   so collect it again or correct the group by hand.
 - `GROUP_CAPTURE_COUNTED_TWICE`: one card payment settled its group, and the journal
-  still holds it on the organiser's booking as owed back, with no refund recorded. It
-  can happen when the old version settles the group during M6b's switch. Look the
-  payment up in Stripe: if nothing was refunded, the group is rightly paid and only
-  the journal is wrong. Do not collect again; give it to a developer.
+  still holds the listed cents of it on the organiser's booking as owed back, with no
+  refund of them recorded. It can happen when the old version settles the group during
+  M6b's switch, or when staff refunded part of the payment by hand before it settled
+  the group (the class above then lists that part). Look the payment up in Stripe: if
+  the listed cents were not refunded, the group rightly has them and only the journal
+  is wrong. Do not collect them again; give it to a developer.
 
 Unapplied cash is
 expected after catch-up; it remains available without inferring collection, and
@@ -2619,7 +2621,7 @@ treasurer kept with no keep in the journal. Since Ledger M6b (#4518) a group
 organiser's hand-back is read as one hand-back per joiner, on the joiner's booking,
 excluding any from before the journal's first debt for a share or for raced cash,
 and `GROUP_HAND_BACK_SHARES_DRIFT` names one whose joiners' shares do not add up to
-its amount: paying it is recorded as before, but the journal cannot say whose money
+its amount, of any age while it is open: paying it is recorded as before, but the journal cannot say whose money
 went back. Dismissed cash that raced a later invoice's cancellation stays listed as
 `HAND_BACK_OBLIGATION_DRIFT`, because the club still owes it. Each is a journal that no longer
 says what the task says: a door that skipped the journal, a row changed outside

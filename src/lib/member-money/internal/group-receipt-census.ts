@@ -22,7 +22,7 @@ import { cardRefundObligationOfRecoveryKey } from "./refund-obligation-map";
  * - `GROUP_REFUND_WITHOUT_OBLIGATION`: a card refund owed out of a payment in the journal, whose door posted no R05.
  * - `GROUP_REFUND_BEFORE_RECEIPT`: refunds of a group whose payment is not in the journal. History: M9 (#4521) rebuilds it.
  * - `GROUP_CAPTURE_SETTLED_AND_REFUNDED`: the payment settled its group and was also refunded as settling nothing.
- * - `GROUP_CAPTURE_COUNTED_TWICE`: the payment settled its group and still stands as settling nothing, with no refund of it.
+ * - `GROUP_CAPTURE_COUNTED_TWICE`: the payment settled its group and still stands as settling nothing, for the cents no refund took back.
  */
 export type GroupSettlementCensusClass = "GROUP_RECEIPT_WITHOUT_EVENT" | "GROUP_RECEIPT_AMOUNT_DRIFT"
   | "GROUP_CHILD_COUNTED_TWICE" | "GROUP_SHARE_AMOUNT_DRIFT" | "GROUP_SHARE_UNBRIDGED" | "GROUP_SHARE_UNAPPLIED" | "GROUP_REFUND_EXCEEDS_SHARE"
@@ -113,7 +113,7 @@ async function checkRefunds(tx: Db, settlement: { id: string; amountCents: numbe
     && evidenceIntent(line.evidence, key) === settlement.stripePaymentIntentId).reduce((sum, line) => sum + line.amountCents, 0);
   const [taken, returned] = [cents("DEBIT", "stripePaymentIntentId"), cents("CREDIT", "paymentIntentId")];
   if (returned > 0) add("GROUP_CAPTURE_SETTLED_AND_REFUNDED", null, settlement.stripePaymentIntentId, returned);
-  else if (taken > 0) add("GROUP_CAPTURE_COUNTED_TWICE", null, settlement.stripePaymentIntentId, taken);
+  if (taken > returned) add("GROUP_CAPTURE_COUNTED_TWICE", null, settlement.stripePaymentIntentId, taken - returned);
   const owed = await tx.paymentRecoveryOperation.findMany({ where: { paymentIntentId: settlement.stripePaymentIntentId, ...ORGANISER_CHILD_REFUND_KEY_WHERE },
     select: { type: true, idempotencyKey: true, bookingId: true, paymentIntentId: true, amountCents: true }, orderBy: { idempotencyKey: "asc" } });
   for (const row of owed) {

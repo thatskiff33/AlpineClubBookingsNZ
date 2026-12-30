@@ -19,7 +19,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: new Proxy({}, { get: (_, name: string) 
   : (mocks.db.tx as unknown as Record<string, unknown>)[name] }) }));
 vi.mock("@/lib/stripe", () => ({ listRefundsForPaymentIntent: mocks.listRefunds }));
 vi.mock("@/lib/payment-transactions", () => ({ PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS: {}, reportCardRefundReservationRefused: mocks.reportRefused }));
-vi.mock("@/lib/member-money/doors", async (original) => ({ ...(await original<typeof import("@/lib/member-money/doors")>()),
+vi.mock("@/lib/member-money/doors", async (original) => ({ ...(await original() as typeof import("@/lib/member-money/doors")),
   resolveBookingMoneyPostingContext: async () => mocks.journal }));
 
 import { memberMoneyEventKeys as keys, postMemberMoneyEvent, readBookingReceiptCensus, readBookingRefundCensus } from "@/lib/member-money";
@@ -228,6 +228,46 @@ describe("M6b: staff refund the payment by hand in Stripe", () => {
     expect(g.problems()).toEqual([]);
   });
 
+  it("MUTATION: takes back the app's failed refund it replaces first, when Stripe's news of that failure is late", async () => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    await recordSupersededGroupRefund(INTENT, refund("re_1"), KEY);
+    await recordHandMadeSupersededGroupRefunds("pi_group", [refund("re_1", "failed"), byHand("re_hand")]);
+    expect([g.reversed(keys.refund("re_1")), g.reversed(keys.refund("re_hand"))]).toEqual([true, false]);
+    // The late news changes nothing.
+    expect(await recordRefusedSupersededGroupRefund(refund("re_1", "failed"))).toBe(true);
+    expect(g.family()).toMatchObject({ paid: 10_000, reserved: 0 });
+    expect(await g.named()).toEqual([]);
+  });
+
+  it("MUTATION: takes one back that Stripe failed while it was being recorded", async () => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    mocks.listRefunds.mockResolvedValue([byHand("re_hand", 10_000, "failed")]);
+    await recordHandMadeSupersededGroupRefunds("pi_group", [byHand("re_hand")]);
+    expect(g.reversed(keys.refund("re_hand"))).toBe(true);
+    expect(g.family()).toMatchObject({ paid: 0, reserved: 0 });
+    expect(await reserveSupersededGroupRefund(INTENT, KEY, [byHand("re_other")])).toBe("refused");
+    expect(g.family()).toMatchObject({ paid: 10_000 });
+  });
+
+  it("MUTATION: takes one back that Stripe failed while the payment's delivery was recording it", async () => {
+    const g = await unsettledGroup();
+    mocks.listRefunds.mockResolvedValue([byHand("re_hand", 10_000, "failed")]);
+    expect(await reserveSupersededGroupRefund(INTENT, KEY, [byHand("re_hand")])).toBe("refused");
+    expect(g.family()).toMatchObject({ paid: 0, reserved: 0 });
+  });
+
+  it.each(["organiser_cancellation", "organiser_child_appeal", "organiser_child_reduction"])("MUTATION: leaves a joiner's own refund (%s) to its recorder, though a stale debt of the payment is still live", async (reason) => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    await g.settleOnPreviousRelease();
+    const writes = g.db.writes.length;
+    await recordHandMadeSupersededGroupRefunds("pi_group", [{ ...byHand("re_joiner", 6_000), metadata: { reason } } as never]);
+    expect(g.db.writes.length).toBe(writes);
+    expect(g.event(keys.refund("re_joiner"))).toBeNull();
+  });
+
   it("posts nothing for a payment the journal does not say is owed back", async () => {
     const g = await unsettledGroup();
     await recordHandMadeSupersededGroupRefunds("pi_group", [byHand("re_hand")]);
@@ -274,6 +314,14 @@ describe("M6b: the payment settles its group after a delivery recorded it as owe
     await g.settleAfterAll();
     expect([g.reversed(CAPTURE), g.reversed(DEBT)]).toEqual([false, false]);
     expect(await g.named()).toEqual(["GROUP_CAPTURE_SETTLED_AND_REFUNDED"]);
+  });
+
+  it("MUTATION: names a payment refunded in part both for that part and for the rest, which is counted twice", async () => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    await recordHandMadeSupersededGroupRefunds("pi_group", [{ ...refund("re_hand"), amount: 3_000, metadata: {} } as never]);
+    await g.settleAfterAll();
+    expect(await g.findings()).toEqual([["GROUP_CAPTURE_SETTLED_AND_REFUNDED", null, "pi_group", 3_000], ["GROUP_CAPTURE_COUNTED_TWICE", null, "pi_group", 7_000]]);
   });
 
   it("records a refund Stripe made as the group settled as cash out and no debt's, and the group census names the payment", async () => {
