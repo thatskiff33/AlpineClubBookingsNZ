@@ -10,13 +10,10 @@ import {
   readXeroInvoiceOperationOutcome,
   type XeroInvoiceEmailFailureCause,
 } from "@/lib/xero-booking-invoice-outcome";
-import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { endedWithoutAnAnswer } from "@/lib/xero-operation-error-codes";
 import { getXeroOperationRetryMeta } from "@/lib/xero-operation-retry";
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
-import {
-  isStaleRunningXeroOperation,
-  XERO_ORPHANED_STALE_RUNNING_ERROR_CODE,
-} from "@/lib/xero-stale-operations";
+import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
 
 /**
  * WHAT THE CLUB'S ACCOUNTING SYSTEM IS MISSING FOR ONE BOOKING (#3001, MAD epic
@@ -398,9 +395,7 @@ export function classifyBookingInvoiceSyncFault(
       above, so it is reported as unknown rather than as "no invoice was raised".
       A create ended at the time limit is the same: Xero may have made it (ALP-1198).
     */
-    const abandoned =
-      operation.lastErrorCode === XERO_ORPHANED_STALE_RUNNING_ERROR_CODE ||
-      operation.lastErrorCode === XERO_WRITE_UNANSWERED_ERROR_CODE;
+    const abandoned = endedWithoutAnAnswer(operation.lastErrorCode);
 
     if (invoiceReachedXero) {
       // It failed AFTER Xero accepted the invoice. Calling that "no invoice was
