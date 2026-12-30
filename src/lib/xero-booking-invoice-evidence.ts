@@ -56,10 +56,11 @@ import { prisma } from "@/lib/prisma";
  *
  * ## WHAT IT CANNOT ANSWER
  *
- * A throw inside the payment stamp itself leaves no local record at all, and
- * neither does a worker killed between Xero accepting the invoice and that
- * write. There is nothing in this database to read, so `exists` is `false` and
- * the reading is honest rather than certain. The stale-RUNNING states are
+ * A throw inside the payment stamp itself leaves neither record, so `exists` is
+ * `false` and the reading is honest rather than certain. Since ALP-1294 the
+ * operation row then names the invoice (`nameMadeInvoiceOnRow`), which this
+ * module does not read; its Retry links that invoice and raises no other. A
+ * worker killed before even that write leaves nothing to read at all. The stale-RUNNING states are
  * reported as an explicitly UNKNOWN invoice state for exactly this reason
  * (`booking-invoice-sync-status.ts`), which is the case a worker death lands in.
  */

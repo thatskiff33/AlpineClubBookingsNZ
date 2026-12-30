@@ -11337,8 +11337,8 @@ every lock. The two are ordered on the **Payment row** alone (`INV-PAY-136`):
   reads the row: the same invoice is a second save (a stale-RUNNING reset
   retried, or two runs at once) and stores nothing, so the first save's figures
   stand and the create re-checks from them; a different invoice is overwritten
-  and measured, as before. Where an officer named the invoice (ALP-1198), the
-  save takes `lock(1)` first: see "The booking invoice an officer names".
+  and measured, as before. Every save takes `lock(1)` first (ALP-1198,
+  ALP-1294): see "The booking invoice an officer names".
 - **Why it holds.** Whichever writes the Payment row second waits for the
   other's commit and then sees it. A claim made first has committed every
   booking write with it, so the save's later read of the booking holds it; a
@@ -12380,13 +12380,21 @@ first is seen by the other. `nameInvoiceOnRow` refuses a booking paid another wa
 and `assertNoXeroInvoiceEvidence` refuses to mark a booking paid, or to reverse
 that, while an invoice is named and not linked. No new advisory key. Registered
 site `nameInvoiceOnRow#1`. The worker's save of that link
-(`persistPrimaryInvoiceLink`) takes `lock(1)` before the Payment row too, for a
-named invoice only. A cancel and the hold's expiry read "no invoice, so no
+(`persistPrimaryInvoiceLink`) takes `lock(1)` before the Payment row too, for
+every booking invoice since ALP-1294, as a create can still be running when its
+booking is cancelled. A cancel and the hold's expiry read "no invoice, so no
 clearing note" under that key, and could otherwise commit from that read after
 the link was saved, leaving a live invoice nobody was told of. Now the cancel
 commits first and the save records the booking as cancelled, which raises the
 treasurer's task, or it waits and clears the linked invoice. Registered site
-`persistPrimaryInvoiceLink#1`. The tasks that save owes finance (the booking was
+`savePrimaryInvoiceLink#1`. It costs an uncontended save about 0.3 ms (2.57 ms to
+2.86 ms at the median). A save that loses its wait has written nothing and is
+tried again, itself alone, up to three times. The invoice's id is written on its
+operation before that wait, in one guarded update that takes no advisory key
+(`nameMadeInvoiceOnRow`), so a run whose tries are all lost fails with its
+invoice named, and its Retry links that one. Proven by
+`cancelled-booking-invoice.realdb.test.ts` and
+`primary-invoice-edit-race.realdb.test.ts`. The tasks that save owes finance (the booking was
 cancelled, or the invoice holds money beyond the card payment) are written in the
 same transaction, so a task that fails takes the link back with it and Retry does
 both again. A change's extra invoice takes its mark and its link in the transaction

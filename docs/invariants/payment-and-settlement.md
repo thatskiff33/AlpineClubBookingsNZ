@@ -950,7 +950,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   policy snapshot, no cancellation credit, no LIVE booking-cancel refund recovery
   operation) and is never auto-applied: an operator executes it with
   `--apply --apply-action <key>` (#1491). Rows flattened by the old defect are
-  not backfilled.
+  not backfilled. Uninvoiced at cancel: `INV-PAY-191`.
 
 ## INV-PAY-106
 
@@ -992,7 +992,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 ## INV-PAY-110
 
 **Related: `INV-PAY-106`** (who decides), **`INV-PAY-104`**
-(the change's waiting invoice) **and `INV-PAY-179`**.
+(the change's waiting invoice), **`INV-PAY-179` and `INV-PAY-191`**.
 
 - **A kept late capture is recorded as a card receipt** (owner and
   orchestrator decisions 29 Sep 2026, [#3635](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/3635)):
@@ -5697,3 +5697,35 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - Pinned by `card-refund-answer-plan.test.ts`,
   `card-refund-part-repaid.realdb.test.ts`, `card-refund-part-repaid.test.ts`,
   `dead-card-refunds-panel.test.tsx`.
+
+## INV-PAY-191
+
+**Related: `INV-PAY-018`** (what a cancel owes), **`INV-PAY-106`** (its
+decision), **`INV-PAY-110`** (late captures) **and `INV-INT-058`** (one
+invoice).
+
+A booking cancelled before it had a Xero invoice (ALP-1294):
+
+- **The cancel settled no captured money: no invoice.** Nothing is owed, a
+  change fee included. The create closes CANCELLED, saying to look in Xero for
+  one an earlier try left. Asked before the contact is made and again before
+  the send, never of a row that already names its invoice.
+- **"Settled" is the cancel's recorded decision** (`INV-PAY-106`), not "was
+  money captured": a capture kept after the cancel has its own invoice. A group
+  organiser's cancel records none, so a joiner's captured payment counts.
+- **Otherwise it is raised, and never emailed.** Its card payment is the net
+  capture plus each refund a note of its own takes back out
+  (`cardMoneyForCancelledBooking`). 200 dollars paid and 150 refunded: invoice
+  200, payment 200, note 150, leaving 50. A refund no note will answer (held,
+  none needed, voided credit note, never received) and a late capture stay off.
+- **Its missing notes are queued once it is linked**, and again by a Retry that
+  finds it linked. One the enqueue refuses is the treasurer's task.
+- **A cancel during the create is seen at the link**: both take `lock(1)`. No
+  difference is billed. What is still due is the treasurer's task; where the
+  card payment and credit pay it all, there is none.
+- **Limits:**
+  - An invoice an officer named keeps the net card figure (ALP-1375).
+  - A card refunded in full before the cancel leaves its failed note to an
+    officer.
+- Pinned by `cancelled-booking-invoice.realdb.test.ts` and
+  `primary-invoice-edit-race.realdb.test.ts`.

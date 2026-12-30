@@ -285,6 +285,8 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 0, status: "PAID" }]);
       expect(h.noteCents()).toEqual(notes);
       expect(books()).toEqual({ bank: kept, income: kept });
+      // The link says the invoice received the whole capture, so a refund of it is one a note may answer.
+      expect((await invoiceRow()).requestPayload).toMatchObject({ primaryInvoiceBilledFee: { primaryInvoiceCashCents: 20_000, paymentIntentIdsRecordedAtLink: [INTENT], paymentIntentIdsRefundedAtBuild: [] } });
       expect(mail.asked).toEqual([]);
       expect(await tasks()).toEqual([]);
       await askingAgainAddsNothing();
@@ -466,6 +468,12 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect(await cardMoneyForCancelledBooking(payment, captures)).toEqual({ netCapturedCents: 20_000, capturesAtBuild: [{ paymentIntentId: INTENT, netCents: 20_000, refundedCents: 0 }] });
       await voidedNote();
       expect(await cardMoneyForCancelledBooking(payment, captures)).toEqual({ netCapturedCents: 5_000, capturesAtBuild: [{ paymentIntentId: INTENT, netCents: 5_000, refundedCents: 15_000 }] });
+      // The same once an officer has closed that refund with no note.
+      const answered = { status: "VOIDED", amountCents: 15_000, watermarkCents: 15_000, bankRefundVoid: { outcome: "none-needed", at: new Date().toISOString(), note: "Paid outside Xero" } };
+      await h.prisma.xeroObjectLink.updateMany({ where: { xeroObjectId: "race-1294-voided" }, data: { metadata: answered } });
+      const { readRefundCreditNoteGap } = await import("@/lib/xero-refund-credit-note-gap");
+      expect(await readRefundCreditNoteGap(payment)).toMatchObject({ noneNeededCents: 15_000, awaitingOfficerCents: 0 });
+      expect(await cardMoneyForCancelledBooking(payment, captures)).toMatchObject({ netCapturedCents: 5_000 });
       await retryInvoice();
       expect(h.paymentCents()).toEqual([5_000]);
       expect(h.noteCents()).toEqual([]);

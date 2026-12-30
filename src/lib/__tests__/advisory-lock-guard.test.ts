@@ -617,10 +617,10 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-002",
   },
   {
-    site: "persistPrimaryInvoiceLink#1",
+    site: "savePrimaryInvoiceLink#1",
     tier: "GLOBAL",
     reason:
-      "ALP-1198 (INV-INT-058): the save of a booking invoice's link, only where an officer named that invoice; an ordinary create takes no advisory key, as before. Its counterparts are the cancel of an unpaid booking (booking-cancel) and the Internet Banking hold's expiry, which read the payment's invoice under this key and decide from it whether a clearing note is owed. An officer's invoice can be old, so a cancel can hold a read of 'no invoice' while the link is saved: neither would then clear it nor tell the treasurer. Under the one key the cancel either commits first, and the save reads the booking CANCELLED and records it (bookingCancelledAtLink), or waits and finds the link. lock(1) FIRST, then the Payment row by the guarded link write, then the booking and the operation row. No provider call inside. No new advisory key.",
+      "ALP-1198 (INV-INT-058), ALP-1294 (INV-PAY-191): the save of a booking invoice's link, on every create. Its counterparts are the cancel of an unpaid booking (booking-cancel) and the Internet Banking hold's expiry, which read the payment's invoice under this key and decide from it whether a clearing note is owed. A create can still be running when its booking is cancelled, and an officer's invoice can be old, so a cancel can hold a read of 'no invoice' while the link is saved: neither would then clear it nor tell the treasurer. Under the one key the cancel either commits first, and the save reads the booking CANCELLED and records it (bookingCancelledAtLink), or waits and finds the link. lock(1) FIRST, then the Payment row by the guarded link write, then the booking and the operation row. No provider call inside. No new advisory key.",
     invariant: "INV-LOCK-001",
   },
   {

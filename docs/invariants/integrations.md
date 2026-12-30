@@ -1588,7 +1588,7 @@ Pinned by `bounce-mailbox-job.test.ts`, `bounce-mailbox-config.test.ts`,
 
 Every Xero accounting request ends at a time limit. A write ended so may have
 landed, and Xero forgets its key in 6 minutes. The app never raises it again
-itself: either answer ends with one document.
+itself.
 
 - **Unanswered is never a refusal.** The operation fails under
   `XERO_WRITE_UNANSWERED`. A read carries no code.
@@ -1597,23 +1597,24 @@ itself: either answer ends with one document.
   a group's replacement invoice wait PENDING. The self-heal, Retry all and
   booking repair never repeat it, nor a PARTIAL row whose later payment or
   allocation went unanswered. A later run or officer settles it.
-- **Told once.** Each money document alerts officers (`INV-INT-042`).
+- **Officers are told once** per money document (`INV-INT-042`).
 - **There: Resolve asks which.** A booking's invoice is named by number; its
-  Retry links it, sending none. An extra invoice takes its number or
+  Retry links it. An extra invoice takes its number or
   "billed another way"; a member credit's note, `INV-INT-028`. Refused: a number
   whose reference names another booking or membership fee; a group's invoice
   (void, then Retry); entrance fees, subscriptions and age-group credits (Retry
   looks first).
-- **Finance's task commits with the named invoice's link:** booking
-  cancelled, or invoice holding money its card payment cannot explain.
+- **The app names an invoice it made** on its row at once; a Retry links that
+  one. Unwritten, the row ends unanswered.
+- **Finance's task commits with the link:** booking cancelled
+  (`INV-PAY-191`), or unexplained money on it.
 - **An allocation sent again looks first,** and records one there.
 - **Card payments.** The credit-release sweep sends none again and alerts daily.
   A booking invoice's Retry looks first, by reference.
 - **Not held:** updates, voids and removals; creates that look in Xero first
-  (subscriptions, age-group credits, Stripe postings, receipts); extra
-  invoices (`INV-PAY-183`).
+  (`LOOKS_IN_XERO_FIRST`); extra invoices (`INV-PAY-183`).
 - **Limits.** A dropped connection, a 5xx or a dead worker is not marked, but
-  a Retry stopped after a dead repair is. One that failed on its contact is held.
+  a Retry stopped after a dead repair is. A failed contact is held.
 
 Pinned by `xero-request-time-limit.test.ts`, `xero-unanswered-write.test.ts`,
 `xero-unanswered-exit.test.ts`, `xero-unanswered-write-alert.test.ts`,

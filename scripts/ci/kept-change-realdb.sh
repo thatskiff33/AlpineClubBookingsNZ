@@ -41,6 +41,8 @@ files=(
   src/lib/__tests__/additional-capture-receipt-legs.realdb.test.ts
   src/lib/__tests__/primary-invoice-edit-race.realdb.test.ts
   src/lib/__tests__/xero-card-payment-recovery.realdb.test.ts
+  # ALP-1294: a booking cancelled before it had its invoice, what is then raised, and a link save that loses its lock.
+  src/lib/__tests__/cancelled-booking-invoice.realdb.test.ts
   src/lib/__tests__/unpaid-edit-change-fee-owed.realdb.test.ts
   # #5288: an unlinked Internet Banking booking's edit increase is asked for.
   src/lib/__tests__/ib-unlinked-fee-ask.realdb.test.ts
