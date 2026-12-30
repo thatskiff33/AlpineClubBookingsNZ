@@ -1605,7 +1605,7 @@ itself.
   (void, then Retry); entrance fees, subscriptions and age-group credits (Retry
   looks first).
 - **The app names an invoice it made** on its row at once; a Retry links that
-  one. Unwritten, the row ends unanswered.
+  one. Unwritten, it ends unanswered.
 - **Finance's task commits with the link:** booking cancelled
   (`INV-PAY-191`), or unexplained money on it.
 - **An allocation sent again looks first,** and records one there.

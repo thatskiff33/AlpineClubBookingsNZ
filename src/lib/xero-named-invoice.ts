@@ -10,12 +10,8 @@
  * what the booking is worth now. This module holds only what a found invoice
  * needs besides.
  *
- * ALP-1294: THE APP NAMES THE INVOICES IT MAKES THE SAME WAY, as soon as Xero
- * answers ({@link nameMadeInvoiceOnRow}). The link's save waits for `lock(1)`,
- * so it can fail after the invoice is there; by the time of a Retry Xero may
- * have forgotten the request, and a second send would make a second invoice.
- * A row that names its invoice reads it instead. The link's save clears the
- * app's own mark: from then on the payment says which invoice is the booking's.
+ * ALP-1294: the app names the invoices it makes itself the same way, and a run
+ * that finds one so named reads it here too (`xero-booking-invoice-mark.ts`).
  */
 import { BookingStatus, type Prisma } from "@prisma/client";
 import type { Invoice, LineItem, XeroClient } from "xero-node";
@@ -27,10 +23,11 @@ import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { prisma } from "@/lib/prisma";
 import { callXeroApi } from "@/lib/xero-api-client";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
+import { invoiceNamedBy, requestWithoutInvoiceMark, type InvoiceNamedBy } from "@/lib/xero-booking-invoice-mark";
 import { cancelledInvoiceStatus } from "@/lib/xero-cancelled-invoice-status";
 import { readXeroInvoice } from "@/lib/xero-invoice-balance";
-import { asRecord, storedInvoiceRequestLines } from "@/lib/xero-json";
-import { buildXeroInvoiceUrl, stripXeroOrgShortCode } from "@/lib/xero-links";
+import { storedInvoiceRequestLines } from "@/lib/xero-json";
+import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
 import { existingPrimaryInvoiceStripePayment } from "@/lib/xero-primary-invoice-fee-gap";
 import { markedEditsAtBuild, PAYMENTS_BEFORE_LINK_KEY, type PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
@@ -38,75 +35,6 @@ import { readPrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-gap-anch
 import { raisePrimaryInvoiceReviewTask, type CardPaymentWrite, type ReviewTaskTransaction } from "@/lib/xero-primary-invoice-review-task";
 import { sanitizeForJson, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { VOIDED_INVOICE_RETRY_STEP } from "@/lib/xero-unanswered-exit";
-import { BookingInvoiceNotRecordedError } from "@/lib/xero-unrecorded-booking-invoice";
-
-/** Who wrote an invoice's id on its row: an officer who found it, or the app as Xero answered. */
-export type InvoiceNamedBy = "officer" | "app";
-
-/** On the row's stored request once its invoice is named. The row's own object fields say which. */
-const NAMED_BY_KEYS = { officer: "invoiceNamedByOfficer", app: "invoiceNamedByApp" } as const satisfies Record<InvoiceNamedBy, string>;
-
-/** What a row that names its invoice holds: written by an officer's Resolve, and by the app itself. */
-export function rowNamingInvoice(requestPayload: unknown, invoice: { invoiceId: string; invoiceNumber: string | null }, by: InvoiceNamedBy) {
-  return {
-    xeroObjectType: "INVOICE",
-    xeroObjectId: invoice.invoiceId,
-    xeroObjectNumber: invoice.invoiceNumber,
-    xeroObjectUrl: stripXeroOrgShortCode(buildXeroInvoiceUrl(invoice.invoiceId)),
-    requestPayload: sanitizeForJson({ ...(asRecord(requestPayload) ?? {}), [NAMED_BY_KEYS[by]]: true }),
-  };
-}
-
-/** A stored request without the marks, of these writers, that its row names an invoice. */
-export function requestWithoutInvoiceMark(requestPayload: unknown, by: readonly InvoiceNamedBy[]): Record<string, unknown> {
-  const request = { ...asRecord(requestPayload) };
-  for (const who of by) delete request[NAMED_BY_KEYS[who]];
-  return request;
-}
-
-/** Who named this row's invoice, where no run has finished it yet; else null. */
-function invoiceNamedBy(row: { status: string; xeroObjectId: string | null; requestPayload: unknown }): InvoiceNamedBy | null {
-  if (row.xeroObjectId === null || row.status === "SUCCEEDED" || row.status === "CANCELLED") return null;
-  const request = asRecord(row.requestPayload);
-  if (request?.[NAMED_BY_KEYS.officer] === true) return "officer";
-  return request?.[NAMED_BY_KEYS.app] === true ? "app" : null;
-}
-
-/** Whether this row names its invoice, which a run has still to finish. */
-export function namesItsInvoice(row: { status: string; xeroObjectId: string | null; requestPayload: unknown }): row is typeof row & { xeroObjectId: string } {
-  return invoiceNamedBy(row) !== null;
-}
-
-/** How often the write of a made invoice's id is tried before its run stops. */
-const NAME_INVOICE_ATTEMPTS = 3;
-
-/**
- * ALP-1294: writes the invoice Xero has just made on its row, before anything
- * else happens to it. One guarded update and no advisory key, so it waits for no
- * cancel (`INV-LOCK-001`). It lands whoever holds the row now, a later run too:
- * the invoice is there, and that is what the row must say. It never replaces
- * another invoice or a finished outcome. Where it cannot be written the run stops,
- * and its row waits for an officer ({@link BookingInvoiceNotRecordedError}).
- */
-export async function nameMadeInvoiceOnRow(operationId: string, invoice: Pick<Invoice, "invoiceNumber"> & { invoiceID: string }): Promise<void> {
-  const made = { invoiceId: invoice.invoiceID, invoiceNumber: invoice.invoiceNumber ?? null };
-  let cause: unknown;
-  for (let attempt = 1; attempt <= NAME_INVOICE_ATTEMPTS; attempt += 1) {
-    try {
-      const row = await prisma.xeroSyncOperation.findUnique({ where: { id: operationId }, select: { requestPayload: true, updatedAt: true } });
-      if (!row) break;
-      const named = await prisma.xeroSyncOperation.updateMany({
-        where: { id: operationId, updatedAt: row.updatedAt, status: { notIn: ["SUCCEEDED", "CANCELLED"] }, manuallyResolvedAt: null, OR: [{ xeroObjectId: null }, { xeroObjectId: made.invoiceId }] },
-        data: rowNamingInvoice(row.requestPayload, made, "app"),
-      });
-      if (named.count === 1) return;
-    } catch (error) {
-      cause = error;
-    }
-  }
-  logger.error({ err: cause, operationId, ...made }, "Xero made a booking's invoice, but its id could not be written on the operation, so the run stops before its payment and email (ALP-1294)");
-  throw new BookingInvoiceNotRecordedError(made.invoiceId, made.invoiceNumber, cause === undefined ? undefined : { cause });
-}
 
 export interface NamedBookingInvoice {
   namedBy: InvoiceNamedBy;

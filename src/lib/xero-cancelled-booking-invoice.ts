@@ -61,11 +61,10 @@ export async function cancelledBookingOwesNoInvoice(booking: CancellableBooking)
 }
 
 /** Closes the create, saying why it raised nothing. Loud, as every other create that is abandoned is (#1765). */
-export async function closeInvoiceOfCancelledBooking(bookingId: string, claim: XeroOperationClaim | null | undefined): Promise<null> {
+export async function closeInvoiceOfCancelledBooking(bookingId: string, claim: XeroOperationClaim | null | undefined): Promise<void> {
   const reason = cancelledBookingNoInvoiceReason(bookingId);
   logger.warn({ bookingId, syncOperationId: claim?.id ?? null }, reason);
   if (claim) await completeXeroSyncOperation(claim, { status: "CANCELLED", responsePayload: { skipped: true, refusal: CANCELLED_BOOKING_NO_INVOICE_REFUSAL, reason } });
-  return null;
 }
 
 type AccountCreditNote = { cents: number; state: "none" | "missing" | "standing" | "withdrawn"; memberCreditId?: string };

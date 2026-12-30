@@ -35,9 +35,9 @@ import type { Invoice, LineItem, Payment as XeroPayment } from "xero-node";
 
 import { bookingWorthCents, hasCapturedPayment, recordedChangeFeeCents } from "@/lib/booking-payment-state";
 import { getClubFormat } from "@/lib/club-format-settings";
-import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import { isTransactionContention } from "@/lib/prisma-errors";
-import { requestWithoutInvoiceMark, type SavedWithInvoiceLink } from "@/lib/xero-named-invoice";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET, retryOnContention } from "@/lib/db-transaction";
+import { clearAppInvoiceMark, requestWithoutInvoiceMark } from "@/lib/xero-booking-invoice-mark";
+import type { SavedWithInvoiceLink } from "@/lib/xero-named-invoice";
 import { closeShortfallTasksForInvoice, MEASURED_ON_WORTH_NOW, NO_CHANGE_CARRIES_SHORTFALL, raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
 import {
   primaryInvoiceGapAnchors,
@@ -202,9 +202,6 @@ export function unrecordedPrimaryInvoiceCash(input: {
   return { netCapturedCents, invoicePaymentCents: primaryInvoiceCashCents, gapInvoiceCashCents, unrecordedCashCents };
 }
 
-/** How often the link's save is tried where it loses its wait for a lock. */
-const LINK_SAVE_ATTEMPTS = 3;
-
 interface PrimaryInvoiceLinkInput {
   operationId: string;
   paymentId: string;
@@ -237,12 +234,10 @@ interface PrimaryInvoiceLinkInput {
  *
  * The link's write takes the payment's row lock first. An edit that read no
  * invoice link claims that row too (`claimPrimaryInvoiceStillUnlinked`), so it
- * either committed before the write - and the worth read after it holds the
- * edit - or it claims after, finds the link and is refused. The worth is read
- * in a statement after the write, so it sees every edit that committed first.
+ * either committed first - and the worth, read after the write, holds the edit -
+ * or it claims after, finds the link and is refused.
  *
- * ONCE PER INVOICE (#3980 review C3). The write is guarded on the link being
- * unset. A second save of the SAME invoice - a run reset from stale RUNNING and
+ * ONCE PER INVOICE (#3980 review C3): guarded on the link being unset. A second save of the SAME invoice - a run reset from stale RUNNING and
  * retried, or two runs at once - finds it set under the row lock and returns
  * null without measuring again: the figures the first save stored stand, and
  * the caller re-checks from them (`recheckPrimaryInvoiceWorthGap`). Measuring
@@ -251,22 +246,13 @@ interface PrimaryInvoiceLinkInput {
  * overwritten and measured, as it always was.
  *
  * `lock(1)` FIRST, ON EVERY SAVE (ALP-1294, `INV-LOCK-001`, `INV-LOCK-002`). A
- * cancel reads whether the booking has an invoice under that key, and clears the
- * one it finds. So whichever of the two commits second sees the other: the
- * cancel finds the link, or this save finds the booking cancelled and says so
- * (`bookingCancelledAtLink`). A save that lost its wait wrote nothing and is
- * tried again, itself alone; one that loses them all fails the run, whose row
- * names the invoice (`nameMadeInvoiceOnRow`), so its Retry sends no second.
+ * cancel reads under that key whether there is an invoice to clear, so whichever
+ * commits second sees the other: the cancel finds the link, or this save records
+ * `bookingCancelledAtLink`. A lost wait wrote nothing and is tried again; after
+ * the last, a Retry finds the invoice on the row (`xero-booking-invoice-mark.ts`).
  */
 export async function persistPrimaryInvoiceLink(input: PrimaryInvoiceLinkInput): Promise<PrimaryInvoiceFeeAtLink | null> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return await savePrimaryInvoiceLink(input);
-    } catch (error) {
-      if (attempt >= LINK_SAVE_ATTEMPTS || !isTransactionContention(error)) throw error;
-      logger.warn({ err: error, attempt, operationId: input.operationId, xeroInvoiceId: input.billed.xeroInvoiceId }, "The save of a booking invoice's link lost its wait for a lock and is tried again (ALP-1294)");
-    }
-  }
+  return retryOnContention(() => savePrimaryInvoiceLink(input), (error, attempt) => logger.warn({ err: error, attempt, operationId: input.operationId, xeroInvoiceId: input.billed.xeroInvoiceId }, "The save of a booking invoice's link lost its wait for a lock and is tried again (ALP-1294)"));
 }
 
 function savePrimaryInvoiceLink(input: PrimaryInvoiceLinkInput): Promise<PrimaryInvoiceFeeAtLink | null> {
@@ -332,13 +318,6 @@ function savePrimaryInvoiceLink(input: PrimaryInvoiceLinkInput): Promise<Primary
     await input.savedWithLink?.raiseTasks(tx, atLink);
     return atLink;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
-}
-
-/** The payment now names the invoice, so the row the app wrote it on no longer has to: a later run takes the exit for a linked one. */
-async function clearAppInvoiceMark(tx: Prisma.TransactionClient, operationId: string | undefined): Promise<void> {
-  if (!operationId) return;
-  const row = await tx.xeroSyncOperation.findUnique({ where: { id: operationId }, select: { requestPayload: true } });
-  await tx.xeroSyncOperation.update({ where: { id: operationId }, data: { requestPayload: sanitizeForJson(requestWithoutInvoiceMark(row?.requestPayload, ["app"])) } });
 }
 
 /**

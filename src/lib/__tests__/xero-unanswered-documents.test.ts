@@ -37,9 +37,10 @@ import type { Prisma } from "@prisma/client";
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import {
-  finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, nameMadeInvoiceOnRow, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines, rowNamingInvoice,
-  savedWithInvoiceLink, type CashOnLinkedInvoice, type InvoiceNamedBy, type NamedBookingInvoice,
+  finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines,
+  savedWithInvoiceLink, type CashOnLinkedInvoice, type NamedBookingInvoice,
 } from "@/lib/xero-named-invoice";
+import { nameMadeInvoiceOnRow, rowNamingInvoice, type InvoiceNamedBy } from "@/lib/xero-booking-invoice-mark";
 import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 import { MARKED_EDITS_AT_BUILD_KEY, PRIMARY_INVOICE_FEE_AT_LINK_KEY } from "@/lib/xero-primary-invoice-fee-at-link";
 import { checkRefundNoteAgainstPayment, type CheckableRefundNote } from "@/lib/xero-refund-note-check";

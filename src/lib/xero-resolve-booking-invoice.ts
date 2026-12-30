@@ -33,7 +33,7 @@ import { isXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-k
 import { handMadeInvoiceUsedElsewhere, verifyHandMadeInvoice, type VerifiedHandMadeInvoice } from "@/lib/xero-hand-made-invoice";
 import { asRecord, storedInvoiceRequestLines } from "@/lib/xero-json";
 import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
-import { namesItsInvoice, rowNamingInvoice } from "@/lib/xero-named-invoice";
+import { namesItsInvoice, rowNamingInvoice } from "@/lib/xero-booking-invoice-mark";
 import { enqueueXeroSyncOperationRetry, processQueuedXeroOperationRetries } from "@/lib/xero-operation-queue";
 import { findRetryRunningOrSince, resolvePrecheckRefusal } from "@/lib/xero-operation-resolve-guards";
 import { auditResolveAnswer, refusalOfResolveError, refusedAnswer, type ResolveAnswer, type ResolveAnswerInput, type ResolveAudit } from "@/lib/xero-resolve-answer";

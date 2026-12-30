@@ -7,7 +7,6 @@
  * non-zero amount.
  */
 
-import { bookingHasExternalSettlement, externalSettlementSkipReason } from "@/lib/booking-external-settlement";
 import {
   Invoice,
   Invoices,
@@ -17,8 +16,6 @@ import { BookingStatus, PaymentSource, PaymentTransactionKind } from "@prisma/cl
 import { prisma } from "./prisma";
 import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
-import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
-import { ORGANISER_COMBINED_INVOICE_PLACE_MESSAGE, ORGANISER_COMBINED_INVOICE_PLACE_REFUSAL } from "@/lib/organiser-billing";
 import { getStayNights } from "./pricing";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import {
@@ -75,7 +72,9 @@ import { handBackWaitingInvoiceRun, readWaitingInvoiceOutcome } from "@/lib/xero
 import { cardPaymentAtLink, leaveCardPaymentForRepair, readCardPaymentErrorAtLink } from "@/lib/xero-unfinished-card-invoice";
 import { primaryInvoicePaymentLinks, replayedPrimaryInvoicePaymentLinks } from "@/lib/xero-primary-invoice-payment-link";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
-import { finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, nameMadeInvoiceOnRow, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines, savedWithInvoiceLink } from "@/lib/xero-named-invoice";
+import { finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines, savedWithInvoiceLink } from "@/lib/xero-named-invoice";
+import { closeInvoiceNotOwed } from "@/lib/xero-booking-invoice-fences";
+import { nameMadeInvoiceOnRow } from "@/lib/xero-booking-invoice-mark";
 import { cancelledBookingOwesNoInvoice, cardMoneyForCancelledBooking, closeInvoiceOfCancelledBooking, queueNotesOfCancelledBooking } from "@/lib/xero-cancelled-booking-invoice";
 import { storedXeroInvoiceSendOutcome, type XeroInvoiceEmailFailureCause } from "@/lib/xero-booking-invoice-outcome";
 import {
@@ -320,61 +319,8 @@ export async function createXeroInvoiceForBooking(
     return booking.payment.xeroInvoiceId;
   }
 
-  // B5 (#2262) HIGH #2, level 3 — the residual-race backstop.
-  //
-  // The choke point (enqueueXeroBookingInvoiceOperation) refuses to queue a
-  // mint for a manually settled booking, and mark-paid refuses under lock(1)
-  // while a CREATE-INVOICE operation is PENDING/RUNNING. Neither closes the
-  // hairline window where an operation is enqueued microseconds BEFORE the
-  // settle commits: that operation is still PENDING and the cron will run it
-  // minutes later. This re-check, at execution time against a fresh read, is
-  // what makes "a manual mark-paid can never race a mint" literally true.
-  //
-  // Abandon LOUDLY (#1765 loud-skip pattern): no invoice is created, no email
-  // is sent, the ids are logged at warn, and the sync operation is closed with
-  // a NON-SUCCEEDED terminal status carrying a populated reason, so it is
-  // visible to an operator and never silently replayed.
-  if (bookingHasExternalSettlement(booking)) {
-    const skipReason = externalSettlementSkipReason(booking.payment);
-    logger.warn(
-      {
-        bookingId,
-        paymentId: booking.payment.id,
-        manuallyMarkedPaidAt: booking.payment.manuallyMarkedPaidAt,
-        syncOperationId: options?.syncOperation?.id ?? null,
-      },
-      skipReason
-    );
-    if (options?.syncOperation) {
-      await completeXeroSyncOperation(options.syncOperation, {
-        status: "CANCELLED",
-        responsePayload: { skipped: true, reason: skipReason },
-      });
-    }
-    return null;
-  }
-
-  // #4299 B1 (`INV-PAY-148`), the handler half of the enqueue choke point's
-  // fence: a row that reaches here for a place the group organiser paid by
-  // internet banking (an earlier row, a retry, a future enqueuer) closes
-  // without raising - and emailing the joiner - an invoice for the whole
-  // place, which the organiser's combined invoice already bills. Loud, as above.
-  if (paidByOrganiserInternetBanking(booking)) {
-    logger.warn({ bookingId, paymentId: booking.payment.id, syncOperationId: options?.syncOperation?.id ?? null }, ORGANISER_COMBINED_INVOICE_PLACE_MESSAGE);
-    if (options?.syncOperation) {
-      await completeXeroSyncOperation(options.syncOperation, {
-        status: "CANCELLED",
-        responsePayload: { skipped: true, refusal: ORGANISER_COMBINED_INVOICE_PLACE_REFUSAL, reason: ORGANISER_COMBINED_INVOICE_PLACE_MESSAGE },
-      });
-    }
-    return null;
-  }
-
-  // ALP-1294: nothing is owed on a booking cancelled before it was invoiced, unless its cancel settled money already
-  // taken. An invoice already named is there, so it is linked all the same, and the treasurer is told of it.
-  if (booking.status === BookingStatus.CANCELLED && !(await readNamedBookingInvoice(bookingId)) && (await cancelledBookingOwesNoInvoice(booking))) {
-    return closeInvoiceOfCancelledBooking(bookingId, options?.syncOperation);
-  }
+  // The fences: a booking that owes no invoice of its own. Each closes the operation, says why and raises nothing.
+  if (await closeInvoiceNotOwed(booking, booking.payment, options?.syncOperation)) return null;
 
   /*
     #2929 — THE CREATION-TIME DELIVERY INSTRUCTION, read from the operation that
@@ -625,7 +571,8 @@ export async function createXeroInvoiceForBooking(
   }
   // ALP-1294: and a cancel can have committed in those seconds too. One that commits after this is caught at the link.
   if (freshProvenance?.booking && !named && (await cancelledBookingOwesNoInvoice({ ...freshProvenance.booking, payment: freshProvenance }))) {
-    return closeInvoiceOfCancelledBooking(bookingId, operationClaim);
+    await closeInvoiceOfCancelledBooking(bookingId, operationClaim);
+    return null;
   }
 
   // #4525 review: outside the try, so a run that fails after Xero took the

@@ -58,7 +58,7 @@ vi.mock("@/lib/xero-sync", async (importOriginal) => ({ ...((await importOrigina
 vi.mock("@/lib/xero-inbound/invoice", () => ({ reconcileXeroInvoice: m.reconcile }));
 
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
-import { namesItsInvoice, rowNamingInvoice } from "@/lib/xero-named-invoice";
+import { namesItsInvoice, rowNamingInvoice } from "@/lib/xero-booking-invoice-mark";
 import { answerInvoiceResolve, resolveInvoicePrompt } from "@/lib/xero-resolve-invoice";
 import {
   RESOLVE_BOOKING_INVOICE_NOT_OWED_MESSAGE, RESOLVE_BOOKING_INVOICE_NUMBER_REQUIRED_MESSAGE, RESOLVE_EXTRA_INVOICE_ANSWER_REQUIRED_MESSAGE,
