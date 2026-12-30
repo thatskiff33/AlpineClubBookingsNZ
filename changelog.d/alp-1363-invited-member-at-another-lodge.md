@@ -1,0 +1,22 @@
+- **An invited member who has not agreed no longer counts as the adult when a
+  waitlist offer moves the party to another lodge (ALP-1363).** When a member
+  accepted an offer at another lodge, the new booking forgot that an invited
+  member had not answered, or had said no. A child could be booked with an adult
+  who never agreed, nobody asked that adult again, and no officer looked.
+
+  The new booking now keeps the truth. A member who has not answered is still
+  waiting, with the same deadline, and is emailed about the new lodge. One who
+  said no still counts as a no. One who had agreed is asked again, because they
+  agreed to a different lodge. Until an adult has agreed, a booking with a child
+  waits for an officer, including one with nothing to pay. Clubs that only tell
+  members they were added see no change, except that the member is told about the
+  new lodge.
+
+  Before accepting, the member now reads in the offer email and on the offer card
+  that the members they invited will be asked again, and that the club may need to
+  approve the booking. If the club needs a paid-up adult on the booking and only
+  an invited member could be that adult, the other lodge is no longer offered,
+  because accepting would have been refused.
+
+  The email link for the old booking stops working. A family adult who opens it
+  reads that the booking was cancelled and to look for a newer email.

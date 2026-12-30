@@ -467,6 +467,7 @@ Prefix `INV-GUEST`.
 | `INV-GUEST-018` | That table is generated from the code table by a test |
 | `INV-GUEST-019` | Own dependants leave the guest split at create, edit and exception doors |
 | `INV-GUEST-020` | Family is judged before any beyond-family member is resolved |
+| `INV-GUEST-021` | A waitlist offer accepted at another lodge asks agreed members again |
 
 ## Booking Modifications
 
