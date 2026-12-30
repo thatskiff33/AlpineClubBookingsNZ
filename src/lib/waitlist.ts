@@ -25,6 +25,7 @@ import {
   waitlistOffersNeedCrossLodgeOrder,
   type FreedNightRange,
   type WaitlistLapse,
+  type WaitlistLapseKey,
 } from "@/lib/waitlist-queue";
 import { getNonMemberHoldPolicy } from "./cancellation";
 import {
@@ -38,7 +39,7 @@ import {
   deliverWaitlistLapseNotice,
   recordWaitlistLapseNoticesOwed,
 } from "@/lib/waitlist-offer-expired-notice";
-import { claimWaitlistDayPass } from "@/lib/waitlist-day-pass";
+import { claimWaitlistDayPass, waitlistDayPassOpportunities } from "@/lib/waitlist-day-pass";
 import { waitlistOfferExpiresAt } from "@/lib/waitlist-offer-window";
 import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
 import {
@@ -107,11 +108,12 @@ export { WAITLIST_OFFER_HOURS } from "@/lib/waitlist-offer-window";
  * MERGED. Same-lodge offers behave exactly as before; callers that omit
  * lodgeId get the pre-ADR-004 behaviour against the default lodge.
  *
- * `lapse` (#5410, `INV-CAP-042`): passed only by `expireStaleOffers`; others walk
- * the plain order. `failed`: the transaction failed and was logged (#5410).
+ * `lapse` (#5410, `INV-CAP-042`): passed only by `expireStaleOffers` and the day
+ * pass; others walk the plain order. `failed`: the transaction failed and was
+ * logged (#5410).
  *
  * `dayPass` (`INV-CAP-045`): passed only by the waitlist cron. The pass runs once
- * per lodge per club day, and offers places at that lodge alone.
+ * per lodge per club day, for places at that lodge, trying a visitor's own first.
  */
 export async function processWaitlistForDates(
   freedDates: FreedNightRange & { lodgeId?: string | null; dayPass?: true },
@@ -195,9 +197,8 @@ export async function processWaitlistForDates(
         defaultLodgeId,
       });
       const crossOrder = waitlistOffersNeedCrossLodgeOrder(split, lapse) ? await getWaitlistCrossLodgeOrder(tx) : null;
-      // A day pass is for its own lodge: another lodge's entry must not use it up.
-      const opportunities = orderWaitlistOffers(split, crossOrder, lapse)
-        .filter(({ offerLodgeId }) => !freedDates.dayPass || offerLodgeId === freedLodgeId);
+      const ordered = orderWaitlistOffers(split, crossOrder, lapse);
+      const opportunities = freedDates.dayPass ? waitlistDayPassOpportunities(ordered, freedLodgeId) : ordered;
       const minimumStayBasisFor = minimumStayForOfferPass(tx);
 
       for (const { candidate, offerLodgeId, cross } of opportunities) {
@@ -347,7 +348,7 @@ export async function processWaitlistForDates(
       }
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   } catch (err) {
-    logger.error({ err, ...freedDates, lapsedBookingId: lapse?.key.id }, "Failed to process waitlist for dates");
+    logger.error({ err, ...freedDates, lapsedBookingId: lapse?.key?.id }, "Failed to process waitlist for dates");
     return { offeredBookingId: null, failed: true };
   }
 
@@ -969,6 +970,8 @@ export async function expireStaleOffers(format: ClubFormat): Promise<{
   expiredCount: number;
   reofferedCount: number;
   failedReofferCount: number;
+  /** Every lapse of this run, for the daily passes that follow (`INV-CAP-045`). */
+  lapsed: WaitlistLapseKey[];
 }> {
   const { staleOffers } = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -1138,5 +1141,5 @@ export async function expireStaleOffers(format: ClubFormat): Promise<{
       offer.lapse,
     );
   }
-  return { expiredCount: staleOffers.length, reofferedCount, failedReofferCount };
+  return { expiredCount: staleOffers.length, reofferedCount, failedReofferCount, lapsed: run };
 }

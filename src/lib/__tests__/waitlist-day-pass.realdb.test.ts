@@ -47,6 +47,7 @@ let prisma: PrismaClient;
 let runWaitlistProcessorCron: (typeof import("@/lib/cron-waitlist"))["runWaitlistProcessorCron"];
 let acquireLodgeCapacityLock: (typeof import("@/lib/capacity"))["acquireLodgeCapacityLock"];
 let clubTime: { timeZone: string } | null = null;
+let crossLodgeOrder: { waitlistCrossLodgeOrder: "OWN_LODGE_FIRST" | "MERGED" } | null = null;
 
 const day = (date: string) => new Date(`${date}T00:00:00.000Z`);
 const at = (instant: string) => vi.setSystemTime(new Date(instant));
@@ -63,6 +64,8 @@ async function booking(
     lodgeId?: string;
     alternate?: string;
     minute?: number;
+    /** An offer on these nights, at its own lodge, whose window has already closed. */
+    lapsed?: true;
   } = {},
 ) {
   const checkIn = day(over.checkIn ?? "2026-09-01");
@@ -85,6 +88,13 @@ async function booking(
       checkOut,
       status: over.status ?? "WAITLISTED",
       createdAt: new Date(Date.UTC(2026, 6, 1, 0, over.minute ?? 1)),
+      ...(over.lapsed
+        ? {
+            status: "WAITLIST_OFFERED" as const,
+            waitlistOfferedAt: new Date("2026-08-30T00:00:00Z"),
+            waitlistOfferExpiresAt: new Date("2026-09-01T00:00:00Z"),
+          }
+        : {}),
       totalPriceCents: total,
       finalPriceCents: total,
       guests: {
@@ -112,6 +122,17 @@ const OFFERED_FROM_3RD = "WAITLIST_OFFERED 2026-09-03 to 2026-09-04 $50";
 /** The club day a lodge's pass last ran for, or null when none has. */
 const passedOn = async (lodgeId = LODGE_A) =>
   (await prisma.waitlistDayPass.findUnique({ where: { lodgeId } }))?.clubDay.toISOString().slice(0, 10) ?? null;
+
+/** Which lodge's place an entry has been offered: null for its own. */
+const offeredElsewhere = async (id: string) =>
+  (await prisma.booking.findUniqueOrThrow({ where: { id } })).waitlistOfferedLodgeId;
+
+const setCrossLodgeOrder = (waitlistCrossLodgeOrder: "OWN_LODGE_FIRST" | "MERGED") =>
+  prisma.bookingDefaults.upsert({
+    where: { id: "default" }, create: { id: "default", waitlistCrossLodgeOrder }, update: { waitlistCrossLodgeOrder },
+  });
+const setNightPrice = (lodgeId: string, pricePerNightCents: number) =>
+  prisma.membershipTypeSeasonRate.updateMany({ where: { season: { lodgeId } }, data: { pricePerNightCents } });
 
 const setCapacity = (lodgeId: string, capacity: number) =>
   prisma.lodgeSettings.upsert({ where: { id: lodgeId }, create: { id: lodgeId, lodgeId, capacity }, update: { capacity } });
@@ -174,6 +195,7 @@ async function holding(take: (tx: Parameters<Parameters<PrismaClient["$transacti
     ({ runWaitlistProcessorCron } = await import("@/lib/cron-waitlist"));
     ({ acquireLodgeCapacityLock } = await import("@/lib/capacity"));
     clubTime = await prisma.clubTimeSettings.findUnique({ where: { id: "default" }, select: { timeZone: true } });
+    crossLodgeOrder = await prisma.bookingDefaults.findUnique({ where: { id: "default" }, select: { waitlistCrossLodgeOrder: true } });
     await clean();
     const nonMember = await prisma.membershipType.findUniqueOrThrow({ where: { key: "NON_MEMBER" } });
     for (const id of [LODGE_A, LODGE_B]) {
@@ -200,6 +222,8 @@ async function holding(take: (tx: Parameters<Parameters<PrismaClient["$transacti
     await clubZone("Pacific/Auckland");
     await setCapacity(LODGE_A, 1);
     await setCapacity(LODGE_B, 0);
+    await setCrossLodgeOrder("OWN_LODGE_FIRST");
+    for (const id of [LODGE_A, LODGE_B]) await setNightPrice(id, NIGHT_CENTS);
   });
 
   afterEach(async () => {
@@ -211,6 +235,8 @@ async function holding(take: (tx: Parameters<Parameters<PrismaClient["$transacti
     await clean();
     if (clubTime) await clubZone(clubTime.timeZone);
     else await prisma.clubTimeSettings.deleteMany({ where: { id: "default" } });
+    if (crossLodgeOrder) await setCrossLodgeOrder(crossLodgeOrder.waitlistCrossLodgeOrder);
+    else await prisma.bookingDefaults.deleteMany({ where: { id: "default" } });
     // The suites after this one share the database, and some count every member or lodge in it.
     const mine = { startsWith: PREFIX };
     await prisma.auditLog.deleteMany({ where: { OR: [{ memberId: mine }, { subjectMemberId: mine }] } });
@@ -335,6 +361,65 @@ async function holding(take: (tx: Parameters<Parameters<PrismaClient["$transacti
     at(SECOND_MORNING);
     await job();
     expect([await stored(first), await stored(second), await stored(SAM)]).toEqual([OFFERED_FROM_2ND, WAITING, OFFERED_FROM_2ND]);
+  });
+
+  describe.each(["OWN_LODGE_FIRST", "MERGED"] as const)("with the cross-lodge order %s", (order) => {
+    beforeEach(async () => {
+      await setCrossLodgeOrder(order);
+    });
+
+    it.each([
+      { own: LODGE_B, other: LODGE_A, first: "the other lodge" },
+      { own: LODGE_A, other: LODGE_B, first: "their own lodge" },
+    ])("offers a member their own lodge when both have room and $first is searched first", async ({ own, other }) => {
+      await setNightPrice(other, 8000);
+      await setCapacity(own, 1);
+      await setCapacity(other, 1);
+      await booking(SAM, { lodgeId: own, alternate: other });
+      await booking(FULL, { lodgeId: own, checkOut: "2026-09-02", status: "PAID" });
+      at(SECOND_MORNING);
+      await job();
+      expect(await stored(SAM)).toBe(OFFERED_FROM_2ND);
+      expect(await offeredElsewhere(SAM)).toBeNull();
+      expect([await passedOn(own), await passedOn(other)]).toEqual(["2026-09-02", "2026-09-02"]);
+    });
+
+    it("offers the other lodge when the member's own has no room", async () => {
+      await setCapacity(LODGE_A, 1);
+      await setCapacity(LODGE_B, 1);
+      await booking(SAM, { lodgeId: LODGE_B, alternate: LODGE_A });
+      await booking(FULL, { lodgeId: LODGE_B, status: "PAID" });
+      at(SECOND_MORNING);
+      await job();
+      expect(await stored(SAM)).toContain("WAITLIST_OFFERED 2026-09-02");
+      expect(await offeredElsewhere(SAM)).toBe(LODGE_A);
+    });
+
+    it("spends a lodge's search on a member it sent home, unless somebody of its own comes first", async () => {
+      await setCapacity(LODGE_B, 1);
+      await booking(SAM, { lodgeId: LODGE_B, alternate: LODGE_A });
+      await booking(TIM, { minute: 2 });
+      at(SECOND_MORNING);
+      await job();
+      await job();
+      expect([await stored(SAM), await offeredElsewhere(SAM)]).toEqual([OFFERED_FROM_2ND, null]);
+      expect(await stored(TIM)).toBe(order === "OWN_LODGE_FIRST" ? OFFERED_FROM_2ND : WAITING);
+
+      at(THIRD_MORNING);
+      await job();
+      expect(await stored(TIM)).toContain("WAITLIST_OFFERED");
+    });
+  });
+
+  it("puts a member whose offer lapsed in the same run behind one not offered yet", async () => {
+    await setCapacity(LODGE_A, 2);
+    const zed = `${PREFIX}zed`;
+    await booking(SAM, { lapsed: true });
+    await booking(TIM, { minute: 2 });
+    await booking(zed, { minute: 3 });
+    at(SECOND_JUST_BEGUN);
+    await job();
+    expect([await stored(SAM), await stored(TIM), await stored(zed)]).toEqual([WAITING, OFFERED_FROM_2ND, OFFERED_FROM_2ND]);
   });
 
   it("goes by the club's day, not the server's", async () => {

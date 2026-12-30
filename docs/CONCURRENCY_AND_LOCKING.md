@@ -397,7 +397,9 @@ lets one of them through. Closing a lodge takes the same lodge key, so the
 re-read cannot be overtaken. The claim commits or rolls back with the offer, and
 `today` is worked out after `lock(1)` is held. A failed pass is logged and
 counted in its own tally field, the other lodges still run, and
-`WaitlistReofferFailedError` reports it after the retry loop. No key, tier,
+`WaitlistReofferFailedError` reports it after the retry loop. A pass can offer a
+visitor their own lodge instead: that lodge's key is already held, and only the
+searched lodge's claim is spent. No key, tier,
 order or budget changed. Raced in `waitlist-day-pass.realdb.test.ts`.
 
 #### The waitlist offer window's restart (#5433)

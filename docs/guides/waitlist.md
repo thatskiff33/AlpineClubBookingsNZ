@@ -160,14 +160,22 @@ Soon after midnight on 2 September, Sam is offered the 2 nights left. If
 
 - **Each search makes one offer.** If two parties are waiting and both would fit,
   the second waits for the next day, or for a bed to come free.
+- **A member's own lodge comes first.** If the search at one lodge reaches a
+  member who is waiting at another, and their own lodge has room too, they are
+  offered their own. That offer still counts as the one search for the lodge being
+  searched, so the next party there waits for the next day.
+- **A member whose offer has just lapsed goes last.** Anyone else who fits is
+  offered first.
 - **An open offer does not hold the bed.** The next day a second person can be
   offered the same bed while the first offer is still open. This can also happen
-  if an offer lapses at the same time as the daily search. The first to accept
-  gets it.
+  on the same day if an offer lapses at the same time as the daily search, or if
+  two lodges' searches both lead to an offer at the same lodge. The first to
+  accept gets it.
 - **If the job was not running for a day**, the next day makes one search, not
   one for each day missed.
-- **If a search fails**, the job shows as failed and tries that lodge again on
-  its next run, about 30 minutes later.
+- **If a search fails**, that lodge is searched again on the job's next run,
+  about 30 minutes later. The job usually shows as failed. If the database fails
+  while an offer is being priced, it can show as successful with no offer made.
 
 ### When a night has passed
 

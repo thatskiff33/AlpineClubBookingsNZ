@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import type { WaitlistOpportunity, WaitlistQueueEntry } from "@/lib/waitlist-queue";
 
 /**
  * Claim a lodge's one waitlist offer pass for a club day (`INV-CAP-045`).
@@ -31,4 +32,27 @@ export async function claimWaitlistDayPass(
     skipDuplicates: true,
   });
   return first.count === 1;
+}
+
+/**
+ * What a lodge's daily pass considers, from the order an offer pass walks: the
+ * places at that lodge, in that order. Another lodge's entry must not use the
+ * pass up, except that a member from another lodge is offered a place at their
+ * own first: an ordinary pass would, and lodge order must not send them away
+ * from a lodge with room.
+ *
+ * An own-lodge offer made here still spends THIS lodge's day. Left unspent, the
+ * search would run again and could offer one bed at the home lodge to everybody
+ * there who would also come here. The offered entry has left the queue, so the
+ * home lodge's own pass cannot offer it again.
+ */
+export function waitlistDayPassOpportunities<T extends WaitlistQueueEntry>(
+  ordered: readonly WaitlistOpportunity<T>[],
+  lodgeId: string,
+): WaitlistOpportunity<T>[] {
+  return ordered
+    .filter(({ offerLodgeId }) => offerLodgeId === lodgeId)
+    .flatMap((here) =>
+      here.cross ? [...ordered.filter(({ candidate, cross }) => !cross && candidate.id === here.candidate.id), here] : [here],
+    );
 }

@@ -10,7 +10,7 @@ import { clubFormatValues } from "@/lib/club-format-server";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { clubTodayAsStoredDate, waitlistStayEndedWhere, waitlistStayHasEnded } from "@/lib/waitlist-stay-ended";
 import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
-import { openWaitlistAlternates, waitlistCandidateWhere } from "@/lib/waitlist-queue";
+import { openWaitlistAlternates, waitlistCandidateWhere, type WaitlistLapseKey } from "@/lib/waitlist-queue";
 import type { ClubFormat } from "@/lib/club-format";
 
 const DEFAULT_WAITLIST_TRANSACTION_RETRY_ATTEMPTS = 3;
@@ -62,7 +62,14 @@ export type WaitlistProcessorCronResult =
     };
 
 /** What the offer passes of every attempt in one cron run did (#5410, `INV-CAP-045`). */
-type ReofferTally = { failedReoffers: number; failedDayPasses: number; expiredOffers: number; newOffers: number };
+type ReofferTally = {
+  failedReoffers: number;
+  failedDayPasses: number;
+  expiredOffers: number;
+  newOffers: number;
+  /** Whose offers lapsed: the daily passes consider them last. */
+  lapsed: WaitlistLapseKey[];
+};
 
 /**
  * #5410: some lapsed places could not be re-offered (each failure is logged
@@ -151,6 +158,7 @@ async function runWaitlistDayPasses(format: ClubFormat, tally: ReofferTally): Pr
       const pass = await processWaitlistForDates(
         { checkIn: today, checkOut: lastCheckOutAt.get(lodgeId)!, lodgeId, dayPass: true },
         format,
+        { run: tally.lapsed },
       );
       if (pass.offeredBookingId) offers += 1;
       if (pass.failed) failed += 1;
@@ -180,12 +188,13 @@ async function processWaitlistCronOnce(tally: ReofferTally): Promise<{
   const format = await clubFormatValues();
 
   // 1. Expire stale offers and re-offer
-  const { expiredCount, reofferedCount, failedReofferCount } = await expireStaleOffers(format);
+  const { expiredCount, reofferedCount, failedReofferCount, lapsed } = await expireStaleOffers(format);
   // Recorded before step 2, so a retryable failure later in this attempt cannot
   // lose it (#5410).
   tally.failedReoffers += failedReofferCount;
   tally.expiredOffers += expiredCount;
   tally.newOffers += reofferedCount;
+  tally.lapsed.push(...lapsed);
 
   // 2. Auto-cancel waitlisted bookings where all dates are in the past.
   // checkOut is @db.Date (the NZ calendar date stored at UTC midnight), so
@@ -297,7 +306,7 @@ export async function processWaitlistCron(): Promise<{
   // #5410: summed across attempts, and judged only after the loop, so a failed
   // re-offer in an attempt that is later retried still fails the run, and that
   // failure is never itself retried.
-  const tally: ReofferTally = { failedReoffers: 0, failedDayPasses: 0, expiredOffers: 0, newOffers: 0 };
+  const tally: ReofferTally = { failedReoffers: 0, failedDayPasses: 0, expiredOffers: 0, newOffers: 0, lapsed: [] };
   let result: Awaited<ReturnType<typeof processWaitlistCronOnce>> | undefined;
 
   for (let attempt = 1; attempt <= maxAttempts && result === undefined; attempt += 1) {

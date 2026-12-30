@@ -6,5 +6,6 @@
   night left, and offers the first who fits.
 
   Each search makes one offer, so a second waiting party is looked at the next
-  day. Nothing needs setting up. See the
+  day. A member who would accept several lodges is offered their own when it has
+  room. Nothing needs setting up. See the
   [waitlist guide](../docs/guides/waitlist.md#the-daily-check).
