@@ -61,15 +61,6 @@ export function BucketBoard({
     (booking) => (groupsByBooking.get(booking.id)?.length ?? 0) > 0,
   );
 
-  // Split-booking grouping (#738): a mixed party is two linked bookings — a
-  // member booking and a provisional non-member child. Label both so the board
-  // reads them as one party.
-  const memberBookingIdsWithChildren = new Set(
-    bookings
-      .map((booking) => booking.parentBookingId)
-      .filter((id): id is string => Boolean(id)),
-  );
-
   return (
     <div
       ref={setNodeRef}
@@ -159,11 +150,13 @@ export function BucketBoard({
                     Overlaps exclusive hold
                   </span>
                 ) : null}
-                {booking.parentBookingId ? (
+                {/* A mixed party is two linked bookings (#738). Label both halves
+                    so the board reads them as one party. */}
+                {booking.splitHalf === "NON_MEMBER" ? (
                   <span className="rounded-full bg-info-muted px-2 py-0.5 text-xs font-medium text-info">
                     Linked party · provisional non-member guests
                   </span>
-                ) : memberBookingIdsWithChildren.has(booking.id) ? (
+                ) : booking.splitHalf === "MEMBER" ? (
                   <span className="rounded-full bg-info-muted px-2 py-0.5 text-xs font-medium text-info">
                     Linked party · member booking
                   </span>
