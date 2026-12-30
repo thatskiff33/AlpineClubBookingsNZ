@@ -35,7 +35,9 @@ One edit opens a review without parking. When someone leaves an unpaid booking
 that holds no beds (a self-removal, a declined or a lapsed consent) and the lodge
 has no room for whoever is left, they come off, the review opens `PENDING`, and
 the booking keeps its `DRAFT`, `PENDING` or `PAYMENT_PENDING` status and its hold.
-It holds no beds and takes no new payment, no edit settles it at $0, and the
+It holds no capacity (automatic allocation may still give it provisional beds, as
+for any unpaid booking, and a booking that holds its place takes them first) and
+takes no new payment, no edit settles it at $0, and the
 confirm-pending job skips it, until an officer decides. A later date change or
 guest add still recalculates its hold as for any unpaid booking, and a `DRAFT`
 still expires. Approval keeps the status too; the next step then checks for room
@@ -4217,8 +4219,9 @@ reported `NO_BOOKING_ADULT` and removed from demand). The two live halves of a
 split booking (#738) are one party here (`INV-CAP-009`, ALP-1354). Because the
 member's half is placed before the other exists, and either can change later,
 placing one half then places the other once if it has a minor's night without a
-bed. It skips a half whose review is not approved while it holds no beds. The
-phases:
+bed. An unpaid half waiting for an officer without being parked is placed too, as
+it is when it is reconciled itself or by Run Auto Allocation: it holds no
+capacity, and these provisional rows give it none (#1251). The phases:
 
 1. **Whole-stay in free space** — the first candidate room (rooms already
    holding the booking's allocations, or its linked half's when it brings a

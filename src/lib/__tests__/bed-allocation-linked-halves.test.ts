@@ -251,7 +251,7 @@ describe("displacing around a linked pair", () => {
 
 describe("which bookings are one party", () => {
   const half = (id: string, parentBookingId: string | null, memberId: string | null, adultNights: string[] = []) => ({
-    id, parentBookingId, memberId, groupBookingJoin: null as { id: string } | null,
+    id, parentBookingId, memberId, groupBookingJoin: null as { id: string } | null, lodgeId: "lodge-1",
     guests: [{ ageTier: "ADULT" as const, stayStart: parseDateOnly(NIGHTS[0]!), stayEnd: parseDateOnly("2026-07-12"), nights: adultNights.map((night) => ({ stayDate: parseDateOnly(night) })) }],
   });
 
@@ -259,6 +259,11 @@ describe("which bookings are one party", () => {
     const parties = splitBookingParties([half("parent", null, "m1", [NIGHTS[0]!]), half("child", "parent", "m1", [NIGHTS[1]!])]);
     expect(parties.get("child")).toEqual({ partyId: "parent", adultNights: new Set(NIGHTS) });
     expect(parties.get("parent")).toEqual(parties.get("child"));
+  });
+
+  it("keeps apart two halves at different lodges, whose adults cannot be there for each other", () => {
+    const parties = splitBookingParties([half("parent", null, "m1", NIGHTS), { ...half("child", "parent", "m1"), lodgeId: "lodge-2" }]);
+    expect(parties.get("child")).toEqual({ partyId: "child", adultNights: new Set() });
   });
 
   it("matches an organisation's two halves, which both have no member (#3480)", () => {

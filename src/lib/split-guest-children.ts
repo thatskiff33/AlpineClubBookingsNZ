@@ -84,7 +84,8 @@ export function sameOwnerSplitSiblingWhere({
  * the halves of one split booking are one party, every other booking is its own.
  *
  * It knows only the bookings it is given, so the caller's query decides who
- * counts: leave out a cancelled half and its adult covers nobody. A booking with a
+ * counts: leave out a cancelled half and its adult covers nobody. Halves at two
+ * lodges are two parties, since nobody sleeps at both. A booking with a
  * Group Trip join row is always its own party, so a joiner whose account was later
  * merged into the organiser's still is not covered by the organiser's adults.
  */
@@ -93,6 +94,7 @@ export function splitBookingParties(
     id: string;
     parentBookingId: string | null;
     memberId: string | null;
+    lodgeId: string;
     groupBookingJoin: { id: string } | null;
     guests: ReadonlyArray<{
       ageTier: AgeTier;
@@ -112,6 +114,7 @@ export function splitBookingParties(
     const partyId =
       parent &&
       !booking.groupBookingJoin &&
+      booking.lodgeId === parent.lodgeId &&
       isSameOwnerSplitHalf(booking, parent)
         ? parent.id
         : booking.id;

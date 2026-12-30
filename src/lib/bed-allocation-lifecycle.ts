@@ -1,5 +1,4 @@
 import {
-  AdminReviewStatus,
   BookingStatus,
   Prisma,
   type BedAllocation,
@@ -1365,10 +1364,11 @@ async function autoAllocateMissingBedNights({
  * half's nights can change later without the other being reconciled.
  *
  * One pass, never recursive, and only at the SAME lodge: that lodge's key is the
- * one the caller already holds. It leaves out a half whose review is undecided or
- * turned down while it holds no beds, which must not gain any until an officer
- * approves it (ALP-1276). The status, deleted and whole-lodge-hold filters only
- * save a load: `autoAllocateMissingBedNights` applies the same three itself.
+ * one the caller already holds. An unpaid half waiting for an officer is placed
+ * like any other unpaid booking, as when it is reconciled itself: `INV-MOD-013`
+ * says it holds no capacity, and these rows hold none (#1251). The status, deleted
+ * and whole-lodge-hold filters only save a load: `autoAllocateMissingBedNights`
+ * applies the same three itself.
  */
 async function placeLinkedHalvesMissingMinorBeds(
   db: BedAllocationLifecycleDb,
@@ -1388,13 +1388,9 @@ async function placeLinkedHalvesMissingMinorBeds(
       memberId: true,
       parentBookingId: true,
       groupBookingJoin: { select: { id: true } },
+      lodgeId: true,
       checkIn: true,
       checkOut: true,
-      status: true,
-      requiresAdminReview: true,
-      adminReviewStatus: true,
-      adminCapacityHoldAt: true,
-      originBookingRequest: { select: { id: true } },
       guests: {
         where: { ...OPERATIONALLY_PRESENT_GUEST_WHERE },
         select: {
@@ -1413,19 +1409,6 @@ async function placeLinkedHalvesMissingMinorBeds(
   let createdCount = 0;
   for (const half of candidates) {
     if (parties.get(half.id)?.partyId !== parties.get(booking.id)?.partyId) {
-      continue;
-    }
-    const reviewUnapproved =
-      half.requiresAdminReview &&
-      half.adminReviewStatus !== AdminReviewStatus.APPROVED;
-    if (
-      reviewUnapproved &&
-      !bookingHoldsCapacity({
-        status: half.status,
-        isRequestConverted: Boolean(half.originBookingRequest),
-        hasAdminCapacityHold: Boolean(half.adminCapacityHoldAt),
-      })
-    ) {
       continue;
     }
     const hasMinorWithoutBed = half.guests.some((guest) => {

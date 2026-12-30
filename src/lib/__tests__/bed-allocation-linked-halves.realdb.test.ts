@@ -325,15 +325,40 @@ async function seedFixtures() {
     ["cancelled", { status: "CANCELLED" }, []],
     ["deleted", { deletedAt: day("2026-06-30") }, []],
     ["taking the whole lodge", { wholeLodgeHold: true }, []],
-    ["under an open review and holding no beds", { requiresAdminReview: true, adminReviewStatus: "PENDING" }, []],
-    ["turned down and holding no beds", { requiresAdminReview: true, adminReviewStatus: "REJECTED" }, []],
-    ["under an open review but parked with its beds held", { status: "AWAITING_REVIEW", requiresAdminReview: true, adminReviewStatus: "PENDING" }, NIGHTS],
-    ["reviewed and approved", { requiresAdminReview: true, adminReviewStatus: "APPROVED" }, NIGHTS],
+    ["parked for an officer", { status: "AWAITING_REVIEW", requiresAdminReview: true, adminReviewStatus: "PENDING" }, NIGHTS],
   ] as const)("placing one half, when the other half is %s", async (_name, fields, expected) => {
     const parent = await seed("parent", [{ name: "adult", tier: "ADULT" }]);
     await seed("child", [{ name: "kid", tier: "CHILD" }], { ...nonMemberHalfOf(parent), ...fields });
     await place(parent);
     expect(await nightsOf("kid")).toEqual(expected);
+  });
+
+  it.each([
+    ["placing the other half", (parent: string) => place(parent)],
+    ["placing it", (_parent: string, child: string) => place(child)],
+    ["Run Auto Allocation", () => autoAllocate.runAutoBedAllocation({ range: RANGE, lodgeId: LODGE })],
+  ])("an unpaid half waiting for an officer gets the same provisional beds from every path: %s", async (_name, run) => {
+    const parent = await seed("parent", [{ name: "adult", tier: "ADULT" }]);
+    const child = await seed("child", [{ name: "kid", tier: "CHILD" }], { ...nonMemberHalfOf(parent), requiresAdminReview: true, adminReviewStatus: "PENDING" });
+    await run(parent, child);
+    expect(await nightsOf("kid")).toEqual(NIGHTS);
+  });
+
+  it("on the all-lodges board, an adult at another lodge does not count, and the board says why", async () => {
+    const elsewhere = `${PREFIX}lodge-2`;
+    await prisma.lodge.create({ data: { id: elsewhere, name: "Linked Halves Lodge 2", slug: elsewhere } });
+    try {
+      const parent = await seed("parent", [{ name: "adult", tier: "ADULT" }], { lodgeId: elsewhere });
+      await seed("child", [{ name: "kid", tier: "CHILD" }], nonMemberHalfOf(parent));
+      const { suggestedAllocations, suggestedUnallocatedGuestNights } = await board.getBedAllocationDashboard({ range: RANGE });
+      const kids = (rows: Array<{ bookingGuestId: string }>) => rows.filter((row) => row.bookingGuestId === `${PREFIX}kid`);
+      expect(kids(suggestedAllocations)).toEqual([]);
+      expect(kids(suggestedUnallocatedGuestNights)).toEqual(NIGHTS.map((stayDate) => expect.objectContaining({ stayDate, reason: "NO_BOOKING_ADULT" })));
+    } finally {
+      await cleanCase();
+      await prisma.booking.deleteMany({ where: { lodgeId: elsewhere } });
+      await prisma.lodge.delete({ where: { id: elsewhere } });
+    }
   });
 
   it("placing one half leaves the other half's adults to their own booking", async () => {
