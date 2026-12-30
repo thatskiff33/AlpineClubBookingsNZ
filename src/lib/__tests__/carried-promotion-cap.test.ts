@@ -143,6 +143,11 @@ describe("scaleCarriedRedemptions", () => {
     it("is not turned round: a net cut made a net rise would swap which code raised", () => {
       expect(scaleCarriedRedemptions(mixed, -1_000, 500)).toBeNull();
     });
+    it.each([["stretched", -7_000], ["turned round", 9_500]])("one code that raised one member and cut another is not %s", (_, cap) => {
+      const setPrice = [redemption("r1", -1_000, [["child", 5_000], ["adult", -6_000]])];
+      expect(scaleCarriedRedemptions(setPrice, -1_000, cap)).toBeNull();
+      expect(figures(scaleCarriedRedemptions(setPrice, -1_000, -500))).toMatchObject([{ allocations: [["child", 2_500, 0, 0], ["adult", -3_000, 3_000, 0]] }]);
+    });
     it("is still scaled to a share of the stored figure", () => {
       expect(figures(scaleCarriedRedemptions(mixed, -1_000, -500))).toMatchObject([
         { priceAdjustmentCents: 2_500 }, { priceAdjustmentCents: -3_000 },

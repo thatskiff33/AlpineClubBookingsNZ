@@ -320,8 +320,9 @@ export async function chargeNightsLeftAtAcceptedPrice(
     return finalPriceCents;
   }
   // No record says what was taken off which night, or the codes would take off more
-  // than the nights left cost, so the whole stored discount is cut to fit, as an edit
-  // under way carries it: every code stays used, one whose guest has come off included.
+  // than the nights left cost, so the whole stored discount is brought to that figure
+  // where it can be scaled, as an edit under way carries it: every code stays used, one
+  // whose guest has come off included.
   const snapshot = await snapshotBookingNightAdjustments(tx, bookingId);
   const scaled = await capCarriedPromotionRecords(tx, {
     bookingId, storedPromoAdjustmentCents: booking.promoAdjustmentCents, cappedPromoAdjustmentCents: promoAdjustmentCents,
