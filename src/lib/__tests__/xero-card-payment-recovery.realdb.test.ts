@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-operation-error-codes";
-import { mayRepeatAnUnansweredWrite } from "@/lib/xero-unanswered-write";
 import { XeroValidationError } from "@/test/providers/xero-fake";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { unansweredCreatesHarness } from "./support/unanswered-creates-harness";
@@ -88,6 +87,8 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
   ] as const)("a %s Xero never answered is told once and sends the officer to Xero before Retry", async (_step, ends) => {
     const { row, first } = await doubleFailure(ends);
     expect(first).toMatchObject({ status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED", lastErrorMessage: expect.stringMatching(/card payment was not recorded.*timed out/), responsePayload: { paymentError: expect.anything(), laterStepError: expect.anything() } });
+    // Imported here, not at the top: it loads the Prisma client, which must not happen before the harness sets DATABASE_URL.
+    const { mayRepeatAnUnansweredWrite } = await import("@/lib/xero-unanswered-write");
     expect(mayRepeatAnUnansweredWrite(first)).toBe(true);
     expect(explainXeroFailure({ entityType: "INVOICE", code: first.lastErrorCode, message: first.lastErrorMessage, documentInXero: true }).nextStep).toMatch(/already in Xero\. What did not finish is a later step/);
     expect(await harness.toldOf()).toEqual([expect.stringMatching(/:after$/)]);
