@@ -1793,21 +1793,21 @@ capacity or double-booking violation.
 
 - **Once a waiting member's first night has passed, the waitlist offers only the
   nights left** (ALP-1269, #4480, owner decisions, 28-29 Dec 2026). A
-  night has passed when the club's own day is after it (`INV-DATE-002`). Place
+  night has passed when the club's day is after it (`INV-DATE-002`). Place
   kept: `createdAt` never moves (`INV-CAP-041`).
 - Every offer, accept, hand confirm and approval shortens through
-  `waitlist-nights-left.ts`. Guests with no nights left leave.
+  `waitlist-nights-left.ts`. Guests with none left leave.
 - **A past night is never charged.** Offers, accepts and hand confirms reprice
   the nights left (`INV-CAP-012`); one without a price is not offered or
   booked. A finished stay is offered to nobody; an officer may confirm it by
-  hand, at its whole price (#1723).
-- **Never booked unseen.** If another night passes before the member accepts, or
-  they name another check-in, or none if shortened, nothing is booked:
-  the offer and its deadline stay; the answer is `OFFER_NIGHTS_CHANGED` with the
+  hand, at whole price (#1723).
+- **Never booked unseen.** If another night passes before the accept, or the
+  member names another check-in, or none if shortened, nothing is booked:
+  the offer and deadline stay; the answer is `OFFER_NIGHTS_CHANGED` with the
   nights and price. Paying later keeps the accepted price.
-- **Review before payment:** a paying party without an adult waits in
-  `AWAITING_REVIEW`. **Approval never reprices.** It takes passed nights off,
-  valued as an edit does (`INV-MOD-028`): sold prices and accepted codes stay,
+- **Review before payment:** a party without an adult, paying or offered another
+  lodge, waits in `AWAITING_REVIEW`. **Approval never reprices.** It takes passed
+  nights off, valued as an edit does (`INV-MOD-028`): sold prices and accepted codes stay,
   never above the accepted total. Codes keep whom they reached, and
   take off the nights left what they did then or do now, whichever is more.
   Excess credit returns; $0 is booked, or refused without a bed. If the price

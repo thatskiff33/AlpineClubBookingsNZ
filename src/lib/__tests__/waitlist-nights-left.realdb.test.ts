@@ -48,6 +48,7 @@ const NIGHT_CENTS = 5000;
 let prisma: PrismaClient;
 let waitlist: typeof import("@/lib/waitlist");
 let email: typeof import("@/lib/email");
+let waitlistRemovedGuestCount: (typeof import("@/lib/waitlist-offer-checks"))["waitlistRemovedGuestCount"];
 let cancelBooking: (typeof import("@/lib/booking-cancel"))["cancelBooking"];
 let forceConfirmRoute: (typeof import("@/app/api/admin/bookings/[id]/force-confirm/route"))["POST"];
 let clubBeds = false;
@@ -276,6 +277,7 @@ async function clean() {
     ({ prisma } = await import("@/lib/prisma"));
     waitlist = await import("@/lib/waitlist");
     email = await import("@/lib/email");
+    ({ waitlistRemovedGuestCount } = await import("@/lib/waitlist-offer-checks"));
     ({ cancelBooking } = await import("@/lib/booking-cancel"));
     ({ POST: forceConfirmRoute } = await import("@/app/api/admin/bookings/[id]/force-confirm/route"));
     clubBeds = (await prisma.clubModuleSettings.findUnique({ where: { id: "default" }, select: { bedAllocation: true } }))?.bedAllocation ?? false;
@@ -376,6 +378,14 @@ async function clean() {
       await pass();
       expect(await stored(SAM)).toEqual({ status: "WAITLIST_OFFERED", ...SHORTENED });
       expect(await removedGuestsRecorded("waitlist.offer_sent")).toEqual(["Guest Test"]);
+      // The member's card reads the count back for this offer, not for one before it.
+      const offer = await row(SAM);
+      expect(await waitlistRemovedGuestCount(prisma, offer)).toBe(1);
+      const recorded = await prisma.auditLog.findFirstOrThrow({ where: { targetId: SAM, action: "waitlist.offer_sent" } });
+      const offeredAt = (minutesAfter: number) => ({ ...offer, waitlistOfferedAt: new Date(recorded.createdAt.getTime() + minutesAfter * 60_000) });
+      expect(await waitlistRemovedGuestCount(prisma, offeredAt(1))).toBe(1);
+      expect(await waitlistRemovedGuestCount(prisma, offeredAt(3))).toBe(0);
+      expect(await waitlistRemovedGuestCount(prisma, { ...offer, status: "WAITLISTED" })).toBe(0);
     });
 
     it("flags a party the passed night left without an adult for review", async () => {
@@ -475,6 +485,7 @@ async function clean() {
       expect(await accept("2026-09-01")).toMatchObject({ code: "OFFER_NIGHTS_CHANGED" });
       expect(await stored(SAM)).toEqual({ status: "WAITLIST_OFFERED", ...SHORTENED });
       expect(await removedGuestsRecorded("waitlist.offer_nights_changed")).toEqual(["Guest Test"]);
+      expect(await waitlistRemovedGuestCount(prisma, await row(SAM))).toBe(1);
     });
 
     it("asks again on the third, for one night at $50.00", async () => {

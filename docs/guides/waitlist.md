@@ -203,7 +203,8 @@ which nights passed, and the dates and price now.
   price: it can be higher than you expect, but never above the total they
   accepted.
 - **A promo code used only for a guest who has come off** is given back, so that
-  member can use it again.
+  member can use it again. If the code has been cut and an older booking does not
+  record its use, the code stays used.
 - **Credit** used on the booking above the new price goes back to the member.
 - **If nothing is left to pay**, the stay is booked when you approve it. If the
   lodge has no bed, nothing changes: free a bed and approve again, or decline.
@@ -249,7 +250,7 @@ given up.
 
 If some nights have passed, only the nights left are booked and charged, and you
 are never refused for the minimum stay. If those nights cannot be priced, nothing
-changes and you are asked to check the season rates. A stay that has completely
+changes and the message says what to do. A stay that has completely
 finished can still be confirmed: it is booked and charged whole.
 
 ### Return a stranded free confirm to the waitlist
@@ -348,7 +349,8 @@ Force-confirming any of these skips the email choice, as described above.
 | "Offer email may already have arrived" badge | The app stopped while it was sending the offer email, so nobody can say whether it was delivered. It is not sent again by itself | Ask the member whether they have it before the offer runs out. If they do, choose **Archive** on [Email Deliverability](email-deliverability.md); the badge stays until the offer is accepted or ends. If they do not, choose **Try again** there. Trying again without asking could send it to them twice |
 | The same badge, saying a second copy was not sent | Somebody chose **Try again**, but **No emails** was on for the booking, or the member's address was blocked, so only the first copy can have arrived | Ask the member whether they have the offer. If they do not, contact them directly: this email is not sent again |
 | "Offer email held back (not the live site)" badge | This copy is not the club's live site, so it records emails and never sends them | Nothing to do: on the live site the email goes |
-| "Some nights of this stay have passed, and the nights left could not be priced" | A season rate is missing for one of those nights, or an earlier change left a night without a known price | Check the lodge's season rates and the booking, then confirm again. Nothing was changed |
+| "Some nights of this stay have passed, and the nights left could not be priced" | A season rate is missing for one of those nights | Check the lodge's season rates, then confirm again. Nothing was changed |
+| "A night left has no stored price after an edit" | An earlier change to the booking left a night without a known price, and a season rate cannot fill it in | Check availability, then cancel the entry and make a new booking for the nights left. The waitlist place is lost |
 | Confirming warns about overbooking | The lodge is full for those nights | Use **Confirm Anyway (Overbook)** only when you intend to overbook; it is audited |
 | "Unpaid finished stay created" after confirming | The confirmed stay is in the past and unpaid | Chase it from the **Unpaid Finished Stays** queue on the [Bookings](bookings.md) list |
 | A member says their free waitlist confirmation "did nothing", and the booking is not on this queue | The confirmation got half-way and could not undo itself | Open the booking from **Admin → Bookings → Bookings** and press **Return to waitlist** in the Admin tools card — see [above](#return-a-stranded-free-confirm-to-the-waitlist) |

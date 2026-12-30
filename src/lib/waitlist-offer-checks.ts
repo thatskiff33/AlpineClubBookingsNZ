@@ -4,7 +4,7 @@
  * counts, and what a member is told when the nights moved under their offer.
  * The nights themselves are `waitlistStayLeft`'s (`waitlist-nights-left.ts`).
  */
-import { WaitlistMinimumStayBasis, type Prisma } from "@prisma/client";
+import { BookingStatus, WaitlistMinimumStayBasis, type Booking, type Prisma } from "@prisma/client";
 
 import { logAudit } from "@/lib/audit";
 import { waitlistOfferWaitsForReview } from "@/lib/booking-review";
@@ -13,6 +13,7 @@ import logger from "@/lib/logger";
 import { formatCents } from "@/lib/utils";
 import { WAITLIST_OFFER_NIGHTS_CHANGED_CODE } from "@/lib/waitlist-confirm-recovery-contract";
 import { readWaitlistMinimumStayBasis } from "@/lib/waitlist-minimum-stay-policy";
+import { offerEmailLookupStart } from "@/lib/waitlist-offer-email-state";
 import {
   WAITLIST_OFFER_DATES_CHANGED,
   WAITLIST_OFFER_NOT_BOOKED_YET,
@@ -31,6 +32,33 @@ export function guestNames(guests: readonly GuestName[]): string[] {
 
 export function removedGuestsAuditField(removedGuests: string[]): { removedGuests?: string[] } {
   return removedGuests.length > 0 ? { removedGuests } : {};
+}
+
+/** The audit rows that record guests coming off a stay on offer: when it is made, and when it shortens. */
+const OFFER_GUESTS_REMOVED_ACTIONS = ["waitlist.offer_sent", "waitlist.offer_nights_changed"];
+
+/**
+ * How many guests have come off the offer a booking holds now, for the member's
+ * card. No column keeps it, so it is read back from the rows above. They carry the
+ * database's clock, so the window opens as early as the offer email's does.
+ */
+export async function waitlistRemovedGuestCount(
+  db: Pick<Prisma.TransactionClient, "auditLog">,
+  booking: Pick<Booking, "id" | "status" | "waitlistRequestedCheckIn" | "waitlistOfferedAt">,
+): Promise<number> {
+  if (booking.status !== BookingStatus.WAITLIST_OFFERED || !booking.waitlistRequestedCheckIn || !booking.waitlistOfferedAt) return 0;
+  const rows = await db.auditLog.findMany({
+    where: {
+      targetId: booking.id,
+      action: { in: OFFER_GUESTS_REMOVED_ACTIONS },
+      createdAt: { gte: offerEmailLookupStart(booking.waitlistOfferedAt) },
+    },
+    select: { metadata: true },
+  });
+  return rows.reduce((count, { metadata }) => {
+    const { removedGuests } = (metadata ?? {}) as ReturnType<typeof removedGuestsAuditField>;
+    return count + (removedGuests?.length ?? 0);
+  }, 0);
 }
 
 /**

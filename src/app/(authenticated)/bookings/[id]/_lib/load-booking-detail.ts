@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { ASK_CAUSE_ROWS } from "@/lib/additional-ask-cause";
 import { prisma } from "@/lib/prisma";
+import { waitlistRemovedGuestCount } from "@/lib/waitlist-offer-checks";
 import {
   netCollectedBookingSelect,
   netCollectedCaptureEvidenceSelect,
@@ -274,15 +275,6 @@ export async function loadBookingDetail(
     },
   });
   if (!booking) return null;
-  const removals = booking.status === "WAITLIST_OFFERED" && booking.waitlistRequestedCheckIn && booking.waitlistOfferedAt
-    ? await prisma.auditLog.findMany({
-        where: {
-          targetId: booking.id,
-          action: { in: ["waitlist.offer_sent", "waitlist.offer_nights_changed"] },
-          createdAt: { gte: booking.waitlistOfferedAt },
-        },
-        select: { metadata: true },
-      }) : [];
   // #3642: the latest CREATE row of the organiser's group invoice, so the card
   // can say whether it is being prepared, failed, was actually emailed, or
   // could not be raised at all. Read only for an Internet Banking settlement
@@ -308,10 +300,7 @@ export async function loadBookingDetail(
       : null;
   return {
     ...booking,
-    waitlistRemovedGuestCount: removals.reduce((count, { metadata }) => {
-      const removed = metadata && typeof metadata === "object" && !Array.isArray(metadata) && metadata.removedGuests;
-      return count + (Array.isArray(removed) ? removed.length : 0);
-    }, 0),
+    waitlistRemovedGuestCount: await waitlistRemovedGuestCount(prisma, booking),
     moneyReconciliation: reconcileStoredBookingMoney(booking),
     groupSettlementInvoiceCreate,
   };
