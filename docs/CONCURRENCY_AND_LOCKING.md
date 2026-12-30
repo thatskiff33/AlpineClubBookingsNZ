@@ -796,7 +796,9 @@ existing global claims; group cancellation freezes this plan under global and
 re-reads each Payment under its row lock. Raced cash's compensating
 hand-backs (`reserveOrganiserExtraRacedCash`) also take global: every plan's
 share is a delta over the rows re-read under it, backed by unique scope and
-occurrence keys. A queued invoice
+occurrence keys. Since M6b (#4518) each also posts its hand-back's refund debt
+(R05), so it takes the booking row next and the Payment row at that post:
+global, booking, Payment. A queued invoice
 waived whole is retired by a status-guarded `updateMany` inside the reserving
 claim, only while never attempted (`PENDING` or `WAITING_PAYMENT`, no
 `startedAt`), so a `RUNNING` or `FAILED` create keeps its invoice and the
@@ -6104,6 +6106,10 @@ owed. Both orders are proven on real PostgreSQL in
 `organiser-child-refund.realdb.test.ts`, the first with the webhook queued on
 `lock(1)` behind the record.
 
+M6b (#4518) posts the journal's side of these writes inside the same
+transactions, under the locks named above:
+[group refunds](#m6b-group-refunds-and-hand-backs-the-same-rows-one-new-lock1-holder-4518).
+
 **#3956 adds a fourth writer of a child refund debt, and no key: a refund
 appeal's approval (`INV-PAY-123`).** `PUT /api/admin/refund-requests/[id]#1`
 already holds `lock(1)`, then (#4124) the child's Payment row. Under them the approval first re-reads the
@@ -8422,7 +8428,11 @@ orders those two, so the row does (ALP-1190). The cancel's guarded `updateMany` 
 requires the joiner's place time to be the one it judged (`groupPlaceUnchangedWhere`),
 and a hold moves that time in its own statement. A hold saved first makes the cancel
 match nothing: the joiner keeps their place, and nothing is recorded, emailed or
-counted for them. The hold is itself an `updateMany` guarded on `PAYMENT_PENDING`: one
+counted for them. It requires the review it judged as well (ALP-1350): the clean-up
+leaves a joiner whose review waits for an officer until the day `INV-PAY-033` names,
+and one opened between the read and the write keeps them too. Every door that opens
+or answers a review takes `lock(1)`, as this cancel does, so that is a second guard;
+the race runs in `group-clean-up-open-review.realdb.test.ts`. The hold is itself an `updateMany` guarded on `PAYMENT_PENDING`: one
 cancelled between its read and its write answers 409 and is not audited, and one that
 reads the booking already cancelled is refused there. Releasing a hold takes the
 lodge key too, [for the payment doors' sake](#releasing-an-officers-hold-as-a-payment-arrives-alp-1288);
@@ -8443,7 +8453,8 @@ webhook's superseded-capture refund. The apply asks Stripe whether its capture
 was refunded before it opens its transaction. The webhook asks the apply again
 immediately before that refund, because a release can make the group match the
 payment again, and refunds nothing if it settles. No lock spans the Stripe call,
-so a settle can still land during it: the refunded mark then changes nothing,
+so a settle can still land during it (M6b's reservation before the call re-reads
+it once more, under `lock(1)`): the refunded mark then changes nothing,
 re-reads the row under its own `lock(1)`, and answers `group_paid`, which sends
 the admins a different alert, once per payment. If the refund fails while the group
 settles, the admins are not told to refund it by hand. A delivery that finds its
@@ -9072,6 +9083,66 @@ the group settle's existing global and lodge locks. The settle has already
 written the children's Payment rows. Collection uses those same rows, in
 booking-id order, without a new advisory key or Booking row lock. Receipt,
 share links and applications commit or roll back with the settle.
+
+### M6b group refunds and hand-backs: the same rows, one new `lock(1)` holder (#4518)
+
+M6b adds no advisory key (`INV-LOCK-001`) and keeps the order global, lodge,
+booking row, Payment row (`INV-LOCK-002`). Every posting context is resolved before
+its transaction (`INV-LOCK-004`). What each step holds:
+
+- **A joiner's debt (R05)** posts in the door's own transaction, beside the
+  recovery row it belongs to: every such door holds `lock(1)`, and the post takes
+  the joiner's Payment row before its first write. The organiser cancel's plan
+  posts one per joiner, in child order.
+- **The reservation before each group send** (`reserveGroupCardRefundAttempt`) is
+  M4c's reservation step: a short transaction on the joiner's Payment row alone.
+  Two joiners' refunds take different rows and need not wait for each other,
+  because each is capped at its own joiner's credit on the group's receipt.
+  One joiner's two refunds queue on its row.
+- **R12 and R13** post in the recorder's transactions
+  (`recordOrganiserChildRefundInTransaction`, `recordOrganiserChildRefundStatus`),
+  which already hold `lock(1)`, then the Payment row.
+- **A group organiser's hand-back**: the raise posts each joiner's R05 inside that
+  joiner's claim (`lock(1)`, its lodge key, its booking row). The completion holds
+  `lock(1)`, under which shares are added, takes every joiner's booking row in id
+  order, then each Payment row as its share posts. Where the cancellation allocated
+  a refund across the original and later invoices, the same claim stores those
+  transaction ids and cents with the share. Completion never allocates them again.
+- **A group card payment that settled nothing** adds one `lock(1)` holder, registered
+  under `INV-LOCK-003`: `reserveSupersededGroupRefund#1`, on
+  `LOCK1_HOLDER_TRANSACTION_BUDGET` (`INV-LOCK-006`). Under the key every settle takes,
+  it re-reads that the payment still pays no group, then takes the ORGANISER's booking
+  row and Payment row and posts. A settle that commits first makes it answer
+  `group-paid`, and nothing is sent. One that commits after it unwinds what it posted,
+  under the same three locks, before the group's receipt posts. Stripe is asked with
+  no transaction open. Recording its answer (`recordSupersededGroupRefund`), a refund staff
+  made by hand (`recordHandMadeSupersededGroupRefunds`) and a later
+  failure (`recordRefusedSupersededGroupRefund`) take only the Payment row, on
+  `PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`; the refund's one event key makes a replay
+  post nothing.
+  The answer to a refund this delivery made is recorded after the settlement's mark,
+  audit and alert: the refund is made by then, so none of them waits on the journal,
+  and a redelivery records what was missed. A refund an earlier delivery made is
+  recorded after the mark and before the audit and alert, so a journal that keeps
+  failing does not repeat them on each redelivery. A delivery that finds nothing left
+  to refund (`catchUpSupersededGroupRefund`) records the refund an earlier one made,
+  or, when Stripe has since failed it, releases the reservation it left open. A reserve step that fails for a reason other than the caps sends
+  nothing, tells the officers the payment is not refunded yet, and is delivered
+  again.
+
+New edges, and why they cannot deadlock: booking row to Payment row is taken only
+under `lock(1)` here, as by the doors above, and the Payment-row-only steps take no
+booking row. The unwind takes the organiser's booking row inside the settle, which a
+member merge may hold; the merge takes its bookings `SKIP LOCKED`, takes no `lock(1)`,
+and never waits for a Payment row, so it cannot wait for the settle.
+Completing a group organiser's hand-back takes the officer's Member row (a key share,
+with its claim of the task) before the joiners' booking rows, the reverse of the other
+hand-backs. A merge cannot close that loop: it takes Member rows `SKIP LOCKED` too, gives
+its attempt up before it waits, and never waits on this task for its set-aside officer,
+since a group organiser's hand-back cannot be set aside.
+Proven by `member-money-group-refunds.realdb.test.ts`: two joiners refunded at once
+from one payment, two refunds racing for one joiner's share, and a payment recorded
+as settling nothing that then settles.
 
 Ledger M4a adds no advisory key (`INV-LOCK-001`, `INV-LOCK-002`). One participant
 joins an existing row lock (`INV-LOCK-003`): `lockMemberMoneyPayment`
@@ -12341,7 +12412,8 @@ Payment row:
 - `keepFailedLaterCardRefundsOwed` (#4104), as its last step. It never waits for
   `lock(1)`, though it may hold it from a try that succeeded (#5535);
 - `recordOrganiserChildRefundStatus` (#3653), under `lock(1)`, after the refund
-  is taken back out and before its debt is reopened.
+  is taken back out (the journal's R13 included, #4518) and before its debt is
+  reopened.
 
 A busy link rolls that recording back; Stripe's resend or the next cron run
 records it.

@@ -68,6 +68,7 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let groupClose: typeof import("@/lib/card-refund-group-paid-another-way");
 let groupTryAgain: typeof import("@/lib/card-refund-group-try-again");
 let core: typeof import("@/lib/organiser-child-refund");
+let marks: typeof import("@/lib/organiser-child-refund-rearm");
 let executor: typeof import("@/lib/organiser-child-refund-executor");
 let mirrorHandBack: typeof import("@/lib/group-settlement-mirror-hand-back");
 let MAX_ATTEMPTS: number;
@@ -207,6 +208,7 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
     /** A joiner's reduction refund, written by the real reservation, then given up with every attempt spent. */
     async function deadPerJoinerRow(group: Group) {
       const settlement = await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: group.settlement } });
+      const journal = await (await import("@/lib/member-money/doors")).resolveBookingMoneyPostingContext();
       const row = await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
         const payment = await tx.payment.findUniqueOrThrow({ where: { id: group.payments[0]! } });
@@ -215,6 +217,8 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
           bookingId: group.children[0]!,
           payment,
           bookingModificationId: `${group.settlement}-modification`,
+          journal,
+          actorMemberId: null,
         });
       });
       if (!row) throw new Error("The reservation wrote no debt");
@@ -363,6 +367,7 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
       groupClose = await import("@/lib/card-refund-group-paid-another-way");
       groupTryAgain = await import("@/lib/card-refund-group-try-again");
       core = await import("@/lib/organiser-child-refund");
+      marks = await import("@/lib/organiser-child-refund-rearm");
       executor = await import("@/lib/organiser-child-refund-executor");
       mirrorHandBack = await import("@/lib/group-settlement-mirror-hand-back");
       ({ MAX_PAYMENT_RECOVERY_ATTEMPTS: MAX_ATTEMPTS } = await import("@/lib/payment-recovery-constants"));
@@ -501,7 +506,7 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
       await createGroup(group, { childStatus: "PAID", invoiced: true });
       const row = await deadPerJoinerRow(group);
       await prisma.paymentRecoveryOperation.update({ where: { id: row.id }, data: {
-        allocationPlan: core.organiserChildRefundAllocationPlan(row.idempotencyKey, REFUND_CENTS, "re_failed"),
+        allocationPlan: marks.organiserChildRefundAllocationPlan(row.idempotencyKey, REFUND_CENTS, "re_failed"),
       } });
       const paymentId = group.payments[0]!;
       await prisma.xeroObjectLink.create({ data: {

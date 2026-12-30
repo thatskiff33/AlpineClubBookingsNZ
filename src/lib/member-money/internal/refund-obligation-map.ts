@@ -14,6 +14,7 @@ import {
   isGroupSettlementRefundRecoveryKey,
   isOrganiserChildRefundKey,
   lateCaptureIntentOfApprovalRefundRecoveryKey,
+  organiserChildRefundOwedBy,
 } from "../../payment-recovery-keys";
 import { parseRefundAllocationPlan } from "../../refund-allocation-plan";
 import { refundFamilyKey } from "./application-state";
@@ -24,7 +25,7 @@ import type { CardRefundObligationRef } from "./refund-reservations";
 /**
  * WHICH REFUND DEBT A CARD REFUND ROW PAYS (#4516, Ledger M4c; plan section 5, "Runner mapping"). One exhaustive
  * map from a recovery row's key to the R05 its door posted, shared by the recovery runner and a "Paid another way"
- * close. A row it cannot map (an organiser's or a group settlement's, M6) sends exactly as today with no
+ * close. A row it cannot map (a group settlement's combined refund, frozen before #3653, M9) sends exactly as today with no
  * reservation, and a close of it posts its bank cash unapplied (R14, Dr AR, Cr BANK; review M3); an obligation not
  * in the journal is the same.
  */
@@ -47,9 +48,18 @@ export type CardRefundKeyObligation =
 const door = (scope: RefundObligationScope, id: string, ensureFaceCents?: number): CardRefundKeyObligation =>
   id.length > 0 ? { kind: "door", ref: { scope, id, ...(ensureFaceCents === undefined ? {} : { ensureFaceCents }) } } : null;
 
+/** M6b (#4518): an organiser child's debt is the one its door posted: the child's cancellation, its edit or its appeal. */
+function organiserChildRefundObligation(key: string, childBookingId: string): CardRefundKeyObligation {
+  const owedBy = organiserChildRefundOwedBy(key);
+  if (owedBy?.door === "appeal") return door("refund-request", owedBy.refundRequestId);
+  if (owedBy?.door === "modification") return door("modification", owedBy.bookingModificationId);
+  return owedBy ? door("cancellation", childBookingId) : null;
+}
+
 export function cardRefundObligationOfRecoveryKey(row: CardRefundRecoveryRow): CardRefundKeyObligation {
   const key = row.idempotencyKey;
-  if (isOrganiserChildRefundKey(key) || isGroupSettlementRefundRecoveryKey(key)) return null;
+  if (isGroupSettlementRefundRecoveryKey(key)) return null;
+  if (isOrganiserChildRefundKey(key)) return organiserChildRefundObligation(key, row.bookingId);
   // A superseded intent's refund defers its R05 to the sender, sized as the row is (design section 5, step 2).
   if (row.type === "REFUND_SUPERSEDED_PAYMENT") return door("capture-return", row.paymentIntentId, row.amountCents);
   if (row.type !== "REFUND_BOOKING_MODIFICATION") return null;

@@ -1054,6 +1054,17 @@ async function existingBooking(ref: string, guests: Line[]) {
         debt: facts.debts.get(task!.id), paidByBank: facts.payments.has(task!.id) };
     }
 
+    /** What the journal holds for the booking on each account the refund and its credit move through, debits less credits. */
+    async function journalBalances(bookingId: string, creditLotId: string) {
+      const lines = await prisma.memberMoneyLine.groupBy({
+        by: ["account", "side"], _sum: { amountCents: true },
+        where: { OR: [{ bookingId, account: { in: ["MEMBER_RECEIVABLE", "REFUND_PAYABLE"] } }, { creditLotId, account: "MEMBER_CREDIT" }] },
+      });
+      const net = (account: string) => lines.filter((entry) => entry.account === account)
+        .reduce((sum, entry) => sum + (entry.side === "DEBIT" ? 1 : -1) * (entry._sum.amountCents ?? 0), 0);
+      return { receivable: net("MEMBER_RECEIVABLE"), refundPayable: net("REFUND_PAYABLE"), memberCredit: net("MEMBER_CREDIT") };
+    }
+
     async function accountCreditNotes(paymentId: string) {
       const operations = await prisma.xeroSyncOperation.findMany({ where: { localModel: "Payment", localId: paymentId }, select: { queueType: true, requestPayload: true } });
       return operations.filter((operation) => operation.queueType === "ACCOUNT_CREDIT_NOTE");
@@ -1087,6 +1098,10 @@ async function existingBooking(ref: string, guests: Line[]) {
       // The journal's refund debt is withdrawn, not paid by bank: both censuses clean, no debt left open.
       await expectCensusClean(bookingId);
       expect(await handBackJournal(bookingId)).toMatchObject({ findings: [], openRefundPayableCents: 0, debt: 0, paidByBank: false });
+      // R09 for a refund already owed (#4517): the credit from the receivable, and the refund debt reversed, in one
+      // transaction. Together they are Dr refund payable, Cr credit: one version of the money, on the member's lot.
+      // MUTATION: skip `withdrawCreditedHandBackDebt`, or drop the journal from `createCancellationCredit`, and this fails.
+      expect(await journalBalances(bookingId, result.memberCreditId)).toEqual({ receivable: 0, refundPayable: 0, memberCredit: -10_000 });
       const notes = await accountCreditNotes(paymentId);
       expect(notes).toHaveLength(xero ? 1 : 0);
       if (xero) expect(notes[0]!.requestPayload).toMatchObject({ refundAmountCents: 10_000, memberCreditId: result.memberCreditId });

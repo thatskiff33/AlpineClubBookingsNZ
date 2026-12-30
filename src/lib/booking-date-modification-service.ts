@@ -1210,7 +1210,7 @@ export async function modifyBookingDates({
       plan: payments.organiserChildRefund,
       bookingId,
       payment: booking.payment,
-      bookingModificationId: bookingModification.id,
+      bookingModificationId: bookingModification.id, journal, actorMemberId: actor.id,
     });
 
     // Fire the deferred envelope constraint triggers here so a violation is

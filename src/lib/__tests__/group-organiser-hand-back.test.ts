@@ -126,22 +126,24 @@ describe("recordGroupOrganiserHandBackShare", () => {
     });
     expect(data).not.toHaveProperty("paymentId");
     expect(readGroupOrganiserHandBackShares(data.reviewContext)).toEqual({ settlementId: "settle-1", shares: [share("child-a", 4500)] });
-    expect(raised).toEqual({ id: "task-new", amountCents: 4500, created: true });
+    expect(raised).toEqual({ id: "task-new", amountCents: 4500, shareCents: 4500, created: true });
   });
 
   it("a later share SETS the open task to the derived total by a status-guarded update, never an increment", async () => {
-    mocks.taskFindMany.mockResolvedValue([openTask(4500, [share("child-a", 4500)])]);
+    const first = { ...share("child-a", 4500), funding: [{ transactionId: "extra-a", cents: 4500 }] };
+    const funding = [{ transactionId: "extra-b", cents: 3000 }];
+    mocks.taskFindMany.mockResolvedValue([openTask(4500, [first])]);
     mocks.ledgerFindMany.mockResolvedValue([refundLine("child-a", 4500)]);
 
-    const raised = await recordGroupOrganiserHandBackShare(tx, { ...INPUT, claimedChildId: "child-b" });
+    const raised = await recordGroupOrganiserHandBackShare(tx, { ...INPUT, claimedChildId: "child-b", funding });
 
     const { where, data } = updated();
     expect(where).toEqual({ id: "task-1", status: ManualRefundTaskStatus.OPEN });
     expect(data).toMatchObject({ amountCents: 7500, raisedAmountCents: 7500 });
     expect(data.reason).toContain("Repay the organiser $75.00 by bank transfer. Joiners' shares: Ana Joiner $45.00, Ben Joiner, Jr $30.00.");
-    expect(readGroupOrganiserHandBackShares(data.reviewContext)?.shares).toEqual([share("child-a", 4500), share("child-b", 3000)]);
+    expect(readGroupOrganiserHandBackShares(data.reviewContext)?.shares).toEqual([first, { ...share("child-b", 3000), funding }]);
     expect(mocks.create).not.toHaveBeenCalled();
-    expect(raised).toEqual({ id: "task-1", amountCents: 7500, created: false });
+    expect(raised).toEqual({ id: "task-1", amountCents: 7500, shareCents: 3000, created: false });
   });
 
   it("OVERLAP: a joiner whose refund line is on the ledger but who never grew the task (an older release claimed it) is counted", async () => {
@@ -177,7 +179,7 @@ describe("recordGroupOrganiserHandBackShare", () => {
     expect(data).toMatchObject({ occurrenceKey: `${KEY}:child-b`, amountCents: 3000, raisedAmountCents: 3000 });
     expect(data.reason).toContain("recorded after the group's repayment task was closed: repay the organiser $30.00");
     expect(readGroupOrganiserHandBackShares(data.reviewContext)?.shares).toEqual([share("child-b", 3000)]);
-    expect(raised).toEqual({ id: "task-new", amountCents: 3000, created: true });
+    expect(raised).toEqual({ id: "task-new", amountCents: 3000, shareCents: 3000, created: true });
     expect(isGroupOrganiserHandBackTask({ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `${KEY}:child-b` })).toBe(true);
   });
 

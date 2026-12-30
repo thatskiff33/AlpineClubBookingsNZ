@@ -6,13 +6,14 @@
  */
 import { prisma } from "@/lib/prisma";
 import { calculateRefundAmount } from "@/lib/policies/cancellation";
-import { editRefundHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { organiserExtraRacedHandBackOccurrenceKey } from "@/lib/manual-refund-task-hand-back-population";
 import { bindOrganiserExtraRefundToHandBack, hasOrganiserExtraReservation, reserveOrganiserExtraRacedRefund } from "@/lib/organiser-extra-netting";
 import {
   organiserExtraRefundBasisCents, readOrganiserExtraAdjustmentPayload,
   XERO_OUTBOX_ORGANISER_EXTRA_ADJUSTMENT_TYPE, type OrganiserExtraAdjustmentPayload,
 } from "@/lib/organiser-extra-adjustment-payload";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { lockBookingRowForOwnerRead, postHandBackObligation, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 
 /** One extra invoice's figures: its change's price and fee, and the cash Xero shows paid on it. */
 type OrganiserExtraRacedInvoice = { modificationId: string; invoiceId: string; priceCents: number; feeCents: number; cashCents: number };
@@ -89,8 +90,10 @@ function planOrganiserExtraRacedCash(invoice: OrganiserExtraRacedInvoice, rows: 
 export async function reserveOrganiserExtraRacedCash(bookingId: string, invoice: Omit<OrganiserExtraRacedInvoice, "priceCents" | "feeCents">): Promise<void> {
   const modification = await prisma.bookingModification.findUniqueOrThrow({ where: { id: invoice.modificationId }, select: { priceDiffCents: true, changeFeeCents: true } });
   const figures = { ...invoice, priceCents: modification.priceDiffCents, feeCents: modification.changeFeeCents };
+  const journal = await resolveBookingMoneyPostingContext(); // before the transaction (`INV-LOCK-004`)
   await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    await lockBookingRowForOwnerRead(tx, bookingId); // #4518: the debt's owner, before its Payment row (`INV-LOCK-002`)
     const rows = (await tx.xeroSyncOperation.findMany({
       where: { queueType: XERO_OUTBOX_ORGANISER_EXTRA_ADJUSTMENT_TYPE, localId: bookingId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { requestPayload: true },
     })).map((row) => readOrganiserExtraAdjustmentPayload(row.requestPayload)).filter((row): row is OrganiserExtraAdjustmentPayload => row !== null);
@@ -106,7 +109,7 @@ export async function reserveOrganiserExtraRacedCash(bookingId: string, invoice:
         await reserveOrganiserExtraRacedRefund(tx, refund);
         continue;
       }
-      const occurrenceKey = editRefundHandBackOccurrenceKey(`organiser-extra-${reservation.scopeId}`);
+      const occurrenceKey = organiserExtraRacedHandBackOccurrenceKey(reservation.scopeId);
       if (await tx.manualRefundTask.findUnique({ where: { occurrenceKey }, select: { id: true } })) continue;
       const payment = await tx.payment.findUniqueOrThrow({ where: { bookingId }, select: { id: true } });
       const task = await tx.manualRefundTask.create({
@@ -117,6 +120,8 @@ export async function reserveOrganiserExtraRacedCash(bookingId: string, invoice:
         },
         select: { id: true },
       });
+      // M6b (#4518, `INV-MONEY-058`): R05, owed until the task is paid back; a dismissal posts nothing and leaves it owed.
+      await postHandBackObligation(tx, journal, { bookingId, taskId: task.id, amountCents: reservation.refundCents, origin: "XERO", debtorRead: "booking-row" });
       await reserveOrganiserExtraRacedRefund(tx, refund);
       await bindOrganiserExtraRefundToHandBack(tx, { bookingId, handBackTaskId: task.id, scopeId: reservation.scopeId });
     }

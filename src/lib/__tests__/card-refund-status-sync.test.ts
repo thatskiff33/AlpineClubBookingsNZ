@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   record: vi.fn(async () => ({})),
   recordOrganiserChild: vi.fn(async () => 0),
   recordFirstSeenRefusal: vi.fn(async () => true),
+  recordSupersededGroup: vi.fn(async () => false),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -28,6 +29,8 @@ vi.mock("@/lib/organiser-child-refund-executor", () => ({
   recordOrganiserChildRefundStatus: mocks.recordOrganiserChild,
   recordFirstSeenOrganiserChildRefusal: mocks.recordFirstSeenRefusal,
 }));
+
+vi.mock("@/lib/superseded-group-refund-journal", () => ({ recordRefusedSupersededGroupRefund: mocks.recordSupersededGroup }));
 
 import type Stripe from "stripe";
 
@@ -72,6 +75,17 @@ describe("the refund-failed webhook's recorder", () => {
     expect(await recordRefusedCardRefund(refund("failed"))).toBe("not-a-card-payment");
     expect(await recordRefusedCardRefund(refund("failed", { payment_intent: null }))).toBe("not-a-card-payment");
     expect(mocks.record).not.toHaveBeenCalled();
+  });
+
+  // #4518 (Ledger M6b): no row holds a superseded group payment's refund, only the journal.
+  it("records in the journal the later failure of a refund only the journal holds, and asks it about no other", async () => {
+    expect(await recordRefusedCardRefund(refund("failed"))).toBe("recorded");
+    expect(mocks.recordSupersededGroup).not.toHaveBeenCalled();
+    mocks.findTransaction.mockResolvedValue(null);
+    mocks.recordSupersededGroup.mockResolvedValueOnce(true);
+    expect(await recordRefusedCardRefund(refund("canceled"))).toBe("recorded");
+    expect(mocks.recordSupersededGroup).toHaveBeenCalledExactlyOnceWith(refund("canceled"));
+    expect(mocks.record).toHaveBeenCalledTimes(1);
   });
 
   // ALP-889: the cron reads an organiser child's refund back only while it is

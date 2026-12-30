@@ -174,6 +174,7 @@ export async function reserveGroupChildReduction(prisma: PrismaClient, names: Hi
   });
   const settlement = await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: g.settlement } });
   const { reserveOrganiserChildModificationRefund } = await import("@/lib/organiser-child-refund");
+  const journal = await (await import("@/lib/member-money/doors")).resolveBookingMoneyPostingContext();
   const debt = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const payment = await tx.payment.findUniqueOrThrow({ where: { bookingId: childId } });
@@ -182,6 +183,8 @@ export async function reserveGroupChildReduction(prisma: PrismaClient, names: Hi
       bookingId: childId,
       payment,
       bookingModificationId: modificationId,
+      journal,
+      actorMemberId: null,
     });
   });
   return debt!;
