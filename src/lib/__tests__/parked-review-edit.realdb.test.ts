@@ -997,8 +997,11 @@ async function pendingApprovals(): Promise<string[]> {
         input: { guestUpdates: [{ guestId: young.id, firstName: "Yung", lastName: young.lastName }] },
         todayAtClub: clubTime.requireCalendarDate("2026-07-01"), format: CLUB_FORMAT_TEST,
       });
-      expect(await read(booking)).toMatchObject({ status: "PAID", adminReviewStatus: "APPROVED", payment: { status: "SUCCEEDED", amountCents: 0 } });
+      const paid = await read(booking);
+      expect(paid).toMatchObject({ status: "PAID", adminReviewStatus: "APPROVED", payment: { status: "SUCCEEDED", amountCents: 0 } });
       expect((await credits(booking)).reduce((sum, row) => sum + row.amountCents, 0)).toBe(5_000);
+      // The save queues the invoice after it answers: wait for it, so the clean-up between cases takes it too (#4234).
+      await vi.waitFor(async () => expect(await prisma.xeroSyncOperation.count({ where: { localId: paid.payment!.id } })).toBe(1), { timeout: 20_000, interval: 20 });
     });
 
     it.each(["DECLINE", "LAPSE"] as const)("an invited adult's %s takes them off, and nothing needs attention", async (how) => {
