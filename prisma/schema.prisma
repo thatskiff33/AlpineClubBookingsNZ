@@ -1325,6 +1325,14 @@ model MembershipSubscriptionCharge {
   xeroInvoiceNumber     String?
   xeroInvoiceUrl        String?
   xeroInvoiceAdopted    Boolean                            @default(false)
+  // #4519 (Ledger M7; INV-INT-040): billed in the app only, because the Xero
+  // module was off when it was confirmed. No Xero invoice is ever made for it,
+  // then or when Xero is switched back on: every sender asks
+  // `membershipChargeNeedsNoInvoice` or `liveChargeWhere`. A flag, not a
+  // status: a draining release cannot read an enum value it does not know.
+  // Raw-SQL CHECK MembershipCharge_app_only_has_no_invoice:
+  // NOT "appOnly" OR "xeroInvoiceId" IS NULL.
+  appOnly               Boolean                            @default(false)
   invoicePersistedAt    DateTime?
   emailAttemptCount     Int                                @default(0)
   emailLastAttemptAt    DateTime?
