@@ -3859,7 +3859,8 @@ receipt, a booking that used the credit remains short by that amount in Xero.
 capacity unavailable -> WAITLISTED
 capacity opens/admin offers -> WAITLIST_OFFERED
 offer accepted -> confirmed or paid booking
-offer accepted with a price to pay or at another lodge, or force-confirmed, for a party with no adult and no approval -> AWAITING_REVIEW
+offer accepted with a price to pay, or force-confirmed, for a party with no adult and no approval -> AWAITING_REVIEW
+offer accepted at another lodge for a party with no adult, approved before or not -> AWAITING_REVIEW
 offer expires/declined -> WAITLISTED or CANCELLED
 stranded free confirm, admin repair -> WAITLISTED
 ```
