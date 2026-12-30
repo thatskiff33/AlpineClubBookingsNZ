@@ -321,7 +321,7 @@ export async function getBedAllocationDashboard(input: {
       toDate: input.range.toDate,
     },
     rooms: serializeRooms(rooms),
-    bookings: serializeBookings(bookings, heldSpans),
+    bookings: serializeBookings(bookings, heldSpans, parties),
     allocations: serializedAllocations,
     unallocatedGuestNights,
     exclusiveHolds,

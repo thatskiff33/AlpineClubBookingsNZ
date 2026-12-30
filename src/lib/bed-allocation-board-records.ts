@@ -21,7 +21,7 @@ import { bookingOwner } from "@/lib/booking-owner";
 import { BED_ALLOCATABLE_BOOKING_STATUSES } from "@/lib/bed-allocation-lifecycle";
 import { lodgeNullTolerantScope } from "@/lib/lodges";
 import { bookingHoldsCapacity } from "@/lib/booking-status";
-import type { SplitBookingParty } from "@/lib/split-guest-children";
+import { splitBookingHalves, type SplitBookingParty } from "@/lib/split-guest-children";
 import { bookingsOverlap, sameLodgeNullTolerant } from "@/lib/capacity";
 import { OPERATIONALLY_PRESENT_GUEST_WHERE } from "@/lib/member-guest-consent";
 import {
@@ -250,7 +250,9 @@ export interface HeldSpan {
 export function serializeBookings(
   bookings: DashboardBookingRecord[],
   heldSpans: HeldSpan[],
+  parties: ReadonlyMap<string, SplitBookingParty>,
 ): DashboardBooking[] {
+  const halves = splitBookingHalves(parties);
   return bookings.map((booking) => ({
     id: booking.id,
 
@@ -274,6 +276,7 @@ export function serializeBookings(
     })),
     requestedRoom: booking.requestedRoom,
     parentBookingId: booking.parentBookingId,
+    splitHalf: halves.get(booking.id) ?? null,
     wholeLodgeHold: Boolean(booking.wholeLodgeHold),
     // A held booking never flags itself; an ordinary booking flags when it
     // overlaps ANY held booking's nights at the same lodge (issue #119).
