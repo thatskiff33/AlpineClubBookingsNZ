@@ -17,12 +17,11 @@ import {
 import { sendAdminXeroSyncErrorAlert } from "@/lib/email";
 import { adminAlertSendOutcome, type AdminAlertSendOutcome } from "@/lib/email/admin-alert-send-result";
 import { supplementaryInvoiceBilledCents } from "@/lib/xero-operation-outbox-payload";
+import { CAPTURED_NOT_ISSUED_ERROR_CODE, RETIRED_INVOICE_CANDIDATE_CODES, STALE_WAITING_PAYMENT_ERROR_CODE } from "@/lib/xero-supplementary-invoice-retired-codes";
 import {
   billedByOthers,
-  CAPTURED_NOT_ISSUED_ERROR_CODE,
   captureRefusalFor,
   ISSUE_REFUSAL_TEXT,
-  STALE_WAITING_PAYMENT_ERROR_CODE,
   type CapturedTransaction,
   type IssueRefusal,
 } from "@/lib/xero-supplementary-invoice-capture-rules";
@@ -84,6 +83,10 @@ export type CapturedAdditionalPaymentXeroOutcome =
    * and a retired one stays retired, until the decision releases or retires it.
    */
   | "awaiting-decision";
+
+/** Whether a release says the capture's supplementary invoices are on their way to Xero, or there: its receipt may then have a rest to record. */
+export const captureInvoicesGoOut = (outcome: CapturedAdditionalPaymentXeroOutcome): boolean =>
+  outcome === "released" || outcome === "requeued" || outcome === "already-released";
 
 /**
  * WHAT HAPPENS TO THIS CAPTURE'S MONEY: refunded, awaiting a treasurer, or
@@ -169,16 +172,6 @@ function byCurrentAsk(
   );
 }
 
-/**
- * Which retired rows a capture may still revive. `STALE_WAITING_PAYMENT_COVERED`
- * is absent: that stamp is terminal. One list for the release and the keep
- * (`INV-SSOT`); the keep passes its anchor, the release passes none.
- */
-const RETIRED_INVOICE_CANDIDATE_CODES = [
-  STALE_WAITING_PAYMENT_ERROR_CODE,
-  CAPTURED_NOT_ISSUED_ERROR_CODE,
-] as const;
-
 const retiredInvoiceCandidateSelect = {
   id: true,
   localModel: true,
@@ -188,6 +181,7 @@ const retiredInvoiceCandidateSelect = {
   createdAt: true,
 } as const;
 
+/** The retired rows a capture may still revive; the keep passes its anchor, the release passes none. */
 function retiredInvoiceCandidateWhere(paymentIntentId: string, anchorId: string | null) {
   return {
     ...SUPPLEMENTARY_INVOICE_CREATE_WHERE,
@@ -311,6 +305,7 @@ export async function releaseXeroSupplementaryInvoiceForCapturedPaymentIntent(
     select: {
       status: true,
       amountCents: true,
+      carriedAskCents: true,
       payment: { select: { bookingId: true, booking: { select: { status: true } } } },
     },
   });
@@ -423,6 +418,17 @@ export async function releaseXeroSupplementaryInvoiceForCapturedPaymentIntent(
       }
     }
     outcome = alreadyReleased ? "already-released" : "none-queued";
+  }
+  // ALP-1328 (`INV-PAY-191`): the invoices released may bill less than a capture
+  // that also carried earlier unpaid money. Its receipt then records the rest;
+  // where they bill all of it, the enqueue's recorder refuses one. An invoice
+  // refused beside them has its own alert, and its cents stay out of the
+  // shortfall's share (`readOtherInvoicesClaim`).
+  if (captureInvoicesGoOut(outcome) && (captured?.carriedAskCents ?? 0) > 0) {
+    const receipt = await enqueueAdditionalCaptureReceiptOperation(paymentIntentId);
+    if (receipt.outcome === "queued") {
+      return { released: released + 1, queueOperationIds: [...queueOperationIds, receipt.queueOperationId], outcome };
+    }
   }
   return { released, queueOperationIds, outcome };
 }

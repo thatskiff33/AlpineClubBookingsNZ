@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   manualRefundTaskFindUnique: vi.fn(),
   readStripeCaptureDocumentDate: vi.fn(),
   queueWaitingPaidAnotherWayNote: vi.fn(),
+  returnReceipts: vi.fn(),
   // #4299 S1: the anchor-locked check just before the Xero call.
   lockAnchors: vi.fn(),
   xeroSyncOperationFindFirst: vi.fn(),
@@ -130,6 +131,8 @@ vi.mock("@/lib/logger", () => ({
 vi.mock("@/lib/stripe-capture-date", () => ({
   readStripeCaptureDocumentDate: mocks.readStripeCaptureDocumentDate,
 }));
+
+vi.mock("@/lib/additional-capture-receipt-requeue", () => ({ returnReceiptsOnceGapInvoiceIsInXero: async (...a: unknown[]) => (await mocks.returnReceipts(...a)) ?? 0 }));
 
 // #3924 round 8: the note step a paid-another-way close waits on.
 vi.mock("@/lib/paid-another-way-receipt-note", () => ({
@@ -1245,6 +1248,24 @@ describe("a second ask survives a Xero rejection replayably (#3193)", () => {
       const written = await sendRejected();
       expect(written).toMatchObject({ recordPayment: true, coveredPaymentIntentIds: ["pi_release"], coveredCaptureCents: { pi_release: 3000 } });
     });
+  });
+
+  it("MUTATION ALP-1328 (INV-PAY-191): a send puts back the card receipts that waited for the invoice, once its row has completed; a failure to is logged, never the send's", async () => {
+    mocks.xeroSyncOperationFindUnique.mockResolvedValue({ requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", bookingId: "bk1", priceDiffCents: 3000, changeFeeCents: 0, bookingModificationId: "mod_123", recordPayment: false } });
+    mocks.getAuthenticatedXeroClient.mockResolvedValue({ xero: { accountingApi: {} }, tenantId: "tenant_1" });
+    mocks.retryXeroWriteWithContactRepair.mockResolvedValue({ body: { invoices: [{ invoiceID: "inv_supp", invoiceNumber: "INV-0042" }] } });
+    const send = () => createXeroSupplementaryInvoice({ format: CLUB_FORMAT_TEST, bookingId: "bk1", priceDiffCents: 3000, changeFeeCents: 0, bookingModificationId: "mod_123", recordPayment: false, syncOperation: xeroClaim("op_q") });
+    await expect(send()).resolves.toBe("inv_supp");
+    expect(mocks.returnReceipts).toHaveBeenCalledExactlyOnceWith({ bookingId: "bk1" });
+    expect(mocks.completeXeroSyncOperation.mock.invocationCallOrder[0]).toBeLessThan(mocks.returnReceipts.mock.invocationCallOrder[0]!);
+    mocks.returnReceipts.mockRejectedValueOnce(new Error("database blip"));
+    await expect(send()).resolves.toBe("inv_supp");
+    expect(mocks.failXeroSyncOperation).not.toHaveBeenCalled();
+    // One Xero refused has put nothing in Xero.
+    mocks.returnReceipts.mockClear();
+    mocks.retryXeroWriteWithContactRepair.mockRejectedValueOnce(new Error("Xero refused it"));
+    await expect(send()).rejects.toThrow();
+    expect(mocks.returnReceipts).not.toHaveBeenCalled();
   });
 
   describe("the note a paid-another-way close waits for", () => {
