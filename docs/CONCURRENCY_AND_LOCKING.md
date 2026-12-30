@@ -889,9 +889,13 @@ carries `lastErrorCode = PARTIAL_REPAIR_RUNNING`, so if its process dies the
 stale reset and Mark failed return it to PARTIAL rather than FAILED. No
 advisory key and no lock is held across the Xero call. The booking invoice
 replay hands its claim to `createXeroInvoiceForBooking`, whose completion is
-written under it (#4373). A repair whose process died after its payment was recorded is
-closed by the next retry from the payment's link (live, this invoice, this
-amount), with no second Xero call.
+written under it (#4373). An extra invoice's repair whose process died after its
+payment was recorded is closed by the next retry from the payment's link (live,
+this invoice, this amount), with no second Xero call. A booking invoice's repair
+reads the invoice in Xero before it pays, under its claim and outside any
+transaction (ALP-1300): a live payment under the app's own reference, or the one
+the repair's own PAYMENT operation recorded, closes the row with nothing sent.
+After a dead worker the payment's link alone never closes it.
 A PARTIAL gap invoice raised by an officer's Retry is repaired from the row it
 was queued on (ALP-1119, `INV-PAY-183`): the repair claims the PARTIAL row, and
 where the payment must not be recorded it sets the FAILED queued row unpaid with

@@ -4903,6 +4903,17 @@ describe("PARTIAL repairs claim the original before they write or call Xero (#42
     expect(mocks.createXeroPaymentForInvoice).toHaveBeenCalledTimes(1);
   });
 
+  // Xero can answer a blank reference as null, which is also how a stored send with none is read: the two must not match.
+  it("MUTATION: ALP-1300: a null reference in Xero beside an earlier send that stored none does not close the row", async () => {
+    const { readXeroInvoice } = await import("@/lib/xero-invoice-balance");
+    vi.mocked(readXeroInvoice).mockResolvedValueOnce({ invoiceID: "inv_123", payments: [{ paymentID: "xpay_bank", reference: null, amount: 45.67, status: "AUTHORISED" }] } as never);
+    mocks.findUniqueOperation.mockResolvedValue(partialInvoice(45.67));
+    mocks.findManyOperation.mockResolvedValueOnce([{ status: "FAILED", xeroObjectId: null, requestPayload: { payments: [{ amount: 45.67 }] } }]);
+    await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
+    expect(mocks.createXeroPaymentForInvoice).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(mocks.completeXeroSyncOperation.mock.calls)).not.toContain("xpay_bank");
+  });
+
   it("MUTATION: ALP-1300: a link whose payment is no longer on the invoice in Xero does not close the row: it is paid", async () => {
     const { readXeroInvoice } = await import("@/lib/xero-invoice-balance");
     vi.mocked(readXeroInvoice).mockResolvedValueOnce({ invoiceID: "inv_123", payments: [] } as never);
