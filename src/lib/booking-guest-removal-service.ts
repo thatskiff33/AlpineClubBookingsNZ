@@ -222,9 +222,10 @@ function resolveRemovalReviewUpdate({
 }): RemovalReviewUpdate {
   // A self-removal can reach a parked booking (`SELF_REMOVABLE_GUEST_BOOKING_STATUSES`),
   // and an invited adult may have agreed since it parked. Only the officer's route
-  // releases AWAITING_REVIEW (#3500, `INV-MOD-013`), and it needs the open review.
-  const waitsForOfficer = booking.status === "AWAITING_REVIEW" && booking.adminReviewStatus === AdminReviewStatus.PENDING;
-  if (!nowFlagged && !waitsForOfficer) {
+  // releases AWAITING_REVIEW (#3500, `INV-MOD-013`), and it needs the open review. A
+  // declined one stays declined while its cancel is still to finish.
+  const parkedWithReview = booking.status === "AWAITING_REVIEW" && booking.adminReviewStatus !== null;
+  if (!nowFlagged && !parkedWithReview) {
     // Rule cleared (or never tripped): wipe review state so the booking
     // returns to the normal lifecycle, in place — the status is untouched.
     return {

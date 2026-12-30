@@ -179,7 +179,7 @@ not matter whether 1 September was full.
   is confirmed.
 - **If a review was already waiting for your decision**, a booking at the member's
   own lodge waits for it in the same way, even when an adult has agreed to come
-  since. It keeps its beds.
+  since. If there is a price to pay, it keeps its beds.
 - **If a stored night price is unknown after an edit**, the entry is not offered
   once a night has passed, and it cannot be confirmed by hand. Changing season
   rates cannot fix it. Check availability before cancelling and booking the

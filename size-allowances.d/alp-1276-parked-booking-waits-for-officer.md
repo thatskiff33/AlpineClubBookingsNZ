@@ -22,7 +22,7 @@ reason: one condition on the refusal this route already makes, so a payment
   `payment-settleable-statuses.ts`.
 
 file: src/lib/booking-guest-removal-service.ts
-lines: 1202
+lines: 1203
 reason: the bed check, at the only point where the removal knows it will park
   the booking: refused for an owner or officer, left unparked for someone
   leaving. The check itself lives in `booking-modify-hold.ts`.
