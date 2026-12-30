@@ -8363,7 +8363,11 @@ orders those two, so the row does (ALP-1190). The cancel's guarded `updateMany` 
 requires the joiner's place time to be the one it judged (`groupPlaceUnchangedWhere`),
 and a hold moves that time in its own statement. A hold saved first makes the cancel
 match nothing: the joiner keeps their place, and nothing is recorded, emailed or
-counted for them. The hold is itself an `updateMany` guarded on `PAYMENT_PENDING`: one
+counted for them. It requires the review it judged as well (ALP-1350): the clean-up
+leaves a joiner whose review waits for an officer until their check-in day is over,
+and one opened between the read and the write keeps them too. Every door that opens
+or answers a review takes `lock(1)`, as this cancel does, so that is a second guard;
+the race runs in `group-clean-up-open-review.realdb.test.ts`. The hold is itself an `updateMany` guarded on `PAYMENT_PENDING`: one
 cancelled between its read and its write answers 409 and is not audited, and one that
 reads the booking already cancelled is refused there. Releasing a hold takes no
 advisory lock, because freeing beds cannot overbook. Its `updateMany` requires the

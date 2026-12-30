@@ -2203,25 +2203,25 @@ and **`INV-PAY-147`** (slice evidence).
 
 ## INV-PAY-033
 
-- The reverted children have a terminal path too (#1094): joiners cannot pay
-  an organiser-settled booking themselves, so if the FAILED settlement sits
-  unretried through a second full reap window the same cron cancels the
-  PAYMENT_PENDING children, exactly once, with a joiner notification. A
-  settlement retry (which flips the row back to PENDING and resets its clock)
-  always keeps the children alive — both are re-checked on the fresh row
-  under the shared lock.
+- The reverted children have a terminal path (#1094): a joiner cannot pay an
+  organiser-settled booking, so if the FAILED settlement sits unretried through a
+  second full window the cron cancels the PAYMENT_PENDING children, once, and tells
+  them. A settlement retry (PENDING again, clock reset) keeps them: both are
+  re-checked under the lock.
 - **Each joiner has a full window of their own first** (ALP-1144): the row keeps its
   old clock while people go on joining, so a new joiner would otherwise be cancelled
   at the next run. It runs from when they joined, were last given back or were
-  released from review by an officer's approval, or, while they wait for payment,
-  from an approval or an officer's capacity hold; the clean-up clears a hold with
-  the place it cancels, but one saved between its read and that write
-  keeps the place (ALP-1190; `group-clean-up-capacity-hold-race.realdb.test.ts`).
+  released from review by an approval, or, while they wait for payment, from an
+  approval, an edit that closes their open review, or an officer's capacity hold.
   Releasing a hold starts no window.
+- **Nor while their own review waits for an officer** (ALP-1350), until their own
+  check-in day is over (`group-clean-up-open-review.realdb.test.ts`). Their bed
+  still goes back.
+- A hold or a review saved between the clean-up's read and its write keeps the place
+  (ALP-1190; `group-clean-up-capacity-hold-race.realdb.test.ts`).
 - **A save that does not move them on restarts no wait** (ALP-1164), a dearer edit
-  included: the organiser pays. The exception is an edit that first charges for a
-  free place, held or waited for. Behind an expired settlement a held bed then has
-  only a new claim's two hours.
+  included: the organiser pays. An edit that first charges for a free place does;
+  behind an expired settlement a held bed then has only a new claim's two hours.
 - A REFUNDED settlement's joiners expire the same way (ALP-1126), but only those
   who joined before its clock last started: the row stays REFUNDED for good. Not
   once check-in day has passed ([INV-PAY-016]).

@@ -132,8 +132,8 @@ type WaitingJoiner = Prisma.BookingGetPayload<{ select: typeof JOINER_TIME_SELEC
 
 /**
  * ALP-1164: when a joiner came to stand where they do in the group: joined, bed
- * claimed or given back, approved or given a capacity hold by an officer, or first
- * charged for a free place (the trigger's own comments say when). Never `updatedAt`
+ * claimed or given back, approved or given a capacity hold by an officer, open review
+ * closed by an edit, or first charged for a free place (the trigger's own comments say when). Never `updatedAt`
  * once that is known: any save moves it, so a new arrival time would restart the wait.
  * A database trigger keeps the column; a joiner not saved since it was added has
  * none, and `updatedAt` is then the best there is.
