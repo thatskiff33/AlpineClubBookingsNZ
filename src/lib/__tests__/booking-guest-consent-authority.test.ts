@@ -129,6 +129,8 @@ vi.mock("@/lib/member-credit", () => ({
   // #4517 M5b review M1: the edit doors' owner key before any Payment write.
   lockBookingOwnerCreditLedger: async () => undefined,
   createBookingModificationCredit: vi.fn().mockResolvedValue({ id: "credit-1" }),
+  // ALP-1276: a parked booking's applied credit is read, never clamped.
+  deriveBookingAppliedCreditCents: vi.fn().mockResolvedValue(0),
   // #3369: the one home for the account-credit refusal four settlement paths
   // share. Real, not stubbed: the mock must not turn a refusal into a pass.
   requireMemberCreditRecipient: (memberId: string | null) => {
@@ -989,24 +991,25 @@ describe("a consent removal runs the SELF-REMOVAL gate set (D-14)", () => {
     expect(result.removedGuest.id).toBe(TARGET_GUEST);
   });
 
-  it("leaves an AWAITING_REVIEW booking parked when a guest removes themselves (#3500)", async () => {
+  it.each(["PENDING", "REJECTED"])("leaves an AWAITING_REVIEW booking parked, its review %s, when a guest removes themselves (#3500)", async (review) => {
     // The self-removal door admits a parked booking, so this is the one removal
     // that reaches `resolveRemovalReviewUpdate` on AWAITING_REVIEW. Here the
-    // survivor is an adult, so the review clears — and the status is still not
-    // touched: only the officer review route releases it (INV-MOD-013).
+    // survivor is an adult, and the review still stays open with the status: only
+    // the officer review route releases it, and it needs the review (INV-MOD-013).
+    // A declined one, whose cancel failed, must not read as never reviewed.
     expect(SELF_REMOVABLE_GUEST_BOOKING_STATUSES.has(BookingStatus.AWAITING_REVIEW)).toBe(true);
 
     const booking = makeBooking({ status: BookingStatus.AWAITING_REVIEW, targetConsent: "CONFIRMED" });
     booking.requiresAdminReview = true;
-    booking.adminReviewStatus = "PENDING" as never;
+    booking.adminReviewStatus = review as never;
     const tx = makeTx(booking);
     const result = await remove(tx, { guestId: TARGET_GUEST, actorMemberId: TARGET });
 
     expect(result.removedGuest.id).toBe(TARGET_GUEST);
     const written = tx.booking.update.mock.calls[0][0].data as Record<string, unknown>;
     expect(written.status).toBe(BookingStatus.AWAITING_REVIEW);
-    expect(written.requiresAdminReview).toBe(false);
-    expect(written.adminReviewStatus).toBeNull();
+    expect(written.requiresAdminReview).toBe(true);
+    expect(written.adminReviewStatus).toBe(review);
   });
 
   it("refuses the SAME removal on the SAME booking when it comes from the owner path", async () => {

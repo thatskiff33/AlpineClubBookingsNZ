@@ -13,6 +13,8 @@ const db = vi.hoisted(() => ({
   links: [] as Record<string, unknown>[],
   changes: [] as Record<string, unknown>[],
   lateCaptureTask: null as { id: string; reviewContext?: unknown } | null,
+  /** The settled shares of the booking's changes. */
+  shares: [] as { id: string; reviewContext: unknown }[],
 }));
 vi.mock("@/lib/prisma", async () => {
   const { matchesWhere } = await import("./support/prisma-where");
@@ -30,7 +32,8 @@ vi.mock("@/lib/prisma", async () => {
         findMany: async ({ where }: { where: { booking: { modifications: { some: { id: { in: string[] } } } } } }) =>
           db.changes.some((row) => where.booking.modifications.some.id.in.includes(row.id as string)) ? db.changes : [],
       },
-      manualRefundTask: { findUnique: async () => db.lateCaptureTask },
+      manualRefundTask: { findUnique: async () => db.lateCaptureTask, findMany: async () => db.shares },
+      paymentTransaction: { findMany: async () => [] },
     },
   };
 });
@@ -93,6 +96,12 @@ const payload = (anchorId: string, cents: number, extra: Record<string, unknown>
   ...extra,
 });
 
+/** What a settled share's review says of the change it belongs to. */
+const shareContext = (bookingModificationId: string) => ({
+  version: 1, guestMemberId: null, bookingCheckIn: "2026-08-01", bookingCheckOut: "2026-08-03", bookingModificationId,
+  occurrence: { bookingId: BOOKING, bookingGuestId: "guest-1", cause: "NO_STORED_NIGHT_PRICES", surrenderedNightDates: [], addedNightDates: ["2026-08-02"], storedEvidence: { guestTotalCents: null, nightPrices: [] } },
+});
+
 /** The row the enqueue wrote for one change's own invoice. */
 const queued = (id: string, anchorId: string, cents: number, over: Partial<Row> = {}, extra: Record<string, unknown> = {}) =>
   row(id, anchorId, cents, { queueType: SUPPLEMENTARY_INVOICE_CREATE_WHERE.queueType, requestPayload: payload(anchorId, cents, extra) as never, ...over });
@@ -126,6 +135,7 @@ beforeEach(() => {
     { id: SECOND, priceDiffCents: 4_000, changeFeeCents: 0 },
   ];
   db.lateCaptureTask = null;
+  db.shares = [];
 });
 
 describe("the request a retry replays", () => {
@@ -224,13 +234,15 @@ describe("a retry that could bill part of the money, or bill it twice, is refuse
     await expect(replayedCents(queued("other", SECOND, 4_000))).resolves.toBe(4_000);
   });
 
-  it("MUTATION: once the queued row itself was, but not for a hand-made invoice older than this one's request", async () => {
+  it("MUTATION: once the queued row itself was, and an invoice made by hand before this one's request is an earlier part of it (ALP-1258)", async () => {
     combined({ manuallyResolvedAt: new Date("2026-06-19T00:00:00.000Z") });
     await expect(refusal(attempt("retried", FIRST, 9_000))).resolves.toContain("(operation queued)");
     db.operations = [];
     queued("earlier", FIRST, 2_000, { manuallyResolvedAt: new Date("2026-06-19T00:00:00.000Z") });
     combined();
-    await expect(replayedCents(attempt("retried", FIRST, 9_000))).resolves.toBe(9_000);
+    const reason = await refusal(attempt("retried", FIRST, 9_000));
+    expect(reason).toMatch(/^An officer marked an earlier Xero invoice .*\(operation earlier\)/);
+    expect(reason).toContain("may cover only part of it");
   });
 
   it.each([
@@ -409,6 +421,77 @@ describe("a larger request for the same change", () => {
   });
 });
 
+// The $90.00 was refused, a $30.00 settled, and the $120.00 that holds both was refused too.
+describe("beside an attempt for another amount that an officer marked (ALP-1258)", () => {
+  const MARKED = /^An officer marked an earlier Xero invoice for this booking change resolved or non-replayable \(operation ninety\), so that part is theirs to bill and retrying this one could bill it twice\. Look in Xero first/;
+  const ninety = (over: Partial<Row> = {}) => queued("ninety", FIRST, 9_000, { replayable: false, ...over });
+  const full = (over: Partial<Row> = {}) => queued("full", FIRST, 12_000, over);
+
+  it("MUTATION: the $120.00 is not sent, from its queued row or a later attempt at it", async () => {
+    const mark = ninety();
+    const attempts = [full(), attempt("full-again", FIRST, 12_000)];
+    for (const retried of attempts) {
+      const reason = await refusal(retried);
+      expect(reason).toMatch(MARKED);
+      expect(reason).toContain("If nothing was raised for that part, it is still to be billed by hand too.");
+      expect(reason).toContain(CARD);
+    }
+    Object.assign(mark, { replayable: true });
+    for (const retried of attempts) await expect(replayedCents(retried)).resolves.toBe(12_000);
+  });
+
+  it("MUTATION: nor where the mark is on a later attempt at the $90.00, or its amount cannot be read", async () => {
+    queued("first-ninety", FIRST, 9_000);
+    const marked = attempt("ninety", FIRST, 9_000, { replayable: false });
+    const retried = full();
+    await expect(refusal(retried)).resolves.toMatch(MARKED);
+    db.operations = db.operations.filter((row) => row === marked || row === retried);
+    await expect(refusal(retried)).resolves.toMatch(MARKED);
+  });
+
+  it("MUTATION: nor an equal total under another price and fee split", async () => {
+    const key = buildXeroSupplementaryInvoiceKey({ localModel: "BookingModification", localId: FIRST, priceDiffCents: 8_000, changeFeeCents: 1_000 });
+    ninety({ correlationKey: key });
+    await expect(refusal(queued("same-total", FIRST, 9_000))).resolves.toMatch(MARKED);
+  });
+
+  it("MUTATION: nor an invoice rebuilt from the change", async () => {
+    db.changes = [{ id: FIRST, priceDiffCents: 12_000, changeFeeCents: 0 }];
+    attempt("ninety", FIRST, 9_000, { replayable: false });
+    await expect(refusal(attempt("legacy", FIRST, 12_000))).resolves.toMatch(MARKED);
+  });
+
+  it("MUTATION: nobody is sent on to a larger Retry that the mark would stop", async () => {
+    ninety();
+    const between = queued("between", FIRST, 10_000);
+    const orphan = attempt("orphan", FIRST, 11_000);
+    full();
+    for (const retried of [between, orphan]) await expect(refusal(retried)).resolves.toMatch(MARKED);
+  });
+
+  it("MUTATION: nor on to one that also bills another change, where the mark is on that change", async () => {
+    combined();
+    const marked = queued("other-change", SECOND, 4_000, { replayable: false });
+    const fifty = queued("fifty", FIRST, 5_000);
+    const reason = await refusal(fifty);
+    expect(reason).toMatch(/Operation queued, which bills more, cannot be retried either: .* \(operation other-change\)/);
+    expect(reason).not.toContain("Retry operation queued instead");
+    Object.assign(marked, { replayable: true });
+    await expect(refusal(fifty)).resolves.toContain("Retry operation queued instead");
+  });
+
+  it("MUTATION: a mark on a share's own invoice counts too", async () => {
+    db.shares = [{ id: "share-1", reviewContext: shareContext(FIRST) }];
+    row("ninety", "share-1", 3_000, { localModel: "ManualRefundTask", replayable: false });
+    await expect(refusal(full())).resolves.toMatch(MARKED);
+  });
+
+  it("a mark on another change of the booking stops nothing", async () => {
+    queued("other-change", SECOND, 4_000, { replayable: false });
+    await expect(replayedCents(full())).resolves.toBe(12_000);
+  });
+});
+
 describe("a send Xero never answered (ALP-1125)", () => {
   const SENT_AT = new Date("2026-06-21T00:00:00.000Z");
   /** A failed attempt that went to Xero and got no answer, `minutes` after its claim. */
@@ -571,6 +654,17 @@ describe("a send Xero never answered (ALP-1125)", () => {
     expect(reason).not.toContain("Retry operation larger instead");
   });
 
+  it("MUTATION: beside another attempt an officer marked, one that would repeat a lost send is refused for that send first (ALP-1258)", async () => {
+    vi.useFakeTimers({ now: SENT_AT.getTime() + 2 * 60_000 });
+    queued("ninety", FIRST, 9_000, { replayable: false });
+    const full = queued("full", FIRST, 12_000, unanswered(12_000, 1));
+    full.requestPayload = { ...payload(FIRST, 12_000), ...(full.requestPayload as object) } as never;
+    await expect(refusal(full)).resolves.toContain("Xero never answered an earlier attempt to send an invoice for this booking change (operation full)");
+    // It is the mark that stops it: without one, the lost send is repeated.
+    db.operations = db.operations.filter((stored) => stored === (full as never));
+    await expect(replayedCents(full)).resolves.toBe(12_000);
+  });
+
   it("MUTATION: a combined invoice's own slow send stops a retry of the other change it bills", async () => {
     combined({ startedAt: SENT_AT, completedAt: SENT_AT, responsePayload: null, lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE }, { invoices: [{}] });
     expect(await refusal(queued("other", SECOND, 4_000))).toContain("operation queued");
@@ -677,12 +771,8 @@ describe("a second ask for one review share", () => {
   });
 
   describe("beside its own booking change (ALP-1225)", () => {
-    const reviewContext = {
-      version: 1, guestMemberId: null, bookingCheckIn: "2026-08-01", bookingCheckOut: "2026-08-03", bookingModificationId: FIRST,
-      occurrence: { bookingId: BOOKING, bookingGuestId: "guest-1", cause: "NO_STORED_NIGHT_PRICES", surrenderedNightDates: [], addedNightDates: ["2026-08-02"], storedEvidence: { guestTotalCents: null, nightPrices: [] } },
-    };
     const at = (minutes: number) => new Date(QUEUED_AT.getTime() + minutes * 60_000);
-    beforeEach(() => { db.lateCaptureTask = { id: TASK, reviewContext }; });
+    beforeEach(() => { db.lateCaptureTask = { id: TASK, reviewContext: shareContext(FIRST) }; });
 
     it("MUTATION: one resolved since the share was queued says the change is billed in full: the share is not sent", async () => {
       queued("ninety", FIRST, 9_000, { replayable: false, manuallyResolvedAt: at(60) });

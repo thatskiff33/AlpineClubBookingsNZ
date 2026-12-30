@@ -681,24 +681,34 @@ byte-for-byte unchanged. The clamp is idempotent under transaction re-drive.
 
 ## INV-MOD-013
 
-Because the clamp only fires in PENDING/PAYMENT_PENDING, a modification parked to
-AWAITING_REVIEW does NOT refund credit or auto-$0-pay before an admin approves it
-(F4, #1887), matching booking-create's under-review block on the zero-dollar
-path; the release-from-review transition lands PAYMENT_PENDING, at which point the
-clamp runs. One exception: a booking parked as an unpaid approved request
-(`wasParkedAsUnpaidApprovedRequest`) is released to PENDING, keeping its beds
+A modification under review does NOT refund credit or auto-$0-pay before an admin
+approves it (F4, #1887), as at booking-create; its credit is only read, to tell
+what it owes. The release lands
+PAYMENT_PENDING, where the clamp runs; a waitlist stay left with nothing to pay
+is booked (`INV-CAP-044`). One exception: a booking parked as an
+unpaid approved request (`wasParkedAsUnpaidApprovedRequest`) is released to PENDING, keeping its beds
 and payment deadline, if under the lodge lock its party still fits its own
 nights, itself left out of the count, or carries an overbooking stamp
 (`requestBedsAtRelease`). Otherwise the lodge lacks those beds: it lands
 PAYMENT_PENDING, and the reply and audit entry say so unless an admin capacity
 hold keeps them (`INV-MOD-018`; owner decision 28 Dec 2026, [recorded on #4480](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8147652151)).
 That release has ONE writer, the officer review route. Every edit
-door refuses AWAITING_REVIEW; a linked guest's self-removal does reach a parked
-booking but cannot clear its review, because a no-adult park is all-minor (any
-survivor stays flagged) and a request hold is refused first as quote-priced.
-#3500 deleted the four unreachable `releaseFromReview` arms that said otherwise.
+door refuses AWAITING_REVIEW; a linked guest's self-removal reaches a parked
+booking but keeps its review open, whoever is left; a request hold is refused
+as quote-priced.
 A flagged PAID/CONFIRMED booking clears its review in place and keeps its
 status. Pin: `awaiting-review-release-one-writer.test.ts`.
+Parking a booking that holds no beds needs room
+(`assertBedsForReviewPark`). Someone leaving (self-removal, decline, lapse) is
+never refused for that: with no room the review opens PENDING and the status
+and hold stay. A guest add never parks
+(`resolveGuestAddReviewFields`).
+While the review is open an unpaid booking takes no new payment, parked or not,
+nor credit change (`openReviewBlocksNewPayment`; not unpaid CONFIRMED, #1100). A card
+payment already taken settles the parked booking to PAID, beds kept, review left
+for the officer. Once declined, the capture is refused and goes back when the
+cancel commits (`settleableStatusesFor`). One an edit's new price superseded goes back too
+(`INV-PAY-138`). Pin: `parked-review-edit.realdb.test.ts`.
 
 ## INV-MOD-014
 
@@ -818,7 +828,8 @@ Stripe webhook alerts admins before refusing a capture that mismatches the
 booking's current total), and the non-member
 hold is recalculated from the remaining guests (all-member bookings clear the
 hold; bookings inside the hold window or under a disabled hold policy move
-PENDING → PAYMENT_PENDING). One exception: an unpaid approved request booking
+PENDING → PAYMENT_PENDING). Two exceptions. A booking the edit parks stays
+AWAITING_REVIEW, whatever the hold setting (`INV-MOD-013`). An unpaid approved request booking
 (`isUnpaidApprovedRequestBooking`) keeps PENDING and its payment deadline,
 because PAYMENT_PENDING holds no beds (`INV-CAP-004`); a bed goes only with the
 guest or night an edit removes (owner decision 28 Dec 2026,
@@ -1764,11 +1775,12 @@ cancel-preview route, the member cancel route's `enforceMemberCancelDoor` guard,
 and the notes editor that `canCancel` draws. No door states a status list of its
 own.
 
-The one exclusion exists because `cancelBooking` never touches
-`adminReviewStatus`: a member self-cancel of a booking under review would leave
-a `CANCELLED` row sitting as a `PENDING` item in the officers' Approvals queue.
-Withdrawing a booking under review is the reviewing officer's Reject, which
-cancels through the service and closes the review. The member is told so in the
+The one exclusion exists because withdrawing a parked booking is the reviewing
+officer's Reject, which cancels through the service and records the decision.
+Ending a booking (`CANCELLED`, `BUMPED` or deleted), whoever ends it, ends its
+review's wait: `reviewAwaitsOfficerFilter` and `reviewAwaitsOfficer`
+(`booking-request-queue-where.ts`) take it off Approvals and refuse a decision,
+and `adminReviewStatus` is left as it was (ALP-1356). The member is told so in the
 one refusal sentence (`memberCancelRefusal`), which the preview and the cancel
 route share.
 

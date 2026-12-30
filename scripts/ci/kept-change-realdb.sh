@@ -103,6 +103,8 @@ files=(
   src/lib/__tests__/card-refund-dead-row-repair.realdb.test.ts
   # #5466: a credit note direct on one payment and allocated to another's invoice counts once.
   src/lib/__tests__/xero-shared-note-counted-once.realdb.test.ts
+  # ALP-1352: what the two bookings sharing it give back, through the real preview and cancellation, by card and by bank.
+  src/lib/__tests__/shared-note-cancellation.realdb.test.ts
   # #5562: an edit's note voided in Xero hands the card payment on its invoice to the recount.
   src/lib/__tests__/voided-modification-note-card-recount.realdb.test.ts
   # #3911: the same void on a bank transfer with no proof of capture, raced under lock(1).
@@ -177,6 +179,8 @@ files=(
   src/lib/__tests__/subscription-flush-confirm-races.realdb.test.ts
   # ALP-1255: an approved, unpaid request booking keeps its beds and deadline through an edit, a review release and "Confirm pending guests now".
   src/lib/__tests__/request-booking-edit-keeps-beds.realdb.test.ts
+  # ALP-1276: an edit that needs an officer keeps the booking parked with its beds, no new payment starts meanwhile, and a card payment already taken is recorded; raced both ways.
+  src/lib/__tests__/parked-review-edit.realdb.test.ts
   # ALP-1281: a review approval's payment link is the booking's one live link, and its token is stored nowhere.
   src/lib/__tests__/review-approved-payment-link.realdb.test.ts
   # ALP-1265: a notice opened or acknowledged twice at once, and each against the other, one held just before its write.

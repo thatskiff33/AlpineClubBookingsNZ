@@ -216,12 +216,12 @@ const WHOLE_LODGE_GUARDED_WRITE_SITES: Array<{
     file: "src/lib/bed-allocation-lifecycle.ts",
     statement: "bedAllocation.updateMany",
     mechanism:
-      "The displacement MOVE writes `bedId: displacement.toBedId`, and a displacement is applied only when the RE-CHECKED payload still claims the bed-night it frees — so a MOVE cannot survive the re-filter that dropped the row it was clearing the way for.",
+      "The displacement MOVE writes `bedId: displacement.toBedId`, and a displacement is applied only when a row of the RE-CHECKED payload still needs it (its bed-night, or its room cleared, ALP-1354) — so a MOVE cannot survive the re-filter that dropped the row it was clearing the way for.",
     // #2669 review F1: the justification is now computed from `writable` — the
     // payload AFTER the occupancy filter, not just after the hold re-filters —
     // so a row dropped by any write-time re-check takes its displacement with
     // it. Strictly stronger than the `data` it replaced; same mechanism.
-    evidence: "const applicable = justifiedDisplacements(writable);",
+    evidence: "const settled = settlePlannedMoves({ rows: writable,",
   },
 ];
 

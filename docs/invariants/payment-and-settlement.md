@@ -1935,12 +1935,13 @@ refunded total it corrects).
   invoices) and links under their keys (`readSupplementaryInvoiceAttempts`).
 - **A share or re-issued ask settling meanwhile** is recorded unless covered.
 - **A Retry** bills the queued row sharing its anchor and key, replanned
-  and claimed under the keys first.
+  and claimed under the keys.
 - **A mark or resolve** writes under those keys (ALP-1179), refused beside a
   Retry going or run since its route's read; a resolve, beside any live attempt.
-- **Marked money is the officer's** (ALP-1225), in no later total. A share goes
-  alone where billed plus marked is exactly the total less it; else recorded.
-- **By hand:** mark every failed attempt, check Xero, bill the shortfall, resolve.
+- **Marked money is the officer's** (ALP-1225), in no later total, new
+  or retried (ALP-1258). A share goes alone where billed plus marked is the total
+  less it; else recorded.
+- **By hand:** mark every failure, check Xero, bill the shortfall, resolve.
 - **The send gate** stops any send where the claim ended (asked each try),
   a linked invoice or mark stands, or another is sending or may be in
   Xero, else stamps `createSending`; one that raised nothing restores it. An
@@ -1951,8 +1952,8 @@ refunded total it corrects).
   billed only if change, link, amount, payment, contact and status match.
   Nothing else goes for that change, even resolved.
 - **A Retry is refused** where any change, a share's too, was billed by hand,
-  its key reached Xero, the request was withdrawn, a larger one stands, or amounts
-  are lost. Rebuilt only with a matching key, no queued row.
+  its key reached Xero, it was withdrawn, a larger one stands, or amounts are
+  lost. Rebuilt only with a matching key, no queued row.
 - **Limits.** A finished repeat names no share. A try sent may land late. A gap
   invoice naming no changes is seen on its anchor only, an unmarked hand-made one
   never.
@@ -2449,24 +2450,24 @@ total at apply).
 
 - **Once an organiser-pays group's settlement is paid, the organiser is never
   billed for anyone else, and nobody is left unsettleable** (#3672, owner
-  option B). A member who joins afterwards gets an ordinary member-pays
-  booking. The payer is decided by `organiserPaysForNewJoiner`
+  option B). A later joiner gets an ordinary member-pays booking. The payer is decided by `organiserPaysForNewJoiner`
   (`src/lib/group-late-joiner.ts`) and re-decided under `lock(1)` when the
   booking is written.
 - "Paid" is SUCCEEDED or PARTIALLY_REFUNDED, defined once in
   `src/lib/group-organiser-paid.ts` for the server and the organiser's card.
-  REFUNDED is unpaid. On a live group PARTIALLY_REFUNDED cannot occur (only
-  the organiser cancel writes it, after CANCELLED), so the settle paths'
-  SUCCEEDED-only replay guards give the same answer.
+  REFUNDED is unpaid. A live group is never PARTIALLY_REFUNDED (only the
+  organiser cancel writes it, after CANCELLED), so the settle paths'
+  SUCCEEDED-only replay guards agree.
 - **Every live, unpaid organiser-settled joiner the paid bill missed is
   switched to member-pays**, started stay or not, in the transaction that
   marks the settlement paid. Each switch writes a payer-switch booking event
-  in that transaction. The group-settlement reaper applies the same switch
-  to any paid group still holding one, under `lock(1)`.
+  there. The group-settlement reaper applies the same switch to any paid
+  group still holding one, under `lock(1)`.
 - Who is told: a `PAYMENT_PENDING` joiner whose stay has not started
   (`bookingStayHasStarted`, the club's today) is emailed to pay, at most
-  once. A started stay is not emailed; the treasurer is alerted once per
-  group, linking each joiner's booking. The claim (`sendAdminAlertOnceEver`)
+  once; under an open review, its approval asks (`INV-MOD-013`). A started
+  stay is not emailed; the treasurer is alerted once per group, linking each
+  joiner's booking. The claim (`sendAdminAlertOnceEver`)
   is kept once an admin has it or the email retry cron holds a copy, held a
   day when no admin can receive it, and given back when the send throws
   first or the claim write throws, under its exact stamp (#4696), or by the
@@ -4337,7 +4338,7 @@ _Split from `INV-PAY-057` (#3220)._
   allowlist of birth reasons. Any other receipt, a part payment recognised at
   cancel included, is cash-sized; a later transfer's decides nothing. That receipt
   still includes the corrected amount, so the correction counts and the net
-  stays the cash. A shared note counts once: on its edit's payment, its card or bank leftover on the invoice paid, never an older one (#5466).
+  stays the cash. A shared note counts on its edit's payment; cents it no longer holds count on the invoice paid, never an older one (#5466).
   A card total never exceeds Stripe's refunds (owner). A keep sets the
   refunded total its links record under the `Payment` row
   (floored, `decideLinkedRefundedTotalCents`), never an increment; every

@@ -39,6 +39,7 @@ function render({
     createdBy: null,
     requiresAdminReview,
     adminReviewStatus: requiresAdminReview ? "PENDING" : null,
+    reviewAwaitsOfficer: requiresAdminReview,
     adminReviewReason: null,
     memberReviewJustification: null,
     adminReviewNotes: null,

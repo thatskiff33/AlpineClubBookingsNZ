@@ -68,6 +68,7 @@ import {
 } from "@/lib/capacity";
 import {
   InsufficientCapacityError,
+  NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE,
   OverCapacityConfirmationRequiredError,
   overCapacityNights,
   wholeLodgeBlockedNights,
@@ -156,12 +157,12 @@ import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { assertNoBookingMemberNightConflicts } from "@/lib/booking-member-night-conflicts";
 import { resolvedAddedGuestRange } from "@/lib/booking-modification-stay-ranges";
 import {
-  BookingModifyReviewJustificationRequiredError,
   isBookingFullyPaidForGuestNameEdits,
   resolveStayRangesOrApiError,
   type BatchModifyInput,
   type LoadedBookingForModify,
 } from "@/lib/booking-modify-validation";
+import { resolveModifyReviewUpdate } from "@/lib/booking-modify-review";
 import {
   applyGuestMemberLinkDietary,
   bookingGuestDietaryCreateData,
@@ -1267,85 +1268,6 @@ export async function prepareGuestPlan(
   };
 }
 
-function resolveModifyReviewUpdate({
-  booking,
-  role,
-  actorId,
-  nowFlagged,
-  memberReviewJustification,
-}: {
-  booking: LoadedBookingForModify;
-  role: Role;
-  actorId: string;
-  nowFlagged: boolean;
-  memberReviewJustification: string | undefined;
-}): GuestPlan["reviewUpdate"] {
-  const wasFlagged = booking.requiresAdminReview;
-  const existingStatus = booking.adminReviewStatus;
-  const justification = memberReviewJustification?.trim();
-
-  if (!nowFlagged) {
-    // Rule cleared. Wipe review state so the booking returns to the normal
-    // lifecycle, in place: the status is untouched (#3500).
-    return {
-      requiresAdminReview: false,
-      adminReviewReason: null,
-      memberReviewJustification: null,
-      adminReviewStatus: null,
-      adminReviewNotes: null,
-      adminReviewedById: null,
-      adminReviewedAt: null,
-      parkForReview: false,
-    };
-  }
-
-  // Still flagged after modification. If review already happened (or is
-  // pending), preserve it — admins should not be re-prompted for the same
-  // booking just because the guest list shuffled.
-  if (wasFlagged && existingStatus !== null) {
-    return {
-      requiresAdminReview: true,
-      adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
-      memberReviewJustification:
-        justification ?? booking.memberReviewJustification ?? null,
-      adminReviewStatus: existingStatus,
-      adminReviewNotes: booking.adminReviewNotes,
-      adminReviewedById: booking.adminReviewedById,
-      adminReviewedAt: booking.adminReviewedAt,
-      parkForReview: existingStatus === AdminReviewStatus.PENDING,
-    };
-  }
-
-  // First time the rule has tripped on this booking.
-  if (role === "ADMIN") {
-    return {
-      requiresAdminReview: true,
-      adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
-      memberReviewJustification: justification ?? null,
-      adminReviewStatus: AdminReviewStatus.APPROVED,
-      adminReviewNotes: "Approved at modification by admin.",
-      adminReviewedById: actorId,
-      adminReviewedAt: new Date(),
-      parkForReview: false,
-    };
-  }
-
-  if (!justification) {
-    throw new BookingModifyReviewJustificationRequiredError();
-  }
-
-  return {
-    requiresAdminReview: true,
-    adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
-    memberReviewJustification: justification,
-    adminReviewStatus: AdminReviewStatus.PENDING,
-    adminReviewNotes: null,
-    adminReviewedById: null,
-    adminReviewedAt: null,
-    parkForReview: true,
-  };
-}
-
 /** An unexpected pricing fault. A night with no rate is `MissingNightlyRateError`, thrown on for the caller to answer. */
 const NO_SEASON_RATE_MESSAGE = "No season rate found for the requested dates";
 
@@ -1816,9 +1738,7 @@ export async function calculateModifiedPricing(
         // indistinguishable from a minimum-stay block or a Xero lock date, so the
         // "there are not beds for both" arm of the offer was unreachable and a
         // full lodge refused the member with nothing to do about it.
-        throw new InsufficientCapacityError(
-          "Not enough beds available for these changes",
-        );
+        throw new InsufficientCapacityError(NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE);
       }
       if (!confirmOverCapacity) {
         throw new OverCapacityConfirmationRequiredError(overCapacityNights(capacity));

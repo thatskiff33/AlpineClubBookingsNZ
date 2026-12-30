@@ -31,6 +31,8 @@ function booking(overrides: Record<string, unknown>) {
     adminReviewReason: "No adult guest on the booking",
     memberReviewJustification: null,
     adminReviewNotes: null,
+    reviewAwaitsOfficer: true,
+    paymentWaitsForReview: false,
     changeRequests: [],
     ...overrides,
   } as never;
@@ -82,7 +84,7 @@ describe("BookingReviewNotices pending-review copy (#3500)", () => {
   it("a parked booking is told payment waits on approval and that it cannot be changed — never to amend", () => {
     const { container } = render(
       <BookingReviewNotices
-        booking={booking({ status: "AWAITING_REVIEW" })}
+        booking={booking({ status: "AWAITING_REVIEW", paymentWaitsForReview: true })}
         club={club}
         viewer={viewer}
         access={accessWith(false)}
@@ -91,6 +93,21 @@ describe("BookingReviewNotices pending-review copy (#3500)", () => {
     expect(container.textContent).toContain(NO_PAYMENT);
     expect(container.textContent).toContain("cannot be changed while it is under review");
     expect(container.textContent).not.toContain(AMEND);
+  });
+
+  // ALP-1276: an earlier edit left these payable with the review still open.
+  it("an old unpaid booking under review is told payment waits and that it can be amended", () => {
+    const { container } = render(
+      <BookingReviewNotices
+        booking={booking({ status: "PAYMENT_PENDING", paymentWaitsForReview: true })}
+        club={club}
+        viewer={viewer}
+        access={accessWith(true)}
+      />,
+    );
+    expect(container.textContent).toContain(NO_PAYMENT);
+    expect(container.textContent).toContain(AMEND);
+    expect(container.textContent).not.toContain("cannot be changed while it is under review");
   });
 
   it("a flagged PAID booking the viewer may edit is told to amend — never that payment cannot be taken", () => {
@@ -123,7 +140,7 @@ describe("BookingReviewNotices pending-review copy (#3500)", () => {
   it("an approved review shows neither sentence", () => {
     const { container } = render(
       <BookingReviewNotices
-        booking={booking({ status: "PAID", adminReviewStatus: "APPROVED" })}
+        booking={booking({ status: "PAID", adminReviewStatus: "APPROVED", reviewAwaitsOfficer: false })}
         club={club}
         viewer={viewer}
         access={accessWith(true)}

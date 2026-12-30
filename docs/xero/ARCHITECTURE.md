@@ -1031,10 +1031,10 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-supplementary-invoice-retry-claim` | An officer's retry claiming its own RUNNING row, or putting a late capture's released invoice back in the queue, in one short transaction under the enqueue's keys, before any Xero lookup (ALP-1125). |
 | `xero-supplementary-invoice-share-repeat` | A share settling just after an extra invoice went unanswered: while Xero still knows the key, asks once more for that same stored invoice, and lets the share be billed beside it only where what came back matches what was stored: change, key, body, total, payment, contact, and a status of authorised or paid. The repeat's row names the waiting share, for the officer who finds it stuck (`XeroWaitingShareNotice`) (ALP-1179, `INV-PAY-183`). |
 | `xero-supplementary-invoice-mark` | An officer's mark (non-replayable, or resolved) on a failed extra invoice, written under the keys a Retry claims its row under and rolled back where one started beside it, or ran since the route read the row (ALP-1179). |
-| `xero-supplementary-invoice-officer-marks` | What an officer's mark leaves the app free to bill on a change: the marked attempt, and what was marked and billed together where that is certain. Also the keys a mark or a Retry takes, a share's own change included (ALP-1225, `INV-PAY-183`). |
+| `xero-supplementary-invoice-officer-marks` | What an officer's mark leaves the app free to bill on a change: the marked attempt, and what was marked and billed together where that is certain. The enqueue asks it, and an officer's Retry of a change's own invoice, as it is planned and just before it sends (ALP-1258). Also the keys a mark or a Retry takes, a share's own change included (ALP-1225, `INV-PAY-183`). |
 | `xero-supplementary-invoice-restate` | Raising a queued extra invoice in place to a change's larger settled total, never beside a mark. Moved out of the enqueue, which holds the key (ALP-1225). |
 | `xero-resolve-mark` | The resolve route's mark on any row that asks for no credit note number: an extra invoice's under those keys (`xero-supplementary-invoice-mark`), any other's written first and withdrawn where a Retry is found running beside it. |
-| `xero-supplementary-invoice-send-gate` | The last question before every supplementary invoice create, asked under the changes' keys: is this claim still live, and is no other invoice for the same money in Xero or on its way (ALP-1125), and does no officer's mark stand on it (ALP-1179). It also puts every try of the call through two checks: Xero still remembers the key (ALP-1154), and the run still owns its row (ALP-1179). It includes the organiser-extra waiver check (#4299). |
+| `xero-supplementary-invoice-send-gate` | The last question before every supplementary invoice create, asked under the changes' keys: is this claim still live, and is no other invoice for the same money in Xero or on its way (ALP-1125), and does no officer's mark stand on it (ALP-1179) or, for a Retry, on another amount for the same change (ALP-1258). It also puts every try of the call through two checks: Xero still remembers the key (ALP-1154), and the run still owns its row (ALP-1179). It includes the organiser-extra waiver check (#4299). |
 | `xero-request-time-limit` | A time limit on one Xero request, kept on the wire (ALP-1154): a request made inside `withXeroRequestTimeLimit` is aborted at the limit and its socket closed, and reads as unanswered. `withXeroRetry` puts every try of every accounting call under one of 60 seconds (`XERO_REQUEST_TIME_LIMIT_MS`, ALP-1198). The supplementary invoice create asks for 30, and the combined invoice's email for what is left of its deadline. A write ended so fails its operation under `XERO_WRITE_UNANSWERED`. The sign-in layer has its own limit (`XERO_HTTP_TIMEOUT_MS`). |
 | `xero-unanswered-write` | What a create Xero never answered holds back (ALP-1198, `INV-INT-058`): which operations count, whether anybody has settled one, and the read the outbox, Retry, the nightly self-heal and the booking repair share. |
 | `xero-outbox-held-copy` | The outbox's last look before any Xero call: a copy of a document an officer resolved, or one Xero never answered for, is closed unsent, and a refund note, or a group's replacement invoice, waits (`INV-INT-025`, `INV-INT-058`). |
@@ -3017,8 +3017,13 @@ Before #5466 that was counted once per payment, so a note with a row on
 payment A and an allocation to payment B's invoice counted on both. One
 payment holds one booking, so A and B are two bookings.
 
-**The rule (lane decisions D1 and D2, 2 Dec 2026, for the owner to confirm
-before deploy; #5466).**
+**The rule (owner decision, 30 Dec 2026; #5466).** The note is the money of the
+booking it was raised for, whether that booking was paid by card or by bank
+transfer. Booking A paid $400 and an edit takes $50 off it, so A costs $350 and
+Xero holds a $50 credit note for A. The treasurer puts it towards booking B's
+$400 invoice, so B's member pays $350 and the club has taken $750. Cancelled
+with full refunds, A gives back $350 and B $400, whichever goes first and when
+only one goes. The limits are at the end of this section.
 
 - **D1: an edit's note belongs to the booking it was raised for.** Only that
   booking's payment, the anchor, counts it: by its own row if it has a
@@ -3033,29 +3038,43 @@ before deploy; #5466).**
   the note's sync recounts A for it. **The limit:** what A cannot show of such a note spills
   nowhere, because B's recount reads only B's own invoice: bank A refunded in
   full with its $50 note on B's older invoice reads $400, and B reads $0.
-- **D2: what the anchor cannot keep counts where the note was spent.** Where
-  the anchor's clamp or card cap leaves cents of the note uncounted, those
-  cents, and only those, count on the payments whose invoices the note was
-  allocated to, in invoice order, each up to its allocation. A bank-transfer
-  recipient shows them (up to its own amount), so cancelling both bookings
-  refunds what was paid, no more. Example: card A's $50 edit note
-  paid $50 of bank B's $400 invoice, and Stripe refunded nothing on A. A
-  reads $0, B reads $50. Both cancelled: A's $400 card refund and B's $350
-  bank refund are the $750 paid. The same holds for a bank-transfer anchor
-  already refunded in full (the third lane decision, 2 Dec 2026): bank A paid
-  $400 and was refunded $400 under its refund note, and its $50 edit note paid
-  $50 of B's invoice; A's links read $450, its clamp keeps $400, and B reads
-  $50. A partial cap splits the note: Stripe refunded $20 of card A's $50
-  note, so A reads $20 and B $30. **The cost:** B cancelled alone reads $50
-  refunded, so its member is paid $350, not $400, and the treasurer returns
-  the other $50 by hand. **The limit:** a card recipient's own Stripe cap
-  can hide the leftover, because it shows no more than Stripe refunded on it,
-  so cancelling both bookings can refund more in total than was paid. By how
-  much turns on what Stripe captured on the recipient where part of its
-  invoice was met by the note, which this rule never reads, so no figure is
-  given. And a card total is never lowered from Xero (the raise-only floor),
-  so a card recipient that did show a leftover keeps it after the allocation
-  is removed or the note voided; it shows no more than Stripe refunded on it.
+- **D2: only what the anchor has already given back counts where the note was
+  spent.** Those cents, and only those, count on the payments whose invoices the
+  note was allocated to: note by note in id order, then in invoice order, each
+  up to its allocation. What they are depends on how the anchor was paid.
+  - **Card** (`cardAnchorOverflowCents`): the shared cents above what the anchor
+    still holds for its notes (`readCardAnchorHeldCents`). Held is what A paid,
+    less what has gone back, less what is owed or kept at its price, less what
+    the policy kept of A's price cuts, which each edit records
+    (`bookingEditPolicyKeptCents`). While A is
+    live that is the cancellation's own figure for what it would keep beyond its
+    policy, so money promised back by hand and card refunds still owed are not
+    held: with no credit and nothing owed it is
+    paid - returned - (price + change fee). A paid $400, now $350, nothing back:
+    $50 held, so B counts nothing. $20 back leaves B counting $20, and $50 back
+    leaves B counting all $50. Once A is cancelled it is what its CANCELLED event
+    recorded as kept beyond the policy, never more than A has left: A cancelled
+    at 50% with the $50 already back keeps $175 under its policy and holds
+    nothing for the note, so B still gives back $350. A cut by $50 at 50%: $25
+    goes back, the club keeps $25 and the note is $25. With that $25 back on the
+    card nothing is held, so B, whose member paid $375, gives back $375. Where it
+    never went back, B gives back $400. What has gone back is
+    `organiserChildRefundedCents`, the one answer the cancellations and the card
+    cap use: the larger of the payment's stored total and its refund rows, so
+    one refund is never counted twice, plus what a lost card dispute has taken off
+    A's refunds by hand (`lossAppliedOnPayment`). That A's own refunded total cannot show
+    the note, because Stripe refunded nothing for it, moves nothing and claims
+    nothing: A still reads what it gave back.
+  - **Bank transfer**: what the anchor's clamp and floor leave out, as before.
+    Bank A paid $400 and was refunded $400 under its refund note, and its $50
+    edit note paid $50 of B's invoice: A's links read $450, its clamp keeps
+    $400, and B counts $50.
+
+  **No pair gives back more than came in**, outside the limits below. The $350 and $400 are for a $50 that
+  has not gone back yet. Where the $50 already went back on A's card, B gives
+  back $350: $50, $350 and $350 are the $750 the club took, whichever booking is
+  cancelled first. That is the usual shape of a card booking cut before release
+  0.14.0 (#3993), when the app refunded the card and raised a note as well.
 - **Any other note** (not an edit's, or one whose anchors name two bookings or
   a booking with no payment): every payment with a counting row counts it,
   and then no allocation does; with no counting row, each allocation counts
@@ -3078,12 +3097,13 @@ withdrawal, the nightly canonical-link cleanup and the Stripe refund-note link
 repair recount the payments the note reaches after their commit
 (`recountPaymentsSharingNote`; the Stripe repair for each edit note of the
 repaired payment's booking), and report a recount that did not settle in their
-result. The Stripe repair needs it: card A, Stripe refunded $50, its $50 edit
-note on B's invoice, and A's $50 refund note switched back on, so A's links
-read $100, its cap keeps $50, and B now reads the $50 left over. Any recount of
-an anchor then recounts the payments its notes spill into. Writers that change an anchor
-without a recount (a Stripe refund, a refund note recorded, a link backfill)
-leave those payments at their figure until the anchor's next recount, as they
+result. A writer that records money going back on a card payment recounts the
+payments its notes reach after its commit (`recountAfterCardReturn`), never the
+card payment itself, so a refund made in Stripe's dashboard reaches B at once.
+Any recount of an anchor then recounts the payments its notes spill into. Writers
+that change an anchor without a recount (a refund note recorded, a link backfill,
+an edit of its price) leave those payments at their figure until the anchor's
+next recount, as they
 leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
 
 **Stated limits.**
@@ -3107,20 +3127,78 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
   shows it. [#5685](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5685)
   closes the window. See
   [the locking guide](../CONCURRENCY_AND_LOCKING.md#a-shared-edit-notes-recount-after-a-direct-row-changes-lock-free-5466).
-- **A late Stripe refund of a spilled note.** Card A's $50 edit note spilled
-  to bank B; Stripe then refunds the $50 on A. The Stripe refund writer
-  (`syncRefundsFromStripeCharge`, from the `charge.refunded` webhook) records
-  the refund on A and recounts no Xero figure, so card A and bank B both show
-  the same $50 until A's next recount: the Xero sync of a credit note that
-  names A (a note linked to A, or an edit note allocated to A's invoice), or a
-  writer's recount listed above. That recount takes the $50 off B (pinned).
+- **A edited or paid extra after its note reached B.** Neither recounts B, which
+  follows at the next Xero sync of a credit note that names A. A was cut to $350,
+  its note paid B, and A was then raised to $400 with the extra $50 unpaid: B
+  cancelled first, before that sync, gives back $400 and then A $400, $800 of the
+  $750 that came in. Raised before the note reached B, B gives back $350: $750.
+  The other way, A's extra $50 paid after B was held at $350 leaves B $50 short
+  until that sync.
+- **$50 refunded on A's card after B is finished.** B cancelled first gave back
+  $400, rightly then. Refund $50 on A's card afterwards, and cancel A at $350:
+  $800 out of $750. Nothing can be taken back from a finished cancellation; the
+  owner report lists the note under CHECK. Refunded or approved before B is
+  cancelled, B gives back $350.
+- **More than one recipient.** A cut twice to $300, one $50 note on B and one on
+  C, came to $1,100 with A's $400. B is cancelled and gives back $400; $50 then
+  goes back on A's card. The $50 counts by note order, so where B's note comes
+  first it lands on B, which is finished, and C gives back $400 and A $300: $1,150
+  out. Each of B and C balances with A; the three together do not.
+- **A cancellation of A with no record of what it kept.** A member's or officer's
+  paid cancellation commits one (#3639). The organiser's cancel of a whole group
+  writes none for its joiners, and an old version could lose one. Where a joiner's
+  own refund was cut to what its payment still held, the record keeps the policy's
+  figure, and the difference reads as held. With none, all A has not given back reads
+  as held for the note. A cancelled at 50% with the $50 already back gives $175
+  and keeps $175; B then gives back $400 and its member is $50 ahead: $625 out of
+  $750.
+- **The note's own cut still to be paid back by hand.** Where a dispute held A's
+  card, or Stripe has no record of it, the treasurer pays the cut's $50 by hand.
+  Until that task is completed the note is no refund yet (#4315), so B counts
+  nothing: B cancelled first gives back $400, the $50 is paid, and A gives back
+  $350, $800 out of $750. Once the task is completed B counts the $50 at once.
+  Complete it before cancelling B, or dismiss it if the $50 is not to be paid.
+  Dismissed because a lost dispute already gave the cardholder the $50, the note
+  still counts nowhere, so B gives back $400 and $800 goes out.
+- **A card dispute lost for more than A was owed by hand.** Only the part set
+  against A's refund by hand is counted as gone back. A paid $400, its $50 note
+  paid B, and a dispute is lost for all $400: B gives back $400, $800 out of $750.
+  Before cancelling B, check A for a lost dispute.
+- **Money the club kept that no edit recorded.** Held money is not matched to its
+  reason. What an edit's policy kept is recorded and comes off, but a later cut's
+  refund by hand that was dismissed, or an edit review's own decision to return
+  less, is not. A $400, the note's $50 already back, then such a $50 kept: B gives
+  back $400 where $350 is right, no more than came in, but the club's $50 has gone
+  to B's member. The same holds for a refund made after A was cancelled at a tier
+  that kept part of its price: it is taken as part of what the policy kept.
+- **A kept share the club gave back later.** What an edit's policy kept comes off
+  whether or not the club has since refunded it. If A has another note whose money
+  is still held, B can then give back too little, by at most that share.
+- **Removing the note from B's invoice is no remedy alone.** B's payment stays at
+  $400 though its member paid $350, so B then gives back $400. It is right only
+  once B's member has paid the $50 that removing it leaves owing.
+- **A bank-transfer booking A paid partly with account credit.** Its clamp reads
+  what it paid by bank alone. A cost $400, $300 by bank and $100 from credit, and
+  was cut to $350: once its $300 has gone back the $50 counts on B, which gives
+  back $350, not $400. Unchanged by this rule; a card A reads its credit too.
+- **An old group joiner's returns can read low.** `organiserChildRefundedCents`
+  takes the larger of two records. A joiner from before #3653 whose payment
+  holds one refund and whose refund rows hold a different one reads only the
+  larger, so B's share could read low. That is the helper's own limit, and every
+  cancellation of such a joiner already has it.
+- **A card recipient B** shows no more than Stripe refunded on it, so its total
+  can hide a share, and it is never lowered from Xero, so one that showed a
+  share keeps it after the allocation goes. A card is charged the booking's
+  whole price before its invoice is raised, so a note on a card booking's
+  invoice does not lower what its member paid.
 - Stored totals the rule changes move at each payment's next recount;
-  `scripts/xero-shared-note-owner-report.ts` lists them with the old and new
+  `scripts/xero-shared-note-owner-report.ts` lists them with each rule's
   figure, before or after that
   ([runbook](../MAINTENANCE.md#list-the-refunded-totals-the-shared-note-rule-changes-5466)).
 
-Pinned by `xero-shared-note-counted-once.realdb.test.ts` and
-`xero-credit-note-repairs.test.ts`.
+Pinned by `xero-shared-note-counted-once.realdb.test.ts`,
+`shared-note-cancellation.realdb.test.ts` (the real preview and cancellation)
+and `xero-credit-note-repairs.test.ts`.
 
 ## Flow 3 — Repair and hardening
 

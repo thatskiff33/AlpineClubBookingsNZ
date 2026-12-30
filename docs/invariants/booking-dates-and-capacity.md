@@ -1032,7 +1032,9 @@ owner decisions on #3820):
   bookings by displacing whole provisional stays (#1387 preserved) — falling
   back to the legacy per-night split only when no single room can host the
   stay; fallback bookings are reported in
-  `BedAllocationPlan.roomContinuityFallbackBookingIds`. Displacement relocates
+  `BedAllocationPlan.roomContinuityFallbackBookingIds`. One exception: free beds
+  that place as many guest-nights, even across rooms, come before parting a child
+  from their linked half's adult (ALP-1354). Displacement relocates
   or unallocates a provisional booking's ENTIRE visible stay (one destination
   room) and never night-splits it — whole-stay room claims (Phase 2) evict
   newest bookings first, while the per-night fallback (Phase 3) selects
@@ -1078,9 +1080,12 @@ owner decisions on #3820):
   from booking X must never also contain an adult from a DIFFERENT booking —
   planner-enforced in both placement directions on every path (whole-stay,
   per-night split, adult spread, displacement eviction/relocation), including
-  against pre-existing `occupiedBedNights`; an occupant row with no booking
+  against pre-existing `occupiedBedNights`, and held again at the write
+  (`settlePlannedMoves`): no room cleared, no newcomer in it. An occupant row with no booking
   attribution conservatively blocks minors (counted as an unknown adult) but
-  not adults. Same-booking mixing is unrestricted, and minors-only ROOMS are
+  not adults. The two live halves of one owner's split booking (#738) are one
+  booking for this whole rule (`splitBookingParties`, ALP-1354); a Group Trip
+  joiner is not. Same-booking mixing is unrestricted, and minors-only ROOMS are
   allowed: the booking-level rule stays night-scoped (Phase 0
   `NO_BOOKING_ADULT` — a minor needs a same-booking adult on-site that night,
   not in the same room). SCHOOL-request bookings (`isSchoolGroup`, from the
@@ -1799,18 +1804,18 @@ capacity or double-booking violation.
   `waitlist-nights-left.ts`. Guests with none left leave.
 - **A past night is never charged.** Offers, accepts and hand confirms reprice
   the nights left (`INV-CAP-012`); one without a price is not offered or
-  booked. A finished stay is offered to nobody; an officer may confirm it by
-  hand, at whole price (#1723).
+  booked. A finished stay is never offered; an officer may confirm it by
+  hand, whole (#1723).
 - **Never booked unseen.** If another night passes before the accept, or the
   member names another check-in, or none if shortened, nothing is booked:
-  the offer and deadline stay; the answer is `OFFER_NIGHTS_CHANGED` with the
-  nights and price. Paying later keeps the accepted price.
-- **Review before payment:** a party without an adult, paying or offered another
-  lodge, waits in `AWAITING_REVIEW`. **Approval never reprices.** It takes passed
-  nights off, valued as an edit does (`INV-MOD-028`): sold prices and accepted codes stay,
+  the offer and deadline stay (`OFFER_NIGHTS_CHANGED`, with nights,
+  price). Paying later keeps the accepted price.
+- **Review before payment:** a paying party with no adult, or an open review at its
+  own lodge, waits in `AWAITING_REVIEW`; with no adult, always at another lodge.
+  **Approval never reprices.** Passed nights come off, valued as an edit does (`INV-MOD-028`): sold prices and accepted codes stay,
   never above the accepted total or below $0. Codes keep whom they reached, and
-  take off the nights left what they did then or do now, whichever is more,
-  compared together.
+  take off the nights left what they did then or do now, whichever totals
+  more.
   Excess credit returns; $0 is booked, or refused without a bed. If the price
   would fall, an invoice, bank transfer or payment refuses it. A stay
   finished while waiting is refused; one finished at hand confirm is approved

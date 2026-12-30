@@ -5,10 +5,12 @@
 import { BookingStatus, type Prisma } from "@prisma/client";
 
 import type { LoadedBookingForLifecycle } from "@/lib/booking-modify-validation";
-import { bookingHasCapacityOverride, isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
+import { UNPAID_REVIEWABLE_STATUSES } from "@/lib/booking-review";
+import { bookingHasCapacityOverride, bookingHoldsCapacity, isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
 import { checkCapacityForGuestRanges, type CapacityProposedGuest } from "@/lib/capacity";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
+import { InsufficientCapacityError, NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE } from "@/lib/over-capacity-confirmation";
 import { calculateBookingHoldDecision } from "@/lib/policies/booking-route-decisions";
 
 /**
@@ -72,6 +74,64 @@ export function bedsNotGivenBackNote(
   return requestBeds === "taken" && !booking.adminCapacityHoldAt ? { bedsNotGivenBack: true } : {};
 }
 
+/**
+ * ALP-1276 (`INV-MOD-013`): would this edit park a booking holding no beds into
+ * beds the lodge does not have, since AWAITING_REVIEW holds them? For the two
+ * edits that reach a park without the batch edit's own bed check: a guest
+ * removal, and an edit that keeps the price. Only a park is asked, and never for
+ * a booking that already holds its beds, or that an officer let in over
+ * capacity. The caller holds the lodge's capacity lock.
+ */
+export async function reviewParkLacksBeds(
+  tx: Prisma.TransactionClient,
+  {
+    booking,
+    lodgeId,
+    guests,
+    parkForReview,
+  }: {
+    booking: {
+      id: string;
+      status: BookingStatus;
+      checkIn: Date;
+      checkOut: Date;
+      originBookingRequest: { id: string } | null;
+      adminCapacityHoldAt: Date | null;
+      capacityOverriddenAt: Date | null;
+    };
+    lodgeId: string;
+    /** The party the edit leaves behind. */
+    guests: CapacityProposedGuest[];
+    parkForReview: boolean;
+  },
+): Promise<boolean> {
+  if (
+    !parkForReview ||
+    !UNPAID_REVIEWABLE_STATUSES.includes(booking.status) ||
+    bookingHasCapacityOverride(booking) ||
+    bookingHoldsCapacity({
+      status: booking.status,
+      isRequestConverted: Boolean(booking.originBookingRequest),
+      hasAdminCapacityHold: Boolean(booking.adminCapacityHoldAt),
+    })
+  ) {
+    return false;
+  }
+  const { available } = await checkCapacityForGuestRanges(
+    lodgeId, booking.checkIn, booking.checkOut, guests, booking.id, tx,
+  );
+  return !available;
+}
+
+/** The refusal an owner's or officer's edit gets there: the batch edit's own error and sentence. */
+export async function assertBedsForReviewPark(
+  ...args: Parameters<typeof reviewParkLacksBeds>
+): Promise<void> {
+  if (await reviewParkLacksBeds(...args)) {
+    throw new InsufficientCapacityError(NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE);
+  }
+}
+
 type EditedBookingHold = {
   newStatus: BookingStatus;
   newNonMemberHoldUntil: Date | null;
@@ -86,12 +146,15 @@ export async function resolveEditedBookingHold(
     newCheckIn,
     hasNonMembers,
     parkForReview,
+    reviewOpen,
     skipBookingLifecycleRules,
   }: {
     booking: LoadedBookingForLifecycle;
     newCheckIn: Date;
     hasNonMembers: boolean;
     parkForReview: boolean;
+    /** `openReviewBlocksNewPayment`, over the review fields this edit leaves. */
+    reviewOpen: boolean;
     skipBookingLifecycleRules: boolean;
   },
 ): Promise<EditedBookingHold> {
@@ -115,14 +178,15 @@ export async function resolveEditedBookingHold(
   // clears draftExpiresAt (via clearDraftExpiresAt below), again matching
   // create. Approval then releases to PAYMENT_PENDING exactly like a
   // review-parked created draft.
-  const canParkForReview =
-    newStatus === BookingStatus.PENDING ||
-    newStatus === BookingStatus.PAYMENT_PENDING ||
-    newStatus === BookingStatus.DRAFT;
   let clearDraftExpiresAt = false;
-  if (parkForReview && canParkForReview) {
+  if (parkForReview && UNPAID_REVIEWABLE_STATUSES.includes(newStatus)) {
     clearDraftExpiresAt = newStatus === BookingStatus.DRAFT;
     newStatus = "AWAITING_REVIEW";
+  }
+  // Under review but not parked (someone left a full lodge's booking): the
+  // status and hold wait for the officer as they are (ALP-1276, `INV-MOD-013`).
+  if (reviewOpen && !parkForReview) {
+    return { newStatus, newNonMemberHoldUntil, clearDraftExpiresAt };
   }
   // No release arm here: an edit never reaches AWAITING_REVIEW (every edit
   // door refuses it), so the only writer that releases it is the officer
@@ -167,7 +231,9 @@ export async function resolveEditedBookingHold(
       newNonMemberHoldUntil = nonMemberHoldEnd(newCheckIn, holdPolicy.holdDays);
     } else {
       newNonMemberHoldUntil = null;
-      if (booking.status === "PENDING") {
+      // ALP-1276 (`INV-MOD-013`): the status this edit is writing, so a booking
+      // parked for review above stays parked, whatever the hold says.
+      if (newStatus === "PENDING") {
         newStatus = "PAYMENT_PENDING";
       }
     }

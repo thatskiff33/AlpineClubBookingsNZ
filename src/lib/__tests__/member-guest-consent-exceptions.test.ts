@@ -12,6 +12,8 @@ import {
 } from "@/lib/member-guest-consent-exceptions";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+const { checkCapacityForGuestRanges } = vi.hoisted(() => ({ checkCapacityForGuestRanges: vi.fn() }));
+vi.mock("@/lib/capacity", () => ({ checkCapacityForGuestRanges }));
 
 const CHECK_IN = parseDateOnly("2026-08-08");
 const CHECK_OUT = parseDateOnly("2026-08-10");
@@ -19,6 +21,7 @@ const TODAY = parseDateOnly("2026-08-01");
 
 beforeEach(() => {
   vi.clearAllMocks();
+  checkCapacityForGuestRanges.mockResolvedValue({ available: true });
   // The fixtures pin a check-in of 8 August 2026 and STAY_NOT_FUTURE outranks
   // LAST_GUEST and QUOTE_PRICED, so a derivation that quietly read the wall
   // clock would reclassify every row below — on 8 August 2026 and no other day.
@@ -33,7 +36,7 @@ afterEach(() => {
 });
 
 describe("describeConsentExceptionColumns", () => {
-  // Every sentence pinned word for word, all six reasons. These two columns are
+  // Every sentence pinned word for word, all eight reasons. These two columns are
   // the only thing telling an operator what is wrong and what to do about it,
   // and two of them swapped would read perfectly while sending the operator to
   // re-quote a booking whose real problem is its status.
@@ -53,6 +56,14 @@ describe("describeConsentExceptionColumns", () => {
     STAY_NOT_FUTURE: {
       why: "This stay has already started, so the place cannot be released.",
       fix: "Check who actually arrived and adjust the booking directly.",
+    },
+    AWAITING_REVIEW: {
+      why: "This booking is waiting for an officer's review, and cannot be changed until that is decided.",
+      fix: "Decide the review first, then take Tui off.",
+    },
+    LODGE_FULL: {
+      why: "The lodge has no room for whoever would be left on this booking, so the change is refused.",
+      fix: "Free some beds and then take Tui off, or cancel the booking.",
     },
     OTHER: {
       why: "The booking could not be repriced automatically.",
@@ -105,6 +116,7 @@ describe("classifyLiveConsentExceptionReason", () => {
     bookingCheckIn: CHECK_IN,
     bookingGuestCount: 3,
     isQuotePriced: false,
+    lodgeHasRoom: true,
     hasSettledPayment: true,
     today: TODAY,
   };
@@ -138,6 +150,20 @@ describe("classifyLiveConsentExceptionReason", () => {
     expect(
       classifyLiveConsentExceptionReason({ ...base, hasSettledPayment: false }),
     ).toBe("NO_LONGER_BLOCKED");
+  });
+
+  it("reports a full lodge before the money, and after every predictable blocker (ALP-1276)", () => {
+    const full = { ...base, lodgeHasRoom: false };
+    expect(classifyLiveConsentExceptionReason(full)).toBe("LODGE_FULL");
+    expect(classifyLiveConsentExceptionReason({ ...full, hasSettledPayment: false })).toBe("LODGE_FULL");
+    expect(classifyLiveConsentExceptionReason({ ...full, bookingGuestCount: 1 })).toBe("LAST_GUEST");
+  });
+
+  it("sends the officer to an open review first, whatever room there is (ALP-1276)", () => {
+    const parked = { ...base, bookingStatus: "AWAITING_REVIEW", hasSettledPayment: false };
+    expect(classifyLiveConsentExceptionReason(parked)).toBe("AWAITING_REVIEW");
+    expect(classifyLiveConsentExceptionReason({ ...parked, lodgeHasRoom: false })).toBe("AWAITING_REVIEW");
+    expect(classifyLiveConsentExceptionReason({ ...parked, bookingGuestCount: 1 })).toBe("LAST_GUEST");
   });
 
   it("still reports a live blocker on an unpaid booking", () => {
@@ -352,5 +378,31 @@ describe("listMemberGuestConsentExceptions", () => {
     });
     expect(exception.reason).toBe("OTHER");
     expect(exception.why).toBe("The booking could not be repriced automatically.");
+  });
+
+  describe("in a full lodge (ALP-1276)", () => {
+    const reasonFor = async (booking: Record<string, unknown>, available = false) => {
+      checkCapacityForGuestRanges.mockResolvedValue({ available });
+      const stuck = row({
+        booking: { status: "PAYMENT_PENDING", lodgeId: "lodge-1", payment: null, guests: [{ id: "bg-1" }, { id: "bg-2" }], ...booking },
+      });
+      const [exception] = await listMemberGuestConsentExceptions(makeDb([stuck]), { today: TODAY });
+      return exception.reason;
+    };
+
+    it.each(["PAYMENT_PENDING", "PENDING", "PAID"])("says the lodge is full on a %s booking, counting only who would stay", async (status) => {
+      expect(await reasonFor({ status })).toBe("LODGE_FULL");
+      expect(checkCapacityForGuestRanges).toHaveBeenCalledWith("lodge-1", CHECK_IN, CHECK_OUT, [{ id: "bg-2" }], "bk-1", expect.anything());
+    });
+
+    it.each(["WAITLISTED", "WAITLIST_OFFERED"])("says nothing blocks a %s booking in a full lodge, which Edit Booking does not ask for beds", async (status) => {
+      expect(await reasonFor({ status })).toBe("NO_LONGER_BLOCKED");
+      expect(checkCapacityForGuestRanges).not.toHaveBeenCalled();
+    });
+
+    it("says nothing blocks it once there is room", async () => {
+      expect(await reasonFor({}, true)).toBe("NO_LONGER_BLOCKED");
+    });
+
   });
 });

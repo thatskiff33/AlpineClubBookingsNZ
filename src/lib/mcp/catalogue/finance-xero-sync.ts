@@ -58,6 +58,7 @@ import { routeIdParamsSchema } from "@/lib/route-id-params";
 import { SEASON_YEAR_MAX, SEASON_YEAR_MIN } from "@/lib/season-year-range";
 import { XERO_OPERATION_REASON_MAX, XERO_OPERATION_REASON_MIN } from "@/lib/xero-operation-resolution";
 import { XERO_LOCAL_MODELS } from "@/lib/xero-record-links";
+import { MARK_STOPS_OTHER_AMOUNTS } from "@/lib/xero-supplementary-invoice-refusals";
 
 import type { McpAction } from "../catalogue";
 
@@ -122,7 +123,7 @@ export const FINANCE_XERO_SYNC_MCP_ACTIONS: readonly McpAction[] = [
     id: "retry_xero_operation",
     title: "Retry a Xero sync operation",
     summary:
-      "Queues a failed or partly completed Xero operation (`id`, from `list_xero_operations`) to run again in the background, and answers with the queued retry's id. It runs the same work the operation tried, so it may create or update the document in Xero, which cannot be withdrawn from the app; the operation's own guards refuse one that is resolved by hand, non-replayable or already running. Harmless to repeat.",
+      "Queues a failed or partly completed Xero operation (`id`, from `list_xero_operations`) to run again in the background, and answers with the queued retry's id. It runs the same work the operation tried, so it may create or update the document in Xero, which cannot be withdrawn from the app; the operation's own guards refuse one that is resolved by hand, non-replayable or already running, and a booking change's extra invoice where an officer marked another part of the same change resolved or non-replayable, unless the app billed that amount alone, on an invoice of its own. Harmless to repeat.",
     method: "POST",
     path: "/api/admin/xero/operations/[id]/retry",
     params: routeIdParamsSchema,
@@ -159,7 +160,7 @@ export const FINANCE_XERO_SYNC_MCP_ACTIONS: readonly McpAction[] = [
     id: "mark_xero_operation_non_replayable",
     title: "Mark a Xero operation non-replayable",
     summary:
-      `Marks one failed or partly completed Xero operation (\`id\`) as never to be retried, with the officer's \`reason\` (${XERO_OPERATION_REASON_MIN} to ${XERO_OPERATION_REASON_MAX} characters) in the audit log. No retry, requeue or retry-all will run it again. An officer about to raise a booking change's extra invoice by hand marks every failed operation of that change first, but not a \`PARTIAL\` one, then checks Xero. An amount settled later on that change is billed on an invoice of its own or left to an officer, never added to the marked part. It is refused while that invoice is queued or being sent again. It cannot be undone from the app.`,
+      `Marks one failed or partly completed Xero operation (\`id\`) as never to be retried, with the officer's \`reason\` (${XERO_OPERATION_REASON_MIN} to ${XERO_OPERATION_REASON_MAX} characters) in the audit log. No retry, requeue or retry-all will run it again. An officer about to raise a booking change's extra invoice by hand marks every failed operation of that change first, but not a \`PARTIAL\` one, then checks Xero. An amount settled later on that change is billed on an invoice of its own or left to an officer, never added to the marked part. ${MARK_STOPS_OTHER_AMOUNTS} The mark is refused while that invoice is queued or being sent again. It cannot be undone from the app.`,
     method: "POST",
     path: "/api/admin/xero/operations/[id]/mark-non-replayable",
     params: routeIdParamsSchema,

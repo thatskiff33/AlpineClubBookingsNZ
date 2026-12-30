@@ -1,5 +1,7 @@
+import type { Prisma } from "@prisma/client";
 import { outstandingAdditionalAskCents } from "@/lib/additional-payment-ask";
 import { readBookingOwnDueCents } from "@/lib/booking-amount-owed";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { isBookingOwnAmountOwed } from "@/lib/booking-status";
 
 interface DashboardPaymentAsk {
@@ -13,8 +15,26 @@ export interface DashboardPaymentRow {
   id: string;
   status: string;
   finalPriceCents: number;
+  requiresAdminReview: boolean;
+  adminReviewStatus: string | null;
   payment: (DashboardPaymentAsk & { changeFeeCents: number | null }) | null;
 }
+
+export const DASHBOARD_PAYMENT_ROW_SELECT = {
+  id: true,
+  status: true,
+  finalPriceCents: true,
+  requiresAdminReview: true,
+  adminReviewStatus: true,
+  payment: {
+    select: {
+      status: true,
+      additionalAmountCents: true,
+      additionalPaymentStatus: true,
+      changeFeeCents: true,
+    },
+  },
+} satisfies Prisma.BookingSelect;
 
 export interface DashboardPaymentSnapshot {
   id: string;
@@ -23,7 +43,8 @@ export interface DashboardPaymentSnapshot {
    * What the booking itself still asks the member to pay: `readBookingOwnDueCents`,
    * the one read's floored `dueCents` (price plus recorded change fee, less
    * ledger credit), so the card quotes the booking page's Amount due. Zero when
-   * the booking is not payment-owed or its payment has succeeded.
+   * the booking is not payment-owed, its payment has succeeded, or an open
+   * review keeps it from being paid (`INV-MOD-013`).
    */
   amountDueCents: number;
   payment: DashboardPaymentAsk | null;
@@ -50,7 +71,7 @@ export async function loadDashboardPaymentSnapshots(
       id: row.id,
       status: row.status,
       // A bank-transfer booking counts: its member still owes the transfer.
-      amountDueCents: await readBookingOwnDueCents(row),
+      amountDueCents: openReviewBlocksNewPayment(row) ? 0 : await readBookingOwnDueCents(row),
       payment: row.payment,
     })),
   );

@@ -88,6 +88,8 @@ describe("BookingPaymentCards renders the Internet Banking card only while the b
     payment, messages: { internetBankingPendingDescription: "Pay by internet banking." } as never,
   }), (_key, value) => (typeof value === "function" ? value.name : value));
   it("owed: rendered", () => expect(tree({})).toContain("InternetBankingPaymentCard"));
+  it.each([["PENDING", false], ["APPROVED", true]])("owed, with the review %s: rendered %s (ALP-1276)", (adminReviewStatus, shown) =>
+    expect(tree({ status: "PAYMENT_PENDING", requiresAdminReview: true, adminReviewStatus }).includes("InternetBankingPaymentCard")).toBe(shown));
   it("paid: not rendered", () => expect(tree({ status: "PAID", payment: { ...ibPayment, status: "SUCCEEDED" } })).not.toContain("InternetBankingPaymentCard"));
 });
 

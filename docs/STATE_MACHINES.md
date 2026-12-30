@@ -25,6 +25,27 @@ WAITLISTED -> WAITLIST_OFFERED -> CONFIRMED/PAID or WAITLISTED/CANCELLED
 AWAITING_REVIEW -> PENDING or PAYMENT_PENDING (officer approval after quote acceptance, the only writer of this transition, #3415) or CONFIRMED/PAID or CANCELLED
 ```
 
+A parked booking stays `AWAITING_REVIEW` until an officer decides, whatever the
+non-member hold setting (`INV-MOD-013`; ALP-1276). Two payments started before
+the park can still settle it to `PAID`, with the review left open: a card payment
+at the unchanged price, and a bank transfer Xero reports on an Internet Banking
+booking.
+
+One edit opens a review without parking. When someone leaves an unpaid booking
+that holds no beds (a self-removal, a declined or a lapsed consent) and the lodge
+has no room for whoever is left, they come off, the review opens `PENDING`, and
+the booking keeps its `DRAFT`, `PENDING` or `PAYMENT_PENDING` status and its hold.
+It holds no capacity (automatic allocation may still give it provisional beds, as
+for any unpaid booking, and a booking that holds its place takes them first) and
+takes no new payment, no edit settles it at $0, and the
+confirm-pending job skips it, until an officer decides. A later date change or
+guest add still recalculates its hold as for any unpaid booking, and a `DRAFT`
+still expires. A `PENDING` or `PAYMENT_PENDING` one cancelled before an officer
+decides leaves the Approvals tab, its review stays `PENDING`, and neither
+decision can be made on it (`INV-MOD-057`). Approval keeps the status too; the next step then checks for room
+as it does for any booking without beds. An owner's or officer's own edit is
+refused instead.
+
 An unpaid approved request booking stays `PENDING` through an edit that does not
 park it for review, and officer approval releases a parked one to `PENDING`, not
 `PAYMENT_PENDING`, so it keeps its beds and payment deadline (`INV-MOD-013`,
@@ -2152,9 +2173,12 @@ whole is logged and recorded in the run's result while the owed alerts are
 still drained. A duplicate-capture refund the retry finishes records the settler then
 recorded on the payment in its history entry, as the inline refund does.
 
-Every other status the
-settle cannot pay from (CANCELLED, BUMPED, WAITLISTED, WAITLIST_OFFERED,
-AWAITING_REVIEW) still throws, and the webhook's stale-amount check (#1161)
+A card capture also settles a booking parked in `AWAITING_REVIEW`, and its review
+stays open (`INV-MOD-013`). An officer's "record as paid" still throws there, and
+so does a capture once the review is `REJECTED`: its cancel commits next, and the
+webhook's retry refunds the capture against the `CANCELLED` booking.
+Every other status the settle cannot pay from (CANCELLED, BUMPED, WAITLISTED,
+WAITLIST_OFFERED) throws for both. The webhook's stale-amount check (#1161)
 still guards an unpaid booking; it skips a PAID or COMPLETED one, whose capture
 the settle only keeps or refunds.
 
@@ -3859,7 +3883,7 @@ receipt, a booking that used the credit remains short by that amount in Xero.
 capacity unavailable -> WAITLISTED
 capacity opens/admin offers -> WAITLIST_OFFERED
 offer accepted -> confirmed or paid booking
-offer accepted with a price to pay, or force-confirmed, for a party with no adult and no approval -> AWAITING_REVIEW
+offer accepted with a price to pay, or force-confirmed, for a party with no adult and no approval, or at its own lodge with its review still open -> AWAITING_REVIEW
 offer accepted at another lodge for a party with no adult, approved before or not -> AWAITING_REVIEW
 offer expires/declined -> WAITLISTED or CANCELLED
 stranded free confirm, admin repair -> WAITLISTED
@@ -4193,10 +4217,17 @@ Auto-allocation plans booking-first and whole-stay-first (issue #1677). Per
 booking (capacity-holding first on the lifecycle path, then createdAt/id), the
 planner runs three phases after an adult-coverage carve-out (Phase 0: a
 minor-night without a party adult that night or an existing adult allocation is
-reported `NO_BOOKING_ADULT` and removed from demand):
+reported `NO_BOOKING_ADULT` and removed from demand). The two live halves of a
+split booking (#738) are one party here (`INV-CAP-009`, ALP-1354). Because the
+member's half is placed before the other exists, and either can change later,
+placing one half then places the other once if it has a minor's night without a
+bed. An unpaid half waiting for an officer without being parked is placed too, as
+it is when it is reconciled itself or by Run Auto Allocation: it holds no
+capacity, and these provisional rows give it none (`INV-CAP-004`). The phases:
 
 1. **Whole-stay in free space** — the first candidate room (rooms already
-   holding the booking's allocations, then the requested room, then sort
+   holding the booking's allocations, or its linked half's when it brings a
+   minor, then the requested room, then sort
    order) with enough free beds on EVERY night of the stay takes the whole
    party, with best-effort per-guest bed stability (one bed across the stay
    when possible, within-room bed switches otherwise).
@@ -4206,12 +4237,17 @@ reported `NO_BOOKING_ADULT` and removed from demand):
    displacement UNIT is a provisional booking's entire visible stay: evicted
    bookings (newest first) are relocated whole to ONE other room (`MOVE`) or
    wholly unallocated (`UNALLOCATE`) — never night-split, never a MOVE/
-   UNALLOCATE mix. A booking with an admin-approved night anywhere, or a stay
+   UNALLOCATE mix. This step never evicts the booking's own split half (step 3 may,
+   for an adult only), and free beds that place as many guest-nights are used before parting a child from the adult of
+   their linked half who shares their room (ALP-1354). A booking with an admin-approved night anywhere, or a stay
    extending beyond the load envelope, is never displaced.
 3. **Per-night split fallback** — the legacy whole-night/split logic for
    bookings no single room can host, reported in
    `BedAllocationPlan.roomContinuityFallbackBookingIds`; held-booking
-   displacement here still uses the whole-booking primitive. Within a night
+   displacement here still uses the whole-booking primitive. It searches other
+   parties' provisional beds first; only when none can be taken may an adult take
+   the bed of their own unpaid split half, and a minor never may (ALP-1354).
+   Within a night
    (#1768): minors join rooms already holding the booking's adults, one adult
    then heads each further room with minors while adults last (family
    pairing), leftover adults spread first-fit, and remaining minors **overflow
@@ -7470,27 +7506,33 @@ challenge owed, not yet passed, a factor already held (a passkey counts) -> a ne
 challenge owed, not yet passed, no factor held -> an emailed code or an app may be enrolled, the member's first factor
 challenge owed, not yet passed -> add a passkey -> 403 whatever is held (registrationAllowed)
 valid TOTP/email/recovery code -> server mints `<KIND>.<secret>` (the whole token is hashed, short TTL)
-TOTP code -> its time step claimed once (stored step null or lower, and no lock in force -> set; else refused as a wrong code)
+any code -> its try counted first (INV-AUTH-018): under five and no lock in force -> then checked; no room -> refused unchecked
+TOTP code -> its time step claimed once (stored step null or lower -> set; else refused as a wrong code)
 session update carrying that token -> jwt callback consumes it -> twoFactorVerified=true, twoFactorChallengeKind = its kind
 refresh, officer challenge now owed (switch-on, new officer role), earlier pass not an app, app enrolment, passkey or recovery code -> twoFactorVerified=false -> /login/verify (passedChallengeStillStands, #4620)
 client-forged session update without a valid token -> ignored, session stays unverified
-invalid attempts -> per-member counter increments -> 15 minute lockout after 5 failures
+fifth try counted -> 15 minute lockout stored and counter back at 0, before the code is checked -> a right code clears both
+failed passkey -> the same counter increments -> 15 minute lockout at the fifth
 enrollment accepted -> recovery codes stay visible until Continue -> replace document at server-resolved destination
 verification accepted -> replace document at server-resolved destination
 rejected or failed request -> retain challenge and correction flow, no navigation
 ```
 
-Failed attempts recorded at the same moment are each counted: the counter is a
-database-side increment, and it is reset only beside a lock, which never moves
-backwards. No authenticator, emailed or recovery code is accepted while the
-member is locked out, even when the lock was written after the request checked
-for one; a passkey (a signature, not a guessable code) is refused by the
-lockout check its sign-in starts with (#5610).
+Two-factor sign-in counts each try before it checks the code (`INV-AUTH-018`),
+at sign-in, the identity re-check and both enrolment pages. The database counts
+each try it admits, so at most five codes are checked before the lockout. A try
+refused while the member is locked out adds no count
+and does not extend the lockout. A successful sign-in, re-check or enrolment
+clears the counter and the lockout. The counter is otherwise reset only beside
+a lockout, which never moves backwards. A passkey (a signature, not a guessable
+code) is counted when it fails, and is refused by the lockout check its sign-in
+starts with (#5610).
 
 To verify: Auth.js JWT callback claim handling, challenge-token single-use
 consumption, protected route-group layout redirects, API guard rejection,
 email-code expiry, TOTP skew window, TOTP single use (`INV-AUTH-014`:
-`two-factor-totp-single-use.test.ts` and its `.realdb.test.ts` race), recovery
+`two-factor-totp-single-use.test.ts` and its `.realdb.test.ts` race), the
+counted try (`INV-AUTH-018`: `two-factor-counted-try.realdb.test.ts`), recovery
 code single-use consumption, lockout reset after successful verification, and
 a new factor waiting for the sign-in challenge (`INV-AUTH-009`: "enrolment
 while a member's sign-in challenge is open" in `two-factor-routes.test.ts`). The two successful panel exits share
@@ -7531,7 +7573,7 @@ session update carrying that challenge -> jwt callback claims the row (consumedA
   and, when the proof was an app or a passkey (prefix in the hashed token), lastFactorProvedAt = now
 authenticator-app or passkey sign-in challenge -> lastAuthenticatedAt and lastFactorProvedAt = now
 replay, expiry, another member, or a forged token -> claim matches nothing, stamp unchanged
-five wrong authenticator proofs -> the existing two-factor lockout
+five authenticator tries, each counted before it is checked -> the existing two-factor lockout
 wrong password proofs -> the existing per-account password throttle
 requireRecentAuth -> pass while the stamp is at most 5 minutes old; otherwise 403 REAUTH_REQUIRED
 add an app, passkey or emailed-code factor, remove a passkey, or regenerate recovery codes -> requireEnrolmentProof
