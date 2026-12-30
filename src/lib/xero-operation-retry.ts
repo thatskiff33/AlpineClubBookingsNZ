@@ -101,7 +101,7 @@ import { parseRefundMethod, readModificationNoteWording, resolveRefundNoteMethod
 import { queuedReviewTaskId } from "@/lib/xero-review-task-key";
 import { XERO_PARTIAL_REPAIR_RUNNING_CODE, XERO_REFUND_NOTE_REPAIR_RUNNING_CODE } from "@/lib/xero-stale-operations";
 import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
-import { XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE, type XERO_UNRECORDED_DOCUMENT_ERROR_CODES } from "@/lib/xero-operation-error-codes";
+import { endedWithoutAnAnswer, XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE, type XERO_UNRECORDED_DOCUMENT_ERROR_CODES } from "@/lib/xero-operation-error-codes";
 
 export const PARTIAL_REPAIR_CLAIM_LOST_MESSAGE =
   "The payment was sent to Xero, but this operation was reset while it ran. Retry it once to close it.";
@@ -348,8 +348,8 @@ async function runWithClaimedOriginal<T>(
   run: (claim: XeroOperationClaim) => Promise<T>,
   // #4256: a PARTIAL repair claims only PARTIAL and stamps its marker code; a
   // throw, or a stale reset of a dead run, gives the row back PARTIAL with its
-  // payload, so it stays repairable. #4356: `marker` marks a FAILED repair's claim, of FAILED only.
-  options?: { from: "PARTIAL" | "FAILED"; marker?: never; unanswered?: boolean } | { from?: never; marker: typeof XERO_REFUND_NOTE_REPAIR_RUNNING_CODE },
+  // payload, so it stays repairable. ALP-1300: `mayBeInXero` keeps its unanswered code through the give-back. #4356: `marker` marks a FAILED repair's claim, of FAILED only.
+  options?: { from: "PARTIAL"; mayBeInXero: boolean; marker?: never } | { from: "FAILED"; marker?: never } | { from?: never; marker: typeof XERO_REFUND_NOTE_REPAIR_RUNNING_CODE },
 ): Promise<T> {
   const claimedAt = new Date();
   const claimed = await prisma.xeroSyncOperation.updateMany({
@@ -380,7 +380,7 @@ async function runWithClaimedOriginal<T>(
         // Not `abandonedClaimErrors`: the original is back to PARTIAL, not FAILED.
         await prisma.xeroSyncOperation.updateMany({
           where: { id: operationId, ...ownRunningClaim({ id: operationId, startedAt: claimedAt }) },
-          data: { status: "PARTIAL", ...repairFailureFields(error, options.unanswered), completedAt: new Date() },
+          data: { status: "PARTIAL", ...repairFailureFields(error, options.mayBeInXero), completedAt: new Date() },
         });
       } else {
         const abandoned = await failXeroSyncOperation({ id: operationId, startedAt: claimedAt }, error, undefined, {
@@ -1496,7 +1496,7 @@ export async function retryXeroSyncOperation(
       operation.localId
     ) {
       // #4256: claimed first, so a resolve or a second retry landing after the read makes this one write and send nothing.
-      const unanswered = operation.localModel === "Payment" && cardPaymentMayBeInXero(operation, partialInvoiceRepair.invoiceId);
+      const mayBeInXero = cardPaymentMayBeInXero(operation, partialInvoiceRepair.invoiceId);
       return runWithClaimedOriginal(
         operation.id,
         async (claim) => {
@@ -1517,7 +1517,7 @@ export async function retryXeroSyncOperation(
               REPAIR_RESET_NOT_CLOSED_MESSAGE,
             );
           }
-          const recorded = await findRepairPayment(operation, repair, unanswered);
+          const recorded = await findRepairPayment(operation, repair, mayBeInXero);
           if (recorded) {
             const result = await close(
               { payment: { paymentID: recorded.paymentId, amount: recorded.amountCents / 100 } },
@@ -1525,7 +1525,9 @@ export async function retryXeroSyncOperation(
               "The payment is already recorded in Xero; retry once to close this operation.",
               recorded.extraLinks,
             );
-            await recordRepairCaptureReceipt(receiptRow, repair, recorded.paymentId);
+            // One found by the app's own reference is the payment the app sent, though no row of ours names it.
+            const [sentRow, sent] = recorded.reference ? [{ ...receiptRow, responsePayload: { payment: { paymentID: recorded.paymentId } } }, { ...repair, reference: recorded.reference }] : [receiptRow, repair];
+            await recordRepairCaptureReceipt(sentRow, sent, recorded.paymentId);
             return result;
           }
           const gapSkip = await (await import("@/lib/xero-partial-gap-repair-payment")).skipPartialGapRepairPayment(operation, claim, queued ?? undefined);
@@ -1550,7 +1552,7 @@ export async function retryXeroSyncOperation(
           await recordRepairCaptureReceipt(receiptRow, repair, paymentId);
           return result;
         },
-        { from: "PARTIAL", unanswered },
+        { from: "PARTIAL", mayBeInXero },
       );
     }
 
@@ -1563,7 +1565,7 @@ export async function retryXeroSyncOperation(
       // #4256: claimed like the invoice repair; the shared leg completes the row.
       return runWithClaimedOriginal(operation.id, (claim) =>
         repairRefundCreditNoteFollowUpActions(operation, xero, refundCreditNoteRepair, claim),
-      { from: "PARTIAL" });
+      { from: "PARTIAL", mayBeInXero: endedWithoutAnAnswer(operation.lastErrorCode) });
     }
 
     let modificationCreditNoteRepair: ReturnType<typeof parseModificationCreditNoteRepairInput>;
@@ -1598,7 +1600,7 @@ export async function retryXeroSyncOperation(
           responsePayload: { ...(asRecord(operation.responsePayload) ?? {}), allocationError: null, repairedAllocations: targets },
           xeroObjectType: "CREDIT_NOTE", xeroObjectId: repair.creditNoteId, xeroObjectNumber: operation.xeroObjectNumber ?? null,
         }, "Repaired Xero modification credit note allocation.", lostMessage(targets.length));
-      }, { from: "PARTIAL" });
+      }, { from: "PARTIAL", mayBeInXero: endedWithoutAnAnswer(operation.lastErrorCode) });
     }
 
     throw new XeroOperationRetryError(

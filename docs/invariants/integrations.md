@@ -1608,6 +1608,7 @@ again itself, and either answer in Xero ends with one document.
   cancelled, or the invoice holds money its card payment does not explain.
 - **An allocation sent again looks first,** and records one there.
 - **Card payments.** The credit-release sweep sends no second one and alerts daily.
+  A booking invoice's Retry looks first, by reference. A later error keeps the code.
 - **Not held:** updates, voids and removals; creates that look in Xero first
   (subscriptions, age-group credits, Stripe postings, receipts); extra
   invoices (`INV-PAY-183`).

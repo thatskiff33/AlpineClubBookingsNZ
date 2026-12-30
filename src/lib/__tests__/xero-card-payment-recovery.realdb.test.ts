@@ -12,6 +12,7 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
   const harness = unansweredCreatesHarness("race-1300", process.env.CONCURRENCY_RACE_DATABASE_URL ?? "");
 
   type Ended = "refused" | "unanswered";
+  /** Both steps after the invoice fail: refused by Xero, or ended at the time limit, never arrived ("unanswered") or "made". */
   async function doubleFailure(ends: { payment: Ended | "made"; allocation: Ended } = { payment: "refused", allocation: "refused" }, refundedAmountCents = 0) {
     const { prisma, BOOKING, MEMBER, PAYMENT, fake } = harness;
     await harness.bookingOfTwoNights(BOOKING, 20_000, { status: "PAID" });
@@ -74,7 +75,33 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
       expect(harness.xero.sent).not.toContain("createPayments");
       expect(await row()).toMatchObject({ status: "SUCCEEDED" });
       expect(harness.allocationCents()).toEqual([4_003]);
-      expect(await harness.prisma.xeroObjectLink.findFirst({ where: { localId: harness.PAYMENT, role: "INVOICE_PAYMENT", active: true } })).toMatchObject({ xeroObjectId: harness.fake.snapshot().payments[0]!.paymentID, metadata: { amountCents: cents } });
+      const { paymentID } = harness.fake.snapshot().payments[0]!;
+      expect(await harness.prisma.xeroObjectLink.findFirst({ where: { localId: harness.PAYMENT, role: "INVOICE_PAYMENT", active: true } })).toMatchObject({ xeroObjectId: paymentID, metadata: { amountCents: cents } });
+      const { readRecordedPrimaryInvoicePayment } = await import("@/lib/capture-receipt-senders");
+      expect(await readRecordedPrimaryInvoicePayment(harness.PAYMENT)).toMatchObject({ providerPaymentId: paymentID, invoiceId: first.xeroObjectId });
+    });
+
+    it("holds the row from Retry all when a lock date stops the Retry of a payment Xero made", async () => {
+      const { first, row, allocation } = await doubleFailure({ payment: "made", allocation: "refused" }, refund);
+      allocation.mockImplementationOnce(() => { throw new XeroValidationError("The document date is before the period lock date"); });
+      await harness.retry(first.id);
+      const stopped = await row();
+      expect(stopped).toMatchObject({ status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED", lastErrorMessage: expect.stringMatching(/timed out.*lock date/) });
+      const { unansweredCreateRetryRefusal } = await import("@/lib/xero-unanswered-write");
+      expect(await unansweredCreateRetryRefusal(stopped, { unattended: true })).toMatch(/Retry all never sends it again/);
+      await harness.retry(first.id);
+      expect(await row()).toMatchObject({ status: "SUCCEEDED" });
+      expect(harness.paymentCents()).toEqual([cents]);
+    });
+
+    it("finds the payment Xero made after a later card payment replaced the booking's", async () => {
+      const { first, row } = await doubleFailure({ payment: "made", allocation: "refused" }, refund);
+      const stored = (await row()).requestPayload as { primaryInvoiceBilledFee: object };
+      await harness.prisma.xeroSyncOperation.update({ where: { id: first.id }, data: { requestPayload: { ...stored, primaryInvoiceBilledFee: { ...stored.primaryInvoiceBilledFee, paymentIntentIdsRecordedAtLink: ["race-1300-intent"] } } } });
+      await harness.prisma.payment.update({ where: { id: harness.PAYMENT }, data: { stripePaymentIntentId: "race-1300-later-intent" } });
+      await harness.retry(first.id);
+      expect(harness.paymentCents()).toEqual([cents]);
+      expect(await row()).toMatchObject({ status: "SUCCEEDED" });
     });
 
     it("keeps the timeout through a lock date refusal, then finds the delayed payment", async () => {
@@ -91,6 +118,25 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
       expect(harness.paymentCents()).toEqual([cents]);
       expect(await row()).toMatchObject({ status: "SUCCEEDED" });
     });
+  });
+
+  it("does not take another payment of the same amount for a card payment Xero never answered", async () => {
+    const { first, row } = await doubleFailure({ payment: "unanswered", allocation: "refused" }, 10_000);
+    const { paymentID } = harness.fake.payInvoice("bank", first.xeroObjectId!, 5_997, "Bank transfer");
+    const { INVOICE_PAYMENT_ROLE } = await import("@/lib/xero-inbound/object-links");
+    // What the inbound sync leaves for it: a live link of exactly the card's cents.
+    await harness.prisma.xeroObjectLink.create({ data: { localModel: "Payment", localId: harness.PAYMENT, xeroObjectType: "PAYMENT", xeroObjectId: paymentID, role: INVOICE_PAYMENT_ROLE, metadata: { invoiceId: first.xeroObjectId, amountCents: 5_997 } } });
+    await harness.retry(first.id);
+    expect(harness.fake.snapshot().payments.map(({ reference, amountCents }) => [reference, amountCents])).toEqual([["Bank transfer", 5_997], [expect.stringMatching(/invoice payment/), 5_997]]);
+    expect(await row()).toMatchObject({ status: "SUCCEEDED" });
+  });
+
+  it("sends nothing beside a card payment of ours for a different amount", async () => {
+    const { first, row } = await doubleFailure({ payment: "unanswered", allocation: "refused" }, 10_000);
+    harness.fake.payInvoice("ours", first.xeroObjectId!, 1_000, "Stripe race-1300-intent");
+    await harness.retry(first.id);
+    expect(harness.paymentCents()).toEqual([1_000]);
+    expect(await row()).toMatchObject({ status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED", lastErrorMessage: expect.stringMatching(/timed out.*different amount/) });
   });
 
   it("Retry repairs the refused card payment and failed allocation once each", async () => {

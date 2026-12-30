@@ -24,7 +24,7 @@ import { recordedRepairPayment } from "@/lib/xero-partial-invoice-repair-amount"
 import { asRecord, readString } from "@/lib/xero-json";
 import { endedWithoutAnAnswer, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
-import { parsePrimaryInvoiceFeeAtLink, type PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
+import { parsePrimaryInvoiceFeeAtLink, primaryCashIntentsAtLink, type PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
 import { XERO_REQUEST_TIME_LIMIT_MS, XeroRequestTimedOutError } from "@/lib/xero-request-time-limit";
 import { completeXeroSyncOperation, type XeroSyncOperationCompletion } from "@/lib/xero-sync";
 import { namedXeroErrorCode, unfinishedStepsMessage, xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
@@ -46,39 +46,68 @@ export function cardPaymentAtLink(paymentError: unknown): PrimaryInvoiceFeeAtLin
 const cardPaymentEndedAtLink = (requestPayload: unknown, xeroInvoiceId: string) =>
   parsePrimaryInvoiceFeeAtLink(requestPayload, xeroInvoiceId)?.cardPaymentAtLink;
 
-export function cardPaymentMayBeInXero(operation: Pick<XeroSyncOperation, "lastErrorCode" | "requestPayload">, invoiceId: string) {
+/**
+ * THE test for a card payment that may be in Xero though the app recorded none:
+ * the row's last run ended without an answer (a time limit, or a dead worker),
+ * or the link says the create's own payment did. Such a row is looked up in Xero
+ * before it pays, and keeps saying so when its Retry stops first.
+ */
+export function cardPaymentMayBeInXero(operation: Pick<XeroSyncOperation, "lastErrorCode" | "requestPayload">, invoiceId: string): boolean {
   return endedWithoutAnAnswer(operation.lastErrorCode) || cardPaymentEndedAtLink(operation.requestPayload, invoiceId) === "unanswered";
 }
 
-export function repairFailureFields(error: unknown, unanswered = false) {
+/**
+ * What a PARTIAL repair's give-back records. Where a write of the row's may be in
+ * Xero (`mayBeInXero`), a later error never takes that code's place: it is added
+ * after the time-out's words, so Retry all still leaves the row to an officer.
+ */
+export function repairFailureFields(error: unknown, mayBeInXero: boolean): ReturnType<typeof xeroSyncErrorFields> {
   const failure = xeroSyncErrorFields(error);
-  if (!unanswered || wentUnanswered(error)) return failure;
+  if (!mayBeInXero || wentUnanswered(error)) return failure;
   const timeout = xeroSyncErrorFields(unansweredWrite());
-  return { ...timeout, lastErrorMessage: `${timeout.lastErrorMessage} The last Retry stopped here: ${failure.lastErrorMessage}` };
+  return { ...timeout, lastErrorMessage: `${timeout.lastErrorMessage}${stoppedRetry(failure)}` };
 }
 
+const stoppedRetry = (failure: { lastErrorMessage: string }) => ` The last Retry stopped here: ${failure.lastErrorMessage}`;
+
+type RepairPayment = { paymentId: string; amountCents: number; reference?: string; extraLinks?: LinkedInvoice["extraLinks"] };
+
+/**
+ * The payment a PARTIAL repair must not send again, or null. #4256: one an
+ * earlier run recorded, read from its link, whether or not Xero still remembers
+ * the idempotency key. A booking's card payment that may be in Xero is looked for
+ * on the invoice instead, by the references the app sends it under, and never by
+ * its amount: another payment of the same cents is not ours. A look that fails
+ * throws, so nothing is paid on it.
+ */
 export async function findRepairPayment(
   operation: Pick<XeroSyncOperation, "localModel" | "localId" | "requestPayload">,
   repair: { invoiceId: string; linkRole: string; amountCents: number; reference: string },
-  unanswered: boolean,
-): Promise<{ paymentId: string; amountCents: number; extraLinks?: LinkedInvoice["extraLinks"] } | null> {
-  const { invoiceId, amountCents } = repair;
-  const localId = operation.localId!;
-  if (unanswered) {
-    const invoice = await readXeroInvoice(invoiceId);
-    if (invoice.invoiceID !== invoiceId) throw new Error("Xero returned a different invoice. Check the payment before retrying.");
-    const payment = await prisma.payment.findUniqueOrThrow({ where: { id: localId }, select: { stripePaymentIntentId: true } });
-    const found = existingPrimaryInvoiceStripePayment(invoice, primaryInvoiceStripePaymentReference(payment.stripePaymentIntentId))
-      ?? existingPrimaryInvoiceStripePayment(invoice, repair.reference);
-    if (!found) return null;
-    if (providerAmountToCents(found.amount) !== amountCents) throw new Error("The card payment in Xero does not match the amount sent. Check the invoice before retrying.");
-    return { paymentId: found.paymentID!, amountCents, extraLinks: primaryInvoicePaymentLinks({ id: localId, amountCents }, invoiceId, found) };
-  }
+  mayBeInXero: boolean,
+): Promise<RepairPayment | null> {
+  const { invoiceId, linkRole } = repair;
+  const { localModel, localId } = operation as { localModel: string; localId: string };
+  if (mayBeInXero && localModel === "Payment") return findCardPaymentInXero(localId, operation.requestPayload, repair);
   const links = await prisma.xeroObjectLink.findMany({
-    where: { localModel: operation.localModel!, localId, xeroObjectType: "PAYMENT", role: repair.linkRole, active: true, metadata: { path: ["invoiceId"], equals: invoiceId } },
+    where: { localModel, localId, xeroObjectType: "PAYMENT", role: linkRole, active: true, metadata: { path: ["invoiceId"], equals: invoiceId } },
     select: { xeroObjectId: true, xeroObjectType: true, role: true, metadata: true },
   });
   return recordedRepairPayment(links, repair, operation.requestPayload);
+}
+
+async function findCardPaymentInXero(paymentId: string, requestPayload: unknown, repair: { invoiceId: string; amountCents: number; reference: string }): Promise<RepairPayment | null> {
+  const { invoiceId, amountCents } = repair;
+  const invoice = await readXeroInvoice(invoiceId);
+  const payment = await prisma.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { stripePaymentIntentId: true } });
+  // The create sent it under the intent the Payment held then, which a later card payment may have replaced: the link names it.
+  const intents = [payment.stripePaymentIntentId, ...primaryCashIntentsAtLink(parsePrimaryInvoiceFeeAtLink(requestPayload, invoiceId))];
+  for (const reference of [...intents.map(primaryInvoiceStripePaymentReference), repair.reference]) {
+    const found = existingPrimaryInvoiceStripePayment(invoice, reference);
+    if (!found) continue;
+    if (providerAmountToCents(found.amount) !== amountCents) throw new Error("This booking's card payment is on the invoice in Xero for a different amount. Nothing was sent. Check the invoice.");
+    return { paymentId: found.paymentID!, amountCents, reference, extraLinks: primaryInvoicePaymentLinks({ id: paymentId, amountCents }, invoiceId, found) };
+  }
+  return null;
 }
 
 /**
@@ -106,11 +135,11 @@ export async function leaveCardPaymentForRepair(
   duringRepair?: unknown,
 ): Promise<void> {
   const responsePayload = { ...paymentOutcome, unfinishedBookingId: bookingId };
-  const stoppedRetry = duringRepair && !wentUnanswered(duringRepair) ? ` The last Retry stopped here: ${xeroSyncErrorFields(duringRepair).lastErrorMessage}` : "";
+  const stopped = duringRepair && !wentUnanswered(duringRepair) ? stoppedRetry(xeroSyncErrorFields(duringRepair)) : "";
   await completeXeroSyncOperation(claim, {
     ...invoice,
     status: "PARTIAL",
-    lastErrorMessage: unfinishedStepsMessage(UNFINISHED, responsePayload) + stoppedRetry,
+    lastErrorMessage: unfinishedStepsMessage(UNFINISHED, responsePayload) + stopped,
     responsePayload,
   }, duringRepair ? { retryClaim: true, alert: false } : undefined);
 }
@@ -119,9 +148,7 @@ export async function leaveCardPaymentForRepair(
  * Before a PARTIAL row's payment repair: the invoice steps the row left
  * unfinished, if any. One that fails again is thrown, and the row says so beside
  * the payment still missing, which the claim's own give-back would write over.
- * No payment was sent again before it, so one that went unanswered still is:
- * the row's code says so, or a dead run's code that it may have been, or the
- * link, where a later error took the code's place.
+ * No payment was sent again before it, so one that may be in Xero still may.
  */
 export async function resumeUnfinishedCardInvoice(
   operation: Pick<XeroSyncOperation, "lastErrorCode" | "requestPayload" | "responsePayload" | "xeroObjectType" | "xeroObjectId" | "xeroObjectNumber" | "xeroObjectUrl">,

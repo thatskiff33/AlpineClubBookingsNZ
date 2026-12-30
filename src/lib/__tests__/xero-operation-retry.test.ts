@@ -4874,6 +4874,20 @@ describe("PARTIAL repairs claim the original before they write or call Xero (#42
   });
 
   it.each([
+    ["an extra invoice's payment repair", () => ({ ...partialInvoice(45.67), localModel: "BookingModification", localId: "mod_123" }), mocks.createXeroPaymentForInvoice],
+    ["the refund-note repair", partialRefundNote, mocks.finishRefundCreditNoteSettlement],
+    ["the modification credit-note repair", partialModificationNote, mocks.allocateCreditNoteToInvoice],
+  ])("MUTATION: ALP-1300: a write that may be in Xero stays unanswered when %s is refused", async (_label, row, send) => {
+    for (const lastErrorCode of ["XERO_WRITE_UNANSWERED", "ORPHANED_STALE_RUNNING"]) {
+      mocks.updateManyOperation.mockClear();
+      mocks.findUniqueOperation.mockResolvedValue({ ...row(), lastErrorCode });
+      send.mockRejectedValueOnce(Object.assign(new Error("Before the lock date"), { response: { statusCode: 400 } }));
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).rejects.toThrow("Before the lock date");
+      expect(mocks.updateManyOperation.mock.calls[1][0].data).toMatchObject({ status: "PARTIAL", lastErrorCode: "XERO_WRITE_UNANSWERED", lastErrorMessage: expect.stringMatching(/timed out.*Before the lock date/) });
+    }
+  });
+
+  it.each([
     ["the payment repair", 45.67, PARTIAL_REPAIR_CLAIM_LOST_MESSAGE],
     ["the zero-cash repair", 0, "This operation was reset while the repair ran, so it was not closed. Retry it once to close it."],
   ])("MUTATION: %s whose completion lost its claim never reports it repaired", async (_label, total, message) => {

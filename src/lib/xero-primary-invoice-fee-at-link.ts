@@ -80,6 +80,16 @@ export interface PrimaryInvoiceFeeAtLink extends PrimaryInvoiceBilledFee {
 }
 
 /**
+ * The Stripe intents whose captures the primary invoice's cash came from, as its
+ * link recorded them, whatever intent the Payment points at now. Empty where the
+ * link says none.
+ */
+export function primaryCashIntentsAtLink(atLink: PrimaryInvoiceFeeAtLink | null | undefined): string[] {
+  const partial = atLink?.partiallyRecordedCaptureAtLink;
+  return [...(atLink?.paymentIntentIdsRecordedAtLink ?? []), ...(partial ? [partial.paymentIntentId] : [])];
+}
+
+/**
  * #3980 (`INV-PAY-136`): the booking's worth (`bookingWorthCents`: its
  * `finalPriceCents` plus the recorded change fee) at two instants, and what the
  * create asked Xero to bill.

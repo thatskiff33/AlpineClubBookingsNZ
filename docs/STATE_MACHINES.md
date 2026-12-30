@@ -6203,8 +6203,9 @@ Booking invoice linked, card payment refused and a later check fails
   The link's record keeps cardPaymentAtLink (failed or unanswered) too, so if
   that PARTIAL write is lost and the row ends FAILED, its replay moves it to
   PARTIAL instead of SUCCEEDED, and the next Retry runs the repair. A step
-  Xero never answered keeps XERO_WRITE_UNANSWERED on the row (INV-INT-058),
-  including when a Retry stops at the invoice checks before it pays.
+  Xero never answered keeps XERO_WRITE_UNANSWERED on the row (INV-INT-058)
+  until the row closes. A Retry that stops, at the invoice checks, at the look
+  in Xero or at the payment, adds its own error after the time-out's words.
   A kept late payment whose refund note check also fails stays PARTIAL too;
   its own worker retries both steps against the linked invoice.
 PARTIAL invoice payment repair, refund-note repair or modification
@@ -6219,13 +6220,21 @@ PARTIAL invoice payment repair, refund-note repair or modification
   claim (still RUNNING, still its startedAt), so it never lands over an
   officer's Mark failed
   handler throws first -> RUNNING -> PARTIAL, payload kept, with the run's
-  error (guarded on the claim), so the row stays repairable
+  error (guarded on the claim), so the row stays repairable. Where the claimed
+  row's last run ended unanswered or died (or the invoice link says the card
+  payment went unanswered), the code is XERO_WRITE_UNANSWERED and the new error
+  follows the time-out's words (ALP-1300)
   process dies mid-repair -> stuck RUNNING -> Mark failed / Reset stale running
   -> PARTIAL (above) -> Retry repairs it, under the payment's one key; a
   payment the dead run already recorded (a live INVOICE_PAYMENT link for the
   invoice at the repair's amount; a DELETED or other-amount one does not
   count) closes the row with no second Xero call; Xero refusing an
   overpayment -> resolve in Xero
+  booking card payment that may be in Xero (unanswered, or a dead run's
+  ORPHANED_STALE_RUNNING) -> the repair reads the invoice before it pays: a live
+  payment under the app's own reference is linked and closes the row, nothing
+  sent; one of another amount, or a failed read, sends nothing and stays
+  PARTIAL; none there -> pays. The amount alone never makes a payment ours
   completion lost its claim -> row stays as the operator set it; the retry says
   "Retry it once to close it", never "Repaired"
   Reset stale running reports FAILED and PARTIAL counts separately
