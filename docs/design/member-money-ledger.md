@@ -1626,11 +1626,11 @@ debtor or has a successor, and a give-back over another member's posted
 application, are skipped too (`merged member`); a restore asks the store's
 own link rule and skips where it would refuse. Nothing already written is
 back-posted here. The owner decided on 30 Dec 2026 that v0.16.0 is released
-first and the ledger, with its full history, older credit included, follows in
-a later release
-([record](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8204358528)),
-so the credit rows written before M5 are M9's to post, with the rest of the
-history. There is no separate credit catch-up command.
+first and the full ledger history follows in a later release
+([record](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8204358528)).
+The option chosen named credit as part of that history, as the body of #4517
+records, so the credit rows written before M5 are M9's to post. There is no
+separate credit catch-up command.
 
 A refund already owed and then given as credit has one app path, a cancelled
 imported booking's (`giveImportedRefundAsCredit`). It posts two batches in one

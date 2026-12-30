@@ -2896,8 +2896,9 @@ stand.
   holds for them. "0 difference(s)" is the expected answer, on a database with
   old credit too. `--json` has every line under `creditBalance`. Each waiting line
   prints when its newest row was written (UTC), newest line first. A row written
-  since the release that added these sections (#4517) was either left out on purpose, for the reason printed, or missed by a fault, and the
-  report cannot tell which: send it to the developer.
+  since the release that added these sections (#4517) was either left out on
+  purpose, for the reason printed, or missed by a fault. The report cannot tell
+  which, so send it to the developer.
 
 | Difference | What it means |
 | --- | --- |
@@ -2908,8 +2909,8 @@ stand.
 
 Any of these is a fault to report to the developer with the printed line; do not
 edit either record. One fault can print two or three lines: its own, and the
-total of each member it touches. What is left on a single credit cannot be compared, because a spend does
-not record which credit it came from.
+total of each member it touches. What is left on a single credit cannot be
+compared, because a spend does not record which credit it came from.
 
 #### Acknowledging the census's findings
 
