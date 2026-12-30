@@ -140,15 +140,10 @@ export async function PATCH(
   // that left no adult (#1100) — both are decisioned here.
   // One whose booking has ended waits for nobody (ALP-1356, `INV-MOD-057`).
   if (!reviewAwaitsOfficer(booking)) {
-    const endedUndecided = booking.adminReviewStatus === AdminReviewStatus.PENDING;
-    return NextResponse.json(
-      {
-        error: endedUndecided
-          ? "This booking was cancelled, so there is no review to decide."
-          : "This booking is not awaiting admin review",
-      },
-      { status: 409 },
-    );
+    const error = booking.adminReviewStatus === AdminReviewStatus.PENDING
+      ? "This booking was cancelled, so there is no review to decide."
+      : "This booking is not awaiting admin review";
+    return NextResponse.json({ error }, { status: 409 });
   }
   const reviewedAt = new Date();
   const ipAddress = getClientIp(req);
@@ -310,21 +305,21 @@ export async function PATCH(
       return rejectedCancellationFailedResponse(err, bookingId);
     }
 
-    // A concurrent cancel won the single-flight claim (#1160): surface the 409
-    // rather than mislabelling it a 500. The review was already recorded and the
-    // booking is being/has been cancelled, so this is a benign race, not a fault.
-    if (cancelResult.status === 409 || alreadyEnded) {
-      return NextResponse.json(
-        {
-          error: cancelResult.error,
-          reviewRecorded: true,
-          cancellationStatusUnconfirmed: true,
-        },
-        { status: 409 },
-      );
-    }
-
     if ("error" in cancelResult) {
+      // A concurrent cancel won the single-flight claim (#1160): surface the 409
+      // rather than mislabelling it a 500. The review was already recorded and the
+      // booking is being/has been cancelled, so this is a benign race, not a fault.
+      if (cancelResult.status === 409 || alreadyEnded) {
+        return NextResponse.json(
+          {
+            error: cancelResult.error,
+            reviewRecorded: true,
+            cancellationStatusUnconfirmed: true,
+          },
+          { status: 409 },
+        );
+      }
+
       logger.error(
         { bookingId, error: cancelResult.error },
         "Failed to cancel rejected booking",
