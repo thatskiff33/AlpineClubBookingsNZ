@@ -213,8 +213,8 @@ const censusOf = async (chargeIds: string[]) => {
   });
 
   it("an app-only family bill is let off by the last member to leave, once, even when both leave at once", async () => {
-    const [parent, partner] = [await fixture.member(), await fixture.member()];
-    const family = await fixture.charge(parent, [30_000, 4_500], { appOnly: true }, [parent, partner]);
+    const [parent, partner, child] = [await fixture.member(), await fixture.member(), await fixture.member()];
+    const family = await fixture.charge(parent, [30_000, 4_500], { appOnly: true }, [parent, partner, child]);
     const { chargeId } = family.facts;
     const journal = await doors.resolveSubscriptionMoneyPostingContext();
     await db.$transaction((tx) => doors.postSubscriptionCharge(tx, journal, { facts: family.facts, createdAt: family.row.createdAt }));
@@ -226,6 +226,9 @@ const censusOf = async (chargeIds: string[]) => {
         await cancellation.letOffAppOnlyChargesOnCancellation(tx, journal, { memberId, seasonYear: SEASON, participantId: `${PREFIX}p-${memberId}`, actorMemberId: officer });
       });
     };
+    // Two are staying, so the family still owes the whole bill.
+    await leave(child);
+    expect([await live(chargeId), await balance(parent)]).toEqual([34_500, 34_500]);
     await Promise.all([leave(parent), leave(partner)]);
     expect([await live(chargeId), await balance(parent)]).toEqual([0, 0]);
     expect(await db.memberMoneyEvent.count({ where: { eventKey: { startsWith: `subscription-cancellation:${PREFIX}p-` } } })).toBe(1);
