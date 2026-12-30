@@ -1181,7 +1181,7 @@ async function reviewTasks() {
     // Read while the booking still stood, as the worker's own read was.
     const { savedWithInvoiceLink } = await import("@/lib/xero-named-invoice");
     const savedWithLink = await savedWithInvoiceLink(
-      { namedBy, operationId: operation.id, invoiceId: INVOICE_ID, invoiceNumber: "INV-3980", askedCents: PRICE_CENTS },
+      { namedBy, operationId: operation.id, invoiceId: INVOICE_ID, askedCents: PRICE_CENTS },
       { id: BOOKING_ID, status: "CONFIRMED" }, { invoice: { amountPaid: 40 }, paidByCard: true, countedAsCardMoney: true, cardPaymentReference: "Stripe pi_1", cardMoneyLeftOffCents: async () => 0, stillDueCents: async () => stillDue },
     );
     const save = gap.persistPrimaryInvoiceLink({
