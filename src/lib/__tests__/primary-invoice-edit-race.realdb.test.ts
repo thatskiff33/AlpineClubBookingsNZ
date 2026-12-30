@@ -1151,7 +1151,11 @@ async function reviewTasks() {
     });
   });
 
-  it("ALP-1198: the save of an invoice an officer named waits for a cancel that read no invoice, and then records the booking as cancelled", async () => {
+  it.each([
+    { invoice: "an invoice an officer named (ALP-1198)", namedBy: "officer" as const, stillDue: 0, tasksRaised: ["PRIMARY_INVOICE_OVERBILLED", "PRIMARY_INVOICE_UNMATCHED_CASH"] },
+    { invoice: "an invoice the app has just made (ALP-1294)", namedBy: null, stillDue: 20_000, tasksRaised: ["PRIMARY_INVOICE_OVERBILLED"] },
+    { invoice: "one just made that its card payment pays in full (ALP-1294)", namedBy: null, stillDue: 0, tasksRaised: [] },
+  ])("MUTATION: the save of $invoice waits for a cancel that read no invoice, and then records the booking as cancelled", async ({ namedBy, stillDue, tasksRaised }) => {
     const operation = await xeroSync.startXeroSyncOperation({
       direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: PAYMENT_ID,
       idempotencyKey: `${PAYMENT_ID}:named`, correlationKey: `${PAYMENT_ID}:named`, requestPayload: { invoices: [] },
@@ -1177,8 +1181,8 @@ async function reviewTasks() {
     // Read while the booking still stood, as the worker's own read was.
     const { savedWithInvoiceLink } = await import("@/lib/xero-named-invoice");
     const savedWithLink = await savedWithInvoiceLink(
-      { namedBy: "officer", operationId: operation.id, invoiceId: INVOICE_ID, invoiceNumber: "INV-3980", askedCents: PRICE_CENTS },
-      { id: BOOKING_ID, status: "CONFIRMED" }, { invoice: { amountPaid: 40 }, paidByCard: true, countedAsCardMoney: true, cardPaymentReference: "Stripe pi_1", stillDueCents: async () => 0 },
+      { namedBy, operationId: operation.id, invoiceId: INVOICE_ID, invoiceNumber: "INV-3980", askedCents: PRICE_CENTS },
+      { id: BOOKING_ID, status: "CONFIRMED" }, { invoice: { amountPaid: 40 }, paidByCard: true, countedAsCardMoney: true, cardPaymentReference: "Stripe pi_1", stillDueCents: async () => stillDue },
     );
     const save = gap.persistPrimaryInvoiceLink({
       operationId: operation.id, paymentId: PAYMENT_ID, xeroInvoiceNumber: "INV-3980", billed: gap.primaryInvoiceBilledFee(INVOICE_ID, []),
@@ -1196,9 +1200,47 @@ async function reviewTasks() {
     expect(invoiceTheCancelSaw).toBeNull();
     expect(await save).toMatchObject({ bookingCancelledAtLink: true });
     // Money the app could not match is kept with the link, not in an answer a later failure replaces.
-    expect((await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: operation.id } })).requestPayload).toMatchObject({ unmatchedCashOnNamedInvoiceCents: 4_000 });
-    // Both tasks finance needs committed with that link.
+    expect((await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: operation.id } })).requestPayload).toMatchObject(namedBy ? { unmatchedCashOnNamedInvoiceCents: 4_000 } : { primaryInvoiceBilledFee: { bookingCancelledAtLink: true } });
+    // The tasks finance needs committed with that link.
     const tasks = await prisma.xeroSyncOperation.findMany({ where: { entityType: "REVIEW", localId: BOOKING_ID }, orderBy: { lastErrorCode: "asc" }, select: { lastErrorCode: true } });
-    expect(tasks.map((task) => task.lastErrorCode)).toEqual(["PRIMARY_INVOICE_OVERBILLED", "PRIMARY_INVOICE_UNMATCHED_CASH"]);
+    expect(tasks.map((task) => task.lastErrorCode)).toEqual(tasksRaised);
+  }, 60_000);
+
+  it("ALP-1294: the other order: a cancel that asks while the link is being saved waits for it, and reads the invoice", async () => {
+    const operation = await xeroSync.startXeroSyncOperation({
+      direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: PAYMENT_ID,
+      idempotencyKey: `${PAYMENT_ID}:first`, correlationKey: `${PAYMENT_ID}:first`, requestPayload: { invoices: [] },
+    });
+    const holding = deferred();
+    const release = deferred();
+    let holderPid = 0;
+    const save = gap.persistPrimaryInvoiceLink({
+      operationId: operation.id, paymentId: PAYMENT_ID, xeroInvoiceNumber: "INV-1294", billed: gap.primaryInvoiceBilledFee(INVOICE_ID, []),
+      built: { worthCents: PRICE_CENTS, lineTotalCents: PRICE_CENTS }, primaryInvoiceCashCents: 0, primaryInvoiceAttemptedCashCents: 0,
+      savedWithLink: {
+        stored: {}, foundCancelled: false,
+        async raiseTasks(tx) {
+          const rows = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+          holderPid = rows[0]?.pid ?? 0;
+          holding.resolve();
+          await release.promise;
+        },
+      },
+    });
+    await holding.promise;
+    const cancel = prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        return (await tx.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { xeroInvoiceId: true } })).xeroInvoiceId;
+      },
+      { timeout: 30_000 },
+    );
+    try {
+      expect(await untilQueuedBehind(holderPid)).toBe(1);
+    } finally {
+      release.resolve();
+    }
+    expect(await save).not.toHaveProperty("bookingCancelledAtLink");
+    expect(await cancel).toBe(INVOICE_ID);
   }, 60_000);
 });

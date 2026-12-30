@@ -337,8 +337,8 @@ function savePrimaryInvoiceLink(input: PrimaryInvoiceLinkInput): Promise<Primary
 /** The payment now names the invoice, so the row the app wrote it on no longer has to: a later run takes the exit for a linked one. */
 async function clearAppInvoiceMark(tx: Prisma.TransactionClient, operationId: string | undefined): Promise<void> {
   if (!operationId) return;
-  const row = await tx.xeroSyncOperation.findUniqueOrThrow({ where: { id: operationId }, select: { requestPayload: true } });
-  await tx.xeroSyncOperation.update({ where: { id: operationId }, data: { requestPayload: sanitizeForJson(requestWithoutInvoiceMark(row.requestPayload, ["app"])) } });
+  const row = await tx.xeroSyncOperation.findUnique({ where: { id: operationId }, select: { requestPayload: true } });
+  await tx.xeroSyncOperation.update({ where: { id: operationId }, data: { requestPayload: sanitizeForJson(requestWithoutInvoiceMark(row?.requestPayload, ["app"])) } });
 }
 
 /**

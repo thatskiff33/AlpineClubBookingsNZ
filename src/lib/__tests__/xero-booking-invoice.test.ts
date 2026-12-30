@@ -2547,7 +2547,10 @@ describe("createXeroInvoiceForBooking", () => {
     it("still links the invoice, on the instruction first read, when the later reads fail (#5603)", async () => {
       operationSays("SEND");
       mocks.xeroClientInstance.accountingApi.createInvoices.mockImplementationOnce(async () => {
-        mocks.prisma.xeroSyncOperation.findUnique.mockRejectedValue(new Error("connection lost"));
+        mocks.prisma.xeroSyncOperation.findUnique.mockImplementation(async (args: { select?: Record<string, boolean> }) => {
+          if (args.select?.invoiceEmailDelivery) throw new Error("connection lost");
+          return { requestPayload: {} };
+        });
         return { body: { invoices: [{ invoiceID: "inv_1", invoiceNumber: "INV-001" }] } };
       });
 
@@ -2628,7 +2631,8 @@ describe("createXeroInvoiceForBooking", () => {
 
       expect(readsBeforeXero).toBe(0);
       // As it decides on the email, and again just before the send.
-      expect(mocks.prisma.xeroSyncOperation.findUnique).toHaveBeenCalledTimes(2);
+      const instructionReads = mocks.prisma.xeroSyncOperation.findUnique.mock.calls.filter(([args]) => (args as { select?: Record<string, boolean> }).select?.invoiceEmailDelivery);
+      expect(instructionReads).toHaveLength(2);
       expect(
         mocks.xeroClientInstance.accountingApi.emailInvoice,
       ).toHaveBeenCalled();
