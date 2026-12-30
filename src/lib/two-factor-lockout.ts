@@ -1,7 +1,7 @@
 /**
  * The two-factor failed-attempt count and lockout (#5610).
  *
- * Split out of `two-factor.ts`, which re-exports everything here, so callers
+ * Split out of `two-factor.ts`, which re-exports what callers use, so callers
  * and test doubles keep importing from `@/lib/two-factor`. A code is counted
  * before it is checked (`checkCodeAsCountedTry`, INV-AUTH-018); a failed
  * passkey, or a proof the member may not use, once it has failed
@@ -37,17 +37,35 @@ export function getActiveTwoFactorLockout(member?: {
   return null;
 }
 
-declare const countedTwoFactorTryBrand: unique symbol;
+/** Type only. The private member means neither a literal nor a spread copy of a try compiles as one. */
+declare class CountedTry {
+  private constructor();
+  private readonly counted: true;
+  readonly memberId: string;
+}
 
 /**
  * One counted try at a member's two-factor code. Only `checkCodeAsCountedTry`
  * makes one, and every code check in `two-factor.ts` takes one first, so a
- * check whose try was not counted does not compile (INV-AUTH-018).
+ * check whose try was not counted does not compile. Each is good for one check
+ * (`spendCountedTry`, INV-AUTH-018).
  */
-export type CountedTwoFactorTry = {
-  readonly memberId: string;
-  readonly [countedTwoFactorTryBrand]: true;
-};
+export type CountedTwoFactorTry = CountedTry;
+
+/** Tries already used for a check, or whose `checkCodeAsCountedTry` has ended. */
+const spentTries = new WeakSet<CountedTwoFactorTry>();
+
+/**
+ * Use `counted` for one code check and return its member. Every code check in
+ * `two-factor.ts` calls this before it reads anything. A try already used, or
+ * kept after its `checkCodeAsCountedTry` ended, is a coding mistake: it throws,
+ * and no code is checked.
+ */
+export function spendCountedTry(counted: CountedTwoFactorTry): string {
+  if (spentTries.has(counted)) throw new Error("A counted two-factor try is good for one code check");
+  spentTries.add(counted);
+  return counted.memberId;
+}
 
 type CountedTryResult<T> =
   | { ok: true; value: T }
@@ -57,14 +75,15 @@ type CountedTryResult<T> =
 /**
  * Count one try at a two-factor code, then run `check` (INV-AUTH-018). The one
  * way to check a code: sign-in, the identity re-check and both enrolment
- * routes call it. `check` answers `false` or `null` for a wrong code; only
- * `true` or an object is a match, so a branch that returns nothing neither
- * compiles nor passes.
+ * routes call it. `check` is async and answers `false` or `null` for a wrong
+ * code; only `true` or an object is a match, so a branch that returns nothing,
+ * or a string, does not compile. The try it is given is good for one code
+ * check, made before `check` ends.
  *
- * At most five codes are checked before the member is locked, however many
- * requests arrive together: a try that finds no room is refused and `check`
- * never runs. The fifth try stores the lock before its code is checked, so a
- * right fifth code still succeeds, and the success clears the lock.
+ * At most five codes are checked before the member is locked: a try that finds
+ * no room is refused and `check` never runs. The fifth try stores the lock
+ * before its code is checked, so a right fifth code still succeeds, and the
+ * success clears the lock.
  *
  * A match here clears nothing. The caller clears the count where it records
  * the success (`markTwoFactorSessionVerified`, `enrollTwoFactor`,
@@ -74,20 +93,25 @@ type CountedTryResult<T> =
  */
 export async function checkCodeAsCountedTry<T extends true | object>(
   memberId: string,
-  check: (counted: CountedTwoFactorTry) => T | false | null | Promise<T | false | null>,
+  check: (counted: CountedTwoFactorTry) => Promise<T | false | null>,
 ): Promise<CountedTryResult<T>> {
   if (await claimTwoFactorTry(memberId)) {
-    const value = await check({ memberId } as CountedTwoFactorTry);
-    if (value) return { ok: true, value };
+    const counted = { memberId } as CountedTwoFactorTry;
+    try {
+      const value = await check(counted);
+      if (value) return { ok: true, value };
+    } finally {
+      spentTries.add(counted);
+    }
   }
   return { ok: false, lockedUntil: await storedTwoFactorLockout(memberId) };
 }
 
 /**
  * Take one try, or answer false when there is no room. Each step is one guarded
- * single-row update that also requires no lock in force, so PostgreSQL decides
- * every try on the row as last committed; no advisory lock and no transaction
- * (INV-LOCK-001).
+ * single-row update that also requires no lock in force. Each update carries its
+ * own condition, and PostgreSQL decides it on the committed row; no advisory
+ * lock and no transaction (INV-LOCK-001).
  *
  * - Fewer than four counted: add one.
  * - Exactly four: this is the fifth. The same write sets the lock and resets
@@ -142,10 +166,9 @@ async function storedTwoFactorLockout(memberId: string): Promise<Date | null> {
  * `TWO_FACTOR_LOCKOUT_MS` with the counter back at 0. Returns the lock in
  * force once this failure is counted (set by it, or already there), or null.
  *
- * Failed attempts recorded at the same moment are each counted: the count is a
- * database-side increment returning the new value, never read and written back
- * here. Each step is one guarded single-row write; no advisory lock and no
- * transaction (INV-LOCK-001).
+ * Every failure is counted: the count is a database-side increment returning
+ * the new value, never read and written back here. Each step is one guarded
+ * single-row write; no advisory lock and no transaction (INV-LOCK-001).
  *
  * - Below the ceiling nothing else is written: a failure while locked counts
  *   and leaves the lock as it was.

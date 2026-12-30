@@ -9,7 +9,7 @@
  * frozen clock's time step and the steps either side.
  *
  * A refused reuse spends a try as a wrong code does, so the counting is here
- * too: a try is counted before its code is checked (INV-AUTH-018), failed attempts recorded at the same moment are each counted, and
+ * too: a try is counted before its code is checked (INV-AUTH-018), every failed attempt is counted, and
  * the lock at the ceiling never moves backwards (the store applies an
  * `{ increment }` within the statement, as PostgreSQL does).
  *
@@ -515,7 +515,7 @@ describe("a try is counted before its code is checked (INV-AUTH-018)", () => {
   const LOCKOUT_MS = 15 * 60 * 1000;
   const lockAt = (ms: number) => new Date(Date.now() + ms);
   /** The count and lock the row held when the check ran. */
-  const stateAtCheck = () => ({
+  const stateAtCheck = async () => ({
     count: store.row.twoFactorFailedAttempts,
     lockedUntil: store.row.twoFactorLockedUntil,
   });
@@ -534,18 +534,18 @@ describe("a try is counted before its code is checked (INV-AUTH-018)", () => {
 
   it("reports the lock beside a failed fifth try, and none beside an earlier one", async () => {
     store.row.twoFactorFailedAttempts = TWO_FACTOR_MAX_FAILED_ATTEMPTS - 2;
-    await expect(checkCodeAsCountedTry(MEMBER_ID, () => false)).resolves.toEqual({ ok: false, lockedUntil: null });
-    await expect(checkCodeAsCountedTry(MEMBER_ID, () => null)).resolves.toEqual({ ok: false, lockedUntil: lockAt(LOCKOUT_MS) });
+    await expect(checkCodeAsCountedTry(MEMBER_ID, async () => false)).resolves.toEqual({ ok: false, lockedUntil: null });
+    await expect(checkCodeAsCountedTry(MEMBER_ID, async () => null)).resolves.toEqual({ ok: false, lockedUntil: lockAt(LOCKOUT_MS) });
   });
 
   it("MUTATION: a check that answers nothing is not a match", async () => {
-    const answersNothing = (() => undefined) as unknown as () => null;
+    const answersNothing = (async () => undefined) as unknown as () => Promise<null>;
     await expect(checkCodeAsCountedTry(MEMBER_ID, answersNothing)).resolves.toEqual({ ok: false, lockedUntil: null });
   });
 
   it("MUTATION: a try made while a lock is in force runs no check and moves neither count nor lock", async () => {
     store.row.twoFactorLockedUntil = lockAt(60_000);
-    const check = vi.fn(() => true);
+    const check = vi.fn(async () => true as const);
 
     for (const counted of [0, TWO_FACTOR_MAX_FAILED_ATTEMPTS - 1, TWO_FACTOR_MAX_FAILED_ATTEMPTS]) {
       store.row.twoFactorFailedAttempts = counted;

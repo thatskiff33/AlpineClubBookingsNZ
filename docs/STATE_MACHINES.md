@@ -7503,9 +7503,9 @@ rejected or failed request -> retain challenge and correction flow, no navigatio
 ```
 
 Two-factor sign-in counts each try before it checks the code (`INV-AUTH-018`),
-at sign-in, the identity re-check and both enrolment pages. Tries made at the
-same moment are each counted by the database, so at most five codes are checked
-before the lockout. A try refused while the member is locked out adds no count
+at sign-in, the identity re-check and both enrolment pages. The database counts
+each try it admits, so at most five codes are checked before the lockout. A try
+refused while the member is locked out adds no count
 and does not extend the lockout. A successful sign-in, re-check or enrolment
 clears the counter and the lockout. The counter is otherwise reset only beside
 a lockout, which never moves backwards. A passkey (a signature, not a guessable

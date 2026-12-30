@@ -13679,10 +13679,10 @@ up to three guarded single-row `updateMany` calls on the member row, each
 requiring no `twoFactorLockedUntil` in force: fewer than four counted, add one;
 exactly four, set the count to 0 and a fifteen-minute lock in the same write;
 otherwise refuse without checking, and turn a full count with no lock into a
-lock. The first two are what admits a try, so tries that arrive together queue
-on the row and each re-checks the guard against the committed count: at most
-five are admitted before the lock, and a refused one writes no count and moves
-no lock. No advisory lock, no transaction and no `FOR UPDATE`, so the lock
+lock. The first two are what admits a try. Each update carries its own
+condition, and the database decides it on the committed row: at most five tries
+are admitted before the lock, and a refused one writes no count and moves no
+lock. No advisory lock, no transaction and no `FOR UPDATE`, so the lock
 inventory is unchanged here too. The code checks carry no lock condition: the
 fifth try has itself just stored the lock. A success clears the count and the
 lock where it is recorded (`clearTwoFactorLockout`, or the enrolment write),
@@ -13691,8 +13691,8 @@ that one try uncounted, and the next is counted afresh.
 
 A failed passkey, and a proof the member may not use, are counted after they
 fail, in the same count, by `recordTwoFactorFailure` (same file), which is also
-a set of single-row statements with no lock: a database-side `increment` that returns the new count, so failed
-attempts recorded at the same moment are each counted; at the ceiling, one
+a set of single-row statements with no lock: a database-side `increment` that returns the new count, so every
+failure is counted; at the ceiling, one
 `updateMany` guarded on the count still being at the ceiling and on no later
 lock being stored sets the lock and resets the counter. Of several failures
 over the ceiling the first such write wins and the rest report its lock; a
@@ -13710,6 +13710,5 @@ ciphertext loses to it and is refused. `two-factor-totp-single-use.realdb.test.t
 queues two claims of one code on the row and proves exactly one is accepted,
 queues failures on the row and proves each is counted and the ceiling locks
 once, and queues a try with a correct code behind a write of the lock and
-proves it is refused. `two-factor-counted-try.realdb.test.ts` sends tries
-together through every route that takes a code and proves at most five are
-checked.
+proves it is refused. `two-factor-counted-try.realdb.test.ts` drives
+every route that takes a code and proves at most five are checked.

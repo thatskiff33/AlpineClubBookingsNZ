@@ -466,12 +466,12 @@ This file holds only the rules.
   [`two-factor-lockout.ts`](../../src/lib/two-factor-lockout.ts) takes the try
   with one guarded update of the member row, then runs the check. The checks in
   `two-factor.ts` take the `CountedTwoFactorTry` only it makes, so an uncounted
-  check does not compile.
+  check does not compile. One check for each try: a used or kept one throws.
 - **Every door that takes a code uses it**: sign-in with an authenticator,
   emailed or recovery code, the identity re-check (`INV-AUTH-008`), and
   enrolment by email or with an authenticator app.
 - **Five tries, then fifteen minutes.** At most five codes are checked before
-  the member is locked, however many requests arrive together. The fifth try
+  the member is locked. The fifth try
   stores the lock and resets the count in one write, before its code is
   checked. A right code still succeeds on any of the five.
 - **A try that finds no room checks nothing.** While a lock is in force it adds
@@ -486,4 +486,5 @@ This file holds only the rules.
 - **Passkeys are the exception.** An assertion is a signature, not a code that
   can be guessed. A failed one, or a proof the member may not use, is counted
   afterwards by `recordTwoFactorFailure`, in the same count.
-- `two-factor-counted-try.realdb.test.ts` proves this at every door.
+- `two-factor-counted-try.realdb.test.ts` proves the count at every door;
+  `two-factor-counted-try.test.ts`, one check for each try.

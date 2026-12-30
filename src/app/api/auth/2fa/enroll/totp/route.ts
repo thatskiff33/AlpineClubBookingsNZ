@@ -79,7 +79,7 @@ export async function POST(request: NextRequest) {
   // The secret is not stored yet, so nothing to claim: the matched step is
   // saved with the secret instead, and the enrolling code then cannot sign in
   // a second time (#5610).
-  const tried = await checkCodeAsCountedTry(guard.member.id, (counted) =>
+  const tried = await checkCodeAsCountedTry(guard.member.id, async (counted) =>
     verifyTotpEnrolmentCode(counted, parsed.data.secret, parsed.data.code),
   );
   if (!tried.ok) return refusedTwoFactorCodeResponse(tried.lockedUntil);

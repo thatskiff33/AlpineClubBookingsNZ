@@ -7,12 +7,13 @@
  * step, then claims the step with one guarded `updateMany` (stored step null or
  * lower, secret unchanged). No advisory lock and no transaction. So:
  *
- * - two claims of one code race, each with its try already counted: a session of the case holds the member row,
+ * - two claims of one code race: a session of the case holds the member row,
  *   both claims read, match and queue on the row behind it (each wait matched to
  *   the backend it waits on), then the hold ends. PostgreSQL lets one update
  *   the row; the other re-checks the guard against the committed step, matches
  *   nothing and is refused. Exactly one is accepted and the step is set once.
- *   Without the step guard both would be accepted, so the case fails if it goes;
+ *   Without the step guard both would be accepted, so the case fails if it goes.
+ *   Each claim's try is already counted;
  * - a code accepted once is refused again, and the next step's code is not;
  * - an officer factor reset clears the step with the secret;
  * - failed attempts recorded at the same moment are each counted: queued on the
@@ -176,11 +177,23 @@ async function storedStep(): Promise<number | null> {
     return Promise.all(started);
   }
 
-  /** One counted try, taken now, for a claim that runs later. */
-  async function takeTry() {
-    const taken = await twoFactor.checkCodeAsCountedTry(MEMBER, (counted) => counted);
-    if (!taken.ok) throw new Error("Expected room for a try");
-    return taken.value;
+  /** Take one counted try now; its claim of `code` runs when the returned function is called. */
+  async function takeTry(code: string) {
+    const taken = gate();
+    const go = gate();
+    const answered = twoFactor.checkCodeAsCountedTry(MEMBER, async (counted) => {
+      taken.open();
+      await go.opened;
+      return twoFactor.claimStoredTotpCode(counted, code);
+    });
+    await Promise.race([
+      taken.opened,
+      answered.then(() => { throw new Error("Expected room for a try"); }),
+    ]);
+    return async () => {
+      go.open();
+      return (await answered).ok;
+    };
   }
   /** One try and its claim, as a caller makes them. */
   const claimOnce = async (code: string) =>
@@ -189,11 +202,9 @@ async function storedStep(): Promise<number | null> {
   it("accepts exactly one of two claims presenting one code at the same moment, and sets the step once", async () => {
     const code = codeAt();
     // Taken before the row is held, so the two claims meet at the step update.
-    const tries = [await takeTry(), await takeTry()];
+    const tries = [await takeTry(code), await takeTry(code)];
 
-    const accepted = await queuedOnMemberRow(
-      tries.map((counted) => () => twoFactor.claimStoredTotpCode(counted, code)),
-    );
+    const accepted = await queuedOnMemberRow(tries);
 
     expect(accepted.filter(Boolean)).toHaveLength(1);
     expect(await storedStep()).toBe(nowStep());

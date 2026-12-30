@@ -8,8 +8,8 @@
  * enrolment routes. The code checks are the real ones, wrapped only to count
  * how often each starts:
  *
- * - tries sent together with a wrong code: exactly five codes are checked, the
- *   member is locked and the count is back at 0;
+ * - rounds of wrong codes: exactly five codes are checked, the member is locked
+ *   and the count is back at 0;
  * - the same with one right code among them: at most five checks start before
  *   the first success clears the count, which opens a fresh window;
  * - a right code is accepted on each of the five tries and leaves no lock;
@@ -249,12 +249,12 @@ async function expectLockedAnswer(response: Response, lockedUntil: Date) {
   describe.each(DOOR_NAMES)("%s", (name) => {
     const door: Door = DOORS[name];
 
-    it.each([10, 40])("MUTATION: checks exactly five of %i wrong codes sent together, then locks", async (together) => {
+    it.each([10, 40])("MUTATION: checks exactly five of %i wrong codes, then locks", async (tries) => {
       for (let round = 0; round < ROUNDS; round += 1) {
         const { wrong } = await door.arrange();
         resetSeen();
 
-        const responses = await Promise.all(Array.from({ length: together }, () => door.send(wrong)));
+        const responses = await Promise.all(Array.from({ length: tries }, () => door.send(wrong)));
 
         expect(seen.checks).toBe(MAX_TRIES);
         // The first four checks may answer before the fifth try sets the lock.
@@ -265,13 +265,13 @@ async function expectLockedAnswer(response: Response, lockedUntil: Date) {
       }
     });
 
-    it.each([10, 40])("MUTATION: starts at most five checks before the first success, with one right code among %i", async (together) => {
+    it.each([10, 40])("MUTATION: starts at most five checks before the first success, with one right code among %i", async (tries) => {
       for (let round = 0; round < ROUNDS; round += 1) {
         const { right, wrong } = await door.arrange();
         resetSeen();
 
         const responses = await Promise.all(
-          Array.from({ length: together }, (_, index) => door.send(index === round % together ? right : wrong)),
+          Array.from({ length: tries }, (_, index) => door.send(index === round % tries ? right : wrong)),
         );
 
         expect(seen.checksBeforeFirstClear ?? seen.checks).toBeLessThanOrEqual(MAX_TRIES);
@@ -324,7 +324,7 @@ async function expectLockedAnswer(response: Response, lockedUntil: Date) {
     });
   });
 
-  it("MUTATION: shares one count with failures recorded at the same moment: five at most, then a lock", async () => {
+  it("MUTATION: shares one count with recorded failures: five at most, then a lock", async () => {
     const door: Door = DOORS["sign-in with an authenticator code"];
     const recorded = 2;
     for (let round = 0; round < ROUNDS; round += 1) {
@@ -353,7 +353,7 @@ async function expectLockedAnswer(response: Response, lockedUntil: Date) {
       // Below, at and above the last free try: each branch keeps to the lock.
       for (const counted of [2, MAX_TRIES - 1, MAX_TRIES]) {
         await setLockState(counted, lockedUntil);
-        const check = vi.fn(() => true);
+        const check = vi.fn(async () => true as const);
 
         expect(await twoFactor.checkCodeAsCountedTry(MEMBER, check)).toEqual({ ok: false, lockedUntil });
         expect(check).not.toHaveBeenCalled();
@@ -365,12 +365,12 @@ async function expectLockedAnswer(response: Response, lockedUntil: Date) {
       await enrolledWithApp();
       await setLockState(MAX_TRIES - 1);
 
-      expect(await twoFactor.checkCodeAsCountedTry(MEMBER, () => true)).toEqual({ ok: true, value: true });
+      expect(await twoFactor.checkCodeAsCountedTry(MEMBER, async () => true)).toEqual({ ok: true, value: true });
       expect(await lockState()).toEqual({ twoFactorFailedAttempts: 0, twoFactorLockedUntil: lockFromNow() });
     });
 
     it("refuses a member that does not exist without checking", async () => {
-      const check = vi.fn(() => true);
+      const check = vi.fn(async () => true as const);
       expect(await twoFactor.checkCodeAsCountedTry(`${PREFIX}nobody`, check)).toEqual({ ok: false, lockedUntil: null });
       expect(check).not.toHaveBeenCalled();
     });

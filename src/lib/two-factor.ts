@@ -25,7 +25,7 @@ import {
 import { assertLegacyWriteAllowed } from "@/lib/data-encryption-legacy-write-guard";
 import { assertEnrolmentNotSuperseded } from "@/lib/officer-factor-reset";
 import type { TwoFactorChallengeProof } from "@/lib/two-factor-challenge";
-import type { CountedTwoFactorTry } from "@/lib/two-factor-lockout";
+import { spendCountedTry, type CountedTwoFactorTry } from "@/lib/two-factor-lockout";
 import { prisma } from "@/lib/prisma";
 import {
   LEGACY_ENCRYPTION_VERSION,
@@ -338,13 +338,13 @@ type TotpEnrolmentProof = {
 /**
  * Check the first code from a new authenticator, during enrolment only. For a
  * secret already stored use `claimStoredTotpCode`, which records the step.
- * The counted try is required, not read: the secret is the caller's own.
  */
 export function verifyTotpEnrolmentCode(
-  _counted: CountedTwoFactorTry,
+  counted: CountedTwoFactorTry,
   secretBase32: string,
   code: string,
 ): TotpEnrolmentProof | null {
+  spendCountedTry(counted);
   const step = matchTotpStep(secretBase32, code, Date.now());
   if (step === null) return null;
   return { secret: secretBase32, step } as TotpEnrolmentProof;
@@ -376,7 +376,8 @@ export async function createTwoFactorEmailCode(memberId: string) {
   return { code, expiresAt };
 }
 
-export async function verifyTwoFactorEmailCode({ memberId }: CountedTwoFactorTry, code: string) {
+export async function verifyTwoFactorEmailCode(counted: CountedTwoFactorTry, code: string) {
+  const memberId = spendCountedTry(counted);
   const record = await prisma.twoFactorEmailCode.findFirst({
     where: { memberId, codeHash: { in: twoFactorCodeHashCandidates(normalizeOtpCode(code)) } },
   });
@@ -478,9 +479,10 @@ export async function consumeTwoFactorSessionChallenge(
  * way: same message, same status, and one try spent.
  */
 export async function claimStoredTotpCode(
-  { memberId }: CountedTwoFactorTry,
+  counted: CountedTwoFactorTry,
   code: string,
 ): Promise<boolean> {
+  const memberId = spendCountedTry(counted);
   const member = await prisma.member.findUnique({
     where: { id: memberId },
     select: { totpSecret: true, totpLastAcceptedStep: true },
@@ -509,7 +511,8 @@ export async function claimStoredTotpCode(
   return claimed.count === 1;
 }
 
-export async function consumeRecoveryCode({ memberId }: CountedTwoFactorTry, code: string) {
+export async function consumeRecoveryCode(counted: CountedTwoFactorTry, code: string) {
+  const memberId = spendCountedTry(counted);
   const record = await prisma.twoFactorRecoveryCode.findFirst({
     where: { memberId, codeHash: { in: twoFactorCodeHashCandidates(normalizeRecoveryCode(code)) } },
   });
