@@ -184,7 +184,6 @@ const DOORS: Record<string, string> = {
   "src/lib/late-capture-refund-approval.ts": "R05 for a treasurer-approved late capture's return",
   // #4518 (M6b): a group joiner's refund out of its organiser's combined card payment.
   "src/lib/organiser-child-refund-obligation.ts": "R05 for a joiner's cancellation, edit or appeal refunded to the organiser's card, called by the one writer of its row",
-  "src/lib/organiser-child-refund-send.ts": "the reservation of a joiner's refund before its sender asks Stripe, posted through `payment-transactions.ts`",
   "src/lib/organiser-child-refund-executor.ts": "R12 and R13 for a joiner's refund made on the organiser's card, or failed since",
   "src/lib/card-refund-group-paid-another-way.ts": "R14 for a joiner's dead card refund the club paid by bank",
   "src/lib/superseded-group-refund-journal.ts": "R06, R05 and the reservation of a group card payment that settled nothing, then its refund's R12 and R13",
@@ -263,6 +262,8 @@ const CONTEXT_RESOLVERS: readonly string[] = [
   "src/lib/booking-guest-removal-service.ts",
   // #4518 (M6b): the plan of an organiser's cancel resolves the journal; each joiner's debt posts through `organiser-child-refund-obligation.ts`.
   "src/lib/organiser-child-refund.ts",
+  // #4518 (M6b): the step before a joiner's refund carries the journal to the reservation in `payment-transactions.ts`.
+  "src/lib/organiser-child-refund-send.ts",
   // #5290: an edit's account credit passes the edit's context to the refund allocator, for an intentless row's receipt.
   "src/lib/member-credit.ts",
   "src/lib/cron-confirm-pending.ts",
@@ -313,7 +314,7 @@ const WRITER = "src/lib/member-money/internal/store.ts";
 /** The command's entry points: nothing outside the boundary calls them; M3b's doors go through `./doors`. */
 const POSTING_COMMAND = /\b(postMemberMoneyEvent|reverseMemberMoneyJournal|writeMemberMoneyBatch)\b/;
 /** M3b's door entry points (#4627), M3c's pending charge (#4628), M4's hand-back and kept capture (#4516), M13's invoice manifests (#4525), M8's Stripe fees and payouts (#4520), M5b's and M5c's credit doors (#4517), and M6b's superseded group payment (#4518). */
-const DOOR_COMMAND = /\b(postBookingLedgerJournal|postMemberMergeTransfer|postPendingBookingJournal|postBookingReceipts|postGroupSettlementReceipt|postOrganiserExtraReceipts|postRefundObligation|withdrawRefundObligation|reserveCardRefundSlice|postCardRefundCash|postPaidAnotherWayClose|planDeadCardRefundDebtLowering|reconcileMadeRefundReservations|releaseReservationByOperator|postSupersededGroupCapture|postSupersededGroupRefund|reverseSupersededGroupRefund|repairBookingRefundFamilies|closeKeptCaptureReturn|postHandBackObligation|postHandBackPayment|postKeptCapture|reverseKeptCapture|planPrimaryInvoiceManifest|recordPrimaryInvoiceManifest|recordPrimaryInvoiceUpdateManifest|recordSupplementaryInvoiceManifest|recordModificationCreditNoteManifest|recordRefundNoteManifest|recordRefundNotePaymentManifest|recordCaptureReceiptManifest|recordFailedLaterRefundReversalManifest|recordCombinedGroupInvoiceManifest|releaseCombinedGroupInvoiceManifest|sweepVoidedCombinedGroupInvoiceCover|postStripeProviderFact|postMemberCreditGrant|postMemberCreditApplication|postMemberCreditGiveBack|postMemberCreditRestore|postMemberCreditGrantReversal|postUnjournaledBookingCreditApplications|postMemberCreditDeduction|postMemberCreditWriteDownReversal|postMemberCreditOutsideSpend|postMemberCreditOutsideSpendUndo|postMemberCreditMergeTransfer)\b/;
+const DOOR_COMMAND = /\b(postBookingLedgerJournal|postMemberMergeTransfer|postPendingBookingJournal|postBookingReceipts|postGroupSettlementReceipt|postOrganiserExtraReceipts|postRefundObligation|withdrawRefundObligation|reserveCardRefundSlice|postCardRefundCash|postPaidAnotherWayClose|planDeadCardRefundDebtLowering|reconcileMadeRefundReservations|releaseReservationByOperator|postSupersededGroupCapture|postSupersededGroupRefund|postHandMadeSupersededGroupRefund|reverseSupersededGroupRefund|repairBookingRefundFamilies|closeKeptCaptureReturn|postHandBackObligation|postHandBackPayment|postKeptCapture|reverseKeptCapture|planPrimaryInvoiceManifest|recordPrimaryInvoiceManifest|recordPrimaryInvoiceUpdateManifest|recordSupplementaryInvoiceManifest|recordModificationCreditNoteManifest|recordRefundNoteManifest|recordRefundNotePaymentManifest|recordCaptureReceiptManifest|recordFailedLaterRefundReversalManifest|recordCombinedGroupInvoiceManifest|releaseCombinedGroupInvoiceManifest|sweepVoidedCombinedGroupInvoiceCover|postStripeProviderFact|postMemberCreditGrant|postMemberCreditApplication|postMemberCreditGiveBack|postMemberCreditRestore|postMemberCreditGrantReversal|postUnjournaledBookingCreditApplications|postMemberCreditDeduction|postMemberCreditWriteDownReversal|postMemberCreditOutsideSpend|postMemberCreditOutsideSpendUndo|postMemberCreditMergeTransfer)\b/;
 const DELEGATE_WRITE = /\.memberMoney\w*\s*\.\s*(create|update|upsert|delete)/;
 /**
  * Every name that reaches a journal row through Prisma: each relation's
