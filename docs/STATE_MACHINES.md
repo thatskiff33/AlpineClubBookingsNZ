@@ -6239,7 +6239,8 @@ PARTIAL invoice payment repair, refund-note repair or modification
   read, sends nothing and stays PARTIAL. None of ours there: where the payment
   may be in Xero (unanswered, or a dead run's ORPHANED_STALE_RUNNING) it pays,
   and the amount alone never makes a payment ours; otherwise the link rule
-  above applies first
+  above applies first, to a link whose payment is live on the invoice just
+  read and not another writer's
   completion lost its claim -> row stays as the operator set it; the retry says
   "Retry it once to close it", never "Repaired"
   Reset stale running reports FAILED and PARTIAL counts separately

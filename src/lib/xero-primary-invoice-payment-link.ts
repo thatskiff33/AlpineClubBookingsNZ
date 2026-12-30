@@ -71,10 +71,10 @@ function paymentLink(
  * by the first run, an earlier replay, the PARTIAL repair or the inbound sync,
  * keeps its metadata and its activity, so one the inbound sync retired is never
  * reactivated (#4531). Where no link is written, its absence is harmless on
- * this path: the PARTIAL repair reads a missing link as "not recorded" and
- * would pay again (`deleted-payment-holdback.ts`), but a replay that gets this
- * far closes its row SUCCEEDED, so that repair never runs on it. One whose card
- * payment failed or went unanswered leaves its row PARTIAL first (ALP-1300).
+ * this path: a replay that gets this far closes its row SUCCEEDED, so the
+ * PARTIAL repair never runs on it. One whose card payment failed or went
+ * unanswered leaves its row PARTIAL first, and that repair looks on the invoice
+ * in Xero before it pays (ALP-1300, `xero-unfinished-card-invoice.ts`).
  */
 export async function replayedPrimaryInvoicePaymentLinks(
   payment: { id: string; amountCents: number },

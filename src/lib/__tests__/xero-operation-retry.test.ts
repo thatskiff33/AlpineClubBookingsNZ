@@ -65,10 +65,14 @@ const mocks = vi.hoisted(() => ({
   skipPartialGapRepairPayment: vi.fn(),
 }));
 
-// ALP-1300: a booking invoice's payment repair looks at the invoice in Xero first; here it holds no payment.
+// ALP-1300: a booking invoice's payment repair looks at the invoice in Xero first. Here it holds, live and under no
+// reference of the app's, each payment the suite's links name: a link stands only while its payment is on the invoice.
 vi.mock("@/lib/xero-invoice-balance", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/xero-invoice-balance")>()),
-  readXeroInvoice: vi.fn(async (invoiceID: string) => ({ invoiceID, payments: [] })),
+  readXeroInvoice: vi.fn(async (invoiceID: string) => {
+    const links: { xeroObjectId: string; xeroObjectType?: string }[] = (await mocks.findManyXeroObjectLink()) ?? [];
+    return { invoiceID, payments: links.filter((link) => link.xeroObjectType === "PAYMENT").map((link) => ({ paymentID: link.xeroObjectId, reference: "Recorded earlier", status: "AUTHORISED" })) };
+  }),
 }));
 vi.mock("@/lib/xero-invoicing-guard", () =>
   import("@/lib/__tests__/helpers/xero-invoicing-guard-mock"),
@@ -135,7 +139,8 @@ vi.mock("@/lib/prisma", () => {
     },
     // #3535: a PARTIAL clearing note's repair skips targets already allocated.
     xeroObjectLink: {
-      findMany: mocks.findManyXeroObjectLink,
+      // ALP-1300: no payment here is another writer's (the repair asks by those writers' roles).
+      findMany: (args?: { where?: { role?: { in?: string[] } } }) => (args?.where?.role?.in?.includes("CREDIT_RELEASE_PAYMENT") ? Promise.resolve([]) : mocks.findManyXeroObjectLink(args)),
       findFirst: mocks.findFirstXeroObjectLink,
     },
     manualRefundTask: {
@@ -4887,6 +4892,15 @@ describe("PARTIAL repairs claim the original before they write or call Xero (#42
     mocks.findUniqueOperation.mockResolvedValue(partialInvoice(45.67));
     await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
     expect(mocks.createXeroPaymentForInvoice).toHaveBeenCalledTimes(sends);
+  });
+
+  it("MUTATION: ALP-1300: a link whose payment is no longer on the invoice in Xero does not close the row: it is paid", async () => {
+    const { readXeroInvoice } = await import("@/lib/xero-invoice-balance");
+    vi.mocked(readXeroInvoice).mockResolvedValueOnce({ invoiceID: "inv_123", payments: [] } as never);
+    mocks.findUniqueOperation.mockResolvedValue(partialInvoice(45.67));
+    mocks.findManyXeroObjectLink.mockResolvedValue([{ xeroObjectId: "xpay_deleted_since", xeroObjectType: "PAYMENT", role: "INVOICE_PAYMENT", metadata: { invoiceId: "inv_123", amountCents: 4567 } }]);
+    await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
+    expect(mocks.createXeroPaymentForInvoice).toHaveBeenCalledTimes(1);
   });
 
   it.each([
