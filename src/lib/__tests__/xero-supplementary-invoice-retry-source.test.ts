@@ -469,6 +469,17 @@ describe("beside an attempt for another amount that an officer marked (ALP-1258)
     for (const retried of [between, orphan]) await expect(refusal(retried)).resolves.toMatch(MARKED);
   });
 
+  it("MUTATION: nor on to one that also bills another change, where the mark is on that change", async () => {
+    combined();
+    const marked = queued("other-change", SECOND, 4_000, { replayable: false });
+    const fifty = queued("fifty", FIRST, 5_000);
+    const reason = await refusal(fifty);
+    expect(reason).toMatch(/Operation queued, which bills more, cannot be retried either: .* \(operation other-change\)/);
+    expect(reason).not.toContain("Retry operation queued instead");
+    Object.assign(marked, { replayable: true });
+    await expect(refusal(fifty)).resolves.toContain("Retry operation queued instead");
+  });
+
   it("MUTATION: a mark on a share's own invoice counts too", async () => {
     db.shares = [{ id: "share-1", reviewContext: shareContext(FIRST) }];
     row("ninety", "share-1", 3_000, { localModel: "ManualRefundTask", replayable: false });

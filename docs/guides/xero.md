@@ -1492,10 +1492,12 @@ and raise the missing $30 by hand. An amount the app billed alone, on an invoice
 its own, can still be retried until you resolve the change's own invoice.
 
 **If you marked an invoice but nobody raised it.** The app cannot tell, and a mark
-cannot be undone, so the app will never bill that amount itself. Look in Xero to
-be sure the invoice is not there. Mark every failed operation for the change
-non-replayable, then raise by hand everything that is missing: in the example, the
-full $120. Then press **Resolve (fixed in Xero)** on each of them.
+cannot be undone, so that amount is yours to bill by hand. First wait for any
+operation for the change that is queued, running or waiting for a card payment: it
+may still bill the amount. Then look in Xero to be sure the invoice is not there.
+Mark every failed operation for the change non-replayable, then raise by hand
+everything that is missing: in the example, the full $120. Then press **Resolve
+(fixed in Xero)** on each of them.
 
 **What happens to an amount settled later on the same change** (ALP-1225). Your
 mark, or **Resolve (fixed in Xero)**, means that part is yours to bill. The app

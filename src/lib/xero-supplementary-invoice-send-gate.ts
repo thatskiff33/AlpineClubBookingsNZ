@@ -143,8 +143,10 @@ const forgotten = (clock: KeyClock) => clock.unanswered && !xeroStillKnowsKey(cl
  * whatever its status, unless it went under this same key and Xero still
  * remembers that. One still queued or claimed is said to be on its way: it may
  * yet go again by itself, so nobody is sent to raise it by hand. An officer's mark
- * stops it by the rules a Retry's plan uses: a mark is written under these same
- * keys, so one that answered them before this send is found here.
+ * on this same request stops it as it does a Retry: a mark is written under these
+ * same keys, so one that answered them before this send is found here. One on
+ * another amount does not (ALP-1258): the Retry's plan refuses beside it, but an
+ * invoice already queued or going when that mark was made still goes.
  */
 async function askBeforeSend(tx: Prisma.TransactionClient, send: SupplementaryInvoiceSend, claimed: XeroSyncOperation): Promise<{ stop: string } | KeyClock> {
   // Asked of the key that goes, whatever the row's column says.

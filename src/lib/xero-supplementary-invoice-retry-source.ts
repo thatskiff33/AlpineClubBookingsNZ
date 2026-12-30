@@ -40,6 +40,7 @@ import {
   RETRY_THE_OTHER_REASON,
   RETRY_BESIDE_OFFICER_MARKED_REASON,
   OTHER_NOT_REPLAYABLE_REASON,
+  OTHER_BESIDE_OFFICER_MARKED_REASON,
   AMOUNT_LOST_REASON,
   withCard,
   SECOND_ASK_AMOUNTS_LOST_REASON,
@@ -191,8 +192,11 @@ function largestRequestAbove(retryCents: number, others: XeroSyncOperation[]): X
   return larger.flatMap(({ attempts, cents }) => (cents === largest ? attempts : []));
 }
 
+/** What a mark on another attempt says of the request an officer would be sent on to, where its own Retry would be refused for it (ALP-1258). */
+type OtherBesideMark = (offered: XeroSyncOperation, other: OtherRequest) => Promise<string | null>;
+
 /** Why the larger request in `largest` stops this retry: it was made by hand, sent, can be retried itself (unless `besideMark` stops that too), or raised nothing. */
-function largerRequestReason(source: SupplementaryRetrySource | null, largest: XeroSyncOperation[], rows: XeroSyncOperation[], besideMark: string | null): string {
+async function largerRequestReason(source: SupplementaryRetrySource | null, largest: XeroSyncOperation[], rows: XeroSyncOperation[], besideMark: OtherBesideMark): Promise<string> {
   const say = (reason: (id: string) => string, row: XeroSyncOperation) => withCardUnlessUnpaid(reason(row.id), [source, requestOf(row, rows)]);
   const byHand = largest.find((row) => row.manuallyResolvedAt);
   if (byHand) return say(MADE_BY_HAND_REASON, byHand);
@@ -210,12 +214,12 @@ function largerRequestReason(source: SupplementaryRetrySource | null, largest: X
  * marked as made by hand, which its own retry would refuse, nor beside a mark on
  * any other attempt (`besideMark`, ALP-1258), which would stop it the same way.
  */
-function retryTheOtherReason(source: SupplementaryRetrySource | null, queued: XeroSyncOperation, rows: XeroSyncOperation[], other: OtherRequest, besideMark: string | null): string {
+async function retryTheOtherReason(source: SupplementaryRetrySource | null, queued: XeroSyncOperation, rows: XeroSyncOperation[], other: OtherRequest, besideMark: OtherBesideMark): Promise<string> {
   const byHand = markedMadeByHand(rows, queued.id, queued.createdAt);
   if (byHand) return withCardUnlessUnpaid(MADE_BY_HAND_REASON(byHand.id), [source, requestOf(byHand, rows)]);
   const offered = rows.find((row) => row.status === "FAILED" && !row.manuallyResolvedAt && queued.correlationKey && row.correlationKey === queued.correlationKey) ?? queued;
   const setAside = [offered, queued].find((row) => row.replayable === false);
-  if (!setAside) return besideMark ?? RETRY_THE_OTHER_REASON(offered.id, other);
+  if (!setAside) return (await besideMark(offered, other)) ?? RETRY_THE_OTHER_REASON(offered.id, other);
   return withCardUnlessUnpaid(OTHER_NOT_REPLAYABLE_REASON(setAside.id, other), [source, requestOf(setAside, rows)]);
 }
 
@@ -297,12 +301,20 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow, db: P
   const markedRow = attempts.rows.find((row) => row.id === marked?.operationId);
   const besideMark = marked && withCardUnlessUnpaid(withOtherChanges(RETRY_BESIDE_OFFICER_MARKED_REASON(marked.operationId), changeIds), [source, markedRow ? requestOf(markedRow, attempts.rows) : null]);
 
+  // The other request may bill a change this one does not, and be stopped by a mark on that.
+  const otherBesideMark: OtherBesideMark = async (offered, other) => {
+    const billed = attempts.billedChangeIds(offered);
+    if (besideMark || billed.every((id) => changeIds.includes(id))) return besideMark;
+    const markedOther = await readOfficerMarkedMoney(db, { localModel: operation.localModel as XeroSupplementaryInvoiceAnchorModel, changeIds: billed });
+    return markedOther && withCardUnlessUnpaid(OTHER_BESIDE_OFFICER_MARKED_REASON(offered.id, other, markedOther.operationId), [source, requestOf(offered, attempts.rows)]);
+  };
+
   const largerThan = (retryCents: number | null) => (retryCents === null ? [] : largestRequestAbove(retryCents, others));
 
   if (source) {
     if (source.row.id !== operation.id && source.row.status !== "FAILED") return refused(withCard(WITHDRAWN_REASON));
     const larger = largerThan(supplementaryInvoiceBilledCents(source.row.requestPayload));
-    if (larger.length > 0) return refusedUnlessSent(largerRequestReason(source, larger, rows, besideMark));
+    if (larger.length > 0) return refusedUnlessSent(await largerRequestReason(source, larger, rows, otherBesideMark));
     if (operation.localModel === "ManualRefundTask" && !isSecondAskPayload(source.payload)) return refused(SECOND_ASK_AMOUNTS_LOST_REASON);
     if (besideMark) return refusedUnlessSent(besideMark);
     return { kind: "replay", source, repeats };
@@ -313,10 +325,10 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow, db: P
   // No queued request leads here, so only a rebuild could bill it, and any failed request that is stored comes first.
   const rebuild = await readRebuild(operation, db);
   const larger = largerThan(rebuild?.billsCents ?? null);
-  if (larger.length > 0) return refusedUnlessSent(largerRequestReason(null, larger, rows, besideMark));
+  if (larger.length > 0) return refusedUnlessSent(await largerRequestReason(null, larger, rows, otherBesideMark));
   const queuedOtherwise = others.filter((row) => !sharesKey(operation, row) && readSupplementaryPayload(row.requestPayload));
   const [stored] = queuedOtherwise.filter((row) => row.status === "FAILED").sort((left, right) => billedCents(right) - billedCents(left));
-  if (stored) return refusedUnlessSent(retryTheOtherReason(null, stored, rows, "stored", besideMark));
+  if (stored) return refusedUnlessSent(await retryTheOtherReason(null, stored, rows, "stored", otherBesideMark));
   if (queuedOtherwise.some((row) => isPrimaryInvoiceGapPayload(asRecord(row.requestPayload)))) return refused(withCard(WITHDRAWN_REASON));
   if (besideMark) return refusedUnlessSent(besideMark);
   return rebuild ? { kind: "rebuild", repeats } : refused(withCard(AMOUNT_LOST_REASON));

@@ -11,5 +11,6 @@
   invoice of its own beside a marked part can still be retried.
 
   A mark cannot be undone. If you marked an invoice that nobody raised, that
-  amount is yours to bill by hand too. The steps are in "Raise an extra invoice by
+  amount is yours to bill by hand too, once nothing for that change is still queued,
+  running or waiting for a card payment. The steps are in "Raise an extra invoice by
   hand" in [the Xero guide](../docs/guides/xero.md).

@@ -11,6 +11,7 @@
  */
 import { adminMenuPath } from "@/lib/admin-menu-path";
 import { getAdminPage } from "@/lib/admin-hubs";
+import { MARK_STOPS_OTHER_AMOUNTS } from "@/lib/xero-supplementary-invoice-refusals";
 import type { HelpQuestion } from "./types";
 
 export const ADMIN_HELP_QUESTIONS: Record<string, HelpQuestion[]> = {
@@ -141,7 +142,7 @@ export const ADMIN_HELP_QUESTIONS: Record<string, HelpQuestion[]> = {
     },
     {
       q: "What does a non-replayable operation mean?",
-      a: "The app will not send it again, because its error cannot be fixed by a retry or an officer marked it so. Before you raise a booking change's extra invoice by hand in Xero, mark every failed operation for that change non-replayable, so that none of them can be sent again beside yours. An amount settled later on that change is billed on an invoice of its own or left to an officer, never added to the part you marked. A failed invoice for the same change at another amount can no longer be retried either. Check Xero for what the app sent.",
+      a: `The app will not send it again, because its error cannot be fixed by a retry or an officer marked it so. Before you raise a booking change's extra invoice by hand in Xero, mark every failed operation for that change non-replayable, so that none of them can be sent again beside yours. An amount settled later on that change is billed on an invoice of its own or left to an officer, never added to the part you marked. ${MARK_STOPS_OTHER_AMOUNTS} Check Xero for what the app sent.`,
     },
   ],
   [getAdminPage("seasons").oldPath]: [
