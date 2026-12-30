@@ -1,8 +1,9 @@
 /**
  * #4516 (Ledger M4c; plan section 5): EVERY CARD REFUND SENDER NAMES THE DEBT ITS SLICES PAY. A production call of
  * `refundPaymentTransactions` passes `obligation`, so the reservation step claims each keyed slice before Stripe is
- * asked; a call that leaves it out sends with no reservation and its refund posts unapplied, which only the M6
- * organiser and group senders may do (they call `processRefund` directly and are out of this census's reach).
+ * asked; a call that leaves it out sends with no reservation and its refund posts unapplied. The senders that call
+ * `processRefund` themselves (M4c's one-request row, and M6b's organiser and group senders, #4518) each run their
+ * reservation step first, in the same function (`DIRECT_SENDERS`).
  * Closed-world both ways: a new sender must name its debt, and the list of senders is pinned so a removed one is
  * noticed. The census reads masked source, so a call inside a comment or a string is not a call.
  */
@@ -29,6 +30,29 @@ const SENDERS: Record<string, number> = {
   "src/lib/payment-recovery.ts": 2, // the runner: the row's debt (`resolveCardRefundObligation`)
   "src/lib/xero-booking-repair-passes.ts": 1, // capture-return per slice
 };
+
+/**
+ * The production functions that ask Stripe for a refund without `refundPaymentTransactions`, each with the step that
+ * reserves it first. Two of `group-cancel.ts` send only a combined refund frozen before #3653, which pays no one
+ * joiner's debt: the step answers that it has none to reserve (M9, #4521), and is still asked.
+ */
+const DIRECT_SENDERS: Record<string, string> = {
+  "src/lib/group-cancel.ts#executeGroupSettlementRefundPlan": "reserveGroupCardRefundAttempt",
+  "src/lib/group-cancel.ts#settleGroupBookingOnOrganiserCancel": "reserveGroupCardRefundAttempt",
+  "src/lib/organiser-child-refund-executor.ts#processOrganiserChildRefundOperation": "reserveGroupCardRefundAttempt",
+  "src/lib/payment-recovery.ts#processRefundSupersededPaymentOperation": "reserveCardRefundAttempt",
+  "src/lib/stripe-webhook-service.ts#refundSupersededGroupSettlementIntent": "reserveSupersededGroupRefund",
+};
+
+/** Each direct `processRefund` call of a source, by the top-level function around it, with that function's code before it. */
+function directSends(source: string): Array<{ within: string; before: string }> {
+  const masked = blankLiterals(source);
+  return [...masked.matchAll(/(?<!\bfunction\s+)\bprocessRefund\s*\(/g)].map((match) => {
+    const head = [...masked.slice(0, match.index!).matchAll(/^(?:export )?(?:async )?function (\w+)/gm)].at(-1);
+    return { within: head?.[1] ?? "(top level)", before: masked.slice(head?.index ?? 0, match.index!) };
+  });
+}
+const reservedFirst = (before: string, step: string) => new RegExp(`\\bawait ${step}\\s*\\(`).test(before);
 
 /**
  * Every production edit that posts its lines (`postModificationLedgerLines`), and whether it passes the edit's card
@@ -68,6 +92,21 @@ describe("every card refund sender names the debt its slices pay (#4516)", () =>
     expect(/\bobligation\b/.test("({ paymentId, amountCents, allocation, metadata, idempotencyKeyPrefix })")).toBe(false);
     expect(/\bobligation\b/.test("({ paymentId, obligation: { scope: \"cancellation\", id } })")).toBe(true);
   });
+
+  it("MUTATION: every sender that asks Stripe itself reserves the refund first (#4518)", () => {
+    // `stripe.ts` declares it; `payment-transactions.ts` is `refundPaymentTransactions`, whose own step is above.
+    const sends = productionSourceFiles(ROOT).filter((file) => !/\/(?:stripe|payment-transactions)\.ts$/.test(file))
+      .flatMap((file) => directSends(readFileSync(join(ROOT, file), "utf8")).map((send) => ({ ...send, id: `${file}#${send.within}` })));
+    expect(sends.map((send) => send.id).sort(), "a card refund is asked of Stripe by a function not listed here").toEqual(Object.keys(DIRECT_SENDERS));
+    expect(sends.filter((send) => !reservedFirst(send.before, DIRECT_SENDERS[send.id]!)).map((send) => send.id)).toEqual([]);
+    // Fixture proof: a step after the send, in a comment, or in the function above is not a step before it.
+    const step = "await reserveIt(row);";
+    const read = (body: string) => directSends(body).map((send) => reservedFirst(send.before, "reserveIt"));
+    expect(read(`async function a() { ${step} await processRefund({}); }`)).toEqual([true]);
+    expect(read(`async function a() { await processRefund({}); ${step} }`)).toEqual([false]);
+    expect(read(`async function a() { // ${step}\n await processRefund({}); }`)).toEqual([false]);
+    expect(read(`async function a() { ${step} }\nasync function b() { await stripe.processRefund({}); }`)).toEqual([false]);
+  }, CENSUS_TIMEOUT_MS);
 
   it("MUTATION: every edit that can owe a card refund back passes it to the R05 beside its lines", () => {
     const LINES = /\bpostModificationLedgerLines\s*\(/g;
