@@ -251,6 +251,16 @@ describe("M6b: staff refund the payment by hand in Stripe", () => {
     expect(g.family()).toMatchObject({ paid: 10_000 });
   });
 
+  it("MUTATION: a redelivery takes it back when that second look at Stripe failed", async () => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    mocks.listRefunds.mockRejectedValueOnce(new Error("Stripe is down"));
+    await expect(recordHandMadeSupersededGroupRefunds("pi_group", [byHand("re_hand")])).rejects.toThrow("Stripe is down");
+    expect(g.family()).toMatchObject({ paid: 10_000 });
+    await recordHandMadeSupersededGroupRefunds("pi_group", [byHand("re_hand", 10_000, "failed")]);
+    expect(g.family()).toMatchObject({ paid: 0, reserved: 0 });
+  });
+
   it("MUTATION: takes one back that Stripe failed while the payment's delivery was recording it", async () => {
     const g = await unsettledGroup();
     mocks.listRefunds.mockResolvedValue([byHand("re_hand", 10_000, "failed")]);

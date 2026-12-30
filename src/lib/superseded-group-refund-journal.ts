@@ -60,11 +60,14 @@ async function takeBackFailedRefunds(tx: Prisma.TransactionClient, journal: Acti
   }
 }
 
-/** A hand-made refund Stripe failed while it was being recorded told the app before there was anything to take back, so Stripe is read once more. */
-async function takeBackHandMadeFailedSince(journal: ActiveJournal, paymentIntentId: string) {
-  const inStripe = await listRefundsForPaymentIntent(paymentIntentId);
+async function takeBackFailedInOwnTransaction(journal: ActiveJournal, paymentIntentId: string, inStripe: readonly RefundInStripe[]) {
+  if (!inStripe.some(({ status }) => isRefusedRefundStatus(status))) return;
   await prisma.$transaction((tx) => takeBackFailedRefunds(tx, journal, paymentIntentId, inStripe), PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
 }
+
+/** A hand-made refund Stripe failed while it was being recorded told the app before there was anything to take back, so Stripe is read once more. */
+const takeBackHandMadeFailedSince = async (journal: ActiveJournal, paymentIntentId: string) =>
+  takeBackFailedInOwnTransaction(journal, paymentIntentId, await listRefundsForPaymentIntent(paymentIntentId));
 
 export type SupersededGroupRefundStep = "send" | "group-paid" | "refused";
 
@@ -164,14 +167,14 @@ export async function catchUpSupersededGroupRefund(paymentIntent: Stripe.Payment
 export async function recordHandMadeSupersededGroupRefunds(paymentIntentId: string, refunds: readonly RefundInStripe[]): Promise<void> {
   const journal = await resolveBookingMoneyPostingContext();
   if (isBookingJournalInactive(journal)) return;
+  // First, and whatever else is listed: a redelivery may find only the refund an earlier one recorded, failed since.
+  await takeBackFailedInOwnTransaction(journal, paymentIntentId, refunds);
   let recorded = false;
   for (const refund of refunds.filter(isStandingHandMadeRefund)) {
     try {
       const posted = await prisma.$transaction(async (tx) => {
         const held = await supersededGroupCaptureOwedBack(tx, paymentIntentId);
-        if (!held) return false;
-        await takeBackFailedRefunds(tx, journal, paymentIntentId, refunds);
-        return postHandMadeSupersededGroupRefund(tx, journal, { ...held, ...captureReturnDebt(paymentIntentId), refund: refundFact(paymentIntentId, refund, journal.effectiveAt) });
+        return !!held && postHandMadeSupersededGroupRefund(tx, journal, { ...held, ...captureReturnDebt(paymentIntentId), refund: refundFact(paymentIntentId, refund, journal.effectiveAt) });
       }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
       recorded ||= posted;
     } catch (error) {
