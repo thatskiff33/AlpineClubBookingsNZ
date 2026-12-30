@@ -260,7 +260,7 @@ async function completedRefundTasks(db: Reader, paymentId: string): Promise<Comp
 }
 
 /** The completed tasks whose refunds a `REFUND_CREDIT_NOTE` records (`completedRefundTasks`), by id. */
-async function refundNoteHandBackTasks(db: Reader, paymentId: string): Promise<Map<string, { cardRecord: boolean }>> {
+export async function refundNoteHandBackTasks(db: Reader, paymentId: string): Promise<Map<string, { cardRecord: boolean }>> {
   return new Map((await completedRefundTasks(db, paymentId)).filter((task) => task.notedAs === "refund-note").map((task) => [task.id, { cardRecord: task.cardRecord }]));
 }
 

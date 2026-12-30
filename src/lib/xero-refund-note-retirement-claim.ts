@@ -43,6 +43,7 @@ import {
 import { paymentRefundNoteCreateRowsWhere, readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents, type ResolvedRefundCreditNoteCoverage } from "@/lib/xero-resolved-in-xero-fences";
 import { openHandBackRefusal } from "@/lib/xero-refund-note-undo-hand-backs";
 import { linkReviewTaskId, queuedReviewTaskId } from "@/lib/xero-review-task-key";
+import { namesNoHandBack } from "@/lib/xero-inbound/note-only-refunds";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 
 /**
@@ -275,7 +276,7 @@ async function noteOfSameHandBack(db: Db, link: StoredRefundNoteLink, bookingId:
  * be read might be), so nothing there can be the same refund. A refund made up of several others is not looked for.
  */
 async function knownOnlyFromThisNote(db: Db, payment: RefundedPayment, link: StoredRefundNoteLink, amountCents: number, totalsCents: readonly number[]): Promise<boolean> {
-  if (payment.source === PaymentSource.STRIPE || totalsCents.includes(amountCents) || (await noteHandBackTaskId(db, payment.id, link)) !== null) return false;
+  if (payment.source === PaymentSource.STRIPE || totalsCents.includes(amountCents) || !(await namesNoHandBack(db, payment.id, link))) return false;
   if ((await recordedBankRefundsCents(db, payment)).includes(amountCents)) return false;
   const live = (await refundNoteIdSets(payment.id, db)).live;
   for (const other of await readRefundNoteLinks(payment.id, db)) {

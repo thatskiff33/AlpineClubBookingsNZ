@@ -648,6 +648,15 @@ describe("#2320 review — senders supply the composed notes their defaults rend
     expect(part).toContain("so check $100.00 of this money.");
     expect(part).toContain("If money has arrived that nobody has returned, return it and raise its Xero credit note by hand. Leave that task closed: the amounts are different. This is sent once for this amount.");
     expect(part).not.toContain("back on the list");
+
+    // ALP-1245, the third reason: a refund only its Xero credit note records took the money, or may have.
+    const took = await rendered({ invoiceCashCents: 35000, newMoneyCents: 5000, noteRefund: { reason: "above-cash", raisedCents: 5000 } });
+    expect(took).toContain("now shows $350.00 of bank transfer money. The app left $50.00 of it off the refund list, because refunds it knows only from their Xero credit notes already gave back at least that much. A new refund task covers another $50.00 on this invoice. Check the credit notes in Xero and the bank statement. If $50.00 was not sent back, return it by hand and raise its Xero credit note by hand. If it was, do nothing. This is sent once for this amount.");
+    // A task was raised, so it never says that none was.
+    expect(took).not.toContain("raised no refund task");
+    const unproved = await rendered({ invoiceCashCents: 25000, newMoneyCents: 12000, sharedInvoice: true, noteRefund: { reason: "voided", raisedCents: 0 } });
+    expect(unproved).toContain("The app left $120.00 of it off the refund list, because a Xero credit note for a refund on this payment has been voided. The app can't tell whether that money already went back. The same report raised no refund task. Another booking is on this invoice too");
+    expect(unproved).toContain("Amount to check: $120.00");
   });
 
   it("admin-late-capture-refunded-outside-app: {{outsideAppRefundNote}} says what the app did not do (#4170)", async () => {

@@ -1,7 +1,7 @@
 /**
- * ALP-1131, ALP-1136 (`INV-PAY-184`, `INV-PAY-188`) - the words of the officers' notice about
+ * ALP-1131, ALP-1136, ALP-1245 (`INV-PAY-184`, `INV-PAY-188`, `INV-PAY-191`) - the words of the officers' notice about
  * bank transfer money on a cancelled booking's invoice that the app cannot place,
- * for either reason it cannot, shared by its hand-built HTML
+ * for each reason it cannot, shared by its hand-built HTML
  * (`email-templates/admin-late-cash-after-cancel.ts`) and the
  * `{{lateCashNote}}` token (#2268). Like `ib-settlement-figure-note.ts` it
  * imports nothing: the caller passes the club's money format.
@@ -23,6 +23,20 @@ type LateCashAfterCancelWords = {
   sharedInvoice: boolean;
   /** The money rests on refund tasks closed as "Raised in error" (ALP-1136), or null: nothing proves what was paid before the cancel. */
   closedTask: LateCashClosedTaskWords | null;
+  /** The money was left off the refund list beside a refund only its Xero credit note records (ALP-1245), or null. */
+  noteRefund?: LateCashNoteRefundWords | null;
+};
+
+/**
+ * Why a refund only its Xero credit note records left money off the refund list: the proved ones gave back at least that
+ * much (`above-cash`), or one is not proved (`note-only-refunds.ts` says what each means). The one list of them.
+ */
+export type LateCashNoteRefundReason = "above-cash" | "hold-released" | "may-be-recorded" | "retired" | "voided" | "no-amount" | "edit-refund";
+
+type LateCashNoteRefundWords = {
+  reason: LateCashNoteRefundReason;
+  /** Other money on the invoice that the same report raised a new task for, or null. */
+  raisedNow: string | null;
 };
 
 type LateCashClosedTaskWords = {
@@ -58,10 +72,34 @@ function closedTaskParagraph(input: LateCashAfterCancelWords & { sinceTold: stri
   ]);
 }
 
+/** What the app knows of a refund it can't prove, each a clause after "because". */
+const UNPROVED_NOTE_REFUND: Readonly<Record<Exclude<LateCashNoteRefundReason, "above-cash">, string>> = {
+  "hold-released": "this booking's beds were released unpaid, and a Xero credit note on its payment may have cleared the invoice or recorded a refund",
+  "may-be-recorded": "a Xero credit note on this payment doesn't say which refund it is for, and it may be one the app has counted already",
+  retired: "a Xero credit note for a refund on this payment was retired here as not found in Xero",
+  voided: "a Xero credit note for a refund on this payment has been voided",
+  "no-amount": "a Xero credit note records a refund on this payment, and the app can't read its amount",
+  "edit-refund": "a change to this booking has a Xero credit note for a refund of its own",
+};
+
+/** ALP-1245: some of the money was left off the refund list, because a refund only its credit note records may have given it back. */
+function noteRefundParagraph(input: LateCashAfterCancelWords, { reason, raisedNow }: LateCashNoteRefundWords): string {
+  return joined([
+    `The invoice of a cancelled booking now shows ${input.invoiceCash} of bank transfer money.`,
+    reason === "above-cash"
+      ? `The app left ${input.newMoney} of it off the refund list, because refunds it knows only from their Xero credit notes already gave back at least that much.`
+      : `The app left ${input.newMoney} of it off the refund list, because ${UNPROVED_NOTE_REFUND[reason]}. The app can't tell whether that money already went back.`,
+    raisedNow ? `A new refund task covers another ${raisedNow} on this invoice.` : "The same report raised no refund task.",
+    input.sharedInvoice ? SHARED_INVOICE : null,
+    `Check the credit notes in Xero and the bank statement. If ${input.newMoney} was not sent back, return it by hand and raise its Xero credit note by hand. If it was, do nothing. This is sent once for this amount.`,
+  ]);
+}
+
 export function lateCashAfterCancelParagraph(input: LateCashAfterCancelWords & {
   /** The invoice's cash above the highest total told of; read only with `toldOf`. */
   sinceTold: string;
 }): string {
+  if (input.noteRefund) return noteRefundParagraph(input, input.noteRefund);
   if (input.closedTask) return closedTaskParagraph(input, input.closedTask);
   return joined([
     input.justRecorded
@@ -96,11 +134,13 @@ export type LateCashAfterCancelAmounts = {
   sharedInvoice: boolean;
   /** The closed refund tasks the money rests on, what they were raised for, what the same report raised a new task for, and whether a payment an earlier notice listed is gone; null for ALP-1131's notice. */
   closedTask: { count: number; cents: number; raisedCents: number; toldPaymentGone: boolean } | null;
+  /** ALP-1245: why a refund only its Xero credit note records left the money off the refund list, and what the same report raised a task for; null for the other two. */
+  noteRefund?: { reason: LateCashNoteRefundReason; raisedCents: number } | null;
 };
 
 /** The one sentence set the HTML and the {{lateCashNote}} token render (#2268); `money` formats an amount for the club. */
 export function lateCashAfterCancelNote(amounts: LateCashAfterCancelAmounts, money: (cents: number) => string): string {
-  const { closedTask, invoiceCashCents, toldOfCents } = amounts;
+  const { closedTask, noteRefund, invoiceCashCents, toldOfCents } = amounts;
   return lateCashAfterCancelParagraph({
     invoiceCash: money(invoiceCashCents),
     receipts: money(amounts.receiptCents),
@@ -110,6 +150,7 @@ export function lateCashAfterCancelNote(amounts: LateCashAfterCancelAmounts, mon
     newMoney: money(amounts.newMoneyCents),
     otherInvoice: amounts.otherInvoice,
     sharedInvoice: amounts.sharedInvoice,
+    noteRefund: noteRefund && { reason: noteRefund.reason, raisedNow: noteRefund.raisedCents > 0 ? money(noteRefund.raisedCents) : null },
     closedTask: closedTask && {
       several: closedTask.count > 1,
       taskAmount: money(closedTask.cents),

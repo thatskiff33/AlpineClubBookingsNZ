@@ -27,6 +27,7 @@
  * imports.
  */
 import { BookingEventType, type Prisma } from "@prisma/client";
+import type { LateCashNoteRefundReason } from "@/lib/late-cash-after-cancel-note";
 
 /** Snapshot discriminator marking a CANCELLED event as a #2262 manual reversal. */
 export const MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND =
@@ -337,6 +338,24 @@ export const IB_LATE_CASH_UNPROVED_EVENT_REASON =
 export const IB_LATE_CASH_CLOSED_TASK_EVENT_REASON =
   "Xero shows bank transfer money on this cancelled booking's invoice that rests on a refund task closed as Raised in error, and the payments on the invoice may have changed since. No new refund task was raised for it, because the money may already have been given back. Check the bank statement. This note cancels nothing.";
 
+/**
+ * ALP-1245 (`INV-PAY-191`): the same marker's third reason. Part of a later
+ * transfer was left off the refund list, because a refund only its Xero credit
+ * note records gave it back, or may have. The snapshot's `noteRefund` says which.
+ */
+export const IB_LATE_CASH_NOTE_REFUND_EVENT_REASON =
+  "Xero shows bank transfer money on this cancelled booking's invoice that the app left off the refund list, because a refund recorded only by its Xero credit note may already have given it back. Check the credit note in Xero and the bank statement. This note cancels nothing.";
+
+/** What a notice about such a refund keeps, in integer cents. */
+export type LateCashNoteRefundNotice = {
+  reason: LateCashNoteRefundReason;
+  /** The invoice's cash left off the refund list for this reason, and how much of it an earlier notice asked about. */
+  cents: number;
+  askedCents: number;
+  /** What the same delivery raised a refund task for. */
+  raisedCents: number;
+};
+
 /** What a notice about a task closed as "Raised in error" keeps, in integer cents (`late-cash-closed-tasks.ts`). */
 export type LateCashClosedTaskNotice = {
   /** The closed tasks the cash rests on, and what they were raised for in all. */
@@ -366,6 +385,8 @@ export interface IbLateCashUnprovedEventSnapshot {
   sharedInvoice?: boolean;
   /** The closed task this notice is about, and the cents the same delivery raised a new task for, and whether a payment an earlier notice listed is gone. Null or absent: ALP-1131's notice of cash nothing proves. */
   closedTask?: (LateCashClosedTaskNotice & { raisedCents: number; toldPaymentGone: boolean }) | null;
+  /** ALP-1245: the refund only a Xero note records that this notice is about. Null or absent: one of the two above. */
+  noteRefund?: LateCashNoteRefundNotice | null;
   /** As the floor alert's. */
   alertClaimedAt: string | null;
   alertSentAt: string | null;
@@ -423,7 +444,7 @@ const IB_SETTLEMENT_FIGURE_CHECK_MARKER = {
   tone: "warning",
 } as const;
 
-/** What the late-cash marker is under either of its reasons (ALP-1131, ALP-1136). */
+/** What the late-cash marker is under any of its reasons (ALP-1131, ALP-1136, ALP-1245). */
 const IB_LATE_CASH_MARKER = {
   kind: IB_LATE_CASH_UNPROVED_EVENT_KIND,
   adminTitle: "Bank-transfer money to check on a cancelled booking",
@@ -474,6 +495,7 @@ export const SETTLEMENT_MARKERS = [
   },
   { ...IB_LATE_CASH_MARKER, reason: IB_LATE_CASH_UNPROVED_EVENT_REASON },
   { ...IB_LATE_CASH_MARKER, reason: IB_LATE_CASH_CLOSED_TASK_EVENT_REASON },
+  { ...IB_LATE_CASH_MARKER, reason: IB_LATE_CASH_NOTE_REFUND_EVENT_REASON },
   {
     kind: GROUP_JOINER_PAYS_OWN_EVENT_KIND,
     reason: GROUP_JOINER_PAYS_OWN_EVENT_REASON,

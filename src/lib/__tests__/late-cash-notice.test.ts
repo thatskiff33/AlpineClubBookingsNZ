@@ -55,7 +55,7 @@ describe("the late-cash notice (ALP-1131)", () => {
     expect(mocks.send).toHaveBeenCalledExactlyOnceWith(
       {
         memberName: "Pat Tester", checkIn: CHECK_IN, checkOut: CHECK_OUT, bookingId: "booking-1",
-        invoiceCashCents: 40_000, receiptCents: 30_000, toldOfCents: 35_000, justRecordedCents: 2_000, newMoneyCents: 5_000, otherInvoice: true, sharedInvoice: true, closedTask: null,
+        invoiceCashCents: 40_000, receiptCents: 30_000, toldOfCents: 35_000, justRecordedCents: 2_000, newMoneyCents: 5_000, otherInvoice: true, sharedInvoice: true, closedTask: null, noteRefund: null,
         xeroInvoiceNumber: "INV-1", xeroInvoiceUrl: expect.stringContaining("invoice-1"),
       },
       CLUB_FORMAT_TEST,
@@ -76,6 +76,12 @@ describe("the late-cash notice (ALP-1131)", () => {
     snapshot = { ...snapshot, toldOfCents: 40_000, closedTask: { taskIds: ["task-1", "task-2"], taskCents: 18_000, restingCents: 15_000, raisedCents: 2_000, toldPaymentGone: true, listedIds: ["payment-a"] } };
     await expect(sendOwed()).resolves.toBe(1);
     expect(mocks.send.mock.calls[0][0]).toMatchObject({ newMoneyCents: 15_000, toldOfCents: 40_000, closedTask: { count: 2, cents: 18_000, raisedCents: 2_000, toldPaymentGone: true } });
+  });
+
+  it("MUTATION: one beside a refund only its Xero note records asks for what was left off, less what was asked before (ALP-1245)", async () => {
+    snapshot = { ...snapshot, noteRefund: { reason: "above-cash", cents: 10_000, askedCents: 5_000, raisedCents: 3_000 } };
+    await expect(sendOwed()).resolves.toBe(1);
+    expect(mocks.send.mock.calls[0][0]).toMatchObject({ newMoneyCents: 5_000, noteRefund: { reason: "above-cash", raisedCents: 3_000 }, closedTask: null });
   });
 
   it("MUTATION: two senders of one notice: only the one whose claim lands sends", async () => {
