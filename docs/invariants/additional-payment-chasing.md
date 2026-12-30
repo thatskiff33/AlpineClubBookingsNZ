@@ -1556,8 +1556,8 @@ _Legacy: settles tasks raised before #4317._
   its supplementary invoice.
 - **It is a sweep.** `planCreditReleasePayments` re-derives from the ledger chain
   which captures collected credit-release money; its `CREDIT_RELEASE_PAYMENT`
-  link is the only marker of done. An attempt that may have reached Xero is
-  never repeated (`INV-INT-058`).
+  link marks a recorded payment. Timed-out or unfinished attempts are never
+  repeated (`INV-INT-058`).
 - **It fails closed.** An invoice not open, owing less than the card took, or an
   untraceable chain records nothing and alerts officers daily.
   Retries: hourly at most, five at most.
