@@ -1624,7 +1624,21 @@ so the confirmation is not refused. After a member merge the journal still
 names the merged-away member, so an application whose charge names another
 debtor or has a successor, and a give-back over another member's posted
 application, are skipped too (`merged member`); a restore asks the store's
-own link rule and skips where it would refuse. Nothing already written is back-posted.
+own link rule and skips where it would refuse. Nothing already written is
+back-posted here. The owner decided on 30 Dec 2026 that v0.16.0 is released
+first and the full ledger history follows in a later release
+([record](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8204358528)).
+The option chosen named credit as part of that history, as the body of #4517
+records, so the credit rows written before M5 are M9's to post. There is no
+separate credit catch-up command.
+
+A refund already owed and then given as credit has one app path, a cancelled
+imported booking's (`giveImportedRefundAsCredit`). It posts two batches in one
+transaction: R09 from the receivable (Dr receivable, Cr credit), and the exact
+reversal of the refund debt (Dr refund payable, Cr receivable). That pair is
+the accepted form of R09 from refund payable: it nets to Dr refund payable, Cr
+credit, so a $100.00 refund ends at receivable nil, refund payable nil and
+member credit $100.00 (`booking-import.realdb.test.ts`).
 
 ### M5c remaining credit writers
 
@@ -1677,6 +1691,22 @@ names the merged-away member or has a successor, restores of the merged-away
 member's applications, and moved lots the journal never saw stay skipped for
 M9 (`merged member`, `older unposted lot`).
 
+### M5 credit reports
+
+Two checks close M5 (#4517). `member-credit-writer-census.test.ts` lists every
+`memberCredit` write under `src/` as posting, with its door, or metadata-only,
+with its columns; an unlisted one fails.
+
+The conservation report is a section of `pnpm run booking-ledger:census`, in the
+same read-only snapshot as the list of unjournaled rows, rather than a command of
+its own (`credit-balance-census.ts`). For each member it takes the sum of their
+`MemberCredit` rows, less the rows the journal has never recorded (waiting for
+M9), and compares it with the journal's `MEMBER_CREDIT` balance; anything left is
+`MEMBER_BALANCE_UNEXPLAINED`. It also lists `ROW_CENTS_DIFFER` (a row and its
+events disagree), `JOURNAL_LOT_WITHOUT_ROW` and `LOT_ON_ANOTHER_MEMBER`. None
+holds the gate before M9. A spend row does not store which lot it drew on, so
+what `MemberCredit` has left on one lot cannot be compared: a stated limit.
+
 ## 11. Proposed children, in shipping order
 
 The owner approves this design before these issues are filed or built. Labels
@@ -1693,12 +1723,12 @@ than opening a competing implementation lane.
 | M3 — Post payable booking charges and edits once | R01–R04/R21 with existing line/source bridge, draft/quote boundary, bank-transfer-before-settle charges, fees and promotion evidence; organisation debtors for organisation-owned bookings; D4's member-merge transfer for the balances it posts; comparison report, no reader change. | M1, D4 (decided) | High: prices/lifecycle |
 | M4 — Post captures, refund obligations and exact cash answers | R05–R08/R12–R14/R24, provider-status reversals, durable attempts and application caps; preserve #4361 holds/answers/keys and markers; D4's member-merge transfer for the refunds owed (M4) it posts. Keep old decision projections. | M1, M3; reconcile current #4361 children; D4 (decided) | Critical: payout/double-pay |
 | M5a — Member-credit engine, inert | Pure R09–R11/R22 plans taking the caller's lot slices; the store's per-lot cap (C5) and member credit-ledger key assert; restores linked to their applications; verifier findings `credit_lot_overdrawn`, `restore_without_application` and `credit_batch_shape`. No door posts (`INV-MONEY-054`, `INV-MONEY-055`). | M1, M3, M4; #5527 | High: credit/money |
-| M5b — Post the app's credit writers | R09/R10 from `member-credit` give-backs, applications, elections and restores, slices from `CREDIT_LOT_USE_ORDER`; opening and age-up lots classified; a row the door cannot take whole stays unjournaled and the census names why. No back-post. | M5a; #3879/#4347 | High: credit/money |
+| M5b — Post the app's credit writers | R09/R10 from `member-credit` give-backs, applications, elections and restores, slices from `CREDIT_LOT_USE_ORDER`; opening and age-up lots classified; a row the door cannot take whole stays unjournaled and the census names why. No back-post: older credit is M9's (owner, 30 Dec 2026, [record](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8204358528)). | M5a; #3879/#4347 | High: credit/money |
 | M5c — Post approvals, outside spend, repairs and merge | R11 grants and debits (own money and officer deductions), overpayment slices, R22 outside spend, Xero-origin R10 repairs and D4's member-merge transfer of credit lots. | M5b | High: credit/money |
 | M6 — Post organiser receipts and child obligations | R15 with combined invoice/source coverage, one cash receipt and frozen child applications/refunds; prove group sums and avoid child double counting. | M3–M5 | High: group settlement |
 | M7 — Post subscriptions and joining/member fees | R18–R20 from immutable snapshots, family recipient/coverage, manual-paid/cancellation behaviour; local charge evidence works without Xero delivery. | M1; M4 for settlement adapters; D3 before tax activation | High: membership/money |
 | M8 — Record provider fees and clearing transfers | R16/R17, source-identity fee/payout evidence and reversal, settings/account coding; clearing report without bank-reconciliation UI. | M1, M4; #4908: the provider transports and owner-captured `recorded-sandbox` fixtures before provider activation (#4460's fakes alone do not meet it) | High: provider/accounting |
-| M9 — Prove and back-post the complete journal | R26 dry-run/apply tool, exact adopted provider coverage, missing-source report and structural/legacy parity census, owner-run command card and tested rollback reconstruction. No read switch. | M2–M8; D3; discharge original #3584 history blockers | High: historical money |
+| M9 — Prove and back-post the complete journal | R26 dry-run/apply tool, exact adopted provider coverage, missing-source report and structural/legacy parity census, owner-run command card and tested rollback reconstruction. Includes the credit rows written before M5, moved here from #4517 (owner, 30 Dec 2026, [record](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8204358528)). No read switch. | M2–M8; D3; discharge original #3584 history blockers | High: historical money |
 | M10 — Route every Xero member-money change through one door | Versioned inbox/object heads, ownership registry, echo/stale/void handling, outside-spend/reversal and tasks; cohort activation plus old-worker drain and journal-derived compatibility. Remove replaced recount mutations. | M4–M9, D2/D3, per-pair proofs run through the #4908 transports (the #4460 fakes behind the app's real clients) | Critical: inbound authority/concurrency |
 | M11 — Establish #3584 reader projections and parity | Shared pure statement/balance/store and golden corpus, extend existing parity census to journal accounts without moving a surface. | M9; existing whole-history `GATE_OPEN` | High: reader correctness |
 | M12 — Move #3584 surfaces in their approved order | Separate reader PRs: officer panel, member panel, history, confirmation, finance, modification email and data export. Preserve blueprint pins, instrument reads and approval rules; each surface reverts alone. | M11; each surface's parity/decision gates; M10 before exposing newly accepted inbound facts | High: member-visible money |

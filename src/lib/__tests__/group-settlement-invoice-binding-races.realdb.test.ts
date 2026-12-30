@@ -2326,6 +2326,12 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
             hoursLater(49);
             await cleanUp();
           };
+          /** ALP-1350: A's time is up and their review waits for an officer; nobody else is left. */
+          const failedWithAReviewOpen = async () => {
+            await paymentFailedLongAgo();
+            await prisma.booking.update({ where: { id: CHILD_B }, data: { status: "CANCELLED" } });
+            await prisma.booking.update({ where: { id: CHILD_A }, data: { adminReviewStatus: "PENDING" } });
+          };
           const hoursIn = (hours: number) => () => hoursLater(hours);
           /** Everything a run can act on: the joiners, and the settlement's payment and invoice. */
           const bedsAndBill = async () =>
@@ -2342,6 +2348,8 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
             ["a failed payment with joiners whose time is up", paymentFailedLongAgo, hoursIn(0), "work"],
             ["a failed payment whose joiners hold beds, the day after arrival", failedWithBedsHeld, () => at(DAY_AFTER), "work"],
             ["a failed payment whose released joiners' time is up, the day after arrival", paymentFailedLongAgo, () => at(DAY_AFTER), "work"],
+            ["a failed payment whose joiner's time is up while their review waits for an officer", failedWithAReviewOpen, hoursIn(0), "nothing"],
+            ["the same joiner the day after arrival, their review still not answered", failedWithAReviewOpen, () => at(DAY_AFTER), "work"],
             ["a failed bank transfer with nobody left and an old invoice to retire", oldInvoiceLeftBehind, hoursIn(0), "work"],
             ["an open payment with nobody left, before the deadline", openPaymentWithNobodyLeft, hoursIn(47), "nothing"],
             ["an open payment with nobody left, past the deadline", openPaymentWithNobodyLeft, hoursIn(49), "work"],

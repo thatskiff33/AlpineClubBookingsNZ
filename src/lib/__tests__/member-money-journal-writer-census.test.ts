@@ -81,7 +81,7 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     importOnly: true,
   },
   "scripts/booking-ledger-census.ts": {
-    reason: "the census command asks whether the club's journal is inactive (a pure decision on its format)",
+    reason: "the census command asks whether the club's journal is inactive, and prints the two member-credit reports (read-only)",
     importOnly: false,
   },
   // #4910: the nightly check runs the same census, so it asks the same question of the club's format.
@@ -205,7 +205,8 @@ const DOORS: Record<string, string> = {
   "src/lib/booking-ledger-pending-charge.ts": "R01 at a bank-transfer binding; R02/R04 for a charge still pending",
   // #4525 (M13): an export manifest, not a journal row, through the same door.
   "src/lib/xero-booking-invoices.ts": "M13: the primary invoice's export manifest, after its link, and its Stripe payment's capture receipt",
-  "src/lib/xero-supplementary-invoices.ts": "M13: the supplementary invoice's export manifest, after its operation completes, and its Stripe payment's capture receipt",
+  "src/lib/xero-supplementary-invoices.ts": "M13: the supplementary invoice's export manifest, after its operation completes",
+  "src/lib/xero-supplementary-invoice-after-send.ts": "M13: a sent supplementary invoice's Stripe payment, its capture receipt",
   "src/lib/xero-credit-notes.ts": "M13: a refund note's export manifest, after it is recorded",
   "src/lib/xero-modification-credit-notes.ts": "M13: an edit credit note's export manifest, after its operation completes or goes PARTIAL",
   "src/lib/xero-refund-note-settlement.ts": "M13: a refund note payment's export manifest, after it is sent",

@@ -48,13 +48,14 @@ import { prisma } from "@/lib/prisma";
 import { readStripeCaptureDocumentDate } from "@/lib/stripe-capture-date";
 import { createXeroPaymentForInvoice } from "@/lib/xero-invoice-payments";
 import { asRecord } from "@/lib/xero-json";
-import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { endedWithoutAnAnswer } from "@/lib/xero-operation-error-codes";
 import { readPrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-gap-anchors";
 import {
   openBalanceCents,
   readXeroInvoiceBalance,
   type XeroInvoiceBalanceReader,
 } from "@/lib/xero-invoice-balance";
+import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
 import { buildXeroIdempotencyKey } from "@/lib/xero-sync";
 
 /**
@@ -68,10 +69,11 @@ import { buildXeroIdempotencyKey } from "@/lib/xero-sync";
  * It is a SWEEP, not a queue row, on purpose. What is owed is a fact of the ledger
  * (a captured request in a chain that carries a credit-release request), so each
  * run re-derives it (`planCreditReleasePayments`) and the recorded payment's
- * `XeroObjectLink` is the only marker of "done". A payment that fails is simply
+ * `XeroObjectLink` marks a recorded payment. A payment that fails is simply
  * seen again, and the retry is bounded, because every failed attempt is an
- * operation row an officer can see. One Xero never answered is not repeated
- * (ALP-1198): it may be there, and Xero forgets the idempotency key in minutes.
+ * operation row an officer can see. One the app never heard the end of is never
+ * repeated (ALP-1198, ALP-1271): it may be there, and Xero forgets the
+ * idempotency key in minutes, so a repeat could be a second payment.
  *
  * It FAILS CLOSED, and says why in plain English: an invoice Xero no longer shows
  * as open, or one that owes less than the card took, means the member has paid the
@@ -114,12 +116,6 @@ const ALERT_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** Requests older than this are no longer live work for the sweep; an officer was told long before. */
 export const CREDIT_RELEASE_PAYMENT_LOOKBACK_MS = 90 * 24 * 60 * 60 * 1000;
 const CREDIT_RELEASE_PAYMENT_CANDIDATES = 500;
-/**
- * An attempt that never finished (the process died after Xero may have taken the payment) is
- * replayed under the same Xero key for this long, then held for an officer: past it, Xero's own
- * replay protection is not relied on.
- */
-export const CREDIT_RELEASE_PAYMENT_IN_DOUBT_MS = 12 * 60 * 60 * 1000;
 
 export function creditReleasePaymentIdempotencyKey(askRowId: string, invoiceId: string): string {
   return buildXeroIdempotencyKey("payment-transaction", askRowId, "credit-release-payment", invoiceId, "v1");
@@ -164,6 +160,24 @@ async function alertOnce(key: string, bookingId: string, headline: string, detai
   } catch (err) {
     logger.error({ err, key, bookingId }, "Failed to send a credit-release payment alert");
   }
+}
+
+/**
+ * ALP-1271 (`INV-INT-058`): the daily alert for a payment that may be in Xero without the app
+ * knowing. Resolve refuses unfinished attempts. Only a stale RUNNING row with a start time can
+ * be marked failed first.
+ */
+async function alertPaymentInDoubt(askRowId: string, bookingId: string, attempt: "stuck" | "failed"): Promise<void> {
+  const settle =
+    attempt === "stuck"
+      ? "Then find the payment operation in Xero Operations. If it is still Running and shows Mark failed, choose Mark failed and then Resolve (fixed in Xero). If it is queued or has no start time, ask your system administrator for help instead."
+      : "Then choose Resolve (fixed in Xero) on the failed payment operation in Xero Operations.";
+  await alertOnce(
+    `credit-release-payment-in-doubt:${askRowId}`,
+    bookingId,
+    "A card payment for credit used in Xero may or may not be recorded",
+    `The app never heard whether Xero recorded the member's card payment for credit that was used in Xero, so the payment may already be there. It will not be sent again. Please check the booking's invoice in Xero, and record the payment by hand if it is missing. ${settle}`,
+  );
 }
 
 /**
@@ -249,8 +263,7 @@ export async function recordCreditReleasePayments(
     .filter((candidate) => candidate.transactions.some((row) => !done.has(row.id)))
     .map((candidate) => candidate.id);
 
-  // #4380: a payment whose every undone item stood down for a late capture's
-  // treasurer used no Xero call, so it does not use up the run's limit.
+  // A payment whose items all stood down or were resolved used no Xero call or run slot.
   const limit = options.limit ?? 25;
   let used = 0;
   for (const paymentId of pending) {
@@ -332,7 +345,6 @@ async function sweepPayment({
       result[stoodDown] += 1;
       continue;
     }
-    usedSlot = true;
     // #4494: this capture's whole credit-release share, read off THIS run's plan
     // by the one fold `readCreditReleaseCaptureShare` uses (`creditReleaseShareFromPlan`).
     const capture = {
@@ -340,6 +352,11 @@ async function sweepPayment({
       amountCents: payment.transactions.find((row) => row.id === item.capturedByRowId)?.amountCents ?? 0,
     };
     const outcome = await recordOne({ item, capture, payment, deps, now });
+    if (outcome === "resolved") {
+      result.held += 1;
+      continue;
+    }
+    usedSlot = true;
     result[outcome] += 1;
     // #4380: a refund of it already taken gets its note now (never throws). The
     // late-capture record is read again: the webhook may have written it meanwhile.
@@ -451,65 +468,48 @@ async function recordOne({
   payment: { bookingId: string; xeroInvoiceId: string | null };
   deps: CreditReleasePaymentDeps;
   now: Date;
-}): Promise<"recorded" | "held" | "failed" | "waiting"> {
+}): Promise<"recorded" | "held" | "failed" | "waiting" | "resolved"> {
   const invoiceId = payment.xeroInvoiceId;
   // No invoice to record against yet: the booking's own invoice is raised first, then this runs.
   if (!invoiceId) return "waiting";
 
-  const attempts = await prisma.xeroSyncOperation.findMany({
+  const history = await prisma.xeroSyncOperation.findMany({
     where: {
       entityType: "PAYMENT",
       operationType: "CREATE",
       localModel: CREDIT_RELEASE_PAYMENT_LOCAL_MODEL,
       localId: item.askRowId,
-      status: "FAILED",
+      status: { in: ["FAILED", "PENDING", "RUNNING"] },
     },
-    orderBy: { createdAt: "desc" },
-    select: { createdAt: true, lastErrorCode: true, manuallyResolvedAt: true },
+    orderBy: { createdAt: "asc" },
+    select: { status: true, startedAt: true, createdAt: true, lastErrorCode: true, manuallyResolvedAt: true },
   });
-  // ALP-1198 (`INV-INT-058`): Xero never answered an attempt, so the payment may be there. It is
-  // not sent again, and the lower balance it may have left is not read as "paid twice". An officer
-  // records what is missing and resolves the attempt; this payment is then done, with no alert.
-  const unanswered = attempts.filter((attempt) => attempt.lastErrorCode === XERO_WRITE_UNANSWERED_ERROR_CODE);
+  const attempts = history.filter((attempt) => attempt.status === "FAILED");
+  // ALP-1198, ALP-1271 (`INV-INT-058`): Xero never answered an attempt, or its worker died and an
+  // officer marked it failed, so the payment may be there. It is not sent again, and the lower
+  // balance it may have left is not read as "paid twice". An officer records what is missing and
+  // resolves the attempt; this payment is then done, with no alert.
+  const unanswered = attempts.filter((attempt) => endedWithoutAnAnswer(attempt.lastErrorCode));
   if (unanswered.length > 0) {
-    if (unanswered.some((attempt) => attempt.manuallyResolvedAt === null)) {
-      await alertOnce(
-        `credit-release-payment-in-doubt:${item.askRowId}`,
-        payment.bookingId,
-        "A card payment for credit used in Xero may or may not be recorded",
-        "Xero did not answer when the member's card payment for credit that was used in Xero was sent, so the payment may already be there. It will not be sent again. Please check the booking's invoice in Xero, record the payment by hand if it is missing, then resolve the failed payment operation in Xero Operations.",
-      );
-    }
+    if (unanswered.every((attempt) => attempt.manuallyResolvedAt !== null)) return "resolved";
+    await alertPaymentInDoubt(item.askRowId, payment.bookingId, "failed");
+    return "held";
+  }
+
+  // ALP-1271 (`INV-INT-058`): an attempt that has not finished may have reached Xero, so nothing is
+  // sent beside it and the balance, which may already be net of it, is not read as "paid twice".
+  // Wait for a young RUNNING attempt; past the threshold tell an officer. A row with no start
+  // time ages from its creation, so it is never waited for unseen.
+  const unfinished = history.find((attempt) => attempt.status !== "FAILED");
+  if (unfinished) {
+    const claimed = { status: unfinished.status, startedAt: unfinished.startedAt ?? unfinished.createdAt };
+    if (unfinished.status === "RUNNING" && !isStaleRunningXeroOperation(claimed, now)) return "waiting";
+    await alertPaymentInDoubt(item.askRowId, payment.bookingId, "stuck");
     return "held";
   }
   if (attempts.length >= CREDIT_RELEASE_PAYMENT_MAX_ATTEMPTS) return "failed";
-  const last = attempts[0];
+  const last = attempts.at(-1);
   if (last && now.getTime() - last.createdAt.getTime() < CREDIT_RELEASE_PAYMENT_RETRY_AFTER_MS) return "waiting";
-
-  // An attempt that may have reached Xero: the balance below may already be net of it, so it must
-  // not be read as "paid twice". Replayed under the same key (Xero returns the original payment),
-  // or held for an officer once too old to trust that.
-  const inDoubt = await prisma.xeroSyncOperation.findFirst({
-    where: {
-      entityType: "PAYMENT",
-      operationType: "CREATE",
-      localModel: CREDIT_RELEASE_PAYMENT_LOCAL_MODEL,
-      localId: item.askRowId,
-      status: { in: ["PENDING", "RUNNING"] },
-    },
-    orderBy: { createdAt: "asc" },
-    select: { createdAt: true },
-  });
-  const replayInDoubt = inDoubt !== null && now.getTime() - inDoubt.createdAt.getTime() < CREDIT_RELEASE_PAYMENT_IN_DOUBT_MS;
-  if (inDoubt && !replayInDoubt) {
-    await alertOnce(
-      `credit-release-payment-in-doubt:${item.askRowId}`,
-      payment.bookingId,
-      "A card payment for credit used in Xero may or may not be recorded",
-      "An attempt to record the member's card payment for credit that was used in Xero did not finish, and is too old to retry safely. Please check the booking's invoice in Xero: record the payment by hand if it is missing.",
-    );
-    return "held";
-  }
 
   // #4494: a gap invoice queued before the fix may pay itself from this capture.
   // What it and the primary recorded, beside the sweep's share, must fit inside
@@ -539,16 +539,14 @@ async function recordOne({
     return "held";
   }
 
-  let dueCents: number | null = null;
-  if (!replayInDoubt) {
-    try {
-      dueCents = openBalanceCents(await deps.readInvoiceBalance(invoiceId));
-    } catch (err) {
-      logger.warn({ err, askRowId: item.askRowId }, "Could not read the booking's Xero invoice to record a credit-release payment; will retry");
-      return "waiting";
-    }
+  let dueCents: number | null;
+  try {
+    dueCents = openBalanceCents(await deps.readInvoiceBalance(invoiceId));
+  } catch (err) {
+    logger.warn({ err, askRowId: item.askRowId }, "Could not read the booking's Xero invoice to record a credit-release payment; will retry");
+    return "waiting";
   }
-  if (!replayInDoubt && (dueCents === null || dueCents < item.ownCents)) {
+  if (dueCents === null || dueCents < item.ownCents) {
     await alertOnce(
       `credit-release-payment-overpaid:${item.askRowId}`,
       payment.bookingId,

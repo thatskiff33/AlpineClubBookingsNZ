@@ -1318,12 +1318,12 @@ credit from the merged-away member to the survivor in untagged legs
 (`planCreditMergeTransfer`), changing no lot's total. Before its first write, and only while the caller's
 transaction holds each credited member's `lockMemberCreditLedger` (derived only
 in `member-credit-ledger-lock.ts`), the store refuses either cap as
-`C5_credit_lot_cap`. It also refuses a grant or restore onto a lot with a
+`C5_credit_lot_cap`. It refuses a grant or restore onto a lot with a
 posted line, and lots that disagree with a batch's applications: the
 receivable leg names the lot that paid it, and a give-back returns credit only
 there. The verifier reports `credit_lot_overdrawn` and `credit_batch_shape`,
 decided by `credit-caps.ts`. `credit-plan.ts` takes the caller's slices and
-never orders lots; `CREDIT_LOT_USE_ORDER` is the only lot order, walked over
+never orders lots; `CREDIT_LOT_USE_ORDER` is the only lot order, over
 grant lots only. A positive `BOOKING_APPLIED` give-back is not a lot. An
 approved R11 grant debits `GOODWILL`, own money as `BANK` or
 `STRIPE_CLEARING`, or a converted Xero document as
@@ -1332,11 +1332,12 @@ credits `creditDeductionCounterpart` of each lot's grant debit, never a bank. A 
 only for `age-up`. An R09 credit debits the receivable or the refund debt,
 never both, once. A row the door cannot take whole posts no event, so
 `credit:<id>` or `credit-restore:<id>` stays unused for back-post, and its
-credit write still commits (`CREDIT_SKIP_REASONS`).
+credit write commits (`CREDIT_SKIP_REASONS`).
 Pins:
 `member-money-credit-plan.test.ts`, `member-money-credit-caps.test.ts`,
 `member-money-credit-doors.test.ts`, `member-money-credit.realdb.test.ts`,
-`member-money-credit-writers.realdb.test.ts`, `member-money-store.test.ts`.
+`member-money-credit-writers.realdb.test.ts`, `member-money-store.test.ts`,
+`member-credit-writer-census.test.ts`.
 
 ## INV-MONEY-055
 

@@ -15,6 +15,7 @@ import {
   type WaitlistLapseKey,
   type WaitlistQueueEntry,
 } from "@/lib/waitlist-queue";
+import { waitlistDayPassOpportunities } from "@/lib/waitlist-day-pass";
 
 // #5402: one queue order for the offer pass and every position shown. The
 // position reader runs here against an in-memory booking table whose
@@ -873,6 +874,29 @@ describe("the walk after a lapsed offer (#5410, INV-CAP-042)", () => {
       const rows = four();
       const gone = keyOf(row({ id: "gone", minute: 2 }));
       expect(walk(rows, null, lapseOf(gone, [gone, keyOf(rows[2]!)]))).toEqual(["c4", "c1", "c2", "c3"]);
+    });
+  });
+
+  describe("the daily pass, which re-offers no one place (INV-CAP-045)", () => {
+    it("keeps the plain order and puts the run's lapses last", () => {
+      const rows = four();
+      expect(walk(rows, null, { run: [keyOf(rows[1]!)] })).toEqual(["c1", "c3", "c4", "c2"]);
+      expect(walk(rows, null, { run: [] })).toEqual(walk(rows, null));
+    });
+
+    it("considers its own lodge's places, and a visitor's own lodge just before theirs here", () => {
+      const rows = [
+        row({ id: "b1", minute: 1, lodgeId: "lodge-b" }),
+        row({ id: "x", minute: 2, lodgeId: "lodge-b", alternates: ["lodge-a"] }),
+        row({ id: "a1", minute: 3 }),
+      ];
+      const places = (mode: WaitlistCrossLodgeOrder, run: WaitlistLapseKey[] = []) =>
+        waitlistDayPassOpportunities(orderWaitlistOffers(split(rows), mode, { run }), "lodge-a").map(
+          (o) => `${o.candidate.id}@${o.offerLodgeId}`,
+        );
+      expect(places("OWN_LODGE_FIRST")).toEqual(["a1@lodge-a", "x@lodge-b", "x@lodge-a"]);
+      expect(places("MERGED")).toEqual(["x@lodge-b", "x@lodge-a", "a1@lodge-a"]);
+      expect(places("MERGED", [keyOf(rows[1]!)])).toEqual(["a1@lodge-a", "x@lodge-b", "x@lodge-a"]);
     });
   });
 

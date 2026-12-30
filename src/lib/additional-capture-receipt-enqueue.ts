@@ -18,7 +18,9 @@
  * invoice for the change or naming the capture, or the gap invoice's payment
  * that took it, and the receipt stands down for each. Otherwise a row for
  * this capture in any status but CANCELLED is found and returned, never a
- * second queued beside it.
+ * second queued beside it - save (ALP-1328) one that finished for a
+ * supplementary invoice with no payment linked, where the recorder, read again,
+ * now says a receipt is owed: it sent nothing, and never runs again.
  *
  * Not for a booking paid by internet banking (that settlement is the
  * treasurer's, never a Stripe receipt), nor for a cancelled booking - save
@@ -38,10 +40,10 @@ import { CAPTURED_TRANSACTION_STATUS_LIST, isCapturedTransactionStatus } from "@
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { startXeroSyncOperation } from "@/lib/xero-sync";
 import { lockSupplementaryInvoiceAnchor } from "@/lib/xero-supplementary-invoice-enqueue";
-import { RECORDED_BY_ANOTHER_WRITER_PREFIX, XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE } from "@/lib/additional-capture-receipt-payload";
+import { RECORDED_BY_ANOTHER_WRITER_PREFIX, receiptLeftToSupplementaryInvoice, XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE } from "@/lib/additional-capture-receipt-payload";
 import { additionalCaptureReceiptKey } from "@/lib/additional-capture-xero-receipt";
 import { readCaptureRecorder } from "@/lib/additional-capture-recorder";
-import { captureChangeId } from "@/lib/additional-capture-receipt-link";
+import { ADDITIONAL_CAPTURE_PAYMENT_ROLE, captureChangeId } from "@/lib/additional-capture-receipt-link";
 import { keptCaptureAnchorId, lateCaptureReceiptOwed } from "@/lib/kept-late-capture-change-receipt";
 import type { PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
 
@@ -152,6 +154,15 @@ async function refusalUnderAnchor(
   return null;
 }
 
+/** ALP-1328: whether no receipt of the capture has a payment linked in Xero. */
+async function noReceiptPaymentLinked(tx: Prisma.TransactionClient, transactionId: string): Promise<boolean> {
+  const linked = await tx.xeroObjectLink.findFirst({
+    where: { localModel: "PaymentTransaction", localId: transactionId, role: ADDITIONAL_CAPTURE_PAYMENT_ROLE, active: true },
+    select: { id: true },
+  });
+  return linked === null;
+}
+
 export async function enqueueAdditionalCaptureReceiptOperation(
   paymentIntentId: string,
   options?: {
@@ -193,14 +204,16 @@ export async function enqueueAdditionalCaptureReceiptOperation(
 
   const decide = async (tx: Prisma.TransactionClient): Promise<AdditionalCaptureReceiptEnqueueResult> => {
     await lockSupplementaryInvoiceAnchor(tx, keptCaptureAnchorId(transaction, payment.bookingId));
-    const existing = await tx.xeroSyncOperation.findFirst({
+    const rows = await tx.xeroSyncOperation.findMany({
       where: { correlationKey: key, status: { not: "CANCELLED" } },
       orderBy: { createdAt: "desc" },
-      select: { id: true },
+      select: { id: true, status: true, responsePayload: true },
     });
-    if (existing) return { outcome: "already-queued" as const, queueOperationId: existing.id };
+    const existing = rows.find((row) => !receiptLeftToSupplementaryInvoice(row)) ?? rows[0];
+    const found = existing && { outcome: "already-queued" as const, queueOperationId: existing.id };
+    if (found && !(receiptLeftToSupplementaryInvoice(existing) && (await noReceiptPaymentLinked(tx, transaction.id)))) return found;
     const refused = await refusalUnderAnchor(tx, transaction, paymentIntentId, options ?? {});
-    if (refused) return { outcome: "not-eligible", reason: refused };
+    if (refused) return found ?? { outcome: "not-eligible", reason: refused };
     const operation = await startXeroSyncOperation({
       ...ADDITIONAL_CAPTURE_RECEIPT_OPERATION,
       localId: transaction.id,

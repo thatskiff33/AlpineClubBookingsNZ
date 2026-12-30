@@ -181,6 +181,8 @@ files=(
   src/lib/__tests__/request-booking-edit-keeps-beds.realdb.test.ts
   # ALP-1276: an edit that needs an officer keeps the booking parked with its beds, no new payment starts meanwhile, and a card payment already taken is recorded; raced both ways.
   src/lib/__tests__/parked-review-edit.realdb.test.ts
+  # ALP-1350: the unpaid-group clean-up leaves a joiner whose review waits for an officer until their check-in day is over; raced against a review opening.
+  src/lib/__tests__/group-clean-up-open-review.realdb.test.ts
   # ALP-1281: a review approval's payment link is the booking's one live link, and its token is stored nowhere.
   src/lib/__tests__/review-approved-payment-link.realdb.test.ts
   # ALP-1265: a notice opened or acknowledged twice at once, and each against the other, one held just before its write.

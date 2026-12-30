@@ -42,7 +42,8 @@
  * (fresh `updatedAt` from the reap itself, same deadline function), its
  * organiser-settled PAYMENT_PENDING children are cancelled, each exactly
  * once, with a joiner notification, once they too have had a full window
- * (ALP-1144). A settlement retry flips the status back
+ * (ALP-1144), and never while their own review waits for an officer and their
+ * check-in day is not over (ALP-1350). A settlement retry flips the status back
  * to PENDING and resets `updatedAt`, so a retry between reap and expiry
  * always keeps the children alive; both are re-checked on the fresh row
  * inside the advisory lock so a retry racing the cron wins. No capacity or
@@ -101,6 +102,7 @@ import {
   alertGroupSettlementStartedStayOnce,
 } from "@/lib/group-settlement-invoice-alerts";
 import { bookingCheckInDayHasPassed, bookingStayHasStarted } from "@/lib/booking-edit-policy";
+import { reviewAwaitsOfficer } from "@/lib/booking-request-queue-where";
 import { clubTodayForStartedStay } from "@/lib/club-today-for-started-stay";
 import {
   claimedMomentsAgo,
@@ -109,6 +111,7 @@ import {
   groupPlaceUnchangedWhere,
   groupSettlementReapDeadline,
   groupSettlementReleaseDeadline,
+  JOINER_TIME_SELECT,
   joinerHasHadTheirTime,
   latestClaim,
   liveGroupWhere,
@@ -849,6 +852,9 @@ async function releaseSettlementChildren(
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
+/** ALP-1350: a joiner the expiry cancelled, and whether their review was still waiting for an officer. */
+type ExpiredChild = ReleasedChild & { reviewUnanswered: boolean };
+
 /**
  * Cancel the settlement's reverted PAYMENT_PENDING children under the same
  * advisory lock the settle path takes. Returns null when the settlement was
@@ -863,7 +869,7 @@ async function cancelReapedChildren(
     now,
     clubToday,
   }: { organiserBookingId: string; checkIn: Date; now: Date; clubToday: Date }
-): Promise<ReleasedChild[] | typeof KEPT_AFTER_CHECK_IN | null> {
+): Promise<ExpiredChild[] | typeof KEPT_AFTER_CHECK_IN | null> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
 
@@ -893,17 +899,18 @@ async function cancelReapedChildren(
         deletedAt: null,
         status: BookingStatus.PAYMENT_PENDING,
       },
-      select: { ...RELEASED_CHILD_SELECT, createdAt: true, ...GROUP_PLACE_SELECT },
+      select: { ...RELEASED_CHILD_SELECT, ...JOINER_TIME_SELECT },
     });
-    const children = pending.filter((child) => joinerHasHadTheirTime(child, current, { checkIn, now }));
+    const children = pending.filter((child) => joinerHasHadTheirTime(child, current, { checkIn, now, clubToday }));
     if (refunded && children.length > 0 && bookingCheckInDayHasPassed(checkIn, clubToday)) {
       return KEPT_AFTER_CHECK_IN;
     }
 
     const claimedChildren: typeof children = [];
     for (const child of children) {
-      // Guarded on the status (#1881) and the time judged above (ALP-1190), so a
-      // settle retry or an officer's hold saved since that read keeps the child.
+      // Guarded on the status (#1881) and the time and review judged above (ALP-1190,
+      // ALP-1350), so a settle retry, an officer's hold or a review opened since that
+      // read keeps the child.
       const cancelled = await tx.booking.updateMany({
         where: { id: child.id, status: BookingStatus.PAYMENT_PENDING, ...groupPlaceUnchangedWhere(child) },
         data: {
@@ -918,7 +925,10 @@ async function cancelReapedChildren(
       if (cancelled.count > 0) claimedChildren.push(child);
     }
 
-    return claimedChildren.map(toReleasedChild);
+    return claimedChildren.map((child) => ({
+      ...toReleasedChild(child),
+      reviewUnanswered: reviewAwaitsOfficer(child),
+    }));
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
@@ -934,7 +944,7 @@ async function finishExpiry({
       organiserMember: { id: string; email: string; firstName: string; lastName: string };
     };
   };
-  cancelled: ReleasedChild[];
+  cancelled: ExpiredChild[];
 }) {
   const organiser = settlement.groupBooking.organiserMember;
   const organiserName = `${organiser.firstName} ${organiser.lastName}`.trim();
@@ -943,8 +953,9 @@ async function finishExpiry({
     await recordBookingEvent({
       bookingId: child.id,
       type: BookingEventType.CANCELLED,
-      reason:
-        "No completed payment from the group organiser is recorded for this place; this pending place has been cancelled.",
+      reason: child.reviewUnanswered
+        ? "No officer answered this booking's review before the stay began, and no completed payment from the group organiser is recorded for this place; this pending place has been cancelled."
+        : "No completed payment from the group organiser is recorded for this place; this pending place has been cancelled.",
     });
 
     try {

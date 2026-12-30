@@ -1892,7 +1892,7 @@ refunded total it corrects).
 
 ## INV-PAY-139
 
-**Related: `INV-PAY-136`, `INV-PAY-104`**.
+**Related: `INV-PAY-136`, `INV-PAY-104`, `INV-PAY-191`**.
 
 - **A change's otherwise unrecorded card capture gets one recorder, on its
   billing invoice** (#3953).
@@ -1909,8 +1909,9 @@ refunded total it corrects).
   internet-banking or cancelled booking, save a kept capture (`INV-PAY-144`).
 - **Where.** Each dollar once (#4434): unpaid invoices naming it, oldest
   first, then the change's gap, its own unpaid invoice, the primary less
-  unallocated credit, each to its room; the rest to an officer, never
-  overpaying. A paying namer's billed cents count as recorded.
+  unallocated credit, then the gap of another change (`INV-PAY-191`), each to
+  its room; the rest to an officer, never overpaying. A paying namer's billed
+  cents count as recorded.
 - **Never twice.** One receipt plans per booking at once, never during a
   live create, storing its ordered invoices, pending too, under the
   change's lock before Xero. A leg adopts only a payment with its
@@ -1918,13 +1919,45 @@ refunded total it corrects).
   else sends on its key; a retry sends unlinked legs.
 - **Refused, never guessed.** Xero unreadable, nothing due, uncertain
   recorder, changed figures: FAILED `ADDITIONAL_CAPTURE_RECEIPT_REFUSED`,
-  an officer told. A gap change's capture leaving some over is refused
-  whole while the app may bill the gap, unless its invoice failed behind
-  another's.
+  an officer told. What waits whole for the gap's invoice: `INV-PAY-191`.
 - **Refunds and repair.** A Stripe refund names leg 0's invoice. Repair
   queues missing receipts and flags unlinked legs; a missing or revived
   invoice a receipt records goes unpaid.
 - Pinned by `additional-capture-*`, `xero-booking-repair`.
+
+## INV-PAY-191
+
+**Related: `INV-PAY-139`** (the order), **`INV-PAY-136`** (the gap),
+**`INV-PAY-140`** (invoices follow the money), **`INV-PAY-098`** (carried
+balance).
+
+- **The gap's money reaches the gap's invoice, whichever request collected it**
+  (ALP-1328; `gapShareOfCapture`, asked by `readCaptureRecorder`).
+- **Share.** On a live booking the gap may take all of a capture for its own
+  changes. After the primary it may take, of another change's, at most
+  `carriedAskCents`; of an unnamed one, all. Never over its room.
+- **Never another's money.** What other changes' invoices bill (naming the
+  capture, or unpaid and linked to no payment that pays them) and the
+  credit-release sweep's part come out of the share. One still to follow the
+  money (`INV-PAY-140`) is waited for or moved first. One unlinked leaves an
+  unnamed payment none; one unreadable leaves none. An officer is told.
+- **Cancelled:** nothing of another change's.
+- **Beside a paying invoice** billing less than a capture carrying gap money, a
+  receipt records the rest. Its plan names that invoice
+  (`payingOperationIds`), whose Retry still pays it. A row finished as
+  `recorded-by-supplementary-invoice`, no payment linked, is no receipt
+  to the enqueue or repair.
+- **Held whole** (a gap change's, or one carrying) where gap money would be
+  left over while the app may still bill the gap or send its missing invoice,
+  whichever comes first. One voided or answered by hand holds nothing: a Retry
+  records what fits, or is refused, as where it comes first, unlinked.
+- **Back to PENDING**, under the gap changes' keys: when the app queues that
+  invoice, or a send or Retry puts it in Xero. Never with a stored plan or
+  officer's mark, nor for an invoice an officer answered.
+- **Limits.** A crash between send and return leaves the alerted refusal for
+  Retry; between release and receipt, a repair finding. A part-finished
+  receipt is not reopened.
+- Pinned by `additional-capture-*` and `primary-invoice-edit-race.realdb`.
 
 ## INV-PAY-183
 
@@ -2203,32 +2236,32 @@ and **`INV-PAY-147`** (slice evidence).
 
 ## INV-PAY-033
 
-- The reverted children have a terminal path too (#1094): joiners cannot pay
-  an organiser-settled booking themselves, so if the FAILED settlement sits
-  unretried through a second full reap window the same cron cancels the
-  PAYMENT_PENDING children, exactly once, with a joiner notification. A
-  settlement retry (which flips the row back to PENDING and resets its clock)
-  always keeps the children alive — both are re-checked on the fresh row
-  under the shared lock.
+- The reverted children have a terminal path (#1094): a joiner cannot pay an
+  organiser-settled booking, so if the FAILED settlement sits unretried through a
+  second full window the cron cancels the PAYMENT_PENDING children, once, and tells
+  them. A settlement retry (PENDING again, clock reset) keeps them: both are
+  re-checked under the lock.
 - **Each joiner has a full window of their own first** (ALP-1144): the row keeps its
-  old clock while people go on joining, so a new joiner would otherwise be cancelled
-  at the next run. It runs from when they joined, were last given back or were
-  released from review by an officer's approval, or, while they wait for payment,
-  from an approval or an officer's capacity hold; the clean-up clears a hold with
-  the place it cancels, but one saved between its read and that write
-  keeps the place (ALP-1190; `group-clean-up-capacity-hold-race.realdb.test.ts`).
+  old clock, so a new joiner would be cancelled at the next run. It runs from when
+  they joined, were last given back or were
+  released from review by an approval, or, while they wait for payment, from an
+  approval, an edit that closes their open review, or an officer's capacity hold.
   Releasing a hold starts no window.
+- **Nor while their own review waits for an officer** (ALP-1350), until their own
+  check-in day is over or, in a REFUNDED group, the group's if sooner
+  (`group-clean-up-open-review.realdb.test.ts`). Their bed still goes back.
+- A hold or a review saved between the clean-up's read and its write keeps the place
+  (ALP-1190; `group-clean-up-capacity-hold-race.realdb.test.ts`).
 - **A save that does not move them on restarts no wait** (ALP-1164), a dearer edit
-  included: the organiser pays. The exception is an edit that first charges for a
-  free place, held or waited for. Behind an expired settlement a held bed then has
-  only a new claim's two hours.
+  included: the organiser pays. An edit that first charges for a free place does;
+  behind an expired settlement a held bed then has only a new claim's two hours.
 - A REFUNDED settlement's joiners expire the same way (ALP-1126), but only those
-  who joined before its clock last started: the row stays REFUNDED for good. Not
+  who joined before its clock last started: the row stays REFUNDED. Not
   once check-in day has passed ([INV-PAY-016]).
 - A retry that starts no payment and gives its joiners back restarts the clock.
 - `Booking.groupPlaceSince` holds that time, and a claim's ([INV-PAY-032]). Only a
-  database trigger writes it. A joiner not saved since it was added has none, and
-  their booking's last change stands in.
+  database trigger writes it. A joiner not saved since it was added has none: their
+  booking's last change stands in.
 
 ## INV-PAY-034
 
@@ -4908,8 +4941,8 @@ settlement body), **`INV-PAY-040`** (the manual capacity refusal),
   only; a lost claim writes nothing. Then the refund is allocated against the
   payment, the credit written by `createCancellationCredit` (its ledger line and
   `CREDITED` event), the task's `settledAsCreditId` set, and the journal's
-  refund debt withdrawn exactly: no bank refund is owed, and the credit waits
-  for ledger M5 as every cancelled bank-transfer booking's does.
+  refund debt withdrawn exactly: no bank refund is owed, and the credit's
+  own R09 posts with it, or waits for M9 where that door skips it.
 - **The Xero account-credit note** every account credit carries is queued in
   the same transaction when the Xero module is on, and not otherwise. After
   commit the member is emailed (`imported-refund-credited`).

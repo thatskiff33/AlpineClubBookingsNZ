@@ -76,13 +76,14 @@ const link = (invoiceId: string, leg: number) => ({ metadata: { invoiceId, leg }
 
 type Finding = { code: string; severity: string; summary: string; safeToAutoApply: boolean };
 
-function changeCaptureFindings(operations: XeroOperationRecord[], links: { metadata: unknown }[]): Finding[] {
+function changeCaptureFindings(operations: XeroOperationRecord[], links: { metadata: unknown }[], partlyRecordedCents = 0): Finding[] {
   const findings: Finding[] = [];
   const evidence: AdditionalCaptureReceiptEvidence = {
     operationsByTransactionId: new Map([[CAPTURE_ID, operations]]),
     recordedTransactionIds: new Set(links.length > 0 ? [CAPTURE_ID] : []),
     linksByTransactionId: new Map([[CAPTURE_ID, links]]),
     recordedElsewhereIntentIds: new Set(),
+    partlyRecordedCentsByIntentId: new Map(partlyRecordedCents > 0 ? [["pi_change", partlyRecordedCents]] : []),
     primaryCoverageKnown: true,
     receiptModificationIds: new Set(),
   } as unknown as AdditionalCaptureReceiptEvidence;
@@ -162,5 +163,20 @@ describe.each([
 
   it("MUTATION: a finished row with no leg linked keeps its existing reading and raises no split finding", () => {
     expect(run([receiptRow("SUCCEEDED")], []).some((finding) => finding.summary.startsWith("receipt planned"))).toBe(false);
+  });
+});
+
+describe("repair: a change capture other writers record part of, with no receipt (ALP-1328, INV-PAY-191)", () => {
+  it("MUTATION: says how much is accounted for and warns against recording the whole, and queues the receipt for the rest", () => {
+    expect(changeCaptureFindings([], [], 2_000)).toEqual([
+      expect.objectContaining({
+        code: "ADDITIONAL_CAPTURE_NOT_RECORDED_IN_XERO",
+        summary: expect.stringContaining("only partly recorded in Xero"),
+        details: expect.objectContaining({ capturedCents: 9_000, alreadyRecordedCents: 2_000 }),
+      }),
+    ]);
+    const [whole] = changeCaptureFindings([], []);
+    expect(whole?.summary).toContain("no Xero invoice records that payment");
+    expect(whole).not.toMatchObject({ details: { alreadyRecordedCents: expect.anything() } });
   });
 });

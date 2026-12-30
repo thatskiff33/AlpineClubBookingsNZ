@@ -17,7 +17,9 @@
  *    `INV-ADDPAY-046`), and names the captures that cash came from on its own
  *    queued payload (`coveredPaymentIntentIds`, {@link attributeGapCash}).
  *  - A CHANGE'S OWN SUPPLEMENTARY INVOICE - one on the change, or one naming
- *    the capture's intent - is that capture's document.
+ *    the capture's intent - is that capture's document. ALP-1328
+ *    (`INV-PAY-191`): where it bills less than a capture that also carried the
+ *    gap changes' unpaid money, a receipt records the rest.
  *  - #4324 (`INV-PAY-144`): A KEPT LATE CAPTURE'S OWN INVOICE
  *    (`KEPT_LATE_CAPTURE_INVOICE`, in any status but CANCELLED) records the
  *    capture it was queued for, where the treasurer's keep found nothing
@@ -39,10 +41,11 @@ import { prisma } from "@/lib/prisma";
 import { asRecord, responseNamesXeroInvoice } from "@/lib/xero-json";
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { isRerunnableOperation } from "@/lib/xero-active-operation-statuses";
+import { gapShareLessCreditRelease, leavesCarriedMoney, payingInvoiceCount, readGapForCapture, readGapShareCapture, type DisputedMoney, type GapShare, type GapShareCapture, type RecorderInput } from "@/lib/additional-capture-gap-share";
 import type { PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
-import { supplementaryInvoiceBilledCents, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import {
   GAP_COVERED_CENTS_KEY,
   GAP_COVERED_INTENTS_KEY,
@@ -50,9 +53,8 @@ import {
   isPrimaryInvoiceGapPayload,
 } from "@/lib/additional-capture-receipt-payload";
 import {
-  isPrimaryInvoiceGapChange,
-  readPrimaryInvoiceFeeAtLink,
-  readPrimaryInvoiceGapBilling,
+  type readPrimaryInvoiceFeeAtLink,
+  type readPrimaryInvoiceGapBilling,
   type GapAnchorStore,
 } from "@/lib/xero-primary-invoice-gap-anchors";
 import { SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
@@ -102,13 +104,16 @@ export type CaptureRecorder =
    * Nothing else records all of it, so the capture's own receipt records the
    * rest, one invoice at a time, in `targets` order (#4434).
    */
-  | {
+  | (GapShare & {
       kind: "receipt";
       figures: Awaited<ReturnType<typeof readPrimaryInvoiceFeeAtLink>>;
       /** The primary's gap invoice, whichever change it is anchored on, or null; and whether it bills the capture's change, or would once queued (ALP-1257). */
       gap: Awaited<ReturnType<typeof readPrimaryInvoiceGapBilling>>["gap"];
       gapBillsChange: boolean;
-      /** Oldest unpaid invoice naming the capture, then the gap, the change's own unpaid invoice, then the primary. No repeats. */
+      /**
+       * Oldest unpaid invoice naming the capture, then the change's own gap, the change's own unpaid
+       * invoice, the primary, and last the gap of other changes (`INV-PAY-191`). No repeats.
+       */
       targets: ReceiptChainTarget[];
       /**
        * Cents of this capture another writer already recorded: the part the
@@ -117,18 +122,22 @@ export type CaptureRecorder =
        * what a paying invoice that also names the capture bills.
        */
       alreadyRecordedCents: number;
+      /** The paying invoices counted in `alreadyRecordedCents`: the plan stores them, so their Retry still pays them (absent where none). */
+      payingOperationIds?: string[];
       /**
        * #4380: of `alreadyRecordedCents`, the credit-release sweep's share
        * (absent where it has none). The receipt stores it on its plan, so the
        * refund-note cap knows what the plan left to the sweep.
        */
       creditReleaseCents?: number;
+      /** ALP-1328: some of what it carried may be for another change's unpaid invoice that does not name it, so the gap was given none of that part. */
+      disputed?: DisputedMoney;
       /**
        * A paying invoice names this capture and what it bills cannot be read.
        * The receipt refuses; nothing is guessed.
        */
       namingUnreadable?: boolean;
-    };
+    });
 
 const SUPPLEMENTARY_SELECT = {
   id: true,
@@ -181,15 +190,10 @@ export function changeInvoiceBillsCapture(requestPayload: Prisma.JsonValue | nul
  * still owes its receipt.
  */
 export async function readCaptureRecorder(
-  input: {
-    bookingId: string;
-    primaryInvoiceId: string;
-    paymentIntentId: string;
-    bookingModificationId: string | null;
-  },
+  input: RecorderInput,
   store: RecorderStore = prisma,
 ): Promise<CaptureRecorder> {
-  const base = await readBaseCaptureRecorder(input, store);
+  const { recorder: base, capture } = await readBaseCaptureRecorder(input, store);
   if (base.kind !== "receipt") return base;
   // What a paying invoice bills could not be read: do not stand the receipt
   // down on a figure that was guessed.
@@ -197,22 +201,12 @@ export async function readCaptureRecorder(
   const share = await readCreditReleaseCaptureShareAsSwept(input.paymentIntentId, store);
   if (share.held) return { kind: "credit-release-sweep" };
   if (share.ownCents <= 0) return base;
-  const capture = await store.paymentTransaction.findUnique({
-    where: { stripePaymentIntentId: input.paymentIntentId },
-    select: { amountCents: true },
-  });
   const alreadyRecordedCents = base.alreadyRecordedCents + share.ownCents;
-  if (alreadyRecordedCents >= (capture?.amountCents ?? 0)) return { kind: "credit-release-sweep" };
-  return { ...base, alreadyRecordedCents, creditReleaseCents: share.ownCents };
+  if (!capture || alreadyRecordedCents >= capture.amountCents) return { kind: "credit-release-sweep" };
+  return { ...base, ...gapShareLessCreditRelease(base, capture, share.ownCents), alreadyRecordedCents, creditReleaseCents: share.ownCents };
 }
 
 type NamingInvoice = SupplementaryOperation & { localModel: string | null; localId: string | null };
-
-/** What a paying invoice bills, or that the figure cannot be read. */
-function billedCentsOf(payload: Prisma.JsonValue | null): number | null {
-  const billed = supplementaryInvoiceBilledCents(payload);
-  return billed === null || !Number.isInteger(billed) || billed < 0 ? null : billed;
-}
 
 function pushTarget(targets: ReceiptChainTarget[], seen: Set<string>, target: ReceiptChainTarget): void {
   if (target.kind === "PRIMARY_INVOICE") {
@@ -238,14 +232,14 @@ async function supplementaryInvoiceLink(
 }
 
 async function readBaseCaptureRecorder(
-  input: {
-    bookingId: string;
-    primaryInvoiceId: string;
-    paymentIntentId: string;
-    bookingModificationId: string | null;
-  },
-  store: RecorderStore = prisma,
-): Promise<CaptureRecorder> {
+  input: RecorderInput,
+  store: RecorderStore,
+): Promise<{ recorder: CaptureRecorder; capture: GapShareCapture | null }> {
+  const capture = await readGapShareCapture(input.paymentIntentId, store);
+  return { recorder: await decideBaseCaptureRecorder(input, capture, store), capture };
+}
+
+async function decideBaseCaptureRecorder(input: RecorderInput, capture: GapShareCapture | null, store: RecorderStore): Promise<CaptureRecorder> {
   // #4434: every live supplementary invoice naming the intent, oldest first.
   // A gap invoice is not one of these; its cents are read with the primary's.
   const namingRows = (
@@ -261,9 +255,18 @@ async function readBaseCaptureRecorder(
   ).filter((row) => !isPrimaryInvoiceGapPayload(asRecord(row.requestPayload))) as NamingInvoice[];
   const payingNaming = namingRows.filter((row) => recordsPayment(row.requestPayload));
   const unpaidNaming = namingRows.filter((row) => !recordsPayment(row.requestPayload));
-  // A paying invoice and no unpaid one still records the capture, as before.
+  const paying = payingInvoiceCount();
+  for (const row of payingNaming) paying.count(row);
+  const mayCarry = capture !== null && capture.carriedAskCents > 0 && !capture.bookingCancelled;
+  let gapRead: Awaited<ReturnType<typeof readGapForCapture>> | null = null;
+  // A paying invoice and no unpaid one records the capture, save (ALP-1328)
+  // where it bills less than a capture that carried the gap changes' money.
   if (unpaidNaming.length === 0 && payingNaming.length > 0) {
-    return { kind: "supplementary-invoice", operationId: payingNaming[payingNaming.length - 1]!.id };
+    const billsLess = mayCarry && (paying.unreadable() || paying.cents() < capture.amountCents);
+    if (billsLess) gapRead = await readGapForCapture(input, capture, store);
+    if (!gapRead || !leavesCarriedMoney(gapRead)) {
+      return { kind: "supplementary-invoice", operationId: payingNaming[payingNaming.length - 1]!.id };
+    }
   }
   // #4324: the kept-capture invoice queued for it - its payload names the intent.
   const kept = await store.xeroSyncOperation.findFirst({
@@ -275,29 +278,17 @@ async function readBaseCaptureRecorder(
   });
   if (kept) return { kind: "kept-late-capture-invoice", operationId: kept.id };
 
-  const figures = await readPrimaryInvoiceFeeAtLink(input.bookingId, input.primaryInvoiceId, store);
+  gapRead ??= await readGapForCapture(input, capture, store);
+  const { figures, gap, gapBillsChange, share, disputed } = gapRead;
   const recorded = await readRecordedByPrimaryOrGap(input.paymentIntentId, figures?.atLink, store);
   if (recorded.kind === "primary-invoice") return { kind: "primary-invoice" };
   if (recorded.kind === "gap-invoice") return { kind: "supplementary-invoice", operationId: recorded.operationId };
+  const carriesGapMoney = mayCarry && leavesCarriedMoney(gapRead);
 
   // #4434 (H2): an unpaid invoice and a paying one both name the capture. The
   // paying one's billed cents are already recorded. Unreadable billed cents
   // are not guessed.
-  let namingRecordedCents = 0;
-  let namingUnreadable = false;
-  const countedPaying = new Set<string>();
-  const countPaying = (row: { id: string; requestPayload: Prisma.JsonValue | null }) => {
-    if (countedPaying.has(row.id)) return;
-    countedPaying.add(row.id);
-    const billed = billedCentsOf(row.requestPayload);
-    if (billed === null) namingUnreadable = true;
-    else namingRecordedCents += billed;
-  };
-  if (unpaidNaming.length > 0) for (const row of payingNaming) countPaying(row);
-
-  const { gap, anchorIds } = figures ? await readPrimaryInvoiceGapBilling(input.bookingId, figures, store) : { gap: null, anchorIds: [] };
   const modificationId = input.bookingModificationId;
-  const gapBillsChange = isPrimaryInvoiceGapChange({ anchorIds }, modificationId);
   const seen = new Set<string>();
   const targets: ReceiptChainTarget[] = [];
   for (const row of unpaidNaming) {
@@ -333,34 +324,41 @@ async function readBaseCaptureRecorder(
     } else if (own && !recordsPayment(own.requestPayload)) {
       pushTarget(targets, seen, { kind: "CHANGE_INVOICE", operation: own, link: ownLink });
     } else if (own && recordsPayment(own.requestPayload) && changeInvoiceRecordsCapture(own.requestPayload, input.paymentIntentId)) {
-      // No unpaid invoice names the capture: this paying invoice records it.
-      if (unpaidNaming.length === 0) return { kind: "supplementary-invoice", operationId: own.id };
-      countPaying(own);
+      // No unpaid invoice names the capture: this paying invoice records it,
+      // save (ALP-1328) where carried gap money is left over. One whose cents
+      // cannot be read has the receipt refused, never guessed.
+      if (unpaidNaming.length === 0 && !carriesGapMoney) {
+        return { kind: "supplementary-invoice", operationId: own.id };
+      }
+      paying.count(own);
     } else if (unpaidNaming.length === 0 && !own && ownLink && ownLink.xeroObjectId !== gap?.link?.xeroObjectId) {
       return { kind: "supplementary-invoice", operationId: null };
     }
   }
   pushTarget(targets, seen, PRIMARY_RECEIPT_TARGET);
-  const capture = namingRecordedCents > 0 || namingUnreadable
-    ? await store.paymentTransaction.findUnique({
-        where: { stripePaymentIntentId: input.paymentIntentId },
-        select: { amountCents: true },
-      })
-    : null;
-  const alreadyRecordedCents = recorded.cents + namingRecordedCents;
-  if (!namingUnreadable && namingRecordedCents > 0 && alreadyRecordedCents >= (capture?.amountCents ?? 0)) {
-    return { kind: "supplementary-invoice", operationId: [...countedPaying].at(-1) ?? null };
+  // ALP-1328 (`INV-PAY-191`): the gap of other changes, once the primary has had its share.
+  if (gap && !gapBillsChange && share.gapMayTakeCents > 0) {
+    pushTarget(targets, seen, { kind: "GAP_INVOICE", operation: gap.operation, link: gap.link });
+  }
+  const namingUnreadable = paying.unreadable();
+  const alreadyRecordedCents = recorded.cents + paying.cents();
+  if (!namingUnreadable && paying.cents() > 0 && alreadyRecordedCents >= (capture?.amountCents ?? 0)) {
+    return { kind: "supplementary-invoice", operationId: paying.operationIds.at(-1) ?? null };
   }
   return {
     kind: "receipt",
     figures,
     gap,
     gapBillsChange,
+    ...share,
     targets,
     alreadyRecordedCents,
+    ...(paying.operationIds.length > 0 ? { payingOperationIds: paying.operationIds } : {}),
+    ...(disputed ? { disputed } : {}),
     ...(namingUnreadable ? { namingUnreadable: true } : {}),
   };
 }
+
 
 /**
  * #4494 (`INV-SSOT`): WHAT OF ONE CAPTURE THE PRIMARY'S AND THE GAP INVOICE'S

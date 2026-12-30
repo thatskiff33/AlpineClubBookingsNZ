@@ -125,7 +125,11 @@ then Save or Cancel.
      be paid by the member until you decide; an officer can still record a
      payment already received, once the lodge has room. A `DRAFT` that is not paid is removed
      72 hours after it was saved, as any draft is, even if you have not decided it. The card shows
-     the time, and approving does not extend it, so decide it early. Check the lodge has room before you approve. If it
+     the time, and approving does not extend it, so decide it early. A joiner in a group the organiser pays for
+     keeps their place on the group while they wait for you, but not a bed, until
+     the end of their check-in day. After that the unpaid group's clean-up can
+     cancel them. If you approve one, the organiser has up to 48 hours more to pay
+     for them. Check the lodge has room before you approve. If it
      is still full, a payment made after that on a `PAYMENT_PENDING` one is sent
      back and the booking is cancelled, a `PENDING` one is cancelled when its
      hold ends, and a `DRAFT` is refused at payment, with nothing charged, until
