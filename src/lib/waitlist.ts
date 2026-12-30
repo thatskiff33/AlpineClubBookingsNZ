@@ -38,6 +38,7 @@ import {
   deliverWaitlistLapseNotice,
   recordWaitlistLapseNoticesOwed,
 } from "@/lib/waitlist-offer-expired-notice";
+import { claimWaitlistDayPass } from "@/lib/waitlist-day-pass";
 import { waitlistOfferExpiresAt } from "@/lib/waitlist-offer-window";
 import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
 import {
@@ -108,9 +109,12 @@ export { WAITLIST_OFFER_HOURS } from "@/lib/waitlist-offer-window";
  *
  * `lapse` (#5410, `INV-CAP-042`): passed only by `expireStaleOffers`; others walk
  * the plain order. `failed`: the transaction failed and was logged (#5410).
+ *
+ * `dayPass` (`INV-CAP-045`): passed only by the waitlist cron. The pass runs once
+ * per lodge per club day, and offers places at that lodge alone.
  */
 export async function processWaitlistForDates(
-  freedDates: FreedNightRange & { lodgeId?: string | null },
+  freedDates: FreedNightRange & { lodgeId?: string | null; dayPass?: true },
   format: ClubFormat,
   lapse?: WaitlistLapse,
 ): Promise<{ offeredBookingId: string | null; failed?: true }> {
@@ -162,6 +166,7 @@ export async function processWaitlistForDates(
       for (const lockLodgeId of lockLodgeIds) {
         await acquireLodgeCapacityLock(tx, lockLodgeId);
       }
+      if (freedDates.dayPass && !(await claimWaitlistDayPass(tx, freedLodgeId, today))) return;
 
       const candidates = await tx.booking.findMany({
         // The queue's candidate filter and join order live in
@@ -190,7 +195,9 @@ export async function processWaitlistForDates(
         defaultLodgeId,
       });
       const crossOrder = waitlistOffersNeedCrossLodgeOrder(split, lapse) ? await getWaitlistCrossLodgeOrder(tx) : null;
-      const opportunities = orderWaitlistOffers(split, crossOrder, lapse);
+      // A day pass is for its own lodge: another lodge's entry must not use it up.
+      const opportunities = orderWaitlistOffers(split, crossOrder, lapse)
+        .filter(({ offerLodgeId }) => !freedDates.dayPass || offerLodgeId === freedLodgeId);
       const minimumStayBasisFor = minimumStayForOfferPass(tx);
 
       for (const { candidate, offerLodgeId, cross } of opportunities) {

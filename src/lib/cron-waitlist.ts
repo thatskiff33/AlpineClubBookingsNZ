@@ -1,6 +1,6 @@
 import { prisma } from "./prisma";
 import { BookingStatus } from "@prisma/client";
-import { expireStaleOffers } from "./waitlist";
+import { expireStaleOffers, processWaitlistForDates } from "./waitlist";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import logger from "@/lib/logger";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
@@ -10,6 +10,8 @@ import { clubFormatValues } from "@/lib/club-format-server";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { clubTodayAsStoredDate, waitlistStayEndedWhere, waitlistStayHasEnded } from "@/lib/waitlist-stay-ended";
 import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
+import { openWaitlistAlternates, waitlistCandidateWhere } from "@/lib/waitlist-queue";
+import type { ClubFormat } from "@/lib/club-format";
 
 const DEFAULT_WAITLIST_TRANSACTION_RETRY_ATTEMPTS = 3;
 const DEFAULT_WAITLIST_TRANSACTION_RETRY_DELAY_MS = 500;
@@ -59,20 +61,29 @@ export type WaitlistProcessorCronResult =
       reason: string;
     };
 
-/** What the expiry sweeps of every attempt in one cron run did (#5410). */
-type ReofferTally = { failedReoffers: number; expiredOffers: number; newOffers: number };
+/** What the offer passes of every attempt in one cron run did (#5410, `INV-CAP-045`). */
+type ReofferTally = { failedReoffers: number; failedDayPasses: number; expiredOffers: number; newOffers: number };
 
 /**
  * #5410: some lapsed places could not be re-offered (each failure is logged
  * with its booking and lodge). Thrown by `processWaitlistCron` after its retry
  * loop, so it is never retried: a retry would find nothing left to re-offer, and
- * those places wait for the next offer pass that covers their nights.
+ * those places wait for the next offer pass that covers their nights. A failed
+ * day pass (`INV-CAP-045`) is reported here too, but left no claim behind, so
+ * the next run tries that lodge again.
  */
 class WaitlistReofferFailedError extends Error {
   constructor(tally: ReofferTally, autoCancelled: number) {
     super(
-      `${tally.failedReoffers} waitlist re-offer pass(es) failed after their offers lapsed; ` +
-        "those places were not offered on. The rest of the run completed: " +
+      (tally.failedReoffers > 0
+        ? `${tally.failedReoffers} waitlist re-offer pass(es) failed after their offers lapsed; ` +
+          "those places were not offered on. "
+        : "") +
+        (tally.failedDayPasses > 0
+          ? `${tally.failedDayPasses} daily waitlist pass(es) for nights left failed; ` +
+            "the next run tries those lodges again. "
+          : "") +
+        "The rest of the run completed: " +
         `${tally.expiredOffers} offer(s) expired, ${tally.newOffers} new offer(s), ` +
         `${autoCancelled} past-date booking(s) cancelled.`,
     );
@@ -91,6 +102,71 @@ function isTransactionStartFailure(error: unknown) {
   return /unable to start a transaction|transaction api error|pool_timeout|timed out fetching a new connection/i.test(
     message
   );
+}
+
+/**
+ * One offer pass per lodge per club day, for the entries a passed night may have
+ * made offerable (`INV-CAP-045`). A night passing frees no bed, so nothing else
+ * starts a pass for them.
+ *
+ * The reads here only choose which lodges to try. `claimWaitlistDayPass` decides,
+ * under the pass's locks. A pass that fails is logged and counted, and the rest
+ * still run; it recorded nothing, so the next run tries it again.
+ */
+async function runWaitlistDayPasses(format: ClubFormat, tally: ReofferTally): Promise<{ offers: number }> {
+  const today = clubTodayAsStoredDate(await readClubTimeZoneOutsideRequest());
+  const entries = await prisma.booking.findMany({
+    // Started before today, with a night still to come.
+    where: waitlistCandidateWhere({ checkIn: today, checkOut: today }),
+    select: {
+      lodgeId: true,
+      checkOut: true,
+      lodge: { select: { active: true } },
+      waitlistAlternateLodges: openWaitlistAlternates,
+    },
+  });
+  if (entries.length === 0) return { offers: 0 };
+
+  // Each open lodge one of them could be offered, with the last night wanted there.
+  const lastCheckOutAt = new Map<string, Date>();
+  for (const entry of entries) {
+    const lodgeIds = entry.waitlistAlternateLodges.map((alternate) => alternate.lodgeId);
+    if (entry.lodge.active) lodgeIds.push(entry.lodgeId);
+    for (const lodgeId of lodgeIds) {
+      const latest = lastCheckOutAt.get(lodgeId);
+      if (!latest || latest < entry.checkOut) lastCheckOutAt.set(lodgeId, entry.checkOut);
+    }
+  }
+  const done = await prisma.waitlistDayPass.findMany({
+    where: { lodgeId: { in: [...lastCheckOutAt.keys()] }, clubDay: { gte: today } },
+    select: { lodgeId: true },
+  });
+  for (const { lodgeId } of done) lastCheckOutAt.delete(lodgeId);
+
+  let offers = 0;
+  let failed = 0;
+  for (const lodgeId of [...lastCheckOutAt.keys()].sort()) {
+    try {
+      const pass = await processWaitlistForDates(
+        { checkIn: today, checkOut: lastCheckOutAt.get(lodgeId)!, lodgeId, dayPass: true },
+        format,
+      );
+      if (pass.offeredBookingId) offers += 1;
+      if (pass.failed) failed += 1;
+    } catch (err) {
+      failed += 1;
+      logger.error({ err, lodgeId, job: "processWaitlistCron" }, "Daily waitlist pass failed; continuing with the next lodge");
+    }
+  }
+  tally.failedDayPasses += failed;
+  tally.newOffers += offers;
+  if (lastCheckOutAt.size > 0) {
+    logger.info(
+      { passes: lastCheckOutAt.size, offers, failed, job: "processWaitlistCron" },
+      "Ran the daily waitlist passes for nights left",
+    );
+  }
+  return { offers };
 }
 
 async function processWaitlistCronOnce(tally: ReofferTally): Promise<{
@@ -189,9 +265,13 @@ async function processWaitlistCronOnce(tally: ReofferTally): Promise<{
     );
   }
 
+  // 3. Offer the nights left to entries whose first night has passed
+  // (`INV-CAP-045`). Last, so nothing after it can fail and re-run the attempt.
+  const dayPasses = await runWaitlistDayPasses(format, tally);
+
   return {
     expiredOffers: expiredCount,
-    newOffers: reofferedCount,
+    newOffers: reofferedCount + dayPasses.offers,
     autoCancelled: pastWaitlisted.length,
   };
 }
@@ -201,6 +281,8 @@ async function processWaitlistCronOnce(tally: ReofferTally): Promise<{
  * Waitlist processor cron job.
  * - Expires stale WAITLIST_OFFERED bookings and re-offers to next candidates
  * - Auto-cancels WAITLISTED and WAITLIST_OFFERED bookings whose dates passed
+ * - Once per lodge per club day, offers the nights left to entries whose first
+ *   night has passed (`INV-CAP-045`)
  * - Retries transient Prisma transaction-start failures; each attempt is safe
  *   because waitlist mutations are guarded by statuses and advisory locks.
  */
@@ -214,7 +296,7 @@ export async function processWaitlistCron(): Promise<{
   // #5410: summed across attempts, and judged only after the loop, so a failed
   // re-offer in an attempt that is later retried still fails the run, and that
   // failure is never itself retried.
-  const tally: ReofferTally = { failedReoffers: 0, expiredOffers: 0, newOffers: 0 };
+  const tally: ReofferTally = { failedReoffers: 0, failedDayPasses: 0, expiredOffers: 0, newOffers: 0 };
   let result: Awaited<ReturnType<typeof processWaitlistCronOnce>> | undefined;
 
   for (let attempt = 1; attempt <= maxAttempts && result === undefined; attempt += 1) {
@@ -237,7 +319,7 @@ export async function processWaitlistCron(): Promise<{
   }
 
   result ??= await processWaitlistCronOnce(tally);
-  if (tally.failedReoffers > 0) {
+  if (tally.failedReoffers > 0 || tally.failedDayPasses > 0) {
     throw new WaitlistReofferFailedError(tally, result.autoCancelled);
   }
   return result;
