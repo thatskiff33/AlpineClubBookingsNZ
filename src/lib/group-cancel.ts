@@ -1025,12 +1025,7 @@ export async function recordLegacyGroupChildRefundRecovered(input: {
   );
 }
 
-/**
- * The combined refund as its recovery row names it (`enqueueGroupSettlementRefundRecovery`), for the journal's step
- * before Stripe. It has no payment of its own: the row's anchor payment only satisfies a foreign key, and no money is
- * read from it. So the step holds nothing for it today, by its key (`cardRefundObligationOfRecoveryKey`); the release
- * that gives these old plans a debt (M9, #4521) names the payment it sits on here.
- */
+/** The combined refund as its recovery row names it (`enqueueGroupSettlementRefundRecovery`), for the journal's step before Stripe. It has no payment of its own (the row's anchor only satisfies a foreign key), so the step holds nothing for it until M9 (#4521) gives these old plans a debt and names the payment it sits on. */
 function combinedRefundRow(settlementId: string, paymentIntentId: string, organiserBookingId: string, amountCents: number) {
   return { type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: buildGroupSettlementRefundRecoveryIdempotencyKey(settlementId),
     bookingId: organiserBookingId, paymentId: null, paymentIntentId, amountCents };

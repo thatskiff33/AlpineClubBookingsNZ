@@ -1173,7 +1173,7 @@ async function refundSupersededGroupSettlementIntent(
   let repeatedRefusal = false;
   /** The apply could not be asked again: no refund was tried, and the redelivery starts afresh. */
   let askFailed = false;
-  /** #4518 (M6b): the refund could not be reserved in the journal, for a reason other than its caps: no refund was tried. */
+  /** #4518 (M6b): the journal could not reserve the refund, for a reason other than its caps: no refund was tried. */
   let reserveFailed = false;
   try {
     const baseKey = supersededGroupRefundKey(paymentIntent.id);
@@ -1291,9 +1291,8 @@ async function refundSupersededGroupSettlementIntent(
       format
     );
   }
-  // #4518 (M6b): the journal's record of it, last: the refund is made, so its mark, audit and alert never wait on the
-  // journal. A failure rethrows, and the redelivery records it from its reservation (`catchUpSupersededGroupRefund`),
-  // or, for a payment no settlement names, finds the refund in Stripe and records that.
+  // #4518 (M6b): the journal's record, last: the refund is made, so its mark, audit and alert never wait on the journal.
+  // A failure rethrows, and the redelivery records it (`catchUpSupersededGroupRefund`, or the refund it finds in Stripe).
   await recordSupersededGroupRefund(paymentIntent, refunded.refund, refunded.idempotencyKey);
 }
 
