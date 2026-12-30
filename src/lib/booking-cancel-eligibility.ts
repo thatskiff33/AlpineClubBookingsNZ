@@ -52,8 +52,8 @@ export const NO_PAYMENT_CANCELLABLE_STATUSES: readonly string[] = [
  *
  * WHY THE ONE EXCLUSION. Withdrawing a booking parked with the club for review
  * is the reviewing officer's Reject, which cancels through the service AND
- * records the decision. A booking whose review is open in any other status may
- * be cancelled by its member; that ends the review's wait, as any ending does,
+ * records the decision. In the other cancellable statuses, an open review does
+ * not prevent member cancellation. That ends the review's wait, as any ending does,
  * whoever ends it (`reviewAwaitsOfficer` and `reviewAwaitsOfficerFilter` in
  * `booking-request-queue-where.ts`, ALP-1356). So the doors a member reaches —
  * the page's Cancel button (`canCancel`), the cancel-preview route, the cancel

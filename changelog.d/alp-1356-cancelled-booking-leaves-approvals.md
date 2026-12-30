@@ -1,6 +1,7 @@
 - **A booking cancelled before an officer decides its review now leaves the
-  Approvals tab (ALP-1356).** Members can cancel an unpaid or paid booking whose
-  review is still open. Its card used to stay on **Approvals** and in the count
+  Approvals tab (ALP-1356).** Members can still cancel a `PENDING`,
+  `PAYMENT_PENDING` or `PAID` booking with an open review, but not a draft or
+  a booking parked in `AWAITING_REVIEW`. Its card used to stay on **Approvals** and in the count
   beside it. Rejecting it recorded the decision but then failed with "Review
   recorded but booking could not be cancelled", and approving it recorded an
   approval of a cancelled booking.
