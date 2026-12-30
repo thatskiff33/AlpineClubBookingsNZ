@@ -11423,10 +11423,12 @@ no lock, key or order is added, and the apply transaction is unchanged.
 
 Since #5466 an edit's credit note that two payments reach counts on the payment
 of the booking the edit was raised for, its anchor, whatever rows other payments
-hold (D1). What that anchor's clamp or card cap leaves out counts on the payment
-whose invoice the note paid (D2), so a recipient B's figure reads anchor A's
-whole figure (`shared-note-owner.ts`, `INV-PAY-126`). B's decision reads A's
-links and A's `Payment` row without locking A, in whatever snapshot or
+hold (D1). Only the cents that anchor has already given back count on the payment
+whose invoice the note paid (D2): for a card, its actual card returns and the
+note above what it paid; for a bank transfer, what its clamp leaves out. So a
+recipient B's figure reads anchor A's (`shared-note-owner.ts`, `INV-PAY-126`).
+B's decision reads A's links, A's `Payment` row and a card A's refund rows
+without locking A, in whatever snapshot or
 transaction decides B; it writes only B.
 
 Who recounts what, after its own commit:
@@ -11469,14 +11471,14 @@ Who recounts what, after its own commit:
   `recountPaymentsSharingNote` (`xero-inbound/shared-note-recount.ts`) and
   return a recount that did not settle in their results; the Stripe
   refund-note link repair runs it too, after each payment's commit, for each
-  edit note of that payment's booking (a refund note switched back on beside
-  an edit note moves what the card's cap leaves to spill).
+  edit note of that payment's booking (which also brings a recipient up to date
+  with a card refund recorded on A since A's last recount).
 - **Writers that change A without a recount** (a Stripe refund, a refund note
   recorded or its status written, a link backfill, the booking repair's link
   writes) leave B at its figure until A's next recount, as they leave A: the
   Xero sync of a credit note that names A, or one of the recounts above. After
-  a late Stripe refund of a note A spilled, card A and bank B both show that
-  $50 until then.
+  a Stripe refund that takes card A past what it still holds, B counts its share
+  only from then.
 
 Each recount is `repairRefundedPaymentBusinessState` with no note being synced:
 reads outside any transaction, writes through its claim on each payment's row

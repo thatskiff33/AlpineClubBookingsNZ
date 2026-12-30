@@ -4337,7 +4337,7 @@ _Split from `INV-PAY-057` (#3220)._
   allowlist of birth reasons. Any other receipt, a part payment recognised at
   cancel included, is cash-sized; a later transfer's decides nothing. That receipt
   still includes the corrected amount, so the correction counts and the net
-  stays the cash. A shared note counts once: on its edit's payment, its card or bank leftover on the invoice paid, never an older one (#5466).
+  stays the cash. A shared note counts on its edit's payment, card or bank; cents already returned there count on the invoice paid, never an older one (#5466).
   A card total never exceeds Stripe's refunds (owner). A keep sets the
   refunded total its links record under the `Payment` row
   (floored, `decideLinkedRefundedTotalCents`), never an increment; every

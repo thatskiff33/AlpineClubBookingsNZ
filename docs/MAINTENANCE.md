@@ -4167,37 +4167,48 @@ pnpm run xero:stuck-queued-report --release <id> <id> ...   # fails exactly the 
 Before #5466 the Xero recount counted a credit note once per payment, so a note
 with a row on one payment and an allocation to another payment's invoice
 counted on both. Since #5466 it counts once: an edit's note on the payment of
-the booking the edit was raised for, with what that payment's clamp or card cap
-leaves out on the payment whose invoice the note paid, and one test decides
+the booking the edit was raised for, paid by card or bank alike, and only what
+that booking has already given back on the payment whose invoice the note paid
+(owner decision, 30 Dec 2026). One test decides
 whether a payment's own refund and account-credit rows count a note
 ([Xero guide](xero/ARCHITECTURE.md#shared-credit-notes)). A stored total moves
 to the new figure at that payment's next credit-note recount.
 
 **When to run it:** once, on the live deployment, after upgrading to a build
-with #5466. It decides each candidate's figure under the old rule and the new
-one from the links as they are now, so a payment a recount has already moved is
-still listed. It is read-only (no write, no lock, no alert, no Xero call): safe
+with #5466. It decides each candidate's figure from the links as they are now,
+under the rule before #5466, the card rule of 2 Dec 2026 (a card booking's note
+moved to the other booking; replaced before any release carried it, so it
+matters only to a site that ran a build between) and the new rule. So a payment
+a recount has already moved is still listed. It is read-only (no write, no lock, no alert, no Xero call): safe
 at any time.
 
 ```bash
-pnpm run xero:shared-note-owner-report         # each payment: old rule, new rule, stored, and the notes
+pnpm run xero:shared-note-owner-report         # each payment: every rule's figure, stored, and the notes
 pnpm run xero:shared-note-owner-report --json # the same, machine-readable
 ```
 
 1. **Read it.** Each line names the payment, its booking, how it was paid, its
-   refunded total and status under the old rule, the new rule and as stored,
-   and the credit notes that made it a candidate. The output names members'
-   payments, so never post it publicly.
-2. **Check each in Xero.** An edit's note belongs to the booking its edit was
-   raised for. The part that booking's payment cannot show counts on the
-   booking whose invoice the note paid: a card payment Stripe never refunded
-   the note on, or a bank transfer already refunded in full (booking A, $400
-   by bank, refunded in full, its $50 note on booking B's invoice: A stays at
-   $400 and B shows $50). What that payment cannot show of a note on an older
-   invoice another booking is still linked to counts nowhere (the same A with
-   its note on an older invoice of B: A $400, B nothing). A booking
-   cancelled at the old figure may have been refunded too much or too little.
-3. **Decide with the owner.** The report corrects nothing, and there is no
+   refunded total and status under each rule and as stored, and the credit notes
+   that made it a candidate. Under it, each shared note names booking A (the one
+   it was raised for), booking B (whose invoice it pays), how much of it does,
+   and what Stripe has returned on A's card. The output names members' payments,
+   so never post it publicly.
+2. **Check each in Xero.** An edit's note is the money of the booking its edit
+   was raised for. Booking A paid $400, was cut to $350, and its $50 note pays
+   part of booking B's $400 invoice: cancelled in full, A gives back $350 and B
+   $400. Only what A has already given back counts on B: with all $400 returned
+   to A, B counts the $50 and gives back $350. What A has given back of a note on
+   an older invoice another booking is still linked to counts nowhere (bank A
+   refunded in full with its note on an older invoice of B: A $400, B nothing). A
+   booking cancelled at an earlier figure may have been refunded too much or too
+   little.
+3. **Check each line marked CHECK.** The note still pays B, and Stripe has
+   returned money on A's card. If one of those refunds was the note's own $50,
+   A's member has had it twice. An ordinary cancellation refund is listed too, so
+   the amount alone proves nothing: open A's refunds in Stripe and ask what each
+   was for. Where the $50 did go back by hand, remove the note from B's invoice
+   in Xero, or agree with the owner how to recover it.
+4. **Decide with the owner.** The report corrects nothing, and there is no
    repair: each stored total moves at its payment's next recount. Any refund
    or recovery for a booking already cancelled is the owner's decision.
 
