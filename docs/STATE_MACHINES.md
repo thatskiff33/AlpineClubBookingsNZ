@@ -569,8 +569,8 @@ officer placing a capacity hold for them, and an edit that closes their open rev
 because the party has an adult again (ALP-1350). The fourth is an edit that first
 charges for a free place, held or waited for (behind an expired settlement, a held
 bed then has the two hours of a new claim). Releasing the hold does not. A
-press given back the outstanding card payment puts the first of those off by at
-most two hours. A `REFUNDED`
+press given back the outstanding card payment puts the first of the two waits, the
+release of the beds, off by at most two hours. A `REFUNDED`
 settlement expires the same way and stays `REFUNDED` (ALP-1126); so do children
 confirmed with no settlement recorded, which are reverted but, with no
 settlement to time a second window from, not cancelled. Once check-in day has
