@@ -8,7 +8,6 @@
 import type { Prisma } from "@prisma/client";
 
 import {
-  hostingSiblingWhere,
   loadAdultMemberHostingPolicy,
   type AdultMemberHostingPolicyDb,
 } from "@/lib/adult-member-hosting-review";
@@ -39,6 +38,7 @@ import {
 } from "@/lib/booking-modify-review";
 import { minorsReviewAlertShouldFire } from "@/lib/booking-review";
 import type { ClubDateFormat } from "@/lib/club-time";
+import { hostingSiblingWhere } from "@/lib/hosting-split-siblings";
 
 /** The guest columns the rule reads. */
 export const SUPERVISION_GUEST_SELECT = {

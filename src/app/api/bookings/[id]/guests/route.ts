@@ -48,7 +48,7 @@ import {
   type PromoAdjustmentTarget,
 } from "@/lib/night-adjustment-write";
 import type { PromoCoverageNotice } from "@/lib/promo-cap-coverage";
-import { ApiError as SharedApiError } from "@/lib/api-error";
+import { ApiError } from "@/lib/api-error";
 import { ORGANISER_CHILD_CHARGE_REFUSAL, paidByOrganiserCard, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { refuseOrganiserBankChildPriceChangeInGroupCancel } from "@/lib/group-cancel-in-progress";
 import { logAudit } from "@/lib/audit";
@@ -1377,10 +1377,7 @@ export async function POST(
         { status: 409 },
       );
     }
-    if (err instanceof ApiError) {
-      return NextResponse.json({ error: err.message }, { status: err.status });
-    }
-    // #2543 — must be tested BEFORE the shared-ApiError branch below (it is a
+    // #2543 — must be tested BEFORE the generic ApiError branch below (it is a
     // subclass): the refusal carries the frozen exception evidence that tells
     // the member they may ask a Booking Officer, and the generic branch would
     // flatten it to a bare sentence and close that door.
@@ -1399,7 +1396,7 @@ export async function POST(
         { status: err.status },
       );
     }
-    // #2576 §6, ABOVE the shared-ApiError branch below: this refusal is a
+    // #2576 §6, ABOVE the generic ApiError branch below: this refusal is a
     // subclass, and answered generically the member loses the list of their own
     // bookings, lodges and nights that tells them what to fix.
     if (err instanceof SameOwnerCoverageWouldBreakError) {
@@ -1415,10 +1412,9 @@ export async function POST(
         { status: err.status },
       );
     }
-    // Shared-lib domain errors (e.g. the #1032 quote-priced edit block from
-    // assertBookingNotQuotePriced) are the shared ApiError class, distinct
-    // from this route's local ApiError above.
-    if (err instanceof SharedApiError) {
+    // This route's own refusals and the shared modules' (e.g. the #1032
+    // quote-priced edit block from assertBookingNotQuotePriced).
+    if (err instanceof ApiError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
     // #1888 — unexpected (non-typed) errors must not leak their message to
@@ -1428,14 +1424,5 @@ export async function POST(
       { error: "Failed to add guests" },
       { status: 400 }
     );
-  }
-}
-
-class ApiError extends Error {
-  constructor(
-    message: string,
-    public status: number
-  ) {
-    super(message);
   }
 }

@@ -53,6 +53,22 @@ export function plannedSupervisionGuests(
   }));
 }
 
+/**
+ * Whether the children's rule cannot trip whoever the outsiders turn out to be: each
+ * is taken as a child, and the adults known without them must cover every night.
+ */
+export async function coveredWithoutOutsiders(
+  db: AdultMemberHostingPolicyDb,
+  lodgeId: string,
+  known: Parameters<typeof plannedSupervisionGuests>[0],
+  outsiders: Parameters<typeof plannedSupervisionGuests>[0],
+  range: BookingStayRange,
+): Promise<boolean> {
+  const asChildren = plannedSupervisionGuests(outsiders).map((guest) => ({ ...guest, ageTier: "CHILD" }));
+  const party = [...plannedSupervisionGuests(known), ...asChildren];
+  return (await assessPlannedParty(db, lodgeId, party, range)).nights.length === 0;
+}
+
 /** The review columns of a new booking, and whether it is held for an officer. */
 export type NewBookingReview = SupervisionReviewColumns & { blockForReview: boolean };
 

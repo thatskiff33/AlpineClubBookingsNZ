@@ -108,8 +108,9 @@ import {
   type FamilyFirstOptions,
 } from "@/lib/member-guest-family-first";
 import { assessPlannedParty } from "@/lib/adult-supervision-party";
-import { plannedSupervisionGuests } from "@/lib/booking-create-guests";
+import { coveredWithoutOutsiders, plannedSupervisionGuests } from "@/lib/booking-create-guests";
 import { adultSupervisionQuestion } from "@/lib/adult-supervision-question";
+import { officerHostingQuestion } from "@/lib/booking-create-officer-question";
 import {
   type MemberGuestAddActor,
 } from "@/lib/member-guest-consent";
@@ -1119,20 +1120,8 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
         isMember: Boolean(guest.memberId?.trim()),
       }));
       const { shouldBePending: requestWouldHold } = await holdDecisionFor(requestParty);
-      // Every outsider is taken as a child: whatever they turn out to be, the rule
-      // cannot trip when the adults known without them cover every one of those nights.
-      const coveredWithoutOutsider =
-        (await assessPlannedParty(
-          prisma,
-          bookingLodgeId,
-          [
-            ...plannedSupervisionGuests(familyParty),
-            ...plannedSupervisionGuests(
-              stayRangedRequestRows.filter((guest) => beyondFamilyIds.has(guest.memberId?.trim() ?? "")),
-            ).map((guest) => ({ ...guest, ageTier: "CHILD" })),
-          ],
-          requestEnvelope,
-        )).nights.length === 0;
+      const outsiders = stayRangedRequestRows.filter((guest) => beyondFamilyIds.has(guest.memberId?.trim() ?? ""));
+      const coveredWithoutOutsider = await coveredWithoutOutsiders(prisma, bookingLodgeId, familyParty, outsiders, requestEnvelope);
       const { primaryGuests: countedRows } = decideBookingSplit(requestParty, {
         shouldBePending: requestWouldHold,
         cancelIfGuestsBumped,
@@ -1315,29 +1304,7 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
       guests: guestInputs,
     });
     if (hostingViolation && isAuthorizedOnBehalf) {
-      const exceptionReview = aggregatePolicyExceptionViolations([
-        hostingViolation,
-      ]);
-      if (askSupervision) {
-        return NextResponse.json(
-          {
-            ...adultSupervisionQuestion(askSupervision, format),
-            adultMemberHosting: { details: hostingViolation.message, violations: exceptionReview.violations },
-          },
-          { status: 409 },
-        );
-      }
-      return NextResponse.json(
-        {
-          error:
-            "This booking has non-member guests on nights when no adult member is staying. Give a reason to record with the booking, then submit again.",
-          details: hostingViolation.message,
-          code: "ADULT_MEMBER_HOSTING_CONFIRM_REQUIRED",
-          violations: exceptionReview.violations,
-          exceptionReview,
-        },
-        { status: 409 },
-      );
+      return NextResponse.json(officerHostingQuestion(hostingViolation, askSupervision, format), { status: 409 });
     }
     // The ENFORCED refusal (#2569 §1), pre-transaction like every other booking
     // check here. The reconciler would refuse this booking anyway from inside the

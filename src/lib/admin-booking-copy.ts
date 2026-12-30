@@ -321,10 +321,7 @@ export async function copyBookingToDraft({
   });
   const guests = consentPlan.guests;
 
-  if (!adultSupervisionReason) {
-    await askAboutUncoveredNights(source.lodgeId, guests, { checkIn: newCheckIn, checkOut: newCheckOut }, format);
-  }
-
+  if (!adultSupervisionReason) await askAboutUncoveredNights(source.lodgeId, guests, { checkIn: newCheckIn, checkOut: newCheckOut }, format);
   const booking = await createDraftBooking({
     format,
     yearEndMonth,

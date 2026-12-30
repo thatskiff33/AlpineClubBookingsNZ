@@ -1973,14 +1973,16 @@ describe("#2563 exactly one stay-range resolution exists, and the route calls it
 
   it("the quote route resolves ranges by calling the shared resolver, twice", () => {
     const source = readRepoFile(ROUTE_FILE);
-    expect(source).toContain(
+    const adapter = readRepoFile("src/lib/modify-quote-stay-ranges.ts");
+    expect(adapter).toContain(
       `from "@/lib/booking-modification-stay-ranges"`,
     );
     // The two passes the apply path makes: the envelope pass (mirroring
     // `resolveTargetDates`) and the per-guest pass (mirroring `prepareGuestPlan`).
     expect(source.match(/resolveStayRangesForPreview\(\{/g)).toHaveLength(2);
     // Reached through the route's single error-mapping adapter, nowhere else.
-    expect(source.match(/resolveModificationStayRanges\(/g)).toHaveLength(1);
+    expect(source).not.toMatch(/resolveModificationStayRanges\(/);
+    expect(adapter.match(/resolveModificationStayRanges\(/g)).toHaveLength(1);
   });
 
   // #5407 item 42: walks src/ for every caller; timed out at 5,000ms on a busy host.
@@ -1997,7 +1999,6 @@ describe("#2563 exactly one stay-range resolution exists, and the route calls it
     // deliberately absent: its declaration reads
     // `resolveModificationStayRanges<Guest ...`, so only callers match.
     expect(sourceFilesNaming("resolveModificationStayRanges(")).toEqual([
-      ROUTE_FILE,
       // #4203: the change-request card's estimate counts the party on the
       // nights the whole proposal gives each guest, as approval's planner would.
       "src/lib/booking-change-request-estimate.ts",
@@ -2007,6 +2008,8 @@ describe("#2563 exactly one stay-range resolution exists, and the route calls it
       "src/lib/booking-change-request-guests.ts",
       "src/lib/booking-exception-request-service.ts",
       "src/lib/booking-modify-validation.ts",
+      // The preview route's error-mapping adapter (`ROUTE_FILE` calls it twice).
+      "src/lib/modify-quote-stay-ranges.ts",
       // #4199: the edit's promo preview prices each guest on the nights the save
       // will, by handing its party to this resolution as the delta it is.
       "src/lib/promo-preview-stay-ranges.ts",
@@ -2026,9 +2029,9 @@ describe("#2563 exactly one stay-range resolution exists, and the route calls it
   }, CENSUS_TIMEOUT_MS);
 
   it("the route boundary maps the resolver's error without restating the rule", () => {
-    const source = readRepoFile(ROUTE_FILE);
+    const source = readRepoFile("src/lib/modify-quote-stay-ranges.ts");
     // The adapter catches exactly the resolver's structured error type and turns
-    // it into this route's presentation (a 400 JSON body), carrying the resolver's
+    // it into the preview route's presentation (a 400 JSON body), carrying the resolver's
     // own message so preview and save refuse in the same words.
     expect(source).toContain("error instanceof BookingGuestStayRangeValidationError");
     expect(source).toContain("{ error: error.message }");

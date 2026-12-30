@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 
 import { parseStoredHostingReview } from "@/lib/adult-member-hosting-stored-review";
-import { hostingSiblingWhere } from "@/lib/adult-member-hosting-review";
+import { hostingSiblingWhere } from "@/lib/hosting-split-siblings";
 import type { ChildNights } from "@/lib/adult-supervision";
 import {
   childNightsInBoth,
