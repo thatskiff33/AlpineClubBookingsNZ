@@ -269,6 +269,31 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
       });
     });
 
+    it("MUTATION VOIDED AFTER A READ TRANSFER: the receipt holds all $200, so the officers are told of the 120 nothing gave back", async () => {
+      await booked();
+      await cancelled(owner);
+      // Its own sync still to come, so the settle writes the receipt from the cash.
+      await refundNote(REFUND, { synced: false });
+      await arrive(PAID);
+      expect(await givenBack()).toEqual([8_000]);
+      await syncNote(REFUND, "VOIDED");
+      await arrive(PAID, 5_000);
+      await arrive(PAID, 5_000);
+      expect(await givenBack()).toEqual([5_000, 8_000]);
+      expect(await noticesNow()).toEqual([{ asked: REFUND, reason: "voided" }]);
+    });
+
+    it("MUTATION SET ASIDE: a second note the sync switches off is never dropped unsaid", async () => {
+      await refundedThenCancelled(owner);
+      await arriveUnreadable();
+      expect(await givenBack()).toEqual([8_000]);
+      await refundNote(7_000, { noteId: `${NOTE_ID}-second` });
+      expect(await prisma.xeroObjectLink.count({ where: { localId: PAYMENT_ID, role: "REFUND_CREDIT_NOTE", active: false } })).toBe(1);
+      await arrive(PAID, 10_000);
+      expect(await givenBack()).toEqual([8_000, 10_000]);
+      expect(lastAlert().errorMessage).toContain("the app has set aside a Xero credit note for a refund on this payment, and Xero may still hold it. The app can't tell whether that refund was paid, so the amount here may be too high or too low.");
+    });
+
     describe("a refund above the cash", () => {
       it("MUTATION PROVED: $300 noted. $200 owes nothing and says so; $50 more owes nothing and says so; $100 more owes $50 and says the other $50", async () => {
         await booked();
@@ -443,6 +468,7 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
         const runs = [() => arrive(PAID), () => arrive(PAID, 5_000)];
         if (order === "later then first") runs.reverse();
         await bothOverlapping(runs[0], runs[1]);
+        if (order === "later then first") expect(alertsNow().map((one) => one.errorMessage).join()).toContain("Xero shows $250.00 received on this invoice, and $200.00 of it was counted for this payment.");
         await arrive(PAID, 5_000);
         // The larger total read first is credited up to the payment's own $200, and its $50 is owed by the next report of it.
         expect({ order, given: await givenBack(), told: await noticesNow() }).toEqual({ order, given: [5_000, 8_000], told: [] });
@@ -470,6 +496,23 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
         const total = (await givenBack()).reduce((sum, cents) => sum + cents, 0);
         const told = (await noticesNow()).reduce((sum, one) => sum + (one.asked ?? 0), 0);
         expect({ order, accounted: total + told }).toEqual({ order, accounted: 13_000 });
+      }
+    });
+
+    it("THE NOTE VOIDED BESIDE THE LATER TRANSFER, in both orders: $50 owed, and the other $120 told of once", async () => {
+      for (const order of ["void first", "transfer first"] as const) {
+        await clean();
+        notice.mockClear();
+        await refundedThenCancelled("organisation");
+        await arriveUnreadable();
+        const runs = [() => syncNote(REFUND, "VOIDED"), () => arrive(PAID, 5_000)];
+        if (order === "transfer first") runs.reverse();
+        await bothOverlapping(runs[0], runs[1]);
+        expect({ order, given: await givenBack() }).toEqual({ order, given: [5_000, 8_000] });
+        await arrive(PAID, 5_000);
+        await arrive(PAID, 5_000);
+        expect({ order, given: await givenBack(), told: await noticesNow() }).toEqual({ order, given: [5_000, 8_000], told: [{ asked: REFUND, reason: "voided" }] });
+        expect(notice).toHaveBeenCalledTimes(1);
       }
     });
 

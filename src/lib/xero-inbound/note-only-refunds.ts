@@ -87,11 +87,17 @@ export async function readNoteOnlyRefunds(tx: Tx, paymentId: string): Promise<No
   const { live } = refundNoteIdSetsOf(links);
   const rows = await tx.xeroSyncOperation.findMany({
     where: paymentRefundNoteCreateRowsWhere(paymentId),
-    select: { id: true, xeroObjectId: true, requestPayload: true, responsePayload: true, correlationKey: true },
+    select: { id: true, xeroObjectId: true, requestPayload: true, responsePayload: true, correlationKey: true, status: true },
   });
+  const { countedRows } = await readResolvedRefundCreditNoteCoverage(paymentId, tx);
+  const countedByHand = new Map(countedRows.map((counted) => [counted.operationId, counted]));
   const doubts = new Set<LateCashNoteRefundDoubt>();
-  // A row closed as covered by an existing note raised none, so its hand-back is still without one.
-  const named = new Set(rows.flatMap((row) => (isCoveredByExistingNoteRow(row) ? [] : (handBackNamedInPayload(row.requestPayload) ?? []))));
+  // Only a row that made a note, was resolved by hand or is still queued gives its hand-back one: not one that failed, was
+  // cancelled, or was closed as covered by an existing note.
+  const hasNote = (row: (typeof rows)[number]) =>
+    !isCoveredByExistingNoteRow(row) && (row.xeroObjectId !== null || countedByHand.has(row.id) || row.status === "PENDING" || row.status === "RUNNING");
+  const named = new Set(rows.flatMap((row) => (hasNote(row) ? (handBackNamedInPayload(row.requestPayload) ?? []) : [])));
+  const notesCountedByHand = new Set(rows.flatMap((row) => (countedByHand.has(row.id) && row.xeroObjectId ? [row.xeroObjectId] : [])));
 
   /** The cents of each standing note that names no hand-back; null where they cannot be read. */
   const unnamed: Array<number | null> = [];
@@ -105,9 +111,13 @@ export async function readNoteOnlyRefunds(tx: Tx, paymentId: string): Promise<No
     if (live.has(link.xeroObjectId)) unnamed.push(await recordedRefundNoteAmountCents(paymentId, link, tx));
     else if (isStandingRetirement(link)) doubts.add("retired");
     else if (isRefundCreditNoteLinkCancelledInXero(link.metadata)) doubts.add("voided");
+    // Another note took its place as the payment's one note: its own refund, or a second note for the same one.
+    else if (!notesCountedByHand.has(link.xeroObjectId)) doubts.add("set-aside");
   }
-  for (const counted of (await readResolvedRefundCreditNoteCoverage(paymentId, tx)).countedRows) {
+  for (const counted of countedRows) {
     const row = rows.find((one) => one.id === counted.operationId) ?? null;
+    // Counted above: a link switched off between the two reads would count it twice.
+    if (row?.xeroObjectId && live.has(row.xeroObjectId)) continue;
     if (isCardRefundRow(row) || counted.refundRequestId !== null || handBackNamedInPayload(row?.requestPayload) !== null) continue;
     unnamed.push(counted.amountCents);
   }

@@ -11152,14 +11152,19 @@ against the matrix. No advisory key is added, and no order changes
   `INV-PAY-191`). No key, order or row lock is added. Under the locks above
   `readNoteOnlyRefunds` reads the payment's refund-note links and create rows, its
   completed tasks, its card refunds and its edits' notes, all plainly. An undo of
-  a retirement, a hand-back's close and a cancel hold `lock(1)`, and a void of the
-  payment's refund note takes the `Payment` row, so each is seen whole or not at
-  all. A link another writer adds without either (a note's completion) can commit
-  just after the read: that delivery sizes without it, as one that finished just
-  before would, and the next delivery reads it. The settle may write the notice
+  a retirement, a hand-back's close, an answer recorded by hand and a cancel hold
+  `lock(1)`; a void of the payment's refund note, and the record of a note the app
+  has just made, take the `Payment` row. Each is seen whole or not at all. Other
+  link writes take neither: an inbound reading of a live note, a completion
+  written again, the nightly link cleanup. One can switch a link on or off beside
+  the settle, so the reader counts each note from its first read only, and a link
+  that is off without a void is a doubt, never dropped. One that commits just
+  after the read is missed as if the settle had finished first; a task raised by
+  then is not re-sized, and only the next transfer counts it. The settle may write the notice
   marker as well as a task, in the same transaction; two deliveries queue on
   `lock(1)` and the second finds the first's. It reads the refund notes of other
-  payments on the invoice the same way (`cashOfOtherBookings`).
+  payments on the invoice too (`cashOfOtherBookings`), whose `Payment` rows it does
+  not hold: a void there is one link write, seen or not.
   While a deploy runs both versions, or after a rollback, an old server does not
   know the marker's third reason. It takes such a notice for `INV-PAY-184`'s, so
   it raises no task for that payment and tells the officers of the cash instead.

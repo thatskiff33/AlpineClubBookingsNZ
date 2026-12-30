@@ -13,7 +13,7 @@ import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-li
 import { namesNoHandBack, readNoteOnlyRefunds } from "@/lib/xero-inbound/note-only-refunds";
 
 type Link = { xeroObjectId: string; metadata: Record<string, unknown>; active: boolean };
-type Row = { id: string; xeroObjectId: string | null; requestPayload: Record<string, unknown>; responsePayload: unknown; correlationKey: string | null; idempotencyKey: string | null; manuallyResolvedAt: Date | null; xeroObjectNumber: string | null; localModel: string; localId: string; queueType: string };
+type Row = { id: string; xeroObjectId: string | null; requestPayload: Record<string, unknown>; responsePayload: unknown; correlationKey: string | null; idempotencyKey: string | null; manuallyResolvedAt: Date | null; xeroObjectNumber: string | null; localModel: string; localId: string; queueType: string; status: string };
 
 let links: Link[];
 let editLinks: Link[];
@@ -25,7 +25,7 @@ let cardRefunds: number;
 const link = (id: string, metadata: Record<string, unknown> = {}, active = true): Link => ({ xeroObjectId: id, metadata: { amountCents: 12_000, status: "AUTHORISED", ...metadata }, active });
 const row = (id: string, noteId: string | null, requestPayload: Record<string, unknown> = {}, rest: Partial<Row> = {}): Row => ({
   id, xeroObjectId: noteId, requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundMethod: "internet-banking", refundAmountCents: 12_000, ...requestPayload }, responsePayload: null, correlationKey: null, idempotencyKey: null,
-  manuallyResolvedAt: null, xeroObjectNumber: null, localModel: "Payment", localId: "payment-1", queueType: "REFUND_CREDIT_NOTE", ...rest,
+  manuallyResolvedAt: null, xeroObjectNumber: null, localModel: "Payment", localId: "payment-1", queueType: "REFUND_CREDIT_NOTE", status: "SUCCEEDED", ...rest,
 });
 const handBack = (id: string) => ({ id, kind: "CANCELLED_BOOKING_HAND_BACK", status: "COMPLETED", occurrenceKey: null, amountCents: 8_000 });
 
@@ -118,7 +118,15 @@ describe("the refunds nobody can prove", () => {
     tasks = [handBack("task-1")];
     await expect(read()).resolves.toEqual({ cents: 0, doubt: "may-be-recorded" });
     // A note still queued for it says it has its own.
-    rows.push(row("row-2", null, { handBackTaskId: "task-1" }));
+    rows.push(row("row-2", null, { handBackTaskId: "task-1" }, { status: "PENDING" }));
+    await expect(read()).resolves.toEqual({ cents: 12_000, doubt: null });
+    // One that failed or was cancelled made none, so the hand-back may be this note's after all.
+    for (const status of ["FAILED", "CANCELLED"]) {
+      rows[1] = row("row-2", null, { handBackTaskId: "task-1" }, { status });
+      await expect(read()).resolves.toEqual({ cents: 0, doubt: "may-be-recorded" });
+    }
+    // One that failed and was resolved by hand has the officer's note.
+    rows[1] = row("row-2", null, { handBackTaskId: "task-1" }, { status: "FAILED", manuallyResolvedAt: new Date("2026-06-01T00:00:00.000Z") });
     await expect(read()).resolves.toEqual({ cents: 12_000, doubt: null });
     // A row closed as covered by the note already there raised none.
     rows[1] = row("row-2", "note-1", { handBackTaskId: "task-1" }, { responsePayload: { coveredByExistingNote: true } });
@@ -151,6 +159,26 @@ describe("the refunds nobody can prove", () => {
       rows = [row("row-1", "note-1", payload)];
       await expect(read()).resolves.toEqual({ cents: 0, doubt: null });
     }
+  });
+
+  it("MUTATION set-aside: a note whose link was switched off is doubted unless an officer's own record counts it, and never drops out unsaid", async () => {
+    links = [link("note-1", {}, false), link("note-2", { amountCents: 3_000 })];
+    rows.push(row("row-2", "note-2", { refundAmountCents: 3_000 }));
+    await expect(read()).resolves.toEqual({ cents: 3_000, doubt: "set-aside" });
+    rows[0] = row("row-1", "note-1", {}, { manuallyResolvedAt: new Date("2026-06-01T00:00:00.000Z") });
+    await expect(read()).resolves.toEqual({ cents: 15_000, doubt: null });
+    // One that names its hand-back is on that task, whatever its link.
+    rows[0] = row("row-1", "note-1", { handBackTaskId: "task-1" });
+    await expect(read()).resolves.toEqual({ cents: 3_000, doubt: null });
+  });
+
+  it("MUTATION: a link switched off between the two reads does not count its note twice", async () => {
+    rows = [row("row-1", "note-1", {}, { manuallyResolvedAt: new Date("2026-06-01T00:00:00.000Z") })];
+    const before = links;
+    let reads = 0;
+    const torn = { ...(tx as object), xeroObjectLink: { findMany: async ({ where }: { where: { role: string } }) => (where.role !== REFUND_CREDIT_NOTE_LINK_WHERE.role ? [] : (reads += 1) === 1 ? before : [link("note-1", {}, false)]) } } as never;
+    await expect(readNoteOnlyRefunds(torn, "payment-1")).resolves.toEqual({ cents: 12_000, doubt: null });
+    expect(reads).toBeGreaterThan(1);
   });
 
   it("MUTATION no-amount: one whose amount cannot be read is never guessed, and the others still count", async () => {

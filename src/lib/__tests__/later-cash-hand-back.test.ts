@@ -35,7 +35,7 @@ import { PART_PAYMENT_RECOGNISED_REASON } from "@/lib/part-payment-recognition-r
 import { IB_LATE_CAPACITY_CANCEL_REASON, IB_LATER_CASH_REASON, IB_RECEIPT_FROM_CASH_REASON, IB_RECEIPT_KEPT_REASON, neverArrivedReceiptReason, receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import { type LateCashDelivery, lateCashHandledCents, laterCashAlert, oweLaterCashAfterCancel, provenReceivedCents, unreceiptedCents } from "@/lib/xero-inbound/later-cash-hand-back";
-import { handBackOrganisationLateCash, lateCashCents, organisationHandBackAlert } from "@/lib/xero-inbound/organisation-hand-back";
+import { handBackOrganisationLateCash, lateCashCents, noteRefundSentence, organisationHandBackAlert } from "@/lib/xero-inbound/organisation-hand-back";
 import { cashOfOtherBookings } from "@/lib/xero-inbound/other-bookings-cash";
 
 type Tasks = Parameters<typeof lateCashHandledCents>[0]["tasks"];
@@ -601,6 +601,23 @@ describe("owing a later transfer back (ALP-1117)", () => {
       expect(laterCashAlert(owed!, CLUB_FORMAT_TEST).errorMessage).toContain("Another $120.00 is not in that task");
     });
 
+    it("MUTATION: one not proved is told of where a receipt sized from the cash would hide it", async () => {
+      // $200 came, $80 was credited beside a $120 refund whose note was then voided: the receipt holds all $200.
+      taskFindMany.mockResolvedValue([task(8_000)]);
+      receiptFindMany.mockResolvedValue([receipt(20_000)]);
+      noted(0, "voided");
+      await expect(owe(25_000)).resolves.toMatchObject({ cents: 5_000, leftOutCents: 12_000 });
+      expect(told()).toMatchObject([{ asked: 12_000, reason: "voided", raisedCents: 5_000 }]);
+    });
+
+    it("MUTATION: one not proved that leaves nothing out is still named in the alert", async () => {
+      noted(0, "set-aside");
+      const owed = await owe(30_000);
+      expect(owed).toMatchObject({ cents: 18_000, doubt: "set-aside" });
+      expect(told()).toEqual([]);
+      expect(laterCashAlert(owed!, CLUB_FORMAT_TEST).errorMessage).toContain("the app has set aside a Xero credit note for a refund on this payment, and Xero may still hold it. The app can't tell whether that refund was paid");
+    });
+
     it("MUTATION: one not proved is told once for its reason and amount, and again for another", async () => {
       taskFindMany.mockResolvedValue([task(8_000)]);
       receiptFindMany.mockResolvedValue([receipt(20_000, IB_RECEIPT_KEPT_REASON)]);
@@ -676,7 +693,7 @@ describe("an organisation's late cash that Xero did not give in full (ALP-1136)"
   const raise = async (arm: "alreadyCancelled" | "noBedsLeft", mint: { cashUnverified: boolean; cashUnread: boolean }, complete = false, newReceiptIds = ["receipt-1"]) => {
     taskCreate.mockReset().mockResolvedValue({ id: "task-1" });
     await handBackOrganisationLateCash(tx, {
-      arm, owed: true, due: { cents: 30_000, noteRefund: null }, journal: null, review: { routed: false }, mint: { ...mint, aggregateCapped: false },
+      arm, owed: true, due: { cents: 30_000, noteRefund: null, doubt: null }, journal: null, review: { routed: false }, mint: { ...mint, aggregateCapped: false },
       payment: { id: "payment-1", bookingId: "clxbooking0000000000000001", xeroRefundCreditNoteId: null, booking: { organisationId: "organisation-1" } },
       delivery: { invoiceId: "invoice-1", cash: { knownCents: 30_000, complete, listedIds: ["xero-1"] }, newReceiptIds },
     });
@@ -707,7 +724,7 @@ describe("an organisation's late cash that Xero did not give in full (ALP-1136)"
   });
 
   it("MUTATION: the officers' email about it says the same as the task", async () => {
-    const said = (severalReceipts: boolean) => organisationHandBackAlert("alreadyCancelled", { outcome: "task", cents: 30_000, noteRefund: null, figure: "assumed", severalReceipts, aggregateCapped: false, clearingNoteAlreadyIssued: false }, 30_000, CLUB_FORMAT_TEST)!.errorMessage;
+    const said = (severalReceipts: boolean) => organisationHandBackAlert("alreadyCancelled", { outcome: "task", cents: 30_000, noteRefund: null, doubt: null, figure: "assumed", severalReceipts, aggregateCapped: false, clearingNoteAlreadyIssued: false }, 30_000, CLUB_FORMAT_TEST)!.errorMessage;
     expect(said(false)).toContain('dismiss this as "The money never arrived"');
     expect(said(true)).toContain('choose "Not now" and ask the treasurer');
     expect(said(true)).not.toContain("The money never arrived");
@@ -724,10 +741,10 @@ describe("an organisation's late cash that Xero did not give in full (ALP-1136)"
 });
 
 describe("the late cents a cancelled booking is credited or owed (ALP-1117)", () => {
-  const due = (cashUnread: boolean, countedCents: number, listedCents: number[], noteOnlyCents = 0, doubt: string | null = null) => {
+  const due = (cashUnread: boolean, countedCents: number, listedCents: number[], noteOnlyCents = 0, doubt: string | null = null, invoiceCashCents = 30_000) => {
     mocks.refundedCentsNoRowShows.mockResolvedValue(countedCents);
     mocks.noteOnlyRefunds.mockResolvedValue({ cents: noteOnlyCents, doubt });
-    return lateCashCents({} as never, "payment-1", { mintableCents: 30_000, cashUnread }, listedCents.map((appliedCents, index) => ({ id: `note-${index}`, appliedCents })));
+    return lateCashCents({} as never, "payment-1", { mintableCents: 30_000, cashUnread }, listedCents.map((appliedCents, index) => ({ id: `note-${index}`, appliedCents })), invoiceCashCents);
   };
   const sized = async (...args: Parameters<typeof due>) => (await due(...args)).cents;
 
@@ -740,16 +757,27 @@ describe("the late cents a cancelled booking is credited or owed (ALP-1117)", ()
     ["no amount to read, a correction counted and the refund not yet: both come off", true, 10_000, 12_000, 8_000, [10_000]],
     ["no amount to read, both counted: taken off once", true, 22_000, 12_000, 8_000, [10_000]],
   ] as Array<[string, boolean, number, number, number, number[]?]>)("MUTATION: takes off a refund only its Xero note records (ALP-1245): %s", async (_name, unread, counted, noteOnly, expected, listed = []) => {
-    await expect(due(unread, counted, listed, noteOnly)).resolves.toEqual({ cents: expected, noteRefund: { cashCents: unread ? null : 30_000, refundCents: noteOnly } });
+    await expect(due(unread, counted, listed, noteOnly)).resolves.toEqual({ cents: expected, noteRefund: { cashCents: unread ? null : 30_000, uncountedCents: 0, refundCents: noteOnly }, doubt: null });
   });
 
   it("MUTATION: a refund nobody can prove leaves a readable amount as it is (ALP-1245)", async () => {
-    await expect(due(false, 12_000, [], 0, "hold-released")).resolves.toEqual({ cents: 30_000, noteRefund: null });
+    await expect(due(false, 12_000, [], 0, "hold-released")).resolves.toEqual({ cents: 30_000, noteRefund: null, doubt: "hold-released" });
+  });
+
+  it("MUTATION: cash on the invoice beyond what was counted for the payment is named, not hidden in the sum (ALP-1245)", async () => {
+    const capped = await due(false, 0, [], 12_000, null, 35_000);
+    expect(capped.noteRefund).toEqual({ cashCents: 30_000, uncountedCents: 5_000, refundCents: 12_000 });
+    expect(noteRefundSentence(capped, CLUB_FORMAT_TEST)).toContain("Xero shows $350.00 received on this invoice, and $300.00 of it was counted for this payment. Less the $120.00 already refunded on this payment, which the app knows only from its Xero credit notes, $180.00 is left to give back. The other $50.00 is not in that sum: check what it is for.");
+  });
+
+  it("MUTATION: the first alert says which refund nobody can prove, and nothing where all are proved (ALP-1245)", async () => {
+    expect(noteRefundSentence(await due(false, 0, [], 0, "retired"), CLUB_FORMAT_TEST)).toBe(" Check the payment's credit notes in Xero before you return anything: a Xero credit note for a refund on this payment was retired here as not found in Xero. The app can't tell whether that refund was paid, so the amount here may be too high or too low.");
+    expect(noteRefundSentence(await due(false, 0, []), CLUB_FORMAT_TEST)).toBe("");
   });
 
   it("MUTATION: an organisation's alert gives the cash, the refund and what is left, never that the cash came to nothing (ALP-1245)", () => {
     const said = (cents: number, cashCents: number | null, refundCents: number) => organisationHandBackAlert("alreadyCancelled", {
-      outcome: cents > 0 ? "task" : "nothing", cents, noteRefund: { cashCents, refundCents }, figure: cashCents === null ? "assumed" : "read", severalReceipts: false, aggregateCapped: false, clearingNoteAlreadyIssued: false,
+      outcome: cents > 0 ? "task" : "nothing", cents, noteRefund: { cashCents, uncountedCents: 0, refundCents }, doubt: null, figure: cashCents === null ? "assumed" : "read", severalReceipts: false, aggregateCapped: false, clearingNoteAlreadyIssued: false,
     }, 20_000, CLUB_FORMAT_TEST)!;
     expect(said(8_000, 20_000, 12_000)).toMatchObject({ amountCents: 8_000, errorMessage: expect.stringContaining("Xero shows $200.00 received. Less the $120.00 already refunded on this payment, which the app knows only from its Xero credit notes, $80.00 is left to give back.") });
     const nothing = said(0, 15_000, 30_000);

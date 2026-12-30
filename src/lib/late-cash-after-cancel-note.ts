@@ -35,10 +35,11 @@ type LateCashAfterCancelWords = {
  * - `may-be-recorded`: a completed hand-back has no note naming it, or a card refund is on the payment, so the note may be
  *   that refund's.
  * - `retired`, `voided`: the note no longer stands, which does not say whether its money went.
+ * - `set-aside`: the note's link is off, though Xero may still hold the note, so nothing says whether its refund was another one.
  * - `no-amount`: the note's amount cannot be read.
  * - `edit-refund`: a booking change's own note records a refund, which no task of the cancellation counts.
  */
-export const LATE_CASH_NOTE_REFUND_DOUBTS = ["hold-released", "may-be-recorded", "retired", "voided", "no-amount", "edit-refund"] as const;
+export const LATE_CASH_NOTE_REFUND_DOUBTS = ["hold-released", "may-be-recorded", "retired", "voided", "set-aside", "no-amount", "edit-refund"] as const;
 export type LateCashNoteRefundDoubt = (typeof LATE_CASH_NOTE_REFUND_DOUBTS)[number];
 
 /** Why such refunds left money off the refund list: the proved ones gave back at least that much, or one is not proved. */
@@ -89,9 +90,15 @@ const UNPROVED_NOTE_REFUND: Readonly<Record<LateCashNoteRefundDoubt, string>> = 
   "may-be-recorded": "a Xero credit note on this payment doesn't say which refund it is for, and it may be one the app has counted already",
   retired: "a Xero credit note for a refund on this payment was retired here as not found in Xero",
   voided: "a Xero credit note for a refund on this payment has been voided",
+  "set-aside": "the app has set aside a Xero credit note for a refund on this payment, and Xero may still hold it",
   "no-amount": "a Xero credit note records a refund on this payment, and the app can't read its amount",
   "edit-refund": "a change to this booking has a Xero credit note for a refund of its own",
 };
+
+/** For the alert about money given back beside such a refund, so nobody pays it unaware; "" where every refund is proved. */
+export function noteRefundDoubtSentence(doubt: LateCashNoteRefundDoubt | null): string {
+  return doubt === null ? "" : ` Check the payment's credit notes in Xero before you return anything: ${UNPROVED_NOTE_REFUND[doubt]}. The app can't tell whether that refund was paid, so the amount here may be too high or too low.`;
+}
 
 /** ALP-1245: some of the money was left off the refund list, because a refund only its credit note records may have given it back. */
 function noteRefundParagraph(input: LateCashAfterCancelWords, { reason, raisedNow }: LateCashNoteRefundWords): string {

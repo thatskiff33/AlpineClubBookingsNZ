@@ -5,7 +5,8 @@ import { readNoteOnlyRefunds } from "@/lib/xero-inbound/note-only-refunds";
 /**
  * The part of an invoice's cash that is spoken for by the OTHER bookings matched to it, so no two of them are given one
  * cent (#1505): what they were credited for late cash, and what they were refunded that only a Xero note records
- * (ALP-1245, `INV-PAY-191`), as far as it is proved. With one booking matched it is nothing. Read under the caller's locks, `lock(1)` among them.
+ * (ALP-1245, `INV-PAY-191`), as far as it is proved: a refund of
+ * theirs in doubt is left out without a word, a stated limit. With one booking matched it is nothing. Read under the caller's locks, `lock(1)` among them.
  */
 export async function cashOfOtherBookings(
   tx: Prisma.TransactionClient,

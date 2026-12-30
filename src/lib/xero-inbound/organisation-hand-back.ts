@@ -29,6 +29,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { hasInvoiceClearingNote, retirePendingClearingNote } from "@/lib/invoice-clearing-note-evidence";
 import { ORGANISATION_LATE_CASH_MARK } from "@/lib/late-cash-task-marks";
 import logger from "@/lib/logger";
+import { type LateCashNoteRefundDoubt, noteRefundDoubtSentence } from "@/lib/late-cash-after-cancel-note";
 import { HAND_BACK_DISMISS_REASON_COPY } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
@@ -58,6 +59,7 @@ export type OrganisationHandBack =
       outcome: "task" | "earlierTask" | "nothing";
       cents: number;
       noteRefund: LateCashDue["noteRefund"];
+      doubt: LateCashDue["doubt"];
       figure: FigureRead;
       /** The delivery wrote more than one receipt, so the task names none and can't be closed as never arrived. */
       severalReceipts: boolean;
@@ -110,21 +112,28 @@ export async function lateCashCents(
   paymentId: string,
   mint: { mintableCents: number; cashUnread: boolean },
   listed: readonly AppliedCreditNote[],
+  invoiceCashCents: number,
 ): Promise<LateCashDue> {
   const { mintableCents, cashUnread } = mint;
-  if (mintableCents === 0) return { cents: 0, noteRefund: null };
-  const noteOnlyCents = (await readNoteOnlyRefunds(tx, paymentId)).cents;
+  if (mintableCents === 0) return { cents: 0, noteRefund: null, doubt: null };
+  const { cents: noteOnlyCents, doubt } = await readNoteOnlyRefunds(tx, paymentId);
   const offCents = cashUnread
     ? Math.max(await refundedCentsNoRowShows(tx, paymentId), noteOnlyCents + listed.reduce((sum, note) => sum + note.appliedCents, 0))
     : noteOnlyCents;
-  return { cents: Math.max(0, mintableCents - offCents), noteRefund: noteOnlyCents > 0 ? { cashCents: cashUnread ? null : mintableCents, refundCents: noteOnlyCents } : null };
+  const cash = cashUnread ? { cashCents: null, uncountedCents: 0 } : { cashCents: mintableCents, uncountedCents: Math.max(0, invoiceCashCents - mintableCents) };
+  return { cents: Math.max(0, mintableCents - offCents), doubt, noteRefund: noteOnlyCents > 0 ? { ...cash, refundCents: noteOnlyCents } : null };
 }
 
 /** What is due of a late transfer, and the refund only a Xero note records that lowered it, where one did. */
 export type LateCashDue = {
   cents: number;
-  /** `cashCents`: what arrived, or null when Xero gave no amount. */
-  noteRefund: { cashCents: number | null; refundCents: number } | null;
+  /**
+   * `cashCents`: what this payment was counted for, or null when Xero gave no amount. `uncountedCents`: the invoice's cash
+   * beyond it, above the payment's own amount or spoken for by other bookings.
+   */
+  noteRefund: { cashCents: number | null; uncountedCents: number; refundCents: number } | null;
+  /** Why some such refund is not proved, so that nothing came off for it, or null. */
+  doubt: LateCashNoteRefundDoubt | null;
 };
 
 /**
@@ -135,14 +144,25 @@ export function clearingNoteBeside(tx: Prisma.TransactionClient, payment: { book
   return hasInvoiceClearingNote(tx, { bookingId: payment.bookingId, xeroRefundCreditNoteId: noteRefund ? null : payment.xeroRefundCreditNoteId });
 }
 
-/** The officers' alert says what a refund known only from its Xero note took off the money, so a small or missing figure is explained. */
-export function noteRefundSentence({ cents, noteRefund }: LateCashDue, format: ClubFormat): string {
+/**
+ * The officers' alert says what a refund known only from its Xero note took off the money, so a small or missing figure
+ * is explained, and which such refund is not proved, so nobody returns the money unaware.
+ */
+export function noteRefundSentence(due: LateCashDue, format: ClubFormat): string {
+  return `${provedNoteRefundSentence(due, format)}${noteRefundDoubtSentence(due.doubt)}`;
+}
+
+function provedNoteRefundSentence({ cents, noteRefund }: LateCashDue, format: ClubFormat): string {
   if (!noteRefund) return "";
+  const { cashCents, uncountedCents } = noteRefund;
   const refund = `${formatCents(noteRefund.refundCents, format)} already refunded on this payment, which the app knows only from its Xero credit notes`;
   const left = cents > 0 ? `${formatCents(cents, format)} is left to give back` : "nothing is left to give back";
-  const sum = noteRefund.cashCents === null
+  const received = uncountedCents > 0 && cashCents !== null
+    ? `Xero shows ${formatCents(cashCents + uncountedCents, format)} received on this invoice, and ${formatCents(cashCents, format)} of it was counted for this payment.`
+    : `Xero shows ${formatCents(cashCents ?? 0, format)} received.`;
+  const sum = cashCents === null
     ? `Xero did not say how much arrived, so the payment's own amount was used, less any invoice corrections and the ${refund}: ${left}.`
-    : `Xero shows ${formatCents(noteRefund.cashCents, format)} received. Less the ${refund}, ${left}.`;
+    : `${received} Less the ${refund}, ${left}.${uncountedCents > 0 ? ` The other ${formatCents(uncountedCents, format)} is not in that sum: check what it is for.` : ""}`;
   return ` ${sum} Check that refund on the bank statement: if it was not sent, more is owed.`;
 }
 
@@ -236,6 +256,7 @@ export async function handBackOrganisationLateCash(
     outcome: !owesTask ? "nothing" : alreadyRaised ? "earlierTask" : "task",
     cents,
     noteRefund: due.noteRefund,
+    doubt: due.doubt,
     figure,
     severalReceipts,
     aggregateCapped: mint.aggregateCapped,
@@ -268,7 +289,7 @@ export function organisationHandBackAlert(
     ? " An invoice-clearing credit note is also recorded for this invoice, sent or waiting to be sent, so look for it in Xero."
     : " An invoice-clearing credit note was ALREADY issued for this invoice, so also check Xero for duplicate settlement artifacts.";
   const refunded = noteRefundSentence(handBack, format);
-  if (handBack.outcome === "nothing" && refunded) {
+  if (handBack.outcome === "nothing" && handBack.noteRefund) {
     return {
       amountCents: handBack.noteRefund?.cashCents ?? paymentCents,
       errorMessage: `${cancelledHere}Xero reports the invoice of a cancelled booking that belongs to an ORGANISATION as paid. No refund task was raised.${refunded} Nothing is held as account credit.${clearingNote}`,
@@ -276,13 +297,13 @@ export function organisationHandBackAlert(
   }
   if (handBack.outcome === "nothing") {
     const why = handBack.aggregateCapped
-      ? "this invoice's cash is already credited for other booking(s) on the same invoice"
+      ? "this invoice's cash is already credited or refunded for other booking(s) on the same invoice"
       : handBack.figure === "assumed"
         ? "Xero did not say how much arrived, and the corrections the app could match to this payment cover all of it"
         : "Xero's own figures for the invoice's cash come to zero";
     return {
       amountCents: paymentCents,
-      errorMessage: `${cancelledHere}Xero reports the invoice of a cancelled booking that belongs to an ORGANISATION as paid. No refund task was raised, because ${why}. Nothing is held as account credit. Check the invoice in Xero and the bank statement, and refund the organisation directly if cash arrived for this booking.${clearingNote}`,
+      errorMessage: `${cancelledHere}Xero reports the invoice of a cancelled booking that belongs to an ORGANISATION as paid. No refund task was raised, because ${why}. Nothing is held as account credit. Check the invoice in Xero and the bank statement, and refund the organisation directly if cash arrived for this booking.${refunded}${clearingNote}`,
     };
   }
   if (handBack.outcome === "earlierTask") {
@@ -294,7 +315,7 @@ export function organisationHandBackAlert(
   const amount = formatCents(handBack.cents, format);
   return {
     amountCents: handBack.cents,
-    errorMessage: `${cancelledHere}Internet Banking cash of ${amount} arrived for ${arm === "noBedsLeft" ? "this booking, which" : "an already-cancelled booking that"} belongs to an ORGANISATION. An organisation has no member account, so the money is NOT held as account credit — a manual refund task has been raised on the payments board for that amount and stays open until somebody returns the money and closes it. Verify the invoice in Xero, then refund the organisation directly.${handBack.aggregateCapped ? " Part of this invoice's cash is already credited for other booking(s) on the same invoice, so the task is for what was left." : ""}${refunded}${clearingNote}${figureCaution(handBack.figure, handBack.severalReceipts)}`,
+    errorMessage: `${cancelledHere}Internet Banking cash of ${amount} arrived for ${arm === "noBedsLeft" ? "this booking, which" : "an already-cancelled booking that"} belongs to an ORGANISATION. An organisation has no member account, so the money is NOT held as account credit — a manual refund task has been raised on the payments board for that amount and stays open until somebody returns the money and closes it. Verify the invoice in Xero, then refund the organisation directly.${handBack.aggregateCapped ? " Part of this invoice's cash is already credited or refunded for other booking(s) on the same invoice, so the task is for what was left." : ""}${refunded}${clearingNote}${figureCaution(handBack.figure, handBack.severalReceipts)}`,
   };
 }
 

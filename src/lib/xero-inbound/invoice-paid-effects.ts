@@ -698,7 +698,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
         );
         const { cashUnverified, aggregateCapped } = mint;
         // ALP-1117: less the invoice corrections when no amount could be read, in every arm alike.
-        const due = await lateCashCents(tx, settlementPayment.id, mint, receiptFigure.appliedCorrectionNotes);
+        const due = await lateCashCents(tx, settlementPayment.id, mint, receiptFigure.appliedCorrectionNotes, invoiceCash.knownCents);
         const mintableCents = due.cents;
         const mintPartial = receiptFigure.isPartPayment(mint);
 
@@ -816,7 +816,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
               aggregateCapped,
             },
             aggregateCapped
-              ? "Xero PAID invoice's cash was already fully minted for other Internet Banking payments on the same invoice; no further member credit minted for this cancelled booking (#1505)"
+              ? "Xero PAID invoice's cash was already credited or refunded in full for other Internet Banking payments on the same invoice; no further member credit minted for this cancelled booking (#1505)"
               : due.noteRefund
               ? "Refunds known only from their Xero credit notes cover all of the cash on a cancelled booking's paid invoice; no member credit minted (ALP-1245)"
               : "Xero PAID invoice classified as cash-settled but its cash quantified to zero; no member credit minted for the cancelled booking"
@@ -1097,7 +1097,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
           // mixed invoice, as the already-cancelled arm above.
           const mint = resolveMintableCents(receiptFigure.receiptCents, invoiceCash, otherMintedCents);
           const { cashUnverified, aggregateCapped } = mint;
-          const due = await lateCashCents(tx, fresh.id, mint, receiptFigure.appliedCorrectionNotes); // ALP-1117
+          const due = await lateCashCents(tx, fresh.id, mint, receiptFigure.appliedCorrectionNotes, invoiceCash.knownCents); // ALP-1117
           const mintableCents = due.cents;
           const mintPartial = receiptFigure.isPartPayment(mint);
           if (aggregateCapped) {
@@ -1421,7 +1421,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
           checkOut: outcome.payment.booking.checkOut,
           amountCents: outcome.creditedCents,
           errorMessage: outcome.aggregateCapped
-            ? `Internet Banking cash of ${formatCents(outcome.creditedCents, format)} was credited for an already-cancelled booking, but this invoice's cash was already partly credited to other Internet Banking payment(s) matched to the same invoice. This payment's face amount is ${formatCents(outcome.invoiceExpectedCents, format)}; only the invoice's remaining cash is held as the member's account credit, because the aggregate credit across all payments on one invoice can never exceed the invoice's cash. Verify the invoice's payments in Xero. ${LATER_CASH_OWED_SENTENCE}${outcome.clearingNoteAlreadyIssued ? " An invoice-clearing credit note was ALREADY issued for this invoice, so also check Xero for duplicate settlement artifacts." : ""}${unverifiedSuffix}`
+            ? `Internet Banking cash of ${formatCents(outcome.creditedCents, format)} was credited for an already-cancelled booking, but this invoice's cash was already partly credited or refunded for other Internet Banking payment(s) matched to the same invoice. This payment's face amount is ${formatCents(outcome.invoiceExpectedCents, format)}; only the invoice's remaining cash is held as the member's account credit, because the aggregate credit across all payments on one invoice can never exceed the invoice's cash. Verify the invoice's payments in Xero. ${LATER_CASH_OWED_SENTENCE}${outcome.clearingNoteAlreadyIssued ? " An invoice-clearing credit note was ALREADY issued for this invoice, so also check Xero for duplicate settlement artifacts." : ""}${unverifiedSuffix}`
             : outcome.creditedPartial
             ? `Internet Banking cash of ${formatCents(outcome.creditedCents, format)} was received for an already-cancelled booking whose ${formatCents(outcome.invoiceExpectedCents, format)} payment was otherwise settled by credit allocation in Xero (mixed invoice). Only the cash portion is held as the member's account credit — verify the allocation source on the invoice (the app's own invoice-clearing credit note is routine; a manual write-off or an operator-allocated member credit note needs its own follow-up). ${LATER_CASH_OWED_SENTENCE}${outcome.clearingNoteAlreadyIssued ? " An invoice-clearing credit note was ALREADY issued for this invoice, so also check Xero for duplicate settlement artifacts." : ""}${unverifiedSuffix}`
             : outcome.clearingNoteAlreadyIssued
@@ -1488,7 +1488,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
           checkOut: outcome.payment.booking.checkOut,
           amountCents: outcome.due.noteRefund?.cashCents ?? outcome.payment.amountCents,
           errorMessage: outcome.aggregateCapped
-            ? "This cancelled booking's Xero invoice reports PAID, but the invoice's cash was already fully credited to other Internet Banking payment(s) matched to the same invoice, so this payment was marked settled with NO member credit (the aggregate credit across all payments on one invoice can never exceed the invoice's cash). Reconcile the invoice manually in Xero and credit the member if additional cash actually arrived for this payment."
+            ? "This cancelled booking's Xero invoice reports PAID, but the invoice's cash was already fully credited or refunded for other Internet Banking payment(s) matched to the same invoice, so this payment was marked settled with NO member credit (the aggregate credit across all payments on one invoice can never exceed the invoice's cash). Reconcile the invoice manually in Xero and credit the member if additional cash actually arrived for this payment."
             : outcome.due.noteRefund
             ? `This cancelled booking's Xero invoice reports PAID, so the payment was marked settled, but no member credit was created.${noteRefundSentence(outcome.due, format)}`
             : "This cancelled booking's Xero invoice reports PAID with cash-classified evidence that quantifies to zero, so the payment was marked settled but NO member credit was minted. Reconcile the invoice manually in Xero and credit the member if cash actually arrived.",
@@ -1541,8 +1541,8 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
       // The Xero account-credit note is now enqueued inside the reconcile
       // transaction above (atomic with the local credit), so there is no
       // post-commit fire-and-forget enqueue here.
-      // ALP-1245: refunds only their Xero notes record took all of it, so nobody is told of a credit.
-      const refundedInFull = !outcome.credited && outcome.due.noteRefund !== null && outcome.due.cents === 0;
+      // ALP-1245: refunds only their Xero notes record, or other bookings on the invoice, took all of it: nobody is told of a credit.
+      const nothingCredited = outcome.creditedCents === 0;
       const organisationAlert = organisationHandBack
         ? organisationHandBackAlert("noBedsLeft", organisationHandBack, outcome.payment.amountCents, format)
         : null;
@@ -1555,7 +1555,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
         checkOut: outcome.payment.booking.checkOut,
         ...(organisationAlert ?? {
           amountCents: outcome.credited ? outcome.creditedCents : outcome.payment.amountCents,
-          errorMessage: `Internet Banking payment reconciled, but the lodge no longer had capacity. The booking was cancelled and ${refundedInFull ? "no member account credit was created" : "member account credit was created"}.${noteRefundSentence(outcome.due, format)}${outcome.creditRestoredCents > 0 ? ` The ${formatCents(outcome.creditRestoredCents, format)} of account credit the booking had applied was restored to the member in full.` : ""}${outcome.creditedPartial && !outcome.aggregateCapped ? ` Only ${formatCents(outcome.creditedCents, format)} of the ${formatCents(outcome.invoiceExpectedCents, format)} payment arrived as cash (mixed invoice) — the credit was sized at the cash portion; verify the allocation source on the invoice in Xero.` : ""}${outcome.aggregateCapped ? ` This invoice's cash was already partly credited to other Internet Banking payment(s) matched to the same invoice, so this booking's credit was capped at the invoice's remaining cash${outcome.credited ? ` (${formatCents(outcome.creditedCents, format)}, from a ${formatCents(outcome.invoiceExpectedCents, format)} payment)` : " (nothing remained, so no credit was created)"}; the aggregate credit across all payments on one invoice can never exceed the invoice's cash. Verify the invoice's payments in Xero.` : ""}${outcome.cashUnverified ? " Cash amounts could not be fully verified from the Xero payload — confirm the figures against the invoice in Xero." : ""}`,
+          errorMessage: `Internet Banking payment reconciled, but the lodge no longer had capacity. The booking was cancelled and ${nothingCredited ? "no member account credit was created" : "member account credit was created"}.${noteRefundSentence(outcome.due, format)}${outcome.creditRestoredCents > 0 ? ` The ${formatCents(outcome.creditRestoredCents, format)} of account credit the booking had applied was restored to the member in full.` : ""}${outcome.creditedPartial && !outcome.aggregateCapped ? ` Only ${formatCents(outcome.creditedCents, format)} of the ${formatCents(outcome.invoiceExpectedCents, format)} payment arrived as cash (mixed invoice) — the credit was sized at the cash portion; verify the allocation source on the invoice in Xero.` : ""}${outcome.aggregateCapped ? ` This invoice's cash was already partly credited or refunded for other Internet Banking payment(s) matched to the same invoice, so this booking's credit was capped at the invoice's remaining cash${outcome.credited ? ` (${formatCents(outcome.creditedCents, format)}, from a ${formatCents(outcome.invoiceExpectedCents, format)} payment)` : " (nothing remained, so no credit was created)"}; the aggregate credit across all payments on one invoice can never exceed the invoice's cash. Verify the invoice's payments in Xero.` : ""}${outcome.cashUnverified ? " Cash amounts could not be fully verified from the Xero payload — confirm the figures against the invoice in Xero." : ""}`,
         }),
         paymentIntentId: invoiceId,
       }, format).catch((err) =>
@@ -1575,7 +1575,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
         outcome.payment.booking.checkOut,
         organisationRefund?.cents ?? (outcome.credited ? outcome.creditedCents : outcome.payment.amountCents),
         format,
-        organisationRefund?.method ?? (refundedInFull ? "club_to_check" : "credit"),
+        organisationRefund?.method ?? (nothingCredited ? "club_to_check" : "credit"),
         // #3792: the applied credit the cancel restored, as the hold release passes it.
         outcome.creditRestoredCents,
         outcome.payment.booking.lodgeId,
