@@ -151,6 +151,11 @@ export async function loadMemberGuestReplacementPolicy(): Promise<MemberGuestRep
   return { membersCanAnswer, approvalRequired, pendingHoldExpiryDays };
 }
 
+/**
+ * Refuses a create that must ask an agreed member again once member guests are off
+ * (`INV-GUEST-021`). The share lock on the settings row makes a switch wait for this
+ * transaction, so the club cannot turn them off between this read and the commit.
+ */
 export async function assertMemberGuestsCanStillAnswer(tx: PrismaTransactionClient): Promise<void> {
   await tx.$executeRaw`SELECT 1 FROM "ClubModuleSettings" WHERE "id" = ${CLUB_MODULE_SETTINGS_ID} FOR SHARE`;
   if (!(await isEffectiveModuleEnabled(MEMBER_GUEST_MODULE_KEY, tx))) throw new MemberGuestsSwitchedOffError();

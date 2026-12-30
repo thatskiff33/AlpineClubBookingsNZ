@@ -19,6 +19,8 @@ const h = vi.hoisted(() => ({
   /** What the club does about unpaid subscriptions; null leaves the real answer. */
   lockoutMode: null as string | null,
   beforeCreate: null as (() => Promise<unknown>) | null,
+  /** Runs inside the create's transaction, once it has seen member guests still on. */
+  afterStillOn: null as (() => Promise<unknown>) | null,
 }));
 
 vi.mock("@/lib/email", async (importOriginal) => {
@@ -51,6 +53,17 @@ vi.mock("@/lib/booking-create", async (importOriginal) => {
     createConfirmedBooking: async (...args: Parameters<typeof actual.createConfirmedBooking>) => {
       await h.beforeCreate?.();
       return actual.createConfirmedBooking(...args);
+    },
+  };
+});
+
+vi.mock("@/lib/member-guest-add-policy", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/member-guest-add-policy");
+  return {
+    ...actual,
+    assertMemberGuestsCanStillAnswer: async (...args: Parameters<typeof actual.assertMemberGuestsCanStillAnswer>) => {
+      await actual.assertMemberGuestsCanStillAnswer(...args);
+      await h.afterStillOn?.();
     },
   };
 });
@@ -214,6 +227,7 @@ async function clean() {
     h.guestMail.length = 0;
     h.lockoutMode = null;
     h.beforeCreate = null;
+    h.afterStillOn = null;
     await clean();
     await clubSets({});
     await setRates(NIGHT_CENTS);
@@ -324,6 +338,36 @@ async function clean() {
     expect(await annaOn(ENTRY)).toEqual(AGREED);
     expect(await prisma.booking.count({ where: { memberId: SAM, lodgeId: LODGE_B } })).toBe(0);
     expect(h.guestMail).toEqual([]);
+  });
+
+  it.each([
+    ["only its deadline moved: still that offer, and returned", { waitlistOfferExpiresAt: day("2026-08-30") }, "returned to the waitlist", "WAITLISTED"],
+    ["the offer changed: left alone, and the member is told so", { waitlistOfferedPriceCents: 1 }, "offer changed", "WAITLIST_OFFERED"],
+  ])("switched off while the accept runs, %s", async (_case, change, told, status) => {
+    await waiting(AGREED);
+    await pass();
+    h.beforeCreate = async () => {
+      await clubSets({ memberGuests: false });
+      await prisma.booking.update({ where: { id: ENTRY }, data: change });
+    };
+    expect(await accept()).toMatchObject({ success: false, error: expect.stringContaining(told) });
+    expect((await booking(ENTRY)).status).toBe(status);
+    expect(await prisma.booking.count({ where: { memberId: SAM, lodgeId: LODGE_B } })).toBe(0);
+  });
+
+  it("makes a switch-off wait for a booking that has already seen member guests on", async () => {
+    await waiting(AGREED);
+    let switching: Promise<unknown> | undefined;
+    let first: unknown;
+    h.afterStillOn = async () => {
+      switching = clubSets({ memberGuests: false }).then(() => "switched off");
+      first = await Promise.race([switching, new Promise((resolve) => setTimeout(resolve, 500, "still waiting"))]);
+    };
+    const newId = await offeredAndAccepted();
+    expect(first).toBe("still waiting");
+    expect(await switching).toBe("switched off");
+    expect(await annaOn(newId)).toEqual(ASKED_AGAIN);
+    expect(h.guestMail.map(({ args }) => args.bookingId)).toEqual([newId]);
   });
 
   it("gives at least two hours to answer when the old deadline is nearly up or past", async () => {

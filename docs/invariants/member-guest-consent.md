@@ -359,13 +359,16 @@ leave a stale row here.
 - **Every rule reads the consent the new booking will hold.** The offer asks adult
   supervision and the paid-up adult first; hosting is asked only by the accept.
 - **The offer says so first**: its email and card tell the member that invited
-  members will be asked again and that the club may, or must, approve. No offer is
+  members will be asked again, that an officer may need to approve, and that a lodge
+  requiring an adult member to stay may refuse. No offer is
   made where the paid-up-adult rule would refuse the accept.
 - **The replaced booking's open requests close with it.** `PENDING` becomes
   `EXPIRED` in the transaction that cancels the entry, or the new booking a moved
   price undoes. An answer already given stands. Nobody is emailed about it.
 - **With member guests switched off**, a waiting member is still waiting. Nobody is
   emailed, because the link would not work. A party with an agreed member the club
-  would have to ask again is not offered another lodge.
+  would have to ask again is not offered another lodge, and an accept is refused and
+  the entry returned to the waitlist. The create asks again under a share lock on
+  the settings row, so a switch in between cannot slip through.
 - Home: `member-guest-consent-replace.ts`. Guard:
   `waitlist-cross-lodge-consent.realdb.test.ts`.

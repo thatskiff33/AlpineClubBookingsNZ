@@ -237,6 +237,8 @@ export interface CrossLodgeConfirmResult {
 const DUPLICATE_STAY_ERROR =
   "You already have a booking at this lodge for these dates. Cancel it before accepting this offer.";
 
+const OFFER_CHANGED_ERROR = "This waitlist offer changed while it was being confirmed. Refresh and try again.";
+
 type CrossLodgeOfferEntry = Prisma.BookingGetPayload<{
   include: {
     guests: { include: { nights: true } };
@@ -259,12 +261,14 @@ const CROSS_LODGE_MINIMUM_STAY_ERROR =
 /**
  * A refused cross-lodge offer back to the waitlist in its own transaction, so the
  * entry keeps its place. Never throws: the member's refusal stands either way.
+ * After Phase 1, `validated` limits it to the offer the member accepted. Answers
+ * whether the entry went back.
  */
-async function returnCrossLodgeOffer(bookingId: string, offeredLodgeId: string, after: string, validated?: CrossLodgeOfferEntry): Promise<void> {
+async function returnCrossLodgeOffer(bookingId: string, offeredLodgeId: string, after: string, validated?: CrossLodgeOfferEntry): Promise<boolean> {
   try {
-    await prisma.$transaction(async (tx) => {
+    return await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-      const current = validated ?? await tx.booking.findUnique({
+      const current = validated ? await offerSnapshotAcrossWindowRestart(tx, validated) : await tx.booking.findUnique({
         where: { id: bookingId },
         select: {
           id: true,
@@ -279,14 +283,15 @@ async function returnCrossLodgeOffer(bookingId: string, offeredLodgeId: string, 
           waitlistOfferedPriceCents: true,
         },
       });
-      if (current?.status !== BookingStatus.WAITLIST_OFFERED) return;
+      if (current?.status !== BookingStatus.WAITLIST_OFFERED) return false;
       for (const lodgeId of [offeredLodgeId, current.lodgeId].sort()) {
         await acquireLodgeCapacityLock(tx, lodgeId);
       }
-      await revertOfferToWaitlisted(tx, current);
+      return revertOfferToWaitlisted(tx, current);
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   } catch (err) {
     logger.error({ err, bookingId }, `Failed to revert cross-lodge offer after ${after}`);
+    return false;
   }
 }
 
@@ -514,6 +519,7 @@ export async function confirmCrossLodgeWaitlistOffer(
       // The nights left, with the locks held (`INV-CAP-044`).
       const stay = waitlistStayLeft(entry, clubTodayAsStoredDate(clubZone));
       if (!stay) return { ok: false as const, result: { ...WAITLIST_STAY_FINISHED_REFUSAL } };
+      // Asked by the offer pass too; the club may have switched member guests off since.
       if (losesAgreementAtAnotherLodge(stay.guests, memberGuestPolicy)) {
         await revertOfferToWaitlisted(tx, entry);
         return { ok: false as const, result: memberGuestsOff };
@@ -746,8 +752,8 @@ export async function confirmCrossLodgeWaitlistOffer(
     // here (INV-LOCK-006): the route answers its retryable 503.
     if (isTransactionContention(err)) throw err;
     if (err instanceof MemberGuestsSwitchedOffError) {
-      await returnCrossLodgeOffer(bookingId, offeredLodgeId, "member guests switched off", entry);
-      return memberGuestsOff;
+      const returned = await returnCrossLodgeOffer(bookingId, offeredLodgeId, "member guests switched off", entry);
+      return returned ? memberGuestsOff : { success: false, error: OFFER_CHANGED_ERROR };
     }
     if (isHostingCoverageParticipantRetry(err)) {
       return {
@@ -814,7 +820,7 @@ export async function confirmCrossLodgeWaitlistOffer(
       if (!reverted) {
         return {
           success: false,
-          error: "This waitlist offer changed while it was being confirmed. Refresh and try again.",
+          error: OFFER_CHANGED_ERROR,
         };
       }
     } catch (err) {

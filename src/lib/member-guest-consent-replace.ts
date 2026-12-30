@@ -64,10 +64,12 @@ export function losesAgreementAtAnotherLodge(
   return !policy.membersCanAnswer && needsFreshAgreement(guests, policy);
 }
 
+/** Whether moving asks a member who had agreed to agree again. */
 export function needsFreshAgreement(guests: readonly GuestWithConsent[], policy: MemberGuestReplacementPolicy): boolean {
   return guests.some(({ consentStatus }) => consentStatus !== consentAtAnotherLodge(consentStatus, policy));
 }
 
+/** Raised in the create's transaction, which rolls back; the accept answers it. */
 export class MemberGuestsSwitchedOffError extends Error {}
 
 /** Whether the new booking puts the question to any invited member. */

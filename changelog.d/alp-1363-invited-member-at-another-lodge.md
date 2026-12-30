@@ -13,10 +13,15 @@
   the new lodge.
 
   Before accepting, the member now reads in the offer email and on the offer card
-  that the members they invited will be asked again, and that the club may need to
-  approve the booking. If the club needs a paid-up adult on the booking and only
+  that the members they invited will be asked again, that the new booking may need
+  an officer's approval, and that it may be refused if the lodge requires an adult
+  member to stay. If the club needs a paid-up adult on the booking and only
   an invited member could be that adult, the other lodge is no longer offered,
   because accepting would have been refused.
+
+  If the club switches member guests off, a member who had agreed cannot be asked
+  again. Their party then stays on its own lodge's waitlist, even if the other
+  lodge was already offered.
 
   The email link for the old booking stops working. A family adult who opens it
   reads that the booking was cancelled and to look for a newer email.

@@ -73,7 +73,8 @@ which by definition that booking is not. See
    must have one for that lodge too. A member they invited does not count until
    they have agreed to the other lodge, so such a party waits for its own lodge.
    So does a party with a member who agreed to come, if you have since switched
-   member guests off, because that member could not be asked again.
+   member guests off, because that member could not be asked again. If you switch
+   them off after the offer, accepting it returns the party to the waitlist.
 
 4. **When an offer lapses.** The entry goes back to its original place and
    number, and in the same run the place is offered to the next party behind it
@@ -187,7 +188,9 @@ not matter whether 1 September was full.
   same deadline, and one who said no is not asked. For example, Anna agrees to
   join Sam and a child at one lodge, and Sam accepts a place at another. Anna gets
   an email about the new lodge, and the booking waits for your review. It still
-  waits after Anna agrees. The offer tells Sam all this before Sam accepts. If your
+  waits after Anna agrees. Before Sam accepts, the offer says that Anna will be
+  asked again, that the booking may need an officer's approval, and that it may be
+  refused if the lodge requires an adult member to stay. If your
   club only tells members they were added, Anna still counts and is told.
 - **If a review was already waiting for your decision**, a booking at the member's
   own lodge waits for it in the same way, even when an adult has agreed to come
