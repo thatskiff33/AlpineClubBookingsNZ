@@ -6396,7 +6396,9 @@ change's card capture kept, nothing parked on its intent, primary invoice
   or one naming or covering it, or a kept-capture invoice). A paying invoice
   that bills less than a capture carrying the shortfall's money leaves the rest
   to the receipt, queued when that invoice is released (INV-PAY-191). A replay,
-  or the webhook and the confirm route at once, find it (already-released)
+  or the webhook and the confirm route at once, find it (already-released). One
+  found SUCCEEDED as recorded-by-supplementary-invoice with no payment linked is
+  queued afresh where the recorder now says a receipt is owed (ALP-1328)
 late change capture KEPT on a cancelled, invoiced booking (the #3639 task
   DISMISSED; #4324, INV-PAY-144) -> the keep's one decision, under the task row
   then the change's anchor lock (the repair tool's QUEUE_KEPT_LATE_CAPTURE_RECORD

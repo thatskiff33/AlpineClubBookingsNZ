@@ -20,6 +20,7 @@
  */
 import {
   readAdditionalCaptureReceiptPayload,
+  receiptLeftToSupplementaryInvoice,
   splitReceiptLegsSummary,
   XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE,
 } from "@/lib/additional-capture-receipt-payload";
@@ -158,6 +159,8 @@ export async function loadAdditionalCaptureReceiptEvidence(
     const operationsByTransactionId = new Map<string, XeroOperationRecord[]>();
     for (const operation of operations) {
       if (!operation.localId || operation.queueType !== XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE) continue;
+      // ALP-1328: finished for a supplementary invoice: no receipt. A payment linked still says recorded; else who records the capture is read below.
+      if (receiptLeftToSupplementaryInvoice(operation)) continue;
       operationsByTransactionId.set(operation.localId, [
         ...(operationsByTransactionId.get(operation.localId) ?? []),
         operation,

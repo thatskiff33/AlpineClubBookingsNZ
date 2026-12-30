@@ -181,6 +181,18 @@ const REFUSAL_TEXT = {
 
 export type AdditionalCaptureReceiptRefusal = keyof typeof REFUSAL_TEXT;
 
+/**
+ * What an officer does once the missing invoice is voided or answered by hand,
+ * which puts nothing back. `held`: another invoice comes first, so a Retry
+ * records what fits. `first`: the missing one comes first, so nothing is decided
+ * past it (`receiptCandidates`) and only its number, which links it, helps.
+ */
+const MISSING_INVOICE_ANSWERED_TEXT = {
+  held: "Once that invoice is voided, or you resolve its operation or give its number, retry this operation: what fits is recorded and you are told of the rest. If nothing fits, it is refused again",
+  first:
+    "Once you give that invoice's number, retry this operation: what fits is recorded and you are told of the rest. If it is voided, or resolved without a number, a retry is refused again, so record the payment by hand",
+} as const;
+
 async function alertOfficer(paymentIntentId: string, operationId: string, message: string): Promise<void> {
   try {
     await sendAdminXeroSyncErrorAlert({
@@ -466,9 +478,10 @@ export async function recordAdditionalCaptureReceipt(
       const recordedNote = [(await recordedElsewhereNote(counted)).recordedNote, disputed ? DISPUTED_MONEY_NOTE : null].filter(Boolean).join(" ");
       return recordedNote ? { recordedNote } : {};
     };
-    const refuseForMissing = async (missing: { operationId: string | null }) =>
-      closeRefused("gap-invoice-not-in-xero", { supplementaryOperationId: missing.operationId, ...(await noteFor()) }, besideGap);
-    if (missingFirst) return refuseForMissing(missingFirst);
+    const refuseForMissing = async (missing: { operationId: string | null }, answered: keyof typeof MISSING_INVOICE_ANSWERED_TEXT) =>
+      closeRefused("gap-invoice-not-in-xero", { supplementaryOperationId: missing.operationId, ...(await noteFor()) }, besideGap,
+        `${REFUSAL_TEXT["gap-invoice-not-in-xero"]}. ${MISSING_INVOICE_ANSWERED_TEXT[answered]}`);
+    if (missingFirst) return refuseForMissing(missingFirst, "first");
 
     const client = await providers.getAuthenticatedXeroClient();
     const reads = new Map<string, InvoiceRead>();
@@ -524,7 +537,7 @@ export async function recordAdditionalCaptureReceipt(
     // payment waits for that invoice (`additional-capture-receipt-requeue.ts`). One
     // that will never come holds nothing: what fits is recorded, the rest told.
     if (missingGap && Math.min(capturedCents - recordedSoFar, gapMayTakeCents) > 0 && (legs.length === 0 || (heldForGap && (await gapInvoiceMayStillCome(gap))))) {
-      return refuseForMissing(missingGap);
+      return refuseForMissing(missingGap, "held");
     }
     // #4324: never on a cancelled booking - nothing new is billed there.
     // What another invoice leaves over raises a gap only for a payment the gap may

@@ -232,7 +232,7 @@ export async function completeRecordedReceipt(
   if (unrecordedCents > 0 || plan.disputed === "carried") {
     const format = await clubFormatValues();
     const placed = plan.legs.map((leg) => `${formatCents(leg.amountCents, format)} on ${leg.invoiceId}`).join(", ");
-    const message = `A card payment for a booking change was recorded in Xero for ${placed} of the ${formatCents(plan.capturedCents, format)} captured.${unrecordedCents > 0 ? ` The remaining ${formatCents(unrecordedCents, format)} is not on any Xero invoice.` : ""}${plan.disputed ? ` ${DISPUTED_MONEY_NOTE}` : ""}`;
+    const message = `A card payment for a booking change was recorded in Xero for ${placed} of the ${formatCents(plan.capturedCents, format)} left for this receipt to record.${unrecordedCents > 0 ? ` The remaining ${formatCents(unrecordedCents, format)} is not on any Xero invoice.` : ""}${plan.disputed ? ` ${DISPUTED_MONEY_NOTE}` : ""}`;
     logger.error({ operationId: input.operationId, bookingId: input.bookingId, paymentIntentId: input.paymentIntentId, plan, unrecordedCents }, message);
     await input.alertOfficer(input.paymentIntentId, input.operationId, message);
   }

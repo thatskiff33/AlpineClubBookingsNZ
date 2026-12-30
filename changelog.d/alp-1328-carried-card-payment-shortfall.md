@@ -1,5 +1,6 @@
-- **A card payment that covers an earlier change's unpaid money now reaches the Xero
-  invoice that bills it.** A booking changed while its first Xero invoice is being
+- **A card payment for a later change now reaches the second Xero invoice raised for
+  a change that raced the booking's first one, when it carries that change's unpaid
+  money.** A booking changed while its first Xero invoice is being
   raised gets the difference on a second invoice. If the member then paid through a
   request for a later change, the app never put that money on the second invoice:
   Xero went on showing it as owing although the club held the money. The payment now goes
@@ -7,7 +8,8 @@
   over from earlier unpaid ones. Where another change's own invoice may be what the
   money was for, that part is not put on the second invoice and an officer is told.
   The booking-vs-Xero repair report now also lists an earlier payment of this kind
-  that only its own change's invoice recorded.
+  that only its own change's invoice recorded. Money still due on the booking's
+  first invoice itself is not changed by this.
 - **A card payment is no longer half recorded when that second invoice failed.** If
   Xero refused the second invoice, the payment is now held whole, and an officer is
   told. Pressing **Retry** on the invoice is enough: once it is in Xero, the payment

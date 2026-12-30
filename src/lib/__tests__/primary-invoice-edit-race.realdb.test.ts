@@ -1435,6 +1435,71 @@ async function reviewTasks() {
         expect(xero.alerts).toEqual([]);
       }, 60_000);
 
+      describe("the old release, still running during a deploy, finished the receipt for that invoice with nothing recorded", () => {
+        const receipts = () => prisma.xeroSyncOperation.findMany({ where: { queueType: "ADDITIONAL_CAPTURE_RECEIPT" } });
+        const enqueue = async (intent: string) => (await import("@/lib/additional-capture-receipt-enqueue")).enqueueAdditionalCaptureReceiptOperation(intent);
+        async function closedByTheOldWorker() {
+          await shortfallOf500();
+          await add(2);
+          await drainXeroWork();
+          const request = await memberPays();
+          await prisma.xeroSyncOperation.update({
+            where: { id: (await receipt())!.id },
+            data: { status: "SUCCEEDED", completedAt: new Date("2026-07-01T00:00:00.000Z"), responsePayload: { skipped: "recorded-by-supplementary-invoice" } },
+          });
+          await runOutbox();
+          return { ...request, intent: request.stripePaymentIntentId! };
+        }
+        async function reported() {
+          const repair = await import("@/lib/xero-booking-repair-additional-capture");
+          const booking = await prisma.booking.findUniqueOrThrow({ where: { id: BOOKING_ID }, include: { payment: { include: { transactions: { where: { status: "SUCCEEDED" } } } } } });
+          const evidence = (await repair.loadAdditionalCaptureReceiptEvidence(prisma, [booking])).get(BOOKING_ID);
+          const findings: Parameters<typeof repair.addUnrecordedAdditionalCaptureFindings>[0]["findings"] = [];
+          repair.addUnrecordedAdditionalCaptureFindings({ findings, actionMap: new Map(), booking, paymentId: PAYMENT_ID, captures: booking.payment!.transactions, evidence });
+          return findings;
+        }
+        const linkAPayment = (id: string) =>
+          prisma.xeroObjectLink.create({ data: { localModel: "PaymentTransaction", localId: id, xeroObjectType: "PAYMENT", xeroObjectId: "race-3980-linked", role: "ADDITIONAL_CAPTURE_PAYMENT", active: true } });
+
+        it("MUTATION: the repair report lists it, with how much is already recorded", async () => {
+          const { id } = await closedByTheOldWorker();
+          expect(await reported()).toEqual([expect.objectContaining({
+            code: "ADDITIONAL_CAPTURE_NOT_RECORDED_IN_XERO",
+            details: expect.objectContaining({ paymentTransactionId: id, capturedCents: 70_000, alreadyRecordedCents: 20_000 }),
+          })]);
+          await linkAPayment(id);
+          expect(await reported()).toEqual([]);
+        }, 60_000);
+
+        it("MUTATION: queued again, once, and the $500.00 is recorded once", async () => {
+          const { intent } = await closedByTheOldWorker();
+          const again = await enqueue(intent);
+          expect(again).toMatchObject({ outcome: "queued" });
+          expect(await enqueue(intent)).toEqual({ ...again, outcome: "already-queued" });
+          await runOutbox();
+          expect(xero.paidOn((await shortfall()).invoiceId)).toEqual([50_000]);
+          expect(xero.totalDueCents()).toBe(0);
+          expect(await enqueue(intent)).toMatchObject({ outcome: "already-queued" });
+          expect(await receipts()).toHaveLength(2);
+          expect(await reported()).toEqual([]);
+        }, 60_000);
+
+        it("MUTATION: with a payment linked, that row stays the receipt", async () => {
+          const { id, intent } = await closedByTheOldWorker();
+          await linkAPayment(id);
+          expect(await enqueue(intent)).toMatchObject({ outcome: "already-queued" });
+          expect(await receipts()).toHaveLength(1);
+        }, 60_000);
+
+        it("MUTATION: where that invoice does record the whole payment, nothing is queued or reported", async () => {
+          const { id, intent } = await closedByTheOldWorker();
+          await prisma.paymentTransaction.update({ where: { id }, data: { amountCents: 20_000, carriedAskCents: 0 } });
+          expect(await enqueue(intent)).toMatchObject({ outcome: "already-queued", queueOperationId: (await receipts())[0]!.id });
+          expect(await receipts()).toHaveLength(1);
+          expect(await reported()).toEqual([]);
+        }, 60_000);
+      });
+
       it("MUTATION: reduced by $100.00 since: $600.00 paid, $100.00 on its own invoice and $500.00 on the shortfall's", async () => {
         await shortfallOf500();
         await add(2);

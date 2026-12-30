@@ -516,7 +516,10 @@ async function officerRetries(id: string) {
         expect(paid(told)).toEqual([[CHANGE, CARD_CENTS]]);
       });
 
-      it("MUTATION: an officer answered the shortfall's invoice by hand: a carried payment is no longer held, and what fits is recorded on its Retry", async () => {
+      it.each([
+        ["an officer resolved", { manuallyResolvedAt: new Date("2026-07-01T00:00:00.000Z"), manuallyResolvedById: OWNER, manuallyResolvedReason: "Billed by hand" }, null],
+        ["Xero voided", {}, { active: false }],
+      ])("MUTATION: %s the shortfall's invoice: a carried payment is no longer held, and what fits is recorded on its Retry, as its refusal said", async (_which, mark, linked) => {
         const told = await toldOfTheShortfall(undefined, { earlierDueCents: 1_000 });
         await aLaterEdit();
         await prisma.paymentTransaction.update({ where: { id: CAPTURE }, data: { bookingModificationId: LATER_EDIT, carriedAskCents: CARD_CENTS } });
@@ -527,12 +530,31 @@ async function officerRetries(id: string) {
         await told.run();
         expect(await theRow()).toMatchObject({ status: "FAILED", responsePayload: { refused: "gap-invoice-not-in-xero" } });
         expect(told.createPayment).not.toHaveBeenCalled();
-        await prisma.xeroSyncOperation.update({ where: { id: gap.id }, data: { manuallyResolvedAt: new Date(), manuallyResolvedById: OWNER, manuallyResolvedReason: "Billed by hand" } });
+        expect((await theRow()).lastErrorMessage).toContain("Once that invoice is voided, or you resolve its operation or give its number, retry this operation");
+        await prisma.xeroSyncOperation.update({ where: { id: gap.id }, data: mark });
+        if (linked) await linkInvoice(gap.localId!, CHANGE, linked.active);
+        expect(await sent()).toBe(0);
         await retry.retryXeroSyncOperation((await theRow()).id, CLUB_FORMAT_TEST);
         await told.run();
         expect(paid(told)).toEqual([[PRIMARY, 1_000]]);
         expect(await theRow()).toMatchObject({ status: "SUCCEEDED", responsePayload: { unrecordedCents: 2_000 } });
         expect(alert).toHaveBeenCalledTimes(2);
+      });
+
+      it.each([
+        ["given its number", { resolved: true, link: true as boolean | null }, [[CHANGE, 3_000]]],
+        ["resolved without one", { resolved: true, link: null as boolean | null }, []],
+        ["voided in Xero", { resolved: false, link: false as boolean | null }, []],
+      ])("a payment whose own missing invoice comes first, once that is %s: its Retry does what its refusal said", async (_which, answer, recorded) => {
+        const { told, gap } = await refusedThenInXero();
+        expect((await theRow()).lastErrorMessage).toContain("Once you give that invoice's number, retry this operation");
+        told.invoices[PRIMARY].amountDueCents = 1_000;
+        if (answer.resolved) await prisma.xeroSyncOperation.update({ where: { id: gap.id }, data: { manuallyResolvedAt: new Date(), manuallyResolvedById: OWNER, manuallyResolvedReason: "Answered by hand" } });
+        if (answer.link !== null) await linkInvoice(gap.localId!, CHANGE, answer.link);
+        await retry.retryXeroSyncOperation((await theRow()).id, CLUB_FORMAT_TEST);
+        await told.run();
+        expect(paid(told)).toEqual(recorded);
+        expect(await theRow()).toMatchObject(recorded.length > 0 ? { status: "SUCCEEDED" } : { status: "FAILED", responsePayload: { refused: "gap-invoice-not-in-xero" } });
       });
 
       it("MUTATION: an officer answered the shortfall's invoice by hand: nothing goes back", async () => {

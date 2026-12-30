@@ -1944,11 +1944,14 @@ balance).
 - **Cancelled:** nothing of another change's.
 - **Beside a paying invoice** that bills less than a capture carrying gap
   money, a receipt records the rest. Its plan names that invoice
-  (`payingOperationIds`), whose Retry still pays it.
+  (`payingOperationIds`), whose Retry still pays it. A receipt row an older
+  release finished as `recorded-by-supplementary-invoice`, no payment linked, is
+  no receipt to the enqueue or repair.
 - **Held whole** (a gap change's, or one carrying) where gap money would be
   left over while the app may still bill the gap or send its missing invoice,
-  whichever comes first. One voided or answered by hand holds nothing: what fits
-  is recorded, or it is refused.
+  whichever comes first. One voided or answered by hand holds nothing: on the
+  receipt's Retry what fits is recorded, or it is refused, as it is where the
+  missing invoice comes first and has no number.
 - **Back to PENDING**, under the gap changes' keys: when the app queues that
   invoice, and when a send or Retry puts it in Xero. Never with a stored plan
   or an officer's mark, nor for an invoice an officer answered.

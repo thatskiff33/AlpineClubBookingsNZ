@@ -284,7 +284,19 @@ export const RECORDED_BY_ANOTHER_WRITER_PREFIX = "recorded-by-";
  * live receipt.
  */
 export function additionalCaptureReceiptStoodDown(row: { status: string; responsePayload?: unknown }): boolean {
-  if (row.status !== "SUCCEEDED") return false;
-  const skipped = readString(asRecord(row.responsePayload)?.skipped);
-  return skipped !== null && skipped.startsWith(RECORDED_BY_ANOTHER_WRITER_PREFIX);
+  return stoodDownFor(row)?.startsWith(RECORDED_BY_ANOTHER_WRITER_PREFIX) ?? false;
 }
+
+/** Why a finished row sent nothing, or null. */
+const stoodDownFor = (row: { status: string; responsePayload?: unknown }): string | null =>
+  row.status === "SUCCEEDED" ? readString(asRecord(row.responsePayload)?.skipped) : null;
+
+/**
+ * ALP-1328 (`INV-PAY-191`): A RECEIPT ROW THAT FINISHED BECAUSE A SUPPLEMENTARY
+ * INVOICE WAS SAID TO RECORD THE CAPTURE. Code from before `INV-PAY-191`, still
+ * running during a deploy, says so even where that invoice bills only part. With
+ * no payment linked such a row is no receipt: the enqueue and the repair report
+ * ask who records the capture again (`readCaptureRecorder`).
+ */
+export const receiptLeftToSupplementaryInvoice = (row: { status: string; responsePayload?: unknown }): boolean =>
+  stoodDownFor(row) === `${RECORDED_BY_ANOTHER_WRITER_PREFIX}supplementary-invoice`;
