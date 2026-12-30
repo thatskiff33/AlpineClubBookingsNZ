@@ -4879,6 +4879,17 @@ describe("PARTIAL repairs claim the original before they write or call Xero (#42
   });
 
   it.each([
+    ["AUTHORISED", 0],
+    ["DELETED", 1],
+  ])("MUTATION: ALP-1300: the booking's own payment on the invoice in Xero, %s, is paid again %i times", async (status, sends) => {
+    const { readXeroInvoice } = await import("@/lib/xero-invoice-balance");
+    vi.mocked(readXeroInvoice).mockResolvedValueOnce({ invoiceID: "inv_123", payments: [{ paymentID: "xpay_there", reference: "Stripe payment", amount: 45.67, status }] } as never);
+    mocks.findUniqueOperation.mockResolvedValue(partialInvoice(45.67));
+    await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
+    expect(mocks.createXeroPaymentForInvoice).toHaveBeenCalledTimes(sends);
+  });
+
+  it.each([
     ["an extra invoice's payment repair", () => ({ ...partialInvoice(45.67), localModel: "BookingModification", localId: "mod_123" }), mocks.createXeroPaymentForInvoice],
     ["the refund-note repair", partialRefundNote, mocks.finishRefundCreditNoteSettlement],
     ["the modification credit-note repair", partialModificationNote, mocks.allocateCreditNoteToInvoice],
