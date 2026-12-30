@@ -19,7 +19,7 @@
  * The app may know of a correction from the invoice, which lists it, or from its
  * own stored total, which counts it once the note's sync has run. Those are
  * usually two readings of the same notes, so the larger is taken off, never
- * both. A refund only its Xero note records comes off as well, once (ALP-1245). The task then says nobody has read the figure and what to check first,
+ * both. A refund only its Xero note records comes off as well (ALP-1245). The task then says nobody has read the figure and what to check first,
  * as it does when only part of the cash could be read.
  */
 import { ManualRefundTaskKind, type Prisma } from "@prisma/client";
@@ -102,8 +102,8 @@ function taskReason(arm: OrganisationHandBackArm, bookingId: string, figure: Fig
  *
  * Less, too, what was given back before the money came and only a Xero refund
  * note records (ALP-1245, `INV-PAY-191`), as far as it is proved. The stored
- * total usually counts that refund already, so where no amount was read it is a
- * third reading of the same cents, not a second deduction.
+ * total usually counts that refund as well as the corrections, so where no amount
+ * was read the larger comes off: that total, or the two added up.
  */
 export async function lateCashCents(
   tx: Prisma.TransactionClient,
@@ -112,11 +112,12 @@ export async function lateCashCents(
   listed: readonly AppliedCreditNote[],
 ): Promise<LateCashDue> {
   const { mintableCents, cashUnread } = mint;
+  if (mintableCents === 0) return { cents: 0, noteRefund: null };
   const noteOnlyCents = (await readNoteOnlyRefunds(tx, paymentId)).cents;
   const offCents = cashUnread
-    ? Math.max(await refundedCentsNoRowShows(tx, paymentId), noteOnlyCents, listed.reduce((sum, note) => sum + note.appliedCents, 0))
+    ? Math.max(await refundedCentsNoRowShows(tx, paymentId), noteOnlyCents + listed.reduce((sum, note) => sum + note.appliedCents, 0))
     : noteOnlyCents;
-  return { cents: Math.max(0, mintableCents - offCents), noteRefund: noteOnlyCents > 0 && mintableCents > 0 ? { cashCents: cashUnread ? null : mintableCents, refundCents: noteOnlyCents } : null };
+  return { cents: Math.max(0, mintableCents - offCents), noteRefund: noteOnlyCents > 0 ? { cashCents: cashUnread ? null : mintableCents, refundCents: noteOnlyCents } : null };
 }
 
 /** What is due of a late transfer, and the refund only a Xero note records that lowered it, where one did. */

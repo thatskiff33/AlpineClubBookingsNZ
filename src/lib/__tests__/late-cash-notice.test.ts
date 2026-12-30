@@ -50,12 +50,12 @@ describe("the late-cash notice (ALP-1131)", () => {
   });
 
   it("goes to the officers with the booking, its owner, the invoice and the figures, and is recorded sent", async () => {
-    snapshot = { ...snapshot, toldOfCents: 35_000, justRecordedCents: 2_000, otherInvoice: true, sharedInvoice: true };
+    snapshot = { ...snapshot, toldOfCents: 35_000, justRecordedCents: 2_000, otherInvoice: true, sharedInvoice: true, refundedByNoteCents: 1_000 };
     await expect(sendOwed()).resolves.toBe(1);
     expect(mocks.send).toHaveBeenCalledExactlyOnceWith(
       {
         memberName: "Pat Tester", checkIn: CHECK_IN, checkOut: CHECK_OUT, bookingId: "booking-1",
-        invoiceCashCents: 40_000, receiptCents: 30_000, toldOfCents: 35_000, justRecordedCents: 2_000, newMoneyCents: 5_000, otherInvoice: true, sharedInvoice: true, closedTask: null,
+        invoiceCashCents: 40_000, receiptCents: 30_000, toldOfCents: 35_000, justRecordedCents: 2_000, newMoneyCents: 5_000, otherInvoice: true, sharedInvoice: true, closedTask: null, refundedByNoteCents: 1_000,
         xeroInvoiceNumber: "INV-1", xeroInvoiceUrl: expect.stringContaining("invoice-1"),
       },
       CLUB_FORMAT_TEST,

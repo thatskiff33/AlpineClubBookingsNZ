@@ -77,6 +77,7 @@ import {
 } from "@/lib/bank-refund-void-marker";
 import { readPaidAnotherWayCash } from "@/lib/card-refund-paid-another-way-cash";
 import { cardRefundIdOfNoteRow } from "@/lib/card-refund-own-note-share";
+import { handBackNamedInPayload, NOTE_TASK_KEYS } from "@/lib/refund-note-hand-back-keys";
 import { unwindableHandBackCents } from "@/lib/refund-allocation-unwind";
 import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
 import { decodeRawRows } from "@/lib/raw-sql-rows";
@@ -305,12 +306,7 @@ async function noteRecordsCardRefund(db: Reader, paymentId: string, link: Voided
 export async function noteHandBackTaskId(db: Reader, paymentId: string, link: Pick<VoidedLink, "xeroObjectId" | "metadata">): Promise<string | null> {
   const onLink = readString(asRecord(link.metadata)?.handBackTaskId);
   if (onLink) return onLink;
-  const payload = asRecord((await readRefundNoteRaisingRow(paymentId, link.xeroObjectId, db))?.requestPayload);
-  return (
-    readString(payload?.handBackTaskId) ??
-    readString(payload?.reviewTaskId) ??
-    readString(payload?.paidAnotherWayTaskId)
-  );
+  return handBackNamedInPayload((await readRefundNoteRaisingRow(paymentId, link.xeroObjectId, db))?.requestPayload);
 }
 
 /**
@@ -485,9 +481,6 @@ async function findFollowUpOfNote(db: Reader, paymentId: string, creditNoteId: s
     select: { id: true },
   });
 }
-
-/** The payload keys a refund note's create row names the hand-back it records under. */
-const NOTE_TASK_KEYS = ["handBackTaskId", "reviewTaskId", "paidAnotherWayTaskId"] as const;
 
 /**
  * #4162 final review (money B): what Xero's LIVE notes still record of one

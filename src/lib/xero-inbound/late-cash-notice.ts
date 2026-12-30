@@ -75,9 +75,9 @@ export function lateCashNewMoneyCents({ invoiceCashCents, receiptCents, toldOfCe
 /** In the settle's transaction: the notice, its alert owed. The caller has asked `lateCashNoticesOf` first. */
 export async function recordLateCashNoticeInTransaction(
   tx: Prisma.TransactionClient,
-  input: { payment: { id: string; bookingId: string }; invoice: { id: string; number: string | null }; invoiceCashCents: number; receiptCents: number; toldOfCents: number | null; justRecordedCents: number; otherInvoice: boolean; sharedInvoice: boolean; closedTask: NonNullable<IbLateCashUnprovedEventSnapshot["closedTask"]> | null; noteRefund?: LateCashNoteRefundNotice },
+  input: { payment: { id: string; bookingId: string }; invoice: { id: string; number: string | null }; invoiceCashCents: number; receiptCents: number; toldOfCents: number | null; justRecordedCents: number; otherInvoice: boolean; sharedInvoice: boolean; closedTask: NonNullable<IbLateCashUnprovedEventSnapshot["closedTask"]> | null; noteRefund?: LateCashNoteRefundNotice; refundedByNoteCents?: number },
 ): Promise<void> {
-  const { payment, invoice, invoiceCashCents, receiptCents, toldOfCents, justRecordedCents, otherInvoice, sharedInvoice, closedTask, noteRefund } = input;
+  const { payment, invoice, invoiceCashCents, receiptCents, toldOfCents, justRecordedCents, otherInvoice, sharedInvoice, closedTask, noteRefund, refundedByNoteCents } = input;
   const snapshot: IbLateCashUnprovedEventSnapshot = {
     kind: IB_LATE_CASH_UNPROVED_EVENT_KIND,
     paymentId: payment.id,
@@ -91,6 +91,7 @@ export async function recordLateCashNoticeInTransaction(
     sharedInvoice,
     closedTask,
     ...(noteRefund ? { noteRefund } : {}),
+    ...(refundedByNoteCents ? { refundedByNoteCents } : {}),
     alertClaimedAt: null,
     alertSentAt: null,
   };
@@ -135,6 +136,7 @@ const lateCashNotice = (format: ClubFormat): OwedMarkerAlert<IbLateCashUnprovedE
         otherInvoice: snapshot.otherInvoice ?? false,
         sharedInvoice: snapshot.sharedInvoice ?? false,
         closedTask: snapshot.closedTask ? { count: snapshot.closedTask.taskIds.length, cents: snapshot.closedTask.taskCents, raisedCents: snapshot.closedTask.raisedCents, toldPaymentGone: snapshot.closedTask.toldPaymentGone } : null,
+        ...(snapshot.refundedByNoteCents ? { refundedByNoteCents: snapshot.refundedByNoteCents } : {}),
         ...(snapshot.noteRefund ? { noteRefund: snapshot.noteRefund } : {}),
         xeroInvoiceNumber: snapshot.invoiceNumber,
         xeroInvoiceUrl: buildXeroInvoiceUrl(snapshot.invoiceId),

@@ -45,7 +45,7 @@ import { postCancellationLedgerLines } from "@/lib/booking-ledger-cancellation-s
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
 import { postBookingReceipts, postMemberCreditGrant, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { syncBookingLedgerCredits } from "@/lib/booking-ledger-credit-sync";
-import { internetBankingLateCashCreditDescription, sumInternetBankingMintedCentsForBookings } from "@/lib/internet-banking-late-cash-credit";
+import { internetBankingLateCashCreditDescription } from "@/lib/internet-banking-late-cash-credit";
 import { lockMemberCreditLedger, restoreCreditFromBooking } from "@/lib/member-credit";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { findUnconvergedAppliedCreditDeallocation, XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
@@ -67,6 +67,7 @@ import {
   organisationHandBackEmailRefund,
   partPaymentReviewAlertMessage,
 } from "@/lib/xero-inbound/organisation-hand-back";
+import { cashOfOtherBookings } from "@/lib/xero-inbound/other-bookings-cash";
 import { afterKeptSettleCommits, type KeptSettleFollowUp } from "@/lib/xero-inbound/kept-settle-correction-recount";
 import { recordKeptFloorAlertInTransaction } from "@/lib/xero-inbound/kept-settle-floor-alert";
 import {
@@ -324,17 +325,8 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
 
   result.matchedInternetBankingPayments = payments.length;
 
-  // #1505: the set of bookings whose Internet Banking payments are matched to
-  // this invoice. Each minting arm below caps its mint at the invoice's cash
-  // MINUS what has already been minted for the OTHER bookings in this set, so
-  // the aggregate credit across every matched payment can never exceed the
-  // invoice's cash. With a single matched payment this set has one entry, the
-  // "other bookings" list is empty, and the aggregate cap is inert — leaving
-  // the #1459 per-payment clamp exactly as it was.
-  const matchedBookingIds = Array.from(
-    new Set(payments.map((payment) => payment.bookingId))
-  );
-
+  // #1505: each minting arm below caps its mint at the invoice's cash less what is spoken for by
+  // the OTHER bookings matched to it (`cashOfOtherBookings`). With one booking matched that is nothing.
   // #4627: the journal's posting context, resolved before any payment's transaction (`INV-LOCK-004`).
   const journal = payments.length > 0 ? await resolveBookingMoneyPostingContext() : null;
   for (const payment of inInvoiceSettleOrder(payments, invoiceId)) {
@@ -698,10 +690,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
         // on one invoice can never in aggregate mint more than its cash. The
         // sum excludes this booking's own credit (read fresh under the advisory
         // lock), which keeps the cap stable across replays.
-        const otherMintedCents = await sumInternetBankingMintedCentsForBookings(
-          tx,
-          matchedBookingIds.filter((id) => id !== settlementPayment.bookingId)
-        );
+        const otherMintedCents = await cashOfOtherBookings(tx, payments, settlementPayment.bookingId);
         const mint = resolveMintableCents(
           receiptFigure.receiptCents,
           invoiceCash,
@@ -1103,11 +1092,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
           // #1505: and the same per-invoice aggregate cap — the sum excludes
           // this booking's own credit, so the mint (and therefore the
           // amount-keyed dedup below) is stable across replays.
-          const otherMintedCents =
-            await sumInternetBankingMintedCentsForBookings(
-              tx,
-              matchedBookingIds.filter((id) => id !== fresh.bookingId)
-            );
+          const otherMintedCents = await cashOfOtherBookings(tx, payments, fresh.bookingId);
           // #3979: the receipt's figure as the face, and the invoice side for a
           // mixed invoice, as the already-cancelled arm above.
           const mint = resolveMintableCents(receiptFigure.receiptCents, invoiceCash, otherMintedCents);
@@ -1588,9 +1573,9 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
         bookingOwner(outcome.payment.booking).member.firstName,
         outcome.payment.booking.checkIn,
         outcome.payment.booking.checkOut,
-        organisationRefund?.cents ?? (outcome.credited || refundedInFull ? outcome.creditedCents : outcome.payment.amountCents),
+        organisationRefund?.cents ?? (outcome.credited ? outcome.creditedCents : outcome.payment.amountCents),
         format,
-        organisationRefund?.method ?? "credit",
+        organisationRefund?.method ?? (refundedInFull ? "club_to_check" : "credit"),
         // #3792: the applied credit the cancel restored, as the hold release passes it.
         outcome.creditRestoredCents,
         outcome.payment.booking.lodgeId,

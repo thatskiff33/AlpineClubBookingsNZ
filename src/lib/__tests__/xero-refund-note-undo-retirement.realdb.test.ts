@@ -2192,20 +2192,39 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       expect(await books()).toMatchObject({ refunded: REFUND, noted: REFUND, liveNotes: [noteId] });
     });
 
-    it.each(["the transfer first", "the undo first", "both at once"] as const)("MUTATION (undo beside a later transfer, %s): one item for 50 dollars, and 250 in all", async (order) => {
-      const noteId = await firstTransferThenRetired();
-      if (order === "the transfer first") {
-        // Between the undo's read of Xero and its locks.
-        liveRead.after = () => deliver([PAID, 50_00]);
-        await undoLink(noteId);
-        expect(await told()).toEqual([{ cents: REFUND, why: "retired" }]);
-      } else if (order === "the undo first") {
-        await undoLink(noteId);
-        await deliver([PAID, 50_00]);
-        expect(await told()).toEqual([]);
-      } else {
-        await Promise.all([undoLink(noteId), deliver([PAID, 50_00])]);
+    /** `first` stopped at the Payment row with `lock(1)` taken, `second` queued behind it, then both let go. */
+    async function queued(first: () => Promise<unknown>, second: () => Promise<unknown>): Promise<void> {
+      let release = () => {};
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      const blocked = (count: number) => vi.waitFor(async () => {
+        const [{ waiting }] = await db.$queryRaw<[{ waiting: bigint }]>`SELECT count(*) AS waiting FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`;
+        expect(Number(waiting)).toBeGreaterThanOrEqual(count);
+      }, { timeout: 15_000, interval: 50 });
+      let locked = () => {};
+      const ready = new Promise<void>((resolve) => { locked = resolve; });
+      const holding = rivalDb.$transaction(async (tx) => { await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${PAYMENT_ID} FOR UPDATE`; locked(); await held; }, { timeout: 60_000 });
+      await Promise.race([ready, holding]);
+      const runs: Array<Promise<unknown>> = [];
+      try {
+        for (const [index, run] of [first, second].entries()) {
+          const started = run();
+          started.catch(() => undefined);
+          runs.push(started);
+          await blocked(index + 1);
+        }
+      } finally {
+        release();
+        await holding;
       }
+      await Promise.all(runs);
+    }
+
+    it.each(["the transfer first", "the undo first"] as const)("MUTATION (undo queued beside a later transfer, %s): one item for 50 dollars, and 250 in all", async (order) => {
+      const noteId = await firstTransferThenRetired();
+      const [transfer, undone] = [() => deliver([PAID, 50_00]), () => undoLink(noteId)];
+      if (order === "the transfer first") await queued(transfer, undone);
+      else await queued(undone, transfer);
+      expect(await told()).toEqual(order === "the transfer first" ? [{ cents: REFUND, why: "retired" }] : []);
       await deliver([PAID, 50_00]);
       expect(await amounts()).toEqual([50_00, PAID - REFUND]);
       expect(await books()).toMatchObject({ refunded: REFUND, noted: REFUND, liveNotes: [noteId] });

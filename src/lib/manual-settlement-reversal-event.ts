@@ -387,6 +387,8 @@ export interface IbLateCashUnprovedEventSnapshot {
   closedTask?: (LateCashClosedTaskNotice & { raisedCents: number; toldPaymentGone: boolean }) | null;
   /** ALP-1245: the refund only a Xero note records that this notice is about. Null or absent: one of the two above. */
   noteRefund?: LateCashNoteRefundNotice | null;
+  /** ALP-1245: on ALP-1131's notice, what refunds only their Xero notes record gave back on this payment. Absent when none. */
+  refundedByNoteCents?: number;
   /** As the floor alert's. */
   alertClaimedAt: string | null;
   alertSentAt: string | null;

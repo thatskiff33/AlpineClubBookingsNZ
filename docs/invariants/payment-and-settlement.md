@@ -5710,13 +5710,15 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   resolved by hand, that name no hand-back (`namesNoHandBack`). Never a
   correction, account credit or a card refund's note.
 - **The first late transfer** is credited or owed less those cents, never below
-  zero, and its alert gives the cash, the refund and what is left.
+  zero, and its alert gives the cash, the refund and what is left. Another
+  booking on the invoice leaves those cents out of its share too
+  (`cashOfOtherBookings`).
 - **A later one** adds them to what was dealt with. With no late credit or task
   on record the receipts hold them already, so only cents above the receipts
   come off.
 - **Not proved, never guessed** (`doubt`): a released hold's old clearing note, a
-  completed hand-back no note names, a retired or voided note, no readable
-  amount, an edit's own refund note. Then a later transfer raises at most the
+  completed hand-back no note names, a card refund beside it, a retired or voided
+  note, no readable amount, an edit's own refund note. Then a later transfer raises at most the
   cash no receipt holds.
 - **Officers are told of what is left out**, once per payment, reason and cents,
   by `ib_late_cash_unproved` under a third reason (`noteRefund`). It never counts
@@ -5726,6 +5728,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - Reads only, under the settle's locks (`INV-LOCK-001` to `INV-LOCK-003`).
 - **Limits.** With no amount read, a first transfer beside an old clearing note
   still loses its cents. A doubted note beside a readable first transfer takes
-  nothing off.
+  nothing off. Where the receipts prove nothing, [INV-PAY-184] raises no task: its
+  notice gives the refund. An older server misreads the third reason.
 - Pinned by `later-cash-note-only-refund.realdb.test.ts`,
   `note-only-refunds.test.ts`, `later-cash-hand-back.test.ts`.

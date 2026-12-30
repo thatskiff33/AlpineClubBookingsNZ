@@ -352,7 +352,8 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
         expect(lastAlert().errorMessage).toContain(left.length ? "$80.00 is left to give back" : "nothing is left to give back");
         if (owner === "member") {
           expect(lastAlert().errorMessage).toContain(left.length ? "and member account credit was created" : "and no member account credit was created");
-          expect(cancelledEmail.mock.calls[0][5]).toBe(left[0] ?? 0);
+          // Never "no refund under the policy": the club cancelled, and the money went back before it arrived.
+          expect(cancelledEmail.mock.calls[0]).toMatchObject({ 5: left[0] ?? PAID, 7: left.length ? "credit" : "club_to_check" });
         }
       }
     });
@@ -380,6 +381,16 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
     expect(await givenBack()).toEqual([8_000]);
     await arrive(PAID, 5_000);
     expect(await givenBack()).toEqual([5_000, 8_000]);
+  });
+
+  it("MUTATION A NEW TOTAL ONCE THE HAND-BACKS HAVE NOTES OF THEIR OWN: those are not counted again beside the refund", async () => {
+    await refundedThenCancelled("organisation");
+    await arriveUnreadable();
+    await arrive(PAID, 5_000);
+    expect(await paidAndNoted()).toEqual([5_000, 8_000]);
+    await arrive(PAID, 5_000, 3_000);
+    expect(await givenBack()).toEqual([3_000, 5_000, 8_000]);
+    expect(await noticesNow()).toEqual([]);
   });
 
   describe("the nightly pass, and what runs beside the later transfer", () => {
@@ -413,6 +424,16 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
       await syncNote(REFUND, "VOIDED");
       await bothOverlapping(() => arrive(PAID, 5_000), () => arrive(PAID, 5_000));
       expect(await noticesNow()).toEqual([{ asked: REFUND, reason: "voided" }]);
+      expect(notice).toHaveBeenCalledTimes(1);
+    });
+
+    it("MUTATION AN OLDER REPORT DELIVERED LAST, NOT PROVED: the lower total asks about nothing again", async () => {
+      await refundedThenCancelled("organisation");
+      await arriveUnreadable();
+      await syncNote(REFUND, "VOIDED");
+      await bothOverlapping(() => arrive(PAID, 5_000), () => arrive(PAID));
+      expect(await givenBack()).toEqual([5_000, 8_000]);
+      expect(await noticesNow()).toEqual([{ asked: REFUND, reason: "voided" }]);
     });
 
     it("FIRST SETTLE THEN THE LATER ONE, and the later one first: $130 goes back either way", async () => {
@@ -423,9 +444,8 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
         if (order === "later then first") runs.reverse();
         await bothOverlapping(runs[0], runs[1]);
         await arrive(PAID, 5_000);
-        const total = (await givenBack()).reduce((sum, cents) => sum + cents, 0);
-        const told = (await noticesNow()).reduce((sum, one) => sum + (one.asked ?? 0), 0);
-        expect({ order, accounted: total + told }).toEqual({ order, accounted: 13_000 });
+        // The larger total read first is credited up to the payment's own $200, and its $50 is owed by the next report of it.
+        expect({ order, given: await givenBack(), told: await noticesNow() }).toEqual({ order, given: [5_000, 8_000], told: [] });
       }
     });
 

@@ -36,6 +36,7 @@ import { IB_LATE_CAPACITY_CANCEL_REASON, IB_LATER_CASH_REASON, IB_RECEIPT_FROM_C
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import { type LateCashDelivery, lateCashHandledCents, laterCashAlert, oweLaterCashAfterCancel, provenReceivedCents, unreceiptedCents } from "@/lib/xero-inbound/later-cash-hand-back";
 import { handBackOrganisationLateCash, lateCashCents, organisationHandBackAlert } from "@/lib/xero-inbound/organisation-hand-back";
+import { cashOfOtherBookings } from "@/lib/xero-inbound/other-bookings-cash";
 
 type Tasks = Parameters<typeof lateCashHandledCents>[0]["tasks"];
 type Receipts = Parameters<typeof lateCashHandledCents>[0]["receipts"];
@@ -607,6 +608,10 @@ describe("owing a later transfer back (ALP-1117)", () => {
       noticeFindMany.mockResolvedValue([earlier("voided", 12_000, 25_000)]);
       await owe(25_000);
       expect(told()).toEqual([]);
+      // A lower total read after it is an older one, delivered late, though it leaves out another figure.
+      noticeFindMany.mockResolvedValue([{ snapshot: { ...earlier("voided", 11_000).snapshot, invoiceCashCents: 25_100 } }]);
+      await owe(25_000);
+      expect(told()).toEqual([]);
       noticeFindMany.mockResolvedValue([earlier("retired", 12_000), earlier("voided", 4_000)]);
       await owe(25_000);
       expect(told()).toMatchObject([{ asked: 12_000, reason: "voided" }]);
@@ -639,6 +644,14 @@ describe("owing a later transfer back (ALP-1117)", () => {
       wroteNothing();
       expect(told()).toMatchObject([{ asked: 3_000, reason: "above-cash" }]);
       await expect(owe(40_000)).resolves.toMatchObject({ cents: 3_000 });
+    });
+
+    it("MUTATION: where the receipts prove nothing, the notice gives the refund the app does know of", async () => {
+      taskFindMany.mockResolvedValue([]);
+      receiptFindMany.mockResolvedValue([receipt(20_000, IB_RECEIPT_KEPT_REASON)]);
+      noted(30_000);
+      await expect(owe(25_000)).resolves.toBeNull();
+      expect(noticeCreate.mock.calls[0]![0].data).toMatchObject({ amountCents: 5_000, snapshot: { refundedByNoteCents: 30_000 } });
     });
 
     it("MUTATION: such a notice does not mark the payment as one whose receipts prove nothing (`INV-PAY-184`)", async () => {
@@ -724,8 +737,10 @@ describe("the late cents a cancelled booking is credited or owed (ALP-1117)", ()
     ["a refund above it leaves nothing, never less", false, 0, 40_000, 0],
     ["no amount to read, the stored total counting the refund already: taken off once", true, 12_000, 12_000, 18_000],
     ["no amount to read, the stored total not counting it yet", true, 0, 12_000, 18_000],
-  ])("MUTATION: takes off a refund only its Xero note records (ALP-1245): %s", async (_name, unread, counted, noteOnly, expected) => {
-    await expect(due(unread, counted, [], noteOnly)).resolves.toEqual({ cents: expected, noteRefund: { cashCents: unread ? null : 30_000, refundCents: noteOnly } });
+    ["no amount to read, a correction counted and the refund not yet: both come off", true, 10_000, 12_000, 8_000, [10_000]],
+    ["no amount to read, both counted: taken off once", true, 22_000, 12_000, 8_000, [10_000]],
+  ] as Array<[string, boolean, number, number, number, number[]?]>)("MUTATION: takes off a refund only its Xero note records (ALP-1245): %s", async (_name, unread, counted, noteOnly, expected, listed = []) => {
+    await expect(due(unread, counted, listed, noteOnly)).resolves.toEqual({ cents: expected, noteRefund: { cashCents: unread ? null : 30_000, refundCents: noteOnly } });
   });
 
   it("MUTATION: a refund nobody can prove leaves a readable amount as it is (ALP-1245)", async () => {
@@ -756,6 +771,15 @@ describe("the late cents a cancelled booking is credited or owed (ALP-1117)", ()
   ])("MUTATION: with no amount to read, takes the corrections off: %s", async (_name, counted, listed, expected) => {
     await expect(sized(true, counted, listed)).resolves.toBe(expected);
   });
+});
+
+it("MUTATION: another booking on the invoice has its own late credit and the refund only its note records left out of this one's share (ALP-1245)", async () => {
+  mocks.creditedCents.mockResolvedValue(8_000);
+  mocks.noteOnlyRefunds.mockReset().mockResolvedValue({ cents: 12_000, doubt: null });
+  const payments = [{ id: "payment-1", bookingId: "booking-1" }, { id: "payment-2", bookingId: "booking-2" }];
+  await expect(cashOfOtherBookings({} as never, payments, "booking-1")).resolves.toBe(20_000);
+  expect(mocks.creditedCents).toHaveBeenLastCalledWith({}, ["booking-2"]);
+  expect(mocks.noteOnlyRefunds).toHaveBeenCalledExactlyOnceWith({}, "payment-2");
 });
 
 it("compares a review's noted cash by its date and its cents (ALP-1117)", () => {

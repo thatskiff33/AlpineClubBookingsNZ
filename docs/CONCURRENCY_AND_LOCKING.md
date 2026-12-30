@@ -11148,7 +11148,15 @@ against the matrix. No advisory key is added, and no order changes
   just after the read: that delivery sizes without it, as one that finished just
   before would, and the next delivery reads it. The settle may write the notice
   marker as well as a task, in the same transaction; two deliveries queue on
-  `lock(1)` and the second finds the first's.
+  `lock(1)` and the second finds the first's. It reads the refund notes of other
+  payments on the invoice the same way (`cashOfOtherBookings`).
+  While a deploy runs both versions, or after a rollback, an old server does not
+  know the marker's third reason. It takes such a notice for `INV-PAY-184`'s, so
+  it raises no task for that payment and tells the officers of the cash instead.
+  If it sends the notice, the email says no task was raised and gives the cash
+  above the receipts. Its readers of a booking's CANCELLED events do not leave
+  the new reason out until the new version answers. An old server's own later
+  task, sized without the refund, stands and is not re-sized.
 - **The same settle, beside a task an officer closed** (ALP-1136,
   `INV-PAY-188`). No key, order or row lock is added. The payment's tasks, read
   under the locks above, now give their Xero payment ids and what a close as

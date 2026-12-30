@@ -649,6 +649,10 @@ describe("#2320 review — senders supply the composed notes their defaults rend
     expect(part).toContain("If money has arrived that nobody has returned, return it and raise its Xero credit note by hand. Leave that task closed: the amounts are different. This is sent once for this amount.");
     expect(part).not.toContain("back on the list");
 
+    // ALP-1245: a refund the app knows only from its note is named, so nobody returns the money again.
+    expect(await rendered({ invoiceCashCents: 25000, receiptCents: 20000, refundedByNoteCents: 30000 })).toContain("That leaves $50.00 to check. $300.00 has already been refunded on this payment, which the app knows only from its Xero credit notes. Take that into account before you return anything, so the same money does not go back twice. The app can't tell how much was paid before the cancellation");
+    expect(first).not.toContain("already been refunded");
+
     // ALP-1245, the third reason: a refund only its Xero credit note records took the money, or may have.
     const took = await rendered({ invoiceCashCents: 35000, newMoneyCents: 5000, noteRefund: { reason: "above-cash", raisedCents: 5000 } });
     expect(took).toContain("now shows $350.00 of bank transfer money. The app left $50.00 of it off the refund list, because refunds it knows only from their Xero credit notes already gave back at least that much. A new refund task covers another $50.00 on this invoice. Check the credit notes in Xero and the bank statement. If $50.00 was not sent back, return it by hand and raise its Xero credit note by hand. If it was, do nothing. This is sent once for this amount.");

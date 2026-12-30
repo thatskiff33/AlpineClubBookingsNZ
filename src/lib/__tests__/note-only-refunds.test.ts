@@ -125,10 +125,11 @@ describe("the refunds nobody can prove", () => {
     await expect(read()).resolves.toEqual({ cents: 0, doubt: "may-be-recorded" });
   });
 
-  it("MUTATION may-be-recorded: a note that does not say how it was paid, beside a card refund", async () => {
-    rows = [];
+  it("MUTATION may-be-recorded: a note that names nothing, beside a card refund, whatever its row says of how it was paid", async () => {
     await expect(read()).resolves.toEqual({ cents: 12_000, doubt: null });
     cardRefunds = 1;
+    await expect(read()).resolves.toEqual({ cents: 0, doubt: "may-be-recorded" });
+    rows = [];
     await expect(read()).resolves.toEqual({ cents: 0, doubt: "may-be-recorded" });
   });
 
