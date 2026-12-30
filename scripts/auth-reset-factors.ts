@@ -47,6 +47,8 @@ export function parseResetFactorsArgs(argv: readonly string[]): Parsed {
   let email: string | undefined;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index] ?? "";
+    // pnpm passes on the `--` in `pnpm run auth:reset-factors -- --member ...`.
+    if (arg === "--") continue;
     if (arg === "--help" || arg === "-h") return { kind: "help" };
     if (arg === "--member") {
       const value = argv[index + 1];

@@ -219,7 +219,11 @@ image instead.
 
 The `migrate` service is given the database address and the time zone, and none of
 the club's keys or mail settings. The reports in this checklist need no more than
-that. Do not use this form for a command that calls Stripe or Xero, or sends email.
+that. Do not use this form for a command that calls Stripe or Xero, or sends email,
+except the factor reset in step 12 below.
+
+Before you run the deploy, open a new shell or run `unset MIGRATE_IMAGE`. The deploy
+script stops at the start if this image is set and `APP_IMAGE` is not.
 
 #### Before the deploy
 
@@ -256,6 +260,9 @@ that. Do not use this form for a command that calls Stripe or Xero, or sends ema
 7. Only if the club's bounces are read from a mailbox: check that the live site is
    declared as live (#6113). From this release only a declared live site reads the
    mailbox.
+   Only if the **Public URL** email setting differs from `NEXTAUTH_URL`: check that
+   `NEXTAUTH_URL` is the address members should open. From this release single-use
+   links in emails use it, and the setting no longer changes them (#5559).
 8. Only if you added database logins of your own that create temporary tables: list
    them in `AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES` in `.env`, as
    [AI Diagnostics' read-only database role is set up by every deploy](#ai-diagnostics-read-only-database-role-is-set-up-by-every-deploy)
@@ -282,6 +289,16 @@ that. Do not use this form for a command that calls Stripe or Xero, or sends ema
     that they have a grace period (#5770). Make sure whoever runs the server knows
     the command for a club whose only Full Admin loses theirs. See
     [Officers must hold an authenticator app or a passkey (#4620)](#officers-must-hold-an-authenticator-app-or-a-passkey-4620).
+
+    On a Docker-only server that command is:
+
+    ```bash
+    docker compose --profile migrate run --rm --no-deps -T migrate \
+      pnpm run --silent auth:reset-factors --member <email>
+    ```
+
+    It resets the factors. It does not send the email about it from there, so tell
+    the member yourself.
 13. Give every finance officer, and anyone who can change the subscription rules,
     the list headed "Leave alone until the old version has fully stopped", below.
     Do this before the window starts.
@@ -427,8 +444,8 @@ Keep every list below off the public repository and its issues.
 18. Reject any "Member's own money" request still waiting from before the deploy,
     and ask again choosing where the money arrived (#5722).
 19. Before anyone requests own-money credit received at the bank, set **Member Money
-    Received at Bank** under the Xero account mappings (#5722). Then do the check in
-    #5722.
+    Received at Bank** under the Xero account mappings; for money received by Stripe,
+    check that **Stripe Bank Account** is mapped (#5722). Then do the check in #5722.
 
 **Treasurer and finance officers: refunds and bank transfers**
 
@@ -438,11 +455,15 @@ Work in this order. Have the lists from steps 13 and 14 beside you.
     refunded more, and says what to check in Xero before refunding more on a
     cancelled bank-transfer booking.
 21. Settle every booking the #5829 query listed: decide which refund task stands and
-    dismiss the other.
+    dismiss the other. Then review the card refunds already listed as stuck on
+    **Stuck States**: the upgrade does not retry them. Use **Paid another way** only
+    after repaying the member, and do not issue a new refund in the Stripe dashboard.
 22. Late bank transfer refunds (#6112). Do its checks for any that was closed, put
     back, paid or given as credit while both versions were running. Then look for any
     closed as **Raised in error** before this update because the money never came.
-    Closed tasks are listed for only 30 days.
+    Closed tasks are listed for only 30 days. Before paying a task that was put back
+    on the list before this upgrade, check the booking's payments: its lowered part
+    can still be asked for again.
 23. Cancelled bookings where a second bank transfer was not handed back (#6079).
 24. Organisations' bank transfers reported as account credit that was never given
     (#6065).
@@ -496,7 +517,8 @@ Work in this order. Have the lists from steps 13 and 14 beside you.
     Last, where automatic bed allocation is on, look over the bed board for the
     warning about a child in a room with an adult from a different booking
     (pull request #6211, which has no step of its own in the list).
-    The upgrade does not change rooms already shared.
+    The upgrade does not change rooms already shared. A child booked with a member
+    and still waiting for a bed is placed when you click **Run Auto Allocation**.
 
 **Owner: decisions that come out of the reports**
 
@@ -524,9 +546,17 @@ Work in this order. Have the lists from steps 13 and 14 beside you.
     [Report the Stripe clearing account](MAINTENANCE.md#report-the-stripe-clearing-account-m8-5069)
     before turning them on, and #5777 for what an older version then shows.
 
-40. Officer: only if your club saved its own wording for the **Booking Review
-    Approved** email, replace its sentence about completing payment with
-    `{{approvalNote}}`, or press **Restore Default** (#6188).
+40. Officer: only if your club saved its own email wording:
+    - in **Booking Review Approved**, replace the sentence about completing payment
+      with `{{approvalNote}}`, or press **Restore Default** (#6188);
+    - check the other messages the
+      [release notes](releases/v0.16.0.md#emails-and-notifications) name, and any
+      message the editor marks because its single-use link will not be sent.
+    Operator, only if the club sends Sentry alerts by monitor: add
+    `xero-cash-credit-refresh` to the alert routing.
+    Only for a club whose currency is not NZD: if **Rates and season dates from the
+    Fees page** is on for another lodge, turn it off and enter that lodge's rates in
+    NZD by hand.
 
 **Nothing to do, but worth reading**
 
@@ -607,7 +637,7 @@ Work in this order. Have the lists from steps 13 and 14 beside you.
    - do not use **The member declined it** or **Raised in error** on a bank or cash
      refund (#5738);
    - if the club chose **Their age today**, hold subscription billing: the old version
-     treats that choice as not made and bills by the earlier rules (#5190);
+     treats that choice as not made and bills by the earlier rules;
    - leave late bank transfer refunds alone (#6112);
    - do not settle a booking-change review as money owed where the change has a failed
      extra invoice, or one that was marked non-replayable or resolved (#6138, #6149).

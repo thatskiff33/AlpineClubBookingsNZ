@@ -2881,6 +2881,10 @@ and are folded in the same way.
   For every member, whether or not officer sign-in is switched on: while a sign-in still owes its second step, someone who already has a second factor, a passkey included, is asked to finish signing in before adding another. Members with no second factor set one up as before.
 - **A lost second factor can be reset whenever two-factor sign-in is on (ALP-810).**
   A Full Admin can now reset another member's second factor from the member's account (**Reset two-factor**, after confirming it's them) as soon as two-factor sign-in is on for the club, without waiting for officer sign-in to be switched on. A member who holds only a passkey and loses it is restored this way: the reset clears their factors, emails them and ends their sessions, and they set one up again at their next sign-in. A club with one Full Admin runs `pnpm run auth:reset-factors -- --member <email>` on the server, under the same rule. With two-factor sign-in off and officer sign-in off, neither is available, as before.
+- **The server command that resets a lost authenticator or passkey now runs as
+  its documentation says (#6220).** `pnpm run auth:reset-factors -- --member
+  <email>` was refused with "Unrecognised argument" and reset nothing. It now
+  works with or without the extra `--`.
 - **An authenticator-app code now works once (#5610).** A code from an
   authenticator app is good for about a minute and a half, to allow for a phone
   clock that is slightly out, and the same code could be accepted more than once
