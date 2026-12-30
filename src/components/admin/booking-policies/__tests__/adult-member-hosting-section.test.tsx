@@ -123,6 +123,44 @@ async function renderWith(
 }
 
 describe("adult-member hosting settings card (#2364)", () => {
+  describe("children without an adult (INV-HOST-054)", () => {
+    const withChildren = (policy: typeof CONFIGURED_CLUB | typeof UNCONFIGURED_CLUB, stored: string | null, effective = "ADMIN_REVIEW_REQUIRED") => ({
+      ...policy, supervisionMode: stored,
+      effective: { ...policy.effective, supervisionMode: effective, supervisionModeSource: stored ? "CLUB_WIDE" : "BUILT_IN_DEFAULT" },
+    });
+    const field = () => screen.findByLabelText("Children without an adult") as Promise<HTMLSelectElement>;
+
+    it("shows officer approval where nobody has chosen, says other bookings do not count, and saves the choice", async () => {
+      const fetchMock = await renderWith(async (_url, init) =>
+        json(init?.method === "PUT" ? withChildren(CONFIGURED_CLUB, "DISABLED", "DISABLED") : withChildren(CONFIGURED_CLUB, null)));
+      expect((await field()).value).toBe("ADMIN_REVIEW_REQUIRED");
+      expect([...(await field()).options].map((option) => option.value)).toEqual(["DISABLED", "ADMIN_REVIEW_REQUIRED"]);
+      expect(screen.getByText(/An adult on another booking does not count for children yet, even where it counts for non-member guests\./)).toBeTruthy();
+      expect(screen.getByText(/goes to a Booking Officer\. Any adult on the booking who has agreed to come counts/)).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      const save = screen.getByRole("button", { name: /Save Hosting Policy/ }) as HTMLButtonElement;
+      expect(save.disabled).toBe(true);
+      fireEvent.change(await field(), { target: { value: "DISABLED" } });
+      fireEvent.click(save);
+      await waitFor(() => expect(screen.getByText("Children: a child may stay a night with no adult.")).toBeTruthy());
+      const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT")!;
+      expect(JSON.parse(String(put[1]!.body))).toMatchObject({ mode: "ADMIN_REVIEW_REQUIRED", supervisionMode: "DISABLED" });
+    });
+
+    it("is left out of the page and the save when the server sent nothing about it", async () => {
+      const fetchMock = await renderWith(async () => json(CONFIGURED_CLUB));
+      await screen.findByLabelText(/Non-member guests without an adult member/);
+      expect(screen.queryByLabelText("Children without an adult")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      fireEvent.change(screen.getByLabelText("Exception capacity handling"), { target: { value: "NO_HOLD" } });
+      fireEvent.click(screen.getByRole("button", { name: /Save Hosting Policy/ }));
+      await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true));
+      const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT")!;
+      expect(JSON.parse(String(put[1]!.body))).not.toHaveProperty("supervisionMode");
+    });
+  });
+
   it("loads read-only, and Edit reveals Save/Cancel", async () => {
     await renderWith(async () => json(CONFIGURED_CLUB));
     const mode = (await screen.findByLabelText(

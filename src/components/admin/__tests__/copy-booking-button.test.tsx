@@ -56,6 +56,25 @@ async function expectShown(sentence: string) {
  * says it is not known and where to look, never "Failed to copy booking".
  */
 describe("CopyBookingButton", () => {
+  it("shows a child's nights with no adult, and copies only once a reason is given (ALP-1353)", async () => {
+    const question = {
+      code: "ADULT_SUPERVISION_CONFIRM_REQUIRED",
+      error: "A child on this booking stays with no adult who has agreed to come.",
+      adultSupervision: { nights: ["2026-09-11"], children: [{ name: "Mia Kid", nights: ["2026-09-11"] }] },
+    };
+    const send = await copyWith(async () => Response.json(question, { status: 409 }));
+    expect(await screen.findByText(/Mia Kid: .*11 Sept? 2026/)).toBeInTheDocument();
+    const again = screen.getByRole("button", { name: "Record the reason and create draft" });
+    expect(again).toBeDisabled();
+
+    send.mockImplementation(async () => Response.json({ bookingId: "booking-2" }));
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: " Her aunt is there. " } });
+    fireEvent.click(again);
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/bookings/booking-2"));
+    const bodies = (send.mock.calls as unknown as Array<[string, RequestInit]>).map(([, init]) => JSON.parse(String(init.body)));
+    expect(bodies).toEqual([{ checkIn: "2026-09-10" }, { checkIn: "2026-09-10", adultSupervisionReason: "Her aunt is there." }]);
+  });
+
   it("opens the new draft", async () => {
     const send = await copyWith(async () => Response.json({ bookingId: "booking-2" }));
 

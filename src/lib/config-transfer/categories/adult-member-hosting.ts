@@ -315,7 +315,7 @@ function keptChildrenChoices(
   scopesInFile: ReadonlySet<string>,
 ): ParsedHosting[] {
   return [...current.values()]
-    .filter((row) => row.supervisionMode !== null && !scopesInFile.has(row.scope))
+    .filter((row) => row.supervisionMode !== null && row.supervisionMode !== "INHERIT" && !scopesInFile.has(row.scope))
     .map((row) => ({
       scope: row.scope,
       lodgeSlug: row.scope === "club-wide" ? null : row.scope.slice("lodge:".length),

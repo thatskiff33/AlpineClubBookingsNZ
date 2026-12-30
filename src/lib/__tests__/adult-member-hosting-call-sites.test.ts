@@ -336,6 +336,9 @@ describe("one authoritative evaluator and one resolver (#2569 §6, §7)", () => 
     for (const column of declared) {
       expect(window, column).toContain(`${column}: true,`);
     }
+    // The children's choice (`INV-HOST-054`) is read by the same select, and a
+    // column left out of it would read as "nobody chose".
+    expect(window).toContain("supervisionMode: true,");
     // And nothing that is not declared: a column deleted from the schema but left
     // here is the same runtime failure in reverse.
     const selected = [...window.matchAll(/(hostScope\w+):\s*true/g)]

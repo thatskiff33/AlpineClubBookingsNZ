@@ -36,6 +36,7 @@ const clubPolicy = {
   hostScopeSameBooking: null,
   hostScopeSameBookingOwner: null,
   hostScopeSameGroupTrip: null,
+  supervisionMode: null,
   version: 2,
 };
 const lodgePolicy = {
@@ -47,6 +48,7 @@ const lodgePolicy = {
   hostScopeSameBooking: null,
   hostScopeSameBookingOwner: null,
   hostScopeSameGroupTrip: null,
+  supervisionMode: null,
   version: 1,
 };
 
@@ -57,6 +59,9 @@ const EMPTY_MIN_STAY =
 // specifically about the new setting — which is how these tests also assert the
 // migration promise: a bundle that says nothing about who counts changes nothing.
 const HEADER = "scope,mode,capacityMode,hostScopes\n";
+// ALP-1353 added the last column. A file without it, as every fixture above it is,
+// says nothing about children and leaves the stored choice alone.
+const CHILDREN_HEADER = "scope,mode,capacityMode,hostScopes,childrenWithoutAdult\n";
 
 function db(hosting: unknown[] = [clubPolicy, lodgePolicy]): ReadDb {
   return {
@@ -142,6 +147,7 @@ describe("adult-member hosting configuration transfer (#2364)", () => {
       "mode",
       "capacityMode",
       "hostScopes",
+      "childrenWithoutAdult",
     ]);
     expect(parsed.headers).not.toContain("id");
     expect(parsed.headers).not.toContain("version");
@@ -152,12 +158,14 @@ describe("adult-member hosting configuration transfer (#2364)", () => {
         capacityMode: "HOLD",
         // Blank, because the row's three columns are NULL: it did not decide.
         hostScopes: "",
+        childrenWithoutAdult: "",
       },
       {
         scope: "lodge:tukino",
         mode: "INHERIT",
         capacityMode: "NO_HOLD",
         hostScopes: "",
+        childrenWithoutAdult: "",
       },
     ]);
   });
@@ -170,7 +178,7 @@ describe("adult-member hosting configuration transfer (#2364)", () => {
     } as ExportContext);
     const entry = entries.find((e) => e.path === ADULT_MEMBER_HOSTING_FILE)!;
     expect(entry.rowCount).toBe(0);
-    expect(strFromU8(entry.bytes)).toBe(HEADER);
+    expect(strFromU8(entry.bytes)).toBe(CHILDREN_HEADER);
   });
 
   it("round-trips export -> plan as entirely unchanged", async () => {
@@ -223,6 +231,60 @@ describe("adult-member hosting configuration transfer (#2364)", () => {
       (item) => item.entity === "adult-member-hosting-policy",
     );
     expect(hosting.map((item) => item.action)).toEqual(["delete", "delete"]);
+  });
+
+  describe("children without an adult (INV-HOST-054)", () => {
+    const off = { ...clubPolicy, supervisionMode: "DISABLED" };
+    const lodgeOff = { ...lodgePolicy, supervisionMode: "DISABLED" };
+    const planned = async (csv: string, rows: unknown[]) => {
+      const plan = await bookingPoliciesImporter.plan(planContext(csv, db(rows)));
+      return { errors: plan.errors.join(" "), items: plan.items.filter((item) => item.entity === "adult-member-hosting-policy") };
+    };
+
+    it("exports each choice, and one from the future as what it does here", async () => {
+      const exported = async (supervisionMode: string | null) => {
+        const entries = await bookingPoliciesExporter.export({
+          db: db([{ ...clubPolicy, supervisionMode }]), includeDoorCodes: false, media: { reference: vi.fn() },
+        } as ExportContext);
+        return parseCsv(strFromU8(entries.find((e) => e.path === ADULT_MEMBER_HOSTING_FILE)!.bytes)).rows[0]!.childrenWithoutAdult;
+      };
+      expect(await exported("DISABLED")).toBe("DISABLED");
+      expect(await exported("ENFORCED")).toBe("ADMIN_REVIEW_REQUIRED");
+      expect(await exported(null)).toBe("");
+    });
+
+    it("plans a changed choice alone as an update, and refuses the values it cannot apply", async () => {
+      const row = (value: string) => `${CHILDREN_HEADER}club-wide,ADMIN_REVIEW_REQUIRED,HOLD,,${value}\n`;
+      expect((await planned(row("DISABLED"), [clubPolicy])).items).toEqual([
+        { entity: "adult-member-hosting-policy", key: "club-wide", action: "update", changedFields: ["supervisionMode"] },
+      ]);
+      expect((await planned(row(""), [off])).items[0]).toMatchObject({ action: "update", changedFields: ["supervisionMode"] });
+      for (const [value, pattern] of [["ENFORCED", /not available yet/], ["INHERIT", /cannot inherit/], ["MAYBE", /not one of/]] as const) {
+        expect(await planned(row(value), [clubPolicy])).toMatchObject({ errors: expect.stringMatching(pattern), items: [] });
+      }
+      expect((await planned(`${CHILDREN_HEADER}lodge:tukino,INHERIT,NO_HOLD,,INHERIT\n`, [lodgeOff])).items[0]).toMatchObject({ changedFields: ["supervisionMode"] });
+    });
+
+    it("an older file leaves the choice alone, and never deletes a row that holds one", async () => {
+      expect((await planned(`${HEADER}club-wide,ADMIN_REVIEW_REQUIRED,HOLD,\n`, [off])).items[0]).toMatchObject({ action: "unchanged" });
+
+      const scoped = { ...off, hostScopeSameBooking: true, hostScopeSameBookingOwner: true, hostScopeSameGroupTrip: false };
+      const cleared = await planned(HEADER, [scoped, { ...lodgeOff, mode: "ENFORCED" }]);
+      expect(cleared.items.map(({ key, action, changedFields }) => [key, action, changedFields?.includes("supervisionMode")])).toEqual([
+        ["club-wide", "update", false], ["lodge:tukino", "update", false],
+      ]);
+
+      const { tx, updateMany, deleteMany } = txDouble([scoped, { ...lodgeOff, mode: "ENFORCED" }]);
+      await bookingPoliciesImporter.apply(applyContext(HEADER, tx), { created: 0, updated: 0, deleted: 0, unchanged: 0 } as never);
+      expect(deleteMany).not.toHaveBeenCalled();
+      const nothingChosen = { hostScopeSameBooking: null, hostScopeSameBookingOwner: null, hostScopeSameGroupTrip: null };
+      expect(updateMany.mock.calls.map(([call]) => call.data)).toEqual([
+        { mode: "DISABLED", capacityMode: "HOLD", ...nothingChosen, version: 3 },
+        { mode: "INHERIT", capacityMode: "NO_HOLD", ...nothingChosen, version: 2 },
+      ]);
+      // A file that has the column is the whole answer, so a scope it leaves out goes.
+      expect((await planned(CHILDREN_HEADER, [off])).items[0]).toMatchObject({ action: "delete" });
+    });
   });
 
   it("refuses the whole category when the hosting file is missing", async () => {

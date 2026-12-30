@@ -364,7 +364,7 @@ describe("a question whose facts have changed since it was answered", () => {
 
   it("is shown again when the overrun grows while the reason is being given", async () => {
     await answerBothThenRefused()
-    lodge = { over: { "2026-08-10": 3 }, uncovered: ["2026-08-11"], policyVersion: 1 }
+    lodge = { over: { "2026-08-10": 3 }, uncovered: ["2026-08-11"], policyVersion: 1, childNights: [] }
     await confirm()
     await asked(HOSTING)
     await giveReason("Second reason")
