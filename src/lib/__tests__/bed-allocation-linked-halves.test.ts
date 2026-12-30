@@ -237,6 +237,17 @@ describe("displacing around a linked pair", () => {
     expect([roomsOf("man"), evicted(displacements)]).toEqual([["a", "a"], ["child"]]);
   });
 
+  it.each([["two adults", "ADULT"], ["two children", "CHILD"]] as const)("keeps a couple in one room rather than %s in linked halves, who have no reason to share", (_name, tier) => {
+    const newcomers = booking("paid", [["man", tier], ["woman", tier]], { holdsCapacity: true, partyAdultNights: new Set(NIGHTS) });
+    const { roomsOf } = plan({
+      prioritizeCapacityHolding: true,
+      rooms: [room("a", 1, 3), room("b", 2, 1)],
+      bookings: [newcomers],
+      occupiedBedNights: [...occupied("parent", "one", tier, "a1", { partyId: "parent", holdsCapacity: true }), ...occupied("child", "two", tier, "a2", unpaid("parent"))],
+    });
+    expect([roomsOf("man"), roomsOf("woman")]).toEqual([["a", "a"], ["a", "a"]]);
+  });
+
   it("does not count a pair moved to another room together as parted", () => {
     const { roomsOf, displacements } = plan({
       prioritizeCapacityHolding: true,

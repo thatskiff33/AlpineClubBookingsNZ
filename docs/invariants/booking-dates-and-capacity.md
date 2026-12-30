@@ -1032,7 +1032,9 @@ owner decisions on #3820):
   bookings by displacing whole provisional stays (#1387 preserved) — falling
   back to the legacy per-night split only when no single room can host the
   stay; fallback bookings are reported in
-  `BedAllocationPlan.roomContinuityFallbackBookingIds`. Displacement relocates
+  `BedAllocationPlan.roomContinuityFallbackBookingIds`. One exception: free beds
+  that place as many guest-nights, even across rooms, come before parting a child
+  from their linked half's adult (ALP-1354). Displacement relocates
   or unallocates a provisional booking's ENTIRE visible stay (one destination
   room) and never night-splits it — whole-stay room claims (Phase 2) evict
   newest bookings first, while the per-night fallback (Phase 3) selects

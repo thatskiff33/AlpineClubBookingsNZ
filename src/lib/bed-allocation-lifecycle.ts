@@ -1153,14 +1153,15 @@ async function autoAllocateMissingBedNights({
     // of the database, so a bed this plan is about to free already reads as
     // free here. Running it afterwards meant an emptied payload left the
     // displacements committed and audited: a provisional booking evicted, and
-    // an audit saying its bed was returned "so a capacity-holding booking could
-    // claim it", for an allocation that was then never written.
+    // an audit saying its bed was returned "to make way for a capacity-holding
+    // booking", for an allocation that was then never written.
     //
     // The exclusion set is the FULL planned list rather than the justified
     // subset, which is not yet known — and that is sound in the only direction
-    // that matters. A displacement is dropped as unjustified precisely when NO
-    // surviving payload row claims a bed-night its booking frees, so forgiving
-    // its occupant here can never admit a row onto a bed that stays occupied.
+    // that matters. `settlePlannedMoves` below keeps every displacement whose
+    // bed-night a surviving row claims, and drops that row if the displacement
+    // cannot be made, so forgiving its occupant here can never admit a row onto
+    // a bed that stays occupied.
     const writable = await dropRowsOnOccupiedBedNights(client, data, {
       bookingId,
       // Keyed by the SOURCE bed, so a MOVE's destination is never forgiven —
@@ -1197,7 +1198,9 @@ async function autoAllocateMissingBedNights({
           booking.guests.map((guest) => [guest.id, guest.ageTier ?? "ADULT"]),
         ),
       ),
-      partyIdOf: (id) => parties.get(id)?.partyId ?? id,
+      partyIdByBookingId: new Map(
+        [...parties].map(([id, { partyId }]) => [id, partyId]),
+      ),
     });
     const applicable = settled.displacements;
     if (
@@ -1365,8 +1368,9 @@ async function autoAllocateMissingBedNights({
  *
  * One pass, never recursive, and only at the SAME lodge: that lodge's key is the
  * one the caller already holds. An unpaid half waiting for an officer is placed
- * like any other unpaid booking, as when it is reconciled itself: `INV-MOD-013`
- * says it holds no capacity, and these rows hold none (#1251). The status, deleted
+ * like any other unpaid booking, as when it is reconciled itself: it "holds no
+ * beds" (`INV-MOD-013`) in the sense of `INV-CAP-004`, capacity, which is its
+ * status and never these provisional rows. The status, deleted
  * and whole-lodge-hold filters only save a load: `autoAllocateMissingBedNights`
  * applies the same three itself.
  */
@@ -1441,8 +1445,8 @@ async function recordBedDisplacementAudit(
 ): Promise<void> {
   const summary =
     displacement.type === "MOVE"
-      ? `Auto-allocation moved this provisional booking's bed on ${displacement.stayDate} to another bed so a capacity-holding booking could claim it (issue #1387).`
-      : `Auto-allocation returned this provisional booking's bed on ${displacement.stayDate} to the awaiting-allocation queue so a capacity-holding booking could claim it (issue #1387).`;
+      ? `Auto-allocation moved this provisional booking's bed on ${displacement.stayDate} to another bed to make way for a capacity-holding booking (issue #1387).`
+      : `Auto-allocation returned this provisional booking's bed on ${displacement.stayDate} to the awaiting-allocation queue to make way for a capacity-holding booking (issue #1387).`;
 
   try {
     await createAuditLog(

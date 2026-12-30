@@ -37,7 +37,7 @@ function settle(input: {
     displacements: input.moves,
     occupants: input.occupants,
     ageTierByGuestId: new Map(input.rows.map(({ bookingGuestId: id }) => [id, input.children?.includes(id) ? "CHILD" : "ADULT"])),
-    partyIdOf: (id) => input.parties?.[id] ?? id,
+    partyIdByBookingId: new Map(Object.entries(input.parties ?? {})),
   });
   return {
     placed: settled.rows.map((placed) => `${placed.bookingGuestId} in ${placed.bedId}`),
@@ -93,6 +93,14 @@ describe("settling planned moves against the rows still being written", () => {
       moves: [moving("woman", "a1", "b0")],
       occupants: [sleeping("woman", "ADULT", "a1"), sleeping("kid", "CHILD", "a2")],
     })).toEqual({ placed: ["man in c0"], moved: [] });
+  });
+
+  it("moves nobody for a bed they have already left", () => {
+    expect(settle({
+      rows: [row("man", "a1")],
+      moves: [moving("woman", "a1", "b0"), moving("woman", "a1", "b0", NEXT)],
+      occupants: [sleeping("woman", "ADULT", "c0"), sleeping("woman", "ADULT", "a1", NEXT)],
+    })).toEqual({ placed: ["man in a1"], moved: [] });
   });
 
   it("never moves a child out for an adult of their own party", () => {

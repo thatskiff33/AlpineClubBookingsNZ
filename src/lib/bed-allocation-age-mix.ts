@@ -59,29 +59,33 @@ export function roomNightMixKey(roomId: string, stayDate: string) {
   return `${roomId}:${stayDate}`;
 }
 
+/** Each night a child of one linked half shares a room with an adult of the other. */
+function childrenWithLinkedAdults(state: RoomNightAgeMixState): Set<string> {
+  const together = new Set<string>();
+  for (const [roomNight, byBooking] of state.roomNightAgeMix) {
+    const night = roomNight.slice(roomNight.lastIndexOf(":"));
+    for (const [child, { minors }] of byBooking) {
+      for (const [adult, { adults }] of byBooking) {
+        if (minors > 0 && adults > 0 && child !== adult && isSameParty(state, child, adult)) {
+          together.add(`${child}:${adult}${night}`);
+        }
+      }
+    }
+  }
+  return together;
+}
+
 /**
- * Whether a trial layout parts two halves of one split booking (ALP-1354): they
- * share a room on some night `before`, and no room on that night `after`. A pair
- * moved together is not parted.
+ * Whether a trial layout parts a child from the adult of their linked half
+ * (ALP-1354): they share a room on some night `before`, and none `after`. A pair
+ * moved together is not parted, and halves of one age group have no reason to share.
  */
 export function partsLinkedHalves(
   before: RoomNightAgeMixState,
   after: RoomNightAgeMixState,
 ): boolean {
-  for (const [roomNight, byBooking] of before.roomNightAgeMix) {
-    const bookingIds = [...byBooking.keys()];
-    for (const [index, one] of bookingIds.entries()) {
-      for (const other of bookingIds.slice(index + 1)) {
-        if (!isSameParty(before, one, other)) continue;
-        const night = roomNight.slice(roomNight.lastIndexOf(":"));
-        const stillTogether = [...after.roomNightAgeMix].some(
-          ([key, now]) => key.endsWith(night) && now.has(one) && now.has(other),
-        );
-        if (!stillTogether) return true;
-      }
-    }
-  }
-  return false;
+  const still = childrenWithLinkedAdults(after);
+  return [...childrenWithLinkedAdults(before)].some((pair) => !still.has(pair));
 }
 
 /**

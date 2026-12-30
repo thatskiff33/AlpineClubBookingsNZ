@@ -5887,8 +5887,8 @@ must. Its exclusion set is asserted in JS against the SOURCE bed of each
 planned displacement rather than read back out of the database, so a bed the
 plan is about to free already reads as free to it; running it afterwards left
 the displacements committed when the filter then emptied the payload, so a
-provisional booking was evicted, and audited as displaced "so a capacity-holding
-booking could claim it", for an allocation that was never written. The
+provisional booking was evicted, and audited as displaced to make way for a
+capacity-holding booking, for an allocation that was never written. The
 settling pass (`settlePlannedMoves`) therefore consumes the FILTERED
 payload: a row dropped by ANY write-time re-check — unallocatable booking,
 custodian hold, whole-lodge hold, or still-occupied bed-night — takes the

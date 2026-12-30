@@ -4839,8 +4839,8 @@ describe("shared double invariants on the apply path (#2656)", () => {
     // ...and NOTHING was displaced for that write (#2669 review F1). The filter
     // runs BEFORE the displacements, so an emptied payload takes its
     // displacements down with it. Applying them first would evict a real
-    // provisional booking, and audit it as displaced "so a capacity-holding
-    // booking could claim it", for a claim that then never happened — the exact
+    // provisional booking, and audit it as displaced to make way for a
+    // capacity-holding booking, for a claim that then never happened — the exact
     // state `settlePlannedMoves` exists to prevent.
     for (const call of db.bedAllocation.deleteMany.mock.calls) {
       expect(call[0]?.where?.bookingGuestId).toBeUndefined();

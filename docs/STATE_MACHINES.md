@@ -4221,7 +4221,7 @@ member's half is placed before the other exists, and either can change later,
 placing one half then places the other once if it has a minor's night without a
 bed. An unpaid half waiting for an officer without being parked is placed too, as
 it is when it is reconciled itself or by Run Auto Allocation: it holds no
-capacity, and these provisional rows give it none (#1251). The phases:
+capacity, and these provisional rows give it none (`INV-CAP-004`). The phases:
 
 1. **Whole-stay in free space** — the first candidate room (rooms already
    holding the booking's allocations, or its linked half's when it brings a
@@ -4236,8 +4236,8 @@ capacity, and these provisional rows give it none (#1251). The phases:
    bookings (newest first) are relocated whole to ONE other room (`MOVE`) or
    wholly unallocated (`UNALLOCATE`) — never night-split, never a MOVE/
    UNALLOCATE mix. Nobody is evicted for their own split half, and free beds that
-   place as many guest-nights are used before parting two halves that share a room
-   (ALP-1354). A booking with an admin-approved night anywhere, or a stay
+   place as many guest-nights are used before parting a child from the adult of
+   their linked half who shares their room (ALP-1354). A booking with an admin-approved night anywhere, or a stay
    extending beyond the load envelope, is never displaced.
 3. **Per-night split fallback** — the legacy whole-night/split logic for
    bookings no single room can host, reported in

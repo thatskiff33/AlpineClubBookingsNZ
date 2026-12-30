@@ -2,7 +2,12 @@ import type { BedAllocationDb } from "@/lib/bed-allocation-admin-contract";
 import type { BedAllocationDisplacement } from "@/lib/bed-allocation";
 import {
   isAdultAgeTier,
+  roomNightBlocksAdults,
+  roomNightBlocksMinors,
+  roomNightMixKey,
+  trackRoomNightOccupant,
   type BedAllocationAgeTier,
+  type RoomNightAgeMixState,
 } from "@/lib/bed-allocation-age-mix";
 import { formatDateOnly, parseDateOnly } from "@/lib/date-only";
 
@@ -40,7 +45,7 @@ export async function loadPlannedMoveOccupants(
 ): Promise<PlannedMoveOccupant[]> {
   const roomNights = new Map<string, { roomId: string; stayDate: Date }>();
   const add = (roomId: string, stayDate: Date) =>
-    roomNights.set(`${roomId}:${formatDateOnly(stayDate)}`, { roomId, stayDate });
+    roomNights.set(roomNightMixKey(roomId, formatDateOnly(stayDate)), { roomId, stayDate });
   for (const row of rows) add(row.roomId, row.stayDate);
   for (const move of displacements) {
     const stayDate = parseDateOnly(move.stayDate);
@@ -76,54 +81,60 @@ export function settlePlannedMoves<TRow extends PlacementRow>({
   displacements,
   occupants,
   ageTierByGuestId,
-  partyIdOf,
+  partyIdByBookingId,
 }: {
   rows: readonly TRow[];
   displacements: readonly BedAllocationDisplacement[];
   occupants: readonly PlannedMoveOccupant[];
   ageTierByGuestId: ReadonlyMap<string, BedAllocationAgeTier>;
-  partyIdOf: (bookingId: string) => string;
+  partyIdByBookingId: Map<string, string>;
 }): { rows: TRow[]; displacements: BedAllocationDisplacement[] } {
   interface Sleeper {
     bookingId: string;
-    bookingGuestId: string;
     roomId: string;
+    bedId: string;
     night: string;
-    isAdult: boolean;
+    ageTier: BedAllocationAgeTier | undefined;
   }
-  /** An adult and another party's child, in one room on one night. */
-  const mayNotShare = (a: Sleeper, b: Sleeper) =>
-    a.roomId === b.roomId &&
-    a.night === b.night &&
-    a.isAdult !== b.isAdult &&
-    partyIdOf(a.bookingId) !== partyIdOf(b.bookingId);
+  // The planner's own rule, asked of the rows about to be true.
+  const mixOf = (sleepers: readonly Sleeper[]): RoomNightAgeMixState => {
+    const mix = { roomNightAgeMix: new Map(), partyIdByBookingId };
+    for (const { roomId, night, bookingId, ageTier } of sleepers) {
+      trackRoomNightOccupant(mix, roomId, night, bookingId, ageTier, 1);
+    }
+    return mix;
+  };
+  const isBlocked = (mix: RoomNightAgeMixState, sleeper: Sleeper) =>
+    (isAdultAgeTier(sleeper.ageTier) ? roomNightBlocksAdults : roomNightBlocksMinors)(
+      mix, sleeper.roomId, sleeper.night, sleeper.bookingId,
+    );
 
   const newcomers = rows.map((row) => ({
     row,
     bookingId: row.bookingId,
-    bookingGuestId: row.bookingGuestId,
     roomId: row.roomId,
     bedId: row.bedId,
     night: formatDateOnly(row.stayDate),
-    isAdult: isAdultAgeTier(ageTierByGuestId.get(row.bookingGuestId)),
+    ageTier: ageTierByGuestId.get(row.bookingGuestId),
   }));
   const sleepers = new Map<string, Sleeper>(
     occupants.map((row) => {
       const night = formatDateOnly(row.stayDate);
-      const isAdult = isAdultAgeTier(row.bookingGuest.ageTier);
-      return [`${row.bookingGuestId}:${night}`, { ...row, night, isAdult }];
+      const { ageTier } = row.bookingGuest;
+      return [`${row.bookingGuestId}:${night}`, { ...row, night, ageTier }];
     }),
   );
   const moves = displacements.map((move) => {
     const key = `${move.bookingGuestId}:${move.stayDate}`;
-    return { move, key, from: sleepers.get(key) };
+    const from = sleepers.get(key);
+    return { move, key, from, mixThere: mixOf(from ? [from] : []) };
   });
   const needs = (
     newcomer: (typeof newcomers)[number],
-    { move, from }: (typeof moves)[number],
+    { from, mixThere }: (typeof moves)[number],
   ) =>
-    (newcomer.bedId === move.fromBedId && newcomer.night === move.stayDate) ||
-    (from !== undefined && mayNotShare(newcomer, from));
+    (newcomer.bedId === from?.bedId && newcomer.night === from.night) ||
+    isBlocked(mixThere, newcomer);
 
   let writable = newcomers;
   for (;;) {
@@ -145,9 +156,11 @@ export function settlePlannedMoves<TRow extends PlacementRow>({
         : [],
     );
 
+    const mixStaying = mixOf(staying);
+    const mixAfter = mixOf([...staying, ...arriving]);
     const spoiledBookingIds = new Set(
       arriving
-        .filter((mover) => staying.some((row) => mayNotShare(mover, row)))
+        .filter((mover) => isBlocked(mixStaying, mover))
         .map((mover) => mover.bookingId),
     );
     const spoiledMoves = applicable.filter(({ move }) =>
@@ -155,7 +168,7 @@ export function settlePlannedMoves<TRow extends PlacementRow>({
     );
     const settled = writable.filter(
       (newcomer) =>
-        ![...staying, ...arriving].some((row) => mayNotShare(newcomer, row)) &&
+        !isBlocked(mixAfter, newcomer) &&
         !spoiledMoves.some((move) => needs(newcomer, move)),
     );
     if (settled.length === writable.length) {
