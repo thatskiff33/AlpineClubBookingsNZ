@@ -11157,7 +11157,7 @@ against the matrix. No advisory key is added, and no order changes
   has just made, take the `Payment` row. Each is seen whole or not at all. Other
   link writes take neither: an inbound reading of a live note, a completion
   written again, the nightly link cleanup. One can switch a link on or off beside
-  the settle, so the reader counts each note from its first read only, and a link
+  the settle, so the reader counts a note it knows by id from its first read only, and a link
   that is off without a void is a doubt, never dropped. One that commits just
   after the read is missed as if the settle had finished first; a task raised by
   then is not re-sized, and only the next transfer counts it. The settle may write the notice

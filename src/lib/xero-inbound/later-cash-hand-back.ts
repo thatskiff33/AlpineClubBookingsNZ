@@ -106,7 +106,7 @@ export type LaterCash = {
   receiptId: string | null;
   /** Cash left out of the task beside a refund only its Xero note records, which the officers' notice covers (`INV-PAY-191`). */
   leftOutCents?: number;
-  /** Why some refund only its Xero note records is not proved, where one is not: the alert says so where nothing was left out for it. */
+  /** Why some refund only its Xero note records is not proved, where one is not: the alert says so where nothing was left out for that reason. */
   doubt?: LateCashNoteRefundDoubt;
 };
 
@@ -465,7 +465,7 @@ export async function oweLaterCashAfterCancel(
     { invoiceId: invoice.id, paymentId: payment.id, bookingId: payment.bookingId, invoiceCashCents: cash.knownCents, alreadyHandledCents, handBackCents: cents },
     "More Internet Banking cash arrived on a cancelled booking's invoice after an earlier payment was dealt with; a hand-back task carries the difference (ALP-1117, ALP-1131).",
   );
-  return { cents, invoiceCashCents: cash.knownCents, alreadyHandledCents, receiptId: receipt?.id ?? null, ...(doubt ? { doubt } : {}), ...(leftOut ? { leftOutCents: leftOut.cents } : {}) };
+  return { cents, invoiceCashCents: cash.knownCents, alreadyHandledCents: onRecordCents ?? alreadyHandledCents, receiptId: receipt?.id ?? null, ...(doubt && leftOut?.reason !== doubt ? { doubt } : {}), ...(leftOut ? { leftOutCents: leftOut.cents } : {}) };
 }
 
 /** What an alert about a capped or partial credit says of cash still to come. */
@@ -475,6 +475,6 @@ export const LATER_CASH_OWED_SENTENCE = "If more cash arrives for this invoice l
 export function laterCashAlert(laterCash: LaterCash, format: ClubFormat): { amountCents: number; errorMessage: string } {
   return {
     amountCents: laterCash.cents,
-    errorMessage: `The invoice of a cancelled booking holds ${formatCents(laterCash.cents, format)} of Internet Banking cash that has not been dealt with (the invoice's cash is now ${formatCents(laterCash.invoiceCashCents, format)}; ${formatCents(laterCash.alreadyHandledCents, format)} of it was dealt with before). Later cash is never credited automatically: a manual refund task has been raised on the payments board for the extra and stays open until somebody returns the money and closes it. Verify the invoice in Xero, then return it.${laterCash.leftOutCents ? ` Another ${formatCents(laterCash.leftOutCents, format)} is not in that task, because a refund recorded only by its Xero credit note may already have given it back: the email "Money on a cancelled booking's invoice" says what to check.` : noteRefundDoubtSentence(laterCash.doubt ?? null)}`,
+    errorMessage: `The invoice of a cancelled booking holds ${formatCents(laterCash.cents, format)} of Internet Banking cash that has not been dealt with (the invoice's cash is now ${formatCents(laterCash.invoiceCashCents, format)}; ${formatCents(laterCash.alreadyHandledCents, format)} of it was dealt with before). Later cash is never credited automatically: a manual refund task has been raised on the payments board for the extra and stays open until somebody returns the money and closes it. Verify the invoice in Xero, then return it.${laterCash.leftOutCents ? ` Another ${formatCents(laterCash.leftOutCents, format)} is not in that task, because a refund recorded only by its Xero credit note may already have given it back: the email "Money on a cancelled booking's invoice" says what to check.` : ""}${noteRefundDoubtSentence(laterCash.doubt ?? null)}`,
   };
 }

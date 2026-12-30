@@ -97,7 +97,7 @@ const UNPROVED_NOTE_REFUND: Readonly<Record<LateCashNoteRefundDoubt, string>> = 
 
 /** For the alert about money given back beside such a refund, so nobody pays it unaware; "" where every refund is proved. */
 export function noteRefundDoubtSentence(doubt: LateCashNoteRefundDoubt | null): string {
-  return doubt === null ? "" : ` Check the payment's credit notes in Xero before you return anything: ${UNPROVED_NOTE_REFUND[doubt]}. The app can't tell whether that refund was paid, so the amount here may be too high or too low.`;
+  return doubt === null ? "" : ` Check the payment's credit notes in Xero before you return anything: ${UNPROVED_NOTE_REFUND[doubt]}. The app can't tell whether that refund should come off this money, so the amount here may be too high or too low.`;
 }
 
 /** ALP-1245: some of the money was left off the refund list, because a refund only its credit note records may have given it back. */

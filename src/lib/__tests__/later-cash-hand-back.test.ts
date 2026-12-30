@@ -606,7 +606,7 @@ describe("owing a later transfer back (ALP-1117)", () => {
       taskFindMany.mockResolvedValue([task(8_000)]);
       receiptFindMany.mockResolvedValue([receipt(20_000)]);
       noted(0, "voided");
-      await expect(owe(25_000)).resolves.toMatchObject({ cents: 5_000, leftOutCents: 12_000 });
+      await expect(owe(25_000)).resolves.toEqual({ cents: 5_000, invoiceCashCents: 25_000, alreadyHandledCents: 8_000, receiptId: "receipt-later", leftOutCents: 12_000 });
       expect(told()).toMatchObject([{ asked: 12_000, reason: "voided", raisedCents: 5_000 }]);
     });
 
@@ -624,7 +624,15 @@ describe("owing a later transfer back (ALP-1117)", () => {
       const owed = await owe(30_000);
       expect(owed).toMatchObject({ cents: 18_000, doubt: "set-aside" });
       expect(told()).toEqual([]);
-      expect(laterCashAlert(owed!, CLUB_FORMAT_TEST).errorMessage).toContain("the app has set aside a Xero credit note for a refund on this payment, and Xero may still hold it. The app can't tell whether that refund was paid");
+      expect(laterCashAlert(owed!, CLUB_FORMAT_TEST).errorMessage).toContain("the app has set aside a Xero credit note for a refund on this payment, and Xero may still hold it. The app can't tell whether that refund should come off this money");
+    });
+
+    it("MUTATION: one not proved is named beside cash a proved one took", async () => {
+      noted(15_000, "voided");
+      const owed = await owe(30_000);
+      expect(owed).toMatchObject({ doubt: "voided", leftOutCents: 15_000, cents: 3_000 });
+      expect(told()).toMatchObject([{ asked: 15_000, reason: "above-cash" }]);
+      expect(laterCashAlert(owed!, CLUB_FORMAT_TEST).errorMessage).toMatch(/Another \$150\.00 is not in that task.*has been voided/);
     });
 
     it("MUTATION: one not proved is told once for its reason and amount, and again for another", async () => {
@@ -780,7 +788,7 @@ describe("the late cents a cancelled booking is credited or owed (ALP-1117)", ()
   });
 
   it("MUTATION: the first alert says which refund nobody can prove, and nothing where all are proved (ALP-1245)", async () => {
-    expect(noteRefundSentence(await due(false, 0, [], 0, "retired"), CLUB_FORMAT_TEST)).toBe(" Check the payment's credit notes in Xero before you return anything: a Xero credit note for a refund on this payment was retired here as not found in Xero. The app can't tell whether that refund was paid, so the amount here may be too high or too low.");
+    expect(noteRefundSentence(await due(false, 0, [], 0, "retired"), CLUB_FORMAT_TEST)).toBe(" Check the payment's credit notes in Xero before you return anything: a Xero credit note for a refund on this payment was retired here as not found in Xero. The app can't tell whether that refund should come off this money, so the amount here may be too high or too low.");
     expect(noteRefundSentence(await due(false, 0, []), CLUB_FORMAT_TEST)).toBe("");
   });
 

@@ -291,7 +291,7 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
       expect(await prisma.xeroObjectLink.count({ where: { localId: PAYMENT_ID, role: "REFUND_CREDIT_NOTE", active: false } })).toBe(1);
       await arrive(PAID, 10_000);
       expect(await givenBack()).toEqual([8_000, 10_000]);
-      expect(lastAlert().errorMessage).toContain("the app has set aside a Xero credit note for a refund on this payment, and Xero may still hold it. The app can't tell whether that refund was paid, so the amount here may be too high or too low.");
+      expect(lastAlert().errorMessage).toContain("the app has set aside a Xero credit note for a refund on this payment, and Xero may still hold it. The app can't tell whether that refund should come off this money, so the amount here may be too high or too low.");
     });
 
     describe("a refund above the cash", () => {
