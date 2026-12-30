@@ -144,7 +144,9 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
     expect(await stripeCash(g)).toBe(GROUP_CHILD_CENTS);
   });
 
-  // MUTATION: drop the capture cap from the reservation and both are reserved, 9000 out of a 4500 share.
+  // The share is held three times over: the journal's conservation rule on the funding and on the reservation, and the
+  // database's own `application_source_cap`. With the journal's rule removed this still passes, on the database's
+  // check alone; the rule's own mutation is `member-money-group-refunds.test.ts`, "refused at the cap".
   it("two refunds racing for one joiner's whole share: one is reserved, the other refused before Stripe is asked", async () => {
     const g = await settledGroup("race");
     const id = g.children[0]!;
