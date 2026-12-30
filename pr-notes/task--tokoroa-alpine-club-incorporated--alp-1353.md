@@ -21,6 +21,7 @@
   - a stored refusal read as off: 1 red
   - an old gap opening a review: 2 red; "off" opening one on an edit: 1 red
   - the other half of a split booking never written: 2 red; an officer's change approving it: 2 red; officers not told of a paid one: 1 red
+  - an invited adult who goes not counted as the cover lost: 1 red
   - an officer leaving as a guest approving the nights they leave: 1 red
   - the card's key not compared: 1 red; the hosting review decided with no reason: 1 red
   - the officer not asked on a new booking: 1 red; on a copy: 1 red
@@ -33,10 +34,10 @@
   - `adult-member-hosting-policy-route.test.ts`: the refusal accepted: 1 red; the club inheriting: 1 red
   - `adult-member-hosting-config-transfer.test.ts`: an older file deleting a lodge's choice: 1 red; the older header refused: 14 red
   - `create-dependant-identity-guard.test.ts`: a create naming somebody outside the family answering with this rule: 4 red
-  - `waitlist-nights-left.realdb.test.ts`: a member's accept not parking for the rule: red
+  - `waitlist-nights-left.realdb.test.ts`: a member's accept not parking for the rule: 44 red
   - `booking-modify-review.test.ts`: a review nobody was asked for not settled by the next edit: 1 red
 - Independent review of `8f3165ece2` (correctness, invariants, locks, `INV-SSOT`), code read only: nine findings. Seven fixed: an officer's change to one half approved the other half unseen; the old release's writes to a review were misread; a paid half was blocked from check-in with no email; an officer leaving as a guest approved the gap; a reason was stored with no review; `INV-ADDPAY-005` described removed code; the same load-and-judge step was written out at five doors. The other two are the stated limits below.
-- Found by the older PostgreSQL suites and fixed: a booking marked as needing a review that nobody was asked for (`adminReviewStatus` null) would have stayed unpayable, because its gap was already there. The next edit settles it.
+- Found by the older PostgreSQL suites and fixed: a booking marked as needing a review that nobody was asked for (`adminReviewStatus` null) would have stayed unpayable, because its gap was already there. The next edit settles it. And an invited adult who says no or never answers would have opened nothing, because they never counted: their going now opens the nights they were to stay.
 - Older suites changed because the rule changed: a corrected name on a party with no adult no longer opens a review by itself, so `parked-review-edit` and `request-booking-edit-keeps-beds` start from a booking marked and never asked about; the officer's shift now records its approval; suites that approve a review send the card's key.
 - Stated limit: cancelling one half of a split booking does not judge the children on the other half. Cancelling is not one of this part's doors; filed as ALP-1391 and named in `INV-HOST-055`.
 - Stated limit: a linked move of both halves judges each half as it moves, so it can ask for a review the finished move does not need. It never misses one.
