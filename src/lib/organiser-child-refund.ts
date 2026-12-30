@@ -52,7 +52,7 @@ import {
   hasCapturedPayment,
 } from "@/lib/booking-payment-state";
 import { refundAppealHandedBackParts, type RefundAppealHandedBack } from "@/lib/edit-refund-hand-back";
-import { organiserHasPaidSettlement, paidByOrganiserCard } from "@/lib/group-organiser-paid";
+import { groupSettlementOfOrganiserWhere, organiserHasPaidSettlement, paidByOrganiserCard } from "@/lib/group-organiser-paid";
 import { calculateRefundAmount, type CancellationRule } from "@/lib/cancellation";
 import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { cancelNotOwnedCents } from "@/lib/paid-cancellation-money";
@@ -104,7 +104,7 @@ export async function findCombinedCardSettlementForChild(
   if (!booking.organiserSettled || !booking.parentBookingId) return null;
   const settlement = await db.groupBookingSettlement.findFirst({
     where: {
-      groupBooking: { organiserBookingId: booking.parentBookingId },
+      ...groupSettlementOfOrganiserWhere(booking.parentBookingId),
       source: PaymentSource.STRIPE,
       stripePaymentIntentId: { not: null },
     },
@@ -175,7 +175,7 @@ type ReserveInput = {
  * M6b (#4518, `INV-MONEY-058`): how the door's debt posts to the member-money journal. The context is resolved
  * before the caller's transaction (`INV-LOCK-004`).
  */
-export type OrganiserChildRefundPosting = {
+type OrganiserChildRefundPosting = {
   journal: BookingJournalContext;
   origin: MemberMoneyOrigin;
   actorMemberId: string | null;

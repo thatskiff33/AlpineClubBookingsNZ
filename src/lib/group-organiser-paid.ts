@@ -17,7 +17,7 @@
  * settlement's apply already run?", which is SUCCEEDED alone, and a
  * refund-history settlement is re-minted rather than treated as paid there.
  */
-import type { PaymentStatus } from "@prisma/client";
+import type { PaymentStatus, Prisma } from "@prisma/client";
 
 import { CARD_PAYMENT_SOURCE, INTERNET_BANKING_PAYMENT_SOURCE } from "@/lib/payment-source";
 
@@ -34,6 +34,10 @@ export function organiserHasPaidSettlement(
     (ORGANISER_PAID_SETTLEMENT_STATUSES as readonly string[]).includes(settlement.status)
   );
 }
+
+/** The group settlement that paid for a joiner's booking, found by the organiser's booking it joined. */
+export const groupSettlementOfOrganiserWhere = (organiserBookingId: string) =>
+  ({ groupBooking: { organiserBookingId } }) satisfies Prisma.GroupBookingSettlementWhereInput;
 
 /**
  * #3653 (`INV-PAY-114`): what a joiner is told when an edit would raise the

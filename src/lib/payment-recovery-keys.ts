@@ -663,7 +663,7 @@ export const ORGANISER_CHILD_REFUND_KEY_WHERE = {
  * the reservation posts the debt (R05) this names, and the runner's map finds the same debt from the row. Null for
  * any other key. A cancellation names no booking of its own; its row's booking is the child.
  */
-export type OrganiserChildRefundOwedBy =
+type OrganiserChildRefundOwedBy =
   | { door: "appeal"; refundRequestId: string }
   | { door: "modification"; bookingModificationId: string }
   | { door: "cancellation" };

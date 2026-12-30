@@ -4,7 +4,7 @@ import { isJournalHandBackTask, isOrganiserExtraRacedHandBackTask, ORGANISER_EXT
 import { isLateCaptureAwaitingDecisionTask, openHandBackOwedCents, openTaskOwedCents } from "../../manual-refund-task-settlement-rules";
 import { isOwedCardRefundOperation, OPEN_CARD_REFUND_OPERATION_WHERE } from "../../open-card-refund-owed";
 import { exactContains, exactPrefix } from "../../prisma-exact-prefix";
-import { eventKeyPrefixOf, groupHandBackShareId, memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
+import { eventKeyPrefixOf, GROUP_HAND_BACK_SHARE_SEPARATOR, groupHandBackShareId, memberMoneyEventKeys, taskOfGroupHandBackShareId, type MemberMoneyEventKey } from "./keys";
 import { memberMoneyChainTip, refundPayableOpenCents } from "./refund-family";
 import { refundDoorOfObligationKey, resolveCardRefundSliceObligations } from "./refund-obligation-map";
 import type { HandBackCensusClass } from "./refund-census";
@@ -123,11 +123,11 @@ const ownsDebt = (task: HandBackCensusTask) => task.isGroupShare === true || pos
 /** One that posts its events: a group organiser's task has no payment of its own (`INV-PAY-124`). */
 const isPopulationTask = (task: HandBackCensusTask) => ownsDebt(task) && (task.isGroupShare === true || task.paymentId !== null);
 
-/** When the journal recorded its first M6b hand-back debt: a joiner's share (the only id with a colon), or raced cash. */
+/** When the journal recorded its first M6b hand-back debt: a joiner's share (the only id with the separator), or raced cash. */
 async function readM6bSince(db: Db): Promise<Date | null> {
   const raced = await db.manualRefundTask.findMany({ where: ORGANISER_EXTRA_RACED_HAND_BACK_WHERE, orderBy: { id: "asc" }, select: { id: true } });
   const first = await db.memberMoneyEvent.aggregate({ where: { OR: [
-    { AND: [{ eventKey: exactPrefix(HAND_BACK_DEBT_PREFIX) }, { eventKey: exactContains(":") }] },
+    { AND: [{ eventKey: exactPrefix(HAND_BACK_DEBT_PREFIX) }, { eventKey: exactContains(GROUP_HAND_BACK_SHARE_SEPARATOR) }] },
     { eventKey: { in: raced.map((task) => memberMoneyEventKeys.refundObligation("hand-back", task.id)) } },
   ] }, _min: { recordedAt: true } });
   return first._min.recordedAt ?? null;
@@ -149,7 +149,7 @@ function censusTask(stored: StoredTask): HandBackCensusTask {
 async function groupShareTasks(db: Db, bookingIds: readonly string[], debtIds: readonly string[]): Promise<Map<string, HandBackCensusTask[]>> {
   const joiners = await db.booking.findMany({ where: { id: { in: [...bookingIds] }, parentBookingId: { not: null } }, orderBy: { id: "asc" }, select: { parentBookingId: true } });
   const organisers = [...new Set(joiners.flatMap((joiner) => joiner.parentBookingId ?? []))];
-  const taskIds = [...new Set(debtIds.filter((id) => id.includes(":")).map((id) => id.split(":")[0]!))];
+  const taskIds = [...new Set(debtIds.flatMap((id) => taskOfGroupHandBackShareId(id) ?? []))];
   const result = new Map<string, HandBackCensusTask[]>();
   if (organisers.length === 0 && taskIds.length === 0) return result;
   const tasks = await db.manualRefundTask.findMany({ where: { ...GROUP_ORGANISER_HAND_BACK_WHERE, OR: [{ bookingId: { in: organisers } }, { id: { in: taskIds } }] },
