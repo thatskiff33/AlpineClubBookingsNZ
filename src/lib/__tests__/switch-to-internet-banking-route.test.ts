@@ -54,6 +54,12 @@ vi.mock("@/lib/prisma", () => ({
     $transaction: mocks.transaction,
   },
 }));
+// These run on the confirmed switch and need a real database; the switch on PostgreSQL is in held-booking-pays-when-overbooked.realdb.test.ts.
+vi.mock("@/lib/bed-allocation-lifecycle", () => ({ reconcileBedAllocationsForBookingWithLodgeLockHeld: vi.fn() }));
+vi.mock("@/lib/adult-member-hosting-review", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/adult-member-hosting-review")),
+  enqueueOwnHostingCoverageReevaluation: vi.fn(),
+}));
 vi.mock("@/lib/payment-transactions", () => ({
   recordInternetBankingPaymentTransaction:
     mocks.recordInternetBankingPaymentTransaction,

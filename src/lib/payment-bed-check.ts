@@ -3,7 +3,10 @@ import type { Prisma } from "@prisma/client";
 import { countActiveGuestsForNight } from "@/lib/booking-guest-stay-ranges";
 import { bookingHasCapacityOverride, bookingKeepsItsBeds, capacityHoldingBookingFilter } from "@/lib/booking-status";
 import { checkCapacityForGuestRanges, type CapacityProposedGuest, type NightAvailability } from "@/lib/capacity";
+import { parseDateOnly } from "@/lib/date-only";
+import { getLodgePartnerSharedCapacityStatus } from "@/lib/lodge-capacity";
 import logger from "@/lib/logger";
+import { overCapacityNights } from "@/lib/over-capacity-confirmation";
 
 /**
  * ALP-1288 (`INV-LOCKOUT-042`): the one answer every payment door reads. The
@@ -47,32 +50,37 @@ export async function checkBedsForPayment(
  * request its beds, but an officer lowering the capacity does, once its deadline
  * is up. So only the deadline job asks this; paying first always ends it.
  *
- * Both leave a night short of beds. They are told apart by who else is there:
- * everyone let in over capacity carries the stamp (`INV-LOCKOUT-042`), so a night
- * still short with all of them set aside was cut. A night under a whole-lodge
- * hold is never read as cut. `nightDetails` is `checkBedsForPayment`'s.
+ * Both leave a night short of beds, so it asks whether the lodge is too small
+ * for this booking and everyone who was let in within capacity. Set aside are
+ * the bookings stamped as let in over capacity (`INV-LOCKOUT-042`) and the beds
+ * no booking has, such as a hut leader's; a partner may share a double bed. When
+ * it cannot tell, the booking is kept: a stamped party is set aside whole, and a
+ * night under a whole-lodge hold is never read as cut. `nightDetails` is
+ * `checkBedsForPayment`'s.
  */
 export async function bedsLostToCapacityCut(
   tx: Prisma.TransactionClient,
   lodgeId: string,
-  booking: { id: string; checkIn: Date; checkOut: Date; capacityOverriddenAt: Date | null },
+  booking: { id: string; checkIn: Date; checkOut: Date; guests: CapacityProposedGuest[]; capacityOverriddenAt: Date | null },
   nightDetails: NightAvailability[],
 ): Promise<boolean> {
-  const shortNights = nightDetails.filter((night) => !night.wholeLodgeHeld && night.availableBeds < 0);
+  const shortNights = overCapacityNights({ nightDetails }).map((night) => parseDateOnly(night.date));
   if (shortNights.length === 0 || bookingHasCapacityOverride(booking)) return false;
-  const letInOverCapacity = await tx.booking.findMany({
+  const letInWithinCapacity = await tx.booking.findMany({
     where: {
       ...capacityHoldingBookingFilter(),
       id: { not: booking.id },
       lodgeId,
       checkIn: { lt: booking.checkOut },
       checkOut: { gt: booking.checkIn },
-      capacityOverriddenAt: { not: null },
+      capacityOverriddenAt: null,
     },
     select: { checkIn: true, checkOut: true, guests: { include: { nights: true } } },
   });
-  return shortNights.some((night) => {
-    const theirBeds = letInOverCapacity.reduce((beds, other) => beds + countActiveGuestsForNight(other.guests, night.date, other), 0);
-    return night.availableBeds + theirBeds < 0;
-  });
+  const { capacity, partnerSharedHeadroom } = await getLodgePartnerSharedCapacityStatus(lodgeId, tx);
+  return shortNights.some(
+    (night) =>
+      [booking, ...letInWithinCapacity].reduce((beds, stay) => beds + countActiveGuestsForNight(stay.guests, night, stay), 0) >
+      capacity + partnerSharedHeadroom,
+  );
 }

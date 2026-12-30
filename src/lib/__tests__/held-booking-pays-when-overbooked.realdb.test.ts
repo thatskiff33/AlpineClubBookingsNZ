@@ -132,6 +132,9 @@ async function clean(): Promise<void> {
   await prisma.bookingRequest.deleteMany({ where: { lodgeId: LODGE } });
   await prisma.booking.updateMany({ where: { id: bookingId }, data: { parentBookingId: null } });
   await prisma.booking.deleteMany({ where: { id: bookingId } });
+  await prisma.hutLeaderAssignment.deleteMany({ where: { lodgeId: LODGE } });
+  await prisma.lodgeBed.deleteMany({ where: { room: { lodgeId: LODGE } } });
+  await prisma.lodgeRoom.deleteMany({ where: { lodgeId: LODGE } });
   await prisma.member.deleteMany({ where: { id: memberId, NOT: { id: OFFICER } } });
 }
 
@@ -536,6 +539,17 @@ async function writeInOrder<First, Second>(booking: Seeded, first: () => Promise
       await cron.confirmPendingBookings();
       expect((await read(booking)).status).toBe("CANCELLED");
       expect(stripe.charges).toBe(0);
+    });
+
+    it("is not cancelled because a hut leader was given a bed on a full lodge", async () => {
+      const booking = await party("an approved request", pastDeadline);
+      const other = await seed("PAYMENT_PENDING", 2);
+      await holdBeds(other);
+      const bed = await prisma.lodgeBed.create({ data: { name: "Hut leader's", bedType: "SINGLE", sortOrder: 0, room: { create: { lodgeId: LODGE, name: "Hut leader's room" } } } });
+      await prisma.hutLeaderAssignment.create({ data: { memberId: other.ownerId, lodgeId: LODGE, startDate: CHECK_IN, endDate: CHECK_OUT, bedId: bed.id } });
+      expect((await payByLink(await seed("PAYMENT_PENDING", 1))).http).toBe(409);
+      await cron.confirmPendingBookings();
+      expect((await read(booking)).status).toBe("PENDING");
     });
 
     it("can pay before its deadline although the capacity was cut", async () => {
