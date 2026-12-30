@@ -778,7 +778,7 @@ step with it.
   so the same code works if the member tries it again.
 - **Only a code used in the same instant reaches the update.** A wrong code,
   and a code whose step was already used, are both refused while the code is
-  matched, before anything is written. Only a code another request used
+  matched, before any step is recorded. Only a code another request used
   between this request's read and its update is refused by the update itself,
   one database step later. The difference in time says only that the code's
   step is already spent, which makes the code useless.

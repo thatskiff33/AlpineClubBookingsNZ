@@ -57,7 +57,9 @@ type CountedTryResult<T> =
 /**
  * Count one try at a two-factor code, then run `check` (INV-AUTH-018). The one
  * way to check a code: sign-in, the identity re-check and both enrolment
- * routes call it. `check` answers `false` or `null` for a wrong code.
+ * routes call it. `check` answers `false` or `null` for a wrong code; only
+ * `true` or an object is a match, so a branch that returns nothing neither
+ * compiles nor passes.
  *
  * At most five codes are checked before the member is locked, however many
  * requests arrive together: a try that finds no room is refused and `check`
@@ -70,13 +72,13 @@ type CountedTryResult<T> =
  * so its code matching is not yet a proof. A `check` that throws has spent its
  * try; nothing is refunded.
  */
-export async function checkCodeAsCountedTry<T>(
+export async function checkCodeAsCountedTry<T extends true | object>(
   memberId: string,
   check: (counted: CountedTwoFactorTry) => T | false | null | Promise<T | false | null>,
 ): Promise<CountedTryResult<T>> {
   if (await claimTwoFactorTry(memberId)) {
     const value = await check({ memberId } as CountedTwoFactorTry);
-    if (value !== false && value !== null) return { ok: true, value };
+    if (value) return { ok: true, value };
   }
   return { ok: false, lockedUntil: await storedTwoFactorLockout(memberId) };
 }
@@ -196,9 +198,7 @@ export async function recordTwoFactorFailure(memberId: string): Promise<Date | n
   // Neither matched: the counter was reset since this failure counted it, by
   // another failure that set the lock (report it) or by a successful proof (no
   // lock); or a later failure is about to lock. Report what is stored.
-  return getActiveTwoFactorLockout(
-    await prisma.member.findUnique({ where: { id: memberId }, select: { twoFactorLockedUntil: true } }),
-  );
+  return storedTwoFactorLockout(memberId);
 }
 
 export async function clearTwoFactorLockout(memberId: string) {

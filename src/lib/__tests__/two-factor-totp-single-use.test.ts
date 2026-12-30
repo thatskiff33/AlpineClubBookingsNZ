@@ -538,6 +538,11 @@ describe("a try is counted before its code is checked (INV-AUTH-018)", () => {
     await expect(checkCodeAsCountedTry(MEMBER_ID, () => null)).resolves.toEqual({ ok: false, lockedUntil: lockAt(LOCKOUT_MS) });
   });
 
+  it("MUTATION: a check that answers nothing is not a match", async () => {
+    const answersNothing = (() => undefined) as unknown as () => null;
+    await expect(checkCodeAsCountedTry(MEMBER_ID, answersNothing)).resolves.toEqual({ ok: false, lockedUntil: null });
+  });
+
   it("MUTATION: a try made while a lock is in force runs no check and moves neither count nor lock", async () => {
     store.row.twoFactorLockedUntil = lockAt(60_000);
     const check = vi.fn(() => true);

@@ -324,6 +324,28 @@ async function expectLockedAnswer(response: Response, lockedUntil: Date) {
     });
   });
 
+  it("MUTATION: shares one count with failures recorded at the same moment: five at most, then a lock", async () => {
+    const door: Door = DOORS["sign-in with an authenticator code"];
+    const recorded = 2;
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const { wrong } = await door.arrange();
+      resetSeen();
+
+      await Promise.all([
+        ...Array.from({ length: 10 }, () => door.send(wrong)),
+        ...Array.from({ length: recorded }, () => twoFactor.recordTwoFactorFailure(MEMBER)),
+      ]);
+
+      // The recorded failures can take at most their own number of the five.
+      expect(seen.checks).toBeGreaterThanOrEqual(MAX_TRIES - recorded);
+      expect(seen.checks).toBeLessThanOrEqual(MAX_TRIES);
+      const stored = await lockState();
+      expect(stored.twoFactorLockedUntil).toEqual(lockFromNow());
+      // A failure recorded beside the lock may count toward the next window; a full count never stays.
+      expect(stored.twoFactorFailedAttempts).toBeLessThan(MAX_TRIES);
+    }
+  });
+
   describe("a try refused while a lock is in force", () => {
     it("MUTATION: checks nothing, counts nothing and leaves the lock where it was", async () => {
       await enrolledWithApp();
@@ -343,7 +365,7 @@ async function expectLockedAnswer(response: Response, lockedUntil: Date) {
       await enrolledWithApp();
       await setLockState(MAX_TRIES - 1);
 
-      expect(await twoFactor.checkCodeAsCountedTry(MEMBER, () => "matched")).toEqual({ ok: true, value: "matched" });
+      expect(await twoFactor.checkCodeAsCountedTry(MEMBER, () => true)).toEqual({ ok: true, value: true });
       expect(await lockState()).toEqual({ twoFactorFailedAttempts: 0, twoFactorLockedUntil: lockFromNow() });
     });
 

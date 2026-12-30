@@ -13622,7 +13622,7 @@ Accepting an authenticator code is one `updateMany` on the member row
 `totpLastAcceptedStep` null or lower than the code's step, and which sets the
 step. Two requests with one code: PostgreSQL updates the row for one; the
 other waits on the row, re-checks the guard against the committed step,
-matches nothing and is refused, having written nothing and minted no
+matches nothing and is refused, having recorded no step and minted no
 challenge. No advisory lock, no transaction and no `FOR UPDATE`, so the lock
 inventory is unchanged (`INV-LOCK-001`, `INV-LOCK-003`); a single row claim,
 not the global → lodge → member tiers (`INV-LOCK-002`).

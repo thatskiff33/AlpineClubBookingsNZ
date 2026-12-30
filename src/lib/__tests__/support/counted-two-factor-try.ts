@@ -14,8 +14,6 @@ export const countedTry = (memberId: string) => ({ memberId }) as CountedTwoFact
 export function countedTryDouble(lockedUntil: () => Date | null = () => null) {
   return async (memberId: string, check: (counted: CountedTwoFactorTry) => unknown) => {
     const value = await check(countedTry(memberId));
-    return value === false || value === null
-      ? { ok: false as const, lockedUntil: lockedUntil() }
-      : { ok: true as const, value };
+    return value ? { ok: true as const, value } : { ok: false as const, lockedUntil: lockedUntil() };
   };
 }
