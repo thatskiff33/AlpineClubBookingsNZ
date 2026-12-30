@@ -16,6 +16,13 @@ vi.mock("@/lib/prisma", () => ({
 
 // Only the writer's dead route reads the club's format; resolved before its transaction.
 vi.mock("@/lib/club-format-settings", () => ({ getClubFormat: vi.fn(async () => ({})) }));
+// #4518 (M6b): the journal's context is a settings read too, resolved before the transaction; its postings are
+// proved in `card-refund-group-settle.test.ts` and on PostgreSQL.
+vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
+  resolveBookingMoneyPostingContext: async () => ({}),
+  postCardRefundCash: vi.fn(async () => {}),
+}));
 
 import type Stripe from "stripe";
 

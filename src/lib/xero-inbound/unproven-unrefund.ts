@@ -56,7 +56,7 @@
 import { PaymentStatus, type Prisma } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import { organiserHasPaidSettlement } from "@/lib/group-organiser-paid";
+import { groupSettlementOfOrganiserWhere, organiserHasPaidSettlement } from "@/lib/group-organiser-paid";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
@@ -120,7 +120,7 @@ export async function decideUnprovenUnrefund(input: {
     const organiserPaid =
       input.reason === "organiser-settled-child" && parentBookingId !== null
         ? organiserHasPaidSettlement(
-            await tx.groupBookingSettlement.findFirst({ where: { groupBooking: { organiserBookingId: parentBookingId } }, select: { status: true } }),
+            await tx.groupBookingSettlement.findFirst({ where: groupSettlementOfOrganiserWhere(parentBookingId), select: { status: true } }),
           )
         : false;
 

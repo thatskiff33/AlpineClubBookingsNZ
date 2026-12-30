@@ -93,6 +93,9 @@ export async function recordRefusedCardRefund(refund: Stripe.Refund): Promise<Re
           )
         : null;
   if (!target) {
+    // #4518 (M6b): the refund of a group payment that settled nothing, which only the journal records.
+    const { recordRefusedSupersededGroupRefund } = await import("@/lib/superseded-group-refund-journal");
+    if (await recordRefusedSupersededGroupRefund(refund)) return "recorded";
     logger.info({ stripeRefundId: refund.id, paymentIntentId }, "A refused Stripe refund matches no card payment here (#4104)");
     return "not-a-card-payment";
   }

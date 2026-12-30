@@ -212,8 +212,10 @@ type OwnedRefundBooking = RefundBooking & { owner: MemberMoneyDebtor };
  * that and the successors owing it, so the family is then closed on the survivor (`closeWithdrawnRefundFamily`):
  * every member nets 0, and the merged-away members carry nothing. Refund-payable only; nobody is paid or charged.
  */
-async function reverseRefundObligation(tx: Db, context: MemberMoneyPostingContext, input: {
+export async function reverseRefundObligation(tx: Db, context: MemberMoneyPostingContext, input: {
   booking: OwnedRefundBooking; live: MemberMoneyEventKey; actorMemberId: string | null; reason: string;
+  /** An officer's withdrawal, unless the app takes the debt off itself (a superseded group payment that settled, M6b). */
+  origin?: MemberMoneyOrigin;
 }): Promise<void> {
   const { bookingId, lodgeId, owner } = input.booking;
   // The debt itself first: a reservation reads its debtor unlocked (`refund-reservations.ts`), so an R05 can land on
@@ -222,7 +224,7 @@ async function reverseRefundObligation(tx: Db, context: MemberMoneyPostingContex
   await moveMergedDebtorResidue(tx, context, { bookingId, lodgeId }, owner, input.live);
   const r05 = await tx.memberMoneyEvent.findUniqueOrThrow({ where: { eventKey: input.live }, select: { journal: { select: { id: true } } } });
   const reversal = memberMoneyEventKeys.reversal(r05.journal!.id);
-  await reverseMemberMoneyJournal(tx, context, { reversesJournalId: r05.journal!.id, origin: "OFFICER", actorMemberId: input.actorMemberId,
+  await reverseMemberMoneyJournal(tx, context, { reversesJournalId: r05.journal!.id, origin: input.origin ?? "OFFICER", actorMemberId: input.actorMemberId,
     source: { kind: "BOOKING", id: bookingId, version: reversal }, reason: input.reason });
   await closeWithdrawnRefundFamily(tx, context, { bookingId, lodgeId }, input.live, reversal,
     { origin: "APP", reason: "Refund debt withdrawn after a member merge: closed on the survivor" });

@@ -2050,7 +2050,8 @@ describe("payment recovery worker", () => {
     // #4992: the edit's transaction writes the row with its frozen plan before the attempt.
     const { prisma } = await import("@/lib/prisma");
     const ownCardRefund = await reserveModificationRefundDebts(prisma as never, { door: "dateChange", pendingRefundAmountCents: 8000,
-      plan: null, bookingId: "booking-1", payment: { id: "payment-1" } as never, bookingModificationId: "mod-1" });
+      plan: null, bookingId: "booking-1", payment: { id: "payment-1" } as never, bookingModificationId: "mod-1",
+      journal: { inactive: "unusable-currency", detail: "test" }, actorMemberId: null });
     const data = mockPaymentRecoveryCreateMany.mock.calls[0][0].data[0];
     const outcome = await executeBookingModificationRefund({ format: CLUB_FORMAT_TEST, bookingId: "booking-1",
       result: { pendingRefundAmountCents: 8000, paymentId: "payment-1", bookingModificationId: "mod-1", organiserChildRefund: null, ownCardRefund } as never,

@@ -60,6 +60,10 @@ const db = vi.hoisted(() => {
   return { ...client, $transaction: async (run: (tx: typeof client) => Promise<unknown>) => run(client) };
 });
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
+// M6b (#4518): each hand-back's refund debt, posted beside its task; its lines are proved in `member-money-group-hand-backs.test.ts`.
+const journal = vi.hoisted(() => ({ postHandBackObligation: vi.fn(async (_tx: unknown, _journal: unknown, input: { taskId: string; amountCents: number }) => input.taskId) }));
+vi.mock("@/lib/member-money/doors", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/member-money/doors")), ...journal,
+  resolveBookingMoneyPostingContext: async () => ({ inactive: "unusable-currency", detail: "test" }) }));
 vi.mock("@/lib/organiser-billing", () => ({ resolveOrganiserBilling: async () => ({ combinedInvoiceId: "combined" }) }));
 vi.mock("@/lib/xero-sync", () => ({
   startXeroSyncOperation: async (input: { status: string; correlationKey: string; requestPayload: Record<string, unknown> }) => {
@@ -114,6 +118,7 @@ type Event = `plan:${string}` | `run:${string}` | "pay-part" | "pay-rest";
 /** Plays one order of events through the real modules; returns what was refunded and the store. */
 async function play(scenario: Scenario, order: readonly Event[]) {
   store.rows = []; store.tasks = []; store.cashCents = 0;
+  journal.postHandBackObligation.mockClear();
   store.priceCents = scenario.priceCents; store.feeCents = scenario.feeCents;
   const tx = db as unknown as Prisma.TransactionClient;
   let creditedCents = 0;
@@ -164,6 +169,7 @@ async function play(scenario: Scenario, order: readonly Event[]) {
     refundedCents: planRefunds.reduce((sum, plan) => sum + plan.refundCents, 0) + store.tasks.reduce((sum, task) => sum + task.amountCents, 0),
     planBasisCents: planRefunds.reduce((sum, plan) => sum + plan.basisCents, 0),
     racedBasisCents: payloads.filter((row) => row.racedPlanScopeId).reduce((sum, row) => sum + (row.priceBasisCents ?? 0), 0),
+    debts: journal.postHandBackObligation.mock.calls.map(([, , debt]) => [debt.taskId, debt.amountCents]),
     waivedCents: payloads.filter((row) => row.purpose === "waive").reduce((sum, row) => sum + row.amountCents, 0),
     replayAdded: store.rows.length - settled.rows + store.tasks.length - settled.tasks,
   };
@@ -222,6 +228,8 @@ describe("raced cash on one extra invoice waived by several plans: exact in ever
             expect(result.planBasisCents + result.racedBasisCents, label).toBeLessThanOrEqual(scenario.shareCents + cashCents - Math.min(feeCents, cashCents));
             // 4. A replay of every waiver reserves nothing.
             expect(result.replayAdded, label).toBe(0);
+            // 5. Every hand-back's debt is posted once, for its task's own cents (M6b, #4518).
+            expect(result.debts, label).toEqual(store.tasks.map((task, index) => [`task-${index + 1}`, task.amountCents]));
             cases += 1;
           }
         }
