@@ -7,7 +7,7 @@
  */
 import type { BookingStatus } from "@prisma/client";
 
-import { BED_ALLOCATABLE_BOOKING_STATUSES } from "@/lib/bed-allocation-lifecycle";
+import { isAllocatableBookingStatus } from "@/lib/bed-allocation-lifecycle";
 import { splitBookingParties } from "@/lib/split-guest-children";
 
 interface BedTakingBooking {
@@ -21,7 +21,7 @@ export function takesIndividualBeds(booking: BedTakingBooking): boolean {
   return (
     !booking.deletedAt &&
     !booking.wholeLodgeHold &&
-    BED_ALLOCATABLE_BOOKING_STATUSES.some((status) => status === booking.status)
+    isAllocatableBookingStatus(booking.status)
   );
 }
 
