@@ -400,6 +400,8 @@ export function describeMemberGuestConsentBadge(
         guest: { memberId: string | null } & MemberGuestConsentColumns;
         audience: Exclude<MemberGuestConsentBadgeAudience, "WIZARD">;
         responderName?: string | null;
+        /** The booking is cancelled: its request was closed with it, so "still on the booking" would be untrue (`INV-GUEST-021`). */
+        bookingCancelled?: boolean;
         /** The club's persisted timezone — these two audiences stamp instants. */
         timeZone: ClubTimeZone;
         /** The club's date format (#3566), for the same stamps. */
@@ -470,6 +472,7 @@ export function describeMemberGuestConsentBadge(
           : "Said no — still on the booking",
       };
     case "EXPIRED":
+      if (params.bookingCancelled) return null;
       return {
         tone: "blocked",
         label: forClub

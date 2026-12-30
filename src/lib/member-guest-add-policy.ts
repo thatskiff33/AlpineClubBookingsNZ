@@ -15,6 +15,9 @@ import {
   type MemberGuestConsentColumns,
   type MemberGuestConsentSubStateId,
 } from "@/lib/member-guest-consent";
+import { MemberGuestsSwitchedOffError, type MemberGuestReplacementPolicy } from "@/lib/member-guest-consent-replace";
+import { CLUB_MODULE_SETTINGS_ID } from "@/config/modules";
+import type { PrismaTransactionClient } from "@/lib/db-transaction";
 import { loadMemberGuestSettings } from "@/lib/member-guest-settings";
 
 /**
@@ -132,6 +135,30 @@ export async function loadMemberGuestAddPolicy(): Promise<MemberGuestAddPolicy> 
     pendingHoldExpiryDays: settings.pendingHoldExpiryDays,
     timeZone,
   };
+}
+
+/**
+ * The settings a booking replaced at another lodge is judged by (`INV-GUEST-021`).
+ * Read before any transaction opens, like the policy above. Unlike it, the
+ * settings are read with the module off too: guests asked while it was on are
+ * still waiting, and hiding the settings would read their silence as a yes.
+ */
+export async function loadMemberGuestReplacementPolicy(): Promise<MemberGuestReplacementPolicy> {
+  const [membersCanAnswer, { approvalRequired, pendingHoldExpiryDays }] = await Promise.all([
+    isEffectiveModuleEnabled(MEMBER_GUEST_MODULE_KEY),
+    loadMemberGuestSettings(),
+  ]);
+  return { membersCanAnswer, approvalRequired, pendingHoldExpiryDays };
+}
+
+/**
+ * Refuses a create that must ask an agreed member again once member guests are off
+ * (`INV-GUEST-021`). The share lock on the settings row makes a switch wait for this
+ * transaction, so the club cannot turn them off between this read and the commit.
+ */
+export async function assertMemberGuestsCanStillAnswer(tx: PrismaTransactionClient): Promise<void> {
+  await tx.$executeRaw`SELECT 1 FROM "ClubModuleSettings" WHERE "id" = ${CLUB_MODULE_SETTINGS_ID} FOR SHARE`;
+  if (!(await isEffectiveModuleEnabled(MEMBER_GUEST_MODULE_KEY, tx))) throw new MemberGuestsSwitchedOffError();
 }
 
 /**

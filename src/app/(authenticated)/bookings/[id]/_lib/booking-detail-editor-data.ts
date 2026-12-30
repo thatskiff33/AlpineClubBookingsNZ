@@ -190,6 +190,7 @@ export async function buildBookingDetailEditorData({
         const consent = describeMemberGuestConsentBadge({
           guest: g,
           audience: consentBadgeAudience,
+          bookingCancelled: booking.status === "CANCELLED",
           responderName: g.consentRespondedByMemberId
             ? (consentResponderNameById.get(g.consentRespondedByMemberId) ?? null)
             : null,

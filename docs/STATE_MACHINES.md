@@ -3884,7 +3884,7 @@ capacity unavailable -> WAITLISTED
 capacity opens/admin offers -> WAITLIST_OFFERED
 offer accepted -> confirmed or paid booking
 offer accepted with a price to pay, or force-confirmed, for a party with no adult and no approval, or at its own lodge with its review still open -> AWAITING_REVIEW
-offer accepted at another lodge for a party with no adult, approved before or not -> AWAITING_REVIEW
+offer accepted at another lodge for a party with no agreed adult there (an invited member is asked again), approved before or not -> AWAITING_REVIEW
 offer expires/declined -> WAITLISTED or CANCELLED
 stranded free confirm, admin repair -> WAITLISTED
 ```
@@ -4618,6 +4618,9 @@ booking copy of an existing cross-family guest
 PENDING -> CONFIRMED   the target, or a delegate the resolver accepts (D-5/D-10); respondedAt + respondedBy recorded; bed allocations reconciled post-commit; the booking's promo codes re-priced in the same transaction, a paid reduction returned in full the way it was paid (#3827, D-3813-5)
 PENDING -> DECLINED    same actors; then the SHARED removal path (never a second delete)
 PENDING -> EXPIRED     the nightly sweep, when now >= consentExpiresAt; then the shared removal path, electing account credit (D-15); respondedBy stays NULL because nobody decided
+waitlist offer accepted at another lodge (`INV-GUEST-021`), the NEW booking's row:
+    PENDING -> PENDING, same deadline (at least 2h); CONFIRMED -> as a new member add; DECLINED / EXPIRED / null -> unchanged
+PENDING -> EXPIRED     also the entry that accept cancels, and the new booking a moved price undoes; in the cancelling transaction, telling nobody
 CONFIRMED              terminal. D-13: no later modification of the booking re-opens it, in either policy mode
 DECLINED / EXPIRED     terminal, and normally GONE — see below
 
