@@ -1015,30 +1015,66 @@ describe("PUT /api/bookings/[id]/modify", () => {
     expect(mockProcessWaitlist).toHaveBeenCalledTimes(1);
   });
 
-  // #1771, ALP-1255: a stale overbooking stamp would suppress a legitimate cancel.
-  it.each([
-    ["an edit that fits clears an earlier overbooking stamp", { addGuests: [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: true }] }],
-    ["a corrected name on an ordinary booking clears it too", { guestUpdates: [{ guestId: "g1", firstName: "Alicia", lastName: "Member" }] }],
-  ])("%s", async (_what, input) => {
-    const booking = makeBooking({ capacityOverriddenAt: new Date("2026-06-01"), capacityOverriddenByMemberId: "officer" });
-    Object.assign(booking.guests[0]!, { isMember: false, memberId: null });
-    const tx = makeTx(booking);
-    mockCalculateBookingPrice.mockImplementation(((_ci: unknown, _co: unknown, guests: unknown[]) => ({
-      totalPriceCents: guests.length * 5000,
-      guests: guests.map(() => ({ priceCents: 5000, perNightCents: [2500, 2500], nightDates: [] })),
-    })) as any);
-    const { modifyBookingBatch } = await import("@/lib/booking-batch-modification-service");
-    await modifyBookingBatch({
-      format: CLUB_FORMAT_TEST,
-      todayAtClub: FIXTURE_CLUB_DAY,
-      bookingId: "bk1",
-      actor: { id: "m1", role: "USER" },
-      input: input as never,
-      ipAddress: "127.0.0.1",
-      tx: tx as never,
-      preTransaction: TX_MODE_PRE_TRANSACTION,
+  // #1771, ALP-1282: a stale overbooking stamp would suppress a legitimate cancel,
+  // and a lost one lets a booking an officer let in be cancelled for being over.
+  describe("the overbooking stamp", () => {
+    const EARLIER = { capacityOverriddenAt: new Date("2026-06-01"), capacityOverriddenByMemberId: "officer" };
+    const CLEARED = { capacityOverriddenAt: null, capacityOverriddenByMemberId: null };
+
+    /** What the edit writes to the booking row, from a booking carrying an earlier stamp. */
+    async function written(input: Record<string, unknown>, stored: Record<string, unknown> = {}) {
+      const booking = makeBooking({ ...EARLIER, ...stored });
+      Object.assign(booking.guests[0]!, { isMember: false, memberId: null });
+      const tx = makeTx(booking);
+      mockTransaction.mockImplementation((run: (client: typeof tx) => unknown) => run(tx));
+      mockCalculateBookingPrice.mockImplementation(((_ci: unknown, _co: unknown, guests: unknown[]) => ({
+        totalPriceCents: guests.length * 5000,
+        guests: guests.map(() => ({ priceCents: 5000, perNightCents: [2500, 2500], nightDates: [] })),
+      })) as any);
+      const { modifyBookingBatch } = await import("@/lib/booking-batch-modification-service");
+      await modifyBookingBatch({
+        format: CLUB_FORMAT_TEST,
+        todayAtClub: FIXTURE_CLUB_DAY,
+        bookingId: "bk1",
+        actor: { id: "second-officer", role: "ADMIN" },
+        input: input as never,
+        ipAddress: "127.0.0.1",
+      });
+      return tx.booking.update.mock.calls[0]![0].data;
+    }
+
+    it.each([
+      ["a corrected name", { guestUpdates: [{ guestId: "g1", firstName: "Alicia", lastName: "Member" }] }],
+      ["a saved credit choice", { applyCreditCents: 0 }],
+    ])("is left alone by %s, which checks no beds", async (_what, input) => {
+      const data = await written(input);
+      expect(data).not.toHaveProperty("capacityOverriddenAt");
+      expect(data).not.toHaveProperty("capacityOverriddenByMemberId");
     });
-    expect(tx.booking.update.mock.calls[0]![0].data).toMatchObject({ capacityOverriddenAt: null, capacityOverriddenByMemberId: null });
+
+    it("is cleared by an edit that fits, even one that also corrects a name", async () => {
+      const addGuests = [{ firstName: "New", lastName: "Guest", ageTier: "ADULT", isMember: true }];
+      expect(await written({ addGuests })).toMatchObject(CLEARED);
+      expect(
+        await written(
+          { addGuests, guestUpdates: [{ guestId: "g1", firstName: "Alicia", lastName: "Member" }] },
+          { status: "PAYMENT_PENDING", payment: null },
+        ),
+      ).toMatchObject(CLEARED);
+    });
+
+    it("is written afresh by an edit an officer lets in over capacity", async () => {
+      mockCheckCapacity.mockResolvedValueOnce({
+        available: false,
+        minAvailable: -1,
+        nightDetails: [{ date: new Date("2026-08-24"), availableBeds: -1, wholeLodgeHeld: false }],
+      });
+      const data = await written(
+        { checkIn: "2026-08-24", checkOut: "2026-08-26", adminOverride: true, pricingMode: "recalculate", confirmOverCapacity: true },
+      );
+      expect(data).toMatchObject({ capacityOverriddenAt: expect.any(Date), capacityOverriddenByMemberId: "second-officer" });
+      expect(data.capacityOverriddenAt).not.toEqual(EARLIER.capacityOverriddenAt);
+    });
   });
 
   /**
