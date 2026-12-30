@@ -298,10 +298,10 @@ const cancelEvents = (booking: Seeded) => prisma.bookingEvent.count({ where: { b
  * Two writers in a fixed order. A third connection holds the booking's row,
  * which stops no plain read: the first queues for the row holding its own locks,
  * the second then queues behind the row or behind those locks, and both are let
- * go. "Record as paid" locks the row, and a bank transfer writes its ledger line,
- * before either reads the hold, so the row alone orders them. A card payment and
- * a group settle read the hold first, and it is their "release first" cases that
- * fail without the release's lodge lock.
+ * go. "Record as paid" locks the row before it reads the hold, so the row alone
+ * orders it. The other three need the release's lodge lock: without it, "release
+ * first" fails for a card payment and a group settle, and "payment first" for a
+ * bank transfer (its "release first" now and then too).
  */
 async function writeInOrder<First, Second>(booking: Seeded, first: () => Promise<First>, second: () => Promise<Second>): Promise<[First, Second]> {
   restoreBudget = raiseRaceTransactionBudget(prisma);
