@@ -36,7 +36,6 @@ vi.mock("@/lib/xero-invoice-balance", async () => {
 });
 
 import {
-  CREDIT_RELEASE_PAYMENT_IN_DOUBT_MS,
   CREDIT_RELEASE_PAYMENT_LOOKBACK_MS,
   CREDIT_RELEASE_PAYMENT_MAX_ATTEMPTS,
   CREDIT_RELEASE_PAYMENT_RETRY_AFTER_MS,
@@ -51,7 +50,8 @@ import {
   CREDIT_RELEASE_ASK_REASON,
 } from "@/lib/credit-release-ask-keys";
 import { CREDIT_RELEASE_PAYMENT_ROLE } from "@/lib/credit-release-payment-link";
-import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { STALE_RUNNING_XERO_OPERATION_MINUTES } from "@/lib/xero-stale-operations";
 import { CARD_REFUND_PAID_ANOTHER_WAY_KEY_PREFIX } from "@/lib/manual-refund-task-settlement-rules";
 import { matchesWhere } from "@/lib/__tests__/support/prisma-where";
 import { automaticCancelledBookingRefundTaskReasons } from "@/lib/late-capture-reason-sentences";
@@ -101,7 +101,7 @@ type GapRow = {
   createdAt: Date;
 };
 /** What the outbox holds: an attempt in doubt, and #3980 gap invoices (#4494). */
-const outbox: { inDoubt: { createdAt: Date } | null; gapRows: GapRow[] } = { inDoubt: null, gapRows: [] };
+const outbox: { inDoubt: { status: "PENDING" | "RUNNING"; startedAt: Date | null; createdAt: Date } | null; gapRows: GapRow[] } = { inDoubt: null, gapRows: [] };
 const gapRow = (status: string, intent: string, cents?: number, over: Partial<GapRow> = {}): GapRow => ({
   id: `op-gap-${status}`,
   status,
@@ -281,32 +281,62 @@ describe("recordCreditReleasePayments", () => {
     expect(mocks.prisma.payment.findUnique).not.toHaveBeenCalled();
   });
 
-  describe("an attempt that never finished", () => {
-    const startedAgo = (ms: number) => ({ createdAt: new Date(NOW.getTime() - ms) });
+  describe("an attempt that never finished (ALP-1271)", () => {
+    const STALE_MS = STALE_RUNNING_XERO_OPERATION_MINUTES * 60 * 1000;
+    const ago = (ms: number) => new Date(NOW.getTime() - ms);
+    const running = (ms: number) => ({ status: "RUNNING" as const, startedAt: ago(ms), createdAt: ago(ms) });
 
-    it("is replayed under the same key without reading the balance, which may already be net of it", async () => {
-      outbox.inDoubt = startedAgo(60 * 60 * 1000);
+    async function expectHeldAsStuck() {
       const d = deps({ due: 0, status: "PAID" });
-      expect((await recordCreditReleasePayments({ deps: d, now: NOW })).recorded).toBe(1);
+      expect(await recordCreditReleasePayments({ deps: d, now: NOW })).toMatchObject({ held: 1, waiting: 0, recorded: 0 });
+      expect(d.createPayment).not.toHaveBeenCalled();
       expect(d.readInvoiceBalance).not.toHaveBeenCalled();
-      expect(d.createPayment).toHaveBeenCalledWith(
-        expect.objectContaining({ idempotencyKey: creditReleasePaymentIdempotencyKey("ask-1", "inv-1") }),
-      );
+      expect(mocks.sendAlert).toHaveBeenCalledTimes(1);
+      const detail = mocks.sendAlert.mock.calls[0]![0].errorMessage;
+      expect(detail).toContain("may already be there");
+      // Resolve refuses a RUNNING row, so the officer is told the step before it.
+      expect(detail).toMatch(/Mark failed.*Resolve \(fixed in Xero\)/);
+      expect(detail).not.toContain("refund the card payment");
+    }
+
+    it.each([
+      ["three minutes old", 3 * 60 * 1000],
+      ["exactly at the threshold", STALE_MS],
+    ])("MUTATION: one %s may be a live send: it waits, sending nothing and telling nobody", async (_name, age) => {
+      outbox.inDoubt = running(age);
+      const d = deps();
+      expect(await recordCreditReleasePayments({ deps: d, now: NOW })).toMatchObject({ waiting: 1, held: 0, recorded: 0 });
+      expect(d.createPayment).not.toHaveBeenCalled();
+      expect(mocks.sendAlert).not.toHaveBeenCalled();
     });
 
-    it("is held for an officer once too old to trust Xero's replay protection", async () => {
-      outbox.inDoubt = startedAgo(CREDIT_RELEASE_PAYMENT_IN_DOUBT_MS + 1000);
-      const d = deps();
-      expect((await recordCreditReleasePayments({ deps: d, now: NOW })).held).toBe(1);
-      expect(d.createPayment).not.toHaveBeenCalled();
-      expect(mocks.sendAlert).toHaveBeenCalledTimes(1);
+    it.each([
+      ["just past the threshold", STALE_MS + 1],
+      ["an hour old", 60 * 60 * 1000],
+      ["thirteen hours old", 13 * 60 * 60 * 1000],
+    ])("MUTATION: one %s is held for an officer and never sent again", async (_name, age) => {
+      outbox.inDoubt = running(age);
+      await expectHeldAsStuck();
+    });
+
+    it("MUTATION: one with no start time ages from its creation, so it is not waited for unseen", async () => {
+      outbox.inDoubt = { ...running(STALE_MS + 1), startedAt: null };
+      await expectHeldAsStuck();
+    });
+
+    it("a queued one is held at once: nothing sends it", async () => {
+      outbox.inDoubt = { status: "PENDING", startedAt: null, createdAt: ago(1000) };
+      await expectHeldAsStuck();
     });
   });
 
-  describe("an attempt Xero never answered (ALP-1198)", () => {
+  describe.each([
+    ["an attempt Xero never answered (ALP-1198)", XERO_WRITE_UNANSWERED_ERROR_CODE],
+    ["a stuck attempt an officer marked failed (ALP-1271)", XERO_ORPHANED_STALE_RUNNING_ERROR_CODE],
+  ])("%s", (_name, lastErrorCode) => {
     const unanswered = (over: { manuallyResolvedAt?: Date } = {}) => ({
       createdAt: new Date(NOW.getTime() - 2 * CREDIT_RELEASE_PAYMENT_RETRY_AFTER_MS),
-      lastErrorCode: XERO_WRITE_UNANSWERED_ERROR_CODE,
+      lastErrorCode,
       manuallyResolvedAt: null,
       ...over,
     });
