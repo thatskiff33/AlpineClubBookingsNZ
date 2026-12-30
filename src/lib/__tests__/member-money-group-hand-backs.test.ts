@@ -53,10 +53,13 @@ describe("M6b: a group organiser's hand-back in the journal", () => {
     await g.owe("a", cents, debt);
     if (group) {
       const task = groupTask(cents, [["a", cents]]);
-      Object.assign(task.reviewContext.groupOrganiserHandBack.shares[0]!, { funding: [{ transactionId: "primary", cents: 6_000 }, { transactionId: extra.id, cents: 1_000 }] });
+      Object.assign(task.reviewContext.groupOrganiserHandBack.shares[0]!, { funding: [{ transactionId: "primary", cents: 5_000 }, { transactionId: extra.id, cents: 2_000 }] });
       g.db.seed("manualRefundTask", task);
       g.db.seed("bookingLedgerLine", { id: "refund", bookingId: "a", side: "SETTLEMENT", kind: "BANK_REFUND", anchorKind: "GROUP_SETTLEMENT", anchorId: SETTLEMENT, amountCents: -cents });
       await g.complete(task);
+      // MUTATION: each receipt gives only its own allocated cents, though the group's still holds 1000 more.
+      const drawn = (id: string) => g.db.rows("memberMoneyApplication", { journalId: g.journalOf(keys.refundFunding(`${keys.handBackPaid(debt)}:${id}`))!.id }).map((row) => row.amountCents);
+      expect([drawn("primary"), drawn(extra.id)]).toEqual([[5_000], [2_000]]);
       expect(await g.findings()).toEqual([]);
     } else {
       await g.complete(joinerTask("a", cents, "edit-refund-hand-back:mod-1"), { kind: "local-allocation", refundCents: cents }, { fundingTransactionIds: [extra.id, "primary"] });
