@@ -59,13 +59,14 @@ vi.mock("@/lib/two-factor-api", () => ({
   passwordChangeRequiredResponse: () =>
     NextResponse.json({ error: "Password change required" }, { status: 403 }),
   twoFactorLockoutResponse: () => null,
+  refusedTwoFactorCodeResponse: () => NextResponse.json({ error: "Invalid code" }, { status: 400 }),
 }));
 
-vi.mock("@/lib/two-factor", () => ({
+vi.mock("@/lib/two-factor", async () => ({
+  checkCodeAsCountedTry: (await import("./support/counted-two-factor-try")).countedTryDouble(),
   answersOfficerChallenge: (kind: unknown) =>
     kind === "TOTP" || kind === "TOTP_ENROLMENT" || kind === "PASSKEY" || kind === "RECOVERY",
   consumeRecoveryCode: vi.fn().mockResolvedValue(true),
-  recordTwoFactorFailure: vi.fn().mockResolvedValue(null),
   claimStoredTotpCode: vi.fn().mockResolvedValue(true),
   verifyTwoFactorEmailCode: vi.fn().mockResolvedValue(true),
 }));
