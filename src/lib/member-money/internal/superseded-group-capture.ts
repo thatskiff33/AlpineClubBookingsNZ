@@ -13,8 +13,9 @@ import { memberMoneyEventKeys } from "./keys";
 import type { MemberMoneyPostingContext } from "./plan";
 import { postMemberMoneyEvent, releaseMemberMoneyRefundReservation, reverseMemberMoneyJournal } from "./post";
 import { answeringReservation, journalOf, postRefundCash, reverseFailedRefund, type RefundRow } from "./refund-cash";
-import { OPEN_RESERVATION_WHERE, refundFamily, refundObligationChain, stripeKeyOfReservation } from "./refund-family";
+import { refundFamily, refundObligationChain, stripeKeyOfReservation } from "./refund-family";
 import { lockedRefundBooking, reverseRefundObligation } from "./refund-obligations";
+import { claimCardRefundSlice, type CardRefundSliceReservation } from "./refund-reservations";
 
 /**
  * A GROUP CARD PAYMENT THAT SETTLED NOTHING (#4518, Ledger M6b; design R05/R06/R12 for a superseded intent). Stripe
@@ -31,7 +32,7 @@ import { lockedRefundBooking, reverseRefundObligation } from "./refund-obligatio
 
 type Db = Prisma.TransactionClient;
 
-export interface SupersededGroupCapture {
+interface SupersededGroupCapture {
   /** The organiser's own booking, which holds the money until it goes back. */
   bookingId: string;
   groupBookingId: string;
@@ -62,15 +63,21 @@ export async function postSupersededGroupCapture(tx: Db, context: BookingJournal
     legs: [{ ...leg, account: CAPTURE_KIND_RECEIPTS.CARD_CAPTURE.cash, side: "DEBIT" }, { ...leg, account: "MEMBER_RECEIVABLE", side: "CREDIT", debtor: owner }] });
 }
 
-/** The open reservation of a superseded payment's refund: asked of Stripe, and no answer recorded yet. */
-export async function openSupersededGroupRefund(db: Pick<Db, "memberMoneyRefundReservation">, input: { paymentIntentId: string; senderKeyPrefix: string }): Promise<{ stripeKey: string } | null> {
-  const open = await db.memberMoneyRefundReservation.findMany({ where: { stripePaymentIntentId: input.paymentIntentId, ...OPEN_RESERVATION_WHERE },
-    select: { attemptKey: true }, orderBy: { attemptKey: "asc" } });
-  const stripeKey = open.map((row) => stripeKeyOfReservation(row.attemptKey)).find((key) => isStripeKeyOfSenderPrefix(key, input.senderKeyPrefix));
-  return stripeKey ? { stripeKey } : null;
+/**
+ * The key of a superseded payment's refund Stripe was asked for and the journal holds no standing answer to: `open`
+ * while its reservation is, and otherwise released, as a settle in between releases it. Null when none was asked for, or
+ * the refund that answered it stands.
+ */
+export async function unansweredSupersededGroupRefund(db: Pick<Db, "memberMoneyRefundReservation">, input: { paymentIntentId: string; senderKeyPrefix: string }): Promise<{ stripeKey: string; open: boolean } | null> {
+  const asked = (await db.memberMoneyRefundReservation.findMany({ where: { stripePaymentIntentId: input.paymentIntentId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { attemptKey: true, release: { select: { reason: true, application: { select: { journal: { select: { reversedBy: { select: { id: true } } } } } } } } } }))
+    .filter((row) => isStripeKeyOfSenderPrefix(stripeKeyOfReservation(row.attemptKey), input.senderKeyPrefix));
+  if (asked.some(({ release }) => release?.reason === "ANSWERED" && !release.application?.journal.reversedBy)) return null;
+  const last = asked.find((row) => !row.release) ?? asked[0];
+  return last ? { stripeKey: stripeKeyOfReservation(last.attemptKey), open: !last.release } : null;
 }
 
-export interface SupersededGroupRefundFact {
+interface SupersededGroupRefundFact {
   stripeRefundId: string;
   paymentIntentId: string;
   amountCents: number;
@@ -104,13 +111,49 @@ export async function postSupersededGroupRefund(tx: Db, context: BookingJournalC
     source: { kind: "REFUND", id: row.stripeRefundId, version: `refused:${reservation.attemptKey}` } });
 }
 
-/** R13: Stripe failed a superseded payment's refund it had made. Answers whether the journal held its R12. */
-export async function reverseSupersededGroupRefund(tx: Db, context: BookingJournalContext, input: { stripeRefundId: string; failedAt: Date }): Promise<boolean> {
-  if (isBookingJournalInactive(context)) return false;
-  const line = await tx.memberMoneyLine.findFirst({ where: { account: "STRIPE_CLEARING", journal: { event: { eventKey: memberMoneyEventKeys.refund(input.stripeRefundId) } } },
+/** The booking a superseded payment's own R06 holds its money on; null when the journal never recorded one. */
+async function supersededCaptureBooking(tx: Db, paymentIntentId: string): Promise<string | null> {
+  const line = await tx.memberMoneyLine.findFirst({ where: { account: "STRIPE_CLEARING", journal: { event: { eventKey: memberMoneyEventKeys.capture(paymentIntentId) } } },
     select: { bookingId: true } });
-  if (!line?.bookingId) return false;
-  await lockMemberMoneyPayment(tx, line.bookingId);
+  return line?.bookingId ?? null;
+}
+
+/** The booking and payment that hold a superseded payment's money while the journal says it is owed back; null when it is not. */
+export async function supersededGroupCaptureOwedBack(tx: Db, paymentIntentId: string): Promise<{ bookingId: string; paymentId: string } | null> {
+  if (!(await refundObligationChain(tx, "capture-return", paymentIntentId)).live) return null;
+  const bookingId = await supersededCaptureBooking(tx, paymentIntentId);
+  const payment = bookingId ? await tx.payment.findUnique({ where: { bookingId }, select: { id: true } }) : null;
+  return bookingId && payment ? { bookingId, paymentId: payment.id } : null;
+}
+
+/**
+ * A REFUND STAFF MADE BY HAND in Stripe, of a superseded payment the app could not refund or whose refund Stripe later
+ * failed. It pays the same debt, so it is reserved and answered at once, under a key naming the refund itself: Stripe
+ * made it under none of ours. A request of the app's with no answer yet gives its reservation up, since Stripe refunds
+ * no more than it took. Answers whether the journal holds the refund. The Payment row is taken here.
+ */
+export async function postHandMadeSupersededGroupRefund(tx: Db, context: BookingJournalContext, input: Pick<CardRefundSliceReservation, "paymentId" | "obligation" | "senderKeyPrefix">
+  & { bookingId: string; refund: SupersededGroupRefundFact }): Promise<boolean> {
+  const { bookingId, refund, ...debt } = input;
+  if (isBookingJournalInactive(context)) return false;
+  await lockMemberMoneyPayment(tx, bookingId);
+  const refundKey = memberMoneyEventKeys.refund(refund.stripeRefundId);
+  if (await eventPosted(tx, refundKey)) return true;
+  const attemptKey = `dashboard_refund_${refund.stripeRefundId}`;
+  await claimCardRefundSlice(tx, context, { ...debt, attemptKey, paymentTransactionId: null, heldByIntent: refund.paymentIntentId,
+    amountCents: refund.amountCents, planAttemptKeys: [attemptKey] });
+  await postSupersededGroupRefund(tx, context, { bookingId, refund, attemptKey });
+  return eventPosted(tx, refundKey);
+}
+
+/** R13: Stripe failed a superseded payment's refund it had made. Answers whether the journal held its R12. */
+export async function reverseSupersededGroupRefund(tx: Db, context: BookingJournalContext, input: { stripeRefundId: string; paymentIntentId: string; failedAt: Date }): Promise<boolean> {
+  if (isBookingJournalInactive(context)) return false;
+  // The payment's own booking only: once it settles its group, a joiner's refund comes out of the same payment, on the joiner's.
+  const bookingId = await supersededCaptureBooking(tx, input.paymentIntentId);
+  const cash = { account: "STRIPE_CLEARING" as const, bookingId, journal: { event: { eventKey: memberMoneyEventKeys.refund(input.stripeRefundId) } } };
+  if (!bookingId || !(await tx.memberMoneyLine.findFirst({ where: cash, select: { id: true } }))) return false;
+  await lockMemberMoneyPayment(tx, bookingId);
   const r12 = (await journalOf(tx, memberMoneyEventKeys.refund(input.stripeRefundId)))!;
   await reverseFailedRefund(tx, receiptFactContext(context, input.failedAt), input.stripeRefundId, r12);
   return true;

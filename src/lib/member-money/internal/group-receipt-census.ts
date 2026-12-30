@@ -5,7 +5,7 @@ import { LEDGER_ROWS_OLDEST_FIRST } from "../../payment-ledger-order";
 import { ORGANISER_CHILD_REFUND_KEY_WHERE } from "../../payment-recovery-keys";
 import { ORGANISER_EXTRA_RECEIPT_REASON } from "../../organiser-extra-state";
 import { CAPTURED_TRANSACTION_STATUS_LIST, isCapturedTransactionStatus, isRecordedRefundStatus } from "../../payment-transaction-status";
-import { readMemberMoneyApplicationState } from "./application-read";
+import { evidenceIntent, readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyApplicationTotals } from "./application-state";
 import { eventPosted, readBookingLiveChargeCents } from "./booking-journal-read";
 import { extraReceiptIdentity, extraSettlementLine } from "./extra-receipt-identity";
@@ -22,10 +22,11 @@ import { cardRefundObligationOfRecoveryKey } from "./refund-obligation-map";
  * - `GROUP_REFUND_WITHOUT_OBLIGATION`: a card refund owed out of a payment in the journal, whose door posted no R05.
  * - `GROUP_REFUND_BEFORE_RECEIPT`: refunds of a group whose payment is not in the journal. History: M9 (#4521) rebuilds it.
  * - `GROUP_CAPTURE_SETTLED_AND_REFUNDED`: the payment settled its group and was also refunded as settling nothing.
+ * - `GROUP_CAPTURE_COUNTED_TWICE`: the payment settled its group and still stands as settling nothing, with no refund of it.
  */
 export type GroupSettlementCensusClass = "GROUP_RECEIPT_WITHOUT_EVENT" | "GROUP_RECEIPT_AMOUNT_DRIFT"
   | "GROUP_CHILD_COUNTED_TWICE" | "GROUP_SHARE_AMOUNT_DRIFT" | "GROUP_SHARE_UNBRIDGED" | "GROUP_SHARE_UNAPPLIED" | "GROUP_REFUND_EXCEEDS_SHARE"
-  | "GROUP_REFUND_EXCEEDS_RECEIPT" | "GROUP_REFUND_WITHOUT_OBLIGATION" | "GROUP_REFUND_BEFORE_RECEIPT" | "GROUP_CAPTURE_SETTLED_AND_REFUNDED"
+  | "GROUP_REFUND_EXCEEDS_RECEIPT" | "GROUP_REFUND_WITHOUT_OBLIGATION" | "GROUP_REFUND_BEFORE_RECEIPT" | "GROUP_CAPTURE_SETTLED_AND_REFUNDED" | "GROUP_CAPTURE_COUNTED_TWICE"
   | "EXTRA_RECEIPT_WITHOUT_EVENT" | "EXTRA_RECEIPT_AMOUNT_DRIFT" | "EXTRA_RECEIPT_UNBRIDGED"
   | "EXTRA_RECEIPT_UNDER_OLD_KEY" | "EXTRA_DUPLICATE_BOOKING_RECEIPT" | "EXTRA_REVERSED_RECEIPT_LIVE" | "EXTRA_FAILED_RECEIPT_LIVE";
 export interface GroupSettlementCensusFinding {
@@ -96,12 +97,6 @@ async function checkShare(tx: Db, settlementId: string, share: Share, receipt: R
   if (funded > share.amountCents) add("GROUP_REFUND_EXCEEDS_SHARE", share.bookingId, share.id, funded - share.amountCents);
 }
 
-/** The group payment a line on the organiser's own booking holds or refunds as settling nothing (`superseded-group-capture.ts`). */
-const supersededIntentOf = (evidence: Prisma.JsonValue) => {
-  const named = evidence as { stripePaymentIntentId?: string; paymentIntentId?: string } | null;
-  return named?.stripePaymentIntentId ?? named?.paymentIntentId ?? null;
-};
-
 /** What went back out of the group's one payment, against that payment and the debts its doors recorded. */
 async function checkRefunds(tx: Db, settlement: { id: string; amountCents: number; stripePaymentIntentId: string | null; groupBooking: { organiserBookingId: string } }, receipt: Receipt | null,
   refunded: number, add: AddFinding): Promise<void> {
@@ -111,12 +106,14 @@ async function checkRefunds(tx: Db, settlement: { id: string; amountCents: numbe
     return;
   }
   if (!settlement.stripePaymentIntentId) return;
-  // The refund's cash as well as the receipt it stood on: one Stripe made as the group settled was recorded after that receipt came off.
+  // What the ORGANISER's booking still holds of the payment as settling nothing: its refund's cash, or only the receipt it stood on.
   const superseded = await tx.memberMoneyLine.findMany({ where: { bookingId: settlement.groupBooking.organiserBookingId, account: "STRIPE_CLEARING", journal: { reversesJournalId: null, reversedBy: null } },
-    select: { evidence: true } });
-  if (superseded.some(({ evidence }) => supersededIntentOf(evidence) === settlement.stripePaymentIntentId)) {
-    add("GROUP_CAPTURE_SETTLED_AND_REFUNDED", null, settlement.stripePaymentIntentId, settlement.amountCents);
-  }
+    select: { side: true, amountCents: true, evidence: true } });
+  const cents = (side: "DEBIT" | "CREDIT", key: Parameters<typeof evidenceIntent>[1]) => superseded.filter((line) => line.side === side
+    && evidenceIntent(line.evidence, key) === settlement.stripePaymentIntentId).reduce((sum, line) => sum + line.amountCents, 0);
+  const [taken, returned] = [cents("DEBIT", "stripePaymentIntentId"), cents("CREDIT", "paymentIntentId")];
+  if (returned > 0) add("GROUP_CAPTURE_SETTLED_AND_REFUNDED", null, settlement.stripePaymentIntentId, returned);
+  else if (taken > 0) add("GROUP_CAPTURE_COUNTED_TWICE", null, settlement.stripePaymentIntentId, taken);
   const owed = await tx.paymentRecoveryOperation.findMany({ where: { paymentIntentId: settlement.stripePaymentIntentId, ...ORGANISER_CHILD_REFUND_KEY_WHERE },
     select: { type: true, idempotencyKey: true, bookingId: true, paymentIntentId: true, amountCents: true }, orderBy: { idempotencyKey: "asc" } });
   for (const row of owed) {

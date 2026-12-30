@@ -24,7 +24,7 @@ vi.mock("@/lib/member-money/doors", async (original) => ({ ...(await original<ty
 
 import { memberMoneyEventKeys as keys, postMemberMoneyEvent, readBookingReceiptCensus, readBookingRefundCensus } from "@/lib/member-money";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
-import { catchUpSupersededGroupRefund, recordRefusedSupersededGroupRefund, recordSupersededGroupRefund, reserveSupersededGroupRefund, supersededGroupRefundKey } from "@/lib/superseded-group-refund-journal";
+import { catchUpSupersededGroupRefund, recordHandMadeSupersededGroupRefunds, recordRefusedSupersededGroupRefund, recordSupersededGroupRefund, reserveSupersededGroupRefund, supersededGroupRefundKey } from "@/lib/superseded-group-refund-journal";
 import { GROUP_TEST_CONTEXT, GROUP_TEST_LODGE, groupJournal } from "./support/member-money-group-fixture";
 import { MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
 
@@ -32,11 +32,11 @@ const INTENT = { id: "pi_group", amount: 10_000, created: 1781485200, latest_cha
 const KEY = supersededGroupRefundKey("pi_group");
 const CAPTURE = keys.capture("pi_group");
 const DEBT = keys.refundObligation("capture-return", "pi_group");
-const refund = (id: string, status = "succeeded") => ({ id, amount: 10_000, status, created: 1781489000, metadata: { groupBookingId: "group", reason: "group_settlement_superseded" } }) as unknown as Stripe.Refund;
+const refund = (id: string, status = "succeeded") => ({ id, amount: 10_000, status, created: 1781489000, payment_intent: "pi_group", metadata: { groupBookingId: "group", reason: "group_settlement_superseded" } }) as unknown as Stripe.Refund;
 
 /** A card group of two joiners whose payment has settled nothing yet, and the organiser's own booking, charged 8000. */
-async function unsettledGroup(input: { organiser?: "charged" | "uncharged" | "no-payment" } = {}) {
-  const g = await groupJournal({ a: { cents: 6_000, kind: "CARD_CAPTURE" }, b: { cents: 4_000, kind: "CARD_CAPTURE" } });
+async function unsettledGroup(input: { organiser?: "charged" | "uncharged" | "no-payment"; joinerWithoutCharge?: boolean } = {}) {
+  const g = await groupJournal({ a: { cents: 6_000, kind: "CARD_CAPTURE" }, b: { cents: 4_000, kind: "CARD_CAPTURE", ...input.joinerWithoutCharge ? { charge: null } : {} } });
   mocks.db = g.db;
   const settlement = g.db.rows("groupBookingSettlement")[0]!;
   settlement.status = "PENDING";
@@ -54,6 +54,12 @@ async function unsettledGroup(input: { organiser?: "charged" | "uncharged" | "no
     ...g,
     /** The settle that reads the payment as its group's, as `applyGroupSettlementSucceeded` does under `lock(1)`. */
     async settleAfterAll() { settlement.status = "SUCCEEDED"; g.db.globalLockHeld = true; await g.settle(); },
+    /** The same settle by the previous release, which takes nothing off: it reads no intent on the settlement. */
+    async settleOnPreviousRelease() {
+      settlement.stripePaymentIntentId = null;
+      await this.settleAfterAll();
+      settlement.stripePaymentIntentId = "pi_group";
+    },
     family: () => memberMoneyApplicationTotals(g.db.applicationState("organiser")).families.get(DEBT) ?? { funded: 0, paid: 0, reserved: 0 },
     problems: () => memberMoneyConservationProblems(g.db.applicationState("organiser")),
     /** Everything the censuses say of the organiser's booking and, once it is settled, the group: only a settle writes its shares. */
@@ -146,7 +152,8 @@ describe("M6b: a group card payment that settled nothing", () => {
     const g = await unsettledGroup();
     await reserveSupersededGroupRefund(INTENT, KEY, []);
     await recordSupersededGroupRefund(INTENT, refund("re_1"), KEY);
-    expect(await recordRefusedSupersededGroupRefund({ ...refund("re_1", "failed"), metadata: { reason: "group_child_reduction" } } as never)).toBe(false);
+    // Another payment's refund, or a refund this payment's journal never held.
+    expect(await recordRefusedSupersededGroupRefund({ ...refund("re_1", "failed"), payment_intent: "pi_other" } as never)).toBe(false);
     expect(await recordRefusedSupersededGroupRefund(refund("re_unknown", "failed"))).toBe(false);
     expect(g.family()).toMatchObject({ paid: 10_000 });
     expect(await recordRefusedSupersededGroupRefund(refund("re_1", "failed"))).toBe(true);
@@ -177,6 +184,73 @@ describe("M6b: a group card payment that settled nothing", () => {
     expect(g.family()).toMatchObject({ paid: 10_000, reserved: 0 });
     await catchUpSupersededGroupRefund(INTENT);
     expect(mocks.listRefunds).toHaveBeenCalledTimes(1);
+  });
+
+  it("MUTATION: a refund Stripe failed before the app recorded making it is asked for again, not lost", async () => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    await expect(recordRefusedSupersededGroupRefund(refund("re_1", "failed"))).rejects.toThrow(/before the app recorded it/);
+    await recordSupersededGroupRefund(INTENT, refund("re_1"), KEY);
+    expect(await recordRefusedSupersededGroupRefund(refund("re_1", "failed"))).toBe(true);
+    expect(g.family()).toMatchObject({ paid: 0, reserved: 0 });
+  });
+});
+
+describe("M6b: staff refund the payment by hand in Stripe", () => {
+  const byHand = (id: string, amount = 10_000, status = "succeeded") => ({ ...refund(id, status), amount, metadata: {} }) as unknown as Stripe.Refund;
+
+  it.each([
+    ["Stripe refused the app's", async () => recordSupersededGroupRefund(INTENT, refund("re_1", "failed"), KEY)],
+    ["Stripe failed the app's later", async () => { await recordSupersededGroupRefund(INTENT, refund("re_1"), KEY); await recordRefusedSupersededGroupRefund(refund("re_1", "failed")); }],
+    ["the app's request was never answered", async () => undefined],
+  ])("MUTATION: pays the debt once after %s, and is taken back if Stripe fails it too", async (_label, before) => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    await before();
+    await recordHandMadeSupersededGroupRefunds("pi_group", [refund("re_1", "failed"), byHand("re_hand")]);
+    expect(g.legs(keys.refund("re_hand"))).toEqual([["REFUND_PAYABLE", "DEBIT", 10_000, "member-organiser", "organiser"], ["STRIPE_CLEARING", "CREDIT", 10_000, null, "organiser"]]);
+    expect(g.family()).toMatchObject({ funded: 10_000, paid: 10_000, reserved: 0 });
+    expect(await g.named()).toEqual([]);
+    const writes = g.db.writes.length;
+    await recordHandMadeSupersededGroupRefunds("pi_group", [byHand("re_hand")]);
+    expect(g.db.writes.length).toBe(writes);
+    expect(await recordRefusedSupersededGroupRefund(byHand("re_hand", 10_000, "failed"))).toBe(true);
+    expect(g.family()).toMatchObject({ paid: 0, reserved: 0 });
+  });
+
+  it("pays each part of it, and leaves the app's own refund to its sender", async () => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    await recordHandMadeSupersededGroupRefunds("pi_group", [refund("re_1")]);
+    expect(g.family()).toMatchObject({ paid: 0, reserved: 10_000 });
+    await recordHandMadeSupersededGroupRefunds("pi_group", [byHand("re_a", 3_000), byHand("re_b", 7_000)]);
+    expect(g.family()).toMatchObject({ paid: 10_000, reserved: 0 });
+    expect(g.problems()).toEqual([]);
+  });
+
+  it("posts nothing for a payment the journal does not say is owed back", async () => {
+    const g = await unsettledGroup();
+    await recordHandMadeSupersededGroupRefunds("pi_group", [byHand("re_hand")]);
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    await g.settleAfterAll();
+    const writes = g.db.writes.length;
+    await recordHandMadeSupersededGroupRefunds("pi_group", [byHand("re_hand")]);
+    expect(g.db.writes.length).toBe(writes);
+  });
+
+  it("MUTATION: one already made when the payment is delivered is recorded, and Stripe is not asked for another", async () => {
+    const g = await unsettledGroup();
+    expect(await reserveSupersededGroupRefund(INTENT, KEY, [byHand("re_hand")])).toBe("refused");
+    expect(mocks.reportRefused).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ attemptKey: KEY }), expect.any(Error));
+    expect(g.family()).toMatchObject({ paid: 10_000, reserved: 0 });
+    expect(await g.named()).toEqual([]);
+  });
+
+  it("still sends the refund when the organiser's booking is outside the journal, whatever staff made", async () => {
+    const g = await unsettledGroup({ organiser: "uncharged" });
+    const writes = g.db.writes.length;
+    expect(await reserveSupersededGroupRefund(INTENT, KEY, [byHand("re_hand")])).toBe("send");
+    expect(g.db.writes.length).toBe(writes);
   });
 });
 
@@ -209,5 +283,29 @@ describe("M6b: the payment settles its group after a delivery recorded it as owe
     await recordSupersededGroupRefund(INTENT, refund("re_1"), KEY);
     expect(g.legs(keys.refund("re_1"))).toEqual([["MEMBER_RECEIVABLE", "DEBIT", 10_000, "member-organiser", "organiser"], ["STRIPE_CLEARING", "CREDIT", 10_000, null, "organiser"]]);
     expect(await g.findings()).toEqual([["GROUP_CAPTURE_SETTLED_AND_REFUNDED", null, "pi_group", 10_000]]);
+  });
+
+  it("MUTATION: finds that refund again when its record was lost, though the settle released what it answered", async () => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    await g.settleAfterAll();
+    mocks.listRefunds.mockResolvedValue([refund("re_1")]);
+    await catchUpSupersededGroupRefund(INTENT);
+    expect(await g.named()).toEqual(["GROUP_CAPTURE_SETTLED_AND_REFUNDED"]);
+  });
+
+  it("MUTATION: takes the debt off even when the group can have no receipt", async () => {
+    const g = await unsettledGroup({ joinerWithoutCharge: true });
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    await g.settleAfterAll();
+    expect(g.event(keys.groupReceipt("settlement"))).toBeNull();
+    expect([g.reversed(CAPTURE), g.reversed(DEBT)]).toEqual([true, true]);
+  });
+
+  it("MUTATION: a debt the settle left standing, with nothing refunded, is named as counted twice and not as refunded", async () => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    await g.settleOnPreviousRelease();
+    expect(await g.findings()).toEqual([["GROUP_CAPTURE_COUNTED_TWICE", null, "pi_group", 10_000]]);
   });
 });

@@ -52,7 +52,14 @@ export { recoveryRowSlices, reserveCardRefundSlice, type CardRefundObligationRef
 // #4518 (M6b): one joiner's share of a group organiser's hand-back.
 export { groupHandBackShareId } from "./internal/keys";
 // #4518 (M6b): a group card payment that settled nothing, and its refund, on the organiser's booking.
-export { openSupersededGroupRefund, postSupersededGroupCapture, postSupersededGroupRefund, reverseSupersededGroupRefund } from "./internal/superseded-group-capture";
+export {
+  postHandMadeSupersededGroupRefund,
+  postSupersededGroupCapture,
+  postSupersededGroupRefund,
+  reverseSupersededGroupRefund,
+  supersededGroupCaptureOwedBack,
+  unansweredSupersededGroupRefund,
+} from "./internal/superseded-group-capture";
 export { postCardRefundCash } from "./internal/refund-cash";
 export { postPaidAnotherWayClose, type PaidAnotherWayJournalClose, type PaidAnotherWayRest } from "./internal/refund-closes";
 // #5268 review: a dead card refund row's debt lowered with the row by the developer's repair (`INV-PAY-169`).

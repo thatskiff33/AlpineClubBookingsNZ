@@ -14,7 +14,7 @@ import { isPrismaKnownUniqueConstraintError } from "../../prisma-known-errors";
 import { capProblem } from "./cap-problems";
 import { checkMemberCreditBatch } from "./credit-caps";
 import { applicationRoleOf, sameApplicationDebtor, memberMoneyConservationProblems, memberMoneyApplicationTotals, refundFamilyKey, type ApplicationState } from "./application-state";
-import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
+import { evidenceIntent, lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { readBookingLiveChargeCents } from "./booking-journal-read";
 import { dateOnlyInstantOf } from "../../club-time";
 import { assertGlobalLockHeld } from "../../global-lock-held";
@@ -360,12 +360,6 @@ export async function readMemberMoneyJournalToReverse(db: Db, journalId: string)
       evidence: evidence as BuiltBatch["lines"][number]["evidence"],
     })),
   };
-}
-
-/** A payment intent a line's immutable evidence names under `key`, or null. */
-function evidenceIntent(evidence: Prisma.JsonValue | BuiltBatch["lines"][number]["evidence"], key: "stripePaymentIntentId" | "paymentIntentId"): string | null {
-  const value = evidence !== null && typeof evidence === "object" && !Array.isArray(evidence) ? (evidence as Record<string, unknown>)[key] : null;
-  return typeof value === "string" ? value : null;
 }
 
 /**
