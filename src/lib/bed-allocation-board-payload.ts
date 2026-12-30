@@ -6,10 +6,10 @@
  */
 import type { BedType } from "@prisma/client";
 import type {
-  BedAllocationAgeTier,
   BedAllocationCandidate,
   UnallocatedGuestNight,
 } from "@/lib/bed-allocation";
+import type { BedAllocationAgeTier } from "@/lib/bed-allocation-age-mix";
 import type { BedAllocationSettingsPayload } from "@/lib/bed-allocation-admin-settings";
 
 export interface AdminBedAllocationWarning {

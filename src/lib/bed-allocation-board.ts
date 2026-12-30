@@ -23,6 +23,7 @@ import {
 } from "@/lib/exclusive-hold-occupancy";
 import { OPERATIONALLY_PRESENT_GUEST_WHERE } from "@/lib/member-guest-consent";
 import { prisma } from "@/lib/prisma";
+import { splitBookingParties } from "@/lib/split-guest-children";
 import type { BedAllocationDb } from "@/lib/bed-allocation-admin-contract";
 import {
   clampGuestToRange,
@@ -222,9 +223,11 @@ export async function getBedAllocationDashboard(input: {
   );
 
   const plannerRooms = buildPlannerRooms(rooms);
+  const parties = splitBookingParties(bookings);
   const plannerBookings = candidateGuestBookings(
     bookings,
     unallocatedPlannerGuestNights,
+    parties,
   );
   const plan = settings.autoAllocationEnabled
     ? buildFirstFitBedAllocationPlan({
@@ -244,6 +247,7 @@ export async function getBedAllocationDashboard(input: {
           ...serializedPlannerAllocations.map((allocation) => ({
             bedId: allocation.bedId,
             bookingId: allocation.bookingId,
+            partyId: parties.get(allocation.bookingId)?.partyId,
             bookingGuestId: allocation.bookingGuestId,
             roomId: allocation.roomId,
             stayDate: allocation.stayDate,
@@ -331,6 +335,7 @@ export async function getBedAllocationDashboard(input: {
     suggestedUnallocatedGuestNights: plan.unallocatedGuestNights,
     warnings: buildBedAllocationWarnings({
       allocations: serializedAllocations,
+      parties,
       custodianHolds,
     }),
     focusedBooking,

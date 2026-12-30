@@ -132,11 +132,19 @@ vi.mock("@/app/(admin)/admin/booking-desk/bed-allocation/_components/room-table"
   RoomTable: () => <div data-testid="room-table" />,
 }));
 vi.mock("@/app/(admin)/admin/booking-desk/bed-allocation/_components/bucket-board", () => ({
-  BucketBoard: () => <div data-testid="bucket-board" />,
+  BucketBoard: ({ groupsByBooking }: { groupsByBooking: DashboardGroups }) => (
+    <div data-testid="bucket-board">
+      {[...groupsByBooking.values()].flat().map((group) => (
+        <p key={group.bookingGuestId}>{group.unplacedReason}</p>
+      ))}
+    </div>
+  ),
 }));
 vi.mock("@/components/admin/bed-range-assign-dialog", () => ({
   BedRangeAssignDialog: () => null,
 }));
+
+type DashboardGroups = Map<string, Array<{ bookingGuestId: string; unplacedReason?: string | null }>>;
 
 import AdminBedAllocationPage from "@/app/(admin)/admin/booking-desk/bed-allocation/page";
 
@@ -233,6 +241,31 @@ describe("bed allocation board — booking scope on the deep link (#2678)", () =
     expect(first?.get("bookingId")).toBe("booking-1");
     expect(first?.get("lodgeId")).toBe("lodge-1");
     expect(screen.getByText("Focused booking")).toBeInTheDocument();
+  });
+
+  it("says on the waiting guest why automatic allocation will not place them (ALP-1354)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          ...buildPayload(),
+          bookings: [{ id: "booking-1", guests: [] }],
+          unallocatedGuestNights: ["2026-07-02", "2026-07-03"].map((stayDate) => ({
+            bookingId: "booking-1", bookingGuestId: "kid", guestName: "Kid Visitor", guestAgeTier: "CHILD", memberName: "Example Member", stayDate,
+          })),
+          suggestedUnallocatedGuestNights: [
+            { bookingId: "booking-1", bookingGuestId: "kid", stayDate: "2026-07-03", reason: "NO_BOOKING_ADULT" },
+          ],
+        }),
+      }),
+    );
+    render(<AdminBedAllocationPage />);
+    expect(
+      await screen.findByText(
+        "No automatic bed: no adult from this booking or its linked booking is staying on 2026-07-03.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("lets the focus go when the admin deliberately picks another lodge", async () => {

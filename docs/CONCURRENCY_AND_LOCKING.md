@@ -5863,7 +5863,10 @@ The public lifecycle reconciler owns a transaction and takes global `lock(1)`
 before resolving and taking the booking's immutable lodge lock; callers already
 holding global use `reconcileBedAllocationsForBookingWithGlobalLockHeld`.
 It takes the lodge key again if the caller already holds both. Those callers
-can also use the explicitly named lodge-lock-held seam. Room/bed
+can also use the explicitly named lodge-lock-held seam. After placing the booking
+it places the other half of its split pair once, if that half has a minor's night
+without a bed (ALP-1354). That adds no key: it takes only a half at the same
+lodge, whose key is the one already held. Room/bed
 inventory update/delete, manual placement/range assignment, reviewed removal,
 reviewed move, and approval similarly expose transaction-owning public wrappers plus narrow
 `*WithLocksHeld` internals for existing transactions. A caller must never pass a
@@ -5900,12 +5903,17 @@ must. Its exclusion set is asserted in JS against the SOURCE bed of each
 planned displacement rather than read back out of the database, so a bed the
 plan is about to free already reads as free to it; running it afterwards left
 the displacements committed when the filter then emptied the payload, so a
-provisional booking was evicted, and audited as displaced "so a capacity-holding
-booking could claim it", for an allocation that was never written. The
-justification pass (`justifiedDisplacements`) therefore consumes the FILTERED
+provisional booking was evicted, and audited as displaced to make way for a
+capacity-holding booking, for an allocation that was never written. The
+settling pass (`settlePlannedMoves`) therefore consumes the FILTERED
 payload: a row dropped by ANY write-time re-check — unallocatable booking,
-custodian hold, whole-lodge hold, or still-occupied bed-night — takes its
-displacement down with it. The exclusion is keyed
+custodian hold, whole-lodge hold, or still-occupied bed-night — takes the
+displacements only it needed down with it. A row needs a displacement for its
+bed-night, or because an adult and another party's child would otherwise share
+the room (`INV-CAP-009`, ALP-1354). It works the other way too: a row whose room
+was not cleared, or whose displaced guest can no longer go where planned, is not
+written. The pass reads the live rows of every room-night the plan touches, on
+the writing client, after the locks. The exclusion is keyed
 `sourceBedId:bookingGuestId:stayDate` rather than by guest-night alone, because
 a MOVEd row still exists at its NEW bed and a guest-night-only key would forgive
 it there, making the MOVE's destination read as free. The same apply also
