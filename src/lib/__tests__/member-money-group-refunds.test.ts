@@ -192,6 +192,15 @@ describe("M6b: what the censuses name of a group's refunds", () => {
     ]);
   });
 
+  it("checks refunds against the settlement even when no share plan reconciled", async () => {
+    const g = await groupJournal({ a: { cents: 0, kind: "CARD_CAPTURE", charge: null } }, { amountCents: 6_000 });
+    card(g, "a", "re_a", 6_500);
+    expect(await g.findings()).toEqual([
+      ["GROUP_REFUND_EXCEEDS_RECEIPT", null, SETTLEMENT, 500],
+      ["GROUP_REFUND_BEFORE_RECEIPT", null, SETTLEMENT, 6_500],
+    ]);
+  });
+
   it("MUTATION: a joiner the receipt credits twice, even where the two come to its share", async () => {
     const g = await cardGroup({ a: { cents: 6_000 }, b: { cents: 4_000 } });
     const [line] = g.db.rows("memberMoneyLine", { bookingId: "a", journalId: g.journalOf(RECEIPT)!.id, account: "MEMBER_RECEIVABLE" });

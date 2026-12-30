@@ -185,35 +185,33 @@ export async function readGroupSettlementCensus(tx: Db, settlementId: string): P
   const shares = lines.filter((line) => line.postingKey === groupSettlementShareKey(settlementId, line.bookingId) && line.amountCents > 0);
   const receipt = (await tx.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.groupReceipt(settlementId) }, select: RECEIPT_SELECT }))?.journal ?? null;
   // An unreconciled legacy share plan writes no shares; #3854's booking-ledger census owns that gap.
-  if (shares.length > 0 || receipt) {
-    if (!receipt) add("GROUP_RECEIPT_WITHOUT_EVENT", null, settlementId, settlement.amountCents);
-    else {
-      const debits = receipt.lines.filter((line) => line.side === "DEBIT");
-      const cash = debits.filter((line) => CAPTURE_CASH_ACCOUNTS.includes(line.account)).reduce((sum, line) => sum + line.amountCents, 0);
-      const expectedCash = shares[0] ? CAPTURE_KIND_RECEIPTS[shares[0].kind as CaptureKind].cash : null;
-      if (receipt.reversedBy || debits.length !== 1 || cash !== settlement.amountCents || debits[0]?.account !== expectedCash
-        || shares.some((share) => CAPTURE_KIND_RECEIPTS[share.kind as CaptureKind].cash !== expectedCash)) {
-        add("GROUP_RECEIPT_AMOUNT_DRIFT", null, settlementId, settlement.amountCents - cash);
-      }
-      const credited = receipt.lines.filter((line) => line.side === "CREDIT" && line.account === "MEMBER_RECEIVABLE").reduce((sum, line) => sum + line.amountCents, 0);
-      if (credited !== settlement.amountCents || receipt.lines.length !== shares.length + 1) {
-        add("GROUP_SHARE_AMOUNT_DRIFT", null, settlementId, settlement.amountCents - credited);
-      }
+  if (!receipt && shares.length > 0) add("GROUP_RECEIPT_WITHOUT_EVENT", null, settlementId, settlement.amountCents);
+  if (receipt) {
+    const debits = receipt.lines.filter((line) => line.side === "DEBIT");
+    const cash = debits.filter((line) => CAPTURE_CASH_ACCOUNTS.includes(line.account)).reduce((sum, line) => sum + line.amountCents, 0);
+    const expectedCash = shares[0] ? CAPTURE_KIND_RECEIPTS[shares[0].kind as CaptureKind].cash : null;
+    if (receipt.reversedBy || debits.length !== 1 || cash !== settlement.amountCents || debits[0]?.account !== expectedCash
+      || shares.some((share) => CAPTURE_KIND_RECEIPTS[share.kind as CaptureKind].cash !== expectedCash)) {
+      add("GROUP_RECEIPT_AMOUNT_DRIFT", null, settlementId, settlement.amountCents - cash);
     }
-    const refundLines = await tx.bookingLedgerLine.findMany({ where: { anchorKind: "GROUP_SETTLEMENT", anchorId: settlementId,
-      side: "SETTLEMENT", kind: { in: ["CARD_REFUND", "BANK_REFUND"] } }, select: { bookingId: true, amountCents: true } });
-    const cardRefunds = settlement.stripePaymentIntentId ? await tx.paymentRefund.findMany({
-      where: { stripePaymentIntentId: settlement.stripePaymentIntentId },
-      select: { amountCents: true, status: true, payment: { select: { bookingId: true } } },
-    }) : [];
-    // The mirror line and the card row describe one refund, so compare rather than add them. The group's total reads each whole:
-    // a combined refund from before #3653 is one card row on one joiner and a mirror line on every one.
-    const refundedOn = (counts: (bookingId: string) => boolean) => Math.max(0,
-      -refundLines.filter((line) => counts(line.bookingId)).reduce((sum, line) => sum + line.amountCents, 0),
-      cardRefunds.filter((row) => counts(row.payment.bookingId) && isRecordedRefundStatus(row.status)).reduce((sum, row) => sum + row.amountCents, 0));
-    for (const share of shares) await checkShare(tx, settlementId, share, receipt, refundedOn((id) => id === share.bookingId), add);
-    await checkRefunds(tx, settlement, receipt, refundedOn(() => true), add);
+    const credited = receipt.lines.filter((line) => line.side === "CREDIT" && line.account === "MEMBER_RECEIVABLE").reduce((sum, line) => sum + line.amountCents, 0);
+    if (credited !== settlement.amountCents || receipt.lines.length !== shares.length + 1) {
+      add("GROUP_SHARE_AMOUNT_DRIFT", null, settlementId, settlement.amountCents - credited);
+    }
   }
+  const refundLines = await tx.bookingLedgerLine.findMany({ where: { anchorKind: "GROUP_SETTLEMENT", anchorId: settlementId,
+    side: "SETTLEMENT", kind: { in: ["CARD_REFUND", "BANK_REFUND"] } }, select: { bookingId: true, amountCents: true } });
+  const cardRefunds = settlement.stripePaymentIntentId ? await tx.paymentRefund.findMany({
+    where: { stripePaymentIntentId: settlement.stripePaymentIntentId },
+    select: { amountCents: true, status: true, payment: { select: { bookingId: true } } },
+  }) : [];
+  // The mirror line and the card row describe one refund, so compare rather than add them. The group's total reads each whole:
+  // a combined refund from before #3653 is one card row on one joiner and a mirror line on every one.
+  const refundedOn = (counts: (bookingId: string) => boolean) => Math.max(0,
+    -refundLines.filter((line) => counts(line.bookingId)).reduce((sum, line) => sum + line.amountCents, 0),
+    cardRefunds.filter((row) => counts(row.payment.bookingId) && isRecordedRefundStatus(row.status)).reduce((sum, row) => sum + row.amountCents, 0));
+  for (const share of shares) await checkShare(tx, settlementId, share, receipt, refundedOn((id) => id === share.bookingId), add);
+  await checkRefunds(tx, settlement, receipt, refundedOn(() => true), add);
   const bookingIds = [...new Set([...shares.map((share) => share.bookingId), ...settlement.groupBooking.joins.flatMap((join) => join.bookingId ? [join.bookingId] : [])])];
   await checkExtras(tx, bookingIds, add);
   return findings;
