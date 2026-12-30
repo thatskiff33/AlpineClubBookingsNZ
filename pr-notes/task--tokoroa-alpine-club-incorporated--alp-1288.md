@@ -16,6 +16,8 @@
 - Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Last ten merged across the changed source files: #6202, #6162, #6159, #6155, #6131, #6129, #6124, #6112, #6110, #6100. Counterparts read for this change: #6159 (ALP-1255, approved requests keep their beds), #6202 (ALP-1276, parked bookings hold beds and take a capture), #6124 and #6129 (group clean-up and the hold routes' guarded writes). Open #6216 and #6217 share no source file with this change; both touch only docs, `kept-change-realdb.sh` and the group clean-up race test. No schema or migration; deployed code reads every row written. During a blue/green deploy the old version keeps its old answers until it stops.
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None
 
+Two independent reviews, both of `c799e83da9`: capacity and lifecycle; locks and money. No fault in the payment doors or the locks. Fixed since: the capacity-cut test now allows a double bed only to a couple staying that night, counts a school hold's unnamed adults, and has a test for each sum; the bank-transfer race and the hold-placement lock are described correctly. Not changed here: correcting a name on an overbooked party still wipes its over-capacity stamp, so the deadline job can then read that party as a capacity cut and cancel the request, as it does on `main` today. That edit is ALP-1282's.
+
 Mutation evidence (ALP-1288), each change reverted once and the named test seen red. PostgreSQL cases are in `held-booking-pays-when-overbooked.realdb.test.ts`.
 
 - The code before this change: 25 of the suite's 49 cases, as it then stood, failed.

@@ -90,7 +90,7 @@ describe("bedsLostToCapacityCut (INV-ADDPAY-007)", () => {
       tx,
       "lodge-1",
       { id: "request", ...stay(1, 3, guests), capacityOverriddenAt: stamped ? SET : null },
-      [1, 2].map((date) => ({ date: day(date), occupiedBeds: 9, availableBeds: -1 })),
+      [1, 2].map((date) => ({ date: day(date), occupiedBeds: 9, availableBeds: -1, wholeLodgeHeld: false })),
     );
   };
 
