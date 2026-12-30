@@ -50,7 +50,7 @@ describe("the offer email", () => {
     const asked = "The members you invited will be asked again, because this is a different lodge.";
     const { html } = await offer({ priceCents: 10000, otherLodge: true, membersAskedAgain: true });
     const warning = "The new booking may need an officer's approval. It may be refused if the lodge requires an adult member to stay.";
-    expect(html).toContain(`${asked} ${warning}`);
+    expect(html).toContain(`${asked} ${warning.replace("'", "&#39;")}`);
     expect(html).not.toContain("must approve");
     send.mockClear();
     const { templateData } = await offer({ priceCents: 10000, otherLodge: true, membersAskedAgain: true, adult: true });
