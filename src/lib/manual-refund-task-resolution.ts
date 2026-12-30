@@ -650,8 +650,9 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET));
 
-  // #5466: money recorded as handed back on a card booking (a Stripe route recounts as Stripe's refund is recorded).
-  if (result.settlementRoute && result.paymentId) await recountAfterCardReturn(result.paymentId, "hand-back-completed");
+  // #5466: paid back or dismissed, a card booking no longer owes it (a Stripe route recounts as Stripe's refund is recorded).
+  const handBackPaymentId = result.settlementRoute && "paymentId" in result.settlementRoute ? result.settlementRoute.paymentId : result.paymentId;
+  if (handBackPaymentId) await recountAfterCardReturn(handBackPaymentId, "hand-back-closed");
 
   if (result.recordedRefund) {
     await recordBookingEvent({

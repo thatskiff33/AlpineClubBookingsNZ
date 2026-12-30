@@ -3045,7 +3045,9 @@ only one goes. The limits are at the end of this section.
   - **Card** (`cardAnchorOverflowCents`): the shared cents above what the anchor
     still holds for its notes (`readCardAnchorHeldCents`). Held is what A paid,
     less what has gone back, less what is owed or kept at its price. While A is
-    live that is read by the cancellation's own functions: with no credit it is
+    live that is the cancellation's own figure for what it would keep beyond its
+    policy, so money promised back by hand and card refunds still owed are not
+    held: with no credit and nothing owed it is
     paid - returned - (price + change fee). A paid $400, now $350, nothing back:
     $50 held, so B counts nothing. $20 back leaves B counting $20, and $50 back
     leaves B counting all $50. Once A is cancelled it is what its CANCELLED event
@@ -3062,7 +3064,7 @@ only one goes. The limits are at the end of this section.
     edit note paid $50 of B's invoice: A's links read $450, its clamp keeps
     $400, and B counts $50.
 
-  **No pair gives back more than came in.** The $350 and $400 are for a $50 that
+  **No pair gives back more than came in**, outside the limits below. The $350 and $400 are for a $50 that
   has not gone back yet. Where the $50 already went back on A's card, B gives
   back $350: $50, $350 and $350 are the $750 the club took, whichever booking is
   cancelled first. That is the usual shape of a card booking cut before release
@@ -3126,11 +3128,28 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
   $750 that came in. Raised before the note reached B, B gives back $350: $750.
   The other way, A's extra $50 paid after B was held at $350 leaves B $50 short
   until that sync.
-- **A cancellation of A with no record of what it kept.** Every paid
-  cancellation since #3639 commits one. With none, all A has not given back reads
+- **$50 refunded on A's card after B is finished.** B cancelled first gave back
+  $400, rightly then. Refund $50 on A's card afterwards, and cancel A at $350:
+  $800 out of $750. Nothing can be taken back from a finished cancellation; the
+  owner report lists the note under CHECK.
+- **More than one recipient.** A cut twice to $300, one $50 note on B and one on
+  C, came to $1,100 with A's $400. B is cancelled and gives back $400; $50 then
+  goes back on A's card. The $50 counts by note order, so where B's note comes
+  first it lands on B, which is finished, and C gives back $400 and A $300: $1,150
+  out. Each of B and C balances with A; the three together do not.
+- **A cancellation of A with no record of what it kept.** A member's or officer's
+  paid cancellation commits one (#3639). The organiser's cancel of a whole group
+  writes none for its joiners, and an old version could lose one. Where a joiner's
+  own refund was cut to what its payment still held, the record keeps the policy's
+  figure, and the difference reads as held. With none, all A has not given back reads
   as held for the note. A cancelled at 50% with the $50 already back gives $175
   and keeps $175; B then gives back $400 and its member is $50 ahead: $625 out of
   $750.
+- **A hand-back promised on A, then dismissed after A was cancelled.** The $50 was
+  promised by hand while A was cancelled, so A's record holds nothing for its note
+  and B counts the $50. Dismissing it later does not change that record: B gives
+  back $350 and A $350, $700 of $750, and B's member is $50 short. Dismissed while
+  A is live, B is right again at once.
 - **An edit whose own policy kept part of the cut.** Held money is not matched to
   its reason, so that kept share reads as held for the note. A $400, the note's
   $50 already back, then cut by another $100 at 50%: $100 back, price $250, $50

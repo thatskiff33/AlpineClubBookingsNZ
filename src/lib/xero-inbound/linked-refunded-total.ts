@@ -512,7 +512,7 @@ export async function readAnchorSharedNotes(store: Store, anchorPaymentId: strin
   const none: AnchorSharedNotes = { notes: [], usedElsewhere: [], cardReturnedCents: null, overflowCents: 0 };
   const anchor = await store.payment.findUnique({
     where: { id: anchorPaymentId },
-    select: { ...CARD_ANCHOR_HELD_SELECT, id: true, refundedAmountCents: true, status: true, source: true, xeroInvoiceId: true },
+    select: { ...CARD_ANCHOR_HELD_SELECT, status: true, xeroInvoiceId: true },
   });
   if (!anchor) return none;
   const decided = (await decideLinked(store, [anchor], {}, false)).decided.get(anchor.id);

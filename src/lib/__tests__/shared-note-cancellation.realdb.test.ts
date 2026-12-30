@@ -352,8 +352,8 @@ let prisma: PrismaClient;
   const ORDERS = [["A then B", [A, B]], ["B then A", [B, A]], ["only A", [A]], ["only B", [B]]] as const;
 
   // Until #3993 (0.14.0) the app refunded the card for a price cut AND raised the edit's note, so this is the usual shape of an
-  // older card booking; a treasurer can also refund the $50 by hand. MUTATION: hold nothing back for A's price (`worthCents` 0
-  // in card-anchor-held.ts) and each B gives back $400: $800 of the $750 that came in.
+  // older card booking; a treasurer can also refund the $50 by hand. MUTATION: hold nothing back for A's price (`liveHeldCents`
+  // given a price of 0) and B shows $0 while A is live, so B cancelled first gives back $400: $800 of the $750 that came in.
   describe.each([
     { shape: "no refund note of its own", refundNote: false },
     { shape: "its own refund note", refundNote: true },
@@ -362,7 +362,7 @@ let prisma: PrismaClient;
       ORDERS.flatMap(([label, order]) =>
         [false, true].flatMap((noteSynced) => (["before", "after"] as const).map((refunded) => ({ label, order, noteSynced, refunded }))),
       ),
-    )("$label, refunded $refunded the note reached B, cancellation note synced: $noteSynced: each gives back $350, so $750 in all", async ({ order, noteSynced, refunded: when }) => {
+    )("$label, refunded $refunded the note reached B, cancellation note synced: $noteSynced: each gives back 350 dollars, so 750 in all", async ({ order, noteSynced, refunded: when }) => {
       await invoiced(A, "card");
       await paid(A, "card");
       await cutA("card");
@@ -439,7 +439,7 @@ let prisma: PrismaClient;
 
   // ---------------------------------------------------------------- a card refund on A reaches B at once
 
-  // MUTATION: drop `recountAfterCardReturn` from `recordStripeRefundsAgainstTransaction` and B stays at $0 in all three.
+  // MUTATION: drop `recountAfterCardReturn` from `recordStripeRefundsAgainstTransaction` and B stays at $0.
   describe("a refund made on A's card in Stripe's dashboard reaches B without a Xero sync", () => {
     const dashboard = async (cents: number) => {
       const { syncRefundsFromStripeCharge } = await import("@/lib/payment-transactions");
@@ -470,8 +470,71 @@ let prisma: PrismaClient;
       await sharedNote({ a: "card", b: "bank" });
       vi.mocked(notifyXeroSyncError).mockClear();
       await dashboard(PAID_CENTS);
+      expect(await refunded(B)).toBe(NOTE_CENTS);
       expect(notifyXeroSyncError).not.toHaveBeenCalled();
     });
+  });
+
+  // ---------------------------------------------------------------- money A owes already
+
+  it("MUTATION: a card refund A still owes is not held for the note: a second cut's $50, owed and not yet made, leaves B at $350", async () => {
+    await sharedNote({ a: "card", b: "bank" });
+    await refundNoteByHand();
+    await postHistoryEdit(prisma, NAMES, A.booking, `${A.edit}-second`, { reprice: { guestId: `${A.booking}-g1`, stayDate: D2, priceCents: 10_000 - NOTE_CENTS }, changeFeeCents: 0 });
+    const [charge] = await prisma.paymentTransaction.findMany({ where: { paymentId: A.payment } });
+    const key = `booking_modification_refund_${A.edit}-second`;
+    await prisma.paymentRecoveryOperation.create({
+      data: {
+        type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", bookingId: A.booking, paymentId: A.payment, paymentIntentId: A.intent, amountCents: NOTE_CENTS,
+        idempotencyKey: key, stripeKeyPrefix: key, allocationPlan: [{ paymentTransactionId: charge!.id, amountCents: NOTE_CENTS }],
+      },
+    });
+    const { recountAfterCardReturn } = await import("@/lib/xero-inbound/shared-note-recount");
+    await recountAfterCardReturn(A.payment, "test");
+    // MUTATION: leave `cancelNotOwnedCents` out of `liveHeldCents` and B reads $0, then gives back $400: $800 in all.
+    expect(await refunded(B)).toBe(NOTE_CENTS);
+    expect(await cancel(B)).toBe(PAID_CENTS - NOTE_CENTS);
+  });
+
+  it("two bookings sharing notes both ways: a refund on A never decides A again, so no false alert that Xero shows less than Stripe", async () => {
+    await sharedNote({ a: "card", b: "bank" });
+    const { notifyXeroSyncError } = await import("@/lib/xero-error-alert");
+    const back = `${PREFIX}cn-b-edit`;
+    await prisma.bookingModification.create({ data: { id: B.edit, bookingId: B.booking, memberId: NAMES.memberId, modificationType: "GUEST_REMOVE", previousData: {}, newData: {}, priceDiffCents: -1_000 } });
+    await linkNote("BookingModification", B.edit, back, "MODIFICATION_CREDIT_NOTE", 1_000);
+    await xeroNote(back, 1_000, [[A.invoice, 1_000]]);
+    vi.mocked(notifyXeroSyncError).mockClear();
+    await refundNoteByHand();
+    // MUTATION: drop `followSpills: false` from `recountAfterCardReturn` and A is decided, and alerted.
+    expect(vi.mocked(notifyXeroSyncError).mock.calls.filter(([alert]) => alert.errorMessage.includes(A.payment))).toEqual([]);
+  });
+
+  it.each([["dismissed", 0], ["completed", NOTE_CENTS]] as const)("$50 promised back on A by hand counts on B until it is %s, and B follows at once", async (resolution, after) => {
+    await sharedNote({ a: "card", b: "bank" });
+    const { refundRequestHandBackOccurrenceKey } = await import("@/lib/manual-refund-task-settlement-rules");
+    const request = await prisma.refundRequest.create({ data: { bookingId: A.booking, memberId: NAMES.memberId, reason: "test", status: "APPROVED", requestedAmountCents: NOTE_CENTS, approvedAmountCents: NOTE_CENTS } });
+    const task = await prisma.manualRefundTask.create({
+      data: { bookingId: A.booking, paymentId: A.payment, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: refundRequestHandBackOccurrenceKey(request.id), amountCents: NOTE_CENTS, raisedAmountCents: NOTE_CENTS, status: "OPEN", reason: "test" },
+    });
+    const { recountAfterCardReturn } = await import("@/lib/xero-inbound/shared-note-recount");
+    await recountAfterCardReturn(A.payment, "test");
+    expect(await refunded(B)).toBe(NOTE_CENTS);
+    const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
+    await resolveManualRefundTask(
+      resolution === "dismissed"
+        ? { taskId: task.id, resolution, actingMemberId: NAMES.officerId, note: "test", dismissReason: "raised-in-error", confirmedAmountCents: null, recordedNightPrices: null }
+        : { taskId: task.id, resolution, actingMemberId: NAMES.officerId, note: "test", confirmedAmountCents: null, direction: "REFUND_TO_MEMBER", recordedNightPrices: null },
+      CLUB_FORMAT_TEST,
+    );
+    // MUTATION: drop the recount after the closure's commit (`manual-refund-task-resolution.ts`) and the dismissal leaves B at $50.
+    expect(await refunded(B)).toBe(after);
+  });
+
+  it("THE LIMIT, B finished first: $50 refunded on A's card after B gave back $400 cannot be taken back from B, so $800 goes out", async () => {
+    await sharedNote({ a: "card", b: "bank" });
+    expect(await cancel(B)).toBe(PAID_CENTS);
+    await refundNoteByHand();
+    expect(await cancel(A)).toBe(A_FINAL_CENTS);
   });
 
   // ---------------------------------------------------------------- A paid partly with account credit; A raised again

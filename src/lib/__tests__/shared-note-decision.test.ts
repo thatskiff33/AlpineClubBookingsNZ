@@ -9,7 +9,7 @@ type Row = Record<string, unknown>;
 
 /** The store's tables, and a where-clause matcher for the shapes these modules use (scalars, in, not, AND/OR/NOT, a JSON path). */
 const db = vi.hoisted(() => {
-  const state = { links: [] as Array<Record<string, unknown>>, payments: [] as Array<Record<string, unknown>>, edits: [] as Array<Record<string, unknown>>, refunds: [] as Array<{ paymentId: string; amountCents: number }>, appliedCents: 0, cancelled: null as Record<string, unknown> | null, capped: false };
+  const state = { links: [] as Array<Record<string, unknown>>, payments: [] as Array<Record<string, unknown>>, edits: [] as Array<Record<string, unknown>>, refunds: [] as Array<{ paymentId: string; amountCents: number }>, appliedCents: 0, cancelled: null as Record<string, unknown> | null, capped: false, notOwnedCents: 0, noCash: [] as string[] };
   const matches = (row: Record<string, unknown>, where: Record<string, unknown> | undefined): boolean => {
     for (const [key, cond] of Object.entries(where ?? {})) {
       if (key === "AND") { if (!(cond as Array<Record<string, unknown>>).every((part) => matches(row, part))) return false; continue; }
@@ -65,8 +65,11 @@ vi.mock("@/lib/xero-inbound/failed-card-refund-recount", () => {
   };
   return { readFailedCardRefundRecountCentsByPayment: read, readFailedCardRefundRecountCentsIn: read };
 });
+// What a cancellation leaves out as owed already is its own suites'; here it is one figure.
+vi.mock("@/lib/card-plan-held-back", async (importOriginal) => ({ ...((await importOriginal()) as object), readCardPlanHeldBackAsAdvice: async () => ({}) }));
+vi.mock("@/lib/paid-cancellation-money", async (importOriginal) => ({ ...((await importOriginal()) as object), cancelNotOwnedCents: async () => db.notOwnedCents }));
 vi.mock("@/lib/xero-inbound/refund-request-paid-back", () => ({ readRefundRequestPaidBackCentsByPaymentId: async () => new Map() }));
-vi.mock("@/lib/xero-inbound/account-credit-modification-notes", () => ({ noCashModificationNoteIds: async () => new Set(), invoiceCorrectionNoteIds: async () => new Set() }));
+vi.mock("@/lib/xero-inbound/account-credit-modification-notes", () => ({ noCashModificationNoteIds: async () => new Set(db.noCash), invoiceCorrectionNoteIds: async () => new Set() }));
 vi.mock("@/lib/xero-inbound/xero-refunded-columns", () => ({
   decideXeroRefundedColumns: async (_store: unknown, input: { payment: { amountCents: number; status: string }; decidedCents: number }) => {
     const cents = Math.min(Math.max(input.decidedCents, 0), input.payment.amountCents);
@@ -85,7 +88,7 @@ const NOTE = "cn-n";
 const pay = (key: string, source = "INTERNET_BANKING") => ({
   id: `pay-${key}`, bookingId: `booking-${key}`, amountCents: PAID, refundedAmountCents: 0, status: "SUCCEEDED", source, xeroInvoiceId: `inv-${key}`,
   // The booking cost what it paid until an edit's note cuts it (`editNote`).
-  booking: { organiserSettled: false, status: "CONFIRMED", finalPriceCents: PAID }, changeFeeCents: 0, creditAppliedCents: 0, manualRefundTasks: [], updatedAt: new Date(0),
+  booking: { organiserSettled: false, status: "CONFIRMED", finalPriceCents: PAID }, changeFeeCents: 0, creditAppliedCents: 0, updatedAt: new Date(0),
 });
 let nextLink = 0;
 const link = (row: Row) => db.links.push({ id: `link-${(nextLink += 1)}`, active: true, updatedAt: new Date(nextLink * 1000), ...row });
@@ -109,7 +112,7 @@ const centsOf = async () => {
 };
 
 beforeEach(() => {
-  db.links = []; db.payments = []; db.edits = []; db.refunds = []; db.appliedCents = 0; db.cancelled = null; db.capped = false; nextLink = 0;
+  db.links = []; db.payments = []; db.edits = []; db.refunds = []; db.appliedCents = 0; db.cancelled = null; db.capped = false; db.notOwnedCents = 0; db.noCash = []; nextLink = 0;
 });
 
 describe("the shared-note decision (#5466)", () => {
@@ -361,7 +364,7 @@ describe("a card booking's note on another booking's invoice (owner decision, 30
   it.each([
     { cut: "through #3809, its credit capped at the new price", capped: true, b: 0 },
     { cut: "before #3809, whose cancellation pays all its credit out", capped: false, b: 5_000 },
-  ])("a booking A paid $300 by card and $100 from credit, cut $cut: B counts $b", async ({ capped, b }) => {
+  ])("a booking A paid 300 dollars by card and 100 from credit, cut $cut: B counts $b", async ({ capped, b }) => {
     db.payments.push({ ...pay("a", "STRIPE"), amountCents: 30_000, creditAppliedCents: 10_000 }, pay("b"));
     db.appliedCents = 10_000;
     db.capped = capped;
@@ -370,8 +373,9 @@ describe("a card booking's note on another booking's invoice (owner decision, 30
     expect(await centsOf()).toEqual({ a: 5_000, b });
   });
 
-  it("money promised back by hand is no longer held, as the cancellation counts it", async () => {
-    db.payments.push({ ...pay("a", "STRIPE"), manualRefundTasks: [{ amountCents: 3_000 }] }, pay("b"));
+  it("MUTATION: money owed back already, by hand or by a card refund not yet made, is no longer held, as the cancellation counts it", async () => {
+    db.payments.push(pay("a", "STRIPE"), pay("b"));
+    db.notOwnedCents = 3_000;
     editNote("a");
     allocate("a", "inv-b", 5_000);
     expect(await centsOf()).toEqual({ a: 5_000, b: 3_000 });
@@ -535,6 +539,13 @@ describe("the read-only shared-note report (#5466)", () => {
       db.links = []; db.edits = [];
       noteOf({ status: "AUTHORISED", total: 50 });
       db.payments[0]!.source = "INTERNET_BANKING";
+      expect(await open()).toEqual([]);
+    });
+
+    it("MUTATION: a note that moved no cash is not listed: spending it pays nobody twice", async () => {
+      db.refunds.push({ paymentId: "pay-a", amountCents: 5_000 });
+      noteOf({ status: "AUTHORISED", total: 50 });
+      db.noCash = [NOTE];
       expect(await open()).toEqual([]);
     });
 

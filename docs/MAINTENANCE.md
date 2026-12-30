@@ -4226,10 +4226,18 @@ pnpm run xero:shared-note-owner-report --json # the same, machine-readable
      its note used on B, then raised to $400 with the $50 unpaid: B cancelled first
      gives back $400 and then A $400, $800 of the $750 that came in. If A paid the
      extra $50, B can instead show $50 refunded that is still its member's.
-   - **A's policy kept part of a price cut, or A was cancelled with part kept, and
-     the note's $50 had also gone back.** The app can take the money kept as the
+   - **B is already cancelled and paid out.** Do not then refund the note's $50 on
+     A's card: B has given back $400, and with A's $350 the club would pay out $800
+     of the $750 that came in.
+   - **A's policy kept part of a later price cut, A was cancelled with part kept
+     and the $50 refunded after that, or A was a joiner cancelled with its whole
+     group, and the note's $50 has also gone back.** The app can take the money kept as the
      note's and give B back $400 where $350 is right. It never gives back more than
      came in this way, but the club loses the $50 it was entitled to keep.
+   - **A refund by hand was promised on A, and dismissed after A was cancelled.** B
+     still shows the $50 as refunded, so its member is paid $50 too little.
+   - **A's notes were used on more than one booking.** Check all of them together:
+     where one is already cancelled, the $50 can land on it and not on the other.
    - **A was paid by bank transfer, partly with account credit.** B can show the $50
      as refunded once A is cancelled, although A gave back only its own price. B's
      member is then paid $50 too little. The report does not mark such an A.

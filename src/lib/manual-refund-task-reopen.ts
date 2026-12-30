@@ -37,6 +37,7 @@ import { GROUP_CANCEL_SETTLED_REFUND_EVENT_REASON } from "@/lib/cancel-card-refu
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { setTransactionLockTimeout } from "@/lib/member-merge-booking-lock";
+import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { CLEARED_FOUR_WAY_STATE, CLEARED_SET_ASIDE, hasUnfinishedReopen, UnfinishedReopenError } from "@/lib/manual-refund-task-four-way-state";
 
 /**
@@ -282,11 +283,12 @@ export async function reopenManualRefundTask({
   }
   // `INV-LOCK-004`: a journal hand-back's restored debt (#5197, #5480) posts on the journal read before the transaction.
   const { journal } = await resolveBookingDoorClock();
-  return prisma.$transaction(async (tx) => {
+  const { paymentId, ...result } = await prisma.$transaction(async (tx) => {
     const reopened = await reopenInTransaction(tx, journal, taskId, { by: "officer", actingMemberId, note: trimmedNote });
     if (reopened === "already-open") throw new ManualBookingPaymentError(REOPEN_ALREADY_OPEN_MESSAGE, 409);
     const { task, forLess } = reopened;
     return {
+      paymentId: task.paymentId,
       taskId: task.id,
       bookingId: task.bookingId,
       kind: task.kind,
@@ -295,6 +297,8 @@ export async function reopenManualRefundTask({
       reopenedForLess: forLess ? { ...forLess, payee: bankTransferRefundPayee(task.booking) } : null,
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  if (paymentId) await recountAfterCardReturn(paymentId, "hand-back-reopened"); // #5466: owed again
+  return result;
 }
 
 /**
@@ -310,13 +314,15 @@ export async function reopenManualRefundTask({
  */
 export async function reopenHandBackAfterLateWin({ taskId, disputeId }: { taskId: string; disputeId: string }): Promise<"reopened" | "already-open"> {
   const { journal } = await resolveBookingDoorClock();
-  return prisma.$transaction(async (tx) => {
+  const { outcome, paymentId } = await prisma.$transaction(async (tx) => {
     await setTransactionLockTimeout(tx, LATE_WIN_REOPEN_LOCK_TIMEOUT_MS);
     const reopened = await reopenInTransaction(tx, journal, taskId, { by: "late-win", disputeId });
-    if (reopened === "already-open") return "already-open";
+    if (reopened === "already-open") return { outcome: "already-open" as const, paymentId: null };
     await writeAlertMarker({ key: stripeDisputeLateWinReopenKey(disputeId, reopened.task.id), store: tx });
-    return "reopened";
+    return { outcome: "reopened" as const, paymentId: reopened.task.paymentId };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  if (paymentId) await recountAfterCardReturn(paymentId, "hand-back-reopened"); // #5466
+  return outcome;
 }
 
 /** #5355: the answer when a closure door finds an unfinished reopen twice running. */

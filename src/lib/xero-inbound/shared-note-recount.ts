@@ -59,7 +59,7 @@ type SharedNoteRecount = { recountedPaymentIds: string[]; unsettledPaymentIds: s
  */
 export async function recountPaymentsSharingNote(
   creditNoteId: string,
-  options: { alreadyRecounted?: readonly string[] } = {},
+  options: { alreadyRecounted?: readonly string[]; followSpills?: boolean } = {},
 ): Promise<SharedNoteRecount> {
   const anchored = await prisma.xeroObjectLink.count({
     where: { xeroObjectType: "CREDIT_NOTE", xeroObjectId: creditNoteId, role: MODIFICATION_CREDIT_NOTE_ROLE, active: true },
@@ -78,6 +78,7 @@ export async function recountPaymentsSharingNote(
     creditNote: {},
     directPaymentIds: paymentIds,
     modificationRefundAmountsByPaymentId: new Map(),
+    ...(options.followSpills === false ? { followSpills: false } : {}),
   });
   return { recountedPaymentIds: paymentIds, unsettledPaymentIds: repair.unsettledPaymentIds ?? [] };
 }
@@ -93,10 +94,10 @@ export type SharedNoteRecountProblem = { creditNoteId: string; reason: string };
  */
 export async function recountPaymentsSharingNoteAfterCommit(
   creditNoteId: string,
-  context: { writer: string; alreadyRecounted?: readonly string[] },
+  context: { writer: string; alreadyRecounted?: readonly string[]; followSpills?: boolean },
 ): Promise<SharedNoteRecountProblem | null> {
   try {
-    const recount = await recountPaymentsSharingNote(creditNoteId, { alreadyRecounted: context.alreadyRecounted });
+    const recount = await recountPaymentsSharingNote(creditNoteId, context);
     if (recount.unsettledPaymentIds.length === 0) return null;
     logger.error(
       { creditNoteId, writer: context.writer, paymentIds: recount.unsettledPaymentIds },
@@ -119,7 +120,7 @@ export async function recountPaymentsSharingNoteAfterCommit(
  * repair): the payments each note reaches, that payment among them. Never
  * throws: a problem, a failed read of the notes included, is returned.
  */
-export async function recountEditNotesOfBookingAfterCommit(bookingId: string, writer: string, alreadyRecounted: readonly string[] = []): Promise<SharedNoteRecountProblem[]> {
+export async function recountEditNotesOfBookingAfterCommit(bookingId: string, writer: string, options: { alreadyRecounted?: readonly string[]; followSpills?: boolean } = {}): Promise<SharedNoteRecountProblem[]> {
   let creditNoteIds: string[];
   try {
     creditNoteIds = await readEditNoteIdsOfBookings([bookingId], prisma);
@@ -129,7 +130,7 @@ export async function recountEditNotesOfBookingAfterCommit(bookingId: string, wr
   }
   const problems: SharedNoteRecountProblem[] = [];
   for (const creditNoteId of creditNoteIds) {
-    const problem = await recountPaymentsSharingNoteAfterCommit(creditNoteId, { writer, alreadyRecounted });
+    const problem = await recountPaymentsSharingNoteAfterCommit(creditNoteId, { writer, ...options });
     if (problem) problems.push(problem);
   }
   return problems;
@@ -140,7 +141,8 @@ export async function recountEditNotesOfBookingAfterCommit(bookingId: string, wr
  * a card refund failing later: recount the payments its booking's edit notes
  * reach, never the payment itself. Deciding it here would alert that Xero shows
  * less than Stripe refunded (`CardLedgerFloorAlert`) each time, before the
- * refund's own note exists. Any other payment source recounts nothing. Runs on
+ * refund's own note exists; so no spill is followed back to it either, and a
+ * recipient's own spill never reads one into it. Any other payment source recounts nothing. Runs on
  * a replay too, so a run lost to a crash is made good by the retry; the same
  * stored rows give the same figure. Never throws.
  */
@@ -153,5 +155,5 @@ export async function recountAfterCardReturn(paymentId: string, writer: string):
     logger.error({ err: error, paymentId, writer }, "Could not read a card payment to recount the payments its edit notes reach; their next recount catches up (#5466)");
     return;
   }
-  if (bookingId) await recountEditNotesOfBookingAfterCommit(bookingId, writer, [paymentId]);
+  if (bookingId) await recountEditNotesOfBookingAfterCommit(bookingId, writer, { alreadyRecounted: [paymentId], followSpills: false });
 }

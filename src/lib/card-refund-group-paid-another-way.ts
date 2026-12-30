@@ -281,9 +281,9 @@ export async function closeGroupCardRefundPaidAnotherWay(
 
   if (result.finish) {
     await finishRecordedOrganiserChildRefund(result.finish);
-  } else {
-    await recountAfterCardReturn(result.paymentId, "group-card-refund-paid-another-way"); // #5466
   }
+  // #5466: the joiners this close recorded money back on (the two follow-ups recount their own).
+  for (const paymentId of result.bankPaidPaymentIds) await recountAfterCardReturn(paymentId, "group-card-refund-paid-another-way");
   for (const follow of result.legacyFollowUps) {
     await recordLegacyGroupChildRefundRecovered(follow);
   }
@@ -347,6 +347,8 @@ interface CloseBody {
   outcome: GroupCardRefundPaidAnotherWayResult["outcome"];
   finish: Parameters<typeof finishRecordedOrganiserChildRefund>[0] | null;
   legacyFollowUps: Parameters<typeof recordLegacyGroupChildRefundRecovered>[0][];
+  /** #5466: the joiners' payments this close recorded a bank refund on. */
+  bankPaidPaymentIds: string[];
   /** #5267: what the bank close queued in Xero, and how many outbox rows it can run now. */
   xeroQueued: GroupCardRefundXeroQueued;
   xeroRowsQueued: number;
@@ -423,6 +425,7 @@ async function closePerJoiner(tx: Prisma.TransactionClient, locked: Locked, clos
         format,
       },
       legacyFollowUps: [],
+      bankPaidPaymentIds: [],
       ...NOTHING_QUEUED,
       auditMetadata: { stripeRefundId: refund.id },
     };
@@ -489,6 +492,7 @@ async function closePerJoiner(tx: Prisma.TransactionClient, locked: Locked, clos
     outcome: "bank",
     finish: null,
     legacyFollowUps: [],
+    bankPaidPaymentIds: [payment.id],
     xeroQueued: record.xeroQueued,
     xeroRowsQueued: paidAnotherWayXeroQueuedARow(record.xeroQueued) ? 1 : 0,
     auditMetadata: { manualRefundTaskId: record.recordId },
@@ -516,6 +520,7 @@ async function closeLegacy(tx: Prisma.TransactionClient, locked: Locked, close: 
     paymentId: locked.payment.id,
     finish: null,
     ...NOTHING_QUEUED,
+    bankPaidPaymentIds: [],
     auditMetadata: {},
   };
 
@@ -581,6 +586,7 @@ async function closeLegacy(tx: Prisma.TransactionClient, locked: Locked, close: 
       xeroQueued: groupCardRefundXeroQueued(records.map((record) => record.xeroQueued)),
       xeroRowsQueued: records.filter((record) => paidAnotherWayXeroQueuedARow(record.xeroQueued)).length,
       auditMetadata: { raised: raised.map((row) => row.child.id), records },
+      bankPaidPaymentIds: raised.map((row) => row.paymentId),
       legacyFollowUps: [],
     };
   }

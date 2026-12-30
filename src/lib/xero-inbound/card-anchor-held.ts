@@ -7,19 +7,22 @@
  * the $350 its member paid: no pair gives back more than came in.
  *
  * Held is A's money (card, and account credit applied to it) that has neither
- * gone back nor is owed to the member or the club at A's price:
+ * gone back nor is owed to the member or the club at A's price: what a
+ * cancellation keeps beyond its policy.
  *
- * - **A not cancelled**: paid, less what has gone back, less what cancelling A
- *   now would work from: the base and the applied credit it tiers, and the
- *   change fee. Read by the cancellation's own functions (`INV-SSOT`), so an
- *   A cut before #3809, whose credit is not capped at the lower price, holds
- *   nothing, as its cancellation will pay all of it out. With no credit it is
- *   paid - returned - (price + change fee).
- * - **A cancelled**: what its CANCELLED event froze as kept beyond the policy
- *   (`ledger.keptCents - policyKeptCents`), or from the paid figure where the
- *   event is older than those (#3611); never more than A still holds, so a
- *   later refund past what the cancellation kept is counted. The event commits
- *   with the cancellation (#3639). With no event to read, everything A has not
+ * - **A not cancelled**: that figure as cancelling A now would freeze it, from
+ *   the cancellation's own money (`paidCancellationMoney`, `INV-SSOT`), which
+ *   leaves out money promised back by hand and card refunds still owed
+ *   (`cancelNotOwnedCents`). With no credit and nothing owed it is
+ *   paid - returned - (price + change fee). An A cut before #3809, whose credit
+ *   is not capped at the lower price, holds nothing: its cancellation pays all
+ *   of it out.
+ * - **A cancelled**: what its CANCELLED event froze (`ledger.keptCents -
+ *   policyKeptCents`), or from the paid figure where the event is older than
+ *   those (#3611); never more than A still holds, so a later refund past what
+ *   the cancellation kept is counted. A member's or officer's paid cancellation
+ *   commits it (#3639). With no figures to read (a joiner whose organiser
+ *   cancelled the group, or an event an old version lost), everything A has not
  *   given back counts as held: a policy's kept share then hides a note already
  *   refunded (a stated limit).
  *
@@ -30,44 +33,62 @@
  */
 import { BookingEventType, BookingStatus, type Prisma } from "@prisma/client";
 import { bookingReducedThroughCreditGiveBack } from "@/lib/booking-credit-give-back-marker";
-import { cancelAppliedCreditBaseCents, cancelRefundableBaseCents, cancelTieredAppliedCreditCents } from "@/lib/booking-payment-state";
+import { cancelTieredAppliedCreditCents } from "@/lib/booking-payment-state";
 import { parseCancelledEventSnapshot } from "@/lib/cancelled-event-snapshot";
-import { OPEN_NON_CANCELLATION_HAND_BACKS_SELECT, sumOpenNonCancellationHandBackCents } from "@/lib/manual-refund-task-settlement-rules";
+import { readCardPlanHeldBackAsAdvice } from "@/lib/card-plan-held-back";
+import { paidByOrganiserCard } from "@/lib/group-organiser-paid";
+import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
+import { organiserChildCancelBasis } from "@/lib/organiser-child-refund";
+import { cancelNotOwnedCents, paidCancellationMoney } from "@/lib/paid-cancellation-money";
 
 /** The `Payment` fields this reads. */
 export const CARD_ANCHOR_HELD_SELECT = {
+  id: true,
   bookingId: true,
+  source: true,
   amountCents: true,
+  refundedAmountCents: true,
   changeFeeCents: true,
   creditAppliedCents: true,
-  booking: { select: { organiserSettled: true, status: true, finalPriceCents: true } },
-  manualRefundTasks: OPEN_NON_CANCELLATION_HAND_BACKS_SELECT,
+  booking: { select: { organiserSettled: true, parentBookingId: true, status: true, finalPriceCents: true } },
 } satisfies Prisma.PaymentSelect;
 
 type CardAnchor = Prisma.PaymentGetPayload<{ select: typeof CARD_ANCHOR_HELD_SELECT }>;
 
 /** `returnedCents`: what the payment has given back (`organiserChildRefundedCents`). */
 export async function readCardAnchorHeldCents(store: Prisma.TransactionClient, anchor: CardAnchor, returnedCents: number): Promise<number> {
+  return anchor.booking.status === BookingStatus.CANCELLED ? cancelledHeldCents(store, anchor, returnedCents) : liveHeldCents(store, anchor, returnedCents);
+}
+
+/** What cancelling A now would keep beyond the policy, as its claim would freeze it; the policy's own tier changes nothing here. */
+async function liveHeldCents(store: Prisma.TransactionClient, anchor: CardAnchor, returnedCents: number): Promise<number> {
   const { booking } = anchor;
-  if (booking.status === BookingStatus.CANCELLED) return cancelledHeldCents(store, anchor, returnedCents);
+  const organiserCard = paidByOrganiserCard({ ...booking, payment: anchor }) ? await organiserChildCancelBasis(store, booking, anchor) : null;
+  const heldBack = await readCardPlanHeldBackAsAdvice(store, anchor.id);
   const appliedCreditCents = await deriveBookingAppliedCreditCents(anchor.bookingId, store);
-  const money = {
-    amountCents: anchor.amountCents,
-    refundedAmountCents: returnedCents,
-    openNonCancellationHandBackCents: sumOpenNonCancellationHandBackCents(anchor.manualRefundTasks),
+  const money = paidCancellationMoney({
+    payment: {
+      amountCents: anchor.amountCents,
+      refundedAmountCents: organiserCard?.committedRefundCents ?? returnedCents,
+      changeFeeCents: anchor.changeFeeCents,
+      creditAppliedCents: cancelTieredAppliedCreditCents(anchor, appliedCreditCents),
+    },
+    openNonCancellationHandBackCents: await cancelNotOwnedCents(store, anchor.id, heldBack, { organiserCard: organiserCard !== null }),
     finalPriceCents: booking.finalPriceCents,
-    changeFeeCents: anchor.changeFeeCents,
-  };
-  const creditAppliedCents = cancelTieredAppliedCreditCents(anchor, appliedCreditCents);
-  const capAtWorth = creditAppliedCents > 0 && (await bookingReducedThroughCreditGiveBack(anchor.bookingId, store));
-  const worthCents = cancelRefundableBaseCents(money) + money.changeFeeCents + cancelAppliedCreditBaseCents({ ...money, creditAppliedCents, capAtWorth });
-  return Math.max(0, money.amountCents - returnedCents - money.openNonCancellationHandBackCents + creditAppliedCents - worthCents);
+    appliedCreditCents,
+    restoresToMemberLedger: true,
+    days: 0,
+    policy: [],
+    refundMethod: "card",
+    capAppliedCredit: await bookingReducedThroughCreditGiveBack(anchor.bookingId, store),
+  });
+  return Math.max(0, money.ledgerKeptCents - money.policyKeptCents);
 }
 
 async function cancelledHeldCents(store: Prisma.TransactionClient, anchor: CardAnchor, returnedCents: number): Promise<number> {
   const event = await store.bookingEvent.findFirst({
-    where: { bookingId: anchor.bookingId, type: BookingEventType.CANCELLED },
+    where: { bookingId: anchor.bookingId, type: BookingEventType.CANCELLED, ...NOT_A_SETTLEMENT_MARKER_WHERE },
     orderBy: { occurredAt: "desc" },
     select: { snapshot: true },
   });

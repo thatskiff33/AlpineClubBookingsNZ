@@ -1036,7 +1036,12 @@ export async function recordStripeRefundsAgainstTransaction({
   if (isRootPrismaClient(store) && recorded.capOverflow) await alertCardRefundCapOverflow(recorded.capOverflow);
   // #5466: the bookings this one's shared credit notes pay count what it has now given back. Every card refund the app,
   // the webhook, the recovery job or the refund read-back records passes here, always on the root client.
-  if (isRootPrismaClient(store)) await (await import("@/lib/xero-inbound/shared-note-recount")).recountAfterCardReturn(paymentId, "card-refund");
+  // A module that will not load must not report a committed refund as failed.
+  if (isRootPrismaClient(store)) {
+    await import("@/lib/xero-inbound/shared-note-recount")
+      .then(({ recountAfterCardReturn }) => recountAfterCardReturn(paymentId, "card-refund"))
+      .catch((err: unknown) => logger.error({ err, paymentId }, "Could not recount the bookings a card refund's shared notes pay (#5466)"));
+  }
   return recorded;
 }
 

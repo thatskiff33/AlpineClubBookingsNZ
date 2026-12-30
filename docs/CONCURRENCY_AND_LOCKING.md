@@ -11473,8 +11473,8 @@ whose invoice the note paid (D2): for a card, the note above what the payment
 still holds for it; for a bank transfer, what its clamp leaves out. So a
 recipient B's figure reads anchor A's (`shared-note-owner.ts`, `INV-PAY-126`).
 B's decision reads A's links and `Payment` row and, for a card A, its refund
-rows, its booking's price and status, its open hand-backs, its applied credit
-and its CANCELLED event (`card-anchor-held.ts`), without locking A, in whatever snapshot or
+rows, its booking's price and status, the hand-backs and card refunds it still
+owes, its applied credit and its CANCELLED event (`card-anchor-held.ts`), without locking A, in whatever snapshot or
 transaction decides B; it writes only B.
 
 Who recounts what, after its own commit:
@@ -11518,29 +11518,35 @@ Who recounts what, after its own commit:
   return a recount that did not settle in their results; the Stripe
   refund-note link repair runs it too, after each payment's commit, for each
   edit note of that payment's booking.
-- **Money recorded as gone back on a card A** recounts B, never A, after the
-  commit (`recountAfterCardReturn`), outside every lock and transaction. A replay
-  runs it again and moves nothing, so a run lost to a crash is made good by the
-  retry. A is left out because deciding it before its refund note exists would
-  alert that Xero shows less than Stripe. The writers:
+- **Money recorded as gone back on a card A, or owed back on it,** recounts B,
+  never A, after the commit (`recountAfterCardReturn`), outside every lock and
+  transaction. A replay runs it again and moves nothing, so a run lost to a crash
+  is made good by the retry, and it never fails its writer. A is left out, and no
+  spill is followed back to it, because deciding it before its refund note exists
+  would alert that Xero shows less than Stripe. The writers
+  (`shared-note-recount-callers.test.ts`):
   - every Stripe refund the webhook, the app's own refunds (cancellation, edit,
     review, refund request, late capture), the recovery job, its re-send check,
     the pending-refund read-back and the Xero repair tool record, or see fail
     later: one call, in `recordStripeRefundsAgainstTransaction`;
   - a group joiner's refund out of the organiser's card payment, made or failed
-    later (`organiser-child-refund-executor.ts`);
-  - a refund by hand: a completed hand-back or review
-    (`manual-refund-task-resolution.ts`) and a card refund closed as paid another
-    way (`card-refund-paid-another-way.ts`, `card-refund-group-paid-another-way.ts`).
-  These return money too, but cannot change what A holds for its note, so they
-  recount nothing: a cancellation settled as credit, by hand or by the group
-  cancel (what it returns was already owed, not held), an edit's refund taken as
-  account credit (the price falls at least as far), and an imported booking's
-  refund given as credit (its cancellation already owed it).
+    later (`organiser-child-refund-executor.ts`), each joiner once more when the
+    group's cancel has cancelled it, since its refund was recorded while it still
+    read as live, and an old whole-group refund's joiners (`group-cancel.ts`);
+  - a refund by hand: a hand-back or review paid, dismissed or reopened
+    (`manual-refund-task-resolution.ts`, `manual-refund-task-reopen.ts`) and a card
+    refund closed as paid another way (`card-refund-paid-another-way.ts`,
+    `card-refund-group-paid-another-way.ts`);
+  - a refund request approved, which owes the money from then
+    (`refund-requests/[id]/route.ts`).
+  These move money too, but not what A holds for its note, so they recount
+  nothing: a cancellation settled as credit or by hand (what it returns was owed,
+  not held), an edit's refund raised, or taken as account credit (the price falls
+  at least as far), and an imported booking's refund given as credit (its
+  cancellation already owed it).
 - **Writers that change A without a recount** (a refund note recorded or its
   status written, a link backfill, the booking repair's link writes, an edit of
-  A's price, an extra payment on A, a refund request's hand-back raised but not
-  yet paid) leave B at its figure until A's next recount,
+  A's price, an extra payment on A) leave B at its figure until A's next recount,
   as they leave A: the Xero sync of a credit note that names A, or one of the
   recounts above. [The Xero guide](xero/ARCHITECTURE.md#shared-credit-notes) gives
   the sums.
@@ -11550,7 +11556,10 @@ reads outside any transaction, writes through its claim on each payment's row
 as read (status, totals, `updatedAt`), re-runs once from scratch when the claim
 is lost. A recount that lowers a bank-transfer total takes the `Payment` row
 first and writes the same claim in one transaction (#5561). It joins no advisory
-cohort and takes no key (`INV-LOCK-001`); no lock order changes
+cohort and takes no key (`INV-LOCK-001`), except that a total falling to nothing
+with no proof of capture is decided under `lock(1)`, then the `Payment` row
+(`decideUnprovenUnrefund`, #3911), which is why every caller runs it with no
+transaction open; no lock order changes
 (`INV-LOCK-002`); nothing is registered (`INV-LOCK-003`). No provider call. The
 writers' own transactions are unchanged.
 
