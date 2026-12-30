@@ -211,6 +211,46 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
     expect(await groupCensus(g)).toEqual([]);
   });
 
+  // The database's own deferred check (`member_money_reservation_errors`), reached by direct SQL: the app's rules refuse each
+  // of these first, so only a row written past them shows that the database holds the same line. The reservations the
+  // app wrote in each test, on the same rows but for these two columns, are the ones it accepted.
+  describe("what the database refuses at commit, whatever wrote the row", () => {
+    const copyOf = (tx: Pick<PrismaClient, "$executeRaw">, row: { obligationId: string; amountCents: number; fundingJournalId: string }, id: string, intent: string, receipt: string) =>
+      tx.$executeRaw`INSERT INTO "MemberMoneyRefundReservation" (id, "attemptKey", "obligationId", "stripePaymentIntentId", "paymentTransactionId", "amountCents", "fundingJournalId")
+        VALUES (${id}, ${id}, ${row.obligationId}, ${intent}, ${receipt}, ${row.amountCents}, ${row.fundingJournalId})`;
+
+    it("MUTATION: a reservation on a group receipt that names another payment, or another receipt", async () => {
+      const g = await settledGroup("sql");
+      stripeRaceHooks.listRefunds = async () => [];
+      await cancelGroupHistory(names, g);
+      const open = await db.memberMoneyRefundReservation.findFirstOrThrow({ where: { stripePaymentIntentId: g.pi!, release: null } });
+      expect(open.paymentTransactionId).toBe(g.settlement);
+      const refused = /reservation_capture_mismatch, reservation_funding_mismatch/;
+      await expect(db.$transaction((tx) => copyOf(tx, open, `${PREFIX}sql-intent`, "pi_another", open.paymentTransactionId))).rejects.toThrow(refused);
+      await expect(db.$transaction((tx) => copyOf(tx, open, `${PREFIX}sql-receipt`, g.pi!, `${g.settlement}-another`))).rejects.toThrow(refused);
+      expect(await db.memberMoneyRefundReservation.count({ where: { attemptKey: { startsWith: `${PREFIX}sql-` } } })).toBe(0);
+    });
+
+    it("MUTATION: an answer whose refund, on no refund row, went back to another payment than the reservation's", async () => {
+      const g = groupHistory(PREFIX, "sqlanswer", "STRIPE", 1);
+      await createGroupHistory(db, names, g);
+      await chargeOrganiser(g);
+      const { recordSupersededGroupRefund, reserveSupersededGroupRefund, supersededGroupRefundKey } = await import("@/lib/superseded-group-refund-journal");
+      const key = supersededGroupRefundKey(g.pi!);
+      await reserveSupersededGroupRefund(intentOf(g), key, []);
+      await recordSupersededGroupRefund(intentOf(g), supersededRefund(g, "re_m6b_sqlanswer"), key);
+      const answered = await db.memberMoneyRefundReservation.findFirstOrThrow({ where: { stripePaymentIntentId: g.pi! }, include: { release: true } });
+      expect(answered.release).toMatchObject({ reason: "ANSWERED", stripeRefundId: "re_m6b_sqlanswer" });
+      const id = `${PREFIX}sql-answer`;
+      await expect(db.$transaction(async (tx) => {
+        await copyOf(tx, answered, id, "pi_another", answered.paymentTransactionId);
+        await tx.$executeRaw`INSERT INTO "MemberMoneyRefundReservationRelease" (id, "reservationId", reason, "stripeRefundId", "applicationId")
+          VALUES (${id}, ${id}, 'ANSWERED'::"MemberMoneyRefundReservationReleaseReason", ${answered.release!.stripeRefundId}, ${answered.release!.applicationId})`;
+      })).rejects.toThrow(/reservation_answer_mismatch/);
+      expect(await db.memberMoneyRefundReservation.count({ where: { attemptKey: id } })).toBe(0);
+    });
+  });
+
   describe("a payment that settled nothing", () => {
     it("is recorded, owed back and reserved before Stripe is asked; two deliveries at once, and a third, post each once", async () => {
       const g = groupHistory(PREFIX, "nothing", "STRIPE", 2);

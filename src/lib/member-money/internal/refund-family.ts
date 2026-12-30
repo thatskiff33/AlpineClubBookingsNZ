@@ -268,7 +268,7 @@ export function reservationGenerationsWhere(stripeKey: string) {
   return { OR: [{ attemptKey: stripeKey }, { attemptKey: exactPrefix(`${stripeKey}${GENERATION_MARK}`) }] };
 }
 
-/** ALP-1054 review (`INV-SSOT`): an open reservation, one no release answers yet. Every reader of open ones asks it. */
+/** ALP-1054 review (`INV-SSOT`): an open reservation, one no release answers yet. Every query for only the open ones asks it. */
 export const OPEN_RESERVATION_WHERE = { release: { is: null } } as const satisfies Prisma.MemberMoneyRefundReservationWhereInput;
 
 /** A refusal for a broken cap; any other plan error is a fault, rethrown as it is. */

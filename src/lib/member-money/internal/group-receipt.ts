@@ -4,6 +4,7 @@ import type { GroupSettlementForPosting } from "../../booking-ledger-group-settl
 import type { BookingLedgerPosting } from "../../booking-ledger-write";
 import { startOfClubDay, type CalendarDate } from "../../club-time";
 import { assertGlobalLockHeld } from "../../global-lock-held";
+import { CAPTURE_EVIDENCE_KEYS } from "./application-read";
 import { bookingOwnerDebtor, eventPosted } from "./booking-journal-read";
 import { collectReceiptCredit, receiptFactContext } from "./booking-receipts";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
@@ -36,7 +37,7 @@ export async function postGroupSettlementReceipt(tx: Prisma.TransactionClient, c
   const charges = await tx.memberMoneyEvent.count({ where: { eventKey: { in: lines.map((line) => memberMoneyEventKeys.bookingCharge(line.bookingId)) } } });
   if (charges !== lines.length) return;
   const evidence = { settlementId: settlement.id, organiserBookingId: fact.groupBooking.organiserBookingId,
-    stripePaymentIntentId: fact.stripePaymentIntentId, xeroInvoiceId: fact.xeroInvoiceId };
+    [CAPTURE_EVIDENCE_KEYS.receipt]: fact.stripePaymentIntentId, xeroInvoiceId: fact.xeroInvoiceId };
   // The live settle writes paidAt after this door; Xero's civil payment date travels with the call.
   const at = typeof receiptDate === "string" ? new Date(startOfClubDay(receiptDate, context.zone)) : receiptDate ?? fact.paidAt;
   const clock = at ? receiptFactContext(context, at) : context;

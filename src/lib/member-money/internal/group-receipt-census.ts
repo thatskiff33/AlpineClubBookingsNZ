@@ -5,7 +5,7 @@ import { LEDGER_ROWS_OLDEST_FIRST } from "../../payment-ledger-order";
 import { ORGANISER_CHILD_REFUND_KEY_WHERE } from "../../payment-recovery-keys";
 import { ORGANISER_EXTRA_RECEIPT_REASON } from "../../organiser-extra-state";
 import { CAPTURED_TRANSACTION_STATUS_LIST, isCapturedTransactionStatus, isRecordedRefundStatus } from "../../payment-transaction-status";
-import { evidenceIntent, readMemberMoneyApplicationState } from "./application-read";
+import { CAPTURE_EVIDENCE_KEYS, evidenceIntent, readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyApplicationTotals } from "./application-state";
 import { eventPosted, readBookingLiveChargeCents } from "./booking-journal-read";
 import { extraReceiptIdentity, extraSettlementLine } from "./extra-receipt-identity";
@@ -111,7 +111,7 @@ async function checkRefunds(tx: Db, settlement: { id: string; amountCents: numbe
     select: { side: true, amountCents: true, evidence: true } });
   const cents = (side: "DEBIT" | "CREDIT", key: Parameters<typeof evidenceIntent>[1]) => superseded.filter((line) => line.side === side
     && evidenceIntent(line.evidence, key) === settlement.stripePaymentIntentId).reduce((sum, line) => sum + line.amountCents, 0);
-  const [taken, returned] = [cents("DEBIT", "stripePaymentIntentId"), cents("CREDIT", "paymentIntentId")];
+  const [taken, returned] = [cents("DEBIT", CAPTURE_EVIDENCE_KEYS.receipt), cents("CREDIT", CAPTURE_EVIDENCE_KEYS.refund)];
   if (returned > 0) add("GROUP_CAPTURE_SETTLED_AND_REFUNDED", null, settlement.stripePaymentIntentId, returned);
   if (taken > returned) add("GROUP_CAPTURE_COUNTED_TWICE", null, settlement.stripePaymentIntentId, taken - returned);
   const owed = await tx.paymentRecoveryOperation.findMany({ where: { paymentIntentId: settlement.stripePaymentIntentId, ...ORGANISER_CHILD_REFUND_KEY_WHERE },

@@ -14,7 +14,7 @@ import { isPrismaKnownUniqueConstraintError } from "../../prisma-known-errors";
 import { capProblem } from "./cap-problems";
 import { checkMemberCreditBatch } from "./credit-caps";
 import { applicationRoleOf, sameApplicationDebtor, memberMoneyConservationProblems, memberMoneyApplicationTotals, refundFamilyKey, type ApplicationState } from "./application-state";
-import { evidenceIntent, lockMemberMoneyPayment, readMemberMoneyApplicationState, sourceCapture } from "./application-read";
+import { CAPTURE_EVIDENCE_KEYS, evidenceIntent, lockMemberMoneyPayment, readMemberMoneyApplicationState, sourceCapture } from "./application-read";
 import { readBookingLiveChargeCents } from "./booking-journal-read";
 import { dateOnlyInstantOf } from "../../club-time";
 import { assertGlobalLockHeld } from "../../global-lock-held";
@@ -453,7 +453,7 @@ async function captureIsOnBooking(db: Db, plan: MemberMoneyReservationPlan): Pro
   if (transaction) return transaction.stripePaymentIntentId === plan.stripePaymentIntentId && transaction.payment.bookingId === plan.bookingId;
   const receipts = await db.memberMoneyLine.findMany({ where: { bookingId: plan.bookingId, account: "MEMBER_RECEIVABLE", side: "CREDIT",
     source: { sourceKind: "PROVIDER_FACT", sourceId: plan.paymentTransactionId } }, select: { evidence: true } });
-  return receipts.some((line) => evidenceIntent(line.evidence, "stripePaymentIntentId") === plan.stripePaymentIntentId);
+  return receipts.some((line) => evidenceIntent(line.evidence, CAPTURE_EVIDENCE_KEYS.receipt) === plan.stripePaymentIntentId);
 }
 
 /**

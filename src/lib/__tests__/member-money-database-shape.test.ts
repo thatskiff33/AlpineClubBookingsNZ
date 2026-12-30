@@ -9,6 +9,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { CAPTURE_EVIDENCE_KEYS } from "@/lib/member-money/internal/application-read";
 import { MEMBER_MONEY_DATABASE_SHAPE } from "@/lib/member-money/internal/database-shape";
 import { MEMBER_MONEY_RELATIONS } from "@/lib/member-money-tables";
 
@@ -41,6 +42,12 @@ describe("member money database shape (#4513)", () => {
         }),
     );
     expect(MEMBER_MONEY_DATABASE_SHAPE.functions).toEqual(functions);
+  });
+
+  it("reads a line's capture from the same two evidence keys the app writes and reads it by (#4518)", () => {
+    const latest = readFileSync("prisma/migrations/20270115090000_member_money_group_refund_captures/migration.sql", "utf8");
+    const read = [...new Set([...latest.matchAll(/evidence->>'(\w+)'/g)].map(([, key]) => key))].sort();
+    expect(read).toEqual(Object.values(CAPTURE_EVIDENCE_KEYS).sort());
   });
 
   it("pins every constraint the migration adds, on the relation it adds it to", () => {

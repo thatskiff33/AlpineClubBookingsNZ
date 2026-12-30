@@ -4,7 +4,7 @@ import { assertGlobalLockHeld } from "../../global-lock-held";
 import logger from "../../logger";
 import { isStripeKeyOfSenderPrefix } from "../../payment-recovery-keys";
 import { isRecordedRefundStatus } from "../../payment-transaction-status";
-import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
+import { CAPTURE_EVIDENCE_KEYS, lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyApplicationTotals } from "./application-state";
 import { eventPosted } from "./booking-journal-read";
 import { moveMergedDebtorResidue, receiptFactContext } from "./booking-receipts";
@@ -12,7 +12,7 @@ import { isBookingJournalInactive, type BookingJournalContext } from "./journal-
 import { memberMoneyEventKeys } from "./keys";
 import type { MemberMoneyPostingContext } from "./plan";
 import { postMemberMoneyEvent, releaseMemberMoneyRefundReservation, reverseMemberMoneyJournal } from "./post";
-import { answeringReservation, journalOf, postRefundCash, reverseFailedRefund, type RefundRow } from "./refund-cash";
+import { answeringReservation, journalOf, postRefundCash, REFUSED_RELEASE_VERSION_PREFIX, refusedReleaseVersion, reverseFailedRefund, type RefundRow } from "./refund-cash";
 import { refundFamily, refundObligationChain, stripeKeyOfReservation } from "./refund-family";
 import { lockedRefundBooking, reverseRefundObligation } from "./refund-obligations";
 import { claimCardRefundSlice, type CardRefundSliceReservation } from "./refund-reservations";
@@ -56,7 +56,7 @@ export async function postSupersededGroupCapture(tx: Db, context: BookingJournal
   if (await eventPosted(tx, eventKey)) return;
   const booking = { bookingId, lodgeId };
   // Both legs name the intent: the capture cap reads it off whichever line a refund is funded from.
-  const evidence = { stripePaymentIntentId: capture.paymentIntentId, groupBookingId: capture.groupBookingId, settledNothing: true };
+  const evidence = { [CAPTURE_EVIDENCE_KEYS.receipt]: capture.paymentIntentId, groupBookingId: capture.groupBookingId, settledNothing: true };
   const leg = { type: "amount" as const, amountCents: capture.amountCents, booking, evidence };
   await postMemberMoneyEvent(tx, capture.capturedAt ? receiptFactContext(context, capture.capturedAt) : context, {
     kind: "RECEIPT", eventKey, origin: CAPTURE_KIND_RECEIPTS.CARD_CAPTURE.origin,
@@ -77,9 +77,6 @@ export async function unansweredSupersededGroupRefund(db: Pick<Db, "memberMoneyR
   const last = asked.find((row) => !row.release) ?? asked[0];
   return last ? { stripeKey: stripeKeyOfReservation(last.attemptKey), open: !last.release } : null;
 }
-
-/** How the release of a refund Stripe refused outright names itself, on the refund as its source. */
-const REFUSED_RELEASE_VERSION_PREFIX = "refused:";
 
 /** Whether the journal already recorded this refund as refused outright: it released the reservation, so there is no R12 to take back. */
 export async function supersededGroupRefundRecordedRefused(db: Pick<Db, "memberMoneySourceLink">, stripeRefundId: string): Promise<boolean> {
@@ -117,7 +114,7 @@ export async function postSupersededGroupRefund(tx: Db, context: BookingJournalC
   const reservation = await answeringReservation(tx, input.bookingId, row, input.attemptKey);
   if (!reservation) return;
   await releaseMemberMoneyRefundReservation(tx, at, { bookingId: input.bookingId, reservationId: reservation.id, reason: "REFUSED",
-    source: { kind: "REFUND", id: row.stripeRefundId, version: `${REFUSED_RELEASE_VERSION_PREFIX}${reservation.attemptKey}` } });
+    source: { kind: "REFUND", id: row.stripeRefundId, version: refusedReleaseVersion(reservation.attemptKey) } });
 }
 
 /** The booking a superseded payment's own R06 holds its money on; null when the journal never recorded one. */

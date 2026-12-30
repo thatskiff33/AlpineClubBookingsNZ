@@ -4,7 +4,7 @@ import logger from "../../logger";
 import { CARD_REFUND_OPERATION_WHERE } from "../../open-card-refund-owed";
 import { ORGANISER_CHILD_REFUND_ROW_WHERE } from "../../organiser-child-refund-row";
 import { isRecordedRefundStatus } from "../../payment-transaction-status";
-import { evidenceString, lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
+import { CAPTURE_EVIDENCE_KEYS, evidenceString, lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { refundFamilyKey } from "./application-state";
 import { eventPosted } from "./booking-journal-read";
 import { lineDebtor, receiptFactContext } from "./booking-receipts";
@@ -60,6 +60,10 @@ export type RefundRow = { stripeRefundId: string; stripePaymentIntentId: string 
 export function journalCardRefundRowsWhere(paymentId: string) {
   return { paymentId, OR: [{ paymentTransactionId: { not: null } }, ORGANISER_CHILD_REFUND_ROW_WHERE] } satisfies Prisma.PaymentRefundWhereInput;
 }
+
+/** How the release of a refund Stripe refused outright names itself, on the refund as its source (`INV-SSOT`): written by it, read by its prefix. */
+export const REFUSED_RELEASE_VERSION_PREFIX = "refused:";
+export const refusedReleaseVersion = (attemptKey: string) => `${REFUSED_RELEASE_VERSION_PREFIX}${attemptKey}`;
 
 type PostedJournal = NonNullable<Awaited<ReturnType<typeof journalOf>>>;
 
@@ -160,7 +164,7 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
     const reservation = firstSeen ? await answeringReservation(tx, booking.bookingId, row, input.attemptKeys.get(row.stripeRefundId)) : null;
     if (reservation) {
       await releaseMemberMoneyRefundReservation(tx, failed, { bookingId: booking.bookingId, reservationId: reservation.id, reason: "REFUSED",
-        source: { kind: "REFUND", id: row.stripeRefundId, version: `refused:${reservation.attemptKey}` } });
+        source: { kind: "REFUND", id: row.stripeRefundId, version: refusedReleaseVersion(reservation.attemptKey) } });
       posted++;
     }
   }
@@ -192,7 +196,7 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
 export async function postRefundCash(tx: Db, context: MemberMoneyPostingContext, booking: RefundBooking, row: RefundRow, attemptKey: string | undefined): Promise<number> {
   const eventKey = memberMoneyEventKeys.refund(row.stripeRefundId);
   const source: MemberMoneySource = { kind: "REFUND", id: row.stripeRefundId, version: eventKey };
-  const evidence = { stripeRefundId: row.stripeRefundId, paymentIntentId: row.stripePaymentIntentId, attemptKey: attemptKey ?? null };
+  const evidence = { stripeRefundId: row.stripeRefundId, [CAPTURE_EVIDENCE_KEYS.refund]: row.stripePaymentIntentId, attemptKey: attemptKey ?? null };
   const clearing = { type: "amount" as const, account: "STRIPE_CLEARING" as const, side: "CREDIT" as const, amountCents: row.amountCents, booking, evidence };
   const reservation = await answeringReservation(tx, booking.bookingId, row, attemptKey);
   const owner = await refundDebtor(tx, booking.bookingId, "plain");

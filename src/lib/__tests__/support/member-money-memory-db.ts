@@ -7,6 +7,7 @@
  * deferred checks, locks and the real projection. This double models only the unique keys a writer here relies on.
  */
 import type { Prisma } from "@prisma/client";
+import { CAPTURE_EVIDENCE_KEYS } from "@/lib/member-money/internal/application-read";
 import { MemberMoneyApplicationState, type ApplicationState } from "@/lib/member-money/internal/application-state";
 import { matchesWhere, type WhereInput } from "./prisma-where";
 
@@ -234,7 +235,7 @@ export class MemberMoneyMemoryDb {
       const refund = link.sourceKind === "REFUND" ? this.tables.paymentRefund!.find((r) => r.stripeRefundId === link.sourceId) : undefined;
       // #4518 (M6b): a receipt or refund no row holds keeps its capture as its own line's evidence.
       const evidence = l.evidence as Record<string, string | null> | null;
-      const rowless = link.sourceKind === "PROVIDER_FACT" ? evidence?.stripePaymentIntentId : link.sourceKind === "REFUND" && !refund ? evidence?.paymentIntentId : null;
+      const rowless = link.sourceKind === "PROVIDER_FACT" ? evidence?.[CAPTURE_EVIDENCE_KEYS.receipt] : link.sourceKind === "REFUND" && !refund ? evidence?.[CAPTURE_EVIDENCE_KEYS.refund] : null;
       return { id: l.id, sourceKind: link.sourceKind, account: l.account, side: l.side, amountCents: l.amountCents, debtorKind: l.debtorKind,
         memberId: l.memberId, organisationId: l.organisationId, currency: journals.get(l.journalId as string)!.currency, bookingId: l.bookingId,
         obligationId: l.obligationId, capture: (transaction ?? refund)?.stripePaymentIntentId ?? rowless ?? null, reversed: lines.some((r) => r.originalLineId === l.id) };

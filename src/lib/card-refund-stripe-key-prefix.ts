@@ -16,6 +16,10 @@ export function bookingCancelRefundStripeKeyPrefix(bookingId: string): string {
  * recovery runner sends by and a "Paid another way" close reads to name the reservations it closes: a superseded
  * intent's row under its own key; an appeal's (#1507) and a cancellation's (#1494) under their inline prefix,
  * rebuilt from the row; every other under the prefix it stored (#1152), or, before that column, its operation's.
+ *
+ * Not an organiser child's row (#3653): its executor sends the one refund under the row's own key, which is also
+ * what its journal reservation is named by (M6b, `reserveGroupCardRefundAttempt`). Such a row has no plan and so no
+ * slices, and no reader of this rule reaches one.
  */
 export function cardRefundOperationStripeKeyPrefix(operation: {
   id: string; type: string; idempotencyKey: string; bookingId: string; stripeKeyPrefix: string | null;
