@@ -746,6 +746,10 @@ async function clean(): Promise<void> {
     const restore = await prisma.memberCredit.findFirstOrThrow({ where: { memberId: MEMBER_ID, amountCents: 700, type: "ADMIN_ADJUSTMENT" }, select: { id: true } });
     const reversals = await prisma.memberMoneyEvent.findMany({ where: { sourceKind: "CREDIT", sourceIdentity: restore.id }, select: { kind: true } });
     expect(reversals).toEqual([{ kind: "REVERSAL" }]);
+    // The conservation report holds a row carried by its reversal to that reversal's cents.
+    await prisma.memberCredit.update({ where: { id: restore.id }, data: { amountCents: 710 } });
+    expect(await creditBalanceDifferences()).toContainEqual({ class: "ROW_CENTS_DIFFER", memberId: MEMBER_ID, creditId: restore.id, rowCents: 710, journalCents: 700 });
+    await prisma.memberCredit.update({ where: { id: restore.id }, data: { amountCents: 700 } });
   });
 
   it.each([true, false])("posts the converge's write-down only after its release (application journaled: %s)", async (journaled) => {
