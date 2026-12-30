@@ -98,12 +98,13 @@ async function checkShare(tx: Db, settlementId: string, share: Share, receipt: R
 }
 
 /** What went back out of the group's one payment, against that payment and the debts its doors recorded. */
-async function checkRefunds(tx: Db, settlement: { id: string; amountCents: number; stripePaymentIntentId: string | null; groupBooking: { organiserBookingId: string } }, receipt: Receipt | null,
+async function checkRefunds(tx: Db, settlement: { id: string; amountCents: number; paidAt: Date | null; stripePaymentIntentId: string | null; groupBooking: { organiserBookingId: string } }, receipt: Receipt | null,
   refunded: number, add: AddFinding): Promise<void> {
   if (refunded > settlement.amountCents) add("GROUP_REFUND_EXCEEDS_RECEIPT", null, settlement.id, refunded - settlement.amountCents);
-  if (!receipt || receipt.reversedBy) {
+  const liveReceipt = receipt && !receipt.reversedBy;
+  if (!liveReceipt) {
     if (refunded > 0) add("GROUP_REFUND_BEFORE_RECEIPT", null, settlement.id, refunded);
-    return;
+    if (!settlement.paidAt) return;
   }
   if (!settlement.stripePaymentIntentId) return;
   // What the ORGANISER's booking still holds of the payment as settling nothing: its refund's cash, or only the receipt it stood on.
@@ -113,6 +114,7 @@ async function checkRefunds(tx: Db, settlement: { id: string; amountCents: numbe
     && evidenceIntent(line.evidence, key) === settlement.stripePaymentIntentId).reduce((sum, line) => sum + line.amountCents, 0);
   const [taken, returned] = [cents("DEBIT", CAPTURE_EVIDENCE_KEYS.receipt), cents("CREDIT", CAPTURE_EVIDENCE_KEYS.refund)];
   if (returned > 0) add("GROUP_CAPTURE_SETTLED_AND_REFUNDED", null, settlement.stripePaymentIntentId, returned);
+  if (!liveReceipt) return;
   if (taken > returned) add("GROUP_CAPTURE_COUNTED_TWICE", null, settlement.stripePaymentIntentId, taken - returned);
   const owed = await tx.paymentRecoveryOperation.findMany({ where: { paymentIntentId: settlement.stripePaymentIntentId, ...ORGANISER_CHILD_REFUND_KEY_WHERE },
     select: { type: true, idempotencyKey: true, bookingId: true, paymentIntentId: true, amountCents: true }, orderBy: { idempotencyKey: "asc" } });

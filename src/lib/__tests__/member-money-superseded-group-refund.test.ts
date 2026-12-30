@@ -441,6 +441,21 @@ describe("M6b: the payment settles its group after a delivery recorded it as owe
     expect(await g.named()).toEqual([]);
   });
 
+  it("reports a settled and refunded payment even when the group's receipt was skipped", async () => {
+    const g = await unsettledGroup({ joinerWithoutCharge: true });
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    await recordSupersededGroupRefund(INTENT, refund("re_1"), KEY);
+    const settlement = g.db.rows("groupBookingSettlement")[0]!;
+    const paidAt = settlement.paidAt;
+    settlement.paidAt = null;
+    settlement.status = "REFUNDED";
+    expect(await g.findings()).not.toContainEqual(["GROUP_CAPTURE_SETTLED_AND_REFUNDED", null, "pi_group", 10_000]);
+    settlement.paidAt = paidAt;
+    await g.settleAfterAll();
+    expect(g.event(keys.groupReceipt("settlement"))).toBeNull();
+    expect(await g.findings()).toContainEqual(["GROUP_CAPTURE_SETTLED_AND_REFUNDED", null, "pi_group", 10_000]);
+  });
+
   it("MUTATION: takes the debt off even when the group can have no receipt", async () => {
     const g = await unsettledGroup({ joinerWithoutCharge: true });
     await reserveSupersededGroupRefund(INTENT, KEY, []);
