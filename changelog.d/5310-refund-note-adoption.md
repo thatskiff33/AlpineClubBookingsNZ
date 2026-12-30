@@ -1,1 +1,0 @@
-- **A payment no longer points back to a voided Xero refund note (#5310).** If Xero voids the note while a sync or refund retry is recording it, the payment stays unlinked instead of waiting for the nightly cleanup. No refund amounts or balances change.
