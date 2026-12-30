@@ -6,17 +6,17 @@
  * how that note's anchor counts it (by the row, or by its allocations);
  * a row on any other payment counts nothing (D1). So a row turning on or off
  * moves a note onto no other payment. It can still change two figures: the
- * anchor's own, and through it (D2) what the anchor's clamp or card cap leaves
- * out for the payments whose invoices carry the note. And for a note whose
+ * anchor's own, and through it (D2) what a bank-transfer anchor's clamp leaves
+ * out for the payments whose invoices carry the note (a card anchor's overflow
+ * reads its actual card returns, which no row changes). And for a note whose
  * edit anchors name no single booking with a payment (no writer makes one; the
  * census of 2 Dec 2026), a row still outranks an allocation.
  *
  * So the writers that turn such a row on or off and do not recount the anchor
  * themselves call this after their commit: the resolve withdrawal, the
  * nightly canonical-link cleanup, and the Stripe refund-note link repair (for
- * each edit note of the repaired payment's booking: a refund note it switches
- * back on beside an edit note can take the card's cap past what it keeps, and
- * the note's leftover then spills). It recounts the payments the note reaches
+ * each edit note of the repaired payment's booking: a card refund recorded
+ * since the last recount may have left the note's cents to its recipients). It recounts the payments the note reaches
  * - its anchor, each payment with a row for it, and the payment each invoice
  * it is allocated to names; the anchor's recount then reaches the payments its
  * other edit notes spill into (`repairRefundedPaymentBusinessState`, pinned in

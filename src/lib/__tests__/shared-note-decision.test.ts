@@ -9,7 +9,7 @@ type Row = Record<string, unknown>;
 
 /** The store's tables, and a where-clause matcher for the shapes these modules use (scalars, in, not, AND/OR/NOT, a JSON path). */
 const db = vi.hoisted(() => {
-  const state = { links: [] as Array<Record<string, unknown>>, payments: [] as Array<Record<string, unknown>>, edits: [] as Array<Record<string, unknown>> };
+  const state = { links: [] as Array<Record<string, unknown>>, payments: [] as Array<Record<string, unknown>>, edits: [] as Array<Record<string, unknown>>, refunds: [] as Array<{ paymentId: string; amountCents: number }> };
   const matches = (row: Record<string, unknown>, where: Record<string, unknown> | undefined): boolean => {
     for (const [key, cond] of Object.entries(where ?? {})) {
       if (key === "AND") { if (!(cond as Array<Record<string, unknown>>).every((part) => matches(row, part))) return false; continue; }
@@ -36,7 +36,11 @@ const db = vi.hoisted(() => {
       return { count: hit.length };
     },
   });
-  const prisma = { xeroObjectLink: table(() => state.links), payment: table(() => state.payments), bookingModification: table(() => state.edits) };
+  const prisma = { xeroObjectLink: table(() => state.links), payment: table(() => state.payments), bookingModification: table(() => state.edits),
+    paymentRefund: {
+      aggregate: async ({ where }: { where: { paymentId: string } }) => ({ _sum: { amountCents: state.refunds.filter((row) => row.paymentId === where.paymentId).reduce((sum, row) => sum + row.amountCents, 0) } }),
+    },
+  };
   // #5561: a bank transfer's lowered total is written under its Payment row; the store is the transaction's client too.
   const tx = { ...prisma, $executeRaw: async () => 1 };
   return Object.assign(state, { prisma: { ...prisma, $transaction: async (run: (client: typeof tx) => Promise<unknown>) => run(tx) } });
@@ -69,9 +73,9 @@ vi.mock("@/lib/xero-inbound/xero-refunded-columns", () => ({
   sendLastDecisionFloorAlerts: async () => undefined,
 }));
 
-import { decideLinkedRefundedTotalCents, decideLinkedRefundedTotalsOfSync } from "@/lib/xero-inbound/linked-refunded-total";
+import { decideLinkedRefundedTotalCents, decideLinkedRefundedTotalsOfSync, readAnchorSharedNotes } from "@/lib/xero-inbound/linked-refunded-total";
 import { repairRefundedPaymentBusinessState } from "@/lib/xero-inbound/credit-note-repairs";
-import { readPaymentsReachedByNotes, spilledNoteCents, spillShareCents } from "@/lib/xero-inbound/shared-note-owner";
+import { cardAnchorOverflowCents, readPaymentsReachedByNotes, spilledNoteCents, spillShareCents } from "@/lib/xero-inbound/shared-note-owner";
 import { findSharedNoteOwnerChanges, runSharedNoteOwnerReportCli } from "@/lib/xero-shared-note-owner-report";
 
 const PAID = 40_000;
@@ -100,7 +104,7 @@ const centsOf = async () => {
 };
 
 beforeEach(() => {
-  db.links = []; db.payments = []; db.edits = []; nextLink = 0;
+  db.links = []; db.payments = []; db.edits = []; db.refunds = []; nextLink = 0;
 });
 
 describe("the shared-note decision (#5466)", () => {
@@ -292,11 +296,82 @@ describe("the payments a note reaches (#5466)", () => {
 });
 
 describe("the spill arithmetic (#5466 D2)", () => {
-  it("gives what the anchor left out to its notes in note order, each up to its own cents, then to invoices in invoice order", () => {
-    expect(spilledNoteCents([{ creditNoteId: "cn-2", cents: 5_000 }, { creditNoteId: "cn-1", cents: 3_000 }], 45_000, 40_000)).toEqual(new Map([["cn-1", 3_000], ["cn-2", 2_000]]));
-    expect(spilledNoteCents([{ creditNoteId: "cn-1", cents: 5_000 }], 40_000, 40_000)).toEqual(new Map());
+  it("gives the overflow to the notes in note order, each up to its own cents, then to invoices in invoice order", () => {
+    const notes = [{ creditNoteId: "cn-2", cents: 5_000 }, { creditNoteId: "cn-1", cents: 3_000 }];
+    expect(spilledNoteCents(notes, 5_000)).toEqual(new Map([["cn-1", 3_000], ["cn-2", 2_000]]));
+    expect(spilledNoteCents(notes, 9_000)).toEqual(new Map([["cn-1", 3_000], ["cn-2", 5_000]]));
+    for (const none of [0, -1]) expect(spilledNoteCents(notes, none)).toEqual(new Map());
     const elsewhere = [{ invoiceId: "inv-c", cents: 2_000 }, { invoiceId: "inv-b", cents: 3_000 }];
     expect([spillShareCents(4_000, elsewhere, "inv-b"), spillShareCents(4_000, elsewhere, "inv-c"), spillShareCents(4_000, elsewhere, "inv-z")]).toEqual([3_000, 1_000, 0]);
+  });
+
+  it("MUTATION: a card anchor overflows only what its card returns and its shared notes come to above what it paid, to the cent", () => {
+    const overflow = (returnedCents: number, sharedCents = 5_000) => cardAnchorOverflowCents({ sharedCents, returnedCents, amountCents: PAID });
+    expect([0, 34_999, 35_000, 35_001, 37_000, 39_999, 40_000].map((returned) => overflow(returned))).toEqual([0, 0, 0, 1, 2_000, 4_999, 5_000]);
+    // A stored total above the payment's amount never overflows more than the notes, and no note overflows nothing.
+    expect([overflow(45_000), overflow(40_000, 0)]).toEqual([5_000, 0]);
+  });
+});
+
+describe("a card booking's note on another booking's invoice (owner decision, 30 Dec 2026)", () => {
+  const returned = (paymentId: string, amountCents: number) => db.refunds.push({ paymentId, amountCents });
+
+  it("MUTATION: nothing returned on card A leaves the note A's; $370 returned leaves B $20 of it; $400 all $50", async () => {
+    db.payments.push(pay("a", "STRIPE"), pay("b"));
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 0 });
+    returned("pay-a", 37_000);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 2_000 });
+    returned("pay-a", 3_000);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 5_000 });
+  });
+
+  it("only the part allocated to another booking is shared, whether A counts the note by its own row or its allocations", async () => {
+    db.payments.push(pay("a", "STRIPE"), pay("b"), pay("c"));
+    editNote("a");
+    allocate("a", "inv-a", 1_000);
+    allocate("a", "inv-c", 1_500);
+    allocate("a", "inv-b", 2_500);
+    returned("pay-a", 38_000);
+    // $380 returned and $40 shared are $20 above $400: B, first in invoice order, takes it.
+    expect(await centsOf()).toEqual({ a: 5_000, b: 2_000, c: 0 });
+    // MUTATION: count A's own row and its allocations together and the shared cents double.
+    refundRow("pay-a", NOTE, 5_000);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 2_000, c: 0 });
+    returned("pay-a", 1_000);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 2_500, c: 500 });
+  });
+
+  it("two notes to two bookings: the overflow goes to them in note order", async () => {
+    db.payments.push(pay("a", "STRIPE"), pay("b"), pay("c"));
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    editNote("a", "cn-a-first");
+    link({ localModel: "BookingModification", localId: "edit-a-cn-a-first", xeroObjectType: "ALLOCATION", xeroObjectId: "alloc-first", role: "MODIFICATION_CREDIT_NOTE_ALLOCATION", metadata: { creditNoteId: "cn-a-first", invoiceId: "inv-c", amountCents: 3_000 } });
+    returned("pay-a", 36_000);
+    expect(await centsOf()).toEqual({ a: 8_000, b: 1_000, c: 3_000 });
+  });
+
+  it("a note on an older invoice of B's is no shared cents: it spills nowhere even with all of A returned", async () => {
+    db.payments.push(pay("a", "STRIPE"), pay("b"));
+    olderInvoiceOf("pay-b", "inv-b-old");
+    editNote("a");
+    allocate("a", "inv-b-old", 5_000);
+    returned("pay-a", PAID);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 0 });
+  });
+
+  it("the anchor's shared notes, as the report reads them; none for a payment that anchors none or is not there", async () => {
+    db.payments.push(pay("a", "STRIPE"), pay("b"));
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    returned("pay-a", 37_000);
+    const { prisma } = await import("@/lib/prisma");
+    expect(await readAnchorSharedNotes(prisma as never, "pay-a")).toMatchObject({
+      cardReturnedCents: 37_000, overflowCents: 2_000, notes: [{ creditNoteId: NOTE, cents: 5_000, elsewhere: [{ invoiceId: "inv-b", paymentId: "pay-b", cents: 5_000 }] }],
+    });
+    for (const none of ["pay-b", "pay-missing"]) expect(await readAnchorSharedNotes(prisma as never, none)).toEqual({ notes: [], cardReturnedCents: null, overflowCents: 0 });
   });
 });
 
@@ -315,11 +390,12 @@ describe("the read-only shared-note report (#5466)", () => {
     expect(report.changes).toEqual([
       {
         paymentId: "pay-a", bookingId: "booking-a", source: "INTERNET_BANKING",
-        storedRefundedCents: 0, oldRuleRefundedCents: 5_000, newRuleRefundedCents: 0,
-        storedStatus: "SUCCEEDED", oldRuleStatus: "PARTIALLY_REFUNDED", newRuleStatus: "SUCCEEDED",
-        creditNoteIds: [NOTE],
+        storedRefundedCents: 0, oldRuleRefundedCents: 5_000, previousCardRuleRefundedCents: 0, newRuleRefundedCents: 0,
+        storedStatus: "SUCCEEDED", oldRuleStatus: "PARTIALLY_REFUNDED", previousCardRuleStatus: "SUCCEEDED", newRuleStatus: "SUCCEEDED",
+        creditNoteIds: [NOTE], sharedNotes: [],
       },
     ]);
+    expect(report.possibleDoubleReturns).toEqual([]);
   });
 
   it("the command prints the list, or the JSON, and refuses an unknown argument", async () => {
@@ -331,11 +407,25 @@ describe("the read-only shared-note report (#5466)", () => {
     await expect(runSharedNoteOwnerReportCli([], io)).resolves.toBe(0);
     expect(out[0]).toBe("2 payment(s) reach a credit note another payment shares; the rule changes the refunded total or status of 1.");
     expect(out[1]).toBe(
-      "pay-a  booking booking-a  INTERNET_BANKING  refunded: old rule $50.00, new rule $0.00, stored $0.00  status: old PARTIALLY_REFUNDED, new SUCCEEDED, stored SUCCEEDED  notes cn-n",
+      "pay-a  booking booking-a  INTERNET_BANKING  refunded: old rule $50.00, card rule of 2 Dec $0.00, new rule $0.00, stored $0.00  status: old PARTIALLY_REFUNDED, card rule of 2 Dec SUCCEEDED, new SUCCEEDED, stored SUCCEEDED  notes cn-n",
     );
     expect(out.at(-1)).toMatch(/^Nothing was changed\./);
     out.length = 0;
     await expect(runSharedNoteOwnerReportCli(["--json"], io)).resolves.toBe(0);
     expect(JSON.parse(out[0]!).changes).toHaveLength(1);
+  });
+
+  it("the command names A and B of a card booking's note, and the note to check by hand once A's card has returned money", async () => {
+    db.links = []; db.edits = [];
+    db.payments[0]!.source = "STRIPE";
+    db.refunds.push({ paymentId: "pay-a", amountCents: 5_000 });
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    const out: string[] = [];
+    await expect(runSharedNoteOwnerReportCli([], { out: (text) => out.push(text), err: () => undefined })).resolves.toBe(0);
+    const use = "note cn-n: $50.00 of A pay-a (booking booking-a, STRIPE) pays B pay-b $50.00; returned on A's card: $50.00";
+    expect(out).toContain(`    ${use}`);
+    expect(out).toContain("1 shared note(s) to check by hand: the note still pays another booking and money has gone back on its own booking's card. An ordinary cancellation refund is listed too, so this proves nothing.");
+    expect(out).toContain(`  CHECK  ${use}`);
   });
 });

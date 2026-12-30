@@ -1,23 +1,32 @@
 /**
  * #5466: WHICH REFUNDED TOTALS THE SHARED-NOTE RULE CHANGES - a read-only
  * report for the owner, run after the release that carries the rule. A note
- * two payments reach now counts once (`shared-note-owner.ts`): an edit's note
- * on the payment of the booking it was raised for (D1), with what that
- * payment's clamp or card cap leaves out on the payment whose invoice the
- * note paid (D2); and one test decides whether a payment's rows count a note
- * (`countedNoteRowsCents`). A stored total moves to the new figure at the
- * payment's next recount.
+ * two payments reach counts once (`shared-note-owner.ts`): an edit's note is
+ * the money of the booking it was raised for, paid by card or bank alike (D1),
+ * and only what that booking has already given back counts on the payment whose
+ * invoice the note paid (D2, owner decision of 30 Dec 2026); and one test
+ * decides whether a payment's rows count a note (`countedNoteRowsCents`). A
+ * stored total moves to the new figure at the payment's next recount.
  *
- * For each candidate payment it decides the figure twice from the links as
- * they are now - under the rule before #5466 and under the rule now
+ * For each candidate payment it decides the figure three times from the links
+ * as they are now - under the rule before #5466, under the card rule of 2 Dec
+ * 2026 (a card payment's note moved to the other booking whenever its own
+ * total could not show it) and under the rule now
  * (`decideLinkedRefundedTotalCents` with `rule`, then
  * `decideXeroRefundedColumns`: the clamp, the card floor and cap, the
- * bank-transfer floor) - and lists those where the two differ, with both
- * figures and the stored one. So it lists every payment the rule changes
- * whether or not a recount since the deploy has already written the new
- * figure. Both figures start from the stored total where a floor reads it (a
- * card's raise-only floor), so a card total a recount already raised can read
- * the same under both.
+ * bank-transfer floor) - and lists those where an earlier rule differs from
+ * the rule now, with all three and the stored one. So it lists every payment
+ * the rule changes whether or not a recount since the deploy has already
+ * written the new figure. The figures start from the stored total where a
+ * floor reads it (a card's raise-only floor), so a card total a recount
+ * already raised can read the same under each.
+ *
+ * Apart from those, and whether or not any total differs, it lists each note
+ * to CHECK BY HAND: a card booking's note still paying another booking's
+ * invoice while Stripe has returned money on that card. If one of those
+ * returns was the note's own money, the member has had it twice. The report
+ * cannot tell: an ordinary cancellation refund looks the same, so an entry is
+ * a question for the treasurer, never a finding.
  *
  * Candidates: every payment with both a refund row and an account-credit row
  * for one note, and every payment an edit's note reaches - its anchor, each
@@ -35,9 +44,24 @@ import { prisma } from "@/lib/prisma";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
 import { paymentsOfInvoices } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
-import { decideLinkedRefundedTotalCents } from "@/lib/xero-inbound/linked-refunded-total";
+import { type AnchorSharedNotes, decideLinkedRefundedTotalCents, readAnchorSharedNotes, type SharedNoteRule } from "@/lib/xero-inbound/linked-refunded-total";
 import { readNoteAllocationLinks, readNoteOwners } from "@/lib/xero-inbound/shared-note-owner";
 import { decideXeroRefundedColumns } from "@/lib/xero-inbound/xero-refunded-columns";
+
+/** A booking edit's note that pays another booking's invoice now: A's money, spent on B. */
+export type SharedNoteUse = {
+  creditNoteId: string;
+  /** A: the payment of the booking the note was raised for. */
+  anchorPaymentId: string;
+  anchorBookingId: string;
+  anchorSource: string;
+  /** The cents of the note that pay other bookings' invoices now. */
+  sharedCents: number;
+  /** What Stripe has returned on A's card; null where A was paid by bank transfer. */
+  anchorCardReturnedCents: number | null;
+  /** B: each payment whose invoice the note pays, and how much of it. */
+  recipients: Array<{ paymentId: string; cents: number }>;
+};
 
 export type SharedNoteOwnerChange = {
   paymentId: string;
@@ -45,11 +69,23 @@ export type SharedNoteOwnerChange = {
   source: string;
   storedRefundedCents: number;
   oldRuleRefundedCents: number;
+  /** Under the card rule of 2 Dec 2026, which the owner replaced on 30 Dec 2026. */
+  previousCardRuleRefundedCents: number;
   newRuleRefundedCents: number;
   storedStatus: string;
   oldRuleStatus: string;
+  previousCardRuleStatus: string;
   newRuleStatus: string;
   creditNoteIds: string[];
+  /** The shared notes this payment is A or B of. */
+  sharedNotes: SharedNoteUse[];
+};
+
+export type SharedNoteOwnerReport = {
+  candidates: number;
+  changes: SharedNoteOwnerChange[];
+  /** Notes whose money may have gone back twice; for a person to check, never proven here. */
+  possibleDoubleReturns: SharedNoteUse[];
 };
 
 /** Notes read a chunk at a time, so one statement never names thousands. */
@@ -112,8 +148,24 @@ async function candidatePayments(): Promise<Map<string, Set<string>>> {
   return byPayment;
 }
 
-/** Each candidate payment whose refunded total or status the rule before #5466 and the rule now decide differently. */
-export async function findSharedNoteOwnerChanges(): Promise<{ candidates: number; changes: SharedNoteOwnerChange[] }> {
+/** The notes one payment anchors that pay other bookings' invoices, as the live rule reads them. */
+function sharedNoteUses(payment: { id: string; bookingId: string; source: string }, shared: AnchorSharedNotes): SharedNoteUse[] {
+  return shared.notes.map((note) => ({
+    creditNoteId: note.creditNoteId,
+    anchorPaymentId: payment.id,
+    anchorBookingId: payment.bookingId,
+    anchorSource: payment.source,
+    sharedCents: note.cents,
+    anchorCardReturnedCents: shared.cardReturnedCents,
+    recipients: note.elsewhere.map(({ paymentId, cents }) => ({ paymentId, cents })),
+  }));
+}
+
+/**
+ * Each candidate payment whose refunded total or status an earlier rule and the
+ * rule now decide differently, and the shared notes to check by hand.
+ */
+export async function findSharedNoteOwnerChanges(): Promise<SharedNoteOwnerReport> {
   const candidates = await candidatePayments();
   const payments = await prisma.payment.findMany({
     where: { id: { in: [...candidates.keys()] } },
@@ -131,29 +183,37 @@ export async function findSharedNoteOwnerChanges(): Promise<{ candidates: number
   });
   const changes: SharedNoteOwnerChange[] = [];
   // One payment at a time, as a recount decides each: its own reads, never another's.
+  const uses: SharedNoteUse[] = [];
+  for (const payment of payments) uses.push(...sharedNoteUses(payment, await readAnchorSharedNotes(prisma, payment.id)));
   for (const payment of payments) {
-    const decide = async (rule: "before-5466" | "shared-note-owner") => {
+    const decide = async (rule: SharedNoteRule) => {
       const linked = (await decideLinkedRefundedTotalCents(prisma, [payment], { rule })).get(payment.id);
       const decided = await decideXeroRefundedColumns(prisma, { payment, decidedCents: linked?.cents ?? 0, correctionCents: linked?.correctionCents ?? 0, creditNoteId: null });
       return { cents: decided.refundedAmountCents, status: decided.status ?? payment.status };
     };
     const before = await decide("before-5466");
     const now = await decide("shared-note-owner");
-    if (before.cents === now.cents && before.status === now.status) continue;
+    const previous = await decide("card-cap-spill");
+    if ([before, previous].every((earlier) => earlier.cents === now.cents && earlier.status === now.status)) continue;
     changes.push({
       paymentId: payment.id,
       bookingId: payment.bookingId,
       source: payment.source,
       storedRefundedCents: payment.refundedAmountCents,
       oldRuleRefundedCents: before.cents,
+      previousCardRuleRefundedCents: previous.cents,
       newRuleRefundedCents: now.cents,
       storedStatus: payment.status,
       oldRuleStatus: before.status,
+      previousCardRuleStatus: previous.status,
       newRuleStatus: now.status,
       creditNoteIds: [...(candidates.get(payment.id) ?? [])].sort(),
+      sharedNotes: uses.filter((use) => use.anchorPaymentId === payment.id || use.recipients.some(({ paymentId }) => paymentId === payment.id)),
     });
   }
-  return { candidates: payments.length, changes };
+  // Any card return at all: which refund returned which money is not something an amount can show.
+  const possibleDoubleReturns = uses.filter((use) => (use.anchorCardReturnedCents ?? 0) > 0);
+  return { candidates: payments.length, changes, possibleDoubleReturns };
 }
 
 /** `scripts/xero-shared-note-owner-report.ts [--json]`. Returns the exit code. */
@@ -172,12 +232,18 @@ export async function runSharedNoteOwnerReportCli(
     io.out(JSON.stringify(report, null, 2));
     return 0;
   }
+  const money = (cents: number) => formatCents(cents, format);
+  const describeUse = (use: SharedNoteUse) =>
+    `note ${use.creditNoteId}: ${money(use.sharedCents)} of A ${use.anchorPaymentId} (booking ${use.anchorBookingId}, ${use.anchorSource}) pays B ${use.recipients.map(({ paymentId, cents }) => `${paymentId} ${money(cents)}`).join(", ")}; returned on A's card: ${use.anchorCardReturnedCents === null ? "not a card payment" : money(use.anchorCardReturnedCents)}`;
   io.out(`${report.candidates} payment(s) reach a credit note another payment shares; the rule changes the refunded total or status of ${report.changes.length}.`);
   for (const change of report.changes) {
     io.out(
-      `${change.paymentId}  booking ${change.bookingId}  ${change.source}  refunded: old rule ${formatCents(change.oldRuleRefundedCents, format)}, new rule ${formatCents(change.newRuleRefundedCents, format)}, stored ${formatCents(change.storedRefundedCents, format)}  status: old ${change.oldRuleStatus}, new ${change.newRuleStatus}, stored ${change.storedStatus}  notes ${change.creditNoteIds.join(", ")}`,
+      `${change.paymentId}  booking ${change.bookingId}  ${change.source}  refunded: old rule ${money(change.oldRuleRefundedCents)}, card rule of 2 Dec ${money(change.previousCardRuleRefundedCents)}, new rule ${money(change.newRuleRefundedCents)}, stored ${money(change.storedRefundedCents)}  status: old ${change.oldRuleStatus}, card rule of 2 Dec ${change.previousCardRuleStatus}, new ${change.newRuleStatus}, stored ${change.storedStatus}  notes ${change.creditNoteIds.join(", ")}`,
     );
+    for (const use of change.sharedNotes) io.out(`    ${describeUse(use)}`);
   }
+  io.out(`${report.possibleDoubleReturns.length} shared note(s) to check by hand: the note still pays another booking and money has gone back on its own booking's card. An ordinary cancellation refund is listed too, so this proves nothing.`);
+  for (const use of report.possibleDoubleReturns) io.out(`  CHECK  ${describeUse(use)}`);
   io.out("Nothing was changed. A stored total still at the old figure moves to the new one at the payment's next credit-note recount.");
   return 0;
 }
