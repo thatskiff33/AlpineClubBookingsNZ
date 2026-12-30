@@ -14,6 +14,8 @@ import {
   transactionContendedResponse,
 } from "@/lib/transaction-contended-response";
 import { cancelBooking } from "@/lib/booking-cancel";
+import { readBookingHasEnded } from "@/lib/booking-ended";
+import { reviewAwaitsOfficer } from "@/lib/booking-request-queue-where";
 import { bedsNotGivenBackNote, requestBedsAtRelease } from "@/lib/booking-modify-hold";
 import { sendBookingReviewRejectedEmail } from "@/lib/email";
 import { answerWithReviewApprovedNotice } from "@/lib/booking-review-approved-answer";
@@ -56,19 +58,12 @@ async function loadPendingReviewUnderEligibilityLocks(
     where: { id: bookingId },
     include: WAITLIST_APPROVAL_INCLUDE,
   });
-  if (
-    !current ||
-    current.deletedAt ||
-    current.adminReviewStatus !== AdminReviewStatus.PENDING
-  ) {
-    return null;
-  }
-  return current;
+  return current && reviewAwaitsOfficer(current) ? current : null;
 }
 
-/** The claim found the review already decisioned: someone else got there first. */
+/** Under the locks the review no longer waited: someone else decided it, or the booking ended. */
 function alreadyReviewedResponse(): NextResponse {
-  return NextResponse.json({ error: "This booking has already been reviewed" }, { status: 409 });
+  return NextResponse.json({ error: "This booking has already been reviewed or cancelled" }, { status: 409 });
 }
 
 /**
@@ -143,9 +138,15 @@ export async function PATCH(
   // A PENDING review can sit on a parked pre-payment booking
   // (AWAITING_REVIEW) or on a live paid/confirmed booking flagged by an edit
   // that left no adult (#1100) — both are decisioned here.
-  if (booking.adminReviewStatus !== AdminReviewStatus.PENDING) {
+  // One whose booking has ended waits for nobody (ALP-1356, `INV-MOD-057`).
+  if (!reviewAwaitsOfficer(booking)) {
+    const endedUndecided = booking.adminReviewStatus === AdminReviewStatus.PENDING;
     return NextResponse.json(
-      { error: "This booking is not awaiting admin review" },
+      {
+        error: endedUndecided
+          ? "This booking was cancelled, so there is no review to decide."
+          : "This booking is not awaiting admin review",
+      },
       { status: 409 },
     );
   }
@@ -293,6 +294,7 @@ export async function PATCH(
   // every other status uses the shared cancellation/refund flow after commit.
   if (reviewedBooking.status !== BookingStatus.DRAFT) {
     let cancelResult;
+    let alreadyEnded = false;
     try {
       cancelResult = await cancelBooking(
         bookingId,
@@ -302,6 +304,8 @@ export async function PATCH(
         format,
         "card",
       );
+      // A cancel that finished before this one read the booking (ALP-1356).
+      alreadyEnded = "error" in cancelResult && (await readBookingHasEnded(bookingId));
     } catch (err) {
       return rejectedCancellationFailedResponse(err, bookingId);
     }
@@ -309,7 +313,7 @@ export async function PATCH(
     // A concurrent cancel won the single-flight claim (#1160): surface the 409
     // rather than mislabelling it a 500. The review was already recorded and the
     // booking is being/has been cancelled, so this is a benign race, not a fault.
-    if (cancelResult.status === 409) {
+    if (cancelResult.status === 409 || alreadyEnded) {
       return NextResponse.json(
         {
           error: cancelResult.error,

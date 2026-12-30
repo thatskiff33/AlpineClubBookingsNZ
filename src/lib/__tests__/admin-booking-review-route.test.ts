@@ -503,6 +503,37 @@ describe("PATCH /api/admin/bookings/[id]/review", () => {
     expect(mocks.sendRejectedEmail).not.toHaveBeenCalled();
   });
 
+  // ALP-1356: a member's cancel can land between the decline's commit and its own cancel.
+  it.each([
+    ["had already ended, so it is a benign 409", "CANCELLED", 409, { cancellationStatusUnconfirmed: true }],
+    ["has not ended, so it is still a fault", "PAID", 500, { cancellationPending: true }],
+  ])("the cancellation is refused and the booking %s", async (_name, statusAfter, http, flags) => {
+    const booking = {
+      id: "b1",
+      memberId: "m1",
+      adminReviewStatus: "PENDING",
+      status: "PAID",
+      member: { email: "member@example.com", firstName: "Alex" },
+      checkIn: new Date("2026-07-01"),
+      checkOut: new Date("2026-07-03"),
+    };
+    mocks.bookingFindUnique.mockResolvedValue(booking);
+    mocks.bookingUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.cancelBooking.mockImplementation(async () => {
+      mocks.bookingFindUnique.mockResolvedValue({ ...booking, status: statusAfter });
+      return { status: 400, error: "Only some bookings can be cancelled" };
+    });
+
+    const response = await PATCH(
+      makeRequest({ status: "REJECTED", adminNotes: "No adult attending." }),
+      { params },
+    );
+
+    expect(response.status).toBe(http);
+    await expect(response.json()).resolves.toMatchObject({ reviewRecorded: true, ...flags });
+    expect(mocks.sendRejectedEmail).not.toHaveBeenCalled();
+  });
+
   it("rejects: records decision, cancels booking, sends rejection email", async () => {
     mocks.bookingFindUnique.mockResolvedValue({
       id: "b1",

@@ -62,9 +62,10 @@ const BOOKING = {
 const club = { instantDate: () => "20 Jun 2026" } as unknown as BoundClubTime;
 
 type Decision = "APPROVED" | "REJECTED";
+type Row = { status?: string; deletedAt?: Date | null };
 
-function pageFor(id: string, role = "USER", adminReviewStatus: Decision = "APPROVED") {
-  const booking = { ...BOOKING, adminReviewStatus } as never;
+function pageFor(id: string, role = "USER", adminReviewStatus: Decision | "PENDING" = "APPROVED", row: Row = {}, canModify = false) {
+  const booking = { ...BOOKING, deletedAt: null, adminReviewStatus, ...row } as never;
   const session = {
     user: { id, role: role === "ADMIN" ? "ADMIN" : "MEMBER", accessRoles: [{ role }] },
   } as never;
@@ -75,7 +76,7 @@ function pageFor(id: string, role = "USER", adminReviewStatus: Decision = "APPRO
       booking={notices}
       club={club}
       viewer={viewer}
-      access={{ canCancel: false, canModify: false } as BookingDetailEditAccess}
+      access={{ canCancel: false, canModify } as BookingDetailEditAccess}
     />,
   );
   return { html, data: JSON.stringify(notices) };
@@ -115,6 +116,30 @@ describe("the booking page shows a guest only what concerns their stay (ALP-1275
     ]) {
       expect(html).toContain(text);
     }
+  });
+
+  describe.each([["the owner", OWNER_ID], ["a linked guest", GUEST_ID]])("a review nobody decided, read by %s (ALP-1356)", (_label, id) => {
+    const ENDED = "This booking ended before an admin reviewed it.";
+    const WAITING = "Awaiting admin review.";
+    const AMEND = "You can amend the booking";
+
+    it.each<[string, Row]>([
+      ["cancelled", { status: "CANCELLED" }],
+      ["bumped", { status: "BUMPED" }],
+      ["deleted", { deletedAt: new Date("2026-06-30T00:00:00.000Z") }],
+    ])("says a %s booking ended first, and promises no decision", (_ending, row) => {
+      const { html } = pageFor(id, "USER", "PENDING", row, true);
+      expect(html).toContain(ENDED);
+      expect(html).not.toContain(WAITING);
+      expect(html).not.toContain(AMEND);
+    });
+
+    it("says it is waiting while the booking has not ended", () => {
+      const { html } = pageFor(id, "USER", "PENDING", {}, true);
+      expect(html).toContain(WAITING);
+      expect(html).toContain(AMEND);
+      expect(html).not.toContain(ENDED);
+    });
   });
 
   const DECISIONS: [Decision, string][] = [
