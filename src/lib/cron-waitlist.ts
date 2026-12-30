@@ -111,9 +111,10 @@ function isTransactionStartFailure(error: unknown) {
  *
  * The reads here only choose which lodges to try. `claimWaitlistDayPass` decides,
  * under the pass's locks. A pass that fails is logged and counted, and the rest
- * still run; it recorded nothing, so the next run tries it again.
+ * still run; it recorded nothing, so the next run tries it again. Returns the
+ * number of offers made.
  */
-async function runWaitlistDayPasses(format: ClubFormat, tally: ReofferTally): Promise<{ offers: number }> {
+async function runWaitlistDayPasses(format: ClubFormat, tally: ReofferTally): Promise<number> {
   const today = clubTodayAsStoredDate(await readClubTimeZoneOutsideRequest());
   const entries = await prisma.booking.findMany({
     // Started before today, with a night still to come.
@@ -125,7 +126,7 @@ async function runWaitlistDayPasses(format: ClubFormat, tally: ReofferTally): Pr
       waitlistAlternateLodges: openWaitlistAlternates,
     },
   });
-  if (entries.length === 0) return { offers: 0 };
+  if (entries.length === 0) return 0;
 
   // Each open lodge one of them could be offered, with the last night wanted there.
   const lastCheckOutAt = new Map<string, Date>();
@@ -166,7 +167,7 @@ async function runWaitlistDayPasses(format: ClubFormat, tally: ReofferTally): Pr
       "Ran the daily waitlist passes for nights left",
     );
   }
-  return { offers };
+  return offers;
 }
 
 async function processWaitlistCronOnce(tally: ReofferTally): Promise<{
@@ -267,11 +268,11 @@ async function processWaitlistCronOnce(tally: ReofferTally): Promise<{
 
   // 3. Offer the nights left to entries whose first night has passed
   // (`INV-CAP-045`). Last, so nothing after it can fail and re-run the attempt.
-  const dayPasses = await runWaitlistDayPasses(format, tally);
+  const dayPassOffers = await runWaitlistDayPasses(format, tally);
 
   return {
     expiredOffers: expiredCount,
-    newOffers: reofferedCount + dayPasses.offers,
+    newOffers: reofferedCount + dayPassOffers,
     autoCancelled: pastWaitlisted.length,
   };
 }
