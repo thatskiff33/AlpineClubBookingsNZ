@@ -175,6 +175,14 @@ export function formatClubDayMonth(
   return formatCalendarDateShape("dayMonth", date, format);
 }
 
+/** "16 April" — day and full month, for a sentence that needs no year. */
+export function formatClubLongDayMonth(
+  date: CalendarDate,
+  format: ClubDateFormat,
+): string {
+  return formatCalendarDateShape("longDayMonth", date, format);
+}
+
 /**
  * "Thu 16" — weekday plus bare day of month, the lobby wall's column head.
  *

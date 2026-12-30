@@ -50,6 +50,8 @@ function db(policies: unknown[] = [policy], lodges: unknown[] = [lodge]): ReadDb
     // contributes nothing to any plan, summary or apply asserted below; its own
     // behaviour is covered in adult-member-hosting-config-transfer.test.ts.
     adultMemberHostingPolicy: { findMany: vi.fn().mockResolvedValue([]) },
+    // The waitlist setting (ALP-1269) shares it too: waitlist-minimum-stay-config-transfer.test.ts.
+    waitlistMinimumStayPolicy: { findMany: vi.fn().mockResolvedValue([]) },
   } as unknown as ReadDb;
 }
 

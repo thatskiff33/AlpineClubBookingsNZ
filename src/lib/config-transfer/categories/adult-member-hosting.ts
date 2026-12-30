@@ -27,7 +27,7 @@ import {
   hostScopeSetIsEmpty,
 } from "@/lib/policies/adult-member-hosting";
 import { enqueueActiveHostingIncidentPolicyReconciliation } from "@/lib/adult-member-hosting-policy-reconciliation";
-import { folderLodgeSlug, lodgeFolderSegments } from "./lodge-config";
+import { bundledLodgeSlugs } from "./bundled-lodge-slugs";
 import { asStr, RowValidator } from "../values";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
@@ -203,15 +203,6 @@ type ParsedHosting = {
 
 function lodgeScope(slug: string): `lodge:${string}` {
   return `lodge:${slug}`;
-}
-
-function bundledLodgeSlugs(ctx: PlanContext): Set<string> {
-  if (!ctx.selectedCategories?.includes("lodge-config")) return new Set();
-  return new Set(
-    lodgeFolderSegments(ctx.files)
-      .map((segment) => folderLodgeSlug(ctx.files, segment))
-      .filter((slug): slug is string => slug !== null),
-  );
 }
 
 async function loadCurrent(db: ReadDb): Promise<{

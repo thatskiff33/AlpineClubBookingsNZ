@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => {
     },
     booking: {
       findUnique: vi.fn(),
+      findUniqueOrThrow: vi.fn(),
       update: vi.fn(),
     },
     payment: {
@@ -37,6 +38,9 @@ const mocks = vi.hoisted(() => {
     prismaBookingFindFirst: vi.fn().mockResolvedValue(null),
     clubTimeSettingsFindUnique: vi.fn(),
     loggerError: vi.fn(),
+    // ALP-1269: the cents of a shortened stay are proved in
+    // `waitlist-nights-left.test.ts` and its PostgreSQL suite; here only the call is.
+    repriceWaitlistCandidate: vi.fn(),
   };
 });
 
@@ -67,7 +71,20 @@ vi.mock("@/lib/capacity", () => ({
   acquireLodgeCapacityLock: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/lib/booking-review", () => ({
+vi.mock("@/lib/waitlist-nights-left", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/waitlist-nights-left")),
+  repriceWaitlistCandidate: mocks.repriceWaitlistCandidate,
+}));
+
+vi.mock("@/lib/financial-year-server", () => ({
+  refreshFinancialYearConfig: vi.fn().mockResolvedValue(3),
+}));
+
+vi.mock("@/lib/member-subscription-eligibility", () => ({
+  resolveSubscriptionLockoutMode: vi.fn().mockResolvedValue("OFF"),
+}));
+
+vi.mock("@/lib/adult-supervision", () => ({
   requiresAdultSupervisionReview: mocks.requiresAdultSupervisionReview,
 }));
 
@@ -83,6 +100,7 @@ vi.mock("@/lib/email", () => ({
 vi.mock("@/lib/logger", () => ({
   default: {
     error: mocks.loggerError,
+    warn: vi.fn(),
   },
 }));
 
@@ -445,6 +463,7 @@ describe("POST /api/admin/bookings/[id]/force-confirm", () => {
         success: true,
         status: "PAYMENT_PENDING",
         unpaidFinishedStay: true,
+        removedGuestCount: 0,
       });
       // #4738: a priced force-confirm is no confirmation yet; nothing posts.
       expect(confirmationLedger.postStoredBookingConfirmationLedgerLines).not.toHaveBeenCalled();
@@ -483,6 +502,7 @@ describe("POST /api/admin/bookings/[id]/force-confirm", () => {
       expect(body).toMatchObject({
         status: "PAYMENT_PENDING",
         unpaidFinishedStay: false,
+        removedGuestCount: 0,
       });
       expect(mocks.tx.auditLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -506,6 +526,7 @@ describe("POST /api/admin/bookings/[id]/force-confirm", () => {
       expect(body).toMatchObject({
         status: "PAID",
         unpaidFinishedStay: false,
+        removedGuestCount: 0,
       });
       // #4738: landing PAID is the booking's confirmation, posted once in the transaction.
       expect(confirmationLedger.postStoredBookingConfirmationLedgerLines).toHaveBeenCalledTimes(1);
@@ -543,7 +564,7 @@ describe("POST /api/admin/bookings/[id]/force-confirm", () => {
 
       mocks.tx.booking.findUnique.mockResolvedValue({
         ...waitlistBooking(),
-        checkIn: new Date("2026-06-29T00:00:00.000Z"),
+        checkIn: new Date("2026-06-30T00:00:00.000Z"),
         checkOut: new Date("2026-07-01T00:00:00.000Z"),
       });
 
@@ -556,6 +577,7 @@ describe("POST /api/admin/bookings/[id]/force-confirm", () => {
       expect(body).toMatchObject({
         status: "PAYMENT_PENDING",
         unpaidFinishedStay: false,
+        removedGuestCount: 0,
       });
       expect(mocks.tx.auditLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -582,6 +604,7 @@ describe("POST /api/admin/bookings/[id]/force-confirm", () => {
       expect(body).toMatchObject({
         status: "AWAITING_REVIEW",
         unpaidFinishedStay: false,
+        removedGuestCount: 0,
       });
       // #2576 §9: nothing to re-evaluate, because nothing confirmed. The booking
       // parked for review instead, so recording a coverage obligation against it
@@ -589,6 +612,60 @@ describe("POST /api/admin/bookings/[id]/force-confirm", () => {
       // the same reason `reconcileSameOwnerCoverageIncident` opens nothing for a
       // booking outside the confirmed-and-paid set.
       expect(mocks.enqueueOwnHostingCoverageReevaluation).not.toHaveBeenCalled();
+    });
+  });
+
+  // ALP-1269 (`INV-CAP-044`): the nights that have passed are dropped first.
+  describe("a stay whose first night has passed", () => {
+    const partlyPassed = {
+      checkIn: new Date("2026-06-29T00:00:00.000Z"),
+      checkOut: new Date("2026-07-03T00:00:00.000Z"),
+    };
+
+    beforeEach(() => {
+      mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: true, nightDetails: [] });
+      mocks.tx.booking.findUnique.mockResolvedValue({
+        ...waitlistBooking(),
+        ...partlyPassed,
+        guests: [{ id: "guest-1", isMember: true, nights: [], stayStart: partlyPassed.checkIn, stayEnd: partlyPassed.checkOut }],
+      });
+      mocks.tx.booking.findUniqueOrThrow.mockResolvedValue({
+        ...waitlistBooking(),
+        checkOut: partlyPassed.checkOut,
+        finalPriceCents: 7000,
+      });
+    });
+
+    it("checks the beds from today and confirms at the price of the nights left", async () => {
+      mocks.repriceWaitlistCandidate.mockResolvedValue(7000);
+
+      const response = await POST(forceConfirmRequest({}), routeParams());
+
+      expect(response.status).toBe(200);
+      expect(mocks.checkCapacityForGuestRanges.mock.calls[0]![1]).toEqual(new Date("2026-07-01T00:00:00.000Z"));
+      expect(mocks.repriceWaitlistCandidate).toHaveBeenCalledTimes(1);
+      expect(mocks.repriceWaitlistCandidate.mock.calls[0]![2]).toMatchObject({ nightsGone: true });
+      expect(mocks.tx.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ metadata: expect.objectContaining({ finalPriceCents: 7000 }) }),
+      });
+    });
+
+    it("answers 409 and confirms nothing when the nights left have no price", async () => {
+      mocks.repriceWaitlistCandidate.mockResolvedValue(null);
+
+      const response = await POST(forceConfirmRequest({}), routeParams());
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "NIGHTS_LEFT_UNPRICED" });
+      expect(mocks.tx.booking.update).not.toHaveBeenCalled();
+      expect(mocks.tx.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it("leaves a stay with no night passed at its stored price", async () => {
+      mocks.tx.booking.findUnique.mockResolvedValue(waitlistBooking());
+
+      expect((await POST(forceConfirmRequest({}), routeParams())).status).toBe(200);
+      expect(mocks.repriceWaitlistCandidate).not.toHaveBeenCalled();
     });
   });
 

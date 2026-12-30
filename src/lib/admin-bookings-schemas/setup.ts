@@ -25,6 +25,7 @@ import { cancellationTierSchema, nonMemberHoldDaysSchema } from "@/lib/booking-p
 import { hasDuplicateCancellationThresholds } from "@/lib/cancellation-rules";
 import { dateOnlyStringSchema } from "@/lib/date-only-schema";
 import { membershipTypeSeasonRateInputSchema } from "@/lib/season-rate-editor";
+import { WAITLIST_MINIMUM_STAY_BASES } from "@/lib/waitlist-minimum-stay-bases";
 
 // ---------------------------------------------------------------------------
 // Lodge scope of a policy read
@@ -322,6 +323,30 @@ export const adultMemberHostingBodySchema = z.object({
     .min(1)
     .optional()
     .describe("A lodge id from `list_lodges` for a lodge override; omit for club-wide."),
+});
+
+// ---------------------------------------------------------------------------
+// The waitlist and the minimum stay (`INV-CAP-044`)
+// ---------------------------------------------------------------------------
+
+export const waitlistMinimumStayBodySchema = z.object({
+  basis: z
+    .enum(WAITLIST_MINIMUM_STAY_BASES)
+    .nullable()
+    .describe("Which nights the minimum stay counts once a waiting member's first night has passed. Null (a lodge only) follows the club's setting."),
+  // Absent means "I believe no row exists yet"; either belief being wrong is a
+  // 409, as on the hosting policy above.
+  version: z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe("The `version` from `get_waitlist_minimum_stay_setting`; omit only when it reported `configured: false`."),
+  lodgeId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("A lodge id from `list_lodges` for a lodge's own answer; omit for club-wide."),
 });
 
 // ---------------------------------------------------------------------------

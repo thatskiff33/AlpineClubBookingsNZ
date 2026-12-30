@@ -270,7 +270,7 @@ booking, even an officer's, and never sends an officer's on-behalf fields.
 | `withdraw_booking_exception_request`, `withdraw_booking_change_exception_request` | Withdraws an open exception request. Cannot be undone | destructive | `PATCH /api/bookings/exception-requests/[id]`, `PATCH /api/bookings/[id]/exception-requests/[requestId]` |
 | `list_my_refund_reviews` | The refund reviews on a cancelled booking | read | `GET /api/bookings/[id]/refund-request` |
 | `request_refund_review` | Asks the club to review a refund. No money moves: an officer decides. Emails the officers | destructive | `POST /api/bookings/[id]/refund-request` |
-| `accept_waitlist_offer` | Accepts a place the club offered at the booking's own lodge; an offer at another lodge is accepted on the website. If payment or a saved card is needed, the app tells the member to finish on the website. Confirming re-checks adult hosting cover, which can email other members on a group trip | destructive | `POST /api/bookings/[id]/waitlist-confirm` |
+| `accept_waitlist_offer` | Accepts a place the club offered at the booking's own lodge; an offer at another lodge is accepted on the website. If payment or a saved card is needed, the app tells the member to finish on the website. If a night of the stay has passed since the member last saw the offer, nothing is booked and the app is given the new dates and price to show them, with how many guests came off and whether the club must approve the booking first (never when there is nothing to pay). Confirming re-checks adult hosting cover, which can email other members on a group trip | destructive | `POST /api/bookings/[id]/waitlist-confirm` |
 | `delete_my_draft_booking` | Deletes one of the member's drafts. Never a confirmed booking | destructive | `DELETE /api/bookings/[id]` |
 
 An action that notifies anyone but the member, or changes another person's
@@ -295,6 +295,12 @@ offer at another lodge cancels the waitlist place and books that lodge at a
 price the app cannot show, so a connection is refused it (409, nothing
 written, the offer stands) and the member accepts it on the website, where the
 button names the lodge and the price (ADR-004).
+
+An offer covers only the nights that have not passed. The app sends the check-in
+it showed the member as `checkIn`. If that is out of date or left out when a night
+has gone, or a night has passed since, the answer is a 409 `OFFER_NIGHTS_CHANGED` with the new dates and price,
+and nothing is booked. The app shows them and accepts again only if the member
+agrees.
 
 Changing a booking's dates or guests, confirming a draft and sending a guest a
 payment link can take or refund money, so they stay on the website: the
@@ -492,7 +498,7 @@ item 1).
 | `place_admin_capacity_hold` | Hold beds for an unpaid booking | destructive | edit | `POST /api/admin/bookings/[id]/capacity-hold` |
 | `release_admin_capacity_hold` | Release the beds held for an unpaid booking | destructive | edit | `DELETE /api/admin/bookings/[id]/capacity-hold` |
 | `set_exclusive_lodge_hold` | Set or clear a whole-lodge hold | destructive | edit | `POST /api/admin/bookings/[id]/exclusive-hold` |
-| `force_confirm_waitlisted_booking` | Confirm a waitlisted booking | destructive | edit | `POST /api/admin/bookings/[id]/force-confirm` |
+| `force_confirm_waitlisted_booking` | Confirm a waitlisted booking for the nights that have not passed | destructive | edit | `POST /api/admin/bookings/[id]/force-confirm` |
 | `send_fresh_booking_email_copy` | Send a fresh copy of a booking email | destructive | edit | `POST /api/admin/bookings/[id]/fresh-email-copy` |
 | `set_booking_no_emails` | Turn a booking's No emails switch on or off | destructive | edit | `POST /api/admin/bookings/[id]/no-emails` |
 | `set_booking_requested_room` | Set the room a booking asks for | destructive | edit | `PUT /api/admin/bookings/[id]/requested-room` |
@@ -527,7 +533,7 @@ item 1).
 | `list_booking_exception_requests` | List booking-policy exception requests | read | view | `GET /api/admin/booking-exception-requests` |
 | `get_booking_exception_request` | Read a booking-policy exception request | read | view | `GET /api/admin/booking-exception-requests/[id]` |
 | `list_booking_reviews` | List bookings awaiting review | read | view | `GET /api/admin/booking-reviews` |
-| `list_waitlist` | List the waitlist | read | view | `GET /api/admin/waitlist` |
+| `list_waitlist` | List the waitlist, with the nights left on each stay | read | view | `GET /api/admin/waitlist` |
 | `list_promo_codes` | List promo codes | read | view | `GET /api/admin/promo-codes` |
 | `get_promo_code` | Read a promo code | read | view | `GET /api/admin/promo-codes/[id]` |
 | `create_promo_code` | Create a promo code | destructive | edit | `POST /api/admin/promo-codes` |
@@ -586,6 +592,8 @@ item 1).
 | `update_group_discount_policy` | Change the group discount policy | destructive | edit | `PUT /api/admin/booking-policies/group-discount` |
 | `get_adult_member_hosting_policy` | Read the adult-member hosting policy | read | view | `GET /api/admin/booking-policies/adult-member-hosting` |
 | `update_adult_member_hosting_policy` | Change the adult-member hosting policy | destructive | edit | `PUT /api/admin/booking-policies/adult-member-hosting` |
+| `get_waitlist_minimum_stay_setting` | Read the waitlist minimum-stay setting | read | view | `GET /api/admin/booking-policies/waitlist-minimum-stay` |
+| `update_waitlist_minimum_stay_setting` | Change the waitlist minimum-stay setting | destructive | edit | `PUT /api/admin/booking-policies/waitlist-minimum-stay` |
 | `get_age_tier_settings` | Read the age group settings | read | view | `GET /api/admin/age-tier-settings` |
 | `update_age_tier_settings` | Change the age group settings | destructive | edit | `PUT /api/admin/age-tier-settings` |
 | `get_booking_request_settings` | Read the booking request settings | read | view | `GET /api/admin/booking-requests/settings` |

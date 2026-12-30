@@ -285,6 +285,43 @@ cancel or an expiry revert there; (c) two creates at the same lodge storing
 before #5402 as well). Screens are right on the next read, and nothing branches
 on the number. No writer's key, order, participant or transaction changed.
 
+**Offering only the nights left changes no lock** (ALP-1269, `INV-CAP-044`). The
+offer pass, both accept paths and the officer's force-confirm shorten and reprice
+the entry inside the transactions they already ran, under the same keys in the
+same order: `lock(1)`, then the sorted lodge keys, then the promo rows the
+reprice already locked. The club's time zone is read before the transaction
+(`INV-LOCK-004`) and the day is worked out after `lock(1)` is held, because a
+writer can wait for that key across midnight. The pass drops the nights that have
+passed from the freed range before it reads which lodges to lock, so the lock
+query and the candidate read still use one `waitlistCandidateWhere`. It reads
+each lodge's `WaitlistMinimumStayPolicy` and, for a shortened stay, the
+minimum-stay policies through its own `tx`.
+
+An accept that finds a night has passed writes the shorter stay, books nothing
+and RETURNS its answer, so the transaction commits. Its minimum-stay check runs
+before the transaction, on an unlocked read, as before; the locked read then
+compares the dates and the stamp with that read (`sameOfferTerms`) and answers
+`CONFIRM_RETRY` when another accept or a new offer has moved them. The
+cross-lodge accept books in a second transaction. If the club's day moves on
+between the two, it runs its first phase again rather than creating a past stay.
+Force-confirm reprices only after every check that can refuse, because a returned
+refusal commits what came before it. No key, tier, order, guarded claim or budget
+changed. Raced in `waitlist-nights-left.realdb.test.ts`.
+
+**The officer's approval of a waitlist stay held for review** takes the passed
+nights off too (`approveWaitlistStay`), inside the review claim's own transaction
+and on its `LOCK1_HOLDER_TRANSACTION_BUDGET`. Order: `lock(1)`, the immutable
+lodge key, the guarded review claim, the booking's promo rows
+(`INV-MONEY-023`), then the member's credit ledger when credit above the new
+price goes back. Both row families come after the lodge key, as in an edit. The
+club's time zone and the ledger's posting context are read before the transaction
+(`INV-LOCK-004`) and the day is worked out inside it. A stay with nothing left to
+pay is settled here as well: capacity check under the lodge key, a second
+`updateMany` guarded on the released status, then the ledger lines and the hosting
+check. Every refusal THROWS, so the review claim rolls back with everything else.
+The invoice request, the superseded card attempts and the email run after the
+commit.
+
 **The re-offer after a lapsed offer changes no lock** (#5410, `INV-CAP-042`).
 `expireStaleOffers` still reverts every stale offer in one `lock(1)` transaction
 under each offer's own lodge key, then, after that commit, runs the offer pass
@@ -1524,7 +1561,7 @@ are the literal `1`.
 | **Membership applicant** | `hashtext(<applicant-email key>)` | `membershipApplicationApplicantLockKey` (`nomination.ts`) | — | Per-email applicant dedup at submit time. |
 | **Roster-date writers** | `hashtext("roster:<date>")` | `lockRosterDate(tx, date)` / sorted `lockRosterDates(tx, dates)` (`roster-lock.ts`) | date | Serialises whole-roster save/regenerate/confirm/auto-suggest, kiosk confirm and complete/uncomplete, and booking/guest cleanup that can remove suggested rows for the same lodge night. |
 | **Config-transfer import** | `hashtext("config-transfer-import")` | `acquireConfigImportLock(tx)` (`config-transfer-lock.ts`) | — | Single-flights configuration-bundle apply and excludes lodge identity mutations while an import resolves bundle slugs to immutable lodge ids. A lodge update/deactivation then takes its immutable target-lodge capacity key before re-reading the lodge and active-lodge/dependency predicates. The Xero account mapping save (`saveXeroAccountMappings`, #5391) takes it alone, so its Opening Credits shared-account check and its writes cannot interleave with another save or with an import's Xero category: [the account mapping save](#the-xero-account-mapping-save-takes-the-config-import-key-5391). |
-| **Minimum-stay policy set** | `hashtext("minimum-stay-policy-set")` | `lockMinimumStayPolicySet(tx)` (`minimum-stay-policy-set.ts`) plus the migration's `MinimumStayPolicy_lock_set` statement trigger | policy config | Serialises every live CRUD and config-transfer replacement across the small club/lodge policy set. The database trigger puts draining old-colour DML behind the exact same key before any tuple lock. |
+| **Minimum-stay policy set** | `hashtext("minimum-stay-policy-set")` | `lockMinimumStayPolicySet(tx)` (`minimum-stay-policy-set.ts`) plus the migration's `MinimumStayPolicy_lock_set` statement trigger | policy config | Serialises every live CRUD and config-transfer replacement across the small club/lodge policy set, and the admin write of the waitlist minimum-stay setting beside it. The database trigger puts draining old-colour DML behind the exact same key before any tuple lock. |
 | **Adult-member hosting policy set** | `hashtext("adult-member-hosting-policy-set")` | `lockAdultMemberHostingPolicySet(tx)` / `tryLockAdultMemberHostingPolicySet(tx)` (`adult-member-hosting-policy-set.ts`) plus the migration's `AdultMemberHostingPolicy_lock_set` statement trigger | policy config | Serialises the admin write route and the config-transfer replacement over the one club row plus one row per lodge (#2364), fences the drain's policy read before incident reconciliation, and excludes member merge while policy reconciliation enumerates bookings and inserts queue rows. The #5572 after-deploy re-queue (`requeueReviewOnlyGroupTripCoverage`) takes this key alone, blocking, for the same enumerate-and-insert, so it adds no order. Unlike its minimum-stay sibling the trigger is NOT a blue/green drain boundary — the table did not exist before its own migration, so no old colour writes it — it is there so advisory-before-tuple order holds for every writer, operator psql included. Policy writers and merge take the blocking form. The drain takes the fail-fast form, releases a contended exact queue claim without consuming an attempt, and otherwise composes policy-set → sorted member-lifecycle → sorted `Member FOR KEY SHARE` rows → coverage-owner. |
 | **Membership subscription billing** | `hashtext("membership-subscription-billing:<seasonYear>")`, minted once in `lockSubscriptionBillingSeason` (`subscription-billing-season-lock.ts`) | `confirmSubscriptionBillingPreview`, `reconcileSubscriptionBillingExceptions` (`membership-subscription-billing.ts`); `clearStaleNotRequiredRows` (`member-subscription-defaults.ts`, #5190), called by the membership-lockout-settings `PUT` and after a config import commits; `flushMemberSubscriptionHistory` (`xero-membership-sync.ts`, ALP-1253), run when a member's Xero contact is linked, pushed or unlinked | — | Annual/approval charge snapshot creation for one membership year; the #2148 refresh-reconciliation holds the same key so exception auto-resolution serialises with confirm and never resolves rows a concurrent confirm is regenerating. The refresh waits with the waiter budget (`SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS`, #5458), which outlasts a confirm's whole hold; a refresh that still loses the wait (P2028/P2034) wrote nothing, and the route answers 503 with a retry message. A confirm queued behind a refresh's whole-club preview can run out of its own budget the same way, and the route answers that confirm with the same 503 (only the confirm transaction is mapped, never the enqueue after its charges commit). Its whole-club preview stays inside the key, because its fingerprints decide which OPEN rows resolve. `subscription-billing-role-default-and-refresh.realdb.test.ts` proves a refresh queued past Prisma's default 5 s completes once the holder commits. The #5190 liability clear-up holds it too, as a single-lock holder: the settings `PUT` takes it first, then upserts the club's liability rule, then flips the season's untouched `NOT_REQUIRED` rows whose member now owes, all in one transaction, so a confirm (which reads the rule inside the key) sees the rule and the rows from before the save or after it, never half of each. The `PUT` resolves that season before the transaction under the year-end the save leaves in effect (`clubCurrentSeasonUnderOverride`, ALP-1037) and hands the clear-up that season and month as values (nothing under the key re-reads the month), so a save that moves the override locks and clears the club's new current season, never the one it moves out of. The config import runs the clear-up in its own transaction after the import commits, so the config-transfer lock and this key never nest. The clear-up takes the liability-rule key (next row) exclusive after this key; the settings `PUT` takes no rule key of its own, so it reaches the rule key only inside the clear-up, after its upsert; nothing takes this key after the rule key. The seasonal-assignment reconcile does NOT take this key (#5190 review): its callers hold `lock(1)`, lodge and member keys, and waiting here would stall every global-cohort writer behind a running confirm. `subscription-liability-opt-in.realdb.test.ts` proves both orders of confirm against the settings save and that the clear-up moves only untouched rows, on real PostgreSQL. The clear-up's write is one status-guarded `updateMany` (no invoice, no manual mark, no active coverage claim — so a `NO_INVOICE` fee's claim is never cleared), and a second run matches nothing. The ALP-1253 flush deletes a member's unbilled subscription rows, so it takes the key of every season the member has a row for, oldest season first, before any other lock, and only then reads which rows are unbilled. A confirm therefore charges a row wholly before the flush, which then keeps it, or wholly after, on a new row. It must precede the flush's hosting `Member FOR UPDATE NOWAIT`, because a running confirm holds a share lock on the members it bills. A confirm of a season the member has no row for yet is not waited for, so that NOWAIT can still refuse the flush, which writes nothing and is reported for retry, as before. While the flush waits for one season it holds the older ones, so a confirm of an older season can run out of budget behind it, with the same 503. The flush waits with the same waiter budget and holds no `lock(1)`, lodge or member key. `subscription-flush-confirm-races.realdb.test.ts` proves both orders. A Xero membership check (`xero-membership-sync.ts`), an officer's manual paid mark, the seasonal-assignment reconcile, a void release, the invoice worker, close-as-already-paid and a member merge write season rows without this key, so one can add or change a member's row after the confirm's preview inside the key. The confirm finds or adds each billed member's row with `ensureMemberSeasonSubscription` (`member-season-subscription.ts`, ALP-1263): one `INSERT ... ON CONFLICT DO NOTHING`, which waits for a writer still adding or changing that row and then reads the row it saved, never an empty-update `upsert`, whose separate read and insert failed the whole confirm on the row's unique key. A row found PAID or on a Xero invoice, with no active claim, refuses the whole confirm with the existing "Billing preview changed" answer, as it would had the row committed before that preview. Any other row is billed. For a member who owes nothing it adds only a missing row and never waits on one already there. The age-up writer (`subscription-age-up-billing.ts`) keeps its `upsert`: it runs after the billing loop, and only for a member whose season charge already exists or was just written, so their row is already there. A member merge can still deadlock with a confirm that bills the duplicate, or that adds a missing row for the member being kept: it takes the duplicate's season row, then their billing exceptions, which the confirm resolves first; PostgreSQL stops one, which saves nothing. The read takes no row lock: a mark or link that lands after it is the ordinary order of billed first, then paid. The same suite proves the found, waited-for and refused rows; the age-up and merge points come from reading the code. An invoice can also reach a member of a billed family whom the charge does NOT cover, so their row is never among those the confirm finds or adds. Just before each per-family charge is written the confirm therefore asks the preview's own family rule again for that one family (`isFamilyStillClear`, `subscription-family-invoice-holds.ts`, ALP-1303): is there an active marker, a live invoice that holds the family, or an active family claim that this confirm did not write itself? Any of them, or a difference invoice this charge should have been shown with a warning beside, refuses the whole confirm with the same answer. So does a member a closed charge covered for the family (#4110) whose subscription has become settled, or stopped being, since the rebuilt preview read it: whether the family is billed again turns on that, so the preview is asked again rather than the rule being copied. These are plain reads that lock nothing. Each check narrows its own gap, from the rebuilt preview to that check. A change that commits after its check can still be missed until the confirm commits. For example, a marker can arrive after the marker check but before the invoice check. In a run over the whole club that is still the rest of the run for a family billed early. The suite proves the refusals, and an invoice saved between the read and the charge insert being missed. The #2161 operator family-marker writers (MARK/UNMARK on the subscription-billing route) deliberately take **no** advisory lock: they only insert/release a `FamilyGroupSeasonInvoiceMarker` row (single-active enforced by a partial unique index, so a concurrent double-mark is a benign no-op), and confirm re-derives suppression from the live marker rows under this same lock inside its transaction, so a mark that commits before the in-tx re-preview changes the confirmation token, and a mark saved after that preview but before the family’s marker check is caught there (ALP-1303, above). A mark that commits after that read is not seen: the family is billed and the marker is redundant, because the new charge's own coverage holds the family. The #4098 close-as-already-paid writer (`closeAlreadyPaidSubscriptionCharge`, `membership-subscription-charge-close.ts`) also takes **no** advisory lock, like the #2147 void release it mirrors: in one transaction it claims the charge with a status-guarded `updateMany` (`CONFLICT` + `SUBSCRIPTION_ALREADY_PAID` + no invoice), then re-checks PAID in the `WHERE` of the subscription write that bumps `voidGeneration` (a short count rolls back), then releases the coverage claims. It refuses while an invoice operation for the charge is queued or running, which covers an old pod's worker during a rollout. It does not rely on that refusal against a new worker: every charge-status write in the invoice pipeline (`liveChargeWhere` in `subscription-charge-already-paid.ts`, shared by the enqueue, the worker and the outbox failure handler) matches only live charges, so a worker whose Xero call was in flight when the close landed loses its `INVOICE_CREATED` write, links and emails nothing, and leaves `STRAY_INVOICE_AFTER_CLOSE` on the closed charge naming the invoice to void, written in the same transaction as the lost claim (only when that attempt raised or adopted the invoice; a voided charge or a resumed invoice just finishes as skipped). A concurrent close loses the claim and reads the charge closed; a manual reversal committing first rolls it back; the members are PAID, so a concurrent confirm never bills them either way. A later re-bill of a closed or voided family (#4110) runs inside confirm under this season key, and the family/type/season partial unique index (live charges only) still refuses a second LIVE family charge if two confirms ever raced past it. |
 | **Subscription liability rule** | `hashtext("membership-subscription-liability-rule")`, one key for the club, minted once in `subscription-liability-rule-lock.ts` | SHARED (`pg_advisory_xact_lock_shared`): `reconcileSeasonSubscriptionForAssignment` (`member-subscription-defaults.ts`), inside the seasonal-assignment save and roll-forward transactions. EXCLUSIVE: `clearStaleNotRequiredRows`, run by `saveLockoutSettings` (`subscription-liability-settings-write.ts`) after its settings upsert and by the config import after it commits | — | #5190: orders a reader of the club's liability rule that rewrites a `NOT_REQUIRED` season row against a writer of that rule. A reconcile runs wholly before an opt-in's clear-up (which then sees its row) or wholly after it (and reads the chosen rule), never leaving a stale row. Order: the reconcile takes it shared LAST, after global `1` → lodge → member; the clear-up takes it exclusive only AFTER the membership subscription billing season key and takes nothing after it. The settings save does not take it before its upsert (#5190 review), so it never holds the key while that upsert waits on the settings row behind a config import's transaction. So no holder of this key ever waits on a billing confirm or on the settings row, and a `lock(1)` holder waits on it only for a clear-up's own short, provider-free writes, or briefly behind an assignment save's audit insert. Shared holders never exclude one another. The config import's own settings write takes neither key; its post-commit clear-up takes both, and waits for any reconcile that read the old rule. `subscription-liability-opt-in.realdb.test.ts` forces a real roll-forward while the season key is held (it finishes, and no `lock(1)` holder is seen waiting) and a reconcile behind a rule writer (it waits, then reads the committed rule). |
@@ -2151,6 +2188,12 @@ policy set is club-sized, so one global configuration key is intentionally
 preferred to per-scope concurrency: it gives every writer one unambiguous lock
 order across a blue/green drain.
 
+`PUT /api/admin/booking-policies/waitlist-minimum-stay` takes the same key before
+its first read, then compare-and-swaps on the row's version. That row
+(`WaitlistMinimumStayPolicy`) is one more small minimum-stay policy, written by
+the same screen and the same import category, so it needs no key and no trigger
+of its own: the previous release never writes the table.
+
 The additive migration also installs `MinimumStayPolicy_lock_set`, a `BEFORE
 STATEMENT` trigger for INSERT, UPDATE and DELETE. A draining old colour cannot
 call the TypeScript helper, but PostgreSQL takes the same
@@ -2174,10 +2217,12 @@ second key during import DML.
 
 `validateMinimumStay` (`booking-policies.ts`) takes an optional trailing `db`
 that defaults to the module-level Prisma client. The rule is one line: **a
-caller already inside `prisma.$transaction` MUST pass its own `tx`.** Two
+caller already inside `prisma.$transaction` MUST pass its own `tx`.** Three
 callers are in that position — `modifyBookingBatch`
-(`booking-batch-modification-service.ts`) and `modifyBookingDates`
-(`booking-date-modification-service.ts`) — and both run the check while holding
+(`booking-batch-modification-service.ts`), `modifyBookingDates`
+(`booking-date-modification-service.ts`) and the waitlist offer pass
+(`minimumStayForOfferPass`, `waitlist-offer-checks.ts`, for a stay a night has
+passed on) — and all run the check while holding
 `pg_advisory_xact_lock(1)` **and** the per-lodge capacity lock. Reading through
 the module client there checks out a **second pool connection underneath both
 locks**, which is the pool-starvation shape the ordering rule at the top of
@@ -2890,7 +2935,7 @@ value**:
   route, `modify-quote`, the quote route and the waitlist sweep.
 - The pricing gate is reached from inside `booking-create.ts`,
   `booking-modify-plan.ts`, `booking-date-modification-service.ts`,
-  `booking-guest-removal-service.ts`, `waitlist.ts`, `waitlist-cross-lodge.ts`,
+  `booking-guest-removal-service.ts`, `waitlist-nights-left.ts`, `waitlist-cross-lodge.ts`,
   `booking-request-shared.ts`, `group-booking.ts` and the guest-add route — every
   one of them holding a per-lodge capacity lock and often `lock(1)` as well. An
   independent settings read there is exactly the second-pool-connection shape the
@@ -13585,15 +13630,16 @@ Accepting an authenticator code is one `updateMany` on the member row
 `where` requires that member, the stored secret it read,
 `totpLastAcceptedStep` null or lower than the code's step, and no
 `twoFactorLockedUntil` in force at the instant the code was matched, and which
-sets the step. A lock written by another request after the route's own
+sets the step. The count must also be below `TWO_FACTOR_MAX_FAILED_ATTEMPTS`:
+once five failed tries are counted, a code is refused even before the lock is
+saved. A lock written by another request after the route's own
 lockout check (an earlier read) is therefore seen by the claim: a correct code
 queued behind that write is refused and the lock stays. The emailed-code and
 recovery-code claims (`verifyTwoFactorEmailCode`, `consumeRecoveryCode`) carry
 the same condition, `memberNotLockedOutAt` in `two-factor-lockout.ts`, as a
 relation filter on the member inside their own `updateMany` on their own
-tables. That reads the lock as committed when the claim runs: it takes no row
-lock on the member, so a lock write still in flight at that instant is not
-waited for. Passkey verification carries no lock condition (an assertion is a
+tables. That reads the member's row as committed when the claim runs and takes
+no row lock on it. Passkey verification carries no lock condition (an assertion is a
 signature, not a guessable code); its route's lockout check refuses it. Two requests with one code: PostgreSQL updates the row for one; the
 other waits on the row, re-checks the guard against the committed step,
 matches nothing and is refused, having written nothing and minted no

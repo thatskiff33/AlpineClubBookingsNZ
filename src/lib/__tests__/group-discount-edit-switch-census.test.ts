@@ -182,7 +182,7 @@ const MAPPER_CALL_SITES = [
     what: "the school booking request's indicative and approval price — a first purchase",
   },
   {
-    file: "src/lib/waitlist.ts",
+    file: "src/lib/waitlist-nights-left.ts",
     kind: "creation",
     creationCalls: 1,
     editCalls: 0,

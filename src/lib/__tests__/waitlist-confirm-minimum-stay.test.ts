@@ -486,6 +486,21 @@ describe("confirmWaitlistOffer policy backstop inside the claim (#2363)", () => 
     expect(h.logAudit).not.toHaveBeenCalled();
   });
 
+  // ALP-1269: the dates and the stamp decide which nights the check counted.
+  it.each([
+    { waitlistOfferMinimumStayBasis: "NIGHTS_LEFT" },
+    { checkIn: new Date("2026-08-02T00:00:00.000Z"), waitlistRequestedCheckIn: new Date("2026-08-01T00:00:00.000Z") },
+  ])("refuses retry-safely when what the check counted has changed: %j", async (changed) => {
+    h.txBookingFindUnique.mockReset();
+    h.txBookingFindUnique.mockResolvedValueOnce({ lodgeId: LODGE }).mockResolvedValue(offer(changed));
+
+    const result = await confirmWaitlistOffer("booking-1", "member-1", CLUB_FORMAT_TEST);
+
+    expect(result).toMatchObject({ success: false, code: "CONFIRM_RETRY" });
+    expect(h.validateMinimumStay).toHaveBeenCalledTimes(1);
+    expect(h.txBookingUpdateMany).not.toHaveBeenCalled();
+  });
+
   it("refuses retry-safely when a same-lodge classification goes stale and the offer is now cross-lodge", async () => {
     // Pre-read saw no offered lodge, so this function took the same-lodge path
     // and checked the policy at the booking's OWN lodge...
@@ -577,9 +592,9 @@ describe("confirmWaitlistOffer refuses a connection a cross-lodge offer (ALP-794
     h.prismaBookingFindUnique.mockResolvedValue(offer({ waitlistOfferedLodgeId: "lodge-b" }));
     h.confirmCrossLodgeWaitlistOffer.mockResolvedValue({ success: true, newBookingId: "booking-9" });
 
-    const result = await confirmWaitlistOffer("booking-1", "member-1", CLUB_FORMAT_TEST);
+    const result = await confirmWaitlistOffer("booking-1", "member-1", CLUB_FORMAT_TEST, { shownCheckIn: CHECK_IN });
 
-    expect(h.confirmCrossLodgeWaitlistOffer).toHaveBeenCalledWith("booking-1", "member-1", CLUB_FORMAT_TEST);
+    expect(h.confirmCrossLodgeWaitlistOffer).toHaveBeenCalledWith("booking-1", "member-1", CLUB_FORMAT_TEST, CHECK_IN);
     expect(result).toEqual({ success: true, newBookingId: "booking-9" });
   });
 });

@@ -21,7 +21,7 @@
  *
  *  - a guest-total write that carries NO `?? 0`, so a short breakdown throws
  *    rather than persisting a zero — `priceBreakdown.guests[i].priceCents` in
- *    `waitlist.ts` and `booking-date-modification-service.ts`,
+ *    `waitlist-nights-left.ts` and `booking-date-modification-service.ts`,
  *    `repricedGuests.guests[index].priceCents` in
  *    `booking-guest-removal-service.ts`, and the `for (let i = 0; …)` in
  *    `booking-modify-plan.ts`. They are not magic-zero write points, which is
@@ -139,7 +139,7 @@
  *   4. the shared approval guest writer (`booking-request-shared.ts`), which
  *      all three approval pipelines go through — the public booking request,
  *      the school request and the member whole-lodge request;
- *   5. the waitlist offer reprice (`waitlist.ts`).
+ *   5. the waitlist offer reprice (`waitlist-nights-left.ts`).
  *
  * Naming the writer is how an operator reading the error learns WHICH one
  * produced a short vector, which is the whole point of refusing rather than

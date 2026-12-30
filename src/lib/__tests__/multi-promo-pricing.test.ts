@@ -585,6 +585,8 @@ describe("a legacy removal on a working-bee booking follows the club's multiProm
       booking: {
         memberId: "ann",
         lodgeId: "lodge-1",
+        checkIn: N1,
+        waitlistRequestedCheckIn: null,
         promoRedemptions: [
           {
             id: "r-wb",
@@ -738,6 +740,8 @@ describe("an edit that reorders the booking's codes stores the new order", () =>
       booking: {
         memberId: "ann",
         lodgeId: "lodge-1",
+        checkIn: N1,
+        waitlistRequestedCheckIn: null,
         promoRedemptions: [stored("r-pct", PCT, "PCT", null, 0), stored("r-ann", ANN, "ANN", ["ann"], 1)],
       } as never,
       bookingId: "booking-1",

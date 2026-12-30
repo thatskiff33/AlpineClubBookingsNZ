@@ -110,6 +110,7 @@ export const PRIVACY_RETENTION_CLASSIFICATION = {
   BookingWaitlistAlternateLodge: "personal",
   MinimumStayPolicy: "non-personal",
   AdultMemberHostingPolicy: "non-personal",
+  WaitlistMinimumStayPolicy: "non-personal",
   HostingCoverageIncident: "personal",
   HostingCoverageReevaluation: "personal",
   XeroConnection: "non-personal",
