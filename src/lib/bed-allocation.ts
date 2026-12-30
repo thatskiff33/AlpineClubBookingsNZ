@@ -1181,11 +1181,11 @@ function candidateRoomPriorityVector(
   state: PlannerState,
   booking: BedAllocationBooking,
   demand: BookingStayDemand,
+  linkedRooms: ReadonlyMap<string, ReadonlySet<string>>,
   room: SortedRoomWithBeds,
 ): number[] {
   const rows = state.occupantsByBooking.get(booking.id);
   const existing = rows ? [...rows.values()] : [];
-  const linkedRooms = linkedHalfRoomsByNight(state, booking.id, demand);
   const vector: number[] = [];
 
   for (const priority of state.allocationPriorityOrder) {
@@ -1290,10 +1290,12 @@ function orderedCandidateRooms(
   const base = roomsForBooking(state.activeRooms, booking);
   if (state.allocationPriorityOrder.length === 0) return base;
 
+  // Once for the whole sort: it reads every room and night.
+  const linkedRooms = linkedHalfRoomsByNight(state, booking.id, demand);
   return [...base].sort((a, b) =>
     compareNumberVectors(
-      candidateRoomPriorityVector(state, booking, demand, a),
-      candidateRoomPriorityVector(state, booking, demand, b),
+      candidateRoomPriorityVector(state, booking, demand, linkedRooms, a),
+      candidateRoomPriorityVector(state, booking, demand, linkedRooms, b),
     ),
   );
 }
