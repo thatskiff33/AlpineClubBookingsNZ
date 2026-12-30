@@ -20,7 +20,7 @@ const { withCard, withOtherChanges, ...texts } = refusals;
 /** Every sentence of the module: a new one is tested the day it is added. */
 const REASONS = Object.entries(texts).flatMap(([name, reason]): Array<[string, string]> => {
   if (typeof reason === "string") return [[name, reason]];
-  return (["larger", "stored"] as const).map((other) => [`${name} (${other})`, reason(OPERATION_ID, other)]);
+  return (["larger", "stored"] as const).map((other) => [`${name} (${other})`, reason(OPERATION_ID, other, "cmoperation0000000000marked")]);
 });
 
 const SHOWN = REASONS.flatMap(([name, reason]) => [
