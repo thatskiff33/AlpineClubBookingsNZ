@@ -69,7 +69,12 @@ which by definition that booking is not. See
 
    "May" is deliberate: when a bed frees at the other lodge, the member is
    offered it only if they are allowed to book there and that lodge has rates
-   for their nights.
+   for their nights. If your club needs a paid-up adult on the booking, the party
+   must have one for that lodge too. A member they invited does not count until
+   they have agreed to the other lodge, so such a party waits for its own lodge.
+   So does a party with a member who agreed to come, if you have since switched
+   member guests off, because that member could not be asked again. If you switch
+   them off after the offer, accepting it returns the party to the waitlist.
 
 4. **When an offer lapses.** The entry goes back to its original place and
    number, and in the same run the place is offered to the next party behind it
@@ -121,7 +126,8 @@ linked bookings, each of them can make its own. These changes look for someone t
   removed, one guest's nights are cut, or the stay is shortened or moved;
 - a member added as a guest declines, or does not answer in time, and is taken
   off the booking;
-- an unpaid booking loses its place, or an earlier offer lapses.
+- an unpaid booking loses its place, or an earlier offer lapses;
+- a waiting member's first night passes. See [The daily check](#the-daily-check).
 
 Moving a stay from 1 to 4 September to 2 to 5 September frees only the night of
 1 September. Someone waiting just for 3 September will not get that offer, even
@@ -145,6 +151,36 @@ When an offer at another lodge lapses or is cancelled, the place came free at
 that lodge.
 The waitlist job removes past stays on their checkout day, not on arrival. Until
 then a waiting member can still be offered [the nights left](#when-a-night-has-passed).
+
+### The daily check
+
+Soon after midnight in the club's time zone, the waitlist job looks for members
+who are still waiting, whose first night has passed and who have a night left.
+Each open lodge they are waiting for gets one search a day for someone to offer.
+Nothing needs to be cancelled first.
+
+For example, Sam is waiting for 1 to 4 September and only 1 September is full.
+Soon after midnight on 2 September, Sam is offered the 2 nights left. If
+2 September is full too, the search on 3 September offers Sam the last night.
+
+- **Each search makes one offer.** If two parties are waiting and both would fit,
+  the second waits for the next day, or for a bed to come free.
+- **A member's own lodge comes first.** If the search at one lodge reaches a
+  member who is waiting at another, and their own lodge has room too, they are
+  offered their own. That offer still counts as the one search for the lodge being
+  searched, so the next party there waits for the next day.
+- **A member whose offer has just lapsed goes last.** Anyone else who fits is
+  offered first.
+- **An open offer does not hold the bed.** The next day a second person can be
+  offered the same bed while the first offer is still open. This can also happen
+  on the same day if an offer lapses at the same time as the daily search, or if
+  two lodges' searches both lead to an offer at the same lodge. The first to
+  accept gets it.
+- **If the job was not running for a day**, the next day makes one search, not
+  one for each day missed.
+- **If a search fails**, that lodge is searched again on the job's next run,
+  about 30 minutes later. The job usually shows as failed. If the database fails
+  while an offer is being priced, it can show as successful with no offer made.
 
 ### When a night has passed
 
@@ -177,6 +213,16 @@ not matter whether 1 September was full.
   that stay is also held for a non-member, it is booked only once the hold has
   ended and you have approved it. At another lodge, you must approve it before it
   is confirmed.
+- **An invited member counts as an adult only once they have agreed to come.** An
+  offer at another lodge makes a new booking, so a member who agreed to the first
+  lodge is asked again for the new one. One who has not answered yet keeps the
+  same deadline, and one who said no is not asked. For example, Anna agrees to
+  join Sam and a child at one lodge, and Sam accepts a place at another. Anna gets
+  an email about the new lodge, and the booking waits for your review. It still
+  waits after Anna agrees. Before Sam accepts, the offer says that Anna will be
+  asked again, that the booking may need an officer's approval, and that it may be
+  refused if the lodge requires an adult member to stay. If your
+  club only tells members they were added, Anna still counts and is told.
 - **If a review was already waiting for your decision**, a booking at the member's
   own lodge waits for it in the same way, even when an adult has agreed to come
   since. If there is a price to pay, it keeps its beds.

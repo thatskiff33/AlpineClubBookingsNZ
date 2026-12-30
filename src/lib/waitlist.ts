@@ -3,7 +3,9 @@ import { BookingStatus, type Booking, type Prisma } from "@prisma/client";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "./capacity";
 import { bookingOwner } from "@/lib/booking-owner";
 import { alertAdminsOfWaitlistAcceptToReview } from "@/lib/booking-create-notices";
-import { waitlistConfirmReviewPark, waitlistOfferWaitsForReview } from "@/lib/booking-review";
+import { waitlistConfirmReviewPark, waitlistOfferAsksMembersAgain, waitlistOfferWaitsForReview } from "@/lib/booking-review";
+import { loadMemberGuestReplacementPolicy } from "@/lib/member-guest-add-policy";
+import { losesAgreementAtAnotherLodge } from "@/lib/member-guest-consent-replace";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { isMemberEligibleToBookLodge } from "@/lib/lodge-access";
@@ -11,6 +13,7 @@ import {
   confirmCrossLodgeWaitlistOffer,
   quoteWaitlistEntryAtLodge,
 } from "@/lib/waitlist-cross-lodge";
+import { evaluateOtherLodgePricing } from "@/lib/waitlist-other-lodge-pricing";
 import {
   WAITLIST_QUEUE_ORDER_BY,
   compareWaitlistJoinOrder,
@@ -25,6 +28,7 @@ import {
   waitlistOffersNeedCrossLodgeOrder,
   type FreedNightRange,
   type WaitlistLapse,
+  type WaitlistLapseKey,
 } from "@/lib/waitlist-queue";
 import { getNonMemberHoldPolicy } from "./cancellation";
 import {
@@ -38,6 +42,7 @@ import {
   deliverWaitlistLapseNotice,
   recordWaitlistLapseNoticesOwed,
 } from "@/lib/waitlist-offer-expired-notice";
+import { claimWaitlistDayPass, waitlistDayPassOpportunities } from "@/lib/waitlist-day-pass";
 import { waitlistOfferExpiresAt } from "@/lib/waitlist-offer-window";
 import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
 import {
@@ -106,11 +111,15 @@ export { WAITLIST_OFFER_HOURS } from "@/lib/waitlist-offer-window";
  * MERGED. Same-lodge offers behave exactly as before; callers that omit
  * lodgeId get the pre-ADR-004 behaviour against the default lodge.
  *
- * `lapse` (#5410, `INV-CAP-042`): passed only by `expireStaleOffers`; others walk
- * the plain order. `failed`: the transaction failed and was logged (#5410).
+ * `lapse` (#5410, `INV-CAP-042`): passed only by `expireStaleOffers` and the day
+ * pass; others walk the plain order. `failed`: the transaction failed and was
+ * logged (#5410).
+ *
+ * `dayPass` (`INV-CAP-045`): passed only by the waitlist cron. The pass runs once
+ * per lodge per club day, for places at that lodge, trying a visitor's own first.
  */
 export async function processWaitlistForDates(
-  freedDates: FreedNightRange & { lodgeId?: string | null },
+  freedDates: FreedNightRange & { lodgeId?: string | null; dayPass?: true },
   format: ClubFormat,
   lapse?: WaitlistLapse,
 ): Promise<{ offeredBookingId: string | null; failed?: true }> {
@@ -131,6 +140,7 @@ export async function processWaitlistForDates(
   // `src/instrumentation.node.ts` through `cron-waitlist.ts`. The day itself is
   // worked out under the global lock: a pass can wait for it across midnight.
   const clubZone = await readClubTimeZoneOutsideRequest();
+  const memberGuestPolicy = await loadMemberGuestReplacementPolicy();
 
   try {
     await prisma.$transaction(async (tx) => {
@@ -162,6 +172,7 @@ export async function processWaitlistForDates(
       for (const lockLodgeId of lockLodgeIds) {
         await acquireLodgeCapacityLock(tx, lockLodgeId);
       }
+      if (freedDates.dayPass && !(await claimWaitlistDayPass(tx, freedLodgeId, today))) return;
 
       const candidates = await tx.booking.findMany({
         // The queue's candidate filter and join order live in
@@ -190,7 +201,8 @@ export async function processWaitlistForDates(
         defaultLodgeId,
       });
       const crossOrder = waitlistOffersNeedCrossLodgeOrder(split, lapse) ? await getWaitlistCrossLodgeOrder(tx) : null;
-      const opportunities = orderWaitlistOffers(split, crossOrder, lapse);
+      const ordered = orderWaitlistOffers(split, crossOrder, lapse);
+      const opportunities = freedDates.dayPass ? waitlistDayPassOpportunities(ordered, freedLodgeId) : ordered;
       const minimumStayBasisFor = minimumStayForOfferPass(tx);
 
       for (const { candidate, offerLodgeId, cross } of opportunities) {
@@ -237,7 +249,18 @@ export async function processWaitlistForDates(
             offerLodgeId,
             yearEndMonth,
           );
-          if (!quote.offerable) continue;
+          if (!quote.offerable || losesAgreementAtAnotherLodge(stay.guests, memberGuestPolicy)) continue;
+          // Not offered where the accept would refuse it for want of a paid-up
+          // adult: that puts the entry back here, to be offered and refused again.
+          const pricing = await evaluateOtherLodgePricing(tx, {
+            mode: subscriptionLockoutMode,
+            lodgeId: offerLodgeId,
+            yearEndMonth,
+            stay,
+            ownerMemberId: bookingOwner(candidate).memberId,
+            memberGuestPolicy,
+          });
+          if (pricing?.violation) continue;
           if (!(await dropPastNightsAtStoredPrices(tx, candidate, stay))) continue;
           const offeredLodge = await tx.lodge.findUnique({
             where: { id: offerLodgeId },
@@ -319,7 +342,8 @@ export async function processWaitlistForDates(
             checkOut: stay.checkOut,
             requestedCheckIn: stay.requestedCheckIn,
             guestCount: stay.guests.length,
-            reviewBeforePayment: waitlistOfferWaitsForReview({ ...candidate, waitlistOfferedLodgeId: offeredLodgeId, guests: stay.guests }, offerPriceCents),
+            reviewBeforePayment: waitlistOfferWaitsForReview({ ...candidate, waitlistOfferedLodgeId: offeredLodgeId, guests: stay.guests }, offerPriceCents, memberGuestPolicy),
+            membersAskedAgain: waitlistOfferAsksMembersAgain({ waitlistOfferedLodgeId: offeredLodgeId, guests: stay.guests }, memberGuestPolicy),
             recipientMemberId: owner.memberId ?? "",
             email: owner.member.email,
             firstName: owner.member.firstName,
@@ -340,7 +364,7 @@ export async function processWaitlistForDates(
       }
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   } catch (err) {
-    logger.error({ err, ...freedDates, lapsedBookingId: lapse?.key.id }, "Failed to process waitlist for dates");
+    logger.error({ err, ...freedDates, lapsedBookingId: lapse?.key?.id }, "Failed to process waitlist for dates");
     return { offeredBookingId: null, failed: true };
   }
 
@@ -576,7 +600,7 @@ export async function confirmWaitlistOffer(
   // offer this member owns), and its inputs come from an unlocked read, so this flag,
   // not the check's presence in the source, is the claim's evidence it was evaluated.
   let minimumStayCheckedOffer = false;
-  const clubZone = await readClubTimeZoneOutsideRequest();
+  const [clubZone, memberGuestPolicy] = await Promise.all([readClubTimeZoneOutsideRequest(), loadMemberGuestReplacementPolicy()]);
   const yearEndMonth = await refreshFinancialYearConfig(); // #5604: once, outside the transaction
   // #2543 — set by the pre-transaction check below and returned on success.
   let subscriptionMemberRateNotice: string | null = null;
@@ -789,10 +813,10 @@ export async function confirmWaitlistOffer(
           return { success: false, error: WAITLIST_NIGHTS_LEFT_UNPRICED_ERROR };
         }
         await reconcileBedAllocationsForBookingWithGlobalLockHeld({ bookingId, db: tx, previousRange: { checkIn: booking.checkIn, checkOut: booking.checkOut } });
-        return offerNightsChanged(stay, priceCents, format, booking);
+        return offerNightsChanged(stay, priceCents, format, booking, memberGuestPolicy);
       }
       if (shownNightsAreStale(options.shownCheckIn, stay)) {
-        return offerNightsChanged(stay, booking.finalPriceCents, format, booking);
+        return offerNightsChanged(stay, booking.finalPriceCents, format, booking, memberGuestPolicy);
       }
 
       // Determine new status using the same logic as booking creation.
@@ -810,7 +834,7 @@ export async function confirmWaitlistOffer(
       // A party with no adult, or a review still open, waits for an officer before it can pay. With nothing
       // to pay it books, and lodge check-in waits for the officer instead (F27).
       reviewPark = waitlistConfirmReviewPark(booking);
-      const newStatus = waitlistOfferWaitsForReview(booking, booking.finalPriceCents)
+      const newStatus = waitlistOfferWaitsForReview(booking, booking.finalPriceCents, memberGuestPolicy)
         ? BookingStatus.AWAITING_REVIEW
         : shouldBePending ? BookingStatus.PENDING : BookingStatus.PAYMENT_PENDING;
 
@@ -962,6 +986,8 @@ export async function expireStaleOffers(format: ClubFormat): Promise<{
   expiredCount: number;
   reofferedCount: number;
   failedReofferCount: number;
+  /** Every lapse of this run, for the daily passes that follow (`INV-CAP-045`). */
+  lapsed: WaitlistLapseKey[];
 }> {
   const { staleOffers } = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -1131,5 +1157,5 @@ export async function expireStaleOffers(format: ClubFormat): Promise<{
       offer.lapse,
     );
   }
-  return { expiredCount: staleOffers.length, reofferedCount, failedReofferCount };
+  return { expiredCount: staleOffers.length, reofferedCount, failedReofferCount, lapsed: run };
 }

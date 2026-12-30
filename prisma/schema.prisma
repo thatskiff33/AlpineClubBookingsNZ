@@ -4625,6 +4625,16 @@ model WaitlistMinimumStayPolicy {
   @@index([lodgeId])
 }
 
+// The club day a lodge's daily waitlist offer pass last ran for (`INV-CAP-045`).
+// One row per lodge, moved on each time; no row = no pass yet. Written only by
+// `claimWaitlistDayPass`, in the pass's own transaction.
+model WaitlistDayPass {
+  lodgeId String   @id
+  clubDay DateTime @db.Date
+
+  lodge Lodge @relation(fields: [lodgeId], references: [id], onDelete: Cascade)
+}
+
 // ---------------------------------------------------------------------------
 // Adult-member hosting policy (#2364, epic decision D-R3/D-R4)
 // ---------------------------------------------------------------------------
@@ -6246,6 +6256,7 @@ model Lodge {
   minimumStayPolicies      MinimumStayPolicy[]
   adultMemberHostingPolicy AdultMemberHostingPolicy[]
   waitlistMinimumStayPolicies WaitlistMinimumStayPolicy[]
+  waitlistDayPass          WaitlistDayPass?
   hutLeaderAssignments     HutLeaderAssignment[]
   memberAccess             MemberLodgeAccess[]
   promoCodes               PromoCodeLodge[]

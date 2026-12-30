@@ -6814,7 +6814,7 @@ describe("runBookingXeroRepair", () => {
           ];
           transactions.findUnique.mockImplementation(async ({ where }: any) =>
             where?.stripePaymentIntentId === "pi_kept"
-              ? { kind: "ADDITIONAL", paymentId: "payment_1", amountCents: 8000, bookingModificationId: "mod_change", reason: null }
+              ? { kind: "ADDITIONAL", paymentId: "payment_1", amountCents: 8000, carriedAskCents: 0, bookingModificationId: "mod_change", reason: null, payment: { booking: { status: "CANCELLED" } } }
               : null,
           );
           transactions.findMany.mockImplementation(async ({ where }: any) =>

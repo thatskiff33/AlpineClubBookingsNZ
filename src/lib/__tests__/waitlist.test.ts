@@ -602,7 +602,7 @@ describe("processWaitlistForDates", () => {
       null,
       // ALP-1269: no night has passed, nobody came off, and it can be paid at once.
       null,
-      { today: "2026-07-01", reviewBeforePayment: false, removedGuestCount: 0 }
+      { today: "2026-07-01", reviewBeforePayment: false, membersAskedAgain: false, removedGuestCount: 0 }
     );
     // ...and "for the right reason" is asserted, not asserted-about. The notice is
     // wrapped in a try/catch that degrades to null rather than losing an offer, so
@@ -946,7 +946,7 @@ describe("processWaitlistForDates", () => {
       null,
       // ALP-1269: no night has passed, nobody came off, and it can be paid at once.
       null,
-      { today: "2026-07-01", reviewBeforePayment: false, removedGuestCount: 0 }
+      { today: "2026-07-01", reviewBeforePayment: false, membersAskedAgain: false, removedGuestCount: 0 }
     );
   });
 
@@ -1158,7 +1158,7 @@ describe("processWaitlistForDates", () => {
       null,
       // ALP-1269: no night has passed, nobody came off, and it can be paid at once.
       null,
-      { today: "2026-07-01", reviewBeforePayment: false, removedGuestCount: 0 }
+      { today: "2026-07-01", reviewBeforePayment: false, membersAskedAgain: false, removedGuestCount: 0 }
     );
   });
 
@@ -2306,7 +2306,7 @@ describe("a lapsed offer's place goes on down the queue (#5410, INV-CAP-042)", (
 
     const result = await expireStaleOffers(CLUB_FORMAT_TEST);
 
-    expect(result).toEqual({ expiredCount: 1, reofferedCount: 1, failedReofferCount: 0 });
+    expect(result).toEqual({ expiredCount: 1, reofferedCount: 1, failedReofferCount: 0, lapsed: expect.any(Array) });
     expect(offeredIds()).toEqual(["q2"]);
     expect(mockTx.booking.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "q1", status: "WAITLIST_OFFERED" }, data: expect.objectContaining({ status: "WAITLISTED" }) }),
@@ -2330,7 +2330,7 @@ describe("a lapsed offer's place goes on down the queue (#5410, INV-CAP-042)", (
     // to q3 (q2 lapsed in the same run, so it comes after q3 and q4), and q2's
     // to q4: neither member who let an offer lapse is offered straight back.
     expect(candidateReads()).toHaveLength(2);
-    expect(result).toEqual({ expiredCount: 2, reofferedCount: 2, failedReofferCount: 0 });
+    expect(result).toEqual({ expiredCount: 2, reofferedCount: 2, failedReofferCount: 0, lapsed: expect.any(Array) });
     expect(offeredIds()).toEqual(["q3", "q4"]);
   });
 
@@ -2363,7 +2363,7 @@ describe("a lapsed offer's place goes on down the queue (#5410, INV-CAP-042)", (
 
       const result = await expireStaleOffers(CLUB_FORMAT_TEST);
 
-      expect(result).toEqual({ expiredCount: 3, reofferedCount: 2, failedReofferCount: 1 });
+      expect(result).toEqual({ expiredCount: 3, reofferedCount: 2, failedReofferCount: 1, lapsed: expect.any(Array) });
       expect(offeredIds()).toEqual(["next-1", "next-3"]);
       expect(candidateReads().map((args) => args.where.checkIn!.lt)).toEqual([
         nightsOf(1).checkOut,
@@ -2449,7 +2449,7 @@ describe("a lapsed offer's place goes on down the queue (#5410, INV-CAP-042)", (
 
       const result = await expireStaleOffers(CLUB_FORMAT_TEST);
 
-      expect(result).toEqual({ expiredCount: 2, reofferedCount: 1, failedReofferCount: 1 });
+      expect(result).toEqual({ expiredCount: 2, reofferedCount: 1, failedReofferCount: 1, lapsed: expect.any(Array) });
       expect(offeredIds()).toEqual(["next-2"]);
       expect(logger.error).toHaveBeenCalledWith(
         expect.objectContaining({ lapsedBookingId: "l1", checkIn: nightsOf(1).checkIn }),

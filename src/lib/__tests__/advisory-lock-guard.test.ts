@@ -1025,7 +1025,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "processWaitlistForDates#1",
     tier: "GLOBAL",
     reason:
-      "The offer sweep takes the global tier then sorted active, freed, default and candidate lodge keys before booking rows. A closed home still needs its key when an open alternate can be offered. Lock selection and the under-lock read use waitlistCandidateWhere. No provider call runs under them.",
+      "The offer sweep takes the global tier then sorted active, freed, default and candidate lodge keys before booking rows. A closed home still needs its key when an open alternate can be offered. Lock selection and the under-lock read use waitlistCandidateWhere. The daily pass's claim (INV-CAP-045) is a row write after both tiers, so it commits with the offer. No provider call runs under them.",
     invariant: "INV-LOCK-002",
   },
   {
@@ -1599,6 +1599,10 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // call inside. No new raw site, no new key. A card receipt refused for want of
   // the gap's invoice looks for it once more under the same keys, the same way
   // (`refusedReceiptWaitsForNewGapInvoice`, `additional-capture-receipt-requeue.ts`).
+  // ALP-1328 (`INV-PAY-191`): the same module's return after the send
+  // (`returnReceiptsOnceGapInvoiceIsInXero`) takes those keys again once a
+  // supplementary invoice's send has completed, in one short transaction opened
+  // holding nothing, no Xero call inside. No new raw site, no new key.
 };
 
 // Every entry here is now a LOCK-ONLY statement (#2289): it selects a constant,
@@ -1934,6 +1938,11 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // See docs/CONCURRENCY_AND_LOCKING.md -> "Adding a member who may already be
   // in the group".
   "src/lib/family-group-membership.ts": 6,
+  // ALP-1363 (`INV-GUEST-021`): a create that must ask an agreed member again
+  // holds the club's module settings row FOR SHARE, after lock(1) and the lodge
+  // key, so switching member guests off waits for it. Counterpart: the modules
+  // route, whose update takes that row first and no advisory key.
+  "src/lib/member-guest-add-policy.ts": 1,
   // ALP-1267: a dependant unlink takes the dependant's own `Member` row FOR NO KEY
   // UPDATE, after the parent who stays and before the read that decides its one
   // write, so two unlinks of one dependant take turns. Counterparts are the

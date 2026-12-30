@@ -3890,7 +3890,7 @@ capacity unavailable -> WAITLISTED
 capacity opens/admin offers -> WAITLIST_OFFERED
 offer accepted -> confirmed or paid booking
 offer accepted with a price to pay, or force-confirmed, for a party with no adult and no approval, or at its own lodge with its review still open -> AWAITING_REVIEW
-offer accepted at another lodge for a party with no adult, approved before or not -> AWAITING_REVIEW
+offer accepted at another lodge for a party with no agreed adult there (an invited member is asked again), approved before or not -> AWAITING_REVIEW
 offer expires/declined -> WAITLISTED or CANCELLED
 stranded free confirm, admin repair -> WAITLISTED
 ```
@@ -3915,12 +3915,14 @@ confirm the updated figure; every revert to `WAITLISTED` clears the
 offered-lodge fields. When an offer lapses, or `cancelBooking` cancels the
 offered booking, the offer pass runs for the lodge that made the offer
 (`waitlistOfferLodgeId`), not the entry's own (ALP-1261). An accepted offer's
-entry and the past-date cancel start no pass.
+entry and the past-date cancel start no pass. Once per lodge per club day, the
+waitlist job also runs one for entries with a passed night and a night left.
 
 A night that has passed changes the stay, never the status (`INV-CAP-044`):
 
 ```text
 WAITLISTED, first night passed -> WAITLIST_OFFERED for the nights left, repriced, check-in asked for kept
+WAITLISTED, a night passed, a night left -> considered once a day at each lodge by the waitlist job, even when no bed came free (INV-CAP-045)
 WAITLISTED, nights left cannot be priced or are too few for the lodge's setting -> unchanged, next candidate tried
 WAITLIST_OFFERED, a night passed since the offer, accept -> WAITLIST_OFFERED, shorter stay and price commit, same deadline (OFFER_NIGHTS_CHANGED)
 WAITLIST_OFFERED, accept after an officer rejected its review -> unchanged (refused; the rejection cancels it)
@@ -4290,7 +4292,8 @@ with no booking attribution conservatively blocks minors but not adults.
 Persisted rows that already violate the invariant (manual moves, pre-#1768
 plans) surface on the board as `MINOR_ADULT_MIX` warnings rather than being
 rewritten — warning-only on the manual board is the intended function (owner
-decision 2026-07-11), not a pending hard-block. Same-booking mixing is unrestricted — Phase 0 remains the
+decision 2026-07-11), not a pending hard-block. The reviewed move (#2595) does
+refuse the mix, with the same party rule (ALP-1360). Same-booking mixing is unrestricted — Phase 0 remains the
 night-level adult-coverage rule, and minors-only ROOMS are allowed whenever
 the booking has an adult on-site that night.
 
@@ -4624,6 +4627,9 @@ booking copy of an existing cross-family guest
 PENDING -> CONFIRMED   the target, or a delegate the resolver accepts (D-5/D-10); respondedAt + respondedBy recorded; bed allocations reconciled post-commit; the booking's promo codes re-priced in the same transaction, a paid reduction returned in full the way it was paid (#3827, D-3813-5)
 PENDING -> DECLINED    same actors; then the SHARED removal path (never a second delete)
 PENDING -> EXPIRED     the nightly sweep, when now >= consentExpiresAt; then the shared removal path, electing account credit (D-15); respondedBy stays NULL because nobody decided
+waitlist offer accepted at another lodge (`INV-GUEST-021`), the NEW booking's row:
+    PENDING -> PENDING, same deadline (at least 2h); CONFIRMED -> as a new member add; DECLINED / EXPIRED / null -> unchanged
+PENDING -> EXPIRED     also the entry that accept cancels, and the new booking a moved price undoes; in the cancelling transaction, telling nobody
 CONFIRMED              terminal. D-13: no later modification of the booking re-opens it, in either policy mode
 DECLINED / EXPIRED     terminal, and normally GONE — see below
 
@@ -6397,12 +6403,16 @@ primary booking invoice create saves its link -> worth gap check (#3980,
       for want of it (gap-review-task, gap-invoice-not-in-xero), with no stored
       decision and no officer's mark -> PENDING, in the same transaction; they
       wait for the invoice and are recorded once it is in Xero (ALP-1257)
-    a card receipt for a change in the shortfall, more than its invoices have
-      room for, while the app may still bill the shortfall -> FAILED whole
-      (gap-review-task), so its rest is not lost. A receipt for any other
-      change, or naming none, is recorded at once as far as it fits. So is one
-      for a change in the shortfall once a person resolved the task (by its
-      Retry), or where the app never bills the shortfall (no change can carry
+    that invoice refused by Xero (FAILED), then sent by its Retry -> once its
+      link is stored, those receipts refused beside it -> PENDING, unless an
+      officer marked either (ALP-1328, INV-PAY-191)
+    a card receipt for a change in the shortfall, or one that carried its unpaid
+      balance (INV-PAY-191), more than its invoices have room for, while the app
+      may still bill the shortfall (gap-review-task) or send its missing invoice
+      (gap-invoice-not-in-xero) -> FAILED whole, so its rest is not lost,
+      whichever invoice comes first. Any other receipt is recorded at once as
+      far as it fits. So is one held for the task once a person resolved it (by
+      its Retry), or where the app never bills the shortfall (no change can carry
       it, or measured on the worth of the day). An officer is told of the rest
 change's card capture kept, nothing parked on its intent, primary invoice
   linked (#3953, INV-PAY-139), or the primary's link save for every captured
@@ -6411,8 +6421,12 @@ change's card capture kept, nothing parked on its intent, primary invoice
   or created under the change's supplementary-invoice anchor lock - unless the
   booking is cancelled or paid by internet banking, or another writer records
   the capture (the primary's payment, the change's own supplementary invoice,
-  or one naming or covering it, or a kept-capture invoice); a replay, or the
-  webhook and the confirm route at once, find it (already-released)
+  or one naming or covering it, or a kept-capture invoice). A paying invoice
+  that bills less than a capture carrying the shortfall's money leaves the rest
+  to the receipt, queued when that invoice is released (INV-PAY-191). A replay,
+  or the webhook and the confirm route at once, find it (already-released). One
+  found SUCCEEDED as recorded-by-supplementary-invoice with no payment linked is
+  queued afresh where the recorder now says a receipt is owed (ALP-1328)
 late change capture KEPT on a cancelled, invoiced booking (the #3639 task
   DISMISSED; #4324, INV-PAY-144) -> the keep's one decision, under the task row
   then the change's anchor lock (the repair tool's QUEUE_KEPT_LATE_CAPTURE_RECORD
