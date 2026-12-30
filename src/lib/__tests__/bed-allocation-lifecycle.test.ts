@@ -19,7 +19,7 @@ import {
 import { sweepUnbackedFutureSharedDoublesWithLocksHeld } from "@/lib/partner-share-unbacked-sweep";
 import { acquireMemberLifecycleLocks } from "@/lib/member-lifecycle-lock";
 import { BED_ALLOCATION_PRIORITY_VOCABULARY } from "@/lib/bed-allocation-settings";
-import { eachDateOnlyInRange, parseDateOnly } from "@/lib/date-only";
+import { addDaysDateOnly, eachDateOnlyInRange, parseDateOnly } from "@/lib/date-only";
 
 
 /**
@@ -4637,16 +4637,22 @@ describe("shared double invariants on the apply path (#2656)", () => {
       bookingGuestId: string;
     } | null;
     occupiedTargets?: Array<{ bedId: string; bookingGuestId: string }>;
-    /** Somebody else's child, in the held adult's room by the time of the write. */
-    childArrivedInRoom?: boolean;
+    /** Every night of both stays; one night unless a test says otherwise. */
+    nights?: Date[];
+    /** The night somebody else's child is in the held adult's room by the time of the write. */
+    childArrivedOn?: Date;
   }) {
-    const planned = [
+    const nights = options.nights ?? [NIGHT];
+    const stayEnd = addDaysDateOnly(nights.at(-1)!, 1);
+    const heldGuest = { ...HELD_GUEST, stayEnd, nights: [] };
+    const planned = nights.flatMap((stayDate) => [
       existingAllocation({
         bedId: "bed-a1",
         roomId: "room-a",
         bookingId: "held-existing",
         bookingGuestId: "he-g1",
         status: BookingStatus.PAID,
+        stayDate,
       }),
       existingAllocation({
         bedId: "bed-a2",
@@ -4654,8 +4660,9 @@ describe("shared double invariants on the apply path (#2656)", () => {
         bookingId: "prov-booking",
         bookingGuestId: "prov-g1",
         status: BookingStatus.PENDING,
+        stayDate,
       }),
-    ];
+    ]);
 
     const findMany = vi.fn(async (args: any) => {
       // promoteOrphanedSecondOccupantsBatch's lookup.
@@ -4681,22 +4688,22 @@ describe("shared double invariants on the apply path (#2656)", () => {
       // The pre-write read of the room-nights the plan touches.
       if (args?.select?.isSecondOccupant === true) {
         return [
-          {
+          ...nights.map((stayDate) => ({
             bookingId: "prov-booking",
             bookingGuestId: "prov-g1",
             bookingGuest: { ageTier: "ADULT" },
-            stayDate: NIGHT_UTC,
+            stayDate,
             roomId: "room-a",
             bedId: "bed-a2",
             isSecondOccupant: options.displacedIsSecondOccupant === true,
-          },
-          ...(options.childArrivedInRoom
+          })),
+          ...(options.childArrivedOn
             ? [
                 {
                   bookingId: "other-booking",
                   bookingGuestId: "other-kid",
                   bookingGuest: { ageTier: "CHILD" },
-                  stayDate: NIGHT_UTC,
+                  stayDate: options.childArrivedOn,
                   roomId: "room-a",
                   bedId: "bed-a3",
                   isSecondOccupant: false,
@@ -4735,8 +4742,8 @@ describe("shared double invariants on the apply path (#2656)", () => {
           status: BookingStatus.PAID,
           deletedAt: null,
           checkIn: NIGHT,
-          checkOut: NIGHT_END,
-          guests: [HELD_GUEST],
+          checkOut: stayEnd,
+          guests: [heldGuest],
         }),
         findMany: vi.fn().mockResolvedValue([
           {
@@ -4745,7 +4752,7 @@ describe("shared double invariants on the apply path (#2656)", () => {
             requestedRoomId: null,
             status: BookingStatus.PAID,
             originBookingRequest: null,
-            guests: [HELD_GUEST],
+            guests: [heldGuest],
           },
         ]),
       },
@@ -4854,7 +4861,7 @@ describe("shared double invariants on the apply path (#2656)", () => {
   });
 
   it("writes nobody into a room that now holds another party's child, and displaces nobody for it (ALP-1354)", async () => {
-    const db = displacementDb({ childArrivedInRoom: true });
+    const db = displacementDb({ childArrivedOn: NIGHT });
 
     const result = await reconcileBedAllocationsForBooking({
       bookingId: "held-new",
@@ -4866,6 +4873,25 @@ describe("shared double invariants on the apply path (#2656)", () => {
     for (const call of db.bedAllocation.deleteMany.mock.calls) {
       expect(call[0]?.where?.bookingGuestId).toBeUndefined();
     }
+  });
+
+  it("writes only the nights that survive when another party's child takes one of several (ALP-1354)", async () => {
+    const db = displacementDb({
+      nights: [NIGHT, NIGHT_END],
+      childArrivedOn: NIGHT_END,
+    });
+
+    await reconcileBedAllocationsForBooking({
+      bookingId: "held-new",
+      db: db as any,
+    });
+
+    const written = db.bedAllocation.createMany.mock.calls.flatMap(
+      (call: any[]) => call[0].data,
+    );
+    expect(
+      written.map((row: any) => [row.bookingGuestId, row.bedId, row.stayDate]),
+    ).toEqual([["hn-adult", "bed-a2", NIGHT]]);
   });
 
   it("still writes when the only occupant of the target bed-night is the row this apply just displaced", async () => {

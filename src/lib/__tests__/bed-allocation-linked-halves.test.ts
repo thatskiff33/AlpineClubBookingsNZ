@@ -198,6 +198,37 @@ describe("displacing around a linked pair", () => {
     expect(reasons).toEqual(["NO_BED_AVAILABLE", "NO_BED_AVAILABLE"]);
   });
 
+  it("gives a paid adult the bed their own unpaid half holds, when nobody else's can be taken", () => {
+    const { roomsOf, displacements, reasons } = plan({
+      prioritizeCapacityHolding: true,
+      rooms: [room("a", 1, 4)],
+      bookings: [booking("parent", [["mum", "ADULT"], ["dad", "ADULT"]], { ...PARTY, holdsCapacity: true })],
+      occupiedBedNights: [
+        ...occupied("parent", "mum", "ADULT", "a1", { partyId: "parent", holdsCapacity: true }),
+        ...occupied("child", "friend", "ADULT", "a2", unpaid("parent")),
+        ...occupied("paid", "bob", "ADULT", "a3", { partyId: "paid", holdsCapacity: true }), ...occupied("paid", "bill", "ADULT", "a4", { partyId: "paid", holdsCapacity: true }),
+      ],
+    });
+    expect({ dad: roomsOf("dad"), reasons }).toEqual({ dad: ["a", "a"], reasons: [] });
+    expect(displacements?.map((row) => [row.bookingGuestId, row.type, row.stayDate])).toEqual(NIGHTS.map((night) => ["friend", "UNALLOCATE", night]));
+  });
+
+  it("takes a stranger's unpaid bed before their own unpaid half's", () => {
+    const on = (stayDate: string, id: string, bedId: string, fields: object) => ({ bookingId: id, bookingGuestId: `${id}-guest`, ageTier: "ADULT" as const, bedId, stayDate, ...fields });
+    const { allocations, displacements } = plan({
+      prioritizeCapacityHolding: true,
+      rooms: [room("a", 1, 2)],
+      bookings: [booking("parent", [["dad", "ADULT"]], { ...PARTY, holdsCapacity: true })],
+      occupiedBedNights: [
+        on(first, "child", "a1", unpaid("parent")), on(first, "stranger", "a2", unpaid("stranger")),
+        // The second night is full of paid guests, so each night is tried alone.
+        on(second, "paid-1", "a1", { partyId: "paid-1", holdsCapacity: true }), on(second, "paid-2", "a2", { partyId: "paid-2", holdsCapacity: true }),
+      ],
+    });
+    expect(allocations.map((row) => [row.stayDate, row.bedId])).toEqual([[first, "a2"]]);
+    expect(evicted(displacements)).toEqual(["stranger"]);
+  });
+
   /** A paid stranger arrives where `mum` (paid) and `kid` (unpaid half) share room a. */
   const strangerArrives = (rooms: BedAllocationRoom[], kidsParty = "parent") => plan({
     prioritizeCapacityHolding: true, rooms,

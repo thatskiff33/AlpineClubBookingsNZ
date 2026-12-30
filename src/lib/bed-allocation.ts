@@ -3159,45 +3159,54 @@ function tryDisplaceForHeldGuestNight(
     }
   }
 
-  for (const room of orderedRooms) {
-    for (const bed of room.beds) {
-      const key = occupiedKey(bed.id, stayDate);
-      // An attribution-less hold (custodian #2286, whole-lodge #2317) shares
-      // this key with any real row on the same bed-night. Evicting that row
-      // would NOT free the bed, so the bed is not a displacement target — the
-      // guest-night stays unallocated instead (#2317 review).
-      if (state.permanentlyOccupied.has(key)) continue;
-      // Claim a bed-night only when ONE booking owns every occupant of it and
-      // that whole booking is displaceable (#2656). A shared DOUBLE split
-      // across two bookings is never a displacement target: evicting one of
-      // them frees no bed, and taking it anyway is exactly how a stranger ends
-      // up written in beside someone else's second occupant.
-      // An empty bed-night is not a displacement target; reading the first
-      // occupant is what says the bed-night has one at all (#2800).
-      const occupants = occupantsOnBedNight(state, key);
-      const occupant = occupants[0];
-      if (occupant === undefined) continue;
-      if (occupants.some((row) => row.bookingId !== occupant.bookingId)) {
-        continue;
-      }
-      if (isSameParty(state, occupant.bookingId, booking.id)) continue;
-      if (!isBookingWhollyDisplaceable(state, occupant.bookingId)) continue;
-      // Evicting this occupant must clear the room-night's composition
-      // conflict for the incoming guest: any conflicting row from a booking
-      // OTHER than the one being evicted keeps the room off-limits.
-      const conflicting = otherRoomNightBookingsWith(
-        state,
-        room.id,
-        stayDate,
-        booking.id,
-        isMinor ? "adults" : "minors",
-      );
-      if (conflicting.some((id) => id !== occupant.bookingId)) continue;
+  // Other parties' provisional beds are searched first. Only when none of them can
+  // be taken may an adult take a bed from their own unpaid half, because the booking
+  // that holds its place comes first. A minor never may: the beds there can be their
+  // own parents' (ALP-1354).
+  for (const ownParty of isMinor ? [false] : [false, true]) {
+    for (const room of orderedRooms) {
+      for (const bed of room.beds) {
+        const key = occupiedKey(bed.id, stayDate);
+        // An attribution-less hold (custodian #2286, whole-lodge #2317) shares
+        // this key with any real row on the same bed-night. Evicting that row
+        // would NOT free the bed, so the bed is not a displacement target — the
+        // guest-night stays unallocated instead (#2317 review).
+        if (state.permanentlyOccupied.has(key)) continue;
+        // Claim a bed-night only when ONE booking owns every occupant of it and
+        // that whole booking is displaceable (#2656). A shared DOUBLE split
+        // across two bookings is never a displacement target: evicting one of
+        // them frees no bed, and taking it anyway is exactly how a stranger ends
+        // up written in beside someone else's second occupant.
+        // An empty bed-night is not a displacement target; reading the first
+        // occupant is what says the bed-night has one at all (#2800).
+        const occupants = occupantsOnBedNight(state, key);
+        const occupant = occupants[0];
+        if (occupant === undefined) continue;
+        if (occupants.some((row) => row.bookingId !== occupant.bookingId)) {
+          continue;
+        }
+        if (occupant.bookingId === booking.id) continue;
+        if (isSameParty(state, occupant.bookingId, booking.id) !== ownParty) {
+          continue;
+        }
+        if (!isBookingWhollyDisplaceable(state, occupant.bookingId)) continue;
+        // Evicting this occupant must clear the room-night's composition
+        // conflict for the incoming guest: any conflicting row from a booking
+        // OTHER than the one being evicted keeps the room off-limits.
+        const conflicting = otherRoomNightBookingsWith(
+          state,
+          room.id,
+          stayDate,
+          booking.id,
+          isMinor ? "adults" : "minors",
+        );
+        if (conflicting.some((id) => id !== occupant.bookingId)) continue;
 
-      const snapshot = evictBooking(state, occupant.bookingId);
-      placeGuestNight(state, booking, guest, room, bed, stayDate);
-      relocateOrUnallocateBooking(state, snapshot, booking.id);
-      return true;
+        const snapshot = evictBooking(state, occupant.bookingId);
+        placeGuestNight(state, booking, guest, room, bed, stayDate);
+        relocateOrUnallocateBooking(state, snapshot, booking.id);
+        return true;
+      }
     }
   }
 

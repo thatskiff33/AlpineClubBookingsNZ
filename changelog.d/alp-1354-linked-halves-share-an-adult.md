@@ -11,6 +11,8 @@
     from a cancelled linked booking or from a group trip's organiser.
   - Placing a child never takes the beds of the adults in their linked booking, and
     an arriving booking uses other free beds before it separates a child from them.
+  - An adult whose booking holds its place can take a bed from their own unpaid
+    linked booking, but only when no other bed can be found for them.
   - The bed board and the booking page now say when automatic allocation left a
     child without a bed because no adult is staying, and on which nights.
   - The board no longer warns about a child sharing a room with the adult from
@@ -24,8 +26,9 @@
   child in it, automatic allocation planned to move the child out first. If the new
   adult then took a bed that was already free, the child was not moved, and the two
   shared the room. It could happen to any booking not yet holding its beds, and to a
-  child an officer had placed by hand. The child is now moved first, and if that
-  cannot be done the adult is not placed in that room.
+  child an officer had placed by hand. The child's booking is now moved to
+  another room first. If no other room can take it, it goes back to the
+  awaiting-allocation list.
 
   Rooms already shared this way are not changed. The bed board warns about each one:
   look for a child in a room with an adult from another booking.

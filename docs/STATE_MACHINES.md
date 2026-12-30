@@ -4235,14 +4235,17 @@ capacity, and these provisional rows give it none (`INV-CAP-004`). The phases:
    displacement UNIT is a provisional booking's entire visible stay: evicted
    bookings (newest first) are relocated whole to ONE other room (`MOVE`) or
    wholly unallocated (`UNALLOCATE`) — never night-split, never a MOVE/
-   UNALLOCATE mix. Nobody is evicted for their own split half, and free beds that
-   place as many guest-nights are used before parting a child from the adult of
+   UNALLOCATE mix. This step never evicts the booking's own split half (step 3 may,
+   for an adult only), and free beds that place as many guest-nights are used before parting a child from the adult of
    their linked half who shares their room (ALP-1354). A booking with an admin-approved night anywhere, or a stay
    extending beyond the load envelope, is never displaced.
 3. **Per-night split fallback** — the legacy whole-night/split logic for
    bookings no single room can host, reported in
    `BedAllocationPlan.roomContinuityFallbackBookingIds`; held-booking
-   displacement here still uses the whole-booking primitive. Within a night
+   displacement here still uses the whole-booking primitive. It searches other
+   parties' provisional beds first; only when none can be taken may an adult take
+   the bed of their own unpaid split half, and a minor never may (ALP-1354).
+   Within a night
    (#1768): minors join rooms already holding the booking's adults, one adult
    then heads each further room with minors while adults last (family
    pairing), leftover adults spread first-fit, and remaining minors **overflow
