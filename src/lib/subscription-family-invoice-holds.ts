@@ -10,6 +10,7 @@ import type {
 import { chargeFamilyAxisKey } from "@/lib/membership-charge-axis";
 import { subscriptionFeeTier } from "@/lib/policies/subscription";
 import { isSubscriptionSettled } from "@/lib/subscription-charge-already-paid";
+import { findOtherLiveInvoices } from "@/lib/subscription-other-live-invoice";
 
 /**
  * What holds a family back from a (second) PER_FAMILY charge for a season
@@ -25,8 +26,8 @@ type Store = Prisma.TransactionClient | PrismaClient;
 
 /**
  * Every family-group membership whose member already holds a LIVE season Xero
- * invoice (xeroInvoiceId not null) OR an ACTIVE coverage claim (releasedAt IS
- * NULL). The preview's per-member skip-set only suppresses the invoice-HOLDER;
+ * invoice (xeroInvoiceId not null, or another live one recorded beside it,
+ * ALP-1343) OR an ACTIVE coverage claim (releasedAt IS NULL). The preview's per-member skip-set only suppresses the invoice-HOLDER;
  * a family group billed PER_FAMILY would otherwise mint a SECOND family charge
  * to the recipient because a not-yet-invoiced child (no invoice link, no
  * coverage row) still proceeds through the PER_FAMILY branch and folds the whole
@@ -35,8 +36,9 @@ type Store = Prisma.TransactionClient | PrismaClient;
  * group. The subset is bounded by the number of invoiced/covered members, so
  * this stays cheap.
  */
-export function findFamilyInvoiceHolders(db: Store, { seasonYear, familyGroupId }: { seasonYear: number; familyGroupId?: string }) {
-  return db.familyGroupMember.findMany({
+export async function findFamilyInvoiceHolders(db: Store, { seasonYear, familyGroupId }: { seasonYear: number; familyGroupId?: string }) {
+  const otherInvoices = await findOtherLiveInvoices(db);
+  const holders = await db.familyGroupMember.findMany({
     where: {
       ...(familyGroupId ? { familyGroupId } : {}),
       member: {
@@ -45,6 +47,7 @@ export function findFamilyInvoiceHolders(db: Store, { seasonYear, familyGroupId 
             seasonYear,
             OR: [
               { xeroInvoiceId: { not: null } },
+              ...(otherInvoices.size > 0 ? [{ id: { in: [...otherInvoices.keys()] } }] : []),
               { chargeCoverage: { some: { releasedAt: null } } },
             ],
           },
@@ -83,6 +86,7 @@ export function findFamilyInvoiceHolders(db: Store, { seasonYear, familyGroupId 
             where: { seasonYear },
             take: 1,
             select: {
+              id: true,
               xeroInvoiceId: true,
               xeroInvoiceNumber: true,
               status: true,
@@ -105,6 +109,17 @@ export function findFamilyInvoiceHolders(db: Store, { seasonYear, familyGroupId 
       },
     },
   });
+  return holders.map((holder) => ({ ...holder, liveInvoices: liveInvoicesOf(holder.member.subscriptions[0], otherInvoices) }));
+}
+
+/** The invoices a season row is live on: the one it names first, then each other one recorded (ALP-1343). */
+function liveInvoicesOf(
+  sub: { id: string; xeroInvoiceId: string | null; xeroInvoiceNumber: string | null } | undefined,
+  otherInvoices: Awaited<ReturnType<typeof findOtherLiveInvoices>>,
+): LiveInvoice[] {
+  if (!sub) return [];
+  const named = sub.xeroInvoiceId === null ? [] : [{ id: sub.xeroInvoiceId, number: sub.xeroInvoiceNumber }];
+  return [...named, ...(otherInvoices.get(sub.id) ?? []).filter(({ id }) => id !== sub.xeroInvoiceId)];
 }
 
 /**
@@ -126,16 +141,21 @@ export function findActiveFamilyInvoiceMarkers(db: Store, { seasonYear, familyGr
 }
 
 type FamilyInvoiceHolder = Awaited<ReturnType<typeof findFamilyInvoiceHolders>>[number];
+type LiveInvoice = { id: string; number: string | null };
 type HolderMembershipType = { id: string; subscriptionBehavior: MembershipTypeSubscriptionBehavior };
 
 type FamilyHoldVerdict =
   | {
       holds: true;
+      /** The live invoice that holds the family; where a family charge's claim does, the one on the member's row. */
+      invoice: LiveInvoice | null;
       /** #2161 FINDING 1: held by the fail-closed unresolvable-basis path, so the officer can see WHY. */
       basisUnresolvable: boolean;
     }
   | {
       holds: false;
+      /** With `differenceInvoiceFor`: the invoice that passed as it. */
+      invoice: LiveInvoice | null;
       /**
        * The closed charge's axis key, when this member's invoice WOULD have held
        * the family but passed as Finance's difference invoice (#4110 round 5).
@@ -180,17 +200,17 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
     return category && category.isActive ? category : null;
   };
 
-  // ALP-1330: the tier the holder's live invoice was priced at. "Age today"
+  // ALP-1330: the tier one of the holder's live invoices was priced at. "Age today"
   // bills a member who ages into owing at their new tier, so that is the tier of
   // an invoice raised on their own part-season charge, and only of that one. An
   // invoice no charge of theirs raised may be the family's from before they aged
   // up: it keeps the season-start tier, where an exempt tier with no fee leaves
   // the basis unknown and the family held. So the part-season tier can only
   // clear a family, never hold one the season-start tier would clear.
-  const billedTierOf = async (holder: FamilyInvoiceHolder["member"], membershipType: HolderMembershipType) => {
+  const billedTierOf = async (holder: FamilyInvoiceHolder["member"], membershipType: HolderMembershipType, invoice: LiveInvoice) => {
     const [sub] = holder.subscriptions;
     const raisedOn = sub?.chargeCoverage.find(({ charge }) =>
-      charge.billingBasis === "PER_MEMBER" && charge.xeroInvoiceId !== null && charge.xeroInvoiceId === sub.xeroInvoiceId)?.charge;
+      charge.billingBasis === "PER_MEMBER" && charge.xeroInvoiceId === invoice.id)?.charge;
     const partSeasonTier = raisedOn ? await resolve.partSeasonTierOn(holder, membershipType, raisedOn.decisionDate) : null;
     return partSeasonTier ?? subscriptionFeeTier(
       membershipType.subscriptionBehavior,
@@ -204,7 +224,7 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
   // type → per-tier fee → billingBasis). It must work for holders OUTSIDE the
   // scoped member set, which it does because the holder query fetched the same
   // resolution inputs and the role-default types cover holder roles too.
-  const billingBasisOf = async (holder: FamilyInvoiceHolder["member"]): Promise<MembershipFeeBillingBasis | null> => {
+  const billingBasisOf = async (holder: FamilyInvoiceHolder["member"], invoice: LiveInvoice): Promise<MembershipFeeBillingBasis | null> => {
     const membershipType = membershipTypeOf(holder);
     if (!membershipType || membershipType.subscriptionBehavior === "NOT_REQUIRED") return null;
     // A holder on an active subscription category is billed through the
@@ -216,7 +236,7 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
     // raise the rebill-beside-an-invoice warning (#4496 review, billing
     // defect 3).
     if (activeCategoryOf(holder)) return "PER_FAMILY";
-    const fee = await resolve.feeFor(membershipType.id, await billedTierOf(holder, membershipType));
+    const fee = await resolve.feeFor(membershipType.id, await billedTierOf(holder, membershipType, invoice));
     return fee?.billingBasis ?? null;
   };
 
@@ -225,7 +245,9 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
    * group's PER_FAMILY charge. Coverage trigger: an active claim from a
    * PER_FAMILY charge for THIS family group suppresses (a PER_MEMBER charge's
    * coverage does not). Bare live-invoice trigger (legacy, no charge row):
-   * suppress only if the holder's OWN resolved basis is PER_FAMILY.
+   * suppress only if the holder's OWN resolved basis is PER_FAMILY. A member
+   * with several live invoices (ALP-1343) holds the family when ANY of them
+   * would hold it alone.
    *
    * `ownChargeIds`: the charges the asking confirm has written so far. A family
    * on two PER_FAMILY types is billed one charge for each, so the first must not
@@ -238,8 +260,18 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
         && claim.charge.familyGroupId === row.familyGroupId
         && !ownChargeIds.includes(claim.chargeId),
     );
-    if (coverageSuppresses) return { holds: true, basisUnresolvable: false };
-    if (sub?.xeroInvoiceId == null) return { holds: false, differenceInvoiceFor: null };
+    if (coverageSuppresses) return { holds: true, basisUnresolvable: false, invoice: row.liveInvoices[0] ?? null };
+    let passed: FamilyHoldVerdict = { holds: false, differenceInvoiceFor: null, invoice: null };
+    for (const invoice of row.liveInvoices) {
+      const verdict = await judgeInvoice(row, invoice);
+      if (verdict.holds) return verdict;
+      if (!passed.differenceInvoiceFor) passed = verdict;
+    }
+    return passed;
+  };
+
+  /** One live invoice, judged on its own: the bare-invoice half of {@link judge}. */
+  const judgeInvoice = async (row: FamilyInvoiceHolder, invoice: LiveInvoice): Promise<FamilyHoldVerdict> => {
     // #2161 FINDING 1 (FAIL CLOSED): a bare live-invoice holder (no PER_FAMILY
     // coverage claim) suppresses its family unless its OWN basis PROVABLY
     // resolves to a non-PER_FAMILY (PER_MEMBER-ish) value. A null / unresolvable
@@ -255,8 +287,8 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
     // type / fee config, or void the stale invoice in Xero (link nulled + coverage
     // released, then the group re-bills as one entry — see
     // docs/guides/subscriptions.md).
-    const basis = await billingBasisOf(row.member);
-    if (basis === "PER_MEMBER") return { holds: false, differenceInvoiceFor: null };
+    const basis = await billingBasisOf(row.member, invoice);
+    if (basis === "PER_MEMBER") return { holds: false, differenceInvoiceFor: null, invoice: null };
     // #4110 review rounds 4 and 5: a bare invoice held by a member a closed
     // charge for this family and type covered without a standing payment —
     // exempt at a close, or reversed under an older charge — is Finance's
@@ -284,16 +316,16 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
         })
       : null;
     if (holderKey && resolve.isDifferenceInvoiceHolder(holderKey, row.memberId)) {
-      return { holds: false, differenceInvoiceFor: holderKey };
+      return { holds: false, differenceInvoiceFor: holderKey, invoice };
     }
-    return { holds: true, basisUnresolvable: basis == null };
+    return { holds: true, basisUnresolvable: basis == null, invoice };
   };
 
   // The difference invoices the preview let past, as its warning about an entry
   // billed beside one names them (CLOSED_FAMILY_REBILL_BESIDE_INVOICE).
   const warnedInvoices = new Set<string>();
-  const warnedInvoiceKey = ({ familyGroupId, memberId, member }: FamilyInvoiceHolder) =>
-    JSON.stringify([familyGroupId, memberId, member.subscriptions[0]?.xeroInvoiceNumber ?? member.subscriptions[0]?.xeroInvoiceId]);
+  const warnedInvoiceKey = ({ familyGroupId, memberId }: FamilyInvoiceHolder, { invoice }: FamilyHoldVerdict) =>
+    JSON.stringify([familyGroupId, memberId, invoice?.number ?? invoice?.id]);
 
   // Whether a charge closed as already paid still bills its family (#4110), and
   // whose invoice may be its difference invoice, both turn on who it covered is
@@ -314,7 +346,7 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
     /** The preview's question, asked of every holder in the season. */
     async judgeForPreview(row: FamilyInvoiceHolder): Promise<FamilyHoldVerdict> {
       const verdict = await judge(row);
-      if (!verdict.holds && verdict.differenceInvoiceFor) warnedInvoices.add(warnedInvoiceKey(row));
+      if (!verdict.holds && verdict.differenceInvoiceFor) warnedInvoices.add(warnedInvoiceKey(row, verdict));
       return verdict;
     },
     /**
@@ -334,7 +366,7 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
       for (const holder of holders) {
         const verdict = await judge(holder, ownChargeIds);
         if (verdict.holds) return false;
-        if (verdict.differenceInvoiceFor === familyAxisKey && !warnedInvoices.has(warnedInvoiceKey(holder))) return false;
+        if (verdict.differenceInvoiceFor === familyAxisKey && !warnedInvoices.has(warnedInvoiceKey(holder, verdict))) return false;
       }
       return true;
     },

@@ -15,6 +15,7 @@ import {
   checkMembershipStatus,
   hasStrongSubscriptionInvoiceMatch,
 } from "@/lib/xero-membership-sync";
+import { retireVoidedOtherInvoices } from "@/lib/subscription-other-live-invoice";
 import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { retiredCardRefundReversalLink } from "@/lib/xero-card-refund-reversal-outbox";
 import { cancelledSupplementaryInvoiceStamp } from "@/lib/xero-cancelled-invoice-status";
@@ -156,6 +157,8 @@ export async function reconcileXeroInvoice(
       role: link.role,
     });
   }
+  // ALP-1343: after the loop, which writes every linked row active.
+  await retireVoidedOtherInvoices([invoice]);
 
   const paymentLinks = dedupeXeroObjectLinks(
     (invoice.payments ?? []).flatMap((payment) => {

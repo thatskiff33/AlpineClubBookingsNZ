@@ -846,13 +846,13 @@ export async function buildSubscriptionBillingPreview(input: {
     const sub = row.member.subscriptions[0];
     const verdict = await familyHoldRule.judgeForPreview(row);
     if (!verdict.holds) {
-      if (verdict.differenceInvoiceFor && sub?.xeroInvoiceId != null) {
+      if (verdict.differenceInvoiceFor && verdict.invoice) {
         // It would have held the family: if the family is billed again,
         // the officer is told this member already holds it.
         const holderKey = verdict.differenceInvoiceFor;
         invoiceHoldersByFamilyKey.set(holderKey, [...(invoiceHoldersByFamilyKey.get(holderKey) ?? []), {
           memberName: `${row.member.firstName} ${row.member.lastName}`.trim(),
-          invoice: sub.xeroInvoiceNumber ?? sub.xeroInvoiceId,
+          invoice: verdict.invoice.number ?? verdict.invoice.id,
         }].sort((left, right) => compareOrdinal(left.memberName, right.memberName) || compareOrdinal(left.invoice, right.invoice)));
       }
       continue;
@@ -861,9 +861,10 @@ export async function buildSubscriptionBillingPreview(input: {
     const candidate = {
       holderMemberId: row.memberId,
       holderName: `${row.member.firstName} ${row.member.lastName}`.trim(),
-      xeroInvoiceNumber: sub?.xeroInvoiceNumber ?? null,
-      status: sub?.status ?? null,
-      hasLiveInvoice: sub?.xeroInvoiceId != null,
+      xeroInvoiceNumber: verdict.invoice?.number ?? null,
+      // The row's status is that of the invoice it names, never of another one (ALP-1343).
+      status: verdict.invoice && verdict.invoice.id !== sub?.xeroInvoiceId ? null : sub?.status ?? null,
+      hasLiveInvoice: verdict.invoice != null,
       basisUnresolvable: verdict.basisUnresolvable,
     };
     const existing = familySuppressionInfo.get(row.familyGroupId);

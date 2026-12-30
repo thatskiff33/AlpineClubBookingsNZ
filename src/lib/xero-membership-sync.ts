@@ -37,6 +37,7 @@ import { determineSubscriptionStatus } from "@/lib/xero-subscription-invoice-sta
 import { loadMembershipLockoutSettings } from "@/lib/membership-lockout-settings";
 import { owesSubscriptionForAccess } from "@/lib/subscription-lockout-facts";
 import { syncAgeUpTopUpInvoices, withoutAgeUpTopUpInvoices } from "@/lib/subscription-age-up-sync";
+import { OTHER_SUBSCRIPTION_INVOICE_ROLE, readVoidedOtherInvoices, recordOtherLiveInvoices, retireVoidedOtherInvoices } from "@/lib/subscription-other-live-invoice";
 import {
   lockSubscriptionBillingSeason,
   SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS,
@@ -863,30 +864,21 @@ export async function checkMembershipStatus(
     let subscriptionRecordId: string | null = null;
     if (matchedInvoiceId) {
       const clubTodayForFanout = dateOnlyInstantOf(clubTodayCalendarDate);
+      const linked = {
+        status: status.status, paidAt: status.paidAt,
+        xeroInvoiceId: matchedInvoiceId, xeroInvoiceNumber: matchedInvoiceNumber, xeroOnlineInvoiceUrl: onlineInvoiceUrl,
+      };
+      // ALP-1343 (`INV-MONEY-058`): a check that began before the invoice worker can save another invoice over the charge's own.
+      const rowIds = immutableChargeInvoiceId && existingSubscription ? [existingSubscription.id] : [];
+      const voidedInvoiceIds = await readVoidedOtherInvoices({ xero, tenantId }, { rowIds, invoiceId: matchedInvoiceId });
       const subscriptionRecord = await prisma.$transaction(async (tx) => {
+        await recordOtherLiveInvoices(tx, { rowIds, invoice: { id: matchedInvoiceId, number: matchedInvoiceNumber }, seasonYear: year, voidedInvoiceIds });
         const row = await tx.memberSubscription.upsert({
           where: {
             memberId_seasonYear: { memberId, seasonYear: year },
           },
-          update: {
-            status: status.status,
-            xeroInvoiceId: matchedInvoiceId,
-            xeroInvoiceNumber: matchedInvoiceNumber,
-            xeroOnlineInvoiceUrl: onlineInvoiceUrl,
-            paidAt: status.paidAt,
-            manuallyMarkedPaidAt: null,
-            manuallyMarkedPaidByMemberId: null,
-            manualPaymentNote: null,
-          },
-          create: {
-            memberId,
-            seasonYear: year,
-            status: status.status,
-            xeroInvoiceId: matchedInvoiceId,
-            xeroInvoiceNumber: matchedInvoiceNumber,
-            xeroOnlineInvoiceUrl: onlineInvoiceUrl,
-            paidAt: status.paidAt,
-          },
+          update: { ...linked, manuallyMarkedPaidAt: null, manuallyMarkedPaidByMemberId: null, manualPaymentNote: null },
+          create: { memberId, seasonYear: year, ...linked },
         });
         await enqueueHostingCoverageReevaluationForMember(
           memberId,
@@ -1071,7 +1063,7 @@ export async function releaseVoidedSubscriptionInvoice(input: {
         where: {
           localModel: "MemberSubscription",
           xeroObjectId: input.voidedInvoiceId,
-          role: "SUBSCRIPTION_INVOICE",
+          role: { in: ["SUBSCRIPTION_INVOICE", OTHER_SUBSCRIPTION_INVOICE_ROLE] },
           active: true,
           ...(input.subscriptionId ? { localId: input.subscriptionId } : {}),
         },
@@ -1433,6 +1425,7 @@ export async function refreshAllMembershipStatuses(
     )
   );
   // #5190 PR 3: a top-up has no coverage, so its invoice is followed here.
+  await retireVoidedOtherInvoices(changedInvoices); // ALP-1343
   await syncAgeUpTopUpInvoices(changedInvoices, clubToday(await readClubTimeZoneOutsideRequest()));
   const changedChargeCoverage = changedInvoiceIds.length > 0
     ? await prisma.membershipSubscriptionChargeCoverage.findMany({

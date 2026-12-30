@@ -51,6 +51,7 @@ import {
   SUBSCRIPTION_ALREADY_PAID_CODE,
   subscriptionAlreadyPaidConflictMessage,
 } from "@/lib/subscription-charge-already-paid";
+import { readVoidedOtherInvoices, recordOtherLiveInvoices } from "@/lib/subscription-other-live-invoice";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 
 /**
@@ -500,6 +501,11 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
   }
   if (!invoiceId) throw new Error("Xero did not return an invoice identifier for the subscription charge.");
 
+  // ALP-1343 (`INV-MONEY-058`): a covered row already on another live invoice keeps that one known too.
+  const ownInvoice = { id: invoiceId, number: invoiceNumber };
+  const rowIds = charge.coverage.map((row) => row.subscription.id);
+  const voidedInvoiceIds = await readVoidedOtherInvoices({ xero, tenantId }, { rowIds, invoiceId });
+
   // Durably record creation/adoption before attempting Xero email. A crash or
   // email failure now resumes from this identifier and cannot mint a duplicate.
   //
@@ -549,13 +555,14 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
       }
       return { kind: "skipped", reason: current?.status ?? "MISSING" };
     }
+    await recordOtherLiveInvoices(tx, { rowIds, invoice: ownInvoice, seasonYear: charge.seasonYear, voidedInvoiceIds });
     // #1944: never blind-downgrade a PAID subscription (e.g. manually marked
     // paid between the guard above and this transaction). Skipped rows keep
     // their PAID status and manual provenance; the invoice link is still
     // recorded on the charge and object links for the admin to reconcile.
     const downgraded = await tx.memberSubscription.updateMany({
       where: {
-        id: { in: charge.coverage.map((row) => row.subscription.id) },
+        id: { in: rowIds },
         status: { not: "PAID" },
       },
       data: { status: "UNPAID", xeroInvoiceId: invoiceId, xeroInvoiceNumber: invoiceNumber },
@@ -576,37 +583,18 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
     // value, used by every branch, as `xero-object-url-write-guard.test.ts`
     // requires of every direct writer.
     const linkUrl = stripXeroOrgShortCode(buildXeroInvoiceUrl(invoiceId));
-    for (const covered of charge.coverage) {
-      await tx.xeroObjectLink.upsert({
-        where: {
-          localModel_localId_xeroObjectType_xeroObjectId_role: {
-            localModel: "MemberSubscription", localId: covered.subscription.id,
-            xeroObjectType: "SUBSCRIPTION", xeroObjectId: invoiceId, role: "SUBSCRIPTION_INVOICE",
-          },
-        },
-        update: { active: true, xeroObjectNumber: invoiceNumber, xeroObjectUrl: linkUrl, metadata: { seasonYear: charge.seasonYear } },
-        create: {
-          localModel: "MemberSubscription", localId: covered.subscription.id,
-          xeroObjectType: "SUBSCRIPTION", xeroObjectId: invoiceId,
-          xeroObjectNumber: invoiceNumber, xeroObjectUrl: linkUrl,
-          role: "SUBSCRIPTION_INVOICE", metadata: { seasonYear: charge.seasonYear },
-        },
+    const saveLink = (record: { localModel: string; localId: string; xeroObjectType: string }, metadata: Prisma.InputJsonObject) => {
+      const key = { ...record, xeroObjectId: ownInvoice.id, role: "SUBSCRIPTION_INVOICE" };
+      return tx.xeroObjectLink.upsert({
+        where: { localModel_localId_xeroObjectType_xeroObjectId_role: key },
+        update: { active: true, xeroObjectNumber: invoiceNumber, xeroObjectUrl: linkUrl, metadata },
+        create: { ...key, xeroObjectNumber: invoiceNumber, xeroObjectUrl: linkUrl, metadata },
       });
+    };
+    for (const covered of charge.coverage) {
+      await saveLink({ localModel: "MemberSubscription", localId: covered.subscription.id, xeroObjectType: "SUBSCRIPTION" }, { seasonYear: charge.seasonYear });
     }
-    await tx.xeroObjectLink.upsert({
-      where: {
-        localModel_localId_xeroObjectType_xeroObjectId_role: {
-          localModel: "MembershipSubscriptionCharge", localId: charge.id,
-          xeroObjectType: "INVOICE", xeroObjectId: invoiceId, role: "SUBSCRIPTION_INVOICE",
-        },
-      },
-      update: { active: true, xeroObjectNumber: invoiceNumber, xeroObjectUrl: linkUrl, metadata: { adopted } },
-      create: {
-        localModel: "MembershipSubscriptionCharge", localId: charge.id,
-        xeroObjectType: "INVOICE", xeroObjectId: invoiceId, xeroObjectNumber: invoiceNumber,
-        xeroObjectUrl: linkUrl, role: "SUBSCRIPTION_INVOICE", metadata: { adopted },
-      },
-    });
+    await saveLink({ localModel: "MembershipSubscriptionCharge", localId: charge.id, xeroObjectType: "INVOICE" }, { adopted });
     return { kind: "recorded" };
   });
   if (recorded.kind === "stray") {
