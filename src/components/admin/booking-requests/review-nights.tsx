@@ -1,0 +1,47 @@
+"use client";
+
+import { UncoveredNightsList } from "@/components/uncovered-nights-list";
+import type { SupervisionReviewCard } from "@/lib/adult-supervision-card";
+
+/** What the notes box says of itself: a hosting approval is always given a reason (`INV-HOST-006`). */
+export function adminNotesLabel(card: SupervisionReviewCard | null): string {
+  return card?.hostingPending
+    ? "Admin notes (required)"
+    : "Admin notes (required to reject; optional for approval)";
+}
+
+/**
+ * The nights an officer is deciding on an open no-adult review (`INV-HOST-056`),
+ * with the hosting rule's beside them when that review is open too: one card, one
+ * decision.
+ */
+export function ReviewNights({ card }: { card: SupervisionReviewCard }) {
+  return (
+    <div
+      className="space-y-3 rounded-md border border-warning-6 bg-warning-3 p-3 text-sm text-warning-11"
+      data-testid="review-nights"
+    >
+      {card.uncoveredNights.length > 0 ? (
+        <div>
+          <p className="font-medium">No adult is staying with a child</p>
+          <UncoveredNightsList className="mt-1" childNights={card.uncoveredNights} />
+        </div>
+      ) : (
+        <p className="font-medium">The nights this review was opened for now have an adult.</p>
+      )}
+      {card.hostingPending && (
+        <div>
+          <p className="font-medium">No adult member is hosting a non-member guest</p>
+          <UncoveredNightsList className="mt-1" childNights={card.hostingNights} />
+        </div>
+      )}
+      <p>
+        {card.hostingPending
+          ? "Approving decides both rules for the nights shown, and needs a reason."
+          : card.uncoveredNights.length > 0
+            ? "Approving covers the nights shown."
+            : "Approving closes the review."}
+      </p>
+    </div>
+  );
+}

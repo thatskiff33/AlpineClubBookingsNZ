@@ -115,9 +115,9 @@ import {
   PaidUpAdultMemberRequiredError,
   toSubscriptionLockoutParticipants,
 } from "@/lib/subscription-lockout-enforcement";
-import { requiresAdultSupervisionReview } from "@/lib/booking-review";
 // Imported directly, not through the barrel: route tests mock the barrel whole.
-import { resolveGuestAddReviewFields } from "@/lib/booking-modify-review";
+import { loadSupervisionChange, settleSupervisionEvidence, writeOtherHalfReviews } from "@/lib/adult-supervision-party";
+import { resolveGuestAddReviewFields, supervisionReviewData } from "@/lib/booking-modify-review";
 import {
   activeLifecycleEditRefusal,
   getBookingEditPolicy,
@@ -592,19 +592,28 @@ export async function POST(
       // The rows themselves, not the pricing view: they carry each guest's
       // consent (stored, or planned for an added row), and only an agreed adult
       // counts (#3770, owner decision).
-      const requiresAdminReview = requiresAdultSupervisionReview([
-        ...booking.guests,
-        ...normalizedNewGuests.map((guest) => ({
-          ageTier: guest.ageTier,
-          consentStatus: guestConsentStatus(guest),
-        })),
-      ]);
+      const supervision = await loadSupervisionChange(tx, { ...booking, lodgeId: bookingLodgeId }, {
+        checkIn: booking.checkIn,
+        checkOut: booking.checkOut,
+        guests: [
+          ...booking.guests,
+          ...normalizedNewGuests.map((guest) => ({
+            ageTier: guest.ageTier,
+            consentStatus: guestConsentStatus(guest),
+            // An added guest stays the whole booking.
+            stayStart: null,
+            stayEnd: null,
+            nights: null,
+          })),
+        ],
+      });
       // The full edit's own answer (`INV-MOD-013`), decided before anything is written.
       const reviewFields = resolveGuestAddReviewFields({
         booking,
         role: actorRole,
         actorId: session.user.id,
-        nowFlagged: requiresAdminReview,
+        change: supervision,
+        format,
       });
 
       const groupDiscountSetting = await tx.groupDiscountSetting.findUnique({
@@ -964,7 +973,15 @@ export async function POST(
           finalPriceCents: newFinalPriceCents,
           hasNonMembers,
           nonMemberHoldUntil,
-          ...reviewFields,
+          ...supervisionReviewData({
+            ...reviewFields,
+            adultSupervisionEvidence: await settleSupervisionEvidence(
+              tx,
+              booking,
+              reviewFields.adultSupervisionEvidence,
+              booking.guests.map((guest) => guest.id),
+            ),
+          }),
           status: holdAdjustedStatus,
         },
         include: { guests: true, payment: true },
@@ -989,6 +1006,7 @@ export async function POST(
       // take exact-night cover away from another booking on this account (a night
       // range that shifts, an adult member whose row is replaced). The disposition
       // travels with the actor.
+      await writeOtherHalfReviews(tx, supervision, { role: actorRole, actorId: session.user.id, format });
       await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
           ...hostingCoverageActorOptions({
             // #3232: a guest change moves nobody's dates, so no vacated window.

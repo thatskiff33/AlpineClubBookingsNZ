@@ -288,7 +288,7 @@ export const BOOKINGS_SETUP_MCP_ACTIONS: readonly McpAction[] = [
     id: "get_adult_member_hosting_policy",
     title: "Read the adult-member hosting policy",
     summary:
-      "Officer: whether non-member guests must be covered by an adult member, for the club or, with `lodgeId`, one lodge: this scope's own mode, capacity mode, host scopes and `version`, `configured`, and under `effective` the rule actually in force, where it comes from and a plain-English description.",
+      "Officer: whether non-member guests must be covered by an adult member, and whether a child may stay a night with no adult (`supervisionMode`), for the club or, with `lodgeId`, one lodge: this scope's own mode, capacity mode, host scopes and `version`, `configured`, and under `effective` the rule actually in force, where it comes from and a plain-English description.",
     method: "GET",
     path: "/api/admin/booking-policies/adult-member-hosting",
     query: adminPolicyLodgeQuerySchema,
@@ -300,7 +300,7 @@ export const BOOKINGS_SETUP_MCP_ACTIONS: readonly McpAction[] = [
     id: "update_adult_member_hosting_policy",
     title: "Change the adult-member hosting policy",
     summary:
-      "Officer: sets the adult-member hosting rule for the club or, with `lodgeId`, one lodge. Send the `version` read by `get_adult_member_hosting_policy`; a changed policy is refused with 409. Affected upcoming bookings are re-checked against it, and this can email the booking owner of any that loses adult-member cover; those emails cannot be undone. Answers the saved policy and what is now in force.",
+      "Officer: sets the adult-member hosting rule, and with `supervisionMode` what happens when a child stays a night with no adult, for the club or, with `lodgeId`, one lodge. Send the `version` read by `get_adult_member_hosting_policy`; a changed policy is refused with 409. Affected upcoming bookings are re-checked against it, and this can email the booking owner of any that loses adult-member cover; those emails cannot be undone. Answers the saved policy and what is now in force.",
     method: "PUT",
     path: "/api/admin/booking-policies/adult-member-hosting",
     body: adultMemberHostingBodySchema,

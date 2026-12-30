@@ -46,6 +46,17 @@ export interface PriceQuote {
   }[];
   totalPriceCents: number;
   availableCreditCents?: number;
+  /**
+   * The nights a child would stay with no adult who has agreed to come
+   * (`INV-HOST-054`), by the child's place in the party, and whether the create
+   * needs a reason for them. Decided by the server, which knows the lodge's choice.
+   * Absent only from a page opened across a deploy, where the create still asks.
+   */
+  adultSupervision?: {
+    needsReason: boolean;
+    nights: string[];
+    children: Array<{ guestIndex: number; nights: string[] }>;
+  };
   // The deferred non-member "guest portion" in integer cents (#2003): the
   // non-member subset priced the way booking-create charges the split child
   // (group discount qualifies only when the subset itself meets minGroupSize).

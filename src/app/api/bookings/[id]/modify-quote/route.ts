@@ -166,6 +166,8 @@ import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import { bookingManagementAuthorizationRole } from "@/lib/admin-permissions";
+import { loadSupervisionChange } from "@/lib/adult-supervision-party";
+import { supervisionPreview } from "@/lib/booking-modify-review";
 import { BOOKING_CHANGE_QUOTE_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
 import { memberOnlySessionUser } from "@/lib/mcp-connection-request";
 import { findBookingMemberNightConflicts, getBookingMemberNightConflictResponse } from "@/lib/booking-member-night-conflicts";
@@ -2251,8 +2253,35 @@ export async function POST(
   // split, and (#3809) what saving would give back of the applied credit.
   const quotedFigures = await readEditQuotedFigures(prisma, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub });
 
+  // A child's nights with no adult that this edit would open (`INV-HOST-056`): the
+  // member gives a reason before saving, and an officer sees what they approve.
+  const addedNames = normalizedAddGuestsWithRanges ?? [];
+  const adultSupervision = supervisionPreview(
+    booking,
+    await loadSupervisionChange(prisma, booking, {
+      checkIn: newCheckIn,
+      checkOut: newCheckOut,
+      guests: guestsForPricing.map((guest, index) => {
+        const named =
+          booking.guests.find((held) => held.id === guest.bookingGuestId) ??
+          addedNames[index - (guestsForPricing.length - addedNames.length)];
+        return {
+          id: guest.bookingGuestId,
+          firstName: named?.firstName,
+          lastName: named?.lastName,
+          ageTier: guest.ageTier,
+          consentStatus: previewConsentStatus(guest),
+          stayStart: guest.stayStart,
+          stayEnd: guest.stayEnd,
+          nights: guest.nights,
+        };
+      }),
+    }),
+  );
+
   return connectionJson(request, {
     quotedFigures,
+    adultSupervision,
     newTotalPriceCents,
     newDiscountCents,
     newPromoAdjustmentCents,

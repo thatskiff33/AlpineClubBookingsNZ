@@ -1,10 +1,28 @@
 import { AdminReviewStatus, BookingStatus, type Prisma } from "@prisma/client";
-import { requiresAdultSupervisionReview } from "@/lib/adult-supervision";
+import {
+  assessAdultSupervision,
+  childNightsOf,
+  describeSupervisionNights,
+  nightsOf,
+  type AdultSupervisionMode,
+  type ChildNights,
+  type SupervisionGuest,
+} from "@/lib/adult-supervision";
+import { childNightsExcept, decidedChildNights, supervisionEvidence, supervisionEvidenceJson } from "@/lib/adult-supervision-evidence";
 import { isCapacityHoldingBookingStatus } from "@/lib/booking-status";
 import { asksMembersAtAnotherLodge, guestsAtAnotherLodge, type MemberGuestReplacementPolicy } from "@/lib/member-guest-consent-replace";
+import type { GuestWithConsent } from "@/lib/member-guest-consent";
+import type { ClubDateFormat } from "@/lib/club-time";
 
+/** The rule's sentence where no nights are at hand. A review records `adultSupervisionReviewReason`. */
 export const ADULT_SUPERVISION_REVIEW_REASON =
-  "This booking does not include an adult guest, so it should be reviewed by an admin.";
+  "This booking has a child staying a night with no adult who has agreed to come, so it should be reviewed by an admin.";
+
+/** The same sentence naming the nights, short enough for `Booking.adminReviewReason` (300 characters). */
+export function adultSupervisionReviewReason(nights: readonly string[], format: ClubDateFormat): string {
+  if (nights.length === 0) return ADULT_SUPERVISION_REVIEW_REASON;
+  return `This booking has a child staying with no adult who has agreed to come on ${describeSupervisionNights(nights, format)}, so it should be reviewed by an admin.`;
+}
 
 /**
  * The adult-member hosting sentence (#2364). Its own field, not appended to
@@ -59,65 +77,83 @@ export function bookingReviewReasonSentences(
   );
 }
 
-// The adult-supervision rule lives in its client-safe home (#3770); re-exported
-// here so every server caller keeps importing it from the review module.
-export { requiresAdultSupervisionReview };
+/** What a waitlist entry holds for the adult-supervision rule (`INV-HOST-054`). */
+export type WaitlistReviewEntry = {
+  checkIn: Date;
+  checkOut: Date;
+  guests: readonly SupervisionGuest[];
+  adminReviewStatus: AdminReviewStatus | null;
+  adultSupervisionEvidence: unknown;
+};
 
-/** The columns that ask an officer to review a party with no adult. */
-export const PENDING_ADULT_SUPERVISION_REVIEW = Object.freeze({
-  requiresAdminReview: true,
-  adminReviewStatus: AdminReviewStatus.PENDING,
-  adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
-});
+/** The child-nights of a waiting party with no adult that no officer has decided. */
+function undecidedChildNights(entry: WaitlistReviewEntry, mode: AdultSupervisionMode) {
+  const decided = decidedChildNights(entry, childNightsOf(entry.guests, entry));
+  return { decided, uncovered: childNightsExcept(assessAdultSupervision(entry.guests, entry, mode).children, decided) };
+}
 
 /**
  * Whether confirming a waitlisted party, by the member or by an officer, must
- * park it in `AWAITING_REVIEW` instead of letting it be paid for: it has no adult
- * and no officer has approved that, or its review is still waiting. That second one
- * holds whoever is staying now: an invited adult agreeing never closes the review,
- * and `openReviewBlocksNewPayment` would leave it unpayable, without beds. Null when
+ * park it in `AWAITING_REVIEW` instead of letting it be paid for: a child has a
+ * night left with no adult and no officer has approved that, or its review is
+ * still waiting. That second one holds whoever is staying now and whatever the
+ * club's choice: an invited adult agreeing never closes the review, and
+ * `openReviewBlocksNewPayment` would leave it unpayable, without beds. Null when
  * it may go on; otherwise the columns to write with the park, none for a review
- * already waiting. A
- * review an officer turned down is asked for again when an officer confirms by hand;
- * a member's accept is refused before this.
+ * already waiting. A review an officer turned down is asked for again when an
+ * officer confirms by hand; a member's accept is refused before this.
  */
-export function waitlistConfirmReviewPark(booking: {
-  guests: Parameters<typeof requiresAdultSupervisionReview>[0];
-  adminReviewStatus: AdminReviewStatus | null;
-  adminReviewReason: string | null;
-}): Partial<ReviewGate & { adminReviewStatus: AdminReviewStatus; adminReviewNotes: null; adminReviewedById: null; adminReviewedAt: null }> | null {
-  if (booking.adminReviewStatus === AdminReviewStatus.PENDING) return {};
-  if (!requiresAdultSupervisionReview(booking.guests)) return null;
-  if (booking.adminReviewStatus === AdminReviewStatus.APPROVED) return null;
+export function waitlistConfirmReviewPark(
+  entry: WaitlistReviewEntry,
+  mode: AdultSupervisionMode,
+  format: ClubDateFormat,
+): ReturnType<typeof pendingSupervisionReview> | Record<string, never> | null {
+  if (entry.adminReviewStatus === AdminReviewStatus.PENDING) return {};
+  const { uncovered, decided } = undecidedChildNights(entry, mode);
+  return uncovered.length > 0 ? pendingSupervisionReview(uncovered, decided, format) : null;
+}
+
+/** The columns that ask an officer to review a child's nights with no adult. */
+export function pendingSupervisionReview(
+  uncovered: readonly ChildNights[],
+  decided: readonly ChildNights[],
+  format: ClubDateFormat,
+) {
   return {
-    ...PENDING_ADULT_SUPERVISION_REVIEW,
+    requiresAdminReview: true,
+    adminReviewStatus: AdminReviewStatus.PENDING,
+    adminReviewReason: adultSupervisionReviewReason(nightsOf(uncovered), format),
     adminReviewNotes: null,
     adminReviewedById: null,
     adminReviewedAt: null,
-    adminReviewReason: booking.adminReviewReason ?? ADULT_SUPERVISION_REVIEW_REASON,
+    adultSupervisionEvidence: supervisionEvidenceJson(supervisionEvidence(uncovered, decided)),
   };
 }
 
 /**
  * Whether accepting an offer at `priceCents` waits for an officer. The member's own
  * lodge books a stay with nothing to pay at once. Another lodge books the party
- * anew, so an approval on this entry does not go with it and a party with no
- * adult always waits there, a free one included. A member who agreed to come here
- * is asked again there (`INV-GUEST-021`), so they are not an adult yet.
+ * anew, so an approval on this entry does not go with it and a party with a gap
+ * always waits there, a free one included. A member who agreed to come here is
+ * asked again there (`INV-GUEST-021`), so they are not an adult yet. `mode` is the
+ * choice at the lodge making the offer.
  */
 export function waitlistOfferWaitsForReview(
-  booking: Parameters<typeof waitlistConfirmReviewPark>[0] & { waitlistOfferedLodgeId: string | null },
+  entry: WaitlistReviewEntry & { waitlistOfferedLodgeId: string | null },
   priceCents: number,
   memberGuestPolicy: MemberGuestReplacementPolicy,
+  mode: AdultSupervisionMode,
 ): boolean {
-  return booking.waitlistOfferedLodgeId
-    ? requiresAdultSupervisionReview(guestsAtAnotherLodge(booking.guests, memberGuestPolicy))
-    : priceCents > 0 && waitlistConfirmReviewPark(booking) !== null;
+  if (entry.waitlistOfferedLodgeId) {
+    return assessAdultSupervision(guestsAtAnotherLodge(entry.guests, memberGuestPolicy), entry, mode).nights.length > 0;
+  }
+  if (priceCents <= 0) return false;
+  return entry.adminReviewStatus === AdminReviewStatus.PENDING || undecidedChildNights(entry, mode).uncovered.length > 0;
 }
 
 /** Whether accepting an offer at another lodge asks an invited member, for that lodge, to come. */
 export function waitlistOfferAsksMembersAgain(
-  booking: Pick<Parameters<typeof waitlistOfferWaitsForReview>[0], "guests" | "waitlistOfferedLodgeId">,
+  booking: { guests: readonly GuestWithConsent[]; waitlistOfferedLodgeId: string | null },
   memberGuestPolicy: MemberGuestReplacementPolicy,
 ): boolean {
   return booking.waitlistOfferedLodgeId !== null && asksMembersAtAnotherLodge(booking.guests, memberGuestPolicy);

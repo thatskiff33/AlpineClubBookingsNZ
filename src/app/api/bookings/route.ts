@@ -107,10 +107,11 @@ import {
   resolveFamilyPhase,
   type FamilyFirstOptions,
 } from "@/lib/member-guest-family-first";
-import { requiresAdultSupervisionReview } from "@/lib/booking-review";
-import { hasPresentAdult } from "@/lib/adult-supervision";
+import { assessAdultSupervision, isSupervisedChild } from "@/lib/adult-supervision";
+import { loadAdultSupervisionMode } from "@/lib/adult-supervision-party";
+import { plannedSupervisionGuests } from "@/lib/booking-create-guests";
+import { adultSupervisionQuestion } from "@/lib/adult-supervision-question";
 import {
-  guestConsentStatus,
   type MemberGuestAddActor,
 } from "@/lib/member-guest-consent";
 import {
@@ -345,6 +346,7 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
     cancelIfGuestsBumped,
     memberReviewJustification,
     adultMemberHostingReason,
+    adultSupervisionReason,
     paymentMethod,
     dependantIdentityDeclarations,
   } = parsed.data;
@@ -1103,10 +1105,10 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
      * decision is the one the route hands the service. Whether the booking is held
      * for review (never split) can depend on the outsider's age and consent, so
      * a supplied justification is taken as held, counting the whole party —
-     * unless an adult the service will count as present is already known without
-     * the outsider (a family member or a non-member guest): then the adult-
-     * supervision rule cannot trip and the justification is discarded, as the
-     * service discards it. What remains is an over-count that depends on the
+     * unless the adults the service will count, known without the outsider (a
+     * family member or a non-member guest), cover every night the rest stay: then
+     * the adult-supervision rule cannot trip and the justification is discarded,
+     * as the service discards it. What remains is an over-count that depends on the
      * outsider (a justification sent for a party whose only adult is an agreed
      * outsider); the member UI sends one only when the server's rule asks for it.
      * Read outside the lodge lock, so a booking or cancellation in the same
@@ -1118,17 +1120,24 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
         isMember: Boolean(guest.memberId?.trim()),
       }));
       const { shouldBePending: requestWouldHold } = await holdDecisionFor(requestParty);
-      const adultKnownWithoutOutsider = hasPresentAdult(
-        familyParty.map((guest) => ({
-          ageTier: guest.ageTier,
-          consentStatus: guestConsentStatus(guest),
-        })),
-      );
+      // Every outsider is taken as a child: whatever they turn out to be, the rule
+      // cannot trip when the adults known without them cover every one of those nights.
+      const coveredWithoutOutsider =
+        assessAdultSupervision(
+          [
+            ...plannedSupervisionGuests(familyParty),
+            ...plannedSupervisionGuests(
+              stayRangedRequestRows.filter((guest) => beyondFamilyIds.has(guest.memberId?.trim() ?? "")),
+            ).map((guest) => ({ ...guest, ageTier: "CHILD" })),
+          ],
+          requestEnvelope,
+          await loadAdultSupervisionMode(bookingLodgeId, prisma),
+        ).nights.length === 0;
       const { primaryGuests: countedRows } = decideBookingSplit(requestParty, {
         shouldBePending: requestWouldHold,
         cancelIfGuestsBumped,
         blockForReview:
-          Boolean(memberReviewJustification?.trim()) && !adultKnownWithoutOutsider,
+          Boolean(memberReviewJustification?.trim()) && !coveredWithoutOutsider,
       });
       const preflight = await checkCapacityForGuestRanges(
         bookingLodgeId,
@@ -1194,19 +1203,19 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
         }
       : null;
 
-  // Minors with no adult must justify the stay (#1422). The create services ask
-  // this of the same whole party; with an outsider named, a failure here would
-  // say whether that outsider is a real adult, so it is the neutral refusal.
-  if (
-    deferredPolicyRefusal &&
-    requiresAdultSupervisionReview(
-      guestInputs.map((guest) => ({
-        ageTier: guest.ageTier,
-        consentStatus: guestConsentStatus(guest),
-      })),
-    ) &&
-    !memberReviewJustification?.trim()
-  ) {
+  // A child's night with no adult must be justified (#1422, `INV-HOST-054`). The
+  // create services ask this of the same whole party; with an outsider named, a
+  // failure here would say whether that outsider is a real adult, so it is the
+  // neutral refusal.
+  const supervision =
+    (deferredPolicyRefusal || isAuthorizedOnBehalf) && guestInputs.some(isSupervisedChild)
+      ? assessAdultSupervision(
+          plannedSupervisionGuests(guestInputs),
+          { checkIn, checkOut },
+          await loadAdultSupervisionMode(bookingLodgeId, prisma),
+        )
+      : null;
+  if (deferredPolicyRefusal && supervision?.nights.length && !memberReviewJustification?.trim()) {
     return deferredPolicyRefusal();
   }
   /** A service refusal of a rule the outsider could have satisfied (race-safe). */
@@ -1288,6 +1297,10 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
   // stored snapshot still coming from the reconciler inside the transaction.
   // The reason is an officer's answer (D-R4); from a member it means nothing to
   // the services, so it must not skip this check either (#3770 F1).
+  // An officer is asked about a child's nights with no adult the same way, and in
+  // the same answer when both rules ask, so they give one reason once.
+  const askSupervision =
+    isAuthorizedOnBehalf && !adultSupervisionReason && supervision?.nights.length ? supervision : null;
   if (!adultMemberHostingReason || !isAuthorizedOnBehalf) {
     const hostingViolation = await evaluateProposedAdultMemberHosting(prisma, {
       bookingOwnerMemberId: effectiveMemberId,
@@ -1309,6 +1322,15 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
       const exceptionReview = aggregatePolicyExceptionViolations([
         hostingViolation,
       ]);
+      if (askSupervision) {
+        return NextResponse.json(
+          {
+            ...adultSupervisionQuestion(askSupervision, format),
+            adultMemberHosting: { details: hostingViolation.message, violations: exceptionReview.violations },
+          },
+          { status: 409 },
+        );
+      }
       return NextResponse.json(
         {
           error:
@@ -1360,6 +1382,10 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
     }
   }
 
+  if (askSupervision) {
+    return NextResponse.json(adultSupervisionQuestion(askSupervision, format), { status: 409 });
+  }
+
   if (paidUpAdultViolation) {
     if (deferredPolicyRefusal) return deferredPolicyRefusal();
     return NextResponse.json(
@@ -1404,6 +1430,7 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
         guestDietarySeeding,
         memberReviewJustification,
         adultMemberHostingReason,
+        adultSupervisionReason,
         lodgeId: parsed.data.lodgeId,
       });
       await notifyMemberGuestAdds(newBooking);
@@ -1540,6 +1567,7 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
       internetBankingSettings,
       memberReviewJustification,
       adultMemberHostingReason,
+      adultSupervisionReason,
       lodgeId: parsed.data.lodgeId,
       allowPastDates: retroactiveCreate,
       confirmOverCapacity: parsed.data.confirmOverCapacity,
@@ -1580,6 +1608,7 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
         guestDietarySeeding,
         memberReviewJustification,
         adultMemberHostingReason,
+        adultSupervisionReason,
         lodgeId: parsed.data.lodgeId,
         alternateLodgeIds: parsed.data.alternateLodgeIds,
         notifyMember: parsed.data.notifyMember,

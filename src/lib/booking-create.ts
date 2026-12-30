@@ -114,7 +114,10 @@ import { getCapacityFullNights } from "@/lib/capacity-full-nights";
 import {
   buildGuestCreateData,
   getCapacityGuestRanges,
+  newBookingReviewData,
+  recordNewBookingSupervision,
   resolveAdminReviewFields,
+  reviewForHalf,
   resolveAdultMemberHostingDecision,
   resolveBookingDateEnvelope,
 } from "./booking-create-guests";
@@ -281,11 +284,17 @@ export async function createDraftBooking(input: DraftBookingInput): Promise<Book
     inputCheckOut
   );
 
-  const review = resolveAdminReviewFields({
+  const review = await resolveAdminReviewFields({
+    db: prisma,
+    lodgeId,
+    checkIn,
+    checkOut,
+    format: input.format,
     guests,
     isOnBehalf,
     sessionUserId,
     memberReviewJustification,
+    adultSupervisionReason: input.adultSupervisionReason,
   });
 
   // Member-created drafts that trip the no-adult rule land directly in
@@ -448,13 +457,7 @@ export async function createDraftBooking(input: DraftBookingInput): Promise<Book
           ? { creditElectionCents: applyCreditCents }
           : {}),
         createdById: isOnBehalf ? sessionUserId : null,
-        requiresAdminReview: review.requiresAdminReview,
-        adminReviewReason: review.adminReviewReason,
-        memberReviewJustification: review.memberReviewJustification,
-        adminReviewStatus: review.adminReviewStatus,
-        adminReviewNotes: review.adminReviewNotes,
-        adminReviewedById: review.adminReviewedById,
-        adminReviewedAt: review.adminReviewedAt,
+        ...newBookingReviewData(review),
         guests: {
           create: buildGuestCreateData(guests, price, checkIn, checkOut, guestDietary),
         },
@@ -462,6 +465,7 @@ export async function createDraftBooking(input: DraftBookingInput): Promise<Book
       include: { guests: true },
     });
     await recordAttempt(tx, input.attempt, createdBooking.id);
+    await recordNewBookingSupervision(tx, createdBooking, review);
 
     // #3827: one redemption per applied code, each in the booker's order. The
     // booking was created a statement above in this transaction, which is the
@@ -708,11 +712,17 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
     }
   }
 
-  const review = resolveAdminReviewFields({
+  const review = await resolveAdminReviewFields({
+    db: input.tx ?? prisma,
+    lodgeId,
+    checkIn,
+    checkOut,
+    format: input.format,
     guests,
     isOnBehalf,
     sessionUserId,
     memberReviewJustification,
+    adultSupervisionReason: input.adultSupervisionReason,
     // #2526: a policy-exception approval reviewed minimum stay / hosting, never
     // adult supervision, so the supervision review keeps member semantics.
     reviewedMemberProposal,
@@ -735,6 +745,8 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
       cancelIfGuestsBumped,
       blockForReview: review.blockForReview,
     });
+  const primaryReview = splitBooking ? reviewForHalf(review, primaryGuests, { checkIn, checkOut }) : review;
+  const childReview = reviewForHalf(review, nonMemberGuests, { checkIn, checkOut });
   const effectiveCancelIfGuestsBumped = flaggedProvisional;
   // Promo selection indexes are remapped onto the member subset of a split.
   const primaryHasNonMembers = primaryGuests.some((g) => !g.isMember);
@@ -1076,13 +1088,7 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
                 capacityOverriddenByMemberId: sessionUserId,
               }
             : {}),
-          requiresAdminReview: review.requiresAdminReview,
-          adminReviewReason: review.adminReviewReason,
-          memberReviewJustification: review.memberReviewJustification,
-          adminReviewStatus: review.adminReviewStatus,
-          adminReviewNotes: review.adminReviewNotes,
-          adminReviewedById: review.adminReviewedById,
-          adminReviewedAt: review.adminReviewedAt,
+          ...newBookingReviewData(primaryReview),
           guests: {
             create: buildGuestCreateData(
               primaryGuests,
@@ -1351,6 +1357,7 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
             requestedRoomId: requestedRoomId || null,
             cancelIfGuestsBumped: false,
             createdById: isOnBehalf ? sessionUserId : null,
+            ...newBookingReviewData(childReview),
             // Persisted capacity override (#1771): a mixed-party overbook admits
             // the WHOLE party over the ceiling behind the admin's confirm, so the
             // provisional non-member child inherits the same override as its
@@ -1406,12 +1413,14 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
           tx,
           adultMemberHostingDecision, input.yearEndMonth,
         );
+        await recordNewBookingSupervision(tx, childBooking, childReview);
         splitChild = {
           id: childBooking.id,
           finalPriceCents: childBooking.finalPriceCents,
         };
       }
 
+      await recordNewBookingSupervision(tx, newBooking, primaryReview);
       // #2364, last inside the transaction so every guest row, split child and
       // group-join row it evaluates already exists.
       await recordAdultMemberHostingReviewForNewBooking(
@@ -1735,11 +1744,17 @@ export async function createWaitlistedBooking(input: WaitlistedBookingInput): Pr
   // kept as the persisted status (waitlist doesn't hold capacity), but
   // adminReviewStatus = PENDING so the review queue and force-confirm path
   // know it needs a decision before it can progress.
-  const review = resolveAdminReviewFields({
+  const review = await resolveAdminReviewFields({
+    db: prisma,
+    lodgeId,
+    checkIn,
+    checkOut,
+    format: input.format,
     guests,
     isOnBehalf,
     sessionUserId,
     memberReviewJustification,
+    adultSupervisionReason: input.adultSupervisionReason,
   });
 
   // #3123 — the CLUB's day, from its persisted `ClubTimeSettings.timeZone`
@@ -1908,13 +1923,7 @@ export async function createWaitlistedBooking(input: WaitlistedBookingInput): Pr
         requestedRoomId: requestedRoomId || null,
         cancelIfGuestsBumped: cancelIfGuestsBumped ?? false,
         createdById: isOnBehalf ? sessionUserId : null,
-        requiresAdminReview: review.requiresAdminReview,
-        adminReviewReason: review.adminReviewReason,
-        memberReviewJustification: review.memberReviewJustification,
-        adminReviewStatus: review.adminReviewStatus,
-        adminReviewNotes: review.adminReviewNotes,
-        adminReviewedById: review.adminReviewedById,
-        adminReviewedAt: review.adminReviewedAt,
+        ...newBookingReviewData(review),
         guests: {
           create: buildGuestCreateData(guests, price, checkIn, checkOut, guestDietary),
         },
@@ -1956,6 +1965,7 @@ export async function createWaitlistedBooking(input: WaitlistedBookingInput): Pr
     }
     // After the promo rows, the order the other two creates take them in.
     await recordAttempt(tx, input.attempt, createdBooking.id);
+    await recordNewBookingSupervision(tx, createdBooking, review);
 
     // #3276: the build-up of every night this booking was just sold, after the
     // last night write and the redemption write. With no promotion the targets

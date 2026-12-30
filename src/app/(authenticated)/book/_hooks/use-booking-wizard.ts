@@ -67,7 +67,6 @@ import {
 } from "@/lib/use-dependant-identity-answers";
 import type { MemberGuestCandidate } from "@/lib/member-guest-find";
 import {
-  partyNeedsSupervisionJustification,
   predictMemberGuestConsent,
 } from "@/components/book/member-guest-preview";
 import {
@@ -595,10 +594,9 @@ export function useBookingWizard() {
     useState<MemberGuestConfig>(MEMBER_GUEST_CONFIG_OFF);
   const [memberGuestAddError, setMemberGuestAddError] = useState<string | null>(null);
   const [memberReviewJustification, setMemberReviewJustification] = useState("");
-  // The server's adult-supervision rule, asked of the rows as added: an outsider
-  // still waiting to agree is not the adult (#3770), so children plus one need
-  // the written reason the create route will otherwise refuse without.
-  const requiresAdminReviewLocal = partyNeedsSupervisionJustification(guests);
+  // The server's answer for this party, stay and lodge (`INV-HOST-054`): the nights
+  // that need the written reason the create route will otherwise refuse without.
+  const requiresAdminReviewLocal = priceQuote?.adultSupervision?.needsReason ?? false;
 
   // Display label for capacity copy: the lodge's name once a second lodge
   // exists, the generic phrase otherwise (ADR-002 presentation rule).

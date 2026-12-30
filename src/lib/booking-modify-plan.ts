@@ -17,7 +17,6 @@ import {
 } from "@/lib/booking-modify-promo-request";
 import { admittedWorkPartyCodeId, enteredPromoCodeAdmitted, promoCodeListRefusal, withoutRemovedWorkPartyCode, type WorkPartyCodeCorrection } from "@/lib/promo-code-list-rules";
 import {
-  AdminReviewStatus,
   type AgeTier,
   type BookingGuest,
   type BookingGuestNightPriceSource,
@@ -47,10 +46,6 @@ import {
   type OtherLodgeRateElection,
 } from "@/lib/booking-other-lodge-rate";
 import logger from "@/lib/logger";
-import {
-  ADULT_SUPERVISION_REVIEW_REASON,
-  requiresAdultSupervisionReview,
-} from "@/lib/booking-review";
 import {
   buildInProgressGuestRangePlan,
   type BookingEditGuestRangePlan,
@@ -162,7 +157,8 @@ import {
   type BatchModifyInput,
   type LoadedBookingForModify,
 } from "@/lib/booking-modify-validation";
-import { resolveModifyReviewUpdate } from "@/lib/booking-modify-review";
+import { resolveModifyReviewUpdate, type SupervisionReviewUpdate } from "@/lib/booking-modify-review";
+import { loadSupervisionChange, type SupervisionChange } from "@/lib/adult-supervision-party";
 import {
   applyGuestMemberLinkDietary,
   bookingGuestDietaryCreateData,
@@ -691,31 +687,15 @@ export type GuestPlan = {
    */
   otherLodgeElection: OtherLodgeRateElection;
   totalGuestCount: number;
-  requiresAdminReview: boolean;
-  adminReviewReason: string | null;
   /**
    * Review-related fields to write to the booking after the modification.
-   * Encapsulates four scenarios: rule clears (fields nulled), rule trips
-   * for the first time on a member modification (justification captured,
-   * adminReviewStatus = PENDING), rule trips on an admin modification
-   * (auto-approved), rule already tripped (existing review state kept).
+   * `resolveModifyReviewUpdate` decides them: no gap left (fields nulled), a
+   * new gap on a member's edit (reason captured, PENDING), a new gap on an
+   * officer's (recorded approved), nothing new (the review kept as it is).
    */
-  reviewUpdate: {
-    requiresAdminReview: boolean;
-    adminReviewReason: string | null;
-    memberReviewJustification: string | null;
-    adminReviewStatus: AdminReviewStatus | null;
-    adminReviewNotes: string | null;
-    adminReviewedById: string | null;
-    adminReviewedAt: Date | null;
-    /**
-     * When true, status must move to AWAITING_REVIEW unless already there.
-     * There is no counterpart flag: an edit never releases AWAITING_REVIEW —
-     * every edit door refuses that status, so the only release is the officer
-     * review route (#3500, `INV-MOD-013`).
-     */
-    parkForReview: boolean;
-  };
+  reviewUpdate: SupervisionReviewUpdate;
+  /** Both halves' cover before and after this edit; the preview shows it and the save writes the other half's review from it. */
+  supervision: SupervisionChange;
 };
 
 export async function prepareGuestPlan(
@@ -1163,15 +1143,18 @@ export async function prepareGuestPlan(
 
   // Only an agreed adult counts (#3770, owner decision), read through the same
   // D-12 facts the paid-up-adult requirement below uses.
-  const requiresAdminReview = requiresAdultSupervisionReview(
-    guestsForPricing.map((guest) => ({
+  const supervision = await loadSupervisionChange(tx, { ...booking, lodgeId: bookingLodgeId }, {
+    checkIn: newCheckIn,
+    checkOut: newCheckOut,
+    guests: guestsForPricing.map((guest) => ({
+      id: guest.bookingGuestId,
       ageTier: guest.ageTier,
       consentStatus: proposedConsentStatus(guest),
+      stayStart: guest.stayStart,
+      stayEnd: guest.stayEnd,
+      nights: guest.nights,
     })),
-  );
-  const adminReviewReason = requiresAdminReview
-    ? ADULT_SUPERVISION_REVIEW_REASON
-    : null;
+  });
 
   const reviewUpdate = resolveModifyReviewUpdate({
     booking,
@@ -1181,7 +1164,8 @@ export async function prepareGuestPlan(
     // check-in block armed until a human actually looks.
     role: guestAuthorizationRole,
     actorId,
-    nowFlagged: requiresAdminReview,
+    change: supervision,
+    format,
     memberReviewJustification: input.memberReviewJustification,
   });
 
@@ -1257,9 +1241,8 @@ export async function prepareGuestPlan(
     normalizedAddGuests: normalizedAddGuestsWithRanges,
     guestsForPricing,
     totalGuestCount,
-    requiresAdminReview,
-    adminReviewReason,
     reviewUpdate,
+    supervision,
     memberGuestEntries,
     guestMemberLinks,
     guestMemberLinkColumns,

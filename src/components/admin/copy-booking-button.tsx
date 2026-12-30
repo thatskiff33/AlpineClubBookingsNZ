@@ -15,6 +15,9 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { UncoveredNightsList } from "@/components/uncovered-nights-list";
+import { uncoveredChildrenAsked, type UncoveredChildNights } from "@/lib/adult-supervision-question";
 import {
   ADMIN_VIEW_ONLY_ACTION_REASON,
   useAdminAreaEditAccess,
@@ -70,6 +73,10 @@ export function CopyBookingButton({
   const [checkIn, setCheckIn] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  /** The check-in whose copy would leave a child with no adult, and which nights. */
+  const [asked, setAsked] = useState<{ checkIn: string; children: UncoveredChildNights[] } | null>(null);
+  const [reason, setReason] = useState("");
+  const question = asked?.checkIn === checkIn ? asked : null;
   const nights = useMemo(
     () => getNights(sourceCheckIn, sourceCheckOut),
     [sourceCheckIn, sourceCheckOut],
@@ -77,7 +84,7 @@ export function CopyBookingButton({
   const checkOut = checkIn ? addDaysDateOnly(checkIn, nights) : "";
 
   async function handleCopy() {
-    if (!canEdit || !checkIn || submitting) return;
+    if (!canEdit || !checkIn || submitting || (question && !reason.trim())) return;
 
     setError("");
     setSubmitting(true);
@@ -86,12 +93,18 @@ export function CopyBookingButton({
         fetch(`/api/admin/bookings/${bookingId}/copy`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ checkIn }),
+          body: JSON.stringify({ checkIn, ...(question ? { adultSupervisionReason: reason.trim() } : {}) }),
         }),
       COPY_WRITE,
     );
     setSubmitting(false);
     if (!reply.ok) {
+      const children = uncoveredChildrenAsked(reply.status, reply.body);
+      if (children) {
+        setReason("");
+        setAsked({ checkIn, children });
+        return;
+      }
       setError(reply.message);
       return;
     }
@@ -144,6 +157,27 @@ export function CopyBookingButton({
               </div>
             </div>
           ) : null}
+          {question ? (
+            <div className="space-y-2 rounded-md border border-warning-6 bg-warning-3 p-3 text-sm text-warning-11">
+              <div role="alert">
+                <p className="font-medium">A child is staying with no adult</p>
+                <UncoveredNightsList className="mt-2" childNights={question.children} />
+                <p className="mt-2">
+                  You can still copy this booking. Say why it is alright. Your reason and your name are
+                  recorded against the booking, and the member can read this reason on their booking.
+                </p>
+              </div>
+              <Label htmlFor="copy-booking-supervision-reason">Reason</Label>
+              <Textarea
+                id="copy-booking-supervision-reason"
+                className="bg-card"
+                rows={3}
+                maxLength={500}
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+              />
+            </div>
+          ) : null}
           {error ? (
             <div className="rounded-md bg-danger-3 p-3 text-sm text-danger-11">
               {error}
@@ -159,8 +193,8 @@ export function CopyBookingButton({
           >
             Cancel
           </Button>
-          <Button type="button" onClick={handleCopy} disabled={!checkIn || submitting}>
-            {submitting ? "Copying..." : "Create Draft"}
+          <Button type="button" onClick={handleCopy} disabled={!checkIn || submitting || Boolean(question && !reason.trim())}>
+            {submitting ? "Copying..." : question ? "Record the reason and create draft" : "Create Draft"}
           </Button>
         </DialogFooter>
       </DialogContent>

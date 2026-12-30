@@ -50,7 +50,12 @@ import { compareOrdinal } from "@/lib/ordinal-order";
 export const ADULT_MEMBER_HOSTING_FILE =
   "booking-policies/adult-member-hosting.csv";
 
-const FIELDS = ["scope", "mode", "capacityMode", "hostScopes"] as const;
+const FIELDS = ["scope", "mode", "capacityMode", "hostScopes", "childrenWithoutAdult"] as const;
+/**
+ * The header of a file exported before the children's rule (`INV-HOST-054`). It
+ * says nothing about that choice, so importing it leaves the stored one alone.
+ */
+const FIELDS_BEFORE_CHILDREN = FIELDS.slice(0, -1);
 const DATA_FIELDS = [
   "mode",
   "capacityMode",
@@ -64,6 +69,7 @@ const DATA_FIELDS = [
   // reads the parsed write-data's own keys rather than this list, so
   // update-versus-unchanged is not what this constant decides.)
   "hostScopeSameGroupTrip",
+  "supervisionMode",
 ] as const;
 
 /**
@@ -169,6 +175,35 @@ function parseHostScopeCell(
   };
 }
 
+/**
+ * The children's rule as a cell. Blank means nobody chose at this scope: a lodge
+ * follows the club, and the club sends the booking to an officer. Refusing is not
+ * available yet, so ENFORCED is an error in the preview, and a row holding one is
+ * exported as what it does.
+ */
+function serialiseSupervisionMode(stored: AdultMemberHostingMode | null): string {
+  if (stored === null || stored === "INHERIT") return "";
+  return stored === "DISABLED" ? "DISABLED" : "ADMIN_REVIEW_REQUIRED";
+}
+
+function parseSupervisionCell(
+  raw: unknown,
+  { clubWide, where, errors }: { clubWide: boolean; where: string; errors: string[] },
+): { ok: true; supervisionMode: AdultMemberHostingMode | null } | { ok: false } {
+  const cell = asStr(raw).trim();
+  if (cell === "") return { ok: true, supervisionMode: null };
+  if (cell === "INHERIT" && !clubWide) return { ok: true, supervisionMode: null };
+  if (cell === "DISABLED" || cell === "ADMIN_REVIEW_REQUIRED") return { ok: true, supervisionMode: cell };
+  errors.push(
+    cell === "INHERIT"
+      ? `${where}: childrenWithoutAdult: the club-wide scope cannot inherit; use DISABLED or ADMIN_REVIEW_REQUIRED`
+      : cell === "ENFORCED"
+        ? `${where}: childrenWithoutAdult: refusing the booking (ENFORCED) is not available yet; use DISABLED or ADMIN_REVIEW_REQUIRED`
+        : `${where}: childrenWithoutAdult: "${cell}" is not one of DISABLED, ADMIN_REVIEW_REQUIRED${clubWide ? "" : ", INHERIT"}`,
+  );
+  return { ok: false };
+}
+
 registerEntity({
   entity: "adult-member-hosting-policy",
   category: "booking-policies",
@@ -185,9 +220,12 @@ registerEntity({
 type HostingData = {
   mode: AdultMemberHostingMode;
   capacityMode: PolicyExceptionCapacityMode;
+  /** Absent when the file says nothing about it, which leaves the stored choice alone. */
+  supervisionMode?: AdultMemberHostingMode | null;
 } & HostScopeColumns;
 
 type CurrentHosting = HostingData & {
+  supervisionMode: AdultMemberHostingMode | null;
   id: string;
   scopeKey: string;
   lodgeId: string | null;
@@ -222,6 +260,7 @@ async function loadCurrent(db: ReadDb): Promise<{
         hostScopeSameBooking: true,
         hostScopeSameBookingOwner: true,
         hostScopeSameGroupTrip: true,
+        supervisionMode: true,
         version: true,
       },
     }),
@@ -265,8 +304,32 @@ async function loadCurrent(db: ReadDb): Promise<{
   return { byScope, lodgeIdBySlug, errors };
 }
 
+/**
+ * A file from before the children's rule replaces the hosting half of the set
+ * only. A scope it leaves out would be deleted, and its children's choice with it,
+ * so a row holding one is kept with its hosting half cleared instead: off for the
+ * club, inherit for a lodge.
+ */
+function keptChildrenChoices(
+  current: ReadonlyMap<string, CurrentHosting>,
+  scopesInFile: ReadonlySet<string>,
+): ParsedHosting[] {
+  return [...current.values()]
+    .filter((row) => row.supervisionMode !== null && !scopesInFile.has(row.scope))
+    .map((row) => ({
+      scope: row.scope,
+      lodgeSlug: row.scope === "club-wide" ? null : row.scope.slice("lodge:".length),
+      data: {
+        mode: row.lodgeId === null ? "DISABLED" : "INHERIT",
+        capacityMode: row.capacityMode,
+        ...INHERITED_HOST_SCOPE_COLUMNS,
+      },
+    }));
+}
+
 function parseHosting(
   ctx: PlanContext | ApplyContext,
+  current: ReadonlyMap<string, CurrentHosting>,
   knownLodgeSlugs: Set<string>,
   errors: string[],
 ): ParsedHosting[] {
@@ -277,12 +340,14 @@ function parseHosting(
     return parsed;
   }
   let rows: Record<string, string>[];
+  let saysChildren: boolean;
   try {
     const csv = parseCsv(strFromU8(bytes), { strictColumnCount: true });
-    const exactHeader =
-      csv.headers.length === FIELDS.length &&
-      csv.headers.every((header, index) => header === FIELDS[index]);
-    if (!exactHeader) {
+    const headerIs = (fields: readonly string[]) =>
+      csv.headers.length === fields.length &&
+      csv.headers.every((header, index) => header === fields[index]);
+    saysChildren = headerIs(FIELDS);
+    if (!saysChildren && !headerIs(FIELDS_BEFORE_CHILDREN)) {
       errors.push(
         `${ADULT_MEMBER_HOSTING_FILE}: header must be exactly ${FIELDS.join(",")}`,
       );
@@ -347,6 +412,14 @@ function parseHosting(
       errors,
     );
     if (hostScopes === null) rowValid = false;
+    const children = saysChildren
+      ? parseSupervisionCell(raw.childrenWithoutAdult, {
+          clubWide: lodgeSlug === null,
+          where: `${ADULT_MEMBER_HOSTING_FILE} row ${index + 2}`,
+          errors,
+        })
+      : null;
+    if (children && !children.ok) rowValid = false;
     if (!rowValid || hostScopes === null) return;
     parsed.push({
       scope,
@@ -355,9 +428,11 @@ function parseHosting(
         mode: mode as AdultMemberHostingMode,
         capacityMode: capacityMode as PolicyExceptionCapacityMode,
         ...hostScopes,
+        ...(children?.ok ? { supervisionMode: children.supervisionMode } : {}),
       },
     });
   });
+  if (!saysChildren && errors.length === 0) parsed.push(...keptChildrenChoices(current, seen));
   return parsed.sort((a, b) => a.scope.localeCompare(b.scope));
 }
 
@@ -376,6 +451,7 @@ export async function exportAdultMemberHosting(
       mode: policy.mode,
       capacityMode: policy.capacityMode,
       hostScopes: serialiseHostScopes(policy),
+      childrenWithoutAdult: serialiseSupervisionMode(policy.supervisionMode),
     }));
   // Always emit the header, even for an empty set: absence means "category not
   // carried", a header-only file is the intentional clear.
@@ -404,7 +480,7 @@ export async function planAdultMemberHosting(
   errors.push(...current.errors);
   const knownLodgeSlugs = new Set(current.lodgeIdBySlug.keys());
   for (const slug of bundledLodgeSlugs(ctx)) knownLodgeSlugs.add(slug);
-  const parsed = parseHosting(ctx, knownLodgeSlugs, errors);
+  const parsed = parseHosting(ctx, current.byScope, knownLodgeSlugs, errors);
   // A replace-set may classify deletions only after the whole incoming set is
   // valid, or a malformed file would look like an intentional clear.
   if (errors.length > 0) {
@@ -468,6 +544,7 @@ export async function applyAdultMemberHosting(
   const errors: string[] = [];
   const parsed = parseHosting(
     ctx,
+    current.byScope,
     new Set(current.lodgeIdBySlug.keys()),
     errors,
   );

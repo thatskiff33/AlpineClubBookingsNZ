@@ -290,6 +290,16 @@ export interface QuoteResult {
    * only because an older server omits it during a blue-green cutover.
    */
   quotedFigures?: EditQuotedFigures;
+  /**
+   * The child's nights this edit would leave with no agreed adult, and whether
+   * the save needs a reason for them (`INV-HOST-056`). Absent on an edit that
+   * moves nobody, and during a blue-green cutover, where the save still asks.
+   */
+  adultSupervision?: {
+    needsReason: boolean;
+    nights: string[];
+    children: Array<{ name: string; nights: string[] }>;
+  };
   newTotalPriceCents: number;
   newDiscountCents: number;
   newPromoAdjustmentCents: number;

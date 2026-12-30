@@ -6,21 +6,30 @@
  * `booking-create-types` module, never on the orchestrator, to avoid an import
  * cycle.
  */
-import { AdminReviewStatus } from "@prisma/client";
+import { AdminReviewStatus, type Prisma } from "@prisma/client";
+import { adultSupervisionReviewReason } from "@/lib/booking-review";
 import {
-  ADULT_SUPERVISION_REVIEW_REASON,
-  requiresAdultSupervisionReview,
-} from "@/lib/booking-review";
+  assessAdultSupervision,
+  childNightsOf,
+  isSupervisedChild,
+  nightsOf,
+  type SupervisionGuest,
+} from "@/lib/adult-supervision";
+import { supervisionEvidence, supervisionEvidenceJson } from "@/lib/adult-supervision-evidence";
+import { loadAdultSupervisionMode, settleSupervisionEvidence } from "@/lib/adult-supervision-party";
+import type { AdultMemberHostingPolicyDb } from "@/lib/adult-member-hosting-review";
+import type { SupervisionReviewColumns } from "@/lib/booking-modify-review";
 import {
   addCalendarDays,
   calendarDateOfDateOnlyInstant,
   calendarDateOfSerialisedDbDate,
   dateOnlyInstantOf,
   type CalendarDate,
+  type ClubDateFormat,
 } from "@/lib/club-time";
 import { guestConsentStatus } from "@/lib/member-guest-consent";
 import { requiredNightPriceCents } from "@/lib/required-price-cents";
-import type { GuestNightInput } from "@/lib/booking-guest-stay-ranges";
+import type { BookingStayRange, GuestNightInput } from "@/lib/booking-guest-stay-ranges";
 import { deriveStayEnvelopeFromNights } from "@/lib/stay-envelope-from-nights";
 import {
   bookingGuestDietaryCreateData,
@@ -31,98 +40,151 @@ import {
   BookingReviewJustificationRequiredError,
 } from "./booking-create-types";
 
+/** A party not saved yet, as the adult-supervision rule reads it: each row with its planned consent and nights (#3770). */
+export function plannedSupervisionGuests(
+  guests: ReadonlyArray<Pick<BookingGuestInput, "ageTier" | "firstName" | "lastName" | "stayStart" | "stayEnd" | "nights"> & Parameters<typeof guestConsentStatus>[0]>,
+): SupervisionGuest[] {
+  return guests.map((guest) => ({
+    ageTier: guest.ageTier,
+    firstName: guest.firstName,
+    lastName: guest.lastName,
+    consentStatus: guestConsentStatus(guest),
+    stayStart: guest.stayStart,
+    stayEnd: guest.stayEnd,
+    nights: guest.nights,
+  }));
+}
+
+/** The review columns of a new booking, and whether it is held for an officer. */
+export type NewBookingReview = SupervisionReviewColumns & { blockForReview: boolean };
+
+const NO_REVIEW: NewBookingReview = Object.freeze({
+  requiresAdminReview: false,
+  adminReviewReason: null,
+  memberReviewJustification: null,
+  adminReviewStatus: null,
+  adminReviewNotes: null,
+  adminReviewedById: null,
+  adminReviewedAt: null,
+  adultSupervisionEvidence: null,
+  blockForReview: false,
+});
+
 /**
- * Resolve the admin-review fields for a booking based on guest mix and
- * whether the booking is being created by an admin on behalf of a member.
+ * Resolve the admin-review fields for a new booking from its party, the club's
+ * choice at the lodge (`INV-HOST-054`) and who is making it.
  *
- * Admin-created bookings auto-approve the review (no second pass on their
- * own work). Member-created bookings that trip the rule require a written
- * justification and land with adminReviewStatus = PENDING so an admin can
- * decide via the booking requests queue.
+ * An officer booking for a member approves the nights they were shown, with the
+ * reason they gave (the route asks first), so there is no second pass on their own
+ * work. A member's booking with a gap needs a written justification and lands
+ * PENDING, for an officer to decide from the booking requests queue.
  *
- * The one on-behalf create that does NOT auto-approve is a policy-exception
- * approval (`reviewedMemberProposal`): the officer reviewed a named set of rules
- * and adult supervision was not among them, so it takes the member path.
+ * The one on-behalf create that does NOT approve is a policy-exception approval
+ * (`reviewedMemberProposal`): the officer reviewed a named set of rules and adult
+ * supervision was not among them, so it takes the member path.
+ *
+ * The choice is read on `db`, the caller's transaction where it holds one, and
+ * not at all for a party with no child.
  */
-export function resolveAdminReviewFields(args: {
+export async function resolveAdminReviewFields(args: {
+  db: AdultMemberHostingPolicyDb;
+  lodgeId: string;
+  checkIn: Date;
+  checkOut: Date;
+  format: ClubDateFormat;
   guests: BookingGuestInput[];
   isOnBehalf: boolean;
   sessionUserId: string;
   memberReviewJustification: string | undefined;
+  /** The officer's own reason for a night with no adult, kept as the review's note. */
+  adultSupervisionReason?: string | undefined;
   /**
    * #2526: this on-behalf create is EXECUTING A MEMBER'S ALREADY-REVIEWED
    * proposal (an approved booking-policy exception), so only the rules on the
    * officer's card were reviewed. Adult supervision is not one of them, so it
    * opens PENDING with the member's own words, exactly as a member self-create
-   * does, instead of being stamped approved by an officer who was never shown it.
+   * does. Approving it there would let children arrive with no adult in the name
+   * of an officer who was never told, defeating the #1422 check-in block.
    */
   reviewedMemberProposal?: boolean;
-}): {
-  requiresAdminReview: boolean;
-  adminReviewReason: string | null;
-  memberReviewJustification: string | null;
-  adminReviewStatus: AdminReviewStatus | null;
-  adminReviewNotes: string | null;
-  adminReviewedById: string | null;
-  adminReviewedAt: Date | null;
-  blockForReview: boolean;
-} {
-  // The planned party: a cross-family row carries its planned consent (#3770).
-  const flagged = requiresAdultSupervisionReview(
-    args.guests.map((guest) => ({
-      ageTier: guest.ageTier,
-      consentStatus: guestConsentStatus(guest),
-    })),
+}): Promise<NewBookingReview> {
+  if (!args.guests.some(isSupervisedChild)) return NO_REVIEW;
+  const { children, nights } = assessAdultSupervision(
+    plannedSupervisionGuests(args.guests),
+    args,
+    await loadAdultSupervisionMode(args.lodgeId, args.db),
   );
-  if (!flagged) {
-    return {
-      requiresAdminReview: false,
-      adminReviewReason: null,
-      memberReviewJustification: null,
-      adminReviewStatus: null,
-      adminReviewNotes: null,
-      adminReviewedById: null,
-      adminReviewedAt: null,
-      blockForReview: false,
-    };
-  }
+  if (children.length === 0) return NO_REVIEW;
 
-  // #2526: an on-behalf create that is EXECUTING A MEMBER'S REVIEWED PROPOSAL
-  // (a policy-exception approval) must not auto-approve this review. The rule is
-  // adult supervision, which is neither policy-exception reason code, so the
-  // officer's card never mentioned it and the drift gate cannot evaluate it.
-  // Auto-approving there would un-park a party of minors with no adult in the
-  // officer's name, defeating the #1422 check-in block, and would drop the
-  // member's own words. Member parity instead: PENDING, blocked, justification
-  // kept.
+  const review = {
+    requiresAdminReview: true,
+    adminReviewReason: adultSupervisionReviewReason(nights, args.format),
+  };
+  const justification = args.memberReviewJustification?.trim();
   if (args.isOnBehalf && !args.reviewedMemberProposal) {
     return {
-      requiresAdminReview: true,
-      adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
-      memberReviewJustification: args.memberReviewJustification?.trim() || null,
+      ...review,
+      memberReviewJustification: justification || null,
       adminReviewStatus: AdminReviewStatus.APPROVED,
-      adminReviewNotes: "Approved at creation by admin.",
+      adminReviewNotes: args.adultSupervisionReason?.trim() || "Approved at creation by admin.",
       adminReviewedById: args.sessionUserId,
       adminReviewedAt: new Date(),
+      adultSupervisionEvidence: supervisionEvidence(children, children),
       blockForReview: false,
     };
   }
 
-  const justification = args.memberReviewJustification?.trim();
-  if (!justification) {
-    throw new BookingReviewJustificationRequiredError();
-  }
-
+  if (!justification) throw new BookingReviewJustificationRequiredError();
   return {
-    requiresAdminReview: true,
-    adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
+    ...review,
     memberReviewJustification: justification,
     adminReviewStatus: AdminReviewStatus.PENDING,
     adminReviewNotes: null,
     adminReviewedById: null,
     adminReviewedAt: null,
+    adultSupervisionEvidence: supervisionEvidence(children),
     blockForReview: true,
   };
+}
+
+/**
+ * The review as one half of a split booking records it. A split books the members
+ * and the non-members apart, so only a half with a child on one of the nights in
+ * question carries it.
+ */
+export function reviewForHalf(
+  review: NewBookingReview,
+  half: readonly BookingGuestInput[],
+  range: BookingStayRange,
+): NewBookingReview {
+  const nights = new Set(nightsOf(review.adultSupervisionEvidence?.uncovered ?? []));
+  const concerned = childNightsOf(plannedSupervisionGuests(half), range).some((child) =>
+    child.nights.some((night) => nights.has(night)),
+  );
+  return concerned ? review : NO_REVIEW;
+}
+
+/** The review columns a new booking is written with. The evidence follows once its guests have ids. */
+export function newBookingReviewData({
+  blockForReview: _blockForReview,
+  adultSupervisionEvidence: _writtenOnceTheGuestsHaveIds,
+  ...columns
+}: NewBookingReview) {
+  return columns;
+}
+
+/** Name the children in a new booking's evidence, once their rows exist. */
+export async function recordNewBookingSupervision(
+  tx: Pick<Prisma.TransactionClient, "booking" | "bookingGuest">,
+  booking: BookingStayRange & { id: string },
+  review: NewBookingReview,
+): Promise<void> {
+  const evidence = await settleSupervisionEvidence(tx, booking, review.adultSupervisionEvidence, []);
+  if (!evidence) return;
+  await tx.booking.update({
+    where: { id: booking.id },
+    data: { adultSupervisionEvidence: supervisionEvidenceJson(evidence) },
+  });
 }
 
 /**

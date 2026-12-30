@@ -4,6 +4,8 @@ import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 import { adminHref } from "@/lib/admin-hubs";
 import { refusalMessageOr } from "@/lib/api-error-message";
 import { bookingReviewNotice, releasedStaySentence, STAYS_UNTIL_CLOSED } from "@/components/admin/booking-requests/approval-result-notice";
+import { adminNotesLabel, ReviewNights } from "@/components/admin/booking-requests/review-nights";
+import type { SupervisionReviewCard } from "@/lib/adult-supervision-card";
 import * as refusals from "@/components/admin/booking-requests/booking-request-refusals";
 
 import Link from "next/link";
@@ -60,6 +62,8 @@ interface BookingReviewData {
   adminReviewNotes: string | null;
   adminReviewedAt: string | null;
   createdAt: string;
+  /** The nights an open review is about, and the key the approval sends back. */
+  reviewCard: SupervisionReviewCard | null;
   // #2259: the booking's "No emails" switch. The review outcome emails
   // (`booking-review-approved` / `booking-review-rejected`) are booking-scoped,
   // so the mailer withholds them while it is on and the notify prompt stops
@@ -223,6 +227,8 @@ export function BookingApprovalsPanel({
     setErrorAttentionVersion((version) => version + 1);
   }
 
+  const cardOf = (bookingId: string) => shownBookings.find((booking) => booking.id === bookingId)?.reviewCard;
+
   // #1790: validate the decision (reject needs admin notes) and then open the
   // notify-choice dialog. Both decisions email the member either way, so the
   // dialog always asks; the actual PATCH runs from confirmNotify.
@@ -230,6 +236,10 @@ export function BookingApprovalsPanel({
     const adminNotes = notesById[bookingId]?.trim() ?? "";
     if (decision === "REJECTED" && !adminNotes) {
       showActionError("Please add admin notes before rejecting so the member gets a reason.");
+      return;
+    }
+    if (decision === "APPROVED" && !adminNotes && cardOf(bookingId)?.hostingPending) {
+      showActionError("Please add admin notes: approving also accepts guests with no adult member hosting them.");
       return;
     }
     setError("");
@@ -288,6 +298,7 @@ export function BookingApprovalsPanel({
         body: JSON.stringify({
           status: decision,
           adminNotes,
+          reviewKey: cardOf(bookingId)?.key,
           // Absent = notify (the route's documented default), which is what
           // lets the gate withhold and record on a silenced booking.
           ...(notifyMember !== undefined ? { notifyMember } : {}),
@@ -538,6 +549,8 @@ export function BookingApprovalsPanel({
                     </ul>
                   </div>
 
+                  {booking.reviewCard && <ReviewNights card={booking.reviewCard} />}
+
                   {booking.memberReviewJustification && (
                     <div className="rounded-md border border-warning-6 bg-warning-3 p-3 text-sm">
                       <p className="font-medium text-warning-11">
@@ -569,7 +582,7 @@ export function BookingApprovalsPanel({
                   ) : (
                     <div className="space-y-2">
                       <label className="text-sm font-medium" htmlFor={`notes-${booking.id}`}>
-                        Admin notes (required to reject; optional for approval)
+                        {adminNotesLabel(booking.reviewCard)}
                       </label>
                       <Textarea
                         id={`notes-${booking.id}`}

@@ -29,6 +29,8 @@ import { clubTime, clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import { dateOnlyInstantOf } from "@/lib/club-time";
 import { linkModificationToOutstandingChangeRequest } from "@/lib/booking-change-request-linkage";
 import { assertBookingEnvelopeInvariants } from "@/lib/booking-envelope-invariants";
+import { resolveDateChangeReviewFields, supervisionReviewData } from "@/lib/booking-modify-review";
+import { loadSupervisionChange, writeOtherHalfReviews } from "@/lib/adult-supervision-party";
 import {
   hostingCoverageActorOptions,
   reconcileAdultMemberHostingReviewWithSiblings,
@@ -586,6 +588,21 @@ export async function modifyBookingDates({
     // #4317: a strand holding no night keeps its stored total on itself.
     priceBreakdown = withUnattachedStrandMoney(priceBreakdown, guestsForPricing);
 
+    // Children need an adult every night (`INV-HOST-055`), judged on the nights this
+    // change is about to write, before anything is written.
+    const supervision = await loadSupervisionChange(tx, { ...booking, lodgeId: bookingLodgeId }, {
+      checkIn: newCheckIn,
+      checkOut: newCheckOut,
+      guests: booking.guests.map((guest) => ({ ...guest, stayStart: newCheckIn, stayEnd: newCheckOut, nights: null })),
+    });
+    const reviewUpdate = resolveDateChangeReviewFields({
+      booking,
+      role: actor.role,
+      actorId: actor.id,
+      change: supervision,
+      format,
+    });
+
     // One-live-booking-per-member-per-night guard (#1157, #1127 F1). A date
     // change resets every guest to the new envelope (see the write loop below),
     // so re-check that no member-linked guest lands on a night where that member
@@ -1051,6 +1068,7 @@ export async function modifyBookingDates({
         finalPriceCents: newFinalPriceCents,
         nonMemberHoldUntil: newNonMemberHoldUntil,
         status: newStatus,
+        ...supervisionReviewData(reviewUpdate),
         // Persisted capacity override (#1771): this date change re-evaluates
         // capacity against the *new* nights (capacityOverridden above), so the
         // marker must be RECONCILED, not just set. Stamp the acting admin when
@@ -1225,6 +1243,7 @@ export async function modifyBookingDates({
     // #2576 §6: arrival and departure changes are a named change class, and moving
     // the nights can take exact-night cover away from another booking on this
     // account. The disposition travels with the actor.
+    await writeOtherHalfReviews(tx, supervision, { role: actor.role, actorId: actor.id, format });
     await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
       ...hostingCoverageActorOptions({
         // #3232: THE window this booking has just vacated. This seam runs AFTER
@@ -1764,6 +1783,21 @@ export async function adminShiftBookingDates({
       })),
     }));
 
+    // The same rule on the moved nights. A shift is an officer's, so a new gap is
+    // recorded approved; the preview showed them the nights.
+    const supervision = await loadSupervisionChange(tx, { ...booking, lodgeId: bookingLodgeId }, {
+      checkIn: newCheckIn,
+      checkOut: newCheckOut,
+      guests: translatedGuests.map(({ guest, ...stay }) => ({ ...guest, ...stay })),
+    });
+    const reviewUpdate = resolveDateChangeReviewFields({
+      booking,
+      role: actor.role,
+      actorId: actor.id,
+      change: supervision,
+      format,
+    });
+
     const capacityRanges = translatedGuests.map((entry) => ({
       memberId: entry.guest.memberId ?? null,
       stayStart: entry.stayStart,
@@ -1879,6 +1913,7 @@ export async function adminShiftBookingDates({
         checkOut: newCheckOut,
         nonMemberHoldUntil: newNonMemberHoldUntil,
         status: newStatus,
+        ...supervisionReviewData(reviewUpdate),
         // Persisted capacity override (#1771): this shift re-evaluates capacity
         // against the *new* nights, so RECONCILE the marker — stamp when the
         // shift was admitted over capacity behind a confirm, and CLEAR any
@@ -1974,6 +2009,7 @@ export async function adminShiftBookingDates({
     // every other coverage-breaking edit. The real officer id and the exact-state
     // token both travel into the under-lock comparison; dropping either makes the
     // 409 retry impossible or turns an attributable override into a system change.
+    await writeOtherHalfReviews(tx, supervision, { role: actor.role, actorId: actor.id, format });
     await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
       ...hostingCoverageActorOptions({
         // #3232: THE window this booking has just vacated. This seam runs AFTER

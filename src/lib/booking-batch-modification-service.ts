@@ -71,6 +71,8 @@ import {
   ADULT_SUPERVISION_REVIEW_REASON,
   minorsReviewAlertShouldFire,
 } from "@/lib/booking-review";
+import { supervisionReviewData } from "@/lib/booking-modify-review";
+import { settleSupervisionEvidence, writeOtherHalfReviews } from "@/lib/adult-supervision-party";
 import {
   hostingCoverageActorOptions,
   reconcileAdultMemberHostingReviewWithSiblings,
@@ -1569,13 +1571,16 @@ export async function modifyBookingBatch({
         // 72-hour draft expiry while an admin is deciding — create parity
         // (booking-create nulls draftExpiresAt for review-parked drafts).
         ...(lifecycle.clearDraftExpiresAt ? { draftExpiresAt: null } : {}),
-        requiresAdminReview: guestPlan.reviewUpdate.requiresAdminReview,
-        adminReviewReason: guestPlan.reviewUpdate.adminReviewReason,
-        memberReviewJustification: guestPlan.reviewUpdate.memberReviewJustification,
-        adminReviewStatus: guestPlan.reviewUpdate.adminReviewStatus,
-        adminReviewNotes: guestPlan.reviewUpdate.adminReviewNotes,
-        adminReviewedById: guestPlan.reviewUpdate.adminReviewedById,
-        adminReviewedAt: guestPlan.reviewUpdate.adminReviewedAt,
+        ...supervisionReviewData({
+          ...guestPlan.reviewUpdate,
+          // The added guests' rows are written by now, so they are named by id.
+          adultSupervisionEvidence: await settleSupervisionEvidence(
+            tx,
+            { id: bookingId, checkIn: dates.newCheckIn, checkOut: dates.newCheckOut },
+            guestPlan.reviewUpdate.adultSupervisionEvidence,
+            booking.guests.map((guest) => guest.id),
+          ),
+        }),
         // Persisted capacity override (#1771): calculateModifiedPricing checked
         // capacity against the new nights/guests, so RECONCILE the marker —
         // stamp when admitted over capacity behind a confirm, CLEAR a prior
@@ -1919,6 +1924,7 @@ export async function modifyBookingBatch({
     // where one of two linked bookings has moved would be refused by this very
     // rule, over a state that was never going to be committed. The obligation
     // travels back to the caller as `pendingHostingReconcile`.
+    await writeOtherHalfReviews(tx, guestPlan.supervision, { role: guestPlan.guestAuthorizationIsAdmin ? "ADMIN" : "USER", actorId: actor.id, format });
     const reconcileHosting = async () => {
       await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth: preparation.yearEndMonth,
       ...(approvedExceptionAdultMemberHostingDecision
@@ -2369,7 +2375,7 @@ async function dispatchBatchPostTransactionSideEffects({
       checkIn: result.booking.checkIn,
       checkOut: result.booking.checkOut,
       guestCount: result.booking.guests.length,
-      reviewReason: ADULT_SUPERVISION_REVIEW_REASON,
+      reviewReason: result.booking.adminReviewReason ?? ADULT_SUPERVISION_REVIEW_REASON,
     }).catch((err) =>
       logger.error(
         { err, bookingId },

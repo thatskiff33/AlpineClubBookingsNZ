@@ -24,6 +24,9 @@ import logger from "@/lib/logger";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import { releaseBookingPromoRedemptions } from "@/lib/promo";
+import { recordAdultMemberHostingReviewDecision } from "@/lib/adult-member-hosting-review";
+import { loadSupervisionDecision } from "@/lib/adult-supervision-card";
+import { supervisionEvidenceJson } from "@/lib/adult-supervision-evidence";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
@@ -40,6 +43,9 @@ const reviewSchema = z
     // (default), false = suppress the member-facing review email. Both member
     // sends here are unconditional, so a non-boolean is a 400 via this parse.
     notifyMember: z.boolean().optional(),
+    // The card's key: which nights it showed (`INV-HOST-056`). An approval covers
+    // those nights only, so one made from an out-of-date card is refused.
+    reviewKey: z.string().max(100).optional(),
   })
   .refine((data) => data.status === "APPROVED" || data.adminNotes.length > 0, {
     message: "Admin notes are required when rejecting",
@@ -65,6 +71,11 @@ async function loadPendingReviewUnderEligibilityLocks(
 function alreadyReviewedResponse(): NextResponse {
   return NextResponse.json({ error: "This booking has already been reviewed or cancelled" }, { status: 409 });
 }
+
+const CARD_OUT_OF_DATE_MESSAGE =
+  "The nights on this review have changed since the page was loaded. Nothing was changed. Reload the page, check the nights and decide again.";
+const HOSTING_REASON_REQUIRED_MESSAGE =
+  "This booking also has non-member guests with no adult member hosting them. Add admin notes saying why that is alright, then approve again.";
 
 /**
  * The rejection committed but the cancellation after it threw. A contended
@@ -169,6 +180,17 @@ export async function PATCH(
       );
       if (!current) return null;
 
+      const decision = await loadSupervisionDecision(tx, bookingId);
+      if (!decision) return null;
+      const { uncoveredNights, hostingPending, key } = decision.card;
+      const showsSomething = uncoveredNights.length > 0 || hostingPending;
+      if (parsed.data.reviewKey === undefined ? showsSomething : parsed.data.reviewKey !== key) {
+        return NextResponse.json({ error: CARD_OUT_OF_DATE_MESSAGE, code: "REVIEW_CARD_OUT_OF_DATE" }, { status: 409 });
+      }
+      if (hostingPending && !parsed.data.adminNotes) {
+        return NextResponse.json({ error: HOSTING_REASON_REQUIRED_MESSAGE }, { status: 400 });
+      }
+
       const parkedForReview = current.status === BookingStatus.AWAITING_REVIEW;
       const requestBeds = parkedForReview ? await requestBedsAtRelease(tx, current) : "none";
       // Only a parked pre-payment booking is released; a flagged paid one keeps
@@ -186,6 +208,7 @@ export async function PATCH(
         },
         data: {
           adminReviewStatus: AdminReviewStatus.APPROVED,
+          adultSupervisionEvidence: supervisionEvidenceJson(decision.evidence),
           adminReviewNotes: parsed.data.adminNotes || null,
           adminReviewedById: session.user.id,
           adminReviewedAt: reviewedAt,
@@ -193,10 +216,16 @@ export async function PATCH(
         },
       });
       if (claim.count !== 1) return null;
+      const hostingDecided =
+        hostingPending &&
+        (await recordAdultMemberHostingReviewDecision(bookingId, tx, {
+          reason: parsed.data.adminNotes,
+          byMemberId: session.user.id,
+        }));
 
       const release = await approveWaitlistStay(tx, current, released.status ?? current.status, waitlistContext, session.user.id);
       await reconcileBedAllocationsForBookingWithLodgeLockHeld({ bookingId, db: tx });
-      return { ...current, ...release?.booking, release, bedsNote: bedsNotGivenBackNote(requestBeds, current) };
+      return { ...current, ...release?.booking, release, decidedNights: { supervision: uncoveredNights.flatMap(({ nights }) => nights), hosting: hostingDecided }, bedsNote: bedsNotGivenBackNote(requestBeds, current) };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => reviewClaimContended(err, bookingId));
     if (reviewedBooking instanceof NextResponse) return reviewedBooking;
 
@@ -223,7 +252,7 @@ export async function PATCH(
       memberDisclosure: parsed.data.adminNotes
         ? { visibility: "member-facing", text: parsed.data.adminNotes }
         : { visibility: "internal" },
-      metadata: { decision: "APPROVED", ...reviewedBooking.release?.audit, ...reviewedBooking.bedsNote, ...notifyAuditFields },
+      metadata: { decision: "APPROVED", decidedNights: reviewedBooking.decidedNights, ...reviewedBooking.release?.audit, ...reviewedBooking.bedsNote, ...notifyAuditFields },
       ipAddress,
     });
 

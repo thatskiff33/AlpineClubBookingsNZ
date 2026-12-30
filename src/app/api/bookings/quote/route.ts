@@ -59,6 +59,8 @@ import {
   MemberGuestAddThrottledError,
   startMemberGuestRefusalClock,
 } from "@/lib/member-guest-probe-guard";
+import { assessAdultSupervision, isSupervisedChild } from "@/lib/adult-supervision";
+import { loadAdultSupervisionMode } from "@/lib/adult-supervision-party";
 import { clubFormatValues } from "@/lib/club-format-server";
 
 /**
@@ -379,6 +381,11 @@ export async function POST(request: NextRequest) {
     // evaluation performs no writes and, because it also reports whether a
     // paid-up adult is present, the quote can warn BEFORE the member fills in
     // the rest of the wizard and gets refused at the end.
+    const awaitsAgreement = (guest: { crossFamilyMemberGuest?: boolean }) =>
+      guest.crossFamilyMemberGuest === true &&
+      memberGuestPolicy.wideningEnabled &&
+      memberGuestPolicy.approvalRequired &&
+      !isAuthorizedOnBehalf;
     const nonMemberPricing = await evaluateNonMemberPricingRequirements(prisma, {
       mode: subscriptionLockoutMode,
       lodgeId: quoteLodgeId,
@@ -405,17 +412,33 @@ export async function POST(request: NextRequest) {
         stayStart: guest.stayStart ?? null,
         stayEnd: guest.stayEnd ?? null,
         nights: guest.nights ?? null,
-        operationallyPresent: !(
-          guest.crossFamilyMemberGuest === true &&
-          memberGuestPolicy.wideningEnabled &&
-          memberGuestPolicy.approvalRequired &&
-          !isAuthorizedOnBehalf
-        ),
+        operationallyPresent: !awaitsAgreement(guest),
       })),
     });
 
+    // A child's nights with no adult (`INV-HOST-054`), so the member sees them and
+    // says why before they submit. The same consent prediction as above: somebody
+    // still to be asked is not the adult.
+    const supervision = assessAdultSupervision(
+      guests.map((guest) => ({
+        ageTier: guest.ageTier,
+        consentStatus: awaitsAgreement(guest) ? ("PENDING" as const) : null,
+        stayStart: guest.stayStart,
+        stayEnd: guest.stayEnd,
+        nights: guest.nights,
+      })),
+      { checkIn, checkOut },
+      guests.some(isSupervisedChild) ? await loadAdultSupervisionMode(quoteLodgeId, prisma) : "DISABLED",
+    );
+
     return connectionJson(request, {
       ...price,
+      adultSupervision: {
+        needsReason: supervision.nights.length > 0,
+        nights: supervision.nights,
+        /** Each such child by their place in the party sent. */
+        children: supervision.children.map(({ index, nights }) => ({ guestIndex: index, nights })),
+      },
       availableCreditCents,
       deferredGuestPortionCents,
       groupDiscountApplied,

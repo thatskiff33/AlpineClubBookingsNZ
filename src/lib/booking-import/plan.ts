@@ -17,7 +17,8 @@ import {
 } from "@prisma/client";
 
 import { evaluateProposedAdultMemberHosting } from "@/lib/adult-member-hosting-proposed";
-import { requiresAdultSupervisionReview } from "@/lib/adult-supervision";
+import { assessAdultSupervision, describeSupervisionNights, isSupervisedChild } from "@/lib/adult-supervision";
+import { loadAdultSupervisionMode } from "@/lib/adult-supervision-party";
 import {
   findBookingMemberNightConflicts,
   lockBookingMemberNights,
@@ -240,15 +241,19 @@ export async function checkImportBooking(
 
   // Every imported guest is present: a member guest is written as an officer
   // assignment (CONFIRMED) or consent-free, never as a pending request.
-  if (
-    requiresAdultSupervisionReview(
-      booking.guests.map((guest) => ({ ageTier: guest.ageTier, consentStatus: null })),
-    )
-  ) {
-    refusals.push({
-      code: "SUPERVISION",
-      message: `Has children with no adult staying; ${BOOK_ON_BEHALF}`,
-    });
+  // The desk asks an officer for a reason; an import has nobody to ask.
+  if (booking.guests.some(isSupervisedChild)) {
+    const { nights: uncovered } = assessAdultSupervision(
+      booking.guests.map((guest) => ({ ...guest, consentStatus: null, nights: null })),
+      booking,
+      await loadAdultSupervisionMode(context.lodge.id, db),
+    );
+    if (uncovered.length > 0) {
+      refusals.push({
+        code: "SUPERVISION",
+        message: `Has a child with no adult staying on ${describeSupervisionNights(uncovered, format)}; ${BOOK_ON_BEHALF}`,
+      });
+    }
   }
 
   const capacity = await checkCapacityForGuestRanges(

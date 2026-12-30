@@ -13,7 +13,6 @@ import { useAgeTierOptions } from "@/lib/use-age-tier-options";
 // both and the two immediately disagreed about an admin add — see
 // `predictMemberGuestConsent`'s note on `actorKind`.
 import {
-  partyNeedsSupervisionJustification,
   predictMemberGuestConsent,
 } from "@/components/book/member-guest-preview";
 import type { MemberGuestCandidate } from "@/lib/member-guest-find";
@@ -66,7 +65,7 @@ import {
   FinishedStayPromoCorrectionCard,
   promoActionAsCorrection,
 } from "@/components/edit-booking/finished-stay-promo-correction-card";
-import { ReviewJustificationField } from "@/components/edit-booking/review-justification-field";
+import { OfficerUncoveredNightsNotice, ReviewJustificationField } from "@/components/edit-booking/review-justification-field";
 import {
   exceptionProposalSignature,
   exceptionRequestPayloadFromModification,
@@ -1117,17 +1116,10 @@ export function EditBookingPanel({
   // their own booking never renders anything derived from the switch.
   const noEmailsOn = actingAsAdmin && booking.noEmails === true;
 
-  // #2104: does the post-edit guest set (remaining + added) leave minors with no
-  // adult? The server (resolveModifyReviewUpdate) only demands a written reason
-  // on the FIRST trip, so an already-flagged/reviewed booking never re-prompts.
-  // The server's own rule (#3770): a kept row states its stored consent, an
-  // added row the consent its add will produce.
-  const postEditTripsReview = partyNeedsSupervisionJustification([
-    ...remainingGuests,
-    ...addedGuests,
-  ]);
-  const bookingAlreadyUnderReview =
-    Boolean(booking.requiresAdminReview) && (booking.adminReviewStatus ?? null) !== null;
+  // #2104, `INV-HOST-056`: the child's nights this edit would leave with no adult,
+  // as the server's preview found them. It asks only for nights that are new and
+  // that no officer has decided, so a reviewed booking is not asked again.
+  const openedNights = quote?.adultSupervision ?? null;
 
   const {
     memberReviewJustification,
@@ -1144,7 +1136,7 @@ export function EditBookingPanel({
   // field is member-only. serverRequiresJustification covers client/server drift
   // (the reactive REVIEW_JUSTIFICATION_REQUIRED path).
   const showReviewJustification =
-    (postEditTripsReview && !actingAsAdmin && !bookingAlreadyUnderReview) ||
+    (Boolean(openedNights?.needsReason) && !actingAsAdmin) ||
     serverRequiresJustification;
 
   function buildSavePayload(notifyMemberChoice?: boolean) {
@@ -1833,7 +1825,11 @@ export function EditBookingPanel({
           fieldRef={reviewJustificationRef}
           onChange={setMemberReviewJustification}
           onClearError={() => setReviewJustificationError("")}
+          childNights={openedNights?.children ?? []}
         />
+      )}
+      {actingAsAdmin && openedNights?.needsReason && !showReviewJustification && (
+        <OfficerUncoveredNightsNotice childNights={openedNights.children} />
       )}
 
       {/* #2390: the save came back saying the promotion reaches fewer people

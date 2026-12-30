@@ -260,6 +260,7 @@ export async function loadAdultMemberHostingPolicy(
       hostScopeSameBooking: true,
       hostScopeSameBookingOwner: true,
       hostScopeSameGroupTrip: true,
+      supervisionMode: true,
     },
   });
   return resolveAdultMemberHostingPolicy(rows, effectiveLodgeId);
@@ -402,7 +403,7 @@ export function toHostingParticipants(
  * never borrowed to host somebody else's guests. Cancelled, bumped and
  * soft-deleted rows are excluded — a bumped sibling is not staying.
  */
-function hostingSiblingWhere(
+export function hostingSiblingWhere(
   // #3480: the owner column as fetched, nullable since #3369. An organisation's
   // siblings are the organisation's other halves — `memberId: null` inside the
   // parent/child `OR` — which is the same relationship a member's halves have.

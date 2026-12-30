@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { OptionCard, OptionCardGroup } from "@/components/ui/option-card";
 import { Textarea } from "@/components/ui/textarea";
+import { UncoveredNightsList } from "@/components/uncovered-nights-list";
 import {
   Select,
   SelectContent,
@@ -679,12 +680,24 @@ export function ReviewStep({
           {requiresAdminReviewLocal && (
             <div className="space-y-2 rounded-md border border-warning/20 bg-warning-muted p-4">
               <Label htmlFor="review-justification" className="text-warning">
-                Reason for booking without an adult guest (required)
+                Why is no adult staying with a child? (required)
               </Label>
               <p className="text-sm text-warning">
-                This booking includes minors but no adult. Please explain why so an
-                admin can review. The booking will be held until an admin approves it,
-                and payment cannot be taken until then.
+                No adult who has agreed to come is staying on these nights:
+              </p>
+              <UncoveredNightsList
+                className="text-sm text-warning"
+                childNights={(priceQuote.adultSupervision?.children ?? []).map((child) => ({
+                  name:
+                    `${guests[child.guestIndex]?.firstName ?? ""} ${guests[child.guestIndex]?.lastName ?? ""}`.trim() ||
+                    `Guest ${child.guestIndex + 1}`,
+                  nights: child.nights,
+                }))}
+              />
+              <p className="text-sm text-warning">
+                Go back to add an adult for them or change the stay, or explain here so
+                an admin can review it. The booking will be held until an admin approves
+                it, and payment cannot be taken until then.
               </p>
               <Textarea
                 id="review-justification"
@@ -694,7 +707,7 @@ export function ReviewStep({
                 onChange={(e) => setMemberReviewJustification(e.target.value)}
                 rows={3}
                 maxLength={1000}
-                placeholder="Explain why an adult is not on the booking..."
+                placeholder="How will the child be looked after on those nights?"
               />
             </div>
           )}

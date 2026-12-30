@@ -14,6 +14,7 @@
  *
  * Types only from the route modules: nothing here reaches the database.
  */
+import type { AdultSupervisionMode } from "@/lib/adult-supervision";
 import type {
   AdultMemberHostingPolicy,
   BookingPeriod,
@@ -211,6 +212,9 @@ export type AdultMemberHostingAnswer = AdultMemberHostingPolicy & {
     hostScopes: AdultMemberHostScopeSet;
     hostScopeSource: AdultMemberHostingSettingSource;
     preview: string;
+    /** Children need an adult (`INV-HOST-054`), resolved apart from the hosting rule. */
+    supervisionMode: AdultSupervisionMode;
+    supervisionModeSource: AdultMemberHostingSettingSource;
   };
 };
 
@@ -227,6 +231,7 @@ export const ADMIN_ADULT_MEMBER_HOSTING_CONNECTION_SHAPE = connectionShapeFor<Ad
   mode: true,
   capacityMode: true,
   hostScopes: HOST_SCOPES_SHAPE,
+  supervisionMode: true,
   version: true,
   configured: true,
   effective: {
@@ -235,6 +240,8 @@ export const ADMIN_ADULT_MEMBER_HOSTING_CONNECTION_SHAPE = connectionShapeFor<Ad
     hostScopes: HOST_SCOPES_SHAPE,
     hostScopeSource: true,
     preview: true,
+    supervisionMode: true,
+    supervisionModeSource: true,
   },
 });
 
