@@ -38,6 +38,9 @@ vi.mock("node-cron", () => ({
   default: { schedule: (expression: string, job: () => Promise<void>) => { cronJobs.set(expression, job); return { stop: () => undefined }; } },
 }));
 
+/** Start-up also fills in missing settings rows, which would outlive this suite in the database it shares. */
+vi.mock("@/lib/config-self-heal", () => ({ runConfigSelfHeal: async () => undefined }));
+
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 vi.mock("@/lib/stripe", async (importOriginal) =>
   (await import("./support/stripe-race-double")).stripeRaceDouble(await importOriginal()),
@@ -1247,12 +1250,15 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
           }
         }
         const cleanUp = cronJobs.get("0 4 * * *")!;
+        const runs = { jobName: "draft-cleanup" };
+        const earlierRuns = (await prisma.cronJobRun.findMany({ where: runs, select: { id: true } })).map((row) => row.id);
         await cleanUp();
         await expectWaitingWithoutBeds(waiting);
         await prisma.booking.update({ where: { id: waiting.id }, data: { draftExpiresAt: day("2026-06-30") } });
         await cleanUp();
         expect(await prisma.booking.findUnique({ where: { id: waiting.id } })).toBeNull();
         await expectParked(parked);
+        await prisma.cronJobRun.deleteMany({ where: { ...runs, id: { notIn: earlierRuns } } });
       });
 
       it.each([["the payment", true], ["the draft", false]])("racing a payment for the last two beds, %s first: only one party gets them", async (_name, paymentFirst) => {
