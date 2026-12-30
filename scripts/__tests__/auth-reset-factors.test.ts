@@ -65,7 +65,13 @@ describe("auth:reset-factors (#4618)", () => {
       kind: "run",
       email: "a@example.com",
     });
+    // The documented command: pnpm hands the script its `--` as well.
+    expect(parseResetFactorsArgs(["--", "--member", "a@example.com"])).toEqual({
+      kind: "run",
+      email: "a@example.com",
+    });
     expect(parseResetFactorsArgs([]).kind).toBe("error");
+    expect(parseResetFactorsArgs(["--"]).kind).toBe("error");
     expect(parseResetFactorsArgs(["--member"]).kind).toBe("error");
     const unknown = parseResetFactorsArgs(["secret-value"]);
     expect(unknown.kind).toBe("error");
