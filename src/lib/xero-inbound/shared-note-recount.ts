@@ -23,11 +23,18 @@
  * other edit notes spill into (`repairRefundedPaymentBusinessState`, pinned in
  * `xero-shared-note-counted-once.realdb.test.ts`).
  *
- * Writers that change an anchor's figure without any recount (a Stripe refund,
- * a refund note recorded or its status written, a link backfill, the booking
- * repair's link writes) leave the payments it spills into at their figure
- * until the anchor's next recount (the Xero sync of a credit note that names
- * it, or one of the writers' recounts above), as they leave the anchor.
+ * A writer that records money going back on a CARD anchor, or a card refund
+ * failing afterwards, calls `recountAfterCardReturn` after its commit: the
+ * recipients alone, since what the anchor gave back decides their share
+ * (`readCardAnchorHeldCents`) and its own total was just written by Stripe's
+ * figures. `docs/CONCURRENCY_AND_LOCKING.md` lists each such writer.
+ *
+ * Writers that change an anchor's figure without any recount (a refund note
+ * recorded or its status written, a link backfill, the booking repair's link
+ * writes, an edit of the anchor's price or an extra payment on it) leave the
+ * payments it spills into at their figure until the anchor's next recount (the
+ * Xero sync of a credit note that names it, or one of the recounts above), as
+ * they leave the anchor.
  *
  * Only a note with an active `MODIFICATION_CREDIT_NOTE` link is counted on
  * more than its direct payments, so any other note recounts nothing here. The
@@ -36,6 +43,7 @@
  * any transaction, writes through its claim on each payment's row, and one
  * re-run when a concurrent writer wins. No lock, no Xero call.
  */
+import { PaymentSource } from "@prisma/client";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
@@ -111,7 +119,7 @@ export async function recountPaymentsSharingNoteAfterCommit(
  * repair): the payments each note reaches, that payment among them. Never
  * throws: a problem, a failed read of the notes included, is returned.
  */
-export async function recountEditNotesOfBookingAfterCommit(bookingId: string, writer: string): Promise<SharedNoteRecountProblem[]> {
+export async function recountEditNotesOfBookingAfterCommit(bookingId: string, writer: string, alreadyRecounted: readonly string[] = []): Promise<SharedNoteRecountProblem[]> {
   let creditNoteIds: string[];
   try {
     creditNoteIds = await readEditNoteIdsOfBookings([bookingId], prisma);
@@ -121,8 +129,29 @@ export async function recountEditNotesOfBookingAfterCommit(bookingId: string, wr
   }
   const problems: SharedNoteRecountProblem[] = [];
   for (const creditNoteId of creditNoteIds) {
-    const problem = await recountPaymentsSharingNoteAfterCommit(creditNoteId, { writer });
+    const problem = await recountPaymentsSharingNoteAfterCommit(creditNoteId, { writer, alreadyRecounted });
     if (problem) problems.push(problem);
   }
   return problems;
+}
+
+/**
+ * After a writer's commit that recorded money going back on a card payment, or
+ * a card refund failing later: recount the payments its booking's edit notes
+ * reach, never the payment itself. Deciding it here would alert that Xero shows
+ * less than Stripe refunded (`CardLedgerFloorAlert`) each time, before the
+ * refund's own note exists. Any other payment source recounts nothing. Runs on
+ * a replay too, so a run lost to a crash is made good by the retry; the same
+ * stored rows give the same figure. Never throws.
+ */
+export async function recountAfterCardReturn(paymentId: string, writer: string): Promise<void> {
+  let bookingId: string | null;
+  try {
+    const payment = await prisma.payment.findUnique({ where: { id: paymentId }, select: { bookingId: true, source: true } });
+    bookingId = payment?.source === PaymentSource.STRIPE ? payment.bookingId : null;
+  } catch (error) {
+    logger.error({ err: error, paymentId, writer }, "Could not read a card payment to recount the payments its edit notes reach; their next recount catches up (#5466)");
+    return;
+  }
+  if (bookingId) await recountEditNotesOfBookingAfterCommit(bookingId, writer, [paymentId]);
 }

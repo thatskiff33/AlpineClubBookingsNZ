@@ -78,6 +78,7 @@ import { prisma } from "@/lib/prisma";
 import { listRefundsForPaymentIntent } from "@/lib/stripe";
 import { formatCents } from "@/lib/utils";
 import { kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-outbox";
+import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { describeRefundMethod } from "@/lib/xero-refund-method";
 
 /**
@@ -280,6 +281,8 @@ export async function closeGroupCardRefundPaidAnotherWay(
 
   if (result.finish) {
     await finishRecordedOrganiserChildRefund(result.finish);
+  } else {
+    await recountAfterCardReturn(result.paymentId, "group-card-refund-paid-another-way"); // #5466
   }
   for (const follow of result.legacyFollowUps) {
     await recordLegacyGroupChildRefundRecovered(follow);

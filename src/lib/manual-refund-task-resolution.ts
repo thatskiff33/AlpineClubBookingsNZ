@@ -83,6 +83,7 @@ import {
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { assertNoUnfinishedReopen, CLEARED_SET_ASIDE } from "@/lib/manual-refund-task-four-way-state";
 import { queueNeverArrivedReread, rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
+import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { finishingUnfinishedReopen } from "@/lib/manual-refund-task-reopen";
 
 /** A lost claim, or (ALP-1047 review) a task whose late-capture marker moved under the completion: one sentence. */
@@ -648,6 +649,9 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       neverArrivedReread: neverArrived ? await queueNeverArrivedReread(tx, task) : null, // ALP-1136: its invoice is read again below, or by the inbound job
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET));
+
+  // #5466: money recorded as handed back on a card booking (a Stripe route recounts as Stripe's refund is recorded).
+  if (result.settlementRoute && result.paymentId) await recountAfterCardReturn(result.paymentId, "hand-back-completed");
 
   if (result.recordedRefund) {
     await recordBookingEvent({

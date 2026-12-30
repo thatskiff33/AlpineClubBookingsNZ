@@ -1034,6 +1034,9 @@ export async function recordStripeRefundsAgainstTransaction({
   // Alerted once its commit is ours; joined to a caller's transaction, returned for the caller to alert after its commit.
   if (isRootPrismaClient(store)) await alertFailedLaterCardRefunds(recorded.failedLaterDebts);
   if (isRootPrismaClient(store) && recorded.capOverflow) await alertCardRefundCapOverflow(recorded.capOverflow);
+  // #5466: the bookings this one's shared credit notes pay count what it has now given back. Every card refund the app,
+  // the webhook, the recovery job or the refund read-back records passes here, always on the root client.
+  if (isRootPrismaClient(store)) await (await import("@/lib/xero-inbound/shared-note-recount")).recountAfterCardReturn(paymentId, "card-refund");
   return recorded;
 }
 

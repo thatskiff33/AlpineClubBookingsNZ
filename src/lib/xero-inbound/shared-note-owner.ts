@@ -27,9 +27,10 @@
  *   the cents the anchor can no longer give up (`spilledNoteCents`) count on
  *   the payments whose invoices the note is allocated to, off the anchor's
  *   own invoice, in invoice order (`spillShareCents`). A CARD anchor gives
- *   them up unless it has already given them back: the overflow is what its
- *   actual returns and the note together come to above its amount
- *   (`cardAnchorOverflowCents`). That its own refunded total cannot show the
+ *   up what it still holds for its notes (`readCardAnchorHeldCents`); the
+ *   rest has already gone back, on the card or otherwise, so it overflows
+ *   (`cardAnchorOverflowCents`) and no two bookings give back more than came
+ *   in. That its own refunded total cannot show the
  *   note (Stripe refunded nothing for it) is no reason to move it. A
  *   BANK-TRANSFER anchor's overflow is what its clamp and floors leave out,
  *   as before. A recipient shows them up to its own amount; a card
@@ -112,15 +113,13 @@ export function countsSyncedNoteDirectly(owner: NoteOwner | undefined, paymentId
 
 /**
  * D2 for a CARD anchor: of the cents of its notes that pay other bookings'
- * invoices (`sharedCents`), those its own money no longer covers. What it has
- * actually given back (`returnedCents`, never what its links read) and those notes
- * together cannot exceed what it paid (`amountCents`); the excess is the
- * overflow, never more than the notes. $400 paid and $350 returned leaves the
- * $50 note covered, so nothing overflows; $400 returned overflows all $50.
+ * invoices (`sharedCents`), those it no longer holds (`heldCents`,
+ * `readCardAnchorHeldCents`). $400 paid for a booking now worth $350 holds the
+ * $50 note's money, so nothing overflows; once $50 has gone back on the card
+ * nothing is held, and all $50 overflows.
  */
-export function cardAnchorOverflowCents(input: { sharedCents: number; returnedCents: number; amountCents: number }): number {
-  const sharedCents = Math.max(0, input.sharedCents);
-  return Math.min(sharedCents, Math.max(0, input.returnedCents + sharedCents - input.amountCents));
+export function cardAnchorOverflowCents(input: { sharedCents: number; heldCents: number }): number {
+  return Math.max(0, input.sharedCents - Math.max(0, input.heldCents));
 }
 
 /**

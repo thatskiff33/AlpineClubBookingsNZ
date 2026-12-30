@@ -11469,11 +11469,12 @@ no lock, key or order is added, and the apply transaction is unchanged.
 Since #5466 an edit's credit note that two payments reach counts on the payment
 of the booking the edit was raised for, its anchor, whatever rows other payments
 hold (D1). Only the cents that anchor has already given back count on the payment
-whose invoice the note paid (D2): for a card, what it has actually given back
-and the note above what it paid; for a bank transfer, what its clamp leaves out. So a
+whose invoice the note paid (D2): for a card, the note above what the payment
+still holds for it; for a bank transfer, what its clamp leaves out. So a
 recipient B's figure reads anchor A's (`shared-note-owner.ts`, `INV-PAY-126`).
-B's decision reads A's links, A's `Payment` row and a card A's refund rows
-without locking A, in whatever snapshot or
+B's decision reads A's links and `Payment` row and, for a card A, its refund
+rows, its booking's price and status, its open hand-backs, its applied credit
+and its CANCELLED event (`card-anchor-held.ts`), without locking A, in whatever snapshot or
 transaction decides B; it writes only B.
 
 Who recounts what, after its own commit:
@@ -11516,14 +11517,33 @@ Who recounts what, after its own commit:
   `recountPaymentsSharingNote` (`xero-inbound/shared-note-recount.ts`) and
   return a recount that did not settle in their results; the Stripe
   refund-note link repair runs it too, after each payment's commit, for each
-  edit note of that payment's booking (which also brings a recipient up to date
-  with a card refund recorded on A since A's last recount).
-- **Writers that change A without a recount** (a Stripe refund, a refund note
-  recorded or its status written, a link backfill, the booking repair's link
-  writes) leave B at its figure until A's next recount, as they leave A: the
-  Xero sync of a credit note that names A, or one of the recounts above. After
-  a Stripe refund that takes card A past what it still holds, B counts its share
-  only from then.
+  edit note of that payment's booking.
+- **Money recorded as gone back on a card A** recounts B, never A, after the
+  commit (`recountAfterCardReturn`), outside every lock and transaction. A replay
+  runs it again and moves nothing, so a run lost to a crash is made good by the
+  retry. A is left out because deciding it before its refund note exists would
+  alert that Xero shows less than Stripe. The writers:
+  - every Stripe refund the webhook, the app's own refunds (cancellation, edit,
+    review, refund request, late capture), the recovery job, its re-send check,
+    the pending-refund read-back and the Xero repair tool record, or see fail
+    later: one call, in `recordStripeRefundsAgainstTransaction`;
+  - a group joiner's refund out of the organiser's card payment, made or failed
+    later (`organiser-child-refund-executor.ts`);
+  - a refund by hand: a completed hand-back or review
+    (`manual-refund-task-resolution.ts`) and a card refund closed as paid another
+    way (`card-refund-paid-another-way.ts`, `card-refund-group-paid-another-way.ts`).
+  These return money too, but cannot change what A holds for its note, so they
+  recount nothing: a cancellation settled as credit, by hand or by the group
+  cancel (what it returns was already owed, not held), an edit's refund taken as
+  account credit (the price falls at least as far), and an imported booking's
+  refund given as credit (its cancellation already owed it).
+- **Writers that change A without a recount** (a refund note recorded or its
+  status written, a link backfill, the booking repair's link writes, an edit of
+  A's price, an extra payment on A, a refund request's hand-back raised but not
+  yet paid) leave B at its figure until A's next recount,
+  as they leave A: the Xero sync of a credit note that names A, or one of the
+  recounts above. [The Xero guide](xero/ARCHITECTURE.md#shared-credit-notes) gives
+  the sums.
 
 Each recount is `repairRefundedPaymentBusinessState` with no note being synced:
 reads outside any transaction, writes through its claim on each payment's row

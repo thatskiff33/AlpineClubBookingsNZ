@@ -34,6 +34,7 @@ import {
 } from "./shared-note-owner";
 import { asRecord, readString } from "@/lib/xero-json";
 import { organiserChildRefundedCents } from "@/lib/organiser-child-refund";
+import { CARD_ANCHOR_HELD_SELECT, readCardAnchorHeldCents } from "./card-anchor-held";
 import { decideXeroRefundedColumns } from "./xero-refunded-columns";
 import { invoiceCorrectionNoteIds, noCashModificationNoteIds } from "./account-credit-modification-notes";
 import { readRefundRequestPaidBackCentsByPaymentId } from "./refund-request-paid-back";
@@ -492,11 +493,12 @@ export type AnchorSharedNotes = {
  * #5466 D2: the edit notes this payment anchors that pay other payments'
  * invoices, and how much of them overflows it.
  *
- * - **Card** (owner decision, 30 Dec 2026): what it has actually given back and
- *   the notes come to above its amount (`cardAnchorOverflowCents`). The
- *   returns are read by the one answer every cancellation and the card cap
- *   use (`organiserChildRefundedCents`), never the total its links read,
- *   which holds the note itself whether or not its money went back.
+ * - **Card** (owner decision, 30 Dec 2026): what the notes come to above the
+ *   money it still holds for them (`cardAnchorOverflowCents`,
+ *   `readCardAnchorHeldCents`). What it has given back is read by the one
+ *   answer every cancellation and the card cap use
+ *   (`organiserChildRefundedCents`), never the total its links read, which
+ *   holds the note itself whether or not its money went back.
  * - **Bank transfer**: what `decideXeroRefundedColumns`'s clamp and floor
  *   leave out of its links' figure, with no spill into it, as every writer
  *   from Xero decides it.
@@ -510,7 +512,7 @@ export async function readAnchorSharedNotes(store: Store, anchorPaymentId: strin
   const none: AnchorSharedNotes = { notes: [], usedElsewhere: [], cardReturnedCents: null, overflowCents: 0 };
   const anchor = await store.payment.findUnique({
     where: { id: anchorPaymentId },
-    select: { id: true, bookingId: true, amountCents: true, refundedAmountCents: true, status: true, source: true, xeroInvoiceId: true, booking: { select: { organiserSettled: true } } },
+    select: { ...CARD_ANCHOR_HELD_SELECT, id: true, refundedAmountCents: true, status: true, source: true, xeroInvoiceId: true },
   });
   if (!anchor) return none;
   const decided = (await decideLinked(store, [anchor], {}, false)).decided.get(anchor.id);
@@ -520,7 +522,7 @@ export async function readAnchorSharedNotes(store: Store, anchorPaymentId: strin
   if (decided.spillable.length === 0) return { ...read, overflowCents: 0 };
   if (cardReturnedCents !== null && rule !== "card-cap-spill") {
     const sharedCents = decided.spillable.reduce((sum, note) => sum + note.cents, 0);
-    return { ...read, overflowCents: cardAnchorOverflowCents({ sharedCents, returnedCents: cardReturnedCents, amountCents: anchor.amountCents }) };
+    return { ...read, overflowCents: cardAnchorOverflowCents({ sharedCents, heldCents: await readCardAnchorHeldCents(store, anchor, cardReturnedCents) }) };
   }
   const kept = await decideXeroRefundedColumns(store, { payment: anchor, decidedCents: decided.cents, correctionCents: decided.correctionCents, creditNoteId: null });
   return { ...read, overflowCents: Math.max(0, decided.cents - kept.refundedAmountCents) };

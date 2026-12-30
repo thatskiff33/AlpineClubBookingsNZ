@@ -30,6 +30,10 @@
  * an ordinary cancellation refund or account credit is listed too, so an entry
  * is a question for the treasurer, never a finding.
  *
+ * And each such note still OPEN: a card booking's edit note not all used on an
+ * invoice, while that booking has given money back. The app left its notes from
+ * before 0.14.0 so. Nobody has had anything twice yet; spending it later would.
+ *
  * Candidates: every payment with both a refund row and an account-credit row
  * for one note, and every payment an edit's note reaches - its anchor, each
  * payment with a row for it, and each whose invoice carries its allocation -
@@ -39,12 +43,18 @@
  * alerts are returned and dropped). Changing a stored total is the owner's
  * decision, never this report's.
  */
+import { PaymentSource } from "@prisma/client";
 import { COUNTED_NOTE_ROLES } from "@/lib/xero-account-credit-note-reading";
 import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
-import { asRecord, readString } from "@/lib/xero-json";
+import { asRecord, readNumber, readString } from "@/lib/xero-json";
+import { isIncludedRefundCreditNoteStatus } from "@/lib/xero-refund-note-status";
+import { distinctClearingAllocations } from "@/lib/xero-clearing-allocations";
+import { organiserChildRefundedCents } from "@/lib/organiser-child-refund";
 import { prisma } from "@/lib/prisma";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
+import { noCashModificationNoteIds } from "@/lib/xero-inbound/account-credit-modification-notes";
+import { getRefundContributionCentsFromCreditNoteMetadata, sumAppliedCentsByCreditNote } from "@/lib/xero-inbound/amounts";
 import { paymentsOfInvoices } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
 import { type AnchorSharedNotes, decideLinkedRefundedTotalCents, readAnchorSharedNotes, type SharedNoteRule } from "@/lib/xero-inbound/linked-refunded-total";
 import { readNoteAllocationLinks, readNoteOwners } from "@/lib/xero-inbound/shared-note-owner";
@@ -88,6 +98,18 @@ export type SharedNoteOwnerReport = {
   changes: SharedNoteOwnerChange[];
   /** Notes whose money may have gone back twice; for a person to check, never proven here. */
   possibleDoubleReturns: SharedNoteUse[];
+  /** Notes with something left to spend in Xero, whose card booking has already given money back. */
+  openNotes: OpenEditNote[];
+};
+
+/** A card booking's edit note not all used in Xero, by the app's own record of it. */
+export type OpenEditNote = {
+  creditNoteId: string;
+  anchorPaymentId: string;
+  anchorBookingId: string;
+  anchorGivenBackCents: number;
+  /** What is left to spend; null where the app never recorded the note's amount. */
+  openCents: number | null;
 };
 
 /** Notes read a chunk at a time, so one statement never names thousands. */
@@ -148,6 +170,46 @@ async function candidatePayments(): Promise<Map<string, Set<string>>> {
     }
   }
   return byPayment;
+}
+
+/**
+ * Each live edit note of a card booking that has given money back, with cents on no invoice. A note that moved no cash
+ * (credit given back, an invoice correction) is left out: spending it hands nobody the same money twice.
+ */
+async function findOpenEditNotes(): Promise<OpenEditNote[]> {
+  const links = await prisma.xeroObjectLink.findMany({
+    where: { xeroObjectType: "CREDIT_NOTE", role: MODIFICATION_CREDIT_NOTE_ROLE, active: true },
+    select: { xeroObjectId: true, metadata: true },
+    orderBy: [{ xeroObjectId: "asc" }, { id: "asc" }],
+  });
+  const metadataByNote = new Map(links.filter((link) => isIncludedRefundCreditNoteStatus(asRecord(link.metadata)?.status)).map((link) => [link.xeroObjectId, link.metadata]));
+  const noteIds = [...metadataByNote.keys()];
+  const open: OpenEditNote[] = [];
+  for (let start = 0; start < noteIds.length; start += CHUNK) {
+    const chunk = noteIds.slice(start, start + CHUNK);
+    const owners = await readNoteOwners(chunk, prisma);
+    const noCash = await noCashModificationNoteIds(chunk, prisma);
+    const appliedCents = sumAppliedCentsByCreditNote(
+      distinctClearingAllocations(await readNoteAllocationLinks(chunk, prisma), { requireAmount: true }).map(({ creditNoteId, amountCents }) => ({ creditNoteId, appliedCents: amountCents ?? 0 })),
+    );
+    const anchorIds = [...new Set([...owners.values()].flatMap((owner) => owner.anchorPaymentId ?? []))];
+    const cards = await prisma.payment.findMany({
+      where: { id: { in: anchorIds }, source: PaymentSource.STRIPE },
+      select: { id: true, bookingId: true, refundedAmountCents: true },
+    });
+    const cardById = new Map(cards.map((card) => [card.id, card]));
+    for (const creditNoteId of chunk) {
+      const card = cardById.get(owners.get(creditNoteId)?.anchorPaymentId ?? "");
+      if (!card || noCash.has(creditNoteId)) continue;
+      const metadata = metadataByNote.get(creditNoteId);
+      const noteCents = getRefundContributionCentsFromCreditNoteMetadata(metadata) ?? readNumber(asRecord(metadata)?.amountCents);
+      const openCents = noteCents === null ? null : noteCents - (appliedCents.get(creditNoteId) ?? 0);
+      if (openCents !== null && openCents <= 0) continue;
+      const anchorGivenBackCents = await organiserChildRefundedCents(prisma, card);
+      if (anchorGivenBackCents > 0) open.push({ creditNoteId, anchorPaymentId: card.id, anchorBookingId: card.bookingId, anchorGivenBackCents, openCents });
+    }
+  }
+  return open;
 }
 
 /** The notes one payment anchors that pay other bookings' invoices, those on an older invoice (which the live rule never moves) included. */
@@ -215,7 +277,7 @@ export async function findSharedNoteOwnerChanges(): Promise<SharedNoteOwnerRepor
   }
   // Anything given back at all: which refund returned which money is not something an amount can show.
   const possibleDoubleReturns = uses.filter((use) => (use.anchorGivenBackCents ?? 0) > 0);
-  return { candidates: payments.length, changes, possibleDoubleReturns };
+  return { candidates: payments.length, changes, possibleDoubleReturns, openNotes: await findOpenEditNotes() };
 }
 
 /** `scripts/xero-shared-note-owner-report.ts [--json]`. Returns the exit code. */
@@ -246,6 +308,12 @@ export async function runSharedNoteOwnerReportCli(
   }
   io.out(`${report.possibleDoubleReturns.length} shared note(s) to check by hand: the note still pays another booking, and its own card booking has also given money back. An ordinary cancellation is listed too, so this proves nothing.`);
   for (const use of report.possibleDoubleReturns) io.out(`  CHECK  ${describeUse(use)}`);
+  io.out(`${report.openNotes.length} open credit note(s) to check before anyone uses them: a card booking's note with money left on it, and the booking has already given money back.`);
+  for (const note of report.openNotes) {
+    io.out(
+      `  CHECK OPEN  note ${note.creditNoteId}: ${note.openCents === null ? "amount not recorded, see Xero" : `${money(note.openCents)} left`}, raised for ${note.anchorPaymentId} (booking ${note.anchorBookingId}); given back there: ${money(note.anchorGivenBackCents)}`,
+    );
+  }
   io.out("Nothing was changed. A stored total still at the old figure moves to the new one at the payment's next credit-note recount.");
   return 0;
 }

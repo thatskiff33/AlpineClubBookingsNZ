@@ -4196,30 +4196,44 @@ pnpm run xero:shared-note-owner-report --json # the same, machine-readable
 2. **Check each in Xero.** An edit's note is the money of the booking its edit
    was raised for. Booking A paid $400, was cut to $350, and its $50 note pays
    part of booking B's $400 invoice: cancelled in full, A gives back $350 and B
-   $400. Only what A has already given back counts on B: with all $400 returned
-   to A, B counts the $50 and gives back $350. What A has given back of a note on
+   $400. Once the $50 has gone back to A as well, B counts it and gives back
+   $350. What A has given back of a note on
    an older invoice another booking is still linked to counts nowhere (bank A
    refunded in full with its note on an older invoice of B: A $400, B nothing). A
    booking cancelled at an earlier figure may have been refunded too much or too
    little.
 3. **Check each line marked CHECK.** The note still pays B, and card booking A
    has also given money back. If some of it was the note's own $50, A's member has
-   had it twice. That can be a refund the treasurer made by hand, or one the app
-   made: before the site was upgraded to 0.14.0 (#3993) a price cut on a card
-   booking refunded the card and raised a note as well. An ordinary cancellation
-   is listed too, so the amount alone proves nothing: look at A's refunds in
-   Stripe, its account credit, its completed refund tasks and its edit history,
-   and ask what each was for. Where the $50 did go back, agree with the owner how
-   to recover it before B is cancelled. Do not just remove the note from B's
-   invoice: B's member paid $350, the app holds B at $400, and B would then give
-   back $400. Removing it is right only if B's member also pays the $50 that
-   leaves owing.
-4. **Booking A paid partly with account credit.** The rule sets what A gave back
-   against what A paid by card or bank alone, so B can show the $50 as refunded
-   after A is cancelled although A kept to its own price. B's member is then paid
-   $50 too little; check both bookings before cancelling B. The report lists such
-   an A under CHECK only where it was paid by card, not by bank transfer.
-5. **Decide with the owner.** The report corrects nothing, and there is no
+   had it once on the card and once through B. That can be a refund the treasurer
+   made by hand, or one the app made: before the site was upgraded to 0.14.0
+   (#3993) a price cut on a card booking refunded the card and raised a note as
+   well. The app then gives B back $350, not $400, so the two bookings never give
+   back more than the $750 that came in. An ordinary cancellation is listed too, so
+   the amount alone proves nothing: look at A's refunds in Stripe, its account
+   credit, its completed refund tasks and its edit history, and ask what each was
+   for. Do not just remove the note from B's invoice: B's member paid $350, the app
+   holds B at $400, and B would then give back $400. Removing it is right only if
+   B's member also pays the $50 that leaves owing.
+4. **Check each line marked CHECK OPEN.** Card booking A has given money back, and
+   its credit note still has money left on it in Xero. Before 0.14.0 the app left
+   notes like this open. If A's member already had the $50 on their card, the note
+   is not theirs to spend again: agree with the owner what to do with it before
+   anyone uses it on another invoice.
+5. **Check by hand where the figures can still be wrong.** Before cancelling B,
+   look at A:
+   - **A's price was raised, or A paid extra, after its note was used on B.** The
+     app catches up only when Xero next syncs a credit note of A's. A cut to $350,
+     its note used on B, then raised to $400 with the $50 unpaid: B cancelled first
+     gives back $400 and then A $400, $800 of the $750 that came in. If A paid the
+     extra $50, B can instead show $50 refunded that is still its member's.
+   - **A's policy kept part of a price cut, or A was cancelled with part kept, and
+     the note's $50 had also gone back.** The app can take the money kept as the
+     note's and give B back $400 where $350 is right. It never gives back more than
+     came in this way, but the club loses the $50 it was entitled to keep.
+   - **A was paid by bank transfer, partly with account credit.** B can show the $50
+     as refunded once A is cancelled, although A gave back only its own price. B's
+     member is then paid $50 too little. The report does not mark such an A.
+6. **Decide with the owner.** The report corrects nothing, and there is no
    repair: each stored total moves at its payment's next recount. Any refund
    or recovery for a booking already cancelled is the owner's decision.
 

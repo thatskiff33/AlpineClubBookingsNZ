@@ -13,10 +13,12 @@
  * total (Stripe refunded nothing for it), so it was moved to B and B's member
  * got $350.
  *
- * Also proved: each count of A's actual card returns that decides whether the
- * note is still A's to give up (`cardAnchorOverflowCents`), the note moved,
- * removed and voided afterwards, a hand refund of the $50 beside the note, and
- * what the preview, history, emails, messages and queued Xero documents say.
+ * Also proved: the $50 already back on A's card, where B gives back $350 so no
+ * pair gives back more than the $750 that came in (`readCardAnchorHeldCents`);
+ * A cancelled at a tier that keeps part of its price, paid partly with account
+ * credit, or raised again; a dashboard refund reaching B at once; the note
+ * moved, removed and voided afterwards; the limits, each with its sums; and what
+ * the preview, history, emails, messages and queued Xero documents say.
  *
  * Ordinary Vitest runs skip the whole file; CI's `realdb-all` job and
  * Sekreton's `kept-change-realdb` run it against a disposable loopback
@@ -325,48 +327,249 @@ let prisma: PrismaClient;
     expect(await cancel(B)).toBe(PAID_CENTS - NOTE_CENTS);
   });
 
-  // ---------------------------------------------------------------- the stated limit: the $50 refunded on the card as well
+  // ---------------------------------------------------------------- the note's $50 already back on A's card
 
-  // By the treasurer; or by the app itself, which until #3993 refunded the card for a price cut, raised the edit's note and
-  // then a refund note for the same $50. The rule reads both as $50 of A's own given back; the report lists each to check.
+  /** Cancels these in order, the first one's Xero note synced or not before the next, and returns what each gave back. */
+  async function cancelInOrder(order: readonly Side[], noteSynced: boolean) {
+    const gave: number[] = [];
+    for (const [index, entry] of order.entries()) {
+      const cents = await cancel(entry);
+      gave.push(cents);
+      if (noteSynced && index === 0) await syncCancellationNote(entry, cents);
+    }
+    return gave;
+  }
+
+  const refundPercentage = (percent: number) =>
+    prisma.cancellationPolicy.updateMany({ where: { lodgeId: NAMES.lodgeId }, data: { refundPercentage: percent } });
+
+  /** The $50's own refund note, as the app raised one for each card refund before #3993 too. */
+  async function refundNoteOfTheFifty() {
+    await linkNote("Payment", A.payment, `${A.booking}-cn-refund`, "REFUND_CREDIT_NOTE", NOTE_CENTS);
+    await xeroNote(`${A.booking}-cn-refund`, NOTE_CENTS, [[A.invoice, NOTE_CENTS]]);
+  }
+
+  const ORDERS = [["A then B", [A, B]], ["B then A", [B, A]], ["only A", [A]], ["only B", [B]]] as const;
+
+  // Until #3993 (0.14.0) the app refunded the card for a price cut AND raised the edit's note, so this is the usual shape of an
+  // older card booking; a treasurer can also refund the $50 by hand. MUTATION: hold nothing back for A's price (`worthCents` 0
+  // in card-anchor-held.ts) and each B gives back $400: $800 of the $750 that came in.
   describe.each([
-    ["by hand", false],
-    ["by the app before #3993, with its own refund note", true],
-  ] as const)("the note's 50 dollars also refunded on A's card %s, while the edit's note still pays B", (_by, refundNoteLinked) => {
-    beforeEach(async () => {
+    { shape: "no refund note of its own", refundNote: false },
+    { shape: "its own refund note", refundNote: true },
+  ])("the note's 50 dollars already back on A's card, with $shape", ({ refundNote }) => {
+    it.each(
+      ORDERS.flatMap(([label, order]) =>
+        [false, true].flatMap((noteSynced) => (["before", "after"] as const).map((refunded) => ({ label, order, noteSynced, refunded }))),
+      ),
+    )("$label, refunded $refunded the note reached B, cancellation note synced: $noteSynced: each gives back $350, so $750 in all", async ({ order, noteSynced, refunded: when }) => {
+      await invoiced(A, "card");
+      await paid(A, "card");
+      await cutA("card");
+      if (when === "before") await refundNoteByHand();
+      await noteReachesB("bank");
+      if (when === "after") await refundNoteByHand();
+      if (refundNote) await refundNoteOfTheFifty();
+      expect([await refunded(A), await refunded(B)]).toEqual([NOTE_CENTS, NOTE_CENTS]);
+      expect(await cancelInOrder(order, noteSynced)).toEqual(order.map(() => A_FINAL_CENTS));
+    });
+  });
+
+  it("removing the note from B's invoice is no remedy: B then shows nothing refunded, and gives back $50 more than its member paid", async () => {
+    await sharedNote({ a: "card", b: "bank" });
+    await refundNoteByHand();
+    expect(await refunded(B)).toBe(NOTE_CENTS);
+    await xeroNote(NOTE, NOTE_CENTS, []);
+    expect(await refunded(B)).toBe(0);
+    expect(await cancel(B)).toBe(PAID_CENTS);
+  });
+
+  // ---------------------------------------------------------------- A cancelled at a tier that keeps part of its price
+
+  describe("A cancelled at 50%, keeping $175 of its $350", () => {
+    const HALF = A_FINAL_CENTS / 2;
+
+    async function cancelAAtHalf() {
+      await refundPercentage(50);
+      expect(await cancel(A)).toBe(HALF);
+      await syncCancellationNote(A, HALF);
+      await refundPercentage(100);
+    }
+
+    it("the $50 not gone back: the club still holds it for the note, so B gives back $400", async () => {
       await sharedNote({ a: "card", b: "bank" });
-      await refundNoteByHand();
-      if (refundNoteLinked) {
-        await linkNote("Payment", A.payment, `${A.booking}-cn-refund`, "REFUND_CREDIT_NOTE", NOTE_CENTS);
-        await xeroNote(`${A.booking}-cn-refund`, NOTE_CENTS, [[A.invoice, NOTE_CENTS]]);
-      }
-      expect([await refunded(A), await refunded(B)]).toEqual([NOTE_CENTS, 0]);
+      await cancelAAtHalf();
+      expect(await cancel(B)).toBe(PAID_CENTS);
     });
 
-    it("A cancelled and its note synced first: B gives back $350, so $750 goes back in all", async () => {
-      expect(await cancel(A)).toBe(A_FINAL_CENTS);
-      await syncCancellationNote(A, A_FINAL_CENTS);
+    it("MUTATION: the $50 already back on the card: the $175 kept is the cancellation's, so B gives back $350", async () => {
+      // MUTATION: ignore the CANCELLED event (`if (!snapshot)` made always true) and B gives back $400.
+      await sharedNote({ a: "card", b: "bank" });
+      await refundNoteByHand();
+      await cancelAAtHalf();
+      expect(await refunded(B)).toBe(NOTE_CENTS);
       expect(await cancel(B)).toBe(PAID_CENTS - NOTE_CENTS);
     });
 
-    it("B cancelled first: B gives back $400 and A another $350, $800 in all, $50 more than came in", async () => {
-      expect(await cancel(B)).toBe(PAID_CENTS);
-      expect(await cancel(A)).toBe(A_FINAL_CENTS);
+    it("the same, on a cancellation recorded before the ledger's kept figures (#3611): read from its paid figure", async () => {
+      await sharedNote({ a: "card", b: "bank" });
+      await refundNoteByHand();
+      await refundPercentage(50);
+      expect(await cancel(A)).toBe(HALF);
+      const event = await prisma.bookingEvent.findFirstOrThrow({ where: { bookingId: A.booking, type: "CANCELLED" } });
+      const { ledger: _ledger, ...older } = event.snapshot as Record<string, unknown>;
+      await prisma.bookingEvent.update({ where: { id: event.id }, data: { snapshot: older as never } });
+      await syncCancellationNote(A, HALF);
+      await refundPercentage(100);
+      expect(await cancel(B)).toBe(PAID_CENTS - NOTE_CENTS);
     });
 
-    it("removing the note from B's invoice is no remedy alone: B is still held at $400, so B gives back $50 more than its member paid", async () => {
-      expect(await cancel(A)).toBe(A_FINAL_CENTS);
-      await syncCancellationNote(A, A_FINAL_CENTS);
-      expect(await refunded(B)).toBe(NOTE_CENTS);
-      await xeroNote(NOTE, NOTE_CENTS, []);
-      expect(await refunded(B)).toBe(0);
+    it("THE LIMIT, a cancellation with no record: the $175 kept reads as held for the note, so B gives back $400 and its $50 is not found", async () => {
+      await sharedNote({ a: "card", b: "bank" });
+      await refundNoteByHand();
+      await refundPercentage(50);
+      expect(await cancel(A)).toBe(HALF);
+      await prisma.bookingEvent.deleteMany({ where: { bookingId: A.booking, type: "CANCELLED" } });
+      await syncCancellationNote(A, HALF);
+      await refundPercentage(100);
+      // Out: $50 + $175 + $400 = $625 of the $750 that came in; the member is $50 ahead of the policy.
       expect(await cancel(B)).toBe(PAID_CENTS);
+    });
+  });
+
+  // ---------------------------------------------------------------- a card refund on A reaches B at once
+
+  // MUTATION: drop `recountAfterCardReturn` from `recordStripeRefundsAgainstTransaction` and B stays at $0 in all three.
+  describe("a refund made on A's card in Stripe's dashboard reaches B without a Xero sync", () => {
+    const dashboard = async (cents: number) => {
+      const { syncRefundsFromStripeCharge } = await import("@/lib/payment-transactions");
+      await syncRefundsFromStripeCharge({
+        paymentIntentId: A.intent, stripeChargeId: A.charge, refundedAmountCents: cents,
+        refunds: [{ id: `re_${PREFIX}dashboard`, object: "refund", amount: cents, currency: "nzd", status: "succeeded", reason: "requested_by_customer", created: Math.floor(Date.now() / 1000), charge: A.charge, payment_intent: A.intent, metadata: {} }] as unknown as Stripe.Refund[] as never,
+      });
+    };
+
+    it("all $400: B gives back $350, $750 in all, and the refund replayed moves nothing", async () => {
+      await sharedNote({ a: "card", b: "bank" });
+      for (let replay = 0; replay < 2; replay += 1) {
+        await dashboard(PAID_CENTS);
+        expect([await refunded(A), await refunded(B)]).toEqual([PAID_CENTS, NOTE_CENTS]);
+      }
+      expect(await cancel(B)).toBe(PAID_CENTS - NOTE_CENTS);
     });
 
-    it("A cancelled, B cancelled before A's recount: the same $50 over", async () => {
-      expect(await cancel(A)).toBe(A_FINAL_CENTS);
-      expect(await cancel(B)).toBe(PAID_CENTS);
+    it("a $20 goodwill refund, then B, then A: $20 + $380 + $350 = $750", async () => {
+      await sharedNote({ a: "card", b: "bank" });
+      await dashboard(2_000);
+      expect(await refunded(B)).toBe(2_000);
+      expect([await cancel(B), await cancel(A)]).toEqual([38_000, A_FINAL_CENTS]);
     });
+
+    it("raises no alert that Xero shows less than Stripe refunded on A: A itself is not decided again", async () => {
+      const { notifyXeroSyncError } = await import("@/lib/xero-error-alert");
+      await sharedNote({ a: "card", b: "bank" });
+      vi.mocked(notifyXeroSyncError).mockClear();
+      await dashboard(PAID_CENTS);
+      expect(notifyXeroSyncError).not.toHaveBeenCalled();
+    });
+  });
+
+  // ---------------------------------------------------------------- A paid partly with account credit; A raised again
+
+  describe("A cost $400, $300 by card and $100 from account credit, and was cut to $350", () => {
+    const CARD = 30_000;
+    const CREDIT = 10_000;
+
+    /** `capped`: cut through #3809's settlement, whose history row makes a cancellation cap the credit at the new price. */
+    async function creditA(capped: boolean) {
+      await invoiced(A, "card");
+      await prisma.memberCredit.createMany({
+        data: [
+          { memberId: NAMES.memberId, amountCents: CREDIT, type: "ADMIN_ADJUSTMENT", description: "opening credit" },
+          { memberId: NAMES.memberId, amountCents: -CREDIT, type: "BOOKING_APPLIED", description: "applied", appliedToBookingId: A.booking },
+        ],
+      });
+      await prisma.payment.update({ where: { id: A.payment }, data: { amountCents: CARD, creditAppliedCents: CREDIT } });
+      await settleHistoryByCard(A.booking, CARD);
+      await cutA("card");
+      if (capped) await prisma.bookingModification.update({ where: { id: A.edit }, data: { newData: { appliedCreditGiveBack: { basisCents: 0, givenBackCents: 0 } } } });
+      await noteReachesB("bank");
+    }
+
+    /** What A gives back in all: its card refund and its credit restored. */
+    async function cancelWithCredit() {
+      const { cancelBooking } = await import("@/lib/booking-cancel");
+      expect((await cancelBooking(A.booking, NAMES.memberId, "MEMBER", "127.0.0.1", CLUB_FORMAT_TEST, "card")).status).toBe(200);
+      const { card, credit } = await givenBack(A);
+      return card + credit;
+    }
+
+    it.each([
+      { label: "before #3809, its credit uncapped", capped: false, a: 40_000, b: 35_000 },
+      { label: "through #3809", capped: true, a: 35_000, b: 40_000 },
+    ])("cut $label: A gives back $a cents and B $b, whichever goes first", async ({ capped, a, b }) => {
+      await creditA(capped);
+      expect(await cancel(B)).toBe(b);
+      expect(await cancelWithCredit()).toBe(a);
+      expect(a + b).toBe(75_000);
+    });
+
+    it.each([{ capped: false, a: 40_000, b: 35_000 }, { capped: true, a: 35_000, b: 40_000 }])("A first, capped $capped: the same", async ({ capped, a, b }) => {
+      await creditA(capped);
+      expect(await cancelWithCredit()).toBe(a);
+      await linkNote("Payment", A.payment, A.cancelNote, "REFUND_CREDIT_NOTE", CARD);
+      await xeroNote(A.cancelNote, CARD, [[A.invoice, CARD]]);
+      expect(await cancel(B)).toBe(b);
+    });
+  });
+
+  describe("A cut to $350, then raised to $400 again with the extra $50 unpaid", () => {
+    const raiseA = () =>
+      postHistoryEdit(prisma, NAMES, A.booking, `${A.edit}-raise`, { reprice: { guestId: `${A.booking}-g2`, stayDate: D2, priceCents: 10_000 }, changeFeeCents: 0 });
+
+    it("raised before the note reaches B: B gives back $350 and A $400, $750 in all", async () => {
+      await invoiced(A, "card");
+      await paid(A, "card");
+      await cutA("card");
+      await raiseA();
+      await noteReachesB("bank");
+      expect(await cancel(B)).toBe(PAID_CENTS - NOTE_CENTS);
+      expect(await cancel(A)).toBe(PAID_CENTS);
+    });
+
+    it("THE LIMIT, raised after it: B is not counted again until a Xero note sync of A's, so B first gives back $400 and A $400, $800 in all", async () => {
+      await sharedNote({ a: "card", b: "bank" });
+      await raiseA();
+      expect(await cancel(B)).toBe(PAID_CENTS);
+      expect(await cancel(A)).toBe(PAID_CENTS);
+    });
+  });
+
+  it("THE LIMIT, a cut whose own policy kept part of it: with the note's $50 back on A's card, that kept share reads as held for the note", async () => {
+    await invoiced(A, "card");
+    await paid(A, "card");
+    await cutA("card");
+    // A second cut of $100 at a 50% tier: $50 back on the card, $50 kept.
+    await postHistoryEdit(prisma, NAMES, A.booking, `${A.edit}-second`, { reprice: { guestId: `${A.booking}-g1`, stayDate: D2, priceCents: 0 }, changeFeeCents: 0 });
+    await refundNoteByHand([["second-cut", NOTE_CENTS]]);
+    await noteReachesB("bank");
+    // Out: $100 + $250 + $400 = $750, no more than came in, but the $50 the policy kept has gone to B's member.
+    expect(await cancel(B)).toBe(PAID_CENTS);
+    expect(await cancel(A)).toBe(25_000);
+  });
+
+  it("the report names a note from before 0.14.0 still open in Xero, before anyone spends it", async () => {
+    const { findSharedNoteOwnerChanges } = await import("@/lib/xero-shared-note-owner-report");
+    const open = async () => (await findSharedNoteOwnerChanges()).openNotes.filter(({ creditNoteId }) => creditNoteId === NOTE);
+    await invoiced(A, "card");
+    await paid(A, "card");
+    await cutA("card");
+    await xeroNote(NOTE, NOTE_CENTS, []);
+    expect(await open()).toEqual([]);
+    await refundNoteByHand();
+    expect(await open()).toEqual([{ creditNoteId: NOTE, anchorPaymentId: A.payment, anchorBookingId: A.booking, anchorGivenBackCents: NOTE_CENTS, openCents: NOTE_CENTS }]);
+    await noteReachesB("bank");
+    expect(await open()).toEqual([]);
   });
 
   // ---------------------------------------------------------------- the note moved, removed or voided afterwards

@@ -3042,24 +3042,31 @@ only one goes. The limits are at the end of this section.
   spent.** Those cents, and only those, count on the payments whose invoices the
   note was allocated to: note by note in id order, then in invoice order, each
   up to its allocation. What they are depends on how the anchor was paid.
-  - **Card** (`cardAnchorOverflowCents`): what the anchor has actually given
-    back (card refunds, account credit from its cancellation, hand-backs) and
-    its shared notes together cannot exceed what it paid; the excess is what
-    counts elsewhere. A paid $400 with its $50 note on B's invoice: $350
-    returned leaves B counting nothing, $370 leaves B counting $20, $400 leaves
-    B counting all $50. The returns are `organiserChildRefundedCents`, the one
-    answer the cancellations and the card cap use: the larger of the payment's
-    stored total and its refund rows, so one refund is never counted twice.
-    That A's own refunded total cannot show the note, because Stripe refunded
-    nothing for it, moves nothing and claims nothing: A still reads what it
-    gave back.
+  - **Card** (`cardAnchorOverflowCents`): the shared cents above what the anchor
+    still holds for its notes (`readCardAnchorHeldCents`). Held is what A paid,
+    less what has gone back, less what is owed or kept at its price. While A is
+    live that is read by the cancellation's own functions: with no credit it is
+    paid - returned - (price + change fee). A paid $400, now $350, nothing back:
+    $50 held, so B counts nothing. $20 back leaves B counting $20, and $50 back
+    leaves B counting all $50. Once A is cancelled it is what its CANCELLED event
+    recorded as kept beyond the policy, never more than A has left: A cancelled
+    at 50% with the $50 already back keeps $175 under its policy and holds
+    nothing for the note, so B still gives back $350. What has gone back is
+    `organiserChildRefundedCents`, the one answer the cancellations and the card
+    cap use: the larger of the payment's stored total and its refund rows, so
+    one refund is never counted twice. That A's own refunded total cannot show
+    the note, because Stripe refunded nothing for it, moves nothing and claims
+    nothing: A still reads what it gave back.
   - **Bank transfer**: what the anchor's clamp and floor leave out, as before.
     Bank A paid $400 and was refunded $400 under its refund note, and its $50
     edit note paid $50 of B's invoice: A's links read $450, its clamp keeps
     $400, and B counts $50.
 
-  So where A gave back all $400 before its note reached B, B gives back the $350
-  its member paid, and the club pays out the $750 it took.
+  **No pair gives back more than came in.** The $350 and $400 are for a $50 that
+  has not gone back yet. Where the $50 already went back on A's card, B gives
+  back $350: $50, $350 and $350 are the $750 the club took, whichever booking is
+  cancelled first. That is the usual shape of a card booking cut before release
+  0.14.0 (#3993), when the app refunded the card and raised a note as well.
 - **Any other note** (not an edit's, or one whose anchors name two bookings or
   a booking with no payment): every payment with a counting row counts it,
   and then no allocation does; with no counting row, each allocation counts
@@ -3082,11 +3089,13 @@ withdrawal, the nightly canonical-link cleanup and the Stripe refund-note link
 repair recount the payments the note reaches after their commit
 (`recountPaymentsSharingNote`; the Stripe repair for each edit note of the
 repaired payment's booking), and report a recount that did not settle in their
-result. The Stripe repair's recount also brings B up to date with a card refund
-recorded on A since A's last recount. Any recount of
-an anchor then recounts the payments its notes spill into. Writers that change an anchor
-without a recount (a Stripe refund, a refund note recorded, a link backfill)
-leave those payments at their figure until the anchor's next recount, as they
+result. A writer that records money going back on a card payment recounts the
+payments its notes reach after its commit (`recountAfterCardReturn`), never the
+card payment itself, so a refund made in Stripe's dashboard reaches B at once.
+Any recount of an anchor then recounts the payments its notes spill into. Writers
+that change an anchor without a recount (a refund note recorded, a link backfill,
+an edit of its price) leave those payments at their figure until the anchor's
+next recount, as they
 leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
 
 **Stated limits.**
@@ -3110,32 +3119,32 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
   shows it. [#5685](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5685)
   closes the window. See
   [the locking guide](../CONCURRENCY_AND_LOCKING.md#a-shared-edit-notes-recount-after-a-direct-row-changes-lock-free-5466).
-- **A Stripe refund that takes card A past what it still holds.** The Stripe
-  refund writer (`syncRefundsFromStripeCharge`, from the `charge.refunded`
-  webhook) records the refund on A and recounts no Xero figure, so B counts its
-  share only at A's next recount: the Xero sync of a credit note that names A (a
-  note linked to A, or an edit note allocated to A's invoice), or a writer's
-  recount listed above (pinned).
-- **The $50 refunded on A's card as well.** Where the $50 went back on A's card
-  and the note still pays B, the member has it twice. That happens two ways: a
-  treasurer refunds it by hand; or the app did, because before release 0.14.0
-  (#3993) a price cut on a card booking refunded the card and raised the edit's
-  note too.
-  The rule reads that refund as any other money A gave back and does not match it
-  to the note. A cancelled and recounted first gives back another $350 and then B
-  $350: $750 in all. B cancelled first, or before A's recount, gives back $400 and
-  A $350: $800 in all, $50 more than came in. The card rule of 2 Dec 2026 held B
-  at $350 where the app's refund had its own refund note as well. Nothing recovers
-  the $50. The owner report lists each such note to check by hand. Removing the
-  note from B's invoice is no remedy alone: B's payment stays at $400 though its
-  member paid $350, so B then gives back $400. It is right only once B's member
-  has paid the $50 that removing it leaves owing.
-- **A booking A paid partly with account credit.** The rule compares what A gave
-  back with what A paid by card alone. A cost $400, $300 by card and $100 from
-  credit, and was cut to $350: its $300 card refund already counts the $50 on B,
-  so once A is recounted B gives back $350, not $400, as it did before. Where A was
-  cut before #3809, its credit is not capped at the lower price: B cancelled first
-  gives back $400 and then A $400, $50 more than came in.
+- **A edited or paid extra after its note reached B.** Neither recounts B, which
+  follows at the next Xero sync of a credit note that names A. A was cut to $350,
+  its note paid B, and A was then raised to $400 with the extra $50 unpaid: B
+  cancelled first, before that sync, gives back $400 and then A $400, $800 of the
+  $750 that came in. Raised before the note reached B, B gives back $350: $750.
+  The other way, A's extra $50 paid after B was held at $350 leaves B $50 short
+  until that sync.
+- **A cancellation of A with no record of what it kept.** Every paid
+  cancellation since #3639 commits one. With none, all A has not given back reads
+  as held for the note. A cancelled at 50% with the $50 already back gives $175
+  and keeps $175; B then gives back $400 and its member is $50 ahead: $625 out of
+  $750.
+- **An edit whose own policy kept part of the cut.** Held money is not matched to
+  its reason, so that kept share reads as held for the note. A $400, the note's
+  $50 already back, then cut by another $100 at 50%: $100 back, price $250, $50
+  kept. B gives back $400 and A $250: $750 out, no more than came in, but the $50
+  the policy kept has gone to B's member. The same holds for a refund made after
+  A was cancelled at a tier that kept part of its price: it is taken as part of
+  what the policy kept.
+- **Removing the note from B's invoice is no remedy alone.** B's payment stays at
+  $400 though its member paid $350, so B then gives back $400. It is right only
+  once B's member has paid the $50 that removing it leaves owing.
+- **A bank-transfer booking A paid partly with account credit.** Its clamp reads
+  what it paid by bank alone. A cost $400, $300 by bank and $100 from credit, and
+  was cut to $350: once its $300 has gone back the $50 counts on B, which gives
+  back $350, not $400. Unchanged by this rule; a card A reads its credit too.
 - **An old group joiner's returns can read low.** `organiserChildRefundedCents`
   takes the larger of two records. A joiner from before #3653 whose payment
   holds one refund and whose refund rows hold a different one reads only the
