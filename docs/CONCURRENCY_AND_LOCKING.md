@@ -8923,7 +8923,8 @@ its transaction (`INV-LOCK-004`). What each step holds:
   row and Payment row and posts. A settle that commits first makes it answer
   `group-paid`, and nothing is sent. One that commits after it unwinds what it posted,
   under the same three locks, before the group's receipt posts. Stripe is asked with
-  no transaction open. Recording its answer (`recordSupersededGroupRefund`) and a later
+  no transaction open. Recording its answer (`recordSupersededGroupRefund`), a refund staff
+  made by hand (`recordHandMadeSupersededGroupRefunds`) and a later
   failure (`recordRefusedSupersededGroupRefund`) take only the Payment row, on
   `PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`; the refund's one event key makes a replay
   post nothing.
@@ -8933,6 +8934,11 @@ under `lock(1)` here, as by the doors above, and the Payment-row-only steps take
 booking row. The unwind takes the organiser's booking row inside the settle, which a
 member merge may hold; the merge takes its bookings `SKIP LOCKED`, takes no `lock(1)`,
 and never waits for a Payment row, so it cannot wait for the settle.
+Completing a group organiser's hand-back takes the officer's Member row (a key share,
+with its claim of the task) before the joiners' booking rows, the reverse of the other
+hand-backs. A merge cannot close that loop: it takes Member rows `SKIP LOCKED` too, gives
+its attempt up before it waits, and never waits on this task for its set-aside officer,
+since a group organiser's hand-back cannot be set aside.
 Proven by `member-money-group-refunds.realdb.test.ts`: two joiners refunded at once
 from one payment, two refunds racing for one joiner's share, and a payment recorded
 as settling nothing that then settles.

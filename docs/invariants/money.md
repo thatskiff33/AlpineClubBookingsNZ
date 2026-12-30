@@ -1230,7 +1230,7 @@ in production code is classified as posting R05 (its own function calls
 reports `HAND_BACK_WITHOUT_EVENT`, `HAND_BACK_PAID_WITHOUT_EVENT`,
 `UNAPPLIED_HAND_BACK`, `HAND_BACK_OBLIGATION_DRIFT`, `KEEP_WITHOUT_EVENT` and
 `GROUP_HAND_BACK_SHARES_DRIFT` as
-integrity findings, excluding history before the journal's first M4d event, and
+integrity findings, excluding history before the journal's first such debt, and
 `REFUND_PAYABLE_UNBALANCED` (`INV-PAY-166`) at any age.
 Its report v3 (`JOURNAL_REFUND_PAYABLE`) holds each R01 booking's open refund
 payable equal to what its legacy records still owe on the debts the journal
@@ -1441,8 +1441,9 @@ invoice posts its R05 with its task; dismissing it leaves the debt open.
 
 A group card payment that settled nothing is held on the ORGANISER's booking
 (R06, R05 `capture-return`, a reservation), written under `lock(1)` before Stripe
-is asked. If it settles its group after all, those come off before the group's
-receipt posts, so its cash is counted once. If a refund already answered them,
+is asked. A refund staff make by hand in Stripe pays the same debt. If the payment
+settles its group after all, those come off first, whether or not the group can
+have a receipt, so its cash is counted once. If a refund already answered them,
 both stand and the census names the payment.
 
 The refunds of one group payment never exceed it, and no joiner is counted

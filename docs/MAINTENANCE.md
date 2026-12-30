@@ -2499,7 +2499,7 @@ The default and `--dry-run` perform read-only checks. JSON findings distinguish
 `COLLECTION_ON_REVERSED_RECEIPT` (a reversed receipt whose collection still applies cash).
 Missing M4b receipts give exit status 2 and hold M4c's deployment. If no M4b receipt is missing,
 group census findings give exit status 3. Inspect `groupFindings` in either case; historical group
-receipts are reported, never posted by this command. Five group classes are about
+receipts are reported, never posted by this command. Six group classes are about
 money that went back out of a group's one payment (Ledger M6b, #4518):
 
 - `GROUP_CHILD_COUNTED_TWICE`: the receipt credits one joiner more than once.
@@ -2511,8 +2511,14 @@ money that went back out of a group's one payment (Ledger M6b, #4518):
 - `GROUP_REFUND_BEFORE_RECEIPT`: refunds of a group settled before M6a, whose
   payment is not in the journal. Expected: M9 (#4521) rebuilds that history.
 - `GROUP_CAPTURE_SETTLED_AND_REFUNDED`: one card payment settled its group and was
-  also refunded in full as settling nothing. The group is marked paid with money the
-  club no longer holds, so collect it again or correct the group by hand.
+  also refunded as settling nothing. Look the payment up in Stripe first. If the
+  refund stands there, the group is marked paid with money the club no longer holds,
+  so collect it again or correct the group by hand.
+- `GROUP_CAPTURE_COUNTED_TWICE`: one card payment settled its group, and the journal
+  still holds it on the organiser's booking as owed back, with no refund recorded. It
+  can happen when the old version settles the group during M6b's switch. Look the
+  payment up in Stripe: if nothing was refunded, the group is rightly paid and only
+  the journal is wrong. Do not collect again; give it to a developer.
 
 Unapplied cash is
 expected after catch-up; it remains available without inferring collection, and
@@ -2611,6 +2617,7 @@ still owes (open while the task is closed, closed while it is open, or open
 with no task row behind it); and `KEEP_WITHOUT_EVENT`, a late capture the
 treasurer kept with no keep in the journal. Since Ledger M6b (#4518) a group
 organiser's hand-back is read as one hand-back per joiner, on the joiner's booking,
+excluding any from before the journal's first debt for a share or for raced cash,
 and `GROUP_HAND_BACK_SHARES_DRIFT` names one whose joiners' shares do not add up to
 its amount: paying it is recorded as before, but the journal cannot say whose money
 went back. Dismissed cash that raced a later invoice's cancellation stays listed as
@@ -2622,7 +2629,8 @@ mirror, or put back on the queue after its dismissal, before the upgrade that
 posts those steps (#5480) stays listed and has no repair: acknowledge it as you
 do the blue/green ones below. During the blue/green switch that deploys M4d, the old
 colour can still raise or pay a hand-back after the new one's first event, and
-such a task is listed too: acknowledge those once the old colour has drained.
+such a task is listed too: acknowledge those once the old colour has drained. The
+same goes for M6b's switch, for a joiner's share and for raced cash.
 
 Expected until the milestone that answers unapplied refunds: a refund that
 stays unapplied (a debt raised before M4c, a Stripe dashboard refund not recorded
@@ -2860,7 +2868,7 @@ It prints:
   (`CONFIRMED_WITHOUT_R01`) a booking created after the journal's first
   confirmation and confirmed on the ledger with none, (`JOURNAL_INACTIVE`,
   once) a club whose currency no card can be charged in, for which the journal
-  posts nothing, the five M4d hand-back classes (#5185,
+  posts nothing, the six hand-back classes (#5185, #4518,
   [card refund reservations](#reconcile-and-census-card-refund-reservations-m4c)
   explains each), and `REFUND_PAYABLE_UNBALANCED` (#5668,
   [what to do about one](#when-the-nightly-check-says-a-refund-debt-is-out-of-balance-5668)).

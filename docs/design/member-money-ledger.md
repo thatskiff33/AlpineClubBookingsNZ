@@ -1501,7 +1501,8 @@ same transaction as the task. A group organiser's hand-back is [M6b's](#m6b-grou
 
 **Census and comparison report v3 (#5185).** Read-only checks over what M4d
 posts, for bookings whose R01 is in the journal, with history from before the
-journal's first M4d event left to M9. Six classes, defined once with the
+journal's first M4d event left to M9; for a joiner's share or raced cash that is
+its first M6b debt of either kind. Six classes, defined once with the
 refund census and reported by `booking-ledger:census` as integrity findings
 that hold its gate: `HAND_BACK_WITHOUT_EVENT` (a hand-back raised with no R05),
 `HAND_BACK_PAID_WITHOUT_EVENT` (paid with no R14), `UNAPPLIED_HAND_BACK` (an R14
@@ -1610,10 +1611,26 @@ short `lock(1)` transaction before Stripe is asked, its R06, its R05 and the
 reservation. If the group turns out to be paid by it after all, nothing is owed
 back: the settle first takes those three off, then posts the group's receipt. If a
 refund had already answered them, both facts stand and the census names the
-payment. A delivery that finds the refund already made records it. Until Stripe
-answers, and again if the refund later fails, report v3 rightly lists the
-organiser's booking under `JOURNAL_REFUND_PAYABLE`: the club owes that money and
-no legacy row says so.
+payment. Until Stripe answers, and again if the refund later fails, report v3
+rightly lists the organiser's booking under `JOURNAL_REFUND_PAYABLE`: the club owes
+that money and no legacy row says so.
+
+Nothing the app or staff did with that payment is lost to a crash:
+
+- A redelivery that finds the app's refund already in Stripe records it and does not
+  ask again, because Stripe forgets a key after 24 hours. It looks whenever a
+  reservation has no standing answer, including one a settle has since released.
+- A refund staff make by hand in Stripe pays the same debt, reserved and answered at
+  once under a key naming that refund. One already there when the payment is delivered
+  is recorded, and the app sends no refund of its own: the officers are told to give
+  back whatever is left.
+- A refund Stripe fails before the app recorded making it is refused at the webhook
+  while its reservation is open, so Stripe sends the failure again later.
+
+Two limits. No cron reads these refunds back from Stripe, so one that fails is known
+only by its webhook. A fault that keeps the reservation from being written, other than
+a broken cap, sends nothing and tells no officer: Stripe redelivers, and the
+webhook log and error alert carry it, as for any failing handler.
 
 **A hand-back whose shares do not add up** to its task posts no R14 when it is
 completed, because nobody can say whose money went back. The bank payment itself is
@@ -1622,10 +1639,10 @@ group organiser's hand-back is refused (`INV-PAY-124`); dismissing raced cash
 posts nothing and leaves the debt open, so the census goes on listing it
 (owner decision on #4516).
 
-**The group census** (`member-money:receipt-catch-up`) adds five classes:
+**The group census** (`member-money:receipt-catch-up`) adds six classes:
 `GROUP_CHILD_COUNTED_TWICE`, `GROUP_REFUND_EXCEEDS_RECEIPT`,
-`GROUP_REFUND_WITHOUT_OBLIGATION`, `GROUP_REFUND_BEFORE_RECEIPT` and
-`GROUP_CAPTURE_SETTLED_AND_REFUNDED`
+`GROUP_REFUND_WITHOUT_OBLIGATION`, `GROUP_REFUND_BEFORE_RECEIPT`,
+`GROUP_CAPTURE_SETTLED_AND_REFUNDED` and `GROUP_CAPTURE_COUNTED_TWICE`
 ([maintenance](../MAINTENANCE.md#catch-up-and-census-member-money-receipts-m4b)).
 A refund owed between M6a's deploy and M6b's has a receipt and no R05, so it is
 listed. A group settled before M6a has no receipt, so its refunds post unapplied

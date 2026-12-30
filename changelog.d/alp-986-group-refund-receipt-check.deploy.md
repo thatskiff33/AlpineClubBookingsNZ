@@ -31,8 +31,8 @@ release fills them in:
 Give these to a developer:
 
 - any finding for a group paid since that release, other than the last one above;
-- `GROUP_CHILD_COUNTED_TWICE`, `GROUP_REFUND_EXCEEDS_RECEIPT` or
-  `GROUP_CAPTURE_SETTLED_AND_REFUNDED`, for any group.
+- `GROUP_CHILD_COUNTED_TWICE`, `GROUP_REFUND_EXCEEDS_RECEIPT`,
+  `GROUP_CAPTURE_SETTLED_AND_REFUNDED` or `GROUP_CAPTURE_COUNTED_TWICE`, for any group.
 
 The command ends with exit code 3 when it lists only group findings, and exit code 2
 when an ordinary booking's receipt is missing. Neither means the check failed.
