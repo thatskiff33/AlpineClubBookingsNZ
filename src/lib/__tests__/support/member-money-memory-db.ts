@@ -57,7 +57,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     sources: many("memberMoneySourceLink", "journalId"), lines: many("memberMoneyLine", "journalId"), applications: many("memberMoneyApplication", "journalId") },
   memberMoneySourceLink: { bookingLedgerLine: one("bookingLedgerLine", "bookingLedgerLineId"), postings: many("memberMoneySourcePosting", "sourceLinkId") },
   bookingLedgerLine: { booking: one("booking", "bookingId"), reversedBy: { model: "bookingLedgerLine", many: false, local: "id", foreign: "reversesLineId" } },
-  groupBooking: { joins: many("groupBookingJoin", "groupBookingId") },
+  groupBooking: { joins: many("groupBookingJoin", "groupBookingId"), organiserBooking: one("booking", "organiserBookingId") },
   groupBookingSettlement: { groupBooking: one("groupBooking", "groupBookingId") },
   memberMoneyObligation: { journal: one("memberMoneyJournal", "journalId"), lines: many("memberMoneyLine", "obligationId") },
   memberMoneyLine: { journal: one("memberMoneyJournal", "journalId"), source: one("memberMoneySourceLink", "sourceLinkId"), obligation: one("memberMoneyObligation", "obligationId") },
@@ -65,7 +65,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     reversedBy: { model: "memberMoneyApplication", many: false, local: "id", foreign: "reversesApplicationId" } },
   payment: { booking: one("booking", "bookingId"), transactions: many("paymentTransaction", "paymentId") },
   // #4632: a group place's tax anchor is its organiser's booking (`booking-tax-anchor.ts`).
-  booking: { parentBooking: one("booking", "parentBookingId") },
+  booking: { parentBooking: one("booking", "parentBookingId"), payment: { model: "payment", many: false, local: "id", foreign: "bookingId" } },
   paymentTransaction: { payment: one("payment", "paymentId") },
   paymentRefund: { payment: one("payment", "paymentId") },
   memberMoneyRefundReservation: { obligation: one("memberMoneyObligation", "obligationId"), fundingJournal: one("memberMoneyJournal", "fundingJournalId"),

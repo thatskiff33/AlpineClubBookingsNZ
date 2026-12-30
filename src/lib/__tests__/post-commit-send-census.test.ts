@@ -153,10 +153,10 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
       "Outside the paths #5433's plan traced; to be traced with #5433 PR 7 (group settlement): refunding a superseded group settlement intent after the settlement applied, whose alert is listed under its own unit.",
   },
   "src/lib/stripe-webhook-service.ts#refundSupersededGroupSettlementIntent#alertSupersededGroupSettlementIntent": {
-    calls: 2,
-    after: ["applyGroupSettlementSucceeded", "markGroupSettlementIntentRefunded"],
+    calls: 3,
+    after: ["reserveSupersededGroupRefund", "reserveSupersededGroupRefund", "markGroupSettlementIntentRefunded"],
     reason:
-      "Outside the paths #5433's plan traced; to be traced with #5433 PR 7 (group settlement): the officers' alert after a superseded group settlement intent is marked refunded. The first call, that the refund failed, follows an apply that settled nothing and committed nothing (ALP-1126), and rethrows so Stripe redelivers.",
+      "Outside the paths #5433's plan traced; to be traced with #5433 PR 7 (group settlement): the officers' alert after a superseded group settlement intent is marked refunded. The first call (#4518), that the journal refused the refund, follows a refusal that rolled back; a stop before it is redelivered, refused again and told then. The second, that the refund failed, follows an apply that settled nothing and committed nothing (ALP-1126) and at most the refund's own reservation, and rethrows so Stripe redelivers.",
   },
   "src/lib/stripe-webhook-service.ts#refundSupersededGroupSettlementIntent#alertGroupSettlementFoundRefunded": {
     calls: 1,

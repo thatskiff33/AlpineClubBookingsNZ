@@ -375,6 +375,19 @@ vi.mock("@/lib/card-refund-status-sync", () => ({
   recordRefusedCardRefund: (...args: unknown[]) => mockRecordRefusedCardRefund(...args),
 }));
 
+// #4518: the journal's steps either side of a superseded group payment's refund (`member-money-superseded-group-refund.test.ts` runs them).
+const supersededGroupJournal = vi.hoisted(() => ({
+  reserve: vi.fn<(...args: unknown[]) => Promise<string>>(async () => "send"),
+  record: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined),
+  catchUp: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined),
+}));
+vi.mock("@/lib/superseded-group-refund-journal", async (importOriginal) => ({
+  supersededGroupRefundKey: ((await importOriginal()) as typeof import("@/lib/superseded-group-refund-journal")).supersededGroupRefundKey,
+  reserveSupersededGroupRefund: supersededGroupJournal.reserve,
+  recordSupersededGroupRefund: supersededGroupJournal.record,
+  catchUpSupersededGroupRefund: supersededGroupJournal.catchUp,
+}));
+
 // #5535: the settle finds no answer table on this file's store; one case below has it match a refund.
 const mockSettleListedDashboardRefunds = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<{ matchedAnswerIds: string[] } | null>>(async () => null));
 const mockSendDashboardRefundMatchedAlerts = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined));
@@ -2389,6 +2402,88 @@ describe("Stripe webhook Xero alerting", () => {
 
       expect(mockProcessRefund).not.toHaveBeenCalled();
       expect(told()).toEqual([]);
+    });
+  });
+
+  // #4518 (Ledger M6b): the refund is reserved in the journal before Stripe is asked, and recorded in it after.
+  describe("a group payment that settled nothing, in the journal", () => {
+    const KEY = "group_settlement_superseded_refund_pi_group_mismatch";
+    const deliver = (outcome = "amount_mismatch") => {
+      mockConstructWebhookEvent.mockReturnValue(groupSettlementSucceededEvent("evt_group_journal", "pi_group_mismatch"));
+      mockApplyGroupSettlementSucceeded.mockResolvedValue({ outcome, settledBookingIds: [] });
+      return POST(makeRequest());
+    };
+    const told = () => mockSendAdminPaymentFailureAlert.mock.calls.map(([alert]) => alert.errorMessage);
+    const intent = expect.objectContaining({ id: "pi_group_mismatch", amount: 50000 });
+    beforeEach(() => {
+      Object.values(supersededGroupJournal).forEach((step) => step.mockClear());
+      supersededGroupJournal.reserve.mockResolvedValue("send");
+    });
+
+    it("MUTATION: reserves it, asks Stripe for exactly what it always did, records the answer, then marks the settlement", async () => {
+      const held = [{ id: "re_0", status: "failed", amount: 50000, metadata: { reason: "another_writer" } }];
+      mockListRefundsForPaymentIntent.mockResolvedValueOnce(held);
+      mockProcessRefund.mockResolvedValueOnce({ id: "re_9", status: "succeeded", amount: 50000 });
+      expect((await deliver()).status).toBe(200);
+      expect(supersededGroupJournal.reserve).toHaveBeenCalledExactlyOnceWith(intent, KEY, held);
+      expect(mockProcessRefund.mock.calls).toEqual([[{ paymentIntentId: "pi_group_mismatch", amountCents: 50000, reason: "requested_by_customer",
+        metadata: { groupBookingId: "group-1", reason: "group_settlement_superseded" }, idempotencyKey: KEY }]]);
+      expect(supersededGroupJournal.record).toHaveBeenCalledExactlyOnceWith(intent, expect.objectContaining({ id: "re_9" }), KEY);
+      const order = [supersededGroupJournal.reserve, mockProcessRefund, supersededGroupJournal.record, mockMarkGroupSettlementIntentRefunded].map((step) => step.mock.invocationCallOrder[0]);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      expect(supersededGroupJournal.catchUp).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: asks Stripe for nothing when the journal refuses it, tells the officers once, and is not delivered again", async () => {
+      supersededGroupJournal.reserve.mockResolvedValue("refused");
+      expect((await deliver()).status).toBe(200);
+      expect(mockProcessRefund).not.toHaveBeenCalled();
+      expect(mockMarkGroupSettlementIntentRefunded).not.toHaveBeenCalled();
+      expect(told()).toEqual([expect.stringMatching(/the app did not refund it: the club's money records already show a refund of it\. Look up PaymentIntent pi_group_mismatch in Stripe\./)]);
+    });
+
+    it("asks Stripe for nothing, and tells nobody, when the group was paid by it as it was being reserved", async () => {
+      supersededGroupJournal.reserve.mockResolvedValue("group-paid");
+      expect((await deliver()).status).toBe(200);
+      expect(mockProcessRefund).not.toHaveBeenCalled();
+      expect(mockMarkGroupSettlementIntentRefunded).not.toHaveBeenCalled();
+      expect(told()).toEqual([]);
+    });
+
+    it("is delivered again, and never says the refund failed, when the refund was made but not recorded", async () => {
+      supersededGroupJournal.record.mockRejectedValueOnce(new Error("database restarting"));
+      expect((await deliver()).status).toBe(500);
+      expect(mockProcessRefund).toHaveBeenCalledTimes(1);
+      expect(mockMarkGroupSettlementIntentRefunded).not.toHaveBeenCalled();
+      expect(told()).toEqual([]);
+    });
+
+    it("tries no refund, and tells nobody one failed, when it cannot be reserved for another reason: Stripe delivers again", async () => {
+      supersededGroupJournal.reserve.mockRejectedValueOnce(new Error("database restarting"));
+      expect((await deliver()).status).toBe(500);
+      expect(mockProcessRefund).not.toHaveBeenCalled();
+      expect(told()).toEqual([]);
+    });
+
+    it("records a refund Stripe refused under the key it was asked on", async () => {
+      mockProcessRefund.mockResolvedValueOnce({ id: "re_refused", status: "failed" });
+      expect((await deliver()).status).toBe(500);
+      expect(supersededGroupJournal.record).toHaveBeenCalledExactlyOnceWith(intent, { id: "re_refused", status: "failed" }, KEY);
+    });
+
+    it.each([["settled"], ["already_settled"], ["refunded"]])("a delivery answered %s records only what an earlier one left unrecorded", async (outcome) => {
+      expect((await deliver(outcome)).status).toBe(200);
+      expect(supersededGroupJournal.catchUp).toHaveBeenCalledExactlyOnceWith(intent);
+      expect(supersededGroupJournal.reserve).not.toHaveBeenCalled();
+      expect(supersededGroupJournal.record).not.toHaveBeenCalled();
+    });
+
+    it("does the same when only the second answer says so", async () => {
+      mockConstructWebhookEvent.mockReturnValue(groupSettlementSucceededEvent("evt_group_journal", "pi_group_mismatch"));
+      mockApplyGroupSettlementSucceeded.mockResolvedValueOnce({ outcome: "amount_mismatch", settledBookingIds: [] }).mockResolvedValueOnce({ outcome: "settled", settledBookingIds: [] });
+      expect((await POST(makeRequest())).status).toBe(200);
+      expect(supersededGroupJournal.catchUp).toHaveBeenCalledExactlyOnceWith(intent);
+      expect(supersededGroupJournal.reserve).not.toHaveBeenCalled();
     });
   });
 

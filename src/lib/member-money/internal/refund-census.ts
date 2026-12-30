@@ -7,7 +7,7 @@ import { memberMoneyEventKeys } from "./keys";
 import { MemberMoneyPlanError } from "./plan";
 import { releaseMemberMoneyRefundReservation } from "./post";
 import { dashboardAnswers, dashboardPayAgrees, journalCardRefundRowsWhere, postCardRefundCash } from "./refund-cash";
-import { cardReceiptLine, closeWithdrawnRefundFamily, familyRefundPayable, planRefundFamilyClose, refundAnswerChain, refundFamily, reservationGenerationsWhere, stripeKeyOfReservation,
+import { cardReceiptLine, closeWithdrawnRefundFamily, familyRefundPayable, OPEN_RESERVATION_WHERE, planRefundFamilyClose, refundAnswerChain, refundFamily, reservationGenerationsWhere, stripeKeyOfReservation,
   type RefundFamilyClose } from "./refund-family";
 import { recoveryRowSlices } from "./refund-reservations";
 import { refundFamilyKey, type ApplicationObligation, type ApplicationState } from "./application-state";
@@ -181,9 +181,6 @@ export async function releaseReservationByOperator(tx: Db, context: BookingJourn
     source: { kind: "OFFICER_FACT", id: input.reservationId, version: `operator:${reservation.attemptKey}` } });
   return { bookingId, attemptKey: reservation.attemptKey, amountCents: reservation.amountCents };
 }
-
-/** ALP-1054 review (`INV-SSOT`): an open reservation, one no release answers yet. Both readers below ask it. */
-const OPEN_RESERVATION_WHERE = { release: { is: null } } as const satisfies Prisma.MemberMoneyRefundReservationWhereInput;
 
 /** Whether a Stripe key holds an open reservation, of any generation: a request made and never answered. */
 export async function isRefundReservationOpen(db: Pick<Db, "memberMoneyRefundReservation">, stripeKey: string): Promise<boolean> {

@@ -121,6 +121,10 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-001",
   },
   {
+    site: "reserveSupersededGroupRefund#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
+    reason: "#4518 (Ledger M6b): the webhook refunds a group card payment that settled nothing. Under the key every settle takes, it re-reads that the payment still settles no group, then posts its cash, the debt to give it back and that refund's reservation, so a settle and a reservation of one payment are never both decided from before the other. Then the organiser's booking row and Payment row, as every refund door. Stripe is read before it and asked after its commit; no new key.",
+  },
+  {
     site: "tryAcquireGlobalLock#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
     reason: "#5535: the failed-later card refund writer, under the Payment row, asks whether a booking change is part way through before it calls a debt still paid (`moneySizedSince`). An edit sizes its money under this key before it holds the Payment row, or without ever taking it, so that row alone would hide the edit. Asked after a row lock on two conditions. It NEVER WAITS: a miss holds the refund for an officer. And everything waited for after a hit (`PaymentRecoveryOperation` rows, and the `CardRefundDashboardAnswer` rows of the delivery's next refund; the voided notes' links are NOWAIT) comes after `lock(1)` in the order, so nobody holding one of those rows waits for this key. A hit keeps the next edit out until this commits, and it then reads the refund as failed.",
   },

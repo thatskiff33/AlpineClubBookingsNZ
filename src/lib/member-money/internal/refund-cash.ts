@@ -50,7 +50,7 @@ import { claimCardRefundSlice, recoveryRowSlices, reserveCardRefundSlice, sliceO
  */
 
 type Db = Prisma.TransactionClient;
-type RefundRow = { stripeRefundId: string; stripePaymentIntentId: string | null; amountCents: number; status: string; stripeCreatedAt: Date | null; createdAt: Date; updatedAt: Date };
+export type RefundRow = { stripeRefundId: string; stripePaymentIntentId: string | null; amountCents: number; status: string; stripeCreatedAt: Date | null; createdAt: Date; updatedAt: Date };
 
 /**
  * THE CARD REFUND ROWS THE JOURNAL FOLLOWS (`INV-SSOT`), for the writer below and the census: a refund of one of the
@@ -63,7 +63,7 @@ export function journalCardRefundRowsWhere(paymentId: string) {
 
 type PostedJournal = NonNullable<Awaited<ReturnType<typeof journalOf>>>;
 
-async function journalOf(tx: Db, eventKey: string) {
+export async function journalOf(tx: Db, eventKey: string) {
   const event = await tx.memberMoneyEvent.findUnique({ where: { eventKey }, select: { journal: { select: { id: true, reversedBy: { select: { id: true } },
     applications: { select: { id: true } }, lines: { where: { account: "MEMBER_RECEIVABLE" }, select: { debtorKind: true, memberId: true, organisationId: true, evidence: true } } } } } });
   return event?.journal ?? null;
@@ -74,7 +74,7 @@ async function journalOf(tx: Db, eventKey: string) {
  * for a hand-made refund an officer's answer split over several slices, `INV-PAY-190`). A key names
  * its Stripe key's open generation, whichever it is (`reservationGenerationKey`): a key has at most one open.
  */
-async function answeringReservation(tx: Db, bookingId: string, row: RefundRow, attemptKey: string | undefined, amountCents = row.amountCents) {
+export async function answeringReservation(tx: Db, bookingId: string, row: RefundRow, attemptKey: string | undefined, amountCents = row.amountCents) {
   if (!attemptKey) return null;
   const state = await readMemberMoneyApplicationState(tx, bookingId);
   const stripeKey = stripeKeyOfReservation(attemptKey);
@@ -189,7 +189,7 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
 }
 
 /** R12: applied through its reservation, or unapplied. */
-async function postRefundCash(tx: Db, context: MemberMoneyPostingContext, booking: RefundBooking, row: RefundRow, attemptKey: string | undefined): Promise<number> {
+export async function postRefundCash(tx: Db, context: MemberMoneyPostingContext, booking: RefundBooking, row: RefundRow, attemptKey: string | undefined): Promise<number> {
   const eventKey = memberMoneyEventKeys.refund(row.stripeRefundId);
   const source: MemberMoneySource = { kind: "REFUND", id: row.stripeRefundId, version: eventKey };
   const evidence = { stripeRefundId: row.stripeRefundId, paymentIntentId: row.stripePaymentIntentId, attemptKey: attemptKey ?? null };
@@ -254,7 +254,7 @@ async function consumedReservations(tx: Db, pay: Pick<PostedJournal, "applicatio
  * R13: the answer, the cash and the answered reservation's funding, each reversed once. With the cash already reversed,
  * only an answer still standing, which a release before #5535 left behind.
  */
-async function reverseFailedRefund(tx: Db, context: MemberMoneyPostingContext, refundId: string, r12: PostedJournal): Promise<number> {
+export async function reverseFailedRefund(tx: Db, context: MemberMoneyPostingContext, refundId: string, r12: PostedJournal): Promise<number> {
   let posted = 0;
   const { live } = await refundAnswerChain(tx, refundId);
   const answer = live ? (await journalOf(tx, live))! : null;

@@ -10,6 +10,7 @@ import { isBookingJournalInactive, type BookingJournalContext } from "./journal-
 import { memberMoneyEventKeys } from "./keys";
 import { postMemberMoneyEvent } from "./post";
 import { linkLegacyLinesToPostedBatch } from "./store";
+import { unwindSupersededGroupCapture } from "./superseded-group-capture";
 
 export async function postGroupSettlementReceipt(tx: Prisma.TransactionClient, context: BookingJournalContext,
   settlement: GroupSettlementForPosting, shares: readonly BookingLedgerPosting[], receiptDate?: CalendarDate | Date | null): Promise<void> {
@@ -28,6 +29,10 @@ export async function postGroupSettlementReceipt(tx: Prisma.TransactionClient, c
   if (charges !== lines.length) return;
   const fact = await tx.groupBookingSettlement.findUniqueOrThrow({ where: { id: settlement.id }, select: { paidAt: true,
     stripePaymentIntentId: true, xeroInvoiceId: true, groupBooking: { select: { organiserBookingId: true } } } });
+  // M6b: an earlier delivery may have recorded this same payment as settling nothing; its money is counted once.
+  if (fact.stripePaymentIntentId) {
+    await unwindSupersededGroupCapture(tx, context, { bookingId: fact.groupBooking.organiserBookingId, paymentIntentId: fact.stripePaymentIntentId });
+  }
   const evidence = { settlementId: settlement.id, organiserBookingId: fact.groupBooking.organiserBookingId,
     stripePaymentIntentId: fact.stripePaymentIntentId, xeroInvoiceId: fact.xeroInvoiceId };
   // The live settle writes paidAt after this door; Xero's civil payment date travels with the call.

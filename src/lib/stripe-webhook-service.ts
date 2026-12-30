@@ -73,6 +73,12 @@ import {
   alertSupersededGroupSettlementIntent,
   SUPERSEDED_REFUND_REASON,
 } from "@/lib/group-settlement-refund-alert";
+import {
+  catchUpSupersededGroupRefund,
+  recordSupersededGroupRefund,
+  reserveSupersededGroupRefund,
+  supersededGroupRefundKey,
+} from "@/lib/superseded-group-refund-journal";
 import { organiserBookingPaidByIntent } from "@/lib/group-settlement-children";
 import { GROUP_SETTLEMENT_INTENT_TYPE, appPaymentIntentRoute } from "@/lib/stripe-app-intent-metadata";
 import { recordUnmatchedAppStripePayment, recordUnrecognisedStripePayment } from "@/lib/unrecognised-stripe-payment";
@@ -351,6 +357,7 @@ async function handlePaymentIntentSucceeded(
     } else if (applied.outcome !== "settled") {
       await alertPaidGroupIfAlreadyRefunded(paymentIntent, format);
     }
+    if (!settledNothing(applied.outcome)) await catchUpSupersededGroupRefund(paymentIntent);
     return;
   }
 
@@ -1157,19 +1164,20 @@ async function refundSupersededGroupSettlementIntent(
 ) {
   const groupBookingId = paymentIntent.metadata?.groupBookingId ?? null;
   let outcome = askedFirst;
-  let refundId: string | null = null;
+  let refunded: { refund: Stripe.Refund; idempotencyKey: string };
   // #4103: a refusal after an earlier one, already alerted, is retried by the redelivery without a second alert.
   let repeatedRefusal = false;
-  /** The apply could not be asked again: no refund was tried, and the redelivery starts afresh. */
+  /** The apply could not be asked again, or its refund not reserved: no refund was tried, and the redelivery starts afresh. */
   let askFailed = false;
   try {
-    const baseKey = `group_settlement_superseded_refund_${paymentIntent.id}`;
+    const baseKey = supersededGroupRefundKey(paymentIntent.id);
     const metadata = {
       ...(groupBookingId ? { groupBookingId } : {}),
       reason: SUPERSEDED_REFUND_REASON,
     };
     // #4103 (`INV-PAY-130`): moved on past each refusal Stripe holds, so a redelivery asks afresh.
-    const idempotencyKey = keyAfterStripeRefusals(baseKey, await listRefundsForPaymentIntent(paymentIntent.id), {
+    const inStripe = await listRefundsForPaymentIntent(paymentIntent.id);
+    const idempotencyKey = keyAfterStripeRefusals(baseKey, inStripe, {
       amountCents: paymentIntent.amount,
       metadata,
     });
@@ -1179,9 +1187,27 @@ async function refundSupersededGroupSettlementIntent(
     if (!settledNothing(applied.outcome)) {
       logger.info({ paymentIntentId: paymentIntent.id, groupBookingId, askedFirst, outcome: applied.outcome }, "Group settlement payment is not refunded: asked again, it is no longer owed back");
       if (applied.outcome === "refunded") await alertGroupSettlementFoundRefunded(paymentIntent, applied.refundMark, format);
+      await catchUpSupersededGroupRefund(paymentIntent);
       return;
     }
     outcome = applied.outcome;
+    // #4518 (M6b): recorded and reserved in the journal before Stripe is asked (`superseded-group-refund-journal.ts`).
+    askFailed = true;
+    const step = await reserveSupersededGroupRefund(paymentIntent, idempotencyKey, inStripe);
+    askFailed = false;
+    if (step === "group-paid") {
+      logger.info({ paymentIntentId: paymentIntent.id, groupBookingId, askedFirst, outcome }, "Group settlement payment is not refunded: the group was paid by it as its refund was being reserved");
+      return;
+    }
+    if (step === "refused") {
+      await alertSupersededGroupSettlementIntent(
+        paymentIntent,
+        groupBookingId,
+        `Group settlement payment ${SETTLED_NOTHING[outcome]}, and the app did not refund it: the club's money records already show a refund of it. Look up PaymentIntent ${paymentIntent.id} in Stripe. If it has been refunded, nothing more is owed. If it has not, refund it there. The app will not try again.`,
+        format
+      );
+      return;
+    }
     const refund = await processRefund({
       paymentIntentId: paymentIntent.id,
       amountCents: paymentIntent.amount,
@@ -1193,9 +1219,10 @@ async function refundSupersededGroupSettlementIntent(
     // refund: alerted, rethrown, never marked REFUNDED.
     if (isRefusedRefundStatus(refund.status)) {
       repeatedRefusal = idempotencyKey !== baseKey;
+      await recordSupersededGroupRefund(paymentIntent, refund, idempotencyKey);
       throw new Error(refusedRefundMessage(paymentIntent.amount, format));
     }
-    refundId = refund.id;
+    refunded = { refund, idempotencyKey };
   } catch (refundErr) {
     logger.error(
       { err: refundErr, paymentIntentId: paymentIntent.id, groupBookingId, outcome },
@@ -1213,6 +1240,10 @@ async function refundSupersededGroupSettlementIntent(
     );
     throw refundErr;
   }
+
+  // #4518 (M6b): the journal's record of it. A failure rethrows before anything below, so the redelivery does all of it once.
+  await recordSupersededGroupRefund(paymentIntent, refunded.refund, refunded.idempotencyKey);
+  const refundId = refunded.refund.id;
 
   // #1883 — close the re-admit window: the refunded intent keeps status
   // "succeeded" in Stripe forever, so mark the settlement row REFUNDED (a
