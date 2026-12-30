@@ -1775,11 +1775,12 @@ cancel-preview route, the member cancel route's `enforceMemberCancelDoor` guard,
 and the notes editor that `canCancel` draws. No door states a status list of its
 own.
 
-The one exclusion exists because `cancelBooking` never touches
-`adminReviewStatus`: a member self-cancel of a booking under review would leave
-a `CANCELLED` row sitting as a `PENDING` item in the officers' Approvals queue.
-Withdrawing a booking under review is the reviewing officer's Reject, which
-cancels through the service and closes the review. The member is told so in the
+The one exclusion exists because withdrawing a parked booking is the reviewing
+officer's Reject, which cancels through the service and records the decision.
+Ending a booking (`CANCELLED`, `BUMPED` or deleted), whoever ends it, ends its
+review's wait: `reviewAwaitsOfficerFilter` and `reviewAwaitsOfficer`
+(`booking-request-queue-where.ts`) take it off Approvals and refuse a decision,
+and `adminReviewStatus` is left as it was (ALP-1356). The member is told so in the
 one refusal sentence (`memberCancelRefusal`), which the preview and the cancel
 route share.
 

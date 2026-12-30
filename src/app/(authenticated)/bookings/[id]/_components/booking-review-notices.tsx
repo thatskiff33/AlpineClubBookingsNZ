@@ -21,6 +21,8 @@ import { memberCancelRefusal } from "@/lib/booking-cancel-eligibility";
  * so "payment cannot be taken" was wrong there. Each sentence now shows only
  * where it is true. ALP-1276: an unpaid booking outside `AWAITING_REVIEW` with
  * its review open (an old one, or one a guest left) waits too, and says so.
+ * ALP-1356: once the booking has ended nobody will decide its review, so the
+ * notice says that instead of promising a decision.
  */
 export function BookingReviewNotices({
   booking,
@@ -46,6 +48,7 @@ export function BookingReviewNotices({
     !access.canCancel
       ? memberCancelRefusal(booking.status)
       : null;
+  const endedBeforeReview = booking.adminReviewStatus === "PENDING" && !booking.reviewAwaitsOfficer;
   return (
     <>
       {booking.createdBy && (
@@ -58,17 +61,19 @@ export function BookingReviewNotices({
         <div className="space-y-2 rounded-md border border-warning-6 bg-warning-3 px-4 py-3 text-sm text-warning-11">
           <p>
             <strong>
-              {booking.adminReviewStatus === "PENDING"
-                ? "Awaiting admin review."
-                : booking.adminReviewStatus === "APPROVED"
-                  ? "Approved by admin."
-                  : booking.adminReviewStatus === "REJECTED"
-                    ? "Declined by admin."
-                    : "Admin review required."}
+              {endedBeforeReview
+                ? "This booking ended before an admin reviewed it."
+                : booking.reviewAwaitsOfficer
+                  ? "Awaiting admin review."
+                  : booking.adminReviewStatus === "APPROVED"
+                    ? "Approved by admin."
+                    : booking.adminReviewStatus === "REJECTED"
+                      ? "Declined by admin."
+                      : "Admin review required."}
             </strong>{" "}
-            {booking.adminReviewReason ?? "This booking needs manual review by an admin."}
+            {!endedBeforeReview && (booking.adminReviewReason ?? "This booking needs manual review by an admin.")}
           </p>
-          {booking.adminReviewStatus === "PENDING" &&
+          {booking.reviewAwaitsOfficer &&
             (booking.paymentWaitsForReview || access.canModify) && (
               <p>
                 {booking.paymentWaitsForReview &&

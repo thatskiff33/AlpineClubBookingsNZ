@@ -50,12 +50,12 @@ export const NO_PAYMENT_CANCELLABLE_STATUSES: readonly string[] = [
  * The statuses a MEMBER-FACING door may cancel from: the service set minus
  * `AWAITING_REVIEW` (#3497, owner decision Option B, 19 Sep 2026).
  *
- * WHY THE ONE EXCLUSION. `cancelBooking` never touches `adminReviewStatus`, so
- * a member self-cancelling a booking under review would leave a `CANCELLED`
- * row still sitting as a `PENDING` item in the officers' Approvals queue — a
- * ghost the officer then has to clear by hand. Withdrawing a booking that is
- * with the club for review is the reviewing officer's Reject, which cancels
- * through the service AND closes the review. So the doors a member reaches —
+ * WHY THE ONE EXCLUSION. Withdrawing a booking parked with the club for review
+ * is the reviewing officer's Reject, which cancels through the service AND
+ * records the decision. In the other cancellable statuses, an open review does
+ * not prevent member cancellation. That ends the review's wait, as any ending does,
+ * whoever ends it (`reviewAwaitsOfficer` and `reviewAwaitsOfficerFilter` in
+ * `booking-request-queue-where.ts`, ALP-1356). So the doors a member reaches —
  * the page's Cancel button (`canCancel`), the cancel-preview route, the cancel
  * route's opt-in guard, and the notes editor `canCancel` draws — read THIS set,
  * and every internal caller keeps the seven above.
