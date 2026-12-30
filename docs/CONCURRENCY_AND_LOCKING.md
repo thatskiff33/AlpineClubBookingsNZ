@@ -8928,6 +8928,11 @@ its transaction (`INV-LOCK-004`). What each step holds:
   failure (`recordRefusedSupersededGroupRefund`) take only the Payment row, on
   `PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`; the refund's one event key makes a replay
   post nothing.
+  The answer is recorded after the settlement's mark, audit and alert: the refund is
+  made by then, so none of them waits on the journal, and a redelivery records what
+  was missed. A reserve step that fails for a reason other than the caps sends
+  nothing, tells the officers the payment is not refunded yet, and is delivered
+  again.
 
 New edges, and why they cannot deadlock: booking row to Payment row is taken only
 under `lock(1)` here, as by the doors above, and the Payment-row-only steps take no
