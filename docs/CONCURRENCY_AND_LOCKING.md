@@ -7776,6 +7776,35 @@ switch-to-internet-banking hold, the officer's held-request conversion
 `xero-inbound/invoice-paid-effects.ts` is the in-tree precedent for this
 composition.
 
+An edit can park a booking for review while the member is paying for it
+(ALP-1276, `INV-MOD-013`). Every door that takes new money therefore reads
+`requiresAdminReview` and `adminReviewStatus` again under `lock(1)`, and refuses
+through `openReviewBlocksNewPayment`. Confirm-pending's no-saved-card move to
+PAYMENT_PENDING takes no lock, so its status-guarded write carries the same rule
+(`openReviewDoesNotBlockNewPaymentFilter`). The capture does not refuse: its
+status-guarded claim also accepts `AWAITING_REVIEW` for a card payment, and
+leaves both review fields alone. The two orders end the same: `PAID`, beds held,
+review open. Raced both ways in `parked-review-edit.realdb.test.ts`, with and
+without account credit: the edit reads the parked booking's credit under the
+locks it already holds and never gives any back, so a card payment open at price
+less credit is not queued for cancelling as stale.
+
+An edit that parks a booking holding no beds takes them. A guest removal and an
+edit that keeps the price skip the batch edit's own bed check, so
+`assertBedsForReviewPark` checks the lodge has room under the lodge lock each
+already holds. A booking that holds its beds is not asked. Someone leaving is not
+refused: on the same answer (`reviewParkLacksBeds`) the removal opens the review
+and leaves the status and hold alone, so nothing takes a bed. Until the officer
+decides, every edit reads that booking's credit without moving it and never
+settles it at $0.
+
+A decline commits `REJECTED` in one transaction and cancels in the next. A card
+capture that lands between them on a parked booking reads `REJECTED` under the
+lock and throws (`settleableStatusesFor`); once the cancel has committed, the
+webhook's retry refunds it. An unpaid booking in any other status settles there,
+so a cancel that failed cannot leave the capture unrecorded. No key, order or
+participant changed.
+
 The confirm-pending cron's capacity bump (`resolveHoldWindowUnderLock`) writes
 its `BUMPED` booking event inside its own transaction since #5433 PR 4: one
 direct, un-swallowed `bookingEvent.create` with `occurredAt` set to the bump's
@@ -7952,7 +7981,7 @@ dead before its transaction, and under the lock it refuses when the payment
 points at a different intent from the one it retired; each mint door attaches
 its freshly minted intent through `attachMintedCardIntent`, a global-only
 transaction that re-reads the payment's source and the booking's status and
-refuses an Internet Banking or no-longer-payable one.
+review, and refuses an Internet Banking, no-longer-payable or under-review one.
 Waitlist offer confirmation resolves only the immutable lodge key
 before locking, then re-reads status and expiry under the lodge lock and fuses
 those checks with its update. The expiry reaper returns side effects only for

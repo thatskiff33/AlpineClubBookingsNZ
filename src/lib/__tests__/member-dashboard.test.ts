@@ -132,6 +132,8 @@ describe("loadDashboardPaymentSnapshots", () => {
     id: "booking-1",
     status: "PAYMENT_PENDING",
     finalPriceCents: 30000,
+    requiresAdminReview: false,
+    adminReviewStatus: null,
     payment: null,
     ...overrides,
   });
@@ -151,6 +153,16 @@ describe("loadDashboardPaymentSnapshots", () => {
       bookingIds: ["booking-1"],
       totalCents: 20000,
     });
+  });
+
+  // ALP-1276 (`INV-MOD-013`): the pay doors refuse it, so the card does not ask for it.
+  it("leaves out a booking an open review keeps from being paid, until an officer approves", async () => {
+    deriveBookingAppliedCreditCents.mockResolvedValue(0);
+    const owedWhile = async (adminReviewStatus: string) =>
+      summarizeMemberPaymentOwed(await loadDashboardPaymentSnapshots([unpaid({ requiresAdminReview: true, adminReviewStatus })]));
+
+    expect(await owedWhile("PENDING")).toEqual({ bookingIds: [], totalCents: 0 });
+    expect(await owedWhile("APPROVED")).toEqual({ bookingIds: ["booking-1"], totalCents: 30000 });
   });
 
   it("adds a change fee recorded on an unpaid payment", async () => {

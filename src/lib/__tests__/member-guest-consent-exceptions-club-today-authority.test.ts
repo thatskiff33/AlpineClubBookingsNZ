@@ -38,6 +38,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: { clubTimeSettings: { findUnique: mocks.clubTimeSettingsFindUnique } },
 }));
+// The lodge has room: what is under test is the day, not the beds (ALP-1276).
+vi.mock("@/lib/capacity", () => ({
+  checkCapacityForGuestRanges: vi.fn(async () => ({ available: true })),
+}));
 vi.mock("@/lib/booking-modify-quote-priced", () => ({
   isQuotePricedBooking: mocks.isQuotePricedBooking,
 }));

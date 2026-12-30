@@ -109,6 +109,32 @@ then Save or Cancel.
    issued to the booking's owner. On a link for a guest's share, or where the
    club's records do not show whose link it is, the page gives only the decision
    and why the booking was held.
+   Read the **Status** on the card before you decide:
+
+   - `AWAITING_REVIEW`: not paid. It keeps its beds while it waits, and no new
+     payment can be started until you approve. A card payment the member had
+     already opened at the same price can still go through. The card then says
+     `PAID` and stays on this tab.
+   - `PAYMENT_PENDING`, `PENDING` or `DRAFT`: not paid, and it usually holds no beds
+     unless an officer has placed a hold on it. It got here through an edit made
+     before this was fixed, by accepting a waitlist offer with the review still
+     open (before the same fix, or a free stay now), when an organiser's unpaid group payment was released, or when the only
+     adult took themselves off, or declined, while the lodge was full. It cannot
+     be paid by the member until you decide; an officer can still record a
+     payment already received, once the lodge has room. A `DRAFT` the member never finishes is removed
+     when it expires, as any draft is. Check the lodge has room before you approve. If it
+     is still full, a payment made after that on a `PAYMENT_PENDING` one is sent
+     back and the booking is cancelled, a `PENDING` one is cancelled when its
+     hold ends, and a `DRAFT` is refused at payment, with nothing charged, until
+     there is room.
+   - `PAID` or `CONFIRMED`: approving it keeps that status. Approving a `PAID`
+     one asks the member for nothing more. Rejecting a `PAID` one refunds by the
+     club's normal cancellation rules, so the member may not get all of it back.
+
+   A few older bookings need a review but are missing from this tab, because
+   an earlier version did not record that anyone was waiting to decide. To find
+   and fix them, see
+   [Troubleshooting](#troubleshooting).
 4. Click **Approve** or **Reject and cancel**. Choose whether to email the
    member in the dialog. A rejection always sends the member the standard
    cancellation notice.
@@ -970,6 +996,10 @@ cannot, so that is an ordinary bit of tidying rather than something to report.
 | A change I "approved" did not change the booking | For a stay that is still running, approving only acknowledges the review | Open the booking and apply the change on the booking page. A finished stay's approval applies the change itself |
 | **Approve and apply** says the request is still pending | The booking changed since the member asked, the season for those nights is switched off, a guest has no nightly rate, a guest cannot be booked, the dates of an unpaid invoiced booking would move into a Xero-locked period, or the lodge was full | Nothing was changed. Read the reason on the card: confirm the overbooking, switch the season back on, set the missing rate, or reject the request with a note |
 | A new public request is not on the Approvals tab | Public requests live only on the Public Requests tab | Switch to **Public Requests** and check the **Queue** filter |
+| A member says they cannot pay, and the booking page says an admin must approve first | The booking is waiting on the Approvals tab. No payment can start until it is decided | Open **Approvals**, **Pending**, and decide it. If the card's status is `PAYMENT_PENDING`, `PENDING` or `DRAFT` it usually holds no beds, so decide it soon |
+| A booking needs a review, but it is not on the Approvals tab. Its page says **Admin review required.** and the member cannot pay | An earlier version did not record that anyone was waiting to decide. To find these, open **Bookings**, set **Changes** to **Requires review**, and open each unpaid booking whose stay has not ended. **Awaiting admin review.** or **Approved by admin.** means it is fine | Check it as you would any review. If you are happy with it and check-in is after today, open **Edit Booking** and save a small change, such as correcting a guest's name. That approves it in your name, and the member can then pay. Only a non-member's name can be corrected: if every guest is a member, add a night and save, then take it off again. That needs room in the lodge, and so does any change when guests stay different nights. If check-in is today, or the stay has started, a small change is refused. Tick **Move locked/past dates (admin override)** instead, choose **Recalculate price**, move check-out one day later and save, then do the same to move it back. If the lodge is full, each save first asks you to tick that you are overbooking it; a whole-lodge hold on those nights refuses it. Do not move check-out if guests stay different nights: it puts everyone on every night and raises the price. Cancel that booking and make it again. If you are not happy with it, or cannot make room, cancel it |
+| After you approve, a member is told **Fully credit-covered bookings do not take card payment** | Their account credit covers the whole price, and approving finishes such a booking only when it came from the waitlist | Check the lodge has room, then open **Edit Booking** and save a small change, such as correcting a guest's name. That marks it paid and returns any credit above the price. It needs a check-in after today and a non-member guest whose name can be corrected. Without those it cannot be finished in the app yet |
+| A member cannot take a guest off or correct a name, and is told **Not enough beds available for these changes** | The booking is unpaid and holds no beds yet, and the lodge is full. Taking a guest off in **Edit Booking** then needs free beds, and so does any change that sends the booking to an officer. Nothing was changed. A full lodge never stops a guest taking themselves off | Free some beds and ask the member to try again, or cancel the booking. For a name on a booking already on **Approvals**, deciding the review is enough |
 | Approve fails with a capacity message | The lodge is full for one or more nights | The dialog lists the full dates; free capacity or adjust the request |
 | Approving a policy exception says the request "stays pending" | The lodge filled up between the member asking and you deciding | Nothing was created. The queue has already refreshed, so approve it again once beds free up, or refuse it with a reason |
 | Approving a policy exception asks you where a refund should go | The change reduces the price of a booking that is already paid, so the money has to go somewhere | Pick **Refund to the card** or **Account credit** on the decision form, then approve again |

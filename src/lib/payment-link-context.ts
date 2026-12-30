@@ -150,7 +150,7 @@ export async function getPaymentLinkContext(
     cardShortfallStatuses: snapshot.cardShortfallStatuses,
     ...snapshot.cancelledCardRefund,
     booking: {
-      status: facts.booking.status,
+      status: facts.narrativeStatus,
       finalPriceCents: facts.booking.finalPriceCents,
       amountOwed,
       checkIn: facts.booking.checkIn,

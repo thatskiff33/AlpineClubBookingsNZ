@@ -49,6 +49,8 @@ import { BELOW_STRIPE_MINIMUM_CODE, BELOW_STRIPE_MINIMUM_MEMBER_MESSAGE, BelowSt
 import { intentCurrencyDiffers } from "@/lib/additional-intent-currency";
 import { handPaidConfirmationToMember, intentAwaitsMember } from "@/lib/paid-booking-confirmation-owed";
 import { staleIntentAction } from "@/lib/stale-intent-action";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
+import { openReviewPaymentRefusal } from "@/lib/open-review-payment-refusal";
 import {
   BOOKING_ALREADY_PAID_CODE,
   PAYMENT_PROCESSING_CODE,
@@ -112,6 +114,12 @@ function switchedToInternetBankingError() {
     409,
     SWITCHED_TO_INTERNET_BANKING_BODY.code,
   );
+}
+
+/** ALP-1276 (`INV-MOD-013`): the booking waits for an officer, so nothing new is charged. */
+function openReviewError(existingIntent: { status: string } | null, earlierPaymentGoingBack: boolean) {
+  const { error, code } = openReviewPaymentRefusal(existingIntent, earlierPaymentGoingBack);
+  return new PaymentLinkError(error, 409, code);
 }
 
 export type PaymentLinkIntentResult =
@@ -192,8 +200,12 @@ export async function createPaymentIntentForPaymentLink(
     options.paidPaymentIntentId !== returnedIntentId &&
     (await isSupersededCaptureOfBooking(options.paidPaymentIntentId, booking.id).catch(() => false));
   let reuseRefusal: "mint" | "wait" | null = null;
+  // ALP-1276 (`INV-MOD-013`): a card payment already taken is recorded below,
+  // but no intent is reused, replaced or minted while the review is open.
+  const reviewBlocksPayment = openReviewBlocksNewPayment(booking);
   if (booking.payment?.stripePaymentIntentId) {
     const existingIntent = await getPaymentIntent(booking.payment.stripePaymentIntentId);
+    if (reviewBlocksPayment && existingIntent.status !== "succeeded") throw openReviewError(existingIntent, false);
 
     if (existingIntent.status === "succeeded") {
       // A refunded PaymentIntent remains `succeeded` at Stripe. The immutable
@@ -313,6 +325,8 @@ export async function createPaymentIntentForPaymentLink(
     }
   }
 
+  if (reviewBlocksPayment) throw openReviewError(null, previousPaymentRefunding);
+
   // Capacity/status revalidation under the shared booking advisory lock,
   // mirroring the session path's preflight before charging.
   await prisma.$transaction(async (tx) => {
@@ -336,6 +350,7 @@ export async function createPaymentIntentForPaymentLink(
     if (!freshBooking || !isPayableByLink(freshBooking.status)) {
       throw new PaymentLinkError(NOT_PAYABLE_MESSAGE, 410);
     }
+    if (openReviewBlocksNewPayment(freshBooking)) throw openReviewError(null, false);
 
     // #2265 (#2319 door 1, minting arm). A booking still carrying a stored
     // credit election must not be charged the full price through a public link.

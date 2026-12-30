@@ -24,7 +24,7 @@ import {
   queueSwitchInvoiceAfterCommit,
 } from "@/lib/internet-banking-switch-replay";
 
-const LIVE = { status: "PAYMENT_PENDING", deletedAt: null, organiserSettled: false };
+const LIVE = { status: "PAYMENT_PENDING", deletedAt: null, organiserSettled: false, requiresAdminReview: false, adminReviewStatus: null };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -49,6 +49,7 @@ describe("queueSwitchInvoiceAfterCommit (#4019 review)", () => {
     ["paid", { ...LIVE, status: "PAID" }],
     ["deleted", { ...LIVE, deletedAt: new Date("2026-06-30T00:00:00.000Z") }],
     ["organiser-settled", { ...LIVE, organiserSettled: true }],
+    ["under review", { ...LIVE, requiresAdminReview: true, adminReviewStatus: "PENDING" }],
     ["gone", null],
   ])("queues nothing for a booking %s after the caller read it live", async (_label, current) => {
     // The caller (an unlocked early replay) read the booking live; a cancel
@@ -57,7 +58,7 @@ describe("queueSwitchInvoiceAfterCommit (#4019 review)", () => {
     await queueSwitchInvoiceAfterCommit("booking-1", "member-1");
     expect(mocks.findUnique).toHaveBeenCalledWith({
       where: { id: "booking-1" },
-      select: { status: true, deletedAt: true, organiserSettled: true },
+      select: { status: true, deletedAt: true, organiserSettled: true, requiresAdminReview: true, adminReviewStatus: true },
     });
     expect(mocks.enqueueInvoice).not.toHaveBeenCalled();
     expect(mocks.enqueueAllocation).not.toHaveBeenCalled();

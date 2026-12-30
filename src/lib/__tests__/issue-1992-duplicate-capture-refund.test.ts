@@ -2227,7 +2227,7 @@ describe("#4285 a capture arriving on a COMPLETED booking is judged as on a PAID
     });
   });
 
-  it.each([BookingStatus.CANCELLED, BookingStatus.BUMPED, BookingStatus.WAITLISTED, BookingStatus.WAITLIST_OFFERED, BookingStatus.AWAITING_REVIEW])(
+  it.each([BookingStatus.CANCELLED, BookingStatus.BUMPED, BookingStatus.WAITLISTED, BookingStatus.WAITLIST_OFFERED])(
     "a booking %s is still not payable: the settle throws and judges nothing",
     async (status) => {
       mocks.bookingFindUnique.mockResolvedValue({ ...makePaidBooking(), status });

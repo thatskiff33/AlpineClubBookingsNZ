@@ -16,14 +16,18 @@
  *   so a cancellation landing between the page's own read and this one is
  *   told whole. The caller asks `bookingPaymentTaken` itself, once (ALP-941's
  *   census).
+ * - `narrativeStatus`: the status the narrative is worded from. A booking left
+ *   payable with its review open reads as awaiting review, because every pay
+ *   door refuses it (ALP-1276, `INV-MOD-013`).
  * - `events`: the booking's durable lifecycle events, oldest first.
  *
  * It writes nothing, takes no lock and has no default client:
  * `amount-owed-one-home.test.ts` holds every awaited read to `tx`.
  */
-import type { Prisma } from "@prisma/client";
+import { BookingStatus, type Prisma } from "@prisma/client";
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
 import { readBookingCashCover } from "@/lib/booking-cash-evidence";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { netCollectedCaptureEvidenceSelect } from "@/lib/additional-ledger-gap";
 
 const narrativeMoneyBookingSelect = {
@@ -34,6 +38,7 @@ const narrativeMoneyBookingSelect = {
   checkOut: true,
   organiserSettled: true,
   parentBookingId: true,
+  requiresAdminReview: true,
   adminReviewStatus: true,
   adminReviewNotes: true,
   adminReviewReason: true,
@@ -64,5 +69,6 @@ export async function readBookingNarrativeMoneyFacts(tx: Prisma.TransactionClien
   });
   const amountOwed = await readBookingAmountOwed(booking, tx);
   const cashCover = await readBookingCashCover(tx, bookingId);
-  return { booking, events, amountOwed, cashCover };
+  const narrativeStatus = openReviewBlocksNewPayment(booking) ? BookingStatus.AWAITING_REVIEW : booking.status;
+  return { booking, narrativeStatus, events, amountOwed, cashCover };
 }

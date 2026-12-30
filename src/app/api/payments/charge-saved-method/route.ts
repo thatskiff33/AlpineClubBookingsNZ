@@ -13,6 +13,8 @@ import {
   reconcileBedAllocationsForBookingWithLodgeLockHeld,
 } from "@/lib/bed-allocation-lifecycle";
 import { getDefaultLodgeId } from "@/lib/lodges";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
+import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
 import { prisma } from "@/lib/prisma";
 import { stripeReferenceId } from "@/lib/stripe-references";
 import { readStripeErrorFields } from "@/lib/stripe-errors";
@@ -206,6 +208,10 @@ export async function POST(request: NextRequest) {
         });
         if (!locked || locked.status !== BookingStatus.PENDING) {
           return { error: "Booking is no longer pending" as const, status: 409 };
+        }
+        // ALP-1276 (`INV-MOD-013`): an officer decides the review before any charge.
+        if (openReviewBlocksNewPayment(locked)) {
+          return { error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE, status: 409 };
         }
         // #3267: the card to charge is the one on the row UNDER THE LOCKS, not
         // the pre-lock snapshot — a replacement mint (#3266) or a retire
