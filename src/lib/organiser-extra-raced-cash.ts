@@ -6,7 +6,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { calculateRefundAmount } from "@/lib/policies/cancellation";
-import { editRefundHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { organiserExtraRacedHandBackOccurrenceKey } from "@/lib/manual-refund-task-hand-back-population";
 import { bindOrganiserExtraRefundToHandBack, hasOrganiserExtraReservation, reserveOrganiserExtraRacedRefund } from "@/lib/organiser-extra-netting";
 import {
   organiserExtraRefundBasisCents, readOrganiserExtraAdjustmentPayload,
