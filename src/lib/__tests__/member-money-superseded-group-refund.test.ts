@@ -194,6 +194,18 @@ describe("M6b: a group card payment that settled nothing", () => {
     expect(await recordRefusedSupersededGroupRefund(refund("re_1", "failed"))).toBe(true);
     expect(g.family()).toMatchObject({ paid: 0, reserved: 0 });
   });
+
+  it("MUTATION: a refund already recorded as refused is not asked for again while the request that replaces it waits", async () => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    await recordSupersededGroupRefund(INTENT, refund("re_1", "failed"), KEY);
+    // The redelivery reserves the next key, and its Stripe call has not answered yet.
+    await reserveSupersededGroupRefund(INTENT, `${KEY}_r1`, [refund("re_1", "failed")]);
+    expect(g.family()).toMatchObject({ paid: 0, reserved: 10_000 });
+    expect(await recordRefusedSupersededGroupRefund(refund("re_1", "failed"))).toBe(false);
+    // Another refund, which that open request may yet turn out to be, still waits for it.
+    await expect(recordRefusedSupersededGroupRefund(refund("re_2", "failed"))).rejects.toThrow(/before the app recorded it/);
+  });
 });
 
 describe("M6b: staff refund the payment by hand in Stripe", () => {

@@ -78,6 +78,14 @@ export async function unansweredSupersededGroupRefund(db: Pick<Db, "memberMoneyR
   return last ? { stripeKey: stripeKeyOfReservation(last.attemptKey), open: !last.release } : null;
 }
 
+/** How the release of a refund Stripe refused outright names itself, on the refund as its source. */
+const REFUSED_RELEASE_VERSION_PREFIX = "refused:";
+
+/** Whether the journal already recorded this refund as refused outright: it released the reservation, so there is no R12 to take back. */
+export async function supersededGroupRefundRecordedRefused(db: Pick<Db, "memberMoneySourceLink">, stripeRefundId: string): Promise<boolean> {
+  return (await db.memberMoneySourceLink.findFirst({ where: { sourceKind: "REFUND", sourceId: stripeRefundId, sourceVersion: { startsWith: REFUSED_RELEASE_VERSION_PREFIX } }, select: { id: true } })) !== null;
+}
+
 interface SupersededGroupRefundFact {
   stripeRefundId: string;
   paymentIntentId: string;
@@ -109,7 +117,7 @@ export async function postSupersededGroupRefund(tx: Db, context: BookingJournalC
   const reservation = await answeringReservation(tx, input.bookingId, row, input.attemptKey);
   if (!reservation) return;
   await releaseMemberMoneyRefundReservation(tx, at, { bookingId: input.bookingId, reservationId: reservation.id, reason: "REFUSED",
-    source: { kind: "REFUND", id: row.stripeRefundId, version: `refused:${reservation.attemptKey}` } });
+    source: { kind: "REFUND", id: row.stripeRefundId, version: `${REFUSED_RELEASE_VERSION_PREFIX}${reservation.attemptKey}` } });
 }
 
 /** The booking a superseded payment's own R06 holds its money on; null when the journal never recorded one. */

@@ -23,6 +23,7 @@ import {
   resolveBookingMoneyPostingContext,
   reverseSupersededGroupRefund,
   supersededGroupCaptureOwedBack,
+  supersededGroupRefundRecordedRefused,
   unansweredSupersededGroupRefund,
   type BookingJournalContext,
   type CardRefundSliceReservation,
@@ -188,6 +189,7 @@ export async function recordHandMadeSupersededGroupRefunds(paymentIntentId: stri
 /**
  * Stripe failed a superseded payment's refund after making it (`refund.failed`): the journal owes it back again. One
  * whose making is not recorded yet throws while its reservation waits for that, so Stripe tells the app again after.
+ * One the journal already recorded as refused outright has nothing to take back, whatever a later request still waits for.
  */
 export async function recordRefusedSupersededGroupRefund(refund: Stripe.Refund): Promise<boolean> {
   const journal = await resolveBookingMoneyPostingContext();
@@ -197,6 +199,6 @@ export async function recordRefusedSupersededGroupRefund(refund: Stripe.Refund):
   const reversed = await prisma.$transaction((tx) => reverseSupersededGroupRefund(tx, journal, { stripeRefundId: refund.id, paymentIntentId, failedAt: journal.effectiveAt }), PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
   if (reversed || refund.metadata?.reason !== SUPERSEDED_REFUND_REASON) return reversed;
   const asked = await unansweredSupersededGroupRefund(prisma, { paymentIntentId, senderKeyPrefix: supersededGroupRefundKey(paymentIntentId) });
-  if (asked?.open) throw new Error(`Stripe failed refund ${refund.id} before the app recorded it; asking for this event again`);
+  if (asked?.open && !(await supersededGroupRefundRecordedRefused(prisma, refund.id))) throw new Error(`Stripe failed refund ${refund.id} before the app recorded it; asking for this event again`);
   return false;
 }

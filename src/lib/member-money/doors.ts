@@ -57,6 +57,7 @@ export {
   postSupersededGroupCapture,
   postSupersededGroupRefund,
   reverseSupersededGroupRefund,
+  supersededGroupRefundRecordedRefused,
   supersededGroupCaptureOwedBack,
   unansweredSupersededGroupRefund,
 } from "./internal/superseded-group-capture";

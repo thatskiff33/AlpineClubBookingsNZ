@@ -2422,7 +2422,7 @@ describe("Stripe webhook Xero alerting", () => {
       supersededGroupJournal.reserve.mockResolvedValue("send");
     });
 
-    it("MUTATION: reserves it, asks Stripe for exactly what it always did, records the answer, then marks the settlement", async () => {
+    it("MUTATION: reserves it, asks Stripe for exactly what it always did, marks the settlement, then records the answer", async () => {
       const held = [{ id: "re_0", status: "failed", amount: 50000, metadata: { reason: "another_writer" } }];
       mockListRefundsForPaymentIntent.mockResolvedValueOnce(held);
       mockProcessRefund.mockResolvedValueOnce({ id: "re_9", status: "succeeded", amount: 50000 });
@@ -2431,7 +2431,7 @@ describe("Stripe webhook Xero alerting", () => {
       expect(mockProcessRefund.mock.calls).toEqual([[{ paymentIntentId: "pi_group_mismatch", amountCents: 50000, reason: "requested_by_customer",
         metadata: { groupBookingId: "group-1", reason: "group_settlement_superseded" }, idempotencyKey: KEY }]]);
       expect(supersededGroupJournal.record).toHaveBeenCalledExactlyOnceWith(intent, expect.objectContaining({ id: "re_9" }), KEY);
-      const order = [supersededGroupJournal.reserve, mockProcessRefund, supersededGroupJournal.record, mockMarkGroupSettlementIntentRefunded].map((step) => step.mock.invocationCallOrder[0]);
+      const order = [supersededGroupJournal.reserve, mockProcessRefund, mockMarkGroupSettlementIntentRefunded, supersededGroupJournal.record].map((step) => step.mock.invocationCallOrder[0]);
       expect(order).toEqual([...order].sort((a, b) => a - b));
       expect(supersededGroupJournal.catchUp).not.toHaveBeenCalled();
     });
@@ -2441,7 +2441,7 @@ describe("Stripe webhook Xero alerting", () => {
       expect((await deliver()).status).toBe(200);
       expect(mockProcessRefund).not.toHaveBeenCalled();
       expect(mockMarkGroupSettlementIntentRefunded).not.toHaveBeenCalled();
-      expect(told()).toEqual([expect.stringMatching(/the app did not refund it: the club's money records already show a refund of it\. Look up PaymentIntent pi_group_mismatch in Stripe\. If all of it has been refunded, nothing more is owed\. If not, refund the rest there\./)]);
+      expect(told()).toEqual([expect.stringMatching(/the app did not refund it: the club's money records have no room for this refund, which usually means a refund of it is already recorded\. Look up PaymentIntent pi_group_mismatch in Stripe\. If all of it has been refunded, nothing more is owed\. If not, refund the rest there\./)]);
     });
 
     it("asks Stripe for nothing, and tells nobody, when the group was paid by it as it was being reserved", async () => {
@@ -2452,19 +2452,21 @@ describe("Stripe webhook Xero alerting", () => {
       expect(told()).toEqual([]);
     });
 
-    it("is delivered again, and never says the refund failed, when the refund was made but not recorded", async () => {
+    it("MUTATION: marks the settlement and tells the officers of a refund it made but could not record, never that it failed, and is delivered again", async () => {
       supersededGroupJournal.record.mockRejectedValueOnce(new Error("database restarting"));
       expect((await deliver()).status).toBe(500);
       expect(mockProcessRefund).toHaveBeenCalledTimes(1);
-      expect(mockMarkGroupSettlementIntentRefunded).not.toHaveBeenCalled();
-      expect(told()).toEqual([]);
+      // The money has gone back whatever the journal says, so nothing the officers rely on waits for it.
+      expect(mockMarkGroupSettlementIntentRefunded).toHaveBeenCalledTimes(1);
+      expect(told()).toEqual([expect.stringMatching(/The app refunded the charge\./)]);
     });
 
-    it("tries no refund, and tells nobody one failed, when it cannot be reserved for another reason: Stripe delivers again", async () => {
+    it("MUTATION: tries no refund when it cannot be reserved for a reason other than the caps, and tells the officers it has not refunded yet: Stripe delivers again", async () => {
       supersededGroupJournal.reserve.mockRejectedValueOnce(new Error("database restarting"));
       expect((await deliver()).status).toBe(500);
       expect(mockProcessRefund).not.toHaveBeenCalled();
-      expect(told()).toEqual([]);
+      // Before M6b this refund was simply sent: a journal fault that keeps stopping it must not stay silent.
+      expect(told()).toEqual([expect.stringMatching(/could not record its refund in the club's money records, so it has not refunded it yet\. The app tries again each time Stripe sends the payment again\. If this message repeats, .* refund PaymentIntent pi_group_mismatch manually in Stripe\./)]);
     });
 
     it("MUTATION: takes a refund an earlier delivery made and could not record as the answer: Stripe is not asked again, however late", async () => {
