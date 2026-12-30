@@ -1643,9 +1643,9 @@ Nothing the app or staff did with that payment is lost to a crash:
 Two limits. No cron reads these refunds back from Stripe, so one that fails is known
 only by its webhook. A fault that keeps the reservation from being written, other than
 a broken cap, sends nothing: the officers are emailed that the payment is not
-refunded yet, and Stripe redelivers. Nothing durable records it, as for a refund
-Stripe itself fails on this path. If every redelivery fails, only that email and
-the error log say the organiser is still owed the money.
+refunded yet, and Stripe redelivers. Nothing durable records it: the reservation's
+transaction rolled back, so the journal holds none of it. If every redelivery
+fails, only that email and the error log say the organiser is still owed the money.
 
 **A hand-back whose shares do not add up** to its task posts no R14 when it is
 completed, because nobody can say whose money went back. The bank payment itself is

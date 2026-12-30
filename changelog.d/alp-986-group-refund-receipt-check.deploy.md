@@ -19,8 +19,9 @@ from you.
 
 ## How to check it worked
 
-If it says "Member-money journal is inactive; no receipt catch-up can run." and ends
-with exit code 1, there is nothing to do. The club's stored currency cannot be charged
+If the first command says "Member-money journal is inactive; no receipt catch-up can
+run." and ends with exit code 1, there is nothing to do, and the second says the
+journal is inactive too. The club's stored currency cannot be charged
 by card, so it has no member-money journal.
 
 Otherwise read `groupFindings` in the first command's output. These are history and
@@ -49,13 +50,23 @@ paid by card:
 - `CARD_REFUND_WITHOUT_EVENT` is a refund made before this release, which the
   journal did not record then. It needs nothing from you: the journal records it the
   next time a refund is recorded on that booking.
-- `STRANDED_RESERVATION` on such a booking, listed after the deploy has finished,
-  is a refund that went out while the old and new versions were both running: the
-  new version set the money aside in the journal and the old one sent the refund
-  without recording it there. No money is wrong, but the journal still holds that
-  joiner's share aside, and a later refund to the same joiner can be stopped on
-  Stuck States until it is released. Give it to a developer, who releases it with
-  `--release`. The debt and the refund then stay listed (`UNAPPLIED_CARD_REFUND`)
-  until the later release that rebuilds group history.
+- `STRANDED_RESERVATION` on such a booking, or on a group organiser's own booking,
+  is money the journal has set aside for a refund it has no record of. Give each
+  one to a developer. It is one of two things, and the booking's card refund
+  record says which:
+  - the record is still open, or stopped on Stuck States for the treasurer: the
+    refund has not been made yet. So has a group organiser's own payment that
+    Stripe shows as not refunded. Nothing is needed from this note;
+  - the record is closed as made, or Stripe shows a group organiser's own payment
+    as refunded: the refund went out while the old and new versions were both
+    running. The new version set the money aside and the old one sent the refund
+    without recording it in the journal. No money is wrong. The developer releases it with
+    `--release`. A joiner's refund and its debt then stay listed
+    (`UNAPPLIED_CARD_REFUND`) until the later release that rebuilds group history.
+    For a group card payment that arrived too late to pay for anything, the
+    organiser's booking keeps showing the payment as owed back in the journal,
+    though Stripe has refunded it.
 
-Anything this command listed before the deploy is unchanged by it.
+The second command ends with exit code 2 when it lists a `STRANDED_RESERVATION`.
+That does not mean the check failed. Anything it listed before the deploy is
+unchanged by it.

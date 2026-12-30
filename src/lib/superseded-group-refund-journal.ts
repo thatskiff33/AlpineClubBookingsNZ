@@ -11,7 +11,7 @@ import type Stripe from "stripe";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { organiserBookingPaidByIntent } from "@/lib/group-settlement-children";
-import { isLiveSupersededGroupRefund, SUPERSEDED_REFUND_REASON } from "@/lib/group-settlement-refund-alert";
+import { isAppSupersededGroupRefund, isLiveSupersededGroupRefund } from "@/lib/group-settlement-refund-alert";
 import logger from "@/lib/logger";
 import {
   isBookingJournalInactive,
@@ -160,7 +160,7 @@ export async function catchUpSupersededGroupRefund(paymentIntent: Stripe.Payment
   if (isBookingJournalInactive(await resolveBookingMoneyPostingContext())) return;
   const asked = await unansweredSupersededGroupRefund(prisma, { paymentIntentId: paymentIntent.id, senderKeyPrefix: supersededGroupRefundKey(paymentIntent.id) });
   if (!asked) return;
-  const ours = (await listRefundsForPaymentIntent(paymentIntent.id)).filter(({ metadata }) => metadata?.reason === SUPERSEDED_REFUND_REASON);
+  const ours = (await listRefundsForPaymentIntent(paymentIntent.id)).filter(isAppSupersededGroupRefund);
   const answer = ours.find(isLiveSupersededGroupRefund)
     ?? (asked.open ? ours.reduce<Stripe.Refund | undefined>((newest, each) => (newest && newest.created >= each.created ? newest : each), undefined) : undefined);
   if (answer) await recordSupersededGroupRefund(paymentIntent, answer, asked.stripeKey);
@@ -204,7 +204,7 @@ export async function recordRefusedSupersededGroupRefund(refund: Stripe.Refund):
   const paymentIntentId = stripeReferenceId(refund.payment_intent);
   if (!paymentIntentId) return false;
   const reversed = await prisma.$transaction((tx) => reverseSupersededGroupRefund(tx, journal, { stripeRefundId: refund.id, paymentIntentId, failedAt: journal.effectiveAt }), PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
-  if (reversed || refund.metadata?.reason !== SUPERSEDED_REFUND_REASON) return reversed;
+  if (reversed || !isAppSupersededGroupRefund(refund)) return reversed;
   const asked = await unansweredSupersededGroupRefund(prisma, { paymentIntentId, senderKeyPrefix: supersededGroupRefundKey(paymentIntentId) });
   if (asked?.open && !(await supersededGroupRefundRecordedRefused(prisma, refund.id))) throw new Error(`Stripe failed refund ${refund.id} before the app recorded it; asking for this event again`);
   return false;

@@ -18,8 +18,9 @@ export function bookingCancelRefundStripeKeyPrefix(bookingId: string): string {
  * rebuilt from the row; every other under the prefix it stored (#1152), or, before that column, its operation's.
  *
  * Not an organiser child's row (#3653): its executor sends the one refund under the row's own key, which is also
- * what its journal reservation is named by (M6b, `reserveGroupCardRefundAttempt`). Such a row has no plan and so no
- * slices, and no reader of this rule reaches one.
+ * what its journal reservation is named by (M6b, `reserveGroupCardRefundAttempt`). The readers of this rule that
+ * reach such a row find nothing to act on: its plan is one slice that names no real charge and is never marked
+ * made (`organiserChildRefundAllocationPlan`), and its reservation stands on no `PaymentTransaction`.
  */
 export function cardRefundOperationStripeKeyPrefix(operation: {
   id: string; type: string; idempotencyKey: string; bookingId: string; stripeKeyPrefix: string | null;
