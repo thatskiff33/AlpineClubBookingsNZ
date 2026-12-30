@@ -246,7 +246,8 @@ while the member was looking at the pay step. Any booking held in
 `AWAITING_REVIEW -> PAYMENT_PENDING` release instead — a transition only the
 officer review route (`/api/admin/bookings/[id]/review`) writes, since every
 edit door refuses `AWAITING_REVIEW` (#3500, `INV-MOD-013`); that release path claims
-capacity before it settles, honouring a persisted capacity override (#1771),
+capacity before it settles (`checkBedsForPayment`: a booking whose beds are
+already its own may pay on a full lodge, #1771, ALP-1288),
 and refuses with a 409 (election intact, nothing charged) when the beds are
 gone. `confirm-draft` only ever settles a $0 booking, where credit has nothing
 to pay, so it clears the election without consuming any. Under its locks it asks
@@ -325,8 +326,8 @@ Admin capacity hold interaction (#1764): Hold is admin-only
 PAYMENT_PENDING booking that does not already hold capacity, taken under the
 per-lodge advisory lock with a capacity re-check (409 CAPACITY_EXCEEDED unless
 an explicit overbook is confirmed, mirroring force-confirm). Unhold (`DELETE`
-on the same route) releases the beds and is refused (409) once the booking
-holds capacity naturally — releasing a paid/confirmed booking's capacity stays
+on the same route) takes the same lock, releases the beds and is refused (409)
+once the booking holds capacity naturally — releasing a paid/confirmed booking's capacity stays
 impossible. A natural transition (payment success -> PAID etc.) needs no hold
 handshake: the filter's clauses are OR'd, so capacity is counted exactly once
 and the hold record simply becomes inert; if a settlement failure later
@@ -1442,9 +1443,10 @@ values).
 only when the override fires, never cleared on cancel). The payment-time and
 settlement capacity re-checks — `markBookingPaymentSucceeded`, payment links,
 `cron-confirm-pending`, `charge-saved-method`, `switch-to-internet-banking`, the
-Internet Banking invoice-paid reconcile, and group settlement — now consult
-`bookingHasCapacityOverride` and, when set, settle/advance the booking to its
-correct terminal state (PAID / CONFIRMED / payment proceeds) instead of
+Internet Banking invoice-paid reconcile, and group settlement — ask
+`checkBedsForPayment` and, when the stamp is set or the booking holds its beds
+([ALP-1288](CAPACITY_MODEL.md#may-this-booking-pay-the-one-bed-check-at-payment-alp-1288)),
+settle/advance the booking to its correct terminal state (PAID / CONFIRMED / payment proceeds) instead of
 cancelling+refunding, 409ing, or bumping it. Previously a *priced* overridden
 booking self-destructed when payment landed over capacity; $0/credit-covered
 overridden creates settled at create time and were never affected. The
