@@ -8,6 +8,7 @@
   the refunded part back out: for $200 paid and $150 refunded, Xero shows the $50
   kept. If that note is missing, the app now queues it. Where a booking is
   cancelled in the moments its invoice is being raised, nobody is emailed and the
-  treasurer gets a task on **Xero Operations** for anything still due. Separately,
+  treasurer gets a task on **Xero Operations** for anything still due, and one for
+  any card money the invoice was too small to hold. Separately,
   the app now records an invoice's id as soon as Xero makes it, so a Retry after a
   database delay links that invoice instead of making a second one.

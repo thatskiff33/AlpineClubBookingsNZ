@@ -5726,6 +5726,7 @@ A booking cancelled before it had a Xero invoice (ALP-1294):
 - **Limits:**
   - An invoice an officer named keeps the net card figure (ALP-1375).
   - A card refunded in full before the cancel gets no invoice, though the
-    cancel may keep applied credit; its failed note is an officer's.
+    cancel may keep applied credit (ALP-1380); its failed note is an officer's.
+  - A refund for a price cut made before the invoice is still noted (ALP-1379).
 - Pinned by `cancelled-booking-invoice.realdb.test.ts` and
   `primary-invoice-edit-race.realdb.test.ts`.
