@@ -131,6 +131,8 @@ const sumCents = (cents: readonly number[]) => cents.reduce((sum, value) => sum 
  * An item an officer dismissed may have been dismissed because that refund had paid it. So where the two come to more than
  * the receipts hold, the part above them is taken for one money told twice and counted once (`toldTwiceCents`), and the
  * officers are told that nothing proves it.
+ * A stated limit: a stored receipt that includes a price cut whose note reads as a refund (before #3536) seems to hold more
+ * cash than came, so there the overlap reads too small, and that much of a later transfer is neither raised nor told.
  * Beside one of those, what a refund request took from a lowered task still
  * counts (ALP-1218), with the dismissed hand-backs, so that an approved request
  * is not counted beside its own cents. A part no request took is owed again.
