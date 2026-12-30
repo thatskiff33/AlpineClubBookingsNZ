@@ -602,7 +602,7 @@ describe("processWaitlistForDates", () => {
       null,
       // ALP-1269: no night has passed, nobody came off, and it can be paid at once.
       null,
-      { today: "2026-07-01", reviewBeforePayment: false, removedGuestCount: 0 }
+      { today: "2026-07-01", reviewBeforePayment: false, membersAskedAgain: false, removedGuestCount: 0 }
     );
     // ...and "for the right reason" is asserted, not asserted-about. The notice is
     // wrapped in a try/catch that degrades to null rather than losing an offer, so
@@ -946,7 +946,7 @@ describe("processWaitlistForDates", () => {
       null,
       // ALP-1269: no night has passed, nobody came off, and it can be paid at once.
       null,
-      { today: "2026-07-01", reviewBeforePayment: false, removedGuestCount: 0 }
+      { today: "2026-07-01", reviewBeforePayment: false, membersAskedAgain: false, removedGuestCount: 0 }
     );
   });
 
@@ -1158,7 +1158,7 @@ describe("processWaitlistForDates", () => {
       null,
       // ALP-1269: no night has passed, nobody came off, and it can be paid at once.
       null,
-      { today: "2026-07-01", reviewBeforePayment: false, removedGuestCount: 0 }
+      { today: "2026-07-01", reviewBeforePayment: false, membersAskedAgain: false, removedGuestCount: 0 }
     );
   });
 

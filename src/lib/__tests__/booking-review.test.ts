@@ -12,6 +12,7 @@ import {
   openReviewDoesNotBlockNewPaymentFilter,
   requiresAdultSupervisionReview,
   waitlistConfirmReviewPark,
+  waitlistOfferAsksMembersAgain,
   waitlistOfferWaitsForReview,
 } from "@/lib/booking-review";
 import { resolveAdminReviewFields } from "@/lib/booking-create-guests";
@@ -246,8 +247,26 @@ describe("confirming a waitlisted party with no adult (ALP-1269)", () => {
     expect(waitlistConfirmReviewPark({ ...waiting, guests: [child, adult] })).toBeNull();
   });
 
+  const asksFirst = { approvalRequired: true, pendingHoldExpiryDays: 7, membersCanAnswer: true };
+
+  // INV-GUEST-021: the other lodge asks an agreed member again, so nobody there has agreed yet.
+  it.each([
+    ["agreed", "CONFIRMED", asksFirst, { own: false, other: true, again: true }],
+    ["agreed, where the club only notifies", "CONFIRMED", { ...asksFirst, approvalRequired: false }, { own: false, other: false, again: false }],
+    ["not answered", "PENDING", asksFirst, { own: true, other: true, again: true }],
+    ["not answered, with member guests now off", "PENDING", { ...asksFirst, membersCanAnswer: false }, { own: true, other: true, again: false }],
+    ["declined", "DECLINED", asksFirst, { own: true, other: true, again: false }],
+  ] as const)("says what an offer means when the invited adult has %s", (_, consentStatus, policy, expected) => {
+    const party = (waitlistOfferedLodgeId: string | null) =>
+      ({ ...waiting, waitlistOfferedLodgeId, guests: [child, { ageTier: "ADULT" as const, consentStatus }] });
+    expect(waitlistOfferWaitsForReview(party(null), 5000, policy)).toBe(expected.own);
+    expect(waitlistOfferWaitsForReview(party("other"), 5000, policy)).toBe(expected.other);
+    expect(waitlistOfferAsksMembersAgain(party("other"), policy)).toBe(expected.again);
+    expect(waitlistOfferAsksMembersAgain(party(null), policy)).toBe(false);
+  });
+
   it("says an offer waits for review, and that an approval does not go with it to another lodge", () => {
-    const waits = (over: object, priceCents = 5000) => waitlistOfferWaitsForReview({ ...waiting, waitlistOfferedLodgeId: null, ...over }, priceCents);
+    const waits = (over: object, priceCents = 5000) => waitlistOfferWaitsForReview({ ...waiting, waitlistOfferedLodgeId: null, ...over }, priceCents, asksFirst);
     const approved = { adminReviewStatus: AdminReviewStatus.APPROVED };
     expect(waits({})).toBe(true);
     expect(waits(approved)).toBe(false);

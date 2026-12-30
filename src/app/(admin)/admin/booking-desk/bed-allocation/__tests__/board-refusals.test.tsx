@@ -122,7 +122,7 @@ function payload(overrides: Record<string, unknown> = {}): DashboardPayload {
         checkOut: "2026-07-03",
         memberName: "Ken King",
         requestedRoom: null,
-        parentBookingId: null,
+        splitHalf: null,
         wholeLodgeHold: false,
         overlapsExclusiveHold: false,
         guests: [{ id: "guest-1", stayStart: "2026-07-01", stayEnd: "2026-07-03" }],

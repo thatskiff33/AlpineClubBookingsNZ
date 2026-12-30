@@ -80,6 +80,19 @@ describe("WaitlistOfferCard nights left (ALP-1269)", () => {
     expect(screen.queryByText(/prompted to complete payment/)).toBeNull();
   });
 
+  it.each([true, false])("warns about hosting when members are asked again (review: %s)", async (reviewBeforePayment) => {
+    answers({ status: 409, body: { ...NIGHTS_CHANGED, membersAskedAgain: false } });
+    card({ membersAskedAgain: true, reviewBeforePayment, offeredLodgeName: "River Lodge", offeredPriceCents: 15000 });
+    expect(screen.getByText(/will be asked again/)).toBeVisible();
+    expect(screen.getByText(
+      "The new booking may need an officer's approval. It may be refused if the lodge requires an adult member to stay.",
+    )).toBeVisible();
+    expect(screen.queryByText(/must approve|prompted to complete payment/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Confirm at River Lodge/ }));
+    await screen.findByText("This offer has changed");
+    expect(screen.queryByText(/will be asked again/)).toBeNull();
+  });
+
   it("shows the new dates and price when a night passed, and sends the new check-in next", async () => {
     const sent = answers(
       { status: 409, body: NIGHTS_CHANGED },

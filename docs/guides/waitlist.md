@@ -69,7 +69,12 @@ which by definition that booking is not. See
 
    "May" is deliberate: when a bed frees at the other lodge, the member is
    offered it only if they are allowed to book there and that lodge has rates
-   for their nights.
+   for their nights. If your club needs a paid-up adult on the booking, the party
+   must have one for that lodge too. A member they invited does not count until
+   they have agreed to the other lodge, so such a party waits for its own lodge.
+   So does a party with a member who agreed to come, if you have since switched
+   member guests off, because that member could not be asked again. If you switch
+   them off after the offer, accepting it returns the party to the waitlist.
 
 4. **When an offer lapses.** The entry goes back to its original place and
    number, and in the same run the place is offered to the next party behind it
@@ -208,6 +213,16 @@ not matter whether 1 September was full.
   that stay is also held for a non-member, it is booked only once the hold has
   ended and you have approved it. At another lodge, you must approve it before it
   is confirmed.
+- **An invited member counts as an adult only once they have agreed to come.** An
+  offer at another lodge makes a new booking, so a member who agreed to the first
+  lodge is asked again for the new one. One who has not answered yet keeps the
+  same deadline, and one who said no is not asked. For example, Anna agrees to
+  join Sam and a child at one lodge, and Sam accepts a place at another. Anna gets
+  an email about the new lodge, and the booking waits for your review. It still
+  waits after Anna agrees. Before Sam accepts, the offer says that Anna will be
+  asked again, that the booking may need an officer's approval, and that it may be
+  refused if the lodge requires an adult member to stay. If your
+  club only tells members they were added, Anna still counts and is told.
 - **If a review was already waiting for your decision**, a booking at the member's
   own lodge waits for it in the same way, even when an adult has agreed to come
   since. If there is a price to pay, it keeps its beds.
