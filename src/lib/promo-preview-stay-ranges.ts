@@ -9,6 +9,7 @@ import {
   type StayRangeDeltaEntry,
 } from "@/lib/booking-modification-stay-ranges";
 import { editedGuestPricingLocks } from "@/lib/booking-modify-plan";
+import { promoArrivalDate } from "@/lib/booking-promotions";
 import type { BookingGuestNightPriceSource } from "@prisma/client";
 
 /**
@@ -91,7 +92,7 @@ export type PromoPreviewStoredGuest = Omit<LiveGuestStayRow, "nights"> & {
 
 /** The booking an edit preview is for, with its rows the request names. */
 export type PromoPreviewEdit = {
-  booking: { checkIn: Date; checkOut: Date };
+  booking: { checkIn: Date; checkOut: Date; waitlistRequestedCheckIn: Date | null };
   storedGuests: ReadonlyArray<PromoPreviewStoredGuest>;
 };
 
@@ -105,6 +106,8 @@ type PromoPreviewGuestLocks = Partial<Pick<ReturnType<typeof editedGuestPricingL
 export type PromoPreviewStays<Guest> = {
   checkIn: Date;
   checkOut: Date;
+  /** The arrival a code limited to arrival dates is judged on, as the quote and the save judge it (`INV-CAP-044`). */
+  arrivalDate: Date;
   guests: Array<Guest & NormalizedBookingGuestStayRange & Omit<PromoPreviewGuestLocks, "link">>;
 };
 
@@ -137,6 +140,7 @@ export function resolvePromoPreviewStays<Guest extends PromoPreviewStayGuest>(
     return {
       checkIn: args.checkIn,
       checkOut: args.checkOut,
+      arrivalDate: args.checkIn,
       guests: normalizeGuestStayRanges([...args.guests], {
         checkIn: args.checkIn,
         checkOut: args.checkOut,
@@ -204,6 +208,7 @@ export function resolvePromoPreviewStays<Guest extends PromoPreviewStayGuest>(
   return {
     checkIn: resolved.checkIn,
     checkOut: resolved.checkOut,
+    arrivalDate: promoArrivalDate(args.edit.booking, resolved.checkIn),
     guests: args.guests.map((guest, index) => {
       const range = rangeByPartyIndex.get(index);
       if (range === undefined) {

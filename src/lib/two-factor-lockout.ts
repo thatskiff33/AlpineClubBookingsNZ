@@ -16,7 +16,8 @@ const TWO_FACTOR_LOCKOUT_MS = 15 * 60 * 1000;
 
 /**
  * The member condition every claim of a guessable code carries (#5610): no
- * lock in force at `at`, the instant the code was checked. In the claim's own
+ * lock in force at `at` and a count below the ceiling. Once five failed tries
+ * are counted, a code is refused even before the lock is saved. In the claim's own
  * update, so a lock another request wrote after the route's earlier lockout
  * check is still seen, and a correct authenticator, emailed or recovery code
  * is refused while it lasts. A passkey assertion is a signature, not a code
@@ -24,6 +25,7 @@ const TWO_FACTOR_LOCKOUT_MS = 15 * 60 * 1000;
  */
 export function memberNotLockedOutAt(at: Date) {
   return {
+    twoFactorFailedAttempts: { lt: TWO_FACTOR_MAX_FAILED_ATTEMPTS },
     OR: [{ twoFactorLockedUntil: null }, { twoFactorLockedUntil: { lte: at } }],
   } satisfies Prisma.MemberWhereInput;
 }

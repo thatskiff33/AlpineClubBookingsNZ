@@ -3,7 +3,7 @@ import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { adminHref } from "@/lib/admin-hubs";
 import { refusalMessageOr } from "@/lib/api-error-message";
-import { bookingReviewNotice, STAYS_UNTIL_CLOSED } from "@/components/admin/booking-requests/approval-result-notice";
+import { bookingReviewNotice, releasedStaySentence, STAYS_UNTIL_CLOSED } from "@/components/admin/booking-requests/approval-result-notice";
 import * as refusals from "@/components/admin/booking-requests/booking-request-refusals";
 
 import Link from "next/link";
@@ -340,7 +340,7 @@ export function BookingApprovalsPanel({
         approvalEmail: data?.approvalEmail,
       });
       if (notice.tone === "warning") {
-        toast.warning(notice.message, {
+        toast.warning(notice.message + releasedStaySentence(data, format), {
           ...STAYS_UNTIL_CLOSED,
           description: (
             <Link className="underline" href={buildHrefWithReturnTo(`/bookings/${encodeURIComponent(bookingId)}`, currentPath)}>
@@ -349,7 +349,7 @@ export function BookingApprovalsPanel({
           ),
         });
       } else {
-        toast.success(notice.message);
+        toast.success(notice.message + releasedStaySentence(data, format));
       }
       notifyAdminQueueChanged();
       await fetchBookings();

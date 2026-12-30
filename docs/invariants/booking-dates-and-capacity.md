@@ -1239,6 +1239,11 @@ capacity or double-booking violation.
   confirmation. The creation-time price snapshot is not a price lock — an
   identical booking made directly on the offer day pays the same. If repricing
   fails, the offer proceeds at the stored snapshot rather than being blocked.
+- Two exceptions once a night of the stay has passed (`INV-CAP-044`). A
+  shortened stay has no stored-price fallback, because that price covers nights
+  that have gone: if it cannot be priced it is not offered. And the lodge's
+  setting can let it through under a minimum stay that would refuse the same
+  nights booked directly.
 
 ### INV-CAP-013
 
@@ -1783,6 +1788,42 @@ capacity or double-booking violation.
 - Guards: `waitlist-offer-window.test.ts`,
   `waitlist-offer-window-restart.test.ts`, `waitlist-offer-notices.test.ts`,
   `waitlist.test.ts`, `waitlist-owed-notices.realdb.test.ts`.
+
+### INV-CAP-044
+
+- **Once a waiting member's first night has passed, the waitlist offers only the
+  nights left** (ALP-1269, #4480). A
+  night has passed when the club's day is after it (`INV-DATE-002`). Place
+  kept: `createdAt` never moves (`INV-CAP-041`).
+- Every offer, accept, hand confirm and approval shortens through
+  `waitlist-nights-left.ts`. Guests with none left leave.
+- **A past night is never charged.** Offers, accepts and hand confirms reprice
+  the nights left (`INV-CAP-012`); one without a price is not offered or
+  booked. A finished stay is offered to nobody; an officer may confirm it by
+  hand, at whole price (#1723).
+- **Never booked unseen.** If another night passes before the accept, or the
+  member names another check-in, or none if shortened, nothing is booked:
+  the offer and deadline stay; the answer is `OFFER_NIGHTS_CHANGED` with the
+  nights and price. Paying later keeps the accepted price.
+- **Review before payment:** a party without an adult, paying or offered another
+  lodge, waits in `AWAITING_REVIEW`. **Approval never reprices.** It takes passed
+  nights off, valued as an edit does (`INV-MOD-028`): sold prices and accepted codes stay,
+  never above the accepted total or below $0. Codes keep whom they reached, and
+  take off the nights left what they did then or do now, whichever is more,
+  compared together.
+  Excess credit returns; $0 is booked, or refused without a bed. If the price
+  would fall, an invoice, bank transfer or payment refuses it. A stay
+  finished while waiting is refused; one finished at hand confirm is approved
+  whole.
+- `waitlistRequestedCheckIn` keeps the arrival for promo eligibility.
+- **The minimum stay is each club's or lodge's setting** (`INV-CONFIG-001`):
+  `WaitlistMinimumStayPolicy`, lodge over club over the default, which counts
+  the nights asked for. Accept reads only the offer's stamp. Force-confirm never
+  checks it.
+- Guards: `waitlist-nights-left.test.ts`,
+  `waitlist-nights-left.realdb.test.ts`,
+  `waitlist-accepted-price.test.ts`, `waitlist-review-approval.test.ts`,
+  `waitlist-minimum-stay-policy-route.test.ts`.
 
 ### INV-LIFE-062
 

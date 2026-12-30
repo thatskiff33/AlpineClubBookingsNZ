@@ -45,6 +45,7 @@ const h = vi.hoisted(() => {
       create: vi.fn(),
       updateMany: vi.fn(),
     },
+    waitlistMinimumStayPolicy: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
     ageTierSetting: { findMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
     member: { count: vi.fn() },
     bookingGuest: { count: vi.fn() },
@@ -121,6 +122,10 @@ import {
   GET as getPeriod,
   PUT as putPeriod,
 } from "@/app/api/admin/booking-policies/periods/[id]/route";
+import {
+  GET as getWaitlistStay,
+  PUT as putWaitlistStay,
+} from "@/app/api/admin/booking-policies/waitlist-minimum-stay/route";
 import {
   GET as getRequestSettings,
   PUT as putRequestSettings,
@@ -800,6 +805,66 @@ describe("update_adult_member_hosting_policy", () => {
     expect(connection).toMatchObject({ mode: "ENFORCED", version: 3, effective: { mode: "ENFORCED" } });
     expect(connection).not.toHaveProperty("updatedAt");
     expect(browser).toMatchObject({ mode: "ENFORCED", hostScopeSameBookingOwner: true });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The waitlist and the minimum stay
+// ---------------------------------------------------------------------------
+
+const WAITLIST_STAY = {
+  id: "waitlist-stay-1",
+  scopeKey: "club-wide",
+  lodgeId: null,
+  basis: "NIGHTS_LEFT",
+  version: 2,
+  ...STAMPS,
+};
+const WAITLIST_STAY_ANSWER = {
+  scopeKey: "club-wide",
+  lodgeId: null,
+  basis: "NIGHTS_LEFT",
+  version: 2,
+  configured: true,
+  clubBasis: "NIGHTS_LEFT",
+  effective: { basis: "NIGHTS_LEFT", source: "CLUB_WIDE" },
+};
+
+describe("get_waitlist_minimum_stay_setting", () => {
+  it("answers the scope's setting and the one in force", async () => {
+    h.prisma.waitlistMinimumStayPolicy.findMany.mockResolvedValue([WAITLIST_STAY]);
+
+    const { connection, browser } = await expectActionContract({
+      actionId: "get_waitlist_minimum_stay_setting",
+      handler: getWaitlistStay,
+    });
+
+    expect(connection).toEqual(WAITLIST_STAY_ANSWER);
+    expect(browser).toEqual(WAITLIST_STAY_ANSWER);
+  });
+});
+
+describe("update_waitlist_minimum_stay_setting", () => {
+  it("compare-and-swaps the club's row and answers the saved setting", async () => {
+    h.prisma.waitlistMinimumStayPolicy.findUnique.mockResolvedValue({
+      ...WAITLIST_STAY,
+      basis: "NIGHTS_ASKED_FOR",
+      version: 1,
+    });
+    h.prisma.waitlistMinimumStayPolicy.updateMany.mockResolvedValue({ count: 1 });
+    h.prisma.waitlistMinimumStayPolicy.findMany.mockResolvedValue([WAITLIST_STAY]);
+
+    const { connection } = await expectActionContract({
+      actionId: "update_waitlist_minimum_stay_setting",
+      handler: putWaitlistStay,
+      args: { basis: "NIGHTS_LEFT", version: 1 },
+    });
+
+    expect(h.prisma.waitlistMinimumStayPolicy.updateMany).toHaveBeenCalledWith({
+      where: { scopeKey: "club-wide", version: 1 },
+      data: { basis: "NIGHTS_LEFT", version: 2 },
+    });
+    expect(connection).toEqual(WAITLIST_STAY_ANSWER);
   });
 });
 

@@ -165,6 +165,14 @@ Two behaviours were pinned down during implementation:
   carries a `DUPLICATE_STAY` code (surfaced by the confirm route like
   `OFFER_PRICE_CHANGED`); the offer is left intact so the member can cancel
   the duplicate and re-confirm.
+- **Only the nights left are offered and booked** (owner decisions 28 and
+  29 Dec 2026, #4480, `INV-CAP-044`). Once a night of the stay has passed, the
+  offered lodge's quote covers the nights left, and that lodge's setting and
+  rules decide the minimum stay. The entry drops its past nights and keeps the
+  stored prices of the rest; an entry with a night whose price is not known is
+  skipped. A confirm that finds another night has passed books nothing,
+  refreshes the stored quote and asks again (`OFFER_NIGHTS_CHANGED`), so the
+  create at the offered lodge never receives a past check-in.
 - **Event-level offer order is club-wide join order (owner decision
   2026-07-08, #1566).** `OWN_LODGE_FIRST` is applied per candidate — an
   entry's own-lodge opportunity is always considered before any

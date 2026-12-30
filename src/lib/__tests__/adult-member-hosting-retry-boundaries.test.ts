@@ -104,6 +104,9 @@ describe("adult-member hosting participant retry responses (#2597)", () => {
       // #3750: the finished-stay change-request approval, the PATCH route's
       // response half, moved out of the route file to keep it in budget.
       "src/lib/booking-change-request-admin-decision.ts",
+      // ALP-1269: the review route's claim, whose answer to a lost claim moved
+      // out of the route file to keep it in budget.
+      "src/lib/booking-review-claim-contended.ts",
     ]);
   }, CENSUS_TIMEOUT_MS);
 

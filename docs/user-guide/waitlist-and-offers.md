@@ -60,7 +60,20 @@ in [`STATE_MACHINES.md`](../STATE_MACHINES.md#waitlist-lifecycle).
    offer), it names the lodge and its **price** — which may differ from your
    original lodge — and asks you to **confirm explicitly**. Accepting books a
    fresh entry at the offered lodge.
-4. Once you accept, settle any payment due exactly as for a normal booking — see
+4. If your first night has already passed, the offer covers only the **nights
+   left**, and so does the price. For example, you asked for 1 to 4 September and
+   it is now 2 September: you are offered 2 nights, for the price of 2 nights. A
+   guest who was only staying a night that has passed is taken off the booking.
+5. If a night passes after the offer was made, pressing **Confirm Booking** books
+   nothing yet. The page shows the new dates and price and asks you to confirm
+   again. Your offer still ends at the same time.
+6. If no adult is staying, your booking waits for the club to approve it after you
+   accept. If a night passes while you wait, it comes off the booking and you do
+   not pay for it. The other nights stay at the price you accepted, and you never
+   pay more than that. If there is nothing to pay at your own lodge, the stay is
+   booked at once, but the club must still approve it before you arrive. At
+   another lodge, the club must approve it before it is confirmed.
+7. Once you accept, settle any payment due exactly as for a normal booking — see
    [Paying for your stay](paying-for-your-stay.md).
 
 ## What to expect
@@ -71,6 +84,7 @@ in [`STATE_MACHINES.md`](../STATE_MACHINES.md#waitlist-lifecycle).
 | Alternate lodges | Opt in to receive offers from other lodges (multi-lodge clubs) |
 | Getting an offer | You are emailed and the entry shows **Waitlist Offered** in My Bookings |
 | Offer expiry | Each offer expires; if you do not accept in time, the place is offered to the next person and you keep your place in the queue |
+| A night has passed | You keep your place, and an offer covers and charges only the nights left. Some clubs pass you over if those are too few for their minimum stay |
 | Cross-lodge offer | Names the lodge and its price (which can differ) and needs explicit confirmation |
 | After accepting | Pay as normal; a cross-lodge accept creates a fresh booking at that lodge |
 | Leaving the waitlist | Open the waitlisted booking (or the one holding an offer) and cancel it — nothing was paid, so there is no refund to work out |
@@ -84,6 +98,7 @@ the club's multi-lodge configuration.
 | --- | --- | --- |
 | Your offer will not accept | It has expired, or capacity changed again before you accepted | If it lapsed, you keep your place in line for the next opening; contact the club office if unsure |
 | The offered price is not what you expected | It is a cross-lodge offer at a lodge with different rates | The offer names the lodge and price; confirm only if you are happy with it |
+| "This offer has changed" when you confirm | A night of your stay passed since you opened the page | Nothing is booked yet. Check the new dates and price, then confirm again |
 | You are not getting offers for other lodges | You did not opt into alternate lodges when you joined, or you joined with a promo code or a working-bee discount | To be considered for other lodges, cancel this waitlist place, then join again without a code or working-bee discount and opt into alternate lodges. You lose your original joining time |
 | The offer says a bed is needed but payment is required | Accepting an offer still needs the booking paid | Accept, then pay from the booking's **Complete Payment** card |
 | You no longer want the nights | Plans changed while you were waiting | Open the booking and cancel it — see [Changing or cancelling a booking](changing-or-cancelling-a-booking.md) |

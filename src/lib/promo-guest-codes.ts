@@ -67,10 +67,11 @@ export async function bookingForPromoLookup(params: {
   ownerMemberId: string | null;
   checkIn: Date;
   checkOut: Date;
+  waitlistRequestedCheckIn: Date | null;
 } | null> {
   const booking = await prisma.booking.findUnique({
     where: { id: params.bookingId },
-    select: { id: true, memberId: true, lodgeId: true, checkIn: true, checkOut: true },
+    select: { id: true, memberId: true, lodgeId: true, checkIn: true, checkOut: true, waitlistRequestedCheckIn: true },
   });
   if (!booking) return null;
   const ownerMemberId = bookingOwner(booking).memberId ?? null;
@@ -81,6 +82,7 @@ export async function bookingForPromoLookup(params: {
     ownerMemberId,
     checkIn: booking.checkIn,
     checkOut: booking.checkOut,
+    waitlistRequestedCheckIn: booking.waitlistRequestedCheckIn,
   };
 }
 
