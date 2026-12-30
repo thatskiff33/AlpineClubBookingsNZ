@@ -866,10 +866,11 @@ describe("source contract: no booking path may skip the hosting review (#2364)",
     // a club turned the policy on, admin on-behalf booking was permanently
     // blocked for exactly the parties the feature targets. A warn-and-confirm
     // is only half a feature until something can do the confirming.
-    const route = readFileSync(
-      join(process.cwd(), "src", "app", "api", "bookings", "route.ts"),
-      "utf8",
-    );
+    // The hosting question is built beside the route, so both files are read.
+    const route = [
+      join("src", "app", "api", "bookings", "route.ts"),
+      join("src", "lib", "booking-create-officer-question.ts"),
+    ].map((file) => readFileSync(join(process.cwd(), file), "utf8")).join("\n");
     const codes = [
       ...new Set(
         [...route.matchAll(/code:\s*"([A-Z_]+_CONFIRM_REQUIRED)"/g)].map(

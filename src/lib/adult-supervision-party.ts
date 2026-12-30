@@ -206,9 +206,7 @@ export function supervisionChange(
   };
 }
 
-/** Nobody making the change was shown this half's nights, so an officer's change never approves them. */
 const OTHER_HALF_DOOR = {
-  approvedNote: null,
   automaticReason: (nights: string) =>
     `Automatic: a change to the other half of this booking left a child with no adult on ${nights}.`,
   parkedKeepsReview: true,
@@ -239,6 +237,8 @@ export async function writeOtherHalfReviews(
       JSON.stringify(change.before.map(({ guestId, nights }) => [guestId, nights])) ===
       JSON.stringify(change.after.map(({ guestId, nights }) => [guestId, nights]));
     if (unchanged) continue;
+    // Whoever makes the change was not shown this half's nights, so an officer's
+    // change never approves them: it is always judged as a member's.
     const update = resolveModifyReviewUpdate({ booking, role: "USER", actorId, change, format, door: OTHER_HALF_DOOR });
     await tx.booking.updateMany({
       where: { id: booking.id, deletedAt: null },

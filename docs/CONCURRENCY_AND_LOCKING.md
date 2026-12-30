@@ -5701,7 +5701,7 @@ close it. Booking ids are cuids, monotonic only within one process, so id
 order and insertion order disagree, and the same crossing still deadlocks.
 
 The sibling is the split parent or child (`hostingSiblingWhere` in
-`adult-member-hosting-review.ts`: the other live booking of the same member).
+`hosting-split-siblings.ts`: the other live booking of the same member).
 The policy-exception approval, the change-request approval, cancel, date edits
 and the other callers of `reconcileAdultMemberHostingReviewWithSiblings` all
 have this shape. They are unchanged. #4876's attempt rolls the moves back only

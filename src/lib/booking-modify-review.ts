@@ -65,8 +65,8 @@ export type ReviewedBooking = Pick<
 
 /** How one door differs from Edit Booking, which asks the member for a reason. */
 export interface SupervisionReviewDoor {
-  /** Recorded as the officer's note when their own change is the approval; null where they were not shown the nights. */
-  approvedNote: string | null;
+  /** Recorded as the officer's note when their own change is the approval. */
+  approvedNote?: string;
   /** The reason written for somebody nobody can ask, given the nights. */
   automaticReason?: (nights: string) => string;
   /** A parked booking keeps its open review even with no gap left: only an officer releases it. */
@@ -188,12 +188,12 @@ export function resolveModifyReviewUpdate({
 
   const nights = nightsOf(opened);
   const review = { requiresAdminReview: true, adminReviewReason: adultSupervisionReviewReason(nights, format) };
-  if (role === "ADMIN" && door.approvedNote !== null) {
+  if (role === "ADMIN") {
     return {
       ...review,
       memberReviewJustification: justification || null,
       adminReviewStatus: AdminReviewStatus.APPROVED,
-      adminReviewNotes: door.approvedNote,
+      adminReviewNotes: door.approvedNote ?? null,
       adminReviewedById: actorId,
       adminReviewedAt: new Date(),
       adultSupervisionEvidence: supervisionEvidence(opened, joinChildNights(decided, opened)),

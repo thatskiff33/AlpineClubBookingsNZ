@@ -101,13 +101,6 @@ it("a reason sent when no review opens is not stored", () => {
   expect(decide(NEVER, [], [SAT], { reason: "Unasked", mode: "DISABLED" })).toMatchObject({ memberReviewJustification: null });
 });
 
-it("an officer's change does not approve nights its door never showed them", () => {
-  const door = { approvedNote: null, automaticReason: (nights: string) => `Automatic: ${nights}` };
-  expect(decide(NEVER, [], [SUN], { role: "ADMIN", door })).toMatchObject({
-    adminReviewStatus: "PENDING", adminReviewedById: null, memberReviewJustification: expect.stringMatching(/^Automatic: /),
-  });
-});
-
 describe("an open review", () => {
   const open = recorded("PENDING", { version: 1, uncovered: [{ guestId: "mia", nights: [SAT, SUN] }], decided: [] });
 
