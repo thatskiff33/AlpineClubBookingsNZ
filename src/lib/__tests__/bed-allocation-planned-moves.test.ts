@@ -53,6 +53,14 @@ describe("settling planned moves against the rows still being written", () => {
     expect(settle(input)).toEqual({ placed: [placed], moved: [`${moved} ${NIGHT}`] });
   });
 
+  it("keeps an adult's move when only their bed is needed by another adult", () => {
+    expect(settle({
+      rows: [row("man", "a1")],
+      moves: [moving("woman", "a1", "b0")],
+      occupants: [sleeping("woman", "ADULT", "a1")],
+    })).toEqual({ placed: ["man in a1"], moved: [`woman ${NIGHT}`] });
+  });
+
   it("drops only the move whose own reason went, of two bookings moved out of one room", () => {
     // `woman`'s bed was wanted by a second newcomer whose row a re-check dropped.
     expect(settle({

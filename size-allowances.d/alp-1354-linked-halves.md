@@ -1,7 +1,7 @@
 # File-size allowances for ALP-1354 (the two halves of a split booking share an adult)
 
 file: src/lib/bed-allocation-lifecycle.ts
-lines: 1630
+lines: 1588
 reason: placing the linked half once calls this file's private
   `autoAllocateMissingBedNights`, under the locks this file's entry point has
   asserted, and both new helpers read its allocatable statuses; a separate module
