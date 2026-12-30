@@ -168,6 +168,16 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
     expect(await row()).toMatchObject({ status: "SUCCEEDED" });
   });
 
+  it("pays again where the payment Xero made has since been deleted there", async () => {
+    const { first, row } = await doubleFailure({ payment: "made", allocation: "refused" }, 10_000);
+    harness.fake.deletePayment(harness.fake.snapshot().payments[0]!.paymentID);
+    harness.fake.expireIdempotencyKeys();
+    await harness.retry(first.id);
+    expect(harness.paymentCents()).toEqual([5_997]);
+    expect(harness.fake.snapshot().payments).toHaveLength(2);
+    expect(await row()).toMatchObject({ status: "SUCCEEDED" });
+  });
+
   it("sends nothing beside a card payment of ours for a different amount", async () => {
     const { first, row } = await doubleFailure({ payment: "unanswered", allocation: "refused" }, 10_000);
     harness.fake.payInvoice("ours", first.xeroObjectId!, 1_000, "Stripe race-1300-intent");
