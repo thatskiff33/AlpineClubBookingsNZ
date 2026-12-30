@@ -13,7 +13,7 @@ reason: two lines on the shared reservation step, so a group refund with no
   payment row of its own can use it instead of a copy.
 
 file: src/lib/stripe-webhook-service.ts
-lines: 1662
+lines: 1666
 reason: the calls into `superseded-group-refund-journal.ts` and the answers they
   give (paid after all, refused, already refunded, could not be reserved), and
   when each refund is recorded, inside the one function that decides whether a

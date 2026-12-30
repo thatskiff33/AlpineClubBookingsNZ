@@ -1171,7 +1171,7 @@ async function refundSupersededGroupSettlementIntent(
   let refunded: { refund: Stripe.Refund; idempotencyKey: string; madeEarlier: boolean };
   // #4103: a refusal after an earlier one, already alerted, is retried by the redelivery without a second alert.
   let repeatedRefusal = false;
-  /** The apply could not be asked again: no refund was tried, and the redelivery starts afresh. */
+  /** The apply could not be asked again, or the payment is not owed back: no refund was tried, and the redelivery starts afresh. */
   let askFailed = false;
   /** #4518 (M6b): the journal could not reserve the refund, for a reason other than its caps: no refund was tried. */
   let reserveFailed = false;
@@ -1204,6 +1204,10 @@ async function refundSupersededGroupSettlementIntent(
     reserveFailed = false;
     if (step === "group-paid") {
       logger.info({ paymentIntentId: paymentIntent.id, groupBookingId, askedFirst, outcome }, "Group settlement payment is not refunded: the group was paid by it");
+      // An earlier delivery may have refunded it and stopped first: said and recorded now, as for a payment found paid at once.
+      askFailed = true;
+      await alertPaidGroupIfAlreadyRefunded(paymentIntent, format);
+      await catchUpSupersededGroupRefund(paymentIntent);
       return;
     }
     if (step === "refused") {

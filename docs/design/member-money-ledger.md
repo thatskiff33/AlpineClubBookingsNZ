@@ -1620,8 +1620,9 @@ payment. A settlement has one receipt, for the first payment the journal recorde
 it, so any other that was refunded and replaced is still recorded as owed back when
 Stripe delivers it late.
 
-Until Stripe answers, and again if the refund later fails, report v3 rightly lists the organiser's booking under `JOURNAL_REFUND_PAYABLE`: the club owes
-that money and no legacy row says so.
+Until Stripe answers, and again if the refund later fails, report v3 rightly lists
+the organiser's booking under `JOURNAL_REFUND_PAYABLE`: the club owes that money and
+no legacy row says so.
 
 Nothing the app or staff did with that payment is lost to a crash:
 
