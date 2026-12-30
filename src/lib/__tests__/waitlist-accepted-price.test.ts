@@ -398,6 +398,19 @@ describe("chargeNightsLeftAtAcceptedPrice", () => {
       expect(given.outcomes[1].result).toMatchObject(later);
     });
 
+    it("never goes below nothing where the booking's total is below its guests'", async () => {
+      const { cents } = await approveWith([g1], [recorded("r1", eighty("g1", [1, 2, 3]))], 1000, {
+        totalPriceCents: 12000, finalPriceCents: 0,
+      });
+      // $70 left to pay, and $80 recorded against the two nights left.
+      expect(cents).toBe(0);
+      expect(written()).toMatchObject({ totalPriceCents: 7000, promoAdjustmentCents: -7000 });
+      expect(store.persist).not.toHaveBeenCalled();
+      expect(store.cap).toHaveBeenCalledWith(tx, {
+        bookingId: "sam", storedPromoAdjustmentCents: -12000, cappedPromoAdjustmentCents: -7000,
+      });
+    });
+
     it("counts only the free nights still to come", async () => {
       const { given } = await approveWith([g1], [recorded("r1", [["g1", 1, 5000], ["g1", 2, 5000]], 2)], 1000);
       expect(given.outcomes[0].result.discount).toMatchObject({ freeNightsUsed: 1, allocations: [{ freeNightsUsed: 1 }] });

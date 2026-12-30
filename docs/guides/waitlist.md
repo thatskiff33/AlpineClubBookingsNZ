@@ -197,14 +197,17 @@ which nights passed, and the dates and price now.
 - **If you changed what a promo code takes off while the booking waited**, the
   member gets whichever is cheaper for the nights and guests left: what the codes
   took off when they accepted, or what they take off now. With more than one
-  code, they are compared all together.
+  code, they are compared all together. An older booking may not record what its
+  codes took off. Then only what they take off now counts, so if you cut a code
+  the member can pay up to the whole total they accepted, even though a night has
+  passed. Check the new price.
 - **If you changed who a promo code is for**, it still counts for whoever it was
   for when they accepted. An older booking may not record that. Check its new
   price: it can be higher than you expect, but never above the total they
   accepted.
 - **A promo code used only for a guest who has come off** is given back, so that
-  member can use it again. If the code has been cut and an older booking does not
-  record its use, the code stays used.
+  member can use it again. The exception is an older booking that does not record
+  what its codes took off: if you have cut a code since, the code can stay used.
 - **Credit** used on the booking above the new price goes back to the member.
 - **If nothing is left to pay**, the stay is booked when you approve it. If the
   lodge has no bed, nothing changes: free a bed and approve again, or decline.
