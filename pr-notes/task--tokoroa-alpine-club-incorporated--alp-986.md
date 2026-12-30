@@ -5,8 +5,8 @@
 ## Plan Deviation
 
 - The database migration and the new invariant (`INV-MONEY-058`) are part of the approved ledger design. The owner approved that design on #4461: https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4461#issuecomment-6472418322
-- Build plan step 3's gate is read as "no missing receipt for a group paid since M6a's deploy". The owner had already decided that older groups wait for M9: https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4518#issuecomment-7814585461
-- A dismissed group organiser hand-back needs no new posting, because the code already refuses that dismissal. Dismissing raced cash posts nothing and leaves the debt open, as the owner decided: https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4516#issuecomment-6568562284
+- Build plan step 3's gate is read as "no missing receipt for a group paid since M6a's deploy". The owner had already decided on #4518 that older groups wait for M9: https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4518#issuecomment-7814585461
+- A dismissed group organiser hand-back needs no new posting, because the code already refuses that dismissal. Dismissing raced cash posts nothing and leaves the debt open, as the owner decided on #4516: https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4516#issuecomment-6568562284
 
 ## Concurrency And Lock Impact
 
@@ -19,7 +19,7 @@
 - Immutable pre-lock key source and mutable under-lock re-read: `lock(1)` is a constant. The journal's posting context is resolved before each transaction (`INV-LOCK-004`). Under the lock, the new holder reads again whether the payment now pays a group. The debt posts for the amount on the row that was just written, after any clamp. Every reservation reads the joiner's live credit again under the Payment row.
 - Status-guarded claim and proof that a lost claim runs no side effect: No existing claim is changed. Each posting has one event key (Stripe's refund id, the payment intent, or `<task>:<booking>`), so a repeat posts nothing. A refund whose reservation is refused is never sent to Stripe. If the group is settled first, the new holder answers `group-paid` and nothing is sent. If the group is settled second, it takes off what the holder posted before its own receipt posts.
   Proven on PostgreSQL in `member-money-group-refunds.realdb.test.ts`: two joiners refunded at once from one payment, two refunds racing for one joiner's share, and a payment that settled nothing and then pays its group.
-- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: The last ten merges on each main file.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: The last ten merges on each main file, of which #6124, #5994, #5855, #5799, #4901, #6074, #6089 and #6152 matter to these locks.
   `group-cancel.ts`: #6124, #5994, #5927, #5538, #5388, #5175, #5100, #5049, #4901, #4636.
   `organiser-child-refund.ts`: #5994, #5799, #5363, #5175, #4138, #4073, #4035, #3920, #3921, #3893.
   `organiser-child-refund-executor.ts`: #6049, #6047, #5799, #5175, #4901, #4141, #4105, #4073, #4035, #3920.
