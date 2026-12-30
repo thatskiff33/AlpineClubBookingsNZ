@@ -8527,10 +8527,16 @@ against that read:
   writes with its guarded `updateMany`. It moves no money and no lifecycle, so it
   does not take `lock(1)` (`INV-LOCK-001`); the doors that do take it first
   (`INV-LOCK-002`), so the two cannot deadlock. A release that commits first is
-  seen by the door: on a full lodge the payment is refused, or given back. A
+  seen by the door: on a full lodge the payment is refused, or given back (unless
+  the booking is also stamped as let in over capacity, which a release leaves). A
   payment that commits first makes the release answer 409, unaudited. Without
   the key the door could read the hold, wait on the row, and pay a booking whose
   release had already been given and audited.
+- **Every other writer** that ends a booking, sends it back to an earlier status,
+  or edits its nights or its over-capacity stamp (the cancels, return to
+  waitlist, the bank-transfer hold expiry, a released saved-card claim, a
+  reversed manual payment, the edits) takes `lock(1)`, then the lodge key, before
+  it writes the booking.
 - **A settlement release** (`releaseConfirmedChildrenInTx`) takes `lock(1)`, then
   each joiner's lodge key, and reads after both.
 - **The group clean-up's cancel** takes `lock(1)` only, so it can cancel a joiner
@@ -8539,8 +8545,10 @@ against that read:
   `lock(1)` (`attachMintedCardIntent`), re-reads the status, and refuses and
   cancels it. The doors that settle take `lock(1)` themselves.
 
-Every one of these runs in both orders, or in the order that could go wrong, in
-`held-booking-pays-when-overbooked.realdb.test.ts`.
+`held-booking-pays-when-overbooked.realdb.test.ts` races the officer's release
+against a card payment, a bank transfer, "record as paid" and a group settle in
+both orders, and the clean-up against the link in the order that could go wrong.
+The settlement release is proved in sequence, not raced.
 
 ### Provisional reservations for held policy-exception requests (#2365)
 

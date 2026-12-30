@@ -930,9 +930,8 @@ async function settleBookingPaymentInTransaction(
           ...RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
           // Best-effort field clearing (#177): this settlement capacity-cancel
           // has no per-booking audit context, so it mirrors the capacity-hold
-          // sibling — clear the stale hold, no released audit. NB this is the
-          // NON-override branch; the documented decision-1 carve-out settlement
-          // (the override branch above) is untouched.
+          // sibling — clear the stale hold, no released audit. A booking whose
+          // beds are its own never gets here (`checkBedsForPayment`).
           ...RELEASE_WHOLE_LODGE_HOLD_UPDATE,
         },
       });

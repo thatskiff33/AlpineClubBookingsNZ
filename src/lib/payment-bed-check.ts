@@ -1,7 +1,8 @@
 import type { Prisma } from "@prisma/client";
 
-import { bookingKeepsItsBeds } from "@/lib/booking-status";
-import { checkCapacityForGuestRanges, type CapacityProposedGuest } from "@/lib/capacity";
+import { countActiveGuestsForNight } from "@/lib/booking-guest-stay-ranges";
+import { bookingHasCapacityOverride, bookingKeepsItsBeds, capacityHoldingBookingFilter } from "@/lib/booking-status";
+import { checkCapacityForGuestRanges, type CapacityProposedGuest, type NightAvailability } from "@/lib/capacity";
 import logger from "@/lib/logger";
 
 /**
@@ -38,4 +39,40 @@ export async function checkBedsForPayment(
     );
   }
   return { mayPay, nightDetails };
+}
+
+/**
+ * `INV-ADDPAY-007`: has this booking lost its beds to a cut in the lodge's
+ * capacity? Being overbooked onto its nights never costs an approved, unpaid
+ * request its beds, but an officer lowering the capacity does, once its deadline
+ * is up. So only the deadline job asks this; paying first always ends it.
+ *
+ * Both leave a night short of beds. They are told apart by who else is there:
+ * everyone let in over capacity carries the stamp (`INV-LOCKOUT-042`), so a night
+ * still short with all of them set aside was cut. A night under a whole-lodge
+ * hold is never read as cut. `nightDetails` is `checkBedsForPayment`'s.
+ */
+export async function bedsLostToCapacityCut(
+  tx: Prisma.TransactionClient,
+  lodgeId: string,
+  booking: { id: string; checkIn: Date; checkOut: Date; capacityOverriddenAt: Date | null },
+  nightDetails: NightAvailability[],
+): Promise<boolean> {
+  const shortNights = nightDetails.filter((night) => !night.wholeLodgeHeld && night.availableBeds < 0);
+  if (shortNights.length === 0 || bookingHasCapacityOverride(booking)) return false;
+  const letInOverCapacity = await tx.booking.findMany({
+    where: {
+      ...capacityHoldingBookingFilter(),
+      id: { not: booking.id },
+      lodgeId,
+      checkIn: { lt: booking.checkOut },
+      checkOut: { gt: booking.checkIn },
+      capacityOverriddenAt: { not: null },
+    },
+    select: { checkIn: true, checkOut: true, guests: { include: { nights: true } } },
+  });
+  return shortNights.some((night) => {
+    const theirBeds = letInOverCapacity.reduce((beds, other) => beds + countActiveGuestsForNight(other.guests, night.date, other), 0);
+    return night.availableBeds + theirBeds < 0;
+  });
 }

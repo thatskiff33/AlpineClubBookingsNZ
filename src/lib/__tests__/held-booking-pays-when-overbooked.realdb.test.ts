@@ -293,9 +293,11 @@ const cancelEvents = (booking: Seeded) => prisma.bookingEvent.count({ where: { b
 
 /**
  * Two writers in a fixed order. A third connection holds the booking's row,
- * which stops no read: the first makes up its mind and queues to write, the
- * second then queues behind the row or behind the first one's locks, and both
- * are let go.
+ * which stops no plain read: the first queues for the row holding its own locks,
+ * the second then queues behind the row or behind those locks, and both are let
+ * go. "Record as paid" locks the row before it reads the booking, so it is
+ * ordered by the row alone; the other doors read the hold first, and it is their
+ * "release first" cases that fail without the release's lodge lock.
  */
 async function writeInOrder<First, Second>(booking: Seeded, first: () => Promise<First>, second: () => Promise<Second>): Promise<[First, Second]> {
   restoreBudget = raiseRaceTransactionBudget(prisma);
@@ -390,6 +392,7 @@ async function writeInOrder<First, Second>(booking: Seeded, first: () => Promise
     sendMail.mockReset().mockResolvedValue({ messageId: `${PREFIX}-message` });
     stripe.install();
     await clean();
+    await prisma.lodgeSettings.update({ where: { id: LODGE }, data: { capacity: BEDS } });
   });
 
   afterEach(() => {
@@ -516,6 +519,29 @@ async function writeInOrder<First, Second>(booking: Seeded, first: () => Promise
       await overbook();
       await cron.confirmPendingBookings();
       expect(await ends(booking)).toEqual(PAID);
+    });
+
+    /** The officer lowers the lodge to so many beds; the next case starts from four again. */
+    const cutCapacityTo = (capacity: number) => prisma.lodgeSettings.update({ where: { id: LODGE }, data: { capacity } });
+
+    it.each([
+      ["and nobody was overbooked", async () => { await holdBeds(await seed("PAYMENT_PENDING", 2)); }],
+      ["and somebody was overbooked as well", async () => { await holdBeds(await seed("PAYMENT_PENDING", 2)); await overbook(); }],
+    ])("is still cancelled, its card not charged, when the lodge's capacity was cut (INV-ADDPAY-007) %s", async (_who, others) => {
+      stripe.allowSavedCards();
+      const booking = await party("an approved request", pastDeadline);
+      await savedCard(booking);
+      await others();
+      await cutCapacityTo(3);
+      await cron.confirmPendingBookings();
+      expect((await read(booking)).status).toBe("CANCELLED");
+      expect(stripe.charges).toBe(0);
+    });
+
+    it("can pay before its deadline although the capacity was cut", async () => {
+      const booking = await party("an approved request");
+      await cutCapacityTo(1);
+      expect((await payByLink(booking)).http).toBe(200);
     });
 
     it("while an ordinary pending booking, which holds no beds, is cancelled at its deadline", async () => {
@@ -654,6 +680,34 @@ async function writeInOrder<First, Second>(booking: Seeded, first: () => Promise
       await overbook();
       return joiner;
     }
+
+    it("its hold released: the link refuses it", async () => {
+      const booking = await party("an officer's hold");
+      expect((await releaseHold(booking)).http).toBe(200);
+      await overbook();
+      expect((await payByLink(booking)).http).toBe(409);
+      expect(await ends(booking)).toEqual(UNTOUCHED);
+    });
+
+    it("its hold released: a card payment already started goes back", async () => {
+      const booking = await party("an officer's hold");
+      const intent = await startCardPayment(booking);
+      expect((await releaseHold(booking)).http).toBe(200);
+      await overbook();
+      stripe.capture(intent);
+      await cardPaymentArrives(booking, intent);
+      expect(await ends(booking)).toEqual(CARD_REFUNDED);
+    });
+
+    // A hold placed over capacity stamps the booking, and a release leaves the stamp.
+    it("but a booking let in over capacity may pay after its hold is released", async () => {
+      await overbook();
+      const booking = await seed("PAYMENT_PENDING");
+      await holdBeds(booking, { allowOverbook: true });
+      expect((await releaseHold(booking)).http).toBe(200);
+      expect(await holdsBeds(booking)).toBe(false);
+      expect((await payByLink(booking)).http).toBe(200);
+    });
 
     it("a joiner put back to waiting: the link refuses it", async () => {
       const joiner = await putBackJoiner("none");

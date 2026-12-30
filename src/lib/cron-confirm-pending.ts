@@ -49,7 +49,7 @@ import { stripeReferenceId } from "@/lib/stripe-references";
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { prisma } from "./prisma";
 import { acquireLodgeCapacityLock } from "./capacity";
-import { checkBedsForPayment } from "@/lib/payment-bed-check";
+import { bedsLostToCapacityCut, checkBedsForPayment } from "@/lib/payment-bed-check";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { cancelPaymentIntentIfCancellable } from "./stripe";
 import {
@@ -514,7 +514,10 @@ async function resolveHoldWindowUnderLock(
       return { type: "already_processed" };
     }
 
-    if (!(await checkBedsForPayment(tx, bookingLodgeId, booking)).mayPay) {
+    // An approved request keeps its beds when others are overbooked, but not when
+    // the lodge's capacity was cut (`INV-ADDPAY-007`).
+    const { mayPay, nightDetails } = await checkBedsForPayment(tx, bookingLodgeId, booking);
+    if (!mayPay || (await bedsLostToCapacityCut(tx, bookingLodgeId, booking, nightDetails))) {
       const claimed = await tx.booking.updateMany({
         where: { id: booking.id, status: BookingStatus.PENDING },
         data: {
@@ -603,8 +606,8 @@ async function resolveHoldWindowUnderLock(
     if (!savedPayment) {
       if (booking.originBookingRequest) {
         // Request-origin bookings (#707) pay via a tokenised PaymentLink, not
-        // a saved card. Keep the link path alive when capacity is still
-        // available; revoke it in the unavailable branch above.
+        // a saved card. Keep the link path alive while the booking keeps
+        // its beds; a capacity cut revoked it in the branch above.
 
         // #2012 (symmetric twin of #1993 Part A) — terminal state. Once the
         // check-in day has ended, stop extending the hold forever and cancel
@@ -1113,7 +1116,8 @@ async function cancelSupersededLinkIntentsBestEffort(
  *
  * For each PENDING booking where nonMemberHoldUntil <= now():
  * 1. Re-check bed availability under the booking advisory lock.
- * 2. If beds are unavailable, cancel the provisional booking, revoke payment
+ * 2. If beds are unavailable (for an approved request, which holds its beds, only
+ *    when the lodge's capacity was cut, `INV-ADDPAY-007`), cancel the provisional booking, revoke payment
  *    links, and send the no-charge bump/cancellation email and the officers'
  *    alert, both recorded as owed in the cancel's transaction and swept by a
  *    later run if this one stops first (#5407, #5433, `owed-notice/`).

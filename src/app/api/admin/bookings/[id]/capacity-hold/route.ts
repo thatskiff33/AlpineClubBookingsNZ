@@ -4,10 +4,8 @@ import { bookingOwner } from "@/lib/booking-owner";
 import { requireAdmin } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
 import { BookingStatus } from "@prisma/client";
-import {
-  acquireLodgeCapacityLock,
-  checkCapacityForGuestRanges,
-} from "@/lib/capacity";
+import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "@/lib/capacity";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 // #2930: the confirmable over-capacity set comes from its ONE definition. This
 // route carried a private `getOverbookedNights` that spelled the same rule
 // inline (`INV-SSOT-001`); `overCapacityNights` also excludes whole-lodge-held
@@ -15,15 +13,9 @@ import {
 // night's available beds being pinned to 0 rather than negative (`INV-CAP-021`,
 // ADR-001 decision 5). The hold itself is still reported separately and refused
 // before the overbook gate, below.
-import {
-  overCapacityNights,
-  wholeLodgeBlockedNights,
-} from "@/lib/over-capacity-confirmation";
+import { overCapacityNights, wholeLodgeBlockedNights } from "@/lib/over-capacity-confirmation";
 import { getDefaultLodgeId } from "@/lib/lodges";
-import {
-  bookingHoldsCapacity,
-  RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
-} from "@/lib/booking-status";
+import { bookingHoldsCapacity, RELEASE_ADMIN_CAPACITY_HOLD_UPDATE } from "@/lib/booking-status";
 import { createAuditLog, getAuditRequestContext } from "@/lib/audit";
 import logger from "@/lib/logger";
 import { adminCapacityHoldBodySchema } from "@/lib/admin-bookings-schemas/bookings";
@@ -34,6 +26,7 @@ import {
   type AdminCapacityHoldReleaseAnswer,
 } from "@/lib/connection-shapes/bookings-bookings";
 import { connectionJson } from "@/lib/mcp-connection-request";
+import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 
 const HOLD_NOT_PLACED = {
   error: "This booking changed while its beds were being held, so the hold was not placed. Refresh the page to see where it stands.",
@@ -374,7 +367,7 @@ export async function DELETE(
       );
 
       return { success: true as const };
-    });
+    }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 
     if ("error" in result) {
       return NextResponse.json(
@@ -386,6 +379,8 @@ export async function DELETE(
     const answer: AdminCapacityHoldReleaseAnswer = { success: true };
     return connectionJson(request, answer, ADMIN_CAPACITY_HOLD_RELEASE_CONNECTION_SHAPE);
   } catch (err) {
+    const contended = transactionContendedResponse(err, "Admin capacity hold release ran out of time", { context: { bookingId } });
+    if (contended) return contended;
     logger.error({ err, bookingId }, "Failed to release admin capacity hold");
     return NextResponse.json(
       { error: "Failed to release admin capacity hold" },

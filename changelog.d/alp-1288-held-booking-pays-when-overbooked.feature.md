@@ -8,6 +8,7 @@
   on a full lodge.
   **What changes for officers:** an approved, unpaid request that reaches its deadline on an
   overbooked lodge is no longer cancelled. Its deadline is extended and you get the usual
-  alert, until its check-in day ends. "Confirm pending guests now" no longer asks you to
+  alert, until its check-in day ends. If you lower the lodge's capacity below what is
+  booked, it is still cancelled at its deadline, as before. "Confirm pending guests now" no longer asks you to
   overbook for an approved request. Releasing a hold as a payment arrives now does one or the
   other, never both. (ALP-1288)

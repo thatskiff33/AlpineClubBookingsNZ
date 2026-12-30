@@ -139,7 +139,7 @@ export function AdminCapacityHoldControls({
     const confirmed = await confirm({
       title: "Release the capacity hold?",
       description:
-        "The reserved beds become bookable by other members again. The booking itself is unchanged and can still be paid.",
+        "The reserved beds become bookable by other members again. The booking stays as it is, but if the lodge is full it can no longer be paid, and a payment already on its way is given back.",
       confirmLabel: "Release hold",
     });
     if (!confirmed) return;
