@@ -79,7 +79,7 @@ beforeEach(() => {
   store.adjustments = [
     { id: "top-up-1", kind: "TOP_UP", status: "PENDING", chargeId: "charge-1", xeroInvoiceStatus: "UNPAID" },
   ];
-  store.charges = [{ id: "charge-1", status: "EMAILED", xeroInvoiceId: "inv-1" }];
+  store.charges = [{ id: "charge-1", status: "EMAILED", appOnly: false, xeroInvoiceId: "inv-1" }];
   store.staleRead = null;
 
   db.memberSubscriptionAgeUpAdjustment.findMany.mockImplementation(

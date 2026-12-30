@@ -24,10 +24,13 @@ const mocks = vi.hoisted(() => {
     membershipCancellationRequest: {
       update: vi.fn(),
     },
+    $executeRaw: vi.fn(),
   };
 
   return {
     tx,
+    mayLetOff: vi.fn(async () => false),
+    letOff: vi.fn(async () => undefined),
     transaction: vi.fn(async (callback: (txArg: typeof tx) => unknown) =>
       callback(tx),
     ),
@@ -69,6 +72,12 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
+vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
+// #4519: which app-only bill a leaver lets off is proved on PostgreSQL; here, when the approval asks, and under what lock.
+vi.mock("@/lib/membership-cancellation-journal", () => ({
+  cancellationMayLetOffAppOnlyCharge: mocks.mayLetOff,
+  letOffAppOnlyChargesOnCancellation: mocks.letOff,
+}));
 vi.mock("@/lib/audit", () => ({
   createAuditLog: mocks.createAuditLog,
 }));
@@ -315,6 +324,21 @@ describe("membership cancellation admin review", () => {
       seasonYear: 2026,
       results: [],
     });
+  });
+
+  it("lets an unpaid app-only subscription off inside the approval, under lock(1) taken first (#4519)", async () => {
+    mocks.mayLetOff.mockResolvedValueOnce(true);
+    await reviewMembershipCancellationParticipant({ requestId: "request-1", participantId: "participant-1", action: "approve", adminMemberId: "admin-1" });
+    expect(mocks.tx.$executeRaw.mock.calls.map((call) => (call[0] as string[]).join("?"))[0]).toBe("SELECT pg_advisory_xact_lock(1)");
+    expect(mocks.letOff).toHaveBeenCalledExactlyOnceWith(mocks.tx, expect.anything(), { memberId: "member-1", seasonYear: 2026, participantId: "participant-1", actorMemberId: "admin-1" });
+    // After the member is marked cancelled, so they no longer count as covered.
+    expect(mocks.letOff.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.tx.member.update.mock.invocationCallOrder[0]!);
+  });
+
+  it("takes no global lock and lets nothing off for a leaver without one (#4519)", async () => {
+    await reviewMembershipCancellationParticipant({ requestId: "request-1", participantId: "participant-1", action: "approve", adminMemberId: "admin-1" });
+    expect(mocks.tx.$executeRaw.mock.calls.some((call) => (call[0] as string[]).join("?").includes("pg_advisory_xact_lock(1)"))).toBe(false);
+    expect(mocks.letOff).not.toHaveBeenCalled();
   });
 
   it("approves a confirmed participant and locally cancels the membership", async () => {

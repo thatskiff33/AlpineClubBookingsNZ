@@ -82,7 +82,11 @@ async function merge(from: string, to: string) {
     process.env.DATABASE_URL = url;
     ({ prisma: db } = await import("@/lib/prisma"));
   }, 60_000);
-  afterAll(async () => { if (RUN) expect(await faults()).toEqual([]); });
+  afterAll(async () => {
+    if (!db) return;
+    expect(await faults()).toEqual([]);
+    await fixture.cleanUp();
+  });
 
   it("R18 posts one debt for the recipient, once, however many members it covers", async () => {
     const [parent, partner, child] = [await member(), await member(), await member()];

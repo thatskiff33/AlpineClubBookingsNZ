@@ -211,7 +211,8 @@ describe("subscription billing panel", () => {
 
   it("with Xero off, confirms in the app only, hides the mapping exception and disables Retry (#4986, #4519)", async () => {
     mocks.canEdit.mockReturnValue(true);
-    vi.stubGlobal("fetch", vi.fn(() => successResponse(xeroPayload(false, 1) as never)));
+    const body = xeroPayload(false, 1);
+    vi.stubGlobal("fetch", vi.fn(() => successResponse({ ...body, preview: { ...body.preview, decisionDate: CLUB_TODAY } } as never)));
     render(<SubscriptionBillingPanel seasonYear={2026} />);
     expect(await screen.findByText("Confirming bills in the app only")).toBeTruthy();
     expect(screen.getByText(new RegExp(escapeRegExp(SUBSCRIPTION_BILLED_IN_APP_ONLY_MESSAGE)))).toBeTruthy();
@@ -220,8 +221,10 @@ describe("subscription billing panel", () => {
     expect(screen.getByText("Open exceptions").nextSibling?.textContent).toBe("1");
     expect(screen.queryByRole("button", { name: "Confirm and queue annual batch" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Confirm in the app only" }));
-    expect((await screen.findByRole("alertdialog")).textContent).toMatch(/billed in the app only.*No Xero invoice is made/);
-    expect(screen.getByRole("button", { name: "Retry", hidden: true }).hasAttribute("disabled")).toBe(true);
+    await waitFor(() => expect(mocks.confirm).toHaveBeenCalledWith(expect.objectContaining({
+      title: expect.stringContaining("in the app only"), description: expect.stringContaining(SUBSCRIPTION_BILLED_IN_APP_ONLY_MESSAGE), confirmLabel: "Confirm in the app only",
+    })));
+    expect(screen.getByRole("button", { name: "Retry" }).hasAttribute("disabled")).toBe(true);
   });
 
   it("shows an app-only charge as owed or paid with no Retry, and cash held after a close (#4519)", async () => {

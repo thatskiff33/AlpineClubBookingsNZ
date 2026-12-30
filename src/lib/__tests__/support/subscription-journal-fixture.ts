@@ -45,8 +45,34 @@ export function subscriptionJournalFixture(prefix: string, database: () => Prism
 
   const cents = (lines: { side: string; amountCents: number }[]) => lines.reduce((sum, line) => sum + (line.side === "DEBIT" ? line.amountCents : -line.amountCents), 0);
 
+  /** Remove every row but the journal's, so no later suite bills these members. */
+  async function cleanUp() {
+    const mine = { startsWith: prefix };
+    const db = database();
+    const charges = { recipientMemberId: mine };
+    const ids = (await db.membershipSubscriptionCharge.findMany({ where: charges, select: { id: true } })).map((row) => row.id);
+    await db.auditLog.deleteMany({ where: { OR: [{ memberId: mine }, { subjectMemberId: mine }] } });
+    await db.memberSubscriptionAgeUpAdjustment.deleteMany({ where: { memberId: mine } });
+    const credits = (await db.memberCredit.findMany({ where: { memberId: mine }, select: { id: true } })).map((row) => row.id);
+    await db.xeroSyncOperation.deleteMany({ where: { localId: { in: credits } } });
+    await db.memberCredit.deleteMany({ where: { id: { in: credits } } });
+    await db.xeroSyncOperation.deleteMany({ where: { localId: { in: ids } } });
+    await db.xeroObjectLink.deleteMany({ where: { localId: { in: ids } } });
+    await db.membershipSubscriptionChargeComponent.deleteMany({ where: { chargeId: { in: ids } } });
+    await db.membershipSubscriptionChargeCoverage.deleteMany({ where: { chargeId: { in: ids } } });
+    await db.membershipSubscriptionCharge.deleteMany({ where: { id: { in: ids } } });
+    await db.hostingCoverageReevaluation.deleteMany({ where: { memberId: mine } });
+    await db.memberSubscription.deleteMany({ where: { memberId: mine } });
+    await db.seasonalMembershipAssignment.deleteMany({ where: { memberId: mine } });
+    await db.joiningFee.deleteMany({ where: { membershipTypeId: mine } });
+    await db.membershipAnnualFeeComponent.deleteMany({ where: { membershipAnnualFeeId: mine } });
+    await db.membershipAnnualFee.deleteMany({ where: { id: mine } });
+    await db.membershipType.deleteMany({ where: { id: mine } });
+    await db.member.deleteMany({ where: { id: mine } });
+  }
+
   return {
-    member, charge,
+    member, charge, cleanUp,
     /** What the member owes on their own account: debits less credits, no booking named. */
     balance: async (memberId: string) => cents(await database().memberMoneyLine.findMany({ where: { account: "MEMBER_RECEIVABLE", memberId, bookingId: null }, select: { side: true, amountCents: true } })),
     /** What the charge still asks for, across its components. */

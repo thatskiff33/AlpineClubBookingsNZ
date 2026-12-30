@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   completeXeroSyncOperation: vi.fn(),
   failXeroSyncOperation: vi.fn(),
   upsertXeroObjectLink: vi.fn(),
+  waiver: vi.fn(),
   getInvoice: vi.fn(),
   createCreditNotes: vi.fn(),
   createCreditNoteAllocation: vi.fn(),
@@ -129,6 +130,8 @@ vi.mock("@/lib/xero-member-grouping", () => ({
   getManagedGroupUniverse: mocks.getManagedGroupUniverse,
 }));
 
+// #4519: what the waiver posts is proved on PostgreSQL; here, when the credit note asks for it, and for how much.
+vi.mock("@/lib/membership-cancellation-journal", () => ({ postCancellationCreditNoteWaiver: mocks.waiver }));
 vi.mock("@/lib/email", () => ({
   sendAdminXeroSyncErrorAlert: mocks.sendAdminXeroSyncErrorAlert,
 }));
@@ -205,6 +208,46 @@ describe("membership cancellation Xero operations", () => {
     mocks.xeroObjectLinkCreateMany.mockResolvedValue({ count: 1 });
   });
 
+  describe("letting the debt off in the money journal (#4519)", () => {
+    const unpaid = { id: "sub_1", memberId: "member_1", seasonYear: 2026, status: "UNPAID", xeroInvoiceId: "inv_sub_1",
+      member: { id: "member_1", firstName: "Alice", lastName: "Smith", xeroContactId: "contact_1" } };
+    const invoice = (amountDue: number) => mocks.getInvoice.mockResolvedValue({ body: { invoices: [{ invoiceID: "inv_sub_1", invoiceNumber: "INV-1", amountDue, contact: { contactID: "contact_1" } }] } });
+    const note = { xeroObjectId: "cn_1", xeroObjectNumber: "CN-1", xeroObjectUrl: null, metadata: { amountCents: 12_345 } };
+    const run = () => createXeroMembershipCancellationCreditNote({ subscriptionId: "sub_1", requestId: "request_1", participantId: "participant_1", syncOperation: xeroClaim("op_1") });
+    beforeEach(() => mocks.memberSubscriptionFindUnique.mockResolvedValue(unpaid));
+
+    it("waits until the note is on the invoice: an allocation that failed lets nothing off", async () => {
+      invoice(123.45);
+      mocks.createCreditNotes.mockResolvedValue({ body: { creditNotes: [{ creditNoteID: "cn_1", creditNoteNumber: "CN-1" }] } });
+      mocks.createCreditNoteAllocation.mockRejectedValue(new Error("xero down"));
+      await run();
+      expect(mocks.waiver).not.toHaveBeenCalled();
+    });
+
+    it("a retry that allocates the note it finds lets the debt off then", async () => {
+      invoice(123.45);
+      mocks.xeroObjectLinkFindFirst.mockResolvedValueOnce(note).mockResolvedValueOnce(null);
+      mocks.createCreditNoteAllocation.mockResolvedValue({ body: { allocations: [{ amount: 123.45 }] } });
+      await run();
+      expect(mocks.createCreditNotes).not.toHaveBeenCalled();
+      expect(mocks.waiver).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ participantId: "participant_1", creditedCents: 12_345 }));
+    });
+
+    it("a run that finds nothing due lets off what an earlier run recorded allocating", async () => {
+      invoice(0);
+      mocks.xeroObjectLinkFindFirst.mockResolvedValueOnce(note).mockResolvedValueOnce({ id: "allocation-link" });
+      await run();
+      expect(mocks.waiver).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ participantId: "participant_1", creditedCents: 12_345 }));
+    });
+
+    it("a balance of zero with no recorded allocation is the member paying, not a credit", async () => {
+      invoice(0);
+      mocks.xeroObjectLinkFindFirst.mockResolvedValueOnce(note).mockResolvedValueOnce(null);
+      await run();
+      expect(mocks.waiver).not.toHaveBeenCalled();
+    });
+  });
+
   it("creates and allocates a subscription cancellation credit note using the membership cancellation mapping", async () => {
     mocks.memberSubscriptionFindUnique.mockResolvedValue({
       id: "sub_1",
@@ -250,6 +293,8 @@ describe("membership cancellation Xero operations", () => {
       }),
     ).resolves.toBe("cn_1");
 
+    expect(mocks.waiver).toHaveBeenCalledExactlyOnceWith({ invoiceId: "inv_sub_1", participantId: "participant_1", creditedCents: 12_345, actorMemberId: "admin_1" });
+    expect(mocks.waiver.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.createCreditNoteAllocation.mock.invocationCallOrder[0]);
     const creditNoteRequest = mocks.createCreditNotes.mock.calls[0][1];
     const lineItem = creditNoteRequest.creditNotes[0].lineItems[0];
     expect(lineItem).toEqual(
