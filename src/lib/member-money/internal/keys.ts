@@ -31,6 +31,17 @@ export const eventKeyPrefixOf = (build: (id: string) => string) => build("x").sl
 /** What every closure key of one review task starts with (`memberMoneyEventKeys.reviewClose`): its closures, found by prefix. */
 export const reviewCloseKeyPrefix = (taskId: string) => `review-close:${part(taskId, "task id")}:`;
 
+/** What only a share's id holds, a task's own never: `part` refuses it in either half. */
+export const GROUP_HAND_BACK_SHARE_SEPARATOR = ":";
+/**
+ * M6b (#4518, `INV-MONEY-058`): what names ONE JOINER'S SHARE of a group organiser's hand-back task, in its R05 (scope
+ * `hand-back`) and its R14. The task repays several joiners' bookings at once, so its own id cannot name either.
+ */
+export const groupHandBackShareId = (taskId: string, bookingId: string) => `${part(taskId, "task")}${GROUP_HAND_BACK_SHARE_SEPARATOR}${part(bookingId, "booking")}`;
+
+/** The task a share's id names; null for a task's own id. */
+export const taskOfGroupHandBackShareId = (id: string) => (id.includes(GROUP_HAND_BACK_SHARE_SEPARATOR) ? id.split(GROUP_HAND_BACK_SHARE_SEPARATOR)[0]! : null);
+
 /** What every `memberMoneyEventKeys.credit` key starts with, so the verifier can join a restore link to its application. */
 export const CREDIT_EVENT_KEY_PREFIX = "credit:";
 
@@ -103,7 +114,8 @@ export const memberMoneyEventKeys = {
   refund: (id: string) => key(`refund:${part(id, "refund")}`),
   refundAnswer: (id: string) => key(`refund-answer:${part(id, "refund")}`),
   paidAnotherWay: (id: string) => key(`paid-another-way:${part(id, "record")}`),
-  handBackPaid: (id: string) => key(`hand-back-paid:${part(id, "task")}`),
+  /** R14: a task's hand-back, or one joiner's share of a group organiser's (`groupHandBackShareId`). */
+  handBackPaid: (id: string) => key(`hand-back-paid:${nestedPart(id)}`),
   /**
    * #4516 (owner decision, 15 Nov 2026, comment 6893252570): a hand-back reduced by card disputes lost for part of it,
    * named by the task and the lost disputes counted, sorted. A further reduction needs a further lost dispute, so

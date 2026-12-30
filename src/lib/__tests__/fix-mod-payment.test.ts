@@ -158,6 +158,7 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
   postHandBackObligation: vi.fn(async () => null),
+  postRefundObligation: vi.fn(async () => null),
 }));
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 const mockRequireActiveSessionUser = vi.fn<(...args: unknown[]) => Promise<Response | null>>(async () => null);
@@ -1287,7 +1288,7 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
       paymentRecoveryOperation: {
         findUnique: vi.fn().mockResolvedValue(null),
         findMany: vi.fn().mockResolvedValue([]),
-        create: vi.fn().mockResolvedValue({ id: "op_child", amountCents: 3000 }),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...data, id: "op_child" })),
       },
     });
     mockedAuth.mockResolvedValue(makeSession() as any);
@@ -1314,6 +1315,10 @@ describe("PUT /api/bookings/[id]/modify-dates — price increase", () => {
 
       expect(res.status).toBe(200);
       expect(mockRefundPaymentTransactions).not.toHaveBeenCalled();
+      // #4518 (R05): the edit's debt posts once, beside the organiser-card row, and by no other door.
+      const { postRefundObligation } = await import("@/lib/member-money/doors");
+      expect(vi.mocked(postRefundObligation).mock.calls.filter(([store]) => (store as unknown) === tx).map(([, , debt]) => debt))
+        .toEqual([expect.objectContaining({ bookingId: "bk1", scope: "modification", id: "mod1", amountCents: 3000 })]);
       const { runPaymentRecoveryOperationNow } = await import("@/lib/payment-recovery");
       // A lookup that throws leaves nothing to run; the debt stays owed.
       if (runs) expect(runPaymentRecoveryOperationNow).toHaveBeenCalledWith("op_child", expect.anything());

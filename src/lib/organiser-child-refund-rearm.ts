@@ -1,11 +1,50 @@
 /**
+ * The allocation slice an organiser child refund debt carries, and the durable
+ * marks on it.
+ *
  * #4851 review (`INV-PAY-153`): the durable mark a Stuck States "Try the card
  * again" leaves on a given-up organiser child refund debt. The re-arm restarts
  * attempts at 0, so without it the executor could not tell, once the refund
  * goes through, that the owed money is now back. Beside the reopen's own mark
- * (`organiserChildRefundWasReopened` in `organiser-child-refund.ts`).
+ * (`organiserChildRefundWasReopened`).
  */
 import type { Prisma } from "@prisma/client";
+
+/**
+ * The allocation an organiser child refund debt carries: one slice naming a
+ * transaction that cannot exist (see `reserveOrganiserChildRefund`), so a
+ * worker older than #3653 fails the row rather than closing it. The executor
+ * reads one thing from it - `reopenedAfterRefundId`, written when a debt whose
+ * recorded refund Stripe later failed is reopened
+ * (`recordOrganiserChildRefundStatus`, cron or webhook). The reopen restarts
+ * the retry budget at 0 attempts; this marker survives every claim and re-arm,
+ * and a debt carrying it is raised dead, not reopened again (`INV-PAY-114`).
+ */
+export function organiserChildRefundAllocationPlan(
+  key: string,
+  amountCents: number,
+  reopenedAfterRefundId?: string,
+): Prisma.InputJsonValue {
+  return [
+    reopenedAfterRefundId
+      ? { paymentTransactionId: key, amountCents, reopenedAfterRefundId }
+      : { paymentTransactionId: key, amountCents },
+  ];
+}
+
+/** Whether this organiser child refund debt was reopened after Stripe failed a refund it had recorded. */
+export function organiserChildRefundWasReopened(allocationPlan: Prisma.JsonValue): boolean {
+  return (
+    Array.isArray(allocationPlan) &&
+    allocationPlan.some(
+      (slice) =>
+        typeof slice === "object" &&
+        slice !== null &&
+        !Array.isArray(slice) &&
+        typeof slice.reopenedAfterRefundId === "string",
+    )
+  );
+}
 
 /**
  * #4851 review: the plan a Stuck States "Try the card again" leaves on a

@@ -2,8 +2,9 @@ import type { Prisma } from "@prisma/client";
 import { CARD_REFUND_OPERATION_ORDER_BY } from "../../card-refund-tie-order";
 import logger from "../../logger";
 import { CARD_REFUND_OPERATION_WHERE } from "../../open-card-refund-owed";
+import { ORGANISER_CHILD_REFUND_ROW_WHERE } from "../../organiser-child-refund-row";
 import { isRecordedRefundStatus } from "../../payment-transaction-status";
-import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
+import { CAPTURE_EVIDENCE_KEYS, evidenceString, lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { refundFamilyKey } from "./application-state";
 import { eventPosted } from "./booking-journal-read";
 import { lineDebtor, receiptFactContext } from "./booking-receipts";
@@ -18,7 +19,7 @@ import { claimCardRefundSlice, recoveryRowSlices, reserveCardRefundSlice, sliceO
 
 /**
  * R12 AND R13 IN THE ONE CASH WRITER (#4516, Ledger M4c; design R12/R13). `recordStripeRefundsAgainstTransaction`
- * calls this after its payment aggregate, under the Payment row it took first, in its own transaction, for every
+ * (and, for an organiser-settled child's refund, its recorder in `organiser-child-refund-executor.ts`, M6b) calls this after its payment aggregate, under the Payment row it took first, in its own transaction, for every
  * card refund row of the payment, so a run that missed one (an old colour, an inactive journal) is caught up by the
  * next run on that payment.
  *
@@ -49,11 +50,24 @@ import { claimCardRefundSlice, recoveryRowSlices, reserveCardRefundSlice, sliceO
  */
 
 type Db = Prisma.TransactionClient;
-type RefundRow = { stripeRefundId: string; stripePaymentIntentId: string | null; amountCents: number; status: string; stripeCreatedAt: Date | null; createdAt: Date; updatedAt: Date };
+export type RefundRow = { stripeRefundId: string; stripePaymentIntentId: string | null; amountCents: number; status: string; stripeCreatedAt: Date | null; createdAt: Date; updatedAt: Date };
+
+/**
+ * THE CARD REFUND ROWS THE JOURNAL FOLLOWS (`INV-SSOT`), for the writer below and the census: a refund of one of the
+ * payment's own charges, and (M6b, #4518) an organiser-settled child's, made out of its group's combined card payment
+ * and so on no charge of the child's own.
+ */
+export function journalCardRefundRowsWhere(paymentId: string) {
+  return { paymentId, OR: [{ paymentTransactionId: { not: null } }, ORGANISER_CHILD_REFUND_ROW_WHERE] } satisfies Prisma.PaymentRefundWhereInput;
+}
+
+/** How the release of a refund Stripe refused outright names itself, on the refund as its source (`INV-SSOT`): written by it, read by its prefix. */
+export const REFUSED_RELEASE_VERSION_PREFIX = "refused:";
+export const refusedReleaseVersion = (attemptKey: string) => `${REFUSED_RELEASE_VERSION_PREFIX}${attemptKey}`;
 
 type PostedJournal = NonNullable<Awaited<ReturnType<typeof journalOf>>>;
 
-async function journalOf(tx: Db, eventKey: string) {
+export async function journalOf(tx: Db, eventKey: string) {
   const event = await tx.memberMoneyEvent.findUnique({ where: { eventKey }, select: { journal: { select: { id: true, reversedBy: { select: { id: true } },
     applications: { select: { id: true } }, lines: { where: { account: "MEMBER_RECEIVABLE" }, select: { debtorKind: true, memberId: true, organisationId: true, evidence: true } } } } } });
   return event?.journal ?? null;
@@ -64,7 +78,7 @@ async function journalOf(tx: Db, eventKey: string) {
  * for a hand-made refund an officer's answer split over several slices, `INV-PAY-190`). A key names
  * its Stripe key's open generation, whichever it is (`reservationGenerationKey`): a key has at most one open.
  */
-async function answeringReservation(tx: Db, bookingId: string, row: RefundRow, attemptKey: string | undefined, amountCents = row.amountCents) {
+export async function answeringReservation(tx: Db, bookingId: string, row: RefundRow, attemptKey: string | undefined, amountCents = row.amountCents) {
   if (!attemptKey) return null;
   const state = await readMemberMoneyApplicationState(tx, bookingId);
   const stripeKey = stripeKeyOfReservation(attemptKey);
@@ -128,7 +142,7 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
   if (!payment || !(await eventPosted(tx, memberMoneyEventKeys.bookingCharge(payment.bookingId)))) return 0;
   const booking: RefundBooking = { bookingId: payment.bookingId, lodgeId: payment.booking.lodgeId };
   await lockMemberMoneyPayment(tx, booking.bookingId);
-  const rows: RefundRow[] = await tx.paymentRefund.findMany({ where: { paymentId: input.paymentId, paymentTransactionId: { not: null } },
+  const rows: RefundRow[] = await tx.paymentRefund.findMany({ where: journalCardRefundRowsWhere(input.paymentId),
     orderBy: { stripeRefundId: "asc" },
     select: { stripeRefundId: true, stripePaymentIntentId: true, amountCents: true, status: true, stripeCreatedAt: true, createdAt: true, updatedAt: true } });
   const dashboard = await dashboardAnswers(tx, input.paymentId);
@@ -150,7 +164,7 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
     const reservation = firstSeen ? await answeringReservation(tx, booking.bookingId, row, input.attemptKeys.get(row.stripeRefundId)) : null;
     if (reservation) {
       await releaseMemberMoneyRefundReservation(tx, failed, { bookingId: booking.bookingId, reservationId: reservation.id, reason: "REFUSED",
-        source: { kind: "REFUND", id: row.stripeRefundId, version: `refused:${reservation.attemptKey}` } });
+        source: { kind: "REFUND", id: row.stripeRefundId, version: refusedReleaseVersion(reservation.attemptKey) } });
       posted++;
     }
   }
@@ -179,10 +193,10 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
 }
 
 /** R12: applied through its reservation, or unapplied. */
-async function postRefundCash(tx: Db, context: MemberMoneyPostingContext, booking: RefundBooking, row: RefundRow, attemptKey: string | undefined): Promise<number> {
+export async function postRefundCash(tx: Db, context: MemberMoneyPostingContext, booking: RefundBooking, row: RefundRow, attemptKey: string | undefined): Promise<number> {
   const eventKey = memberMoneyEventKeys.refund(row.stripeRefundId);
   const source: MemberMoneySource = { kind: "REFUND", id: row.stripeRefundId, version: eventKey };
-  const evidence = { stripeRefundId: row.stripeRefundId, paymentIntentId: row.stripePaymentIntentId, attemptKey: attemptKey ?? null };
+  const evidence = { stripeRefundId: row.stripeRefundId, [CAPTURE_EVIDENCE_KEYS.refund]: row.stripePaymentIntentId, attemptKey: attemptKey ?? null };
   const clearing = { type: "amount" as const, account: "STRIPE_CLEARING" as const, side: "CREDIT" as const, amountCents: row.amountCents, booking, evidence };
   const reservation = await answeringReservation(tx, booking.bookingId, row, attemptKey);
   const owner = await refundDebtor(tx, booking.bookingId, "plain");
@@ -244,7 +258,7 @@ async function consumedReservations(tx: Db, pay: Pick<PostedJournal, "applicatio
  * R13: the answer, the cash and the answered reservation's funding, each reversed once. With the cash already reversed,
  * only an answer still standing, which a release before #5535 left behind.
  */
-async function reverseFailedRefund(tx: Db, context: MemberMoneyPostingContext, refundId: string, r12: PostedJournal): Promise<number> {
+export async function reverseFailedRefund(tx: Db, context: MemberMoneyPostingContext, refundId: string, r12: PostedJournal): Promise<number> {
   let posted = 0;
   const { live } = await refundAnswerChain(tx, refundId);
   const answer = live ? (await journalOf(tx, live))! : null;
@@ -389,6 +403,5 @@ async function applyLateRefund(tx: Db, context: MemberMoneyPostingContext, booki
 
 /** The attempt key an unapplied R12 kept as evidence (`postRefundCash`), or undefined when it had none. */
 function attemptKeyOfEvidence(evidence: Prisma.JsonValue | undefined): string | undefined {
-  const key = evidence !== null && typeof evidence === "object" && !Array.isArray(evidence) ? evidence.attemptKey : undefined;
-  return typeof key === "string" ? key : undefined;
+  return evidenceString(evidence, "attemptKey") ?? undefined;
 }

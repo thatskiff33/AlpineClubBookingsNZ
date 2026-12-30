@@ -205,6 +205,9 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
+// #4518 (M6b): a joiner's R05 posts on PostgreSQL (`organiser-child-refund.realdb.test.ts`); here, that the door hands its debt over.
+const childRefundDoor = vi.hoisted(() => ({ postOrganiserChildRefundObligation: vi.fn(async (..._args: unknown[]) => {}) }));
+vi.mock("@/lib/organiser-child-refund-obligation", () => childRefundDoor);
 // #4516 (M4d): a hand-back's R05 is the journal's (`member-money-hand-backs.test.ts`); here, that the edit asks for it.
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
@@ -4161,6 +4164,10 @@ describe("PUT /api/bookings/[id]/modify", () => {
         amountCents: 5000,
       }),
     });
+    // #4518 (M6b): the row just written is the debt that posts.
+    expect(childRefundDoor.postOrganiserChildRefundObligation).toHaveBeenCalledWith(
+      expect.anything(), { id: "op_child", amountCents: 5000 }, expect.objectContaining({ origin: "APP" }),
+    );
     expect(mockRunPaymentRecoveryOperationNow).toHaveBeenCalledWith("op_child", expect.anything());
     expect(mockRefundPaymentTransactions).not.toHaveBeenCalled();
 

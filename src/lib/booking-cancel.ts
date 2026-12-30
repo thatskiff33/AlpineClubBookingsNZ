@@ -1787,7 +1787,7 @@ async function claimPaidCancellation(
     await cleanupPromoRedemption(tx, bookingId);
 
     const { organiserChildDebtId, groupCancellationDebt, retainedAmountCents, refundAmountCents, refundPercentage, ledgerKeptCents } =
-      await finalisePaidCancellationRefund({ tx, bookingId, payment, organiserCard, money, appliedCreditCents, creditRestoredCents, keptAfterRestoreCents });
+      await finalisePaidCancellationRefund({ tx, bookingId, payment, organiserCard, money, appliedCreditCents, creditRestoredCents, keptAfterRestoreCents, journal, sessionUserId });
     const branch = paidCancellationBranch({
       manualDisposition: disposition.manualDisposition,
       refundMethod,
@@ -2119,9 +2119,9 @@ type PaidCancellationFinalRefund = {
 
 /** What this cancel finally returns: the policy's answer, or for a joiner the organiser paid for by card, what the organiser child's debt reserved. */
 async function finalisePaidCancellationRefund(
-  { tx, bookingId, payment, organiserCard, money, appliedCreditCents, creditRestoredCents, keptAfterRestoreCents }: {
+  { tx, bookingId, payment, organiserCard, money, appliedCreditCents, creditRestoredCents, keptAfterRestoreCents, journal, sessionUserId }: {
     tx: Prisma.TransactionClient; bookingId: string; payment: Payment; organiserCard: PaidCancellationDisposition["organiserCard"];
-    money: PaidCancellationMoney; appliedCreditCents: number; creditRestoredCents: number; keptAfterRestoreCents: number;
+    money: PaidCancellationMoney; appliedCreditCents: number; creditRestoredCents: number; keptAfterRestoreCents: number; journal: CancellationContext["journal"]; sessionUserId: string;
   },
 ): Promise<PaidCancellationFinalRefund> {
   const { paidAmountCents, refundableBaseCents } = money;
@@ -2158,7 +2158,7 @@ async function finalisePaidCancellationRefund(
         childBookingId: bookingId,
         childPayment: payment,
         amountCents: refundAmountCents,
-        overCap: "clamp",
+        overCap: "clamp", posting: { journal, origin: "APP", actorMemberId: sessionUserId },
       });
       refundAmountCents = debt?.amountCents ?? 0;
       organiserChildDebtId = debt?.id ?? null;

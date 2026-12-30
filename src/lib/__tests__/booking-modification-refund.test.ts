@@ -59,7 +59,8 @@ const plan = [{ paymentTransactionId: "txn-1", amountCents: 4000 }];
 const tx = {} as Prisma.TransactionClient;
 const heldBackByTransaction = new Map([["txn-held", 1500]]);
 const args = () => ({ door: "dateChange" as const, plan: null, bookingId: "booking-1",
-  payment: { id: "pay-1" } as never, bookingModificationId: "mod-1", pendingRefundAmountCents: 4000 });
+  payment: { id: "pay-1" } as never, bookingModificationId: "mod-1", pendingRefundAmountCents: 4000,
+  journal: { inactive: "unusable-currency" as const, detail: "test" }, actorMemberId: "member-1" });
 const execute = (ownCardRefund: { plan: typeof plan | null } | null = { plan }) => executeBookingModificationRefund({
   format: CLUB_FORMAT_TEST, bookingId: "booking-1", door: "dateChange", failureMessage: "refund failed",
   result: { pendingRefundAmountCents: 4000, paymentId: "pay-1", bookingModificationId: "mod-1", organiserChildRefund: null, ownCardRefund } as never,

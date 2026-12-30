@@ -1543,10 +1543,13 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
             await expect(captureApplied()).resolves.toMatchObject({ outcome: "settled" });
           };
           const stripe = await import("@/lib/stripe");
-          vi.spyOn(stripe, "listRefundsForPaymentIntent").mockImplementation((async () => {
-            if (when === "before the refund") await undoneThenPaid();
-            return [];
-          }) as never);
+          const listRefunds = vi.spyOn(stripe, "listRefundsForPaymentIntent").mockResolvedValue([]);
+          if (when === "before the refund") {
+            listRefunds.mockImplementationOnce(async () => {
+              await undoneThenPaid();
+              return [];
+            });
+          }
           const refunded = vi.spyOn(stripe, "processRefund").mockImplementation((async () => {
             if (when === "during the refund") await undoneThenPaid();
             return { id: "re_race_3642", status: "succeeded" };

@@ -10540,6 +10540,9 @@ model MemberMoneySourcePosting {
 }
 
 /// M4a: a durable claim on a refund family, using Stripe's attempt key verbatim.
+/// `paymentTransactionId` holds the source id of the receipt that funds it (M6b,
+/// #4518): the capture's PaymentTransaction, or, where none holds the capture, the
+/// group settlement or the payment intent the receipt was posted for. Not a foreign key.
 model MemberMoneyRefundReservation {
   id String @id @default(cuid())
   attemptKey String @unique

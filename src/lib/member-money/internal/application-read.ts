@@ -41,3 +41,37 @@ export async function readRefundObligationsOfBookings(db: Pick<Db, "memberMoneyO
   }
   return result;
 }
+
+/** One string a line's immutable evidence keeps under a key; null when it keeps none there. The one reader of it (`INV-SSOT`). */
+export function evidenceString(evidence: unknown, key: string): string | null {
+  const value = evidence !== null && typeof evidence === "object" && !Array.isArray(evidence) ? (evidence as Record<string, unknown>)[key] : null;
+  return typeof value === "string" ? value : null;
+}
+
+/**
+ * WHERE A LINE'S IMMUTABLE EVIDENCE NAMES ITS PAYMENT INTENT (`INV-SSOT`): a receipt's key and a refund's. Every writer
+ * of such a line and every reader here spell them from this; the migration's two functions read the same two, which
+ * `member-money-database-shape.test.ts` pins against its text.
+ */
+export const CAPTURE_EVIDENCE_KEYS = { receipt: "stripePaymentIntentId", refund: "paymentIntentId" } as const;
+type CaptureEvidenceKey = (typeof CAPTURE_EVIDENCE_KEYS)[keyof typeof CAPTURE_EVIDENCE_KEYS];
+
+/** The payment intent a line's immutable evidence names, under its receipt's key or its refund's. */
+export const evidenceIntent = (evidence: unknown, key: CaptureEvidenceKey): string | null => evidenceString(evidence, key);
+
+/**
+ * The card capture a line's cash came from or went back to, as `member_money_application_state` reads it. A receipt no
+ * PaymentTransaction holds (M6b, #4518: a group organiser's, a superseded intent's) and a refund no PaymentRefund holds
+ * keep theirs as their own line's evidence.
+ */
+export async function sourceCapture(db: Db, { kind, id }: { kind: string; id: string }, evidence: unknown, bookingId: string): Promise<string | null> {
+  if (kind === "PROVIDER_FACT") return evidenceIntent(evidence, CAPTURE_EVIDENCE_KEYS.receipt);
+  if (kind !== "PAYMENT" && kind !== "REFUND") return null;
+  const source = kind === "PAYMENT"
+    ? await db.paymentTransaction.findUnique({ where: { id }, select: { stripePaymentIntentId: true, payment: { select: { bookingId: true } } } })
+    : await db.paymentRefund.findUnique({ where: { stripeRefundId: id }, select: { stripePaymentIntentId: true, payment: { select: { bookingId: true } } } });
+  const rowless = source || kind === "PAYMENT" ? null : evidenceIntent(evidence, CAPTURE_EVIDENCE_KEYS.refund);
+  if (rowless) return rowless;
+  if (!source || source.payment.bookingId !== bookingId) throw new MemberMoneyPlanError(["application cash source must belong to its booking"]);
+  return source.stripePaymentIntentId;
+}

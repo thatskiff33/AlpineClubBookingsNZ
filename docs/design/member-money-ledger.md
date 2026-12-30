@@ -424,7 +424,7 @@ modules identify today's doors; their future writes converge on section 3's API.
 | R12 | Successful/accepted recorded card refund, from app or Stripe dashboard; `PaymentRefund` | Dr RP, Cr Stripe clearing for the exact recorded provider refund, linked to its obligation/application and attempt. A refund initiated but not yet recorded by Stripe is only a reservation. Retain today's provider-status predicate for counted refunds and reverse it if Stripe later fails it. A dashboard refund is recorded regardless of whether its answer is known; an unmatched amount is an unapplied member refund, never guessed onto a debt. |
 | R13 | Card refund refused or failed later; recovery and Stripe events | Before a counted refund exists: release the reservation, no cash posting. After R12: reverse the actual cash batch once. An attributed refund reverses Dr Stripe clearing, Cr RP; an unmatched refund reverses Dr Stripe clearing, Cr unapplied AR. Reverse any intervening attribution/reclassification as well, so only an actually answered obligation reopens. Follow #4361's hold and exact-answer rules; no automatic re-send after a paid-another-way close. A Xero event cannot restore Stripe-refunded truth. |
 | R14 | Bank hand-back, cash hand-back, refund request completion, paid-another-way full/part close; task resolution | Dr RP, Cr Bank/Cash for only the completed/evidenced transfer, with exact task, refund obligation and close-share identity. An unpaid credit note or task creation does not post this. A part close says what happens to the rest, as the officer chooses with no default (owner, 2 Nov 2026): the club keeps it, and a close-out clears it into a retained booking charge once; or it is still owed, and the obligation stays open for a later refund or close, which settles only that rest. |
-| R15 | Group organiser settlement/refund; `group-settlement`, organiser child refund executor | M6a records one cash debit and credits each child's receivable for its frozen share. A later organiser invoice has its own bank receipt for each new cash row. Each credit collects only the child's remaining charge. Neither is another payment by the child. M6b will fund child refund obligations from the receipt that paid for the place. |
+| R15 | Group organiser settlement/refund; `group-settlement`, organiser child refund executor | M6a records one cash debit and credits each child's receivable for its frozen share. A later organiser invoice has its own bank receipt for each new cash row. Each credit collects only the child's remaining charge. Neither is another payment by the child. M6b funds each child's refund debt from that child's credit on the receipt that paid for the place ([M6b](#m6b-group-refunds-and-hand-backs)). |
 | R16 | Stripe processing/refund fee and fee reversal; provider balance transaction | Dr Stripe fees, Cr Stripe clearing for actual fee evidence, one batch per balance transaction with a leg per fee component (M8 PR 2, `stripe-fee:<txn>`); a fee Stripe gives back posts the other way. Fee tax, if any, posts to Stripe fees, or to the input-GST account when `feeTaxTreatment` is `INPUT_GST` and the fee's own date falls in a GST-registered period (default, a missing row, and an unregistered period: Stripe fees). A club not registered for GST cannot record input GST here. An unreadable GST history refuses the fee only. Not the booking tax assumption. Pending fee discovery does not delay the gross receipt. |
 | R17 | Stripe payout/return of payout affecting member clearing | Dr Bank, Cr Stripe clearing for the evidenced transfer, opposite on return. Not revenue or another member payment. Post only the transfer needed to reconcile this clearing subledger; general bank reconciliation remains in Xero. M8 PR 2 posts the whole paid payout as the lane's interim choice (8 Dec 2026), an open question for the owner, and that question gates turning the postings on. A payout posts only when it was created on or after the instant frozen the first time the postings are turned on; that instant does not move. Each is dated at Stripe's creation of the payout, not its bank arrival. |
 | R18 | Subscription confirmation/approval billing, family invoice, annual components; membership billing | Dr AR to the frozen billing recipient, Cr subscription/component revenue/GST from immutable `MembershipSubscriptionChargeComponent` rows. Coverage does not multiply the charge. `NO_INVOICE`/exempt zero outcomes record explicit zero events. Receipt/reversal is R07/R08, not a new subscription charge. Joining fees use R19. |
@@ -676,11 +676,15 @@ from what is posted: `paidAnotherWay(record)` for a close, else
 record, a card-shortfall part and a review closed by hand), each at its live
 chain tip, so a reversed R14 is never covered. A hand-back paid "In cash" posts
 its R14 on CASH while its Xero payment settles to the bank code: a known
-`COMPONENT_UNUSABLE` conflict. So is a bank note from a group organiser's card
-refund closed paid another way (#5267): organiser shares post no R14 until M6.
-Until M6, so is the R13 of a reopened organiser joiner refund closed by bank:
-its row marks the failed refund only as `reopenedAfterRefundId`, and its
-unapplied R12 sits on the organiser's booking, not the joiner's. A payment left
+`COMPONENT_UNUSABLE` conflict. Since M6b (#4518) a bank note from one joiner's
+refund out of a group organiser's card payment, closed paid another way (#5267),
+is covered by its close's R14, on the joiner's booking. So is the R13 of a
+reopened joiner refund closed by bank: the row is sent again on its own Stripe
+key, so the failed refund is the one that answered that key's reservation. When
+two refunds answered it, or none (a refund from before M6b), it stays a
+`COMPONENT_UNUSABLE` conflict. An old whole-group refund (a plan frozen before
+#3653) closed paid another way posts no R14, so each of its joiners' notes stays
+that conflict until M9 (#4521). A payment left
 unsettled, part-settled or found already settled records nothing.
 
 `FAILED_LATER_REFUND_REVERSAL` records the invoice #4369's
@@ -1307,7 +1311,7 @@ CHARGE obligation lazily when collection needs one, without another charge.
 An officer reversal first reverses the receipt's collection exactly, through
 whichever credit it applied (its own line, a residue move's or a stand-in's),
 then the receipt itself.
-M4b excludes both organiser-share mirrors and later organiser-invoice cash; M6a records them under R15. No legacy decision reader changes.
+M4b excludes both organiser-share mirrors and later organiser-invoice cash; M6a records them under R15, and M6b what goes back out of them. No legacy decision reader changes.
 
 A writer selects only the instruments it wrote or decided in its own
 transaction: the Stripe intent it settled, the bank rows a Xero delivery moved
@@ -1456,8 +1460,9 @@ A hand-back the club pays by bank transfer or in cash posts its refund debt
 (R05, scope `hand-back`) with the task, then pays it (R14, `hand-back-paid:<task>`)
 when the treasurer marks it paid. The payment is funded only from the receipts
 that completion placed the money on. A joiner's hand-back paid to the group
-organiser onto the child's payment mirror (#3949) has none, so its R14, by bank,
-pays the debt funded from no receipt (#5480). An edit review closed onto that
+organiser onto the child's payment mirror (#3949) is funded, since M6b, from the child's
+own credit on the group's receipt; a group settled before M6a has no receipt, so
+its R14, by bank, pays the debt funded from none (#5480). An edit review closed onto that
 mirror posts as one closed by hand on the ordinary route: its R05 (scope
 `review`), then that R14. Cash is never refused for a cap: the applied part
 trims to what the debt still has open, and the rest debits the owner's
@@ -1495,17 +1500,20 @@ already bills, and a retained component (`kept-capture:<intent>`) for the rest.
 Approving that keep later reverses the component before the return posts. The
 comparison counts a kept-capture component on the ledger side as the gross it
 still carries. No card reservation is taken: the bank payment happens in the
-same transaction as the task. Organiser shares stay M6's.
+same transaction as the task. A group organiser's hand-back is [M6b's](#m6b-group-refunds-and-hand-backs).
 
 **Census and comparison report v3 (#5185).** Read-only checks over what M4d
 posts, for bookings whose R01 is in the journal, with history from before the
-journal's first M4d event left to M9. Five classes, defined once with the
+journal's first M4d event left to M9; for a joiner's share or raced cash that is
+its first M6b debt of either kind. Six classes, defined once with the
 refund census and reported by `booking-ledger:census` as integrity findings
 that hold its gate: `HAND_BACK_WITHOUT_EVENT` (a hand-back raised with no R05),
 `HAND_BACK_PAID_WITHOUT_EVENT` (paid with no R14), `UNAPPLIED_HAND_BACK` (an R14
 that paid no debt although the debt is the journal's), `HAND_BACK_OBLIGATION_DRIFT`
 (a debt open while its task is closed, or the reverse, or open with no task
-behind it) and `KEEP_WITHOUT_EVENT` (a kept late capture with no keep). Report
+behind it), `KEEP_WITHOUT_EVENT` (a kept late capture with no keep) and, from
+M6b, `GROUP_HAND_BACK_SHARES_DRIFT` (a group organiser's hand-back whose joiners'
+shares do not add up to it). Report
 v3, identity `JOURNAL_REFUND_PAYABLE`, compares each booking's open refund
 payable with what the legacy records still owe back on the debts the journal
 holds: each hand-back task whose R05 posted, at what it still owes, and each
@@ -1569,6 +1577,114 @@ coding of each leg kind; Bank's `memberReceiptsBankAccount` became a setting
 transfers each payout into it. That poster has its own switch, reads M8's
 evidence, posts every fee on the balance (not only the journal's R16 ones) and
 transfers the whole payout whatever R17 carries.
+
+### M6b group refunds and hand-backs
+
+Money a group organiser paid in one payment goes back one joiner at a time, and
+each amount is a debt on that JOINER's booking (`INV-MONEY-058`, #4518). M6a's
+receipt carries one credit per joiner, so each debt is funded from that joiner's
+own credit and never from another's. A receipt has no `PaymentTransaction`, so a
+reservation stands on the receipt's own source and names its Stripe payment from
+the line's evidence; the database checks read it the same way.
+
+| What goes back | R05 | Cash |
+| --- | --- | --- |
+| A joiner's edit, cancellation or approved appeal, to the organiser's card (`reserveOrganiserChildRefund`) | Beside the recovery row, for its amount after any clamp; scope `modification`, `cancellation` or `refund-request` | R12 from the refund's recorder; R13 when Stripe fails it later |
+| The organiser's cancel of a card group | The same, one per joiner, in the plan's transaction | The same |
+| The organiser's cancel of an Internet Banking group (#4042) | One per joiner's share, scope `hand-back`, id `<task>:<booking>`, after that joiner's R04 | One R14 per share, `hand-back-paid:<task>:<booking>`, when the one task is completed |
+| A joiner's own hand-back repaid to the organiser (#3949) | M4d's | M4d's R14, now funded from the joiner's credit |
+| Cash that raced a later invoice's waiver (#4299) | Scope `hand-back`, beside its task | M4d's R14 |
+| A joiner's dead card refund closed paid another way | The refund's own | By bank, R14 from the close record; by a Stripe refund on record, that refund's R12 |
+| A group card payment that settled nothing | `capture-return`, on the ORGANISER's booking | R06 `capture:<intent>`, then R12 |
+
+**Before Stripe is asked.** Each sender that refunds out of a group's payment
+first reserves the refund under the key it is about to send, as M4c does. The
+joiners' refunds therefore cannot together exceed the receipt, even when two run
+at once: each is held to its own joiner's credit. A broken cap stops that refund
+for the treasurer on Stuck States, and the edit or cancellation stands. A reopened
+debt is sent again on the SAME key, so the sender, which has just read Stripe and
+found no live refund under it, says so, and the key's next generation is reserved.
+A combined refund frozen before #3653 pays no one joiner's debt: it reserves
+nothing, posts nothing, and is sent as before (M9, #4521).
+
+**A group card payment that settled nothing** (the group was cancelled, or had
+moved on, when Stripe took the money) is refunded in full by the webhook. No
+payment row holds it, so the journal keeps it on the organiser's booking: in one
+short `lock(1)` transaction before Stripe is asked, its R06, its R05 and the
+reservation. If the group turns out to be paid by it after all, nothing is owed
+back: the settle first takes those three off, then posts the group's receipt. If a
+refund had already answered them, both facts stand and the census names the
+payment. A payment the group's receipt already names is not recorded this way
+either, even after it was refunded in full and the settlement moved to another card
+payment. A settlement has one receipt, for the first payment the journal recorded for
+it, so any other that was refunded and replaced is still recorded as owed back when
+Stripe delivers it late.
+
+Until Stripe answers, and again if the refund later fails, report v3 rightly lists
+the organiser's booking under `JOURNAL_REFUND_PAYABLE`: the club owes that money and
+no legacy row says so.
+
+Nothing the app or staff did with that payment is lost to a crash:
+
+- A redelivery that finds the app's refund already in Stripe records it and does not
+  ask again, because Stripe forgets a key after 24 hours. It looks whenever a
+  reservation has no standing answer, including one a settle has since released.
+- A refund staff make by hand in Stripe pays the same debt, reserved and answered at
+  once under a key naming that refund. One already there when the payment is delivered
+  is recorded, whether or not anything is left to refund, and the app sends no refund of its own: the officers are told to give
+  back whatever is left. A refund it replaces that Stripe failed is taken back first,
+  and one Stripe failed while it was being recorded, the app's own included, is taken
+  back after. A joiner's own
+  refund from the same payment is never read as hand-made: the app stamps a reason on it.
+- If staff refunded part and the payment then settles its group, nothing is taken off:
+  the census names the refunded part and the rest, which is counted twice.
+- A refund Stripe fails before the app recorded making it is refused at the webhook
+  while its reservation is open, so Stripe sends the failure again later. The
+  payment's own next delivery finds no standing refund, releases that reservation
+  against the failed one, and the failure is then accepted.
+- A refund an earlier delivery made is recorded before the officers are told of it
+  again, so a journal that keeps failing does not repeat that email on every
+  redelivery. A refund this delivery made is recorded last: nothing the officers
+  rely on waits for the journal.
+
+The settlement's intent binding takes precedence over a conflicting group id in
+Stripe metadata. The journal records the answer against the booking that holds
+the capture, even if the group has replaced its intent since. An earlier refund
+with the app's reason but a different amount or group id is not proof of a full
+refund. It follows the manual refund path and the officers check what is left.
+
+Two limits. No cron reads these refunds back from Stripe, so one that fails is known
+only by its webhook. A fault that keeps the reservation from being written, other than
+a broken cap, sends nothing: the officers are emailed that the payment is not
+refunded yet, and Stripe redelivers. Nothing durable records it: the reservation's
+transaction rolled back, so the journal holds none of it. If every redelivery
+fails, only that email and the error log say the organiser is still owed the money.
+
+When the organiser paid for a joiner through both the combined invoice and a later invoice, the
+group cancellation keeps the allocated transaction ids and cents with that
+joiner's share. Completion funds R14 from those receipts in that order. The
+census excludes the later invoice's part from the combined payment's refund.
+An individual hand-back also follows the original share row back to the group's
+receipt. A share with no allocation keeps the original group-only treatment.
+
+**A hand-back whose shares do not add up** to its task posts no R14 when it is
+completed, because nobody can say whose money went back. The bank payment itself is
+recorded as before, and `GROUP_HAND_BACK_SHARES_DRIFT` lists it. Dismissing a
+group organiser's hand-back is refused (`INV-PAY-124`); dismissing raced cash
+posts nothing and leaves the debt open, so the census goes on listing it
+(owner decision on #4516).
+
+**The group census** (`member-money:receipt-catch-up`) adds six classes:
+`GROUP_CHILD_COUNTED_TWICE`, `GROUP_REFUND_EXCEEDS_RECEIPT`,
+`GROUP_REFUND_WITHOUT_OBLIGATION`, `GROUP_REFUND_BEFORE_RECEIPT`,
+`GROUP_CAPTURE_SETTLED_AND_REFUNDED` and `GROUP_CAPTURE_COUNTED_TWICE`
+([maintenance](../MAINTENANCE.md#catch-up-and-census-member-money-receipts-m4b)).
+A refund owed between M6a's deploy and M6b's has a receipt and no R05, so it is
+listed. A group settled before M6a has no receipt, so its refunds post unapplied
+and are listed for M9, as the owner decided for M6a. No Stripe request, Xero
+document or share changes, nor any email to a member or organiser. The officers
+get two new emails about a late group payment, for the two refusals above, and the
+one about a failed refund now says to look in Stripe first.
 
 ### M5a member-credit engine
 
@@ -1725,7 +1841,7 @@ than opening a competing implementation lane.
 | M5a — Member-credit engine, inert | Pure R09–R11/R22 plans taking the caller's lot slices; the store's per-lot cap (C5) and member credit-ledger key assert; restores linked to their applications; verifier findings `credit_lot_overdrawn`, `restore_without_application` and `credit_batch_shape`. No door posts (`INV-MONEY-054`, `INV-MONEY-055`). | M1, M3, M4; #5527 | High: credit/money |
 | M5b — Post the app's credit writers | R09/R10 from `member-credit` give-backs, applications, elections and restores, slices from `CREDIT_LOT_USE_ORDER`; opening and age-up lots classified; a row the door cannot take whole stays unjournaled and the census names why. No back-post: older credit is M9's (owner, 30 Dec 2026, [record](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8204358528)). | M5a; #3879/#4347 | High: credit/money |
 | M5c — Post approvals, outside spend, repairs and merge | R11 grants and debits (own money and officer deductions), overpayment slices, R22 outside spend, Xero-origin R10 repairs and D4's member-merge transfer of credit lots. | M5b | High: credit/money |
-| M6 — Post organiser receipts and child obligations | R15 with combined invoice/source coverage, one cash receipt and frozen child applications/refunds; prove group sums and avoid child double counting. | M3–M5 | High: group settlement |
+| M6 — Post organiser receipts and child obligations | R15 with combined invoice/source coverage, one cash receipt and frozen child applications/refunds; prove group sums and avoid child double counting. In two parts: M6a the receipts, [M6b](#m6b-group-refunds-and-hand-backs) the refunds and hand-backs. | M3–M5 | High: group settlement |
 | M7 — Post subscriptions and joining/member fees | R18–R20 from immutable snapshots, family recipient/coverage, manual-paid/cancellation behaviour; local charge evidence works without Xero delivery. | M1; M4 for settlement adapters; D3 before tax activation | High: membership/money |
 | M8 — Record provider fees and clearing transfers | R16/R17, source-identity fee/payout evidence and reversal, settings/account coding; clearing report without bank-reconciliation UI. | M1, M4; #4908: the provider transports and owner-captured `recorded-sandbox` fixtures before provider activation (#4460's fakes alone do not meet it) | High: provider/accounting |
 | M9 — Prove and back-post the complete journal | R26 dry-run/apply tool, exact adopted provider coverage, missing-source report and structural/legacy parity census, owner-run command card and tested rollback reconstruction. Includes the credit rows written before M5, moved here from #4517 (owner, 30 Dec 2026, [record](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8204358528)). No read switch. | M2–M8; D3; discharge original #3584 history blockers | High: historical money |

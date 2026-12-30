@@ -4,17 +4,27 @@ import type { GroupSettlementForPosting } from "../../booking-ledger-group-settl
 import type { BookingLedgerPosting } from "../../booking-ledger-write";
 import { startOfClubDay, type CalendarDate } from "../../club-time";
 import { assertGlobalLockHeld } from "../../global-lock-held";
+import { CAPTURE_EVIDENCE_KEYS } from "./application-read";
 import { bookingOwnerDebtor, eventPosted } from "./booking-journal-read";
 import { collectReceiptCredit, receiptFactContext } from "./booking-receipts";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { memberMoneyEventKeys } from "./keys";
 import { postMemberMoneyEvent } from "./post";
 import { linkLegacyLinesToPostedBatch } from "./store";
+import { unwindSupersededGroupCapture } from "./superseded-group-capture";
 
 export async function postGroupSettlementReceipt(tx: Prisma.TransactionClient, context: BookingJournalContext,
   settlement: GroupSettlementForPosting, shares: readonly BookingLedgerPosting[], receiptDate?: CalendarDate | Date | null): Promise<void> {
-  if (isBookingJournalInactive(context) || !shares.length) return;
+  if (isBookingJournalInactive(context)) return;
   await assertGlobalLockHeld(tx, "Post group settlement receipt");
+  const fact = await tx.groupBookingSettlement.findUniqueOrThrow({ where: { id: settlement.id }, select: { paidAt: true,
+    stripePaymentIntentId: true, xeroInvoiceId: true, groupBooking: { select: { organiserBookingId: true } } } });
+  // M6b: an earlier delivery may have recorded this same payment as settling nothing. It is owed back to nobody now, even
+  // when the checks below leave the group without a receipt.
+  if (fact.stripePaymentIntentId) {
+    await unwindSupersededGroupCapture(tx, context, { bookingId: fact.groupBooking.organiserBookingId, paymentIntentId: fact.stripePaymentIntentId });
+  }
+  if (!shares.length) return;
   const eventKey = memberMoneyEventKeys.groupReceipt(settlement.id);
   if (await eventPosted(tx, eventKey)) return;
   const lines = await tx.bookingLedgerLine.findMany({ where: { postingKey: { in: shares.map((share) => share.postingKey) } },
@@ -26,10 +36,8 @@ export async function postGroupSettlementReceipt(tx: Prisma.TransactionClient, c
   if ((kind !== "BANK_RECEIPT" && kind !== "CARD_CAPTURE") || lines.some((line) => line.kind !== kind || line.amountCents <= 0)) return;
   const charges = await tx.memberMoneyEvent.count({ where: { eventKey: { in: lines.map((line) => memberMoneyEventKeys.bookingCharge(line.bookingId)) } } });
   if (charges !== lines.length) return;
-  const fact = await tx.groupBookingSettlement.findUniqueOrThrow({ where: { id: settlement.id }, select: { paidAt: true,
-    stripePaymentIntentId: true, xeroInvoiceId: true, groupBooking: { select: { organiserBookingId: true } } } });
   const evidence = { settlementId: settlement.id, organiserBookingId: fact.groupBooking.organiserBookingId,
-    stripePaymentIntentId: fact.stripePaymentIntentId, xeroInvoiceId: fact.xeroInvoiceId };
+    [CAPTURE_EVIDENCE_KEYS.receipt]: fact.stripePaymentIntentId, xeroInvoiceId: fact.xeroInvoiceId };
   // The live settle writes paidAt after this door; Xero's civil payment date travels with the call.
   const at = typeof receiptDate === "string" ? new Date(startOfClubDay(receiptDate, context.zone)) : receiptDate ?? fact.paidAt;
   const clock = at ? receiptFactContext(context, at) : context;

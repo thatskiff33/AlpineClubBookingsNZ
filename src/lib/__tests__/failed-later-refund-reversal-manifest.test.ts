@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   eventFindUnique: vi.fn(),
   manifestFindFirst: vi.fn(),
   coverageFindFirst: vi.fn(),
+  reservationFindMany: vi.fn(),
   syncOperationFindUnique: vi.fn(),
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
@@ -28,6 +29,7 @@ vi.mock("@/lib/prisma", () => {
     paymentRecoveryOperation: { findUnique: mocks.operationFindUnique },
     memberMoneyEvent: { findUnique: mocks.eventFindUnique },
     memberMoneyExportManifest: { findFirst: mocks.manifestFindFirst },
+    memberMoneyRefundReservation: { findMany: mocks.reservationFindMany },
     memberMoneyExportCoverage: { findFirst: mocks.coverageFindFirst },
     xeroSyncOperation: { findUnique: mocks.syncOperationFindUnique },
   };
@@ -43,7 +45,7 @@ vi.mock("@/lib/member-money/internal/store", async (importOriginal) => ({
 
 import { recordFailedLaterRefundReversalManifest } from "@/lib/member-money/doors";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
-import { buildCardRefundFailedLaterRecoveryKey } from "@/lib/payment-recovery-keys";
+import { buildCardRefundFailedLaterRecoveryKey, buildOrganiserChildCancellationRefundKey } from "@/lib/payment-recovery-keys";
 import { buildCardRefundStillOwedRecoveryKey } from "@/lib/card-refund-still-owed-keys";
 import { hutFeeRefundLine } from "@/lib/xero-hut-fee-line-codes";
 import { cardRefundReversalInvoiceKey } from "@/lib/xero-card-refund-reversal-invoice";
@@ -184,6 +186,21 @@ describe("recordFailedLaterRefundReversalManifest", () => {
     ]));
     await record();
     expect(written()).toMatchObject({ outcome: "CONFLICT", reason: "COMPONENT_UNUSABLE", coverage: [] });
+  });
+
+  // M6b (#4518): a joiner's row is sent again on its own key, so its failed refund is the one that answered that key.
+  it.each([
+    { name: "covers the R13 of the one refund that answered its key", refunds: [REFUND_ID], outcome: "COVERED", reason: null },
+    { name: "names no one R13 once two refunds on its key failed", refunds: [REFUND_ID, "re_failed_2"], outcome: "CONFLICT", reason: "COMPONENT_UNUSABLE" },
+    { name: "names none for a refund from before M6b, which answered no reservation", refunds: [], outcome: "CONFLICT", reason: "COMPONENT_UNUSABLE" },
+  ])("a group joiner's row $name", async ({ refunds, outcome, reason }) => {
+    const key = buildOrganiserChildCancellationRefundKey("settle_1", BOOKING_ID);
+    mocks.operationFindUnique.mockResolvedValue(recoveryRow(OPERATION_ID, key, [{ paymentTransactionId: key, amountCents: 8_000, reopenedAfterRefundId: REFUND_ID }]));
+    mocks.reservationFindMany.mockResolvedValue(refunds.map((stripeRefundId) => ({ release: { stripeRefundId } })));
+    await record();
+    expect(mocks.reservationFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { OR: [{ attemptKey: key }, { attemptKey: expect.anything() }], release: { is: { reason: "ANSWERED" } } } }));
+    expect(written()).toMatchObject({ outcome, reason });
   });
 
   it("a still-owed rest's close reads the failed refund from the row it was first owed on", async () => {
