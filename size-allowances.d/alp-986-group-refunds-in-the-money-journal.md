@@ -8,7 +8,7 @@ it already decides the refund: a debt, a reservation or a refund has to post in
 the same transaction as the row it describes, so it cannot move away from it.
 
 file: src/lib/payment-transactions.ts
-lines: 1956
+lines: 1964
 reason: two lines on the shared reservation step, so a group refund with no
   payment row of its own can use it instead of a copy.
 
@@ -20,7 +20,7 @@ reason: the calls into `superseded-group-refund-journal.ts` and the answers they
   late group payment goes back.
 
 file: src/lib/group-cancel.ts
-lines: 1153
+lines: 1158
 reason: the reservation before each of the two combined-refund sends, with the
   one description of that refund they share, and the hand-back's debt in the
   joiner's own transaction.
