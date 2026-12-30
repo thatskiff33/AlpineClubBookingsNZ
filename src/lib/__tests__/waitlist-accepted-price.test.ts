@@ -463,6 +463,18 @@ describe("chargeNightsLeftAtAcceptedPrice", () => {
     expect(store.persist).not.toHaveBeenCalled();
   });
 
+  it("refuses, writing nothing, where the floor would stretch a code that raised the price", async () => {
+    // One code put $50 on and another took $60 off: $10 off stored, and $70 to take off now.
+    codesTakeOff(8000);
+    const booking = sam({
+      promoRedemptions: [code({ priceAdjustmentCents: 5000 }), code({ id: "r2", priceAdjustmentCents: -6000 })],
+      totalPriceCents: 12000, promoAdjustmentCents: -1000, finalPriceCents: 11000,
+    });
+    await expect(charge(booking, 2)).rejects.toMatchObject({ status: 409 });
+    expect(store.cap).not.toHaveBeenCalled();
+    expect(store.write).not.toHaveBeenCalled();
+  });
+
   it("can come to nothing", async () => {
     codesTakeOff(10000);
     expect(await charge(sam({ promoRedemptions: [code()], promoAdjustmentCents: -10000, finalPriceCents: 5000 }), 2)).toBe(0);

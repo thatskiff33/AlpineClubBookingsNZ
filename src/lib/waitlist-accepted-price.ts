@@ -18,6 +18,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import type { CalendarDate } from "@/lib/club-time";
 import {
   editedBookingTotalCents,
+  NegativeEditedHeadlineError,
   refuseNegativeStoredGuestTotals,
   valuedStrandNightPrices,
 } from "@/lib/edit-night-valuation";
@@ -322,6 +323,11 @@ export async function chargeNightsLeftAtAcceptedPrice(
   // No record says what was taken off which night, or the codes would take off more
   // than the nights left cost, so the whole stored discount is cut to fit, as an edit
   // under way carries it: every code stays used, one whose guest has come off included.
+  // Cutting to fit shrinks a discount. The floor can ask for more than was stored, and
+  // stretching codes of which one raised the price would record what neither did.
+  if (promoAdjustmentCents < booking.promoAdjustmentCents && booking.promoRedemptions.some((one) => one.priceAdjustmentCents > 0)) {
+    throw new NegativeEditedHeadlineError();
+  }
   const snapshot = await snapshotBookingNightAdjustments(tx, bookingId);
   const scaled = await capCarriedPromotionRecords(tx, {
     bookingId, storedPromoAdjustmentCents: booking.promoAdjustmentCents, cappedPromoAdjustmentCents: promoAdjustmentCents,
