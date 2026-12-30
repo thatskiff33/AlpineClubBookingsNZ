@@ -5160,7 +5160,8 @@ recorded fee), not its fee alone:
     (`additional-capture-receipt-requeue.ts`), or once that invoice's own Retry
     has sent it (`returnReceiptsOnceGapInvoiceIsInXero`, ALP-1328). Left refused,
     Xero would show the member owing money the club holds. While the app may still
-    bill the shortfall (`appMayStillBillShortfall`), or its invoice is not in Xero,
+    bill the shortfall (`appMayStillBillShortfall`), or its missing invoice may
+    still come (`gapInvoiceMayStillCome`: not voided, nor answered by hand),
     a receipt for one of the gap's own changes (`isPrimaryInvoiceGapChange`), or
     one that carried their unpaid balance (`INV-PAY-191`), that would leave some
     over is refused whole, whichever invoice comes

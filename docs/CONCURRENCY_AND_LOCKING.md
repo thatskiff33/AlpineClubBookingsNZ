@@ -1840,8 +1840,14 @@ does nothing where the link is not active or an officer answered the operation.
 The race is with a receipt still deciding: it writes its refusal after the count
 found none. Its second look then takes the same keys and finds the same operation
 in Xero, so it puts itself back. Whichever commits second sees the other. It is
-not hooked to the Retry's claim: that invoice may still fail. A crash between the
-send and the return leaves the refusal, which told an officer, for its Retry.
+not hooked to the Retry's claim: that invoice may still fail. A crash between the send and the
+return leaves the refusal, which told an officer, for its Retry.
+
+Another change's invoice may not have followed the money yet (`INV-PAY-140`).
+Before it decides money that may be that change's, the receipt's worker, holding
+nothing, waits while the earlier request's cancel is in flight, or makes that
+move itself (`letUnlinkedInvoicesFollow`), under the move's own keys. The plan
+store then compares what others record again, under the capture's key.
 
 **What asks again.** `queueShortfallInvoicesNowPossible`
 (`xero-primary-invoice-shortfall-sweep.ts`) puts unbilled tasks' bookings

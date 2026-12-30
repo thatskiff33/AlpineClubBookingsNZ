@@ -31,6 +31,8 @@
  *   (`applyQueuedAction`), that parked it on an ask already FAILED, through
  *   `followSupersededAskInvoicesForIntentSafely`: a leg landing after the
  *   supersession's own move;
+ * - the card receipt's worker, before it decides money that may be another
+ *   change's (`letUnlinkedInvoicesFollow`, ALP-1328);
  * - the waiting-invoice reaper, before it retires an invoice whose booking no
  *   longer names its intent: the backstop for a crash between the others. It
  *   keeps, never retires, an invoice whose ask's cancel is still in flight

@@ -6380,8 +6380,8 @@ primary booking invoice create saves its link -> worth gap check (#3980,
       officer marked either (ALP-1328, INV-PAY-191)
     a card receipt for a change in the shortfall, or one that carried its unpaid
       balance (INV-PAY-191), more than its invoices have room for, while the app
-      may still bill the shortfall (gap-review-task) or its invoice is not in
-      Xero (gap-invoice-not-in-xero) -> FAILED whole, so its rest is not lost,
+      may still bill the shortfall (gap-review-task) or send its missing invoice
+      (gap-invoice-not-in-xero) -> FAILED whole, so its rest is not lost,
       whichever invoice comes first. Any other receipt is recorded at once as
       far as it fits. So is one held for the task once a person resolved it (by
       its Retry), or where the app never bills the shortfall (no change can carry

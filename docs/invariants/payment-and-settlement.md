@@ -1936,24 +1936,25 @@ balance).
 - **Share.** On a live booking the gap may take all of a capture for its own
   changes. After the primary it may take, of another change's, at most
   `carriedAskCents`; of an unnamed one, all. Never over its room.
-- **Never another's money.** Carried proves when money was asked for, not what
-  for. What other changes' invoices bill (naming the capture, or unpaid and
+- **Never another's money.** What other changes' invoices bill (naming the capture, or unpaid and
   linked to no payment that pays them) and the credit-release sweep's part
-  come out of the share. One unlinked leaves an unnamed payment none; one
-  unreadable leaves none. The rest goes to an officer.
+  come out of the share. One still to follow the money (`INV-PAY-140`) is waited
+  for or moved first. One unlinked leaves an unnamed payment none; one
+  unreadable leaves none. An officer is told.
 - **Cancelled:** nothing of another change's.
 - **Beside a paying invoice** that bills less than a capture carrying gap
   money, a receipt records the rest. Its plan names that invoice
   (`payingOperationIds`), whose Retry still pays it.
 - **Held whole** (a gap change's, or one carrying) where gap money would be
-  left over while the app may bill the gap or its invoice is missing, whichever
-  comes first. Otherwise what fits is recorded; if nothing fits and the gap's
-  invoice is missing, refused for it.
+  left over while the app may still bill the gap or send its missing invoice,
+  whichever comes first. One voided or answered by hand holds nothing: what fits
+  is recorded, or it is refused.
 - **Back to PENDING**, under the gap changes' keys: when the app queues that
   invoice, and when a send or Retry puts it in Xero. Never with a stored plan
   or an officer's mark, nor for an invoice an officer answered.
-- **Limits.** A crash between the send and the return leaves the alerted
-  refusal for Retry. A receipt finished in part is not reopened.
+- **Limits.** A crash between a send and the return leaves the alerted refusal
+  for Retry; one between a release and its receipt, the repair report's finding.
+  A receipt finished in part is not reopened.
 - Pinned by `additional-capture-gap-share.test.ts`,
   `additional-capture-recorder.test.ts`,
   `additional-capture-receipt-legs.realdb.test.ts`,
