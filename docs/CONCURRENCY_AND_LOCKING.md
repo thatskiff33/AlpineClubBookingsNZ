@@ -5914,7 +5914,17 @@ topology. Completion and past-waitlist cancellation re-read each candidate
 under global → lodge before the status claim and reconciliation. Cross-lodge
 waitlist offer/confirm paths lock affected lodges in sorted order, re-read the
 offer/version epoch, and only the winning guarded claim reconciles. A lost
-claim performs no allocation side effect. This is why settings or planner
+claim performs no allocation side effect. The confirm's two cancellations also
+close that booking's open consent requests (`closeReplacedConsentRequests`,
+`INV-GUEST-021`) under the keys they hold: one `updateMany` guarded on `PENDING`,
+after the winning claim. A consent answer takes `lock(1)` too, so one that commits
+first stands and one that comes second is refused. The settings the confirm and the
+offer pass judge consent by are read before the first transaction (`INV-LOCK-004`).
+When an agreed member must be asked again, the create also takes the
+`ClubModuleSettings` row `FOR SHARE` (`assertMemberGuestsCanStillAnswer`) after
+`lock(1)` and the lodge key, then reads whether member guests are still on. The
+modules route updates that row first in its transaction and takes no advisory key,
+so a switch-off waits for the create, or the create sees it and rolls back. This is why settings or planner
 changes must still reconcile against the current writer matrix rather than
 assuming a route-local plan is safe to apply.
 
