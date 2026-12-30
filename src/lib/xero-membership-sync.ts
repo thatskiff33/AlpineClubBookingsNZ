@@ -1422,8 +1422,8 @@ export async function refreshAllMembershipStatuses(
     )
   );
   // #5190 PR 3: a top-up has no coverage, so its invoice is followed here.
-  await retireVoidedOtherInvoices(changedInvoices); // ALP-1343
   await syncAgeUpTopUpInvoices(changedInvoices, clubToday(await readClubTimeZoneOutsideRequest()));
+  await retireVoidedOtherInvoices(changedInvoices); // ALP-1343
   const changedChargeCoverage = changedInvoiceIds.length > 0
     ? await prisma.membershipSubscriptionChargeCoverage.findMany({
         where: {

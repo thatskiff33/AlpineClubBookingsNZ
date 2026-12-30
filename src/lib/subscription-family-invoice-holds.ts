@@ -28,7 +28,8 @@ type Store = Prisma.TransactionClient | PrismaClient;
 /**
  * Every family-group membership whose member already holds a LIVE season Xero
  * invoice (xeroInvoiceId not null, or another live one recorded beside it,
- * ALP-1343) OR an ACTIVE coverage claim (releasedAt IS NULL). The preview's per-member skip-set only suppresses the invoice-HOLDER;
+ * ALP-1343) OR an ACTIVE coverage claim (releasedAt IS NULL).
+ * The preview's per-member skip-set only suppresses the invoice-HOLDER;
  * a family group billed PER_FAMILY would otherwise mint a SECOND family charge
  * to the recipient because a not-yet-invoiced child (no invoice link, no
  * coverage row) still proceeds through the PER_FAMILY branch and folds the whole
