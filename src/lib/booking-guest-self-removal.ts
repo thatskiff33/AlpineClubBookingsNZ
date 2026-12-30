@@ -45,10 +45,8 @@ export type GuestSelfRemovalEligibility = {
  * The self-removal rule, evaluated server-side and shared by every surface that
  * offers (or explains the absence of) the action.
  *
- * TWO refusals stay server-only, and for the same reason: both need facts this
- * predicate is not given.
- *
- * The first is a SETTLED booking whose reduction needs an explicit
+ * One refusal stays server-only, because it needs facts this predicate is not
+ * given: a SETTLED booking whose reduction needs an explicit
  * refund-vs-account-credit election, which the owner (not a departing guest)
  * must make. Predicting it would mean knowing the price delta of removing this
  * guest, and that is the full repricing pass — season rates, group discount,
@@ -58,11 +56,10 @@ export type GuestSelfRemovalEligibility = {
  * election), so the page shows the action and the card surfaces the service's
  * plain-English 400 verbatim if it is refused.
  *
- * The second is a lodge with no room (ALP-1276, `INV-MOD-013`): taking the last
- * adult off an unpaid booking that holds no beds parks it for an officer, which
- * holds them, so a full lodge refuses it (`assertBedsForReviewPark`).
+ * A full lodge is not one: the last adult can always leave (ALP-1276,
+ * `INV-MOD-013`), and the review they leave open blocks payment instead.
  *
- * A third USED TO BE #3031's evidence gate (INV-MOD-028), and is not any more:
+ * Another USED TO BE #3031's evidence gate (INV-MOD-028), and is not any more:
  * #3032 turned that gate from a refusal into a park, so a booking whose stored
  * sold-price rows cannot price the credit no longer refuses the removal at all —
  * the guest comes off and the amount is held for the club to confirm. There is no

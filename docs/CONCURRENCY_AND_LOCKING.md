@@ -7741,7 +7741,11 @@ less credit is not queued for cancelling as stale.
 An edit that parks a booking holding no beds takes them. A guest removal and an
 edit that keeps the price skip the batch edit's own bed check, so
 `assertBedsForReviewPark` checks the lodge has room under the lodge lock each
-already holds. A booking that holds its beds is not asked.
+already holds. A booking that holds its beds is not asked. Someone leaving is not
+refused: on the same answer (`reviewParkLacksBeds`) the removal opens the review
+and leaves the status and hold alone, so nothing takes a bed. Until the officer
+decides, every edit reads that booking's credit without moving it and never
+settles it at $0.
 
 A decline commits `REJECTED` in one transaction and cancels in the next. A card
 capture that lands between them on a parked booking reads `REJECTED` under the

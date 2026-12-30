@@ -62,7 +62,7 @@ import {
 } from "@/lib/booking-modify";
 // Imported directly, not through the barrel: route tests mock the barrel whole.
 import { EDIT_DOOR_BOOKING_INCLUDE } from "@/lib/booking-modify-validation";
-import { assertBedsForReviewPark } from "@/lib/booking-modify-hold";
+import { assertBedsForReviewPark, reviewParkLacksBeds } from "@/lib/booking-modify-hold";
 import { readNightsFreedByEdit, type FreedBookingNights } from "@/lib/booking-edit-freed-nights";
 import { creditGiveBackHistory } from "@/lib/booking-credit-give-back-marker";
 import type { SupersededPrimaryPaymentIntent } from "@/lib/booking-payment-cleanup";
@@ -751,12 +751,11 @@ export async function removeBookingGuestInTransaction({
     nowFlagged: requiresAdultSupervisionReview(remainingGuests),
     removedGuestName: `${guestToRemove.firstName} ${guestToRemove.lastName}`,
   });
-  await assertBedsForReviewPark(tx, {
-    booking,
-    lodgeId: bookingLodgeId,
-    guests: remainingGuests,
-    parkForReview: reviewUpdate.parkForReview,
-  });
+  // ALP-1276: a full lodge refuses an owner's or officer's park, but never keeps
+  // someone who is leaving: their review opens with the status left as it is.
+  const park = { booking, lodgeId: bookingLodgeId, guests: remainingGuests, parkForReview: reviewUpdate.parkForReview };
+  if (!isSelfRemoval) await assertBedsForReviewPark(tx, park);
+  else if (await reviewParkLacksBeds(tx, park)) reviewUpdate.parkForReview = false;
 
   // Settle the reduction through the same policy-based machinery the batch
   // modify path uses (#1014): a captured payment is refunded/credited only up

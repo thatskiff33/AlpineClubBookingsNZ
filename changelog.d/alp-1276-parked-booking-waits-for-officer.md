@@ -22,6 +22,8 @@
     booking holds no beds yet and the lodge has no room for the party. This now
     covers taking the only adult off, and a change that keeps the price, such as
     correcting a name. An officer can free some beds first, or cancel the booking.
+    A guest who takes themselves off, says no, or never answers is not refused:
+    they come off, and the booking waits on the Approvals tab without beds.
   - **Consent needs attention** now says when a guest who said no cannot be taken
     off because the lodge is full or a review is still open. It used to say
     nothing was blocking it.
@@ -32,6 +34,9 @@
   - When an organiser pays for a group, a joiner whose own review is still open
     is no longer emailed to pay. They are asked when an officer approves, unless
     the officer turns that email off.
+
+  Rejecting a booking that is already paid refunds the member by the club's
+  normal cancellation rules.
 
   Bookings changed before this release are not put right by themselves. They
   can no longer be paid until an officer decides them. How to find them is in

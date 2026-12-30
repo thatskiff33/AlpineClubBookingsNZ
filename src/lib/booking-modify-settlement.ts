@@ -5,6 +5,7 @@
 
 import { settleOrganiserExtraReduction } from "@/lib/organiser-extra-netting";
 import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import {
   BookingStatus,
   PaymentStatus,
@@ -495,11 +496,15 @@ export async function applyLifecycleTransitions(
   },
 ): Promise<LifecycleTransitionResult> {
   const hasNonMembers = !guestsForPricing.every((g) => g.isMember);
+  // ALP-1276 (`INV-MOD-013`): the review as this edit leaves it. While it is open
+  // the booking neither settles at $0 nor has its credit moved, parked or not.
+  const reviewOpen = openReviewBlocksNewPayment({ ...(reviewUpdate ?? booking), status: booking.status });
   const hold = await resolveEditedBookingHold(tx, {
     booking,
     newCheckIn,
     hasNonMembers,
     parkForReview: Boolean(reviewUpdate?.parkForReview),
+    reviewOpen,
     skipBookingLifecycleRules,
   });
   const { newNonMemberHoldUntil, clearDraftExpiresAt } = hold;
@@ -547,7 +552,7 @@ export async function applyLifecycleTransitions(
     finalPriceCents: newFinalPriceCents,
     changeFeeCents: feeOwedCents,
   });
-  if (!skipBookingLifecycleRules && isRepriceablePrePayment) {
+  if (!skipBookingLifecycleRules && isRepriceablePrePayment && !reviewOpen) {
     const appliedBeforeClamp = await deriveBookingAppliedCreditCents(
       bookingId,
       tx,
@@ -560,7 +565,7 @@ export async function applyLifecycleTransitions(
       appliedCreditCents = clamp.appliedCreditCents;
       refundedExcessCreditCents = clamp.refundedExcessCents;
     }
-  } else if (newStatus === BookingStatus.AWAITING_REVIEW) {
+  } else if (reviewOpen || newStatus === BookingStatus.AWAITING_REVIEW) {
     appliedCreditCents = await deriveBookingAppliedCreditCents(bookingId, tx);
   }
   const effectivePriceCents = bookingAmountOwedCents({
@@ -570,7 +575,7 @@ export async function applyLifecycleTransitions(
   });
 
   if (
-    !skipBookingLifecycleRules && effectivePriceCents === 0 &&
+    !skipBookingLifecycleRules && !reviewOpen && effectivePriceCents === 0 &&
     (newStatus === BookingStatus.PAYMENT_PENDING || (newStatus === BookingStatus.CONFIRMED && isUnpaidConfirmedWholeLodge(booking)))
   ) {
     newStatus = BookingStatus.PAID;

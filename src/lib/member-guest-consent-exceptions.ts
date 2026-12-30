@@ -117,8 +117,8 @@ export async function loadMemberGuestConsentQueueCounts(
  * `AWAITING_REVIEW` and `LODGE_FULL` (ALP-1276): Edit Booking, the officer's
  * only screen for taking the guest off, refuses a booking parked for review, and
  * any change to an active booking the lodge has no room for (a waitlisted one is
- * not asked). A decline itself is refused for beds
- * only when it would park the booking (`INV-MOD-013`), stored as `OTHER`.
+ * not asked). A decline or a lapse itself is never refused for beds
+ * (`INV-MOD-013`).
  *
  * `NO_LONGER_BLOCKED` exists because this column is re-derived from the live
  * booking (see the module docblock) and the booking moves on. A row refused as

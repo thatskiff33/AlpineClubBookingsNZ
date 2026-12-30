@@ -18,13 +18,14 @@ const HOLD_ON = { enabled: true, holdDays: 7, source: "default" };
 
 const resolve = (
   booking: EditDoorBookingOverrides,
-  edit: { hasNonMembers?: boolean; parkForReview?: boolean } = {},
+  edit: { hasNonMembers?: boolean; parkForReview?: boolean; reviewOpen?: boolean } = {},
 ) =>
   resolveEditedBookingHold({} as Prisma.TransactionClient, {
     booking: editDoorBooking({ status: "PENDING", hasNonMembers: true, nonMemberHoldUntil: DEADLINE, checkIn: CHECK_IN, ...booking }),
     newCheckIn: CHECK_IN,
     hasNonMembers: edit.hasNonMembers ?? true,
     parkForReview: edit.parkForReview ?? false,
+    reviewOpen: edit.reviewOpen ?? edit.parkForReview ?? false,
     skipBookingLifecycleRules: false,
   });
 
@@ -71,6 +72,16 @@ describe("any other PENDING booking", () => {
   ])("parks for review and stays parked when %s", async (_when, policy, deadline) => {
     holdPolicy.mockResolvedValue(policy);
     expect(await resolve({}, { parkForReview: true })).toMatchObject({ newStatus: "AWAITING_REVIEW", newNonMemberHoldUntil: deadline });
+  });
+
+  // ALP-1276: someone left it and a full lodge had no beds to park it in.
+  it.each([
+    ["the hold is off", HOLD_OFF, {}],
+    ["the hold would give another deadline", HOLD_ON, {}],
+    ["every guest is now a member", HOLD_ON, { hasNonMembers: false }],
+  ])("under review but not parked, keeps PENDING and its deadline when %s", async (_when, policy, edit) => {
+    holdPolicy.mockResolvedValue(policy);
+    expect(await resolve({}, { ...edit, reviewOpen: true })).toEqual({ newStatus: "PENDING", newNonMemberHoldUntil: DEADLINE, clearDraftExpiresAt: false });
   });
 
   it("moves to PAYMENT_PENDING with no deadline when the hold is off", async () => {

@@ -31,6 +31,15 @@ the park can still settle it to `PAID`, with the review left open: a card paymen
 at the unchanged price, and a bank transfer Xero reports on an Internet Banking
 booking.
 
+One edit opens a review without parking. When someone leaves an unpaid booking
+that holds no beds (a self-removal, a declined or a lapsed consent) and the lodge
+has no room for whoever is left, they come off, the review opens `PENDING`, and
+the booking keeps its `DRAFT`, `PENDING` or `PAYMENT_PENDING` status and its hold.
+It holds no beds and takes no payment, and the confirm-pending job skips it, until
+an officer decides. Approval keeps that status too; the next step then checks for
+room as it does for any booking without beds. An owner's or officer's own edit is
+refused instead.
+
 An unpaid approved request booking stays `PENDING` through an edit that does not
 park it for review, and officer approval releases a parked one to `PENDING`, not
 `PAYMENT_PENDING`, so it keeps its beds and payment deadline (`INV-MOD-013`,

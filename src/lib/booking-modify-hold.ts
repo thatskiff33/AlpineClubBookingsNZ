@@ -75,15 +75,14 @@ export function bedsNotGivenBackNote(
 }
 
 /**
- * ALP-1276 (`INV-MOD-013`): refuse an edit that would park a booking holding no
- * beds into beds the lodge does not have, since AWAITING_REVIEW holds them. For
- * the two edits that reach a park without the batch edit's own bed check: a
- * guest removal, and an edit that keeps the price. The same error and sentence
- * as that check. Only a park is asked. A booking that already holds its beds, or
- * that an officer let in over capacity, is never refused. The caller holds the
- * lodge's capacity lock.
+ * ALP-1276 (`INV-MOD-013`): would this edit park a booking holding no beds into
+ * beds the lodge does not have, since AWAITING_REVIEW holds them? For the two
+ * edits that reach a park without the batch edit's own bed check: a guest
+ * removal, and an edit that keeps the price. Only a park is asked, and never for
+ * a booking that already holds its beds, or that an officer let in over
+ * capacity. The caller holds the lodge's capacity lock.
  */
-export async function assertBedsForReviewPark(
+export async function reviewParkLacksBeds(
   tx: Prisma.TransactionClient,
   {
     booking,
@@ -105,7 +104,7 @@ export async function assertBedsForReviewPark(
     guests: CapacityProposedGuest[];
     parkForReview: boolean;
   },
-): Promise<void> {
+): Promise<boolean> {
   if (
     !parkForReview ||
     !UNPAID_REVIEWABLE_STATUSES.includes(booking.status) ||
@@ -116,12 +115,21 @@ export async function assertBedsForReviewPark(
       hasAdminCapacityHold: Boolean(booking.adminCapacityHoldAt),
     })
   ) {
-    return;
+    return false;
   }
   const { available } = await checkCapacityForGuestRanges(
     lodgeId, booking.checkIn, booking.checkOut, guests, booking.id, tx,
   );
-  if (!available) throw new InsufficientCapacityError(NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE);
+  return !available;
+}
+
+/** The refusal an owner's or officer's edit gets there: the batch edit's own error and sentence. */
+export async function assertBedsForReviewPark(
+  ...args: Parameters<typeof reviewParkLacksBeds>
+): Promise<void> {
+  if (await reviewParkLacksBeds(...args)) {
+    throw new InsufficientCapacityError(NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE);
+  }
 }
 
 type EditedBookingHold = {
@@ -138,12 +146,15 @@ export async function resolveEditedBookingHold(
     newCheckIn,
     hasNonMembers,
     parkForReview,
+    reviewOpen,
     skipBookingLifecycleRules,
   }: {
     booking: LoadedBookingForLifecycle;
     newCheckIn: Date;
     hasNonMembers: boolean;
     parkForReview: boolean;
+    /** `openReviewBlocksNewPayment`, over the review fields this edit leaves. */
+    reviewOpen: boolean;
     skipBookingLifecycleRules: boolean;
   },
 ): Promise<EditedBookingHold> {
@@ -171,6 +182,11 @@ export async function resolveEditedBookingHold(
   if (parkForReview && UNPAID_REVIEWABLE_STATUSES.includes(newStatus)) {
     clearDraftExpiresAt = newStatus === BookingStatus.DRAFT;
     newStatus = "AWAITING_REVIEW";
+  }
+  // Under review but not parked (someone left a full lodge's booking): the
+  // status and hold wait for the officer as they are (ALP-1276, `INV-MOD-013`).
+  if (reviewOpen && !parkForReview) {
+    return { newStatus, newNonMemberHoldUntil, clearDraftExpiresAt };
   }
   // No release arm here: an edit never reaches AWAITING_REVIEW (every edit
   // door refuses it), so the only writer that releases it is the officer

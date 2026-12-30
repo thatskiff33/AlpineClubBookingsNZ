@@ -681,10 +681,9 @@ byte-for-byte unchanged. The clamp is idempotent under transaction re-drive.
 
 ## INV-MOD-013
 
-Because the clamp only fires in PENDING/PAYMENT_PENDING, a modification parked to
-AWAITING_REVIEW does NOT refund credit or auto-$0-pay before an admin approves it
-(F4, #1887), matching booking-create's under-review block on the zero-dollar
-path; its credit is only read, to tell what it owes. The release lands
+A modification under review does NOT refund credit or auto-$0-pay before an admin
+approves it (F4, #1887), as at booking-create; its credit is only read, to tell
+what it owes. The release lands
 PAYMENT_PENDING, where the clamp runs. One exception: a booking parked as an
 unpaid approved request (`wasParkedAsUnpaidApprovedRequest`) is released to PENDING, keeping its beds
 and payment deadline, if under the lodge lock its party still fits its own
@@ -698,11 +697,13 @@ booking but cannot clear its review: a no-adult park is all-minor and a request
 hold is refused first as quote-priced.
 A flagged PAID/CONFIRMED booking clears its review in place and keeps its
 status. Pin: `awaiting-review-release-one-writer.test.ts`.
-A park takes beds, so a member parking a booking that holds none needs room
-(`assertBedsForReviewPark`). A guest add never parks: a member whose add trips
-the rule is sent to Edit Booking (`resolveGuestAddReviewFields`).
-While the review is open an unpaid booking takes no new payment
-(`openReviewBlocksNewPayment`; unpaid CONFIRMED is outside it, #1100). A card
+A park takes beds, so parking a booking that holds none needs room
+(`assertBedsForReviewPark`). Someone leaving (self-removal, decline, lapse) is
+never refused for that: with no room the review opens PENDING and the status
+and hold stay as they are. A guest add never parks
+(`resolveGuestAddReviewFields`).
+While the review is open an unpaid booking takes no new payment, parked or not,
+nor credit change (`openReviewBlocksNewPayment`; not unpaid CONFIRMED, #1100). A card
 payment already taken settles the parked booking to PAID, beds kept, review left
 for the officer. Once declined, the capture is refused and goes back when the
 cancel commits (`settleableStatusesFor`). One an edit's new price superseded goes back too

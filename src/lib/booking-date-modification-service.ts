@@ -5,6 +5,7 @@ import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { bookingAmountOwedCents, bookingWorthCents, feeOwedAfterEditCents } from "@/lib/booking-payment-state";
 import { type AgeTier, type BookingStatus, PaymentStatus, type Role } from "@prisma/client";
 
@@ -807,6 +808,7 @@ export async function modifyBookingDates({
       newStatus === "PENDING" ||
       newStatus === "PAYMENT_PENDING" ||
       (newStatus === "CONFIRMED" && unpaidConfirmedWholeLodge);
+    const reviewOpen = openReviewBlocksNewPayment(booking);
     const appliedBeforeClamp = isRepriceablePrePayment
       ? await deriveBookingAppliedCreditCents(bookingId, tx)
       : 0;
@@ -817,7 +819,8 @@ export async function modifyBookingDates({
     // #4661 review F1: what a card intent must now be for, as the batch lifecycle compares.
     let owedCents = bookingWorthCents({ finalPriceCents: newFinalPriceCents, changeFeeCents: recordedChangeFeeCents });
     if (appliedBeforeClamp > 0) {
-      const clampedCredit = await clampAppliedCreditToBookingPrice(
+      // ALP-1276 (`INV-MOD-013`): under an open review credit is only read.
+      const clampedCredit = reviewOpen ? { appliedCreditCents: appliedBeforeClamp } : await clampAppliedCreditToBookingPrice(
         {
           memberId: bookingOwner(booking).memberId,
           bookingId,
@@ -836,7 +839,7 @@ export async function modifyBookingDates({
       });
       owedCents = effectivePriceCents;
       if (
-        effectivePriceCents === 0 &&
+        !reviewOpen && effectivePriceCents === 0 &&
         (newStatus === "PAYMENT_PENDING" ||
           (newStatus === "CONFIRMED" && unpaidConfirmedWholeLodge))
       ) {
