@@ -122,7 +122,11 @@ then Save or Cancel.
      adult took themselves off, or declined, while the lodge was full. It cannot
      be paid by the member until you decide; an officer can still record a
      payment already received, once the lodge has room. A `DRAFT` the member never finishes is removed
-     when it expires, as any draft is. Check the lodge has room before you approve. If it
+     when it expires, as any draft is. A joiner in a group the organiser pays for
+     keeps their place on the group while they wait for you, but not a bed, until
+     the end of their check-in day. After that the unpaid group's clean-up can
+     cancel them. If you approve one, the organiser has up to 48 hours more to pay
+     for them. Check the lodge has room before you approve. If it
      is still full, a payment made after that on a `PAYMENT_PENDING` one is sent
      back and the booking is cancelled, a `PENDING` one is cancelled when its
      hold ends, and a `DRAFT` is refused at payment, with nothing charged, until

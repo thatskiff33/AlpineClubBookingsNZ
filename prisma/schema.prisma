@@ -2173,11 +2173,12 @@ model Booking {
   organiserSettled          Boolean            @default(false)
   // ALP-1164: when an organiserSettled joiner came to stand where they do in the
   // group: joined, bed claimed or given back; approved while waiting for payment, or
-  // released from review by the approval; given an officer's capacity hold while
-  // waiting for payment; or, on a free place held or waited for, first given
-  // something to pay. The trigger
-  // "Booking_stamp_group_place_since" (20270115050000_group_place_since) is its one
-  // writer, and ignores a value the application supplies. Kept, and meaning
+  // released from review by the approval; open review closed by an edit while waiting
+  // for payment (ALP-1350); given an officer's capacity hold while waiting for
+  // payment; or, on a free place held or waited for, first given something to pay.
+  // The trigger "Booking_stamp_group_place_since" (20270115050000_group_place_since,
+  // its function replaced by 20270115120000_group_place_since_review_cleared) is its
+  // one writer, and ignores a value the application supplies. Kept, and meaning
   // something, ONLY while organiserSettled is true: a joiner switched to paying for
   // themselves keeps their last value. NULL on a joiner not saved since the column
   // was added. `src/lib/group-settlement-clean-up.ts` is the one reader, and falls
@@ -4624,6 +4625,16 @@ model WaitlistMinimumStayPolicy {
   @@index([lodgeId])
 }
 
+// The club day a lodge's daily waitlist offer pass last ran for (`INV-CAP-045`).
+// One row per lodge, moved on each time; no row = no pass yet. Written only by
+// `claimWaitlistDayPass`, in the pass's own transaction.
+model WaitlistDayPass {
+  lodgeId String   @id
+  clubDay DateTime @db.Date
+
+  lodge Lodge @relation(fields: [lodgeId], references: [id], onDelete: Cascade)
+}
+
 // ---------------------------------------------------------------------------
 // Adult-member hosting policy (#2364, epic decision D-R3/D-R4)
 // ---------------------------------------------------------------------------
@@ -6245,6 +6256,7 @@ model Lodge {
   minimumStayPolicies      MinimumStayPolicy[]
   adultMemberHostingPolicy AdultMemberHostingPolicy[]
   waitlistMinimumStayPolicies WaitlistMinimumStayPolicy[]
+  waitlistDayPass          WaitlistDayPass?
   hutLeaderAssignments     HutLeaderAssignment[]
   memberAccess             MemberLodgeAccess[]
   promoCodes               PromoCodeLodge[]

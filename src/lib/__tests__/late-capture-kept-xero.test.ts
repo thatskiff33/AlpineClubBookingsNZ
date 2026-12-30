@@ -116,6 +116,8 @@ import { SUPPLEMENTARY_INVOICE_CREATE_WHERE } from "@/lib/xero-supplementary-inv
  * `xero-kept-late-capture-invoice.test.ts`'s and the resulting books
  * `xero-kept-late-capture-ledger.test.ts`'s.
  */
+/** The capture's row beside what each case sets: it carried nothing, on the cancelled booking. */
+const CAPTURE_ROW = { carriedAskCents: 0, reason: null, payment: { booking: { status: "CANCELLED" } } };
 const store = {
   paymentTransaction: {
     findUnique: (...a: unknown[]) => mocks.transactionFindUnique(...a),
@@ -157,6 +159,7 @@ function plan() {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.transactionFindUnique.mockResolvedValue({
+    ...CAPTURE_ROW,
     kind: "PRIMARY",
     status: "SUCCEEDED",
     amountCents: 24000,
@@ -302,6 +305,7 @@ describe("planKeptLateCaptureXeroRecord", () => {
 
   it("still queues the gross receipt for a capture refunded in the dashboard since", async () => {
     mocks.transactionFindUnique.mockResolvedValue({
+      ...CAPTURE_ROW,
       kind: "PRIMARY",
       status: "REFUNDED",
       amountCents: 24000,
@@ -315,6 +319,7 @@ describe("planKeptLateCaptureXeroRecord", () => {
 
   it("hands a kept change payment on an invoiced booking to the late-capture release", async () => {
     mocks.transactionFindUnique.mockResolvedValue({
+      ...CAPTURE_ROW,
       kind: "ADDITIONAL",
       status: "SUCCEEDED",
       amountCents: 2500,
@@ -329,6 +334,7 @@ describe("planKeptLateCaptureXeroRecord", () => {
 
   it("gives a kept change payment on a booking Xero never invoiced the kept invoice (review F3)", async () => {
     mocks.transactionFindUnique.mockResolvedValue({
+      ...CAPTURE_ROW,
       kind: "ADDITIONAL",
       status: "SUCCEEDED",
       amountCents: 2500,
@@ -738,6 +744,7 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
   describe("planKeptLateCaptureXeroRecord", () => {
     beforeEach(() => {
       mocks.transactionFindUnique.mockResolvedValue({
+        ...CAPTURE_ROW,
         kind: "ADDITIONAL",
         status: "SUCCEEDED",
         amountCents: 8000,
@@ -1035,6 +1042,7 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
 
     it("queues nothing where no change can be read from the capture, and locks the booking", async () => {
       mocks.transactionFindUnique.mockResolvedValue({
+        ...CAPTURE_ROW,
         kind: "ADDITIONAL",
         status: "SUCCEEDED",
         amountCents: 8000,
@@ -1050,6 +1058,7 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
 
     it("MUTATION owner decision Q1 (#4324): no change stamp, even with an unpaid invoice naming the capture - queues nothing (a repair finding)", async () => {
       mocks.transactionFindUnique.mockResolvedValue({
+        ...CAPTURE_ROW,
         kind: "ADDITIONAL",
         status: "SUCCEEDED",
         amountCents: 8000,
@@ -1111,6 +1120,7 @@ describe("#4324: a kept change capture on an invoiced booking", () => {
         mocks.operationFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{ status: "CANCELLED", requestPayload: {} }]);
       const unknownChange = () =>
         mocks.transactionFindUnique.mockResolvedValue({
+          ...CAPTURE_ROW,
           kind: "ADDITIONAL",
           status: "SUCCEEDED",
           amountCents: 8000,

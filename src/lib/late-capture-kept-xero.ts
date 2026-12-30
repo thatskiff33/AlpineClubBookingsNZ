@@ -8,6 +8,7 @@ import { lockSupplementaryInvoiceAnchor } from "@/lib/xero-supplementary-invoice
 import { RETIRED_CODES_ANSWERING_CAPTURE } from "@/lib/xero-supplementary-invoice-capture-rules";
 import {
   alertInvoiceNotIssuedOnCapture,
+  captureInvoicesGoOut,
   releaseXeroSupplementaryInvoiceForCapturedPaymentIntent,
   reviveRetiredChangeInvoiceForKeptCapture,
   type InvoiceNotIssuedAlert,
@@ -570,8 +571,7 @@ export async function finishKeptLateCaptureXeroRecord(
       );
       // Release can leave the invoice unpaid: its capture still needs a receipt.
       // The canonical recorder refuses this enqueue if the invoice records it.
-      const released = result.outcome === "released" || result.outcome === "requeued" || result.outcome === "already-released";
-      const receipt = released
+      const receipt = captureInvoicesGoOut(result.outcome)
         ? await enqueueAdditionalCaptureReceiptOperation(plan.paymentIntentId, { keptLateCapture: true, requireUnpaidChangeInvoice: true })
         : null;
       // A dashboard refund taken before the keep found no receipt then.
