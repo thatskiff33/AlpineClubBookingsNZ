@@ -491,7 +491,7 @@ async function prepareManualSettlement(
 /**
  * The ONE booking-settlement body (#2262 guard 1). Both the Stripe capture and
  * the admin's manual cash settlement execute it, so the lock ordering, the
- * post-lock re-read, the capacity check with its #1771 override carve-out, the
+ * post-lock re-read, the bed check (`checkBedsForPayment`), the
  * status-fenced PAID claim and the bed reconciliation are literally the same
  * lines for both — there is no sibling path that can drift.
  *
@@ -2023,7 +2023,7 @@ export async function settleBookingByDeposit({
  *
  * A SIBLING ENTRY POINT into the settlement core above, not a second settlement
  * path: it executes the same lock ordering, the same post-lock re-read, the
- * same capacity check with its #1771 override carve-out, the same status-fenced
+ * same bed check (`checkBedsForPayment`), the same status-fenced
  * PAID claim and the same bed reconciliation as a Stripe capture, diverging only
  * where a Stripe intent id is intrinsically involved.
  *

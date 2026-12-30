@@ -48,9 +48,9 @@ export async function checkBedsForPayment(
 
 /**
  * `INV-ADDPAY-007`: has this booking lost its beds to a cut in the lodge's
- * capacity? Being overbooked onto its nights never costs an approved, unpaid
- * request its beds, but an officer lowering the capacity does, once its deadline
- * is up. So only the deadline job asks this; paying first always ends it.
+ * capacity? Being overbooked onto its nights never cancels an approved, unpaid
+ * request at its deadline, but an officer lowering the capacity does. So only
+ * the deadline job asks this; paying first always ends it.
  *
  * Both leave a night short of beds, so it asks whether the lodge is too small
  * for this booking and everyone who was let in within capacity: their guests,

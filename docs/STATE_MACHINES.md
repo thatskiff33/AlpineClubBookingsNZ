@@ -343,9 +343,10 @@ booking can no longer bump it. One deliberate exception (owner-ratified, #1317):
 an accepted-but-unpaid hold is NOT protected against a *capacity reduction* — if
 an admin lowers the lodge capacity for those nights below what is booked, the
 `cron-confirm-pending` job bumps/cancels the still-unpaid hold at its hold
-deadline (no charge). Only an admin capacity cut can reclaim the bed; competing
-member bookings, and a party an officer lets in over capacity, cannot
-(`bedsLostToCapacityCut`, ALP-1288). The admin "Confirm pending guests" override is
+deadline (no charge). While it is `PENDING`, only an admin capacity cut can
+reclaim the bed; competing member bookings, and a party an officer lets in over
+capacity, cannot (`bedsLostToCapacityCut`, ALP-1288). Releasing one parked for
+review asks again (`INV-MOD-013`). The admin "Confirm pending guests" override is
 hidden, and refused with a 409, on such a booking when money is owed and there is
 no saved card: its beds are already held, and the override would release them
 (ALP-1255). Otherwise the override
