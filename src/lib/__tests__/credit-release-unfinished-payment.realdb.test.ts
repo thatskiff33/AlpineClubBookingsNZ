@@ -25,7 +25,7 @@ import { raceSession } from "./support/race-session-double";
 
 const alerts = vi.hoisted(() => [] as Array<{ operation: string; errorMessage: string }>);
 vi.mock("@/lib/email", async (original) => ({
-  ...(await original<typeof import("@/lib/email")>()),
+  ...((await original()) as typeof import("@/lib/email")),
   sendAdminXeroSyncErrorAlert: async (alert: { operation: string; errorMessage: string }) => {
     alerts.push(alert);
   },
