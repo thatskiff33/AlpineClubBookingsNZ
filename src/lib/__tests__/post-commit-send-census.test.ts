@@ -168,7 +168,7 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     calls: 1,
     after: ["markGroupSettlementIntentRefunded"],
     reason:
-      "ALP-1126, to be traced with #5433 PR 7 (group settlement): the officers' alert that a group was marked paid with a payment as it was refunded. Stored for the sweep before it is sent, and a stop before that store is recovered by the redelivery (alertPaidGroupIfAlreadyRefunded, below).",
+      "ALP-1126, to be traced with #5433 PR 7 (group settlement): the officers' alert that a group was marked paid with a payment as it was refunded. Stored for the sweep before it is sent, and a stop before that store is recovered by the redelivery (finishGroupPaymentNotOwedBack, below).",
   },
   "src/lib/stripe-webhook-service.ts#handlePaymentIntentSucceeded#finishGroupPaymentNotOwedBack": {
     calls: 1,
