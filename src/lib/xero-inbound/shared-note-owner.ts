@@ -21,17 +21,21 @@
  *   or to an invoice naming no payment, counts nowhere (#5289 C). A row or an
  *   allocation on any other payment never counts it (lane decision D1, 2 Dec
  *   2026, #5466). Who links what directly no longer moves it.
- * - **D2: what the anchor cannot keep.** Where the anchor's clamp or card cap
- *   leaves cents of such a note uncounted (`spilledNoteCents`), those cents,
- *   and only those, count on the payments whose invoices the note is
- *   allocated to, off the anchor's own invoice, in invoice order
- *   (`spillShareCents`). A bank-transfer recipient shows them (up to its own
- *   amount), so cancelling both bookings refunds what was paid, no more. A
- *   card recipient's own Stripe cap can hide them: it shows no more than
- *   Stripe refunded on it, so cancelling both can refund more than was paid,
- *   by an amount that turns on what Stripe captured on it, which this rule
- *   never reads. And a card total is never lowered from Xero, so one that
- *   showed them keeps them after the allocation goes.
+ * - **D2: what the anchor's own money has already covered.** The note is the
+ *   anchor's money, so what it paid on another booking comes off the anchor's
+ *   refund, card and bank alike (owner decision, 30 Dec 2026, #5466). Only
+ *   the cents the anchor can no longer give up (`spilledNoteCents`) count on
+ *   the payments whose invoices the note is allocated to, off the anchor's
+ *   own invoice, in invoice order (`spillShareCents`). A CARD anchor gives
+ *   up what it still holds for its notes (`readCardAnchorHeldCents`); the
+ *   rest has already gone back, on the card or otherwise, so it overflows
+ *   (`cardAnchorOverflowCents`) and no two bookings give back more than came
+ *   in. That its own refunded total cannot show the
+ *   note (Stripe refunded nothing for it) is no reason to move it. A
+ *   BANK-TRANSFER anchor's overflow is what its clamp and floors leave out,
+ *   as before. A recipient shows them up to its own amount; a card
+ *   recipient's Stripe cap can hide them, and a card total is never lowered
+ *   from Xero, so one that showed them keeps them after the allocation goes.
  * - **Any other note**: not an edit's note, one whose anchors name two
  *   bookings, or one whose booking has no payment. Every payment with a
  *   counting row counts it, and then no allocation does ("a direct row
@@ -108,18 +112,26 @@ export function countsSyncedNoteDirectly(owner: NoteOwner | undefined, paymentId
 }
 
 /**
- * D2: the cents of each spillable note (an anchored note its anchor counts
- * that is also allocated off the anchor's invoice, at most that much) the
- * anchor leaves uncounted: what its clamp, cap and floors took off its links'
- * figure (`linkedCents` - `keptCents`), given to those notes in note order,
- * each up to its own cents. A note with nothing left out is absent.
+ * D2 for a CARD anchor: of the cents of its notes that pay other bookings'
+ * invoices (`sharedCents`), those it no longer holds (`heldCents`,
+ * `readCardAnchorHeldCents`). $400 paid for a booking now worth $350 holds the
+ * $50 note's money, so nothing overflows; once $50 has gone back on the card
+ * nothing is held, and all $50 overflows.
  */
-export function spilledNoteCents(
-  spillable: ReadonlyArray<{ creditNoteId: string; cents: number }>,
-  linkedCents: number,
-  keptCents: number,
-): Map<string, number> {
-  let left = Math.max(0, linkedCents - keptCents);
+export function cardAnchorOverflowCents(input: { sharedCents: number; heldCents: number }): number {
+  return Math.max(0, input.sharedCents - Math.max(0, input.heldCents));
+}
+
+/**
+ * D2: the cents of each spillable note (an anchored note its anchor counts
+ * that is also allocated off the anchor's invoice, at most that much) that
+ * overflow its anchor: `overflowCents` (a card anchor's
+ * `cardAnchorOverflowCents`, or what a bank anchor's clamp and floors left
+ * out), given to those notes in note order, each up to its own cents. A note
+ * with none is absent.
+ */
+export function spilledNoteCents(spillable: ReadonlyArray<{ creditNoteId: string; cents: number }>, overflowCents: number): Map<string, number> {
+  let left = Math.max(0, overflowCents);
   const spilled = new Map<string, number>();
   for (const note of [...spillable].sort((a, b) => compareOrdinal(a.creditNoteId, b.creditNoteId))) {
     const cents = Math.min(left, Math.max(0, note.cents));
@@ -212,8 +224,8 @@ export async function readNoteOwners(creditNoteIds: readonly string[], store: St
  * - `"follow-spills"`: recount only the payments the anchor's other notes
  *   spill into (sixth review). A switched-off allocation link is on an invoice
  *   naming the anchor itself: the removal already decided a bank anchor under
- *   its row, and a card anchor's total cannot fall from Xero, but what the
- *   anchor's clamp or cap leaves over for its other notes moved. Deciding the
+ *   its row, but what its clamp leaves over for its other notes moved. (A
+ *   card anchor's overflow never reads a note on its own invoice.) Deciding the
  *   anchor again would raise its floor alert a second time in one sync, and
  *   again at every later sync (#4449, `INV-ADDPAY-021`).
  * - `"none"`: a live note whose every allocation link is on and on the

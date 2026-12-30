@@ -9,7 +9,7 @@ type Row = Record<string, unknown>;
 
 /** The store's tables, and a where-clause matcher for the shapes these modules use (scalars, in, not, AND/OR/NOT, a JSON path). */
 const db = vi.hoisted(() => {
-  const state = { links: [] as Array<Record<string, unknown>>, payments: [] as Array<Record<string, unknown>>, edits: [] as Array<Record<string, unknown>> };
+  const state = { links: [] as Array<Record<string, unknown>>, payments: [] as Array<Record<string, unknown>>, edits: [] as Array<Record<string, unknown>>, refunds: [] as Array<{ paymentId: string; amountCents: number }>, appliedCents: 0, cancelled: null as Record<string, unknown> | null, capped: false, notOwnedCents: 0, ownHandBackCents: 0, noCash: [] as string[], disputes: [] as Array<Record<string, unknown>>, tasks: [] as Array<Record<string, unknown>> };
   const matches = (row: Record<string, unknown>, where: Record<string, unknown> | undefined): boolean => {
     for (const [key, cond] of Object.entries(where ?? {})) {
       if (key === "AND") { if (!(cond as Array<Record<string, unknown>>).every((part) => matches(row, part))) return false; continue; }
@@ -36,7 +36,15 @@ const db = vi.hoisted(() => {
       return { count: hit.length };
     },
   });
-  const prisma = { xeroObjectLink: table(() => state.links), payment: table(() => state.payments), bookingModification: table(() => state.edits) };
+  const prisma = { xeroObjectLink: table(() => state.links), payment: table(() => state.payments), bookingModification: { ...table(() => state.edits), findFirst: async () => (state.capped ? { id: "edit" } : null) },
+    memberCredit: { aggregate: async () => ({ _sum: { amountCents: -state.appliedCents } }) },
+    manualRefundTask: { ...table(() => state.tasks), aggregate: async () => ({ _sum: { amountCents: state.ownHandBackCents } }) },
+    stripeDispute: table(() => state.disputes),
+    bookingEvent: { findFirst: async () => (state.cancelled ? { snapshot: state.cancelled } : null) },
+    paymentRefund: {
+      aggregate: async ({ where }: { where: { paymentId: string } }) => ({ _sum: { amountCents: state.refunds.filter((row) => row.paymentId === where.paymentId).reduce((sum, row) => sum + row.amountCents, 0) } }),
+    },
+  };
   // #5561: a bank transfer's lowered total is written under its Payment row; the store is the transaction's client too.
   const tx = { ...prisma, $executeRaw: async () => 1 };
   return Object.assign(state, { prisma: { ...prisma, $transaction: async (run: (client: typeof tx) => Promise<unknown>) => run(tx) } });
@@ -59,8 +67,11 @@ vi.mock("@/lib/xero-inbound/failed-card-refund-recount", () => {
   };
   return { readFailedCardRefundRecountCentsByPayment: read, readFailedCardRefundRecountCentsIn: read };
 });
+// What a cancellation leaves out as owed already is its own suites'; here it is one figure.
+vi.mock("@/lib/card-plan-held-back", async (importOriginal) => ({ ...((await importOriginal()) as object), readCardPlanHeldBackAsAdvice: async () => ({}) }));
+vi.mock("@/lib/paid-cancellation-money", async (importOriginal) => ({ ...((await importOriginal()) as object), cancelNotOwnedCents: async () => db.notOwnedCents }));
 vi.mock("@/lib/xero-inbound/refund-request-paid-back", () => ({ readRefundRequestPaidBackCentsByPaymentId: async () => new Map() }));
-vi.mock("@/lib/xero-inbound/account-credit-modification-notes", () => ({ noCashModificationNoteIds: async () => new Set(), invoiceCorrectionNoteIds: async () => new Set() }));
+vi.mock("@/lib/xero-inbound/account-credit-modification-notes", () => ({ noCashModificationNoteIds: async () => new Set(db.noCash), invoiceCorrectionNoteIds: async () => new Set() }));
 vi.mock("@/lib/xero-inbound/xero-refunded-columns", () => ({
   decideXeroRefundedColumns: async (_store: unknown, input: { payment: { amountCents: number; status: string }; decidedCents: number }) => {
     const cents = Math.min(Math.max(input.decidedCents, 0), input.payment.amountCents);
@@ -69,22 +80,25 @@ vi.mock("@/lib/xero-inbound/xero-refunded-columns", () => ({
   sendLastDecisionFloorAlerts: async () => undefined,
 }));
 
-import { decideLinkedRefundedTotalCents, decideLinkedRefundedTotalsOfSync } from "@/lib/xero-inbound/linked-refunded-total";
+import { decideLinkedRefundedTotalCents, decideLinkedRefundedTotalsOfSync, readAnchorSharedNotes } from "@/lib/xero-inbound/linked-refunded-total";
 import { repairRefundedPaymentBusinessState } from "@/lib/xero-inbound/credit-note-repairs";
-import { readPaymentsReachedByNotes, spilledNoteCents, spillShareCents } from "@/lib/xero-inbound/shared-note-owner";
+import { cardAnchorOverflowCents, readPaymentsReachedByNotes, spilledNoteCents, spillShareCents } from "@/lib/xero-inbound/shared-note-owner";
 import { findSharedNoteOwnerChanges, runSharedNoteOwnerReportCli } from "@/lib/xero-shared-note-owner-report";
 
 const PAID = 40_000;
 const NOTE = "cn-n";
 const pay = (key: string, source = "INTERNET_BANKING") => ({
   id: `pay-${key}`, bookingId: `booking-${key}`, amountCents: PAID, refundedAmountCents: 0, status: "SUCCEEDED", source, xeroInvoiceId: `inv-${key}`,
-  booking: { organiserSettled: false }, updatedAt: new Date(0),
+  // The booking cost what it paid until an edit's note cuts it (`editNote`).
+  booking: { organiserSettled: false, status: "CONFIRMED", finalPriceCents: PAID }, changeFeeCents: 0, creditAppliedCents: 0, updatedAt: new Date(0),
 });
 let nextLink = 0;
 const link = (row: Row) => db.links.push({ id: `link-${(nextLink += 1)}`, active: true, updatedAt: new Date(nextLink * 1000), ...row });
 /** The note as an edit of `key`'s booking raised it. */
-const editNote = (key: string, noteId = NOTE, status = "AUTHORISED") => {
+const editNote = (key: string, noteId = NOTE, status = "AUTHORISED", cutCents = 5_000) => {
   db.edits.push({ id: `edit-${key}-${noteId}`, bookingId: `booking-${key}` });
+  const booking = db.payments.find((row) => row.id === `pay-${key}`)?.booking as { finalPriceCents: number } | undefined;
+  if (booking) booking.finalPriceCents -= cutCents;
   link({ localModel: "BookingModification", localId: `edit-${key}-${noteId}`, xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId, role: "MODIFICATION_CREDIT_NOTE", metadata: { status } });
 };
 const allocate = (key: string, invoiceId: string, cents: number, active = true) =>
@@ -100,7 +114,7 @@ const centsOf = async () => {
 };
 
 beforeEach(() => {
-  db.links = []; db.payments = []; db.edits = []; nextLink = 0;
+  db.links = []; db.payments = []; db.edits = []; db.refunds = []; db.appliedCents = 0; db.cancelled = null; db.capped = false; db.notOwnedCents = 0; db.ownHandBackCents = 0; db.noCash = []; db.disputes = []; db.tasks = []; nextLink = 0;
 });
 
 describe("the shared-note decision (#5466)", () => {
@@ -292,11 +306,230 @@ describe("the payments a note reaches (#5466)", () => {
 });
 
 describe("the spill arithmetic (#5466 D2)", () => {
-  it("gives what the anchor left out to its notes in note order, each up to its own cents, then to invoices in invoice order", () => {
-    expect(spilledNoteCents([{ creditNoteId: "cn-2", cents: 5_000 }, { creditNoteId: "cn-1", cents: 3_000 }], 45_000, 40_000)).toEqual(new Map([["cn-1", 3_000], ["cn-2", 2_000]]));
-    expect(spilledNoteCents([{ creditNoteId: "cn-1", cents: 5_000 }], 40_000, 40_000)).toEqual(new Map());
+  it("gives the overflow to the notes in note order, each up to its own cents, then to invoices in invoice order", () => {
+    const notes = [{ creditNoteId: "cn-2", cents: 5_000 }, { creditNoteId: "cn-1", cents: 3_000 }];
+    expect(spilledNoteCents(notes, 5_000)).toEqual(new Map([["cn-1", 3_000], ["cn-2", 2_000]]));
+    expect(spilledNoteCents(notes, 9_000)).toEqual(new Map([["cn-1", 3_000], ["cn-2", 5_000]]));
+    for (const none of [0, -1]) expect(spilledNoteCents(notes, none)).toEqual(new Map());
     const elsewhere = [{ invoiceId: "inv-c", cents: 2_000 }, { invoiceId: "inv-b", cents: 3_000 }];
     expect([spillShareCents(4_000, elsewhere, "inv-b"), spillShareCents(4_000, elsewhere, "inv-c"), spillShareCents(4_000, elsewhere, "inv-z")]).toEqual([3_000, 1_000, 0]);
+  });
+
+  it("MUTATION: a card anchor overflows only the shared cents above what it still holds for them, to the cent", () => {
+    const overflow = (heldCents: number, sharedCents = 5_000) => cardAnchorOverflowCents({ sharedCents, heldCents });
+    expect([9_000, 5_000, 4_999, 3_000, 1, 0].map((held) => overflow(held))).toEqual([0, 0, 1, 2_000, 4_999, 5_000]);
+    // Nothing held never overflows more than the notes, and no note overflows nothing.
+    expect([overflow(-1), overflow(0, 0)]).toEqual([5_000, 0]);
+  });
+});
+
+describe("a card booking's note on another booking's invoice (owner decision, 30 Dec 2026)", () => {
+  const returned = (paymentId: string, amountCents: number) => db.refunds.push({ paymentId, amountCents });
+
+  it("MUTATION: nothing returned on card A leaves the note A's; $20 returned leaves B $20 of it; $50 all of it", async () => {
+    db.payments.push(pay("a", "STRIPE"), pay("b"));
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 0 });
+    returned("pay-a", 2_000);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 2_000 });
+    returned("pay-a", 3_000);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 5_000 });
+  });
+
+  it("only the part allocated to another booking is shared, whether A counts the note by its own row or its allocations", async () => {
+    db.payments.push(pay("a", "STRIPE"), pay("b"), pay("c"));
+    editNote("a");
+    allocate("a", "inv-a", 1_000);
+    allocate("a", "inv-c", 1_500);
+    allocate("a", "inv-b", 2_500);
+    returned("pay-a", 3_000);
+    // $30 back of the $50 A paid above its price leaves $20 held for $40 shared: B, first in invoice order, takes it.
+    expect(await centsOf()).toEqual({ a: 5_000, b: 2_000, c: 0 });
+    // MUTATION: count A's own row and its allocations together and the shared cents double.
+    refundRow("pay-a", NOTE, 5_000);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 2_000, c: 0 });
+    returned("pay-a", 1_000);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 2_500, c: 500 });
+  });
+
+  it("two notes to two bookings: the overflow goes to them in note order", async () => {
+    db.payments.push(pay("a", "STRIPE"), pay("b"), pay("c"));
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    editNote("a", "cn-a-first", "AUTHORISED", 3_000);
+    link({ localModel: "BookingModification", localId: "edit-a-cn-a-first", xeroObjectType: "ALLOCATION", xeroObjectId: "alloc-first", role: "MODIFICATION_CREDIT_NOTE_ALLOCATION", metadata: { creditNoteId: "cn-a-first", invoiceId: "inv-c", amountCents: 3_000 } });
+    returned("pay-a", 4_000);
+    expect(await centsOf()).toEqual({ a: 8_000, b: 1_000, c: 3_000 });
+  });
+
+  it.each([
+    { cut: "through #3809, its credit capped at the new price", capped: true, b: 0 },
+    { cut: "before #3809, whose cancellation pays all its credit out", capped: false, b: 5_000 },
+  ])("a booking A paid 300 dollars by card and 100 from credit, cut $cut: B counts $b", async ({ capped, b }) => {
+    db.payments.push({ ...pay("a", "STRIPE"), amountCents: 30_000, creditAppliedCents: 10_000 }, pay("b"));
+    db.appliedCents = 10_000;
+    db.capped = capped;
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    expect(await centsOf()).toEqual({ a: 5_000, b });
+  });
+
+  it("MUTATION: money owed back already, by hand or by a card refund not yet made, is no longer held, as the cancellation counts it", async () => {
+    db.payments.push(pay("a", "STRIPE"), pay("b"));
+    db.notOwnedCents = 3_000;
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 3_000 });
+  });
+
+  it("MUTATION: more returned and owed than A paid holds nothing, never something", async () => {
+    // MUTATION: take `ledgerKeptCents - policyKeptCents` instead in `liveHeldCents` and the $50 owed past it reads as held: B 0.
+    db.payments.push(pay("a", "STRIPE"), pay("b"));
+    db.notOwnedCents = 5_000;
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    returned("pay-a", PAID);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 5_000 });
+  });
+
+  it("the same with credit: all A's card money returned and more owed, and its credit to be restored, holds nothing", async () => {
+    db.payments.push({ ...pay("a", "STRIPE"), amountCents: 30_000, creditAppliedCents: 10_000 }, pay("b"));
+    db.appliedCents = 10_000;
+    db.capped = true;
+    db.notOwnedCents = 5_000;
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    returned("pay-a", 30_000);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 5_000 });
+  });
+
+  it("credit A's payment does not count is owed back by hand, so it is not held for the note", async () => {
+    db.payments.push(pay("a", "STRIPE"), pay("b"));
+    db.appliedCents = 10_000;
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    returned("pay-a", 5_000);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 5_000 });
+  });
+
+  it("the change fee is the club's, not held for the note", async () => {
+    db.payments.push({ ...pay("a", "STRIPE"), changeFeeCents: 1_000 }, pay("b"));
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 1_000 });
+  });
+
+  it.each([
+    { label: "MUTATION: the 25 dollars the policy kept is the club's, so the note's own 25, once back, is all B's", newData: { policyRetainedAmountCents: 2_500 }, b: 2_500 },
+    { label: "an edit that recorded nothing takes nothing off", newData: {}, b: 0 },
+    { label: "nor one whose record is not cents", newData: { policyRetainedAmountCents: "2500" }, b: 0 },
+    { label: "more kept than is held takes no more than that", newData: { policyRetainedAmountCents: 99_000 }, b: 2_500 },
+  ])("A cut by 50 dollars at 50%, 25 back on its card: $label: B counts $b", async ({ newData, b }) => {
+    db.payments.push(pay("a", "STRIPE"), pay("b"));
+    editNote("a");
+    db.edits[0]!.newData = newData;
+    allocate("a", "inv-b", 2_500);
+    returned("pay-a", 2_500);
+    expect((await centsOf()).b).toBe(b);
+  });
+
+  it("MUTATION: the credit share an edit's policy kept comes off once: still applied above the new price, no cancellation leaves it out", async () => {
+    // $300 by card and $100 credit, cut by $350 at 50%: $150 of the card's $300 and $25 of the credit's $50 go back.
+    db.payments.push({ ...pay("a", "STRIPE"), amountCents: 30_000, creditAppliedCents: 7_500 }, pay("b"));
+    db.appliedCents = 7_500;
+    db.capped = true;
+    editNote("a", NOTE, "AUTHORISED", 35_000);
+    db.edits[0]!.newData = { policyRetainedAmountCents: 15_000 + 2_500 };
+    allocate("a", "inv-b", 15_000);
+    // Nothing back on the card yet: $300 + $75 - $50 is $325 above the price, $175 of it the club's, so $150 is held.
+    expect((await centsOf()).b).toBe(0);
+    returned("pay-a", 15_000);
+    expect((await centsOf()).b).toBe(15_000);
+  });
+
+  describe("a lost card dispute taken off A's refund by hand", () => {
+    const task = (row: Row) => db.tasks.push({
+      id: "task", paymentId: "pay-a", status: "OPEN", createdAt: new Date(0), kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: null, partPaymentReviewPaymentId: null, reason: "x", dismissalOutcome: null, raisedAmountCents: 5_000, ...row,
+    });
+    const dispute = (status: string) => db.disputes.push({ bookingId: "booking-a", stripeDisputeId: "dp", status, amountCents: 5_000, paymentId: "pay-a" });
+    it.each([
+      { label: "MUTATION: reduced by it: gone back, though no refund records it", status: "LOST", row: { amountCents: 3_000 }, b: 2_000 },
+      { label: "MUTATION: dismissed for it, all it was raised for", status: "LOST", row: { status: "DISMISSED", amountCents: 5_000 }, b: 5_000 },
+      { label: "MUTATION: won since, the money is the club's again", status: "WON", row: { status: "DISMISSED", amountCents: 5_000 }, b: 0 },
+      { label: "a task the member declined took no lost cents", status: "LOST", row: { status: "DISMISSED", amountCents: 5_000, dismissalOutcome: "CLUB_KEEPS" }, b: 0 },
+    ])("$label: B counts $b", async ({ status, row, b }) => {
+      db.payments.push(pay("a", "STRIPE"), pay("b"));
+      editNote("a");
+      allocate("a", "inv-b", 5_000);
+      dispute(status);
+      task(row);
+      expect((await centsOf()).b).toBe(b);
+    });
+  });
+
+  describe("A cancelled at 50%", () => {
+    /** $50 already back before the cancel, or not; `later` is money refunded after it. */
+    const cancelled = async (snapshot: Record<string, unknown> | null, returnedCents: number) => {
+      const a = pay("a", "STRIPE");
+      a.booking.status = "CANCELLED";
+      db.payments.push(a, pay("b"));
+      db.cancelled = snapshot;
+      editNote("a");
+      allocate("a", "inv-b", 5_000);
+      returned("pay-a", returnedCents);
+      return (await centsOf()).b;
+    };
+    const ledger = (keptCents: number) => ({ keptCents, policyKeptCents: 17_500, appliedCreditCents: 0, creditRestoredCents: 0 });
+
+    it("MUTATION: its own refund still to be paid by hand is not held either", async () => {
+      // A full refund's $350 all to be paid by hand and still open, and a $50 request approved since: all $400 is spoken for.
+      db.ownHandBackCents = 35_000;
+      db.notOwnedCents = 5_000;
+      expect(await cancelled({ paidAmountCents: PAID, ledger: { ...ledger(5_000), policyKeptCents: 0 } }, 0)).toBe(5_000);
+    });
+
+    it("MUTATION: credit A's payment does not count is owed back by hand, so the frozen figure holding it is not all the note's", async () => {
+      // A $400 card payment beside $100 credit it never counted; the note's $50 back, then $175 at 50%. The event froze the
+      // $175 the policy kept and the $100 credit, and the card still holds $175.
+      // MUTATION: drop `- beyondMirrorCents` from the frozen-figure line of `cancelledHeldCents` and B reads $0.
+      db.appliedCents = 10_000;
+      const frozen = { keptCents: 27_500, policyKeptCents: 17_500, appliedCreditCents: 10_000, creditRestoredCents: 0 };
+      expect(await cancelled({ paidAmountCents: 35_000, ledger: frozen }, 22_500)).toBe(5_000);
+    });
+
+    it.each([
+      { label: "the $50 kept beyond the policy is held", snapshot: { paidAmountCents: PAID, ledger: ledger(22_500) }, returnedCents: 17_500, b: 0 },
+      { label: "MUTATION: nothing kept beyond the policy, the $50 being back already", snapshot: { paidAmountCents: 35_000, ledger: ledger(17_500) }, returnedCents: 22_500, b: 5_000 },
+      { label: "MUTATION: all of it refunded since: no more held than A has left", snapshot: { paidAmountCents: PAID, ledger: ledger(22_500) }, returnedCents: PAID, b: 5_000 },
+      { label: "an older event, the $50 not back: read from what was paid", snapshot: { paidAmountCents: PAID }, returnedCents: 17_500, b: 0 },
+      { label: "an older event, the $50 back already", snapshot: { paidAmountCents: 35_000 }, returnedCents: 22_500, b: 5_000 },
+      { label: "THE LIMIT: no record of it, so the policy's $175 reads as held", snapshot: null, returnedCents: 22_500, b: 0 },
+      { label: "an event with no figures is no record", snapshot: { policySummary: "x" }, returnedCents: 22_500, b: 0 },
+    ])("$label: B counts $b", async ({ snapshot, returnedCents, b }) => {
+      expect(await cancelled(snapshot, returnedCents)).toBe(b);
+    });
+  });
+
+  it("a note on an older invoice of B's is no shared cents: it spills nowhere even with all of A returned", async () => {
+    db.payments.push(pay("a", "STRIPE"), pay("b"));
+    olderInvoiceOf("pay-b", "inv-b-old");
+    editNote("a");
+    allocate("a", "inv-b-old", 5_000);
+    returned("pay-a", PAID);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 0 });
+  });
+
+  it("the anchor's shared notes, as the report reads them; none for a payment that anchors none or is not there", async () => {
+    db.payments.push(pay("a", "STRIPE"), pay("b"));
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    returned("pay-a", 2_000);
+    const { prisma } = await import("@/lib/prisma");
+    expect(await readAnchorSharedNotes(prisma as never, "pay-a")).toMatchObject({
+      cardReturnedCents: 2_000, overflowCents: 2_000, notes: [{ creditNoteId: NOTE, cents: 5_000, elsewhere: [{ invoiceId: "inv-b", paymentId: "pay-b", cents: 5_000 }] }],
+    });
+    for (const none of ["pay-b", "pay-missing"]) expect(await readAnchorSharedNotes(prisma as never, none)).toEqual({ notes: [], usedElsewhere: [], cardReturnedCents: null, overflowCents: 0 });
   });
 });
 
@@ -315,11 +548,12 @@ describe("the read-only shared-note report (#5466)", () => {
     expect(report.changes).toEqual([
       {
         paymentId: "pay-a", bookingId: "booking-a", source: "INTERNET_BANKING",
-        storedRefundedCents: 0, oldRuleRefundedCents: 5_000, newRuleRefundedCents: 0,
-        storedStatus: "SUCCEEDED", oldRuleStatus: "PARTIALLY_REFUNDED", newRuleStatus: "SUCCEEDED",
-        creditNoteIds: [NOTE],
+        storedRefundedCents: 0, oldRuleRefundedCents: 5_000, previousCardRuleRefundedCents: 0, newRuleRefundedCents: 0,
+        storedStatus: "SUCCEEDED", oldRuleStatus: "PARTIALLY_REFUNDED", previousCardRuleStatus: "SUCCEEDED", newRuleStatus: "SUCCEEDED",
+        creditNoteIds: [NOTE], sharedNotes: [],
       },
     ]);
+    expect(report.possibleDoubleReturns).toEqual([]);
   });
 
   it("the command prints the list, or the JSON, and refuses an unknown argument", async () => {
@@ -331,11 +565,90 @@ describe("the read-only shared-note report (#5466)", () => {
     await expect(runSharedNoteOwnerReportCli([], io)).resolves.toBe(0);
     expect(out[0]).toBe("2 payment(s) reach a credit note another payment shares; the rule changes the refunded total or status of 1.");
     expect(out[1]).toBe(
-      "pay-a  booking booking-a  INTERNET_BANKING  refunded: old rule $50.00, new rule $0.00, stored $0.00  status: old PARTIALLY_REFUNDED, new SUCCEEDED, stored SUCCEEDED  notes cn-n",
+      "pay-a  booking booking-a  INTERNET_BANKING  refunded: old rule $50.00, card rule of 2 Dec $0.00, new rule $0.00, stored $0.00  status: old PARTIALLY_REFUNDED, card rule of 2 Dec SUCCEEDED, new SUCCEEDED, stored SUCCEEDED  notes cn-n",
     );
     expect(out.at(-1)).toMatch(/^Nothing was changed\./);
     out.length = 0;
     await expect(runSharedNoteOwnerReportCli(["--json"], io)).resolves.toBe(0);
     expect(JSON.parse(out[0]!).changes).toHaveLength(1);
+  });
+
+  it("the command names A and B of a card booking's note, and the note to check by hand once A's card has returned money", async () => {
+    db.links = []; db.edits = [];
+    db.payments[0]!.source = "STRIPE";
+    db.refunds.push({ paymentId: "pay-a", amountCents: 5_000 });
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    const out: string[] = [];
+    await expect(runSharedNoteOwnerReportCli([], { out: (text) => out.push(text), err: () => undefined })).resolves.toBe(0);
+    const use = "note cn-n: $50.00 of A pay-a (booking booking-a, STRIPE) pays B pay-b $50.00; given back on A: $50.00 by card refund, account credit or hand-back";
+    expect(out).toContain(`    ${use}`);
+    expect(out).toContain("1 shared note(s) to check by hand: the note still pays another booking, and its own card booking has also given money back. An ordinary cancellation is listed too, so this proves nothing.");
+    expect(out).toContain(`  CHECK  ${use}`);
+  });
+
+  it("MUTATION: a card booking's note on an OLDER invoice of B's is listed to check too, though none of it can count there", async () => {
+    db.links = []; db.edits = [];
+    db.payments[0]!.source = "STRIPE";
+    db.refunds.push({ paymentId: "pay-a", amountCents: 5_000 });
+    olderInvoiceOf("pay-b", "inv-b-old");
+    editNote("a");
+    allocate("a", "inv-b-old", 5_000);
+    // MUTATION: list only the notes that can spill (`shared.notes`) and nothing is here.
+    const report = await findSharedNoteOwnerChanges();
+    expect(report.possibleDoubleReturns).toMatchObject([{ creditNoteId: NOTE, sharedCents: 5_000, anchorGivenBackCents: 5_000, recipients: [{ paymentId: "pay-b", cents: 5_000 }] }]);
+  });
+
+  describe("open notes: an edit note of a card booking that has given money back, not all used in Xero", () => {
+    beforeEach(() => {
+      db.links = []; db.edits = [];
+      db.payments[0]!.source = "STRIPE";
+    });
+    const noteOf = (metadata: Record<string, unknown>) => {
+      editNote("a");
+      db.links.at(-1)!.metadata = metadata;
+    };
+    const open = async () => (await findSharedNoteOwnerChanges()).openNotes;
+
+    it("MUTATION: one the app left open before 0.14.0, on no invoice, is listed, though no other list names it", async () => {
+      noteOf({ status: "AUTHORISED", total: 50 });
+      expect(await open()).toEqual([]);
+      db.refunds.push({ paymentId: "pay-a", amountCents: 5_000 });
+      const report = await findSharedNoteOwnerChanges();
+      expect(report).toMatchObject({ candidates: 0, changes: [], possibleDoubleReturns: [] });
+      expect(report.openNotes).toEqual([{ creditNoteId: NOTE, anchorPaymentId: "pay-a", anchorBookingId: "booking-a", anchorGivenBackCents: 5_000, openCents: 5_000 }]);
+      const out: string[] = [];
+      await runSharedNoteOwnerReportCli([], { out: (text) => out.push(text), err: () => undefined });
+      expect(out).toContain("  CHECK OPEN  note cn-n: $50.00 left, raised for pay-a (booking booking-a); given back there: $50.00");
+    });
+
+    it("only what no invoice has taken is open; one all used, voided, or of a bank-transfer booking is not listed", async () => {
+      db.refunds.push({ paymentId: "pay-a", amountCents: 5_000 });
+      noteOf({ status: "AUTHORISED", total: 50 });
+      allocate("a", "inv-a", 2_000);
+      expect(await open()).toMatchObject([{ openCents: 3_000 }]);
+      allocate("a", "inv-b", 3_000);
+      expect(await open()).toEqual([]);
+      db.links = []; db.edits = [];
+      noteOf({ status: "VOIDED", total: 50 });
+      expect(await open()).toEqual([]);
+      db.links = []; db.edits = [];
+      noteOf({ status: "AUTHORISED", total: 50 });
+      db.payments[0]!.source = "INTERNET_BANKING";
+      expect(await open()).toEqual([]);
+    });
+
+    it("MUTATION: a note that moved no cash is not listed: spending it pays nobody twice", async () => {
+      db.refunds.push({ paymentId: "pay-a", amountCents: 5_000 });
+      noteOf({ status: "AUTHORISED", total: 50 });
+      db.noCash = [NOTE];
+      expect(await open()).toEqual([]);
+    });
+
+    it("a note whose amount was never recorded is listed as such, never left out", async () => {
+      db.refunds.push({ paymentId: "pay-a", amountCents: 5_000 });
+      noteOf({ status: "AUTHORISED" });
+      expect(await open()).toMatchObject([{ openCents: null }]);
+    });
   });
 });

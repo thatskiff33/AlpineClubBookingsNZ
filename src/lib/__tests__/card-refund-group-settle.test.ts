@@ -81,6 +81,8 @@ function reset() {
 }
 
 vi.mock("server-only", () => ({}));
+const sharedNotes = vi.hoisted(() => ({ recountAfterCardReturn: vi.fn(async (_paymentId: string, _writer: string) => undefined) }));
+vi.mock("@/lib/xero-inbound/shared-note-recount", () => sharedNotes);
 vi.mock("@/lib/logger", () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 
 vi.mock("@/lib/stripe", async (importOriginal) => {
@@ -597,6 +599,8 @@ describe("paid another way for an old whole-group refund", () => {
     ]);
     expect(state.xeroQueues.reduce((sum, queued) => sum + (queued.close.amountCents as number), 0)).toBe(7_500);
     expect(state.alerts).toEqual([]);
+    // #5466 MUTATION: recount the settlement row's own payment alone and the other joiner's shared notes are left behind.
+    expect(new Set(sharedNotes.recountAfterCardReturn.mock.calls.slice(-2).map(([paymentId]) => paymentId)).size).toBe(2);
   });
 
   it("#4851 review: refuses a bank close whose raised mirrors fall short of the plan, writing nothing", async () => {

@@ -46,6 +46,7 @@ import {
   type RepairStripeRefund,
   type StripeReading,
 } from "@/lib/card-refund-dead-row-repair-plan";
+import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { runBookingXeroRepair } from "@/lib/xero-booking-repair";
 
 /**
@@ -305,7 +306,7 @@ export async function repairDeadCardRefund(input: DeadCardRefundRepairInput): Pr
     : [];
 
   try {
-    return await prisma.$transaction(async (tx) => {
+    const report = await prisma.$transaction(async (tx) => {
       const { operation, payment, booking } = await lockDeadCardRefundRow(tx, operationId, REFUSALS);
       const charges = await tx.paymentTransaction.findMany({ where: { paymentId: payment.id }, select: REPAIR_CHARGE_SELECT, orderBy: [...LEDGER_ROWS_OLDEST_FIRST] });
       const facts = reportFacts(operation, payment, repairChargeFacts(payment, charges, stripe));
@@ -370,6 +371,8 @@ export async function repairDeadCardRefund(input: DeadCardRefundRepairInput): Pr
       );
       return { ...written, outcome: "written" as const };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+    if (report.outcome === "written") await recountAfterCardReturn(row.paymentId, "card-refund-repair"); // #5466
+    return report;
   } catch (error) {
     if (!(error instanceof DeadCardRefundActionError)) throw error;
     // A row a repair or a button already closed: a second run has nothing to write.
