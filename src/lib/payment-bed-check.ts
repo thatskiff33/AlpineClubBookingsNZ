@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
-import { getActiveGuestsForNight } from "@/lib/booking-guest-stay-ranges";
+import { countActiveGuestsForNight, getActiveGuestsForNight } from "@/lib/booking-guest-stay-ranges";
 import { buildPendingAdultReservationNightIndex } from "@/lib/booking-request-pending-adult-reservations";
 import { bookingHasCapacityOverride, bookingKeepsItsBeds, capacityHoldingBookingFilter } from "@/lib/booking-status";
 import { checkCapacityForGuestRanges, type CapacityProposedGuest, type NightAvailability } from "@/lib/capacity";
@@ -94,10 +94,14 @@ export async function bedsLostToCapacityCut(
     ? []
     : await listConfirmedPartnerPairs(stays.flatMap((stay) => stay.guests.flatMap((guest) => guest.memberId ?? [])), tx);
   return shortNights.some((night) => {
-    const guests = stays.flatMap((stay) => getActiveGuestsForNight<CapacityProposedGuest>(stay.guests, night, stay));
-    const here = new Set(guests.map((guest) => guest.memberId));
+    const here = new Set(
+      stays.flatMap((stay) => getActiveGuestsForNight<CapacityProposedGuest>(stay.guests, night, stay)).map((guest) => guest.memberId),
+    );
     const shared = couples.filter((pair) => here.has(pair.memberAId) && here.has(pair.memberBId)).length;
-    const beds = guests.length + (unnamedAdults.get(formatDateOnly(night)) ?? 0);
+    const beds = stays.reduce(
+      (sum, stay) => sum + countActiveGuestsForNight(stay.guests, night, stay),
+      unnamedAdults.get(formatDateOnly(night)) ?? 0,
+    );
     return beds > capacity + Math.min(shared, partnerSharedHeadroom);
   });
 }

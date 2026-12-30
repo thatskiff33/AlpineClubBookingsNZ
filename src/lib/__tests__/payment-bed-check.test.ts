@@ -114,8 +114,8 @@ describe("bedsLostToCapacityCut (INV-ADDPAY-007)", () => {
     await expect(lost([stay(1, 3, ["ben", null, null])], { guests: ["ana", null], couples })).resolves.toBe(false);
     // Two doubles, but nobody to share one: a bed was taken away.
     await expect(lost([stay(1, 3, ["ben", null, null])], { guests: ["ana", null] })).resolves.toBe(true);
-    // Ben stays the first night only, and the second is one bed short.
-    await expect(lost([stay(1, 2, ["ben"]), stay(1, 3, [null, null, null])], { guests: ["ana", null], couples })).resolves.toBe(true);
+    // Five each night, but Ben stays the first only, so nobody shares on the second.
+    await expect(lost([stay(1, 2, ["ben"]), stay(1, 3, two), stay(2, 3, [null])], { guests: ["ana", null], couples })).resolves.toBe(true);
   });
 
   it("allows no more couples than the lodge has doubles for", async () => {

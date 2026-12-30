@@ -18,9 +18,10 @@
 
 Mutation evidence (ALP-1288), each change reverted once and the named test seen red. PostgreSQL cases are in `held-booking-pays-when-overbooked.realdb.test.ts`.
 
-- The code before this change: 25 of the suite's 49 cases failed.
+- The code before this change: 25 of the suite's 49 cases, as it then stood, failed.
 - Rule, "holds its beds" removed: 22 cases, and four in `payment-bed-check.test.ts`. Rule, "let in over capacity" removed: eight cases ("its beds: an over-capacity stamp"), and one unit case.
-- Release's lodge lock removed: "release first" for a card payment ended `PAID` and for a group settle `CONFIRMED`, both after an audited release; `admin-capacity-hold-route.test.ts` "decides on the booking read after the lodge lock". "Record as paid" locks the row before it reads, so it stays right without the lock.
+- Release's lodge lock removed: "release first" for a card payment ended `PAID` and for a group settle `CONFIRMED`, both after an audited release; `admin-capacity-hold-route.test.ts` "decides on the booking read after the lodge lock". "Record as paid" and a bank transfer lock the booking's row before they read the hold, so both stay right without the lock (three runs each).
 - Each door's use of the check replaced by the bare bed count, the PostgreSQL case then the unit suite: payment link (`payment-link.test.ts`), card capture and "record as paid" (`payment-reconciliation.test.ts`), deadline job (`cron-confirm-pending.test.ts`), group settle (`group-settlement.test.ts`), bank transfer (`xero-inbound-reconciliation.test.ts`), saved card (`charge-saved-method-route.test.ts`), bank-transfer switch (`switch-to-internet-banking-route.test.ts`), pay step (`issue-2265-draft-credit-election-route.test.ts`), confirm pending guests (`admin-confirm-pending-guests-route.test.ts`). All red.
 - Capacity-cut rule (`INV-ADDPAY-007`): removed, both "capacity was cut" cases; any short night read as a cut, the two deadline cases and the hut leader case; stamped bookings not set aside, the two deadline cases.
+- The cut's sums, each in `payment-bed-check.test.ts`: the couples, their cap by the doubles, both being there that night, a school hold's unnamed adults, the count by night, and the request's own stamp, each removed. All red.
 - The release's 503: `admin-capacity-hold-route.test.ts` "answers a retryable 503".
