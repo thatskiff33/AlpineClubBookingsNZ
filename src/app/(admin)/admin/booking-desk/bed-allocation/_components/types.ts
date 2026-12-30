@@ -260,6 +260,9 @@ export interface BucketGuestGroup {
   guestAgeTier: string;
   memberName: string;
   stayDates: string[];
+  // Why automatic allocation will not place a minor on some of these nights
+  // (ALP-1354); null when the only reason is a full lodge.
+  unplacedReason?: string | null;
 }
 
 export const BUCKET_DROPPABLE_ID = "bucket";

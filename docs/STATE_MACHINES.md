@@ -35,7 +35,9 @@ One edit opens a review without parking. When someone leaves an unpaid booking
 that holds no beds (a self-removal, a declined or a lapsed consent) and the lodge
 has no room for whoever is left, they come off, the review opens `PENDING`, and
 the booking keeps its `DRAFT`, `PENDING` or `PAYMENT_PENDING` status and its hold.
-It holds no beds and takes no new payment, no edit settles it at $0, and the
+It holds no capacity (automatic allocation may still give it provisional beds, as
+for any unpaid booking, and a booking that holds its place takes them first) and
+takes no new payment, no edit settles it at $0, and the
 confirm-pending job skips it, until an officer decides. A later date change or
 guest add still recalculates its hold as for any unpaid booking, and a `DRAFT`
 still expires. A `PENDING` or `PAYMENT_PENDING` one cancelled before an officer
@@ -4215,10 +4217,17 @@ Auto-allocation plans booking-first and whole-stay-first (issue #1677). Per
 booking (capacity-holding first on the lifecycle path, then createdAt/id), the
 planner runs three phases after an adult-coverage carve-out (Phase 0: a
 minor-night without a party adult that night or an existing adult allocation is
-reported `NO_BOOKING_ADULT` and removed from demand):
+reported `NO_BOOKING_ADULT` and removed from demand). The two live halves of a
+split booking (#738) are one party here (`INV-CAP-009`, ALP-1354). Because the
+member's half is placed before the other exists, and either can change later,
+placing one half then places the other once if it has a minor's night without a
+bed. An unpaid half waiting for an officer without being parked is placed too, as
+it is when it is reconciled itself or by Run Auto Allocation: it holds no
+capacity, and these provisional rows give it none (`INV-CAP-004`). The phases:
 
 1. **Whole-stay in free space** — the first candidate room (rooms already
-   holding the booking's allocations, then the requested room, then sort
+   holding the booking's allocations, or its linked half's when it brings a
+   minor, then the requested room, then sort
    order) with enough free beds on EVERY night of the stay takes the whole
    party, with best-effort per-guest bed stability (one bed across the stay
    when possible, within-room bed switches otherwise).
@@ -4228,12 +4237,17 @@ reported `NO_BOOKING_ADULT` and removed from demand):
    displacement UNIT is a provisional booking's entire visible stay: evicted
    bookings (newest first) are relocated whole to ONE other room (`MOVE`) or
    wholly unallocated (`UNALLOCATE`) — never night-split, never a MOVE/
-   UNALLOCATE mix. A booking with an admin-approved night anywhere, or a stay
+   UNALLOCATE mix. This step never evicts the booking's own split half (step 3 may,
+   for an adult only), and free beds that place as many guest-nights are used before parting a child from the adult of
+   their linked half who shares their room (ALP-1354). A booking with an admin-approved night anywhere, or a stay
    extending beyond the load envelope, is never displaced.
 3. **Per-night split fallback** — the legacy whole-night/split logic for
    bookings no single room can host, reported in
    `BedAllocationPlan.roomContinuityFallbackBookingIds`; held-booking
-   displacement here still uses the whole-booking primitive. Within a night
+   displacement here still uses the whole-booking primitive. It searches other
+   parties' provisional beds first; only when none can be taken may an adult take
+   the bed of their own unpaid split half, and a minor never may (ALP-1354).
+   Within a night
    (#1768): minors join rooms already holding the booking's adults, one adult
    then heads each further room with minors while adults last (family
    pairing), leftover adults spread first-fit, and remaining minors **overflow
