@@ -740,7 +740,7 @@ describe("the booking OWNER reaches every evaluation (#2543, owner decision 3 Au
     // cross-lodge twin unfixed would mean the answer depended on which lodge the
     // sweep happened to offer.
     const source = readRepoFile("src/lib/waitlist-cross-lodge.ts");
-    const calls = paidUpEvaluationCalls(source);
+    const calls = paidUpEvaluationCalls(readRepoFile("src/lib/waitlist-other-lodge-pricing.ts"));
 
     // ALP-1363: one evaluation for the offer pass and the accept, so they cannot disagree.
     expect(calls).toHaveLength(1);

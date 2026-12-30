@@ -61,9 +61,9 @@ vi.mock("@/lib/lodge-access", () => ({
 }));
 vi.mock("@/lib/waitlist-cross-lodge", () => ({
   quoteWaitlistEntryAtLodge: mocks.quoteWaitlistEntryAtLodge,
-  evaluateOtherLodgePricing: mocks.evaluateOtherLodgePricing,
   confirmCrossLodgeWaitlistOffer: mocks.confirmCrossLodgeWaitlistOffer,
 }));
+vi.mock("@/lib/waitlist-other-lodge-pricing", () => ({ evaluateOtherLodgePricing: mocks.evaluateOtherLodgePricing }));
 // #5402: the queue-order setting moved to the leaf queue module; the ordering
 // itself stays real.
 vi.mock("@/lib/waitlist-queue", async (importOriginal) => ({

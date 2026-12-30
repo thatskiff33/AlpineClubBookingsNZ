@@ -10,9 +10,9 @@ import { getDefaultLodgeId } from "@/lib/lodges";
 import { isMemberEligibleToBookLodge } from "@/lib/lodge-access";
 import {
   confirmCrossLodgeWaitlistOffer,
-  evaluateOtherLodgePricing,
   quoteWaitlistEntryAtLodge,
 } from "@/lib/waitlist-cross-lodge";
+import { evaluateOtherLodgePricing } from "@/lib/waitlist-other-lodge-pricing";
 import {
   WAITLIST_QUEUE_ORDER_BY,
   compareWaitlistJoinOrder,
@@ -591,9 +591,8 @@ export async function confirmWaitlistOffer(
   // offer this member owns), and its inputs come from an unlocked read, so this flag,
   // not the check's presence in the source, is the claim's evidence it was evaluated.
   let minimumStayCheckedOffer = false;
-  const clubZone = await readClubTimeZoneOutsideRequest();
+  const [clubZone, memberGuestPolicy] = await Promise.all([readClubTimeZoneOutsideRequest(), loadMemberGuestReplacementPolicy()]);
   const yearEndMonth = await refreshFinancialYearConfig(); // #5604: once, outside the transaction
-  const memberGuestPolicy = await loadMemberGuestReplacementPolicy();
   // #2543 — set by the pre-transaction check below and returned on success.
   let subscriptionMemberRateNotice: string | null = null;
   const subscriptionLockoutMode = await resolveSubscriptionLockoutMode();
