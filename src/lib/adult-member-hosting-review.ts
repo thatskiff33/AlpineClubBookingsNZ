@@ -24,7 +24,10 @@ import {
   tryLockHostingCoverageOwners,
 } from "@/lib/adult-member-hosting-coverage-lock";
 import { bookingOwner } from "@/lib/booking-owner";
-import { isSameOwnerSplitHalf } from "@/lib/split-guest-children";
+import {
+  isSameOwnerSplitHalf,
+  sameOwnerSplitSiblingWhere,
+} from "@/lib/split-guest-children";
 import {
   parseStoredHostingReview,
   readGroupTripCoverFreshness,
@@ -407,16 +410,13 @@ function hostingSiblingWhere(
     memberId: string | null;
   },
 ): Prisma.BookingWhereInput {
-  const relatedIds: Prisma.BookingWhereInput[] = [
-    { parentBookingId: booking.id },
-  ];
-  if (booking.parentBookingId) relatedIds.push({ id: booking.parentBookingId });
-
   return {
-    OR: relatedIds,
-    memberId: bookingOwner(booking).memberId,
+    ...sameOwnerSplitSiblingWhere({
+      id: booking.id,
+      parentBookingId: booking.parentBookingId,
+      memberId: bookingOwner(booking).memberId,
+    }),
     ...HOSTING_SIBLING_LIFECYCLE_WHERE,
-    id: { not: booking.id },
   };
 }
 

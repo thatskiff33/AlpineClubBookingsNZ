@@ -121,6 +121,8 @@ async function cleanCase() {
   await prisma.booking.deleteMany({ where: { id: { in: ids } } });
   await prisma.bookingCreateRequest.deleteMany({ where: { requestedById: { in: MEMBERS } } });
   await prisma.hostingCoverageReevaluation.deleteMany({ where: { memberId: { in: MEMBERS } } });
+  // This address's allowance, or the twentieth run in an hour on one database is refused.
+  await prisma.rateLimitCounter.deleteMany({ where: { id: "booking-create:198.51.100.54" } });
 }
 
 async function cleanFixtures() {
@@ -313,6 +315,24 @@ async function seedFixtures() {
     await seed("child", [{ name: "friend", tier: "ADULT" }], nonMemberHalfOf(parent));
     await place(parent);
     expect(await nightsOf("friend")).toEqual([]);
+  });
+
+  it("a displaced child can move in with their linked adult, even one staying only after the nights being placed", async () => {
+    const [roomA, roomB] = ROOMS as [string, string];
+    const [first, second, last] = NIGHTS as [string, string, string];
+    const parent = await seed("parent", [{ name: "adult", tier: "ADULT", nights: [last] }], { checkIn: day(last) });
+    const child = await seed("child", [{ name: "kid", tier: "CHILD" }], nonMemberHalfOf(parent));
+    // Another family's child keeps the paid adult below out of room B, but not the kid.
+    const family = await seed("family", [{ name: "other-kid", tier: "CHILD", nights: [first, second] }], { memberId: OTHER_OWNER, checkOut: day(last) });
+    const inBed = (bookingId: string, guest: string, roomId: string, nights: string[]) =>
+      nights.map((night) => ({ bookingId, bookingGuestId: `${PREFIX}${guest}`, roomId, bedId: `${roomId}-bed-0`, stayDate: day(night), source: "AUTO" as const }));
+    await prisma.bedAllocation.createMany({
+      data: [...inBed(child, "kid", roomA, NIGHTS), ...inBed(family, "other-kid", roomB, [first, second]), ...inBed(parent, "adult", roomB, [last])],
+    });
+
+    await place(await seed("paid", [{ name: "man", tier: "ADULT", nights: [first, second] }], { memberId: OTHER_OWNER, checkOut: day(last) }));
+    expect(await bedsOf(`${PREFIX}man`)).toEqual([[first, roomA], [second, roomA]]);
+    expect(await bedsOf(`${PREFIX}kid`)).toEqual(NIGHTS.map((night) => [night, roomB]));
   });
 
   it("Run Auto Allocation writes what the lifecycle would for a pair left without beds", async () => {

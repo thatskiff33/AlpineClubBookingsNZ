@@ -94,6 +94,7 @@ export async function loadBookingRecords(
       requestedRoomId: true,
       parentBookingId: true,
       memberId: true,
+      groupBookingJoin: { select: { id: true } },
       // Whether this booking is the converted booking of a BookingRequest — an
       // accepted-but-unpaid quote / approved request holds capacity even while
       // PENDING (#1254), which the Held/Provisional badge must reflect. The

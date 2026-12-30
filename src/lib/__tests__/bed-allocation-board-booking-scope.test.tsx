@@ -132,11 +132,19 @@ vi.mock("@/app/(admin)/admin/booking-desk/bed-allocation/_components/room-table"
   RoomTable: () => <div data-testid="room-table" />,
 }));
 vi.mock("@/app/(admin)/admin/booking-desk/bed-allocation/_components/bucket-board", () => ({
-  BucketBoard: () => <div data-testid="bucket-board" />,
+  BucketBoard: ({ groupsByBooking }: { groupsByBooking: DashboardGroups }) => (
+    <div data-testid="bucket-board">
+      {[...groupsByBooking.values()].flat().map((group) => (
+        <p key={group.bookingGuestId}>{group.unplacedReason}</p>
+      ))}
+    </div>
+  ),
 }));
 vi.mock("@/components/admin/bed-range-assign-dialog", () => ({
   BedRangeAssignDialog: () => null,
 }));
+
+type DashboardGroups = Map<string, Array<{ bookingGuestId: string; unplacedReason?: string | null }>>;
 
 import AdminBedAllocationPage from "@/app/(admin)/admin/booking-desk/bed-allocation/page";
 
@@ -242,6 +250,7 @@ describe("bed allocation board — booking scope on the deep link (#2678)", () =
         ok: true,
         json: async () => ({
           ...buildPayload(),
+          bookings: [{ id: "booking-1", guests: [] }],
           unallocatedGuestNights: ["2026-07-02", "2026-07-03"].map((stayDate) => ({
             bookingId: "booking-1", bookingGuestId: "kid", guestName: "Kid Visitor", guestAgeTier: "CHILD", memberName: "Example Member", stayDate,
           })),

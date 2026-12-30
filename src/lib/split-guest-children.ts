@@ -1,5 +1,6 @@
 import { BookingStatus, type AgeTier, type Prisma } from "@prisma/client";
 
+import { isAdultAgeTier } from "@/lib/bed-allocation";
 import { getExplicitGuestBedNightKeys } from "@/lib/booking-guest-stay-ranges";
 
 /**
@@ -38,8 +39,9 @@ export function isSplitGuestChild(booking: {
 
 /**
  * Whether `child` is the provisional half of `parent`'s split booking (#738), as
- * opposed to a Group Trip joiner: a joiner shares `parentBookingId` but always has
- * another owner. An organisation's booking has no member, and is never split.
+ * opposed to a Group Trip joiner: a joiner shares `parentBookingId` but joined as
+ * another member. An organisation's two halves both have a null `memberId`, and
+ * match (#3480).
  */
 export function isSameOwnerSplitHalf(
   child: { id: string; parentBookingId: string | null; memberId: string | null },
@@ -47,7 +49,6 @@ export function isSameOwnerSplitHalf(
 ): boolean {
   return (
     child.parentBookingId === parent.id &&
-    child.memberId !== null &&
     child.memberId === parent.memberId &&
     child.id !== parent.id
   );
@@ -61,17 +62,40 @@ export interface SplitBookingParty {
 }
 
 /**
+ * {@link isSameOwnerSplitHalf} as a query, from either half: the direct parent and
+ * direct children with the same owner. The caller adds which of them are still real.
+ */
+export function sameOwnerSplitSiblingWhere(booking: {
+  id: string;
+  parentBookingId: string | null;
+  memberId: string | null;
+}): Prisma.BookingWhereInput {
+  const relatedIds: Prisma.BookingWhereInput[] = [
+    { parentBookingId: booking.id },
+  ];
+  if (booking.parentBookingId) relatedIds.push({ id: booking.parentBookingId });
+  return {
+    OR: relatedIds,
+    memberId: booking.memberId,
+    id: { not: booking.id },
+  };
+}
+
+/**
  * The party each booking belongs to for bed placement (`INV-CAP-009`, ALP-1354):
  * the halves of one split booking are one party, every other booking is its own.
  *
  * It knows only the bookings it is given, so the caller's query decides who
- * counts: leave out a cancelled half and its adult covers nobody.
+ * counts: leave out a cancelled half and its adult covers nobody. A booking with a
+ * Group Trip join row is always its own party, so a joiner whose account was later
+ * merged into the organiser's still is not covered by the organiser's adults.
  */
 export function splitBookingParties(
   bookings: ReadonlyArray<{
     id: string;
     parentBookingId: string | null;
     memberId: string | null;
+    groupBookingJoin: { id: string } | null;
     guests: ReadonlyArray<{
       ageTier: AgeTier;
       stayStart: Date;
@@ -88,11 +112,15 @@ export function splitBookingParties(
       ? bookingById.get(booking.parentBookingId)
       : undefined;
     const partyId =
-      parent && isSameOwnerSplitHalf(booking, parent) ? parent.id : booking.id;
+      parent &&
+      !booking.groupBookingJoin &&
+      isSameOwnerSplitHalf(booking, parent)
+        ? parent.id
+        : booking.id;
     const adultNights = adultNightsByParty.get(partyId) ?? new Set<string>();
     adultNightsByParty.set(partyId, adultNights);
     for (const guest of booking.guests) {
-      if (guest.ageTier !== "ADULT") continue;
+      if (!isAdultAgeTier(guest.ageTier)) continue;
       for (const night of getExplicitGuestBedNightKeys(guest) ?? []) {
         adultNights.add(night);
       }

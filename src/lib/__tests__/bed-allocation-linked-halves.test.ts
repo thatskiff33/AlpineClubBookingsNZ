@@ -133,7 +133,7 @@ describe("placing the halves of a split booking", () => {
 
 describe("which bookings are one party", () => {
   const half = (id: string, parentBookingId: string | null, memberId: string | null, adultNights: string[] = []) => ({
-    id, parentBookingId, memberId,
+    id, parentBookingId, memberId, groupBookingJoin: null as { id: string } | null,
     guests: [{ ageTier: "ADULT" as const, stayStart: parseDateOnly(NIGHTS[0]!), stayEnd: parseDateOnly("2026-07-12"), nights: adultNights.map((night) => ({ stayDate: parseDateOnly(night) })) }],
   });
 
@@ -143,9 +143,14 @@ describe("which bookings are one party", () => {
     expect(parties.get("parent")).toEqual(parties.get("child"));
   });
 
-  it("keeps apart a Group Trip joiner, two organisation bookings, and a half whose parent was not loaded", () => {
+  it("matches an organisation's two halves, which both have no member (#3480)", () => {
+    expect(isSameOwnerSplitHalf({ id: "child", parentBookingId: "parent", memberId: null }, { id: "parent", memberId: null })).toBe(true);
+  });
+
+  it("keeps apart a Group Trip joiner, also once their account is merged into the organiser's, and a half whose parent was not loaded", () => {
     expect(isSameOwnerSplitHalf({ id: "joiner", parentBookingId: "parent", memberId: "m2" }, { id: "parent", memberId: "m1" })).toBe(false);
-    expect(isSameOwnerSplitHalf({ id: "child", parentBookingId: "parent", memberId: null }, { id: "parent", memberId: null })).toBe(false);
+    const merged = splitBookingParties([half("parent", null, "m1", NIGHTS), { ...half("joiner", "parent", "m1"), groupBookingJoin: { id: "join-1" } }]);
+    expect(merged.get("joiner")).toEqual({ partyId: "joiner", adultNights: new Set() });
     expect(splitBookingParties([half("child", "parent", "m1", NIGHTS)]).get("child")?.partyId).toBe("child");
   });
 });

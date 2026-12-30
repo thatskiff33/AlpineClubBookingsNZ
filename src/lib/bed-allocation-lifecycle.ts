@@ -21,7 +21,10 @@ import {
   dropRowsOnWholeLodgeHeldNights,
 } from "@/lib/bed-allocation-write-rechecks";
 import { bookingHoldsCapacity } from "@/lib/booking-status";
-import { splitBookingParties } from "@/lib/split-guest-children";
+import {
+  sameOwnerSplitSiblingWhere,
+  splitBookingParties,
+} from "@/lib/split-guest-children";
 import {
   addDaysDateOnly,
   eachDateOnlyInRange,
@@ -449,6 +452,7 @@ async function loadBookingForBedAllocation(
       lodgeId: true,
       memberId: true,
       parentBookingId: true,
+      groupBookingJoin: { select: { id: true } },
       // ADR-001 bed-allocation short-circuit (#2285): a whole-lodge-held
       // booking implicitly occupies every bed, so the lifecycle must neither
       // create nor keep per-bed rows for it. Keyed on the flag, NOT the
@@ -642,6 +646,7 @@ async function autoAllocateMissingBedNights({
         // ALP-1354: which other loaded booking is this one's split half.
         memberId: true,
         parentBookingId: true,
+        groupBookingJoin: { select: { id: true } },
         // #1677 envelope widening: the overlapping bookings' own stay windows
         // widen the loads below so the planner sees WHOLE stays.
         checkIn: true,
@@ -756,6 +761,10 @@ async function autoAllocateMissingBedNights({
       // the envelope as non-displaceable (#1677).
       booking: {
         select: {
+          id: true,
+          memberId: true,
+          parentBookingId: true,
+          groupBookingJoin: { select: { id: true } },
           status: true,
           createdAt: true,
           checkIn: true,
@@ -791,7 +800,24 @@ async function autoAllocateMissingBedNights({
 
   // Built from the rows above, so a cancelled, deleted or other-lodge half, or an
   // adult who has not consented, covers nobody (INV-CAP-009, ALP-1354).
-  const parties = splitBookingParties(bookings);
+  //
+  // A booking that only has beds in the wider envelope is not among those rows.
+  // Its adults cover no night being placed, but it is still somebody's other half:
+  // without its party, a child displaced below could not move into its room.
+  const loadedBookingIds = new Set(bookings.map((booking) => booking.id));
+  const envelopeOnlyBookings = new Map(
+    existingAllocations.flatMap(({ booking }) =>
+      booking &&
+      !loadedBookingIds.has(booking.id) &&
+      isAllocatableBookingStatus(booking.status)
+        ? [[booking.id, { ...booking, guests: [] }] as const]
+        : [],
+    ),
+  );
+  const parties = splitBookingParties([
+    ...bookings,
+    ...envelopeOnlyBookings.values(),
+  ]);
 
   const plannerBookings: BedAllocationBooking[] = bookings
     // #1686: only the reconciled booking's guests are auto-placed. Other
@@ -1366,24 +1392,20 @@ async function placeLinkedHalvesMissingMinorBeds(
   db: BedAllocationLifecycleDb,
   booking: NonNullable<BookingForBedAllocation>,
 ): Promise<number> {
-  if (!booking.memberId || !booking.lodgeId) return 0;
+  if (!booking.lodgeId) return 0;
   const candidates = await db.booking.findMany({
     where: {
-      id: { not: booking.id },
+      ...sameOwnerSplitSiblingWhere(booking),
       deletedAt: null,
       wholeLodgeHold: false,
       status: { in: [...BED_ALLOCATABLE_BOOKING_STATUSES] },
-      memberId: booking.memberId,
       lodgeId: booking.lodgeId,
-      OR: [
-        { parentBookingId: booking.id },
-        ...(booking.parentBookingId ? [{ id: booking.parentBookingId }] : []),
-      ],
     },
     select: {
       id: true,
       memberId: true,
       parentBookingId: true,
+      groupBookingJoin: { select: { id: true } },
       checkIn: true,
       checkOut: true,
       status: true,

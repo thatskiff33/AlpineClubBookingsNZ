@@ -4201,7 +4201,8 @@ bed. It skips a half whose review is not approved while it holds no beds. The
 phases:
 
 1. **Whole-stay in free space** — the first candidate room (rooms already
-   holding the booking's allocations, then the requested room, then sort
+   holding the booking's allocations, or its linked half's when it brings a
+   minor, then the requested room, then sort
    order) with enough free beds on EVERY night of the stay takes the whole
    party, with best-effort per-guest bed stability (one bed across the stay
    when possible, within-room bed switches otherwise).
