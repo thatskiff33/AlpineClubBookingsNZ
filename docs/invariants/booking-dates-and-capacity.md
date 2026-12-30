@@ -1103,7 +1103,9 @@ owner decisions on #3820):
   2026-07-11, closing the deferral from #1768/PR #1775): the invariant binds
   every automated placement path, while the manual board deliberately stays an
   admin-judgment escape hatch with the warning as its guard. Do not add a hard
-  block without a fresh owner decision.
+  block without a fresh owner decision. The one manual path that refuses the mix
+  is the reviewed move of a placed guest (#2595); it reads parties by the same
+  rule (`samePartyCheck`, ALP-1360).
 
 ### INV-CAP-010
 

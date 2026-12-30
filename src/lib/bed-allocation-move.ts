@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
 import { isAdultAgeTier } from "@/lib/bed-allocation-age-mix";
-import { BED_ALLOCATABLE_BOOKING_STATUSES } from "@/lib/bed-allocation-lifecycle";
+import {
+  samePartyCheck,
+  takesIndividualBeds,
+} from "@/lib/bed-allocation-move-party";
 import {
   bookingHoldsCapacity,
   isCapacityHoldingBookingStatus,
@@ -138,6 +141,9 @@ const bookingFactsSelect = {
   status: true,
   deletedAt: true,
   lodgeId: true,
+  memberId: true,
+  parentBookingId: true,
+  groupBookingJoin: { select: { id: true } },
   wholeLodgeHold: true,
   checkIn: true,
   checkOut: true,
@@ -429,6 +435,9 @@ function canonicalBooking(booking: MoveAllocationRow["booking"]) {
     status: booking.status,
     deletedAt: timestamp(booking.deletedAt),
     lodgeId: booking.lodgeId,
+    memberId: booking.memberId,
+    parentBookingId: booking.parentBookingId,
+    groupBookingJoinId: booking.groupBookingJoin?.id ?? null,
     wholeLodgeHold: booking.wholeLodgeHold,
     checkIn: dateKey(booking.checkIn),
     checkOut: dateKey(booking.checkOut),
@@ -702,6 +711,9 @@ function evaluateMove(input: Omit<MoveState, "preview" | "targetSecondByAllocati
   const targetSecondByAllocationId = new Map<string, boolean>();
   const conflicts: BedAllocationMoveConflict[] = [];
   const promotionById = new Map<string, MoveAllocationRow>();
+  const isSameParty = samePartyCheck(
+    [...input.changedRows, ...input.relatedRows].map((row) => row.booking),
+  );
 
   for (const row of input.changedRows) {
     const night = dateKey(row.stayDate);
@@ -723,19 +735,7 @@ function evaluateMove(input: Omit<MoveState, "preview" | "targetSecondByAllocati
         ),
       );
     }
-    if (
-      row.booking.deletedAt ||
-      row.bookingGuest.booking.deletedAt ||
-      !BED_ALLOCATABLE_BOOKING_STATUSES.includes(
-        row.booking.status as (typeof BED_ALLOCATABLE_BOOKING_STATUSES)[number],
-      ) ||
-      !BED_ALLOCATABLE_BOOKING_STATUSES.includes(
-        row.bookingGuest.booking
-          .status as (typeof BED_ALLOCATABLE_BOOKING_STATUSES)[number],
-      ) ||
-      row.booking.wholeLodgeHold ||
-      row.bookingGuest.booking.wholeLodgeHold
-    ) {
+    if (![row.booking, row.bookingGuest.booking].every(takesIndividualBeds)) {
       conflicts.push(
         conflict(
           row,
@@ -807,7 +807,7 @@ function evaluateMove(input: Omit<MoveState, "preview" | "targetSecondByAllocati
     if (
       roomOccupants.some(
         (occupant) =>
-          occupant.bookingId !== row.bookingId &&
+          !isSameParty(occupant.bookingId, row.bookingId) &&
           isAdultAgeTier(occupant.bookingGuest.ageTier) !== movingAdult,
       )
     ) {
