@@ -11592,8 +11592,11 @@ Who recounts what, after its own commit:
   These move money too, but not what A holds for its note, so they recount
   nothing: a cancellation settled as credit or by hand (what it returns was owed,
   not held), an edit's refund raised, or taken as account credit (the price falls
-  at least as far), and an imported booking's refund given as credit (its
-  cancellation already owed it).
+  at least as far), an imported booking's refund given as credit (its
+  cancellation already owed it), and a refund by hand reduced by a lost card
+  dispute (`manual-refund-task-dispute-reduction.ts`): A owes $100 less and the
+  bank has given the cardholder $100, which counts as gone back, so what A holds
+  stays the same to the cent.
 - **Writers that change A without a recount** (a refund note recorded or its
   status written, a link backfill, the booking repair's link writes, an edit of
   A's price, an extra payment on A) leave B at its figure until A's next recount,

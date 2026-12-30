@@ -47,10 +47,14 @@ partly paid by another booking's credit note, look at that other booking:
   gives back $800 when only $750 came in.
 - Is booking B already cancelled and paid its $400? Then do not refund the $50 on
   A's card as well, or the club gives back $800 when only $750 came in.
-- Did the $50 go back, and did the club also keep part of a later price cut under
-  its policy, or part of a cancellation the $50 was refunded after, or of a whole
-  group its organiser cancelled? The app can mistake the money kept for the
-  note's, and give B back $400 when $350 is right.
+- Did the $50 go back after that booking was cancelled with part kept, or after its
+  organiser cancelled the whole group, or did the club keep money on it by its own
+  decision? The app can mistake the money kept for the note's, and give B back $400
+  when $350 is right. (What your policy kept of a price cut is allowed for.)
+- Did it lose a card dispute? The bank may already have given the member the $50,
+  and B can then give back $400 when $350 is right.
+- Did the club later refund a share its policy had kept of a price cut? If another
+  of its notes also paid B, B can give back too little.
 - Is a refund by hand still open on booking A for the price cut its note came from?
   Complete or dismiss it first, or B gives back $400 as well as the $50.
 - Were A's notes used on more than one booking? Check them all together before

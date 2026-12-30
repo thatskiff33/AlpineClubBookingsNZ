@@ -4229,13 +4229,20 @@ pnpm run xero:shared-note-owner-report --json # the same, machine-readable
    - **B is already cancelled and paid out.** Do not then refund the note's $50 on
      A's card: B has given back $400, and with A's $350 the club would pay out $800
      of the $750 that came in.
-   - **A's policy kept part of a later price cut, A was cancelled with part kept
-     and the $50 refunded after that, or A was a joiner cancelled with its whole
-     group, and the note's $50 has also gone back.** The app can take the money kept as the
+   - **A was cancelled with part kept and the $50 refunded after that, A was a
+     joiner cancelled with its whole group, or the club kept money on A outside its
+     policy (a refund by hand dismissed, a price review that returned less), and the
+     note's $50 has also gone back.** What the policy kept of a price cut is
+     recorded, and the app allows for it. Otherwise the app can take the money kept as the
      note's and give B back $400 where $350 is right. It never gives back more than
      came in this way, but the club loses the $50 it was entitled to keep.
    - **A has an open refund task for the price cut its note came from.** Complete or
      dismiss it before cancelling B, or B gives back $400 as well as the $50.
+   - **A lost card dispute on A.** The app counts only what was taken off A's refund
+     by hand. If the bank took more, B can give back money that has already gone.
+   - **The club later refunded a share its policy had kept of A's price cut.** If
+     another of A's notes also paid B, B can give back too little, by up to that
+     share.
    - **A's notes were used on more than one booking.** Check all of them together:
      where one is already cancelled, the $50 can land on it and not on the other.
    - **A was paid by bank transfer, partly with account credit.** B can show the $50

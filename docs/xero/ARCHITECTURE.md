@@ -3044,7 +3044,9 @@ only one goes. The limits are at the end of this section.
   up to its allocation. What they are depends on how the anchor was paid.
   - **Card** (`cardAnchorOverflowCents`): the shared cents above what the anchor
     still holds for its notes (`readCardAnchorHeldCents`). Held is what A paid,
-    less what has gone back, less what is owed or kept at its price. While A is
+    less what has gone back, less what is owed or kept at its price, less what
+    the policy kept of A's price cuts, which each edit records
+    (`bookingEditPolicyKeptCents`). While A is
     live that is the cancellation's own figure for what it would keep beyond its
     policy, so money promised back by hand and card refunds still owed are not
     held: with no credit and nothing owed it is
@@ -3053,10 +3055,14 @@ only one goes. The limits are at the end of this section.
     leaves B counting all $50. Once A is cancelled it is what its CANCELLED event
     recorded as kept beyond the policy, never more than A has left: A cancelled
     at 50% with the $50 already back keeps $175 under its policy and holds
-    nothing for the note, so B still gives back $350. What has gone back is
+    nothing for the note, so B still gives back $350. A cut by $50 at 50%: $25
+    goes back, the club keeps $25 and the note is $25. With that $25 back on the
+    card nothing is held, so B, whose member paid $375, gives back $375. Where it
+    never went back, B gives back $400. What has gone back is
     `organiserChildRefundedCents`, the one answer the cancellations and the card
     cap use: the larger of the payment's stored total and its refund rows, so
-    one refund is never counted twice. That A's own refunded total cannot show
+    one refund is never counted twice, plus what a lost card dispute has taken off
+    A's refunds by hand (`lossAppliedOnPayment`). That A's own refunded total cannot show
     the note, because Stripe refunded nothing for it, moves nothing and claims
     nothing: A still reads what it gave back.
   - **Bank transfer**: what the anchor's clamp and floor leave out, as before.
@@ -3151,15 +3157,23 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
   Until that task is completed the note is no refund yet (#4315), so B counts
   nothing: B cancelled first gives back $400, the $50 is paid, and A gives back
   $350, $800 out of $750. Once the task is completed B counts the $50 at once.
-  Complete or dismiss it before cancelling B.
-- **An edit whose own policy kept part of the cut.** Held money is not matched to
-  its reason, so that kept share reads as held for the note. A $400, the note's
-  $50 already back, then cut by another $100 at 50%: $100 back, price $250, $50
-  kept. B gives back $400 and A $250: $750 out, no more than came in, but the $50
-  the policy kept has gone to B's member. So does a later cut's refund by hand that
-  was dismissed. The same holds for a refund made after
-  A was cancelled at a tier that kept part of its price: it is taken as part of
-  what the policy kept.
+  Complete it before cancelling B, or dismiss it if the $50 is not to be paid.
+  Dismissed because a lost dispute already gave the cardholder the $50, the note
+  still counts nowhere, so B gives back $400 and $800 goes out.
+- **A card dispute lost for more than A was owed by hand.** Only the part set
+  against A's refund by hand is counted as gone back. A paid $400, its $50 note
+  paid B, and a dispute is lost for all $400: B gives back $400, $800 out of $750.
+  Before cancelling B, check A for a lost dispute.
+- **Money the club kept that no edit recorded.** Held money is not matched to its
+  reason. What an edit's policy kept is recorded and comes off, but a later cut's
+  refund by hand that was dismissed, or an edit review's own decision to return
+  less, is not. A $400, the note's $50 already back, then such a $50 kept: B gives
+  back $400 where $350 is right, no more than came in, but the club's $50 has gone
+  to B's member. The same holds for a refund made after A was cancelled at a tier
+  that kept part of its price: it is taken as part of what the policy kept.
+- **A kept share the club gave back later.** What an edit's policy kept comes off
+  whether or not the club has since refunded it. If A has another note whose money
+  is still held, B can then give back too little, by at most that share.
 - **Removing the note from B's invoice is no remedy alone.** B's payment stays at
   $400 though its member paid $350, so B then gives back $400. It is right only
   once B's member has paid the $50 that removing it leaves owing.

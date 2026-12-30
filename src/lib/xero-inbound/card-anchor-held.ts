@@ -7,8 +7,11 @@
  * the $350 its member paid: no pair gives back more than came in.
  *
  * Held is A's money (card, and account credit applied to it) that has neither
- * gone back nor is owed to the member or the club at A's price: what a
- * cancellation keeps beyond its policy.
+ * gone back nor is owed to the member or the club at A's price, less what the
+ * policy kept of A's price cuts (`bookingEditPolicyKeptCents`), which is the
+ * club's: A cut by $50 at 50% gives $25 back, the club keeps $25, and the $25
+ * note has nothing held for it once that $25 is back. Money a lost card dispute
+ * took, set against what A was owed by hand, has gone back too.
  *
  * - **A not cancelled**: that figure as cancelling A now would freeze it, from
  *   the cancellation's own money (`paidCancellationMoney`, `INV-SSOT`), which
@@ -27,17 +30,21 @@
  *   given back counts as held: a policy's kept share then hides a note already
  *   refunded (a stated limit).
  *
- * THE LIMIT: held money is not matched to its reason. Where an edit's policy
- * kept part of a cut, that share reads as held for the note.
+ * THE LIMIT: held money is not matched to its reason. What the club kept with
+ * no edit's record of it (a later cut's refund by hand dismissed, an edit
+ * review's own decision) reads as held for the note; and what an edit's policy
+ * kept still comes off where the club has since given that share back.
  *
  * Reads only, on the caller's client, as the cancellation reads them; no lock.
  */
 import { BookingEventType, BookingStatus, type Prisma } from "@prisma/client";
 import { bookingReducedThroughCreditGiveBack } from "@/lib/booking-credit-give-back-marker";
+import { bookingEditPolicyKeptCents } from "@/lib/booking-edit-policy-kept";
 import { cancelTieredAppliedCreditCents } from "@/lib/booking-payment-state";
 import { parseCancelledEventSnapshot } from "@/lib/cancelled-event-snapshot";
 import { readCardPlanHeldBackAsAdvice, readRefundedAfterCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { paidByOrganiserCard } from "@/lib/group-organiser-paid";
+import { lossAppliedOnPayment, lostCentsOnPayment, readHandBackDisputeContext } from "@/lib/manual-refund-task-hand-back-journal";
 import { CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
@@ -64,7 +71,10 @@ export async function readCardAnchorHeldCents(store: Prisma.TransactionClient, a
   const appliedCreditCents = await deriveBookingAppliedCreditCents(anchor.bookingId, store);
   const tieredCreditCents = cancelTieredAppliedCreditCents(anchor, appliedCreditCents);
   const credit = { appliedCreditCents, tieredCreditCents };
-  return Math.max(0, anchor.booking.status === BookingStatus.CANCELLED ? await cancelledHeldCents(store, anchor, owed, credit) : await liveHeldCents(store, anchor, owed, credit));
+  const keptBeyondPriceCents =
+    anchor.booking.status === BookingStatus.CANCELLED ? await cancelledHeldCents(store, anchor, owed, credit) : await liveHeldCents(store, anchor, owed, credit);
+  // Taken off once: neither figure above leaves it out, for card money or for credit still applied above the new price.
+  return Math.max(0, keptBeyondPriceCents - (await bookingEditPolicyKeptCents(anchor.bookingId, store)));
 }
 
 type GoneOrOwed = { returnedCents: number; notOwnedCents: number };
@@ -82,7 +92,18 @@ async function readGoneOrOwed(store: Prisma.TransactionClient, anchor: CardAncho
   const returnedCents = byOrganiserCard
     ? (await organiserChildCancelBasis(store, anchor.booking, payment)).committedRefundCents
     : await organiserChildRefundedCents(store, payment);
-  return { returnedCents, notOwnedCents };
+  return { returnedCents: returnedCents + (await lostToDisputesCents(store, anchor)), notOwnedCents };
+}
+
+/**
+ * What lost card disputes have taken off A's refunds by hand (#4516): the bank
+ * gave it to the cardholder, so it has gone back though no refund records it.
+ * So lowering or dismissing such a task moves nothing here: what is owed falls
+ * by exactly what this rises. Never more than the disputes that read lost now.
+ */
+async function lostToDisputesCents(store: Prisma.TransactionClient, anchor: CardAnchor): Promise<number> {
+  const { disputes, paymentTasks } = await readHandBackDisputeContext(store, { bookingId: anchor.bookingId, paymentId: anchor.id });
+  return Math.min(lossAppliedOnPayment(anchor.id, paymentTasks), lostCentsOnPayment(anchor.id, disputes));
 }
 
 /** What cancelling A now would keep beyond the policy, as its claim would freeze it; the policy's own tier changes nothing here. */

@@ -181,29 +181,34 @@ let prisma: PrismaClient;
       },
     });
 
-  /** A's edit: $50 off its price, and the $50 credit note Xero holds for it, paying nothing yet. */
-  async function cutA(kind: Kind) {
-    await postHistoryEdit(prisma, NAMES, A.booking, A.edit, { reprice: { guestId: `${A.booking}-g2`, stayDate: D2, priceCents: 10_000 - NOTE_CENTS }, changeFeeCents: 0 });
+  /** What the policy kept of an edit's cut, as every edit door records it in the edit's history row. */
+  const recordKept = (editId: string, policyRetainedAmountCents: number) =>
+    prisma.bookingModification.update({ where: { id: editId }, data: { newData: { policyRetainedAmountCents } } });
+
+  /** A's edit: $50 off its price unless told, and the credit note Xero holds for what the policy gave back of it, paying nothing yet. */
+  async function cutA(kind: Kind, { cutCents, noteCents } = { cutCents: NOTE_CENTS, noteCents: NOTE_CENTS }) {
+    await postHistoryEdit(prisma, NAMES, A.booking, A.edit, { reprice: { guestId: `${A.booking}-g2`, stayDate: D2, priceCents: 10_000 - cutCents }, changeFeeCents: 0 });
+    await recordKept(A.edit, cutCents - noteCents);
     // The note as a modification note's writer leaves it: the outbound operation, worded as a refund, and its link to the
     // edit. A card cut raised one until #3993; no refund of its money is on record here, as in the owner's example.
     await prisma.xeroSyncOperation.create({
       data: {
         direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", status: "SUCCEEDED", localModel: "BookingModification", localId: A.edit,
         idempotencyKey: `${PREFIX}op-note`, correlationKey: `${PREFIX}op-note`, xeroObjectType: "CREDIT_NOTE", xeroObjectId: NOTE,
-        requestPayload: { invoiceId: A.invoice, refundAmountCents: NOTE_CENTS, refundMethod: kind === "card" ? "card" : "internet-banking" },
+        requestPayload: { invoiceId: A.invoice, refundAmountCents: noteCents, refundMethod: kind === "card" ? "card" : "internet-banking" },
       },
     });
-    await linkNote("BookingModification", A.edit, NOTE, "MODIFICATION_CREDIT_NOTE", NOTE_CENTS);
-    expect(await prisma.booking.findUniqueOrThrow({ where: { id: A.booking }, select: { finalPriceCents: true } })).toEqual({ finalPriceCents: A_FINAL_CENTS });
+    await linkNote("BookingModification", A.edit, NOTE, "MODIFICATION_CREDIT_NOTE", noteCents);
+    expect(await prisma.booking.findUniqueOrThrow({ where: { id: A.booking }, select: { finalPriceCents: true } })).toEqual({ finalPriceCents: PAID_CENTS - cutCents });
   }
 
   /** The treasurer puts A's note towards B's $400 invoice, and B's member pays the rest. */
-  async function noteReachesB(kind: Kind) {
+  async function noteReachesB(kind: Kind, noteCents = NOTE_CENTS) {
     await invoiced(B, kind);
     // A card is charged the booking's whole price before its invoice is raised, so a card B took the full $400.
     if (kind === "card") await paid(B, "card");
-    await xeroNote(NOTE, NOTE_CENTS, [[B.invoice, NOTE_CENTS]]);
-    if (kind === "bank") await paid(B, "bank", PAID_CENTS - NOTE_CENTS);
+    await xeroNote(NOTE, noteCents, [[B.invoice, noteCents]]);
+    if (kind === "bank") await paid(B, "bank", PAID_CENTS - noteCents);
     expect(await prisma.payment.findUniqueOrThrow({ where: { id: B.payment }, select: { amountCents: true } })).toEqual({ amountCents: PAID_CENTS });
   }
 
@@ -288,9 +293,9 @@ let prisma: PrismaClient;
   // ---------------------------------------------------------------- A has already given back all it was paid
 
   /** The treasurer refunds the note's $50 on A's card by hand, in Stripe; the webhook records it. */
-  async function refundNoteByHand(previous: Array<[string, number]> = []) {
+  async function refundNoteByHand(previous: Array<[string, number]> = [], cents = NOTE_CENTS) {
     const { syncRefundsFromStripeCharge } = await import("@/lib/payment-transactions");
-    const refunds: Array<[string, number]> = [...previous, ["by-hand", NOTE_CENTS]];
+    const refunds: Array<[string, number]> = [...previous, ["by-hand", cents]];
     await syncRefundsFromStripeCharge({
       paymentIntentId: A.intent, stripeChargeId: A.charge, refundedAmountCents: refunds.reduce((sum, [, cents]) => sum + cents, 0),
       refunds: refunds.map(([id, amount]) => ({
@@ -650,17 +655,107 @@ let prisma: PrismaClient;
     });
   });
 
-  it("THE LIMIT, a cut whose own policy kept part of it: with the note's $50 back on A's card, that kept share reads as held for the note", async () => {
+  // ---------------------------------------------------------------- a cut whose own policy kept part of it
+
+  // The commonest late cut from before #3993: A paid $400 and the policy gave $25 back of the cut, on the card and as a $25
+  // note; the note paid B, so B's member paid $375 and $775 came in. What the policy kept is the club's, not held for the note.
+  // MUTATION: drop `bookingEditPolicyKeptCents` from `readCardAnchorHeldCents` and each case with the $25 back gives B $400.
+  describe.each([
+    { cut: "a 50 dollar cut at 50%, 25 kept", cutCents: 5_000 },
+    { cut: "a 100 dollar cut at 25%, 75 kept", cutCents: 10_000 },
+  ])("$cut", ({ cutCents }) => {
+    const BACK = 2_500;
+    // B first reads a live A, A first a cancelled one.
+    it.each(
+      ORDERS.slice(0, 2).flatMap(([label, order]) =>
+        [false, true].flatMap((noteSynced) => [
+          { label, order, noteSynced, back: true, b: PAID_CENTS - BACK, state: "already back on the card" },
+          { label, order, noteSynced, back: false, b: PAID_CENTS, state: "never gone back" },
+        ]),
+      ),
+    )("$label, the note's money $state, cancellation note synced: $noteSynced: B gives back $b cents and the club keeps its share", async ({ order, noteSynced, back, b }) => {
+      await invoiced(A, "card");
+      await paid(A, "card");
+      await cutA("card", { cutCents, noteCents: BACK });
+      if (back) await refundNoteByHand([], BACK);
+      await noteReachesB("bank", BACK);
+      const gave = await cancelInOrder(order, noteSynced);
+      expect(gave).toEqual(order.map((entry) => (entry === A ? PAID_CENTS - cutCents : b)));
+      // $775 came in: all but what the policy kept has gone back.
+      expect((back ? BACK : 0) + gave[0]! + gave[1]!).toBe(PAID_CENTS + PAID_CENTS - BACK - (cutCents - BACK));
+    });
+  });
+
+  it("the $25 already back, then A raised to $400 again and the extra $50 unpaid: the kept $25 now pays for A, and nothing is taken off twice", async () => {
     await invoiced(A, "card");
     await paid(A, "card");
-    await cutA("card");
-    // A second cut of $100 at a 50% tier: $50 back on the card, $50 kept.
-    await postHistoryEdit(prisma, NAMES, A.booking, `${A.edit}-second`, { reprice: { guestId: `${A.booking}-g1`, stayDate: D2, priceCents: 0 }, changeFeeCents: 0 });
-    await refundNoteByHand([["second-cut", NOTE_CENTS]]);
-    await noteReachesB("bank");
-    // Out: $100 + $250 + $400 = $750, no more than came in, but the $50 the policy kept has gone to B's member.
-    expect(await cancel(B)).toBe(PAID_CENTS);
-    expect(await cancel(A)).toBe(25_000);
+    await cutA("card", { cutCents: 5_000, noteCents: 2_500 });
+    await refundNoteByHand([], 2_500);
+    await postHistoryEdit(prisma, NAMES, A.booking, `${A.edit}-raise`, { reprice: { guestId: `${A.booking}-g2`, stayDate: D2, priceCents: 10_000 }, changeFeeCents: 0 });
+    await noteReachesB("bank", 2_500);
+    // Out: $25 + $375 + $375 = $775, all that came in.
+    expect([await cancel(B), await cancel(A)]).toEqual([37_500, 37_500]);
+  });
+
+  describe("the note's $50 back on A's card, then a second cut of $100 at 50%: $50 back, $50 kept", () => {
+    async function secondCut(recorded: boolean) {
+      await invoiced(A, "card");
+      await paid(A, "card");
+      await cutA("card");
+      const second = `${A.edit}-second`;
+      await postHistoryEdit(prisma, NAMES, A.booking, second, { reprice: { guestId: `${A.booking}-g1`, stayDate: D2, priceCents: 0 }, changeFeeCents: 0 });
+      if (recorded) await recordKept(second, NOTE_CENTS);
+      await refundNoteByHand([["second-cut", NOTE_CENTS]]);
+      await noteReachesB("bank");
+    }
+
+    it("the kept $50 is the club's: B gives back $350 and A $250, $700 of the $750 that came in", async () => {
+      await secondCut(true);
+      expect([await cancel(B), await cancel(A)]).toEqual([PAID_CENTS - NOTE_CENTS, 25_000]);
+    });
+
+    it("THE LIMIT, money kept that no edit recorded: it reads as held for the note, so B gives back $400", async () => {
+      await secondCut(false);
+      expect([await cancel(B), await cancel(A)]).toEqual([PAID_CENTS, 25_000]);
+    });
+  });
+
+  // ---------------------------------------------------------------- a lost card dispute on A
+
+  it("MUTATION: a lost dispute's $100 taken off A's refund by hand has gone to the cardholder, so it is never held for the note: $750 in all", async () => {
+    await sharedNote({ a: "card", b: "bank" });
+    const [charge] = await prisma.paymentTransaction.findMany({ where: { paymentId: A.payment } });
+    const dispute = `dp_${PREFIX}a`;
+    const at = new Date();
+    await prisma.stripeDispute.create({
+      data: {
+        stripeDisputeId: dispute, stripeChargeId: A.charge, stripePaymentIntentId: A.intent, paymentTransactionId: charge!.id, paymentId: A.payment, bookingId: A.booking,
+        amountCents: 10_000, currency: "nzd", reason: "fraudulent", status: "OPEN", stripeStatus: "needs_response", stripeCreatedAt: at, lastEventCreatedAt: at, stripeEventId: `evt_${dispute}`,
+      },
+    });
+    try {
+      // The disputed card is not refunded: A's $350 goes to the treasurer.
+      const { cancelBooking } = await import("@/lib/booking-cancel");
+      expect((await cancelBooking(A.booking, NAMES.memberId, "MEMBER", "127.0.0.1", CLUB_FORMAT_TEST, "card")).status).toBe(200);
+      const task = await prisma.manualRefundTask.findFirstOrThrow({ where: { bookingId: A.booking, status: "OPEN" } });
+      expect(task.amountCents).toBe(A_FINAL_CENTS);
+      await refundNoteByHand();
+      expect(await refunded(B)).toBe(NOTE_CENTS);
+
+      await prisma.stripeDispute.update({ where: { stripeDisputeId: dispute }, data: { status: "LOST", stripeStatus: "lost" } });
+      const { reduceDisputedHandBack } = await import("@/lib/manual-refund-task-dispute-reduction");
+      expect(await reduceDisputedHandBack({ taskId: task.id, actingMemberId: NAMES.officerId, expectedAmountCents: A_FINAL_CENTS, expectedReducedByCents: 10_000 })).toMatchObject({ stillOwedCents: 25_000 });
+      // Owed falls by the $100 and gone back rises by it, so the reduction itself need not recount: a recount finds the same.
+      // MUTATION: leave `lostToDisputesCents` out of `readGoneOrOwed` and B reads $0, then gives back $400: $800.
+      await recountB();
+      expect(await refunded(B)).toBe(NOTE_CENTS);
+      await closeTask(task.id, "completed");
+      expect(await refunded(B)).toBe(NOTE_CENTS);
+      // $50 on the card, $100 through the bank, $250 by hand and B's $350.
+      expect(await cancel(B)).toBe(A_FINAL_CENTS);
+    } finally {
+      await prisma.stripeDispute.deleteMany({ where: { stripeDisputeId: dispute } });
+    }
   });
 
   it("the report names a note from before 0.14.0 still open in Xero, before anyone spends it", async () => {
