@@ -21,7 +21,11 @@
   The card on **Booking requests**, **Approvals** now says when a booking holds no
   beds, and when a draft will be deleted. The member's booking page says the same,
   and no longer shows the **Complete Booking** card, or the **Confirm** button on
-  a free booking, while an officer has still to decide.
+  a free booking, while an officer has still to decide. It tells a member whose
+  booking holds no beds that adding an adult needs room in the lodge, or other
+  dates. The card for a waitlisted booking says that it needs an accepted offer, or
+  an officer to confirm it by hand, before it can be paid. An officer's AI app is
+  told when a draft will be deleted.
 
   Bookings already waiting on full nights keep their beds until an officer
   decides them.

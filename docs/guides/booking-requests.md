@@ -130,6 +130,9 @@ then Save or Cancel.
      back and the booking is cancelled, a `PENDING` one is cancelled when its
      hold ends, and a `DRAFT` is refused at payment, with nothing charged, until
      there is room.
+   - `WAITLISTED` or `WAITLIST_OFFERED`: it holds no beds, and the card says so. Approving
+     it leaves it on the waitlist, or leaves its offer open. It can be paid only after the
+     member accepts an offer, or you confirm it by hand.
    - `PAID` or `CONFIRMED`: approving it keeps that status. Approving a `PAID`
      one asks the member for nothing more. Rejecting a `PAID` one refunds by the
      club's normal cancellation rules, so the member may not get all of it back.

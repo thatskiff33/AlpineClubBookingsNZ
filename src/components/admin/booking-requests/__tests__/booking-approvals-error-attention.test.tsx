@@ -291,6 +291,15 @@ describe("BookingApprovalsPanel on a booking that holds no beds (ALP-1283)", () 
   })
 
   it.each([
+    ["WAITLISTED", "it stays on the waitlist. It can only be paid after the member accepts an offer, or an officer confirms it by hand."],
+    ["WAITLIST_OFFERED", "does not give it any or accept the offer. It can only be paid after the member accepts the offer, or an officer confirms it by hand."],
+  ])("says a %s booking needs an accepted offer, not only room", async (status, sentence) => {
+    const note = await show({ status, holdsBeds: false })
+    expect(note).toHaveTextContent(sentence)
+    expect(note).not.toHaveTextContent("if the lodge has room then")
+  })
+
+  it.each([
     ["still holds its beds", {}],
     ["is already decided", { status: "DRAFT", holdsBeds: false, adminReviewStatus: "APPROVED" }],
   ])("says nothing about one that %s", async (_name, row) => {

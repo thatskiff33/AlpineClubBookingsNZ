@@ -2,6 +2,14 @@
 
 import { useClubTime } from "@/components/club-time-provider";
 
+/** A waitlist entry stays where it is on approval, so room alone never makes it payable. */
+const WAITLIST_NOTES: Partial<Record<string, string>> = {
+  WAITLISTED:
+    "This booking is on the waitlist, so no beds are held for it. Approving it does not give it any, and it stays on the waitlist. It can only be paid after the member accepts an offer, or an officer confirms it by hand.",
+  WAITLIST_OFFERED:
+    "This booking has a waitlist offer, but no beds are held for it. Approving it does not give it any or accept the offer. It can only be paid after the member accepts the offer, or an officer confirms it by hand.",
+};
+
 /** ALP-1283 (`INV-MOD-013`): what the officer needs to know before deciding a booking that holds no beds. */
 export function NoBedsHeldNote({ status, draftExpiresAt }: { status: string; draftExpiresAt: string | null }) {
   const clubTime = useClubTime();
@@ -11,8 +19,8 @@ export function NoBedsHeldNote({ status, draftExpiresAt }: { status: string; dra
       data-testid="review-no-beds"
     >
       <p>
-        No beds are held for this booking. Approving it does not give it any, and
-        it can only be paid if the lodge has room then.
+        {WAITLIST_NOTES[status] ??
+          "No beds are held for this booking. Approving it does not give it any, and it can only be paid if the lodge has room then."}
       </p>
       {status === "DRAFT" && draftExpiresAt && (
         <p>

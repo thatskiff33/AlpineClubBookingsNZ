@@ -354,6 +354,11 @@ export function usesActiveBookingEditLifecycle(status: string): boolean {
   return ACTIVE_BOOKING_EDIT_LIFECYCLE_STATUSES.has(status);
 }
 
+/** An officer's edit of a DRAFT or waitlist entry: no lifecycle step, and no bed check unless it parks (`INV-MOD-013`). */
+export function editSkipsBookingLifecycle(status: string, role: string): boolean {
+  return isAdmin(role) && !usesActiveBookingEditLifecycle(status);
+}
+
 /**
  * #3245 (epic #2797): "IS THIS BOOKING STILL EDITABLE AT ALL?" HAS ONE HOME.
  *
