@@ -259,6 +259,7 @@ describe("copyBookingToDraft", () => {
       sourceBookingId: "source-booking",
       targetCheckIn: "2026-09-10",
       adminMemberId: "admin-1",
+      adultSupervisionReason: "Their aunt is staying.",
     });
 
     expect(result).toEqual({
@@ -339,6 +340,7 @@ describe("copyBookingToDraft", () => {
         sourceBookingId: "source-booking",
         targetCheckIn: "2026-09-10",
         adminMemberId: "admin-1",
+        adultSupervisionReason: "Their aunt is staying.",
       }),
     ).rejects.toMatchObject({
       message: expect.stringContaining("belongs to a school rather than to a member"),
@@ -403,6 +405,7 @@ describe("copyBookingToDraft", () => {
       sourceBookingId: "source-booking",
       targetCheckIn: "2026-09-10",
       adminMemberId: "admin-1",
+      adultSupervisionReason: "Their aunt is staying.",
     }).catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(ApiError);
@@ -420,6 +423,7 @@ describe("copyBookingToDraft", () => {
         sourceBookingId: "source-booking",
         targetCheckIn: "2026-09-10",
         adminMemberId: "admin-1",
+        adultSupervisionReason: "Their aunt is staying.",
       }),
     ).rejects.toBe(fault);
   });
@@ -434,6 +438,7 @@ describe("copyBookingToDraft", () => {
         sourceBookingId: "source-booking",
         targetCheckIn: "2026-09-10",
         adminMemberId: "admin-1",
+        adultSupervisionReason: "Their aunt is staying.",
       }),
     ).rejects.toMatchObject({
       message: "Deleted bookings cannot be copied",
@@ -454,6 +459,7 @@ describe("copyBookingToDraft", () => {
         sourceBookingId: "source-booking",
         targetCheckIn: YESTERDAY,
         adminMemberId: "admin-1",
+        adultSupervisionReason: "Their aunt is staying.",
       }),
     ).rejects.toMatchObject({
       message: "Target check-in date cannot be in the past",
@@ -466,6 +472,7 @@ describe("copyBookingToDraft", () => {
         sourceBookingId: "source-booking",
         targetCheckIn: TODAY,
         adminMemberId: "admin-1",
+        adultSupervisionReason: "Their aunt is staying.",
       }),
     ).resolves.toMatchObject({ checkIn: TODAY, checkOut: TODAY_PLUS_3 });
   });
@@ -610,6 +617,7 @@ describe("copyBookingToDraft — the consent-column matrix (MG4 #2309)", () => {
         sourceBookingId: "source-booking",
         targetCheckIn: "2026-09-10",
         adminMemberId: "admin-1",
+        adultSupervisionReason: "Their aunt is staying.",
       });
 
       const guests = mocks.createDraftBooking.mock.calls[0][0]
@@ -663,6 +671,7 @@ describe("copyBookingToDraft — the consent-column matrix (MG4 #2309)", () => {
       sourceBookingId: "source-booking",
       targetCheckIn: "2026-09-10",
       adminMemberId: "admin-1",
+      adultSupervisionReason: "Their aunt is staying.",
     });
 
     expect(mocks.sendMemberGuestAddNotifications).toHaveBeenCalledWith(
@@ -696,6 +705,7 @@ describe("copyBookingToDraft — the consent-column matrix (MG4 #2309)", () => {
       sourceBookingId: "source-booking",
       targetCheckIn: "2026-09-10",
       adminMemberId: "admin-1",
+      adultSupervisionReason: "Their aunt is staying.",
     });
 
     expect(mocks.sendMemberGuestAddNotifications).not.toHaveBeenCalled();
@@ -714,6 +724,7 @@ describe("copyBookingToDraft — the consent-column matrix (MG4 #2309)", () => {
       sourceBookingId: "source-booking",
       targetCheckIn: "2026-09-10",
       adminMemberId: "admin-1",
+      adultSupervisionReason: "Their aunt is staying.",
     });
 
     const guests = mocks.createDraftBooking.mock.calls[0][0]
@@ -736,6 +747,7 @@ describe("copyBookingToDraft — the consent-column matrix (MG4 #2309)", () => {
       sourceBookingId: "source-booking",
       targetCheckIn: "2026-09-10",
       adminMemberId: "admin-1",
+      adultSupervisionReason: "Their aunt is staying.",
     });
 
     const guests = mocks.createDraftBooking.mock.calls[0][0]

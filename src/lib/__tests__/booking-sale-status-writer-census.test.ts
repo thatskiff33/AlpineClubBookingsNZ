@@ -98,12 +98,20 @@ const REVIEWED: Record<string, Classification> = {
   "src/lib/booking-guest-removal-service.ts|computed:lifecycle.newStatus{?}|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "the zero-dollar auto-pay confirms" },
   "src/app/api/admin/bookings/[id]/force-confirm/route.ts|computed:nextStatus{AWAITING_REVIEW,PAID,PAYMENT_PENDING}|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "PAID only for a $0 booking, which confirms (#4738); otherwise AWAITING_REVIEW or PAYMENT_PENDING" },
   "src/app/api/bookings/[id]/guests/route.ts|computed:holdAdjustedStatus{?,PAYMENT_PENDING}|1": { kind: "NO_SALE_STATUS", why: "unchanged, or PENDING to PAYMENT_PENDING" },
-  "src/app/api/bookings/[id]/guests/route.ts|spread:reviewFields{?}|1": { kind: "NO_SALE_STATUS", why: "the same write's seven review columns from resolveGuestAddReviewFields, which carry no status (pinned by awaiting-review-release-one-writer.test.ts)" },
+  // `supervisionReviewData` and `newBookingReviewData` name the review columns one by one, so no status can ride along (ALP-1353).
+  "src/app/api/bookings/[id]/guests/route.ts|spread:await settledSupervisionReviewData(tx, booking, reviewFields, booking.guests){?}|1": { kind: "NO_SALE_STATUS", why: "the same write's review columns from resolveGuestAddReviewFields (pinned by awaiting-review-release-one-writer.test.ts)" },
+  "src/lib/adult-supervision-party.ts|payload:supervisionReviewData(update){?}|1": { kind: "NO_SALE_STATUS", why: "the other half of a split booking: its review columns alone" },
+  "src/lib/booking-batch-modification-service.ts|spread:reviewColumns{?}|1": { kind: "NO_SALE_STATUS", why: "the batch edit's review columns" },
+  "src/lib/booking-date-modification-service.ts|spread:supervisionReviewData(reviewUpdate){?}|2": { kind: "NO_SALE_STATUS", why: "the date change's and the shift's review columns" },
+  "src/lib/booking-guest-removal-service.ts|spread:supervisionReviewData(reviewUpdate){?}|1": { kind: "NO_SALE_STATUS", why: "the removal's review columns" },
+  "src/lib/booking-create.ts|spread:newBookingReviewData(review){?}|2": { kind: "NO_SALE_STATUS", why: "a new draft's and a new waitlist entry's review columns" },
+  "src/lib/booking-create.ts|spread:newBookingReviewData(primaryReview){?}|1": { kind: "NO_SALE_STATUS", why: "a new booking's review columns" },
+  "src/lib/booking-create.ts|spread:newBookingReviewData(childReview){?}|1": { kind: "NO_SALE_STATUS", why: "its other half's review columns" },
   "src/lib/booking-create.ts|computed:effectiveStatus{?,AWAITING_REVIEW,CONFIRMED,PAYMENT_PENDING,PENDING}|1": { kind: "NO_SALE_STATUS", why: "AWAITING_REVIEW or the requested PENDING, PAYMENT_PENDING or CONFIRMED" },
   "src/app/api/admin/bookings/[id]/force-confirm/route.ts|spread:reviewPark{?}|1": { kind: "NO_SALE_STATUS", why: "the review columns of `waitlistConfirmReviewPark` (ALP-1269), never a status" },
   "src/lib/waitlist.ts|payload:updateData{?,AWAITING_REVIEW,PAYMENT_PENDING,PENDING}|1": { kind: "NO_SALE_STATUS", why: "a member's waitlist accept: it waits for payment, a hold's end or an officer, and spreads the same review columns" },
-  "src/lib/waitlist-nights-left.ts|spread:(await shortenedStayColumns(tx, candidate, stay, format)){?}|1": { kind: "NO_SALE_STATUS", why: "the nights left of a waitlist entry (ALP-1269): its dates and review columns, never its status" },
-  "src/lib/waitlist-nights-left.ts|spread:(await shortenedStayColumns(tx, entry, stay, format)){?}|1": { kind: "NO_SALE_STATUS", why: "the same columns, for an entry offered at another lodge" },
+  "src/lib/waitlist-nights-left.ts|spread:await shortenedStayColumns(tx, candidate, stay, format){?}|1": { kind: "NO_SALE_STATUS", why: "the nights left of a waitlist entry (ALP-1269): its dates and review columns, never its status" },
+  "src/lib/waitlist-nights-left.ts|spread:await shortenedStayColumns(tx, entry, stay, format){?}|1": { kind: "NO_SALE_STATUS", why: "the same columns, for an entry offered at another lodge" },
   "src/lib/payment-reconciliation.ts|computed:restoredStatus{?,PAYMENT_PENDING}|1": { kind: "NO_SALE_STATUS", why: "a mark-paid reversal restores the unpaid status" },
 };
 

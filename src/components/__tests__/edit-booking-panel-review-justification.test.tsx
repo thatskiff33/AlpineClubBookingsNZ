@@ -241,7 +241,7 @@ describe("EditBookingPanel — no-adult review justification (#2104)", () => {
       jsonResponse(
         {
           error:
-            "Removing the last adult requires a written reason so an admin can review. Please add a justification and try again.",
+            "With this change a child would stay a night with no adult who has agreed to come. Give a reason so an officer can look at it, then try again.",
           code: "REVIEW_JUSTIFICATION_REQUIRED",
         },
         400,

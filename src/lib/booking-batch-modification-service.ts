@@ -66,8 +66,7 @@ import {
 import { sendBookingModifiedEmail } from "@/lib/email";
 import { alertBlockedForReview } from "@/lib/blocked-for-review-alert";
 import { minorsReviewAlertShouldFire } from "@/lib/booking-review";
-import { supervisionReviewData } from "@/lib/booking-modify-review";
-import { settleSupervisionEvidence, writeOtherHalfReviews } from "@/lib/adult-supervision-party";
+import { settledSupervisionReviewData, writeOtherHalfReviews } from "@/lib/adult-supervision-party";
 import {
   hostingCoverageActorOptions,
   reconcileAdultMemberHostingReviewWithSiblings,
@@ -1550,6 +1549,8 @@ export async function modifyBookingBatch({
       creditElectionCentsUpdate !== undefined &&
       creditElectionCentsUpdate !== booking.creditElectionCents;
 
+    // The added guests' rows are written by now, so the evidence names them by id.
+    const reviewColumns = await settledSupervisionReviewData(tx, { id: bookingId, checkIn: dates.newCheckIn, checkOut: dates.newCheckOut }, guestPlan.reviewUpdate, booking.guests);
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
       data: {
@@ -1566,16 +1567,7 @@ export async function modifyBookingBatch({
         // 72-hour draft expiry while an admin is deciding — create parity
         // (booking-create nulls draftExpiresAt for review-parked drafts).
         ...(lifecycle.clearDraftExpiresAt ? { draftExpiresAt: null } : {}),
-        ...supervisionReviewData({
-          ...guestPlan.reviewUpdate,
-          // The added guests' rows are written by now, so they are named by id.
-          adultSupervisionEvidence: await settleSupervisionEvidence(
-            tx,
-            { id: bookingId, checkIn: dates.newCheckIn, checkOut: dates.newCheckOut },
-            guestPlan.reviewUpdate.adultSupervisionEvidence,
-            booking.guests.map((guest) => guest.id),
-          ),
-        }),
+        ...reviewColumns,
         // Persisted capacity override (#1771): calculateModifiedPricing checked
         // capacity against the new nights/guests, so RECONCILE the marker —
         // stamp when admitted over capacity behind a confirm, CLEAR a prior

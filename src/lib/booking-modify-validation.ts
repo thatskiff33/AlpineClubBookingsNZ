@@ -627,7 +627,7 @@ export class BookingModifyReviewJustificationRequiredError extends ApiError {
 
   constructor() {
     super(
-      "Removing the last adult requires a written reason so an admin can review. Please add a justification and try again.",
+      "With this change a child would stay a night with no adult who has agreed to come. Give a reason so an officer can look at it, then try again.",
       400,
     );
     this.name = "BookingModifyReviewJustificationRequiredError";

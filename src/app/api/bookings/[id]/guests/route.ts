@@ -116,8 +116,8 @@ import {
   toSubscriptionLockoutParticipants,
 } from "@/lib/subscription-lockout-enforcement";
 // Imported directly, not through the barrel: route tests mock the barrel whole.
-import { loadSupervisionChange, settleSupervisionEvidence, writeOtherHalfReviews } from "@/lib/adult-supervision-party";
-import { resolveGuestAddReviewFields, supervisionReviewData } from "@/lib/booking-modify-review";
+import { loadSupervisionChange, settledSupervisionReviewData, writeOtherHalfReviews } from "@/lib/adult-supervision-party";
+import { resolveGuestAddReviewFields } from "@/lib/booking-modify-review";
 import {
   activeLifecycleEditRefusal,
   getBookingEditPolicy,
@@ -973,15 +973,7 @@ export async function POST(
           finalPriceCents: newFinalPriceCents,
           hasNonMembers,
           nonMemberHoldUntil,
-          ...supervisionReviewData({
-            ...reviewFields,
-            adultSupervisionEvidence: await settleSupervisionEvidence(
-              tx,
-              booking,
-              reviewFields.adultSupervisionEvidence,
-              booking.guests.map((guest) => guest.id),
-            ),
-          }),
+          ...(await settledSupervisionReviewData(tx, booking, reviewFields, booking.guests)),
           status: holdAdjustedStatus,
         },
         include: { guests: true, payment: true },

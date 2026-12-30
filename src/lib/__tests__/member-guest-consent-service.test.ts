@@ -452,6 +452,7 @@ function removalResult(overrides: Record<string, unknown> = {}) {
     xeroAdditionalAmountCents: 0,
     zeroDollarAutoPaid: false,
     retiredAdditionalAsks: [],
+    otherHalvesBlocked: [],
     // #3954: and asks for nothing smaller in its place.
     additionalAsk: NO_ADDITIONAL_ASK,
     ...overrides,

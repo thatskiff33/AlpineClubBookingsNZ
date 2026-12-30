@@ -184,7 +184,7 @@ describe("#3500: AWAITING_REVIEW -> PAYMENT_PENDING has one writer (INV-MOD-013)
     const start = source.indexOf("const updatedBooking = await tx.booking.update({");
     expect(start, "the route's booking write").toBeGreaterThan(-1);
     const write = source.slice(start, source.indexOf("include:", start));
-    expect(write).toMatch(/\.\.\.supervisionReviewData\(\{\s*\.\.\.reviewFields,[\s\S]*\}\),\s*status: holdAdjustedStatus,\s*\}/);
+    expect(write).toMatch(/\.\.\.\(await settledSupervisionReviewData\(tx, booking, reviewFields, booking\.guests\)\),\s*status: holdAdjustedStatus,\s*\}/);
     expect(source).not.toMatch(/AWAITING_REVIEW/);
   });
 

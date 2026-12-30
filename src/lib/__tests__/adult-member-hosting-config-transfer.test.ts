@@ -275,7 +275,7 @@ describe("adult-member hosting configuration transfer (#2364)", () => {
       ]);
 
       const { tx, updateMany, deleteMany } = txDouble([scoped, { ...lodgeOff, mode: "ENFORCED" }]);
-      await bookingPoliciesImporter.apply(applyContext(HEADER, tx), { created: 0, updated: 0, deleted: 0, unchanged: 0 } as never);
+      await bookingPoliciesImporter.apply(applyContext(HEADER, tx));
       expect(deleteMany).not.toHaveBeenCalled();
       const nothingChosen = { hostScopeSameBooking: null, hostScopeSameBookingOwner: null, hostScopeSameGroupTrip: null };
       expect(updateMany.mock.calls.map(([call]) => call.data)).toEqual([

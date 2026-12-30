@@ -784,6 +784,7 @@ const MATRIX: Array<[string, Record<string, unknown>]> = [
         { ...ADD_ADULT, stayStart: "2026-09-01", stayEnd: "2026-09-02" },
         { ...ADD_CHILD, stayStart: "2026-09-02", stayEnd: "2026-09-06" },
       ],
+      memberReviewJustification: "Their aunt is staying the last two nights.",
     },
   ],
   [
@@ -1148,8 +1149,14 @@ describe("#2563 the preview, the save and the freeze resolve one party", () => {
       //    Nobody here needed consent, which the rule now requires to be stated.
       const uncovered = (rows: ReturnType<typeof partyShape>) =>
         assessAdultSupervision(
-          rows.map((row) => ({ ...row, consentStatus: null }) as unknown as SupervisionGuest),
-          booking,
+          rows.map((row): SupervisionGuest => ({
+            ageTier: row.ageTier,
+            consentStatus: null,
+            stayStart: parseDateOnly(row.stayStart),
+            stayEnd: parseDateOnly(row.stayEnd),
+            nights: row.nights?.map(parseDateOnly) ?? null,
+          })),
+          { checkIn: parseDateOnly(planner.envelope[0]), checkOut: parseDateOnly(planner.envelope[1]) },
           "ADMIN_REVIEW_REQUIRED",
         ).children;
       expect(uncovered(route.party!)).toEqual(uncovered(planner.party));

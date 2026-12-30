@@ -2799,7 +2799,7 @@ describe("DELETE /api/bookings/[id]/guests/[guestId]", () => {
     const updateData = tx.booking.update.mock.calls.at(-1)?.[0]?.data;
     expect(updateData.requiresAdminReview).toBe(true);
     expect(updateData.adminReviewStatus).toBe("PENDING");
-    expect(updateData.memberReviewJustification).toContain("left no adult");
+    expect(updateData.memberReviewJustification).toContain("left a child on this booking with no adult on");
     // Captured money never re-enters the payment lifecycle: status stays PAID.
     expect(updateData.status).toBe("PAID");
   });

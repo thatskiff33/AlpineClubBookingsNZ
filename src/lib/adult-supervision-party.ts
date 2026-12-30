@@ -35,6 +35,7 @@ import {
   resolveModifyReviewUpdate,
   supervisionReviewData,
   type ReviewedBooking,
+  type SupervisionReviewUpdate,
 } from "@/lib/booking-modify-review";
 import { minorsReviewAlertShouldFire } from "@/lib/booking-review";
 import type { ClubDateFormat } from "@/lib/club-time";
@@ -278,4 +279,16 @@ export async function settleSupervisionEvidence(
     ];
   });
   return supervisionEvidence(uncovered, decided);
+}
+
+/** An edit's review columns as its `Booking` write takes them, once the guests it added have rows. */
+export async function settledSupervisionReviewData(
+  tx: Pick<Prisma.TransactionClient, "bookingGuest">,
+  booking: BookingStayRange & { id: string },
+  update: SupervisionReviewUpdate,
+  guestsBefore: ReadonlyArray<{ id: string }>,
+) {
+  const known = guestsBefore.map((guest) => guest.id);
+  const evidence = await settleSupervisionEvidence(tx, booking, update.adultSupervisionEvidence, known);
+  return supervisionReviewData({ ...update, adultSupervisionEvidence: evidence });
 }

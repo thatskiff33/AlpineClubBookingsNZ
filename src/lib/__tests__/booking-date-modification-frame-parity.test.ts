@@ -118,6 +118,9 @@ const tx = {
   `payments/options`, `lodge/instructions/preview` and the joining-fee preview's
   `club-time-authority` suites.
 */
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     manualRefundTask: { findMany: vi.fn().mockResolvedValue([]) },
