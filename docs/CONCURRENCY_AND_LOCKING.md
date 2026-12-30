@@ -8915,7 +8915,9 @@ its transaction (`INV-LOCK-004`). What each step holds:
 - **A group organiser's hand-back**: the raise posts each joiner's R05 inside that
   joiner's claim (`lock(1)`, its lodge key, its booking row). The completion holds
   `lock(1)`, under which shares are added, takes every joiner's booking row in id
-  order, then each Payment row as its share posts.
+  order, then each Payment row as its share posts. Where the cancellation allocated
+  a refund across the original and later invoices, the same claim stores those
+  transaction ids and cents with the share. Completion never allocates them again.
 - **A group card payment that settled nothing** adds one `lock(1)` holder, registered
   under `INV-LOCK-003`: `reserveSupersededGroupRefund#1`, on
   `LOCK1_HOLDER_TRANSACTION_BUDGET` (`INV-LOCK-006`). Under the key every settle takes,

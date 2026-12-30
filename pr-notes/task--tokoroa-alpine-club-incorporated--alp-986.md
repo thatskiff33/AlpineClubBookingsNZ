@@ -21,12 +21,15 @@
   Proven on PostgreSQL in `member-money-group-refunds.realdb.test.ts`: two joiners refunded at once from one payment, two refunds racing for one joiner's share, and a payment that settled nothing and then pays its group.
 - Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: The last ten merges on each main file, of which #6124, #5994, #5855, #5799, #4901, #6074, #6089 and #6152 matter to these locks.
   `group-cancel.ts`: #6124, #5994, #5927, #5538, #5388, #5175, #5100, #5049, #4901, #4636.
+  `group-settlement.ts`: #6098, #6089, #6074, #6064, #5855, #5175, #5140, #4716, #4636, #4623. The #6098 reuse and give-back checks still decide which intent can settle. The journal rechecks paid status under the same global lock.
+  `group-organiser-hand-back.ts` (all four merges): #5926, #5175, #4307, #4063. The same guarded write retains each joiner's transaction allocation.
+  `manual-refund-task-hand-back-journal.ts`: #6112, #6109, #5998, #5829, #5738, #5728, #5574, #5388, #5366, #4998. Completion reads that allocation without allocating again or changing the task claim.
   `organiser-child-refund.ts`: #5994, #5799, #5363, #5175, #4138, #4073, #4035, #3920, #3921, #3893.
   `organiser-child-refund-executor.ts`: #6049, #6047, #5799, #5175, #4901, #4141, #4105, #4073, #4035, #3920.
   `stripe-webhook-service.ts`: #6152, #6089, #6074, #6049, #5971, #5968, #5855, #5793, #5549, #5505.
   `payment-transactions.ts`: #6152, #6112, #6088, #6049, #6053, #6027, #6006, #5986, #5982, #5953.
   The ones whose locks matter here: #6124 set the order in which a group cancel takes its keys, and no key is added or moved. #5994 sizes a joiner's refund, and the debt posts for that size. #5855 posts the group's receipt, and the unwind runs before it. #5799 and #4901 close a joiner's dead refund, and the same transactions now post it. #6074 and #6089 decide when a group payment is refunded and when beds are released, and both answers are unchanged. #6152 changed the reservation step this one reuses.
   ALP-981 (#4292) will edit the same lines in `group-cancel.ts`. It had not started, so this goes first.
-  Compatibility: the previous release's code was run against PostgreSQL with this migration applied: 8 database suites, 174 tests, all passed. Its counterpart tests are `advisory-lock-guard`, `advisory-lock-isolation-census` and `card-refund-obligation-census`.
-  Open pull requests were not checked: the build environment has no GitHub access.
+  Compatibility: the migration replaces two function bodies, not tables or signatures. The original implementation reported an old-code PostgreSQL rehearsal; this is not a test result on the review head. Counterpart tests include `advisory-lock-guard`, `advisory-lock-isolation-census` and `card-refund-obligation-census`.
+  Open merge refs inspected on 30 December: #6202 adds a review check before confirming children without changing refund locks or settlement claims. #6193 registers a waitlist writer in the same journal census. #6205, #6206 and #6207 did not change these senders. #6208 is this branch. Conflicting PRs without merge refs were not visible.
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None

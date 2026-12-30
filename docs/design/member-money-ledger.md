@@ -1641,6 +1641,12 @@ Nothing the app or staff did with that payment is lost to a crash:
   redelivery. A refund this delivery made is recorded last: nothing the officers
   rely on waits for the journal.
 
+The settlement's intent binding takes precedence over a conflicting group id in
+Stripe metadata. The journal records the answer against the booking that holds
+the capture, even if the group has replaced its intent since. An earlier refund
+with the app's reason but a different amount or group id is not proof of a full
+refund. It follows the manual refund path and the officers check what is left.
+
 Two limits. No cron reads these refunds back from Stripe, so one that fails is known
 only by its webhook. A fault that keeps the reservation from being written, other than
 a broken cap, sends nothing: the officers are emailed that the payment is not
@@ -1648,7 +1654,7 @@ refunded yet, and Stripe redelivers. Nothing durable records it: the reservation
 transaction rolled back, so the journal holds none of it. If every redelivery
 fails, only that email and the error log say the organiser is still owed the money.
 
-When a joiner paid through both the combined invoice and a later invoice, the
+When the organiser paid for a joiner through both the combined invoice and a later invoice, the
 group cancellation keeps the allocated transaction ids and cents with that
 joiner's share. Completion funds R14 from those receipts in that order. The
 census excludes the later invoice's part from the combined payment's refund.
