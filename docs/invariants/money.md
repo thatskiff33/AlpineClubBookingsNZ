@@ -1448,7 +1448,9 @@ have a receipt, so its cash is counted once. If a refund already answered them,
 both stand and the census names the payment.
 
 The refunds of one group payment never exceed it, and no joiner is counted
-twice; the group and hand-back censuses check both. Stripe requests, keys and
+twice; the group and hand-back censuses check both. The group total leaves out a
+joiner's refund paid another way: a card refund that then goes out as well is
+`UNAPPLIED_CARD_REFUND`. Stripe requests, keys and
 metadata, Xero documents, shares and emails are unchanged.
 
 Pins: `member-money-group-refunds.realdb.test.ts`,

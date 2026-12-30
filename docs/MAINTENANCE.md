@@ -2504,6 +2504,8 @@ money that went back out of a group's one payment (Ledger M6b, #4518):
 
 - `GROUP_CHILD_COUNTED_TWICE`: the receipt credits one joiner more than once.
 - `GROUP_REFUND_EXCEEDS_RECEIPT`: the group's refunds come to more than its payment.
+  A joiner's refund paid another way is not in that total; if its card refund then
+  went out as well, `UNAPPLIED_CARD_REFUND` lists it.
   Check Stripe first: the organiser may have been overpaid.
 - `GROUP_REFUND_WITHOUT_OBLIGATION`: a joiner's card refund is owed or was made with
   no debt in the journal. Expected for a refund owed between M6a's deploy and M6b's,

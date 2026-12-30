@@ -183,7 +183,20 @@ describe("M6b: a group card payment that settled nothing", () => {
     await catchUpSupersededGroupRefund(INTENT);
     expect(g.family()).toMatchObject({ paid: 10_000, reserved: 0 });
     await catchUpSupersededGroupRefund(INTENT);
-    expect(mocks.listRefunds).toHaveBeenCalledTimes(1);
+    // The second look is for a failure Stripe told the app of before the refund was recorded; the later delivery asks nothing.
+    expect(mocks.listRefunds).toHaveBeenCalledTimes(2);
+  });
+
+  it("MUTATION: takes the app's own refund back when Stripe failed it while it was being recorded, though a settle released what it answered", async () => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    await g.settleAfterAll();
+    // Stripe's news comes first, with nothing recorded and nothing open to wait for.
+    expect(await recordRefusedSupersededGroupRefund(refund("re_1", "failed"))).toBe(false);
+    mocks.listRefunds.mockResolvedValue([refund("re_1", "failed")]);
+    await recordSupersededGroupRefund(INTENT, refund("re_1"), KEY);
+    expect(g.reversed(keys.refund("re_1"))).toBe(true);
+    expect(await g.named()).toEqual([]);
   });
 
   it("MUTATION: a refund Stripe failed before the app recorded making it is asked for again, not lost", async () => {
@@ -292,6 +305,24 @@ describe("M6b: staff refund the payment by hand in Stripe", () => {
     expect(g.family()).toMatchObject({ paid: 0, reserved: 0 });
   });
 
+  it("MUTATION: a delivery with nothing left to refund records one staff made that the journal was never told of", async () => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    mocks.listRefunds.mockResolvedValue([refund("re_1", "failed"), byHand("re_hand")]);
+    await catchUpSupersededGroupRefund(INTENT);
+    expect(g.reversed(keys.refund("re_hand"))).toBe(false);
+    expect(g.family()).toMatchObject({ paid: 10_000, reserved: 0 });
+    expect(await g.named()).toEqual([]);
+  });
+
+  it("MUTATION: a failed hand-made refund does not release the app's own open request", async () => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    mocks.listRefunds.mockResolvedValue([byHand("re_hand", 10_000, "failed")]);
+    await catchUpSupersededGroupRefund(INTENT);
+    expect(g.family()).toMatchObject({ paid: 0, reserved: 10_000 });
+  });
+
   it.each(["organiser_cancellation", "organiser_child_appeal", "organiser_child_reduction"])("MUTATION: leaves a joiner's own refund (%s) to its recorder, though a stale debt of the payment is still live", async (reason) => {
     const g = await unsettledGroup();
     await reserveSupersededGroupRefund(INTENT, KEY, []);
@@ -300,6 +331,19 @@ describe("M6b: staff refund the payment by hand in Stripe", () => {
     await recordHandMadeSupersededGroupRefunds("pi_group", [{ ...byHand("re_joiner", 6_000), metadata: { reason } } as never]);
     expect(g.db.writes.length).toBe(writes);
     expect(g.event(keys.refund("re_joiner"))).toBeNull();
+  });
+
+  it("MUTATION: leaves a joiner's own failed refund to its recorder, once the payment has settled its group", async () => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    await g.settleAfterAll();
+    const booking = { bookingId: "a", lodgeId: GROUP_TEST_LODGE };
+    await postMemberMoneyEvent(g.db.tx, GROUP_TEST_CONTEXT, { kind: "REFUND", eventKey: keys.refund("re_joiner"), origin: "STRIPE", source: { kind: "REFUND", id: "re_joiner", version: "1" }, reason: "Synthetic R12", legs: [
+      { type: "amount", account: "MEMBER_RECEIVABLE", side: "DEBIT", amountCents: 6_000, booking, debtor: { kind: "MEMBER", memberId: "member-a" }, evidence: {} },
+      { type: "amount", account: "STRIPE_CLEARING", side: "CREDIT", amountCents: 6_000, booking, evidence: {} },
+    ] });
+    await recordHandMadeSupersededGroupRefunds("pi_group", [{ ...byHand("re_joiner", 6_000, "failed"), metadata: { reason: "organiser_child_reduction" } } as never]);
+    expect(g.reversed(keys.refund("re_joiner"))).toBe(false);
   });
 
   it("posts nothing for a payment the journal does not say is owed back", async () => {

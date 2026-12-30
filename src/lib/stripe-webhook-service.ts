@@ -1247,7 +1247,7 @@ async function refundSupersededGroupSettlementIntent(
       // Before M6b this refund was simply sent, so a journal fault that stops it is told to the officers as a failed refund is.
       reserveFailed
         ? `Group settlement payment ${SETTLED_NOTHING[outcome]}, and the app could not record its refund in the club's money records, so it has not refunded it yet. The app tries again each time Stripe sends the payment again. If this message repeats, the organiser stays charged with nothing settled: refund PaymentIntent ${paymentIntent.id} manually in Stripe. First check whether the group now shows as paid. If it was paid with this payment, do not refund it.`
-        : `Group settlement payment ${SETTLED_NOTHING[outcome]} and the automatic refund failed. The organiser has been charged with nothing settled; refund PaymentIntent ${paymentIntent.id} manually in Stripe. First check whether the group now shows as paid. If it was paid with this payment, do not refund it. If another card payment or a bank transfer paid for it, this one is still owed back.`,
+        : `Group settlement payment ${SETTLED_NOTHING[outcome]} and the automatic refund failed. The organiser has been charged with nothing settled; refund PaymentIntent ${paymentIntent.id} manually in Stripe, unless Stripe already shows it as refunded: the refund can go through and only its answer be lost. First check whether the group now shows as paid. If it was paid with this payment, do not refund it. If another card payment or a bank transfer paid for it, this one is still owed back.`,
       format
     );
     throw refundErr;
@@ -1263,8 +1263,9 @@ async function refundSupersededGroupSettlementIntent(
   // key makes the redelivered refund a no-op).
   const mark = await markGroupSettlementIntentRefunded(paymentIntent.id);
   // #4518 (M6b): the journal's record. For a refund this delivery made it comes last, so the mark, audit and alert never
-  // wait on the journal. One an earlier delivery made is recorded first: that delivery has told the officers unless it
-  // stopped before it could, so a journal that keeps failing does not audit and alert again each time Stripe redelivers.
+  // wait on the journal. One an earlier delivery made is recorded first, so a journal that keeps failing does not audit and
+  // alert again each time Stripe redelivers. That delivery told the officers of the refund, or, when Stripe's answer was
+  // lost, that it failed and to look in Stripe before refunding it by hand.
   // A failure rethrows, and the redelivery records it (`catchUpSupersededGroupRefund`, or the refund it finds in Stripe).
   const record = () => recordSupersededGroupRefund(paymentIntent, refunded.refund, refunded.idempotencyKey);
   if (refunded.madeEarlier) await record();

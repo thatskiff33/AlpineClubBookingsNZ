@@ -15,6 +15,8 @@
   or in what is sent to Xero. Each refund request the app sends to Stripe is the same
   as before. For a group card payment that arrived too late, the app now sends none in
   three cases: Stripe already holds the app's refund of it, staff have already refunded
-  it by hand, or the group was paid with it in the meantime. The read-only money checks now also list
+  it by hand, or the group was paid with it in the meantime. If the app cannot record the
+  refund in the journal first, it sends none yet, emails the officers, and tries again
+  each time Stripe sends the payment again. The read-only money checks now also list
   group refunds that do not match the group's payment; groups paid for before the
   journal recorded their payment are listed as history, to be filled in later.

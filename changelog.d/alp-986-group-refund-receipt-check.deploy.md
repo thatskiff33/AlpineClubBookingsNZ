@@ -14,8 +14,8 @@ the production database:
 Neither changes anything, asks Stripe anything or moves money. The first lists any
 group payment, and any refund made from one, that the member-money journal does not
 hold in full (#4518). The second lists refunds the journal holds only in part. Do
-not add `--execute`, `--reconcile` or `--release`: this release does not need them
-from you.
+not add `--execute`, `--reconcile` or `--release` to either check. The one case that
+needs `--release` afterwards is described below.
 
 ## How to check it worked
 
@@ -29,13 +29,18 @@ need nothing from you; a later release fills them in:
 
 - `GROUP_RECEIPT_WITHOUT_EVENT` and `GROUP_SHARE_UNBRIDGED` for a group paid before
   the release that began recording group payments (Ledger M6a);
+- `EXTRA_RECEIPT_WITHOUT_EVENT`, `EXTRA_RECEIPT_UNBRIDGED` and
+  `EXTRA_RECEIPT_UNDER_OLD_KEY` for money the organiser paid on a later invoice
+  before that same release;
 - `GROUP_REFUND_BEFORE_RECEIPT`, a refund from such a group; and
 - `GROUP_REFUND_WITHOUT_OBLIGATION` for a refund that was owed before this release
   was running.
 
 Give these to a developer:
 
-- any finding for a group paid since that release, other than the last one above;
+- any finding for a group, or a later invoice, paid since that release, other than
+  the last one above. Money on a later invoice that the journal left out on purpose
+  is listed too, and the developer can tell it from a fault;
 - `GROUP_CHILD_COUNTED_TWICE`, `GROUP_REFUND_EXCEEDS_RECEIPT`,
   `GROUP_CAPTURE_SETTLED_AND_REFUNDED` or `GROUP_CAPTURE_COUNTED_TWICE`, for any group;
 - any other kind this note does not name.
@@ -60,8 +65,8 @@ paid by card:
   - the record is closed as made, or Stripe shows a group organiser's own payment
     as refunded: the refund went out while the old and new versions were both
     running. The new version set the money aside and the old one sent the refund
-    without recording it in the journal. No money is wrong. The developer releases it with
-    `--release`. A joiner's refund and its debt then stay listed
+    without recording it in the journal. No money is wrong. The developer confirms that and gives you the exact command;
+    only you run it, with `--release` and a note. A joiner's refund and its debt then stay listed
     (`UNAPPLIED_CARD_REFUND`) until the later release that rebuilds group history.
     For a group card payment that arrived too late to pay for anything, the
     organiser's booking keeps showing the payment as owed back in the journal,
