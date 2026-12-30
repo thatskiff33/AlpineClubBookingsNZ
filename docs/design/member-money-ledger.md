@@ -676,12 +676,15 @@ from what is posted: `paidAnotherWay(record)` for a close, else
 record, a card-shortfall part and a review closed by hand), each at its live
 chain tip, so a reversed R14 is never covered. A hand-back paid "In cash" posts
 its R14 on CASH while its Xero payment settles to the bank code: a known
-`COMPONENT_UNUSABLE` conflict. Since M6b (#4518) a bank note from a group
-organiser's card refund closed paid another way (#5267) is covered by its close's
-R14, on the joiner's booking. So is the R13 of a reopened joiner refund closed by
-bank: the row is sent again on its own Stripe key, so the failed refund is the
-one that answered that key's reservation. When two refunds answered it, or none
-(a refund from before M6b), it stays a `COMPONENT_UNUSABLE` conflict. A payment left
+`COMPONENT_UNUSABLE` conflict. Since M6b (#4518) a bank note from one joiner's
+refund out of a group organiser's card payment, closed paid another way (#5267),
+is covered by its close's R14, on the joiner's booking. So is the R13 of a
+reopened joiner refund closed by bank: the row is sent again on its own Stripe
+key, so the failed refund is the one that answered that key's reservation. When
+two refunds answered it, or none (a refund from before M6b), it stays a
+`COMPONENT_UNUSABLE` conflict. An old whole-group refund (a plan frozen before
+#3653) closed paid another way posts no R14, so each of its joiners' notes stays
+that conflict until M9 (#4521). A payment left
 unsettled, part-settled or found already settled records nothing.
 
 `FAILED_LATER_REFUND_REVERSAL` records the invoice #4369's

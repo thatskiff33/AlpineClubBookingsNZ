@@ -32,7 +32,9 @@ import { LEDGER_ROWS_OLDEST_FIRST } from "../../payment-ledger-order";
  *
  * A hand-back the club pays by bank transfer or in cash is a refund debt (R05, scope `hand-back`) raised with the
  * task, then paid (R14, `hand-back-paid:<task>`) when the treasurer marks it paid back. The payment is funded only
- * from the receipts the completion's allocation consumed. A task raised before this milestone has no R05, so its
+ * from the receipts the completion's allocation consumed, or, for a joiner the group's organiser paid for (M6b, #4518),
+ * from the joiner's line of the group's receipt (`groupReceiptFunding`): its payment has no transaction to consume.
+ * A task raised before this milestone has no R05, so its
  * payment posts unapplied (Dr AR, Cr BANK or CASH). Cash is never refused for a cap: the applied part trims to what
  * the debt still has open. Nothing here catches a refusal: it rolls the door back.
  *

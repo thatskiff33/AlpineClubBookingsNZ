@@ -2578,7 +2578,9 @@ was posted as paying the debt stays listed, and a developer must look at it.
 `CARD_REFUND_WITHOUT_EVENT`
 is a counted refund the next cash-writer run on its payment posts.
 `PAID_ANOTHER_WAY_WITHOUT_EVENT` is a "Paid another way" close with no R14: one
-made before M4c (M9 back-posts history) or while the journal was inactive.
+made before M4c (M9 back-posts history), one made while the journal was
+inactive, or, for a joiner's refund out of a group organiser's card payment,
+one made before M6b (#4518).
 `KEPT_REST_WITHOUT_CLOSE_OUT` is a part close whose record says the club kept
 the rest, whose R14 paid its debt in the journal, and whose rest has no
 close-out. A close whose debt was never in the journal posts its bank cash

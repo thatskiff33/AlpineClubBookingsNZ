@@ -42,11 +42,14 @@ export async function readRefundObligationsOfBookings(db: Pick<Db, "memberMoneyO
   return result;
 }
 
-/** The payment intent a line's immutable evidence names: a receipt's under `stripePaymentIntentId`, a refund's under `paymentIntentId`. */
-export function evidenceIntent(evidence: unknown, key: "stripePaymentIntentId" | "paymentIntentId"): string | null {
+/** One string a line's immutable evidence keeps under a key; null when it keeps none there. The one reader of it (`INV-SSOT`). */
+export function evidenceString(evidence: unknown, key: string): string | null {
   const value = evidence !== null && typeof evidence === "object" && !Array.isArray(evidence) ? (evidence as Record<string, unknown>)[key] : null;
   return typeof value === "string" ? value : null;
 }
+
+/** The payment intent a line's immutable evidence names: a receipt's under `stripePaymentIntentId`, a refund's under `paymentIntentId`. */
+export const evidenceIntent = (evidence: unknown, key: "stripePaymentIntentId" | "paymentIntentId"): string | null => evidenceString(evidence, key);
 
 /**
  * The card capture a line's cash came from or went back to, as `member_money_application_state` reads it. A receipt no

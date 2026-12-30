@@ -25,9 +25,11 @@ export type HandBackFacts = {
 
 /**
  * An edit hand-back raised for organiser-extra raced cash. It wears an edit hand-back's key, but the cash came from
- * the group's organiser, so it is dismissed by its own rule. The prefix is the key `organiser-extra-raced-cash.ts` builds.
+ * the group's organiser, so it is dismissed by its own rule. One builder names it (`INV-SSOT`): the raise in
+ * `organiser-extra-raced-cash.ts` uses it, and the prefix every reader matches is the same key with no scope.
  */
-const ORGANISER_EXTRA_HAND_BACK_PREFIX = editRefundHandBackOccurrenceKey("organiser-extra-");
+export const organiserExtraRacedHandBackOccurrenceKey = (scopeId: string) => editRefundHandBackOccurrenceKey(`organiser-extra-${scopeId}`);
+const ORGANISER_EXTRA_HAND_BACK_PREFIX = organiserExtraRacedHandBackOccurrenceKey("");
 /** `isOrganiserExtraRacedHandBackTask` as a where fragment. */
 export const ORGANISER_EXTRA_RACED_HAND_BACK_WHERE = { kind: "CANCELLED_BOOKING_HAND_BACK" as const, occurrenceKey: exactPrefix(ORGANISER_EXTRA_HAND_BACK_PREFIX) };
 export function isOrganiserExtraRacedHandBackTask(task: Pick<HandBackFacts, "kind" | "occurrenceKey">): boolean {

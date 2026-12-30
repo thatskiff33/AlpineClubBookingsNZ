@@ -4,7 +4,7 @@ import logger from "../../logger";
 import { CARD_REFUND_OPERATION_WHERE } from "../../open-card-refund-owed";
 import { ORGANISER_CHILD_REFUND_ROW_WHERE } from "../../organiser-child-refund-row";
 import { isRecordedRefundStatus } from "../../payment-transaction-status";
-import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
+import { evidenceString, lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { refundFamilyKey } from "./application-state";
 import { eventPosted } from "./booking-journal-read";
 import { lineDebtor, receiptFactContext } from "./booking-receipts";
@@ -399,6 +399,5 @@ async function applyLateRefund(tx: Db, context: MemberMoneyPostingContext, booki
 
 /** The attempt key an unapplied R12 kept as evidence (`postRefundCash`), or undefined when it had none. */
 function attemptKeyOfEvidence(evidence: Prisma.JsonValue | undefined): string | undefined {
-  const key = evidence !== null && typeof evidence === "object" && !Array.isArray(evidence) ? evidence.attemptKey : undefined;
-  return typeof key === "string" ? key : undefined;
+  return evidenceString(evidence, "attemptKey") ?? undefined;
 }

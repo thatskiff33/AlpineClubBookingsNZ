@@ -109,7 +109,7 @@ export async function reserveOrganiserExtraRacedCash(bookingId: string, invoice:
         await reserveOrganiserExtraRacedRefund(tx, refund);
         continue;
       }
-      const occurrenceKey = editRefundHandBackOccurrenceKey(`organiser-extra-${reservation.scopeId}`);
+      const occurrenceKey = organiserExtraRacedHandBackOccurrenceKey(reservation.scopeId);
       if (await tx.manualRefundTask.findUnique({ where: { occurrenceKey }, select: { id: true } })) continue;
       const payment = await tx.payment.findUniqueOrThrow({ where: { bookingId }, select: { id: true } });
       const task = await tx.manualRefundTask.create({

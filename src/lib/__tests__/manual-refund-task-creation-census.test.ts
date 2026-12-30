@@ -50,7 +50,7 @@ const SITES: Record<string, Entry> = {
     reason: "a late capture held for the treasurer: approving it posts the capture-return R05, keeping it closes that R05 and posts the keep (kept-capture)",
   },
   // #5267: both group kinds' bank close records, per-joiner and one per joiner of an old whole-group refund, are written here.
-  "src/lib/card-refund-group-paid-another-way-xero.ts|recordGroupCardRefundBankClose|create|1": { class: "not a debt", reason: "an organiser child's card refund closed by bank: the debt was posted with its card refund row, and the close pays it (R14, M6b)" },
+  "src/lib/card-refund-group-paid-another-way-xero.ts|recordGroupCardRefundBankClose|create|1": { class: "not a debt", reason: "an organiser child's card refund closed by bank: the debt was posted with its card refund row, and a per-joiner close pays it (R14, M6b); an old whole-group refund has no debt in the journal and its close posts none (M9, #4521)" },
   "src/lib/edit-financial-review.ts|raiseEditFinancialReviewTask|create|1": { class: "not a debt", reason: "an edit financial review: its closure posts R21, or R05 scope review when closed by hand" },
   "src/lib/internet-banking-part-payment-at-cancel.ts|raisePartPaymentReviewTask|create|1": { class: "not a debt", reason: "a part-payment review records money settled in Xero, never an amount owed back" },
   "src/lib/deleted-booking-modification-payment.ts|raiseDeletedBookingModificationRefundTask|create|1": { class: "not a debt", reason: "#2700's change payment captured on a deleted booking: a late capture's own question" },
