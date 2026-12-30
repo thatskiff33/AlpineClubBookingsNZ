@@ -132,7 +132,7 @@ export function passwordChangeRequiredResponse() {
   );
 }
 
-export function twoFactorLockoutResponse(member: TwoFactorApiMember) {
+export function twoFactorLockoutResponse(member: Pick<TwoFactorApiMember, "twoFactorLockedUntil">) {
   const lockedUntil = getActiveTwoFactorLockout(member);
   if (!lockedUntil) return null;
 
@@ -142,6 +142,18 @@ export function twoFactorLockoutResponse(member: TwoFactorApiMember) {
       lockedUntil: lockedUntil.toISOString(),
     },
     { status: 429 },
+  );
+}
+
+/**
+ * The answer to a two-factor code that was refused or wrong, from the lock
+ * `checkCodeAsCountedTry` reports: the lock message while it is in force, else
+ * "Invalid code". The one answer for sign-in and both enrolment routes.
+ */
+export function refusedTwoFactorCodeResponse(lockedUntil: Date | null): NextResponse {
+  return (
+    twoFactorLockoutResponse({ twoFactorLockedUntil: lockedUntil }) ??
+    NextResponse.json({ error: "Invalid code" }, { status: 400 })
   );
 }
 
