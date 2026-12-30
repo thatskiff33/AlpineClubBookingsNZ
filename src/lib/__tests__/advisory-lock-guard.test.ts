@@ -1938,6 +1938,11 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // See docs/CONCURRENCY_AND_LOCKING.md -> "Adding a member who may already be
   // in the group".
   "src/lib/family-group-membership.ts": 6,
+  // ALP-1363 (`INV-GUEST-021`): a create that must ask an agreed member again
+  // holds the club's module settings row FOR SHARE, after lock(1) and the lodge
+  // key, so switching member guests off waits for it. Counterpart: the modules
+  // route, whose update takes that row first and no advisory key.
+  "src/lib/member-guest-add-policy.ts": 1,
   // ALP-1267: a dependant unlink takes the dependant's own `Member` row FOR NO KEY
   // UPDATE, after the parent who stays and before the read that decides its one
   // write, so two unlinks of one dependant take turns. Counterparts are the

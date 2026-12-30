@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { ASK_CAUSE_ROWS } from "@/lib/additional-ask-cause";
 import { prisma } from "@/lib/prisma";
+import { loadMemberGuestReplacementPolicy } from "@/lib/member-guest-add-policy";
 import { waitlistRemovedGuestCount } from "@/lib/waitlist-offer-checks";
 import {
   netCollectedBookingSelect,
@@ -303,6 +304,8 @@ export async function loadBookingDetail(
   return {
     ...booking,
     waitlistRemovedGuestCount: await waitlistRemovedGuestCount(prisma, booking),
+    /** How an offer at another lodge treats this party's invited members (`INV-GUEST-021`). */
+    memberGuestReplacementPolicy: await loadMemberGuestReplacementPolicy(),
     moneyReconciliation: reconcileStoredBookingMoney(booking),
     groupSettlementInvoiceCreate,
   };

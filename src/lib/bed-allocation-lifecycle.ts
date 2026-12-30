@@ -341,7 +341,7 @@ type BookingForBedAllocation = Awaited<
   ReturnType<typeof loadBookingForBedAllocation>
 >;
 
-function isAllocatableBookingStatus(status: string): boolean {
+export function isAllocatableBookingStatus(status: string): boolean {
   return (BED_ALLOCATABLE_BOOKING_STATUSES as readonly string[]).includes(status);
 }
 

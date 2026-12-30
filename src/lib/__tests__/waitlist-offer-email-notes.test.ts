@@ -13,19 +13,19 @@ import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 const FREE_THERE = "The club must approve this booking before it is confirmed.";
 
 /** The email offering a child on their own 2 to 5 September, saying they wait for the club where the offer's own rule says so. */
-async function offer({ priceCents, otherLodge, requestedCheckIn = null, removedGuestCount = 0 }: {
-  priceCents: number; otherLodge: boolean; requestedCheckIn?: Date | null; removedGuestCount?: number;
+async function offer({ priceCents, otherLodge, requestedCheckIn = null, removedGuestCount = 0, membersAskedAgain, adult = false }: {
+  priceCents: number; otherLodge: boolean; requestedCheckIn?: Date | null; removedGuestCount?: number; membersAskedAgain?: boolean; adult?: boolean;
 }) {
   const reviewBeforePayment = waitlistOfferWaitsForReview({
-    guests: [{ ageTier: "CHILD", consentStatus: null }], adminReviewStatus: null, adminReviewReason: null,
+    guests: [{ ageTier: adult ? "ADULT" : "CHILD", consentStatus: null }], adminReviewStatus: null, adminReviewReason: null,
     waitlistOfferedLodgeId: otherLodge ? "other" : null,
-  }, priceCents);
+  }, priceCents, { approvalRequired: true, pendingHoldExpiryDays: 7, membersCanAnswer: true });
   await sendWaitlistOfferEmail(
     { bookingId: "stay", recipientMemberId: "owner", idempotencyKey: "stay:1" } as Parameters<typeof sendWaitlistOfferEmail>[0],
     "sam@example.test", "Sam", parseDateOnly("2026-09-02"), parseDateOnly("2026-09-05"), 1,
     new Date("2026-09-03T00:00:00Z"), "stay", priceCents, CLUB_FORMAT_TEST, "lodge",
     otherLodge ? { lodgeName: "River Lodge" } : null, null, requestedCheckIn,
-    { today: parseCalendarDate("2026-09-02")!, reviewBeforePayment, removedGuestCount },
+    { today: parseCalendarDate("2026-09-02")!, reviewBeforePayment, membersAskedAgain, removedGuestCount },
   );
   return send.mock.calls[0]![0] as { html: string; templateData: { nightsPassedNote: string } };
 }
@@ -44,6 +44,17 @@ describe("the offer email", () => {
 
   it("says nothing of approval for a free stay at the member's own lodge, which is booked at once", async () => {
     expect((await offer({ priceCents: 0, otherLodge: false })).html).not.toContain("must approve");
+  });
+
+  it("warns about approval and possible refusal when invited members are asked again", async () => {
+    const asked = "The members you invited will be asked again, because this is a different lodge.";
+    const { html } = await offer({ priceCents: 10000, otherLodge: true, membersAskedAgain: true });
+    const warning = "The new booking may need an officer's approval. It may be refused if the lodge requires an adult member to stay.";
+    expect(html).toContain(`${asked} ${warning.replaceAll("'", "&#39;")}`);
+    expect(html).not.toContain("must approve");
+    send.mockClear();
+    const { templateData } = await offer({ priceCents: 10000, otherLodge: true, membersAskedAgain: true, adult: true });
+    expect(templateData.nightsPassedNote).toContain(`${asked} ${warning}`);
   });
 
   it("asks for approval before payment, and counts the guests but not the nights", async () => {

@@ -130,3 +130,23 @@ export function splitBookingParties(
   }
   return parties;
 }
+
+/** Which half of a split booking (#738) a booking is: the member's own, or their non-member guests'. */
+export type SplitBookingHalf = "MEMBER" | "NON_MEMBER";
+
+/**
+ * The half each booking is, read from {@link splitBookingParties}. A booking that
+ * is not part of a split among those given, a Group Trip joiner's included, has
+ * no entry.
+ */
+export function splitBookingHalves(
+  parties: ReadonlyMap<string, SplitBookingParty>,
+): Map<string, SplitBookingHalf> {
+  const halves = new Map<string, SplitBookingHalf>();
+  for (const [bookingId, { partyId }] of parties) {
+    if (partyId === bookingId) continue;
+    halves.set(bookingId, "NON_MEMBER");
+    halves.set(partyId, "MEMBER");
+  }
+  return halves;
+}
