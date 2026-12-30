@@ -14,8 +14,14 @@ const mocks = vi.hoisted(() => ({
   listRefunds: vi.fn(),
   reportRefused: vi.fn(),
 }));
+// A transaction that throws leaves nothing behind, as in PostgreSQL.
 vi.mock("@/lib/prisma", () => ({ prisma: new Proxy({}, { get: (_, name: string) => name === "$transaction"
-  ? async (run: (tx: unknown) => Promise<unknown>) => { mocks.db.globalLockHeld = false; return run(mocks.db.tx); }
+  ? async (run: (tx: unknown) => Promise<unknown>) => {
+    const { db } = mocks;
+    db.globalLockHeld = false;
+    await db.tx.$executeRaw`SAVEPOINT whole_transaction`;
+    try { return await run(db.tx); } catch (error) { await db.tx.$executeRaw`ROLLBACK TO SAVEPOINT whole_transaction`; throw error; }
+  }
   : (mocks.db.tx as unknown as Record<string, unknown>)[name] }) }));
 vi.mock("@/lib/stripe", () => ({ listRefundsForPaymentIntent: mocks.listRefunds }));
 vi.mock("@/lib/payment-transactions", () => ({ PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS: {}, reportCardRefundReservationRefused: mocks.reportRefused }));
@@ -235,6 +241,15 @@ describe("M6b: a group card payment that settled nothing", () => {
     expect(g.family()).toMatchObject({ paid: 0, reserved: 0 });
     expect(await recordRefusedSupersededGroupRefund(refund("re_1", "failed"))).toBe(false);
     expect(g.problems()).toEqual([]);
+  });
+
+  it("MUTATION: a standing refund the journal has no room for never answers the open request", async () => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    mocks.listRefunds.mockResolvedValue([{ ...refund("re_over"), amount: 10_001 }]);
+    await catchUpSupersededGroupRefund(INTENT);
+    expect(g.event(keys.refund("re_over"))).toBeNull();
+    expect(g.family()).toMatchObject({ paid: 0, reserved: 10_000 });
   });
 
   it("MUTATION: a refund already recorded as refused is not asked for again while the request that replaces it waits", async () => {
