@@ -22,7 +22,7 @@ reason: one condition on the refusal this route already makes, so a payment
   `payment-settleable-statuses.ts`.
 
 file: src/lib/booking-guest-removal-service.ts
-lines: 1205
+lines: 1204
 reason: the bed check, at the only point where the removal knows it will park
   the booking: refused for an owner or officer, left unparked for someone
   leaving. The check itself lives in `booking-modify-hold.ts`.
@@ -80,6 +80,6 @@ reason: one arm for the open-review refusal, written like the coded refusals
   beside it, so the member is told instead of shown a fault.
 
 function: src/app/(authenticated)/bookings/[id]/_components/booking-payment-cards.tsx#BookingPaymentCards
-lines: 326
+lines: 324
 reason: one more condition on the Internet Banking card, beside the ones that
   already decide whether it shows. Splitting would move the test off the card.
