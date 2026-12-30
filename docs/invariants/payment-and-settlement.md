@@ -5702,9 +5702,8 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 **Related: `INV-PAY-025`**, **`INV-PAY-184`**, **`INV-PAY-188`**, **`INV-PAY-189`**.
 
-- **A refund only its Xero note records counts as money given back** when a late
-  bank transfer on a cancelled booking is sized (ALP-1245). No task counts it,
-  so without this it went back twice. `readNoteOnlyRefunds` is the one answer
+- **Count refunds recorded only by Xero notes once** when sizing late bank
+  transfers on cancelled bookings (ALP-1245). Use `readNoteOnlyRefunds`
   (`INV-SSOT-001`).
 - **What counts:** the payment's live `REFUND_CREDIT_NOTE` notes, and those
   resolved by hand, that name no hand-back (`namesNoHandBack`). Never a
