@@ -1,5 +1,6 @@
 import { adminMenuPath } from "@/lib/admin-menu-path";
 import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
+import { nightsChangedAnswer, readWaitlistConfirmRequest } from "@/lib/waitlist-confirm-exchange";
 import { bookingPromoEmailFields } from "@/lib/booking-promo-email-options";
 import { bookingOwner } from "@/lib/booking-owner";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
@@ -42,6 +43,7 @@ import { clubFormatValues } from "@/lib/club-format-server";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
 import { resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
 import { WAITLIST_OFFER_ACCEPTED_CONNECTION_SHAPE, type WaitlistOfferAcceptedAnswer } from "@/lib/connection-shapes-bookings";
 import { arrivesAsMcpConnection } from "@/lib/mcp-connection-request";
 
@@ -116,6 +118,8 @@ export async function POST(
   }
 
   const { id: bookingId } = await params;
+  const sent = await readWaitlistConfirmRequest(request);
+  if (!sent.ok) return sent.response;
   // The club's format (#3565), resolved once, before any transaction or
   // lock below — never per amount and never inside a transaction.
   const format = await clubFormatValues();
@@ -124,7 +128,7 @@ export async function POST(
   try {
     // A connection may not accept a cross-lodge offer (ALP-794): website only.
     result = await confirmWaitlistOffer(bookingId, session.user.id, format, {
-      crossLodgeOnWebsiteOnly: arrivesAsMcpConnection(request),
+      crossLodgeOnWebsiteOnly: arrivesAsMcpConnection(request), shownCheckIn: sent.shownCheckIn,
     });
   } catch (err) {
     // Phase one's claim (or the cross-lodge create) is the first write, and it
@@ -160,6 +164,7 @@ export async function POST(
       : result.code === "ADULT_MEMBER_HOSTING_REQUIRED" ? 409
       : result.code === HOSTING_COVERAGE_RETRY_CODE ? 409
       : result.code === WAITLIST_CROSS_LODGE_WEBSITE_ONLY_CODE ? 409
+      : result.nightsChanged ? 409
       : 400;
     return NextResponse.json(
       {
@@ -192,6 +197,7 @@ export async function POST(
         // the client can distinguish them. Mutually exclusive with the
         // price-drift path above, so there is no code collision.
         ...(result.code ? { code: result.code } : {}),
+        ...nightsChangedAnswer(result.nightsChanged),
       },
       { status },
     );
@@ -287,10 +293,7 @@ export async function POST(
           where: { id: bookingId, status: BookingStatus.PAYMENT_PENDING },
           data: {
             status: BookingStatus.WAITLISTED,
-            waitlistOfferedAt: null,
-            waitlistOfferExpiresAt: null,
-            waitlistOfferedLodgeId: null,
-            waitlistOfferedPriceCents: null,
+            ...CLEARED_WAITLIST_OFFER,
           },
         });
         if (restored.count === 1) {
@@ -370,10 +373,7 @@ export async function POST(
             where: { id: bookingId, status: BookingStatus.PAYMENT_PENDING },
             data: {
               status: BookingStatus.WAITLISTED,
-              waitlistOfferedAt: null,
-              waitlistOfferExpiresAt: null,
-              waitlistOfferedLodgeId: null,
-              waitlistOfferedPriceCents: null,
+              ...CLEARED_WAITLIST_OFFER,
             },
           });
           if (restored.count === 1) {

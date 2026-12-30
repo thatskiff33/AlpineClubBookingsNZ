@@ -5184,6 +5184,7 @@ describe("cancelBooking no-payment claim-first (issue #1311)", () => {
         // Cross-lodge offer residue is cleared on cancel too (ADR-004 / Low).
         waitlistOfferedLodgeId: null,
         waitlistOfferedPriceCents: null,
+        waitlistOfferMinimumStayBasis: null,
       },
     });
   });
@@ -5359,6 +5360,7 @@ describe("cancelBooking no-payment claim-first (issue #1311)", () => {
         waitlistPosition: null,
         waitlistOfferedLodgeId: null,
         waitlistOfferedPriceCents: null,
+        waitlistOfferMinimumStayBasis: null,
       },
     });
     // ALP-1261: the place given up was at lodge B, so the pass runs there, read
@@ -5528,6 +5530,7 @@ describe("cancelBooking requireRequestHold guard (issue #1406)", () => {
         // Cross-lodge offer residue is cleared on cancel too (ADR-004 / Low).
         waitlistOfferedLodgeId: null,
         waitlistOfferedPriceCents: null,
+        waitlistOfferMinimumStayBasis: null,
       },
     });
     // The booking-request pointer to this hold is detached at the source (#1254).

@@ -610,6 +610,7 @@ describe("applyPromoCodeChanges reports whether the promotion engine ran (#3179)
       booking: {
         memberId: "m1",
         lodgeId: "lodge-1",
+        checkIn: new Date("2026-08-01T00:00:00.000Z"),
         promoRedemption: null,
         discountCents: 0,
         promoAdjustmentCents: 0,

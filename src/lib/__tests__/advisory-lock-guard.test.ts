@@ -991,42 +991,35 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
 
   // ── Waitlist ──────────────────────────────────────────────────────────────
   {
+    site: "returnCrossLodgeOffer#1",
+    tier: "GLOBAL",
+    reason:
+      "A refused cross-lodge offer goes back to WAITLISTED without being consumed, after the minimum-stay refusal and (#2543) the paid-up-adult one. That lifecycle transition must exclude cancel and expiry before taking both lodge keys in sorted order, so the member keeps their place instead of the offer being burnt by a racing writer.",
+    invariant: "INV-LOCK-002",
+  },
+  {
     site: "confirmCrossLodgeWaitlistOffer#1",
     tier: "GLOBAL",
     reason:
-      "The minimum-stay refusal returns the entry to WAITLISTED without consuming the offer, which is a lifecycle transition that must exclude cancel and expiry before taking the entry's lodge key.",
+      "Phase-one validation re-reads the offer under the locks before the cross-lodge claim, so an expiry or a cancel cannot move it between the read and the claim. It also writes the nights left when one has passed (INV-CAP-044), so it then takes both lodge keys in sorted order.",
     invariant: "INV-LOCK-002",
   },
   {
     site: "confirmCrossLodgeWaitlistOffer#2",
     tier: "GLOBAL",
     reason:
-      "#2543: the paid-up-adult refusal fails closed down the same release path, so it takes the same cohort — the member keeps their place instead of the offer being burnt by a racing writer.",
+      "Capacity-exceeded compensation reverts the claim across two lodges, so it takes the global tier once and then both lodge keys in sorted order — a cross-lodge path may never reverse the topology.",
     invariant: "INV-LOCK-002",
   },
   {
     site: "confirmCrossLodgeWaitlistOffer#3",
     tier: "GLOBAL",
     reason:
-      "Phase-one validation re-reads the offer under the locks before the cross-lodge claim, so an expiry or a cancel cannot move it between the read and the claim.",
-    invariant: "INV-LOCK-002",
-  },
-  {
-    site: "confirmCrossLodgeWaitlistOffer#4",
-    tier: "GLOBAL",
-    reason:
-      "Capacity-exceeded compensation reverts the claim across two lodges, so it takes the global tier once and then both lodge keys in sorted order — a cross-lodge path may never reverse the topology.",
-    invariant: "INV-LOCK-002",
-  },
-  {
-    site: "confirmCrossLodgeWaitlistOffer#5",
-    tier: "GLOBAL",
-    reason:
       "A price mismatch against the quote cancels the fresh booking and refreshes the stored offer; that cancel is a lifecycle transition on the offered lodge and joins the cohort before it.",
     invariant: "INV-LOCK-002",
   },
   {
-    site: "confirmCrossLodgeWaitlistOffer#6",
+    site: "confirmCrossLodgeWaitlistOffer#4",
     tier: "GLOBAL",
     reason:
       "Phase three cancels the waitlist entry and links the two bookings, a lifecycle write on the entry's own lodge that must not cross a concurrent expiry.",

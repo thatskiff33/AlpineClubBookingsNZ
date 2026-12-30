@@ -79,6 +79,7 @@ import {
 } from "@/lib/two-factor";
 import { DataKeyRingMissingError } from "@/lib/data-encryption-legacy-write-guard";
 import { matchesWhere } from "./support/prisma-where";
+import { memberNotLockedOutAt } from "@/lib/two-factor-lockout";
 
 /**
  * A verified enrolment code for `secret` at the frozen clock (#5610): the only
@@ -137,7 +138,7 @@ describe("two-factor helpers", () => {
     ).resolves.toBe(true);
     expect(mockPrisma.twoFactorEmailCode.updateMany).toHaveBeenCalledWith({
       // #5610: and not while the member is locked out.
-      where: { id: "email-code-1", used: false, member: { is: { OR: [{ twoFactorLockedUntil: null }, { twoFactorLockedUntil: { lte: expect.any(Date) } }] } } },
+      where: { id: "email-code-1", used: false, member: { is: memberNotLockedOutAt(expect.any(Date)) } },
       data: { used: true },
     });
   });
@@ -167,7 +168,7 @@ describe("two-factor helpers", () => {
     await expect(consumeRecoveryCode("member-1", code)).resolves.toBe(true);
     expect(mockPrisma.twoFactorRecoveryCode.updateMany).toHaveBeenCalledWith({
       // Claimed on the hash it matched, too (#4456 review C2).
-      where: { id: "recovery-1", codeHash: hashRecoveryCode(code), usedAt: null, member: { is: { OR: [{ twoFactorLockedUntil: null }, { twoFactorLockedUntil: { lte: expect.any(Date) } }] } } },
+      where: { id: "recovery-1", codeHash: hashRecoveryCode(code), usedAt: null, member: { is: memberNotLockedOutAt(expect.any(Date)) } },
       data: { usedAt: expect.any(Date) },
     });
 
@@ -546,7 +547,7 @@ describe("an emailed or recovery code is not accepted while the member is locked
       memberId: "member-1",
       used: false,
       expiresAt: new Date(Date.now() + 5 * 60_000),
-      member: { twoFactorLockedUntil: future() },
+      member: { twoFactorFailedAttempts: 0, twoFactorLockedUntil: future() },
     };
     claimAgainst(mockPrisma.twoFactorEmailCode, row);
 
@@ -565,7 +566,7 @@ describe("an emailed or recovery code is not accepted while the member is locked
       memberId: "member-1",
       codeHash: hashRecoveryCode(code),
       usedAt: null as Date | null,
-      member: { twoFactorLockedUntil: future() },
+      member: { twoFactorFailedAttempts: 0, twoFactorLockedUntil: future() },
     };
     claimAgainst(mockPrisma.twoFactorRecoveryCode, row);
 

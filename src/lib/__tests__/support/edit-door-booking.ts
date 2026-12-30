@@ -217,6 +217,8 @@ export function editDoorBooking(overrides: EditDoorBookingOverrides = {}): Loade
     waitlistOfferExpiresAt: null,
     waitlistOfferedLodgeId: null,
     waitlistOfferedPriceCents: null,
+    waitlistOfferMinimumStayBasis: null,
+    waitlistRequestedCheckIn: null,
     deletedAt: null,
     deletedById: null,
     deletedReason: null,

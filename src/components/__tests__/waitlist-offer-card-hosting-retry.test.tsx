@@ -14,6 +14,8 @@ import {
 const RETRY_MESSAGE =
   "The database update could not be completed because this booking or member changed. Reload before trying again. If a payment was involved, check its status before retrying.";
 
+const STAY = { checkIn: "2026-08-10", checkOut: "2026-08-13", requestedCheckIn: null };
+
 describe("WaitlistOfferCard participant retry attention (#2597)", () => {
   const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
   const originalLocation = window.location;
@@ -70,6 +72,7 @@ describe("WaitlistOfferCard participant retry attention (#2597)", () => {
       <WaitlistOfferCard
         bookingId="booking-1"
         expiresAt="2026-08-01T00:00:00.000Z"
+        {...STAY}
         finalPriceCents={12500}
       />,
     );
@@ -120,6 +123,7 @@ describe("WaitlistOfferCard participant retry attention (#2597)", () => {
       <WaitlistOfferCard
         bookingId="booking-1"
         expiresAt="2026-08-01T00:00:00.000Z"
+        {...STAY}
         finalPriceCents={0}
       />,
     );
@@ -154,6 +158,7 @@ describe("WaitlistOfferCard participant retry attention (#2597)", () => {
       <WaitlistOfferCard
         bookingId="booking-1"
         expiresAt="2026-08-01T00:00:00.000Z"
+        {...STAY}
         finalPriceCents={0}
       />,
     );
@@ -184,6 +189,7 @@ describe("WaitlistOfferCard participant retry attention (#2597)", () => {
       <WaitlistOfferCard
         bookingId="booking-1"
         expiresAt="2026-08-01T00:00:00.000Z"
+        {...STAY}
         finalPriceCents={0}
       />,
     );
@@ -210,6 +216,7 @@ describe("WaitlistOfferCard participant retry attention (#2597)", () => {
       <WaitlistOfferCard
         bookingId="booking-1"
         expiresAt="2026-08-01T00:00:00.000Z"
+        {...STAY}
         finalPriceCents={12500}
       />,
     );
@@ -237,6 +244,7 @@ describe("WaitlistOfferCard participant retry attention (#2597)", () => {
       <WaitlistOfferCard
         bookingId="booking-1"
         expiresAt="2026-08-01T00:00:00.000Z"
+        {...STAY}
         finalPriceCents={12500}
       />,
     );

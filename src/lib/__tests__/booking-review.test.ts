@@ -9,6 +9,8 @@ import {
   isCheckinBlockedByPendingReview,
   minorsReviewAlertShouldFire,
   requiresAdultSupervisionReview,
+  waitlistConfirmReviewPark,
+  waitlistOfferWaitsForReview,
 } from "@/lib/booking-review";
 import { resolveAdminReviewFields } from "@/lib/booking-create-guests";
 import { guestConsentStatus } from "@/lib/member-guest-consent";
@@ -159,6 +161,59 @@ describe("pending-review check-in block (#1372 / #1422)", () => {
   may never come, so they are not the responsible adult, exactly as they are not
   the paid-up adult. Read through the same D-12 predicate.
 */
+describe("confirming a waitlisted party with no adult (ALP-1269)", () => {
+  const child = { ageTier: "CHILD" as const, consentStatus: null };
+  const adult = { ageTier: "ADULT" as const, consentStatus: null };
+  const waiting = { guests: [child], adminReviewStatus: null, adminReviewReason: null };
+
+  const undecided = { adminReviewNotes: null, adminReviewedById: null, adminReviewedAt: null };
+
+  it("parks it and asks for the review nobody has raised yet", () => {
+    expect(waitlistConfirmReviewPark(waiting)).toEqual({
+      requiresAdminReview: true,
+      adminReviewStatus: AdminReviewStatus.PENDING,
+      adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
+      ...undecided,
+    });
+  });
+
+  it("parks it and leaves a waiting review as it is", () => {
+    expect(waitlistConfirmReviewPark({ ...waiting, adminReviewStatus: AdminReviewStatus.PENDING })).toEqual({});
+  });
+
+  it("asks again for a review an officer turned down, so somebody can decide it", () => {
+    expect(
+      waitlistConfirmReviewPark({
+        ...waiting,
+        adminReviewStatus: AdminReviewStatus.REJECTED,
+        adminReviewReason: "Named by the officer",
+      }),
+    ).toEqual({
+      requiresAdminReview: true,
+      adminReviewStatus: AdminReviewStatus.PENDING,
+      adminReviewReason: "Named by the officer",
+      ...undecided,
+    });
+  });
+
+  it("lets it go on once an officer has approved it, or when an adult is staying", () => {
+    expect(waitlistConfirmReviewPark({ ...waiting, adminReviewStatus: AdminReviewStatus.APPROVED })).toBeNull();
+    expect(waitlistConfirmReviewPark({ ...waiting, guests: [child, adult] })).toBeNull();
+  });
+
+  it("says an offer waits for review, and that an approval does not go with it to another lodge", () => {
+    const waits = (over: object, priceCents = 5000) => waitlistOfferWaitsForReview({ ...waiting, waitlistOfferedLodgeId: null, ...over }, priceCents);
+    const approved = { adminReviewStatus: AdminReviewStatus.APPROVED };
+    expect(waits({})).toBe(true);
+    expect(waits(approved)).toBe(false);
+    expect(waits({ ...approved, waitlistOfferedLodgeId: "other" })).toBe(true);
+    expect(waits({ guests: [child, adult], waitlistOfferedLodgeId: "other" })).toBe(false);
+    // The member's own lodge books a free party at once; another books it anew, so it waits there.
+    expect(waits({}, 0)).toBe(false);
+    expect(waits({ waitlistOfferedLodgeId: "other" }, 0)).toBe(true);
+  });
+});
+
 describe("adult supervision counts only an operationally present adult (#3770)", () => {
   const CHILD = { ageTier: "CHILD", consentStatus: null };
   it.each([
@@ -233,7 +288,8 @@ describe("adult supervision counts only an operationally present adult (#3770)",
 describe("adult-supervision callers: the declared set, and the shape each passes (#3770)", () => {
   const CALLERS: Record<string, string | null> = {
     // Persisted rows (stored consentStatus) or the planned party (memberGuestConsent).
-    "src/app/api/admin/bookings/[id]/force-confirm/route.ts": "requiresAdultSupervisionReview(booking.guests)",
+    // A waitlisted booking's stored rows, for the member's accept and an officer's force-confirm.
+    "src/lib/booking-review.ts": "requiresAdultSupervisionReview(booking.guests)",
     // The rows (stored + planned), not the consent-free pricing view.
     "src/app/api/bookings/[id]/guests/route.ts": "requiresAdultSupervisionReview([",
     "src/app/api/bookings/route.ts": "consentStatus: guestConsentStatus(guest),",
@@ -247,6 +303,8 @@ describe("adult-supervision callers: the declared set, and the shape each passes
     // produce (the wizard's preview) or carries (the edit panel's kept rows).
     "src/components/book/member-guest-preview.tsx":
       "memberGuestConsentPreviewColumns(guest)?.consentStatus",
+    // ALP-1269: stored rows, less the guests whose nights have all passed.
+    "src/lib/waitlist-nights-left.ts": "requiresAdultSupervisionReview(stay.guests)",
   };
 
   function productionFiles(dir: string): string[] {

@@ -32,6 +32,7 @@ import {
 } from "./member-credit";
 import { processWaitlistForDates } from "./waitlist";
 import { waitlistOfferLodgeId } from "./waitlist-queue";
+import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
 import {
   enqueueXeroAccountCreditNoteOperation,
   enqueueXeroModificationCreditNoteOperation,
@@ -751,15 +752,11 @@ async function cancelUnpaidBooking(ctx: CancellationContext): Promise<CancelBook
         status: "CANCELLED",
         ...RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
         ...RELEASE_WHOLE_LODGE_HOLD_UPDATE,
-        waitlistOfferedAt: null,
-        waitlistOfferExpiresAt: null,
         waitlistPosition: null,
-        // Clear the cross-lodge offer residue too (ADR-004): a cancelled
-        // WAITLIST_OFFERED entry must not keep a stale offered lodge/price.
-        // Inert for non-offered statuses (already null), but keeps the row
-        // honest.
-        waitlistOfferedLodgeId: null,
-        waitlistOfferedPriceCents: null,
+        // Clear the offer's residue too (ADR-004): a cancelled WAITLIST_OFFERED
+        // entry must not keep a stale offered lodge/price. Inert for
+        // non-offered statuses (already null), but keeps the row honest.
+        ...CLEARED_WAITLIST_OFFER,
       },
     });
     if (released.count === 0) {

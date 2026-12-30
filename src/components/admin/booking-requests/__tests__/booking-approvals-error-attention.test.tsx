@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest"
-import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render"
+import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render"
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -231,6 +231,18 @@ describe("BookingApprovalsPanel when approval gives no beds back (ALP-1255)", ()
       "href",
       `/bookings/booking-1?returnTo=${encodeURIComponent(adminHref("booking-requests"))}`,
     )
+  })
+
+  it("shows the nights and price released from the waitlist, on a warning too", async () => {
+    const released = { checkIn: "2026-09-03", checkOut: "2026-09-04", priceCents: 5000 }
+    const words = "The booking is for 3 Sept 2026 to 4 Sept 2026, at $50.00."
+    stubReview(released)
+    await approve("Approve and email member")
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(`Booking approved. ${words}`))
+    cleanup()
+    stubReview({ ...released, bedsNotGivenBack: true })
+    await approve("Approve and email member")
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining(words), expect.anything()))
   })
 
   it.each([

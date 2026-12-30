@@ -7,6 +7,11 @@ export interface ReviewApprovedMessage {
   builtInWording?: boolean;
 }
 
+/** The approval sentence, then what the approval took off the stay (`waitlistApprovedStayNote`, `INV-CAP-044`). */
+export function withStayNote(approvalNote: string, stayNote: string | null): string {
+  return stayNote ? `${approvalNote} ${stayNote}` : approvalNote;
+}
+
 /**
  * The approval sentence and button for each case, after "Hi {{firstName}}, ".
  * Shared by the HTML email and the `{{approvalNote}}` token.

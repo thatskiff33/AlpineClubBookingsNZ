@@ -105,6 +105,8 @@ export const OPTIONAL_TEMPLATE_TOKENS: Record<string, readonly string[]> = {
   // #4253 release 2: the bank-transfer offer, composed whole by the sender and EMPTY until the
   // club writes its bank details and the invoice has a number to quote - the ordinary case.
   "credit-released-payment-request": ["bankTransferNote"],
+  // INV-CAP-044: EMPTY unless a night of the waitlisted stay has passed.
+  "waitlist-offer": ["nightsPassedNote"],
   "membership-application-approved": ["committeeNote"],
   "membership-application-rejected": ["committeeNote"],
   "child-request-rejected": ["adminNoteLine"],

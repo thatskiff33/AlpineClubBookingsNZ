@@ -298,3 +298,26 @@ describe("a booking id makes the preview an edit's, whatever forBookingEdit says
     expect((await res.json()).totalPriceCents).toBe(8 * NOW_RATE);
   });
 });
+
+// ALP-1269 (`INV-CAP-044`): the box judges the arrival the quote and the save judge.
+describe("a code limited to arrival dates, on a waitlist stay an offer shortened", () => {
+  const codes = { "one code": { code: "SAVE" }, "several codes": { code: undefined, codes: [{ code: "SAVE" }] } };
+  beforeEach(async () => {
+    const booking = await mocks.prisma.booking.findUnique();
+    mocks.prisma.booking.findUnique.mockResolvedValue({ ...booking, waitlistRequestedCheckIn: new Date("2026-08-08") });
+    const arriveBeforeThe10th = promo({ percentOff: 50, bookingStartUntil: new Date("2026-08-10") });
+    mocks.prisma.promoCode.findUnique.mockResolvedValue(arriveBeforeThe10th);
+    mocks.prisma.promoCode.findMany.mockResolvedValue([arriveBeforeThe10th]);
+  });
+
+  it.each(Object.entries(codes))("is judged on the check-in asked for while the check-in stays: %s", async (_name, code) => {
+    const body = await (await post({ ...code, guests: [extended] })).json();
+    expect(body).toMatchObject({ valid: true, discountCents: EDIT_TOTAL / 2 });
+  });
+
+  it.each(Object.entries(codes))("is judged on the new check-in once the edit moves it: %s", async (_name, code) => {
+    const moved = { ...extended, stayStart: "2026-08-11" };
+    const body = await (await post({ ...code, checkIn: "2026-08-11", guests: [moved] })).json();
+    expect(body.valid).toBe(false);
+  });
+});

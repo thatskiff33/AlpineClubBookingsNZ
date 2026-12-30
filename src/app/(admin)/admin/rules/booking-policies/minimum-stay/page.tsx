@@ -1,6 +1,6 @@
 import { BackLink } from "@/components/admin/back-link";
 import { adminLink, getAdminPage } from "@/lib/admin-hubs";
-import { MinimumNightStaySection } from "@/components/admin/booking-policies/minimum-night-stay-section";
+import { MinimumStayPolicies } from "@/components/admin/booking-policies/minimum-night-stay-section";
 
 export default function MinimumStayPage() {
   return (
@@ -16,7 +16,7 @@ export default function MinimumStayPage() {
         </p>
       </div>
 
-      <MinimumNightStaySection />
+      <MinimumStayPolicies />
     </div>
   );
 }
