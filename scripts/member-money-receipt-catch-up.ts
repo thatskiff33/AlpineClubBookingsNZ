@@ -1,4 +1,4 @@
-/** Owner-run M4b catch-up and read-only M6a census. Execute posts only M4b's missing receipts unapplied, and repairs merged-debtor residue on organiser-extra receipts already posted. */
+/** Owner-run M4b catch-up and read-only M6a and M6b group census. Execute posts only M4b's missing receipts unapplied, and repairs merged-debtor residue on organiser-extra receipts already posted. */
 import { Prisma } from "@prisma/client";
 import { groupSettlementPopulationIds, postBookingReceipts, readBookingReceiptCensus, readGroupSettlementCensus, receiptPopulationPaymentIds } from "../src/lib/member-money";
 import { resolveBookingMoneyPostingContext, isBookingJournalInactive } from "../src/lib/member-money/doors";

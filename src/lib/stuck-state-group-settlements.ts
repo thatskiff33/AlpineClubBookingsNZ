@@ -13,9 +13,9 @@ import { CHILD_FEE_SELECT, SETTLEABLE_CHILD_WHERE } from "@/lib/group-settlement
 import {
   claimedMomentsAgo,
   claimsWithNoSettlementWhere,
-  GROUP_PLACE_SELECT,
   groupSettlementReapDeadline,
   groupSettlementReleaseDeadline,
+  JOINER_TIME_SELECT,
   joinerHasHadTheirTime,
   latestClaim,
   liveGroupWhere,
@@ -24,9 +24,7 @@ import { groupSettlementTotalCents } from "@/lib/group-settlement-invoice-bindin
 import { compareOrdinal } from "@/lib/ordinal-order";
 
 const JOINER_SELECT = {
-  status: true,
-  createdAt: true,
-  ...GROUP_PLACE_SELECT,
+  ...JOINER_TIME_SELECT,
   finalPriceCents: true,
   payment: CHILD_FEE_SELECT,
 } satisfies Prisma.BookingSelect;
@@ -104,7 +102,7 @@ function settlementOverdueSince(
   const someoneToCancel = joiners.some(
     (joiner) =>
       joiner.status === BookingStatus.PAYMENT_PENDING &&
-      joinerHasHadTheirTime(joiner, settlement, { checkIn, now })
+      joinerHasHadTheirTime(joiner, settlement, { checkIn, now, clubToday })
   );
   return now >= deadline && someoneToCancel ? deadline : null;
 }

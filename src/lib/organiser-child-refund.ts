@@ -51,7 +51,7 @@ import {
   hasCapturedPayment,
 } from "@/lib/booking-payment-state";
 import { refundAppealHandedBackParts, type RefundAppealHandedBack } from "@/lib/edit-refund-hand-back";
-import { organiserHasPaidSettlement, paidByOrganiserCard } from "@/lib/group-organiser-paid";
+import { groupSettlementOfOrganiserWhere, organiserHasPaidSettlement, paidByOrganiserCard } from "@/lib/group-organiser-paid";
 import { calculateRefundAmount, type CancellationRule } from "@/lib/cancellation";
 import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { cancelNotOwnedCents } from "@/lib/paid-cancellation-money";
@@ -74,6 +74,9 @@ import type { ClubFormat } from "@/lib/club-format";
 import { formatCents } from "@/lib/utils";
 import { groupCancellationRefundSentence } from "@/lib/booking-modified-email-copy";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { lockBookingRowForOwnerRead, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
+import { postOrganiserChildRefundObligation, type OrganiserChildRefundPosting } from "@/lib/organiser-child-refund-obligation";
+import { organiserChildRefundAllocationPlan } from "@/lib/organiser-child-refund-rearm";
 
 type Db = Prisma.TransactionClient;
 
@@ -96,7 +99,7 @@ export async function findCombinedCardSettlementForChild(
   if (!booking.organiserSettled || !booking.parentBookingId) return null;
   const settlement = await db.groupBookingSettlement.findFirst({
     where: {
-      groupBooking: { organiserBookingId: booking.parentBookingId },
+      ...groupSettlementOfOrganiserWhere(booking.parentBookingId),
       source: PaymentSource.STRIPE,
       stripePaymentIntentId: { not: null },
     },
@@ -160,6 +163,7 @@ type ReserveInput = {
   amountCents: number;
   /** An edit is refused before it commits; a cancellation cannot be, so it clamps. */
   overCap: "refuse" | "clamp";
+  posting: OrganiserChildRefundPosting;
 };
 
 /**
@@ -307,42 +311,6 @@ export function organiserChildRefundMade(debt: { status: string } | null): boole
 }
 
 /**
- * The allocation an organiser child refund debt carries: one slice naming a
- * transaction that cannot exist (see `reserveOrganiserChildRefund`), so a
- * worker older than #3653 fails the row rather than closing it. The executor
- * reads one thing from it - `reopenedAfterRefundId`, written when a debt whose
- * recorded refund Stripe later failed is reopened
- * (`recordOrganiserChildRefundStatus`, cron or webhook). The reopen restarts
- * the retry budget at 0 attempts; this marker survives every claim and re-arm,
- * and a debt carrying it is raised dead, not reopened again (`INV-PAY-114`).
- */
-export function organiserChildRefundAllocationPlan(
-  key: string,
-  amountCents: number,
-  reopenedAfterRefundId?: string,
-): Prisma.InputJsonValue {
-  return [
-    reopenedAfterRefundId
-      ? { paymentTransactionId: key, amountCents, reopenedAfterRefundId }
-      : { paymentTransactionId: key, amountCents },
-  ];
-}
-
-/** Whether this organiser child refund debt was reopened after Stripe failed a refund it had recorded. */
-export function organiserChildRefundWasReopened(allocationPlan: Prisma.JsonValue): boolean {
-  return (
-    Array.isArray(allocationPlan) &&
-    allocationPlan.some(
-      (slice) =>
-        typeof slice === "object" &&
-        slice !== null &&
-        !Array.isArray(slice) &&
-        typeof slice.reopenedAfterRefundId === "string",
-    )
-  );
-}
-
-/**
  * THE ONE ROOM a child refund debt may take (step 1's cap): what the combined
  * payment still holds after refunds made and owed, and what the child's own
  * payment can still return after its refunds and its open debts. Read under the
@@ -392,6 +360,12 @@ export async function organiserCardCanReturnInFull(
  * what makes the headroom read and the insert one decision: every writer of a
  * child refund debt and every recorder of one take it. Idempotent on `key`: an
  * existing row is returned unchanged, its amount frozen.
+ *
+ * M6b (#4518, `INV-MONEY-058`): the row's R05 posts with it, for the same cents (after any clamp), owed to the
+ * child's own owner and named by the row's key, so the sender later reserves against the debt written here. The
+ * post takes the child's Payment row. A caller that already holds it keeps the order it took its rows in: the joiner's
+ * own paid cancel takes the Payment row before it first writes the booking row, as it did before M6b. Both sit under
+ * `lock(1)`, so no two of these writers can wait on each other for them (`INV-LOCK-002`).
  */
 export async function reserveOrganiserChildRefund(
   db: Db,
@@ -416,7 +390,7 @@ export async function reserveOrganiserChildRefund(
   }
   if (amountCents <= 0) return null;
 
-  return db.paymentRecoveryOperation.create({
+  const debt = await db.paymentRecoveryOperation.create({
     data: {
       type: PaymentRecoveryOperationType.REFUND_BOOKING_MODIFICATION,
       status: PaymentRecoveryOperationStatus.PENDING,
@@ -433,6 +407,8 @@ export async function reserveOrganiserChildRefund(
       nextRetryAt: new Date(),
     },
   });
+  await postOrganiserChildRefundObligation(db, debt, input.posting);
+  return debt;
 }
 
 /**
@@ -449,13 +425,17 @@ export async function planOrganiserCancelChildRefunds({
   activeChildStatuses,
   daysUntilCheckIn,
   policy,
+  actorMemberId,
 }: {
   settlementId: string;
   organiserBookingId: string;
   activeChildStatuses: readonly BookingStatus[];
   daysUntilCheckIn: number;
   policy: CancellationRule[];
+  actorMemberId: string | null;
 }): Promise<Map<string, number>> {
+  // Resolved before the transaction (`INV-LOCK-004`).
+  const journal = await resolveBookingMoneyPostingContext();
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const settlement = await tx.groupBookingSettlement.findUnique({ where: { id: settlementId } });
@@ -497,6 +477,8 @@ export async function planOrganiserCancelChildRefunds({
       if (baseCents <= 0) continue;
       const { refundAmountCents } = calculateRefundAmount(baseCents, daysUntilCheckIn, policy, "card");
       if (refundAmountCents <= 0) continue;
+      // `INV-LOCK-002`: the booking row its R05 reads the owner under, before the Payment row that R05 takes.
+      await lockBookingRowForOwnerRead(tx, child.id);
       const debt = await reserveOrganiserChildRefund(tx, {
         key: buildOrganiserChildCancellationRefundKey(settlement.id, child.id),
         settlement: combined,
@@ -504,6 +486,7 @@ export async function planOrganiserCancelChildRefunds({
         childPayment: payment,
         amountCents: refundAmountCents,
         overCap: "clamp",
+        posting: { journal, origin: "APP", actorMemberId },
       });
       if (debt) plan.set(child.id, debt.amountCents);
     }
@@ -535,11 +518,15 @@ export async function reserveOrganiserChildModificationRefund(
     bookingId,
     payment,
     bookingModificationId,
+    journal,
+    actorMemberId,
   }: {
     plan: { settlement: CombinedCardSettlement; amountCents: number } | null;
     bookingId: string;
     payment: ChildPayment | null;
     bookingModificationId: string;
+    journal: BookingJournalContext;
+    actorMemberId: string | null;
   },
 ): Promise<PaymentRecoveryOperation | null> {
   if (!plan) return null;
@@ -551,6 +538,7 @@ export async function reserveOrganiserChildModificationRefund(
     childPayment: payment,
     amountCents: plan.amountCents,
     overCap: "refuse",
+    posting: { journal, origin: "APP", actorMemberId },
   });
 }
 
@@ -655,6 +643,8 @@ export async function reserveOrganiserChildAppealRefund(
     childBookingId: string;
     childPayment: ChildPayment;
     amountCents: number;
+    journal: BookingJournalContext;
+    actorMemberId: string | null;
   },
 ): Promise<PaymentRecoveryOperation> {
   const key = buildOrganiserChildAppealRefundKey(input.refundRequestId);
@@ -671,6 +661,7 @@ export async function reserveOrganiserChildAppealRefund(
     childPayment: input.childPayment,
     amountCents: input.amountCents,
     overCap: "refuse",
+    posting: { journal: input.journal, origin: "OFFICER", actorMemberId: input.actorMemberId, concession: true },
   });
   if (!debt) throw new Error(`Refund appeal ${input.refundRequestId} reserved no refund for its approved amount`);
   return debt;

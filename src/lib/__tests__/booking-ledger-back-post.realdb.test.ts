@@ -879,6 +879,7 @@ async function lines(bookingId: string) {
       const request = await prisma.refundRequest.create({ data: { bookingId, memberId: NAMES.memberId, reason: "appeal after the organiser cancelled" } });
       const { refundAppealHandedBackParts } = await import("@/lib/edit-refund-hand-back");
       const { organiserCardAppealCap, reserveOrganiserChildAppealRefund } = await import("@/lib/organiser-child-refund");
+      const journal = await (await import("@/lib/member-money/doors")).resolveBookingMoneyPostingContext();
       const debt = await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
         expect((await tx.refundRequest.findUniqueOrThrow({ where: { id: request.id } })).status).toBe("PENDING");
@@ -894,6 +895,8 @@ async function lines(bookingId: string) {
           childBookingId: bookingId,
           childPayment: locked,
           amountCents,
+          journal,
+          actorMemberId: null,
         });
       });
       expect(debt).toMatchObject({ amountCents, status: "PENDING", paymentId: payment.id });

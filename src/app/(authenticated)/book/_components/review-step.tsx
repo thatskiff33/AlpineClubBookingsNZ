@@ -683,8 +683,8 @@ export function ReviewStep({
               </Label>
               <p className="text-sm text-warning">
                 This booking includes minors but no adult. Please explain why so an
-                admin can review. The booking will be held until an admin approves it,
-                and payment cannot be taken until then.
+                admin can review. Payment cannot be taken until an admin approves it.
+                Beds are held while it waits only if the lodge has room.
               </p>
               <Textarea
                 id="review-justification"

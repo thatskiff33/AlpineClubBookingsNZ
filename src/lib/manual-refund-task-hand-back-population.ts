@@ -6,6 +6,7 @@ import { isLateCaptureHandBackTask } from "@/lib/late-capture-hand-back-task";
 import {
   cancelCardShortfallPart, editRefundHandBackOccurrenceKey, isCardRefundPaidAnotherWayTask, isNonCancellationHandBackTask, isPartPaymentReviewTask,
 } from "@/lib/manual-refund-task-settlement-rules";
+import { exactPrefix } from "@/lib/prisma-exact-prefix";
 
 /**
  * #4516 (Ledger M4d): WHICH MANUAL REFUND TASKS THE MEMBER-MONEY JOURNAL RECORDS AS A HAND-BACK DEBT. A plain module
@@ -23,18 +24,21 @@ export type HandBackFacts = {
 };
 
 /**
- * An edit hand-back raised for organiser-extra raced cash. It wears an edit hand-back's key, but the cash is an
- * organiser share (M6), so it is not a member-money hand-back debt. The prefix is the key
- * `organiser-extra-raced-cash.ts` builds.
+ * An edit hand-back raised for organiser-extra raced cash. It wears an edit hand-back's key, but the cash came from
+ * the group's organiser, so it is dismissed by its own rule. One builder names it (`INV-SSOT`): the raise in
+ * `organiser-extra-raced-cash.ts` uses it, and the prefix every reader matches is the same key with no scope.
  */
-const ORGANISER_EXTRA_HAND_BACK_PREFIX = editRefundHandBackOccurrenceKey("organiser-extra-");
+export const organiserExtraRacedHandBackOccurrenceKey = (scopeId: string) => editRefundHandBackOccurrenceKey(`organiser-extra-${scopeId}`);
+const ORGANISER_EXTRA_HAND_BACK_PREFIX = organiserExtraRacedHandBackOccurrenceKey("");
+/** `isOrganiserExtraRacedHandBackTask` as a where fragment. */
+export const ORGANISER_EXTRA_RACED_HAND_BACK_WHERE = { kind: "CANCELLED_BOOKING_HAND_BACK" as const, occurrenceKey: exactPrefix(ORGANISER_EXTRA_HAND_BACK_PREFIX) };
 export function isOrganiserExtraRacedHandBackTask(task: Pick<HandBackFacts, "kind" | "occurrenceKey">): boolean {
   return task.kind === "CANCELLED_BOOKING_HAND_BACK" && (task.occurrenceKey?.startsWith(ORGANISER_EXTRA_HAND_BACK_PREFIX) ?? false);
 }
 
 /**
- * A hand-back the member-money journal records as a refund debt (R05, scope `hand-back`). Exactly the tasks a
- * raise posts: a cancellation's cash hand-back, a card shortfall's bank part or part to check, an edit hand-back,
+ * A member's own hand-back the member-money journal records as a refund debt (R05, scope `hand-back`), dismissed by the
+ * journal's rules: a cancellation's cash hand-back, a card shortfall's bank part or part to check, an edit hand-back,
  * a refund request's bank part, and an organisation's late cash. Not a part-payment review, a
  * group organiser's hand-back, a paid-another-way close, a bank-refund void follow-up, organiser-extra raced cash,
  * or a late capture's own question (including a legacy row whose only mark is its reason). A legacy row with no
@@ -49,6 +53,16 @@ export function isJournalHandBackTask(task: HandBackFacts): boolean {
   if (isOrganiserExtraRacedHandBackTask(task)) return false;
   if (isLateCaptureHandBackTask({ kind: task.kind, reason: task.reason ?? "" })) return false;
   return true;
+}
+
+/**
+ * M6b (#4518, `INV-MONEY-058`): a hand-back whose raise posts its debt under the task's own id and whose completion
+ * pays it: every journal hand-back, and organiser-extra raced cash. That one keeps its plain dismissal, which posts
+ * nothing: the club still owes it, and the census names it. (A group organiser's hand-back posts a debt per joiner
+ * instead, `groupHandBackShareId`.)
+ */
+export function postsHandBackDebt(task: HandBackFacts): boolean {
+  return isJournalHandBackTask(task) || isOrganiserExtraRacedHandBackTask(task);
 }
 
 /** A cancellation's own journal hand-back: not a card shortfall part, nor an edit's or an appeal's hand-back. */

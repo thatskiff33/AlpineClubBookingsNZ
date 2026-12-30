@@ -50,8 +50,8 @@ import {
 } from "@/lib/adult-member-hosting-review";
 import {
   activeLifecycleEditRefusal,
+  editSkipsBookingLifecycle,
   getBookingEditPolicy,
-  usesActiveBookingEditLifecycle,
 } from "@/lib/booking-edit-policy";
 import {
   applyLifecycleTransitions,
@@ -810,8 +810,7 @@ export async function removeBookingGuestInTransaction({
     feeRecordedByThisEditCents: 0,
     format, journal,
     guestsForPricing,
-    skipBookingLifecycleRules:
-      actorRole === "ADMIN" && !usesActiveBookingEditLifecycle(booking.status),
+    skipBookingLifecycleRules: editSkipsBookingLifecycle(booking.status, actorRole),
     reviewUpdate,
   });
 
@@ -1018,7 +1017,7 @@ export async function removeBookingGuestInTransaction({
     plan: paymentImpact.organiserChildRefund,
     bookingId,
     payment: booking.payment,
-    bookingModificationId: bookingModification.id,
+    bookingModificationId: bookingModification.id, journal, actorMemberId,
   });
 
   // #2364. Removing a guest cuts both ways: taking out the only adult member

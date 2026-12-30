@@ -50,13 +50,17 @@ const SITES: Record<string, Entry> = {
     reason: "a late capture held for the treasurer: approving it posts the capture-return R05, keeping it closes that R05 and posts the keep (kept-capture)",
   },
   // #5267: both group kinds' bank close records, per-joiner and one per joiner of an old whole-group refund, are written here.
-  "src/lib/card-refund-group-paid-another-way-xero.ts|recordGroupCardRefundBankClose|create|1": { class: "not a debt", reason: "an organiser child's card refund closed by bank: organiser shares are M6's, so no R14" },
+  "src/lib/card-refund-group-paid-another-way-xero.ts|recordGroupCardRefundBankClose|create|1": { class: "not a debt", reason: "an organiser child's card refund closed by bank: the debt was posted with its card refund row, and a per-joiner close pays it (R14, M6b); an old whole-group refund has no debt in the journal and its close posts none (M9, #4521)" },
   "src/lib/edit-financial-review.ts|raiseEditFinancialReviewTask|create|1": { class: "not a debt", reason: "an edit financial review: its closure posts R21, or R05 scope review when closed by hand" },
   "src/lib/internet-banking-part-payment-at-cancel.ts|raisePartPaymentReviewTask|create|1": { class: "not a debt", reason: "a part-payment review records money settled in Xero, never an amount owed back" },
   "src/lib/deleted-booking-modification-payment.ts|raiseDeletedBookingModificationRefundTask|create|1": { class: "not a debt", reason: "#2700's change payment captured on a deleted booking: a late capture's own question" },
   "src/lib/deleted-booking-modification-payment.ts|recordAutomaticCancelledBookingRefundTask|create|1": { class: "not a debt", reason: "an automatic late capture's record: its refund defers its R05 to the sender (M4c)" },
-  "src/lib/organiser-extra-raced-cash.ts|reserveOrganiserExtraRacedCash|create|1": { class: "not a debt", reason: "organiser-extra raced cash is an organiser share (M6)" },
-  "src/lib/group-organiser-hand-back.ts|recordGroupOrganiserHandBackShare|create|2": { class: "not a debt", reason: "a group organiser's hand-back share (M6)" },
+  "src/lib/organiser-extra-raced-cash.ts|reserveOrganiserExtraRacedCash|create|1": { class: "posts R05", reason: "cash the organiser paid on a joiner's later invoice that its waiver must hand back (M6b, #4518)" },
+  "src/lib/group-organiser-hand-back.ts|recordGroupOrganiserHandBackShare|create|2": {
+    class: "recorded by another step",
+    steps: [{ file: "src/lib/group-cancel.ts", fn: "settleGroupBookingOnOrganiserCancel", calls: "postHandBackObligation" }],
+    reason: "a group organiser's hand-back: the claim that adds a joiner's share posts that joiner's R05 (M6b, #4518)",
+  },
   "src/lib/bank-refund-void-follow-up.ts|undoUnderLocks|createMany|1": { class: "not a debt", reason: "a voided bank refund note's follow-up (M10, decision D2)" },
   "prisma/demo-seed.ts|main|create|1": { class: "not a debt", reason: "synthetic demo seed only; no journal is posted for demo data" },
 };

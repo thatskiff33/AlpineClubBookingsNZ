@@ -39,6 +39,10 @@ vi.mock("@/lib/prisma", () => ({ prisma: {
   bookingModification: { findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => mocks.modifications[where.id] ?? { priceDiffCents: 5_000, changeFeeCents: 1_000 }) },
   $transaction: vi.fn(async (run: (tx: Prisma.TransactionClient) => Promise<unknown>) => run(transactionStore as unknown as Prisma.TransactionClient)),
 } }));
+// M6b (#4518): each hand-back's refund debt, posted beside its task; its lines are proved in `member-money-group-hand-backs.test.ts`.
+const journal = vi.hoisted(() => ({ postHandBackObligation: vi.fn(async (_tx: unknown, _journal: unknown, input: { taskId: string; amountCents: number }) => input.taskId) }));
+vi.mock("@/lib/member-money/doors", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/member-money/doors")), ...journal,
+  resolveBookingMoneyPostingContext: async () => ({ inactive: "unusable-currency", detail: "test" }) }));
 vi.mock("@/lib/xero-api-client", () => ({
   getAuthenticatedXeroClient: vi.fn(async () => ({ xero: { accountingApi: mocks }, tenantId: "fake-tenant" })),
   callXeroApi: vi.fn(async (call: () => Promise<unknown>) => call()),

@@ -44,7 +44,15 @@ still expires. A `PENDING` or `PAYMENT_PENDING` one cancelled before an officer
 decides leaves the Approvals tab, its review stays `PENDING`, and neither
 decision can be made on it (`INV-MOD-057`). Approval keeps the status too; the next step then checks for room
 as it does for any booking without beds. An owner's or officer's own edit is
-refused instead.
+refused instead, an officer's edit of a `DRAFT` included (ALP-1283).
+
+A member's new draft with no adult does the same (ALP-1283). `createDraftBooking`
+checks the party's own nights under the lodge lock. With room the draft is parked
+in `AWAITING_REVIEW` with its beds and no expiry. With none it is saved as
+`DRAFT`, its review `PENDING`, with no beds and the ordinary 72-hour expiry, so
+the nightly clean-up can delete it before an officer decides. The officer's card
+and the booking page both give that time. Approval leaves it `DRAFT` and does not
+extend the 72 hours; paying then needs room. A decline cancels it.
 
 An unpaid approved request booking stays `PENDING` through an edit that does not
 park it for review, and officer approval releases a parked one to `PENDING`, not
@@ -561,14 +569,20 @@ Organiser-pays group children add one cron-driven back path: the
 children (`PAYMENT_PENDING -> CANCELLED`, #1094) if the settlement is still
 FAILED after a second full window. A settlement retry always wins, and a joiner
 whose own booking has not sat a full window is left for a later run (ALP-1144).
+So is one whose own review waits for an officer, until the day after their
+check-in (ALP-1350): then a review nobody answered no longer keeps the place, and
+the `CANCELLED` event says so. In a `REFUNDED` group that wait ends the day after the
+group's check-in if that is sooner, and the joiner is then kept and the treasurer
+told, as below. The bed is given back all the same.
 Saving a joiner's booking without moving them on, such as a new arrival time or a
-dearer edit, restarts neither wait (ALP-1164). Three things do without changing
-their status: an officer approving them, or placing a capacity hold for them, while
-they wait for payment, and an edit that first charges for a free place, held or
-waited for (behind an expired settlement, a held bed then has the two hours of a
-new claim). Releasing the hold does not. A
-press given back the outstanding card payment puts the first of those off by at
-most two hours. A `REFUNDED`
+dearer edit, restarts neither wait (ALP-1164). Four things do without changing
+their status. Three count while they wait for payment: an officer approving them, an
+officer placing a capacity hold for them, and an edit that closes their open review
+because the party has an adult again (ALP-1350). The fourth is an edit that first
+charges for a free place, held or waited for (behind an expired settlement, a held
+bed then has the two hours of a new claim). Releasing the hold does not. A
+press given back the outstanding card payment puts the first of the two waits, the
+release of the beds, off by at most two hours. A `REFUNDED`
 settlement expires the same way and stays `REFUNDED` (ALP-1126); so do children
 confirmed with no settlement recorded, which are reverted but, with no
 settlement to time a second window from, not cancelled. Once check-in day has

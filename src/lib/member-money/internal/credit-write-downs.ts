@@ -1,5 +1,6 @@
 import type { MemberMoneyOrigin, Prisma } from "@prisma/client";
 import { compareOrdinal } from "@/lib/ordinal-order";
+import { evidenceString } from "./application-read";
 import type { CreditDeductionSlice, CreditLotSlice, CreditOfficerApproval } from "./credit-plan";
 import { approvalProblems, planCreditDeduction, planCreditMergeTransfer, planCreditOutsideSpend } from "./credit-plan";
 import {
@@ -77,7 +78,7 @@ async function withGrantDebits(db: Db, slices: readonly CreditLotSlice[]): Promi
     select: { eventKey: true, kind: true, journal: { select: { lines: { where: { side: "DEBIT" }, select: { account: true, evidence: true } } } } },
   });
   const debits = new Map(events.flatMap((event) => {
-    const leg = event.kind === "CREDIT_GRANT" ? event.journal?.lines.find((line) => (line.evidence as { rule?: unknown } | null)?.rule === "R11") : undefined;
+    const leg = event.kind === "CREDIT_GRANT" ? event.journal?.lines.find((line) => evidenceString(line.evidence, "rule") === "R11") : undefined;
     return leg ? [[event.eventKey, leg.account] as const] : [];
   }));
   return slices.map((slice) => ({ ...slice, grantDebit: debits.get(memberMoneyEventKeys.credit(slice.creditLotId)) ?? null }));

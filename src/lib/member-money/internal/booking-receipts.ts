@@ -3,7 +3,7 @@ import { CAPTURE_KIND_RECEIPTS, CAPTURE_KINDS, type CaptureKind } from "../../bo
 import { clubCalendarDateOf, requireInstant, startOfClubDay, type CalendarDate } from "../../club-time";
 import logger from "../../logger";
 import { ORGANISER_EXTRA_RECEIPT_REASON, ORGANISER_SHARE_RECEIPT_REASON } from "../../organiser-extra-state";
-import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
+import { evidenceString, lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyApplicationTotals, type ApplicationObligation, type ApplicationState } from "./application-state";
 import { bookingOwnerDebtor, eventPosted, readBookingLiveChargeCents, receivableBalances } from "./booking-journal-read";
 import { extraReceiptEvents } from "./extra-receipt-identity";
@@ -269,7 +269,7 @@ async function ownerCreditFor(tx: Db, context: MemberMoneyPostingContext, bookin
 }
 
 function receiptPostedAs(evidence: Prisma.JsonValue): ReceiptPostedAs | null {
-  const value = evidence !== null && typeof evidence === "object" && !Array.isArray(evidence) ? evidence.postedAs : null;
+  const value = evidenceString(evidence, "postedAs");
   return value === "collect" || value === "deferred" || value === "uncollected" || value === "catch-up" ? value : null;
 }
 

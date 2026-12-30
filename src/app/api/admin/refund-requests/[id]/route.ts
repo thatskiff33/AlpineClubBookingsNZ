@@ -248,7 +248,7 @@ export async function PUT(
           refundRequestId: id,
           childBookingId: booking.id,
           childPayment: lockedPayment,
-          amountCents: approvedAmountCents,
+          amountCents: approvedAmountCents, journal, actorMemberId: session.user.id,
         });
         // #3956: refunded to the group organiser's card through this debt.
         await auditApproval(tx, { bankTransferCents: 0, organiserCardRefundOperationId: debt.id });

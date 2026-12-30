@@ -117,8 +117,12 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
   },
   {
     site: "reserveOrganiserExtraRacedCash#1", tier: "GLOBAL",
-    reason: "#4299: cash that arrived while extra waivers were queued reserves every plan's policy-tiered organiser hand-back and refund note atomically. Each plan's reservation is a delta over the rows re-read under this key, so two waivers of one invoice (or of one plan) never reserve the same raced cash; the scope and occurrence keys back it. Provider calls run outside.",
+    reason: "#4299: cash that arrived while extra waivers were queued reserves every plan's policy-tiered organiser hand-back and refund note atomically. Each plan's reservation is a delta over the rows re-read under this key, so two waivers of one invoice (or of one plan) never reserve the same raced cash; the scope and occurrence keys back it. M6b (#4518): the hand-back's journal debt (R05) posts beside its task, under this key and then the child's booking and Payment rows. Provider calls run outside.",
     invariant: "INV-LOCK-001",
+  },
+  {
+    site: "reserveSupersededGroupRefund#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
+    reason: "#4518 (Ledger M6b): the webhook refunds a group card payment that settled nothing. Under the key every settle takes, it re-reads that the payment still settles no group, then posts its cash, the debt to give it back and that refund's reservation, so a settle and a reservation of one payment are never both decided from before the other. Then the organiser's booking row and Payment row, as every refund door. Stripe is read before it and asked after its commit; no new key.",
   },
   {
     site: "tryAcquireGlobalLock#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
@@ -846,7 +850,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "planOrganiserCancelChildRefunds#1",
     tier: "GLOBAL",
     reason:
-      "#3653: an organiser cancel freezes one refund debt per paid child and the settlement's plan in one transaction. The headroom it reads - refunds recorded on the combined intent plus child-refund debts still owed - is written by edit doors (which already hold this key) and by the refund recorder below, so the read and the inserts must be one decision on the settlement cohort's key. Provider calls run after commit.",
+      "#3653: an organiser cancel freezes one refund debt per paid child and the settlement's plan in one transaction. The headroom it reads - refunds recorded on the combined intent plus child-refund debts still owed - is written by edit doors (which already hold this key) and by the refund recorder below, so the read and the inserts must be one decision on the settlement cohort's key. M6b (#4518): each child's journal debt (R05) posts beside its row, under this key and then the child's booking and Payment rows. Provider calls run after commit.",
     invariant: "INV-LOCK-001",
   },
   {
@@ -860,7 +864,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "recordOrganiserChildRefundStatus#1",
     tier: "GLOBAL",
     reason:
-      "#3653 fix round: taking a failed organiser child refund back out - its refund row, the child's mirror, the settlement status and reopening its debt - is the inverse of the recorder above and commits as one unit on the same key, so a concurrent edit or cancel reading the combined headroom sees the refund either recorded or owed again, never neither. Then the Payment row, the order every refunded-total writer takes, and a re-read under both. ALP-889: reached from the payments cron's read-back and the refund-failed webhook; the refund row's status-guarded refresh is the claim, so of the two only one takes a failure back out. The site now has three further branches: it inserts a first-seen refused row (a refusal the webhook saw before the refund's own row), raises a twice-failed debt dead through `markPaymentRecoveryOperationFailed`, and reads the debt's \"Paid another way\" close record before moving the debt; each runs only after the re-read under both locks. Stripe was read before the transaction opened.",
+      "#3653 fix round: taking a failed organiser child refund back out - its refund row, the child's mirror, the settlement status and reopening its debt - is the inverse of the recorder above and commits as one unit on the same key, so a concurrent edit or cancel reading the combined headroom sees the refund either recorded or owed again, never neither. Then the Payment row, the order every refunded-total writer takes, and a re-read under both. ALP-889: reached from the payments cron's read-back and the refund-failed webhook; the refund row's status-guarded refresh is the claim, so of the two only one takes a failure back out. M6b (#4518): the journal's reversal (R13) posts in the same transaction. The site now has three further branches: it inserts a first-seen refused row (a refusal the webhook saw before the refund's own row), raises a twice-failed debt dead through `markPaymentRecoveryOperationFailed`, and reads the debt's \"Paid another way\" close record before moving the debt; each runs only after the re-read under both locks. Stripe was read before the transaction opened.",
     invariant: "INV-LOCK-001",
   },
   {

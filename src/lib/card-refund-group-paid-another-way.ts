@@ -74,6 +74,12 @@ import {
   isOrganiserChildAppealRefundKey,
   isOrganiserChildRefundKey,
 } from "@/lib/payment-recovery-keys";
+import {
+  postPaidAnotherWayClose,
+  resolveBookingMoneyPostingContext,
+  resolveCardRefundObligation,
+  type BookingJournalContext,
+} from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
 import { listRefundsForPaymentIntent } from "@/lib/stripe";
 import { formatCents } from "@/lib/utils";
@@ -242,10 +248,12 @@ export async function closeGroupCardRefundPaidAnotherWay(
   // `INV-LOCK-004`: the club's zone, for the Xero notes' date, is read before the transaction.
   const clubZone = await readClubTimeZoneOutsideRequest();
 
+  const journal = await resolveBookingMoneyPostingContext();
+
   const result = await prisma.$transaction(async (tx) => {
     const locked = await lockDeadCardRefundRow(tx, input.operationId, REFUSALS, "either-group");
     if (locked.operation.paymentIntentId !== snap.paymentIntentId) throw new DeadCardRefundActionError(CHANGED, 409);
-    const close: CloseContext = { snap, input, note, format, clubZone, closedAt: new Date() };
+    const close: CloseContext = { snap, input, note, format, clubZone, journal, closedAt: new Date() };
     const body = childKey ? await closePerJoiner(tx, locked, close) : await closeLegacy(tx, locked, close);
     // Every outcome is the officer's close of the row, so every one is audited under `payment` with its note.
     await createAuditLog(
@@ -363,6 +371,7 @@ interface CloseContext {
   note: string;
   format: ClubFormat;
   clubZone: ClubTimeZone;
+  journal: BookingJournalContext;
   closedAt: Date;
 }
 
@@ -407,6 +416,7 @@ async function closePerJoiner(tx: Prisma.TransactionClient, locked: Locked, clos
       paymentId: payment.id,
       settlement,
       refund,
+      journal: close.journal,
       claimWhere: deadRowClaimWhere(operation),
     });
     if (recorded.claimed === 0) throw new DeadCardRefundActionError(CHANGED, 409);
@@ -471,6 +481,21 @@ async function closePerJoiner(tx: Prisma.TransactionClient, locked: Locked, clos
     taskId: record.recordId,
     amountCents: input.amountCents,
     officerMemberId: input.actingMemberId,
+  });
+  // #4518 (R14): what the bank paid of the joiner's debt, funded from its part of the organiser's receipt.
+  const amountCents = input.amountCents;
+  await postPaidAnotherWayClose(tx, close.journal, {
+    bookingId: booking.id,
+    debts: [{ obligation: await resolveCardRefundObligation(tx, operation), amountCents, restCents: 0 }],
+    recordId: record.recordId,
+    amountCents,
+    restCents: 0,
+    rest: null,
+    attemptKeys: [operation.idempotencyKey],
+    transactionIds: [],
+    groupSettlementId: settlement.id,
+    closedAt: close.closedAt,
+    actorMemberId: input.actingMemberId,
   });
   if (!isOrganiserChildAppealRefundKey(operation.idempotencyKey)) {
     await recordBookingEvent(

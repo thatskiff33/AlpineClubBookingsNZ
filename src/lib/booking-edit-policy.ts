@@ -337,7 +337,7 @@ export function canModifyBookingStatusForRole(status: string, role: string): boo
 // #2266: frozen to an explicit list rather than derived from
 // MEMBER_FUTURE_EDIT_STATUSES, which now includes DRAFT. A DRAFT booking must
 // stay lifecycle-INERT however it is edited (no capacity re-check on apply for
-// admins, no hold recompute, no zero-dollar auto-pay, no credit clamp) — it
+// admins unless the edit parks it for review, `INV-MOD-013`; no hold recompute, no zero-dollar auto-pay, no credit clamp) — it
 // holds no capacity and owes no money until confirm-draft or the pay step makes
 // it real, and those doors enforce capacity/holds themselves. Deriving this set
 // would have silently flipped admin draft edits from "skip lifecycle rules" to
@@ -352,6 +352,11 @@ const ACTIVE_BOOKING_EDIT_LIFECYCLE_STATUSES = new Set<string>([
 
 export function usesActiveBookingEditLifecycle(status: string): boolean {
   return ACTIVE_BOOKING_EDIT_LIFECYCLE_STATUSES.has(status);
+}
+
+/** An officer's edit of a DRAFT or waitlist entry: no lifecycle step, and no bed check unless it parks (`INV-MOD-013`). */
+export function editSkipsBookingLifecycle(status: string, role: string): boolean {
+  return isAdmin(role) && !usesActiveBookingEditLifecycle(status);
 }
 
 /**

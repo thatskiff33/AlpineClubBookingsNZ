@@ -36,6 +36,11 @@ export const reviewApprovedCopy = {
     approvalNote: `${approved} It still needs to be paid for by internet banking. Please pay it using the club's invoice, and contact the club if you do not have one.`,
     buttonLabel: "View Booking",
   },
+  // ALP-1283: a draft reviewed while the lodge had no room for it.
+  draft: (removedAfter: string) => ({
+    approvalNote: `${approved} It is still a draft and no beds are held for it. Open it to complete the booking, which needs room in the lodge. It is removed after ${removedAfter} if it has not been completed by then.`,
+    buttonLabel: "View Booking",
+  }),
   // A club's saved wording can ask for payment, which would be refused here.
   noBeds: {
     approvalNote: "an admin has approved your booking, but the lodge does not have beds for it at the moment. Please do not pay yet. The club will contact you about what happens next.",

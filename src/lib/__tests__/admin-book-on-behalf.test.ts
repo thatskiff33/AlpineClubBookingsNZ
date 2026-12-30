@@ -866,6 +866,8 @@ describe("Create booking guest normalization", () => {
       status: "PAID",
     });
     (mockedPrisma.season.findMany as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    // Nobody else is staying: the lodge has room for a draft that takes beds (ALP-1283).
+    (mockedPrisma.booking.findMany as ReturnType<typeof vi.fn>).mockResolvedValue([]);
     (mockedPrisma.booking.create as ReturnType<typeof vi.fn>).mockResolvedValue({
       id: "b2",
       memberId: "m1",
@@ -902,6 +904,27 @@ describe("Create booking guest normalization", () => {
       "Both grandparents are taking the kids and have stayed before."
     );
     expect(createCall.data.status).toBe("AWAITING_REVIEW");
+    expect(createCall.data.draftExpiresAt).toBeNull();
+
+    // The same draft once other people's booking takes all 20 beds holds none:
+    // it stays a DRAFT with the same open review, and expires as any draft does
+    // (ALP-1283).
+    const stay = { stayStart: new Date(checkIn), stayEnd: new Date(checkOut), nights: [] };
+    (mockedPrisma.booking.findMany as ReturnType<typeof vi.fn>).mockResolvedValue([{
+      id: "others", checkIn: stay.stayStart, checkOut: stay.stayEnd, status: "PAID",
+      guests: Array.from({ length: 20 }, (_, index) => ({ id: `other-${index}`, ...stay })),
+    }]);
+    const resFull = await POST(makeRequest({
+      checkIn,
+      checkOut,
+      draft: true,
+      memberReviewJustification: "Both grandparents are taking the kids and have stayed before.",
+      guests: [{ firstName: "Junior", lastName: "Guest", ageTier: "YOUTH", isMember: false }],
+    }));
+    expect(resFull.status).toBe(201);
+    const full = (mockedPrisma.booking.create as ReturnType<typeof vi.fn>).mock.calls[1][0].data;
+    expect(full).toMatchObject({ status: "DRAFT", requiresAdminReview: true, adminReviewStatus: "PENDING" });
+    expect(full.draftExpiresAt).toBeInstanceOf(Date);
   });
 });
 

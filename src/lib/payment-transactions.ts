@@ -1805,7 +1805,8 @@ export async function reserveCardRefundAttempt(journal: BookingJournalContext, i
   }
 }
 
-async function reportCardRefundReservationRefused(input: CardRefundSliceReservation, error: MemberMoneyReservationRefused): Promise<void> {
+/** The refusal, logged and audited after its rollback; a sender with its own claim (a superseded group payment's, M6b) reports the same way. */
+export async function reportCardRefundReservationRefused(input: CardRefundSliceReservation, error: MemberMoneyReservationRefused): Promise<void> {
   logger.error({ err: error, paymentId: input.paymentId, attemptKey: input.attemptKey, obligation: input.obligation, amountCents: input.amountCents },
     "A card refund's reservation was refused: Stripe was not asked for this slice (#4516)");
   try {
@@ -1820,7 +1821,8 @@ async function reportCardRefundReservationRefused(input: CardRefundSliceReservat
       outcome: "failure",
       summary: "A card refund was not sent: the refund it would pay is already reserved or paid from that card payment. Check the booking's refunds before paying anything by hand.",
       metadata: { attemptKey: input.attemptKey, obligation: { scope: input.obligation.scope, id: input.obligation.id },
-        paymentTransactionId: input.paymentTransactionId, amountCents: input.amountCents, problems: [...error.problems] },
+        paymentTransactionId: input.paymentTransactionId, ...(input.heldByIntent ? { paymentIntentId: input.heldByIntent } : {}),
+        amountCents: input.amountCents, problems: [...error.problems] },
     });
   } catch (auditError) {
     logger.error({ err: auditError, paymentId: input.paymentId }, "Could not audit a refused card refund reservation (#4516)");

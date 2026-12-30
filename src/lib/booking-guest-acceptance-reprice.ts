@@ -501,7 +501,7 @@ export async function repriceBookingAfterGuestAcceptance(
     plan: adjusted.organiserChildRefund,
     bookingId,
     payment: booking.payment,
-    bookingModificationId: bookingModification.id,
+    bookingModificationId: bookingModification.id, journal, actorMemberId: params.actorMemberId,
   });
 
   return {
