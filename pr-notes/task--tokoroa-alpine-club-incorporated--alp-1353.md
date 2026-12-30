@@ -1,0 +1,40 @@
+<!-- #5308: this pull request's notes file, named from its head ref
+     `task/tokoroa-alpine-club-incorporated/alp-1353`. `verify` reads it only
+     for a section the description lacks. pr-notes/README.md is the format. -->
+
+## Plan Deviation
+
+- None
+
+## Concurrency And Lock Impact
+
+- [ ] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook,
+      cron, or concurrency-sensitive writer changed.
+- Writer class(es), canonical lock key(s), and acquisition order: No advisory key, row lock or order is added or changed (`INV-LOCK-001` tier, `INV-LOCK-002` order; nothing joins `INV-LOCK-003`'s register). Every door that now judges the children's rule already takes global `pg_advisory_xact_lock(1)` and then the lodge key through `acquireLodgeCapacityLock`: create, batch edit, date change, officer shift, guest add and removal, waitlist offer, accept and force-confirm, and the officer's review decision. The one new write is the other half of a split booking, its review columns only, in the same transaction. Both halves' review writers hold the global key.
+- Immutable pre-lock key source and mutable under-lock re-read: The lodge key still comes from the booking's immutable `lodgeId`. The setting, both halves' guests, nights and review columns are read after the locks, on the caller's transaction client (`INV-LOCK-004`). The officer's decision rebuilds the card under the locks and compares its key with the one the page sent.
+- Status-guarded claim and proof that a lost claim runs no side effect: The review decision keeps its `updateMany` guarded on `PENDING` and the status; a lost claim returns before the hosting decision, the waitlist approval and every email. A card that is out of date answers 409 before the claim. The other half's write is not a claim: it rewrites review columns derived under the global key. The officers' email about a paid booking goes after the commit.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Open: #6221 (ALP-1283) edits the same draft, card and queue code and has not merged; whichever lands second merges, keeping `placeNewDraft`, `assertBedsForReviewPark` on an officer's draft edit, `holdsBeds` and `NoBedsHeldNote`. Last ten merged on these files: #6216, #6214, #6211, #6215, #6202, #6193, #6188, #6173, #6159, #6160. Their combined code was read as it stands on `main`, not PR by PR. Counterpart writers: the hosting reconcile and `recordAdultMemberHostingReviewDecision`, both unchanged and called in the same order. Compatibility: the migration adds two nullable columns; the already deployed code names neither. It can approve or clear a review without touching the evidence, so the evidence is always read with the review's status.
+- Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None
+- Mutation checks, each guard taken out once, its tests seen red, then put back. On PostgreSQL in `src/lib/__tests__/children-need-an-adult.realdb.test.ts` unless named:
+  - an adult on one night covering every night: 12 red
+  - the choice "off" still judged: 2 red; a lodge's choice not read for a new booking: 1 red
+  - a stored refusal read as off: 1 red
+  - an old gap opening a review: 2 red; "off" opening one on an edit: 1 red
+  - the other half of a split booking never written: 2 red; an officer's change approving it: 2 red; officers not told of a paid one: 1 red
+  - an officer leaving as a guest approving the nights they leave: 1 red
+  - the card's key not compared: 1 red; the hosting review decided with no reason: 1 red
+  - the officer not asked on a new booking: 1 red; on a copy: 1 red
+  - the date change not writing its review: 1 red; the shift not judged on its new nights: 2 red; an added guest not judged: 1 red
+  - an officer's confirm of a waitlisted stay ignoring the rule: 1 red
+  - a changed children's choice read as no change to the setting: 1 red
+  - `adult-supervision.test.ts`: an adult who has not agreed counted: 3 red
+  - `booking-modify-review.test.ts`: nights already decided asked again: 3 red; the old release's approval read as deciding nothing: 1 red; a review it cleared still deciding: 1 red; a reason stored with no review: 1 red
+  - `booking-import-plan-decisions.test.ts`: the import not asking: 2 red
+  - `adult-member-hosting-policy-route.test.ts`: the refusal accepted: 1 red; the club inheriting: 1 red
+  - `adult-member-hosting-config-transfer.test.ts`: an older file deleting a lodge's choice: 1 red; the older header refused: 14 red
+  - `create-dependant-identity-guard.test.ts`: a create naming somebody outside the family answering with this rule: 4 red
+@@WAIT@@
+- Independent review of `8f3165ece2` (correctness, invariants, locks, `INV-SSOT`), code read only: nine findings. Seven fixed: an officer's change to one half approved the other half unseen; the old release's writes to a review were misread; a paid half was blocked from check-in with no email; an officer leaving as a guest approved the gap; a reason was stored with no review; `INV-ADDPAY-005` described removed code; the same load-and-judge step was written out at five doors. The other two are the stated limits below.
+- Stated limit: cancelling one half of a split booking does not judge the children on the other half. Cancelling is not one of this part's doors; filed as ALP-1391 and named in `INV-HOST-055`.
+- Stated limit: a linked move of both halves judges each half as it moves, so it can ask for a review the finished move does not need. It never misses one.
+- Moved with no change in behaviour, to keep the largest files within their ceilings: `hostingSiblingWhere` to `hosting-split-siblings.ts`, the edit preview's stay-range adapter to `modify-quote-stay-ranges.ts`, `recalculateNonMemberHold` to `booking-date-change-hold.ts`, the officer's hosting question to `booking-create-officer-question.ts`. The guest-add route's own copy of `ApiError` is replaced by the shared one.

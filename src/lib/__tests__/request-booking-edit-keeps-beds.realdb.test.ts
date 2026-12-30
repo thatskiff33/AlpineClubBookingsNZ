@@ -20,6 +20,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import type { BatchModifyInput } from "@/lib/booking-modify";
 import { NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE } from "@/lib/over-capacity-confirmation";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { reviewCardKey } from "./support/review-card-key";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -299,9 +300,13 @@ async function expectBedsKept(booking: Approved): Promise<void> {
     await expectBedsKept(booking);
   });
 
-  /** The requester, who has a login by now, edits a party with no adult, so it parks for review. */
+  /**
+   * The requester, who has a login by now, edits a party with no adult that an older
+   * edit marked as needing a review nobody was asked for, so it parks for one.
+   */
   async function requesterEdit(booking: Approved, extra: BatchModifyInput = {}) {
     await prisma.member.update({ where: { id: booking.memberId! }, data: { canLogin: true } });
+    await prisma.booking.update({ where: { id: booking.id }, data: { requiresAdminReview: true } });
     return edit(
       booking,
       { ...correctedName(booking), memberReviewJustification: "Their parents are next door.", ...extra },
@@ -319,7 +324,7 @@ async function expectBedsKept(booking: Approved): Promise<void> {
     await requesterEdit(booking);
     expect(await read(booking.id)).toMatchObject({ status: "AWAITING_REVIEW", nonMemberHoldUntil: null });
 
-    expect((await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false }), params(booking))).status).toBe(200);
+    expect((await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false, reviewKey: await reviewCardKey(booking.id) }), params(booking))).status).toBe(200);
     expect(await read(booking.id)).toMatchObject({ status: "PAYMENT_PENDING", nonMemberHoldUntil: null });
     expect(await holdsBeds(booking.id)).toBe(false);
   });
@@ -327,7 +332,9 @@ async function expectBedsKept(booking: Approved): Promise<void> {
   it("an edit that parks it cannot also save account credit, which PENDING never spends", async () => {
     const booking = await approvedBooking(SEPTEMBER, "YOUTH");
     await expect(requesterEdit(booking, { applyCreditCents: 1_000 })).rejects.toMatchObject({ status: 400 });
-    expect(await read(booking.id)).toMatchObject({ creditElectionCents: null });
+    expect(await read(booking.id)).toMatchObject({ creditElectionCents: null, adminReviewStatus: null });
+    // The mark this suite made is taken off again, or it would block the payment link.
+    await prisma.booking.update({ where: { id: booking.id }, data: { requiresAdminReview: false } });
     await expectBedsKept(booking);
   });
 
@@ -337,7 +344,7 @@ async function expectBedsKept(booking: Approved): Promise<void> {
     expect(await read(booking.id)).toMatchObject({ status: "AWAITING_REVIEW", nonMemberHoldUntil: booking.nonMemberHoldUntil });
     expect(await holdsBeds(booking.id)).toBe(true);
 
-    const released = await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false }), params(booking));
+    const released = await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false, reviewKey: await reviewCardKey(booking.id) }), params(booking));
     expect(released.status).toBe(200);
     await expectBedsKept(booking);
   });
@@ -372,14 +379,14 @@ async function expectBedsKept(booking: Approved): Promise<void> {
     const first = await movedToPaymentPendingBeforeTheDeploy();
     const second = await approvedBooking(SEPTEMBER);
     await expect(requesterEdit(first)).rejects.toMatchObject({ status: 400, message: NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE });
-    expect(await read(first.id)).toMatchObject({ status: "PAYMENT_PENDING", requiresAdminReview: false });
+    expect(await read(first.id)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: null });
     expect(await holdsBeds(first.id)).toBe(false);
     await expectBedsKept(second);
   });
 
   it("a release never takes back beds that were sold before the deploy", async () => {
     const { booking: first, between: second } = await parkedBeforeTheDeploy(() => approvedBooking(SEPTEMBER));
-    const released = await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false }), params(first));
+    const released = await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false, reviewKey: await reviewCardKey(first.id) }), params(first));
     expect(released.status).toBe(200);
     expect(await released.json()).toEqual({ success: true, decision: "APPROVED", bedsNotGivenBack: true });
     expect(await read(first.id)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED" });
@@ -389,7 +396,7 @@ async function expectBedsKept(booking: Approved): Promise<void> {
 
   it("a release gives back beds that nobody took before the deploy", async () => {
     const { booking } = await parkedBeforeTheDeploy(async () => undefined);
-    expect((await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false }), params(booking))).status).toBe(200);
+    expect((await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false, reviewKey: await reviewCardKey(booking.id) }), params(booking))).status).toBe(200);
     await expectBedsKept(booking);
   });
 
@@ -409,7 +416,7 @@ async function expectBedsKept(booking: Approved): Promise<void> {
     expect(trimmed.nights).toHaveLength(nights.length);
     expect(await approve(await pricedRequest(away, "ADULT", 1))).toMatchObject({ type: "approved" });
 
-    const released = await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false }), params(booking));
+    const released = await reviewRoute(post("PATCH", { status: "APPROVED", notifyMember: false, reviewKey: await reviewCardKey(booking.id) }), params(booking));
     expect(await released.json()).toEqual({ success: true, decision: "APPROVED" });
     await expectBedsKept(booking);
   });

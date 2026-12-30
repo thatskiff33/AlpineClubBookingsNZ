@@ -1271,7 +1271,9 @@ compliant indefinitely.
 
 - **Only a new gap opens a review.** Every edit door compares the children's
   uncovered nights before and after. A gap that was already there, on a booking
-  from before the rule or made while it was off, is left alone.
+  from before the rule or made while it was off, is left alone. The one exception is
+  a review marked as needed that nobody was asked for (`adminReviewStatus` null):
+  the next edit settles it, or the booking could never be paid.
 - **An approval covers the nights it was shown.** `Booking.adultSupervisionEvidence`
   holds the open child-nights and the decided ones, by guest id. An approval with
   none is older than the rule and covers the nights the children held then; the

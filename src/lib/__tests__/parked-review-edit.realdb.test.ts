@@ -29,6 +29,7 @@ import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { backendPid, raiseRaceTransactionBudget, untilBlockedBy, untilBlockedChain } from "./support/race-lock-waits";
 import { raceSession } from "./support/race-session-double";
+import { reviewCardKey } from "./support/review-card-key";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 const { sendMail } = vi.hoisted(() => ({ sendMail: vi.fn() }));
@@ -262,9 +263,13 @@ const edit = (booking: Seeded, input: BatchModifyInput) =>
 /** The member takes the only adult off: the price halves and an officer must look. */
 const removeAdult = (booking: Seeded) =>
   edit(booking, { removeGuestIds: booking.guests.filter((guest) => guest.ageTier === "ADULT").map((guest) => guest.id) });
-/** The member corrects a spelling on a party with no adult: same price, and an officer must look. */
-const correctName = (booking: Seeded) =>
-  edit(booking, { guestUpdates: [{ guestId: booking.guests[0]!.id, firstName: "Yung", lastName: "Guest0" }] });
+/** An older add left it needing a review that nobody was asked for (`INV-HOST-056`). */
+const NEVER_ASKED = { requiresAdminReview: true } as const;
+/** The member corrects a spelling on such a booking: same price, and an officer must look. */
+const correctName = async (booking: Seeded) => {
+  await prisma.booking.updateMany({ where: { id: booking.id, requiresAdminReview: false }, data: NEVER_ASKED });
+  return edit(booking, { guestUpdates: [{ guestId: booking.guests[0]!.id, firstName: "Yung", lastName: "Guest0" }] });
+};
 
 const pay = async (booking: Seeded) => { asOwner(booking); return answer(await payRoute.POST(send("POST", { bookingId: booking.id }))); };
 async function payByLink(booking: Seeded) {
@@ -291,7 +296,7 @@ const confirmPayment = async (booking: Seeded, paymentIntentId: string) => {
 };
 async function decide(booking: Seeded, decision: "APPROVED" | "REJECTED", notifyMember = false) {
   asOfficer();
-  return answer(await reviewRoute.PATCH(send("PATCH", { status: decision, adminNotes: "Looked at it.", notifyMember }), params(booking)));
+  return answer(await reviewRoute.PATCH(send("PATCH", { status: decision, adminNotes: "Looked at it.", notifyMember, reviewKey: await reviewCardKey(booking.id) }), params(booking)));
 }
 
 /** The owner cancels their own booking, from its page. */
@@ -852,7 +857,7 @@ async function pendingApprovals(): Promise<string[]> {
 
     it.each(HOLDS)("%s: a same-price edit is refused too when the lodge is full, and parks when it is not", async (_name, hold, stay) => {
       await setHold(hold);
-      const booking = await seed(stay, { status: "PAYMENT_PENDING", party: ["YOUTH", "YOUTH"] });
+      const booking = await seed(stay, { status: "PAYMENT_PENDING", party: ["YOUTH", "YOUTH"], data: NEVER_ASKED });
       const others = await taken(4, stay);
       const before = await read(booking);
       await expect(correctName(booking)).rejects.toMatchObject({ status: 400, message: NOT_ENOUGH_BEDS_FOR_EDIT_MESSAGE });
@@ -1084,7 +1089,7 @@ async function pendingApprovals(): Promise<string[]> {
     });
 
     it.each(["DECLINE", "LAPSE"] as const)("an invited adult's %s takes them off, and nothing needs attention", async (how) => {
-      const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING" });
+      const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING", data: NEVER_ASKED });
       const invited = await adultStillToAgree(booking);
       await fill();
       if (how === "DECLINE") {
@@ -1140,10 +1145,10 @@ async function pendingApprovals(): Promise<string[]> {
       expect(stripe.refunds).toEqual([]);
     });
 
-    it("moving the dates only, the other way to price an override, does not record it", async () => {
+    it("moving the dates only, the other way to price an override, records the approval too", async () => {
       const booking = await stuck(TODAY);
       await dates.adminShiftBookingDates({ bookingId: booking.id, actor: { id: OFFICER, role: Role.ADMIN }, ipAddress: "127.0.0.1", input: { checkIn: "2026-07-02", checkOut: "2026-07-05" } });
-      expect(await read(booking)).toMatchObject({ adminReviewStatus: null });
+      expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED", adminReviewedById: OFFICER });
     });
   });
 

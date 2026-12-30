@@ -96,6 +96,14 @@ describe("columns the release before this rule wrote while both ran", () => {
   });
 });
 
+it("a review that was marked but never asked for is settled by the next edit, so the booking is not left unpayable", () => {
+  const stuck = { ...NEVER, requiresAdminReview: true };
+  expect(() => decide(stuck, [SAT], [SAT])).toThrow(BookingModifyReviewJustificationRequiredError);
+  expect(decide(stuck, [SAT], [SAT], { reason: "Why" })).toMatchObject({ adminReviewStatus: "PENDING", adultSupervisionEvidence: { uncovered: [{ nights: [SAT] }] } });
+  expect(decide(stuck, [SAT], [SAT], { role: "ADMIN" })).toMatchObject({ adminReviewStatus: "APPROVED" });
+  expect(decide(stuck, [SAT], [SAT], { mode: "DISABLED" })).toMatchObject({ requiresAdminReview: false });
+});
+
 it("a reason sent when no review opens is not stored", () => {
   expect(decide(NEVER, [SAT], [SAT], { reason: "Unasked" })).toMatchObject({ memberReviewJustification: null });
   expect(decide(NEVER, [], [SAT], { reason: "Unasked", mode: "DISABLED" })).toMatchObject({ memberReviewJustification: null });

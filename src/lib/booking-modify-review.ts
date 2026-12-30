@@ -95,11 +95,22 @@ type JudgedChange = Pick<
   "mode" | "before" | "after" | "heldBefore" | "heldAfter" | "coveredByOtherHalf"
 >;
 
-/** The child-nights a change leaves with no adult that it found covered and no officer has decided. */
+/**
+ * Marked as needing a review that nobody was ever asked for, by an add from before
+ * ALP-1276. It cannot be paid and is on no officer's list, so the next edit settles it.
+ */
+const reviewNeverAsked = (booking: Pick<ReviewedBooking, "requiresAdminReview" | "adminReviewStatus">): boolean =>
+  booking.requiresAdminReview && booking.adminReviewStatus === null;
+
+/**
+ * The child-nights a change leaves with no adult that it found covered and no
+ * officer has decided. Where a review was never asked for, every gap left is one.
+ */
 function openedChildNights(booking: ReviewedBooking, change: JudgedChange): { decided: ChildNights[]; opened: ChildNights[] } {
   const decided = decidedChildNights(booking, change.heldBefore);
   if (change.mode === "DISABLED") return { decided, opened: [] };
-  return { decided, opened: childNightsExcept(childNightsExcept(change.after, change.before), decided) };
+  const alreadyThere = reviewNeverAsked(booking) ? [] : change.before;
+  return { decided, opened: childNightsExcept(childNightsExcept(change.after, alreadyThere), decided) };
 }
 
 /** Whether a review is waiting or declined, so the change adds to it and asks nobody for a new reason. */
@@ -165,6 +176,7 @@ export function resolveModifyReviewUpdate({
     return parked || oldHalfReview ? kept : { ...CLEARED };
   }
   if (recorded && status === AdminReviewStatus.REJECTED) return kept;
+  if (reviewNeverAsked(booking) && change.mode === "DISABLED") return { ...CLEARED };
 
   const { decided, opened } = openedChildNights(booking, change);
 
