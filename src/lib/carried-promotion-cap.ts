@@ -79,7 +79,10 @@ export type ScaledRedemption = {
  * add up to `cappedPromoAdjustmentCents`. Pure. `null` when the records are left
  * as they were (the booking-level figure is still capped): they did not add up
  * to the booking's stored figure, so there is no proportion to keep; or the
- * scale would delete an allocation row (see the module comment).
+ * scale would delete an allocation row (see the module comment); or one code
+ * raised the price beside one that cut it and the cap is not a share of the
+ * stored figure (a waitlist approval's floor or ceiling, `INV-CAP-044`), where
+ * a proportion would record what neither code did.
  */
 export function scaleCarriedRedemptions(
   redemptions: readonly CarriedRedemption[],
@@ -88,6 +91,10 @@ export function scaleCarriedRedemptions(
 ): ScaledRedemption[] | null {
   const storedSum = redemptions.reduce((sum, redemption) => sum + redemption.priceAdjustmentCents, 0);
   if (redemptions.length === 0 || storedSum === 0 || storedSum !== storedPromoAdjustmentCents) return null;
+  const share = cappedPromoAdjustmentCents / storedSum;
+  const oneRaised = redemptions.some((redemption) => redemption.priceAdjustmentCents > 0);
+  const oneCut = redemptions.some((redemption) => redemption.priceAdjustmentCents < 0);
+  if (oneRaised && oneCut && (share < 0 || share > 1)) return null;
   const figures = apportionCents(
     cappedPromoAdjustmentCents,
     redemptions.map((redemption) => redemption.priceAdjustmentCents),
