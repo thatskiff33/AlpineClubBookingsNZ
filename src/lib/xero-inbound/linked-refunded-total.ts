@@ -156,6 +156,24 @@ export async function decideLinkedRefundedTotalsOfSync(
   return { totals, syncedNoteOwner: options.syncedCreditNoteId ? owners.get(options.syncedCreditNoteId) : undefined };
 }
 
+/**
+ * #5466: one note's allocations to invoices that name a payment other than its anchor (`paymentId`), in invoice order,
+ * with their sum: by the invoices a recount reads a spill on, or by every invoice another payment is linked to.
+ */
+function allocationsOnOtherPayments(
+  allocations: ReadonlyArray<{ creditNoteId: string; invoiceId: string; amountCents: number | null }>,
+  note: { creditNoteId: string; paymentId: string; ownInvoiceId: string | undefined; paymentOfInvoice: ReadonlyMap<string, string> },
+): { elsewhere: Spillable["elsewhere"]; cents: number } {
+  const elsewhere = allocations
+    .flatMap(({ creditNoteId, invoiceId, amountCents }) => {
+      const named = note.paymentOfInvoice.get(invoiceId);
+      if (creditNoteId !== note.creditNoteId || invoiceId === note.ownInvoiceId || amountCents === null || named === undefined || named === note.paymentId) return [];
+      return [{ invoiceId, paymentId: named, cents: Math.round(amountCents) }];
+    })
+    .sort((a, b) => compareOrdinal(a.invoiceId, b.invoiceId));
+  return { elsewhere, cents: elsewhere.reduce((sum, allocation) => sum + allocation.cents, 0) };
+}
+
 async function decideLinked(
   store: Store,
   payments: ReadonlyArray<DecidedPayment>,
@@ -404,23 +422,13 @@ async function decideLinked(
   const followNoteIdsByPayment = new Map<string, string[]>();
   for (const [creditNoteId, { anchorPaymentId: paymentId }] of [...owners].sort(([a], [b]) => compareOrdinal(a, b))) {
     if (creditNoteId === excluded || paymentId === undefined || !linkedCents.has(paymentId)) continue;
-    const ownInvoiceId = invoiceOfPayment.get(paymentId);
-    const elsewhere = anchoredAllocations
-      .filter((allocation) => allocation.creditNoteId === creditNoteId && allocation.invoiceId !== ownInvoiceId && allocation.amountCents !== null)
-      .flatMap((allocation) => {
-        const recipientPaymentId = spillPaymentOfInvoice.get(allocation.invoiceId) ?? paymentId;
-        return recipientPaymentId === paymentId ? [] : [{ invoiceId: allocation.invoiceId, paymentId: recipientPaymentId, cents: Math.round(allocation.amountCents!) }];
-      })
-      .sort((a, b) => compareOrdinal(a.invoiceId, b.invoiceId));
-    const elsewhereCents = elsewhere.reduce((sum, allocation) => sum + allocation.cents, 0);
+    const onOthers = (paymentOfInvoice: ReadonlyMap<string, string>) =>
+      allocationsOnOtherPayments(anchoredAllocations, { creditNoteId, paymentId, ownInvoiceId: invoiceOfPayment.get(paymentId), paymentOfInvoice });
+    const { elsewhere, cents: elsewhereCents } = onOthers(spillPaymentOfInvoice);
     const counted = anchoredCounted.get(`${paymentId}|${creditNoteId}`) ?? 0;
-    const usedOn = anchoredAllocations.flatMap((allocation) => {
-      const namedPaymentId = ownerOfAnchoredInvoice.get(allocation.invoiceId);
-      if (allocation.creditNoteId !== creditNoteId || allocation.amountCents === null || namedPaymentId === undefined || namedPaymentId === paymentId) return [];
-      return [{ invoiceId: allocation.invoiceId, paymentId: namedPaymentId, cents: Math.round(allocation.amountCents) }];
-    });
-    const usedCents = Math.min(counted, usedOn.reduce((sum, allocation) => sum + allocation.cents, 0));
-    if (usedCents > 0) usedElsewhereByPayment.set(paymentId, [...(usedElsewhereByPayment.get(paymentId) ?? []), { creditNoteId, cents: usedCents, elsewhere: usedOn }]);
+    const used = onOthers(ownerOfAnchoredInvoice);
+    const usedCents = Math.min(counted, used.cents);
+    if (usedCents > 0) usedElsewhereByPayment.set(paymentId, [...(usedElsewhereByPayment.get(paymentId) ?? []), { creditNoteId, cents: usedCents, elsewhere: used.elsewhere }]);
     if (elsewhereCents <= 0) continue;
     followNoteIdsByPayment.set(paymentId, [...(followNoteIdsByPayment.get(paymentId) ?? []), creditNoteId]);
     if (counted <= 0) continue;

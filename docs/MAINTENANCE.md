@@ -4217,7 +4217,8 @@ pnpm run xero:shared-note-owner-report --json # the same, machine-readable
 4. **Booking A paid partly with account credit.** The rule sets what A gave back
    against what A paid by card or bank alone, so B can show the $50 as refunded
    after A is cancelled although A kept to its own price. B's member is then paid
-   $50 too little; check both bookings before cancelling B.
+   $50 too little; check both bookings before cancelling B. The report lists such
+   an A under CHECK only where it was paid by card, not by bank transfer.
 5. **Decide with the owner.** The report corrects nothing, and there is no
    repair: each stored total moves at its payment's next recount. Any refund
    or recovery for a booking already cancelled is the owner's decision.
