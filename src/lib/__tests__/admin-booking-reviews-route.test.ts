@@ -84,6 +84,23 @@ describe("GET /api/admin/booking-reviews paging and order", () => {
     expect(body).not.toHaveProperty("pagination");
   });
 
+  it.each([
+    ["a draft", { status: "DRAFT" }, false],
+    ["a parked booking", { status: "AWAITING_REVIEW" }, true],
+    ["an unpaid booking", { status: "PAYMENT_PENDING", adminCapacityHoldAt: null }, false],
+    ["an unpaid booking an officer holds", { status: "PAYMENT_PENDING", adminCapacityHoldAt: new Date() }, true],
+    ["a provisional booking", { status: "PENDING", originBookingRequest: null }, false],
+    ["an unpaid approved request", { status: "PENDING", originBookingRequest: { id: "request-1" } }, true],
+  ])("says whether %s holds its beds, and answers no request (ALP-1283)", async (_name, row, holdsBeds) => {
+    mocks.bookingFindMany.mockResolvedValue([{ id: "b1", ...row }]);
+    mocks.bookingCount.mockResolvedValue(1);
+
+    const { data } = await (await GET(request("/api/admin/booking-reviews?status=PENDING"))).json();
+
+    expect(data[0]).toMatchObject({ id: "b1", holdsBeds });
+    expect(data[0]).not.toHaveProperty("originBookingRequest");
+  });
+
   it("reads a decided filter newest first", async () => {
     await GET(request("/api/admin/booking-reviews?status=APPROVED&page=3&pageSize=10"));
 

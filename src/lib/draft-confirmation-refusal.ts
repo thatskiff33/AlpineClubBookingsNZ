@@ -17,8 +17,9 @@ export function draftConfirmationRefusal(
 
   // Defence in depth (#2266): a booking with an unresolved admin review must
   // never confirm. The writers park review-flagged drafts to AWAITING_REVIEW
-  // (booking-create and the modify path alike), with one exception: a guest
-  // leaving a full lodge's draft opens its review in place (ALP-1276). The
+  // (booking-create and the modify path alike) only when the lodge has room: a
+  // new draft (ALP-1283), and one a guest leaves (ALP-1276), otherwise keep
+  // DRAFT with the review open. The
   // invariant is a child-safety gate, so this door checks it rather than
   // trusting every writer. Fail closed on any non-APPROVED review state.
   if (openReviewBlocksNewPayment(booking)) {
