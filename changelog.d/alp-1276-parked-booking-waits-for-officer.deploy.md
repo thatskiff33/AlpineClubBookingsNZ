@@ -37,6 +37,9 @@ nights. If the lodge is full, each save first asks you to tick that you are
 overbooking it; a whole-lodge hold on those nights refuses it. **Shift dates
 only** does not approve it.
 
+Do not do this if guests stay different nights: it puts everyone on every night
+and raises the price. Cancel that booking and make it again.
+
 ## How to check it worked
 
 No unpaid booking under **Requires review** still says **Admin review
