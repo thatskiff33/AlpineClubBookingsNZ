@@ -34,9 +34,7 @@ import { getClientIp } from "@/lib/rate-limit-http";
 import { BookingStatus } from "@prisma/client";
 import { markBookingPaymentSucceeded } from "@/lib/payment-reconciliation";
 import { queueInvoiceAndDeliverPaidConfirmation } from "@/lib/paid-booking-confirmation-after-commit";
-import {
-  acquireLodgeCapacityLock,
-} from "@/lib/capacity";
+import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import { checkBedsForPayment } from "@/lib/payment-bed-check";
 import { reusableSavedPaymentMethodOnRow } from "@/lib/saved-payment-method";
 import { savedCardChargeCents } from "@/lib/booking-payment-state";

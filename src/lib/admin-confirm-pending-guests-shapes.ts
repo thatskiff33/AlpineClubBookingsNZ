@@ -6,13 +6,13 @@
 //
 // #5681: after "Confirm without emailing", every answer that can say whether
 // the member is, or will be, emailed carries `notifyChoiceHeld`, built here.
-import { BookingStatus } from "@prisma/client";
+import { BookingStatus, type Prisma } from "@prisma/client";
 import type Stripe from "stripe";
 import { z } from "zod";
 
 import { savedCardChargeCents } from "@/lib/booking-payment-state";
 import { isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
-import type { NightAvailability } from "@/lib/capacity";
+import { checkCapacityForGuestRanges, type CapacityProposedGuest, type NightAvailability } from "@/lib/capacity";
 import logger from "@/lib/logger";
 import { overCapacityNights, wholeLodgeBlockedNights } from "@/lib/over-capacity-confirmation";
 import { describeUnreleasedClaim, type SavedCardReleaseOutcome } from "@/lib/saved-card-charge-claim";
@@ -38,7 +38,7 @@ const getOverbookedNightDates = (nightDetails: NightAvailability[]): string[] =>
  * `allowOverbook`: held nights are pinned to 0, so they never appear in
  * `overbookDates` and this is the only guard that catches them.
  */
-export function capacityRefusal(
+function capacityRefusal(
   { available, nightDetails }: { available: boolean; nightDetails: NightAvailability[] },
   allowOverbook: boolean,
 ) {
@@ -61,12 +61,29 @@ export function capacityRefusal(
   return null;
 }
 
-/** A request booking already holding its beds is not let in here again: nothing to refuse or stamp. */
-export function capacityAtConfirm(
-  capacity: Parameters<typeof capacityRefusal>[0],
-  booking: { status: BookingStatus; originBookingRequest: { id: string } | null },
+/**
+ * What the lodge's beds say to both locked branches: whether the stay fits (one
+ * that does not is stamped as let in over capacity), and the refusal, if any.
+ * ALP-1288: an approved request already holds its beds, so confirming it lets
+ * nobody in. There is nothing to ask the officer, refuse or stamp. The caller
+ * holds the lodge's capacity lock and passes the booking as re-read under it.
+ */
+export async function capacityAtConfirm(
+  tx: Prisma.TransactionClient,
+  booking: {
+    id: string;
+    lodgeId: string;
+    status: BookingStatus;
+    checkIn: Date;
+    checkOut: Date;
+    guests: CapacityProposedGuest[];
+    originBookingRequest: { id: string } | null;
+  },
   allowOverbook: boolean,
 ) {
+  const capacity = await checkCapacityForGuestRanges(
+    booking.lodgeId, booking.checkIn, booking.checkOut, booking.guests, booking.id, tx,
+  );
   const fits =
     capacity.available ||
     isUnpaidApprovedRequestBooking({ status: booking.status, isRequestConverted: Boolean(booking.originBookingRequest) });

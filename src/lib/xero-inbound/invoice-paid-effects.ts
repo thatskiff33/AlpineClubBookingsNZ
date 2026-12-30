@@ -25,9 +25,7 @@ import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-al
 import { releaseBookingPromoRedemptions } from "@/lib/promo";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { enqueueOwnHostingCoverageReevaluation } from "@/lib/adult-member-hosting-review";
-import {
-  acquireLodgeCapacityLock,
-} from "@/lib/capacity";
+import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import { recordBookingEvent } from "@/lib/booking-events";
 import { checkBedsForPayment } from "@/lib/payment-bed-check";
 import { isPaidLikeBookingStatus } from "@/lib/booking-status";

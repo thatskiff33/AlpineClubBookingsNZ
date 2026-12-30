@@ -244,19 +244,8 @@ export async function POST(
     });
 
     if ("error" in result) {
-      return NextResponse.json(
-        {
-          error: result.error,
-          ...("code" in result ? { code: result.code } : {}),
-          ...("overbookDates" in result
-            ? { overbookDates: result.overbookDates }
-            : {}),
-          ...("blockedNights" in result
-            ? { blockedNights: result.blockedNights }
-            : {}),
-        },
-        { status: result.status },
-      );
+      const { status, ...refusal } = result;
+      return NextResponse.json(refusal, { status });
     }
 
     const answer: AdminCapacityHoldAnswer = {

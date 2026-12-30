@@ -42,10 +42,7 @@ import {
   reconcileBedAllocationsForBooking,
   reconcileBedAllocationsForBookingWithLodgeLockHeld,
 } from "@/lib/bed-allocation-lifecycle";
-import {
-  acquireLodgeCapacityLock,
-  checkCapacityForGuestRanges,
-} from "@/lib/capacity";
+import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import {
   enqueueXeroBookingInvoiceOperation,
   kickQueuedXeroOutboxOperationsIfConnected,
@@ -264,17 +261,8 @@ export async function POST(
           };
         }
 
-        const capacity = await checkCapacityForGuestRanges(
-          locked.lodgeId,
-          locked.checkIn,
-          locked.checkOut,
-          locked.guests,
-          bookingId,
-          tx
-        );
-
         // Refused before any status advance.
-        const { fits, refusal: noRoom } = capacityAtConfirm(capacity, locked, allowOverbook);
+        const { fits, refusal: noRoom } = await capacityAtConfirm(tx, locked, allowOverbook);
         if (noRoom) return noRoom;
 
         const claimed = await tx.booking.updateMany({
@@ -432,16 +420,8 @@ export async function POST(
           status: 409,
         };
       }
-      const capacity = await checkCapacityForGuestRanges(
-        locked.lodgeId,
-        locked.checkIn,
-        locked.checkOut,
-        locked.guests,
-        bookingId,
-        tx
-      );
       // Refused before the CONFIRMED claim and any Stripe charge.
-      const { fits, refusal: noRoom } = capacityAtConfirm(capacity, locked, allowOverbook);
+      const { fits, refusal: noRoom } = await capacityAtConfirm(tx, locked, allowOverbook);
       if (noRoom) return noRoom;
 
       const claimed = await tx.booking.updateMany({

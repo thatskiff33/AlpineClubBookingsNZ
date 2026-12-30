@@ -23,9 +23,7 @@ import {
   canCreateImmediatePaymentIntent,
   isSwitchableToInternetBanking,
 } from "@/lib/booking-payment-flow";
-import {
-  acquireLodgeCapacityLock,
-} from "@/lib/capacity";
+import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import { checkBedsForPayment } from "@/lib/payment-bed-check";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import {
