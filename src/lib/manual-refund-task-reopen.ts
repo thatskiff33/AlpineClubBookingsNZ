@@ -19,7 +19,7 @@ import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
 import { resolveBookingDoorClock, type BookingJournalContext } from "@/lib/member-money/doors";
 import { readDisputesByBookingId } from "@/lib/stripe-dispute-hold";
 import { stripeDisputeLateWinReopenKey } from "@/lib/stripe-dispute-keys";
-import { MANUAL_REFUND_TASK_DISMISS_ACTION, receiptPutBackMetadata, recordManualRefundTaskClosureAudit } from "@/lib/manual-refund-task-audit";
+import { readBookingStatusAtDismissal, receiptPutBackMetadata, recordManualRefundTaskClosureAudit } from "@/lib/manual-refund-task-audit";
 import { loweredMetadata, recordManualRefundTaskReopenAudit } from "@/lib/manual-refund-task-reopen-audit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
@@ -679,9 +679,8 @@ const CANCELLATION_EVENT_WHERE = [
  *   without the task (`counted`). Any other REFUNDED event (another hand-back marked paid, a card refund row's close,
  *   a duplicate capture's refund) is not one, so it falls through to the next record;
  * - the dismissal's own audit row, written in its transaction, says the booking read CANCELLED under its locks
- *   (`bookingStatusAtClosure`). Another recorded status means the cancel came later (`counted`); none (a dismissal
- *   recorded before #5197, or no audit row) cannot be told either way (`status-unrecorded`), so it is never reopened and
- *   never reported as counted by the cancellation.
+ *   (`readBookingStatusAtDismissal`). Another status means the cancel came later (`counted`); none (dismissed before
+ *   #5197, or no audit row) cannot be told (`status-unrecorded`): never reopened, never reported as counted by the cancel.
  */
 async function dismissalAgainstCancellation(
   tx: Prisma.TransactionClient,
@@ -693,12 +692,7 @@ async function dismissalAgainstCancellation(
     select: { id: true },
   });
   if (laterCancellation !== null) return "counted";
-  const dismissal = await tx.auditLog.findFirst({
-    where: { entityType: "ManualRefundTask", entityId: task.id, action: MANUAL_REFUND_TASK_DISMISS_ACTION },
-    orderBy: { createdAt: "desc" },
-    select: { metadata: true },
-  });
-  const status = (dismissal?.metadata as { bookingStatusAtClosure?: unknown } | null | undefined)?.bookingStatusAtClosure;
+  const status = await readBookingStatusAtDismissal(tx, task.id);
   if (status === undefined || status === null) return "status-unrecorded";
   return status === BookingStatus.CANCELLED ? "after-cancel" : "counted";
 }

@@ -16,24 +16,6 @@ reason: one import and the call to `recountAfterCardReturn`, whose body lives in
   `shared-note-recount.ts`; the call has to sit straight after this writer's own
   commit, so moving it out would hide the one thing it must follow.
 
-file: src/lib/manual-refund-task-reopen.ts
-lines: 706
-reason: one import and the call to `recountAfterCardReturn`, whose body lives in
-  `shared-note-recount.ts`; the call has to sit straight after this writer's own
-  commit, so moving it out would hide the one thing it must follow.
-
-file: src/lib/manual-refund-task-resolution.ts
-lines: 702
-reason: one import and the call to `recountAfterCardReturn`, whose body lives in
-  `shared-note-recount.ts`; the call has to sit straight after this writer's own
-  commit, so moving it out would hide the one thing it must follow.
-
-file: src/lib/organiser-child-refund-executor.ts
-lines: 703
-reason: one import and the call to `recountAfterCardReturn`, whose body lives in
-  `shared-note-recount.ts`; the call has to sit straight after this writer's own
-  commit, so moving it out would hide the one thing it must follow.
-
 file: src/lib/payment-transactions.ts
 lines: 1962
 reason: one import and the call to `recountAfterCardReturn`, whose body lives in
@@ -53,7 +35,7 @@ reason: one import and the call to `recountAfterCardReturn`, whose body lives in
   commit, so moving it out would hide the one thing it must follow.
 
 function: src/lib/manual-refund-task-resolution.ts#resolveManualRefundTask
-lines: 573
+lines: 571
 reason: one import and the call to `recountAfterCardReturn`, whose body lives in
   `shared-note-recount.ts`; the call has to sit straight after this writer's own
   commit, so moving it out would hide the one thing it must follow.

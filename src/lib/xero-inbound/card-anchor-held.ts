@@ -38,6 +38,7 @@ import { cancelTieredAppliedCreditCents } from "@/lib/booking-payment-state";
 import { parseCancelledEventSnapshot } from "@/lib/cancelled-event-snapshot";
 import { readCardPlanHeldBackAsAdvice, readRefundedAfterCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { paidByOrganiserCard } from "@/lib/group-organiser-paid";
+import { CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
 import { organiserChildCancelBasis, organiserChildRefundedCents } from "@/lib/organiser-child-refund";
@@ -97,9 +98,8 @@ async function liveHeldCents(store: Prisma.TransactionClient, anchor: CardAnchor
     refundMethod: "card",
     capAppliedCredit: await bookingReducedThroughCreditGiveBack(anchor.bookingId, store),
   });
-  // Never more than is still there: more returned and owed than was paid holds nothing. Credit the payment does not count
-  // is owed back by hand (`INV-PAY-024`), so it is not held for a note.
-  return Math.min(money.paidAmountCents + credit.tieredCreditCents, money.ledgerKeptCents - money.policyKeptCents - money.appliedCreditBeyondMirrorCents);
+  // Not `appliedCreditBeyondMirrorCents`: credit the payment does not count is owed back by hand (`INV-PAY-024`).
+  return money.paidAboveRefundableCents + money.appliedCreditAboveRefundableCents;
 }
 
 async function cancelledHeldCents(store: Prisma.TransactionClient, anchor: CardAnchor, owed: GoneOrOwed, credit: AppliedCredit): Promise<number> {
@@ -111,8 +111,9 @@ async function cancelledHeldCents(store: Prisma.TransactionClient, anchor: CardA
   const snapshot = parseCancelledEventSnapshot(event?.snapshot);
   const beyondMirrorCents = snapshot?.appliedCreditCents == null ? 0 : credit.appliedCreditCents - credit.tieredCreditCents;
   const creditStillKeptCents = (snapshot?.appliedCreditCents ?? 0) - (snapshot?.creditRestoredCents ?? 0) - beyondMirrorCents;
-  // Its own cancellation's refund, while owed, comes off here as it would once made.
-  const stillThereCents = anchor.amountCents - owed.returnedCents - owed.notOwnedCents + creditStillKeptCents;
+  // Its own cancellation's refund, while owed, comes off here as it would once made: by card in `notOwnedCents`, by hand here.
+  const ownHandBacks = await store.manualRefundTask.aggregate({ where: { paymentId: anchor.id, status: "OPEN", ...CANCELLATION_HAND_BACK_WHERE }, _sum: { amountCents: true } });
+  const stillThereCents = anchor.amountCents - owed.returnedCents - owed.notOwnedCents - (ownHandBacks._sum.amountCents ?? 0) + creditStillKeptCents;
   if (!snapshot) return stillThereCents;
   if (snapshot.keptCents !== null && snapshot.policyKeptCents !== null) {
     return Math.min(stillThereCents, snapshot.keptCents - snapshot.policyKeptCents - beyondMirrorCents);

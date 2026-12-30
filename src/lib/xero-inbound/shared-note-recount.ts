@@ -146,7 +146,8 @@ export async function recountEditNotesOfBookingAfterCommit(bookingId: string, wr
  * a replay too, so a run lost to a crash is made good by the retry; the same
  * stored rows give the same figure. Never throws.
  */
-export async function recountAfterCardReturn(paymentId: string, writer: string): Promise<void> {
+export async function recountAfterCardReturn(paymentId: string | null, writer: string): Promise<void> {
+  if (paymentId === null) return;
   let bookingId: string | null;
   try {
     const payment = await prisma.payment.findUnique({ where: { id: paymentId }, select: { bookingId: true, source: true } });

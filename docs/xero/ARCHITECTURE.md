@@ -3152,16 +3152,12 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
   nothing: B cancelled first gives back $400, the $50 is paid, and A gives back
   $350, $800 out of $750. Once the task is completed B counts the $50 at once.
   Complete or dismiss it before cancelling B.
-- **A hand-back promised on A, then dismissed after A was cancelled.** The $50 was
-  promised by hand while A was cancelled, so A's record holds nothing for its note
-  and B counts the $50. Dismissing it later does not change that record: B gives
-  back $350 and A $350, $700 of $750, and B's member is $50 short. Dismissed while
-  A is live, B is right again at once.
 - **An edit whose own policy kept part of the cut.** Held money is not matched to
   its reason, so that kept share reads as held for the note. A $400, the note's
   $50 already back, then cut by another $100 at 50%: $100 back, price $250, $50
   kept. B gives back $400 and A $250: $750 out, no more than came in, but the $50
-  the policy kept has gone to B's member. The same holds for a refund made after
+  the policy kept has gone to B's member. So does a later cut's refund by hand that
+  was dismissed. The same holds for a refund made after
   A was cancelled at a tier that kept part of its price: it is taken as part of
   what the policy kept.
 - **Removing the note from B's invoice is no remedy alone.** B's payment stays at

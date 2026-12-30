@@ -33,7 +33,7 @@ import {
   planOrganiserCancelChildRefunds,
 } from "@/lib/organiser-child-refund";
 import { organiserChildRefundMarkedPlan, organiserChildRefundWasRearmed } from "@/lib/organiser-child-refund-rearm";
-import { isOrganiserChildRefundRow } from "@/lib/organiser-child-refund-row";
+import { isOrganiserChildRefundRow, settlementStatusForRefunds } from "@/lib/organiser-child-refund-row";
 import {
   alertExhaustedPaymentRecoveryOperation,
   markPaymentRecoveryOperationFailed,
@@ -95,12 +95,6 @@ const KEY_EXPIRY_MARGIN_MS = 60 * 60 * 1000;
 export function reopenedRetryAt(refund: Pick<Stripe.Refund, "created">, now: Date): Date {
   const keyExpiresAt = refund.created * 1000 + STRIPE_IDEMPOTENCY_KEY_LIFETIME_MS + KEY_EXPIRY_MARGIN_MS;
   return new Date(Math.max(now.getTime(), keyExpiresAt));
-}
-
-/** The settlement status the counted refunds on its combined intent imply. */
-function settlementStatusForRefunds(refundedCents: number, capturedCents: number): PaymentStatus {
-  if (refundedCents <= 0) return PaymentStatus.SUCCEEDED;
-  return refundedCents >= capturedCents ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED;
 }
 
 /**

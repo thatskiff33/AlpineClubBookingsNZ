@@ -504,7 +504,7 @@ let prisma: PrismaClient;
     await linkNote("BookingModification", B.edit, back, "MODIFICATION_CREDIT_NOTE", 1_000);
     await xeroNote(back, 1_000, [[A.invoice, 1_000]]);
     vi.mocked(notifyXeroSyncError).mockClear();
-    await refundNoteByHand();
+    await refundNoteByHand([["more", 10_000]]);
     // MUTATION: drop `followSpills: false` from `recountAfterCardReturn` and A is decided, and alerted.
     expect(vi.mocked(notifyXeroSyncError).mock.calls.filter(([alert]) => alert.errorMessage.includes(A.payment))).toEqual([]);
   });
@@ -530,7 +530,7 @@ let prisma: PrismaClient;
   const recountB = async () => (await import("@/lib/xero-inbound/shared-note-recount")).recountAfterCardReturn(A.payment, "test");
 
   // MUTATION, both: drop the recount after the closure's commit (`manual-refund-task-resolution.ts`) and B does not move.
-  it("a second cut's $50 promised by hand is not held; dismissed, it is A's again and B gives back $400", async () => {
+  it("a second cut's $50 promised by hand is not held; dismissed, it is A's again and B gives back $400, $750 in all", async () => {
     await sharedNote({ a: "card", b: "bank" });
     await refundNoteByHand();
     const second = `${A.edit}-second`;
@@ -540,6 +540,8 @@ let prisma: PrismaClient;
     expect(await refunded(B)).toBe(NOTE_CENTS);
     await closeTask(task.id, "dismissed");
     expect(await refunded(B)).toBe(0);
+    // THE LIMIT: the second cut's own $50 reads as held for the note. $50 + $400 + $300 is still the $750 that came in.
+    expect([await cancel(B), await cancel(A)]).toEqual([PAID_CENTS, 30_000]);
   });
 
   it("the note's own $50 promised by hand and then paid: B counts it at once", async () => {

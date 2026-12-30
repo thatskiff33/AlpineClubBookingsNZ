@@ -9,7 +9,7 @@ type Row = Record<string, unknown>;
 
 /** The store's tables, and a where-clause matcher for the shapes these modules use (scalars, in, not, AND/OR/NOT, a JSON path). */
 const db = vi.hoisted(() => {
-  const state = { links: [] as Array<Record<string, unknown>>, payments: [] as Array<Record<string, unknown>>, edits: [] as Array<Record<string, unknown>>, refunds: [] as Array<{ paymentId: string; amountCents: number }>, appliedCents: 0, cancelled: null as Record<string, unknown> | null, capped: false, notOwnedCents: 0, noCash: [] as string[] };
+  const state = { links: [] as Array<Record<string, unknown>>, payments: [] as Array<Record<string, unknown>>, edits: [] as Array<Record<string, unknown>>, refunds: [] as Array<{ paymentId: string; amountCents: number }>, appliedCents: 0, cancelled: null as Record<string, unknown> | null, capped: false, notOwnedCents: 0, ownHandBackCents: 0, noCash: [] as string[] };
   const matches = (row: Record<string, unknown>, where: Record<string, unknown> | undefined): boolean => {
     for (const [key, cond] of Object.entries(where ?? {})) {
       if (key === "AND") { if (!(cond as Array<Record<string, unknown>>).every((part) => matches(row, part))) return false; continue; }
@@ -38,6 +38,7 @@ const db = vi.hoisted(() => {
   });
   const prisma = { xeroObjectLink: table(() => state.links), payment: table(() => state.payments), bookingModification: { ...table(() => state.edits), findFirst: async () => (state.capped ? { id: "edit" } : null) },
     memberCredit: { aggregate: async () => ({ _sum: { amountCents: -state.appliedCents } }) },
+    manualRefundTask: { aggregate: async () => ({ _sum: { amountCents: state.ownHandBackCents } }) },
     bookingEvent: { findFirst: async () => (state.cancelled ? { snapshot: state.cancelled } : null) },
     paymentRefund: {
       aggregate: async ({ where }: { where: { paymentId: string } }) => ({ _sum: { amountCents: state.refunds.filter((row) => row.paymentId === where.paymentId).reduce((sum, row) => sum + row.amountCents, 0) } }),
@@ -112,7 +113,7 @@ const centsOf = async () => {
 };
 
 beforeEach(() => {
-  db.links = []; db.payments = []; db.edits = []; db.refunds = []; db.appliedCents = 0; db.cancelled = null; db.capped = false; db.notOwnedCents = 0; db.noCash = []; nextLink = 0;
+  db.links = []; db.payments = []; db.edits = []; db.refunds = []; db.appliedCents = 0; db.cancelled = null; db.capped = false; db.notOwnedCents = 0; db.ownHandBackCents = 0; db.noCash = []; nextLink = 0;
 });
 
 describe("the shared-note decision (#5466)", () => {
@@ -382,12 +383,23 @@ describe("a card booking's note on another booking's invoice (owner decision, 30
   });
 
   it("MUTATION: more returned and owed than A paid holds nothing, never something", async () => {
-    // MUTATION: drop the cap at what is still there from `liveHeldCents` and the $50 owed past it reads as held: B 0.
+    // MUTATION: take `ledgerKeptCents - policyKeptCents` instead in `liveHeldCents` and the $50 owed past it reads as held: B 0.
     db.payments.push(pay("a", "STRIPE"), pay("b"));
     db.notOwnedCents = 5_000;
     editNote("a");
     allocate("a", "inv-b", 5_000);
     returned("pay-a", PAID);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 5_000 });
+  });
+
+  it("the same with credit: all A's card money returned and more owed, and its credit to be restored, holds nothing", async () => {
+    db.payments.push({ ...pay("a", "STRIPE"), amountCents: 30_000, creditAppliedCents: 10_000 }, pay("b"));
+    db.appliedCents = 10_000;
+    db.capped = true;
+    db.notOwnedCents = 5_000;
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    returned("pay-a", 30_000);
     expect(await centsOf()).toEqual({ a: 5_000, b: 5_000 });
   });
 
@@ -420,6 +432,13 @@ describe("a card booking's note on another booking's invoice (owner decision, 30
       return (await centsOf()).b;
     };
     const ledger = (keptCents: number) => ({ keptCents, policyKeptCents: 17_500, appliedCreditCents: 0, creditRestoredCents: 0 });
+
+    it("MUTATION: its own refund still to be paid by hand is not held either", async () => {
+      // $175 due: $75 by card, $100 by hand and open; a $50 request approved since is owed too.
+      db.ownHandBackCents = 10_000;
+      db.notOwnedCents = 22_500;
+      expect(await cancelled({ paidAmountCents: PAID, ledger: ledger(22_500) }, 7_500)).toBe(5_000);
+    });
 
     it.each([
       { label: "the $50 kept beyond the policy is held", snapshot: { paidAmountCents: PAID, ledger: ledger(22_500) }, returnedCents: 17_500, b: 0 },
