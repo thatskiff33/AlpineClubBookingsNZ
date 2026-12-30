@@ -174,6 +174,8 @@ files=(
   src/lib/__tests__/late-cash-paid-before-cancel.realdb.test.ts
   # ALP-1136: a transfer that never arrived leaves the books, and the real one after it is owed once; raced against its close and its reopen.
   src/lib/__tests__/late-cash-never-arrived.realdb.test.ts
+  # ALP-1245: a late transfer beside a refund only its Xero note records: each owes its own money once, or the officers are told, raced both ways.
+  src/lib/__tests__/later-cash-note-only-refund.realdb.test.ts
   # ALP-1253: a family join against a removal, and a billing confirm against the Xero-link flush, each forced in both orders. ALP-1263: a season row a Xero check adds under that confirm. ALP-1303: a relative invoiced, or the family marked, under it.
   src/lib/__tests__/family-membership-removal-races.realdb.test.ts
   src/lib/__tests__/subscription-flush-confirm-races.realdb.test.ts

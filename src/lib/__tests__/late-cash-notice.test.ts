@@ -55,7 +55,7 @@ describe("the late-cash notice (ALP-1131)", () => {
     expect(mocks.send).toHaveBeenCalledExactlyOnceWith(
       {
         memberName: "Pat Tester", checkIn: CHECK_IN, checkOut: CHECK_OUT, bookingId: "booking-1",
-        invoiceCashCents: 40_000, receiptCents: 30_000, toldOfCents: 35_000, justRecordedCents: 2_000, newMoneyCents: 5_000, otherInvoice: true, sharedInvoice: true, closedTask: null, noteRefund: null,
+        invoiceCashCents: 40_000, receiptCents: 30_000, toldOfCents: 35_000, justRecordedCents: 2_000, newMoneyCents: 5_000, otherInvoice: true, sharedInvoice: true, closedTask: null,
         xeroInvoiceNumber: "INV-1", xeroInvoiceUrl: expect.stringContaining("invoice-1"),
       },
       CLUB_FORMAT_TEST,

@@ -2495,6 +2495,8 @@ cash = the invoice's cash, less each task closed as never arrived whose recorded
 already dealt with = what was credited or handed back as late, or, when an earlier payment was
   settled by the cancel itself and its receipts prove it, those receipts (ALP-1131, `INV-PAY-184`)
   + what a refund request took from a task put back for less (`requestTook`, ALP-1218)
+  + each refund only its Xero credit note records (ALP-1245, `INV-PAY-191`), or, where the receipts answer, only its
+    cents above them; the first late transfer itself is sized less the same cents
   PAID event, invoice cash read in full, more than was dealt with
   -> hand-back task OPEN for the excess, key later-cash-hand-back:<payment>:<invoice cash>
      + a further captured PRIMARY row for what the rows lack (reason xero_invoice_later_cash)
@@ -2513,6 +2515,9 @@ already dealt with = what was credited or handed back as late, or, when an earli
   cash that rests on a task closed as raised in error, and one of that task's payments is gone or none was recorded
   -> no task for that part; the same marker under its second reason, once until the invoice lists a payment
      no notice listed (or, unlisted, a higher total)
+  such a refund took some of the new cash, or one cannot be proved
+  -> the task for what is left (not proved: at most the new cash), or none; the same marker under its third reason,
+     once per payment, reason and cents
 ```
 
 **A late transfer's task closed as "The money never arrived"** (ALP-1136,

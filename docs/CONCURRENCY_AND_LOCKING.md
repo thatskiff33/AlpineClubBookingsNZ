@@ -11138,6 +11138,17 @@ against the matrix. No advisory key is added, and no order changes
   after the commit by the marker's own claim, one conditional write and no lock
   (`owed-marker-alerts.ts`, shared with the floor alert), from the settle, a
   replay or the inbound cron.
+- **The same settle, beside a refund only its Xero note records** (ALP-1245,
+  `INV-PAY-191`). No key, order or row lock is added. Under the locks above
+  `readNoteOnlyRefunds` reads the payment's refund-note links and create rows, its
+  completed tasks, its card refunds and its edits' notes, all plainly. An undo of
+  a retirement, a hand-back's close and a cancel hold `lock(1)`, and a void of the
+  payment's refund note takes the `Payment` row, so each is seen whole or not at
+  all. A link another writer adds without either (a note's completion) can commit
+  just after the read: that delivery sizes without it, as one that finished just
+  before would, and the next delivery reads it. The settle may write the notice
+  marker as well as a task, in the same transaction; two deliveries queue on
+  `lock(1)` and the second finds the first's.
 - **The same settle, beside a task an officer closed** (ALP-1136,
   `INV-PAY-188`). No key, order or row lock is added. The payment's tasks, read
   under the locks above, now give their Xero payment ids and what a close as
