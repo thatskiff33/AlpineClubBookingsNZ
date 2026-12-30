@@ -19,7 +19,8 @@ import { memberCancelRefusal } from "@/lib/booking-cancel-eligibility";
  * include an adult" promised what the tree cannot do; and a PAID booking FLAGGED
  * for review (which can be amended, and clears in place) has already been paid,
  * so "payment cannot be taken" was wrong there. Each sentence now shows only
- * where it is true.
+ * where it is true. ALP-1276: an unpaid booking outside `AWAITING_REVIEW` with
+ * its review open (an old one, or one a guest left) waits too, and says so.
  */
 export function BookingReviewNotices({
   booking,
@@ -68,10 +69,13 @@ export function BookingReviewNotices({
             {booking.adminReviewReason ?? "This booking needs manual review by an admin."}
           </p>
           {booking.adminReviewStatus === "PENDING" &&
-            (booking.status === "AWAITING_REVIEW" || access.canModify) && (
+            (booking.paymentWaitsForReview || access.canModify) && (
               <p>
-                {booking.status === "AWAITING_REVIEW" &&
-                  "Payment cannot be taken until an admin approves, and the booking cannot be changed while it is under review."}
+                {booking.paymentWaitsForReview &&
+                  (booking.status === "AWAITING_REVIEW"
+                    ? "Payment cannot be taken until an admin approves, and the booking cannot be changed while it is under review."
+                    : "Payment cannot be taken until an admin approves.")}
+                {booking.paymentWaitsForReview && access.canModify && " "}
                 {access.canModify &&
                   "You can amend the booking to include an adult guest if you would like to clear this flag."}
               </p>

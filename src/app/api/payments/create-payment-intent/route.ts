@@ -56,7 +56,6 @@ import {
   PAYMENT_RECEIVED_STATUS_UNCONFIRMED_BODY,
   SUPERSEDED_CARD_PAYMENT_REFUNDING_BODY,
   SUPERSEDED_PAYMENT_PROCESSING_BODY,
-  SWITCHED_TO_INTERNET_BANKING_BODY,
 } from "@/lib/payment-recovery-contract";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
@@ -64,6 +63,8 @@ import { BELOW_STRIPE_MINIMUM_MEMBER_BODY, BelowStripeMinimumError, chargeCurren
 import { intentCurrencyDiffers } from "@/lib/additional-intent-currency";
 import { handPaidConfirmationToMember, intentAwaitsMember } from "@/lib/paid-booking-confirmation-owed";
 import { staleIntentAction } from "@/lib/stale-intent-action";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
+import { OPEN_REVIEW_BLOCKS_PAYMENT_BODY, openReviewPaymentRefusal } from "@/lib/open-review-payment-refusal";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import {
   TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
@@ -74,17 +75,8 @@ import {
   PaymentIntentCapacityError,
   PaymentIntentConflictError,
   PaymentIntentReviewPendingError,
+  switchedToInternetBankingResponse,
 } from "@/lib/payment-intent-route-errors";
-
-/**
- * #3638: the one refusal for a card payment on a booking being paid by
- * Internet Banking — whether it was already switched when this request began,
- * or switched while its intent was being minted. One body, so the pay page
- * needs one arm for it.
- */
-function switchedToInternetBankingResponse() {
-  return NextResponse.json(SWITCHED_TO_INTERNET_BANKING_BODY, { status: 409 });
-}
 
 export async function POST(request: NextRequest) {
   // Arm after Stripe authoritatively reports a succeeded intent, while its
@@ -277,13 +269,10 @@ export async function POST(request: NextRequest) {
 
               // #2266: the review invariant, CHECKED, not just stated — a
               // review-flagged booking is created in (or edit-parked to)
-              // AWAITING_REVIEW and only an admin approval releases it toward
-              // payment, so a DRAFT with an unresolved review must never
-              // advance. Fail closed on any non-APPROVED review state.
-              if (
-                freshBooking.requiresAdminReview &&
-                freshBooking.adminReviewStatus !== "APPROVED"
-              ) {
+              // AWAITING_REVIEW, or left a DRAFT when a guest leaves a full
+              // lodge (ALP-1276), so a DRAFT with an unresolved review must
+              // never advance. Fail closed on any non-APPROVED review state.
+              if (openReviewBlocksNewPayment(freshBooking)) {
                 throw new PaymentIntentReviewPendingError();
               }
 
@@ -329,6 +318,10 @@ export async function POST(request: NextRequest) {
               // settling on trust.
               if (freshBooking.status !== BookingStatus.PAYMENT_PENDING) {
                 throw new PaymentIntentConflictError();
+              }
+              // ALP-1276 (`INV-MOD-013`): before any stored credit is spent.
+              if (openReviewBlocksNewPayment(freshBooking)) {
+                throw new PaymentIntentReviewPendingError();
               }
 
               const capacity = await checkCapacityForGuestRanges(
@@ -582,9 +575,15 @@ export async function POST(request: NextRequest) {
     // #4300: the pointed capture is the superseded machinery's (said beside the fresh secret).
     let supersededCapture = false;
     let reuseRefusal: "mint" | "wait" | null = null;
+    // ALP-1276 (`INV-MOD-013`): a card payment already taken is recorded below,
+    // but no intent is reused, replaced or minted while the review is open.
+    const reviewBlocksPayment = openReviewBlocksNewPayment(booking);
     if (booking.payment?.stripePaymentIntentId) {
       const existingIntent = await getPaymentIntent(booking.payment.stripePaymentIntentId);
 
+      if (reviewBlocksPayment && existingIntent.status !== "succeeded") {
+        return NextResponse.json({ ...openReviewPaymentRefusal(existingIntent, false), creditElection }, { status: 409 });
+      }
       if (existingIntent.status === "succeeded") {
         // Stripe has established a successful card transaction. Arm the
         // no-retry recovery before the fallible local refund discriminator;
@@ -716,6 +715,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    if (reviewBlocksPayment) return NextResponse.json({ ...openReviewPaymentRefusal(null, supersededCapture), creditElection }, { status: 409 });
     // #99: below the card minimum, refused before the customer lookup or any mint.
     if (localChargeRefusal(format, effectivePriceCents) instanceof BelowStripeMinimumError) return NextResponse.json({ ...BELOW_STRIPE_MINIMUM_MEMBER_BODY, creditElection }, { status: 409 });
     // Find or create Stripe customer
@@ -876,11 +876,11 @@ export async function POST(request: NextRequest) {
     }
     if (
       error instanceof PaymentIntentCapacityError ||
-      error instanceof PaymentIntentConflictError ||
-      error instanceof PaymentIntentReviewPendingError
+      error instanceof PaymentIntentConflictError
     ) {
       return NextResponse.json({ error: error.message }, { status: 409 });
     }
+    if (error instanceof PaymentIntentReviewPendingError) return NextResponse.json(OPEN_REVIEW_BLOCKS_PAYMENT_BODY, { status: 409 });
     // The $0 settlement lost its status-guarded claim: a concurrent cancel got
     // there first and the whole transaction rolled back (including the credit
     // application), so nothing was settled and nothing was spent.

@@ -46,6 +46,7 @@ import {
 import { clubTime } from "@/lib/club-time/server";
 import { getMemberCreditBalance } from "@/lib/member-credit";
 import {
+  DASHBOARD_PAYMENT_ROW_SELECT,
   loadDashboardPaymentSnapshots,
   summarizeMemberPaymentOwed,
 } from "@/lib/member-dashboard";
@@ -358,19 +359,7 @@ export default async function DashboardPage() {
           { payment: { is: { additionalAmountCents: { gt: 0 } } } },
         ],
       },
-      select: {
-        id: true,
-        status: true,
-        finalPriceCents: true,
-        payment: {
-          select: {
-            status: true,
-            additionalAmountCents: true,
-            additionalPaymentStatus: true,
-            changeFeeCents: true,
-          },
-        },
-      },
+      select: DASHBOARD_PAYMENT_ROW_SELECT,
     }),
     getMemberCreditBalance(memberId),
     getAvailablePromoCodesForMember(memberId),

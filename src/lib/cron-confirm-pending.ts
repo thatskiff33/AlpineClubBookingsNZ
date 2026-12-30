@@ -47,6 +47,7 @@ import {
   type SavedPaymentMethodForBooking,
 } from "@/lib/saved-payment-method";
 import { stripeReferenceId } from "@/lib/stripe-references";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { prisma } from "./prisma";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "./capacity";
 import { getDefaultLodgeId } from "@/lib/lodges";
@@ -499,6 +500,16 @@ async function resolveHoldWindowUnderLock(
       logger.info(
         { bookingId, job: "confirmPendingBookings" },
         "Booking already processed by another handler"
+      );
+      return { type: "already_processed" };
+    }
+
+    // ALP-1276 (`INV-MOD-013`): an officer decides the review first, so it is
+    // neither charged nor confirmed here.
+    if (openReviewBlocksNewPayment(booking)) {
+      logger.info(
+        { bookingId, job: "confirmPendingBookings" },
+        "Booking is waiting for an officer's review; left as it is"
       );
       return { type: "already_processed" };
     }

@@ -33,7 +33,8 @@ import {
   type StoredSend,
 } from "@/lib/xero-supplementary-invoice-attempts";
 import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
-import { ALREADY_IN_XERO_REASON, ALREADY_ON_ITS_WAY_REASON, CLAIM_ENDED_REASON, GATE_NOT_PASSED_REASON, MADE_BY_HAND_REASON, MAY_BE_IN_XERO_REASON, WAITING_FOR_CARD_PAYMENT_REASON, WITHDRAWN_REASON, withCard, withOtherChanges } from "@/lib/xero-supplementary-invoice-refusals";
+import { readOfficerMarkedMoney } from "@/lib/xero-supplementary-invoice-officer-marks";
+import { ALREADY_IN_XERO_REASON, ALREADY_ON_ITS_WAY_REASON, CLAIM_ENDED_REASON, GATE_NOT_PASSED_REASON, MADE_BY_HAND_REASON, MAY_BE_IN_XERO_REASON, RETRY_BESIDE_OFFICER_MARKED_REASON, WAITING_FOR_CARD_PAYMENT_REASON, WITHDRAWN_REASON, withCard, withOtherChanges } from "@/lib/xero-supplementary-invoice-refusals";
 import { sanitizeForJson } from "@/lib/xero-sync";
 
 /**
@@ -143,8 +144,11 @@ const forgotten = (clock: KeyClock) => clock.unanswered && !xeroStillKnowsKey(cl
  * whatever its status, unless it went under this same key and Xero still
  * remembers that. One still queued or claimed is said to be on its way: it may
  * yet go again by itself, so nobody is sent to raise it by hand. An officer's mark
- * stops it by the rules a Retry's plan uses: a mark is written under these same
- * keys, so one that answered them before this send is found here.
+ * on this same request stops it as it does a Retry: a mark is written under these
+ * same keys, so one that answered them before this send is found here. One on
+ * another amount stops an officer's Retry only (ALP-1258), as its plan does: the
+ * mark may have come after the Retry claimed its row. An invoice queued before
+ * that mark still goes, and so does a Retry this check has already let through.
  */
 async function askBeforeSend(tx: Prisma.TransactionClient, send: SupplementaryInvoiceSend, claimed: XeroSyncOperation): Promise<{ stop: string } | KeyClock> {
   // Asked of the key that goes, whatever the row's column says.
@@ -172,6 +176,9 @@ async function askBeforeSend(tx: Prisma.TransactionClient, send: SupplementaryIn
   if (markedNonReplayable(own, attempts.rows.filter((row) => row.localId === own.localId))) {
     return { stop: officerReason(clock.unanswered ? MAY_BE_IN_XERO_REASON(own.id) : WITHDRAWN_REASON, send) };
   }
+  // ALP-1258: a mark on another attempt of what an officer's Retry bills, made since that Retry claimed its row. A queued invoice is not asked.
+  const marked = replayedRequestId(own.requestPayload) !== null ? await readOfficerMarkedMoney(tx, { localModel: send.localModel, changeIds: send.billedChangeIds }, attempts) : null;
+  if (marked) return { stop: officerReason(clock.unanswered ? MAY_BE_IN_XERO_REASON(own.id) : RETRY_BESIDE_OFFICER_MARKED_REASON(marked.operationId), send) };
   return clock;
 }
 

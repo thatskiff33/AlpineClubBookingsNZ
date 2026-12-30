@@ -41,6 +41,13 @@ export interface PrimaryInvoiceFeeAtLink extends PrimaryInvoiceBilledFee {
    */
   readonly primaryInvoiceAttemptedCashCents?: number;
   /**
+   * ALP-1300: that payment was not recorded when the link was saved: it failed,
+   * or Xero never answered it (`INV-INT-058`, never a refusal). Written only then,
+   * so a replay that finds the invoice linked never closes its row as done
+   * without the payment (`xero-unfinished-card-invoice.ts`).
+   */
+  readonly cardPaymentAtLink?: "failed" | "unanswered";
+  /**
    * ALP-1198: the booking was already cancelled when the link was saved, so its
    * cancel had no invoice to clear. Written only when it was: a cancel after the
    * link sees the invoice and clears it itself.
@@ -70,6 +77,16 @@ export interface PrimaryInvoiceFeeAtLink extends PrimaryInvoiceBilledFee {
   readonly paymentIntentIdsRefundedAtBuild?: readonly string[];
   /** #3953: the capture the primary's cash reached only part of, and how much. */
   readonly partiallyRecordedCaptureAtLink?: { readonly paymentIntentId: string; readonly cents: number };
+}
+
+/**
+ * The Stripe intents whose captures the primary invoice's cash came from, as its
+ * link recorded them, whatever intent the Payment points at now. Empty where the
+ * link says none.
+ */
+export function primaryCashIntentsAtLink(atLink: PrimaryInvoiceFeeAtLink | null | undefined): string[] {
+  const partial = atLink?.partiallyRecordedCaptureAtLink;
+  return [...(atLink?.paymentIntentIdsRecordedAtLink ?? []), ...(partial ? [partial.paymentIntentId] : [])];
 }
 
 /**
@@ -162,6 +179,7 @@ export function parsePrimaryInvoiceFeeAtLink(
     ...(typeof record.primaryInvoiceAttemptedCashCents === "number"
       ? { primaryInvoiceAttemptedCashCents: record.primaryInvoiceAttemptedCashCents }
       : {}),
+    ...(record.cardPaymentAtLink === "failed" || record.cardPaymentAtLink === "unanswered" ? { cardPaymentAtLink: record.cardPaymentAtLink } : {}),
     ...(record.bookingCancelledAtLink === true ? { bookingCancelledAtLink: true } : {}),
     ...parseWorth(record.worth),
     ...parseStringList("paymentIntentIdsRecordedAtLink", record.paymentIntentIdsRecordedAtLink),

@@ -1,5 +1,6 @@
 import { BookingStatus, type Booking } from "@prisma/client";
 import { ApiError } from "@/lib/api-error";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 
 /**
  * Why a draft cannot be confirmed for free, or `null` when it can.
@@ -15,12 +16,12 @@ export function draftConfirmationRefusal(
   }
 
   // Defence in depth (#2266): a booking with an unresolved admin review must
-  // never confirm. The writers enforce this by parking review-flagged drafts
-  // to AWAITING_REVIEW (booking-create and the modify path alike), so a
-  // review-flagged DRAFT should not exist — but the invariant is a
-  // child-safety gate, so this door checks it too rather than trusting every
-  // writer forever. Fail closed on any non-APPROVED review state.
-  if (booking.requiresAdminReview && booking.adminReviewStatus !== "APPROVED") {
+  // never confirm. The writers park review-flagged drafts to AWAITING_REVIEW
+  // (booking-create and the modify path alike), with one exception: a guest
+  // leaving a full lodge's draft opens its review in place (ALP-1276). The
+  // invariant is a child-safety gate, so this door checks it rather than
+  // trusting every writer. Fail closed on any non-APPROVED review state.
+  if (openReviewBlocksNewPayment(booking)) {
     return new ApiError("This booking needs admin review before it can be confirmed", 409);
   }
 

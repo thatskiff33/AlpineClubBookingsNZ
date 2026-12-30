@@ -138,6 +138,7 @@ import { formatDateOnly } from "@/lib/date-only";
 import { loadCancellationPolicy } from "@/lib/cancellation";
 import { calculateFullReductionSettlementOptions, fullReductionLockedReads, refundableCashForModification } from "@/lib/booking-modify-settlement-options";
 import { buildIdentityOnlyPricing } from "@/lib/booking-identity-only-pricing";
+import { assertBedsForReviewPark } from "@/lib/booking-modify-hold";
 import { assertOfficerWorkPartyCorrectionCall, workPartyCorrectionCodeDay, workPartyCorrectionRecord, workPartyCorrectionSkipsBedCheck, type OfficerWorkPartyCorrection } from "@/lib/booking-batch-work-party-correction";
 import { bookingFinalPriceCents } from "@/lib/booking-final-price";
 import { postModificationLedgerLines } from "@/lib/booking-ledger-modification-sync";
@@ -1125,16 +1126,15 @@ export async function modifyBookingBatch({
     // price-preserving for the same reason and takes the same echo.
     //
     // #2978 review: an other-lodge election is NEVER price-preserving, whatever
-    // else the request carries. A name edit plus a tick used to take this echo,
-    // which writes the per-guest flag from the election while leaving every
-    // locked night exactly as it was — the officer sees the tick land and the
-    // total never moves, and the row then reads "(Other Club Member)" beside a
-    // fee that says otherwise. Same reasoning as `linkGuestToMember`: a re-rate
+    // else the request carries. This echo would write the per-guest flag and
+    // leave every locked night as it was, so the row would read "(Other Club
+    // Member)" beside a fee that says otherwise. Same reasoning as `linkGuestToMember`: a re-rate
     // has to reach the rate resolver. `classifyModificationRequest` folds it in
     // at `pricePreserving` only, so the quote-priced exemptions above keep the
     // meaning `modify-quote` gives them.
     const pricePreservingModification = priceClass.pricePreserving;
-
+    // ALP-1276: the echo skips the pricing pass's bed check, and a park takes beds.
+    if (pricePreservingModification) await assertBedsForReviewPark(tx, { booking, lodgeId: bookingLodgeId, guests: guestPlan.guestsForPricing, parkForReview: guestPlan.reviewUpdate.parkForReview });
     const pricingResult = pricePreservingModification
       ? buildIdentityOnlyPricing(booking)
       : await calculateModifiedPricing(tx, {

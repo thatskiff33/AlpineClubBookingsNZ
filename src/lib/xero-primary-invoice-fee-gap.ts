@@ -240,6 +240,8 @@ export async function persistPrimaryInvoiceLink(input: {
   primaryInvoiceCashCents: number;
   /** The Stripe payment the create itself tried to write: what a repair records (#4010). */
   primaryInvoiceAttemptedCashCents: number;
+  /** ALP-1300: how that payment ended where it was not recorded. */
+  cardPaymentAtLink?: PrimaryInvoiceFeeAtLink["cardPaymentAtLink"];
   /** ALP-1198: an officer named this invoice, so a cancel may have been told there was none. `lock(1)` orders the two: whichever commits second sees the other. What it holds, and the tasks finance needs for it, commit with the link. */
   namedByOfficer?: NamedInvoiceAtLink;
 }): Promise<PrimaryInvoiceFeeAtLink | null> {
@@ -271,6 +273,7 @@ export async function persistPrimaryInvoiceLink(input: {
       recordedChangeFeeCentsAtLink: recordedChangeFeeCents(linked),
       primaryInvoiceCashCents: input.primaryInvoiceCashCents,
       primaryInvoiceAttemptedCashCents: input.primaryInvoiceAttemptedCashCents,
+      ...(input.cardPaymentAtLink ? { cardPaymentAtLink: input.cardPaymentAtLink } : {}),
       ...(booking.status === BookingStatus.CANCELLED ? { bookingCancelledAtLink: true } : {}),
       worth: {
         atBuildCents: input.built.worthCents,

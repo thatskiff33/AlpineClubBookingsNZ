@@ -25,6 +25,23 @@ WAITLISTED -> WAITLIST_OFFERED -> CONFIRMED/PAID or WAITLISTED/CANCELLED
 AWAITING_REVIEW -> PENDING or PAYMENT_PENDING (officer approval after quote acceptance, the only writer of this transition, #3415) or CONFIRMED/PAID or CANCELLED
 ```
 
+A parked booking stays `AWAITING_REVIEW` until an officer decides, whatever the
+non-member hold setting (`INV-MOD-013`; ALP-1276). Two payments started before
+the park can still settle it to `PAID`, with the review left open: a card payment
+at the unchanged price, and a bank transfer Xero reports on an Internet Banking
+booking.
+
+One edit opens a review without parking. When someone leaves an unpaid booking
+that holds no beds (a self-removal, a declined or a lapsed consent) and the lodge
+has no room for whoever is left, they come off, the review opens `PENDING`, and
+the booking keeps its `DRAFT`, `PENDING` or `PAYMENT_PENDING` status and its hold.
+It holds no beds and takes no new payment, no edit settles it at $0, and the
+confirm-pending job skips it, until an officer decides. A later date change or
+guest add still recalculates its hold as for any unpaid booking, and a `DRAFT`
+still expires. Approval keeps the status too; the next step then checks for room
+as it does for any booking without beds. An owner's or officer's own edit is
+refused instead.
+
 An unpaid approved request booking stays `PENDING` through an edit that does not
 park it for review, and officer approval releases a parked one to `PENDING`, not
 `PAYMENT_PENDING`, so it keeps its beds and payment deadline (`INV-MOD-013`,
@@ -2152,9 +2169,12 @@ whole is logged and recorded in the run's result while the owed alerts are
 still drained. A duplicate-capture refund the retry finishes records the settler then
 recorded on the payment in its history entry, as the inline refund does.
 
-Every other status the
-settle cannot pay from (CANCELLED, BUMPED, WAITLISTED, WAITLIST_OFFERED,
-AWAITING_REVIEW) still throws, and the webhook's stale-amount check (#1161)
+A card capture also settles a booking parked in `AWAITING_REVIEW`, and its review
+stays open (`INV-MOD-013`). An officer's "record as paid" still throws there, and
+so does a capture once the review is `REJECTED`: its cancel commits next, and the
+webhook's retry refunds the capture against the `CANCELLED` booking.
+Every other status the settle cannot pay from (CANCELLED, BUMPED, WAITLISTED,
+WAITLIST_OFFERED) throws for both. The webhook's stale-amount check (#1161)
 still guards an unpaid booking; it skips a PAID or COMPLETED one, whose capture
 the settle only keeps or refunds.
 
@@ -3859,7 +3879,7 @@ receipt, a booking that used the credit remains short by that amount in Xero.
 capacity unavailable -> WAITLISTED
 capacity opens/admin offers -> WAITLIST_OFFERED
 offer accepted -> confirmed or paid booking
-offer accepted with a price to pay, or force-confirmed, for a party with no adult and no approval -> AWAITING_REVIEW
+offer accepted with a price to pay, or force-confirmed, for a party with no adult and no approval, or at its own lodge with its review still open -> AWAITING_REVIEW
 offer accepted at another lodge for a party with no adult, approved before or not -> AWAITING_REVIEW
 offer expires/declined -> WAITLISTED or CANCELLED
 stranded free confirm, admin repair -> WAITLISTED
@@ -6218,6 +6238,19 @@ retry claims original FAILED/PARTIAL -> RUNNING -> handler completes it
   handler throws before completing -> original RUNNING -> FAILED with the
   run's error (guarded: still RUNNING, still this claim's startedAt) (#3462)
   queued retry (REQUEUE) -> FAILED, naming the original and its status
+Booking invoice linked, card payment refused and a later check fails
+  -> PARTIAL with the payment fault and unfinishedBookingId (ALP-1300).
+  The claimed repair below first repeats the linked invoice checks, including
+  credit allocation, without closing the row. A changed link stops the repair.
+  The link's record keeps cardPaymentAtLink (failed or unanswered) too, so if
+  that PARTIAL write is lost and the row ends FAILED, its replay moves it to
+  PARTIAL instead of SUCCEEDED, and the next Retry runs the repair. A step
+  Xero never answered keeps XERO_WRITE_UNANSWERED on the row (INV-INT-058)
+  through every Retry that stops (a repair worker that dies leaves
+  ORPHANED_STALE_RUNNING instead, which is read the same way). A Retry that stops, at the invoice checks, at the look
+  in Xero or at the payment, adds its own error after the time-out's words.
+  A kept late payment whose refund note check also fails stays PARTIAL too;
+  its own worker retries both steps against the linked invoice.
 PARTIAL invoice payment repair, refund-note repair or modification
   credit-note repair claims PARTIAL -> RUNNING with code
   PARTIAL_REPAIR_RUNNING (#4256, #4259) -> invoice repair records the
@@ -6230,13 +6263,27 @@ PARTIAL invoice payment repair, refund-note repair or modification
   claim (still RUNNING, still its startedAt), so it never lands over an
   officer's Mark failed
   handler throws first -> RUNNING -> PARTIAL, payload kept, with the run's
-  error (guarded on the claim), so the row stays repairable
+  error (guarded on the claim), so the row stays repairable. Where the claimed
+  row's last run ended unanswered or died (or the invoice link says the card
+  payment went unanswered), the code is XERO_WRITE_UNANSWERED and the new error
+  follows the time-out's words (ALP-1300)
   process dies mid-repair -> stuck RUNNING -> Mark failed / Reset stale running
-  -> PARTIAL (above) -> Retry repairs it, under the payment's one key; a
-  payment the dead run already recorded (a live INVOICE_PAYMENT link for the
-  invoice at the repair's amount; a DELETED or other-amount one does not
-  count) closes the row with no second Xero call; Xero refusing an
+  -> PARTIAL (above) -> Retry repairs it, under the payment's one key; for
+  an extra invoice, a payment the dead run already recorded (a live payment
+  link for the invoice at the repair's amount; a DELETED or other-amount one
+  does not count) closes the row with no Xero call; Xero refusing an
   overpayment -> resolve in Xero
+  booking invoice (ALP-1300) -> the repair reads the invoice in Xero before it
+  pays, whatever the last error: a live payment under the app's own reference
+  (the create's, the repair's, or one an earlier repair send stored),
+  or the one the repair's own PAYMENT operation recorded, is linked and closes
+  the row, nothing sent (not one another writer linked as a credit-release or
+  additional-capture payment); one of ours at another amount, or a failed
+  read, sends nothing and stays PARTIAL. None of ours there: where the payment
+  may be in Xero (unanswered, or a dead run's ORPHANED_STALE_RUNNING) it pays,
+  and the amount alone never makes a payment ours; otherwise the link rule
+  above applies first, to a link whose payment is live on the invoice just
+  read and not another writer's
   completion lost its claim -> row stays as the operator set it; the retry says
   "Retry it once to close it", never "Repaired"
   Reset stale running reports FAILED and PARTIAL counts separately

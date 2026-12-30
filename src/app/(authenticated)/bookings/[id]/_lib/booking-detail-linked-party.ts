@@ -1,4 +1,6 @@
+import { BookingStatus } from "@prisma/client";
 import type { FeatureFlags } from "@/config/schema";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { formatDateOnly } from "@/lib/date-only";
 import { OPENABLE_ORGANISER_STATUSES } from "@/lib/group-booking";
 import {
@@ -158,7 +160,11 @@ export function resolveBookingDetailLinkedParty({
                     .filter(Boolean)
                     .join(" ") || "Guest",
               guestCount: joinerBooking.guests.length,
-              status: joinerBooking.status,
+              // ALP-1276 (`INV-MOD-013`): the settlement leaves out a joiner
+              // whose open review stops payment, so the card must not add them up.
+              status: openReviewBlocksNewPayment(joinerBooking)
+                ? BookingStatus.AWAITING_REVIEW
+                : joinerBooking.status,
               priceCents: joinerBooking.finalPriceCents,
               // Each joiner is a DIFFERENT MEMBER's booking and this card
               // renders to the organiser, so the gate matters most here.

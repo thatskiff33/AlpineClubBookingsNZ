@@ -5,6 +5,7 @@
 
 import { settleOrganiserExtraReduction } from "@/lib/organiser-extra-netting";
 import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import {
   BookingStatus,
   PaymentStatus,
@@ -463,6 +464,19 @@ export type LifecycleTransitionResult = {
   clearDraftExpiresAt: boolean;
 };
 
+/**
+ * The date change's credit clamp (ALP-1276, `INV-MOD-013`). While the booking's
+ * review is open its credit is only read, and the caller settles nothing at $0.
+ */
+export async function clampAppliedCreditOutsideReview(
+  booking: Parameters<typeof openReviewBlocksNewPayment>[0],
+  appliedBeforeClampCents: number,
+  ...clamp: Parameters<typeof clampAppliedCreditToBookingPrice>
+): Promise<{ appliedCreditCents: number; reviewOpen: boolean }> {
+  if (openReviewBlocksNewPayment(booking)) return { appliedCreditCents: appliedBeforeClampCents, reviewOpen: true };
+  return { appliedCreditCents: (await clampAppliedCreditToBookingPrice(...clamp)).appliedCreditCents, reviewOpen: false };
+}
+
 export async function applyLifecycleTransitions(
   tx: Prisma.TransactionClient,
   {
@@ -495,11 +509,15 @@ export async function applyLifecycleTransitions(
   },
 ): Promise<LifecycleTransitionResult> {
   const hasNonMembers = !guestsForPricing.every((g) => g.isMember);
+  // ALP-1276 (`INV-MOD-013`): the review as this edit leaves it. While it is open
+  // the booking neither settles at $0 nor has its credit moved, parked or not.
+  const reviewOpen = openReviewBlocksNewPayment({ ...(reviewUpdate ?? booking), status: booking.status });
   const hold = await resolveEditedBookingHold(tx, {
     booking,
     newCheckIn,
     hasNonMembers,
     parkForReview: Boolean(reviewUpdate?.parkForReview),
+    reviewOpen,
     skipBookingLifecycleRules,
   });
   const { newNonMemberHoldUntil, clearDraftExpiresAt } = hold;
@@ -532,7 +550,8 @@ export async function applyLifecycleTransitions(
   // before an admin approves it — booking-create likewise blocks the zero-dollar
   // path while a booking is under review. The release-from-review transition
   // lands PAYMENT_PENDING (PENDING for a request booking, ALP-1255), at which
-  // point the clamp runs.
+  // point the clamp runs. Its credit is only READ below (ALP-1276), so a card
+  // payment already open at what the booking owes is not taken for a stale one.
   const isRepriceablePrePayment = // #4019: an unpaid approved whole-lodge booking reprices like PAYMENT_PENDING
     newStatus === BookingStatus.PENDING || newStatus === BookingStatus.PAYMENT_PENDING ||
     (newStatus === BookingStatus.CONFIRMED && isUnpaidConfirmedWholeLodge(booking));
@@ -546,7 +565,7 @@ export async function applyLifecycleTransitions(
     finalPriceCents: newFinalPriceCents,
     changeFeeCents: feeOwedCents,
   });
-  if (!skipBookingLifecycleRules && isRepriceablePrePayment) {
+  if (!skipBookingLifecycleRules && isRepriceablePrePayment && !reviewOpen) {
     const appliedBeforeClamp = await deriveBookingAppliedCreditCents(
       bookingId,
       tx,
@@ -559,6 +578,8 @@ export async function applyLifecycleTransitions(
       appliedCreditCents = clamp.appliedCreditCents;
       refundedExcessCreditCents = clamp.refundedExcessCents;
     }
+  } else if (reviewOpen || newStatus === BookingStatus.AWAITING_REVIEW) {
+    appliedCreditCents = await deriveBookingAppliedCreditCents(bookingId, tx);
   }
   const effectivePriceCents = bookingAmountOwedCents({
     finalPriceCents: newFinalPriceCents,
@@ -567,7 +588,7 @@ export async function applyLifecycleTransitions(
   });
 
   if (
-    !skipBookingLifecycleRules && effectivePriceCents === 0 &&
+    !skipBookingLifecycleRules && !reviewOpen && effectivePriceCents === 0 &&
     (newStatus === BookingStatus.PAYMENT_PENDING || (newStatus === BookingStatus.CONFIRMED && isUnpaidConfirmedWholeLodge(booking)))
   ) {
     newStatus = BookingStatus.PAID;
@@ -624,9 +645,9 @@ export async function applyLifecycleTransitions(
     // pending intent already at the correct effective amount is not stale and
     // must not be swept (the old raw-price comparison cancelled it
     // needlessly; benign — the pay page re-minted — but wasteful). Outside
-    // the pre-payment reprice arm appliedCreditCents is 0, so
-    // effectivePriceCents equals newFinalPriceCents and behaviour is
-    // unchanged there.
+    // the pre-payment reprice arm and a booking parked for review,
+    // appliedCreditCents is 0, so effectivePriceCents is what the booking is
+    // worth, before any credit.
     supersededPrimaryPaymentIntents =
       await queueSupersededPrimaryIntentCancellations(tx, {
         bookingId,
