@@ -867,7 +867,7 @@ async function clean(): Promise<void> {
   });
 
   // MUTATION: pair every negative opening row with the member's first grant of the batch, and the closing report finds a difference.
-  it.each([[1_000, 300], [500, 500]])("a batch reversed after two of its members merged leaves only the merged-away member's grant waiting (%i and %i)", async (loserCents, keeperCents) => {
+  it.each([[1_000, 300], [300, 1_000], [500, 500]])("a batch reversed after two of its members merged leaves only the merged-away member's grant waiting (%i and %i)", async (loserCents, keeperCents) => {
     const { loser, keeper, lot } = await mergeable("batch", loserCents);
     const { openingCreditBatchId } = await prisma.memberCredit.findUniqueOrThrow({ where: { id: lot }, select: { openingCreditBatchId: true } });
     await prisma.$transaction(async (tx) => {
