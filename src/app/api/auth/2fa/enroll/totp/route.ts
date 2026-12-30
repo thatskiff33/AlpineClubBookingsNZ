@@ -5,8 +5,8 @@ import { getAuditRequestContext } from "@/lib/audit";
 import { requireEnrolmentProof } from "@/lib/require-recent-auth";
 import { authenticatorEnrolmentBlock } from "@/lib/second-factor-enrolment";
 import {
+  checkCodeAsCountedTry,
   enrollTwoFactor,
-  recordTwoFactorFailure,
   verifyTotpEnrolmentCode,
 } from "@/lib/two-factor";
 import {
@@ -14,6 +14,7 @@ import {
   factorResetEnrolmentResponse,
   markTwoFactorSessionVerified,
   passwordChangeRequiredResponse,
+  refusedTwoFactorCodeResponse,
   requireTwoFactorApiSession,
   twoFactorLockoutResponse,
 } from "@/lib/two-factor-api";
@@ -78,18 +79,17 @@ export async function POST(request: NextRequest) {
   // The secret is not stored yet, so nothing to claim: the matched step is
   // saved with the secret instead, and the enrolling code then cannot sign in
   // a second time (#5610).
-  const authenticator = verifyTotpEnrolmentCode(parsed.data.secret, parsed.data.code);
-  if (!authenticator) {
-    await recordTwoFactorFailure(guard.member.id);
-    return NextResponse.json({ error: "Invalid code" }, { status: 400 });
-  }
+  const tried = await checkCodeAsCountedTry(guard.member.id, async (counted) =>
+    verifyTotpEnrolmentCode(counted, parsed.data.secret, parsed.data.code),
+  );
+  if (!tried.ok) return refusedTwoFactorCodeResponse(tried.lockedUntil);
 
   let recoveryCodes: string[];
   try {
     recoveryCodes = await enrollTwoFactor({
       memberId: guard.member.id,
       method: "TOTP",
-      authenticator,
+      authenticator: tried.value,
       // The member is enrolling their own second factor (#3454).
       actor: { kind: "member", memberId: guard.member.id },
       request: getAuditRequestContext(request),

@@ -21,14 +21,21 @@ vi.mock("@/lib/two-factor", () => ({
     kind === "TOTP" || kind === "TOTP_ENROLMENT" || kind === "PASSKEY" || kind === "RECOVERY",
   clearTwoFactorLockout: mocks.clearTwoFactorLockout,
   createTwoFactorSessionChallenge: mocks.createTwoFactorSessionChallenge,
-  getActiveTwoFactorLockout: vi.fn(() => null),
+  getActiveTwoFactorLockout: (member?: { twoFactorLockedUntil?: Date | null }) =>
+    member?.twoFactorLockedUntil && member.twoFactorLockedUntil.getTime() > Date.now()
+      ? member.twoFactorLockedUntil
+      : null,
 }));
 
 vi.mock("@/lib/webauthn", () => ({
   memberHasStoredPasskey: vi.fn().mockResolvedValue(true),
 }));
 
-import { getTwoFactorStatusPayload, markTwoFactorSessionVerified } from "@/lib/two-factor-api";
+import {
+  getTwoFactorStatusPayload,
+  markTwoFactorSessionVerified,
+  refusedTwoFactorCodeResponse,
+} from "@/lib/two-factor-api";
 
 describe("markTwoFactorSessionVerified", () => {
   beforeEach(() => {
@@ -95,5 +102,26 @@ describe("getTwoFactorStatusPayload", () => {
     expect(payload).toEqual(
       expect.objectContaining({ required, verified: false, enrolled: true, emailAccepted }),
     );
+  });
+});
+
+describe("refusedTwoFactorCodeResponse", () => {
+  it("answers with the lock message while the lock is in force", async () => {
+    const lockedUntil = new Date(Date.now() + 60_000);
+    const response = refusedTwoFactorCodeResponse(lockedUntil);
+    expect(response.status).toBe(429);
+    await expect(response.json()).resolves.toEqual({
+      error: "Too many invalid two-factor attempts",
+      lockedUntil: lockedUntil.toISOString(),
+    });
+  });
+
+  it.each([
+    ["no lock", null],
+    ["a lock that has ended", new Date(0)],
+  ])("answers a wrong code with %s as an invalid code", async (_name, lockedUntil) => {
+    const response = refusedTwoFactorCodeResponse(lockedUntil);
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "Invalid code" });
   });
 });
