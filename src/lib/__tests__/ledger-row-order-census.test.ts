@@ -99,6 +99,8 @@ const UNORDERED_ROW_SETS: Record<string, string> = {
     "ALP-1068: sums the rows' refunds and asks whether ANY of them is a captured bank receipt (`isPaidByBankTransfer`); neither depends on the order.",
   "src/lib/xero-cancelled-booking-invoice.ts > cardMoneyCapturedSince":
     "ALP-1294: sums the captures taken since the create read the booking, less the late ones, matched as a set by intent; neither depends on the order.",
+  "src/lib/xero-cancelled-booking-invoice.ts > tellOfShortfallNotBilled":
+    "ALP-1294: sums the captures no invoice or receipt records, matched as a set by intent and by row id; neither depends on the order.",
   "src/lib/xero-inbound/organisation-hand-back-fold.ts > readRefundedFigures":
     "ALP-1068: sums the rows' refunds and the room left on each; neither depends on the order. The walk that writes the fold reads its own ordered rows.",
   "src/lib/xero-inbound/invoice-paid-effects.ts > syncInternetBankingPaymentsForPaidInvoice":
