@@ -5747,11 +5747,10 @@ A booking cancelled before it had a Xero invoice (ALP-1294):
   organiser's cancel records none, so a joiner's captured payment counts.
 - **Otherwise it is raised, and never emailed.** Its card payment is the net
   capture plus each refund a note of its own takes back out
-  (`cardMoneyForCancelledBooking`). 200 dollars paid and 150 refunded: invoice
-  200, payment 200, note 150, leaving 50. A refund no note will answer (held,
+  (`cardMoneyForCancelledBooking`): 200 dollars paid, 150 refunded, note 150. A refund no note will answer (held,
   none needed, voided credit note, never received) and a late capture stay off.
 - **Its missing notes are queued once it is linked**, and again by a Retry that
-  finds it linked. One the enqueue refuses is the treasurer's task.
+  finds it linked. One refused is the treasurer's task.
 - **A cancel during the create is seen at the link**: both take `lock(1)`. No
   difference is billed. What is still due is the treasurer's task, and so is
   card money the invoice was too small to hold.
