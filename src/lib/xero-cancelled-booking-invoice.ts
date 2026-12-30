@@ -24,13 +24,11 @@ import { isCapturedPaymentStatus } from "@/lib/booking-payment-state";
 import { loadCancellationRefundDecisionEvidence } from "@/lib/cancellation-refund-decision-evidence";
 import { cancellationCreditsOf, getCancellationCreditCents, isCancellationRefundDecisionRecorded } from "@/lib/cancellation-settled-money";
 import logger from "@/lib/logger";
-import { queueMissingRefundNotes } from "@/lib/missing-refund-notes";
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 import { findLateCaptureIntentsOnPayment } from "@/lib/refund-note-eligible-cash";
 import { ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import { CANCELLED_BOOKING_NO_INVOICE_REFUSAL, cancelledBookingNoInvoiceReason } from "@/lib/xero-cancelled-booking-invoice-copy";
-import { enqueueXeroAccountCreditNoteOperation } from "@/lib/xero-operation-outbox";
 import { XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
@@ -165,7 +163,8 @@ export async function cardMoneyCapturedSince(paymentId: string, atBuild: readonl
  * credit's may never have been queued. Both enqueues skip a note already there,
  * so a run that comes back here raises no second. One that is refused is the
  * treasurer's task. Throws where a note could not be queued: the row then fails,
- * and its Retry comes back here.
+ * and its Retry comes back here. The outbox runs the create that calls this, so
+ * its enqueues are loaded here and not with the module (`INV-SSOT-008`).
  */
 export async function queueNotesOfCancelledBooking(input: { bookingId: string; paymentId: string; xeroInvoiceId: string; createdByMemberId?: string }): Promise<void> {
   const { bookingId, paymentId, xeroInvoiceId, createdByMemberId } = input;
@@ -174,11 +173,13 @@ export async function queueNotesOfCancelledBooking(input: { bookingId: string; p
   if (isRefundNoteGapPayment(payment)) {
     const gap = await readRefundCreditNoteGap(payment);
     if (gap.uncoveredCents > 0) {
+      const { queueMissingRefundNotes } = await import("@/lib/missing-refund-notes");
       ({ refusedCents } = await queueMissingRefundNotes({ paymentId, bookingId, refundedAmountCents: payment.refundedAmountCents, ...gap }, { createdByMemberId }));
     }
   }
   const credit = await readAccountCreditNote(payment);
   if (credit.state === "missing") {
+    const { enqueueXeroAccountCreditNoteOperation } = await import("@/lib/xero-operation-outbox");
     await enqueueXeroAccountCreditNoteOperation(paymentId, credit.cents, { createdByMemberId, memberCreditId: credit.memberCreditId });
   }
   if (refusedCents > 0) {

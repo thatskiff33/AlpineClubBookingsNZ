@@ -26,15 +26,29 @@ export type InvoiceNamedBy = "officer" | "app";
 /** On the row's stored request once its invoice is named. The row's own object fields say which. */
 const NAMED_BY_KEYS = { officer: "invoiceNamedByOfficer", app: "invoiceNamedByApp" } as const satisfies Record<InvoiceNamedBy, string>;
 
-/** What a row that names its invoice holds: written by an officer's Resolve, and by the app itself. */
-export function rowNamingInvoice(requestPayload: unknown, invoice: { invoiceId: string; invoiceNumber: string | null }, by: InvoiceNamedBy) {
-  return {
-    xeroObjectType: "INVOICE",
-    xeroObjectId: invoice.invoiceId,
-    xeroObjectNumber: invoice.invoiceNumber,
-    xeroObjectUrl: stripXeroOrgShortCode(buildXeroInvoiceUrl(invoice.invoiceId)),
-    requestPayload: sanitizeForJson({ ...(asRecord(requestPayload) ?? {}), [NAMED_BY_KEYS[by]]: true }),
-  };
+/** A stored request with the mark that its row names an invoice, and who named it. */
+export function requestNamingInvoice(requestPayload: unknown, by: InvoiceNamedBy) {
+  return sanitizeForJson({ ...(asRecord(requestPayload) ?? {}), [NAMED_BY_KEYS[by]]: true });
+}
+
+/** Names the invoice on the row `where` still matches: the one write of it, for an officer's Resolve and for the app itself. Whether the claim was won. */
+export async function nameInvoiceOnRowWhere(
+  db: Pick<Prisma.TransactionClient, "xeroSyncOperation">,
+  where: Prisma.XeroSyncOperationWhereInput & { id: string },
+  naming: { requestPayload: unknown; invoice: { invoiceId: string; invoiceNumber: string | null }; by: InvoiceNamedBy },
+): Promise<boolean> {
+  const { requestPayload, invoice, by } = naming;
+  const named = await db.xeroSyncOperation.updateMany({
+    where,
+    data: {
+      xeroObjectType: "INVOICE",
+      xeroObjectId: invoice.invoiceId,
+      xeroObjectNumber: invoice.invoiceNumber,
+      xeroObjectUrl: stripXeroOrgShortCode(buildXeroInvoiceUrl(invoice.invoiceId)),
+      requestPayload: requestNamingInvoice(requestPayload, by),
+    },
+  });
+  return named.count === 1;
 }
 
 /** A stored request without the marks, of these writers, that its row names an invoice. */
@@ -76,11 +90,8 @@ export async function nameMadeInvoiceOnRow(operationId: string, invoice: Pick<In
       const row = await prisma.xeroSyncOperation.findUnique({ where: { id: operationId }, select: { status: true, xeroObjectId: true, requestPayload: true, updatedAt: true } });
       if (!row) break;
       if (row.status === "SUCCEEDED" && row.xeroObjectId === made.invoiceId) return; // Another run of this row has recorded this very invoice.
-      const named = await prisma.xeroSyncOperation.updateMany({
-        where: { id: operationId, updatedAt: row.updatedAt, status: { notIn: ["SUCCEEDED", "CANCELLED"] }, manuallyResolvedAt: null, OR: [{ xeroObjectId: null }, { xeroObjectId: made.invoiceId }] },
-        data: rowNamingInvoice(row.requestPayload, made, "app"),
-      });
-      if (named.count === 1) return;
+      const claim = { id: operationId, updatedAt: row.updatedAt, status: { notIn: ["SUCCEEDED", "CANCELLED"] }, manuallyResolvedAt: null, OR: [{ xeroObjectId: null }, { xeroObjectId: made.invoiceId }] } satisfies Prisma.XeroSyncOperationWhereInput;
+      if (await nameInvoiceOnRowWhere(prisma, claim, { requestPayload: row.requestPayload, invoice: made, by: "app" })) return;
     } catch (error) {
       cause = error;
     }

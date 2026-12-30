@@ -40,7 +40,7 @@ import {
   finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines,
   savedWithInvoiceLink, type CashOnLinkedInvoice, type NamedBookingInvoice,
 } from "@/lib/xero-named-invoice";
-import { nameMadeInvoiceOnRow, rowNamingInvoice, type InvoiceNamedBy } from "@/lib/xero-booking-invoice-mark";
+import { nameMadeInvoiceOnRow, requestNamingInvoice, type InvoiceNamedBy } from "@/lib/xero-booking-invoice-mark";
 import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 import { MARKED_EDITS_AT_BUILD_KEY, PRIMARY_INVOICE_FEE_AT_LINK_KEY } from "@/lib/xero-primary-invoice-fee-at-link";
 import { checkRefundNoteAgainstPayment, type CheckableRefundNote } from "@/lib/xero-refund-note-check";
@@ -49,7 +49,7 @@ import { takeUpPaymentsOnAdopted, takeUpPaymentsOnInvoice } from "@/lib/xero-tak
 import { allocationWasSentBefore, creditNoteAllocationAlreadyInXero, findUnrecordedAllocation } from "@/lib/xero-unrecorded-allocation";
 
 const REQUEST = { invoices: [{ lineItems: [{ quantity: 2, unitAmount: 100 }], lineAmountTypes: "Inclusive" }] };
-const requestPayloadNamingInvoice = (request: object, by: InvoiceNamedBy = "officer") => rowNamingInvoice(request, { invoiceId: "inv-1", invoiceNumber: "INV-0042" }, by).requestPayload;
+const requestPayloadNamingInvoice = (request: object, by: InvoiceNamedBy = "officer") => requestNamingInvoice(request, by);
 const NAMED: NamedBookingInvoice = { namedBy: "officer", operationId: "op_1", invoiceId: "inv-1", invoiceNumber: "INV-0042", askedCents: 20_000, markedModificationIdsAtBuild: [] };
 const xero = { accountingApi: { getInvoice: m.getInvoice } } as unknown as XeroClient;
 

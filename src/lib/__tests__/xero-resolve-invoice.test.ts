@@ -58,7 +58,7 @@ vi.mock("@/lib/xero-sync", async (importOriginal) => ({ ...((await importOrigina
 vi.mock("@/lib/xero-inbound/invoice", () => ({ reconcileXeroInvoice: m.reconcile }));
 
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
-import { namesItsInvoice, rowNamingInvoice } from "@/lib/xero-booking-invoice-mark";
+import { namesItsInvoice, requestNamingInvoice } from "@/lib/xero-booking-invoice-mark";
 import { answerInvoiceResolve, resolveInvoicePrompt } from "@/lib/xero-resolve-invoice";
 import {
   RESOLVE_BOOKING_INVOICE_NOT_OWED_MESSAGE, RESOLVE_BOOKING_INVOICE_NUMBER_REQUIRED_MESSAGE, RESOLVE_EXTRA_INVOICE_ANSWER_REQUIRED_MESSAGE,
@@ -68,7 +68,7 @@ import {
 } from "@/lib/xero-resolve-invoice-copy";
 
 /** The stored request of a row an officer named an invoice on. */
-const requestPayloadNamingInvoice = (request: unknown) => rowNamingInvoice(request, { invoiceId: "inv-1", invoiceNumber: "INV-0042" }, "officer").requestPayload;
+const requestPayloadNamingInvoice = (request: unknown) => requestNamingInvoice(request, "officer");
 
 const READ_AT = new Date("2026-07-01T00:00:00.000Z");
 /** A request for $200.00, in two lines, to the member's contact. */

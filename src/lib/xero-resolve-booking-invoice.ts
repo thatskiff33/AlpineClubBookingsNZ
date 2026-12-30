@@ -33,7 +33,7 @@ import { isXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-k
 import { handMadeInvoiceUsedElsewhere, verifyHandMadeInvoice, type VerifiedHandMadeInvoice } from "@/lib/xero-hand-made-invoice";
 import { asRecord, storedInvoiceRequestLines } from "@/lib/xero-json";
 import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
-import { namesItsInvoice, rowNamingInvoice } from "@/lib/xero-booking-invoice-mark";
+import { nameInvoiceOnRowWhere, namesItsInvoice } from "@/lib/xero-booking-invoice-mark";
 import { enqueueXeroSyncOperationRetry, processQueuedXeroOperationRetries } from "@/lib/xero-operation-queue";
 import { findRetryRunningOrSince, resolvePrecheckRefusal } from "@/lib/xero-operation-resolve-guards";
 import { auditResolveAnswer, refusalOfResolveError, refusedAnswer, type ResolveAnswer, type ResolveAnswerInput, type ResolveAudit } from "@/lib/xero-resolve-answer";
@@ -159,11 +159,8 @@ async function nameInvoiceOnRow({ operation, paymentId, invoice, readAt }: { ope
     // Marked paid while Xero was read: the counterpart, `assertNoXeroInvoiceEvidence`, refuses a mark once this row names its invoice.
     if (settledAnotherWay(payment)) throw new ManualBookingPaymentError(RESOLVE_BOOKING_INVOICE_NOT_OWED_MESSAGE, 409);
     if (await handMadeInvoiceUsedElsewhere(tx, operation.id, invoice.invoiceId)) throw new ManualBookingPaymentError(invoiceUsedElsewhereMessage(invoice.invoiceNumber), 409);
-    const named = await tx.xeroSyncOperation.updateMany({
-      where: { id: row.id, status: row.status, updatedAt: row.updatedAt, manuallyResolvedAt: null },
-      data: rowNamingInvoice(row.requestPayload, invoice, "officer"),
-    });
-    if (named.count !== 1) throw changed();
+    const claim = { id: row.id, status: row.status, updatedAt: row.updatedAt, manuallyResolvedAt: null };
+    if (!(await nameInvoiceOnRowWhere(tx, claim, { requestPayload: row.requestPayload, invoice, by: "officer" }))) throw changed();
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
