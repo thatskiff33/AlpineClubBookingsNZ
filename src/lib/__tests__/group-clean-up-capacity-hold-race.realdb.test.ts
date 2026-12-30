@@ -12,9 +12,10 @@
  *  - the hold's write matches only a booking still waiting for payment, so an
  *    officer who loses to the clean-up is told so, not that the hold is placed.
  *
- * Releasing a hold takes no lock at all (ALP-1195). Its write matches only the
- * status and hold it read, so a release that loses to a payment, a confirmation or
- * another officer is refused, and never audited as "the beds are bookable again".
+ * Releasing a hold takes the lodge's key too (ALP-1288), so again only the row
+ * orders it against the clean-up. Its write matches only the status and hold it
+ * read (ALP-1195), so a release that loses to a change saved without that key is
+ * refused, and never audited as "the beds are bookable again".
  *
  * Neither order is hoped for. A third connection holds the joiner's row, which
  * stops no read: each writer makes up its mind and then queues to write, one at a
