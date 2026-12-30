@@ -434,10 +434,10 @@ describe("a card booking's note on another booking's invoice (owner decision, 30
     const ledger = (keptCents: number) => ({ keptCents, policyKeptCents: 17_500, appliedCreditCents: 0, creditRestoredCents: 0 });
 
     it("MUTATION: its own refund still to be paid by hand is not held either", async () => {
-      // $175 due: $75 by card, $100 by hand and open; a $50 request approved since is owed too.
-      db.ownHandBackCents = 10_000;
-      db.notOwnedCents = 22_500;
-      expect(await cancelled({ paidAmountCents: PAID, ledger: ledger(22_500) }, 7_500)).toBe(5_000);
+      // A full refund's $350 all to be paid by hand and still open, and a $50 request approved since: all $400 is spoken for.
+      db.ownHandBackCents = 35_000;
+      db.notOwnedCents = 5_000;
+      expect(await cancelled({ paidAmountCents: PAID, ledger: { ...ledger(5_000), policyKeptCents: 0 } }, 0)).toBe(5_000);
     });
 
     it.each([
