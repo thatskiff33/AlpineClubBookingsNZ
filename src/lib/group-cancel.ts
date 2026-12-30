@@ -132,6 +132,7 @@ import { applyLocalRefundAllocation, foldIntoTransactionRefundedAmount, lockPaym
 import { foldMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold";
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 
 /** #4299: the scope of one child's invoice debts, frozen with the group cancel's plan. */
@@ -748,6 +749,9 @@ export async function settleGroupBookingOnOrganiserCancel(
 
     if (!childClaimed) continue;
 
+    // #5466: its card refund above was recorded while it still read as live; what it holds for its notes is known now.
+    if (child.payment) await recountAfterCardReturn(child.payment.id, "group-cancel");
+
     // Best-effort outbox worker kick, kept POST-commit (the outbox cron drains
     // the row regardless). Never inside the tx: that would put a Xero provider
     // HTTP call in the transaction.
@@ -978,6 +982,7 @@ export async function recordLegacyGroupChildRefundRecovered(input: {
   outcome: string;
 }): Promise<void> {
   const { child, settlementId, groupBookingId, paymentId, refundedCents, queuedOperationId, format, outcome } = input;
+  await recountAfterCardReturn(paymentId, "legacy-group-refund"); // #5466
   if (queuedOperationId && (await isXeroConnected())) {
     void kickQueuedXeroOutboxOperationsIfConnected({ limit: 1 }).catch((xeroErr) =>
       logger.error(

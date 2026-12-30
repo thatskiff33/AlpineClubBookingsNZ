@@ -187,3 +187,13 @@ export const receiptPutBackMetadata = (task: { neverArrivedReceiptCents: number 
 
 /** Whether a reopen's entry says so. Only this release's reopen writes it: an older server's leaves the receipt at 0. */
 export const putsReceiptBack = (metadata: unknown): boolean => (metadata as { receiptPutBackCents?: unknown } | null)?.receiptPutBackCents !== undefined;
+
+/** What the task's last dismissal recorded of its booking's status, in the entry composed above; undefined where none did. */
+export async function readBookingStatusAtDismissal(db: Pick<Prisma.TransactionClient, "auditLog">, taskId: string): Promise<unknown> {
+  const dismissal = await db.auditLog.findFirst({
+    where: { entityType: "ManualRefundTask", entityId: taskId, action: MANUAL_REFUND_TASK_DISMISS_ACTION },
+    orderBy: { createdAt: "desc" },
+    select: { metadata: true },
+  });
+  return (dismissal?.metadata as { bookingStatusAtClosure?: unknown } | null | undefined)?.bookingStatusAtClosure;
+}
