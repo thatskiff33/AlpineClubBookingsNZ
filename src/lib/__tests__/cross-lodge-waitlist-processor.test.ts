@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   isMemberEligibleToBookLodge: vi.fn(),
   getWaitlistCrossLodgeOrder: vi.fn(),
   quoteWaitlistEntryAtLodge: vi.fn(),
+  evaluateOtherLodgePricing: vi.fn(),
   confirmCrossLodgeWaitlistOffer: vi.fn(),
   sendWaitlistOfferEmail: vi.fn().mockResolvedValue(undefined),
   sendWaitlistOfferExpiredEmail: vi.fn().mockResolvedValue(undefined),
@@ -60,6 +61,7 @@ vi.mock("@/lib/lodge-access", () => ({
 }));
 vi.mock("@/lib/waitlist-cross-lodge", () => ({
   quoteWaitlistEntryAtLodge: mocks.quoteWaitlistEntryAtLodge,
+  evaluateOtherLodgePricing: mocks.evaluateOtherLodgePricing,
   confirmCrossLodgeWaitlistOffer: mocks.confirmCrossLodgeWaitlistOffer,
 }));
 // #5402: the queue-order setting moved to the leaf queue module; the ordering
@@ -142,6 +144,7 @@ describe("processWaitlistForDates cross-lodge pass", () => {
       offerable: true,
       finalPriceCents: 34000,
     });
+    mocks.evaluateOtherLodgePricing.mockResolvedValue(null);
     mocks.reconcileBedAllocations.mockResolvedValue(undefined);
     mocks.acquireLodgeCapacityLock.mockResolvedValue(undefined);
     mocks.transaction.mockImplementation(
@@ -195,6 +198,24 @@ describe("processWaitlistForDates cross-lodge pass", () => {
     // Same-lodge offer records no offered-lodge fields.
     expect(update.data.waitlistOfferedLodgeId).toBeNull();
     expect(update.data.waitlistOfferedPriceCents).toBeNull();
+  });
+
+  // ALP-1363: the accept would refuse it and return it here, to be offered again.
+  it("passes over an entry the other lodge would refuse for want of a paid-up adult, and offers the next", async () => {
+    currentTx = makeTx([
+      candidate({ id: "entry-a", lodgeId: "lodge-a", createdAt: "2026-07-01T10:00:00Z", alternates: ["lodge-b"] }),
+      candidate({ id: "entry-c", lodgeId: "lodge-a", createdAt: "2026-07-02T10:00:00Z", alternates: ["lodge-b"] }),
+    ]);
+    mocks.getWaitlistCrossLodgeOrder.mockResolvedValue("OWN_LODGE_FIRST");
+    mocks.checkCapacityForGuestRanges.mockImplementation(async (lodgeId: string) => ({ available: lodgeId === "lodge-b" }));
+    mocks.evaluateOtherLodgePricing.mockResolvedValueOnce({ violation: {} });
+
+    const { offeredBookingId } = await processWaitlistForDates({ checkIn: CHECK_IN, checkOut: CHECK_OUT, lodgeId: "lodge-b" }, CLUB_FORMAT_TEST);
+
+    expect(offeredBookingId).toBe("entry-c");
+    expect(mocks.evaluateOtherLodgePricing.mock.calls[0]).toEqual([
+      currentTx, expect.objectContaining({ lodgeId: "lodge-b", ownerMemberId: "member-entry-a" }),
+    ]);
   });
 
   // #2258: a suppressed booking must never enter candidacy. If it did, the

@@ -1,7 +1,7 @@
 import { AdminReviewStatus, BookingStatus, type Prisma } from "@prisma/client";
 import { requiresAdultSupervisionReview } from "@/lib/adult-supervision";
 import { isCapacityHoldingBookingStatus } from "@/lib/booking-status";
-import { guestsAtAnotherLodge, type MemberGuestReplacementPolicy } from "@/lib/member-guest-consent-replace";
+import { asksMembersAtAnotherLodge, guestsAtAnotherLodge, type MemberGuestReplacementPolicy } from "@/lib/member-guest-consent-replace";
 
 export const ADULT_SUPERVISION_REVIEW_REASON =
   "This booking does not include an adult guest, so it should be reviewed by an admin.";
@@ -120,11 +120,7 @@ export function waitlistOfferAsksMembersAgain(
   booking: Pick<Parameters<typeof waitlistOfferWaitsForReview>[0], "guests" | "waitlistOfferedLodgeId">,
   memberGuestPolicy: MemberGuestReplacementPolicy,
 ): boolean {
-  return (
-    booking.waitlistOfferedLodgeId !== null &&
-    memberGuestPolicy.membersCanAnswer &&
-    guestsAtAnotherLodge(booking.guests, memberGuestPolicy).some((guest) => guest.consentStatus === "PENDING")
-  );
+  return booking.waitlistOfferedLodgeId !== null && asksMembersAtAnotherLodge(booking.guests, memberGuestPolicy);
 }
 
 type ReviewGate = {

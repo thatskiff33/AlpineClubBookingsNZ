@@ -261,6 +261,17 @@ describe("the states an accepted delegate sees", () => {
     ).toMatchObject({ kind: "ALREADY_ANSWERED", status: "DECLINED" });
   });
 
+  // ALP-1363: the entry a cross-lodge accept closed. Nobody ran out of time to answer.
+  it.each(["EXPIRED", "PENDING", "CONFIRMED"])("says a cancelled booking was cancelled, whatever its request holds (%s)", async (consentStatus) => {
+    const cancelled = guestRow({ consentStatus, booking: { status: "CANCELLED" } });
+    expect(await stateFor(cancelled)).toEqual({ kind: "BOOKING_CANCELLED" });
+    expect(
+      await resolveDelegateConsentPageState({
+        guestId: GUEST_ID, viewerMemberId: STRANGER, db: makeDb(cancelled), delegateResolver: resolver(false), moduleEnabled: moduleOn,
+      }),
+    ).toEqual({ kind: "NOT_FOUND" });
+  });
+
   it("reports a lapsed request as lapsed", async () => {
     expect(await stateFor(guestRow({ consentStatus: "EXPIRED" }))).toEqual({
       kind: "LAPSED",

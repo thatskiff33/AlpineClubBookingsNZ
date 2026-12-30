@@ -52,6 +52,17 @@ export function guestsAtAnotherLodge<Guest extends GuestWithConsent>(
   }));
 }
 
+/** Whether the new booking puts the question to any invited member. */
+export function asksMembersAtAnotherLodge(
+  guests: readonly GuestWithConsent[],
+  policy: MemberGuestReplacementPolicy,
+): boolean {
+  return (
+    policy.membersCanAnswer &&
+    guestsAtAnotherLodge(guests, policy).some((guest) => guest.consentStatus === "PENDING")
+  );
+}
+
 export interface ReplacementConsentPlan {
   /** The columns each new guest row is created with, by the row it replaces. */
   columnsByGuestId: Map<string, MemberGuestConsentColumns>;

@@ -1365,7 +1365,7 @@ async function clean() {
       expect(accepted).toMatchObject({ success: true });
       expect(await row(accepted.newBookingId!)).toMatchObject({
         status: "AWAITING_REVIEW", adminReviewStatus: "PENDING",
-        memberReviewJustification: "Automatic: no adult is staying, and the waitlist entry had no written reason.",
+        memberReviewJustification: "Automatic: no adult has agreed to stay at this lodge, and the waitlist entry had no written reason.",
       });
     });
 
