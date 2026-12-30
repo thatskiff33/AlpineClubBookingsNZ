@@ -139,8 +139,7 @@ beforeEach(() => {
           ) ?? null
         );
       }
-      if (where.correlationKey) return null;
-      return outbox.inDoubt;
+      return null;
     },
   );
   mocks.prisma.paymentTransaction.findUnique.mockResolvedValue({ paymentId: "pay-1", amountCents: 4000 });
@@ -150,7 +149,9 @@ beforeEach(() => {
   mocks.prisma.paymentTransaction.findMany.mockResolvedValue([releaseRow]);
   mocks.prisma.xeroObjectLink.findMany.mockResolvedValue([]);
   mocks.prisma.payment.findUnique.mockResolvedValue({ bookingId: "bk-12345678", xeroInvoiceId: "inv-1", transactions: [releaseRow] });
-  mocks.prisma.xeroSyncOperation.findMany.mockResolvedValue([]);
+  mocks.prisma.xeroSyncOperation.findMany.mockImplementation(async ({ where }) =>
+    where.entityType === "PAYMENT" && outbox.inDoubt && matchesWhere(outbox.inDoubt, { status: where.status }) ? [outbox.inDoubt] : [],
+  );
   mocks.claimAlertCooldown.mockResolvedValue(true);
   // Not a late capture unless a case says so (#4380).
   mocks.prisma.manualRefundTask.findMany.mockResolvedValue([]);
@@ -296,6 +297,7 @@ describe("recordCreditReleasePayments", () => {
       expect(detail).toContain("may already be there");
       // Resolve refuses a RUNNING row, so the officer is told the step before it.
       expect(detail).toMatch(/Mark failed.*Resolve \(fixed in Xero\)/);
+      expect(detail).toContain("queued or has no start time");
       expect(detail).not.toContain("refund the card payment");
     }
 
@@ -328,6 +330,20 @@ describe("recordCreditReleasePayments", () => {
       outbox.inDoubt = { status: "PENDING", startedAt: null, createdAt: ago(1000) };
       await expectHeldAsStuck();
     });
+
+    it("MUTATION: Mark failed immediately after the attempt read cannot hide the payment", async () => {
+      const active = running(60 * 60 * 1000);
+      const failed = { ...active, status: "FAILED", lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, manuallyResolvedAt: null };
+      let current: typeof active | typeof failed = active;
+      mocks.prisma.xeroSyncOperation.findMany.mockImplementation(async ({ where }) => {
+        const row = current;
+        current = failed;
+        return matchesWhere(row, { status: where.status }) ? [row] : [];
+      });
+      const payment = deps();
+      expect(await recordCreditReleasePayments({ deps: payment, now: NOW })).toMatchObject({ held: 1 });
+      expect(payment.createPayment).not.toHaveBeenCalled();
+    });
   });
 
   describe.each([
@@ -335,6 +351,7 @@ describe("recordCreditReleasePayments", () => {
     ["a stuck attempt an officer marked failed (ALP-1271)", XERO_ORPHANED_STALE_RUNNING_ERROR_CODE],
   ])("%s", (_name, lastErrorCode) => {
     const unanswered = (over: { manuallyResolvedAt?: Date } = {}) => ({
+      status: "FAILED",
       createdAt: new Date(NOW.getTime() - 2 * CREDIT_RELEASE_PAYMENT_RETRY_AFTER_MS),
       lastErrorCode,
       manuallyResolvedAt: null,
@@ -359,10 +376,28 @@ describe("recordCreditReleasePayments", () => {
       expect(d.createPayment).not.toHaveBeenCalled();
       expect(mocks.sendAlert).not.toHaveBeenCalled();
     });
+
+    it("MUTATION: a resolved payment leaves the run's slot for the next payment", async () => {
+      mocks.prisma.payment.findMany.mockResolvedValue([
+        { id: "pay-resolved", transactions: [{ id: "ask-resolved" }] },
+        { id: "pay-1", transactions: [{ id: "ask-1" }] },
+      ]);
+      mocks.prisma.payment.findUnique.mockResolvedValueOnce({
+        bookingId: "bk-resolved", xeroInvoiceId: "inv-resolved",
+        transactions: [{ ...releaseRow, id: "ask-resolved", stripePaymentIntentId: "pi_resolved" }],
+      });
+      mocks.prisma.xeroSyncOperation.findMany.mockImplementation(async ({ where }) =>
+        where.localId === "ask-resolved" ? [unanswered({ manuallyResolvedAt: NOW })] : [],
+      );
+      const payment = deps();
+      expect(await recordCreditReleasePayments({ limit: 1, deps: payment, now: NOW })).toMatchObject({ held: 1, recorded: 1 });
+      expect(payment.createPayment).toHaveBeenCalledWith(expect.objectContaining({ localId: "ask-1" }));
+      expect(mocks.sendAlert).not.toHaveBeenCalled();
+    });
   });
 
   describe("retries", () => {
-    const failedAt = (ms: number) => ({ createdAt: new Date(NOW.getTime() - ms) });
+    const failedAt = (ms: number) => ({ status: "FAILED", createdAt: new Date(NOW.getTime() - ms) });
 
     it("backs off for an hour after a failed attempt", async () => {
       mocks.prisma.xeroSyncOperation.findMany.mockResolvedValue([failedAt(CREDIT_RELEASE_PAYMENT_RETRY_AFTER_MS - 1000)]);
