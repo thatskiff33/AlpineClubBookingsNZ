@@ -26,30 +26,6 @@ ALTER TABLE "AdultMemberHostingPolicy"
 
 -- The revision trigger learns the new column: without it, saving only this choice would be
 -- classed as no change, keep the old version, and let two editors both believe they had won.
-CREATE OR REPLACE FUNCTION, so the trigger definition itself is untouched, and
--- for exactly the reason 20260803020000 replaced it: a body that does not
--- compare this column would classify a Group-Trip-only edit as a NON-MATERIAL
--- write, silently reset NEW."version" to OLD."version", discard the API's
--- `version + 1`, and leave two admins editing the scope set each believing they
--- had won the compare-and-swap.
---
--- The rest of the contract is unchanged: inserts must start at 1, a material
--- update must present OLD + 1, and a genuinely non-material write keeps the old
--- token so a no-op cannot invalidate somebody else's open editor.
---
--- Old-colour safety: a draining old colour's UPDATE does not name the new
--- column, so NEW and OLD agree on it and its writes are classified exactly as
--- they were before this migration.
---
--- REVERSING THIS MIGRATION IS NOT "DROP THE COLUMN", and getting that wrong
--- breaks EVERY policy update rather than only the new feature. plpgsql resolves
--- NEW."hostScopeSameGroupTrip" at RUNTIME, not at CREATE FUNCTION time, so a
--- bare `ALTER TABLE ... DROP COLUMN "hostScopeSameGroupTrip"` leaves this
--- function in place naming a field that no longer exists and every subsequent
--- UPDATE on "AdultMemberHostingPolicy" raises `record "new" has no field
--- "hostScopeSameGroupTrip"`. A reverse must CREATE OR REPLACE this function back
--- to the 20260803020000 two-column body FIRST, in the same transaction as the
--- DROP CONSTRAINT and DROP COLUMN.
 CREATE OR REPLACE FUNCTION "version_adult_member_hosting_policy"()
 RETURNS trigger
 LANGUAGE plpgsql

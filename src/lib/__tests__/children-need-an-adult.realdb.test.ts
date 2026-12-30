@@ -1,0 +1,533 @@
+/**
+ * ALP-1353 (`INV-HOST-054` to `INV-HOST-056`): every night a child stays needs an
+ * adult who has agreed to come, under a club and lodge choice, through the real
+ * doors against real PostgreSQL.
+ *
+ * What only a database can show: the review columns, the beds and the payment an
+ * upgrade leaves alone; two halves of a split booking written in one transaction;
+ * and an approval that covers only the nights it was shown.
+ *
+ * The upgrade rows are inserted by SQL that names neither new column, as v0.16.0
+ * wrote them. Only the session, Stripe, the page cache, the delivery policy and the
+ * mail transport are doubles. Runs only against the guarded, disposable realdb database.
+ */
+import { randomUUID } from "node:crypto";
+import { NextRequest } from "next/server";
+import { Role, type PrismaClient } from "@prisma/client";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { BatchModifyInput } from "@/lib/booking-modify";
+import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
+import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { raceSession } from "./support/race-session-double";
+
+vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
+vi.mock("@/lib/stripe", async (importOriginal) =>
+  (await import("./support/stripe-race-double")).stripeRaceDouble(await importOriginal()),
+);
+// Next's page cache only exists inside a running server.
+vi.mock("@/lib/public-content-revalidation", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/public-content-revalidation")),
+  revalidatePublicPageContent: vi.fn(),
+}));
+vi.mock("@/lib/environment-delivery-policy", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/environment-delivery-policy")),
+  resolveDeliveryPolicy: vi.fn(async () => ({ kind: "allow", grounds: "production", clearance: {} })),
+}));
+vi.mock("@/lib/email/internal", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/email/internal")),
+  getEmailTransporter: vi.fn(async () => ({
+    transporter: { sendMail: async () => ({ messageId: "alp1353" }) },
+    modeLabel: "alp1353 fake transport",
+  })),
+}));
+
+const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
+const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
+const PREFIX = "cna1353";
+const OFFICER = `${PREFIX}officer`;
+const LODGE = `${PREFIX}lodge`;
+const SEASON = `${PREFIX}season`;
+const NIGHT_CENTS = 5_000;
+const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+const FRI = "2026-09-04";
+const SAT = "2026-09-05";
+const SUN = "2026-09-06";
+const MON = "2026-09-07";
+const TUE = "2026-09-08";
+const after = (iso: string) => new Date(day(iso).getTime() + 86_400_000).toISOString().slice(0, 10);
+
+let prisma: PrismaClient;
+let batches: typeof import("@/lib/booking-batch-modification-service");
+let dates: typeof import("@/lib/booking-date-modification-service");
+let clubTime: typeof import("@/lib/club-time");
+let createRoute: typeof import("@/app/api/bookings/route");
+let quoteRoute: typeof import("@/app/api/bookings/quote/route");
+let modifyQuoteRoute: typeof import("@/app/api/bookings/[id]/modify-quote/route");
+let guestsRoute: typeof import("@/app/api/bookings/[id]/guests/route");
+let removeRoute: typeof import("@/app/api/bookings/[id]/guests/[guestId]/route");
+let reviewRoute: typeof import("@/app/api/admin/bookings/[id]/review/route");
+let queueRoute: typeof import("@/app/api/admin/booking-reviews/route");
+let settingRoute: typeof import("@/app/api/admin/booking-policies/adult-member-hosting/route");
+let copyRoute: typeof import("@/app/api/admin/bookings/[id]/copy/route");
+let forceRoute: typeof import("@/app/api/admin/bookings/[id]/force-confirm/route");
+let role: SuiteEnvironmentRoleDeclaration | undefined;
+
+type Tier = "ADULT" | "CHILD" | "YOUTH";
+type Person = { id: string; name: string; tier: Tier; nights: string[] };
+type Row = { id: string; ownerId: string; people: Person[] };
+
+async function clean(): Promise<void> {
+  const ids = (await prisma.booking.findMany({ where: { lodgeId: LODGE }, select: { id: true } })).map(({ id }) => id);
+  const bookingId = { in: ids };
+  const memberId = { in: (await prisma.member.findMany({ where: { email: { startsWith: PREFIX } }, select: { id: true } })).map(({ id }) => id) };
+  const paymentId = { in: (await prisma.payment.findMany({ where: { bookingId }, select: { id: true } })).map(({ id }) => id) };
+  await prisma.auditLog.deleteMany({ where: { OR: [{ targetId: bookingId }, { memberId }, { actorMemberId: memberId }, { subjectMemberId: memberId }] } });
+  await prisma.owedNotice.deleteMany({ where: { subjectId: bookingId } });
+  await prisma.emailLog.deleteMany({ where: { OR: [{ bookingId }, { to: { startsWith: PREFIX } }] } });
+  await releaseBookingFinancialHistoryForTeardown(prisma, ids);
+  await prisma.xeroSyncOperation.deleteMany({ where: { localId: bookingId } });
+  await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId } });
+  await prisma.manualRefundTask.deleteMany({ where: { bookingId } });
+  await prisma.bookingEvent.deleteMany({ where: { bookingId } });
+  await prisma.hostingCoverageReevaluation.deleteMany({ where: { memberId } });
+  await prisma.hostingCoverageIncident.deleteMany({ where: { bookingId } });
+  await prisma.bookingModification.deleteMany({ where: { bookingId } });
+  await prisma.memberCredit.deleteMany({ where: { memberId } });
+  await prisma.bedAllocation.deleteMany({ where: { bookingId } });
+  await prisma.paymentTransaction.deleteMany({ where: { paymentId } });
+  await prisma.payment.deleteMany({ where: { bookingId } });
+  await prisma.bookingGuestNightAdjustment.deleteMany({ where: { bookingId } });
+  await prisma.bookingGuest.deleteMany({ where: { bookingId } });
+  await prisma.booking.updateMany({ where: { id: bookingId }, data: { parentBookingId: null } });
+  await prisma.booking.deleteMany({ where: { id: bookingId } });
+  await prisma.adultMemberHostingPolicy.deleteMany({ where: { OR: [{ lodgeId: LODGE }, { lodgeId: null }] } });
+  await prisma.member.deleteMany({ where: { id: memberId, NOT: { id: OFFICER } } });
+}
+
+async function newMember(): Promise<string> {
+  const { id } = await prisma.member.create({ data: {
+    email: `${PREFIX}${randomUUID()}@example.invalid`, passwordHash: "not-a-password", firstName: "Pat", lastName: "Owner",
+    ageTier: "ADULT", role: Role.USER, canLogin: true, dateOfBirth: day("1980-01-01"), emailVerified: true,
+  } });
+  await prisma.memberAccessRole.create({ data: { memberId: id, role: "USER" } });
+  return id;
+}
+
+type Seed = {
+  status?: string;
+  ownerId?: string;
+  parentId?: string;
+  review?: { status: "PENDING" | "APPROVED"; reason: string };
+  paid?: boolean;
+};
+
+/** A booking as v0.16.0 wrote it: plain SQL that names neither new column. */
+async function seed(party: Array<[tier: Tier, nights: string[]]>, { status = "PAID", ownerId, parentId, review, paid = true }: Seed = {}): Promise<Row> {
+  const owner = ownerId ?? (await newMember());
+  const id = `${PREFIX}b${randomUUID()}`;
+  const all = party.flatMap(([, nights]) => nights).sort();
+  const total = all.length * NIGHT_CENTS;
+  await prisma.$executeRaw`
+    INSERT INTO "Booking" ("id", "memberId", "lodgeId", "checkIn", "checkOut", "status", "totalPriceCents", "finalPriceCents",
+      "hasNonMembers", "parentBookingId", "requiresAdminReview", "adminReviewStatus", "adminReviewReason", "updatedAt")
+    VALUES (${id}, ${owner}, ${LODGE}, ${day(all[0]!)}::date, ${day(after(all.at(-1)!))}::date, ${status}::"BookingStatus", ${total}, ${total},
+      true, ${parentId ?? null}, ${review !== undefined}, ${review?.status ?? null}::"AdminReviewStatus", ${review?.reason ?? null}, now())`;
+  const people: Person[] = [];
+  for (const [index, [tier, nights]] of party.entries()) {
+    const person = { id: `${PREFIX}g${randomUUID()}`, name: `${tier === "ADULT" ? "Grown" : "Young"} Guest${index}`, tier, nights };
+    people.push(person);
+    await prisma.$executeRaw`
+      INSERT INTO "BookingGuest" ("id", "bookingId", "firstName", "lastName", "ageTier", "isMember", "stayStart", "stayEnd", "priceCents")
+      VALUES (${person.id}, ${id}, ${person.name.split(" ")[0]}, ${person.name.split(" ")[1]}, ${tier}::"AgeTier", false,
+        ${day(nights[0]!)}::date, ${day(after(nights.at(-1)!))}::date, ${nights.length * NIGHT_CENTS})`;
+    for (const night of nights) {
+      await prisma.$executeRaw`
+        INSERT INTO "BookingGuestNight" ("id", "bookingGuestId", "stayDate", "priceCents", "priceSource")
+        VALUES (${randomUUID()}, ${person.id}, ${day(night)}::date, ${NIGHT_CENTS}, 'SOLD'::"BookingGuestNightPriceSource")`;
+    }
+  }
+  if (paid) {
+    await prisma.payment.create({ data: { bookingId: id, amountCents: total, status: "SUCCEEDED", source: "STRIPE" } });
+  }
+  return { id, ownerId: owner, people };
+}
+
+const asMember = (id: string) => { raceSession.current = { user: { id, role: "USER", accessRoles: [{ role: "USER" }], canLogin: true } }; };
+const asOfficer = () => { raceSession.current = { user: { id: OFFICER, role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } }; };
+/** An address of its own per request: the rate limiter counts across runs on one database. */
+const send = (method: string, body: unknown, url = "http://localhost/api") =>
+  new NextRequest(url, { method, headers: { "content-type": "application/json", "x-forwarded-for": `2001:db8:${randomUUID().slice(9, 23).replaceAll("-", ":")}::1` }, ...(method === "GET" ? {} : { body: JSON.stringify(body) }) });
+const params = (row: { id: string }) => ({ params: Promise.resolve({ id: row.id }) });
+const answer = async (response: Response) => ({ http: response.status, body: (await response.json()) as Record<string, any> });
+
+/** The club's or the lodge's choice, saved through the settings route. */
+async function choose(supervisionMode: "INHERIT" | "DISABLED" | "ADMIN_REVIEW_REQUIRED", lodgeId?: string) {
+  asOfficer();
+  const query = lodgeId ? `?lodgeId=${lodgeId}` : "";
+  const now = await answer(await settingRoute.GET(send("GET", null, `http://localhost/api${query}`)));
+  const saved = await answer(await settingRoute.PUT(send("PUT", {
+    mode: now.body.mode, capacityMode: now.body.capacityMode ?? "NO_HOLD", hostScopes: now.body.hostScopes, supervisionMode,
+    ...(now.body.configured ? { version: now.body.version } : {}), ...(lodgeId ? { lodgeId } : {}),
+  })));
+  expect(saved.http, JSON.stringify(saved.body)).toBe(200);
+  return saved.body;
+}
+
+const guest = (tier: Tier, nights: string[], lastName = "Party") => ({
+  firstName: tier === "ADULT" ? "Grown" : "Young", lastName, ageTier: tier, isMember: false,
+  stayStart: nights[0], stayEnd: after(nights.at(-1)!), nights,
+});
+const FRIDAY_ADULT = [guest("ADULT", [FRI]), guest("CHILD", [FRI, SAT, SUN])];
+const request = (guests: unknown[], extra: Record<string, unknown> = {}) => ({ checkIn: FRI, checkOut: MON, lodgeId: LODGE, guests, ...extra });
+const create = async (guests: unknown[], extra: Record<string, unknown> = {}) => answer(await createRoute.POST(send("POST", request(guests, extra))));
+
+const edit = (row: Row, input: BatchModifyInput, actor: "MEMBER" | "OFFICER" = "MEMBER") =>
+  batches.modifyBookingBatch({
+    bookingId: row.id, ipAddress: "127.0.0.1", input: { settlementMethod: "credit", ...input } as BatchModifyInput,
+    actor: actor === "OFFICER" ? { id: OFFICER, role: Role.ADMIN } : { id: row.ownerId, role: Role.USER },
+    todayAtClub: clubTime.requireCalendarDate("2026-07-01"), format: CLUB_FORMAT_TEST,
+  });
+const stays = (row: Row, nights: string[][]) => ({
+  guestStayRanges: row.people.map((person, index) => ({
+    guestId: person.id, stayStart: nights[index]![0]!, stayEnd: after(nights[index]!.at(-1)!), nights: nights[index]!,
+  })),
+});
+/** A corrected spelling: no price, night or person changes. */
+const rename = (row: Row) => edit(row, { guestUpdates: [{ guestId: row.people[0]!.id, firstName: `${row.people[0]!.name.split(" ")[0]}e`, lastName: row.people[0]!.name.split(" ")[1]! }] });
+
+const REVIEW = {
+  requiresAdminReview: true, adminReviewReason: true, memberReviewJustification: true, adminReviewStatus: true, adminReviewNotes: true,
+  adminReviewedById: true, adminReviewedAt: true, adultSupervisionEvidence: true, adultMemberHostingReviewStatus: true,
+} as const;
+const review = (row: { id: string }) => prisma.booking.findUniqueOrThrow({ where: { id: row.id }, select: { status: true, ...REVIEW } });
+/** Everything an upgrade must leave as it was. */
+const untouched = async (rows: Row[]) =>
+  Promise.all(rows.map(async (row) => ({
+    booking: await review(row),
+    payment: await prisma.payment.findUnique({ where: { bookingId: row.id }, select: { status: true, amountCents: true } }),
+    beds: await prisma.bedAllocation.findMany({ where: { bookingId: row.id }, select: { bedId: true, stayDate: true }, orderBy: [{ stayDate: "asc" }, { bedId: "asc" }] }),
+  })));
+
+async function card(row: { id: string }) {
+  asOfficer();
+  const listed = await answer(await queueRoute.GET(send("GET", null, `http://localhost/api?status=PENDING&bookingId=${row.id}`)));
+  return listed.body.data[0]?.reviewCard as { key: string; uncoveredNights: Array<{ name: string; nights: string[] }>; hostingNights: unknown[]; hostingPending: boolean };
+}
+async function approve(row: { id: string }, body: Record<string, unknown>) {
+  asOfficer();
+  return answer(await reviewRoute.PATCH(send("PATCH", { status: "APPROVED", notifyMember: false, ...body }), params(row)));
+}
+
+(RUN ? describe : describe.skip)("ALP-1353 children need an adult every night, real PostgreSQL", { timeout: 60_000 }, () => {
+  beforeAll(async () => {
+    assertSafeRaceDbUrl(RACE_DB_URL, "ALP-1353 children need an adult");
+    process.env.DATABASE_URL = RACE_DB_URL;
+    const { declareEnvironmentRoleForSuite } = await import("./helpers/environment-role");
+    role = declareEnvironmentRoleForSuite("non-production");
+    ({ prisma } = await import("@/lib/prisma"));
+    batches = await import("@/lib/booking-batch-modification-service");
+    dates = await import("@/lib/booking-date-modification-service");
+    clubTime = await import("@/lib/club-time");
+    createRoute = await import("@/app/api/bookings/route");
+    quoteRoute = await import("@/app/api/bookings/quote/route");
+    modifyQuoteRoute = await import("@/app/api/bookings/[id]/modify-quote/route");
+    guestsRoute = await import("@/app/api/bookings/[id]/guests/route");
+    removeRoute = await import("@/app/api/bookings/[id]/guests/[guestId]/route");
+    reviewRoute = await import("@/app/api/admin/bookings/[id]/review/route");
+    queueRoute = await import("@/app/api/admin/booking-reviews/route");
+    settingRoute = await import("@/app/api/admin/booking-policies/adult-member-hosting/route");
+    copyRoute = await import("@/app/api/admin/bookings/[id]/copy/route");
+    forceRoute = await import("@/app/api/admin/bookings/[id]/force-confirm/route");
+    await clean();
+    await prisma.member.upsert({ where: { id: OFFICER }, create: {
+      id: OFFICER, email: `${OFFICER}@example.invalid`, passwordHash: "not-a-password", firstName: "Review", lastName: "Officer", ageTier: "ADULT", role: Role.ADMIN, canLogin: true,
+    }, update: {} });
+    await prisma.memberAccessRole.upsert({ where: { memberId_role: { memberId: OFFICER, role: "ADMIN" } }, create: { memberId: OFFICER, role: "ADMIN" }, update: {} });
+    await prisma.lodge.upsert({ where: { id: LODGE }, create: { id: LODGE, name: "Children proof", slug: LODGE }, update: { active: true } });
+    await prisma.lodgeSettings.upsert({ where: { id: LODGE }, create: { id: LODGE, lodgeId: LODGE, capacity: 20 }, update: { capacity: 20 } });
+    await prisma.membershipTypeSeasonRate.deleteMany({ where: { seasonId: SEASON } });
+    await prisma.season.deleteMany({ where: { id: SEASON } });
+    const types = await prisma.membershipType.findMany({ select: { id: true } });
+    await prisma.season.create({ data: {
+      id: SEASON, lodgeId: LODGE, name: "Children proof", type: "WINTER", startDate: day("2026-06-01"), endDate: day("2026-10-31"), active: true,
+      membershipTypeRates: { create: types.map(({ id }) => ({ membershipTypeId: id, ageTier: null, pricePerNightCents: NIGHT_CENTS })) },
+    } });
+  }, 120_000);
+  beforeEach(clean);
+  afterAll(async () => {
+    try {
+      if (!prisma) return;
+      await clean();
+      await prisma.membershipTypeSeasonRate.deleteMany({ where: { seasonId: SEASON } });
+      await prisma.season.deleteMany({ where: { id: SEASON } });
+      await prisma.lodgeSettings.deleteMany({ where: { id: LODGE } });
+      await prisma.lodge.deleteMany({ where: { id: LODGE } });
+      await prisma.memberAccessRole.deleteMany({ where: { memberId: OFFICER } });
+      await prisma.member.deleteMany({ where: { id: OFFICER } });
+    } finally {
+      raceSession.current = null;
+      role?.restore();
+      await prisma?.$disconnect();
+    }
+  });
+
+  describe("bookings from before the upgrade", () => {
+    const OLD_REASON = "This booking does not include an adult guest, so it should be reviewed by an admin.";
+    async function oldBookings() {
+      const fridayAdult = await seed([["ADULT", [FRI]], ["CHILD", [FRI, SAT]]]);
+      const approved = await seed([["CHILD", [FRI, SAT]]], { review: { status: "APPROVED", reason: OLD_REASON } });
+      const pending = await seed([["YOUTH", [FRI, SAT]]], { review: { status: "PENDING", reason: OLD_REASON } });
+      const parent = await seed([["ADULT", [FRI, SAT]]]);
+      const child = await seed([["CHILD", [FRI, SAT]]], {
+        ownerId: parent.ownerId, parentId: parent.id, status: "PENDING", paid: false, review: { status: "PENDING", reason: OLD_REASON },
+      });
+      return { fridayAdult, approved, pending, parent, child };
+    }
+
+    it("a setting change, a read and a corrected name leave every review, status, payment and bed alone", async () => {
+      const rows = await oldBookings();
+      const list = [rows.fridayAdult, rows.approved, rows.pending, rows.parent];
+      const before = await untouched([...list, rows.child]);
+
+      await choose("DISABLED");
+      await choose("ADMIN_REVIEW_REQUIRED", LODGE);
+      await choose("INHERIT", LODGE);
+      await choose("ADMIN_REVIEW_REQUIRED");
+      await card(rows.pending);
+      for (const row of list) await rename(row);
+
+      expect(await untouched([...list, rows.child])).toEqual(before);
+    });
+
+    it("adding an uncovered night opens a review for that night only, and the booking stays paid", async () => {
+      const { fridayAdult } = await oldBookings();
+      await edit(fridayAdult, { checkOut: MON, ...stays(fridayAdult, [[FRI], [FRI, SAT, SUN]]), memberReviewJustification: "Their aunt is there." });
+      const child = fridayAdult.people[1]!;
+      expect(await review(fridayAdult)).toMatchObject({
+        status: "PAID", adminReviewStatus: "PENDING", memberReviewJustification: "Their aunt is there.",
+        adultSupervisionEvidence: { uncovered: [{ guestId: child.id, nights: [SUN] }], decided: [] },
+      });
+      expect((await card(fridayAdult)).uncoveredNights).toEqual([{ name: child.name, nights: [SUN] }]);
+    });
+
+    it("an old approval covers the nights held then, and not one added later", async () => {
+      const { approved } = await oldBookings();
+      const child = approved.people[0]!;
+      await edit(approved, { checkOut: MON, ...stays(approved, [[FRI, SAT, SUN]]), memberReviewJustification: "One more night." });
+      expect(await review(approved)).toMatchObject({
+        status: "PAID", adminReviewStatus: "PENDING",
+        adultSupervisionEvidence: { uncovered: [{ guestId: child.id, nights: [SUN] }], decided: [{ guestId: child.id, nights: [FRI, SAT] }] },
+      });
+    });
+  });
+
+  describe("the setting", () => {
+    it("falls from the lodge to the club to officer approval, and each choice moves the version", async () => {
+      asOfficer();
+      const unset = await answer(await settingRoute.GET(send("GET", null, `http://localhost/api?lodgeId=${LODGE}`)));
+      expect(unset.body).toMatchObject({ supervisionMode: "INHERIT", effective: { supervisionMode: "ADMIN_REVIEW_REQUIRED", supervisionModeSource: "BUILT_IN_DEFAULT" } });
+      expect(await choose("DISABLED")).toMatchObject({ version: 1, effective: { supervisionMode: "DISABLED", supervisionModeSource: "CLUB_WIDE", mode: "DISABLED" } });
+      expect(await choose("ADMIN_REVIEW_REQUIRED")).toMatchObject({ version: 2 });
+      expect(await choose("DISABLED", LODGE)).toMatchObject({ supervisionMode: "DISABLED", effective: { supervisionMode: "DISABLED", supervisionModeSource: "LODGE" } });
+      expect(await choose("INHERIT", LODGE)).toMatchObject({ version: 2, supervisionMode: "INHERIT", effective: { supervisionMode: "ADMIN_REVIEW_REQUIRED", supervisionModeSource: "CLUB_WIDE" } });
+    });
+
+    it("a stored refusal is read as officer approval, never as off, and the club row cannot inherit", async () => {
+      const insert = (mode: "ENFORCED" | "INHERIT") => prisma.adultMemberHostingPolicy.create({ data: { scopeKey: "club-wide", mode: "DISABLED", capacityMode: "NO_HOLD", supervisionMode: mode } });
+      await expect(insert("INHERIT")).rejects.toThrow();
+      await insert("ENFORCED");
+      asMember(await newMember());
+      expect((await create(FRIDAY_ADULT)).http).toBe(400);
+    });
+  });
+
+  describe("making a booking", () => {
+    it("quotes the nights, asks the member why, and parks the booking with them", async () => {
+      asMember(await newMember());
+      const quoted = await answer(await quoteRoute.POST(send("POST", request(FRIDAY_ADULT))));
+      expect(quoted.body.adultSupervision, JSON.stringify(quoted.body)).toEqual({ needsReason: true, nights: [SAT, SUN], children: [{ guestIndex: 1, nights: [SAT, SUN] }] });
+
+      expect((await create(FRIDAY_ADULT)).http).toBe(400);
+      const made = await create(FRIDAY_ADULT, { memberReviewJustification: "Their aunt is staying." });
+      expect(made.http, JSON.stringify(made.body)).toBe(201);
+      const child = await prisma.bookingGuest.findFirstOrThrow({ where: { bookingId: made.body.id, ageTier: "CHILD" } });
+      const stored = await review(made.body as { id: string });
+      expect(stored).toMatchObject({
+        status: "AWAITING_REVIEW", adminReviewStatus: "PENDING",
+        adultSupervisionEvidence: { uncovered: [{ guestId: child.id, nights: [SAT, SUN] }], decided: [] },
+      });
+      expect(stored.adminReviewReason).toMatch(/5 Sep.* 6 Sep/);
+    });
+
+    it("asks for nothing where the lodge allows it, or an adult stays every night", async () => {
+      asMember(await newMember());
+      const covered = await create([guest("ADULT", [FRI, SAT, SUN]), guest("CHILD", [SAT, SUN])]);
+      expect(covered.http, JSON.stringify(covered.body)).toBe(201);
+      expect(await review(covered.body as { id: string })).toMatchObject({ requiresAdminReview: false, adultSupervisionEvidence: null });
+
+      await choose("DISABLED", LODGE);
+      asMember(await newMember());
+      const allowed = await create(FRIDAY_ADULT);
+      expect(allowed.http, JSON.stringify(allowed.body)).toBe(201);
+      expect(await review(allowed.body as { id: string })).toMatchObject({ requiresAdminReview: false, adultSupervisionEvidence: null });
+    });
+
+    it("shows an officer the nights and records what they approved, on a new booking and on a copy", async () => {
+      const forMemberId = await newMember();
+      asOfficer();
+      const asked = await create(FRIDAY_ADULT, { forMemberId, draft: true });
+      expect(asked).toMatchObject({ http: 409, body: { code: "ADULT_SUPERVISION_CONFIRM_REQUIRED", adultSupervision: { nights: [SAT, SUN], children: [{ name: "Young Party" }] } } });
+      const made = await create(FRIDAY_ADULT, { forMemberId, draft: true, adultSupervisionReason: "Aunt on another booking." });
+      expect(made.http, JSON.stringify(made.body)).toBe(201);
+      expect(await review(made.body as { id: string })).toMatchObject({
+        status: "DRAFT", adminReviewStatus: "APPROVED", adminReviewNotes: "Aunt on another booking.", adminReviewedById: OFFICER,
+        adultSupervisionEvidence: { decided: [{ nights: [SAT, SUN] }] },
+      });
+
+      const copy = (body: object) => copyRoute.POST(send("POST", { checkIn: "2026-09-11", ...body }), params(made.body as { id: string })).then(answer);
+      expect(await copy({})).toMatchObject({ http: 409, body: { code: "ADULT_SUPERVISION_CONFIRM_REQUIRED" } });
+      const copied = await copy({ adultSupervisionReason: "The same aunt." });
+      expect(copied.http, JSON.stringify(copied.body)).toBe(200);
+      const [copiedId] = (await prisma.booking.findMany({ where: { lodgeId: LODGE, checkIn: day("2026-09-11") }, select: { id: true } })).map(({ id }) => id);
+      const copiedReview = await review({ id: copiedId! });
+      expect(copiedReview).toMatchObject({ adminReviewNotes: "The same aunt." });
+      expect(JSON.stringify(copiedReview.adultSupervisionEvidence)).not.toContain(SAT);
+    });
+  });
+
+  describe("changing a booking", () => {
+    const covered = () => seed([["ADULT", [FRI, SAT, SUN]], ["CHILD", [FRI, SAT, SUN]]]);
+
+    it("previews the new gap, refuses the member without a reason, and records an officer's save as approved", async () => {
+      const row = await covered();
+      const change = stays(row, [[FRI], [FRI, SAT, SUN]]);
+      asMember(row.ownerId);
+      const preview = await answer(await modifyQuoteRoute.POST(send("POST", change), params(row)));
+      expect(preview.body.adultSupervision, JSON.stringify(preview.body)).toEqual({ needsReason: true, nights: [SAT, SUN], children: [{ name: row.people[1]!.name, nights: [SAT, SUN] }] });
+      await expect(edit(row, change)).rejects.toThrow(/reason/i);
+
+      await edit(row, change, "OFFICER");
+      expect(await review(row)).toMatchObject({ status: "PAID", adminReviewStatus: "APPROVED", adultSupervisionEvidence: { decided: [{ guestId: row.people[1]!.id, nights: [SAT, SUN] }] } });
+    });
+
+    it("clears an open review once an adult covers every night", async () => {
+      const row = await covered();
+      await edit(row, { ...stays(row, [[FRI], [FRI, SAT, SUN]]), memberReviewJustification: "Why." });
+      await edit(row, stays(row, [[FRI, SAT, SUN], [FRI, SAT, SUN]]));
+      expect(await review(row)).toMatchObject({ status: "PAID", requiresAdminReview: false, adminReviewStatus: null, adultSupervisionEvidence: null });
+    });
+
+    it("opens nothing while the rule is off, and leaves a recorded review for the officer", async () => {
+      const row = await covered();
+      await edit(row, { ...stays(row, [[FRI], [FRI, SAT, SUN]]), memberReviewJustification: "Why." });
+      const other = await covered();
+      await choose("DISABLED");
+      await edit(other, stays(other, [[FRI], [FRI, SAT, SUN]]));
+      expect(await review(other)).toMatchObject({ requiresAdminReview: false });
+      await rename(row);
+      expect(await review(row)).toMatchObject({ requiresAdminReview: true, adminReviewStatus: "PENDING" });
+    });
+
+    it("the older date change refuses a member a new uncovered night and records an officer's; so does a shift", async () => {
+      const row = await seed([["CHILD", [FRI, SAT]]], { review: { status: "APPROVED", reason: "Old." } });
+      const longer = (actor: { id: string; role: Role }) =>
+        dates.modifyBookingDates({ bookingId: row.id, actor, input: { checkOut: MON }, ipAddress: "127.0.0.1" });
+      await expect(longer({ id: row.ownerId, role: Role.USER })).rejects.toThrow(/Open Edit Booking/);
+      await longer({ id: OFFICER, role: Role.ADMIN });
+      expect(await review(row)).toMatchObject({ status: "PAID", adminReviewStatus: "APPROVED", adminReviewedById: OFFICER, adultSupervisionEvidence: { uncovered: [{ nights: [SUN] }], decided: [{ nights: [FRI, SAT, SUN] }] } });
+
+      await dates.adminShiftBookingDates({ bookingId: row.id, actor: { id: OFFICER, role: Role.ADMIN }, input: { checkIn: SAT, checkOut: TUE }, ipAddress: "127.0.0.1" });
+      expect(await review(row)).toMatchObject({ adminReviewStatus: "APPROVED", adultSupervisionEvidence: { uncovered: [{ nights: [MON] }] } });
+    });
+
+    it("a child added for nights the adult is away is refused a member; an adult who leaves is never kept", async () => {
+      const row = await seed([["ADULT", [FRI, SAT]], ["CHILD", [FRI]], ["ADULT", [SUN]]]);
+      await edit(row, stays(row, [[FRI], [FRI], [SUN]]));
+      asMember(row.ownerId);
+      const add = () => guestsRoute.POST(send("POST", { guests: [{ firstName: "Late", lastName: "Child", ageTier: "CHILD", isMember: false }] }), params(row)).then(answer);
+      const refused = await add();
+      expect(refused.http).toBe(400);
+      expect(refused.body.error).toMatch(/Open Edit Booking/);
+      asOfficer();
+      expect((await add()).http).toBe(200);
+      const late = await prisma.bookingGuest.findFirstOrThrow({ where: { bookingId: row.id, firstName: "Late" } });
+      expect(await review(row)).toMatchObject({ adminReviewStatus: "APPROVED", adultSupervisionEvidence: { decided: [{ guestId: late.id, nights: [SAT] }] } });
+
+      asMember(row.ownerId);
+      const left = await answer(await removeRoute.DELETE(send("DELETE", { settlementMethod: "credit" }), { params: Promise.resolve({ id: row.id, guestId: row.people[0]!.id }) }));
+      expect(left.http, JSON.stringify(left.body)).toBe(200);
+      expect(await review(row)).toMatchObject({
+        status: "PAID", adminReviewStatus: "PENDING", memberReviewJustification: expect.stringContaining("removing Grown Guest0"),
+        adultSupervisionEvidence: { decided: [{ guestId: late.id, nights: [SAT] }] },
+      });
+      expect((await card(row)).uncoveredNights.map(({ nights }) => nights)).toEqual([[FRI], [FRI]]);
+    });
+
+    it("an adult leaving one half of a split booking opens the other half's review, its status and beds unchanged", async () => {
+      const parent = await seed([["ADULT", [FRI, SAT]]]);
+      const child = await seed([["CHILD", [FRI, SAT]]], { ownerId: parent.ownerId, parentId: parent.id, status: "PENDING", paid: false });
+      const [before] = await untouched([child]);
+      await edit(parent, { checkOut: SAT, ...stays(parent, [[FRI]]) });
+      expect(await review(parent)).toMatchObject({ requiresAdminReview: false });
+      const [now] = await untouched([child]);
+      expect(now).toMatchObject({
+        booking: { status: before!.booking.status, adminReviewStatus: "PENDING", adultSupervisionEvidence: { uncovered: [{ guestId: child.people[0]!.id, nights: [SAT] }] } },
+        beds: before!.beds,
+      });
+      await edit(parent, { checkOut: SUN, ...stays(parent, [[FRI, SAT]]) });
+      expect(await untouched([child])).toEqual([before]);
+    });
+  });
+
+  describe("the officer's card", () => {
+    async function flagged() {
+      const row = await seed([["ADULT", [FRI, SAT, SUN]], ["CHILD", [FRI, SAT, SUN]]]);
+      await edit(row, { ...stays(row, [[FRI], [FRI, SAT, SUN]]), memberReviewJustification: "Why." });
+      return row;
+    }
+
+    it("approves the nights shown and refuses a card that is out of date", async () => {
+      const row = await flagged();
+      const seen = await card(row);
+      await edit(row, { ...stays(row, [[FRI, SAT], [FRI, SAT, SUN]]), memberReviewJustification: "Why." });
+      const before = await review(row);
+      expect(await approve(row, { reviewKey: seen.key })).toMatchObject({ http: 409, body: { code: "REVIEW_CARD_OUT_OF_DATE" } });
+      expect(await approve(row, {})).toMatchObject({ http: 409 });
+      expect(await review(row)).toEqual(before);
+
+      const { key } = await card(row);
+      expect(await approve(row, { reviewKey: key })).toMatchObject({ http: 200 });
+      expect(await review(row)).toMatchObject({ status: "PAID", adminReviewStatus: "APPROVED", adultSupervisionEvidence: { decided: [{ guestId: row.people[1]!.id, nights: [SUN] }] } });
+
+      // The approval is for Sunday, so taking the adult off Saturday asks again, about Saturday.
+      await edit(row, { ...stays(row, [[FRI], [FRI, SAT, SUN]]), memberReviewJustification: "Now this." });
+      expect((await card(row)).uncoveredNights).toEqual([{ name: row.people[1]!.name, nights: [SAT] }]);
+    });
+
+    it("decides the hosting review in the same go, only with a written reason", async () => {
+      await prisma.adultMemberHostingPolicy.create({ data: { scopeKey: "club-wide", mode: "ADMIN_REVIEW_REQUIRED", capacityMode: "NO_HOLD" } });
+      const row = await flagged();
+      const { key, hostingPending, hostingNights } = await card(row);
+      expect({ hostingPending, hosts: hostingNights.length }).toEqual({ hostingPending: true, hosts: 2 });
+      expect(await approve(row, { reviewKey: key })).toMatchObject({ http: 400 });
+      expect(await review(row)).toMatchObject({ adminReviewStatus: "PENDING", adultMemberHostingReviewStatus: "PENDING" });
+      expect(await approve(row, { reviewKey: key, adminNotes: "The warden is hosting." })).toMatchObject({ http: 200 });
+      expect(await review(row)).toMatchObject({ adminReviewStatus: "APPROVED", adultMemberHostingReviewStatus: "APPROVED" });
+    });
+  });
+
+  it("an officer confirming a waitlisted stay parks it for the nights left uncovered, unless the lodge allows them", async () => {
+    const waiting = () => seed([["ADULT", [FRI]], ["CHILD", [FRI, SAT]]], { status: "WAITLISTED", paid: false });
+    const confirm = async (row: Row) => { asOfficer(); return answer(await forceRoute.POST(send("POST", { notifyMember: false }), params(row))); };
+    const parked = await waiting();
+    expect((await confirm(parked)).http).toBe(200);
+    expect(await review(parked)).toMatchObject({ status: "AWAITING_REVIEW", adminReviewStatus: "PENDING", adultSupervisionEvidence: { uncovered: [{ nights: [SAT] }] } });
+    await choose("DISABLED", LODGE);
+    const allowed = await waiting();
+    expect((await confirm(allowed)).http).toBe(200);
+    expect(await review(allowed)).toMatchObject({ status: "PAYMENT_PENDING", requiresAdminReview: false });
+  });
+});
