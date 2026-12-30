@@ -1942,20 +1942,21 @@ balance).
   money (`INV-PAY-140`) is waited for or moved first. One unlinked leaves an
   unnamed payment none; one unreadable leaves none. An officer is told.
 - **Cancelled:** nothing of another change's.
-- **Beside a paying invoice** that bills less than a capture carrying gap
-  money, a receipt records the rest. Its plan names that invoice
+- **Beside a paying invoice** billing less than a capture carrying gap money, a
+  receipt records the rest. Its plan names that invoice
   (`payingOperationIds`), whose Retry still pays it. A row finished as
-  `recorded-by-supplementary-invoice`, no payment linked, is no receipt.
+  `recorded-by-supplementary-invoice`, no payment linked, is no receipt
+  to the enqueue or repair.
 - **Held whole** (a gap change's, or one carrying) where gap money would be
   left over while the app may still bill the gap or send its missing invoice,
   whichever comes first. One voided or answered by hand holds nothing: a Retry
-  records what fits, or is refused, as where it comes first, unnumbered.
+  records what fits, or is refused, as where it comes first, unlinked.
 - **Back to PENDING**, under the gap changes' keys: when the app queues that
-  invoice, or a send or Retry puts it in Xero. Never with a stored plan or an
+  invoice, or a send or Retry puts it in Xero. Never with a stored plan or
   officer's mark, nor for an invoice an officer answered.
 - **Limits.** A crash between send and return leaves the alerted refusal for
-  Retry; between release and receipt, a repair finding.
-  A receipt finished in part is not reopened.
+  Retry; between release and receipt, a repair finding. A part-finished
+  receipt is not reopened.
 - Pinned by `additional-capture-*` and `primary-invoice-edit-race.realdb`.
 
 ## INV-PAY-183

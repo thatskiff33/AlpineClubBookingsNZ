@@ -192,7 +192,7 @@ export type AdditionalCaptureReceiptRefusal = keyof typeof REFUSAL_TEXT;
 const MISSING_INVOICE_ANSWERED_TEXT = {
   held: "Once that invoice is voided, or you resolve its operation (with its number, where you are asked for one), retry this operation: what fits is recorded and you are told of the rest. If nothing fits, it is refused again",
   first:
-    "If you are asked for that invoice's number when you resolve its operation, and give it, retry this operation: what fits is recorded and you are told of the rest, unless nothing fits or another invoice this payment belongs on is missing too, when it is refused again. If that invoice is voided, or resolved without a number, a retry is refused again, so record the payment by hand",
+    "If you are asked for that invoice's number when you resolve its operation, and give it, retry this operation: what fits is recorded and you are told of the rest, unless nothing fits or another invoice this payment belongs on is missing too, when it may be refused again. If that invoice is voided, or resolved without a number, a retry is refused again, so record the payment by hand",
 } as const;
 
 async function alertOfficer(paymentIntentId: string, operationId: string, message: string): Promise<void> {

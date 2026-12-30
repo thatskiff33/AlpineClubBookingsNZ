@@ -5170,7 +5170,7 @@ recorded fee), not its fee alone:
     invoice before the first one for its own change, after it for another's. Any
     other receipt is recorded at once as far as it fits. So is one held for the
     missing invoice once that is voided or answered by hand (save where that
-    invoice comes first and has no number: refused again), and one held for the
+    invoice comes first and has no active link: refused again), and one held for the
     task once a person has resolved the task (both by its Retry), or where the
     app never bills the shortfall. An officer is told of the rest. One that stored a
     decision, or that an officer marked, stays as it is. Both it and the gap check read which invoice
