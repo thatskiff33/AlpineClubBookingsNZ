@@ -139,8 +139,8 @@ async function findCardPaymentInXero(
   });
   const sentByRepair = sends.filter((row) => row.status === "SUCCEEDED").map((row) => row.xeroObjectId);
   const sentUnder = sends.map((row) => readString(asRecord(asArray(asRecord(row.requestPayload)?.payments)[0])?.reference));
-  const references: (string | null)[] = [...intents.map(primaryInvoiceStripePaymentReference), repair.reference, ...sentUnder];
-  const named = live.filter((candidate) => sentByRepair.includes(candidate.paymentID!) || references.includes(candidate.reference ?? null));
+  const references = [...intents.map(primaryInvoiceStripePaymentReference), repair.reference, ...sentUnder].filter(Boolean);
+  const named = live.filter((candidate) => sentByRepair.includes(candidate.paymentID!) || (Boolean(candidate.reference) && references.includes(candidate.reference!)));
   // Another writer's payment under the same reference, or one on an invoice an officer named before the app linked it, is not this one.
   const notOurs = new Set<unknown>([...paymentsOnNamedInvoiceBeforeLink(requestPayload), ...(await paymentsOfOtherWriters(named.map((candidate) => candidate.paymentID!)))]);
   const ours = named.filter((candidate) => !notOurs.has(candidate.paymentID));

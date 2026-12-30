@@ -6232,7 +6232,8 @@ PARTIAL invoice payment repair, refund-note repair or modification
   does not count) closes the row with no Xero call; Xero refusing an
   overpayment -> resolve in Xero
   booking invoice (ALP-1300) -> the repair reads the invoice in Xero before it
-  pays, whatever the last error: a live payment under the app's own reference,
+  pays, whatever the last error: a live payment under the app's own reference
+  (the create's, the repair's, or one an earlier repair send stored),
   or the one the repair's own PAYMENT operation recorded, is linked and closes
   the row, nothing sent (not one another writer linked as a credit-release or
   additional-capture payment); one of ours at another amount, or a failed

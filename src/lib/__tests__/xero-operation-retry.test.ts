@@ -4894,6 +4894,15 @@ describe("PARTIAL repairs claim the original before they write or call Xero (#42
     expect(mocks.createXeroPaymentForInvoice).toHaveBeenCalledTimes(sends);
   });
 
+  it("MUTATION: ALP-1300: a payment with no reference is not ours because an earlier send stored none", async () => {
+    const { readXeroInvoice } = await import("@/lib/xero-invoice-balance");
+    vi.mocked(readXeroInvoice).mockResolvedValueOnce({ invoiceID: "inv_123", payments: [{ paymentID: "xpay_bank", amount: 45.67, status: "AUTHORISED" }] } as never);
+    mocks.findUniqueOperation.mockResolvedValue(partialInvoice(45.67));
+    mocks.findManyOperation.mockResolvedValueOnce([{ status: "FAILED", xeroObjectId: null, requestPayload: null }]);
+    await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
+    expect(mocks.createXeroPaymentForInvoice).toHaveBeenCalledTimes(1);
+  });
+
   it("MUTATION: ALP-1300: a link whose payment is no longer on the invoice in Xero does not close the row: it is paid", async () => {
     const { readXeroInvoice } = await import("@/lib/xero-invoice-balance");
     vi.mocked(readXeroInvoice).mockResolvedValueOnce({ invoiceID: "inv_123", payments: [] } as never);
