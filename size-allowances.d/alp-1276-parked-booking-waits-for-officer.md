@@ -22,9 +22,10 @@ reason: one condition on the refusal this route already makes, so a payment
   `payment-settleable-statuses.ts`.
 
 file: src/lib/booking-guest-removal-service.ts
-lines: 1206
-reason: one call to the bed check, at the only point where the removal knows it
-  will park the booking. The check itself lives in `booking-modify-hold.ts`.
+lines: 1205
+reason: the bed check, at the only point where the removal knows it will park
+  the booking: refused for an owner or officer, left unparked for someone
+  leaving. The check itself lives in `booking-modify-hold.ts`.
 
 file: src/lib/cron-confirm-pending.ts
 lines: 1859
@@ -53,9 +54,10 @@ reason: the refusal before the card payment is retired. The part that asks
   Stripe is already a function of its own.
 
 function: src/lib/booking-guest-removal-service.ts#removeBookingGuestInTransaction
-lines: 802
-reason: one call to the bed check, at the only point where the removal knows it
-  will park the booking. The check itself lives in `booking-modify-hold.ts`.
+lines: 801
+reason: the bed check, at the only point where the removal knows it will park
+  the booking: refused for an owner or officer, left unparked for someone
+  leaving. The check itself lives in `booking-modify-hold.ts`.
 
 function: src/lib/cron-confirm-pending.ts#resolveHoldWindowUnderLock
 lines: 527
