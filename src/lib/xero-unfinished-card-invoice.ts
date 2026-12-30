@@ -22,7 +22,7 @@ import { primaryInvoiceStripePaymentReference } from "@/lib/xero-primary-invoice
 import { ADDITIONAL_CAPTURE_PAYMENT_ROLE } from "@/lib/additional-capture-receipt-link";
 import { CREDIT_RELEASE_PAYMENT_ROLE } from "@/lib/credit-release-payment-link";
 import { isLiveXeroPaymentStatus } from "@/lib/xero-payment-status";
-import { primaryInvoicePaymentLinks } from "@/lib/xero-primary-invoice-payment-link";
+import { recoveredPrimaryInvoicePaymentLinks } from "@/lib/xero-primary-invoice-payment-link";
 import { recordedRepairPayment } from "@/lib/xero-partial-invoice-repair-amount";
 import { asArray, asRecord, readString } from "@/lib/xero-json";
 import { endedWithoutAnAnswer, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
@@ -147,7 +147,7 @@ async function findCardPaymentInXero(
   const match = ours.find((candidate) => providerAmountToCents(candidate.amount) === amountCents);
   if (!match && ours.length > 0) throw new Error("This booking's card payment is on the invoice in Xero for a different amount. Nothing was sent. Check the invoice.");
   const found: RepairPayment | null = match
-    ? { paymentId: match.paymentID!, amountCents, reference: match.reference ?? repair.reference, extraLinks: primaryInvoicePaymentLinks({ id: paymentId, amountCents }, invoiceId, match) }
+    ? { paymentId: match.paymentID!, amountCents, reference: match.reference ?? repair.reference, extraLinks: recoveredPrimaryInvoicePaymentLinks({ id: paymentId, amountCents }, invoiceId, match) }
     : null;
   return { found, liveAndNoOtherWriters };
 }
