@@ -65,6 +65,22 @@ describe("placing the halves of a split booking", () => {
     expect([roomsOf("adult"), roomsOf("kid")]).toEqual([["b", "b"], ["b", "b"]]);
   });
 
+  it("moves a provisional stranger out of the linked adult's room, not out of an earlier one", () => {
+    const provisional = (id: string) => ({ partyId: id, holdsCapacity: false, bookingCreatedAt: "2026-06-05" });
+    const { roomsOf, displacements } = plan({
+      prioritizeCapacityHolding: true,
+      rooms: [room("a", 1, 1), room("b", 2, 2)],
+      bookings: [booking("child", [["kid", "CHILD"]], { ...PARTY, holdsCapacity: true })],
+      occupiedBedNights: [
+        ...occupied("stranger-1", "man", "ADULT", "a1", provisional("stranger-1")),
+        ...occupied("parent", "adult", "ADULT", "b1", { partyId: "parent", holdsCapacity: true }),
+        ...occupied("stranger-2", "woman", "ADULT", "b2", provisional("stranger-2")),
+      ],
+    });
+    expect(roomsOf("kid")).toEqual(["b", "b"]);
+    expect(new Set(displacements?.map((row) => row.bookingId))).toEqual(new Set(["stranger-2"]));
+  });
+
   it("puts an adult into the only free bed, beside their linked child", () => {
     const { roomsOf } = plan({
       rooms: [room("a", 1, 2)],
