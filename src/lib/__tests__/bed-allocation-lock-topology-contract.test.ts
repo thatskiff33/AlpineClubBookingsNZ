@@ -368,7 +368,7 @@ describe("bed allocation lock topology", () => {
       "const creditLedgerMemberId = bookingOwner(fresh.booking).memberId",
       "lockMemberCreditLedger(creditLedgerMemberId, tx)",
       "tx.payment.update(",
-      "if (!capacity.available && !lockedHasOverride)",
+      "if (!(await checkBedsForPayment(tx, locked.booking.lodgeId, locked.booking)).mayPay)",
       "findUnconvergedAppliedCreditDeallocation(fresh.id, tx)",
       "clearStaleCreditElection(tx, locked.booking)",
       "restoreCreditFromBooking(creditLedgerMemberId, fresh.bookingId, tx, undefined, undefined, journal ?? undefined)",

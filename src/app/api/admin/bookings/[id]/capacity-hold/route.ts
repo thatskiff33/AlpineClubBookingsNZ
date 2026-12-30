@@ -282,7 +282,10 @@ export async function POST(
  * holds capacity naturally (paid/confirmed/etc.): releasing a paid booking's
  * capacity stays impossible — the hold record is then inert and the normal
  * cancel paths clear it. Double-unhold answers a clear 409 without changing
- * state. Releasing capacity cannot overbook, so no capacity lock is needed.
+ * state. Releasing capacity cannot overbook, but it takes the lodge's capacity
+ * lock all the same (ALP-1288): a payment door reads this hold under that lock
+ * and lets the booking pay on a full lodge because of it, so a release must come
+ * wholly before that read or wholly after the payment.
  *
  * Also the AI app action `release_admin_capacity_hold` (ALP-719).
  */
@@ -300,6 +303,15 @@ export async function DELETE(
 
   try {
     const result = await prisma.$transaction(async (tx) => {
+      // A booking never changes lodge, so its key can be read before the lock.
+      // Everything decided below is read after it (`INV-LOCK-001`).
+      const lockTarget = await tx.booking.findUnique({
+        where: { id: bookingId },
+        select: { lodgeId: true },
+      });
+      if (!lockTarget) return { error: "Booking not found", status: 404 as const };
+      await acquireLodgeCapacityLock(tx, lockTarget.lodgeId);
+
       const booking = await tx.booking.findUnique({
         where: { id: bookingId },
         include: { originBookingRequest: { select: { id: true } } },
@@ -330,9 +342,9 @@ export async function DELETE(
         };
       }
 
-      // Claimed on what was read above (ALP-1195): with no lock, a payment or a
-      // group settle can confirm the booking after that read. A lost claim
-      // leaves the hold in place and is not audited.
+      // Claimed on what was read above (ALP-1195): the group clean-up cancels
+      // under lock(1), not this lodge's key, so it can cancel the booking after
+      // that read. A lost claim leaves the hold in place and is not audited.
       const released = await tx.booking.updateMany({
         where: {
           id: booking.id,

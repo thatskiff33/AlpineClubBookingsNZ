@@ -61,6 +61,18 @@ export function capacityRefusal(
   return null;
 }
 
+/** A request booking already holding its beds is not let in here again: nothing to refuse or stamp. */
+export function capacityAtConfirm(
+  capacity: Parameters<typeof capacityRefusal>[0],
+  booking: { status: BookingStatus; originBookingRequest: { id: string } | null },
+  allowOverbook: boolean,
+) {
+  const fits =
+    capacity.available ||
+    isUnpaidApprovedRequestBooking({ status: booking.status, isRequestConverted: Boolean(booking.originBookingRequest) });
+  return { fits, refusal: fits ? null : capacityRefusal(capacity, allowOverbook) };
+}
+
 /** ALP-1255: the 409 when `requestBedsAlreadyHeld`, for a page opened before the button went. */
 export const REQUEST_BEDS_ALREADY_HELD_MESSAGE =
   "This booking's beds are already held until it is paid, expires or is cancelled.";

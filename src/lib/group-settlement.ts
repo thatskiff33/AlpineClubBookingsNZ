@@ -46,9 +46,9 @@ import {
   createPaymentIntent,
   findOrCreateCustomer,
 } from "@/lib/stripe";
-import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "@/lib/capacity";
+import { acquireLodgeCapacityLock } from "@/lib/capacity";
+import { checkBedsForPayment } from "@/lib/payment-bed-check";
 import { getCapacityFullNights } from "@/lib/capacity-full-nights";
-import { bookingHasCapacityOverride } from "@/lib/booking-status";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { enqueueOwnHostingCoverageReevaluation } from "@/lib/adult-member-hosting-review";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
@@ -846,7 +846,7 @@ async function commitChildrenToConfirmed(
       // Re-read inside the lock; another path may have already moved it.
       const fresh = await tx.booking.findUnique({
         where: { id: child.id },
-        include: { guests: { include: { nights: true } }, payment: CHILD_FEE_SELECT },
+        include: { guests: { include: { nights: true } }, payment: CHILD_FEE_SELECT, originBookingRequest: { select: { id: true } } },
       });
       if (
         !fresh ||
@@ -868,25 +868,8 @@ async function commitChildrenToConfirmed(
         continue;
       }
 
-      const capacity = await checkCapacityForGuestRanges(
-        fresh.lodgeId,
-        fresh.checkIn,
-        fresh.checkOut,
-        fresh.guests,
-        fresh.id,
-        tx
-      );
-      if (!capacity.available && bookingHasCapacityOverride(fresh)) {
-        // Persisted capacity override (#1771): defensive guard so the invariant
-        // stays total. Group children cannot be admitted over capacity today, so
-        // this branch is not expected to fire — but if a child ever carried an
-        // override it must settle, not 409. Fall through to the CONFIRMED flip.
-        logger.info(
-          { bookingId: fresh.id },
-          "Settling an over-capacity group child with a persisted capacity override (#1771); skipping the capacity block"
-        );
-      }
-      if (!capacity.available && !bookingHasCapacityOverride(fresh)) {
+      const { mayPay, nightDetails } = await checkBedsForPayment(tx, fresh.lodgeId, fresh);
+      if (!mayPay) {
         // #2930: the ONE helper, for two reasons this line got wrong on its own.
         // It filtered `availableBeds < 0`, and a whole-lodge-held night is
         // pinned to exactly 0 and never negative (`INV-CAP-021`), so a refusal
@@ -896,7 +879,7 @@ async function commitChildrenToConfirmed(
         // refusal serialised an instant (`"2026-08-10T00:00:00.000Z"`) where
         // every other capacity refusal in the codebase emits the lodge night as
         // a date-only string (`INV-DATE-014`).
-        const fullNights = getCapacityFullNights(capacity.nightDetails);
+        const fullNights = getCapacityFullNights(nightDetails);
         throw new GroupBookingError(
           "The lodge is full for these dates, so the group cannot be settled",
           409,

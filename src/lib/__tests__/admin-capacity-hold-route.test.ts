@@ -457,6 +457,20 @@ describe("DELETE /api/admin/bookings/[id]/capacity-hold (Admin Unhold)", () => {
     });
   });
 
+  // ALP-1288: a payment door reads the hold under this lock and lets the booking
+  // pay because of it.
+  it("decides on the booking read after the lodge lock, not on the read that found the lodge", async () => {
+    mocks.tx.booking.findUnique.mockImplementation(async () =>
+      mocks.acquireLodgeCapacityLock.mock.calls.length === 0 ? heldBooking() : heldBooking({ status: "PAID" }),
+    );
+
+    const response = await DELETE(holdRequest({}, "DELETE"), routeParams());
+
+    expect(mocks.acquireLodgeCapacityLock).toHaveBeenCalledExactlyOnceWith(mocks.tx, "lodge-1");
+    expect(response.status).toBe(409);
+    expect(mocks.tx.booking.updateMany).not.toHaveBeenCalled();
+  });
+
   it("returns 409 without auditing a release when the booking changed after the read", async () => {
     mocks.tx.booking.findUnique.mockResolvedValue(heldBooking());
     mocks.tx.booking.updateMany.mockResolvedValue({ count: 0 });

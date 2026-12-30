@@ -25,9 +25,8 @@ import {
 } from "@/lib/booking-payment-flow";
 import {
   acquireLodgeCapacityLock,
-  checkCapacityForGuestRanges,
 } from "@/lib/capacity";
-import { bookingHasCapacityOverride } from "@/lib/booking-status";
+import { checkBedsForPayment } from "@/lib/payment-bed-check";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import {
   HOSTING_COVERAGE_RETRY_BODY,
@@ -323,6 +322,7 @@ export async function POST(request: NextRequest) {
         guests: { include: { nights: true } },
         // #3750: a change fee recorded on the payment is invoiced and owed too.
         payment: { select: { changeFeeCents: true } },
+        originBookingRequest: { select: { id: true } },
       },
     });
     // Lifecycle gates still win over replay: a cancelled/deleted booking must
@@ -367,24 +367,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (holdBedSlots) {
-      const capacity = await checkCapacityForGuestRanges(
-        bookingLodgeId,
-        locked.checkIn,
-        locked.checkOut,
-        locked.guests,
-        locked.id,
-        tx,
-      );
-      if (!capacity.available && bookingHasCapacityOverride(locked)) {
-        // Persisted capacity override (#1771): admitted above the ceiling by an
-        // admin, so switching to Internet Banking must not report
-        // capacityExceeded — fall through and hold the slots as requested.
-        logger.info(
-          { bookingId: booking.id },
-          "Switching an over-capacity booking with a persisted capacity override (#1771) to Internet Banking; skipping the capacity block"
-        );
-      }
-      if (!capacity.available && !bookingHasCapacityOverride(locked)) {
+      if (!(await checkBedsForPayment(tx, bookingLodgeId, locked)).mayPay) {
         return { type: "capacityExceeded" as const };
       }
     }

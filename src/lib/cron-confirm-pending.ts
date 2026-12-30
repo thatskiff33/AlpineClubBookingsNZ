@@ -16,7 +16,6 @@ import {
   reconcileBedAllocationsForBookingWithGlobalLockHeld,
 } from "@/lib/bed-allocation-lifecycle";
 import { recordBookingEvent } from "@/lib/booking-events";
-import { bookingHasCapacityOverride } from "@/lib/booking-status";
 import { recordWithheldBookingEmail } from "@/lib/booking-email-suppression";
 import logger from "@/lib/logger";
 import { revokePaymentLinksForBooking } from "@/lib/payment-link";
@@ -49,7 +48,8 @@ import {
 import { stripeReferenceId } from "@/lib/stripe-references";
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { prisma } from "./prisma";
-import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "./capacity";
+import { acquireLodgeCapacityLock } from "./capacity";
+import { checkBedsForPayment } from "@/lib/payment-bed-check";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { cancelPaymentIntentIfCancellable } from "./stripe";
 import {
@@ -514,27 +514,7 @@ async function resolveHoldWindowUnderLock(
       return { type: "already_processed" };
     }
 
-    const capacityCheck = await checkCapacityForGuestRanges(
-      bookingLodgeId,
-      booking.checkIn,
-      booking.checkOut,
-      booking.guests,
-      booking.id,
-      tx
-    );
-
-    if (!capacityCheck.available && bookingHasCapacityOverride(booking)) {
-      // Persisted capacity override (#1771): this hold-eligible PENDING booking
-      // was deliberately admitted above the ceiling by an admin, so the
-      // hold-window re-check must NOT bump it. Fall through to the normal
-      // confirm flow below ($0 -> PAID, or the priced claim-for-charge path).
-      // This read-site is what lets booking-create retire its PENDING carve-out.
-      logger.info(
-        { bookingId: booking.id, job: "confirmPendingBookings" },
-        "Confirming an over-capacity booking with a persisted capacity override (#1771); skipping the capacity bump"
-      );
-    }
-    if (!capacityCheck.available && !bookingHasCapacityOverride(booking)) {
+    if (!(await checkBedsForPayment(tx, bookingLodgeId, booking)).mayPay) {
       const claimed = await tx.booking.updateMany({
         where: { id: booking.id, status: BookingStatus.PENDING },
         data: {

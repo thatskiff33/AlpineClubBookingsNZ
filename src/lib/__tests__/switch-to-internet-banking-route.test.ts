@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   getMemberCreditBalance: vi.fn(),
   deriveBookingAppliedCreditCents: vi.fn(),
   acquireLodgeCapacityLock: vi.fn(),
+  checkCapacityForGuestRanges: vi.fn(),
   postBindingCharge: vi.fn(),
 }));
 
@@ -97,6 +98,7 @@ vi.mock("@/lib/capacity", async (importOriginal) => {
   return {
     ...actual,
     acquireLodgeCapacityLock: mocks.acquireLodgeCapacityLock,
+    checkCapacityForGuestRanges: mocks.checkCapacityForGuestRanges,
   };
 });
 vi.mock("@/lib/logger", () => ({
@@ -642,6 +644,22 @@ describe("POST /api/payments/switch-to-internet-banking", () => {
       expect.objectContaining({ createdByMemberId: "member-1" })
     );
     expect(mocks.kickQueuedXeroOutboxOperationsIfConnected).toHaveBeenCalled();
+  });
+
+  // ALP-1288: the club holds beds for a bank transfer, and the lodge is full.
+  it.each([
+    ["refuses a booking holding no beds", {}, 409],
+    ["switches a booking an officer let in over capacity", { capacityOverriddenAt: new Date("2026-06-01") }, 200],
+    ["switches a booking whose beds an officer is holding", { adminCapacityHoldAt: new Date("2026-06-01") }, 200],
+  ])("%s", async (_what, keepsBeds, status) => {
+    mocks.settingsFindUnique.mockResolvedValue({ holdBedSlots: true, holdDays: 3, minimumDaysBeforeCheckIn: 0 });
+    mocks.txBookingFindUnique.mockResolvedValue(stripeBooking(keepsBeds));
+    mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: false, minAvailable: -1, nightDetails: [] });
+
+    const res = await POST(postRequest());
+
+    expect(res.status).toBe(status);
+    expect(mocks.upsert).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
   });
 
   // #4019: an approved member whole-lodge booking is CONFIRMED

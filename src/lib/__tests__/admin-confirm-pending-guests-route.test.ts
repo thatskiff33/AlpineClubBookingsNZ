@@ -1162,6 +1162,7 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
           guests: { include: { nights: true } },
           payment: true,
           parentBooking: { include: { payment: true } },
+          originBookingRequest: { select: { id: true } },
         },
       });
       expect(mocks.paymentTransactionCreate).toHaveBeenCalledWith({
@@ -1948,6 +1949,29 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     await expect(res.json()).resolves.toMatchObject({ status: "PAID", charged: false });
     expect(mocks.chargePaymentMethod).not.toHaveBeenCalled();
   });
+
+  // ALP-1288: an approved request already holds its beds, so nothing is let in
+  // here. No overbook question, no refusal for a later whole-lodge hold, and no
+  // over-capacity stamp.
+  it.each([["full", FULL], ["held whole by another booking", HELD]])(
+    "confirms an approved request without asking when the lodge is %s, by card or with nothing owing",
+    async (_how, capacity) => {
+      mocks.checkCapacity.mockResolvedValue(capacity);
+      mocks.chargePaymentMethod.mockResolvedValue({ id: "pi_1", status: "succeeded", amount: 10000, payment_method: "pm_1" });
+      mocks.markBookingPaymentSucceeded.mockResolvedValue({ outcome: "paid" });
+      for (const [finalPriceCents, claimed] of [[0, "PAID"], [10000, "CONFIRMED"]] as const) {
+        mocks.bookingUpdateMany.mockClear();
+        mocks.bookingFindUnique.mockResolvedValue(makeBooking({ finalPriceCents, originBookingRequest: { id: "request-1" } }));
+
+        const res = await POST(makeRequest(), { params });
+
+        expect(res.status).toBe(200);
+        const claim = mocks.bookingUpdateMany.mock.calls.map(([call]) => call.data).find((data) => data.status === claimed);
+        expect(claim).toBeDefined();
+        expect(claim).not.toHaveProperty("capacityOverriddenAt");
+      }
+    },
+  );
 
   it("blocks a $0 promote at full capacity with 409 CAPACITY_EXCEEDED and does not flip to PAID", async () => {
     mocks.bookingFindUnique.mockResolvedValue(makeBooking({ finalPriceCents: 0 }));
