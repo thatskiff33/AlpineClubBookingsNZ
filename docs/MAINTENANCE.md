@@ -2870,7 +2870,9 @@ It prints:
   lists every booking, its amount and its evidence);
 - what the owner's acknowledgement file released, and any entry in it that is
   stale or matches nothing;
-- the verdict, `GATE_OPEN` or `GATE_CLOSED`, with every reason it is closed.
+- the verdict, `GATE_OPEN` or `GATE_CLOSED`, with every reason it is closed;
+- after the verdict, two member-credit sections that never hold the gate
+  ([below](#the-member-credit-sections-4517)).
 
 ```bash
 DATABASE_URL=<non-prod copy, or production under a SELECT-only role> pnpm run booking-ledger:census
@@ -2879,6 +2881,34 @@ DATABASE_URL=<...> pnpm run booking-ledger:census --fail-on-gap   # exit 2 unles
 DATABASE_URL=<...> pnpm run booking-ledger:census --acknowledged <owner-file.json>
 DATABASE_URL=<...> pnpm run booking-ledger:census --write-acknowledgement-draft <new-file.json>
 ```
+
+#### The member-credit sections (#4517)
+
+Both read one further read-only snapshot, after the verdict. If they fail, the
+section says "unavailable" with the reason, and the verdict and exit status
+stand.
+
+- **Unjournaled member credit**: each account-credit row the member-money
+  journal has never recorded, with its kind and why. Rows from before the credit
+  writers posted are expected; Ledger M9 posts them.
+- **Member credit, rows against the journal**: for each member, the total of
+  their credit rows, less the rows waiting for M9, against the credit the journal
+  holds for them. "0 difference(s)" is the expected answer, on a database with
+  old credit too. `--json` has every line under `creditBalance`.
+
+| Difference | What it means |
+| --- | --- |
+| `MEMBER_BALANCE_UNEXPLAINED` | the member's credit and the journal disagree by an amount no waiting row explains |
+| `ROW_CENTS_DIFFER` | a credit row and the journal's entry for it are for different amounts |
+| `JOURNAL_LOT_WITHOUT_ROW` | the journal holds credit on a row that no longer exists |
+| `LOT_ON_ANOTHER_MEMBER` | the journal holds a member's credit under someone else |
+
+Any of these is a fault to report to the developer with the printed line; do not
+edit either record. One fault can print two lines, its own and the member's
+total. What is left on a single credit cannot be compared, because a spend does
+not record which credit it came from.
+
+#### Acknowledging the census's findings
 
 **The owner's workflow for the class lists.** Every class instance needs its own
 entry, so on a real history the file is long; the census drafts it rather than

@@ -42,8 +42,8 @@ import { enqueueXeroAccountCreditNoteOperation, kickQueuedXeroOutboxOperationsIf
  *    cancellation-credit writer (`createCancellationCredit`, which posts its booking ledger line and the CREDITED
  *    event), as a cancelled bank-transfer booking's credit is; the task then names that credit;
  * 4. the journal's refund debt for the task withdrawn (`withdrawCreditedHandBackDebt`), so the journal shows no bank
- *    refund the club will never pay. The credit itself is not in the journal until ledger M5, the same known gap
- *    as every cancelled bank-transfer booking's credit;
+ *    refund the club will never pay. The credit itself was posted in step 3 (R09, from the receivable), so the pair
+ *    leaves the receivable and the refund debt at nil and the member's credit at the refund (#4517);
  * 5. on a club with the Xero module on, the account-credit note every account credit carries, queued in the same
  *    transaction so it commits with the credit (it needs no original invoice); none on a club without Xero.
  *

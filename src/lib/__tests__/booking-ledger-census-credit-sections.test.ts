@@ -12,7 +12,7 @@ vi.mock("../../../src/lib/prisma", () => ({ prisma: { $disconnect: reads.disconn
 vi.mock("../../../src/lib/club-format-settings", () => ({ getClubFormat: async () => CLUB_FORMAT_TEST }));
 vi.mock("../../../src/lib/booking-ledger-projection-census-store", () => ({ censusBookingLedgerProjection: reads.gate }));
 vi.mock("../../../src/lib/member-money", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/member-money")>()), listUnjournaledCreditRows: reads.unjournaled, readCreditBalanceCensus: reads.balance,
+  ...((await importOriginal()) as typeof import("@/lib/member-money")), listUnjournaledCreditRows: reads.unjournaled, readCreditBalanceCensus: reads.balance,
 }));
 vi.mock("../../../src/lib/read-only-snapshot", () => ({
   withReadOnlySnapshot: async (_client: unknown, run: (tx: unknown) => Promise<unknown>) => { reads.snapshots(); return run("the one snapshot"); },
