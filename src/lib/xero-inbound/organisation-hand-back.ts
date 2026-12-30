@@ -291,7 +291,7 @@ export function organisationHandBackAlert(
   const refunded = noteRefundSentence(handBack, format);
   if (handBack.outcome === "nothing" && handBack.noteRefund) {
     return {
-      amountCents: handBack.noteRefund?.cashCents ?? paymentCents,
+      amountCents: handBack.noteRefund.cashCents ?? paymentCents,
       errorMessage: `${cancelledHere}Xero reports the invoice of a cancelled booking that belongs to an ORGANISATION as paid. No refund task was raised.${refunded} Nothing is held as account credit.${clearingNote}`,
     };
   }
@@ -315,7 +315,7 @@ export function organisationHandBackAlert(
   const amount = formatCents(handBack.cents, format);
   return {
     amountCents: handBack.cents,
-    errorMessage: `${cancelledHere}Internet Banking cash of ${amount} arrived for ${arm === "noBedsLeft" ? "this booking, which" : "an already-cancelled booking that"} belongs to an ORGANISATION. An organisation has no member account, so the money is NOT held as account credit — a manual refund task has been raised on the payments board for that amount and stays open until somebody returns the money and closes it. Verify the invoice in Xero, then refund the organisation directly.${handBack.aggregateCapped ? " Part of this invoice's cash is already credited or refunded for other booking(s) on the same invoice, so the task is for what was left." : ""}${refunded}${clearingNote}${figureCaution(handBack.figure, handBack.severalReceipts)}`,
+    errorMessage: `${cancelledHere}${handBack.noteRefund ? `${amount} of Internet Banking cash is owed back` : `Internet Banking cash of ${amount} arrived`} for ${arm === "noBedsLeft" ? "this booking, which" : "an already-cancelled booking that"} belongs to an ORGANISATION. An organisation has no member account, so the money is NOT held as account credit — a manual refund task has been raised on the payments board for that amount and stays open until somebody returns the money and closes it. Verify the invoice in Xero, then refund the organisation directly.${handBack.aggregateCapped ? " Part of this invoice's cash is already credited or refunded for other booking(s) on the same invoice, so the task is for what was left." : ""}${refunded}${clearingNote}${figureCaution(handBack.figure, handBack.severalReceipts)}`,
   };
 }
 

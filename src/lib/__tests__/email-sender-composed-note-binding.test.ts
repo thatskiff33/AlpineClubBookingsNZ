@@ -661,6 +661,9 @@ describe("#2320 review — senders supply the composed notes their defaults rend
     const unproved = await rendered({ invoiceCashCents: 25000, newMoneyCents: 12000, sharedInvoice: true, noteRefund: { reason: "voided", raisedCents: 0 } });
     expect(unproved).toContain("The app left $120.00 of it off the refund list, because a Xero credit note for a refund on this payment has been voided. The app can't tell whether that money already went back. The same report raised no refund task. Another booking is on this invoice too");
     expect(unproved).toContain("Amount to check: $120.00");
+    expect(unproved).not.toContain("An earlier email");
+    const again = await rendered({ invoiceCashCents: 25000, newMoneyCents: 17000, noteRefund: { reason: "voided", raisedCents: 0, mayOverlapEarlier: true } });
+    expect(again).toContain("An earlier email about this booking may have asked about some of the same money. Take off anything already returned because of it.");
   });
 
   it("admin-late-capture-refunded-outside-app: {{outsideAppRefundNote}} says what the app did not do (#4170)", async () => {

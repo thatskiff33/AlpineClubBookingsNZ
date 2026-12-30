@@ -5708,15 +5708,15 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   resolved by hand, that name no hand-back (`namesNoHandBack`). Never a
   correction, account credit or a card refund's note.
 - **The first late transfer** is credited or owed less those cents, never below
-  zero, and its alert gives cash, refund and what is left. Other
+  zero; its alert gives the sum. Other
   bookings there leave those cents out too (`cashOfOtherBookings`).
 - **A later one** adds them to what was dealt with. With no late credit or task
-  on record the receipts hold them already, so only cents above the receipts
-  come off.
+  on record the receipts hold them, so only cents above come off.
 - **Not proved, never guessed** (`doubt`): a released hold's old clearing note, a
   completed hand-back no note names, a card refund beside it, a retired, voided or
-  set-aside note, no readable amount, an edit's own refund note. A later transfer
-  then raises at most the cash no receipt holds.
+  set-aside note, no readable amount, an edit's own refund note, a dismissed task
+  that with the note exceeds the receipts (counted once). A later transfer
+  then raises at most unreceipted cash.
 - **Officers are told of what is left out**, once per payment, reason and cents,
   by `ib_late_cash_unproved`'s third reason (`noteRefund`), never
   [INV-PAY-184]'s; else, beside recorded late cash, the alert names it. No task is zero or

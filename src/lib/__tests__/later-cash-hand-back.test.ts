@@ -635,6 +635,49 @@ describe("owing a later transfer back (ALP-1117)", () => {
       expect(laterCashAlert(owed!, CLUB_FORMAT_TEST).errorMessage).toMatch(/\$150\.00 of the money on the invoice is not in that task.*has been voided/);
     });
 
+    it.each([
+      ["$200 dismissed as covered by it: counted once", 20_000, 20_000, [], 5_000],
+      ["$200 dismissed, then $80 paid by an approved request beside it", 20_000, 20_000, [8_000], 5_000],
+      ["$80 dismissed, the refund taken off it already: both count", 8_000, 20_000, [], 5_000],
+      ["$300 refunded beside $200 dismissed: what did go back always counts", 20_000, 20_000, [], 0, 30_000],
+    ] as Array<[string, number, number, number[], number, number?]>)("MUTATION: an item an officer dismissed and the refund a note records are not one money told twice: %s", async (_name, dismissedCents, receiptCents, appeals, expected, noteCents = 12_000) => {
+      taskFindMany.mockResolvedValue([
+        task(dismissedCents, { status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR" }),
+        ...appeals.map((cents) => task(cents, { id: "appeal", status: "COMPLETED", occurrenceKey: refundRequestHandBackOccurrenceKey("request-1"), reason: "Appeal" })),
+      ]);
+      receiptFindMany.mockResolvedValue([receipt(receiptCents)]);
+      noted(noteCents);
+      const owed = await owe(25_000);
+      expect(owed?.cents ?? 0).toBe(expected);
+      // Taken for one money, never proved: whoever is to pay the later transfer is told to check.
+      if (dismissedCents === 20_000 && expected > 0) expect(laterCashAlert(owed!, CLUB_FORMAT_TEST).errorMessage).toContain("a refund task on this booking was closed without being paid here, and a Xero credit note on its payment may be for the same money");
+      else expect(owed?.doubt).toBeUndefined();
+      // The notice about cash resting on the closed task itself is ALP-1136's, and says so on its own.
+      expect(told().filter((one) => one.reason)).toMatchObject(expected > 0 ? [] : [{ asked: 5_000, reason: "above-cash" }]);
+    });
+
+    it("MUTATION: a notice says an earlier one may have asked about the same money, and only then", async () => {
+      taskFindMany.mockResolvedValue([task(3_000)]);
+      receiptFindMany.mockResolvedValue([receipt(20_000, IB_RECEIPT_KEPT_REASON)]);
+      noted(0, "voided");
+      // The first of two notes was told of at $120. The second is voided too, so all $170 is asked about again.
+      noticeFindMany.mockResolvedValue([earlier("voided", 12_000)]);
+      await owe(21_000);
+      expect(told()).toMatchObject([{ asked: 17_000, reason: "voided", mayOverlapEarlier: true }]);
+      noticeCreate.mockClear();
+      noticeFindMany.mockResolvedValue([]);
+      await owe(21_000);
+      expect(told()[0]).not.toHaveProperty("mayOverlapEarlier");
+      // Cash a proved refund took is asked about only as it grows, so no part of it was asked about before.
+      noticeCreate.mockClear();
+      taskFindMany.mockResolvedValue([]);
+      receiptFindMany.mockResolvedValue([receipt(12_000)]);
+      noted(40_000);
+      noticeFindMany.mockResolvedValue([earlier("above-cash", 5_000)]);
+      await owe(30_000);
+      expect(told()[0]).not.toHaveProperty("mayOverlapEarlier");
+    });
+
     it("MUTATION: one not proved is told once for its reason and amount, and again for another", async () => {
       taskFindMany.mockResolvedValue([task(8_000)]);
       receiptFindMany.mockResolvedValue([receipt(20_000, IB_RECEIPT_KEPT_REASON)]);
@@ -796,6 +839,9 @@ describe("the late cents a cancelled booking is credited or owed (ALP-1117)", ()
     const said = (cents: number, cashCents: number | null, refundCents: number) => organisationHandBackAlert("alreadyCancelled", {
       outcome: cents > 0 ? "task" : "nothing", cents, noteRefund: { cashCents, uncountedCents: 0, refundCents }, doubt: null, figure: cashCents === null ? "assumed" : "read", severalReceipts: false, aggregateCapped: false, clearingNoteAlreadyIssued: false,
     }, 20_000, CLUB_FORMAT_TEST)!;
+    // What is left to give back is never called what arrived.
+    expect(said(8_000, 20_000, 12_000).errorMessage).toContain("$80.00 of Internet Banking cash is owed back for an already-cancelled booking that belongs to an ORGANISATION.");
+    expect(said(8_000, 20_000, 12_000).errorMessage).not.toContain("$80.00 arrived");
     expect(said(8_000, 20_000, 12_000)).toMatchObject({ amountCents: 8_000, errorMessage: expect.stringContaining("Xero shows $200.00 received. Less the $120.00 already refunded on this payment, which the app knows only from its Xero credit notes, $80.00 is left to give back.") });
     const nothing = said(0, 15_000, 30_000);
     expect(nothing.amountCents).toBe(15_000);

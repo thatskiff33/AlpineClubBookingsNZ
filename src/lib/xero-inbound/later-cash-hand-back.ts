@@ -128,26 +128,34 @@ const sumCents = (cents: readonly number[]) => cents.reduce((sum, value) => sum 
  * less than those receipts, but for what an older server counted as dealt with
  * that nobody dealt with. (A receipt kept at the stored figure cannot say.)
  * A refund only its Xero note records (`noteOnlyCents`) is money given back like a task's, and those receipts hold it too.
+ * An item an officer dismissed may have been dismissed because that refund had paid it. So where the two come to more than
+ * the receipts hold, the part above them is taken for one money told twice and counted once (`toldTwiceCents`), and the
+ * officers are told that nothing proves it.
  * Beside one of those, what a refund request took from a lowered task still
  * counts (ALP-1218), with the dismissed hand-backs, so that an approved request
  * is not counted beside its own cents. A part no request took is owed again.
  */
-export function lateCashHandledCents(input: LateCashOnRecord & { receipts: readonly ReceiptRow[] }): number | null {
+export function lateCashHandledCents(input: LateCashOnRecord): number | null {
   const { tasks, receipts } = input;
-  const recorded = lateCashRecordedCents(input);
+  const recorded = lateCashRecorded(input)?.cents ?? null;
   if (recorded === null) return null;
   return receipts.some(isStoredFigureBankReceipt) ? recorded : Math.max(recorded, receivedCents(receipts) - countedByOlderServerCents(tasks, receipts));
 }
 
-type LateCashOnRecord = { creditedCents: number; tasks: readonly LateCashTaskRow[]; noteOnlyCents?: number };
+type LateCashOnRecord = { creditedCents: number; tasks: readonly LateCashTaskRow[]; receipts: readonly ReceiptRow[]; noteOnlyCents?: number; listedCorrectionCents?: number };
 
 /** The same, by the credits, tasks and notes alone: what the receipts say was dealt with, and none of these shows, is left out. */
-function lateCashRecordedCents(input: LateCashOnRecord): number | null {
-  const { creditedCents, tasks, noteOnlyCents = 0 } = input;
+function lateCashRecorded(input: LateCashOnRecord): { cents: number; toldTwiceCents: number } | null {
+  const { creditedCents, tasks, receipts, noteOnlyCents = 0, listedCorrectionCents = 0 } = input;
   const own = tasks.filter(isCancellationOwnHandBack);
   if (creditedCents === 0 && !own.some(isLateCashTask)) return null;
   const dismissed = own.filter((task) => isDismissed(task) && !isClosedAsNeverArrived(task));
-  return creditedCents + noteOnlyCents + raisedCentsOf(own.filter((task) => !isDismissed(task))) + Math.max(raisedCentsOf(dismissed) + requestTookCentsOf(tasks), raisedCentsOf(approvedAppeals(tasks)));
+  const appealedCents = raisedCentsOf(approvedAppeals(tasks));
+  const dismissedCents = Math.max(raisedCentsOf(dismissed) + requestTookCentsOf(tasks), appealedCents);
+  const cents = creditedCents + noteOnlyCents + raisedCentsOf(own.filter((task) => !isDismissed(task))) + dismissedCents;
+  // Never more than the note's cents, nor than what was dismissed and paid by no request: those two always count.
+  const toldTwiceCents = Math.min(noteOnlyCents, dismissedCents - appealedCents, Math.max(0, cents - receiptedCashCents(receipts, listedCorrectionCents)));
+  return { cents: cents - toldTwiceCents, toldTwiceCents };
 }
 
 /** Whether another booking's payment is matched to this invoice too, so its cash may be that booking's. */
@@ -205,6 +213,11 @@ function askedBefore(leftOut: { reason: LateCashNoteRefundReason; cents: number 
   if (leftOut.reason !== "above-cash") return told.some((one) => one.cents === leftOut.cents || at.invoiceCashCents < one.invoiceCashCents) ? null : 0;
   const highest = Math.max(0, ...told.filter((one) => one.receiptCents === at.receiptCents).map((one) => one.cents));
   return leftOut.cents > highest ? highest : null;
+}
+
+/** Whether an earlier notice may have asked about some of this money: a refund nobody can prove is asked about whole each time. */
+function mayOverlapEarlier(reason: LateCashNoteRefundReason, notices: readonly IbLateCashUnprovedEventSnapshot[]): boolean {
+  return notices.some(({ noteRefund }) => noteRefund && (reason !== "above-cash" || noteRefund.reason !== "above-cash"));
 }
 
 function taskReason(bookingId: string, leftOut: boolean): string {
@@ -370,10 +383,12 @@ export async function oweLaterCashAfterCancel(
     alreadyHandledCents = Math.max(withoutNotesCents, (await readNoteOnlyRefunds(tx, payment.id)).cents);
   } else {
     const noteOnly = await readNoteOnlyRefunds(tx, payment.id);
-    alreadyHandledCents = lateCashHandledCents({ creditedCents, tasks, receipts, noteOnlyCents: noteOnly.cents }) ?? withoutNotesCents;
-    doubt = noteOnly.doubt;
+    const onRecord = { creditedCents, tasks, receipts, noteOnlyCents: noteOnly.cents, listedCorrectionCents };
+    const recorded = lateCashRecorded(onRecord);
+    alreadyHandledCents = lateCashHandledCents(onRecord) ?? withoutNotesCents;
+    doubt = noteOnly.doubt ?? (recorded && recorded.toldTwiceCents > 0 ? "closed-task" : null);
     const firstWasLate = creditedCents > 0 || tasks.some((task) => isLateCashTask(task) && !isLaterTransfersTask(task));
-    if (doubt !== null && firstWasLate) onRecordCents = lateCashRecordedCents({ creditedCents, tasks, noteOnlyCents: noteOnly.cents });
+    if (doubt !== null && firstWasLate) onRecordCents = recorded?.cents ?? null;
   }
   const newCashCents = unreceiptedCents({ bookingCashCents, receipts, listedCorrectionCents });
   const { raiseCents, leftOut } = laterCashBesideNoteRefunds({
@@ -386,7 +401,8 @@ export async function oweLaterCashAfterCancel(
   const cents = tasks.some((task) => task.occurrenceKey === occurrenceKey) ? 0 : raiseCents;
   if (leftOut) {
     const receiptedCents = receiptedCashCents(receipts, listedCorrectionCents);
-    const askedCents = askedBefore(leftOut, { receiptCents: receiptedCents, invoiceCashCents: cash.knownCents }, await lateCashNoticesOf(tx, payment));
+    const notices = await lateCashNoticesOf(tx, payment);
+    const askedCents = askedBefore(leftOut, { receiptCents: receiptedCents, invoiceCashCents: cash.knownCents }, notices);
     if (askedCents !== null) {
       await recordLateCashNoticeInTransaction(tx, {
         payment,
@@ -398,7 +414,7 @@ export async function oweLaterCashAfterCancel(
         otherInvoice: false,
         sharedInvoice: sharesInvoice(delivery, payment.id),
         closedTask: null,
-        noteRefund: { ...leftOut, askedCents, raisedCents: cents },
+        noteRefund: { ...leftOut, askedCents, raisedCents: cents, ...(mayOverlapEarlier(leftOut.reason, notices) ? { mayOverlapEarlier: true } : {}) },
       });
     }
   }

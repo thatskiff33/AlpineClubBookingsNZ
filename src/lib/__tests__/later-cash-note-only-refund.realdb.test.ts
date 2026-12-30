@@ -349,6 +349,16 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
       });
     });
 
+    it("MUTATION MIXED INVOICE: $150 of $200 arrives beside the $120: $30 goes back, and the alert never calls the $30 what arrived", async () => {
+      await refundedThenCancelled(owner);
+      await arrive(15_000);
+      expect(await givenBack()).toEqual([3_000]);
+      expect(lastAlert()).toMatchObject({ amountCents: 3_000 });
+      expect(lastAlert().errorMessage).toContain("Xero shows $150.00 received. Less the $120.00 already refunded on this payment");
+      expect(lastAlert().errorMessage).toContain(owner === "member" ? "Internet Banking cash of $150.00 was received for an already-cancelled booking" : "$30.00 of Internet Banking cash is owed back");
+      expect(lastAlert().errorMessage).not.toContain("cash of $30.00");
+    });
+
     it.each([100, 50])("MUTATION PAID BEFORE THE CANCEL at %s percent back: the receipt holds the refunded money, so the later 50 dollars are owed in full", async (percentage) => {
       await booked();
       if (owner === "organisation") await ownedByOrganisation("PAYMENT_PENDING");
@@ -392,6 +402,21 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
     await arrive(PAID, 5_000);
     expect(await givenBack()).toEqual([5_000, 8_000]);
     expect((await noticesNow()).filter((one) => one.reason !== "not-this-one")).toEqual([]);
+  });
+
+  it("MUTATION DISMISSED FOR THE REFUND: a $200 item closed because the $120 had gone back is not counted beside it, so the later 50 dollars are owed", async () => {
+    await booked();
+    await cancelled("organisation");
+    await arrive(PAID);
+    expect(await givenBack()).toEqual([PAID]);
+    await closeOne((await tasksNow())[0].id, "raised-in-error");
+    // The refund's note reaches the app only now: found again after a retirement, say.
+    await refundNote(REFUND, { synced: false });
+    await arrive(PAID, 5_000);
+    expect(lastAlert().errorMessage).toContain("a refund task on this booking was closed without being paid here");
+    await arrive(PAID, 5_000);
+    expect(await givenBack()).toEqual([5_000, PAID]);
+    expect(await noticesNow()).toEqual([]);
   });
 
   it("MUTATION RESOLVED BY HAND: a note an officer made in Xero and recorded on its failed row counts like a linked one", async () => {

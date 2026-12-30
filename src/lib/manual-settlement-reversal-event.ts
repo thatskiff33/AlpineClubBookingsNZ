@@ -354,6 +354,8 @@ export type LateCashNoteRefundNotice = {
   askedCents: number;
   /** What the same delivery raised a refund task for. */
   raisedCents: number;
+  /** An earlier notice may have asked about some of these cents too. Absent when none could have. */
+  mayOverlapEarlier?: boolean;
 };
 
 /** What a notice about a task closed as "Raised in error" keeps, in integer cents (`late-cash-closed-tasks.ts`). */
