@@ -2462,6 +2462,17 @@ describe("Stripe webhook Xero alerting", () => {
       expect(told()).toEqual([expect.stringMatching(/^This group is marked paid, but its payment pi_group_mismatch/)]);
     });
 
+    it("MUTATION: says so too when only the second answer finds the group paid by it", async () => {
+      mockGroupSettlementFindUnique.mockResolvedValue({ status: "SUCCEEDED", groupBooking: { organiserBookingId: "org-booking" } });
+      mockListRefundsForPaymentIntent.mockResolvedValue([{ id: "re_made", status: "succeeded", amount: 50000, metadata: { groupBookingId: "group-1", reason: "group_settlement_superseded" } }]);
+      mockConstructWebhookEvent.mockReturnValue(groupSettlementSucceededEvent("evt_group_journal", "pi_group_mismatch"));
+      mockApplyGroupSettlementSucceeded.mockResolvedValueOnce({ outcome: "amount_mismatch", settledBookingIds: [] }).mockResolvedValueOnce({ outcome: "already_settled", settledBookingIds: [] });
+      expect((await POST(makeRequest())).status).toBe(200);
+      expect(mockProcessRefund).not.toHaveBeenCalled();
+      expect(supersededGroupJournal.catchUp).toHaveBeenCalledExactlyOnceWith(intent);
+      expect(told()).toEqual([expect.stringMatching(/^This group is marked paid, but its payment pi_group_mismatch/)]);
+    });
+
     it("MUTATION: tells nobody a refund failed when that cannot be recorded: Stripe delivers again", async () => {
       supersededGroupJournal.reserve.mockResolvedValue("group-paid");
       supersededGroupJournal.catchUp.mockRejectedValueOnce(new Error("database restarting"));

@@ -354,12 +354,9 @@ async function handlePaymentIntentSucceeded(
     const applied = await applyGroupSettlementSucceeded(groupSettlementCapture(paymentIntent), format);
     if (settledNothing(applied.outcome)) {
       await refundSupersededGroupSettlementIntent(paymentIntent, applied.outcome, format);
-    } else if (applied.refundMark) {
-      await alertGroupSettlementFoundRefunded(paymentIntent, applied.refundMark, format);
-    } else if (applied.outcome !== "settled") {
-      await alertPaidGroupIfAlreadyRefunded(paymentIntent, format);
+    } else {
+      await finishGroupPaymentNotOwedBack(paymentIntent, applied, format);
     }
-    if (!settledNothing(applied.outcome)) await catchUpSupersededGroupRefund(paymentIntent);
     return;
   }
 
@@ -1139,6 +1136,16 @@ const settledNothing = (outcome: GroupSettlementAppliedResult["outcome"]): outco
   outcome in SETTLED_NOTHING;
 
 /**
+ * A delivery with nothing to refund. An earlier one may have refunded the payment and stopped first: the officers are told
+ * while the settlement still names it, and the journal records the refund either way (#4518).
+ */
+async function finishGroupPaymentNotOwedBack(paymentIntent: Stripe.PaymentIntent, applied: Pick<GroupSettlementAppliedResult, "outcome" | "refundMark">, format: ClubFormat) {
+  if (applied.refundMark) await alertGroupSettlementFoundRefunded(paymentIntent, applied.refundMark, format);
+  else if (applied.outcome !== "settled") await alertPaidGroupIfAlreadyRefunded(paymentIntent, format);
+  await catchUpSupersededGroupRefund(paymentIntent);
+}
+
+/**
  * Safety net for a captured group-settlement PaymentIntent that no longer
  * matches a PENDING settlement. The settlement's stripePaymentIntentId is
  * legitimately superseded by ordinary flows (a switch to Internet Banking
@@ -1192,8 +1199,7 @@ async function refundSupersededGroupSettlementIntent(
     if (!settledNothing(applied.outcome)) {
       // Nothing below refunds it, so a fault here is no failed refund (`askFailed`): the redelivery does it again.
       logger.info({ paymentIntentId: paymentIntent.id, groupBookingId, askedFirst, outcome: applied.outcome }, "Group settlement payment is not refunded: asked again, it is no longer owed back");
-      if (applied.outcome === "refunded") await alertGroupSettlementFoundRefunded(paymentIntent, applied.refundMark, format);
-      await catchUpSupersededGroupRefund(paymentIntent);
+      await finishGroupPaymentNotOwedBack(paymentIntent, applied, format);
       return;
     }
     outcome = applied.outcome;
@@ -1204,10 +1210,8 @@ async function refundSupersededGroupSettlementIntent(
     reserveFailed = false;
     if (step === "group-paid") {
       logger.info({ paymentIntentId: paymentIntent.id, groupBookingId, askedFirst, outcome }, "Group settlement payment is not refunded: the group was paid by it");
-      // An earlier delivery may have refunded it and stopped first: said and recorded now, as for a payment found paid at once.
       askFailed = true;
-      await alertPaidGroupIfAlreadyRefunded(paymentIntent, format);
-      await catchUpSupersededGroupRefund(paymentIntent);
+      await finishGroupPaymentNotOwedBack(paymentIntent, { outcome: "already_settled" }, format);
       return;
     }
     if (step === "refused") {
