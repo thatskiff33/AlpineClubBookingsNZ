@@ -10,15 +10,28 @@ import type {
   DashboardAllocation,
   DashboardCustodianHold,
 } from "@/lib/bed-allocation-board-payload";
+import type { SplitBookingParty } from "@/lib/split-guest-children";
 
 // test seam
 export function buildBedAllocationWarnings(input: {
   allocations: DashboardAllocation[];
+  // ALP-1354: the halves of a split booking are one party for the two minor
+  // warnings, as they are for the planner. A booking not listed is its own party.
+  parties?: ReadonlyMap<string, SplitBookingParty>;
   // #2286: optional so every existing caller/test keeps working; absent means
   // "no custodian holds loaded", which emits no CUSTODIAN_BED_CONFLICT.
   custodianHolds?: DashboardCustodianHold[];
 }): AdminBedAllocationWarning[] {
   const warnings: AdminBedAllocationWarning[] = [];
+  const partyOf = (bookingId: string) =>
+    input.parties?.get(bookingId)?.partyId ?? bookingId;
+  const allocationsByRoomNight = new Map<string, DashboardAllocation[]>();
+  for (const allocation of input.allocations) {
+    const key = `${allocation.roomId}:${allocation.stayDate}`;
+    const group = allocationsByRoomNight.get(key) ?? [];
+    group.push(allocation);
+    allocationsByRoomNight.set(key, group);
+  }
   const allocationsByBookingNight = new Map<string, DashboardAllocation[]>();
 
   for (const allocation of input.allocations) {
@@ -49,9 +62,13 @@ export function buildBedAllocationWarnings(input: {
     for (const allocation of group) {
       if (allocation.guestAgeTier === "ADULT") continue;
 
-      const hasBookingAdultInRoom = group.some(
+      const roomNight =
+        allocationsByRoomNight.get(
+          `${allocation.roomId}:${allocation.stayDate}`,
+        ) ?? [];
+      const hasBookingAdultInRoom = roomNight.some(
         (candidate) =>
-          candidate.roomId === allocation.roomId &&
+          partyOf(candidate.bookingId) === partyOf(allocation.bookingId) &&
           candidate.guestAgeTier === "ADULT",
       );
 
@@ -74,13 +91,6 @@ export function buildBedAllocationWarnings(input: {
   // with another booking's adults violates the placement invariant the
   // planner enforces — persisted rows can only get here via manual moves or
   // pre-#1768 auto-allocation, so surface them for the admin to untangle.
-  const allocationsByRoomNight = new Map<string, DashboardAllocation[]>();
-  for (const allocation of input.allocations) {
-    const key = `${allocation.roomId}:${allocation.stayDate}`;
-    const group = allocationsByRoomNight.get(key) ?? [];
-    group.push(allocation);
-    allocationsByRoomNight.set(key, group);
-  }
   for (const group of allocationsByRoomNight.values()) {
     const minorBookingIds = [
       ...new Set(
@@ -96,7 +106,9 @@ export function buildBedAllocationWarnings(input: {
         .map((allocation) => allocation.bookingId),
     );
     const mixedMinorBookingId = minorBookingIds.find((minorBookingId) =>
-      [...adultBookingIds].some((adultId) => adultId !== minorBookingId),
+      [...adultBookingIds].some(
+        (adultId) => partyOf(adultId) !== partyOf(minorBookingId),
+      ),
     );
     if (!mixedMinorBookingId) continue;
     const first = group[0];

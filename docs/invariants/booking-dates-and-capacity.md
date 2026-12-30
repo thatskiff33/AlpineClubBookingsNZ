@@ -1032,7 +1032,9 @@ owner decisions on #3820):
   bookings by displacing whole provisional stays (#1387 preserved) — falling
   back to the legacy per-night split only when no single room can host the
   stay; fallback bookings are reported in
-  `BedAllocationPlan.roomContinuityFallbackBookingIds`. Displacement relocates
+  `BedAllocationPlan.roomContinuityFallbackBookingIds`. One exception: free beds
+  that place as many guest-nights, even across rooms, come before parting a child
+  from their linked half's adult (ALP-1354). Displacement relocates
   or unallocates a provisional booking's ENTIRE visible stay (one destination
   room) and never night-splits it — whole-stay room claims (Phase 2) evict
   newest bookings first, while the per-night fallback (Phase 3) selects
@@ -1078,9 +1080,12 @@ owner decisions on #3820):
   from booking X must never also contain an adult from a DIFFERENT booking —
   planner-enforced in both placement directions on every path (whole-stay,
   per-night split, adult spread, displacement eviction/relocation), including
-  against pre-existing `occupiedBedNights`; an occupant row with no booking
+  against pre-existing `occupiedBedNights`, and held again at the write
+  (`settlePlannedMoves`): no room cleared, no newcomer in it. An occupant row with no booking
   attribution conservatively blocks minors (counted as an unknown adult) but
-  not adults. Same-booking mixing is unrestricted, and minors-only ROOMS are
+  not adults. The two live halves of one owner's split booking (#738) are one
+  booking for this whole rule (`splitBookingParties`, ALP-1354); a Group Trip
+  joiner is not. Same-booking mixing is unrestricted, and minors-only ROOMS are
   allowed: the booking-level rule stays night-scoped (Phase 0
   `NO_BOOKING_ADULT` — a minor needs a same-booking adult on-site that night,
   not in the same room). SCHOOL-request bookings (`isSchoolGroup`, from the

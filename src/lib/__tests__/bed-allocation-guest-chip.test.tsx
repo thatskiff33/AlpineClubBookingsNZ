@@ -106,6 +106,17 @@ describe("GuestChip bed select", () => {
     expect(screen.getByText("Bed Two")).toBeInTheDocument();
   });
 
+  it("says why a minor has no automatic bed, and nothing when there is no such reason (ALP-1354)", () => {
+    const props = {
+      bedOptions: beds, bedOptionGroups, selectedBedId: "", onSelectBed: vi.fn(), onAllocate: vi.fn(),
+      onAssignRange: vi.fn(), pending: false, canEdit: true,
+    };
+    const { rerender } = render(<GuestChip {...props} group={{ ...group, unplacedReason: "No automatic bed: example." }} />);
+    expect(screen.getByText("No automatic bed: example.")).toBeInTheDocument();
+    rerender(<GuestChip {...props} group={{ ...group, unplacedReason: null }} />);
+    expect(screen.queryByText(/No automatic bed/)).not.toBeInTheDocument();
+  });
+
   it("keeps the selected value distinguishable with the room context", () => {
     render(
       <GuestChip
