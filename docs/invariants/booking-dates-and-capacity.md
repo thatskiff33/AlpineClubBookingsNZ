@@ -1746,7 +1746,7 @@ capacity or double-booking violation.
   only the part that held the lapsed offer rotates. The other keeps its order.
   Lapses follow both parts (owner decision, 23 Nov 2026).
 - **Nothing is stored.** Every other caller of `processWaitlistForDates` walks
-  the plain order. The lapsed booking keeps its join time and number.
+  the plain order; the daily pass only puts the run's lapses last (`INV-CAP-045`). The lapsed booking keeps its join time and number.
 - **Limits.** Offers hold no capacity (`INV-CAP-011`), so: a later, unrelated
   pass can offer a still-free place to a member who let it lapse; several
   lapses on the same nights can put out more offers than free beds (never more
@@ -1829,6 +1829,33 @@ capacity or double-booking violation.
   `waitlist-nights-left.realdb.test.ts`,
   `waitlist-accepted-price.test.ts`, `waitlist-review-approval.test.ts`,
   `waitlist-minimum-stay-policy-route.test.ts`.
+
+### INV-CAP-045
+
+- **A night passing starts one offer pass per lodge per club day** (ALP-1325).
+  It frees no bed, so nothing else would offer the nights left
+  (`INV-CAP-044`) to an entry whose full nights have all gone.
+- **Who starts it:** the waitlist job, last, on each run. It looks for entries
+  still waiting with a passed night and a night left, by the club's day
+  (`INV-DATE-002`), on every such day, not only the first. Each open lodge they
+  could be offered, own or alternate, gets a pass from today to the latest
+  check-out. No such entry, no pass.
+- **Once a day.** `claimWaitlistDayPass` moves the lodge's `WaitlistDayPass` row
+  to today inside the pass's transaction, under its locks. A lost claim offers
+  nothing. Claim and offer commit together: a failed pass records nothing and the
+  next run tries again. It fails the job's run, unless pricing caught the
+  database error. A closed lodge, or the waitlist switched off, records nothing.
+  A missed day is not made up.
+- **For its own lodge's places**, in `INV-CAP-041` order, with this run's lapses
+  last (`INV-CAP-042`). A visitor from another lodge is offered their own lodge
+  first, if it has room (`waitlistDayPassOpportunities`). That spends the
+  searched lodge's day, not the home lodge's, so no pass makes two offers; the
+  entry has left the queue, so it is not offered twice.
+- **Limits.** One pass makes one offer, so a second party waits for the next
+  day. An offer holds no bed (`INV-CAP-011`), so another pass or a lapse in the
+  same run, or the next day's pass, can offer the same bed to someone else; the
+  first to accept gets it.
+- Guards: `waitlist-day-pass.realdb.test.ts`, `waitlist-queue.test.ts`.
 
 ### INV-LIFE-062
 
