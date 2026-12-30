@@ -9722,9 +9722,12 @@ runner's ended-booking read and its row write is caught by the second read
 
 The Xero payment (`credit-release-xero-payment.ts`) is a sweep that writes no
 local row except the `XeroObjectLink` the existing payment writer creates; it
-holds no lock and reads Xero outside any transaction. A repeat is harmless
-because the Xero idempotency key is stable, and the retry cap bounds the
-operation rows a failing payment can create. #4380: for a late capture it
+holds no lock and reads Xero outside any transaction. Its stable Xero
+idempotency key covers a repeat for about six minutes only, so an attempt that
+may have reached Xero is never repeated (ALP-1271, `INV-INT-058`): a RUNNING row
+is waited for until it is stale at 15 minutes, then held for an officer, as is
+one marked failed. The retry cap bounds the operation rows a failing payment can
+create. #4380: for a late capture it
 first reads the late-capture decision without a lock; a decision committed
 after that read is answered by the receipt verdict, which reads the sweep's
 link under its callers' own order, and a stand-down writes nothing, so the next

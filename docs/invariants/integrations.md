@@ -1586,9 +1586,9 @@ Pinned by `bounce-mailbox-job.test.ts`, `bounce-mailbox-config.test.ts`,
 
 ### INV-INT-058
 
-Every Xero accounting request ends at a time limit. A write ended so may have
-landed, and Xero forgets its key in 6 minutes. The app never raises it again
-itself: either answer ends with one document.
+Xero requests end at a time limit. A write ended so may have landed, and Xero
+forgets its key in 6 minutes. The app never raises it again: either answer ends
+with one document.
 
 - **Unanswered is never a refusal.** The operation fails under
   `XERO_WRITE_UNANSWERED`. A read carries no code.
@@ -1607,13 +1607,14 @@ itself: either answer ends with one document.
 - **Finance's task commits with the named invoice's link:** booking
   cancelled, or invoice holding money its card payment cannot explain.
 - **An allocation sent again looks first,** and records one there.
-- **Card payments.** The credit-release sweep sends none again and alerts daily.
+- **Card payments.** The credit-release sweep sends none again, nor a dead
+  worker's, and alerts daily.
   A booking invoice's Retry looks first, by reference.
 - **Not held:** updates, voids and removals; creates that look in Xero first
   (subscriptions, age-group credits, Stripe postings, receipts); extra
   invoices (`INV-PAY-183`).
-- **Limits.** A dropped connection, a 5xx or a dead worker is not marked, but
-  a Retry stopped after a dead repair is. One that failed on its contact is held.
+- **Limits.** A dropped connection, a 5xx or, elsewhere, a dead worker is not
+  marked; a Retry stopped after a dead repair is. One failed on its contact is held.
 
 Pinned by `xero-request-time-limit.test.ts`, `xero-unanswered-write.test.ts`,
 `xero-unanswered-exit.test.ts`, `xero-unanswered-write-alert.test.ts`,
