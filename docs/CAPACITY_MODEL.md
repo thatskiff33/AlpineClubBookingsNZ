@@ -955,12 +955,12 @@ so they re-stamp when the new nights are still an admin-confirmed overbook and
 **clear** any prior stamp when the modification moved the booking back within
 capacity. Without that clear, a booking overbooked on its old nights and then
 modified to an in-capacity range would keep a stale flag that wrongly suppressed
-a legitimate cancel once the new nights filled. One exception: a batch edit that
-only corrects a name or saves another price-preserving choice on an unpaid
-approved request booking checks no capacity, so it leaves that booking's stamp
-alone (ALP-1255). The marker is **not** cleared on
-cancel — a cancelled booking never re-enters a re-check, so the audit fact is
-preserved. For a **mixed-party split** create whose member guests alone overflow,
+a legitimate cancel once the new nights filled. A price-preserving batch edit (a
+corrected name, a saved account credit choice) moves no guest or night and does
+not re-check an approved overbook, so it leaves the stamp alone on every booking
+(ALP-1282): the approval still describes the booking's current nights. The marker
+is **not** cleared on cancel — a cancelled booking never re-enters a re-check, so
+the audit fact is preserved. For a **mixed-party split** create whose member guests alone overflow,
 the provisional non-member child booking (#738) inherits the same override as
 its member parent — otherwise the parent would survive payment while the
 hold cron silently bumped the unstamped child, a partial-drop against an

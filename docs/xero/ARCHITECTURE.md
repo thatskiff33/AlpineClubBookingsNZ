@@ -6463,10 +6463,18 @@ once, by card, and Xero is told about the payment without a second invoice.
 - **It fails closed.** An invoice no longer open, owing less than the card took, a
   partly refunded capture, or a chain that cannot be traced records nothing and alerts
   the officers once a day; failed attempts are an hour apart and capped at five. A
-  payment attempt that never finished is replayed under the same key (no balance
-  read, Xero's key makes it safe) for twelve hours, then held for an officer. One
-  ended at its time limit is held at once and never sent again, with a daily alert
-  until an officer resolves its operation (ALP-1198, `INV-INT-058`).
+  payment attempt that timed out or never finished is not sent again, because Xero
+  forgets its key after about six minutes and a repeat could be a second payment
+  (ALP-1198, ALP-1271, `INV-INT-058`). One still RUNNING is waited for in silence
+  for 15 minutes (`isStaleRunningXeroOperation`; from its creation where it has no
+  start time), as it may be a live send. Past that it is
+  held with a daily alert: the officer checks the invoice, records the payment if
+  it is missing, then uses Mark failed and Resolve. A queued row is held at once.
+  For queued rows and rows without a start time, Mark failed is unavailable:
+  ask the system administrator for help. One ended at its time limit or marked
+  failed after a stall is held at once. Resolved attempts stay fenced against
+  another send but no longer use a work slot or raise an alert. A dropped
+  connection or a 5xx still follows the ordinary retry policy (ALP-1270).
 - **Xero first closes the request.** An unpaid request that carries nothing, or that
   carried only earlier credit-release requests (all of it stands on the booking's invoice),
   is closed when Xero shows its invoice paid (`credit-release-ask-close.ts`), the seam the
