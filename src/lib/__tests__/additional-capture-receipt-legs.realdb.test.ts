@@ -516,6 +516,25 @@ async function officerRetries(id: string) {
         expect(paid(told)).toEqual([[CHANGE, CARD_CENTS]]);
       });
 
+      it("MUTATION: an officer answered the shortfall's invoice by hand: a carried payment is no longer held, and what fits is recorded on its Retry", async () => {
+        const told = await toldOfTheShortfall(undefined, { earlierDueCents: 1_000 });
+        await aLaterEdit();
+        await prisma.paymentTransaction.update({ where: { id: CAPTURE }, data: { bookingModificationId: LATER_EDIT, carriedAskCents: CARD_CENTS } });
+        await told.withdrawTheOther();
+        await sweepShortfalls();
+        const gap = await theGapInvoice();
+        await prisma.xeroSyncOperation.update({ where: { id: gap.id }, data: { status: "FAILED" } });
+        await told.run();
+        expect(await theRow()).toMatchObject({ status: "FAILED", responsePayload: { refused: "gap-invoice-not-in-xero" } });
+        expect(told.createPayment).not.toHaveBeenCalled();
+        await prisma.xeroSyncOperation.update({ where: { id: gap.id }, data: { manuallyResolvedAt: new Date(), manuallyResolvedById: OWNER, manuallyResolvedReason: "Billed by hand" } });
+        await retry.retryXeroSyncOperation((await theRow()).id, CLUB_FORMAT_TEST);
+        await told.run();
+        expect(paid(told)).toEqual([[PRIMARY, 1_000]]);
+        expect(await theRow()).toMatchObject({ status: "SUCCEEDED", responsePayload: { unrecordedCents: 2_000 } });
+        expect(alert).toHaveBeenCalledTimes(2);
+      });
+
       it("MUTATION: an officer answered the shortfall's invoice by hand: nothing goes back", async () => {
         const { link } = await refusedThenInXero({ manuallyResolvedAt: new Date(), manuallyResolvedById: OWNER, manuallyResolvedReason: "Billed by hand" });
         await link();

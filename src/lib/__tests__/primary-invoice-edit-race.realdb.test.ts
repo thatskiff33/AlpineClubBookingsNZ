@@ -1340,9 +1340,27 @@ async function reviewTasks() {
         const own = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { localId: b, queueType: "SUPPLEMENTARY_INVOICE" } });
         expect(own).toMatchObject({ status: "WAITING_PAYMENT" });
         expect(own.requestPayload).not.toMatchObject({ paymentIntentId: stripePaymentIntentId });
+        expect(xero.alerts[0]).toContain("The app leaves $100.00 of this payment to another Xero invoice");
         expect(xero.paidOn(invoiceId)).toEqual([]);
         expect(await receipt()).toMatchObject({ status: "FAILED", responsePayload: { refused: "nothing-due" } });
-        expect(xero.alerts).toEqual([expect.stringContaining("another change's Xero invoice, not linked to this payment, is unpaid or still to be sent")]);
+        expect(xero.alerts).toEqual([expect.stringContaining("Another change's Xero invoice on this booking, not linked to this payment, is unpaid or still to be sent")]);
+      }, 60_000);
+
+      it("MUTATION: where that invoice had not followed the money yet, the receipt lets it, and it is paid: none of it on the shortfall's, nobody told", async () => {
+        let stuck = "";
+        const b = await carriedFromAnotherChange(async (change) => {
+          stuck = change;
+          await prisma.xeroSyncOperation.updateMany({ where: { localId: change, status: "WAITING_PAYMENT" }, data: { lastErrorCode: "RACE_3980_STUCK" } });
+        });
+        // The hand-over that a crash lost: nothing refuses the row any more, and nobody has asked again.
+        await prisma.xeroSyncOperation.updateMany({ where: { localId: stuck, status: "WAITING_PAYMENT" }, data: { lastErrorCode: null } });
+        await memberPays();
+        await runOutbox();
+        const { invoiceId } = await shortfall();
+        expect(xero.paidOn(await invoiceOf(b))).toEqual([20_000]);
+        expect(xero.paidOn(invoiceId)).toEqual([]);
+        expect(xero.totalDueCents()).toBe(50_000);
+        expect(xero.alerts).toEqual([]);
       }, 60_000);
 
       it("MUTATION: a payment naming no change pays no part of the shortfall's invoice while another change's unlinked invoice is unpaid, and an officer is told", async () => {

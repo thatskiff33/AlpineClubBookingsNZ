@@ -481,7 +481,6 @@ describe("readCaptureRecorder (B, C)", () => {
 
     it.each([
       ["bills all of the capture", () => (found.namingRows = [billing(8_000, { paymentIntentId: "pi_change" })])],
-      ["has no readable figure", () => (found.own = { ...billing(0), requestPayload: { recordPayment: true } })],
       ["and nothing was carried", () => { captured({ carriedAskCents: 0 }); found.own = billing(3_000); }],
       ["and no change raced the first invoice", () => { mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null }); found.own = billing(3_000); }],
     ])("MUTATION: still records it where the paying invoice %s", async (_which, arrange) => {
@@ -489,10 +488,18 @@ describe("readCaptureRecorder (B, C)", () => {
       await expect(read()).resolves.toMatchObject({ kind: "supplementary-invoice", operationId: "op_mod_change" });
     });
 
+    it("MUTATION: a paying invoice whose figure cannot be read has the receipt refused, not the rest forgotten", async () => {
+      found.own = { ...billing(0), requestPayload: { recordPayment: true } };
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", namingUnreadable: true });
+      found.namingRows = [{ ...billing(0), requestPayload: { recordPayment: true, paymentIntentId: "pi_change" } }];
+      found.own = null;
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", namingUnreadable: true });
+    });
+
     it("MUTATION: what another change's unlinked invoice bills is not offered, and the receipt says so", async () => {
       found.own = billing(3_000);
       found.bookingRows = [found.own, billing(5_000, { recordPayment: false }, "mod_other")];
-      await expect(read()).resolves.toMatchObject({ kind: "receipt", gapMayTakeCents: 0, heldForGap: false, disputed: true, targets: [PRIMARY] });
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", gapMayTakeCents: 0, heldForGap: false, disputed: { how: "carried", waitingOnIntentIds: [] }, targets: [PRIMARY] });
     });
   });
 

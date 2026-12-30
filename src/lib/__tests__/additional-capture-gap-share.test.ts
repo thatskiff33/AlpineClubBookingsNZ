@@ -12,7 +12,7 @@ import { gapShareLessCreditRelease, gapShareOfCapture, readOtherInvoicesClaim, t
 
 const RELEASE = "credit_released_outside_app";
 const capture = (over: Partial<GapShareCapture> = {}): GapShareCapture => ({ amountCents: 7_000, carriedAskCents: 5_000, reason: null, bookingCancelled: false, ...over });
-const NONE = { namedCents: 0, unlinkedCents: 0 };
+const NONE = { namedCents: 0, unlinkedCents: 0, waitingOnIntentIds: [] };
 const share = (over: Partial<Parameters<typeof gapShareOfCapture>[0]> = {}) =>
   gapShareOfCapture({ capture: capture(), changeId: "mod_later", gapBillsChange: false, claim: NONE, ...over });
 
@@ -30,9 +30,9 @@ describe("gapShareOfCapture", () => {
   });
 
   it("MUTATION: takes out of the carried money what other changes' invoices bill, linked to the capture or not", () => {
-    expect(share({ claim: { namedCents: 2_000, unlinkedCents: 0 } })).toMatchObject({ gapMayTakeCents: 3_000, heldForGap: true });
-    expect(share({ claim: { namedCents: 0, unlinkedCents: 2_000 } })).toMatchObject({ gapMayTakeCents: 3_000 });
-    expect(share({ claim: { namedCents: 3_000, unlinkedCents: 2_000 } })).toEqual({ gapMayTakeCents: 0, heldForGap: false });
+    expect(share({ claim: { ...NONE, namedCents: 2_000, unlinkedCents: 0 } })).toMatchObject({ gapMayTakeCents: 3_000, heldForGap: true });
+    expect(share({ claim: { ...NONE, namedCents: 0, unlinkedCents: 2_000 } })).toMatchObject({ gapMayTakeCents: 3_000 });
+    expect(share({ claim: { ...NONE, namedCents: 3_000, unlinkedCents: 2_000 } })).toEqual({ gapMayTakeCents: 0, heldForGap: false });
   });
 
   it("MUTATION: gives nothing on a cancelled booking, or where an invoice's figure cannot be read", () => {
@@ -44,8 +44,8 @@ describe("gapShareOfCapture", () => {
     const unnamed = (over: Partial<GapShareCapture>, claim = NONE) => share({ changeId: null, capture: capture(over), claim });
     expect(unnamed({ carriedAskCents: 0 })).toEqual({ gapMayTakeCents: 7_000, heldForGap: false });
     expect(unnamed({})).toEqual({ gapMayTakeCents: 7_000, heldForGap: true });
-    expect(unnamed({}, { namedCents: 2_000, unlinkedCents: 0 })).toMatchObject({ gapMayTakeCents: 5_000 });
-    expect(unnamed({}, { namedCents: 0, unlinkedCents: 1 })).toEqual({ gapMayTakeCents: 0, heldForGap: false });
+    expect(unnamed({}, { ...NONE, namedCents: 2_000 })).toMatchObject({ gapMayTakeCents: 5_000 });
+    expect(unnamed({}, { ...NONE, unlinkedCents: 1 })).toEqual({ gapMayTakeCents: 0, heldForGap: false });
   });
 
   it("MUTATION: a credit-release request names no change but is not unnamed: only what it carried", () => {
@@ -96,7 +96,7 @@ describe("readOtherInvoicesClaim", () => {
 
   it("counts an invoice naming the capture as linked, paid or not", async () => {
     rows = [invoice({ payload: { paymentIntentId: "pi_capture" } }), invoice({ localId: "mod_second", cents: 500, payload: { paymentIntentId: "pi_capture", recordPayment: false } })];
-    expect(await claim()).toEqual({ namedCents: 2_500, unlinkedCents: 0 });
+    expect(await claim()).toMatchObject({ namedCents: 2_500, unlinkedCents: 0 });
   });
 
   it.each([
@@ -107,7 +107,7 @@ describe("readOtherInvoicesClaim", () => {
     ["a second ask of another change", { localModel: "ManualRefundTask", localId: "task_1", payload: { bookingModificationId: "mod_other", recordPayment: false } }],
   ] satisfies Array<[string, Row]>)("MUTATION: counts %s as unlinked", async (_which, row) => {
     rows = [invoice(row)];
-    expect(await claim()).toEqual({ namedCents: 0, unlinkedCents: 2_000 });
+    expect(await claim()).toMatchObject({ namedCents: 0, unlinkedCents: 2_000 });
   });
 
   it.each([
@@ -117,32 +117,41 @@ describe("readOtherInvoicesClaim", () => {
     ["one that records a payment and names none", {}],
   ] satisfies Array<[string, Row]>)("MUTATION: does not count %s", async (_which, row) => {
     rows = [invoice(row)];
-    expect(await claim()).toEqual({ namedCents: 0, unlinkedCents: 0 });
+    expect(await claim()).toMatchObject({ namedCents: 0, unlinkedCents: 0 });
   });
 
   it("MUTATION: an earlier captured request pays the invoice naming it once released, never one still waiting on it", async () => {
     requests[0] = request("pi_earlier", "SUCCEEDED", "mod_other");
     rows = [invoice({ payload: { paymentIntentId: "pi_earlier" } })];
-    expect(await claim()).toEqual({ namedCents: 0, unlinkedCents: 0 });
+    expect(await claim()).toMatchObject({ namedCents: 0, unlinkedCents: 0 });
     // Superseded and then captured: that money goes back, so the invoice is still to be paid.
     rows = [invoice({ status: "WAITING_PAYMENT", payload: { paymentIntentId: "pi_earlier" } })];
-    expect(await claim()).toEqual({ namedCents: 0, unlinkedCents: 2_000 });
+    expect(await claim()).toMatchObject({ namedCents: 0, unlinkedCents: 2_000 });
   });
 
   it("MUTATION: an unpaid invoice naming none is its own change's captured request's to pay", async () => {
     requests[0] = request("pi_earlier", "SUCCEEDED", "mod_other");
     rows = [invoice({ payload: { recordPayment: false } })];
-    expect(await claim()).toEqual({ namedCents: 0, unlinkedCents: 0 });
+    expect(await claim()).toMatchObject({ namedCents: 0, unlinkedCents: 0 });
   });
 
   it("MUTATION: a retired invoice does not count beside a live one for the same change", async () => {
     rows = [invoice({ status: "CANCELLED", payload: { paymentIntentId: "pi_earlier" } }), invoice({ payload: { paymentIntentId: "pi_capture" } })];
-    expect(await claim()).toEqual({ namedCents: 2_000, unlinkedCents: 0 });
+    expect(await claim()).toMatchObject({ namedCents: 2_000, unlinkedCents: 0 });
   });
 
   it("MUTATION: answers null where an invoice it must count has no readable figure", async () => {
     rows = [{ ...invoice(), requestPayload: { bookingId: "booking_1", recordPayment: false } }];
     expect(await claim()).toBeNull();
+  });
+
+  it("MUTATION: names the earlier requests those unlinked ones still wait on, so the receipt can let them follow the money", async () => {
+    rows = [
+      invoice({ status: "WAITING_PAYMENT", payload: { paymentIntentId: "pi_earlier" } }),
+      invoice({ localId: "mod_second", status: "WAITING_PAYMENT", payload: { paymentIntentId: "pi_capture" } }),
+      invoice({ localId: "mod_third", payload: { recordPayment: false } }),
+    ];
+    expect(await claim()).toEqual({ namedCents: 2_000, unlinkedCents: 4_000, waitingOnIntentIds: ["pi_earlier"] });
   });
 
   it("asks only for live invoices of the booking and those retired while they waited", async () => {
