@@ -1,6 +1,6 @@
 /**
  * Real-PostgreSQL proofs of a late bank transfer on a cancelled booking when an
- * earlier refund is known ONLY from its Xero credit note (ALP-1245, `INV-PAY-191`),
+ * earlier refund is known ONLY from its Xero credit note (ALP-1245, `INV-PAY-192`),
  * through the REAL credit-note sync, the REAL cancel, the REAL inbound settle and
  * the REAL task door.
  *

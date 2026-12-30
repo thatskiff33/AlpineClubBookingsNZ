@@ -11189,7 +11189,7 @@ against the matrix. No advisory key is added, and no order changes
   (`owed-marker-alerts.ts`, shared with the floor alert), from the settle, a
   replay or the inbound cron.
 - **The same settle, beside a refund only its Xero note records** (ALP-1245,
-  `INV-PAY-191`). No key, order or row lock is added. Under the locks above
+  `INV-PAY-192`). No key, order or row lock is added. Under the locks above
   `readNoteOnlyRefunds` reads the payment's refund-note links and create rows, its
   completed tasks, its card refunds and its edits' notes, all plainly. An undo of
   a retirement, a hand-back's close, an answer recorded by hand and a cancel hold

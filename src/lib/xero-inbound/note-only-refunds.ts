@@ -1,5 +1,5 @@
 /**
- * WHAT ONLY A XERO REFUND NOTE SAYS A PAYMENT GAVE BACK (ALP-1245, `INV-PAY-191`):
+ * WHAT ONLY A XERO REFUND NOTE SAYS A PAYMENT GAVE BACK (ALP-1245, `INV-PAY-192`):
  * the one answer (`INV-SSOT`) for every reader that sizes a late bank transfer.
  *
  * A refund paid by bank transfer usually leaves a completed hand-back task, and

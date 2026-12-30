@@ -2160,7 +2160,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       expect(await items()).toMatchObject([{ status: "OPEN" }, { status: "COMPLETED", amountCents: 50_00 }]);
     });
 
-    /** ALP-1245 (`INV-PAY-191`): the $80 item from a first transfer nobody could read, and the note retired since. */
+    /** ALP-1245 (`INV-PAY-192`): the $80 item from a first transfer nobody could read, and the note retired since. */
     async function firstTransferThenRetired(): Promise<string> {
       const noteId = await knownFromItsNote();
       await undoLink(noteId);

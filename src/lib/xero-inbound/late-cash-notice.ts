@@ -15,7 +15,7 @@
  * never recorded (`late-cash-closed-tasks.ts`). The snapshot's `closedTask` says
  * so. No reason reads another's notices as its own.
  *
- * A THIRD REASON (ALP-1245, `INV-PAY-191`). A refund only its Xero credit note
+ * A THIRD REASON (ALP-1245, `INV-PAY-192`). A refund only its Xero credit note
  * records took some of a later transfer, or may have and nobody can prove it. A
  * task may have been raised for the rest. The snapshot's `noteRefund` says which.
  *

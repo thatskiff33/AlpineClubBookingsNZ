@@ -2495,7 +2495,7 @@ cash = the invoice's cash, less each task closed as never arrived whose recorded
 already dealt with = what was credited or handed back as late, or, when an earlier payment was
   settled by the cancel itself and its receipts prove it, those receipts (ALP-1131, `INV-PAY-184`)
   + what a refund request took from a task put back for less (`requestTook`, ALP-1218)
-  + each refund only its Xero credit note records (ALP-1245, `INV-PAY-191`), or, where the receipts answer, only its
+  + each refund only its Xero credit note records (ALP-1245, `INV-PAY-192`), or, where the receipts answer, only its
     cents above them; the first late transfer itself is sized less the same cents
   PAID event, invoice cash read in full, more than was dealt with
   -> hand-back task OPEN for the excess, key later-cash-hand-back:<payment>:<invoice cash>

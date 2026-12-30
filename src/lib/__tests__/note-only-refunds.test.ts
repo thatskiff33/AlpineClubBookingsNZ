@@ -1,5 +1,5 @@
 /**
- * What only a Xero refund note says a payment gave back (ALP-1245, `INV-PAY-191`):
+ * What only a Xero refund note says a payment gave back (ALP-1245, `INV-PAY-192`):
  * which notes count, and which are left for an officer, on a fake store. The
  * settles that read it run on PostgreSQL in
  * `later-cash-note-only-refund.realdb.test.ts`.

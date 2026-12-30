@@ -1368,7 +1368,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   `oweLaterCashAfterCancel`). Once its cash reads in full, what it
   holds beyond other bookings' credits and what this cancellation already
   credited or handed back ([INV-PAY-184] when neither, [INV-PAY-188] once
-  closed, [INV-PAY-191] noted) raises one hand-back task,
+  closed, [INV-PAY-192] noted) raises one hand-back task,
   keyed on the payment and that cash total, and a further PRIMARY receipt. Never sized from the payment's own amount
   (`later-cash-after-cancel.realdb.test.ts`).
 - Cash-classified evidence that quantifies to zero on a never-settled payment
@@ -1379,7 +1379,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 ## INV-PAY-184
 
 **Related: `INV-PAY-025`** (what a later transfer raises), **`INV-PAY-107`**,
-**`INV-PAY-108`**, **`INV-PAY-125`**, **`INV-PAY-188`**, **`INV-PAY-191`**.
+**`INV-PAY-108`**, **`INV-PAY-125`**, **`INV-PAY-188`**, **`INV-PAY-192`**.
 
 - **Money that reaches a cancelled booking's invoice after a cancel that settled
   an earlier transfer is owed back once** (ALP-1131). With no late credit or
@@ -1412,7 +1412,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 
 ## INV-PAY-188
 
-**Related: `INV-PAY-184`**, **`INV-PAY-175`**, **`INV-PAY-025`**, **`INV-PAY-108`**, **`INV-PAY-191`**.
+**Related: `INV-PAY-184`**, **`INV-PAY-175`**, **`INV-PAY-025`**, **`INV-PAY-108`**, **`INV-PAY-192`**.
 
 - **A closed late-transfer task stands only for its own Xero payments**
   (`late-cash-closed-tasks.ts`). It keeps their ids (full readings only) and its
@@ -5655,7 +5655,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 ## INV-PAY-189
 
-**Related:** **`INV-PAY-172`**, **`INV-ADDPAY-042`**, **`INV-PAY-191`**.
+**Related:** **`INV-PAY-172`**, **`INV-ADDPAY-042`**, **`INV-PAY-192`**.
 
 - **Finance can undo a mistaken retirement** (#5678, owner decision 26 Dec
   2026, option C), without a second officer: Finance edit, fresh sign-in, a
@@ -5731,7 +5731,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   `card-refund-part-repaid.realdb.test.ts`, `card-refund-part-repaid.test.ts`,
   `dead-card-refunds-panel.test.tsx`.
 
-## INV-PAY-191
+## INV-PAY-192
 
 **Related: `INV-PAY-025`**, **`INV-PAY-184`**, **`INV-PAY-188`**, **`INV-PAY-189`**.
 

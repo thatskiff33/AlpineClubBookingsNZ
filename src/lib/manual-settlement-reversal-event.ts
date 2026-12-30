@@ -339,7 +339,7 @@ export const IB_LATE_CASH_CLOSED_TASK_EVENT_REASON =
   "Xero shows bank transfer money on this cancelled booking's invoice that rests on a refund task closed as Raised in error, and the payments on the invoice may have changed since. No new refund task was raised for it, because the money may already have been given back. Check the bank statement. This note cancels nothing.";
 
 /**
- * ALP-1245 (`INV-PAY-191`): the same marker's third reason. Part of a later
+ * ALP-1245 (`INV-PAY-192`): the same marker's third reason. Part of a later
  * transfer was left off the refund list, because a refund only its Xero credit
  * note records gave it back, or may have. The snapshot's `noteRefund` says which.
  */

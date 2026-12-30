@@ -103,7 +103,7 @@ function taskReason(arm: OrganisationHandBackArm, bookingId: string, figure: Fig
  * never both. One rule for every arm (`INV-SSOT`, ALP-1117).
  *
  * Less, too, what was given back before the money came and only a Xero refund
- * note records (ALP-1245, `INV-PAY-191`), as far as it is proved. The stored
+ * note records (ALP-1245, `INV-PAY-192`), as far as it is proved. The stored
  * total usually counts that refund as well as the corrections, so where no amount
  * was read the larger comes off: that total, or the two added up.
  */

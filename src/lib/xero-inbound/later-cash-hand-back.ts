@@ -21,7 +21,7 @@
  * more than its receipts, and owes nothing.
  *
  * A REFUND ONLY ITS XERO NOTE RECORDS is on no task, so it is counted beside them
- * (ALP-1245, `INV-PAY-191`, `note-only-refunds.ts`), or, where the receipts
+ * (ALP-1245, `INV-PAY-192`, `note-only-refunds.ts`), or, where the receipts
  * answer, only what of it is above them: they hold its money already. Where it
  * leaves less than the transfer brought, or is not proved, the officers are told
  * of the rest (`laterCashBesideNoteRefunds`).
@@ -104,7 +104,7 @@ export type LaterCash = {
   alreadyHandledCents: number;
   /** The receipt written for the transfer, or null when the receipts held its cash already. */
   receiptId: string | null;
-  /** Cash left out of the task beside a refund only its Xero note records, which the officers' notice covers (`INV-PAY-191`). */
+  /** Cash left out of the task beside a refund only its Xero note records, which the officers' notice covers (`INV-PAY-192`). */
   leftOutCents?: number;
   /** Why some refund only its Xero note records is not proved, where one is not: the alert says so where nothing was left out for that reason. */
   doubt?: LateCashNoteRefundDoubt;
@@ -186,7 +186,7 @@ export function unreceiptedCents(input: { bookingCashCents: number; receipts: re
 }
 
 /**
- * What a later transfer raises beside the refunds only a Xero note records (`INV-PAY-191`), and what it leaves out for the
+ * What a later transfer raises beside the refunds only a Xero note records (`INV-PAY-192`), and what it leaves out for the
  * officers to check. Pure. `withoutNotesCents` and `withNotesCents` are the cash left once everything dealt with is taken
  * off, before and after the proved ones; `newCashCents` is the cash no receipt holds yet.
  *
