@@ -81,6 +81,23 @@ describe("placing the halves of a split booking", () => {
     expect(new Set(displacements?.map((row) => row.bookingId))).toEqual(new Set(["stranger-2"]));
   });
 
+  it("does so too for the one night left after a free bed elsewhere took the other", () => {
+    const [first, second] = NIGHTS as [string, string];
+    const on = (night: string, id: string, bedId: string, holdsCapacity: boolean) =>
+      ({ bookingId: id, bookingGuestId: `${id}-guest`, ageTier: "ADULT" as const, bedId, stayDate: night, partyId: id, holdsCapacity, bookingCreatedAt: "2026-06-05" });
+    const { allocations } = plan({
+      prioritizeCapacityHolding: true,
+      rooms: [room("a", 1, 1), room("b", 2, 2), room("c", 3, 1)],
+      bookings: [booking("child", [["kid", "CHILD"]], { ...PARTY, holdsCapacity: true })],
+      occupiedBedNights: [
+        ...occupied("parent", "adult", "ADULT", "b1", { partyId: "parent", holdsCapacity: true }),
+        on(first, "held-1", "a1", true), on(first, "held-2", "b2", true), on(second, "held-3", "c1", true),
+        on(second, "stranger-1", "a1", false), on(second, "stranger-2", "b2", false),
+      ],
+    });
+    expect(allocations.map((row) => [row.stayDate, row.roomId])).toEqual([[first, "c"], [second, "b"]]);
+  });
+
   it("puts an adult into the only free bed, beside their linked child", () => {
     const { roomsOf } = plan({
       rooms: [room("a", 1, 2)],
