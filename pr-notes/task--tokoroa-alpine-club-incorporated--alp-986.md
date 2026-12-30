@@ -12,7 +12,7 @@
 
 - [ ] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook,
       cron, or concurrency-sensitive writer changed.
-- Writer class(es), canonical lock key(s), and acquisition order: Settlement-money writers in the global cohort, on `lock(1)` (`INV-LOCK-001`), plus the reservation step on the Payment row alone. The order stays global, lodge, booking row, Payment row (`INV-LOCK-002`). No advisory key is added.
+- Writer class(es), canonical lock key(s), and acquisition order: Settlement-money writers in the global cohort, on `lock(1)` (`INV-LOCK-001`), plus the reservation step on the Payment row alone. No writer's order changes (`INV-LOCK-002`), and no advisory key is added. The new holder takes global, booking row, then Payment row. A joiner's refund debt posts inside its door's own transaction, in the order that door already took its rows: the joiner's own paid cancel takes the Payment row before it first writes the booking row, as it did before, and both are under `lock(1)`.
   One `lock(1)` holder is added and registered (`INV-LOCK-003`): `reserveSupersededGroupRefund#1` in `superseded-group-refund-journal.ts`. It is a short transaction the Stripe webhook runs before it refunds a group payment that settled nothing. It takes `lock(1)`, the organiser's booking row, then their Payment row, on `LOCK1_HOLDER_TRANSACTION_BUDGET`.
   A joiner's refund debt, its refund, a failed refund and a hand-back's payment post inside transactions that already hold `lock(1)`. The reservation before a joiner's card refund takes only that joiner's Payment row.
   Completing a group organiser's hand-back takes the joiners' booking rows in id order, then each Payment row as its share posts.

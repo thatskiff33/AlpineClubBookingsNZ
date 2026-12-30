@@ -2576,7 +2576,19 @@ undid without the journal, or one left standing on a refund Stripe failed.
 `--reconcile` puts it right, with one exception: a refund whose own cash entry
 was posted as paying the debt stays listed, and a developer must look at it.
 `CARD_REFUND_WITHOUT_EVENT`
-is a counted refund the next cash-writer run on its payment posts.
+is a counted refund the next cash-writer run on its payment posts. Since Ledger
+M6b (#4518) this command also follows a joiner's refunds out of a group
+organiser's card payment, so each one made before M6b is listed here once, and
+that run posts it on no debt. A joiner's refund from a group settled before M6a
+has no receipt to reserve against: it is sent as before, its debt posts when the
+joiner's charge is in the journal, and its cash posts on no debt, so it is listed as `RESERVATION_SKIPPED_NO_RECEIPT` and
+its booking disagrees on `JOURNAL_REFUND_PAYABLE` as any unapplied refund does
+(M9, #4521, rebuilds that history). During M6b's switch the old version can
+send a joiner's refund the new one reserved: the reservation is listed as
+`STRANDED_RESERVATION` and holds that joiner's share until the owner releases
+it. `--reconcile` cannot answer it, because the row of such a refund marks no
+refund made; after `--release` the refund and its debt stay listed as
+unapplied.
 `PAID_ANOTHER_WAY_WITHOUT_EVENT` is a "Paid another way" close with no R14: one
 made before M4c (M9 back-posts history), one made while the journal was
 inactive, or, for a joiner's refund out of a group organiser's card payment,

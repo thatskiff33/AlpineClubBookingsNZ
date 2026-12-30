@@ -362,8 +362,10 @@ export async function organiserCardCanReturnInFull(
  * existing row is returned unchanged, its amount frozen.
  *
  * M6b (#4518, `INV-MONEY-058`): the row's R05 posts with it, for the same cents (after any clamp), owed to the
- * child's own owner and named by the row's key, so the sender later reserves against the debt written here. The
- * caller takes the child's booking row before its Payment row (`INV-LOCK-002`).
+ * child's own owner and named by the row's key, so the sender later reserves against the debt written here. Every
+ * caller holds the child's Payment row by then, and each keeps the order it already took its rows in: the joiner's own
+ * paid cancel takes the Payment row before it first writes the booking row, as it did before M6b. Both sit under
+ * `lock(1)`, so no two of these writers can wait on each other for them (`INV-LOCK-002`).
  */
 export async function reserveOrganiserChildRefund(
   db: Db,

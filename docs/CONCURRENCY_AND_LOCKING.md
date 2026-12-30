@@ -8928,9 +8928,13 @@ its transaction (`INV-LOCK-004`). What each step holds:
   failure (`recordRefusedSupersededGroupRefund`) take only the Payment row, on
   `PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`; the refund's one event key makes a replay
   post nothing.
-  The answer is recorded after the settlement's mark, audit and alert: the refund is
-  made by then, so none of them waits on the journal, and a redelivery records what
-  was missed. A reserve step that fails for a reason other than the caps sends
+  The answer to a refund this delivery made is recorded after the settlement's mark,
+  audit and alert: the refund is made by then, so none of them waits on the journal,
+  and a redelivery records what was missed. A refund an earlier delivery made is
+  recorded after the mark and before the audit and alert, so a journal that keeps
+  failing does not repeat them on each redelivery. A delivery that finds nothing left
+  to refund (`catchUpSupersededGroupRefund`) records the refund an earlier one made,
+  or, when Stripe has since failed it, releases the reservation it left open. A reserve step that fails for a reason other than the caps sends
   nothing, tells the officers the payment is not refunded yet, and is delivered
   again.
 

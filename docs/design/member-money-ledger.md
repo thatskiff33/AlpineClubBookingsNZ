@@ -1632,12 +1632,20 @@ Nothing the app or staff did with that payment is lost to a crash:
 - If staff refunded part and the payment then settles its group, nothing is taken off:
   the census names the refunded part and the rest, which is counted twice.
 - A refund Stripe fails before the app recorded making it is refused at the webhook
-  while its reservation is open, so Stripe sends the failure again later.
+  while its reservation is open, so Stripe sends the failure again later. The
+  payment's own next delivery finds no standing refund, releases that reservation
+  against the failed one, and the failure is then accepted.
+- A refund an earlier delivery made is recorded before the officers are told of it
+  again, so a journal that keeps failing does not repeat that email on every
+  redelivery. A refund this delivery made is recorded last: nothing the officers
+  rely on waits for the journal.
 
 Two limits. No cron reads these refunds back from Stripe, so one that fails is known
 only by its webhook. A fault that keeps the reservation from being written, other than
-a broken cap, sends nothing and tells no officer: Stripe redelivers, and the
-webhook log and error alert carry it, as for any failing handler.
+a broken cap, sends nothing: the officers are emailed that the payment is not
+refunded yet, and Stripe redelivers. Nothing durable records it, as for a refund
+Stripe itself fails on this path. If every redelivery fails, only that email and
+the error log say the organiser is still owed the money.
 
 **A hand-back whose shares do not add up** to its task posts no R14 when it is
 completed, because nobody can say whose money went back. The bank payment itself is
