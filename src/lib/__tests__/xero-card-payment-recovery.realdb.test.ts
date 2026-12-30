@@ -168,6 +168,18 @@ describe.runIf(process.env.RUN_CONCURRENCY_RACE_TESTS === "1")("card payment rec
     expect(await row()).toMatchObject({ status: "SUCCEEDED" });
   });
 
+  it("keeps the inbound payment details when Retry finds the same payment in Xero", async () => {
+    const { first, row } = await doubleFailure({ payment: "made", allocation: "refused" });
+    const { paymentID } = harness.fake.snapshot().payments[0]!;
+    const metadata = { invoiceId: first.xeroObjectId, amountCents: 15_997, status: "AUTHORISED", paymentType: "ACCRECPAYMENT" };
+    const link = await harness.prisma.xeroObjectLink.create({ data: {
+      localModel: "Payment", localId: harness.PAYMENT, xeroObjectType: "PAYMENT", xeroObjectId: paymentID, role: "INVOICE_PAYMENT", metadata,
+    } });
+    await harness.retry(first.id);
+    expect(await row()).toMatchObject({ status: "SUCCEEDED" });
+    expect(await harness.prisma.xeroObjectLink.findUniqueOrThrow({ where: { id: link.id } })).toMatchObject({ metadata });
+  });
+
   it("pays again where the payment Xero made has since been deleted there", async () => {
     const { first, row } = await doubleFailure({ payment: "made", allocation: "refused" }, 10_000);
     harness.fake.deletePayment(harness.fake.snapshot().payments[0]!.paymentID);
