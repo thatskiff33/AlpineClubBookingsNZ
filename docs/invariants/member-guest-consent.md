@@ -356,8 +356,8 @@ leave a stale row here.
     `PENDING` where the club asks first, told where it only notifies;
   - `DECLINED` and `EXPIRED` copy as they are, and nobody is emailed;
   - `NULL` stays `NULL` (`INV-GUEST-004`). A missing answer is never a yes.
-- **Every rule reads the consent the new booking will hold**: adult supervision,
-  hosting and the paid-up adult, in the accept and in what the offer says.
+- **Every rule reads the consent the new booking will hold.** The offer asks adult
+  supervision and the paid-up adult first; hosting is asked only by the accept.
 - **The offer says so first**: its email and card tell the member that invited
   members will be asked again and that the club may, or must, approve. No offer is
   made where the paid-up-adult rule would refuse the accept.
@@ -365,6 +365,7 @@ leave a stale row here.
   `EXPIRED` in the transaction that cancels the entry, or the new booking a moved
   price undoes. An answer already given stands. Nobody is emailed about it.
 - **With member guests switched off**, a waiting member is still waiting. Nobody is
-  emailed, because the link would not work.
+  emailed, because the link would not work. A party with an agreed member the club
+  would have to ask again is not offered another lodge.
 - Home: `member-guest-consent-replace.ts`. Guard:
   `waitlist-cross-lodge-consent.realdb.test.ts`.

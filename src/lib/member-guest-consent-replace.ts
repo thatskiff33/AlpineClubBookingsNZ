@@ -52,6 +52,21 @@ export function guestsAtAnotherLodge<Guest extends GuestWithConsent>(
   }));
 }
 
+/**
+ * Whether moving would turn a yes into a question nobody can answer: the club asks
+ * first, but has switched member guests off. Such a party is not offered another
+ * lodge, where the member would be paid for and never counted as coming.
+ */
+export function losesAgreementAtAnotherLodge(
+  guests: readonly GuestWithConsent[],
+  policy: MemberGuestReplacementPolicy,
+): boolean {
+  return (
+    !policy.membersCanAnswer &&
+    guests.some(({ consentStatus }) => consentStatus !== consentAtAnotherLodge(consentStatus, policy))
+  );
+}
+
 /** Whether the new booking puts the question to any invited member. */
 export function asksMembersAtAnotherLodge(
   guests: readonly GuestWithConsent[],

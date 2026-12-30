@@ -11,7 +11,7 @@ reason: the accept loads the setting, passes the planned consent to the create,
   the notices after the commit. Each sits at the step it belongs to.
 
 file: src/lib/waitlist.ts
-lines: 1150
+lines: 1151
 reason: the offer pass skips an entry the accept would refuse, inside the loop
   that already skips one it cannot price, and passes the setting to the offer.
 

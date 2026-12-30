@@ -5,6 +5,7 @@ import { bookingOwner } from "@/lib/booking-owner";
 import { alertAdminsOfWaitlistAcceptToReview } from "@/lib/booking-create-notices";
 import { waitlistConfirmReviewPark, waitlistOfferAsksMembersAgain, waitlistOfferWaitsForReview } from "@/lib/booking-review";
 import { loadMemberGuestReplacementPolicy } from "@/lib/member-guest-add-policy";
+import { losesAgreementAtAnotherLodge } from "@/lib/member-guest-consent-replace";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { isMemberEligibleToBookLodge } from "@/lib/lodge-access";
@@ -240,7 +241,7 @@ export async function processWaitlistForDates(
             offerLodgeId,
             yearEndMonth,
           );
-          if (!quote.offerable) continue;
+          if (!quote.offerable || losesAgreementAtAnotherLodge(stay.guests, memberGuestPolicy)) continue;
           // Not offered where the accept would refuse it for want of a paid-up
           // adult: that puts the entry back here, to be offered and refused again.
           const pricing = await evaluateOtherLodgePricing(tx, {

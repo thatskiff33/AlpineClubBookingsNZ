@@ -8,9 +8,9 @@
   waiting, with the same deadline, and is emailed about the new lodge. One who
   said no still counts as a no. One who had agreed is asked again, because they
   agreed to a different lodge. Until an adult has agreed, a booking with a child
-  waits for an officer, including one with nothing to pay. Clubs that only tell
-  members they were added see no change, except that the member is told about the
-  new lodge.
+  waits for an officer, including one with nothing to pay. At a club that only
+  tells members they were added, an agreed member still counts and is told about
+  the new lodge.
 
   Before accepting, the member now reads in the offer email and on the offer card
   that the members they invited will be asked again, and that the club may need to

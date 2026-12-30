@@ -72,6 +72,8 @@ which by definition that booking is not. See
    for their nights. If your club needs a paid-up adult on the booking, the party
    must have one for that lodge too. A member they invited does not count until
    they have agreed to the other lodge, so such a party waits for its own lodge.
+   So does a party with a member who agreed to come, if you have since switched
+   member guests off, because that member could not be asked again.
 
 4. **When an offer lapses.** The entry goes back to its original place and
    number, and in the same run the place is offered to the next party behind it

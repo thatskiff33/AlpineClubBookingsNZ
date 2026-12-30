@@ -299,6 +299,16 @@ async function clean() {
     expect(h.guestMail).toEqual([]);
   });
 
+  it("does not offer the other lodge when an agreed member would have to be asked and member guests are off", async () => {
+    await clubSets({ memberGuests: false });
+    await waiting(AGREED);
+    await pass();
+    expect((await booking(ENTRY)).status).toBe("WAITLISTED");
+    await setCapacity(LODGE_A, 3);
+    await pass(LODGE_A);
+    expect(await booking(ENTRY)).toMatchObject({ status: "WAITLIST_OFFERED", waitlistOfferedLodgeId: null });
+  });
+
   it("gives at least two hours to answer when the old deadline is nearly up or past", async () => {
     await waiting({ ...NOT_ANSWERED, consentExpiresAt: day("2026-08-28") });
     expect(await annaOn(await offeredAndAccepted())).toEqual({
