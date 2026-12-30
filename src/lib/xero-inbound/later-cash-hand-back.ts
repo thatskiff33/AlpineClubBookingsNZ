@@ -51,7 +51,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { sumInternetBankingMintedCentsForBookings } from "@/lib/internet-banking-late-cash-credit";
 import { retirePendingClearingNote } from "@/lib/invoice-clearing-note-evidence";
 import { readNeverArrivedHistories } from "@/lib/late-cash-never-arrived-history";
-import { isLateCashTask } from "@/lib/late-cash-task-marks";
+import { isLateCashTask, isLaterTransfersTask } from "@/lib/late-cash-task-marks";
 import logger from "@/lib/logger";
 import { readRequestTookCents } from "@/lib/manual-refund-task-reopen-audit";
 import { isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
@@ -337,7 +337,8 @@ export async function oweLaterCashAfterCancel(
   let withoutNotesCents = lateCashHandledCents({ creditedCents, tasks, receipts });
   let alreadyHandledCents: number;
   let doubt: LateCashNoteRefundDoubt | null = null;
-  // Where a refund is not proved, a receipt does not prove it either, so the officers hear of all that nothing on record gave back.
+  // Where a refund is not proved, a late first transfer's receipt does not prove it either, so the officers hear of all that
+  // nothing on record gave back. A receipt from before the cancel does: it holds what the club kept, too.
   let onRecordCents: number | null = null;
   if (withoutNotesCents === null) {
     // A notice about a closed task, or about a refund only its note records, says nothing of what the receipts prove.
@@ -371,7 +372,8 @@ export async function oweLaterCashAfterCancel(
     const noteOnly = await readNoteOnlyRefunds(tx, payment.id);
     alreadyHandledCents = lateCashHandledCents({ creditedCents, tasks, receipts, noteOnlyCents: noteOnly.cents }) ?? withoutNotesCents;
     doubt = noteOnly.doubt;
-    if (doubt !== null) onRecordCents = lateCashRecordedCents({ creditedCents, tasks, noteOnlyCents: noteOnly.cents });
+    const firstWasLate = creditedCents > 0 || tasks.some((task) => isLateCashTask(task) && !isLaterTransfersTask(task));
+    if (doubt !== null && firstWasLate) onRecordCents = lateCashRecordedCents({ creditedCents, tasks, noteOnlyCents: noteOnly.cents });
   }
   const newCashCents = unreceiptedCents({ bookingCashCents, receipts, listedCorrectionCents });
   const { raiseCents, leftOut } = laterCashBesideNoteRefunds({

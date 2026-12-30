@@ -610,6 +610,15 @@ describe("owing a later transfer back (ALP-1117)", () => {
       expect(told()).toMatchObject([{ asked: 12_000, reason: "voided", raisedCents: 5_000 }]);
     });
 
+    it("MUTATION: one not proved says nothing of money received before the cancel, which the club may have kept", async () => {
+      // $300 was paid before the cancel and half kept; the later $100 has its task, and the same report comes again.
+      taskFindMany.mockResolvedValue([task(10_000, { occurrenceKey: laterCashHandBackOccurrenceKey("payment-1", 40_000, null), reason: "More money." })]);
+      receiptFindMany.mockResolvedValue([receipt(30_000), receipt(10_000, IB_LATER_CASH_REASON)]);
+      noted(0, "edit-refund");
+      await expect(owe(40_000)).resolves.toBeNull();
+      expect(told()).toEqual([]);
+    });
+
     it("MUTATION: one not proved that leaves nothing out is still named in the alert", async () => {
       noted(0, "set-aside");
       const owed = await owe(30_000);

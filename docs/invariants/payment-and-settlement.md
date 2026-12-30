@@ -5702,9 +5702,8 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 **Related: `INV-PAY-025`**, **`INV-PAY-184`**, **`INV-PAY-188`**, **`INV-PAY-189`**.
 
-- **Count refunds recorded only by Xero notes once** when sizing late bank
-  transfers on cancelled bookings (ALP-1245). Use `readNoteOnlyRefunds`
-  (`INV-SSOT-001`).
+- **Count refunds recorded only by Xero notes once** when sizing late transfers
+  on cancelled bookings (ALP-1245), by `readNoteOnlyRefunds` (`INV-SSOT-001`).
 - **What counts:** the payment's live `REFUND_CREDIT_NOTE` notes, and those
   resolved by hand, that name no hand-back (`namesNoHandBack`). Never a
   correction, account credit or a card refund's note.
@@ -5719,15 +5718,15 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   set-aside note, no readable amount, an edit's own refund note. A later transfer
   then raises at most the cash no receipt holds.
 - **Officers are told of what is left out**, once per payment, reason and cents,
-  by `ib_late_cash_unproved` under a third reason (`noteRefund`), never
-  [INV-PAY-184]'s notice; otherwise the alert names the doubt. No task is ever
-  zero or negative.
-- **No re-sizing:** tasks already raised stand; the next transfer raises only
-  what they leave.
+  by `ib_late_cash_unproved`'s third reason (`noteRefund`), never
+  [INV-PAY-184]'s; otherwise the alert names the doubt. No task is zero or
+  negative.
+- **No re-sizing:** raised tasks stand; the next transfer raises what they leave.
 - Reads only, under the settle's locks (`INV-LOCK-001` to `INV-LOCK-003`).
 - **Limits.** With no amount read, a first transfer beside an old clearing note
   still loses its cents. A doubted note beside a readable first transfer takes
-  nothing off; another booking's is ignored. Where the receipts prove nothing, [INV-PAY-184] raises no task: its
-  notice gives the refund. An older server misreads the third reason.
+  nothing off; another booking's is ignored. A first transfer that left nothing is
+  not told of again if its note is voided. Where receipts prove nothing,
+  [INV-PAY-184]'s notice gives the refund. An older server misreads the third reason.
 - Pinned by `later-cash-note-only-refund.realdb.test.ts`,
   `note-only-refunds.test.ts`, `later-cash-hand-back.test.ts`.
