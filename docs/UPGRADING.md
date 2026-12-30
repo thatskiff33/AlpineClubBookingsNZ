@@ -290,7 +290,8 @@ script stops at the start if this image is set and `APP_IMAGE` is not.
     the command for a club whose only Full Admin loses theirs. See
     [Officers must hold an authenticator app or a passkey (#4620)](#officers-must-hold-an-authenticator-app-or-a-passkey-4620).
 
-    On a Docker-only server that command is:
+    On a Docker-only server, run it after the deploy. First set `MIGRATE_IMAGE` to
+    the new release's migration image, as described above. Then:
 
     ```bash
     docker compose --profile migrate run --rm --no-deps -T migrate \
@@ -298,7 +299,7 @@ script stops at the start if this image is set and `APP_IMAGE` is not.
     ```
 
     It resets the factors. It does not send the email about it from there, so tell
-    the member yourself.
+    the member yourself. The live site may send it later.
 13. Give every finance officer, and anyone who can change the subscription rules,
     the list headed "Leave alone until the old version has fully stopped", below.
     Do this before the window starts.
@@ -551,12 +552,13 @@ Work in this order. Have the lists from steps 13 and 14 beside you.
       with `{{approvalNote}}`, or press **Restore Default** (#6188);
     - check the other messages the
       [release notes](releases/v0.16.0.md#emails-and-notifications) name, and any
-      message the editor marks because its single-use link will not be sent.
+      message the editor says will not be sent in your own wording because of its
+      single-use link.
     Operator, only if the club sends Sentry alerts by monitor: add
     `xero-cash-credit-refresh` to the alert routing.
     Only for a club whose currency is not NZD: if **Rates and season dates from the
-    Fees page** is on for another lodge, turn it off and enter that lodge's rates in
-    NZD by hand.
+    Fees page** is on for your own lodge's Alpine Central Server entry, turn it off
+    and enter its rates in NZD by hand.
 
 **Nothing to do, but worth reading**
 
