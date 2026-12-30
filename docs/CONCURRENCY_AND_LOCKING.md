@@ -13584,9 +13584,8 @@ queued behind that write is refused and the lock stays. The emailed-code and
 recovery-code claims (`verifyTwoFactorEmailCode`, `consumeRecoveryCode`) carry
 the same condition, `memberNotLockedOutAt` in `two-factor-lockout.ts`, as a
 relation filter on the member inside their own `updateMany` on their own
-tables. That reads the count and lock as committed when the claim runs: it takes no row
-lock on the member, so a lock write still in flight at that instant is not
-waited for. Passkey verification carries no lock condition (an assertion is a
+tables. That reads the member's row as committed when the claim runs and takes
+no row lock on it. Passkey verification carries no lock condition (an assertion is a
 signature, not a guessable code); its route's lockout check refuses it. Two requests with one code: PostgreSQL updates the row for one; the
 other waits on the row, re-checks the guard against the committed step,
 matches nothing and is refused, having written nothing and minted no
