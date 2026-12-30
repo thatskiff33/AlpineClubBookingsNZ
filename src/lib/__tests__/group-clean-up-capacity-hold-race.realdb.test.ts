@@ -304,17 +304,25 @@ let restoreBudget = () => {};
         expect(await cancelledForSomeone()).toEqual({ events: [], emailed: [] });
       });
 
-      it("an officer's approval, and a free place's first charge, keep the joiner too", async () => {
-        await prisma.booking.update({ where: { id: JOINER_ID }, data: { adminReviewStatus: "PENDING" } });
-        await stamped();
-        await writeInOrder(saves({ adminReviewStatus: "APPROVED" }), cleanUp);
-        expect(await statusOf(JOINER_ID)).toBe("PAYMENT_PENDING");
-
+      it("a free place's first charge keeps the joiner too", async () => {
         await prisma.booking.update({ where: { id: JOINER_ID }, data: { finalPriceCents: 0 } });
         await stamped();
         await writeInOrder(saves({ finalPriceCents: 4_500 }), cleanUp);
         expect(await statusOf(JOINER_ID)).toBe("PAYMENT_PENDING");
       });
+    });
+
+    // No race is left here: while a review is open the clean-up never queues to write (ALP-1350).
+    it("a joiner whose review is open is left alone, and an officer's approval then starts their wait again", async () => {
+      await prisma.booking.update({ where: { id: JOINER_ID }, data: { adminReviewStatus: "PENDING" } });
+      await stamped();
+
+      await expect(cleanUp()).resolves.toMatchObject({ cancelledChildBookings: 1 });
+      expect([await statusOf(JOINER_ID), await statusOf(OTHER_JOINER_ID)]).toEqual(["PAYMENT_PENDING", "CANCELLED"]);
+
+      await saves({ adminReviewStatus: "APPROVED" })();
+      await expect(cleanUp()).resolves.toMatchObject({ cancelledChildBookings: 0 });
+      expect(await joiner()).toMatchObject({ status: "PAYMENT_PENDING", groupPlaceSince: new Date(FROZEN_TEST_CLOCK_BASE_ISO) });
     });
 
     describe("nothing moves the joiner on", () => {
