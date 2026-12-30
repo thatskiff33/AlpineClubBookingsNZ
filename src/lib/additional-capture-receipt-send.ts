@@ -14,6 +14,7 @@ import { completeXeroSyncOperation, upsertXeroObjectLink } from "@/lib/xero-sync
 import { answerKeptLateCaptureRefunds } from "@/lib/kept-late-capture-change-receipt";
 import { CREDIT_RELEASE_PAYMENT_ROLE } from "@/lib/credit-release-payment-link";
 import { amountDueOn, findRecordedPayment, type InvoiceRead } from "@/lib/additional-capture-receipt-invoice-read";
+import { DISPUTED_MONEY_NOTE } from "@/lib/additional-capture-receipt-gap-task";
 import { receiptUnrecordedCents, type AdditionalCaptureReceiptPlan } from "@/lib/additional-capture-receipt-payload";
 import { ADDITIONAL_CAPTURE_PAYMENT_ROLE } from "@/lib/additional-capture-receipt-link";
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
@@ -109,6 +110,7 @@ export async function sendAdditionalCaptureReceiptLegs(input: {
           roomCents,
           invoiceId: leg.invoiceId,
           recordedNote: alreadyRecordedNote(paymentIds),
+          recordedLegCents: plan.legs.slice(0, index).reduce((total, sent) => total + sent.amountCents, 0),
         });
       }
     }
@@ -226,10 +228,11 @@ export async function completeRecordedReceipt(
       reference: input.reference,
     });
   }
-  if (unrecordedCents > 0) {
+  // ALP-1328: money whose change nobody can tell is told even where the first invoice took all of it.
+  if (unrecordedCents > 0 || plan.disputed === "carried") {
     const format = await clubFormatValues();
     const placed = plan.legs.map((leg) => `${formatCents(leg.amountCents, format)} on ${leg.invoiceId}`).join(", ");
-    const message = `A card payment for a booking change was recorded in Xero for ${placed} of the ${formatCents(plan.capturedCents, format)} captured. The remaining ${formatCents(unrecordedCents, format)} is not on any Xero invoice.`;
+    const message = `A card payment for a booking change was recorded in Xero for ${placed} of the ${formatCents(plan.capturedCents, format)} left for this receipt to record.${unrecordedCents > 0 ? ` The remaining ${formatCents(unrecordedCents, format)} is not on any Xero invoice.` : ""}${plan.disputed ? ` ${DISPUTED_MONEY_NOTE}` : ""}`;
     logger.error({ operationId: input.operationId, bookingId: input.bookingId, paymentIntentId: input.paymentIntentId, plan, unrecordedCents }, message);
     await input.alertOfficer(input.paymentIntentId, input.operationId, message);
   }

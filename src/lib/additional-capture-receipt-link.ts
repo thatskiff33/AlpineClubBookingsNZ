@@ -209,6 +209,11 @@ export function changeCaptureArms(bookingModificationId: string): Prisma.Payment
  * running receipt, on that read, records against it - one recorder either
  * way, and the window between its claim and its store is covered.
  *
+ * ALP-1328 (`INV-PAY-191`): `exceptLeftTo` names the invoice being asked
+ * about. A receipt whose stored plan left that invoice's cents to it
+ * (`payingOperationIds`) does not record them, so it does not count: raised
+ * unpaid, the invoice would show due for money nothing else ever records.
+ *
  * #4324 (`INV-PAY-144`): a kept late capture's own invoice
  * (`KEPT_LATE_CAPTURE_INVOICE`, any status but CANCELLED, its payload naming
  * the capture) counts in both modes: the keep queued it as the capture's
@@ -217,7 +222,7 @@ export function changeCaptureArms(bookingModificationId: string): Prisma.Payment
 export async function anchorCaptureHasReceipt(
   store: Pick<Prisma.TransactionClient, "paymentTransaction" | "xeroObjectLink" | "xeroSyncOperation">,
   input: { bookingId: string; bookingModificationId: string | null; paymentIntentId: string | null },
-  options?: { decidedOnly?: boolean; queuedCounts?: boolean },
+  options?: { decidedOnly?: boolean; queuedCounts?: boolean; exceptLeftTo?: string },
 ): Promise<boolean> {
   // Round 7: the change's captures by its stamp or its review charge's
   // reason, and the one the invoice names. Round 9: an invoice naming its
@@ -238,11 +243,7 @@ export async function anchorCaptureHasReceipt(
   const ids = captures.map((capture) => capture.id);
   if (ids.length === 0) return false;
   const intents = captures.flatMap((capture) => (capture.stripePaymentIntentId ? [capture.stripePaymentIntentId] : []));
-  const [linked, receipts, kept] = await Promise.all([
-    store.xeroObjectLink.findFirst({
-      where: { localModel: "PaymentTransaction", localId: { in: ids }, role: ADDITIONAL_CAPTURE_PAYMENT_ROLE, active: true },
-      select: { id: true },
-    }),
+  const [found, kept] = await Promise.all([
     store.xeroSyncOperation.findMany({
       where: {
         localModel: "PaymentTransaction",
@@ -250,10 +251,20 @@ export async function anchorCaptureHasReceipt(
         queueType: XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE,
         status: { not: "CANCELLED" },
       },
-      select: { status: true, requestPayload: true, manuallyResolvedAt: true },
+      select: { localId: true, status: true, requestPayload: true, manuallyResolvedAt: true },
     }),
     keptInvoiceNamesCapture(store, intents),
   ]);
+  const { exceptLeftTo } = options ?? {};
+  const leftToInvoice = (receipt: (typeof found)[number]) =>
+    exceptLeftTo !== undefined &&
+    (readAdditionalCaptureReceiptPayload(receipt.requestPayload)?.plan?.payingOperationIds?.includes(exceptLeftTo) ?? false);
+  const left = new Set(found.filter(leftToInvoice).map((receipt) => receipt.localId));
+  const receipts = found.filter((receipt) => !leftToInvoice(receipt));
+  const linked = await store.xeroObjectLink.findFirst({
+    where: { localModel: "PaymentTransaction", localId: { in: ids.filter((id) => !left.has(id)) }, role: ADDITIONAL_CAPTURE_PAYMENT_ROLE, active: true },
+    select: { id: true },
+  });
   return (
     linked !== null ||
     kept ||

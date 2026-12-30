@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   findUniqueOperation: vi.fn(),
   findFirstOperation: vi.fn(),
   findManyOperation: vi.fn(),
+  countOperation: vi.fn(),
   updateOperation: vi.fn(),
   updateManyOperation: vi.fn(),
   findFirstLink: vi.fn(),
@@ -29,6 +30,10 @@ const mocks = vi.hoisted(() => ({
   cardSettleAppliedCreditCents: vi.fn(),
   recheckPrimaryInvoiceWorthGap: vi.fn(),
   appMayStillBillShortfall: vi.fn(),
+  // ALP-1328: the shortfall's own invoice that may still reach Xero, and the move of an unlinked one.
+  readQueuedGapInvoiceCovering: vi.fn(),
+  followSupersededAskInvoicesSafely: vi.fn(),
+  supersededAskCancelInFlight: vi.fn(),
   lockSupplementaryInvoiceAnchor: vi.fn(),
   // Round 9: reads inside the switch's and the plan store's transactions.
   txFindFirstLink: vi.fn(),
@@ -57,6 +62,7 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: mocks.findUniqueOperation,
       findFirst: mocks.findFirstOperation,
       findMany: mocks.findManyOperation,
+      count: mocks.countOperation,
       update: mocks.updateOperation,
       updateMany: mocks.updateManyOperation,
     },
@@ -100,6 +106,14 @@ vi.mock("@/lib/xero-primary-invoice-fee-gap", () => ({
       : Math.max(0, Math.min(input.netCapturedCents, input.amountDueCents - input.appliedCreditCents)),
   recheckPrimaryInvoiceWorthGap: mocks.recheckPrimaryInvoiceWorthGap,
 }));
+vi.mock("@/lib/xero-primary-invoice-gap-anchors", async (importOriginal) => ({
+  ...(await importOriginal<typeof GapAnchors>()),
+  readQueuedGapInvoiceCovering: mocks.readQueuedGapInvoiceCovering,
+}));
+vi.mock("@/lib/superseded-ask-invoice-carry", () => ({
+  followSupersededAskInvoicesSafely: mocks.followSupersededAskInvoicesSafely,
+  supersededAskCancelInFlight: mocks.supersededAskCancelInFlight,
+}));
 vi.mock("@/lib/xero-primary-invoice-review-task", () => ({ appMayStillBillShortfall: mocks.appMayStillBillShortfall }));
 vi.mock("@/lib/xero-supplementary-invoice-enqueue", () => ({
   lockSupplementaryInvoiceAnchor: mocks.lockSupplementaryInvoiceAnchor,
@@ -108,6 +122,7 @@ vi.mock("@/lib/late-capture-paid-another-way", () => ({
   findLateCaptureRefundPaidAnotherWay: mocks.findLateCaptureRefundPaidAnotherWay,
 }));
 
+import type * as GapAnchors from "@/lib/xero-primary-invoice-gap-anchors";
 import {
   ADDITIONAL_CAPTURE_RECEIPT_REFUSED_CODE,
   recordAdditionalCaptureReceipt,
@@ -214,6 +229,9 @@ const receiptRecorder = (overrides: Record<string, unknown> = {}) => {
     figures: { operationId: "op_primary", atLink: { xeroInvoiceId: PRIMARY, paymentIntentIdsRecordedAtLink: ["pi_primary"] } },
     gap: null,
     gapBillsChange: false,
+    // As `gapShareOfCapture` answers: all of it for one of the gap's own changes, else none.
+    gapMayTakeCents: rest.gapBillsChange ? 8000 : 0,
+    heldForGap: Boolean(rest.gapBillsChange),
     targets: chain,
     alreadyRecordedCents: 0,
     ...rest,
@@ -236,6 +254,10 @@ const gapTarget = (status = "SUCCEEDED") => {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.unpaidGapPayloadIfOverlapping.mockResolvedValue(null);
+  mocks.readQueuedGapInvoiceCovering.mockResolvedValue({ queueOperationId: "op_gap" });
+  mocks.followSupersededAskInvoicesSafely.mockResolvedValue({ moved: 0 });
+  mocks.supersededAskCancelInFlight.mockResolvedValue(false);
+  mocks.countOperation.mockResolvedValue(1);
   mocks.findLateCaptureRefundPaidAnotherWay.mockResolvedValue(null);
   order = [];
   invoices = { [PRIMARY]: { amountDue: 8000 } };
@@ -773,6 +795,211 @@ describe("recordAdditionalCaptureReceipt", () => {
     expect(seam.createXeroPaymentForInvoice).toHaveBeenCalledWith(expect.objectContaining({ invoiceId: CHANGE, amountCents: 8000 }));
   });
 
+  describe("the shortfall's invoice offered to another change's payment (ALP-1328, INV-PAY-191)", () => {
+    const OTHER = "33333333-3333-4333-8333-333333333333";
+    /** FAILED: refused by Xero, so never linked. */
+    const gapAs = (status: string) => {
+      const gap = { ...gapInXero(status), ...(status === "FAILED" ? { link: null } : {}) };
+      return { gap, target: { kind: "GAP_INVOICE", operation: gap.operation, link: gap.link } };
+    };
+    const other = { kind: "CHANGE_INVOICE", operation: { id: "op_other", status: "SUCCEEDED", requestPayload: { recordPayment: false }, responsePayload: {}, manuallyResolvedAt: null }, link: { id: "link_other", xeroObjectId: OTHER, active: true } };
+    const carried = (gap: unknown, targets: unknown[], over: Record<string, unknown> = {}) => receiptRecorder({ gap, gapMayTakeCents: 5000, heldForGap: true, targets, ...over });
+
+    it("MUTATION: never takes more than its share, however much is due on it, and an officer is told of the rest", async () => {
+      const { gap, target } = gapAs("SUCCEEDED");
+      invoices = { [PRIMARY]: { amountDue: 1000 }, [GAP]: { amountDue: 9000 } };
+      mocks.readCaptureRecorder.mockResolvedValue(carried(gap, [PRIMARY_TARGET, target], { payingOperationIds: ["op_paying"] }));
+      await run();
+      expect(storedPlan()).toMatchObject({
+        legs: [{ target: "PRIMARY_INVOICE", amountCents: 1000 }, { target: "GAP_INVOICE", invoiceId: GAP, amountCents: 5000 }],
+        payingOperationIds: ["op_paying"],
+      });
+      expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining("The remaining $20.00") }));
+    });
+
+    it.each([
+      ["for one of its changes, behind another invoice", (target: unknown) => [other, target, PRIMARY_TARGET]],
+      ["carrying its money, behind the first invoice", (target: unknown) => [PRIMARY_TARGET, target]],
+    ])("MUTATION: its invoice failed: a payment %s is refused whole, naming it", async (_which, targets) => {
+      const { gap, target } = gapAs("FAILED");
+      invoices = { [PRIMARY]: { amountDue: 1000 }, [OTHER]: { amountDue: 2000 } };
+      mocks.readCaptureRecorder.mockResolvedValue(carried(gap, targets(target)));
+      const seam = providers();
+      await run(seam);
+      expectRefused("gap-invoice-not-in-xero");
+      expect(mocks.failXeroSyncOperation.mock.calls[0]?.[2]).toMatchObject({ supplementaryOperationId: "op_gap" });
+      expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining("Once that invoice is voided, or you resolve its operation (with its number, where you are asked for one), retry this operation: what fits is recorded and you are told of the rest") }));
+      expect(storedPlan()).toBeUndefined();
+      expect(seam.createXeroPaymentForInvoice).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["an officer answered it", { gap: gapInXero("FAILED"), covering: null }],
+      ["it was voided in Xero", { gap: gapInXero("FAILED"), covering: { queueOperationId: "op_gap" } }],
+    ])("MUTATION: its invoice will never come (%s): a payment carrying its money is not held, what fits is recorded and an officer told", async (_which, { gap, covering }) => {
+      const link = covering ? gap.link : null;
+      mocks.readQueuedGapInvoiceCovering.mockResolvedValue(covering);
+      invoices = { [PRIMARY]: { amountDue: 1000 } };
+      mocks.readCaptureRecorder.mockResolvedValue(carried({ ...gap, link }, [PRIMARY_TARGET, { kind: "GAP_INVOICE", operation: gap.operation, link }]));
+      await run();
+      expect(storedPlan()).toMatchObject({ legs: [{ target: "PRIMARY_INVOICE", amountCents: 1000 }] });
+      expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["the earlier request is still being cancelled", true, 0],
+      ["that invoice has just followed the money", false, 1],
+    ])("MUTATION: another change's invoice waits on a request this payment took over: it waits where %s", async (_which, inFlight, moved) => {
+      mocks.supersededAskCancelInFlight.mockResolvedValue(inFlight);
+      mocks.followSupersededAskInvoicesSafely.mockResolvedValue({ moved });
+      mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ disputed: { how: "carried", waitingOnIntentIds: ["pi_earlier"] } }));
+      await expectWait();
+      expect(mocks.supersededAskCancelInFlight).toHaveBeenCalledWith("pi_earlier");
+      expect(mocks.followSupersededAskInvoicesSafely).toHaveBeenCalledTimes(inFlight ? 0 : 1);
+    });
+
+    it.each([
+      ["the move could not say what it did", null, 1],
+      ["another caller moved it since it was read", { moved: 0 }, 0],
+    ])("MUTATION: it waits, never decides on what it read, where %s", async (_which, followed, stillWaiting) => {
+      mocks.followSupersededAskInvoicesSafely.mockResolvedValue(followed);
+      mocks.countOperation.mockResolvedValue(stillWaiting);
+      invoices = { [PRIMARY]: { amountDue: 0 } };
+      mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ disputed: { how: "carried", waitingOnIntentIds: ["pi_earlier"] } }));
+      await expectWait();
+    });
+
+    it("MUTATION: its missing invoice comes first: the officer is told a retry helps only once that invoice's number is given", async () => {
+      const { gap, target } = gapAs("FAILED");
+      mocks.readCaptureRecorder.mockResolvedValue(carried(gap, [target, PRIMARY_TARGET], { gapBillsChange: true }));
+      await run();
+      expectRefused("gap-invoice-not-in-xero");
+      const { errorMessage } = mocks.sendAdminXeroSyncErrorAlert.mock.calls[0]![0];
+      expect(errorMessage).toContain("If you are asked for that invoice's number when you resolve its operation, and give it, retry this operation");
+      expect(errorMessage).toContain("If that invoice is voided, or resolved without a number, a retry is refused again");
+      expect(errorMessage).not.toContain("Once that invoice is voided");
+    });
+
+    it("MUTATION: another invoice records part of the payment: the officer is told what was left for this receipt, not the whole charge", async () => {
+      const { gap, target } = gapAs("SUCCEEDED");
+      invoices = { [PRIMARY]: { amountDue: 1000 }, [GAP]: { amountDue: 0 } };
+      mocks.readCaptureRecorder.mockResolvedValue(carried(gap, [PRIMARY_TARGET, target], { alreadyRecordedCents: 2000, payingOperationIds: ["op_paying"] }));
+      await run();
+      const { errorMessage } = mocks.sendAdminXeroSyncErrorAlert.mock.calls[0]![0];
+      expect(errorMessage).toContain("$10.00 on");
+      expect(errorMessage).toContain("of the $60.00 left for this receipt to record. The remaining $50.00 is not on any Xero invoice.");
+    });
+
+    it("MUTATION: a hold for its missing invoice also says some of the money may be another change's", async () => {
+      const { gap, target } = gapAs("FAILED");
+      invoices = { [PRIMARY]: { amountDue: 0 } };
+      mocks.readCaptureRecorder.mockResolvedValue(carried(gap, [PRIMARY_TARGET, target], { disputed: { how: "carried", waitingOnIntentIds: [] } }));
+      await run();
+      expectRefused("gap-invoice-not-in-xero");
+      expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining("some of this payment may be for it") }));
+    });
+
+    it("MUTATION: a stored plan part sent and then short of room: the officer is told to record only what is left", async () => {
+      const legs = [{ target: "PRIMARY_INVOICE", invoiceId: PRIMARY, amountCents: 3000 }, { target: "GAP_INVOICE", invoiceId: GAP, amountCents: 2000 }];
+      mocks.findUniqueOperation.mockResolvedValue({ requestPayload: { ...PAYLOAD, plan: { ...legs[0], capturedCents: 5000, date: "2026-06-30", legs, targetInvoiceIds: [PRIMARY, GAP], payingOperationIds: ["op_own"] } } });
+      mocks.findManyLink.mockResolvedValue([{ xeroObjectId: "xero_payment_1", metadata: { invoiceId: PRIMARY } }]);
+      invoices = { [PRIMARY]: { amountDue: 0 }, [GAP]: { amountDue: 0 } };
+      await run();
+      expectRefused("figures-changed");
+      expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining("record no more than $20.00") }));
+    });
+
+    it("MUTATION: that invoice cannot follow: decided, and the officer is told even where the first invoice took all of it", async () => {
+      mocks.followSupersededAskInvoicesSafely.mockResolvedValue({ moved: 0 });
+      mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ disputed: { how: "carried", waitingOnIntentIds: ["pi_earlier"] } }));
+      await run();
+      expect(storedPlan()).toMatchObject({ legs: [{ target: "PRIMARY_INVOICE", amountCents: 8000 }], disputed: "carried" });
+      expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining("some of this payment may be for it") }));
+    });
+
+    it("MUTATION: what another writer records changed while it was being decided: decided again, nothing sent", async () => {
+      mocks.readCaptureRecorder.mockResolvedValueOnce(receiptRecorder({ alreadyRecordedCents: 1000 })).mockResolvedValue(receiptRecorder({ alreadyRecordedCents: 3000 }));
+      await expectWait();
+      expect(storedPlan()).toBeUndefined();
+    });
+
+    it("MUTATION: a stored plan retried after a cancel does not take the invoice it left money to for a rival", async () => {
+      const plan = { target: "GAP_INVOICE", invoiceId: GAP, amountCents: 5000, capturedCents: 5000, date: "2026-06-30", payingOperationIds: ["op_own"] };
+      mocks.findUniqueOperation.mockResolvedValue({ requestPayload: { ...PAYLOAD, plan } });
+      invoices = { [GAP]: { amountDue: 5000 } };
+      mocks.readCaptureRecorder.mockResolvedValue({ kind: "supplementary-invoice", operationId: "op_own" });
+      const seam = providers();
+      await run(seam);
+      expect(seam.createXeroPaymentForInvoice).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ invoiceId: GAP, amountCents: 5000 }));
+      // Any other invoice still is one.
+      mocks.readCaptureRecorder.mockResolvedValue({ kind: "supplementary-invoice", operationId: "op_new" });
+      const again = providers();
+      await run(again);
+      expectRefused("recorded-elsewhere");
+      expect(again.createXeroPaymentForInvoice).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: its invoice failed, but the invoices in Xero have room for all of the payment: recorded at once", async () => {
+      const { gap, target } = gapAs("FAILED");
+      invoices = { [PRIMARY]: { amountDue: 9000 } };
+      mocks.readCaptureRecorder.mockResolvedValue(carried(gap, [PRIMARY_TARGET, target]));
+      await run();
+      expect(storedPlan()).toMatchObject({ legs: [{ target: "PRIMARY_INVOICE", amountCents: 8000 }] });
+    });
+
+    it("MUTATION: its invoice failed and the payment names no change: what fits is recorded, and it is refused only where nothing does", async () => {
+      const { gap, target } = gapAs("FAILED");
+      const unnamed = carried(gap, [PRIMARY_TARGET, target], { gapMayTakeCents: 8000, heldForGap: false });
+      mocks.readCaptureRecorder.mockResolvedValue(unnamed);
+      invoices = { [PRIMARY]: { amountDue: 1000 } };
+      await run();
+      expect(storedPlan()).toMatchObject({ legs: [{ target: "PRIMARY_INVOICE", amountCents: 1000 }] });
+      mocks.updateManyOperation.mockClear();
+      mocks.sendAdminXeroSyncErrorAlert.mockClear();
+      invoices = { [PRIMARY]: { amountDue: 0 } };
+      await run();
+      expectRefused("gap-invoice-not-in-xero");
+    });
+
+    it("MUTATION: on a cancelled booking nothing is recorded past its missing invoice, and what fits before it is", async () => {
+      const { gap, target } = gapAs("FAILED");
+      invoices = { [OTHER]: { amountDue: 2000 }, [PRIMARY]: { amountDue: 9000 } };
+      mocks.findUniqueTransaction.mockResolvedValue(capture({}, "CANCELLED"));
+      mocks.findUniqueTask.mockResolvedValue({ status: "DISMISSED", createdAt: new Date(), bookingId: "booking_1" });
+      mocks.readCaptureRecorder.mockResolvedValue(carried(gap, [other, target, PRIMARY_TARGET], { gapBillsChange: true, gapMayTakeCents: 8000 }));
+      await run();
+      expect(storedPlan()).toMatchObject({ legs: [{ target: "CHANGE_INVOICE", amountCents: 2000 }] });
+    });
+
+    it("MUTATION: another invoice came to claim part of its share while it was being decided: decided again, nothing sent", async () => {
+      const { gap, target } = gapAs("SUCCEEDED");
+      invoices = { [PRIMARY]: { amountDue: 0 }, [GAP]: { amountDue: 9000 } };
+      mocks.readCaptureRecorder.mockResolvedValueOnce(carried(gap, [PRIMARY_TARGET, target])).mockResolvedValue(carried(gap, [PRIMARY_TARGET, target], { gapMayTakeCents: 3000 }));
+      await expectWait();
+      expect(storedPlan()).toBeUndefined();
+    });
+
+    it("MUTATION: nothing due, and some of the money may be another change's: the officer is pointed at that invoice", async () => {
+      invoices = { [PRIMARY]: { amountDue: 0 } };
+      mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ disputed: { how: "carried", waitingOnIntentIds: [] }, alreadyRecordedCents: 3000 }));
+      await run();
+      expectRefused("nothing-due");
+      expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining("check the other invoice before you record anything by hand") }));
+      // And how much is already another invoice's, so nobody records that twice.
+      expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining("The app leaves $30.00 of this payment to another Xero invoice") }));
+    });
+
+    it("MUTATION: a payment naming no change with no room beside the treasurer's task is told it may be the shortfall's", async () => {
+      invoices = { [PRIMARY]: { amountDue: 0 } };
+      mocks.recheckPrimaryInvoiceWorthGap.mockResolvedValue({ gapCents: 5000, queueOperationId: null, alreadyQueued: false, cashTakenCents: 0, reviewOperationId: "op_task" });
+      mocks.appMayStillBillShortfall.mockResolvedValue(true);
+      mocks.readCaptureRecorder.mockResolvedValue(receiptRecorder({ gapMayTakeCents: 8000 }));
+      await run();
+      expectRefused("gap-review-task");
+      expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining("it may be for that shortfall") }));
+    });
+  });
+
   it("refuses when an invoice it would pay still owes its own card payment", async () => {
     const CHANGE = "33333333-3333-4333-8333-333333333333";
     const GAP = "44444444-4444-4444-8444-444444444444";
@@ -793,6 +1020,7 @@ describe("recordAdditionalCaptureReceipt", () => {
           },
           PRIMARY_TARGET,
         ],
+        gapMayTakeCents: 8000,
       }),
     );
     const seam = providers();
@@ -1857,7 +2085,7 @@ describe("readAdditionalCaptureReceiptPayload", () => {
 });
 
 describe("enqueueAdditionalCaptureReceiptOperation", () => {
-  const tx = { xeroSyncOperation: { findFirst: vi.fn() } };
+  const tx = { xeroSyncOperation: { findMany: vi.fn() } };
   const eligible = (overrides: Record<string, unknown> = {}, payment: Record<string, unknown> = {}) => ({
     id: "ptx_1",
     kind: "ADDITIONAL",
@@ -1868,14 +2096,14 @@ describe("enqueueAdditionalCaptureReceiptOperation", () => {
     ...overrides,
   });
   beforeEach(() => {
-    tx.xeroSyncOperation.findFirst.mockReset();
+    tx.xeroSyncOperation.findMany.mockReset();
     mocks.transaction.mockImplementation(async (fn: (client: typeof tx) => unknown) => fn(tx));
     mocks.findUniqueTransaction.mockResolvedValue(eligible());
     mocks.startXeroSyncOperation.mockResolvedValue({ id: "op_receipt" });
   });
 
   it("queues one row per capture under the change's supplementary-invoice anchor lock, after asking who records it", async () => {
-    tx.xeroSyncOperation.findFirst.mockResolvedValue(null);
+    tx.xeroSyncOperation.findMany.mockResolvedValue([]);
 
     await expect(enqueueAdditionalCaptureReceiptOperation("pi_change")).resolves.toEqual({
       outcome: "queued",
@@ -1910,7 +2138,7 @@ describe("enqueueAdditionalCaptureReceiptOperation", () => {
     [{ kind: "kept-late-capture-invoice", operationId: "op_kept" }, "recorded-by-kept-late-capture-invoice"],
     [{ kind: "credit-release-sweep" }, "recorded-by-credit-release-sweep"],
   ])("stands down, under the lock, where another writer records it (%o)", async (recorder, reason) => {
-    tx.xeroSyncOperation.findFirst.mockResolvedValue(null);
+    tx.xeroSyncOperation.findMany.mockResolvedValue([]);
     mocks.readCaptureRecorder.mockResolvedValue(recorder);
 
     await expect(enqueueAdditionalCaptureReceiptOperation("pi_change")).resolves.toEqual({ outcome: "not-eligible", reason });
@@ -1918,7 +2146,7 @@ describe("enqueueAdditionalCaptureReceiptOperation", () => {
   });
 
   it("finds the row the webhook or the confirm route queued first, and queues no second", async () => {
-    tx.xeroSyncOperation.findFirst.mockResolvedValue({ id: "op_first" });
+    tx.xeroSyncOperation.findMany.mockResolvedValue([{ id: "op_first", status: "PENDING", responsePayload: null }]);
 
     await expect(enqueueAdditionalCaptureReceiptOperation("pi_change")).resolves.toEqual({
       outcome: "already-queued",
@@ -1927,8 +2155,17 @@ describe("enqueueAdditionalCaptureReceiptOperation", () => {
     expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
   });
 
+  it("MUTATION ALP-1328: a row that finished for a supplementary invoice never hides the live one queued since", async () => {
+    tx.xeroSyncOperation.findMany.mockResolvedValue([
+      { id: "op_left", status: "SUCCEEDED", responsePayload: { skipped: "recorded-by-supplementary-invoice" } },
+      { id: "op_live", status: "PENDING", responsePayload: null },
+    ]);
+    await expect(enqueueAdditionalCaptureReceiptOperation("pi_change")).resolves.toEqual({ outcome: "already-queued", queueOperationId: "op_live" });
+    expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+  });
+
   it("round 7: locks the change a review charge's reason names where the ledger row carries no stamp", async () => {
-    tx.xeroSyncOperation.findFirst.mockResolvedValue(null);
+    tx.xeroSyncOperation.findMany.mockResolvedValue([]);
     mocks.findUniqueTransaction.mockResolvedValue(
       eligible({ bookingModificationId: null, reason: buildEditFinancialReviewChargeReason("mod_review") }),
     );
@@ -1938,7 +2175,7 @@ describe("enqueueAdditionalCaptureReceiptOperation", () => {
   });
 
   it("locks the booking where the ledger row names no change", async () => {
-    tx.xeroSyncOperation.findFirst.mockResolvedValue(null);
+    tx.xeroSyncOperation.findMany.mockResolvedValue([]);
     mocks.findUniqueTransaction.mockResolvedValue(eligible({ bookingModificationId: null }));
 
     await enqueueAdditionalCaptureReceiptOperation("pi_change");
@@ -1960,12 +2197,12 @@ describe("enqueueAdditionalCaptureReceiptOperation", () => {
 
   describe("#4324: a kept late capture on a cancelled booking", () => {
     const keepTx = {
-      xeroSyncOperation: { findFirst: vi.fn() },
+      xeroSyncOperation: { findMany: vi.fn() },
       manualRefundTask: { findUnique: vi.fn() },
       paymentTransaction: { findUnique: mocks.findUniqueTransaction },
     };
     beforeEach(() => {
-      keepTx.xeroSyncOperation.findFirst.mockReset().mockResolvedValue(null);
+      keepTx.xeroSyncOperation.findMany.mockReset().mockResolvedValue([]);
       keepTx.manualRefundTask.findUnique.mockReset().mockResolvedValue({ status: "DISMISSED" });
       mocks.findUniqueTransaction.mockResolvedValue(eligible({}, { booking: { status: "CANCELLED" } }));
     });
@@ -2041,7 +2278,7 @@ describe("queueReceiptsForUnrecordedCaptures (E)", () => {
       bookingModificationId: "mod_after",
       payment: { id: "payment_1", bookingId: "booking_1", xeroInvoiceId: PRIMARY, source: "STRIPE", booking: { status: "CONFIRMED" } },
     });
-    const tx = { xeroSyncOperation: { findFirst: vi.fn().mockResolvedValue(null) } };
+    const tx = { xeroSyncOperation: { findMany: vi.fn().mockResolvedValue([]) } };
     mocks.transaction.mockImplementation(async (fn: (client: typeof tx) => unknown) => fn(tx));
     mocks.startXeroSyncOperation.mockResolvedValue({ id: "op_after" });
 

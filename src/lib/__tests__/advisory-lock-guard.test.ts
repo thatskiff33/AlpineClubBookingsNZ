@@ -1599,6 +1599,10 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // call inside. No new raw site, no new key. A card receipt refused for want of
   // the gap's invoice looks for it once more under the same keys, the same way
   // (`refusedReceiptWaitsForNewGapInvoice`, `additional-capture-receipt-requeue.ts`).
+  // ALP-1328 (`INV-PAY-191`): the same module's return after the send
+  // (`returnReceiptsOnceGapInvoiceIsInXero`) takes those keys again once a
+  // supplementary invoice's send has completed, in one short transaction opened
+  // holding nothing, no Xero call inside. No new raw site, no new key.
 };
 
 // Every entry here is now a LOCK-ONLY statement (#2289): it selects a constant,

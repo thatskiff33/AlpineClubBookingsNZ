@@ -9,23 +9,8 @@
 import type { PaymentStatus, Prisma } from "@prisma/client";
 import { classifyEditReviewChargeCapture } from "@/lib/xero-booking-repair-payments";
 import { supplementaryInvoiceBilledCents } from "@/lib/xero-operation-outbox-payload";
+import { CAPTURED_NOT_ISSUED_ERROR_CODE, STALE_WAITING_PAYMENT_ERROR_CODE } from "@/lib/xero-supplementary-invoice-retired-codes";
 import { LOOK_IN_XERO_FIRST_CLAUSE } from "@/lib/xero-supplementary-invoice-refusals";
-
-/**
- * The code the reaper stamps on an operation it retires, and the ONLY code the
- * late-success re-queue will revive. An operation CANCELLED for any other reason (an
- * officer withdrew the ask, the booking was settled by hand) stays retired
- * whatever happens to its PaymentIntent afterwards.
- */
-export const STALE_WAITING_PAYMENT_ERROR_CODE = "STALE_WAITING_PAYMENT";
-
-/**
- * The payment was captured and this invoice was deliberately NOT issued, and an
- * officer was told. The stamp IS the alert's claim: it is written by a
- * status-and-code guarded `updateMany`, so a replayed webhook, or the confirm
- * route racing it, finds nothing to claim and alerts nobody a second time.
- */
-export const CAPTURED_NOT_ISSUED_ERROR_CODE = "STALE_WAITING_PAYMENT_CAPTURED";
 
 /**
  * A retired invoice another operation already answers: an invoice for the same
