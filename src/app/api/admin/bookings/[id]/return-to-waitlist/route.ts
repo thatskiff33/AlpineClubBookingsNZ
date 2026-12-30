@@ -27,6 +27,7 @@ import { processWaitlistForDates } from "@/lib/waitlist";
 import { getReturnedWaitlistPosition } from "@/lib/waitlist-queue";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
 import {
   ADMIN_RETURN_TO_WAITLIST_CONNECTION_SHAPE,
   type AdminReturnToWaitlistAnswer,
@@ -223,10 +224,7 @@ export async function POST(
           data: {
             status: BookingStatus.WAITLISTED,
             waitlistPosition: null,
-            waitlistOfferedAt: null,
-            waitlistOfferExpiresAt: null,
-            waitlistOfferedLodgeId: null,
-            waitlistOfferedPriceCents: null,
+            ...CLEARED_WAITLIST_OFFER,
             ...RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
             ...RELEASE_WHOLE_LODGE_HOLD_UPDATE,
           },

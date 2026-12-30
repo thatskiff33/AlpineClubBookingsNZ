@@ -148,6 +148,9 @@ then Save or Cancel.
    goes for a confirmed booking that an edit sent to review while its price is
    still owed.
 
+   A booking that came from the waitlist may have lost nights while it waited.
+   See [When you approve a stay from the waitlist](waitlist.md#when-you-approve-a-stay-from-the-waitlist).
+
    Three cases get no card link:
 
    - A booking paid by internet banking, such as a school's. The email asks them

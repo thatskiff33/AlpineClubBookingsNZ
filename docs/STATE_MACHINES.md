@@ -3879,6 +3879,8 @@ receipt, a booking that used the credit remains short by that amount in Xero.
 capacity unavailable -> WAITLISTED
 capacity opens/admin offers -> WAITLIST_OFFERED
 offer accepted -> confirmed or paid booking
+offer accepted with a price to pay, or force-confirmed, for a party with no adult and no approval -> AWAITING_REVIEW
+offer accepted at another lodge for a party with no adult, approved before or not -> AWAITING_REVIEW
 offer expires/declined -> WAITLISTED or CANCELLED
 stranded free confirm, admin repair -> WAITLISTED
 ```
@@ -3904,6 +3906,26 @@ offered-lodge fields. When an offer lapses, or `cancelBooking` cancels the
 offered booking, the offer pass runs for the lodge that made the offer
 (`waitlistOfferLodgeId`), not the entry's own (ALP-1261). An accepted offer's
 entry and the past-date cancel start no pass.
+
+A night that has passed changes the stay, never the status (`INV-CAP-044`):
+
+```text
+WAITLISTED, first night passed -> WAITLIST_OFFERED for the nights left, repriced, check-in asked for kept
+WAITLISTED, nights left cannot be priced or are too few for the lodge's setting -> unchanged, next candidate tried
+WAITLIST_OFFERED, a night passed since the offer, accept -> WAITLIST_OFFERED, shorter stay and price commit, same deadline (OFFER_NIGHTS_CHANGED)
+WAITLIST_OFFERED, accept after an officer rejected its review -> unchanged (refused; the rejection cancels it)
+WAITLIST_OFFERED, accept naming another check-in, or none for a shortened stay -> unchanged (OFFER_NIGHTS_CHANGED)
+WAITLIST_OFFERED stamped "nights left", nights now too few, accept -> WAITLISTED, place kept
+WAITLIST_OFFERED, every night passed, accept -> unchanged, refused
+WAITLISTED or WAITLIST_OFFERED, force-confirm -> the nights left only; whole once every night has passed
+AWAITING_REVIEW from a live waitlist stay, approve -> PAYMENT_PENDING for the nights left, at the price accepted for them
+AWAITING_REVIEW from a live waitlist stay, approve, nothing left to pay -> PAID, or unchanged and refused (409) when there is no bed
+AWAITING_REVIEW from a live waitlist stay, finished, or already invoiced or paid when its price would fall -> unchanged, approval refused (409)
+AWAITING_REVIEW already finished at hand confirmation -> approve whole
+```
+
+Every exit from an offer spreads `CLEARED_WAITLIST_OFFER`
+(`waitlist-offer-fields.ts`), so the setting stamped on it goes too.
 
 The admin waitlist view decorates active `WAITLIST_OFFERED` rows with the latest
 `waitlist-offer` EmailLog status, read by the same rule the owed notices use

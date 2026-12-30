@@ -10,7 +10,7 @@ import { bookingAmountOwedCents, bookingWorthCents, feeOwedAfterEditCents } from
 import { type AgeTier, type BookingStatus, PaymentStatus, type Role } from "@prisma/client";
 
 import { bookingPromoCodeLabel, bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
-import { repriceBookingPromotions } from "@/lib/booking-promotions";
+import { promoArrivalDate, repriceBookingPromotions, requestedCheckInAfterEdit } from "@/lib/booking-promotions";
 import type { BookingGuestNightPriceSource } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { ApiError } from "@/lib/api-error";
@@ -690,7 +690,7 @@ export async function modifyBookingDates({
         bookingId,
         redemptions: promoRedemptions,
         memberId: bookingOwner(booking).memberId,
-        bookingCheckIn: newCheckIn,
+        bookingCheckIn: promoArrivalDate(booking, newCheckIn),
         totalPriceCents: newTotalPriceCents,
         guests: guestNightRates,
         lodgeId: bookingLodgeId,
@@ -1043,7 +1043,7 @@ export async function modifyBookingDates({
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
       data: {
-        checkIn: newCheckIn,
+        checkIn: newCheckIn, waitlistRequestedCheckIn: requestedCheckInAfterEdit(booking, newCheckIn),
         checkOut: newCheckOut,
         totalPriceCents: newTotalPriceCents,
         discountCents: newDiscountCents,
@@ -1875,7 +1875,7 @@ export async function adminShiftBookingDates({
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
       data: {
-        checkIn: newCheckIn,
+        checkIn: newCheckIn, waitlistRequestedCheckIn: requestedCheckInAfterEdit(booking, newCheckIn),
         checkOut: newCheckOut,
         nonMemberHoldUntil: newNonMemberHoldUntil,
         status: newStatus,

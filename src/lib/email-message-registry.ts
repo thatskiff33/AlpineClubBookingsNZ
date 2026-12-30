@@ -1,5 +1,6 @@
 import { stripePaymentAlertSampleValue } from "@/lib/email-message-stripe-payment-samples";
 import { bookingChangeSampleValue } from "@/lib/email-message-booking-change-samples";
+import { memberNoteSampleValue } from "@/lib/email-message-note-samples";
 import { BOOKING_REVIEW_TRIGGERS } from "@/lib/email-message-booking-review-triggers";
 import { EXTERNAL_ALERT_REQUIRED_TOKENS, EXTERNAL_ALERT_TOKENS, EXTERNAL_ALERT_TRIGGERS, externalAlertSampleValue } from "@/lib/email-message-external-alerts";
 import { BANK_TRANSFER_ALERT_REQUIRED_TOKENS, BANK_TRANSFER_ALERT_TOKENS, BANK_TRANSFER_ALERT_TRIGGERS, bankTransferAlertSampleValue } from "@/lib/email-message-bank-transfer-alerts";
@@ -1354,23 +1355,8 @@ export function sampleValue(token: string): string {
       "Use this link to mark your chores as done from your phone. Link expires in 48 hours.\n\n"
     );
   }
-  if (token === "committeeNote") return "Committee note: Welcome aboard.\n\n";
-  if (token === "adminNoteLine") {
-    return "Admin note: Reviewed by the committee.\n\n";
-  }
-  if (token === "adminNotesLine") {
-    return "Notes: Reviewed by the committee.\n\n";
-  }
-  if (token === "reasonNote") return "Reason: Moving overseas.\n\n";
-  if (token === "rejoinProcessNote") {
-    return "To rejoin later, submit a new membership application.\n\n";
-  }
-  if (token === "reviewNoteLine") {
-    return "Review note: Approved on review.\n\n";
-  }
-  if (token === "reviewReasonNote") {
-    return "This booking needs review: no adult guest is listed.\n\n";
-  }
+  const memberNoteSample = memberNoteSampleValue(token);
+  if (memberNoteSample !== undefined) return memberNoteSample;
   if (token === "requestedAmountNote") return "Requested: $123.45\n";
   if (token === "amountRecordedNote") return "Amount recorded: $123.45\n";
   if (token === "bookingReferenceNote") {
@@ -1764,6 +1750,8 @@ const APPROVED_EMAIL_TEMPLATE_TOKENS = [
   "choreListNote",
   "choreName",
   "committeeNote",
+  // INV-CAP-044: the waitlist offer's sentence when nights of the stay have passed.
+  "nightsPassedNote",
   // #2307: when a pending member-guest consent request lapses (the answer-by
   // date the member is given, and the date the sweep works to).
   "consentExpiresAt",

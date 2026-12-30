@@ -30,7 +30,7 @@ import { clubIdentity } from "@/config/club-identity";
 import { BookingPeriodsSection } from "../booking-periods-section";
 import { DefaultCancellationPolicySection } from "../default-cancellation-policy-section";
 import { GroupDiscountSection } from "../group-discount-section";
-import { MinimumNightStaySection } from "../minimum-night-stay-section";
+import { ScopedMinimumNightStaySection } from "./support/scoped-minimum-night-stay-section";
 import { PublicBookingRequestsSection } from "../public-booking-requests-section";
 import {
   ADMIN_FORBIDDEN_SAVE_REASON,
@@ -266,7 +266,7 @@ describe("MinimumNightStaySection Save gating (#2142, #2143)", () => {
     options: { capacityMode?: "HOLD" | "NO_HOLD" | null } = {},
   ) {
     stub([]);
-    const { rerender } = render(<MinimumNightStaySection />);
+    const { rerender } = render(<ScopedMinimumNightStaySection />);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Add Policy" })).toBeTruthy(),
     );
@@ -287,12 +287,12 @@ describe("MinimumNightStaySection Save gating (#2142, #2143)", () => {
         target: { value: capacityMode },
       });
     }
-    return () => rerender(<MinimumNightStaySection />);
+    return () => rerender(<ScopedMinimumNightStaySection />);
   }
 
   async function openExistingPolicy() {
     const fetchMock = stub([POLICY]);
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy(),
     );
@@ -537,7 +537,7 @@ describe("view-only live region is mounted before the loading early-return (#214
   /** Section, and a loaded body its own fetch can parse. */
   const SECTIONS: [string, () => ReactElement, unknown][] = [
     ["BookingPeriodsSection", () => <BookingPeriodsSection />, []],
-    ["MinimumNightStaySection", () => <MinimumNightStaySection />, []],
+    ["MinimumNightStaySection", () => <ScopedMinimumNightStaySection />, []],
     [
       "DefaultCancellationPolicySection",
       () => <DefaultCancellationPolicySection />,
@@ -658,7 +658,7 @@ describe("open-editor save failures reach the section feedback (#2142)", () => {
   }
 
   async function createMinStay() {
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Add Policy" })).toBeTruthy(),
     );
@@ -2116,7 +2116,7 @@ describe("row toggles are guarded against a double-click (#2143)", () => {
 
   it("sends one minimum-stay PUT for two clicks in the same tick", async () => {
     const fetchMock = stubList([POLICY]);
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Deactivate" })).toBeTruthy(),
     );
@@ -2136,7 +2136,7 @@ describe("row toggles are guarded against a double-click (#2143)", () => {
   // nothing but the colour to tell them apart.
   it("gives an active minimum-stay row one Deactivate and one Delete", async () => {
     stubList([POLICY]);
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Deactivate" })).toBeTruthy(),
     );
@@ -2211,7 +2211,7 @@ describe("minimum-stay mutation responses and stale-revision recovery (#2363)", 
 
   it("sends the selected NO_HOLD mode in the exact POST body, then fails closed when its refresh fails", async () => {
     const fetchMock = mutationThenFailedRefresh([], POLICY);
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     await fillNewPolicy("NO_HOLD");
     fireEvent.click(screen.getByRole("button", { name: "Create Policy" }));
 
@@ -2231,7 +2231,7 @@ describe("minimum-stay mutation responses and stale-revision recovery (#2363)", 
   it("sends the exact versioned PUT body, then fails closed when refresh fails", async () => {
     const updated = { ...POLICY, minimumNights: 3, version: 5 };
     const fetchMock = mutationThenFailedRefresh([POLICY], updated);
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy(),
     );
@@ -2259,7 +2259,7 @@ describe("minimum-stay mutation responses and stale-revision recovery (#2363)", 
       [POLICY],
       { ...POLICY, active: false, version: 5 },
     );
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Deactivate" })).toBeTruthy(),
     );
@@ -2280,7 +2280,7 @@ describe("minimum-stay mutation responses and stale-revision recovery (#2363)", 
     );
     const confirmMock = vi.fn(() => true);
     vi.stubGlobal("confirm", confirmMock);
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Delete" })).toBeTruthy(),
     );
@@ -2324,7 +2324,7 @@ describe("minimum-stay mutation responses and stale-revision recovery (#2363)", 
       return jsonResponse(reads === 1 ? [POLICY] : [current]);
     });
     vi.stubGlobal("fetch", fetchMock);
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy(),
     );
@@ -2360,7 +2360,7 @@ describe("minimum-stay mutation responses and stale-revision recovery (#2363)", 
       return jsonResponse([POLICY]);
     });
     vi.stubGlobal("fetch", fetchMock);
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy(),
     );

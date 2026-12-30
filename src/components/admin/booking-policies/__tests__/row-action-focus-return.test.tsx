@@ -21,7 +21,7 @@ vi.mock("@/components/lodge-select", () => ({
 import { expectToHoldFocus } from "@/lib/__tests__/helpers/focus";
 import { getAdminPage } from "@/lib/admin-hubs";
 import { BookingPeriodsSection } from "../booking-periods-section";
-import { MinimumNightStaySection } from "../minimum-night-stay-section";
+import { ScopedMinimumNightStaySection } from "./support/scoped-minimum-night-stay-section";
 
 // #4116: a row's Activate/Deactivate and Delete are direct writes. The minimum
 // stay list refreshes through its loading state, unmounting the pressed button;
@@ -162,7 +162,7 @@ describe("MinimumNightStaySection returns focus after a row write (#4116)", () =
   it("returns to the row's re-rendered toggle after Deactivate", async () => {
     const inactive = { ...POLICY, active: false, version: 5 };
     const { release } = stubWrite([POLICY], [inactive], inactive);
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     const deactivate = await screen.findByRole("button", { name: "Deactivate" });
     press(deactivate);
 
@@ -179,7 +179,7 @@ describe("MinimumNightStaySection returns focus after a row write (#4116)", () =
   it("returns to the row's Edit after Delete, never to the toggle that would undo it", async () => {
     const deleted = { ...POLICY, active: false, version: 5 };
     const { release } = stubWrite([POLICY], [deleted], { policy: deleted });
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     const del = await screen.findByRole("button", { name: "Delete" });
     press(del);
 
@@ -196,7 +196,7 @@ describe("MinimumNightStaySection returns focus after a row write (#4116)", () =
 
   it("falls back to the card when the row is gone after the refresh", async () => {
     const { release } = stubWrite([POLICY], [], { policy: null });
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     press(await screen.findByRole("button", { name: "Delete" }));
 
     await screen.findByText("Loading...");
@@ -221,7 +221,7 @@ describe("MinimumNightStaySection returns focus after a row write (#4116)", () =
           : new Response(JSON.stringify([POLICY]), { status: 200 });
       }),
     );
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     press(await screen.findByRole("button", { name: "Delete" }));
 
     await expectToHoldFocus(
@@ -236,7 +236,7 @@ describe("MinimumNightStaySection returns focus after a row write (#4116)", () =
       "fetch",
       vi.fn(async () => new Response(JSON.stringify([POLICY]), { status: 200 })),
     );
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     for (const name of ["Deactivate", "Edit", "Delete"]) {
       expect(
         await screen.findByRole("button", { name, description: "Winter Saturdays" }),

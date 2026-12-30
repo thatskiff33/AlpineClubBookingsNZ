@@ -1,7 +1,7 @@
 import { queueOrganiserExtraForChange } from "@/lib/organiser-extra-invoice-queue";
 import { memberBookingReply, NextRequest, NextResponse } from "@/lib/member-booking-reply";
 import { bookingPromoCodeLabel, bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
-import { repriceBookingPromotions } from "@/lib/booking-promotions";
+import { promoArrivalDate, repriceBookingPromotions } from "@/lib/booking-promotions";
 import { bookingOwner } from "@/lib/booking-owner";
 import {
   checkOwnDependantIdentityForParty,
@@ -811,7 +811,7 @@ export async function POST(
           bookingId,
           redemptions: promoRedemptions,
           memberId: bookingOwner(booking).memberId,
-          bookingCheckIn: booking.checkIn,
+          bookingCheckIn: promoArrivalDate(booking),
           totalPriceCents: newTotalPriceCents,
           guests: guestNightRates,
           lodgeId: bookingLodgeId,

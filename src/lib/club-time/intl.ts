@@ -115,6 +115,8 @@ export const HOUSE_SHAPES = {
   longWeekday: { weekday: "long" },
   /** "16 Apr" — a grid column head, where the year is already stated above it. */
   dayMonth: { day: "numeric", month: "short" },
+  /** "16 April" — a date inside a sentence whose year goes without saying. */
+  longDayMonth: { day: "numeric", month: "long" },
   /** "Thu, 16 Apr" */
   weekdayDayMonth: { weekday: "short", day: "numeric", month: "short" },
   /** "Thursday, 16 April" */

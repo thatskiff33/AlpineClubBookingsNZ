@@ -1,4 +1,5 @@
 import { AdminReviewStatus, BookingStatus, type Prisma } from "@prisma/client";
+import { requiresAdultSupervisionReview } from "@/lib/adult-supervision";
 import { isCapacityHoldingBookingStatus } from "@/lib/booking-status";
 
 export const ADULT_SUPERVISION_REVIEW_REASON =
@@ -59,7 +60,54 @@ export function bookingReviewReasonSentences(
 
 // The adult-supervision rule lives in its client-safe home (#3770); re-exported
 // here so every server caller keeps importing it from the review module.
-export { requiresAdultSupervisionReview } from "@/lib/adult-supervision";
+export { requiresAdultSupervisionReview };
+
+/** The columns that ask an officer to review a party with no adult. */
+export const PENDING_ADULT_SUPERVISION_REVIEW = Object.freeze({
+  requiresAdminReview: true,
+  adminReviewStatus: AdminReviewStatus.PENDING,
+  adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
+});
+
+/**
+ * Whether confirming a waitlisted party, by the member or by an officer, must
+ * park it in `AWAITING_REVIEW` instead of letting it be paid for: it has no adult
+ * and no officer has approved that. Null when it may go on; otherwise the columns
+ * to write with the park, which are none when a review is already waiting. A
+ * review an officer turned down is asked for again when an officer confirms by hand;
+ * a member's accept is refused before this.
+ */
+export function waitlistConfirmReviewPark(booking: {
+  guests: Parameters<typeof requiresAdultSupervisionReview>[0];
+  adminReviewStatus: AdminReviewStatus | null;
+  adminReviewReason: string | null;
+}): Partial<ReviewGate & { adminReviewStatus: AdminReviewStatus; adminReviewNotes: null; adminReviewedById: null; adminReviewedAt: null }> | null {
+  if (!requiresAdultSupervisionReview(booking.guests)) return null;
+  if (booking.adminReviewStatus === AdminReviewStatus.APPROVED) return null;
+  if (booking.adminReviewStatus === AdminReviewStatus.PENDING) return {};
+  return {
+    ...PENDING_ADULT_SUPERVISION_REVIEW,
+    adminReviewNotes: null,
+    adminReviewedById: null,
+    adminReviewedAt: null,
+    adminReviewReason: booking.adminReviewReason ?? ADULT_SUPERVISION_REVIEW_REASON,
+  };
+}
+
+/**
+ * Whether accepting an offer at `priceCents` waits for an officer. The member's own
+ * lodge books a stay with nothing to pay at once. Another lodge books the party
+ * anew, so an approval on this entry does not go with it and a party with no
+ * adult always waits there, a free one included.
+ */
+export function waitlistOfferWaitsForReview(
+  booking: Parameters<typeof waitlistConfirmReviewPark>[0] & { waitlistOfferedLodgeId: string | null },
+  priceCents: number,
+): boolean {
+  return booking.waitlistOfferedLodgeId
+    ? requiresAdultSupervisionReview(booking.guests)
+    : priceCents > 0 && waitlistConfirmReviewPark(booking) !== null;
+}
 
 type ReviewGate = {
   requiresAdminReview: boolean;

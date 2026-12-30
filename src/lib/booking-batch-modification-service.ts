@@ -6,9 +6,9 @@ import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
 import { resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
 import type { Role } from "@prisma/client";
-
 import { bookingPromoCodeLabel } from "@/lib/booking-promo-redemptions";
 import { bookingOwner } from "@/lib/booking-owner";
+import { requestedCheckInAfterEdit } from "@/lib/booking-promotions";
 import { readReductionAgainstUnpaidAsk } from "@/lib/additional-ask-reduction";
 import { queueEditAskFollowUps } from "@/lib/unpaid-ask-billed-offset-note";
 import { logAudit } from "@/lib/audit";
@@ -1556,7 +1556,7 @@ export async function modifyBookingBatch({
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
       data: {
-        checkIn: dates.newCheckIn,
+        checkIn: dates.newCheckIn, waitlistRequestedCheckIn: requestedCheckInAfterEdit(booking, dates.newCheckIn),
         checkOut: dates.newCheckOut,
         totalPriceCents: newTotalPriceCents,
         discountCents: promo.newDiscountCents,

@@ -1329,6 +1329,8 @@ describe("the same-owner refusal and the escalation seam (#2576 §6, §8, §9)",
       "src/lib/group-settlement-release.ts",
       "src/lib/group-settlement.ts",
       "src/lib/payment-reconciliation.ts",
+      // ALP-1269: approving a waitlist stay with nothing left to pay books it.
+      "src/lib/waitlist-review-approval.ts",
       "src/lib/xero-inbound/invoice-paid-effects.ts",
     ]);
   });
@@ -1355,6 +1357,7 @@ describe("the same-owner refusal and the escalation seam (#2576 §6, §8, §9)",
       "src/lib/cron-confirm-pending.ts",
       "src/lib/group-settlement.ts",
       "src/lib/payment-reconciliation.ts",
+      "src/lib/waitlist-review-approval.ts",
       "src/lib/waitlist.ts",
       "src/lib/xero-inbound/invoice-paid-effects.ts",
     ];

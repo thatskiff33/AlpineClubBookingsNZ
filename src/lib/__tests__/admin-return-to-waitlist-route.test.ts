@@ -223,6 +223,7 @@ describe("POST /api/admin/bookings/[id]/return-to-waitlist (#2649)", () => {
         waitlistOfferExpiresAt: null,
         waitlistOfferedLodgeId: null,
         waitlistOfferedPriceCents: null,
+        waitlistOfferMinimumStayBasis: null,
         adminCapacityHoldAt: null,
         adminCapacityHoldByMemberId: null,
         wholeLodgeHold: false,

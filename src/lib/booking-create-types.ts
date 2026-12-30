@@ -265,10 +265,10 @@ interface ConfirmedBookingInputFields extends BaseInput {
    */
   waitlistIntent?: boolean;
   /**
-   * Internal inherited-stay marker (#1695 H1 fix): set ONLY by callers that
-   * join an existing, already-validated stay envelope — group join (whole-stay
-   * unit, #1387) and cross-lodge waitlist confirm — which legitimately reach a
-   * past check-in once the parent stay is in progress. Skips the service's
+   * Internal inherited-stay marker (#1695 H1 fix): set ONLY by a caller
+   * that joins an existing, already-validated stay envelope — group join
+   * (whole-stay unit, #1387) — which legitimately reaches a past check-in once
+   * the parent stay is in progress. Skips the service's
    * past-date rejection without any retroactive semantics (no capacity
    * warn-and-confirm, no email choice). Never exposed via the API.
    */
@@ -297,6 +297,12 @@ interface ConfirmedBookingInputFields extends BaseInput {
    * guest and must not count against the booking replacing it.
    */
   duplicateStayGuard?: { excludeBookingId: string };
+  /**
+   * The check-in the waitlist entry asked for, from the cross-lodge confirm only.
+   * Stored when the party parks for review, so the approval knows the booking came
+   * from the waitlist and drops nights that pass meanwhile (`INV-CAP-044`).
+   */
+  waitlistRequestedCheckIn?: Date;
   /**
    * Caller-supplied transaction (#2525). When present, the service runs its
    * DB work inside this transaction instead of opening its own, so an atomic

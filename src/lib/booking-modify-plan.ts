@@ -5,7 +5,7 @@
 // file. Code moved verbatim; import via the "@/lib/booking-modify" barrel.
 
 import { bookingPromoCodeLabel, bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
-import { applyBookingPromotions, repriceBookingPromotions } from "@/lib/booking-promotions";
+import { applyBookingPromotions, promoArrivalDate, repriceBookingPromotions } from "@/lib/booking-promotions";
 import { capCarriedPromotionRecords } from "@/lib/carried-promotion-cap";
 import { multiPromoCodesEnabled } from "@/lib/promo-redemption-slot";
 import {
@@ -2082,7 +2082,7 @@ export async function applyPromoCodeChanges(
       bookingId,
       redemptions: existing,
       memberId: bookingOwner(booking).memberId,
-      bookingCheckIn: newCheckIn,
+      bookingCheckIn: promoArrivalDate(booking, newCheckIn),
       totalPriceCents: newTotalPriceCents,
       guests: guestNightRates,
       lodgeId: bookingLodgeId,
@@ -2192,7 +2192,7 @@ export async function applyPromoCodeChanges(
 
   const priced = await applyBookingPromotions(applications, {
     memberId: bookingOwner(booking).memberId,
-    bookingCheckIn: newCheckIn,
+    bookingCheckIn: promoArrivalDate(booking, newCheckIn),
     totalPriceCents: newTotalPriceCents,
     guests: guestNightRates,
     db: tx,

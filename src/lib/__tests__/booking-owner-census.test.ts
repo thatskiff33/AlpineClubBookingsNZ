@@ -1061,6 +1061,13 @@ const UNROOTED_ORGANISATION_SELECTIONS: readonly string[] = [
   // and `booking.findUnique`; Booking declares `organisation`.
   "src/lib/pre-arrival-reminder-email.ts::organisation: { select: { name: true, email: true } },#0",
   "src/lib/stuck-state-dashboard.ts::organisation: { select: { name: true, email: true } },#0",
+  // ALP-1269: `FORCE_CONFIRM_INCLUDE`, read twice by an officer's force-confirm
+  // (before and after the nights already gone are dropped). Verified by hand:
+  // written `satisfies Prisma.BookingInclude`, read back through
+  // `Prisma.BookingGetPayload<{ include: typeof … }>`, and passed as `include`
+  // to `booking.findUnique` and `booking.findUniqueOrThrow`; Booking declares
+  // `organisation`.
+  "src/lib/waitlist-force-confirm.ts::organisation: { select: { name: true, email: true } },#0",
   // #5433: `EXPIRED_NOTICE_SELECT` and `OFFER_NOTICE_SELECT`, what the
   // waitlist offer-expired and offer notices' sweeps read again. Verified by
   // hand: each written through `Prisma.validator<Prisma.BookingSelect>()` and

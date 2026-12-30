@@ -928,6 +928,7 @@ describe("force_confirm_waitlisted_booking", () => {
       overbookDates: ["2026-08-01"],
       status: "PAYMENT_PENDING",
       unpaidFinishedStay: false,
+      removedGuestCount: 0,
     };
     expect(connection).toEqual(projected);
     expect(browser).toEqual({ ...projected, auditAction: "waitlist.force_confirmed_overbook" });

@@ -30,11 +30,11 @@ import { isPolicyScopeReady, usePolicyScopeOptions } from "../policy-scope-selec
 import { AdultMemberHostingSection } from "../adult-member-hosting-section"
 import { BookingPeriodsSection } from "../booking-periods-section"
 import { DefaultCancellationPolicySection } from "../default-cancellation-policy-section"
-import { MinimumNightStaySection } from "../minimum-night-stay-section"
+import { ScopedMinimumNightStaySection } from "./support/scoped-minimum-night-stay-section"
 
 const CASES: Array<[string, () => ReactElement]> = [
   ["default cancellation", () => <DefaultCancellationPolicySection />],
-  ["minimum stay", () => <MinimumNightStaySection />],
+  ["minimum stay", () => <ScopedMinimumNightStaySection />],
   ["booking periods", () => <BookingPeriodsSection />],
   ["adult member hosting", () => <AdultMemberHostingSection />],
   ["lodge instructions", () => <LodgeInstructionsPanel />],

@@ -1,3 +1,7 @@
+import type { ClubDateFormat } from "@/lib/club-time";
+import { parseDateOnly } from "@/lib/date-only";
+import { laterStart, waitlistNightsPassed, waitlistStayRange } from "@/lib/waitlist-nights-passed-wording";
+import type { CalendarDate } from "@/lib/club-time";
 import type { WaitlistPausedReason } from "@/lib/waitlist-queue";
 
 /**
@@ -33,4 +37,43 @@ export function formatWaitingContext(entry: {
   // No number and no reason: the entry changed between the two reads. Never
   // say it is paused without being told so.
   return "Waiting for capacity";
+}
+
+/** The dates of an entry as the server answers them, `YYYY-MM-DD`. */
+export interface WaitlistStayFields {
+  checkIn: string;
+  checkOut: string;
+  /** Null once every night has passed. */
+  firstNightLeft: string | null;
+  /** The check-in asked for, once a night has passed. */
+  requestedCheckIn: string | null;
+}
+
+/**
+ * The nights left beside the nights asked for (`INV-CAP-044`), or null while the
+ * whole stay is still to come. The server says which nights are left; nothing
+ * here works out the day.
+ */
+export function describeNightsLeft(entry: WaitlistStayFields, format: ClubDateFormat, today?: CalendarDate) {
+  const askedFrom = parseDateOnly(entry.requestedCheckIn ?? entry.checkIn);
+  const checkOut = parseDateOnly(entry.checkOut);
+  const askedFor = waitlistStayRange(askedFrom, checkOut, format);
+  if (entry.firstNightLeft === null) {
+    return { nightsLeft: null, askedFor, note: "Every night of this stay has passed. It will not be offered." };
+  }
+  if (!entry.requestedCheckIn) return null;
+  const firstLeft = parseDateOnly(entry.firstNightLeft);
+  const passed =
+    laterStart(firstLeft, today, format, "The nights left start") ??
+    waitlistNightsPassed({ requestedCheckIn: askedFrom, checkIn: firstLeft, checkOut }, format);
+  return {
+    nightsLeft: waitlistStayRange(firstLeft, checkOut, format),
+    askedFor,
+    note: `${passed}. An offer covers only the nights left.`,
+  };
+}
+
+/** An entry is repriced only when it is offered or accepted, so a night that passed since is still in its price. */
+export function priceIncludesPastNights(entry: WaitlistStayFields): boolean {
+  return Boolean(entry.firstNightLeft) && entry.firstNightLeft !== entry.checkIn;
 }

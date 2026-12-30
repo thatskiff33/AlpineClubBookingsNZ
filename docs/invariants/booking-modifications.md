@@ -1502,12 +1502,13 @@ with what was done about each, because an enumeration claimed to be complete and
 missing a writer is worse than no enumeration:
 
 - **The waitlist offer-time reprice** (`repriceWaitlistCandidate`,
-  `src/lib/waitlist.ts`) re-bases the whole stay at current rates, passing no
+  `src/lib/waitlist-nights-left.ts`) re-bases the whole stay at current rates, passing no
   locked prices and rewriting every night row. It is fenced (#3166): a booking
   carrying a night with no known sold price is offered at its stored snapshot
   instead, and the reprice is declined rather than attempted. It was REACHABLE:
   before #4317 an admin edit could park a `WAITLISTED` booking, leaving `NULL`s
-  this sweep would have turned into guesses.
+  this sweep would have turned into guesses. Approval only
+  deletes passed nights' rows (`INV-CAP-044`).
 - **The booking-request approval preservation path**
   (`src/lib/booking-request.ts`) deletes and recreates an existing hold's night
   rows at the approval's own prices. It is NOT fenced, and the reason is that it
