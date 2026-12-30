@@ -1871,8 +1871,7 @@ export async function modifyBookingBatch({
       plan: payments.organiserChildRefund,
       bookingId,
       payment: booking.payment,
-      bookingModificationId: bookingModification.id,
-      journal: preparation.journal, actorMemberId: actor.id, // M6b (#4518): an organiser card debt's R05 posts with it
+      bookingModificationId: bookingModification.id, journal: preparation.journal, actorMemberId: actor.id,
     });
 
     // Fire the deferred envelope constraint triggers here so a violation is

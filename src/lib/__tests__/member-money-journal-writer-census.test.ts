@@ -183,7 +183,7 @@ const DOORS: Record<string, string> = {
   "src/lib/late-cash-never-arrived.ts": "R07 for a late bank transfer's receipt set to 0 because its money never arrived, and put back by the reopen (ALP-1136)",
   "src/lib/late-capture-refund-approval.ts": "R05 for a treasurer-approved late capture's return",
   // #4518 (M6b): a group joiner's refund out of its organiser's combined card payment.
-  "src/lib/organiser-child-refund.ts": "R05 for a joiner's cancellation, edit or appeal refunded to the organiser's card, beside its row",
+  "src/lib/organiser-child-refund-obligation.ts": "R05 for a joiner's cancellation, edit or appeal refunded to the organiser's card, called by the one writer of its row",
   "src/lib/organiser-child-refund-executor.ts": "R12 and R13 for a joiner's refund made on the organiser's card, or failed since",
   "src/lib/card-refund-group-paid-another-way.ts": "R14 for a joiner's dead card refund the club paid by bank",
   "src/lib/superseded-group-refund-journal.ts": "R06, R05 and the reservation of a group card payment that settled nothing, then its refund's R12 and R13",

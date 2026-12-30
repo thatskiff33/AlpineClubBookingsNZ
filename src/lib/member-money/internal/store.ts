@@ -14,7 +14,7 @@ import { isPrismaKnownUniqueConstraintError } from "../../prisma-known-errors";
 import { capProblem } from "./cap-problems";
 import { checkMemberCreditBatch } from "./credit-caps";
 import { applicationRoleOf, sameApplicationDebtor, memberMoneyConservationProblems, memberMoneyApplicationTotals, refundFamilyKey, type ApplicationState } from "./application-state";
-import { evidenceIntent, lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
+import { evidenceIntent, lockMemberMoneyPayment, readMemberMoneyApplicationState, sourceCapture } from "./application-read";
 import { readBookingLiveChargeCents } from "./booking-journal-read";
 import { dateOnlyInstantOf } from "../../club-time";
 import { assertGlobalLockHeld } from "../../global-lock-held";
@@ -360,23 +360,6 @@ export async function readMemberMoneyJournalToReverse(db: Db, journalId: string)
       evidence: evidence as BuiltBatch["lines"][number]["evidence"],
     })),
   };
-}
-
-/**
- * The card capture a line's cash came from or went back to, as `member_money_application_state` reads it. A receipt no
- * PaymentTransaction holds (M6b, #4518: a group organiser's, a superseded intent's) and a refund no PaymentRefund holds
- * keep theirs as their own line's evidence.
- */
-async function sourceCapture(db: Db, { kind, id }: { kind: string; id: string }, evidence: BuiltBatch["lines"][number]["evidence"], bookingId: string): Promise<string | null> {
-  if (kind === "PROVIDER_FACT") return evidenceIntent(evidence, "stripePaymentIntentId");
-  if (kind !== "PAYMENT" && kind !== "REFUND") return null;
-  const source = kind === "PAYMENT"
-    ? await db.paymentTransaction.findUnique({ where: { id }, select: { stripePaymentIntentId: true, payment: { select: { bookingId: true } } } })
-    : await db.paymentRefund.findUnique({ where: { stripeRefundId: id }, select: { stripePaymentIntentId: true, payment: { select: { bookingId: true } } } });
-  const rowless = source || kind === "PAYMENT" ? null : evidenceIntent(evidence, "paymentIntentId");
-  if (rowless) return rowless;
-  if (!source || source.payment.bookingId !== bookingId) throw new MemberMoneyPlanError(["application cash source must belong to its booking"]);
-  return source.stripePaymentIntentId;
 }
 
 /**

@@ -47,7 +47,7 @@ import { couldHoldMore, freezeCutsOtherShares, freezeOtherVoidShares, lockVoided
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { cardRefundRowFailedRefundIds, OPEN_CARD_REFUND_OPERATION_WHERE } from "@/lib/open-card-refund-owed";
-import { organiserChildRefundWasReopened } from "@/lib/organiser-child-refund";
+import { organiserChildRefundWasReopened } from "@/lib/organiser-child-refund-rearm";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";

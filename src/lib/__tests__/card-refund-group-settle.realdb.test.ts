@@ -68,6 +68,7 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let groupClose: typeof import("@/lib/card-refund-group-paid-another-way");
 let groupTryAgain: typeof import("@/lib/card-refund-group-try-again");
 let core: typeof import("@/lib/organiser-child-refund");
+let marks: typeof import("@/lib/organiser-child-refund-rearm");
 let executor: typeof import("@/lib/organiser-child-refund-executor");
 let mirrorHandBack: typeof import("@/lib/group-settlement-mirror-hand-back");
 let MAX_ATTEMPTS: number;
@@ -366,6 +367,7 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
       groupClose = await import("@/lib/card-refund-group-paid-another-way");
       groupTryAgain = await import("@/lib/card-refund-group-try-again");
       core = await import("@/lib/organiser-child-refund");
+      marks = await import("@/lib/organiser-child-refund-rearm");
       executor = await import("@/lib/organiser-child-refund-executor");
       mirrorHandBack = await import("@/lib/group-settlement-mirror-hand-back");
       ({ MAX_PAYMENT_RECOVERY_ATTEMPTS: MAX_ATTEMPTS } = await import("@/lib/payment-recovery-constants"));
@@ -504,7 +506,7 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
       await createGroup(group, { childStatus: "PAID", invoiced: true });
       const row = await deadPerJoinerRow(group);
       await prisma.paymentRecoveryOperation.update({ where: { id: row.id }, data: {
-        allocationPlan: core.organiserChildRefundAllocationPlan(row.idempotencyKey, REFUND_CENTS, "re_failed"),
+        allocationPlan: marks.organiserChildRefundAllocationPlan(row.idempotencyKey, REFUND_CENTS, "re_failed"),
       } });
       const paymentId = group.payments[0]!;
       await prisma.xeroObjectLink.create({ data: {

@@ -37,7 +37,6 @@
  */
 import {
   BookingStatus,
-  type MemberMoneyOrigin,
   PaymentRecoveryOperationStatus,
   PaymentRecoveryOperationType,
   PaymentSource,
@@ -75,13 +74,9 @@ import type { ClubFormat } from "@/lib/club-format";
 import { formatCents } from "@/lib/utils";
 import { groupCancellationRefundSentence } from "@/lib/booking-modified-email-copy";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import {
-  cardRefundObligationOfRecoveryKey,
-  lockBookingRowForOwnerRead,
-  postRefundObligation,
-  resolveBookingMoneyPostingContext,
-  type BookingJournalContext,
-} from "@/lib/member-money/doors";
+import { lockBookingRowForOwnerRead, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
+import { postOrganiserChildRefundObligation, type OrganiserChildRefundPosting } from "@/lib/organiser-child-refund-obligation";
+import { organiserChildRefundAllocationPlan } from "@/lib/organiser-child-refund-rearm";
 
 type Db = Prisma.TransactionClient;
 
@@ -169,18 +164,6 @@ type ReserveInput = {
   /** An edit is refused before it commits; a cancellation cannot be, so it clamps. */
   overCap: "refuse" | "clamp";
   posting: OrganiserChildRefundPosting;
-};
-
-/**
- * M6b (#4518, `INV-MONEY-058`): how the door's debt posts to the member-money journal. The context is resolved
- * before the caller's transaction (`INV-LOCK-004`).
- */
-type OrganiserChildRefundPosting = {
-  journal: BookingJournalContext;
-  origin: MemberMoneyOrigin;
-  actorMemberId: string | null;
-  /** An approved appeal gives back beyond the policy, so its goodwill posts in the same batch. */
-  concession?: boolean;
 };
 
 /**
@@ -328,42 +311,6 @@ export function organiserChildRefundMade(debt: { status: string } | null): boole
 }
 
 /**
- * The allocation an organiser child refund debt carries: one slice naming a
- * transaction that cannot exist (see `reserveOrganiserChildRefund`), so a
- * worker older than #3653 fails the row rather than closing it. The executor
- * reads one thing from it - `reopenedAfterRefundId`, written when a debt whose
- * recorded refund Stripe later failed is reopened
- * (`recordOrganiserChildRefundStatus`, cron or webhook). The reopen restarts
- * the retry budget at 0 attempts; this marker survives every claim and re-arm,
- * and a debt carrying it is raised dead, not reopened again (`INV-PAY-114`).
- */
-export function organiserChildRefundAllocationPlan(
-  key: string,
-  amountCents: number,
-  reopenedAfterRefundId?: string,
-): Prisma.InputJsonValue {
-  return [
-    reopenedAfterRefundId
-      ? { paymentTransactionId: key, amountCents, reopenedAfterRefundId }
-      : { paymentTransactionId: key, amountCents },
-  ];
-}
-
-/** Whether this organiser child refund debt was reopened after Stripe failed a refund it had recorded. */
-export function organiserChildRefundWasReopened(allocationPlan: Prisma.JsonValue): boolean {
-  return (
-    Array.isArray(allocationPlan) &&
-    allocationPlan.some(
-      (slice) =>
-        typeof slice === "object" &&
-        slice !== null &&
-        !Array.isArray(slice) &&
-        typeof slice.reopenedAfterRefundId === "string",
-    )
-  );
-}
-
-/**
  * THE ONE ROOM a child refund debt may take (step 1's cap): what the combined
  * payment still holds after refunds made and owed, and what the child's own
  * payment can still return after its refunds and its open debts. Read under the
@@ -460,26 +407,6 @@ export async function reserveOrganiserChildRefund(
   });
   await postOrganiserChildRefundObligation(db, debt, input.posting);
   return debt;
-}
-
-/** The R05 of one child refund debt, under the scope its own key names (one map, `INV-SSOT`). */
-async function postOrganiserChildRefundObligation(
-  db: Db,
-  debt: PaymentRecoveryOperation,
-  { journal, origin, actorMemberId, concession }: OrganiserChildRefundPosting,
-): Promise<void> {
-  const owed = cardRefundObligationOfRecoveryKey(debt);
-  if (owed?.kind !== "door") throw new Error(`Organiser child refund key ${debt.idempotencyKey} names no debt`);
-  await postRefundObligation(db, journal, {
-    bookingId: debt.bookingId,
-    scope: owed.ref.scope,
-    id: owed.ref.id,
-    amountCents: debt.amountCents,
-    origin,
-    actorMemberId,
-    debtorRead: "booking-row",
-    concession,
-  });
 }
 
 /**

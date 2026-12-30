@@ -135,8 +135,8 @@ const journalStep = vi.hoisted(() => ({
   reserveGroupCardRefundAttempt: vi.fn<(journal: unknown, operation: unknown) => Promise<void>>(),
   reserveCardRefundAttempt: vi.fn(async () => {}),
 }));
-vi.mock("@/lib/organiser-child-refund-executor", async (importOriginal) => {
-  const original = (await importOriginal()) as typeof import("@/lib/organiser-child-refund-executor");
+vi.mock("@/lib/organiser-child-refund-send", async (importOriginal) => {
+  const original = (await importOriginal()) as typeof import("@/lib/organiser-child-refund-send");
   journalStep.reserveGroupCardRefundAttempt.mockImplementation((journal, operation) => original.reserveGroupCardRefundAttempt(journal as never, operation as never));
   return { ...original, reserveGroupCardRefundAttempt: journalStep.reserveGroupCardRefundAttempt };
 });

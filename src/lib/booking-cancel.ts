@@ -2124,8 +2124,7 @@ type PaidCancellationFinalRefund = {
 async function finalisePaidCancellationRefund(
   { tx, bookingId, payment, organiserCard, money, appliedCreditCents, creditRestoredCents, keptAfterRestoreCents, journal, sessionUserId }: {
     tx: Prisma.TransactionClient; bookingId: string; payment: Payment; organiserCard: PaidCancellationDisposition["organiserCard"];
-    money: PaidCancellationMoney; appliedCreditCents: number; creditRestoredCents: number; keptAfterRestoreCents: number;
-    journal: CancellationContext["journal"]; sessionUserId: string;
+    money: PaidCancellationMoney; appliedCreditCents: number; creditRestoredCents: number; keptAfterRestoreCents: number; journal: CancellationContext["journal"]; sessionUserId: string;
   },
 ): Promise<PaidCancellationFinalRefund> {
   const { paidAmountCents, refundableBaseCents } = money;
@@ -2162,8 +2161,7 @@ async function finalisePaidCancellationRefund(
         childBookingId: bookingId,
         childPayment: payment,
         amountCents: refundAmountCents,
-        overCap: "clamp",
-        posting: { journal, origin: "APP", actorMemberId: sessionUserId },
+        overCap: "clamp", posting: { journal, origin: "APP", actorMemberId: sessionUserId },
       });
       refundAmountCents = debt?.amountCents ?? 0;
       organiserChildDebtId = debt?.id ?? null;

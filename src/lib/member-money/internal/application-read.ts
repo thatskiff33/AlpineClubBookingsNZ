@@ -47,3 +47,20 @@ export function evidenceIntent(evidence: unknown, key: "stripePaymentIntentId" |
   const value = evidence !== null && typeof evidence === "object" && !Array.isArray(evidence) ? (evidence as Record<string, unknown>)[key] : null;
   return typeof value === "string" ? value : null;
 }
+
+/**
+ * The card capture a line's cash came from or went back to, as `member_money_application_state` reads it. A receipt no
+ * PaymentTransaction holds (M6b, #4518: a group organiser's, a superseded intent's) and a refund no PaymentRefund holds
+ * keep theirs as their own line's evidence.
+ */
+export async function sourceCapture(db: Db, { kind, id }: { kind: string; id: string }, evidence: unknown, bookingId: string): Promise<string | null> {
+  if (kind === "PROVIDER_FACT") return evidenceIntent(evidence, "stripePaymentIntentId");
+  if (kind !== "PAYMENT" && kind !== "REFUND") return null;
+  const source = kind === "PAYMENT"
+    ? await db.paymentTransaction.findUnique({ where: { id }, select: { stripePaymentIntentId: true, payment: { select: { bookingId: true } } } })
+    : await db.paymentRefund.findUnique({ where: { stripeRefundId: id }, select: { stripePaymentIntentId: true, payment: { select: { bookingId: true } } } });
+  const rowless = source || kind === "PAYMENT" ? null : evidenceIntent(evidence, "paymentIntentId");
+  if (rowless) return rowless;
+  if (!source || source.payment.bookingId !== bookingId) throw new MemberMoneyPlanError(["application cash source must belong to its booking"]);
+  return source.stripePaymentIntentId;
+}

@@ -626,10 +626,7 @@ const ORGANISER_CHILD_CANCEL_REFUND_KEY_PREFIX = `${ORGANISER_CHILD_REFUND_KEY_P
 export function buildOrganiserChildModificationRefundKey(bookingModificationId: string) {
   return `${ORGANISER_CHILD_EDIT_REFUND_KEY_PREFIX}${bookingModificationId}`;
 }
-export function buildOrganiserChildCancellationRefundKey(
-  settlementId: string,
-  childBookingId: string,
-) {
+export function buildOrganiserChildCancellationRefundKey(settlementId: string, childBookingId: string) {
   return `${ORGANISER_CHILD_CANCEL_REFUND_KEY_PREFIX}${settlementId}_${childBookingId}`;
 }
 export function buildOrganiserChildAppealRefundKey(refundRequestId: string) {
@@ -659,14 +656,10 @@ export const ORGANISER_CHILD_REFUND_KEY_WHERE = {
   ],
 };
 /**
- * M6b (#4518, `INV-SSOT`): THE DOOR AN ORGANISER CHILD'S REFUND IS OWED BY, read from its key alone. The one reading:
- * the reservation posts the debt (R05) this names, and the runner's map finds the same debt from the row. Null for
- * any other key. A cancellation names no booking of its own; its row's booking is the child.
+ * M6b (#4518, `INV-SSOT`): THE DOOR AN ORGANISER CHILD'S REFUND IS OWED BY, read from its key alone: the reservation posts
+ * the debt (R05) this names, and the runner's map finds the same one from the row. A cancellation's child is its row's booking.
  */
-type OrganiserChildRefundOwedBy =
-  | { door: "appeal"; refundRequestId: string }
-  | { door: "modification"; bookingModificationId: string }
-  | { door: "cancellation" };
+type OrganiserChildRefundOwedBy = { door: "appeal"; refundRequestId: string } | { door: "modification"; bookingModificationId: string } | { door: "cancellation" };
 export function organiserChildRefundOwedBy(key: string): OrganiserChildRefundOwedBy | null {
   if (isOrganiserChildAppealRefundKey(key)) return { door: "appeal", refundRequestId: key.slice(ORGANISER_CARD_APPEAL_REFUND_KEY_PREFIX.length) };
   if (key.startsWith(ORGANISER_CHILD_EDIT_REFUND_KEY_PREFIX)) return { door: "modification", bookingModificationId: key.slice(ORGANISER_CHILD_EDIT_REFUND_KEY_PREFIX.length) };

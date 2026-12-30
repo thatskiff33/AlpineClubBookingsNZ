@@ -149,7 +149,7 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
     const g = await settledGroup("race");
     const id = g.children[0]!;
     const payment = await db.payment.findUniqueOrThrow({ where: { bookingId: id } });
-    const { reserveGroupCardRefundAttempt } = await import("@/lib/organiser-child-refund-executor");
+    const { reserveGroupCardRefundAttempt } = await import("@/lib/organiser-child-refund-send");
     await db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
       for (const [scope, scopeId] of [["cancellation", id], ["modification", `${id}-edit`]] as const) {

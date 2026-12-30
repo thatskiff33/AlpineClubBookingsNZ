@@ -115,7 +115,8 @@ import {
   markGroupSettlementRefundRecoverySucceeded,
 } from "@/lib/payment-recovery";
 import { deserializeRefundPlan, isMirrorRefundPlan, mirrorPlanRefundedCents, organiserCancelJoinerEmailRefund } from "@/lib/group-settlement-refund-plan";
-import { refundOrganiserCancelChildren, reserveGroupCardRefundAttempt } from "@/lib/organiser-child-refund-executor";
+import { refundOrganiserCancelChildren } from "@/lib/organiser-child-refund-executor";
+import { reserveGroupCardRefundAttempt } from "@/lib/organiser-child-refund-send";
 import { buildGroupSettlementRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { readGroupChildMirrorForPlanReplay } from "@/lib/group-settlement-mirror-hand-back";
 import { alertUnsentGroupOrganiserHandBacks, recordGroupOrganiserHandBackShare, type GroupOrganiserHandBack } from "@/lib/group-organiser-hand-back";
