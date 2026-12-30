@@ -363,9 +363,9 @@ describe("every memberCredit write under src/ is posting or metadata-only (#4517
   });
 
   it("FAILS on a caller that gives no journal to a function handing one on, and to a function handing it to that", () => {
-    const wrapped = 'export function outer(input: { journal?: J }) { return inner({ journal: input.journal }); } export function inner(input: { journal?: J }) { return giveBackAppliedCredit({ journal: input.journal }, tx); }';
-    expect(problems(new Map([...sources, ["src/lib/wrap.ts", wrapped], ["src/lib/silent.ts", "export const a = () => outer({}); export const b = () => clampAppliedCreditToBookingPrice({ bookingId }, tx);"]])))
-      .toEqual([expect.stringContaining("silent.ts#a calls outer with no journal"), expect.stringContaining("silent.ts#b calls clampAppliedCreditToBookingPrice with no journal")]);
+    const wrapped = 'export function handOnTwice(input: { journal?: J }) { return handOnOnce({ journal: input.journal }); } export function handOnOnce(input: { journal?: J }) { return giveBackAppliedCredit({ journal: input.journal }, tx); }';
+    expect(problems(new Map([...sources, ["src/lib/wrap.ts", wrapped], ["src/lib/silent.ts", "export const a = () => handOnTwice({}); export const b = () => clampAppliedCreditToBookingPrice({ bookingId }, tx);"]])))
+      .toEqual([expect.stringContaining("silent.ts#a calls handOnTwice with no journal"), expect.stringContaining("silent.ts#b calls clampAppliedCreditToBookingPrice with no journal")]);
   });
 
   it.each([
