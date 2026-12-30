@@ -254,7 +254,7 @@ const PER_NIGHT_GUEST_COUNTERS: Array<{ file: string; why: string }> = [
   },
   {
     file: "src/lib/payment-bed-check.ts",
-    why: "asks whether a cut in capacity, not an overbooking, left a night short (ALP-1288, INV-ADDPAY-007): it sums the bookings let in WITHIN capacity and leaves out the ones let in over it, custodians and reservations, so it is not how many beds are taken. Every bed count it answers from is checkCapacityForGuestRanges's, and this only says why that count came out short",
+    why: "asks whether a cut in capacity, not an overbooking, left a night short (ALP-1288, INV-ADDPAY-007): it sums the bookings let in WITHIN capacity (guests and a school hold's unnamed adults) and leaves out the ones let in over it, custodians and policy-exception reservations, so it is not how many beds are taken. Every bed count it answers from is checkCapacityForGuestRanges's, and this only says why that count came out short",
   },
 ];
 

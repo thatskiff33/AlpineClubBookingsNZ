@@ -1019,7 +1019,9 @@ the lodge is overbooked. Its deadline is extended and the officers are told, as 
 a lodge with room, until its check-in day ends. A cut in the lodge's capacity
 is different: the job still cancels such a request at its deadline when the lodge
 is too small for it and the other bookings let in within capacity. A booking let
-in over capacity, or a hut leader's bed, does not count towards that
+in over capacity, or a hut leader's bed, does not count towards that; a school
+hold's unnamed adults do, and a couple counts as one bed while the lodge has a
+double they may share
 (`INV-ADDPAY-007`, `bedsLostToCapacityCut`). Paying first ends that exposure.
 
 "Confirm pending guests now" lets a booking in, so it asks its own question

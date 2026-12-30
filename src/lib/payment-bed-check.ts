@@ -1,9 +1,11 @@
 import type { Prisma } from "@prisma/client";
 
-import { countActiveGuestsForNight } from "@/lib/booking-guest-stay-ranges";
+import { getActiveGuestsForNight } from "@/lib/booking-guest-stay-ranges";
+import { buildPendingAdultReservationNightIndex } from "@/lib/booking-request-pending-adult-reservations";
 import { bookingHasCapacityOverride, bookingKeepsItsBeds, capacityHoldingBookingFilter } from "@/lib/booking-status";
 import { checkCapacityForGuestRanges, type CapacityProposedGuest, type NightAvailability } from "@/lib/capacity";
-import { parseDateOnly } from "@/lib/date-only";
+import { formatDateOnly, parseDateOnly } from "@/lib/date-only";
+import { listConfirmedPartnerPairs } from "@/lib/double-bed-sharing";
 import { getLodgePartnerSharedCapacityStatus } from "@/lib/lodge-capacity";
 import logger from "@/lib/logger";
 import { overCapacityNights } from "@/lib/over-capacity-confirmation";
@@ -51,12 +53,13 @@ export async function checkBedsForPayment(
  * is up. So only the deadline job asks this; paying first always ends it.
  *
  * Both leave a night short of beds, so it asks whether the lodge is too small
- * for this booking and everyone who was let in within capacity. Set aside are
- * the bookings stamped as let in over capacity (`INV-LOCKOUT-042`) and the beds
- * no booking has, such as a hut leader's; a partner may share a double bed. When
- * it cannot tell, the booking is kept: a stamped party is set aside whole, and a
- * night under a whole-lodge hold is never read as cut. `nightDetails` is
- * `checkBedsForPayment`'s.
+ * for this booking and everyone who was let in within capacity: their guests,
+ * and a school hold's unnamed adults. Set aside are the bookings stamped as let
+ * in over capacity (`INV-LOCKOUT-042`) and the beds no booking has, such as a hut
+ * leader's. A couple staying the night may share a double bed, so they may take
+ * one bed. When it cannot tell, the booking is kept: a stamped party is set aside
+ * whole, and a night under a whole-lodge hold is never read as cut.
+ * `nightDetails` is `checkBedsForPayment`'s.
  */
 export async function bedsLostToCapacityCut(
   tx: Prisma.TransactionClient,
@@ -75,12 +78,26 @@ export async function bedsLostToCapacityCut(
       checkOut: { gt: booking.checkIn },
       capacityOverriddenAt: null,
     },
-    select: { checkIn: true, checkOut: true, guests: { include: { nights: true } } },
+    select: {
+      checkIn: true,
+      checkOut: true,
+      guests: { include: { nights: true } },
+      pendingAdultReservationNights: { select: { night: true, adultCount: true } },
+    },
   });
   const { capacity, partnerSharedHeadroom } = await getLodgePartnerSharedCapacityStatus(lodgeId, tx);
-  return shortNights.some(
-    (night) =>
-      [booking, ...letInWithinCapacity].reduce((beds, stay) => beds + countActiveGuestsForNight(stay.guests, night, stay), 0) >
-      capacity + partnerSharedHeadroom,
+  const unnamedAdults = buildPendingAdultReservationNightIndex(
+    letInWithinCapacity.flatMap((stay) => stay.pendingAdultReservationNights), shortNights,
   );
+  const stays = [booking, ...letInWithinCapacity];
+  const couples = partnerSharedHeadroom === 0
+    ? []
+    : await listConfirmedPartnerPairs(stays.flatMap((stay) => stay.guests.flatMap((guest) => guest.memberId ?? [])), tx);
+  return shortNights.some((night) => {
+    const guests = stays.flatMap((stay) => getActiveGuestsForNight<CapacityProposedGuest>(stay.guests, night, stay));
+    const here = new Set(guests.map((guest) => guest.memberId));
+    const shared = couples.filter((pair) => here.has(pair.memberAId) && here.has(pair.memberBId)).length;
+    const beds = guests.length + (unnamedAdults.get(formatDateOnly(night)) ?? 0);
+    return beds > capacity + Math.min(shared, partnerSharedHeadroom);
+  });
 }

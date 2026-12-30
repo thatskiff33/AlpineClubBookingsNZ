@@ -8542,6 +8542,8 @@ against that read:
   payment that commits first makes the release answer 409, unaudited. Without
   the key the door could read the hold, wait on the row, and pay a booking whose
   release had already been given and audited.
+- **An officer placing a hold** (`POST .../capacity-hold`), which may stamp the
+  booking as let in over capacity, takes the lodge key alone as well.
 - **Every other writer** that ends a booking, sends it back to an earlier status,
   or edits its nights or its over-capacity stamp (the cancels, return to
   waitlist, the bank-transfer hold expiry, a released saved-card claim, a
