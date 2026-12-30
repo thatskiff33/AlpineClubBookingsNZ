@@ -8,11 +8,11 @@ import {
 import { isSchoolGroupBooking } from "@/lib/school-group-booking";
 import {
   buildFirstFitBedAllocationPlan,
-  isAdultAgeTier,
   type BedAllocationBooking,
   type BedAllocationDisplacement,
   type BedAllocationRoom,
 } from "@/lib/bed-allocation";
+import { isAdultAgeTier } from "@/lib/bed-allocation-age-mix";
 import { createAuditLog } from "@/lib/audit";
 import { reportBedAllocationInvariantViolation } from "@/lib/bed-allocation-diagnostics";
 import {
@@ -598,6 +598,36 @@ export async function resolveAutoAllocationEnabled(
     .autoAllocationEnabled;
 }
 
+type PartyBooking = Parameters<typeof splitBookingParties>[0][number];
+
+/**
+ * Which loaded bookings are one party (`INV-CAP-009`, ALP-1354). Built from the
+ * planner's own rows, so a cancelled, deleted or other-lodge half, or an adult who
+ * has not consented, covers nobody.
+ *
+ * A booking that only has beds in the wider load envelope is not among those rows.
+ * Its adults cover no night being placed, but it is still somebody's other half:
+ * without its party, a child displaced from their bed could not move into its room.
+ */
+function partiesForPlacement(
+  bookings: readonly PartyBooking[],
+  existingAllocations: ReadonlyArray<{
+    booking: (Omit<PartyBooking, "guests"> & { status: string }) | null;
+  }>,
+) {
+  const loadedIds = new Set(bookings.map((booking) => booking.id));
+  const envelopeOnly = new Map(
+    existingAllocations.flatMap(({ booking }) =>
+      booking &&
+      !loadedIds.has(booking.id) &&
+      isAllocatableBookingStatus(booking.status)
+        ? [[booking.id, { ...booking, guests: [] }] as const]
+        : [],
+    ),
+  );
+  return splitBookingParties([...bookings, ...envelopeOnly.values()]);
+}
+
 async function autoAllocateMissingBedNights({
   db,
   bookingId,
@@ -798,26 +828,7 @@ async function autoAllocateMissingBedNights({
     ),
   );
 
-  // Built from the rows above, so a cancelled, deleted or other-lodge half, or an
-  // adult who has not consented, covers nobody (INV-CAP-009, ALP-1354).
-  //
-  // A booking that only has beds in the wider envelope is not among those rows.
-  // Its adults cover no night being placed, but it is still somebody's other half:
-  // without its party, a child displaced below could not move into its room.
-  const loadedBookingIds = new Set(bookings.map((booking) => booking.id));
-  const envelopeOnlyBookings = new Map(
-    existingAllocations.flatMap(({ booking }) =>
-      booking &&
-      !loadedBookingIds.has(booking.id) &&
-      isAllocatableBookingStatus(booking.status)
-        ? [[booking.id, { ...booking, guests: [] }] as const]
-        : [],
-    ),
-  );
-  const parties = splitBookingParties([
-    ...bookings,
-    ...envelopeOnlyBookings.values(),
-  ]);
+  const parties = partiesForPlacement(bookings, existingAllocations);
 
   const plannerBookings: BedAllocationBooking[] = bookings
     // #1686: only the reconciled booking's guests are auto-placed. Other

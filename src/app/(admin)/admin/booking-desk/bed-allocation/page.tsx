@@ -68,7 +68,7 @@ import {
   fitBoardWindow,
   stepBoardWindowByMonths,
 } from "@/lib/bed-allocation-board-window";
-import { noBookingAdultReason } from "@/lib/bed-allocation-unplaced-reason";
+import { buildBucketGroups } from "./_components/bucket-groups";
 import { BucketBoard } from "./_components/bucket-board";
 import { RoomTable } from "./_components/room-table";
 import {
@@ -84,7 +84,6 @@ import {
   type BulkAllocationConflict,
   type DashboardAllocation,
   type DashboardCustodianHold,
-  type DashboardGuestNight,
   type DashboardPayload,
   type DragData,
   type DropData,
@@ -224,41 +223,6 @@ function deriveBoardLodgeScope(input: {
   //    is holding it off, in which case that booking's board is already
   //    loading. Either way this state does not persist unattended.
   return { kind: "resolving" };
-}
-
-function buildBucketGroups(
-  unallocatedGuestNights: DashboardGuestNight[],
-  suggestions: DashboardPayload["suggestedUnallocatedGuestNights"] | undefined,
-): BucketGuestGroup[] {
-  const groups = new Map<string, BucketGuestGroup>();
-
-  for (const guestNight of unallocatedGuestNights) {
-    const existing = groups.get(guestNight.bookingGuestId);
-    if (existing) {
-      existing.stayDates.push(guestNight.stayDate);
-      continue;
-    }
-
-    groups.set(guestNight.bookingGuestId, {
-      bookingGuestId: guestNight.bookingGuestId,
-      bookingId: guestNight.bookingId,
-      guestName: guestNight.guestName,
-      guestAgeTier: guestNight.guestAgeTier,
-      memberName: guestNight.memberName,
-      stayDates: [guestNight.stayDate],
-    });
-  }
-
-  for (const group of groups.values()) {
-    group.stayDates.sort();
-    group.unplacedReason = noBookingAdultReason(
-      group.bookingGuestId,
-      group.stayDates,
-      suggestions,
-    );
-  }
-
-  return [...groups.values()];
 }
 
 function removeUnallocatedNights(
@@ -739,11 +703,7 @@ export default function AdminBedAllocationPage() {
   }, [payload]);
 
   const bucketGroups = useMemo(
-    () =>
-      buildBucketGroups(
-        payload?.unallocatedGuestNights ?? [],
-        payload?.suggestedUnallocatedGuestNights,
-      ),
+    () => (payload ? buildBucketGroups(payload) : []),
     [payload],
   );
 

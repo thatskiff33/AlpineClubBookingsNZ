@@ -6,10 +6,10 @@ import {
   BED_ALLOCATION_MAX_MATCHING_LAYOUTS,
   buildFirstFitBedAllocationPlan,
   replaceBedAllocationsForBooking,
-  type BedAllocationAgeTier,
   type BedAllocationBooking,
   type BedAllocationRoom,
 } from "@/lib/bed-allocation";
+import type { BedAllocationAgeTier } from "@/lib/bed-allocation-age-mix";
 import { BED_ALLOCATION_PRIORITY_VOCABULARY } from "@/lib/bed-allocation-settings";
 
 const rooms: BedAllocationRoom[] = [

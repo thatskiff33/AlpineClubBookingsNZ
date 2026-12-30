@@ -1,6 +1,6 @@
 import { BookingStatus, type AgeTier, type Prisma } from "@prisma/client";
 
-import { isAdultAgeTier } from "@/lib/bed-allocation";
+import { isAdultAgeTier } from "@/lib/bed-allocation-age-mix";
 import { getExplicitGuestBedNightKeys } from "@/lib/booking-guest-stay-ranges";
 
 /**
@@ -65,20 +65,18 @@ export interface SplitBookingParty {
  * {@link isSameOwnerSplitHalf} as a query, from either half: the direct parent and
  * direct children with the same owner. The caller adds which of them are still real.
  */
-export function sameOwnerSplitSiblingWhere(booking: {
+export function sameOwnerSplitSiblingWhere({
+  id,
+  parentBookingId,
+  memberId,
+}: {
   id: string;
   parentBookingId: string | null;
   memberId: string | null;
 }): Prisma.BookingWhereInput {
-  const relatedIds: Prisma.BookingWhereInput[] = [
-    { parentBookingId: booking.id },
-  ];
-  if (booking.parentBookingId) relatedIds.push({ id: booking.parentBookingId });
-  return {
-    OR: relatedIds,
-    memberId: booking.memberId,
-    id: { not: booking.id },
-  };
+  const relatedIds: Prisma.BookingWhereInput[] = [{ parentBookingId: id }];
+  if (parentBookingId) relatedIds.push({ id: parentBookingId });
+  return { OR: relatedIds, memberId, id: { not: id } };
 }
 
 /**

@@ -8,10 +8,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildFirstFitBedAllocationPlan,
-  type BedAllocationAgeTier,
   type BedAllocationBooking,
   type BedAllocationRoom,
 } from "@/lib/bed-allocation";
+import type { BedAllocationAgeTier } from "@/lib/bed-allocation-age-mix";
 import type { DashboardAllocation } from "@/lib/bed-allocation-board-payload";
 import { noBookingAdultReason } from "@/lib/bed-allocation-unplaced-reason";
 import { buildBedAllocationWarnings } from "@/lib/bed-allocation-warnings";
