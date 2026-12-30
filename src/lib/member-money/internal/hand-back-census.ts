@@ -123,7 +123,6 @@ const ownsDebt = (task: HandBackCensusTask) => task.isGroupShare === true || pos
 /** One that posts its events: a group organiser's task has no payment of its own (`INV-PAY-124`). */
 const isPopulationTask = (task: HandBackCensusTask) => ownsDebt(task) && (task.isGroupShare === true || task.paymentId !== null);
 
-
 /** When the journal recorded its first M6b hand-back debt: a joiner's share (the only id with a colon), or raced cash. */
 async function readM6bSince(db: Db): Promise<Date | null> {
   const raced = await db.manualRefundTask.findMany({ where: ORGANISER_EXTRA_RACED_HAND_BACK_WHERE, orderBy: { id: "asc" }, select: { id: true } });
