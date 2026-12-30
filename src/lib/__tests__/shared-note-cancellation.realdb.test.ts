@@ -521,9 +521,9 @@ let prisma: PrismaClient;
   };
   const closeTask = async (taskId: string, resolution: "completed" | "dismissed") => {
     const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
-    const shared = { taskId, actingMemberId: NAMES.officerId, note: "test", confirmedAmountCents: null, recordedNightPrices: null };
+    const shared = { taskId, actingMemberId: NAMES.officerId, note: "test", recordedNightPrices: null };
     await resolveManualRefundTask(
-      resolution === "dismissed" ? { ...shared, resolution, dismissReason: "raised-in-error" } : { ...shared, resolution, direction: "REFUND_TO_MEMBER" },
+      resolution === "dismissed" ? { ...shared, resolution, dismissReason: "raised-in-error" } : { ...shared, resolution, confirmedAmountCents: null, direction: "REFUND_TO_MEMBER" },
       CLUB_FORMAT_TEST,
     );
   };
