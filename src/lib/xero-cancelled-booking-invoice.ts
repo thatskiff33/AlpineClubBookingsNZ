@@ -168,9 +168,10 @@ export async function cardMoneyCapturedSince(paymentId: string, atBuild: readonl
  */
 export async function tellOfShortfallNotBilled(
   shortfall: { gapCents: number; queueOperationId: string | null; reviewOperationId: string | null },
-  input: { bookingId: string; paymentId: string; xeroInvoiceId: string; createdByMemberId?: string },
+  input: { bookingId: string; bookingStatus: string; paymentId: string; xeroInvoiceId: string; createdByMemberId?: string },
 ): Promise<void> {
   const { bookingId, paymentId, xeroInvoiceId, createdByMemberId } = input;
+  if (input.bookingStatus !== BookingStatus.CANCELLED) return;
   if (shortfall.gapCents <= 0 || shortfall.queueOperationId || shortfall.reviewOperationId) return;
   const atLink = (await readPrimaryInvoiceFeeAtLink(bookingId, xeroInvoiceId))?.atLink;
   if (!atLink?.paymentIntentIdsRecordedAtLink) return;

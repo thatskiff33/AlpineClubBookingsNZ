@@ -289,7 +289,7 @@ export async function createXeroInvoiceForBooking(
     // Cancelled since the link: that cancel cleared the invoice, so no difference is owed on it.
     if (!foundCancelled && !(named && cancelled)) {
       const worthGap = await recheckPrimaryInvoiceWorthGap({ bookingId, xeroInvoiceId: booking.payment.xeroInvoiceId, createdByMemberId: options?.createdByMemberId });
-      if (cancelled) await tellOfShortfallNotBilled(worthGap, { bookingId, paymentId: booking.payment.id, xeroInvoiceId: booking.payment.xeroInvoiceId, createdByMemberId: options?.createdByMemberId });
+      await tellOfShortfallNotBilled(worthGap, { bookingId, bookingStatus: booking.status, paymentId: booking.payment.id, xeroInvoiceId: booking.payment.xeroInvoiceId, createdByMemberId: options?.createdByMemberId });
     }
     // ALP-1294: the run that linked it may have died before it queued the cancellation's credit notes.
     if (foundCancelled && named?.namedBy !== "officer") await queueNotesOfCancelledBooking({ bookingId, paymentId: booking.payment.id, xeroInvoiceId: booking.payment.xeroInvoiceId, createdByMemberId: options?.createdByMemberId });

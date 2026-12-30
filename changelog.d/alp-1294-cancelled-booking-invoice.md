@@ -9,6 +9,8 @@
   kept. If that note is missing, the app now queues it. Where a booking is
   cancelled in the moments its invoice is being raised, nobody is emailed and the
   treasurer gets a task on **Xero Operations** for anything still due, and one for
-  any card money the invoice was too small to hold. Separately,
+  any card money the invoice was too small to hold. Pressing Retry after a cancel
+  no longer raises an extra invoice for a change the first invoice missed; if the
+  member had paid for that change by card, the treasurer is told. Separately,
   the app now records an invoice's id as soon as Xero makes it, so a Retry after a
   database delay links that invoice instead of making a second one.
