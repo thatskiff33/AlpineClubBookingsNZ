@@ -1612,7 +1612,9 @@ moved on, when Stripe took the money) is refunded in full by the webhook. No
 payment row holds it, so the journal keeps it on the organiser's booking: in one
 short `lock(1)` transaction before Stripe is asked, its R06, its R05 and the
 reservation. If the group turns out to be paid by it after all, nothing is owed
-back: the settle first takes those three off, then posts the group's receipt. If a
+back: the settle first takes those three off, then posts the group's receipt. A payment
+the group's receipt already names is not recorded this way either, even after it was
+refunded in full and the settlement moved to another card payment. If a
 refund had already answered them, both facts stand and the census names the
 payment. Until Stripe answers, and again if the refund later fails, report v3
 rightly lists the organiser's booking under `JOURNAL_REFUND_PAYABLE`: the club owes

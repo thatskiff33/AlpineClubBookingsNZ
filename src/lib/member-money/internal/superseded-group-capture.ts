@@ -4,7 +4,7 @@ import { assertGlobalLockHeld } from "../../global-lock-held";
 import logger from "../../logger";
 import { isStripeKeyOfSenderPrefix } from "../../payment-recovery-keys";
 import { isRecordedRefundStatus } from "../../payment-transaction-status";
-import { CAPTURE_EVIDENCE_KEYS, lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
+import { CAPTURE_EVIDENCE_KEYS, evidenceIntent, lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyApplicationTotals } from "./application-state";
 import { eventPosted } from "./booking-journal-read";
 import { moveMergedDebtorResidue, receiptFactContext } from "./booking-receipts";
@@ -62,6 +62,17 @@ export async function postSupersededGroupCapture(tx: Db, context: BookingJournal
     kind: "RECEIPT", eventKey, origin: CAPTURE_KIND_RECEIPTS.CARD_CAPTURE.origin,
     source: { kind: "PROVIDER_FACT", id: capture.paymentIntentId, version: eventKey }, reason: "Group card payment that settled nothing",
     legs: [{ ...leg, account: CAPTURE_KIND_RECEIPTS.CARD_CAPTURE.cash, side: "DEBIT" }, { ...leg, account: "MEMBER_RECEIVABLE", side: "CREDIT", debtor: owner }] });
+}
+
+/**
+ * Whether this group's posted receipt names the payment as the one that paid it. It did even when the settlement has moved
+ * on since: one refunded in full can be paid again by another card payment, and what went back out of the first is then
+ * recorded against that receipt, so nothing of it is owed back here.
+ */
+export async function groupReceiptNamesPayment(tx: Pick<Db, "groupBookingSettlement" | "memberMoneyLine">, groupBookingId: string, paymentIntentId: string): Promise<boolean> {
+  const settlement = await tx.groupBookingSettlement.findUnique({ where: { groupBookingId }, select: { id: true } });
+  const cash = settlement && await tx.memberMoneyLine.findFirst({ where: { account: "STRIPE_CLEARING", side: "DEBIT", journal: { event: { eventKey: memberMoneyEventKeys.groupReceipt(settlement.id) } } }, select: { evidence: true } });
+  return !!cash && evidenceIntent(cash.evidence, CAPTURE_EVIDENCE_KEYS.receipt) === paymentIntentId;
 }
 
 /**

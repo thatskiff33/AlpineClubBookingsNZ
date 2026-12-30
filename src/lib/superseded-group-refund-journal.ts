@@ -14,6 +14,7 @@ import { organiserBookingPaidByIntent } from "@/lib/group-settlement-children";
 import { isAppSupersededGroupRefund, isLiveSupersededGroupRefund } from "@/lib/group-settlement-refund-alert";
 import logger from "@/lib/logger";
 import {
+  groupReceiptNamesPayment,
   isBookingJournalInactive,
   MemberMoneyReservationRefused,
   postHandMadeSupersededGroupRefund,
@@ -90,7 +91,8 @@ async function organiserPayment(paymentIntent: Stripe.PaymentIntent) {
  * Before Stripe is asked: under `lock(1)`, which every settle takes, re-read that the payment still settles no group,
  * then record its cash, the debt to give it back and the reservation this refund answers, all in one short transaction.
  *
- * - `group-paid`: a settle landed since the apply was asked again, so nothing is owed back and nothing is posted.
+ * - `group-paid`: the payment paid its group, so nothing is owed back and nothing is posted: a settle landed since the apply
+ *   was asked again, or the group's receipt names it though the settlement has since moved to another payment.
  * - `refused`: the journal holds no room for this refund, so it is already reserved or made, or staff have refunded the
  *   payment by hand, which is recorded here. Logged and audited here; the caller tells the officers and asks Stripe for nothing.
  *
@@ -118,6 +120,7 @@ export async function reserveSupersededGroupRefund(paymentIntent: Stripe.Payment
     const step = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
       if (await organiserBookingPaidByIntent(tx, paymentIntent.id)) return "group-paid";
+      if (await groupReceiptNamesPayment(tx, held.groupBookingId, paymentIntent.id)) return "group-paid";
       await postSupersededGroupCapture(tx, journal, { bookingId: held.bookingId, groupBookingId: held.groupBookingId, paymentIntentId: paymentIntent.id,
         amountCents: paymentIntent.amount, capturedAt: receiptCaptureTime(paymentIntent) });
       await takeBackFailedRefunds(tx, journal, paymentIntent.id, inStripe);

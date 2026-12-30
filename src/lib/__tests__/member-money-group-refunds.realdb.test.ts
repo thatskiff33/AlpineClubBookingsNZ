@@ -287,6 +287,10 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
       await totals(g.organiser);
       // The next delivery finds the group paid by it, and sends nothing.
       expect(await reserveSupersededGroupRefund(intentOf(g), supersededGroupRefundKey(g.pi!), [])).toBe("group-paid");
+      // Nor does one that comes after that payment was refunded in full and another took its place on the settlement.
+      await db.groupBookingSettlement.update({ where: { id: g.settlement }, data: { status: "PENDING", stripePaymentIntentId: `${g.pi}_second` } });
+      expect(await reserveSupersededGroupRefund(intentOf(g), supersededGroupRefundKey(g.pi!), [])).toBe("group-paid");
+      expect(await stripeCash(g, [g.organiser])).toBe(0);
     });
 
     it("catches up a refund an earlier delivery made and never recorded, from Stripe's own list", async () => {

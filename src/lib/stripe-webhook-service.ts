@@ -1203,7 +1203,7 @@ async function refundSupersededGroupSettlementIntent(
     const step = await reserveSupersededGroupRefund(paymentIntent, idempotencyKey, inStripe);
     reserveFailed = false;
     if (step === "group-paid") {
-      logger.info({ paymentIntentId: paymentIntent.id, groupBookingId, askedFirst, outcome }, "Group settlement payment is not refunded: the group was paid by it as its refund was being reserved");
+      logger.info({ paymentIntentId: paymentIntent.id, groupBookingId, askedFirst, outcome }, "Group settlement payment is not refunded: the group was paid by it");
       return;
     }
     if (step === "refused") {

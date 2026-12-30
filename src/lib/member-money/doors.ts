@@ -53,6 +53,7 @@ export { recoveryRowSlices, reserveCardRefundSlice, type CardRefundObligationRef
 export { groupHandBackShareId } from "./internal/keys";
 // #4518 (M6b): a group card payment that settled nothing, and its refund, on the organiser's booking.
 export {
+  groupReceiptNamesPayment,
   postHandMadeSupersededGroupRefund,
   postSupersededGroupCapture,
   postSupersededGroupRefund,

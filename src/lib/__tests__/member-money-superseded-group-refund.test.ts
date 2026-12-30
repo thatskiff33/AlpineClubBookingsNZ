@@ -142,6 +142,18 @@ describe("M6b: a group card payment that settled nothing", () => {
     expect(g.db.writes.length).toBe(writes);
   });
 
+  it("MUTATION: posts nothing for a payment that paid the group, was refunded in full and has since been replaced", async () => {
+    const g = await unsettledGroup();
+    await g.settleAfterAll();
+    // The settle's own webhook failed after it committed; the organiser then started another card payment.
+    Object.assign(g.db.rows("groupBookingSettlement")[0]!, { status: "PENDING", stripePaymentIntentId: "pi_second" });
+    const writes = g.db.writes.length;
+    expect(await reserveSupersededGroupRefund(INTENT, KEY, [])).toBe("group-paid");
+    expect(g.db.writes.length).toBe(writes);
+    // CONTROL: the second payment, which no receipt names, is still recorded as owed back when it settles nothing.
+    expect(await reserveSupersededGroupRefund({ ...INTENT, id: "pi_second" }, supersededGroupRefundKey("pi_second"), [])).toBe("send");
+  });
+
   it("MUTATION: refuses a second refund of the payment, whatever its key, and reports it", async () => {
     const g = await unsettledGroup();
     await reserveSupersededGroupRefund(INTENT, KEY, []);

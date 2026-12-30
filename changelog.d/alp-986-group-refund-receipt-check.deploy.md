@@ -60,8 +60,8 @@ paid by card:
   one to a developer. It is one of two things, and the booking's card refund
   record says which:
   - the record is still open, or stopped on Stuck States for the treasurer: the
-    refund has not been made yet. So has a group organiser's own payment that
-    Stripe shows as not refunded. Nothing is needed from this note;
+    refund has not been made yet. The same is true of a group organiser's own payment
+    that Stripe shows as not refunded. Nothing is needed from this note;
   - the record is closed as made, or Stripe shows a group organiser's own payment
     as refunded: the refund went out while the old and new versions were both
     running. The new version set the money aside and the old one sent the refund
