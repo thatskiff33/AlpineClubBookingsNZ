@@ -1352,8 +1352,7 @@ async function reviewTasks() {
         // Both later changes' invoices went out unpaid, naming no payment.
         const waiting = await prisma.xeroSyncOperation.findMany({ where: { status: "WAITING_PAYMENT" } });
         for (const row of waiting) {
-          const { paymentIntentId: _named, ...payload } = row.requestPayload as Prisma.JsonObject;
-          await prisma.xeroSyncOperation.update({ where: { id: row.id }, data: { status: "PENDING", requestPayload: { ...payload, recordPayment: false } } });
+          await prisma.xeroSyncOperation.update({ where: { id: row.id }, data: { status: "PENDING", requestPayload: { ...(row.requestPayload as Prisma.JsonObject), paymentIntentId: null, recordPayment: false } } });
         }
         await memberPays();
         await runOutbox();
