@@ -850,7 +850,8 @@ async function clean(): Promise<void> {
 
   /** Reverse a whole opening batch as `reverseOpeningCreditBatch` does: every grant row, on whoever now holds it. */
   async function reverseBatch(batchId: string): Promise<void> {
-    const grants = await prisma.memberCredit.findMany({ where: { openingCreditBatchId: batchId, amountCents: { gt: 0 } }, select: { id: true, memberId: true, amountCents: true } });
+    // Largest first, so the reversal rows are not in the grants' own order and only a pairing by cents matches them.
+    const grants = await prisma.memberCredit.findMany({ where: { openingCreditBatchId: batchId, amountCents: { gt: 0 } }, orderBy: { amountCents: "desc" }, select: { id: true, memberId: true, amountCents: true } });
     await prisma.$transaction(async (tx) => {
       for (const memberId of [...new Set(grants.map((grant) => grant.memberId))].sort()) await credit.lockMemberCreditLedger(memberId, tx);
       await credit.reverseOpeningCreditRows(tx, { batchId, approvedById: OFFICER_ID, credits: grants, format: CLUB_FORMAT_TEST, journal });
