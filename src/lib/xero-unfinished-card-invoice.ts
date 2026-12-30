@@ -16,6 +16,11 @@
  */
 import type { XeroSyncOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { providerAmountToCents } from "@/lib/money-provider-amount";
+import { readXeroInvoice } from "@/lib/xero-invoice-balance";
+import { existingPrimaryInvoiceStripePayment, primaryInvoiceStripePaymentReference } from "@/lib/xero-primary-invoice-fee-gap";
+import { primaryInvoicePaymentLinks } from "@/lib/xero-primary-invoice-payment-link";
+import { recordedRepairPayment } from "@/lib/xero-partial-invoice-repair-amount";
 import { asRecord, readString } from "@/lib/xero-json";
 import { endedWithoutAnAnswer, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
@@ -40,6 +45,41 @@ export function cardPaymentAtLink(paymentError: unknown): PrimaryInvoiceFeeAtLin
 
 const cardPaymentEndedAtLink = (requestPayload: unknown, xeroInvoiceId: string) =>
   parsePrimaryInvoiceFeeAtLink(requestPayload, xeroInvoiceId)?.cardPaymentAtLink;
+
+export function cardPaymentMayBeInXero(operation: Pick<XeroSyncOperation, "lastErrorCode" | "requestPayload">, invoiceId: string) {
+  return endedWithoutAnAnswer(operation.lastErrorCode) || cardPaymentEndedAtLink(operation.requestPayload, invoiceId) === "unanswered";
+}
+
+export function repairFailureFields(error: unknown, unanswered = false) {
+  const failure = xeroSyncErrorFields(error);
+  if (!unanswered || wentUnanswered(error)) return failure;
+  const timeout = xeroSyncErrorFields(unansweredWrite());
+  return { ...timeout, lastErrorMessage: `${timeout.lastErrorMessage} The last Retry stopped here: ${failure.lastErrorMessage}` };
+}
+
+export async function findRepairPayment(
+  operation: Pick<XeroSyncOperation, "localModel" | "localId" | "requestPayload">,
+  repair: { invoiceId: string; linkRole: string; amountCents: number; reference: string },
+  unanswered: boolean,
+): Promise<{ paymentId: string; amountCents: number; extraLinks?: LinkedInvoice["extraLinks"] } | null> {
+  const { invoiceId, amountCents } = repair;
+  const localId = operation.localId!;
+  if (unanswered) {
+    const invoice = await readXeroInvoice(invoiceId);
+    if (invoice.invoiceID !== invoiceId) throw new Error("Xero returned a different invoice. Check the payment before retrying.");
+    const payment = await prisma.payment.findUniqueOrThrow({ where: { id: localId }, select: { stripePaymentIntentId: true } });
+    const found = existingPrimaryInvoiceStripePayment(invoice, primaryInvoiceStripePaymentReference(payment.stripePaymentIntentId))
+      ?? existingPrimaryInvoiceStripePayment(invoice, repair.reference);
+    if (!found) return null;
+    if (providerAmountToCents(found.amount) !== amountCents) throw new Error("The card payment in Xero does not match the amount sent. Check the invoice before retrying.");
+    return { paymentId: found.paymentID!, amountCents, extraLinks: primaryInvoicePaymentLinks({ id: localId, amountCents }, invoiceId, found) };
+  }
+  const links = await prisma.xeroObjectLink.findMany({
+    where: { localModel: operation.localModel!, localId, xeroObjectType: "PAYMENT", role: repair.linkRole, active: true, metadata: { path: ["invoiceId"], equals: invoiceId } },
+    select: { xeroObjectId: true, xeroObjectType: true, role: true, metadata: true },
+  });
+  return recordedRepairPayment(links, repair, operation.requestPayload);
+}
 
 /**
  * The payment's error as the claimed row's link records it, or null where the
@@ -95,9 +135,7 @@ export async function resumeUnfinishedCardInvoice(
   try {
     await resume(bookingId);
   } catch (error) {
-    const mayBeInXero =
-      endedWithoutAnAnswer(operation.lastErrorCode) ||
-      cardPaymentEndedAtLink(operation.requestPayload, xeroInvoiceId) === "unanswered";
+    const mayBeInXero = cardPaymentMayBeInXero(operation, xeroInvoiceId);
     const { xeroObjectType, xeroObjectId, xeroObjectNumber, xeroObjectUrl } = operation;
     await leaveCardPaymentForRepair(
       claim, bookingId, { xeroObjectType, xeroObjectId, xeroObjectNumber, xeroObjectUrl },
