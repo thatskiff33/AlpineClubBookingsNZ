@@ -82,6 +82,15 @@ describe("ALP-1294: the invoice Xero has just made", () => {
     expect(xeroSyncErrorFields(long).lastErrorMessage).toMatch(/^The invoice at http.*inv-1 is in Xero for this booking/);
   });
 
+  it("MUTATION: a finished row that already records this very invoice is no failure: another run of it got there", async () => {
+    m.operation.findUnique.mockResolvedValue({ status: "SUCCEEDED", xeroObjectId: "inv-1", requestPayload: REQUEST, updatedAt });
+    await nameMadeInvoiceOnRow("op_1", made);
+    expect(m.operation.updateMany).not.toHaveBeenCalled();
+    m.operation.findUnique.mockResolvedValue({ status: "SUCCEEDED", xeroObjectId: "inv-2", requestPayload: REQUEST, updatedAt });
+    m.operation.updateMany.mockResolvedValue({ count: 0 });
+    await expect(nameMadeInvoiceOnRow("op_1", made)).rejects.toThrow("the app could not record it");
+  });
+
   it("voided before it was linked is forgotten, and the message says the app made it", async () => {
     m.getInvoice.mockResolvedValue({ body: { invoices: [{ invoiceID: "inv-1", status: "VOIDED" }] } });
     m.operation.findUnique.mockResolvedValue({ requestPayload: requestPayloadNamingInvoice(REQUEST, "app") });
@@ -164,7 +173,7 @@ describe("the invoice an officer named for a booking", () => {
     const within = { tx, format: CLUB_FORMAT_TEST };
     const stillDueCents = vi.fn(async () => 0);
     /** A card booking's invoice as Xero has it, with `amountPaid` dollars on it. */
-    const onInvoice = (amountPaid: number, payments: CashOnLinkedInvoice["invoice"]["payments"] = []): CashOnLinkedInvoice => ({ invoice: { amountPaid, payments }, paidByCard: true, countedAsCardMoney: true, cardPaymentReference: "Stripe pi_1", stillDueCents });
+    const onInvoice = (amountPaid: number, payments: CashOnLinkedInvoice["invoice"]["payments"] = []): CashOnLinkedInvoice => ({ invoice: { amountPaid, payments }, paidByCard: true, countedAsCardMoney: true, cardPaymentReference: "Stripe pi_1", cardMoneyLeftOffCents: async () => 0, stillDueCents });
 
     it("raises the cancelled booking's task in the link's own transaction, and that task's failure is the link's", async () => {
       const saved = await savedWithInvoiceLink(NAMED, BOOKING, onInvoice(0), "officer");

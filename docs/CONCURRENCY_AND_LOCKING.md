@@ -12389,7 +12389,9 @@ commits first and the save records the booking as cancelled, which raises the
 treasurer's task, or it waits and clears the linked invoice. Registered site
 `savePrimaryInvoiceLink#1`. It costs an uncontended save about 0.3 ms (2.57 ms to
 2.86 ms at the median). A save that loses its wait has written nothing and is
-tried again, itself alone, up to three times. The invoice's id is written on its
+tried again, itself alone, up to three times. A paid booking's request can be
+waiting on that worker, for as long as the key's holder runs: a wait for the key
+ends when it is freed, not at the budget. The invoice's id is written on its
 operation before that wait, in one guarded update that takes no advisory key
 (`nameMadeInvoiceOnRow`), so a run whose tries are all lost fails with its
 invoice named, and its Retry links that one. Proven by

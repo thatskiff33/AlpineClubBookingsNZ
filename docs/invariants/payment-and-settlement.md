@@ -5721,11 +5721,11 @@ A booking cancelled before it had a Xero invoice (ALP-1294):
 - **Its missing notes are queued once it is linked**, and again by a Retry that
   finds it linked. One the enqueue refuses is the treasurer's task.
 - **A cancel during the create is seen at the link**: both take `lock(1)`. No
-  difference is billed. What is still due is the treasurer's task; where the
-  card payment and credit pay it all, there is none.
+  difference is billed. What is still due is the treasurer's task, and so is
+  card money the invoice was too small to hold.
 - **Limits:**
   - An invoice an officer named keeps the net card figure (ALP-1375).
-  - A card refunded in full before the cancel leaves its failed note to an
-    officer.
+  - A card refunded in full before the cancel gets no invoice, though the
+    cancel may keep applied credit; its failed note is an officer's.
 - Pinned by `cancelled-booking-invoice.realdb.test.ts` and
   `primary-invoice-edit-race.realdb.test.ts`.

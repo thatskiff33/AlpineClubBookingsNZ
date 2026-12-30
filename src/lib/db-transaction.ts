@@ -140,8 +140,12 @@ const CONTENTION_ATTEMPTS = 3;
 /**
  * Runs a transaction again where it lost its wait for a lock, which wrote
  * nothing (`isTransactionContention`). Only for one that is safe to run whole
- * again and that nobody is there to press a button for: a request answers its
- * caller "busy, try again" instead. `lost` is told of each lost try but the last.
+ * again and whose loss would strand work already done at a provider; where a
+ * person can simply ask again, answer "busy, try again" instead. PostgreSQL does
+ * not give up a wait for an advisory key when the budget ends, so a try is told
+ * it lost once the key is free, and the next then finds it free: what a caller
+ * waits is the holder's time, not the budgets added up. `lost` is told of each
+ * lost try but the last.
  */
 export async function retryOnContention<T>(run: () => Promise<T>, lost: (error: unknown, attempt: number) => void): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {

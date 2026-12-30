@@ -18,13 +18,14 @@
  * The invoice's notes waited for it, so they are queued once it is linked
  * ({@link queueNotesOfCancelledBooking}).
  */
-import { BookingStatus } from "@prisma/client";
+import { BookingStatus, type Prisma } from "@prisma/client";
 
 import { isCapturedPaymentStatus } from "@/lib/booking-payment-state";
 import { loadCancellationRefundDecisionEvidence } from "@/lib/cancellation-refund-decision-evidence";
 import { cancellationCreditsOf, getCancellationCreditCents, isCancellationRefundDecisionRecorded } from "@/lib/cancellation-settled-money";
 import logger from "@/lib/logger";
 import { queueMissingRefundNotes } from "@/lib/missing-refund-notes";
+import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 import { findLateCaptureIntentsOnPayment } from "@/lib/refund-note-eligible-cash";
 import { ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
@@ -139,6 +140,23 @@ export async function cardMoneyForCancelledBooking(
     return { ...capture, netCents: capture.netCents + carried, refundedCents: capture.refundedCents - carried };
   });
   return { netCapturedCents: Math.max(0, payment.amountCents - payment.refundedAmountCents - lateCents + carriedCents), capturesAtBuild };
+}
+
+/**
+ * The card money captured since the create read the booking, in the link's
+ * transaction: a change paid for while Xero made the invoice, on a booking then
+ * cancelled. The invoice does not hold it, and nothing raises a receipt for it
+ * on a cancelled booking. A late capture has its own.
+ */
+export async function cardMoneyCapturedSince(paymentId: string, atBuild: readonly CaptureAtBuild[], tx: Prisma.TransactionClient): Promise<number> {
+  const known = atBuild.map((capture) => capture.paymentIntentId);
+  const since = await tx.paymentTransaction.findMany({
+    where: { paymentId, source: "STRIPE", status: { in: [...CAPTURED_TRANSACTION_STATUS_LIST] }, stripePaymentIntentId: { not: null, notIn: known } },
+    select: { stripePaymentIntentId: true, amountCents: true },
+  });
+  if (since.length === 0) return 0;
+  const late = await findLateCaptureIntentsOnPayment(paymentId, since.flatMap((row) => row.stripePaymentIntentId ?? []), tx);
+  return since.reduce((sum, row) => sum + (late.has(row.stripePaymentIntentId!) ? 0 : row.amountCents), 0);
 }
 
 /**

@@ -18,6 +18,9 @@
  *  - REFUND_NOTE_REFUSED (ALP-1294): a cancelled booking's invoice was raised
  *    with the card money its refund gave back on it, and the app would not
  *    queue that refund's credit note, so a person raises it.
+ *  - CARD_MONEY_LEFT_OFF (ALP-1294): a cancelled booking's invoice was too small
+ *    to hold all its card money: part was refunded, or more was taken, by a
+ *    change the invoice does not show. A person puts Xero's bank right.
  *
  * THE TASK IS A `XeroSyncOperation` ROW, written FAILED and not replayable, so
  * it shows in the Xero Operations panel as an active failure with its message,
@@ -129,6 +132,9 @@ function gapSentence(input: PrimaryInvoiceReviewWording, format: ClubFormat): st
   }
   if (input.kind === "REFUND_NOTE_REFUSED") {
     return `The booking of ${reference} was cancelled, and its primary Xero invoice carries the whole card payment, ${amount} of which was refunded. The app did not queue that refund's credit note: a refund note on this payment was settled by hand, and the app cannot tell what it covers. Check in Xero whether a credit note for the ${amount} is there. If not, raise it against the invoice and record its refund from the Stripe account. Then choose Resolve (fixed in Xero).`;
+  }
+  if (input.kind === "CARD_MONEY_LEFT_OFF") {
+    return `The booking of ${reference} was cancelled, and its primary Xero invoice was too small to hold all of its card money: ${amount} is not on it. Either that much was refunded for a change made before the invoice, and then a refund credit note in Xero may take it out although it never went in, or more was paid for a change made while the invoice was being raised. Compare the card payments and refunds in Stripe with the payments on this booking's invoice, receipts and credit notes in Xero, and put the ${amount} right there. Then choose Resolve (fixed in Xero).`;
   }
   if (input.cancelledWhileRaised) {
     const cancelled = `The booking of ${reference} was cancelled while its primary Xero invoice was being raised, so the cancellation found no invoice to clear. The invoice is now in Xero with ${amount} still due, and nothing more is owed on the booking.`;

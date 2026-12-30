@@ -68,6 +68,7 @@ export async function queueMissingRefundNotes(
     ? await enqueueXeroRefundCreditNoteOperation(paymentId, cardNoteRaisableCents, { createdByMemberId: options.createdByMemberId })
     : await enqueueXeroRefundCreditNoteOperation(paymentId, cardNoteRaisableCents);
   if (note.queueOperationId) result.queued += 1;
-  else result.refusedCents = cardNoteRaisableCents;
+  // Another run's note may have been recorded since the gap was read: then nothing was refused.
+  else result.refusedCents = (await readRefundCreditNoteGap({ id: paymentId, bookingId, refundedAmountCents })).cardNoteRaisableCents;
   return result;
 }

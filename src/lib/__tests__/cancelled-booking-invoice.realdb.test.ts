@@ -95,6 +95,27 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
   const firstOnly = (hook: () => Promise<unknown>) => async (nth: number) => (nth === 1 ? hook() : undefined);
   const xeroRefusesTheFirst = () => aroundInvoiceCreate("before", firstOnly(async () => { throw Object.assign(new Error("Xero refused: 400 account code"), { response: { statusCode: 400 } }); }));
 
+  /** Runs `hook` as the member's contact is made in Xero, after the create has read the booking and before its invoice is sent. */
+  async function beforeContactIsMade(hook: () => Promise<unknown>) {
+    const { setXeroClientForTests } = await import("@/lib/xero-test-client-override");
+    const { xero, tenantId } = h.xero.session;
+    let asked = false;
+    const accountingApi = new Proxy(xero.accountingApi, {
+      get(api, name, receiver) {
+        const method: unknown = Reflect.get(api, name, receiver);
+        if (name !== "createContacts" || typeof method !== "function") return method;
+        return async (...args: unknown[]) => {
+          if (!asked) {
+            asked = true;
+            await hook();
+          }
+          return Reflect.apply(method, api, args) as unknown;
+        };
+      },
+    });
+    setXeroClientForTests({ xero: new Proxy(xero, { get: (client, name, receiver) => (name === "accountingApi" ? accountingApi : Reflect.get(client, name, receiver)) }), tenantId });
+  }
+
   const queueInvoice = () => h.outbox.enqueueXeroBookingInvoiceOperation(h.BOOKING, { invoiceEmailDelivery: null });
   async function cancel(refundMethod: "card" | "credit" = "card") {
     const { cancelBooking } = await import("@/lib/booking-cancel");
@@ -193,26 +214,30 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
 
     it("MUTATION: cancelled while the invoice is being prepared, after the create has read the booking: none is sent", async () => {
       await h.internetBankingBooking(20_000);
-      // The contact is made in Xero before the invoice is sent: the cancel commits there.
-      const { setXeroClientForTests } = await import("@/lib/xero-test-client-override");
-      const { xero, tenantId } = h.xero.session;
       let cancelled = false;
-      const accountingApi = new Proxy(xero.accountingApi, {
-        get(api, name, receiver) {
-          const method: unknown = Reflect.get(api, name, receiver);
-          if (name !== "createContacts" || typeof method !== "function") return method;
-          return async (...args: unknown[]) => {
-            if (!cancelled) { cancelled = true; await cancel(); }
-            return Reflect.apply(method, api, args) as unknown;
-          };
-        },
+      await beforeContactIsMade(async () => {
+        await cancel();
+        cancelled = true;
       });
-      setXeroClientForTests({ xero: new Proxy(xero, { get: (client, name, receiver) => (name === "accountingApi" ? accountingApi : Reflect.get(client, name, receiver)) }), tenantId });
       await queueInvoice();
       await h.runWorkers();
       expect(cancelled).toBe(true);
       expect(invoices()).toEqual([]);
       expect(await invoiceRow()).toMatchObject({ status: "CANCELLED" });
+    });
+
+    it("MUTATION: another run links the invoice while this one, whose row was reset, is still preparing: no second is sent", async () => {
+      await h.internetBankingBooking(20_000);
+      let made = "";
+      await beforeContactIsMade(async () => {
+        made = h.fake.createInvoice("another-run", h.fake.createContact("another-run-contact", "Una Swered").contactID, 20_000).invoiceID;
+        await h.prisma.payment.update({ where: { id: h.PAYMENT }, data: { xeroInvoiceId: made, xeroInvoiceNumber: "INV-0001" } });
+      });
+      await queueInvoice();
+      await h.runWorkers();
+      expect(h.invoiceCents()).toEqual([20_000]);
+      expect(await linkedInvoice()).toBe(made);
+      expect(await invoiceRow()).toMatchObject({ status: "SUCCEEDED", xeroObjectId: made });
     });
 
     it("MUTATION: cancelled while Xero is making the invoice: it is not emailed, and all of it is one task for the treasurer", async () => {
@@ -371,6 +396,43 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect(h.invoiceCents()).toEqual([20_000]);
       expect(mail.asked).toEqual([]);
       expect(await h.prisma.emailLog.count({ where: { to: { startsWith: "race-1294" } } })).toBe(0);
+    });
+
+    it("MUTATION: 50 dollars were refunded for a price cut before the invoice existed: the invoice cannot hold all the card money, and the treasurer is told of the 50", async () => {
+      await paidByCard(50);
+      await xeroRefusesTheFirst();
+      await queueInvoice();
+      await h.runWorkers();
+      // The price is cut to 150 and 50 goes back to the card; the invoice will bill the 150.
+      await h.reprice(15_000);
+      const [capture] = await h.prisma.paymentTransaction.findMany({ where: { paymentId: h.PAYMENT } });
+      await h.prisma.paymentRefund.create({ data: { paymentId: h.PAYMENT, paymentTransactionId: capture!.id, stripeRefundId: "re_race1294_cut", stripePaymentIntentId: INTENT, amountCents: 5_000, currency: "nzd", status: "succeeded" } });
+      await h.prisma.paymentTransaction.update({ where: { id: capture!.id }, data: { refundedAmountCents: 5_000, status: "PARTIALLY_REFUNDED" } });
+      await h.prisma.payment.update({ where: { id: h.PAYMENT }, data: { refundedAmountCents: 5_000, status: "PARTIALLY_REFUNDED" } });
+      await cancel();
+      await cancelWorkEnded();
+      await h.runWorkers();
+      await retryInvoice();
+      expect(invoices()).toEqual([{ totalCents: 15_000, amountDueCents: 0, status: "PAID" }]);
+      expect(await tasks()).toMatchObject([{ lastErrorCode: "PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF", lastErrorMessage: expect.stringContaining("$50.00 is not on it"), requestPayload: expect.objectContaining({ cardMoneyLeftOffCents: 5_000 }) }]);
+      await queueInvoice();
+      await h.runWorkers();
+      expect(await tasks()).toHaveLength(1);
+    });
+
+    it("MUTATION: a change was paid for by card after the invoice was built, then the booking was cancelled: the treasurer is told of that money", async () => {
+      await paidByCard(0);
+      await aroundInvoiceCreate("before", firstOnly(async () => {
+        const change = await h.prisma.bookingModification.create({ data: { bookingId: h.BOOKING, memberId: h.MEMBER, modificationType: "BATCH_MODIFY", previousData: {}, newData: { primaryInvoiceSettlement: { settledAgainstPrimaryInvoice: true } }, priceDiffCents: 5_000 } });
+        await h.reprice(25_000);
+        await h.prisma.paymentTransaction.create({ data: { paymentId: h.PAYMENT, kind: "ADDITIONAL", source: "STRIPE", amountCents: 5_000, status: "SUCCEEDED", stripePaymentIntentId: "pi_race1294_change", bookingModificationId: change.id } });
+        await h.prisma.payment.update({ where: { id: h.PAYMENT }, data: { amountCents: 25_000 } });
+        await cancel();
+      }));
+      await queueInvoice();
+      await h.runWorkers();
+      expect(h.invoiceCents()[0]).toBe(20_000);
+      expect(await tasks()).toMatchObject([{ lastErrorCode: "PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF", requestPayload: expect.objectContaining({ cardMoneyLeftOffCents: 5_000 }) }]);
     });
 
     it("MUTATION: a run that dies between the link and its notes: the Retry of the linked invoice queues them", async () => {

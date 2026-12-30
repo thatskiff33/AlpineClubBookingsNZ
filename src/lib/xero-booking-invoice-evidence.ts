@@ -9,9 +9,10 @@ import { prisma } from "@/lib/prisma";
  * The obvious answer is `XeroSyncOperation.xeroObjectId`, and it is wrong in the
  * one case that matters. **`failXeroSyncOperation` never writes that column** —
  * it writes the status, the error code, the redacted message, the response
- * payload and the completion time, and nothing else. Only
- * `completeXeroSyncOperation` writes the object id. So on a first-attempt
- * failure the id is null BY CONSTRUCTION, and reading "did the invoice reach
+ * payload and the completion time, and nothing else. Until ALP-1294 only
+ * `completeXeroSyncOperation` wrote the object id; the create now writes it as
+ * soon as Xero answers, but an older row, and one whose write failed, still has
+ * none. So a null id on a failed row proves nothing, and reading "did the invoice reach
  * Xero?" off it answers *no* for every failure — including the failures where
  * the answer is yes.
  *

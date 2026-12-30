@@ -73,8 +73,9 @@ export async function nameMadeInvoiceOnRow(operationId: string, invoice: Pick<In
   let cause: unknown;
   for (let attempt = 1; attempt <= NAME_INVOICE_ATTEMPTS; attempt += 1) {
     try {
-      const row = await prisma.xeroSyncOperation.findUnique({ where: { id: operationId }, select: { requestPayload: true, updatedAt: true } });
+      const row = await prisma.xeroSyncOperation.findUnique({ where: { id: operationId }, select: { status: true, xeroObjectId: true, requestPayload: true, updatedAt: true } });
       if (!row) break;
+      if (row.status === "SUCCEEDED" && row.xeroObjectId === made.invoiceId) return; // Another run of this row has recorded this very invoice.
       const named = await prisma.xeroSyncOperation.updateMany({
         where: { id: operationId, updatedAt: row.updatedAt, status: { notIn: ["SUCCEEDED", "CANCELLED"] }, manuallyResolvedAt: null, OR: [{ xeroObjectId: null }, { xeroObjectId: made.invoiceId }] },
         data: rowNamingInvoice(row.requestPayload, made, "app"),

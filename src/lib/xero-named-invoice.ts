@@ -143,6 +143,8 @@ export interface SavedWithInvoiceLink {
 
 /** The invoice as Xero has it, and what the app does with a booking's card payment on it. */
 export interface CashOnLinkedInvoice {
+  /** Card money the club holds, or its refund notes will take back out, that this invoice was too small to hold. */
+  cardMoneyLeftOffCents(tx: Prisma.TransactionClient): Promise<number>;
   /** What is left due once this run's card payment and the credit it applies are on it. Asked in the link's transaction, after any cancel gave credit back. */
   stillDueCents(tx: Prisma.TransactionClient): Promise<number>;
   invoice: Pick<Invoice, "amountPaid" | "payments">;
@@ -179,6 +181,13 @@ export async function savedWithInvoiceLink(
     foundCancelled: false,
     async raiseTasks(tx, atLink) {
       saved.foundCancelled = atLink ? atLink.bookingCancelledAtLink === true : await foundAfterCancel(invoice, booking, tx);
+      const leftOffCents = saved.foundCancelled && invoice.namedBy !== "officer" ? await cash.cardMoneyLeftOffCents(tx) : 0;
+      if (leftOffCents > 0) {
+        await raisePrimaryInvoiceReviewTask({
+          kind: "CARD_MONEY_LEFT_OFF", bookingId: booking.id, xeroInvoiceId: invoice.invoiceId, gapCents: leftOffCents,
+          figures: { invoiceOperationId: invoice.operationId, cardMoneyLeftOffCents: leftOffCents, bookingCancelled: true }, createdByMemberId,
+        }, { tx, format });
+      }
       if (saved.foundCancelled) await raiseAfterCancelTask(invoice, await cash.stillDueCents(tx), booking.id, createdByMemberId, { tx, format }, cash.cardPaymentWrite);
       const unmatchedCents = stored.unmatchedCashOnNamedInvoiceCents;
       if (unmatchedCents) {

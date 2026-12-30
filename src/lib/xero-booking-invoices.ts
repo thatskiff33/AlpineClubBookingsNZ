@@ -75,7 +75,7 @@ import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoic
 import { finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines, savedWithInvoiceLink } from "@/lib/xero-named-invoice";
 import { closeInvoiceNotOwed } from "@/lib/xero-booking-invoice-fences";
 import { nameMadeInvoiceOnRow } from "@/lib/xero-booking-invoice-mark";
-import { cancelledBookingOwesNoInvoice, cardMoneyForCancelledBooking, closeInvoiceOfCancelledBooking, queueNotesOfCancelledBooking } from "@/lib/xero-cancelled-booking-invoice";
+import { cancelledBookingOwesNoInvoice, cardMoneyCapturedSince, cardMoneyForCancelledBooking, closeInvoiceOfCancelledBooking, queueNotesOfCancelledBooking } from "@/lib/xero-cancelled-booking-invoice";
 import { storedXeroInvoiceSendOutcome, type XeroInvoiceEmailFailureCause } from "@/lib/xero-booking-invoice-outcome";
 import {
   bookingMoneyBuildUpFromProjection,
@@ -549,7 +549,7 @@ export async function createXeroInvoiceForBooking(
   // invoice, no email, ids at warn, operation closed CANCELLED with the reason.
   const freshProvenance = await prisma.payment.findUnique({
     where: { id: booking.payment.id },
-    select: { manuallyMarkedPaidAt: true, status: true, booking: { select: { id: true, status: true, organiserSettled: true } } },
+    select: { manuallyMarkedPaidAt: true, status: true, xeroInvoiceId: true, booking: { select: { id: true, status: true, organiserSettled: true } } },
   });
   if (freshProvenance?.manuallyMarkedPaidAt) {
     const lateSkipReason =
@@ -569,7 +569,9 @@ export async function createXeroInvoiceForBooking(
     });
     return null;
   }
-  // ALP-1294: and a cancel can have committed in those seconds too. One that commits after this is caught at the link.
+  // ALP-1294: another run can have linked the invoice since, where this one's row was reset as stale: its exit for a linked one finishes.
+  if (freshProvenance?.xeroInvoiceId) return createXeroInvoiceForBooking(bookingId, { ...options, syncOperation: operationClaim ?? undefined });
+  // And a cancel can have committed in those seconds too. One that commits after this is caught at the link.
   if (freshProvenance?.booking && !named && (await cancelledBookingOwesNoInvoice({ ...freshProvenance.booking, payment: freshProvenance }))) {
     await closeInvoiceOfCancelledBooking(bookingId, operationClaim);
     return null;
@@ -1014,6 +1016,7 @@ export async function createXeroInvoiceForBooking(
     const savedWithLink = await savedWithInvoiceLink(named ?? { invoiceId: createdInvoice.invoiceID, operationId: operationId!, askedCents: builtFrom.lineTotalCents, namedBy: null }, booking, {
       invoice: createdInvoice, paidByCard: paymentSource === PaymentSource.STRIPE, countedAsCardMoney: stripeCashToRecord, cardPaymentReference: stripePaymentReference,
       cardPaymentWrite: paymentWriteError ? "failed" : shouldRecordStripeInvoicePayment || existingStripePayment ? "recorded" : undefined,
+      cardMoneyLeftOffCents: async (tx) => (unrecordedPrimaryInvoiceCash({ netCapturedCents, primaryInvoiceCashCents, gapInvoiceCashCents: 0 })?.unrecordedCashCents ?? 0) + (await cardMoneyCapturedSince(bookingPayment.id, capturesAtBuild, tx)),
       // A failed card payment is still this invoice's: its Retry records it.
       stillDueCents: async (tx) => Math.max(0, (providerAmountToCents(createdInvoice.amountDue) ?? builtFrom.lineTotalCents) - (shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0) - (await cardSettleAppliedCreditCents(bookingId, bookingPayment, tx))),
     }, options?.createdByMemberId);

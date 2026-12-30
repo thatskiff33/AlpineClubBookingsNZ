@@ -5191,10 +5191,11 @@ recorded fee), not its fee alone:
   officer named (ALP-1198, `INV-INT-058`): one found after its booking was
   cancelled, and money already on it that the card payment's reference does not
   match (`PRIMARY_INVOICE_UNMATCHED_CASH`). Both commit with the link. It
-  carries two more about a cancelled booking's invoice (ALP-1294,
+  carries three more about a cancelled booking's invoice (ALP-1294,
   `INV-PAY-191`): what is still due on one the cancel overtook, committed with
-  the link, and a refund whose credit note was refused
-  (`PRIMARY_INVOICE_REFUND_NOTE_REFUSED`). The booking-vs-Xero repair pass expects no invoice or
+  the link, a refund whose credit note was refused
+  (`PRIMARY_INVOICE_REFUND_NOTE_REFUSED`) and card money the invoice was too
+  small to hold (`PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF`). The booking-vs-Xero repair pass expects no invoice or
   note of a marked edit's own (`xero-booking-repair-classify.ts`), so it never
   raises one beside the task, nor says the invoice "already bills" an edit that
   landed mid-create.
