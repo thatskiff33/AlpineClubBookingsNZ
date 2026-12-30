@@ -82,7 +82,7 @@ export type ScaledRedemption = {
  * scale would delete an allocation row (see the module comment); or one code
  * or member was raised beside one that was cut and the cap is not a share of the
  * stored figure (a waitlist approval's floor or ceiling, `INV-CAP-044`), where
- * a proportion would record what neither code did.
+ * a proportion would record what no code did.
  */
 export function scaleCarriedRedemptions(
   redemptions: readonly CarriedRedemption[],
