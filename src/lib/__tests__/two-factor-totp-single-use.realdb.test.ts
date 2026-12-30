@@ -7,7 +7,7 @@
  * step, then claims the step with one guarded `updateMany` (stored step null or
  * lower, secret unchanged). No advisory lock and no transaction. So:
  *
- * - two claims of one code race: a session of the case holds the member row,
+ * - two claims of one code race, each with its try already counted: a session of the case holds the member row,
  *   both claims read, match and queue on the row behind it (each wait matched to
  *   the backend it waits on), then the hold ends. PostgreSQL lets one update
  *   the row; the other re-checks the guard against the committed step, matches
@@ -19,17 +19,16 @@
  *   row the same way, one short of the ceiling they all count and nothing is
  *   locked, and at the ceiling exactly one reports the lock, which is stored
  *   with the counter back at 0. A read-then-write count would lose some;
- * - a correct code queued on the row while another request writes the lock is
- *   refused, and the lock stays: the claim requires no lock in force.
- * - a correct recovery code is refused while a lock is stored, and accepted once
- *   it ends: its claim reads the lock through a relation filter on the member.
+ * - a try queued on the row while another request writes the lock is refused
+ *   without checking its code, and the lock stays (INV-AUTH-018).
+ * - the counting itself, at every door that takes a code, is proved in
+ *   `two-factor-counted-try.realdb.test.ts`.
  *
  * Codes are generated for the frozen clock's step. Ordinary Vitest runs skip
  * the file; CI's `realdb-all` job runs it against the guarded loopback race
  * database.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { NextRequest } from "next/server";
 import * as OTPAuth from "otpauth";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -52,11 +51,6 @@ const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const PREFIX = "race-5610-totp-";
 const MEMBER = `${PREFIX}member`;
 const ADMIN = `${PREFIX}admin`;
-vi.mock("@/lib/auth", () => ({
-  auth: async () => ({ user: { id: MEMBER, twoFactorRequired: true } }),
-  updateSession: vi.fn(),
-}));
-vi.mock("@/lib/rate-limit", () => ({ rateLimiters: { twoFactorVerify: {} }, applyRateLimit: async () => null }));
 const STEP_MS = 30_000;
 /** Fixed, so the codes are the same on every run of the frozen clock. */
 const SECRET = OTPAuth.Secret.fromUTF8("single-use-authenticator-race-5610").base32;
@@ -142,7 +136,6 @@ async function storedStep(): Promise<number | null> {
     await prisma.auditLog
       .deleteMany({ where: { OR: [{ subjectMemberId: members }, { memberId: members }] } })
       .catch(() => undefined);
-    await prisma.twoFactorRecoveryCode.deleteMany({ where: { memberId: members } }).catch(() => undefined);
     await prisma.member.deleteMany({ where: { id: members } }).catch(() => undefined);
   }
 
@@ -183,13 +176,24 @@ async function storedStep(): Promise<number | null> {
     return Promise.all(started);
   }
 
+  /** One counted try, taken now, for a claim that runs later. */
+  async function takeTry() {
+    const taken = await twoFactor.checkCodeAsCountedTry(MEMBER, (counted) => counted);
+    if (!taken.ok) throw new Error("Expected room for a try");
+    return taken.value;
+  }
+  /** One try and its claim, as a caller makes them. */
+  const claimOnce = async (code: string) =>
+    (await twoFactor.checkCodeAsCountedTry(MEMBER, (counted) => twoFactor.claimStoredTotpCode(counted, code))).ok;
+
   it("accepts exactly one of two claims presenting one code at the same moment, and sets the step once", async () => {
     const code = codeAt();
+    // Taken before the row is held, so the two claims meet at the step update.
+    const tries = [await takeTry(), await takeTry()];
 
-    const accepted = await queuedOnMemberRow([
-      () => twoFactor.claimStoredTotpCode(MEMBER, code),
-      () => twoFactor.claimStoredTotpCode(MEMBER, code),
-    ]);
+    const accepted = await queuedOnMemberRow(
+      tries.map((counted) => () => twoFactor.claimStoredTotpCode(counted, code)),
+    );
 
     expect(accepted.filter(Boolean)).toHaveLength(1);
     expect(await storedStep()).toBe(nowStep());
@@ -228,11 +232,11 @@ async function storedStep(): Promise<number | null> {
     expect(row.twoFactorLockedUntil!.getTime()).toBeGreaterThan(Date.now());
   });
 
-  it("refuses a correct code queued on the row while another request writes the lock, and the lock stays", async () => {
+  it("refuses a try with a correct code queued on the row while another request writes the lock, and the lock stays", async () => {
     const lockedUntil = new Date(Date.now() + 15 * 60 * 1000);
 
     const [accepted] = await queuedOnMemberRow(
-      [() => twoFactor.claimStoredTotpCode(MEMBER, codeAt())],
+      [() => claimOnce(codeAt())],
       (tx) => tx.member.update({ where: { id: MEMBER }, data: { twoFactorLockedUntil: lockedUntil } }),
     );
 
@@ -243,90 +247,20 @@ async function storedStep(): Promise<number | null> {
     })).toEqual({ twoFactorLockedUntil: lockedUntil, totpLastAcceptedStep: null });
   });
 
-  describe("once five failed tries are counted, a code is refused even before the lock is saved", () => {
-    beforeEach(async () => {
-      await prisma.member.update({
-        where: { id: MEMBER },
-        data: { twoFactorFailedAttempts: twoFactor.TWO_FACTOR_MAX_FAILED_ATTEMPTS },
-      });
-    });
-
-    it("counts the refusal and lets the member sign in when the lock ends", async () => {
-      const { POST } = await import("@/app/api/auth/2fa/verify/route");
-      const { updateSession } = await import("@/lib/auth");
-      const verify = () => POST(new NextRequest("http://localhost/api/auth/2fa/verify", {
-        method: "POST",
-        body: JSON.stringify({ method: "TOTP", code: codeAt() }),
-      }));
-      expect((await verify()).status).toBe(429);
-      expect(updateSession).not.toHaveBeenCalled();
-      expect(await storedStep()).toBeNull();
-      const member = await prisma.member.findUniqueOrThrow({ where: { id: MEMBER } });
-      expect(member.twoFactorFailedAttempts).toBe(0);
-      const until = member.twoFactorLockedUntil;
-      if (!until || until.getTime() <= Date.now()) throw new Error("Expected an active lock");
-
-      const now = new Date();
-      try {
-        vi.setSystemTime(until);
-        expect((await verify()).status).toBe(200);
-        expect(updateSession).toHaveBeenCalledOnce();
-        expect(await storedStep()).toBe(nowStep());
-      } finally {
-        vi.setSystemTime(now);
-      }
-    });
-
-    it("leaves the emailed code unused", async () => {
-      const { code } = await twoFactor.createTwoFactorEmailCode(MEMBER);
-      await expect(twoFactor.verifyTwoFactorEmailCode(MEMBER, code)).resolves.toBe(false);
-      expect(await prisma.twoFactorEmailCode.count({ where: { memberId: MEMBER, used: false } })).toBe(1);
-    });
-
-    it("leaves the recovery code unused", async () => {
-      const code = "ABCD-EFGH-LOCK";
-      const { id } = await prisma.twoFactorRecoveryCode.create({
-        data: { memberId: MEMBER, codeHash: twoFactor.hashRecoveryCode(code) },
-      });
-      await expect(twoFactor.consumeRecoveryCode(MEMBER, code)).resolves.toBe(false);
-      expect(await prisma.twoFactorRecoveryCode.findUniqueOrThrow({ where: { id } })).toMatchObject({ usedAt: null });
-    });
-  });
-
-  it("refuses a correct recovery code while the member is locked out, and accepts it once the lock ends", async () => {
-    // The recovery claim reads the member's lock through a relation filter in
-    // its own update: this proves Prisma sends it and PostgreSQL applies it.
-    const code = "ABCD-EFGH-5610";
-    await prisma.twoFactorRecoveryCode.deleteMany({ where: { memberId: MEMBER } });
-    await prisma.twoFactorRecoveryCode.create({
-      data: { memberId: MEMBER, codeHash: twoFactor.hashRecoveryCode(code) },
-    });
-    await prisma.member.update({
-      where: { id: MEMBER },
-      data: { twoFactorLockedUntil: new Date(Date.now() + 15 * 60 * 1000) },
-    });
-
-    await expect(twoFactor.consumeRecoveryCode(MEMBER, code)).resolves.toBe(false);
-    expect(await prisma.twoFactorRecoveryCode.count({ where: { memberId: MEMBER, usedAt: { not: null } } })).toBe(0);
-
-    await prisma.member.update({ where: { id: MEMBER }, data: { twoFactorLockedUntil: null } });
-    await expect(twoFactor.consumeRecoveryCode(MEMBER, code)).resolves.toBe(true);
-  });
-
   it("refuses a code accepted once, then accepts the next step's code", async () => {
     const code = codeAt();
-    await expect(twoFactor.claimStoredTotpCode(MEMBER, code)).resolves.toBe(true);
-    await expect(twoFactor.claimStoredTotpCode(MEMBER, code)).resolves.toBe(false);
+    await expect(claimOnce(code)).resolves.toBe(true);
+    await expect(claimOnce(code)).resolves.toBe(false);
     expect(await storedStep()).toBe(nowStep());
 
-    await expect(twoFactor.claimStoredTotpCode(MEMBER, codeAt(1))).resolves.toBe(true);
+    await expect(claimOnce(codeAt(1))).resolves.toBe(true);
     expect(await storedStep()).toBe(nowStep() + 1);
     // The current step is now behind the recorded one.
-    await expect(twoFactor.claimStoredTotpCode(MEMBER, codeAt())).resolves.toBe(false);
+    await expect(claimOnce(codeAt())).resolves.toBe(false);
   });
 
   it("clears the step with the secret at an officer factor reset", async () => {
-    await expect(twoFactor.claimStoredTotpCode(MEMBER, codeAt())).resolves.toBe(true);
+    await expect(claimOnce(codeAt())).resolves.toBe(true);
     expect(await storedStep()).toBe(nowStep());
 
     const cleared = await reset.clearMemberSecondFactors({
