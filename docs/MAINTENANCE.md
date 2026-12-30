@@ -2499,7 +2499,22 @@ The default and `--dry-run` perform read-only checks. JSON findings distinguish
 `COLLECTION_ON_REVERSED_RECEIPT` (a reversed receipt whose collection still applies cash).
 Missing M4b receipts give exit status 2 and hold M4c's deployment. If no M4b receipt is missing,
 group census findings give exit status 3. Inspect `groupFindings` in either case; historical group
-receipts are reported, never posted by this command. Unapplied cash is
+receipts are reported, never posted by this command. Five group classes are about
+money that went back out of a group's one payment (Ledger M6b, #4518):
+
+- `GROUP_CHILD_COUNTED_TWICE`: the receipt credits one joiner more than once.
+- `GROUP_REFUND_EXCEEDS_RECEIPT`: the group's refunds come to more than its payment.
+  Check Stripe first: the organiser may have been overpaid.
+- `GROUP_REFUND_WITHOUT_OBLIGATION`: a joiner's card refund is owed or was made with
+  no debt in the journal. Expected for a refund owed between M6a's deploy and M6b's,
+  and for one the old version raised during M6b's switch; report any other.
+- `GROUP_REFUND_BEFORE_RECEIPT`: refunds of a group settled before M6a, whose
+  payment is not in the journal. Expected: M9 (#4521) rebuilds that history.
+- `GROUP_CAPTURE_SETTLED_AND_REFUNDED`: one card payment settled its group and was
+  also refunded in full as settling nothing. The group is marked paid with money the
+  club no longer holds, so collect it again or correct the group by hand.
+
+Unapplied cash is
 expected after catch-up; it remains available without inferring collection, and
 no later receipt hook collects a receipt the catch-up posted.
 `OVER_COLLECTED` is also expected until M4c records refunds. A booking whose
@@ -2594,7 +2609,12 @@ that paid no debt although the task's debt is the journal's;
 `HAND_BACK_OBLIGATION_DRIFT`, a debt whose open cents differ from what its task
 still owes (open while the task is closed, closed while it is open, or open
 with no task row behind it); and `KEEP_WITHOUT_EVENT`, a late capture the
-treasurer kept with no keep in the journal. Each is a journal that no longer
+treasurer kept with no keep in the journal. Since Ledger M6b (#4518) a group
+organiser's hand-back is read as one hand-back per joiner, on the joiner's booking,
+and `GROUP_HAND_BACK_SHARES_DRIFT` names one whose joiners' shares do not add up to
+its amount: paying it is recorded as before, but the journal cannot say whose money
+went back. Dismissed cash that raced a later invoice's cancellation stays listed as
+`HAND_BACK_OBLIGATION_DRIFT`, because the club still owes it. Each is a journal that no longer
 says what the task says: a door that skipped the journal, a row changed outside
 one, or a door that does not yet post its step. Report each as a defect;
 nothing here repairs it. A hand-back paid onto a group organiser's settlement

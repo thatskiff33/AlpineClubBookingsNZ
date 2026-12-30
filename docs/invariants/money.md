@@ -1171,8 +1171,8 @@ catches up the payment's other receipts unapplied. A ZERO R01 opens its CHARGE
 obligation lazily, with no second charge. An officer reversal first reverses
 the collection exactly, through whichever credit applied it, then the receipt.
 A merged member's survivor gets CHARGE successors from the chain's one live tip,
-lazily under the Payment row, never inside merge (D4). Organiser shares stay
-M6's; no legacy decision reader changes. `pnpm run
+lazily under the Payment row, never inside merge (D4). Organiser shares are
+`INV-MONEY-057`'s; no legacy decision reader changes. `pnpm run
 member-money:receipt-catch-up` is a read-only census unless `--execute`. Pins:
 `member-money-capture-writer-census.test.ts` (every transaction mutation
 classified; a receipt hook at each capturing chokepoint),
@@ -1213,8 +1213,8 @@ From Ledger M4d (#4516), a hand-back the club pays by bank or in cash
 (`isJournalHandBackTask`) posts its refund debt (R05, scope `hand-back`) with
 its task, in the raise's transaction; marking it paid posts R14
 (`hand-back-paid:<task>`), funded only from the receipts that completion
-allocated (on a group child's mirror, an edit review's too: by bank, unfunded,
-#5480). Cash is never refused for a cap: the applied part trims to what is open
+allocated (on a group child's mirror, an edit review's too: by bank, from its
+group share, `INV-MONEY-058`). Cash is never refused for a cap: the applied part trims to what is open
 and the rest debits the owner's receivable. A task raised before M4d has no
 debt, so its payment posts unapplied. Dismissing a real bank or cash
 hand-back asks why (`INV-PAY-175`); a card shortfall's
@@ -1228,7 +1228,8 @@ in production code is classified as posting R05 (its own function calls
 `postHandBackObligation`), recorded by another step, or not a debt
 (`manual-refund-task-creation-census.test.ts`). `booking-ledger:census`
 reports `HAND_BACK_WITHOUT_EVENT`, `HAND_BACK_PAID_WITHOUT_EVENT`,
-`UNAPPLIED_HAND_BACK`, `HAND_BACK_OBLIGATION_DRIFT` and `KEEP_WITHOUT_EVENT` as
+`UNAPPLIED_HAND_BACK`, `HAND_BACK_OBLIGATION_DRIFT`, `KEEP_WITHOUT_EVENT` and
+`GROUP_HAND_BACK_SHARES_DRIFT` as
 integrity findings, excluding history before the journal's first M4d event, and
 `REFUND_PAYABLE_UNBALANCED` (`INV-PAY-166`) at any age.
 Its report v3 (`JOURNAL_REFUND_PAYABLE`) holds each R01 booking's open refund
@@ -1419,3 +1420,37 @@ decision, 18 Dec 2026, #4518). Rows withheld for good fall under the second.
 
 Pins: `booking-ledger-group-settlement.realdb.test.ts`, `organiser-extra-doors.realdb.test.ts`,
 `member-money-group-receipts.test.ts`.
+
+## INV-MONEY-058
+
+**Related: `INV-MONEY-048`, `INV-MONEY-049`, `INV-MONEY-057`, `INV-PAY-114`.**
+
+What goes back out of a group organiser's one payment is owed on the JOINER's
+booking, by the joiner's owner, and funded only from that joiner's own credit on
+the group's receipt (#4518). Each card refund a joiner's edit, cancellation or
+approved appeal owes posts its R05 with its recovery row. Each sender then
+reserves it, under the key it is about to send, before Stripe is asked: a broken
+cap sends nothing, and the edit or cancellation stands. R12 and R13 follow
+Stripe's refund id. A combined refund frozen before #3653 posts nothing, and one
+with no receipt is sent and posts unapplied (M9, #4521).
+
+A group organiser's hand-back is one task and one debt per joiner, named
+`<task>:<booking>`; completing it posts one R14 per joiner. Shares that do not
+add up to the task post none, and the census lists them. Raced cash on a later
+invoice posts its R05 with its task; dismissing it leaves the debt open.
+
+A group card payment that settled nothing is held on the ORGANISER's booking
+(R06, R05 `capture-return`, a reservation), written under `lock(1)` before Stripe
+is asked. If it settles its group after all, those come off before the group's
+receipt posts, so its cash is counted once. If a refund already answered them,
+both stand and the census names the payment.
+
+The refunds of one group payment never exceed it, and no joiner is counted
+twice; the group and hand-back censuses check both. Stripe requests, keys and
+metadata, Xero documents, shares and emails are unchanged.
+
+Pins: `member-money-group-refunds.realdb.test.ts`,
+`member-money-group-refunds.test.ts`, `member-money-group-hand-backs.test.ts`,
+`member-money-superseded-group-refund.test.ts`,
+`organiser-child-refund-obligation.test.ts`,
+`card-refund-obligation-census.test.ts`.
