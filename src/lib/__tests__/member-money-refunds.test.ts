@@ -29,7 +29,7 @@ import { isMemberMoneyCapProblem, MEMBER_MONEY_CAP_PROBLEMS } from "@/lib/member
 import { readBookingHandBackJournal } from "@/lib/member-money/internal/hand-back-census";
 import { closeWithdrawnRefundFamily, planRefundFamilyClose, refundFamilyTip, reservationGenerationKey, stripeKeyOfReservation } from "@/lib/member-money/internal/refund-family";
 import { reverseMemberMoneyJournal } from "@/lib/member-money/internal/post";
-import { buildLateCaptureRefundStripeKeyPrefix, isStripeKeyOfSenderPrefix, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
+import { buildLateCaptureRefundStripeKeyPrefix, buildOrganiserChildAppealRefundKey, buildOrganiserChildCancellationRefundKey, buildOrganiserChildModificationRefundKey, isStripeKeyOfSenderPrefix, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { refundDoorOfObligationKey } from "@/lib/member-money/internal/refund-obligation-map";
 import { MemberMoneyPlanError } from "@/lib/member-money/internal/plan";
 import { PartialRefundError } from "@/lib/payment-transactions";
@@ -963,7 +963,11 @@ describe("which debt a recovery row pays", () => {
     expect(cardRefundObligationOfRecoveryKey(row("payment_recovery_refund_tx_pi", "REFUND_SUPERSEDED_PAYMENT"))).toEqual({ kind: "door", ref: { scope: "capture-return", id: "pi", ensureFaceCents: 700 } });
     expect(cardRefundObligationOfRecoveryKey(row("card_refund_failed_later_re_1"))).toEqual({ kind: "failed-later", stripeRefundId: "re_1" });
     expect(cardRefundObligationOfRecoveryKey(row("card_refund_still_owed_record"))).toEqual({ kind: "still-owed", source: { kind: "part-close", recordId: "record" } });
-    for (const key of ["organiser_child_refund_mod_x", "group_settlement_refund_recovery_s", "payment_recovery_cancel_tx_pi", "something_else"]) {
+    // M6b (#4518): an organiser child's own debt, whose row's booking is the child; its edit, its cancellation or its appeal.
+    expect(cardRefundObligationOfRecoveryKey(row(buildOrganiserChildModificationRefundKey("mod")))).toEqual({ kind: "door", ref: { scope: "modification", id: "mod" } });
+    expect(cardRefundObligationOfRecoveryKey(row(buildOrganiserChildCancellationRefundKey("settlement", "b")))).toEqual({ kind: "door", ref: { scope: "cancellation", id: "b" } });
+    expect(cardRefundObligationOfRecoveryKey(row(buildOrganiserChildAppealRefundKey("req")))).toEqual({ kind: "door", ref: { scope: "refund-request", id: "req" } });
+    for (const key of ["organiser_child_refund_other_x", "group_settlement_refund_recovery_s", "payment_recovery_cancel_tx_pi", "something_else"]) {
       expect(cardRefundObligationOfRecoveryKey(row(key))).toBeNull();
     }
     expect(cardRefundObligationOfRecoveryKey(row("booking_cancel_refund_recovery_b", "CANCEL_PAYMENT_INTENT"))).toBeNull();

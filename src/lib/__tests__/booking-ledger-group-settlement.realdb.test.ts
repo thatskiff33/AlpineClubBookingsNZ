@@ -286,10 +286,11 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
     async function reserveReduction(g: typeof CARD, childId: string, modificationId: string, amountCents: number) {
       const row = await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { id: g.settlement } });
       const plan = { settlement: { id: row.id, stripePaymentIntentId: g.pi, amountCents: row.amountCents }, amountCents };
+      const journal = await (await import("@/lib/member-money/doors")).resolveBookingMoneyPostingContext();
       return prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
         const payment = await tx.payment.findUniqueOrThrow({ where: { bookingId: childId } });
-        return core.reserveOrganiserChildModificationRefund(tx, { plan, bookingId: childId, payment, bookingModificationId: modificationId });
+        return core.reserveOrganiserChildModificationRefund(tx, { plan, bookingId: childId, payment, bookingModificationId: modificationId, journal, actorMemberId: null });
       });
     }
 

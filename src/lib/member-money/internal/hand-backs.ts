@@ -1,6 +1,7 @@
 import type { MemberMoneyOrigin, Prisma } from "@prisma/client";
 import logger from "../../logger";
-import { ORGANISER_EXTRA_RECEIPT_REASON } from "../../organiser-extra-state";
+import { groupSettlementIdOfChild } from "../../group-organiser-paid";
+import { ORGANISER_EXTRA_RECEIPT_REASON, ORGANISER_SHARE_RECEIPT_REASON } from "../../organiser-extra-state";
 import { extraReceiptEvents } from "./extra-receipt-identity";
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyApplicationTotals } from "./application-state";
@@ -15,6 +16,7 @@ import { reverseMemberMoneyJournal } from "./post";
 import {
   cardReceiptLine,
   fundRefundFromReceipt,
+  groupReceiptFunding,
   memberMoneyChainTip,
   receiptCreditLine,
   refundFamilyOpenCents,
@@ -31,7 +33,9 @@ import { LEDGER_ROWS_OLDEST_FIRST } from "../../payment-ledger-order";
  *
  * A hand-back the club pays by bank transfer or in cash is a refund debt (R05, scope `hand-back`) raised with the
  * task, then paid (R14, `hand-back-paid:<task>`) when the treasurer marks it paid back. The payment is funded only
- * from the receipts the completion's allocation consumed. A task raised before this milestone has no R05, so its
+ * from the receipts the completion's allocation consumed, or, for a joiner the group's organiser paid for (M6b, #4518),
+ * from the joiner's line of the group's receipt (`groupReceiptFunding`): its payment has no transaction to consume.
+ * A task raised before this milestone has no R05, so its
  * payment posts unapplied (Dr AR, Cr BANK or CASH). Cash is never refused for a cap: the applied part trims to what
  * the debt still has open. Nothing here catches a refusal: it rolls the door back.
  *
@@ -179,22 +183,26 @@ async function liveHandBackDebt(tx: Db, taskId: string): Promise<MemberMoneyEven
  * The receipt credit of one allocated transaction: its card capture, else the bank or cash receipt anchored on it.
  * A receipt's settlement line names its charge by `anchorId`, the pairing `bookingReceiptRow` makes for every receipt.
  */
-async function receiptOfTransaction(tx: Db, transactionId: string) {
+async function receiptOfTransaction(tx: Db, transactionId: string, bookingId: string) {
   const row = await tx.paymentTransaction.findUnique({
     where: { id: transactionId },
     select: { id: true, stripePaymentIntentId: true, reason: true },
   });
   if (!row) return null;
+  if (row.reason === ORGANISER_SHARE_RECEIPT_REASON) {
+    const [receipt] = await groupReceiptFunding(tx, await groupSettlementIdOfChild(tx, bookingId), bookingId);
+    return receipt ? { transactionId, line: receipt.line } : null;
+  }
   if (row.reason === ORGANISER_EXTRA_RECEIPT_REASON) {
     const events = await extraReceiptEvents(tx, transactionId);
     for (const { eventKey } of events) {
-      const line = await receiptCreditLine(tx, eventKey);
+      const line = await receiptCreditLine(tx, eventKey, bookingId);
       if (line) return { transactionId, line };
     }
     return null;
   }
   if (row.stripePaymentIntentId) {
-    const line = await cardReceiptLine(tx, row.stripePaymentIntentId);
+    const line = await cardReceiptLine(tx, row.stripePaymentIntentId, bookingId);
     if (line) return { transactionId, line };
   }
   const settlements = await tx.bookingLedgerLine.findMany({
@@ -205,7 +213,7 @@ async function receiptOfTransaction(tx: Db, transactionId: string) {
   });
   for (const settlement of settlements) {
     if (!bookingReceiptRow(settlement, [row])) continue;
-    const line = await receiptCreditLine(tx, bookingReceiptEventKey(row, settlement));
+    const line = await receiptCreditLine(tx, bookingReceiptEventKey(row, settlement), bookingId);
     if (line) return { transactionId, line };
   }
   return null;
@@ -213,7 +221,8 @@ async function receiptOfTransaction(tx: Db, transactionId: string) {
 
 /**
  * R14 when the treasurer marks a hand-back paid. `fundingTransactionIds` are the receipts the completion's
- * allocation consumed, and no others. Returns the batches posted.
+ * allocation consumed, and no others. A joiner's money came by its group's one payment, not a transaction of its own,
+ * so `groupSettlementId` names the settlement whose receipt funds what those do not (#4518). Returns the batches posted.
  */
 export async function postHandBackPayment(tx: Db, context: BookingJournalContext, input: {
   bookingId: string;
@@ -221,6 +230,8 @@ export async function postHandBackPayment(tx: Db, context: BookingJournalContext
   cents: number;
   account: Account;
   fundingTransactionIds: readonly string[];
+  allocation?: readonly { transactionId: string; cents: number }[];
+  groupSettlementId?: string | null;
   actorMemberId: string | null;
   debtorRead: "booking-row" | "plain";
 }): Promise<number> {
@@ -255,17 +266,17 @@ export async function postHandBackPayment(tx: Db, context: BookingJournalContext
   }
   const state = await readMemberMoneyApplicationState(tx, input.bookingId);
   const applied = Math.min(input.cents, Math.max(0, refundFamilyOpenCents(state, live)));
-  const receipts = (await Promise.all(input.fundingTransactionIds.map(async (id) => {
-    const found = await receiptOfTransaction(tx, id);
-    return found && ownedBy(tip, lineDebtor(found.line)) ? [found] : [];
-  }))).flat();
+  const ids = input.allocation?.map((part) => part.transactionId) ?? input.fundingTransactionIds;
+  const consumed = (await Promise.all(ids.map((id) => receiptOfTransaction(tx, id, input.bookingId)))).flatMap((found) => (found ? [found] : []));
+  const receipts = [...consumed, ...await groupReceiptFunding(tx, input.groupSettlementId, input.bookingId)]
+    .filter((receipt) => ownedBy(tip, lineDebtor(receipt.line)));
   let needed = applied;
   let posted = 0;
   for (const { transactionId, line } of receipts) {
     if (needed <= 0) break;
     const fundingKey = memberMoneyEventKeys.refundFunding(`${eventKey}:${transactionId}`);
     const funded = await fundRefundFromReceipt(tx, context, { bookingId: input.bookingId, receiptLineId: line.id, obligationKey: tip.key,
-      amountCents: needed, fundingKey, trim: true, source: { ...source, version: fundingKey },
+      amountCents: Math.min(needed, input.allocation?.find((part) => part.transactionId === transactionId)?.cents ?? needed), fundingKey, trim: true, source: { ...source, version: fundingKey },
       reason: "Fund a hand-back from the receipt its payment was recorded on" });
     needed -= funded?.fundedCents ?? 0;
     if (funded) posted++;
@@ -340,7 +351,7 @@ export async function postHandBackCloseOut(tx: Db, context: BookingJournalContex
   const rows = input.paymentId === null ? [] : await tx.paymentTransaction.findMany({ where: { paymentId: input.paymentId, amountCents: { gt: 0 } },
     orderBy: [...LEDGER_ROWS_OLDEST_FIRST], select: { id: true } });
   const receipts = (await Promise.all(rows.map(async ({ id }) => {
-    const found = await receiptOfTransaction(tx, id);
+    const found = await receiptOfTransaction(tx, id, input.bookingId);
     return found && ownedBy(tip, lineDebtor(found.line)) ? [found] : [];
   }))).flat();
   return (await postCloseOut(tx, context, { booking, debts: [{ rootKey: live, tip, restCents: input.amountCents }], receipts, recordId: input.taskId, eventKey,
@@ -395,7 +406,7 @@ export async function postKeptCapture(tx: Db, context: BookingJournalContext, in
   const { lodgeId } = await tx.booking.findUniqueOrThrow({ where: { id: input.bookingId }, select: { lodgeId: true } });
   const booking = { bookingId: input.bookingId, lodgeId };
   const owner = await refundDebtor(tx, input.bookingId, input.debtorRead);
-  const receipt = await cardReceiptLine(tx, input.paymentIntentId);
+  const receipt = await cardReceiptLine(tx, input.paymentIntentId, input.bookingId);
   const receiptOwned = receipt && ownedBy(receipt, owner) ? receipt : null;
   if (receipt && !receiptOwned) {
     logger.warn({ bookingId: input.bookingId, paymentIntentId: input.paymentIntentId },

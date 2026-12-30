@@ -818,7 +818,7 @@ describe("resolveManualRefundTask", () => {
   });
 
   it("dismissal never releases organiser refund notes for money that was not handed back", async () => {
-    // #4516: organiser-extra raced cash (M6) still dismisses; a journal hand-back's dismissal is refused below.
+    // #4516: organiser-extra raced cash still dismisses; a journal hand-back's dismissal is refused below.
     mocks.manualRefundTaskFindUnique.mockResolvedValue({ ...(await mocks.manualRefundTaskFindUnique()), occurrenceKey: "edit-refund-hand-back:organiser-extra-mod-1", booking: { memberId: "member-1", lodgeId: "lodge-1", status: "PAID", payment: null } });
     await resolveManualRefundTask({ taskId: "task-1", resolution: "dismissed", note: "Not transferred", actingMemberId: "admin-1", recordedNightPrices: null }, CLUB_FORMAT_TEST);
     expect(tx.xeroSyncOperation.findMany).not.toHaveBeenCalled();
@@ -907,7 +907,7 @@ describe("resolveManualRefundTask", () => {
     });
 
     it.each([
-      ["organiser-extra raced cash (M6)", { occurrenceKey: "edit-refund-hand-back:organiser-extra-mod-1", booking: { memberId: "member-1", lodgeId: "lodge-1", status: "PAID", payment: null } }],
+      ["organiser-extra raced cash", { occurrenceKey: "edit-refund-hand-back:organiser-extra-mod-1", booking: { memberId: "member-1", lodgeId: "lodge-1", status: "PAID", payment: null } }],
       ["a part-payment review", { partPaymentReviewPaymentId: "payment-1", amountCents: null, raisedAmountCents: null }],
     ])("CONTROL: still dismisses %s, withdrawing nothing", async (_label, facts) => {
       await withFacts(facts);

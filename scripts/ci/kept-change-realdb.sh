@@ -131,6 +131,8 @@ files=(
   src/lib/__tests__/late-capture-in-flight-hold-back.realdb.test.ts
   # #5355: the hand-back suites whose dismissal now needs a reason.
   src/lib/__tests__/member-money-hand-backs.realdb.test.ts
+  # #4518 (M6b): two joiners refunded at once from one group payment, one share raced, and a payment that settled nothing.
+  src/lib/__tests__/member-money-group-refunds.realdb.test.ts
   # #5553: two refund notes recording one debt at once; the loser retries and records ALREADY_COVERED.
   src/lib/__tests__/refund-note-manifest-race.realdb.test.ts
   # #5478: a group child's primary invoice under live combined cover records ALREADY_COVERED, covered after release.

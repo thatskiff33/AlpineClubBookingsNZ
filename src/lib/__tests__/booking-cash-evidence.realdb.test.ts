@@ -485,12 +485,13 @@ function pauseAtClose(operationId: string, probe: () => Promise<void>): MockInst
       // The first edit also reduced worth; reserve the remaining obligation
       // through the same production reservation writer.
       const { reserveOrganiserChildModificationRefund } = await import("@/lib/organiser-child-refund");
+      const journal = await (await import("@/lib/member-money/doors")).resolveBookingMoneyPostingContext();
       const firstDebt = await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
         const payment = await tx.payment.findUniqueOrThrow({ where: { bookingId: childId } });
         return reserveOrganiserChildModificationRefund(tx, {
           plan: { settlement: { id: g.settlement, stripePaymentIntentId: g.pi!, amountCents: GROUP_CHILD_CENTS }, amountCents: GROUP_NIGHT_CENTS },
-          bookingId: childId, payment, bookingModificationId: `${childId}-first-night`,
+          bookingId: childId, payment, bookingModificationId: `${childId}-first-night`, journal, actorMemberId: null,
         });
       });
       await runGroupChildRefund(prisma, debt.id, stripe);
@@ -585,10 +586,11 @@ function pauseAtClose(operationId: string, probe: () => Promise<void>): MockInst
       await postHistoryEdit(prisma, names, bookingId, cut, { removeGuestId: `${bookingId}-g2`, changeFeeCents: 0 });
       const { reserveModificationRefundDebts } = await import("@/lib/booking-modification-settlement");
       // ALP-1033: under lock(1), as every edit door holds it; the freeze's hold-back read asserts it.
+      const journal = await (await import("@/lib/member-money/doors")).resolveBookingMoneyPostingContext();
       const ownCardRefund = await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
         return reserveModificationRefundDebts(tx, {
-          door: "dateChange", plan: null, bookingId, bookingModificationId: cut, pendingRefundAmountCents: HALF,
+          door: "dateChange", plan: null, bookingId, bookingModificationId: cut, pendingRefundAmountCents: HALF, journal, actorMemberId: null,
           // Only its id is read for an own-card refund.
           payment: { id: paymentOf(bookingId) } as never,
         });

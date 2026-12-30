@@ -2364,8 +2364,8 @@ Internet Banking path) and **`INV-PAY-103`** (the one card-refund writer).
   - **A later refusal** reverses a recorded refund once (webhook; cron while
     pending). Keyed debts reopen once, after Stripe's key window; then
     dead ([INV-PAY-056]). Refused before its row: written refused.
-  - Home: `organiser-child-refund.ts`, its executor; proven by
-    `organiser-child-refund.realdb.test.ts`.
+  - Home: `organiser-child-refund.ts`, its executor; journal:
+    `INV-MONEY-058`; proven by `organiser-child-refund.realdb.test.ts`.
 
 ## INV-PAY-123
 
@@ -2431,7 +2431,8 @@ Internet Banking path) and **`INV-PAY-103`** (the one card-refund writer).
   prices that cannot make the invoice release the binding and alert. A paid
   invoice settles the group only for the settlement's total read under
   `lock(1)` while it is still the settlement's invoice; a card capture only
-  while the settlement is still on that intent (otherwise it is refunded).
+  while the settlement is still on that intent (otherwise refunded,
+  `INV-MONEY-058`).
 - Pinned by `group-settlement.test.ts`, `cron-group-settlement-reaper.test.ts`,
   `xero-group-settlement-invoices.test.ts`,
   `xero-group-settlement-invoice-outbox.test.ts`,
@@ -3127,10 +3128,11 @@ _Legacy: settles tasks raised before #4317._
     cancellation's); raises `refundedAmountCents`, posts `BANK_REFUND` and
     `REFUNDED`. The `GroupBookingSettlement` is untouched. A payment a
     transaction backs keeps the ledger route.
+    Journal: `INV-MONEY-058`.
   - **Not while the organiser's group cancel is part-way through**
     (`groupCancelInProgress`): no hand-back is completed or raised, and no
-    edit, the guest-add door included, changes the price or charges a change
-    fee; the quote shows that refusal.
+    edit, guest-add included, changes the price or charges a change
+    fee; the quote shows that.
   - **No Xero note yet** (#4292): admins credit the group's invoice by hand.
   - **The mirror is capture evidence** (`paymentShowsCaptureEvidence`, Net
     Collected's included): never read as unpaid or flipped FAILED.
@@ -4310,8 +4312,8 @@ _Split from `INV-PAY-057` (#3220)._
     the reaper retries unsent ones, stopping after three that reach nobody.
   - A cancel straddling the release folds in joiners old code refunded on the
     ledger; a cancel made entirely before it raises no task.
-  - **No `paymentId`, so completion moves nothing**: no allocation, ledger
-    line, Xero note or `REFUNDED` event. It closes under `lock(1)` and must
+  - **No `paymentId`, so completion moves nothing** but the journal
+    (`INV-MONEY-058`): no allocation, ledger line, Xero note or `REFUNDED` event. It closes under `lock(1)` and must
     name the total its screen showed; a missing or grown total is refused.
     **Never dismissed**: not repaying is the treasurer's correction.
   - `isGroupOrganiserHandBackTask` marks it. Refunds owed counts it at its own

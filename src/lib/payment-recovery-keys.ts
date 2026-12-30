@@ -621,14 +621,13 @@ export function bookingModificationRefundReasonForKeyPrefix(
 // and fails the row before any Stripe call; the retry lands on a current worker.
 export const ORGANISER_CHILD_REFUND_KEY_PREFIX = "organiser_child_refund_";
 export const ORGANISER_CARD_APPEAL_REFUND_KEY_PREFIX = "organiser_card_appeal_refund_";
+const ORGANISER_CHILD_EDIT_REFUND_KEY_PREFIX = `${ORGANISER_CHILD_REFUND_KEY_PREFIX}mod_`;
+const ORGANISER_CHILD_CANCEL_REFUND_KEY_PREFIX = `${ORGANISER_CHILD_REFUND_KEY_PREFIX}cancel_`;
 export function buildOrganiserChildModificationRefundKey(bookingModificationId: string) {
-  return `${ORGANISER_CHILD_REFUND_KEY_PREFIX}mod_${bookingModificationId}`;
+  return `${ORGANISER_CHILD_EDIT_REFUND_KEY_PREFIX}${bookingModificationId}`;
 }
-export function buildOrganiserChildCancellationRefundKey(
-  settlementId: string,
-  childBookingId: string,
-) {
-  return `${ORGANISER_CHILD_REFUND_KEY_PREFIX}cancel_${settlementId}_${childBookingId}`;
+export function buildOrganiserChildCancellationRefundKey(settlementId: string, childBookingId: string) {
+  return `${ORGANISER_CHILD_CANCEL_REFUND_KEY_PREFIX}${settlementId}_${childBookingId}`;
 }
 export function buildOrganiserChildAppealRefundKey(refundRequestId: string) {
   return `${ORGANISER_CARD_APPEAL_REFUND_KEY_PREFIX}${refundRequestId}`;
@@ -656,9 +655,19 @@ export const ORGANISER_CHILD_REFUND_KEY_WHERE = {
     { idempotencyKey: { startsWith: ORGANISER_CARD_APPEAL_REFUND_KEY_PREFIX } },
   ],
 };
+/**
+ * M6b (#4518, `INV-SSOT`): THE DOOR AN ORGANISER CHILD'S REFUND IS OWED BY, read from its key alone: the reservation posts
+ * the debt (R05) this names, and the runner's map finds the same one from the row. A cancellation's child is its row's booking.
+ */
+type OrganiserChildRefundOwedBy = { door: "appeal"; refundRequestId: string } | { door: "modification"; bookingModificationId: string } | { door: "cancellation" };
+export function organiserChildRefundOwedBy(key: string): OrganiserChildRefundOwedBy | null {
+  if (isOrganiserChildAppealRefundKey(key)) return { door: "appeal", refundRequestId: key.slice(ORGANISER_CARD_APPEAL_REFUND_KEY_PREFIX.length) };
+  if (key.startsWith(ORGANISER_CHILD_EDIT_REFUND_KEY_PREFIX)) return { door: "modification", bookingModificationId: key.slice(ORGANISER_CHILD_EDIT_REFUND_KEY_PREFIX.length) };
+  return key.startsWith(ORGANISER_CHILD_CANCEL_REFUND_KEY_PREFIX) ? { door: "cancellation" } : null;
+}
 /** The Stripe `reason` metadata, rebuilt from the key alone so a replay sends the same body. */
 export function organiserChildRefundReasonForKey(key: string) {
-  if (key.startsWith(`${ORGANISER_CHILD_REFUND_KEY_PREFIX}cancel_`)) return "organiser_cancellation";
+  if (key.startsWith(ORGANISER_CHILD_CANCEL_REFUND_KEY_PREFIX)) return "organiser_cancellation";
   if (isOrganiserChildAppealRefundKey(key)) return "organiser_child_appeal";
   return "organiser_child_reduction";
 }
