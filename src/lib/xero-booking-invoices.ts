@@ -75,7 +75,7 @@ import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoic
 import { finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines, savedWithInvoiceLink } from "@/lib/xero-named-invoice";
 import { closeInvoiceNotOwed } from "@/lib/xero-booking-invoice-fences";
 import { nameMadeInvoiceOnRow } from "@/lib/xero-booking-invoice-mark";
-import { cancelledBookingOwesNoInvoice, cardMoneyCapturedSince, cardMoneyForCancelledBooking, closeInvoiceOfCancelledBooking, queueNotesOfCancelledBooking } from "@/lib/xero-cancelled-booking-invoice";
+import { cancelledBookingOwesNoInvoice, cardMoneyCapturedSince, cardMoneyForCancelledBooking, closeInvoiceOfCancelledBooking, queueNotesOfCancelledBooking, tellOfShortfallNotBilled } from "@/lib/xero-cancelled-booking-invoice";
 import { storedXeroInvoiceSendOutcome, type XeroInvoiceEmailFailureCause } from "@/lib/xero-booking-invoice-outcome";
 import {
   bookingMoneyBuildUpFromProjection,
@@ -287,7 +287,10 @@ export async function createXeroInvoiceForBooking(
     const cancelled = booking.status === BookingStatus.CANCELLED;
     const foundCancelled = cancelled && (await foundAfterCancel(named ?? { invoiceId: booking.payment.xeroInvoiceId, namedBy: null }, booking));
     // Cancelled since the link: that cancel cleared the invoice, so no difference is owed on it.
-    if (!foundCancelled && !(named && cancelled)) await recheckPrimaryInvoiceWorthGap({ bookingId, xeroInvoiceId: booking.payment.xeroInvoiceId, createdByMemberId: options?.createdByMemberId });
+    if (!foundCancelled && !(named && cancelled)) {
+      const worthGap = await recheckPrimaryInvoiceWorthGap({ bookingId, xeroInvoiceId: booking.payment.xeroInvoiceId, createdByMemberId: options?.createdByMemberId });
+      if (cancelled) await tellOfShortfallNotBilled(worthGap, { bookingId, paymentId: booking.payment.id, xeroInvoiceId: booking.payment.xeroInvoiceId, createdByMemberId: options?.createdByMemberId });
+    }
     // ALP-1294: the run that linked it may have died before it queued the cancellation's credit notes.
     if (foundCancelled && named?.namedBy !== "officer") await queueNotesOfCancelledBooking({ bookingId, paymentId: booking.payment.id, xeroInvoiceId: booking.payment.xeroInvoiceId, createdByMemberId: options?.createdByMemberId });
     // Retry-safe: a prior run that raised the invoice but failed before/at the

@@ -390,7 +390,7 @@ async function enqueueSupplementaryInvoiceForAnchor(
 
     if (options?.primaryInvoiceGap) {
       const standsDown = await shortfallTaskStopsInvoice(tx, bookingId, options.primaryInvoiceGap.shortfallOfInvoiceId);
-      if (standsDown) return shortfallLeftToTask(standsDown);
+      if (standsDown) return shortfallLeftToTask(standsDown.taskId);
     }
 
     const attempts = await readSupplementaryInvoiceAttempts(tx, { localModel, changeIds: billedChangeIds });
@@ -562,12 +562,14 @@ async function enqueueSupplementaryInvoiceForAnchor(
   return store ? decide(store) : prisma.$transaction(decide);
 }
 
-const shortfallLeftToTask = (shortfallTaskId: string) => ({
+const shortfallLeftToTask = (shortfallTaskId: string | null) => ({
   queueOperationId: null,
   outcome: "none" as XeroSupplementaryInvoiceEnqueueOutcome,
   refusedBy: "shortfall-task" as const,
   shortfallTaskId,
-  message: `Xero operation ${shortfallTaskId} asked a person to bill this shortfall, and it is theirs, so no invoice was queued.`,
+  message: shortfallTaskId
+    ? `Xero operation ${shortfallTaskId} asked a person to bill this shortfall, and it is theirs, so no invoice was queued.`
+    : "The booking was cancelled or deleted before its shortfall was billed, so no invoice was queued.",
 });
 
 /** Rolls the queued invoice back: a person resolved the shortfall's task first. */
@@ -578,18 +580,17 @@ class ShortfallTaskResolvedError extends Error {
 }
 
 /**
- * ALP-1257 (`INV-PAY-136`): the shortfall's task that stops its invoice, or
- * null. One a PERSON resolved always does. An open one, or one the app closed,
- * does only on a cancelled or deleted booking, where nothing new is billed.
+ * ALP-1257 (`INV-PAY-136`): what stops the shortfall's invoice, or null. A task
+ * a PERSON resolved always does. A cancelled or deleted booking does whether or
+ * not it has one (ALP-1294, `INV-PAY-192`): nothing new is billed there. The
+ * answer names the task the money is on, if any.
  */
-async function shortfallTaskStopsInvoice(tx: Prisma.TransactionClient, bookingId: string, xeroInvoiceId: string): Promise<string | null> {
+async function shortfallTaskStopsInvoice(tx: Prisma.TransactionClient, bookingId: string, xeroInvoiceId: string): Promise<{ taskId: string | null } | null> {
   const tasks = await findPrimaryInvoiceReviewTasks({ kind: "UNDERBILLED", bookingId, xeroInvoiceId }, tx);
-  const [first] = tasks;
-  if (!first) return null;
   const resolved = tasks.find(resolvedByAPerson);
-  if (resolved) return resolved.id;
+  if (resolved) return { taskId: resolved.id };
   const billable = await tx.booking.findFirst({ where: { id: bookingId, ...SHORTFALL_BILLABLE_BOOKING }, select: { id: true } });
-  return billable ? null : first.id;
+  return billable ? null : { taskId: tasks[0]?.id ?? null };
 }
 
 /**

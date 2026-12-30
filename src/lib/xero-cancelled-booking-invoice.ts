@@ -20,6 +20,7 @@
  */
 import { BookingStatus, type Prisma } from "@prisma/client";
 
+import { XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE } from "@/lib/additional-capture-receipt-payload";
 import { isCapturedPaymentStatus } from "@/lib/booking-payment-state";
 import { loadCancellationRefundDecisionEvidence } from "@/lib/cancellation-refund-decision-evidence";
 import { cancellationCreditsOf, getCancellationCreditCents, isCancellationRefundDecisionRecorded } from "@/lib/cancellation-settled-money";
@@ -29,6 +30,7 @@ import { prisma } from "@/lib/prisma";
 import { findLateCaptureIntentsOnPayment } from "@/lib/refund-note-eligible-cash";
 import { ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import { CANCELLED_BOOKING_NO_INVOICE_REFUSAL, cancelledBookingNoInvoiceReason } from "@/lib/xero-cancelled-booking-invoice-copy";
+import { readPrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-gap-anchors";
 import { XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
@@ -155,6 +157,39 @@ export async function cardMoneyCapturedSince(paymentId: string, atBuild: readonl
   if (since.length === 0) return 0;
   const late = await findLateCaptureIntentsOnPayment(paymentId, since.flatMap((row) => row.stripePaymentIntentId ?? []), tx);
   return since.reduce((sum, row) => sum + (late.has(row.stripePaymentIntentId!) ? 0 : row.amountCents), 0);
+}
+
+/**
+ * A booking cancelled after its first invoice was linked, whose shortfall
+ * (`INV-PAY-136`) had no invoice yet: none is raised now. Card money taken for it
+ * is then on nothing in Xero, so the treasurer is told of it, unless a receipt of
+ * its own has it or has already told an officer. Nothing where the shortfall has
+ * an invoice or a task, or was never paid: then nothing is owed.
+ */
+export async function tellOfShortfallNotBilled(
+  shortfall: { gapCents: number; queueOperationId: string | null; reviewOperationId: string | null },
+  input: { bookingId: string; paymentId: string; xeroInvoiceId: string; createdByMemberId?: string },
+): Promise<void> {
+  const { bookingId, paymentId, xeroInvoiceId, createdByMemberId } = input;
+  if (shortfall.gapCents <= 0 || shortfall.queueOperationId || shortfall.reviewOperationId) return;
+  const atLink = (await readPrimaryInvoiceFeeAtLink(bookingId, xeroInvoiceId))?.atLink;
+  if (!atLink?.paymentIntentIdsRecordedAtLink) return;
+  const partial = atLink.partiallyRecordedCaptureAtLink;
+  const captures = await prisma.paymentTransaction.findMany({
+    where: { paymentId, source: "STRIPE", status: { in: [...CAPTURED_TRANSACTION_STATUS_LIST] }, stripePaymentIntentId: { not: null, notIn: [...atLink.paymentIntentIdsRecordedAtLink] } },
+    select: { id: true, stripePaymentIntentId: true, amountCents: true },
+  });
+  const late = await findLateCaptureIntentsOnPayment(paymentId, captures.flatMap((capture) => capture.stripePaymentIntentId ?? []));
+  const receipts = await prisma.xeroSyncOperation.findMany({
+    where: { localModel: "PaymentTransaction", localId: { in: captures.map((capture) => capture.id) }, queueType: XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE, status: { not: "CANCELLED" } },
+    select: { localId: true },
+  });
+  const unrecordedCents = captures
+    .filter((capture) => !late.has(capture.stripePaymentIntentId!) && !receipts.some((receipt) => receipt.localId === capture.id))
+    .reduce((sum, capture) => sum + capture.amountCents - (partial?.paymentIntentId === capture.stripePaymentIntentId ? partial.cents : 0), 0);
+  const leftOffCents = Math.min(shortfall.gapCents, unrecordedCents);
+  if (leftOffCents <= 0) return;
+  await raisePrimaryInvoiceReviewTask({ kind: "CARD_MONEY_LEFT_OFF", bookingId, xeroInvoiceId, gapCents: leftOffCents, figures: { cardMoneyLeftOffCents: leftOffCents, bookingCancelled: true }, createdByMemberId });
 }
 
 /**

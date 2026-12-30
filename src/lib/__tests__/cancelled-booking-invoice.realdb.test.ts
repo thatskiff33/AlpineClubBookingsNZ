@@ -599,7 +599,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       await askingAgainAddsNothing();
     });
 
-    it("MUTATION: the shortfall's invoice was withdrawn unsent: a Retry after the cancel does not queue it again", async () => {
+    it("MUTATION: the shortfall's invoice was withdrawn unsent: a Retry after the cancel does not queue it again, and the failed payment operation still asks for the 50 dollars", async () => {
       await firstInvoiceFailedAfterItsShortfall({ refused: true });
       const [row] = await shortfallRows();
       await h.prisma.xeroSyncOperation.update({ where: { id: row!.id }, data: { status: "CANCELLED" } });
@@ -608,7 +608,53 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect(await shortfallRows()).toMatchObject([{ status: "CANCELLED" }]);
       expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 0, status: "PAID" }]);
       expect(books()).toEqual({ bank: 7_500, income: 7_500 });
+      expect(await receipts()).toMatchObject([{ status: "FAILED" }]);
+      expect(await tasks()).toEqual([]);
       await askingAgainAddsNothing();
+    });
+
+    it.each([
+      { paid: true, told: "the treasurer is told of the 50 dollars, once" },
+      { paid: false, told: "nothing is owed for it, so nobody is told" },
+    ])("MUTATION: the run died before it queued the shortfall's invoice, whose change was paid ($paid): a Retry after the cancel bills nothing, and $told", async ({ paid }) => {
+      await firstInvoiceFailedAfterItsShortfall({ refused: true });
+      // What that run leaves where it dies just after the link: neither the shortfall's invoice nor the payment's receipt.
+      await h.prisma.xeroSyncOperation.deleteMany({ where: { ...h.ours(), queueType: { in: ["SUPPLEMENTARY_INVOICE", "ADDITIONAL_CAPTURE_RECEIPT"] } } });
+      if (!paid) {
+        await h.prisma.paymentTransaction.updateMany({ where: { stripePaymentIntentId: CHANGE }, data: { status: "FAILED" } });
+        await h.prisma.payment.update({ where: { id: h.PAYMENT }, data: { amountCents: 20_000 } });
+      }
+      await cancelHalfBack();
+      await retryInvoice();
+      expect(await invoiceRow()).toMatchObject({ status: "SUCCEEDED" });
+      expect(await shortfallRows()).toEqual([]);
+      expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 0, status: "PAID" }]);
+      // Paid: 75 here and the 50 told, the 125 the club kept. Unpaid: half of the 200.
+      expect(books()).toEqual(paid ? { bank: 7_500, income: 7_500 } : { bank: 10_000, income: 10_000 });
+      expect(await tasks()).toMatchObject(paid ? [{ lastErrorCode: "PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF", requestPayload: expect.objectContaining({ cardMoneyLeftOffCents: 5_000 }) }] : []);
+      await askingAgainAddsNothing();
+      expect(await tasks()).toHaveLength(paid ? 1 : 0);
+    });
+
+    it.each([
+      { name: "none of the change's payment is recorded", gapCents: 5_000, told: 5_000 },
+      { name: "the shortfall was smaller than that payment", gapCents: 3_000, told: 3_000 },
+      { name: "the first invoice took 20 dollars of it", gapCents: 5_000, partCents: 2_000, told: 3_000 },
+      { name: "it came after the cancel, so it has an invoice of its own", gapCents: 5_000, late: true, told: 0 },
+      { name: "the shortfall has its invoice", gapCents: 5_000, queueOperationId: "gap", told: 0 },
+      { name: "the shortfall has its task", gapCents: 5_000, reviewOperationId: "task", told: 0 },
+      { name: "the invoice did not fall short", gapCents: 0, told: 0 },
+    ])("MUTATION: what the treasurer is told of a shortfall never billed: $name", async ({ gapCents, partCents, late, queueOperationId = null, reviewOperationId = null, told }) => {
+      await firstInvoiceFailedAfterItsShortfall({ refused: true });
+      await h.prisma.xeroSyncOperation.deleteMany({ where: { ...h.ours(), queueType: { in: ["SUPPLEMENTARY_INVOICE", "ADDITIONAL_CAPTURE_RECEIPT"] } } });
+      await cancelHalfBack();
+      const { id, requestPayload } = await invoiceRow();
+      const stored = requestPayload as { primaryInvoiceBilledFee: object };
+      if (partCents) await h.prisma.xeroSyncOperation.update({ where: { id }, data: { requestPayload: { ...stored, primaryInvoiceBilledFee: { ...stored.primaryInvoiceBilledFee, partiallyRecordedCaptureAtLink: { paymentIntentId: CHANGE, cents: partCents } } } } });
+      if (late) await h.prisma.paymentRecoveryOperation.create({ data: { type: "CANCEL_PAYMENT_INTENT", status: "SUCCEEDED", bookingId: h.BOOKING, paymentId: h.PAYMENT, paymentIntentId: CHANGE, amountCents: 5_000, idempotencyKey: `race-1294-cancel-${CHANGE}` } });
+      const { tellOfShortfallNotBilled } = await import("@/lib/xero-cancelled-booking-invoice");
+      await tellOfShortfallNotBilled({ gapCents, queueOperationId, reviewOperationId }, { bookingId: h.BOOKING, paymentId: h.PAYMENT, xeroInvoiceId: (await linkedInvoice())! });
+      expect((await tasks()).map((task) => (task.requestPayload as { cardMoneyLeftOffCents?: number }).cardMoneyLeftOffCents)).toEqual(told ? [told] : []);
     });
 
     it("MUTATION: Xero never had the first invoice: the Retry bills all 250 dollars on it, both payments are on it, and there is no shortfall", async () => {
