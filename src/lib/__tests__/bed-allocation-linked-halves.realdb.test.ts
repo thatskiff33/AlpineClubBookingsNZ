@@ -108,12 +108,38 @@ async function reasonsFor(guest: string) {
     .map((row) => [row.stayDate, row.reason]);
 }
 
+/** A third bed in each room, for one case; `cleanCase` takes it away again. */
+const addThirdBeds = () =>
+  prisma.lodgeBed.createMany({ data: ROOMS.map((roomId) => ({ id: `${roomId}-bed-2`, roomId, name: "Bed 2", sortOrder: 2 })) });
+
+/** Puts `guest` in one bed for every night, as the planner would or by an officer's hand. */
+async function putInBed(bookingId: string, guest: string, roomId: string, bed: number, source: "AUTO" | "MANUAL" = "AUTO") {
+  await prisma.bedAllocation.createMany({
+    data: NIGHTS.map((night) => ({ bookingId, bookingGuestId: `${PREFIX}${guest}`, roomId, bedId: `${roomId}-bed-${bed}`, stayDate: day(night), source })),
+  });
+}
+
+/** Every night a child is in a room with an adult from another party. */
+async function childrenWithStrangers() {
+  const rows = await prisma.bedAllocation.findMany({
+    where: { booking: { lodgeId: LODGE } },
+    include: { bookingGuest: { select: { ageTier: true } }, booking: { select: { id: true, parentBookingId: true } } },
+    orderBy: [{ stayDate: "asc" }, { bookingGuestId: "asc" }],
+  });
+  const partyOf = (row: (typeof rows)[number]) => row.booking.parentBookingId ?? row.booking.id;
+  return rows.flatMap((child) =>
+    child.bookingGuest.ageTier === "ADULT" ? [] : rows
+      .filter((adult) => adult.bookingGuest.ageTier === "ADULT" && adult.roomId === child.roomId && +adult.stayDate === +child.stayDate && partyOf(adult) !== partyOf(child))
+      .map((adult) => [child.stayDate.toISOString().slice(0, 10), child.bookingGuestId, adult.bookingGuestId]));
+}
+
 async function cleanCase() {
   const rows = await prisma.booking.findMany({ where: { lodgeId: LODGE }, select: { id: true } });
   const ids = rows.map((row) => row.id);
   const ofBooking = { bookingId: { in: ids } };
   await releaseBookingFinancialHistoryForTeardown(prisma, ids);
   await prisma.bedAllocation.deleteMany({ where: ofBooking });
+  await prisma.lodgeBed.deleteMany({ where: { id: { in: ROOMS.map((roomId) => `${roomId}-bed-2`) } } });
   await prisma.bookingEvent.deleteMany({ where: ofBooking });
   await prisma.auditLog.deleteMany({ where: { targetId: { in: ids } } });
   await prisma.payment.deleteMany({ where: ofBooking });
@@ -333,6 +359,38 @@ async function seedFixtures() {
     await place(await seed("paid", [{ name: "man", tier: "ADULT", nights: [first, second] }], { memberId: OTHER_OWNER, checkOut: day(last) }));
     expect(await bedsOf(`${PREFIX}man`)).toEqual([[first, roomA], [second, roomA]]);
     expect(await bedsOf(`${PREFIX}kid`)).toEqual(NIGHTS.map((night) => [night, roomB]));
+  });
+
+  /** Mum is in room A bed 1 and Kid in bed 2; bed 0 is free, so nobody needs Kid's own bed. */
+  const mumAndKid = {
+    "in the two halves of one split booking": async () => {
+      const parent = await seed("parent", [{ name: "mum", tier: "ADULT" }]);
+      await putInBed(parent, "mum", ROOMS[0]!, 1);
+      await putInBed(await seed("child", [{ name: "kid", tier: "CHILD" }], nonMemberHalfOf(parent)), "kid", ROOMS[0]!, 2);
+    },
+    "in the two halves of one split booking, with another family's child in room B": async () => {
+      await mumAndKid["in the two halves of one split booking"]();
+      await putInBed(await seed("family", [{ name: "other-kid", tier: "CHILD" }], { memberId: OTHER_OWNER }), "other-kid", ROOMS[1]!, 0);
+    },
+    "on one unpaid booking": async () => {
+      const family = await seed("unpaid", [{ name: "mum", tier: "ADULT" }, { name: "kid", tier: "CHILD" }], { status: "PAYMENT_PENDING" });
+      await putInBed(family, "mum", ROOMS[0]!, 1);
+      await putInBed(family, "kid", ROOMS[0]!, 2);
+    },
+    "on two unlinked bookings, the child's bed chosen by an officer": async () => {
+      await putInBed(await seed("mums", [{ name: "mum", tier: "ADULT" }]), "mum", ROOMS[0]!, 1);
+      await putInBed(await seed("kids", [{ name: "kid", tier: "CHILD" }], { status: "PAYMENT_PENDING" }), "kid", ROOMS[0]!, 2, "MANUAL");
+    },
+  };
+  it.each(Object.entries(mumAndKid))("a stranger placed in a child's room never shares it with them: %s", async (name, arrange) => {
+    await addThirdBeds();
+    await arrange();
+    const before = await childrenWithStrangers();
+    await place(await seed("paid", [{ name: "man", tier: "ADULT" }], { memberId: OTHER_OWNER }));
+    // An officer chose the last arrangement, so Kid already sleeps beside an unlinked Mum.
+    expect(before).toHaveLength(name.includes("unlinked") ? NIGHTS.length : 0);
+    expect((await childrenWithStrangers()).filter(([, , adult]) => adult === `${PREFIX}man`)).toEqual([]);
+    expect([await nightsOf("man"), await nightsOf("kid"), await nightsOf("mum")]).toEqual([NIGHTS, NIGHTS, NIGHTS]);
   });
 
   it("Run Auto Allocation writes what the lifecycle would for a pair left without beds", async () => {

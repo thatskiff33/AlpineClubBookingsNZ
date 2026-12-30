@@ -5889,10 +5889,15 @@ plan is about to free already reads as free to it; running it afterwards left
 the displacements committed when the filter then emptied the payload, so a
 provisional booking was evicted, and audited as displaced "so a capacity-holding
 booking could claim it", for an allocation that was never written. The
-justification pass (`justifiedDisplacements`) therefore consumes the FILTERED
+settling pass (`settlePlannedMoves`) therefore consumes the FILTERED
 payload: a row dropped by ANY write-time re-check — unallocatable booking,
-custodian hold, whole-lodge hold, or still-occupied bed-night — takes its
-displacement down with it. The exclusion is keyed
+custodian hold, whole-lodge hold, or still-occupied bed-night — takes the
+displacements only it needed down with it. A row needs a displacement for its
+bed-night, or because an adult and another party's child would otherwise share
+the room (`INV-CAP-009`, ALP-1354). It works the other way too: a row whose room
+was not cleared, or whose displaced guest can no longer go where planned, is not
+written. The pass reads the live rows of every room-night the plan touches, on
+the writing client, after the locks. The exclusion is keyed
 `sourceBedId:bookingGuestId:stayDate` rather than by guest-night alone, because
 a MOVEd row still exists at its NEW bed and a guest-night-only key would forgive
 it there, making the MOVE's destination read as free. The same apply also

@@ -4637,6 +4637,8 @@ describe("shared double invariants on the apply path (#2656)", () => {
       bookingGuestId: string;
     } | null;
     occupiedTargets?: Array<{ bedId: string; bookingGuestId: string }>;
+    /** Somebody else's child, in the held adult's room by the time of the write. */
+    childArrivedInRoom?: boolean;
   }) {
     const planned = [
       existingAllocation({
@@ -4676,15 +4678,31 @@ describe("shared double invariants on the apply path (#2656)", () => {
       if (args?.where?.isSecondOccupant === false) {
         return [];
       }
-      // The pre-write read of the rows the displacements are about to remove.
+      // The pre-write read of the room-nights the plan touches.
       if (args?.select?.isSecondOccupant === true) {
         return [
           {
+            bookingId: "prov-booking",
             bookingGuestId: "prov-g1",
+            bookingGuest: { ageTier: "ADULT" },
             stayDate: NIGHT_UTC,
+            roomId: "room-a",
             bedId: "bed-a2",
             isSecondOccupant: options.displacedIsSecondOccupant === true,
           },
+          ...(options.childArrivedInRoom
+            ? [
+                {
+                  bookingId: "other-booking",
+                  bookingGuestId: "other-kid",
+                  bookingGuest: { ageTier: "CHILD" },
+                  stayDate: NIGHT_UTC,
+                  roomId: "room-a",
+                  bedId: "bed-a3",
+                  isSecondOccupant: false,
+                },
+              ]
+            : []),
         ];
       }
       // The occupancy re-check immediately before the write: bed-night +
@@ -4823,7 +4841,7 @@ describe("shared double invariants on the apply path (#2656)", () => {
     // displacements down with it. Applying them first would evict a real
     // provisional booking, and audit it as displaced "so a capacity-holding
     // booking could claim it", for a claim that then never happened — the exact
-    // state `justifiedDisplacements` exists to prevent.
+    // state `settlePlannedMoves` exists to prevent.
     for (const call of db.bedAllocation.deleteMany.mock.calls) {
       expect(call[0]?.where?.bookingGuestId).toBeUndefined();
     }
@@ -4832,6 +4850,21 @@ describe("shared double invariants on the apply path (#2656)", () => {
       expect(call[0]?.data?.action).not.toBe(
         "bed_allocation.provisional_displaced",
       );
+    }
+  });
+
+  it("writes nobody into a room that now holds another party's child, and displaces nobody for it (ALP-1354)", async () => {
+    const db = displacementDb({ childArrivedInRoom: true });
+
+    const result = await reconcileBedAllocationsForBooking({
+      bookingId: "held-new",
+      db: db as any,
+    });
+
+    expect(db.bedAllocation.createMany).not.toHaveBeenCalled();
+    expect(result.createdCount).toBe(0);
+    for (const call of db.bedAllocation.deleteMany.mock.calls) {
+      expect(call[0]?.where?.bookingGuestId).toBeUndefined();
     }
   });
 

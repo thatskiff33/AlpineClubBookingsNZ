@@ -16,3 +16,14 @@
 
   Children already waiting for a bed are placed the next time either booking is
   changed, or when an officer clicks **Run Auto Allocation**.
+
+- **A child could be left sharing a room with an adult from another party, and now
+  is not (ALP-1354).** When a booking that holds its beds needed a room with an unpaid booking's
+  child in it, automatic allocation planned to move the child out first. If the new
+  adult then took a bed that was already free, the child was not moved, and the two
+  shared the room. It could happen to any booking not yet holding its beds, and to a
+  child an officer had placed by hand. The child is now moved first, and if that
+  cannot be done the adult is not placed in that room.
+
+  Rooms already shared this way are not changed. The bed board warns about each one:
+  look for a child in a room with an adult from another booking.

@@ -1078,7 +1078,8 @@ owner decisions on #3820):
   from booking X must never also contain an adult from a DIFFERENT booking —
   planner-enforced in both placement directions on every path (whole-stay,
   per-night split, adult spread, displacement eviction/relocation), including
-  against pre-existing `occupiedBedNights`; an occupant row with no booking
+  against pre-existing `occupiedBedNights`, and held again at the write
+  (`settlePlannedMoves`): no room cleared, no newcomer in it. An occupant row with no booking
   attribution conservatively blocks minors (counted as an unknown adult) but
   not adults. The two live halves of one owner's split booking (#738) are one
   booking for this whole rule (`splitBookingParties`, ALP-1354); a Group Trip
