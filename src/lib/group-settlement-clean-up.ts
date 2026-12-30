@@ -194,13 +194,22 @@ export function claimedMomentsAgo(claimedAt: Date | null, now: Date): boolean {
  * whose review waits for an officer keeps their place until their own check-in day
  * is over, so that a review nobody answers does not keep it for ever. An approval
  * then starts a full window; a rejection cancels them there and then.
+ *
+ * In a REFUNDED group that wait ends with the group's own check-in day if that is
+ * sooner. The clean-up stops looking at one at its check-out, so a joiner whose
+ * nights start later would otherwise be kept with the treasurer never told
+ * (`INV-PAY-016`). A FAILED one is looked at for good.
  */
 export function joinerHasHadTheirTime(
   joiner: WaitingJoiner,
   settlement: { status: PaymentStatus; updatedAt: Date },
   { checkIn, now, clubToday }: { checkIn: Date; now: Date; clubToday: Date }
 ): boolean {
-  if (reviewAwaitsOfficer(joiner) && !bookingCheckInDayHasPassed(joiner.checkIn, clubToday)) return false;
-  if (settlement.status === PaymentStatus.REFUNDED && joiner.createdAt >= settlement.updatedAt) return false;
+  const refunded = settlement.status === PaymentStatus.REFUNDED;
+  const reviewHasRunOut =
+    bookingCheckInDayHasPassed(joiner.checkIn, clubToday) ||
+    (refunded && bookingCheckInDayHasPassed(checkIn, clubToday));
+  if (reviewAwaitsOfficer(joiner) && !reviewHasRunOut) return false;
+  if (refunded && joiner.createdAt >= settlement.updatedAt) return false;
   return now >= groupSettlementReapDeadline(groupPlaceSince(joiner), checkIn);
 }

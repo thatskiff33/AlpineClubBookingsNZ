@@ -14,8 +14,8 @@
   A review that nobody answers keeps the place only until the end of the joiner's
   check-in day. The next clean-up then cancels it, and the booking's history says
   no officer answered in time. If the organiser's payment had been refunded, the
-  place is kept and the treasurer is told, as before. **Stuck States** counts by
-  the same rule.
+  place is kept once the group's own check-in day is over, and the treasurer is
+  told, as before. **Stuck States** counts by the same rule.
 
   Joiners already cancelled this way are not brought back. There is nothing to
   run after you upgrade.

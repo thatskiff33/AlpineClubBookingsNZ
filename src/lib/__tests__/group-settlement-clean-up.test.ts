@@ -73,6 +73,20 @@ describe("whether a joiner has had their own time", () => {
     const clubToday = after(today * 24);
     expect(joinerHasHadTheirTime(joiner, { ...settlement, status: "FAILED" }, { checkIn: FAR_OFF, now: clubToday, clubToday })).toBe(expected);
   });
+
+  /** The clean-up stops looking at a refunded group at its check-out, so there the earlier of the two days decides. */
+  it.each([
+    ["FAILED", 10, 20, 11, false],
+    ["FAILED", 10, 20, 21, true],
+    ["REFUNDED", 10, 20, 10, false],
+    ["REFUNDED", 10, 20, 11, true],
+    ["REFUNDED", 20, 10, 10, false],
+    ["REFUNDED", 20, 10, 11, true],
+  ] as const)("%s, the group's stay from day %i and theirs from day %i, their review open on day %i: %s", (status, groupFrom, theirsFrom, today, expected) => {
+    const joiner = { ...waiting, checkIn: after(theirsFrom * 24), adminReviewStatus: "PENDING", createdAt: after(-1), groupPlaceSince: START, updatedAt: START } as const;
+    const clubToday = after(today * 24);
+    expect(joinerHasHadTheirTime(joiner, { ...settlement, status }, { checkIn: after(groupFrom * 24), now: clubToday, clubToday })).toBe(expected);
+  });
 });
 
 /** ALP-1164: the clock on the beds a group holds. */

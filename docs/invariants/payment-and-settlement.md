@@ -2209,26 +2209,26 @@ and **`INV-PAY-147`** (slice evidence).
   them. A settlement retry (PENDING again, clock reset) keeps them: both are
   re-checked under the lock.
 - **Each joiner has a full window of their own first** (ALP-1144): the row keeps its
-  old clock while people go on joining, so a new joiner would otherwise be cancelled
-  at the next run. It runs from when they joined, were last given back or were
+  old clock, so a new joiner would be cancelled at the next run. It runs from when
+  they joined, were last given back or were
   released from review by an approval, or, while they wait for payment, from an
   approval, an edit that closes their open review, or an officer's capacity hold.
   Releasing a hold starts no window.
 - **Nor while their own review waits for an officer** (ALP-1350), until their own
-  check-in day is over (`group-clean-up-open-review.realdb.test.ts`). Their bed
-  still goes back.
+  check-in day is over or, in a REFUNDED group, the group's if sooner
+  (`group-clean-up-open-review.realdb.test.ts`). Their bed still goes back.
 - A hold or a review saved between the clean-up's read and its write keeps the place
   (ALP-1190; `group-clean-up-capacity-hold-race.realdb.test.ts`).
 - **A save that does not move them on restarts no wait** (ALP-1164), a dearer edit
   included: the organiser pays. An edit that first charges for a free place does;
   behind an expired settlement a held bed then has only a new claim's two hours.
 - A REFUNDED settlement's joiners expire the same way (ALP-1126), but only those
-  who joined before its clock last started: the row stays REFUNDED for good. Not
+  who joined before its clock last started: the row stays REFUNDED. Not
   once check-in day has passed ([INV-PAY-016]).
 - A retry that starts no payment and gives its joiners back restarts the clock.
 - `Booking.groupPlaceSince` holds that time, and a claim's ([INV-PAY-032]). Only a
-  database trigger writes it. A joiner not saved since it was added has none, and
-  their booking's last change stands in.
+  database trigger writes it. A joiner not saved since it was added has none: their
+  booking's last change stands in.
 
 ## INV-PAY-034
 

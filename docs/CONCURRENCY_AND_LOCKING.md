@@ -8372,7 +8372,7 @@ requires the joiner's place time to be the one it judged (`groupPlaceUnchangedWh
 and a hold moves that time in its own statement. A hold saved first makes the cancel
 match nothing: the joiner keeps their place, and nothing is recorded, emailed or
 counted for them. It requires the review it judged as well (ALP-1350): the clean-up
-leaves a joiner whose review waits for an officer until their check-in day is over,
+leaves a joiner whose review waits for an officer until the day `INV-PAY-033` names,
 and one opened between the read and the write keeps them too. Every door that opens
 or answers a review takes `lock(1)`, as this cancel does, so that is a second guard;
 the race runs in `group-clean-up-open-review.realdb.test.ts`. The hold is itself an `updateMany` guarded on `PAYMENT_PENDING`: one

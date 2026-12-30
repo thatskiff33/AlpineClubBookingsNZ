@@ -1,6 +1,7 @@
 /**
  * ALP-1350 (`INV-PAY-033`): the unpaid-group clean-up never cancels a joiner while
- * their own review waits for an officer, until their check-in day has passed.
+ * their own review waits for an officer, until their check-in day has passed (in a
+ * refunded group, or the group's if that is sooner).
  * Against real PostgreSQL, because the wait is kept by a database trigger and the
  * cancel is a guarded write.
  *
@@ -56,6 +57,8 @@ type Stay = readonly [checkIn: string, checkOut: string];
 const SEPTEMBER: Stay = ["2026-09-01", "2026-09-04"];
 /** Check-in is on day four of these cases: 4 July ends at the club 84 hours in. */
 const THIS_WEEK: Stay = ["2026-07-04", "2026-07-07"];
+/** Starts the day a THIS_WEEK group goes home, when the clean-up stops looking at a refunded one. */
+const AFTER_THE_GROUP: Stay = ["2026-07-07", "2026-07-10"];
 
 let prisma: PrismaClient;
 let batches: typeof import("@/lib/booking-batch-modification-service");
@@ -317,9 +320,9 @@ const neverAnswers: Door = async (booking) => {
   const WAITING_UNDER_REVIEW = ["PAYMENT_PENDING", "PENDING", "no beds"];
 
   /** Claimed by the organiser's press, sent to an officer, and the bed given back at 49 hours. */
-  async function underReviewWithTheBedGivenBack(stay: Stay = SEPTEMBER): Promise<Seeded> {
+  async function underReviewWithTheBedGivenBack(stay: Stay = SEPTEMBER, ownStay: Stay = stay): Promise<Seeded> {
     await group(stay);
-    const booking = await joiner(stay);
+    const booking = await joiner(ownStay);
     await settle();
     await removeAdult(booking);
     hoursIn(49);
@@ -462,8 +465,11 @@ const neverAnswers: Door = async (booking) => {
       expect(await cancelledReasons(booking)).toEqual([expect.stringMatching(/^No officer answered this booking's review before the stay began/)]);
     });
 
-    it("the same in a refunded group: they are kept, and the treasurer is told once (INV-PAY-016)", async () => {
-      const booking = await underReviewWithTheBedGivenBack(THIS_WEEK);
+    it.each([
+      ["on the group's own nights", THIS_WEEK],
+      ["on nights that start as the group goes home", AFTER_THE_GROUP],
+    ])("the same in a refunded group, by the group's check-in day: a joiner %s is kept, and the treasurer is told once (INV-PAY-016)", async (_where, ownStay) => {
+      const booking = await underReviewWithTheBedGivenBack(THIS_WEEK, ownStay);
       // The organiser's payment had been handed back, after this joiner came.
       await prisma.booking.update({ where: { id: booking.id }, data: { createdAt: new Date(START - 99 * HOUR) } });
       await prisma.groupBookingSettlement.updateMany({ where: { groupBookingId: groupId }, data: { status: "REFUNDED" } });
