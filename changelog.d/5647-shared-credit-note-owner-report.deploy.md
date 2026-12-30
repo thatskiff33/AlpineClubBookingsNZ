@@ -44,5 +44,6 @@ runbook is "List the refunded totals the shared-note rule changes (#5466)" in
 
 The report ends with "Nothing was changed." Its first line gives how many
 payments it checked and how many the rule changes, and a later line how many
-notes to check by hand; with none in either, the report asks nothing more. It cannot list a bank-transfer booking A that was paid
-partly with account credit (step 4 of the runbook).
+notes to check by hand; with none in either, the report asks nothing more.
+It never marks CHECK for a bank-transfer booking A that was paid partly with
+account credit, and may not list it at all (step 4 of the runbook).
