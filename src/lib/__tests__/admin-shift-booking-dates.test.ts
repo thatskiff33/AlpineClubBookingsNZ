@@ -53,6 +53,9 @@ const tx = {
   choreAssignment: { findMany: vi.fn().mockResolvedValue([]) },
 };
 
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: (cb: (client: typeof tx) => unknown) => cb(tx),

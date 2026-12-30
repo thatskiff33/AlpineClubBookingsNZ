@@ -102,8 +102,8 @@ const REVIEWED: Record<string, Classification> = {
   "src/lib/booking-create.ts|computed:effectiveStatus{?,AWAITING_REVIEW,CONFIRMED,PAYMENT_PENDING,PENDING}|1": { kind: "NO_SALE_STATUS", why: "AWAITING_REVIEW or the requested PENDING, PAYMENT_PENDING or CONFIRMED" },
   "src/app/api/admin/bookings/[id]/force-confirm/route.ts|spread:reviewPark{?}|1": { kind: "NO_SALE_STATUS", why: "the review columns of `waitlistConfirmReviewPark` (ALP-1269), never a status" },
   "src/lib/waitlist.ts|payload:updateData{?,AWAITING_REVIEW,PAYMENT_PENDING,PENDING}|1": { kind: "NO_SALE_STATUS", why: "a member's waitlist accept: it waits for payment, a hold's end or an officer, and spreads the same review columns" },
-  "src/lib/waitlist-nights-left.ts|spread:shortenedStayColumns(candidate, stay){?}|1": { kind: "NO_SALE_STATUS", why: "the nights left of a waitlist entry (ALP-1269): its dates and review columns, never its status" },
-  "src/lib/waitlist-nights-left.ts|spread:shortenedStayColumns(entry, stay){?}|1": { kind: "NO_SALE_STATUS", why: "the same columns, for an entry offered at another lodge" },
+  "src/lib/waitlist-nights-left.ts|spread:(await shortenedStayColumns(tx, candidate, stay, format)){?}|1": { kind: "NO_SALE_STATUS", why: "the nights left of a waitlist entry (ALP-1269): its dates and review columns, never its status" },
+  "src/lib/waitlist-nights-left.ts|spread:(await shortenedStayColumns(tx, entry, stay, format)){?}|1": { kind: "NO_SALE_STATUS", why: "the same columns, for an entry offered at another lodge" },
   "src/lib/payment-reconciliation.ts|computed:restoredStatus{?,PAYMENT_PENDING}|1": { kind: "NO_SALE_STATUS", why: "a mark-paid reversal restores the unpaid status" },
 };
 

@@ -402,8 +402,8 @@ invariants hold in addition to every #2365/#2524/#2525 invariant above:
 
 ### INV-EXCEPT-025
 
-- **The adult-supervision review is never decided by proxy.** A party with a minor
-  and no adult (#1372, `requiresAdultSupervisionReview`) is a different rule from
+- **The adult-supervision review is never decided by proxy.** A child's night
+  with no adult (#1372, `INV-HOST-054`) is a different rule from
   either policy-exception reason code: the drift gate cannot evaluate it, the
   officer's card never mentions it, and a minimum-stay-only approval requires no
   written reason at all. An approval therefore opens it PENDING and BLOCKED, with

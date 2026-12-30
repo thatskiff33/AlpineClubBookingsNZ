@@ -138,16 +138,18 @@ what that member receives.
    runs from 6:00 AM to 11:00 PM on the hour and half hour; the system accepts
    any half hour of the day, so an out-of-hours arrival can still be recorded
    through the API or just mentioned to the hut leader. If the
-   booking has minors without an adult, an admin reason box appears — because
-   you are an admin the booking is auto-approved, and the reason is stored in
-   the audit trail.
+   booking has a child, youth or infant on a night with no adult staying, the
+   page lists those nights after you press the button and asks for a reason
+   before it books. The club can turn this off on
+   [Booking Policies](booking-policies.md#adult-member-hosting).
 3. If Internet Banking is enabled and there is money to pay, choose the
    **Payment method** (Card or Internet Banking).
 4. Click **Confirm Booking** (or **Save as Draft** to hold it without
    confirming). Over-capacity bookings must be confirmed with the explicit
    over-capacity button and cannot be saved as drafts. A booking that also has
    non-member guests on nights with no adult member staying needs a reason as
-   well: the page asks one question at a time, and remembers your answer to the
+   well. If the same booking also has a child with no adult, one reason answers
+   both. Otherwise the page asks one question at a time, and remembers your answer to the
    first while you answer the second.
 5. In the **Email the member about this booking?** dialog, choose **Create and
    email member** or **Create without emailing**. Your choice is recorded in the
@@ -225,6 +227,7 @@ This is a wizard, not a settings page. The inputs it collects:
 | The whole page shows a view-only notice | Your admin role can view booking tools but not create bookings | Ask a full admin for bookings edit access |
 | Only the lodge kiosk matched the member search | You searched a term that only matches the shared kiosk login | Search by the member's own name or email — the kiosk cannot own bookings |
 | "Some nights are over lodge capacity" panel | The booking exceeds available beds | Review the per-night list and press **Confirm over-capacity and create**, or reduce guests/dates |
+| "A child is staying with no adult" panel | A child, youth or infant is booked on a night with no adult on the booking who has agreed to come | Check the nights listed. Add an adult or change the stay, or type a reason and press **Record the reason and create** (or **save the draft**). The member can read this reason on their booking |
 | "No adult member is staying with these guests" panel | The club's hosting rule applies: non-member guests are staying on a night with no adult member | Type the reason and press **Record the reason and create** (or **Record the reason and save the draft**), or change the guests or dates. The reason and your name are recorded with the booking |
 | A panel says "This has changed since you answered" | You had already answered, but the nights, the number over capacity or the club's hosting rule are not what they were | Read the panel again and answer it again. The page keeps an answer only for the booking on it: another member, party, stay or lodge, or going back a step, starts again |
 | "The free beds for these dates could not be checked" | The connection dropped, or the site answered with an error, while the dates were being checked, so the page stays on Step 1. Step 2 is not opened, because its warning about beds running short needs that answer | Check your connection, then choose the dates again. If the message keeps coming back, wait a minute and try again, then reload the page |

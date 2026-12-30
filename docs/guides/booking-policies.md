@@ -207,9 +207,10 @@ is never refused for the minimum stay.
 Some clubs want a club member present whenever non-member guests are staying.
 This card asks for that, without ever leaving a member at a dead end.
 
-The card carries **two separate settings**, and they are resolved
-independently: what happens when a night is not covered, and which adult members
-count as covering it. A lodge may override one and inherit the other.
+The card carries **three separate settings**, and they are resolved
+independently: what happens when a non-member guest's night is not covered, what
+happens when a child has a night with no adult, and which adult members count for
+non-member guests. A lodge may override one and inherit the others.
 
 1. Open **Booking Policies → Adult Member Hosting** and click **Edit**.
 2. Choose what happens when a non-member guest is booked on a night with no
@@ -228,7 +229,26 @@ count as covering it. A lodge may override one and inherit the other.
      capacity is checked again when the request is approved, so it can fail then.
      No upgrade turns this on: a club has to choose it deliberately.
 
-3. Choose **Adult members who count**. Either inherit the choice above this scope
+3. Choose what happens with **Children without an adult**. This is a separate rule
+   from the one above, and covers member and non-member children alike:
+
+   - **Send to a Booking Officer to approve** is what every club has until it
+     chooses. If a child, youth or infant would stay a night with no adult on their
+     booking who has agreed to come, the member sees which nights and says why, and
+     the booking waits in **Booking Requests → Approvals**. A booking you make
+     yourself asks you for the reason instead.
+   - **Allowed, no adult needed** turns the rule off. A review already open stays
+     open for you to decide.
+
+   Any adult counts, member or not, as long as they have agreed to come. An adult
+   on another booking does not count for children yet, even where it counts for
+   non-member guests. Changing the setting never re-opens or changes a booking
+   already made.
+
+   Example: Sam is booked for Friday only, and nine-year-old Mia for Friday to
+   Sunday. Saturday and Sunday go to a Booking Officer.
+
+4. Choose **Adult members who count**. Either inherit the choice above this scope
    or make your own, then tick the kinds of adult member that count. They are
    independent and combine with OR: a night is covered when at least one ticked
    kind covers it, and different nights of one booking may be covered by
@@ -492,6 +512,7 @@ into every lodge.
 | Policy-exception hold | Cancellation → club-wide defaults | Review window for a new held request | 7 days | 1–30; capped at the first held night, with a 24-hour floor. Existing requests keep their stamped deadline |
 | Exception capacity handling | Minimum Stay | Whether a future exception request holds the affected capacity while it waits | Existing rows: Hold | Required on create; Hold wins when several eligible rules apply; a hold ends when the request is decided or its deadline passes (the configured hold length, 7 days by default, never past the first night held, never under 24 hours) |
 | Non-member guests without adult member cover | Adult Member Hosting | Allowed; allowed but sent to a Booking Officer; or stopped unless corrected or an exception is approved | Allowed (club); Use the club-wide setting (lodge) | The club-wide scope cannot inherit; no upgrade selects "stopped" |
+| Children without an adult | Adult Member Hosting | Allowed; or sent to a Booking Officer to approve | Send to a Booking Officer (club); Use the club-wide setting (lodge) | Looks at every night a child stays. Existing bookings are not re-opened |
 | Adult members who count | Adult Member Hosting | Either or both of: on the same booking; on another booking on the same account | Inherit (lodge and club) — the built-in default is "on the same booking" | At least one must be ticked when you set your own; there are two options and no others |
 | Exception capacity handling | Adult Member Hosting | Whether a future exception request holds the affected capacity while it waits | None — you must choose | Required on every save; the same hold deadline applies |
 | Charge the change fee on both bookings | Cancellation (club-wide) | Whether a member who moves two of their own bookings together, because one relies on the other for adult supervision, pays the change fee on both | on — charge both | Club-wide only, like the non-member hold beside it; the fee *tiers* stay per lodge. Off charges only the booking the member was editing |

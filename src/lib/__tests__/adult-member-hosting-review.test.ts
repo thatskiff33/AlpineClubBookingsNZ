@@ -1032,7 +1032,7 @@ describe("structured review reason codes (#2364)", () => {
       "ADULT_SUPERVISION",
       "ADULT_MEMBER_HOSTING_REQUIRED",
     ]);
-    expect(sentences[0]).toMatch(/does not include an adult guest/);
+    expect(sentences[0]).toMatch(/a child staying a night with no adult/);
     expect(sentences[1]).toMatch(/no adult member is staying/);
     expect(sentences[0]).not.toBe(sentences[1]);
   });

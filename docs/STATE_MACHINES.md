@@ -532,7 +532,7 @@ Lodge check-in gate (F27 / #1372 + #1422) — status-preserving. A booking that
 carries a pending admin review (`requiresAdminReview` true and
 `adminReviewStatus = PENDING`) is BLOCKED from lodge check-in, but the block
 never changes the booking's status. The canonical case is a paid booking edited
-down to only under-18 guests (no adult): it stays PAID (captured-money
+so that a child has a night with no adult (`INV-HOST-054`): it stays PAID (captured-money
 invariant, #1100) yet cannot arrive until an admin clears the review. The block
 is reason-agnostic (#1422): any pending admin review gates check-in — today
 adult-supervision is the only such reason, but a future review type inherits the
@@ -3883,8 +3883,8 @@ receipt, a booking that used the credit remains short by that amount in Xero.
 capacity unavailable -> WAITLISTED
 capacity opens/admin offers -> WAITLIST_OFFERED
 offer accepted -> confirmed or paid booking
-offer accepted with a price to pay, or force-confirmed, for a party with no adult and no approval, or at its own lodge with its review still open -> AWAITING_REVIEW
-offer accepted at another lodge for a party with no agreed adult there (an invited member is asked again), approved before or not -> AWAITING_REVIEW
+offer accepted with a price to pay, or force-confirmed, for a party with a child's night no adult covers and no approval for it, or at its own lodge with its review still open -> AWAITING_REVIEW
+offer accepted at another lodge for a party with a child's night no agreed adult covers there (an invited member is asked again), approved before or not -> AWAITING_REVIEW
 offer expires/declined -> WAITLISTED or CANCELLED
 stranded free confirm, admin repair -> WAITLISTED
 ```

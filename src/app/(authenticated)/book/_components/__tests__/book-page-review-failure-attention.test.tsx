@@ -132,6 +132,9 @@ function stubFetch(refusal: Refusal) {
           totalPriceCents: 20000,
           availableCreditCents: 0,
           guests: [],
+          adultSupervision: childAlone(init)
+            ? { needsReason: true, nights: ["2026-08-10"], children: [{ guestIndex: 0, nights: ["2026-08-10"] }] }
+            : { needsReason: false, nights: [], children: [] },
         });
       }
       if (u.includes("/api/promo-codes/available")) return jsonResponse([]);
@@ -145,6 +148,12 @@ function stubFetch(refusal: Refusal) {
     }),
   );
   return posts;
+}
+
+/** The party quoted is children only, as the server would find it. */
+function childAlone(init?: RequestInit): boolean {
+  const { guests = [] } = JSON.parse(String(init?.body ?? "{}")) as { guests?: Array<{ ageTier: string }> };
+  return guests.length > 0 && guests.every((guest) => guest.ageTier === "CHILD");
 }
 
 type Wizard = {
@@ -417,7 +426,7 @@ describe("review-step failures land where the member is looking (#4945)", () => 
         primaryButton: "Submit for Review",
       },
     );
-    const reason = screen.getByLabelText(/Reason for booking without an adult guest/);
+    const reason = screen.getByLabelText(/Why is no adult staying with a child/);
     // Nothing has been refused yet, so the field is not tied to the box.
     expect(reason).not.toHaveAttribute("aria-describedby");
     expect(reason).not.toHaveAttribute("aria-invalid");
@@ -448,7 +457,7 @@ describe("review-step failures land where the member is looking (#4945)", () => 
         primaryButton: "Submit for Review",
       },
     );
-    const reason = screen.getByLabelText(/Reason for booking without an adult guest/);
+    const reason = screen.getByLabelText(/Why is no adult staying with a child/);
 
     fireEvent.click(screen.getByRole("button", { name: "Submit for Review" }));
     await waitFor(() =>

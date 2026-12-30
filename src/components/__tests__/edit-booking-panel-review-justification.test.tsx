@@ -5,10 +5,10 @@ import { render, screen, fireEvent, waitFor } from "@/lib/__tests__/support/club
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditBookingPanel } from "@/components/edit-booking-panel";
 
-// #2104: the member edit panel must collect the "no adult on the booking"
-// justification the modify route requires — proactively when the client-side
-// predicate trips, and reactively when the server returns the
-// REVIEW_JUSTIFICATION_REQUIRED code (client/server drift).
+// #2104, ALP-1353: the member edit panel must collect the reason the modify route
+// requires when a child would have a night with no adult: when the edit preview
+// says so, naming the nights, and when only the save does
+// (REVIEW_JUSTIFICATION_REQUIRED).
 
 const routerRefresh = vi.fn();
 vi.mock("next/navigation", () => ({
@@ -42,6 +42,10 @@ const OK_QUOTE = {
   itemizedChanges: [],
 };
 
+/** What the preview says about the children's nights, for the edit it was asked about. */
+let previewed: { needsReason: boolean; nights: string[]; children: Array<{ name: string; nights: string[] }> } | null;
+const UNCOVERED = { needsReason: true, nights: ["2026-09-02"], children: [{ name: "Kai Kid", nights: ["2026-09-02"] }] };
+
 // modifyResponse lets each test decide what PUT /modify returns.
 let modifyResponse: () => Response;
 
@@ -68,7 +72,7 @@ function installFetch() {
       return jsonResponse({ settings: [] });
     }
     if (url.includes("/modify-quote")) {
-      return jsonResponse(OK_QUOTE);
+      return jsonResponse({ ...OK_QUOTE, ...(previewed ? { adultSupervision: previewed } : {}) });
     }
     if (url.endsWith(`/api/bookings/${BOOKING_ID}/modify`)) {
       return modifyResponse();
@@ -126,7 +130,7 @@ function makeBooking(
   };
 }
 
-const JUSTIFICATION_LABEL = /Reason for leaving no adult on the booking/i;
+const JUSTIFICATION_LABEL = /Why is no adult staying with a child/i;
 
 function reviewField() {
   return screen.queryByLabelText(JUSTIFICATION_LABEL);
@@ -149,6 +153,7 @@ function modifyPutCalls() {
 }
 
 beforeEach(() => {
+  previewed = UNCOVERED;
   installFetch();
   routerRefresh.mockClear();
 });
@@ -158,7 +163,7 @@ afterEach(() => {
 });
 
 describe("EditBookingPanel — no-adult review justification (#2104)", () => {
-  it("renders the justification field when removing the last adult leaves minors only", () => {
+  it("asks for the reason once the preview names a child's uncovered night, and lists it", async () => {
     render(
       <EditBookingPanel
         booking={makeBooking([
@@ -170,48 +175,9 @@ describe("EditBookingPanel — no-adult review justification (#2104)", () => {
     );
 
     expect(reviewField()).toBeNull();
-    // Remove the adult (first guest row) -> remaining is the child only.
     fireEvent.click(removeButtons()[0]);
-    expect(reviewField()).not.toBeNull();
-  });
-
-  it("renders the field when the post-edit set is minors only via an added child", () => {
-    render(
-      <EditBookingPanel
-        booking={makeBooking([
-          { id: "g1", firstName: "Ada", lastName: "Adult", ageTier: "ADULT" },
-          { id: "g2", firstName: "Bea", lastName: "Adult", ageTier: "ADULT" },
-        ])}
-        onDone={vi.fn()}
-      />,
-    );
-
-    expect(reviewField()).toBeNull();
-
-    // Add a non-member CHILD. The control is named "+ Add Non-Member Guest"
-    // since MG4 (#2309) put a second, member-guest button beside it in the
-    // Guests card header — an unqualified "+ Add Guest" no longer exists on
-    // this surface, and on an in-progress edit the same control reads
-    // "+ Add Future Non-Member Guest".
-    fireEvent.click(screen.getByRole("button", { name: "+ Add Non-Member Guest" }));
-    fireEvent.change(screen.getByLabelText("First Name"), {
-      target: { value: "Tam" },
-    });
-    fireEvent.change(screen.getByLabelText("Last Name"), {
-      target: { value: "Tot" },
-    });
-    fireEvent.change(screen.getByLabelText("Age Category"), {
-      target: { value: "CHILD" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
-
-    // Still hidden: two adults remain.
-    expect(reviewField()).toBeNull();
-
-    // Remove both adults -> only the added child remains.
-    fireEvent.click(removeButtons()[0]);
-    fireEvent.click(removeButtons()[0]);
-    expect(reviewField()).not.toBeNull();
+    await waitFor(() => expect(reviewField()).not.toBeNull());
+    expect(screen.getByText(/Kai Kid: .*2 Sep/)).toBeInTheDocument();
   });
 
   it("blocks the save with an inline error and no PUT when the reason is empty", async () => {
@@ -227,6 +193,7 @@ describe("EditBookingPanel — no-adult review justification (#2104)", () => {
 
     fireEvent.click(removeButtons()[0]);
     const saveButton = await waitForSaveEnabled();
+    await waitFor(() => expect(reviewField()).not.toBeNull());
 
     fireEvent.click(saveButton);
 
@@ -253,7 +220,7 @@ describe("EditBookingPanel — no-adult review justification (#2104)", () => {
     fireEvent.click(removeButtons()[0]);
     const saveButton = await waitForSaveEnabled();
 
-    fireEvent.change(screen.getByLabelText(JUSTIFICATION_LABEL), {
+    fireEvent.change(await screen.findByLabelText(JUSTIFICATION_LABEL), {
       target: { value: "Grandparent is collecting them each night." },
     });
     fireEvent.click(saveButton);
@@ -267,8 +234,9 @@ describe("EditBookingPanel — no-adult review justification (#2104)", () => {
   });
 
   it("reveals the field reactively when the server returns REVIEW_JUSTIFICATION_REQUIRED", async () => {
-    // Two adults; remove one leaves an adult, so the local predicate does NOT
-    // trip and the field starts hidden — only the server response reveals it.
+    // The preview found nothing, so the field starts hidden: only the save's
+    // answer reveals it.
+    previewed = null;
     modifyResponse = () =>
       jsonResponse(
         {
@@ -293,7 +261,6 @@ describe("EditBookingPanel — no-adult review justification (#2104)", () => {
     fireEvent.click(removeButtons()[0]);
     const saveButton = await waitForSaveEnabled();
 
-    // Local predicate did not trip (an adult remains).
     expect(reviewField()).toBeNull();
     fireEvent.click(saveButton);
 
@@ -303,7 +270,7 @@ describe("EditBookingPanel — no-adult review justification (#2104)", () => {
     ).toBeTruthy();
   });
 
-  it("never shows the field when acting as an admin", () => {
+  it("asks an officer for nothing, but shows them the nights their save approves", async () => {
     render(
       <EditBookingPanel
         booking={makeBooking(
@@ -319,10 +286,13 @@ describe("EditBookingPanel — no-adult review justification (#2104)", () => {
     );
 
     fireEvent.click(removeButtons()[0]);
+    expect(await screen.findByText(/Saving records that you approved these nights/)).toBeInTheDocument();
+    expect(screen.getByText(/Kai Kid: .*2 Sep/)).toBeInTheDocument();
     expect(reviewField()).toBeNull();
   });
 
-  it("does not re-prompt when the booking is already flagged for review", () => {
+  it("does not re-prompt when the preview says the open review already covers it", async () => {
+    previewed = { ...UNCOVERED, needsReason: false };
     render(
       <EditBookingPanel
         booking={makeBooking(
@@ -337,6 +307,7 @@ describe("EditBookingPanel — no-adult review justification (#2104)", () => {
     );
 
     fireEvent.click(removeButtons()[0]);
+    await waitForSaveEnabled();
     expect(reviewField()).toBeNull();
   });
 });

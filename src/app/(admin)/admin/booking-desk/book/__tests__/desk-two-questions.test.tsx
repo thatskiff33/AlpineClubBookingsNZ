@@ -96,6 +96,7 @@ interface Press {
   notes?: string
   confirmOverCapacity?: boolean
   adultMemberHostingReason?: string
+  adultSupervisionReason?: string
   attempt: { key: string }
 }
 
@@ -106,6 +107,8 @@ let lodge: {
   /** Nights a guest has no adult member, or null when the reply cannot be compared. */
   uncovered: string[] | null
   policyVersion: number
+  /** Nights a child has no adult (`INV-HOST-054`). */
+  childNights: string[]
 }
 let presses: Press[]
 /** Answers handed out before the lodge is looked at: a lost reply, another refusal. */
@@ -120,6 +123,19 @@ const CARD_REFUSED = "The club's card service did not answer. Nothing was saved.
 const refusedOtherwise = () => Response.json({ error: CARD_REFUSED }, { status: 422 })
 
 function create(press: Press): Response {
+  if (!press.adultSupervisionReason && lodge.childNights.length > 0) {
+    return Response.json(
+      {
+        error: "A child on this booking stays with no adult who has agreed to come.",
+        code: "ADULT_SUPERVISION_CONFIRM_REQUIRED",
+        adultSupervision: { nights: lodge.childNights, children: [{ name: "Mia Visitor", nights: lodge.childNights }] },
+        adultMemberHosting: lodge.uncovered?.length
+          ? { details: "No adult member is hosting Robin Visitor.", violations: [] }
+          : undefined,
+      },
+      { status: 409 },
+    )
+  }
   if (!press.adultMemberHostingReason && lodge.uncovered?.length !== 0) {
     const nights = lodge.uncovered
     return Response.json(
@@ -157,7 +173,7 @@ function create(press: Press): Response {
 }
 
 beforeEach(() => {
-  lodge = { over: { "2026-08-10": 1 }, uncovered: ["2026-08-10"], policyVersion: 1 }
+  lodge = { over: { "2026-08-10": 1 }, uncovered: ["2026-08-10"], policyVersion: 1, childNights: [] }
   presses = []
   first = []
   hold = null
@@ -447,6 +463,42 @@ describe("answers belong to one booking", () => {
     await act(async () => release())
     await waitFor(() => expect(banner()).toHaveTextContent("The page has changed since you tried to make a booking for Alex Member"))
     expect(presses).toHaveLength(1)
+  })
+})
+
+describe("a child with no adult staying (ALP-1353)", () => {
+  const CHILD = "A child is staying with no adult"
+
+  it("lists the nights and answers both rules with one reason", async () => {
+    lodge = { ...lodge, over: {}, childNights: ["2026-08-10", "2026-08-11"] }
+    await start()
+    await confirm()
+    await asked(CHILD)
+    expect(screen.getByText(/Mia Visitor: .*10 Aug 2026.* and .*11 Aug 2026/)).toBeInTheDocument()
+    expect(screen.getByText("No adult member is hosting Robin Visitor.")).toBeInTheDocument()
+    expect(screen.getByText(/The member can read this reason/)).toBeInTheDocument()
+    await giveReason()
+    await opened("booking-new")
+    expect(presses).toHaveLength(2)
+    expect(presses[0]).not.toHaveProperty("adultSupervisionReason")
+    expect(presses[1]).toMatchObject({ adultSupervisionReason: REASON, adultMemberHostingReason: REASON })
+  })
+
+  it("asks again, with the reason cleared, when the nights have changed", async () => {
+    lodge = { ...lodge, over: { "2026-08-10": 1 }, uncovered: [], childNights: ["2026-08-10"] }
+    await start()
+    await confirm()
+    await asked(CHILD)
+    await giveReason()
+    await asked(CAPACITY)
+    first = [refusedOtherwise]
+    await click("Confirm over-capacity and create")
+    await waitFor(() => expect(banner()).toHaveTextContent(CARD_REFUSED))
+    lodge.childNights = ["2026-08-10", "2026-08-11"]
+    await confirm()
+    await asked(CHILD)
+    expect(screen.getByText(CHANGED)).toBeInTheDocument()
+    expect(screen.getByLabelText("Reason")).toHaveValue("")
   })
 })
 

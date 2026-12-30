@@ -896,7 +896,7 @@ describe("Create booking guest normalization", () => {
 
     const createCall = (mockedPrisma.booking.create as ReturnType<typeof vi.fn>).mock.calls[0][0];
     expect(createCall.data.requiresAdminReview).toBe(true);
-    expect(createCall.data.adminReviewReason).toContain("does not include an adult");
+    expect(createCall.data.adminReviewReason).toContain("a child staying with no adult");
     expect(createCall.data.adminReviewStatus).toBe("PENDING");
     expect(createCall.data.memberReviewJustification).toBe(
       "Both grandparents are taking the kids and have stayed before."

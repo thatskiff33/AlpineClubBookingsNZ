@@ -162,11 +162,21 @@ export async function loadSupervisionChange(
 ): Promise<SupervisionChange> {
   if (!changeMatters(booking, after)) return NOTHING_TO_JUDGE;
   const mode = await loadAdultSupervisionMode(booking.lodgeId, tx);
-  const halves: OtherHalf[] = await tx.booking.findMany({
+  const halves = await tx.booking.findMany({
     where: hostingSiblingWhere(booking),
     select: HALF_SELECT,
     orderBy: { id: "asc" },
   });
+  return supervisionChange(mode, booking, after, halves);
+}
+
+/** The same, over what was read. */
+export function supervisionChange(
+  mode: AdultSupervisionMode,
+  booking: Party,
+  after: Party,
+  halves: readonly OtherHalf[],
+): SupervisionChange {
   return {
     ...changeOf(mode, { before: booking, after }, { before: halves, after: halves }),
     otherHalves: halves.map((half) => {

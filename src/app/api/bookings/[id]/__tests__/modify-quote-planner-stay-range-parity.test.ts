@@ -76,6 +76,9 @@ const h = vi.hoisted(() => ({
   assertLinkedBookingMembersCanBeBooked: vi.fn(),
 }));
 
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 vi.mock("@/lib/auth", () => ({ auth: h.auth }));
 vi.mock("@/lib/session-guards", () => ({
   requireActiveSessionUser: h.requireActiveSessionUser,
@@ -209,7 +212,7 @@ import { editQuotedRefundRoute } from "@/lib/edit-quoted-figures";
 import { prepareGuestPlan } from "@/lib/booking-modify-plan";
 import { resolveTargetDates } from "@/lib/booking-modify-validation";
 import { buildModificationProposalParties } from "@/lib/booking-exception-request-service";
-import { requiresAdultSupervisionReview } from "@/lib/booking-review";
+import { assessAdultSupervision, type SupervisionGuest } from "@/lib/adult-supervision";
 import {
   eachDateOnlyInRange,
   formatDateOnly,
@@ -1139,15 +1142,17 @@ describe("#2563 the preview, the save and the freeze resolve one party", () => {
         priceParty(planner.pricedParty).totalPriceCents,
       );
 
-      // 6. The adult-supervision (child-safety) rule judges the same party. The
-      //    preview does not run the rule — the save does — so what has to match
-      //    is its INPUT, checked by evaluating the pure predicate on both.
+      // 6. The adult-supervision (child-safety) rule judges the same party: the
+      //    preview and the save each run it on their own resolved rows, so what has
+      //    to match is that INPUT, checked by assessing both night by night.
       //    Nobody here needed consent, which the rule now requires to be stated.
-      const noConsent = (rows: Array<{ ageTier: string }>) =>
-        rows.map((row) => ({ ...row, consentStatus: null }));
-      expect(requiresAdultSupervisionReview(noConsent(route.party!))).toBe(
-        requiresAdultSupervisionReview(noConsent(planner.party)),
-      );
+      const uncovered = (rows: ReturnType<typeof partyShape>) =>
+        assessAdultSupervision(
+          rows.map((row) => ({ ...row, consentStatus: null }) as unknown as SupervisionGuest),
+          booking,
+          "ADMIN_REVIEW_REQUIRED",
+        ).children;
+      expect(uncovered(route.party!)).toEqual(uncovered(planner.party));
 
       // 7. Minimum stay is judged over the resolved envelope, or not at all when
       //    the envelope did not move (#2363 — the apply path exempts it too).

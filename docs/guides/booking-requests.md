@@ -792,10 +792,17 @@ Two things worth knowing:
 - **Check-in is still gated by any pending review.** Approving a policy
   exception does not clear an unrelated admin review, and a booking with one
   still cannot check in until that review is cleared. This includes a review your
-  own approval opens: if the approved party is minors with no adult, that
+  own approval opens: if the approved party has a child on a night with no adult, that
   child-safety review is left for a human to decide — approving a minimum-stay
   exception is not a decision about supervision, and you were never asked to make
   one.
+- **An Approvals card names the nights.** It lists each child's nights with no adult
+  who has agreed to come, and beside them any nights a non-member guest has no
+  adult member hosting. Approving covers the nights shown and no others: if the
+  booking later changes so that another night is uncovered, it comes back. When the
+  hosting nights are there too, one approval decides both and needs admin notes. If
+  the booking changed since you opened the page, the approval is refused and you
+  are asked to reload.
 - **An approved new booking emails the member** what was approved and what is
   left to pay, because they are not standing in the payment screen the way an
   ordinary booker is. The amount comes from the money the club has actually

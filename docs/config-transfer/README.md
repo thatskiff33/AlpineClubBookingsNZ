@@ -361,7 +361,9 @@ deeper reference for what each category contains and the import safety model.
 
   The category carries a SECOND required file, `booking-policies/adult-member-hosting.csv`
   (#2364), under the same replace-set rules and the same exact-header
-  discipline. Its ordered header is `scope,mode,capacityMode`; `scope` uses the
+  discipline. Its ordered header is `scope,mode,capacityMode,hostScopes,childrenWithoutAdult`
+  (one without the last column, from an older app, is accepted and leaves the
+  children's choice alone); `scope` uses the
   same `club-wide` / `lodge:<slug>` vocabulary, `mode` is `INHERIT`, `DISABLED`
   or `ADMIN_REVIEW_REQUIRED`, and `INHERIT` is refused for `club-wide`, which has
   nothing to inherit from. A scope omitted from the file is previewed as

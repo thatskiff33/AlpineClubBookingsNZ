@@ -23,6 +23,14 @@ const h = vi.hoisted(() => ({
   logAudit: vi.fn(),
 }));
 
+// The nights on the card and its key have their own suites
+// (`children-need-an-adult.realdb.test.ts`); here nothing is left uncovered.
+vi.mock("@/lib/adult-supervision-card", () => ({
+  loadSupervisionDecision: async () => ({
+    card: { key: "nothing-shown", uncoveredNights: [], hostingNights: [], hostingPending: false },
+    evidence: { version: 1, uncovered: [], decided: [] },
+  }),
+}));
 vi.mock("@/lib/require-recent-auth", () => ({
   requireRecentAuth: async () => ({ ok: true }),
 }));

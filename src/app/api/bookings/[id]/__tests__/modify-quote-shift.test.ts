@@ -12,6 +12,9 @@ const h = vi.hoisted(() => ({
   getDefaultLodgeId: vi.fn(),
 }));
 
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 vi.mock("@/lib/auth", () => ({ auth: h.auth }));
 vi.mock("@/lib/session-guards", () => ({
   requireActiveSessionUser: h.requireActiveSessionUser,

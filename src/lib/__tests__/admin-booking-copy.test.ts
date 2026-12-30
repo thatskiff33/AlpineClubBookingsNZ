@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => ({
   }),
 }));
 
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     booking: { findUnique: mocks.bookingFindUnique },
