@@ -19,6 +19,7 @@ import {
   isUnsavedGuestRef,
   nightsOf,
   supervisedNights,
+  type AdultSupervisionAssessment,
   type AdultSupervisionMode,
   type ChildNights,
   type SupervisionGuest,
@@ -35,6 +36,7 @@ import {
   supervisionReviewData,
   type ReviewedBooking,
 } from "@/lib/booking-modify-review";
+import { minorsReviewAlertShouldFire } from "@/lib/booking-review";
 import type { ClubDateFormat } from "@/lib/club-time";
 
 /** The guest columns the rule reads. */
@@ -100,6 +102,20 @@ export async function loadAdultSupervisionMode(
   db: AdultMemberHostingPolicyDb,
 ): Promise<AdultSupervisionMode> {
   return (await loadAdultMemberHostingPolicy(lodgeId, db)).supervisionMode;
+}
+
+/**
+ * A party not saved yet, judged under the choice at its lodge. The choice is not
+ * read for a party with no child.
+ */
+export async function assessPlannedParty(
+  db: AdultMemberHostingPolicyDb,
+  lodgeId: string | null | undefined,
+  guests: readonly SupervisionGuest[],
+  range: BookingStayRange,
+): Promise<AdultSupervisionAssessment> {
+  const mode = guests.some(isSupervisedChild) ? await loadAdultSupervisionMode(lodgeId, db) : "DISABLED";
+  return assessAdultSupervision(guests, range, mode);
 }
 
 /** Another party's guests as cover only. Its nights are its own, never this booking's range. */
@@ -189,33 +205,49 @@ export function supervisionChange(
   };
 }
 
+/** Nobody making the change was shown this half's nights, so an officer's change never approves them. */
 const OTHER_HALF_DOOR = {
-  approvedNote: "Approved by admin with a change to the other half of this booking.",
+  approvedNote: null,
   automaticReason: (nights: string) =>
     `Automatic: a change to the other half of this booking left a child with no adult on ${nights}.`,
   parkedKeepsReview: true,
 };
 
+/** A paid booking a change has just kept from check-in, for the officers' email. */
+export interface NewlyBlockedBooking {
+  checkIn: Date;
+  checkOut: Date;
+  guests: readonly unknown[];
+  adminReviewReason: string | null;
+}
+
 /**
  * Write what the change did to the other half's review, in the caller's
  * transaction. Only its review columns: its status, its beds and its price stay.
+ * Returns each paid half this newly keeps from check-in, to tell officers about
+ * after the commit (`INV-ADDPAY-004`).
  */
 export async function writeOtherHalfReviews(
   tx: Pick<Prisma.TransactionClient, "booking">,
   { otherHalves }: Pick<SupervisionChange, "otherHalves">,
-  { role, actorId, format }: { role: string; actorId: string; format: ClubDateFormat },
-): Promise<void> {
+  { actorId, format }: { actorId: string; format: ClubDateFormat },
+): Promise<NewlyBlockedBooking[]> {
+  const blocked: NewlyBlockedBooking[] = [];
   for (const { booking, change } of otherHalves) {
     const unchanged =
       JSON.stringify(change.before.map(({ guestId, nights }) => [guestId, nights])) ===
       JSON.stringify(change.after.map(({ guestId, nights }) => [guestId, nights]));
     if (unchanged) continue;
-    const update = resolveModifyReviewUpdate({ booking, role, actorId, change, format, door: OTHER_HALF_DOOR });
+    const update = resolveModifyReviewUpdate({ booking, role: "USER", actorId, change, format, door: OTHER_HALF_DOOR });
     await tx.booking.updateMany({
       where: { id: booking.id, deletedAt: null },
       data: supervisionReviewData(update),
     });
+    if (minorsReviewAlertShouldFire({ previous: booking, updated: { ...update, status: booking.status } })) {
+      blocked.push({ ...booking, adminReviewReason: update.adminReviewReason });
+    }
   }
+  return blocked;
 }
 
 /**

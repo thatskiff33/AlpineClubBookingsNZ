@@ -63,14 +63,9 @@ import {
   drainSupersededPrimaryIntents,
   executeBookingModificationRefund,
 } from "@/lib/booking-modification-settlement";
-import {
-  sendAdminMinorsOnlyReviewAlert,
-  sendBookingModifiedEmail,
-} from "@/lib/email";
-import {
-  ADULT_SUPERVISION_REVIEW_REASON,
-  minorsReviewAlertShouldFire,
-} from "@/lib/booking-review";
+import { sendBookingModifiedEmail } from "@/lib/email";
+import { alertBlockedForReview } from "@/lib/blocked-for-review-alert";
+import { minorsReviewAlertShouldFire } from "@/lib/booking-review";
 import { supervisionReviewData } from "@/lib/booking-modify-review";
 import { settleSupervisionEvidence, writeOtherHalfReviews } from "@/lib/adult-supervision-party";
 import {
@@ -1924,7 +1919,7 @@ export async function modifyBookingBatch({
     // where one of two linked bookings has moved would be refused by this very
     // rule, over a state that was never going to be committed. The obligation
     // travels back to the caller as `pendingHostingReconcile`.
-    await writeOtherHalfReviews(tx, guestPlan.supervision, { role: guestPlan.guestAuthorizationIsAdmin ? "ADMIN" : "USER", actorId: actor.id, format });
+    const otherHalvesBlocked = await writeOtherHalfReviews(tx, guestPlan.supervision, { actorId: actor.id, format });
     const reconcileHosting = async () => {
       await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth: preparation.yearEndMonth,
       ...(approvedExceptionAdultMemberHostingDecision
@@ -2040,6 +2035,7 @@ export async function modifyBookingBatch({
         previous: booking,
         updated: updatedBooking,
       }),
+      otherHalvesBlocked,
       paymentId: booking.payment?.id ?? null,
       paymentCustomerId: booking.payment?.stripeCustomerId ?? null,
       memberEmail: bookingOwner(booking).member.email,
@@ -2369,20 +2365,7 @@ async function dispatchBatchPostTransactionSideEffects({
   // #1372: an edit that dropped the last adult from a paid booking blocks its
   // lodge check-in (the booking KEEPS its PAID status). Nudge admins to review
   // it, best-effort — an email failure must never affect the completed edit.
-  if (result.minorsOnlyReviewNewlyFlagged) {
-    sendAdminMinorsOnlyReviewAlert({
-      memberName: result.memberName,
-      checkIn: result.booking.checkIn,
-      checkOut: result.booking.checkOut,
-      guestCount: result.booking.guests.length,
-      reviewReason: result.booking.adminReviewReason ?? ADULT_SUPERVISION_REVIEW_REASON,
-    }).catch((err) =>
-      logger.error(
-        { err, bookingId },
-        "Failed to send minors-only review admin alert",
-      ),
-    );
-  }
+  alertBlockedForReview(bookingId, result);
 
   // #2266: a credit-election-only edit changes nothing about the stay, so no
   // change-notification email — same silence as an identity-only name fix.

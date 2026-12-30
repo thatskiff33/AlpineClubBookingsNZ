@@ -56,8 +56,9 @@ function buildCard(booking: CardBooking, otherHalves: readonly CardBooking[]) {
   const gaps = uncoveredWithOtherHalves(booking, otherHalves);
   const evidence = parseSupervisionEvidence(booking.adultSupervisionEvidence);
   // The review is about the nights it recorded, less any an adult has since agreed
-  // to. One from before the nightly rule recorded none, so it is about them all.
-  const uncovered: ChildNights[] = evidence ? childNightsInBoth(evidence.uncovered, gaps) : joinChildNights(gaps);
+  // to. When none of those is left, or none was recorded, it is about every gap.
+  const recorded = childNightsInBoth(evidence?.uncovered ?? [], gaps);
+  const uncovered: ChildNights[] = recorded.length > 0 ? recorded : joinChildNights(gaps);
 
   const hostingPending = booking.adultMemberHostingReviewStatus === "PENDING";
   const hosting = hostingPending ? parseStoredHostingReview(booking.adultMemberHostingReview) : null;

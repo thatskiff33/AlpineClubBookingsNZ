@@ -128,20 +128,23 @@ describe("adult-member hosting settings card (#2364)", () => {
       ...policy, supervisionMode: stored,
       effective: { ...policy.effective, supervisionMode: effective, supervisionModeSource: stored ? "CLUB_WIDE" : "BUILT_IN_DEFAULT" },
     });
-    const field = () => screen.findByLabelText("Children without an adult") as Promise<HTMLSelectElement>;
+    const field = () => screen.findByLabelText("Children without an adult");
+    Element.prototype.scrollIntoView ??= () => {};
 
     it("shows officer approval where nobody has chosen, says other bookings do not count, and saves the choice", async () => {
       const fetchMock = await renderWith(async (_url, init) =>
         json(init?.method === "PUT" ? withChildren(CONFIGURED_CLUB, "DISABLED", "DISABLED") : withChildren(CONFIGURED_CLUB, null)));
-      expect((await field()).value).toBe("ADMIN_REVIEW_REQUIRED");
-      expect([...(await field()).options].map((option) => option.value)).toEqual(["DISABLED", "ADMIN_REVIEW_REQUIRED"]);
+      expect((await field()).textContent).toBe("Send to a Booking Officer to approve");
       expect(screen.getByText(/An adult on another booking does not count for children yet, even where it counts for non-member guests\./)).toBeTruthy();
       expect(screen.getByText(/goes to a Booking Officer\. Any adult on the booking who has agreed to come counts/)).toBeTruthy();
 
       fireEvent.click(screen.getByRole("button", { name: "Edit" }));
       const save = screen.getByRole("button", { name: /Save Hosting Policy/ }) as HTMLButtonElement;
       expect(save.disabled).toBe(true);
-      fireEvent.change(await field(), { target: { value: "DISABLED" } });
+      fireEvent.keyDown(await field(), { key: "ArrowDown" });
+      const options = await screen.findAllByRole("option");
+      expect(options.map((option) => option.textContent)).toEqual(["Allowed, no adult needed", "Send to a Booking Officer to approve"]);
+      fireEvent.keyDown(options[0]!, { key: "Enter" });
       fireEvent.click(save);
       await waitFor(() => expect(screen.getByText("Children: a child may stay a night with no adult.")).toBeTruthy());
       const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT")!;

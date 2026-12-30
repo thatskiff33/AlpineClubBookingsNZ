@@ -41,7 +41,7 @@ import { unpaidAskOffsetHistory } from "@/lib/unpaid-ask-offset-marker";
 import { primaryInvoiceSettlementHistory } from "@/lib/booking-primary-invoice-claim";
 import type { HostingCoverageOverrideInput } from "@/lib/adult-member-hosting-same-owner";
 import { resolveModifyReviewUpdate, supervisionReviewData } from "@/lib/booking-modify-review";
-import { loadSupervisionChange, writeOtherHalfReviews } from "@/lib/adult-supervision-party";
+import { loadSupervisionChange, writeOtherHalfReviews, type NewlyBlockedBooking } from "@/lib/adult-supervision-party";
 import {
   hostingCoverageActorOptions,
   reconcileAdultMemberHostingReviewWithSiblings,
@@ -174,6 +174,8 @@ export type RemoveBookingGuestResult = {
   // #1372: this removal newly dropped a paid (capacity-holding) booking into the
   // blocked minors-only review state, so the route should alert admins.
   minorsOnlyReviewNewlyFlagged: boolean;
+  /** The same for the other half of a split booking (`INV-HOST-055`). */
+  otherHalvesBlocked: NewlyBlockedBooking[];
   /** ALP-1219: the nights a bed came free, for the waitlist pass after commit. */
   freedNights: FreedBookingNights | null;
 };
@@ -673,7 +675,8 @@ export async function removeBookingGuestInTransaction({
   );
   const reviewUpdate = resolveRemovalReviewUpdate({
     booking,
-    role: actorRole,
+    // An officer taking themselves off is a guest leaving, not an officer approving it.
+    role: guestToRemove.memberId === actorMemberId ? "USER" : actorRole,
     actorId: actorMemberId,
     change: supervision,
     format,
@@ -954,7 +957,7 @@ export async function removeBookingGuestInTransaction({
   // names first, and it can strand ANOTHER booking on this account. The
   // disposition travels with the actor — a member is refused and rolled back, an
   // officer is allowed and escalated.
-  await writeOtherHalfReviews(tx, supervision, { role: actorRole, actorId: actorMemberId, format });
+  const otherHalvesBlocked = await writeOtherHalfReviews(tx, supervision, { actorId: actorMemberId, format });
   await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
     ...hostingCoverageActorOptions({
       // #3232: removing a guest moves no dates, so there is no vacated window.
@@ -1003,6 +1006,7 @@ export async function removeBookingGuestInTransaction({
     zeroDollarAutoPaid: lifecycle.zeroDollarAutoPaid,
     supersededPrimaryPaymentIntents: lifecycle.supersededPrimaryPaymentIntents,
     minorsOnlyReviewNewlyFlagged,
+    otherHalvesBlocked,
     freedNights: await readNightsFreedByEdit(tx, booking, today),
   };
 }

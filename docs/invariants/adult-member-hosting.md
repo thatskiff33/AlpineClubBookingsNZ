@@ -1255,7 +1255,12 @@ compliant indefinitely.
   children yet, whatever the lodge's host scopes say.
 - **A change to one half is judged on both.** The other half's review opens, or
   clears, in the same transaction, on its review columns only: its status, beds and
-  price stay.
+  price stay. It opens for a decision even when an officer made the change, because
+  nobody was shown those nights, and a paid half emails officers
+  (`INV-ADDPAY-004`).
+- **Two limits.** Cancelling one half does not judge the other (ALP-1386). A linked
+  move of both halves judges each as it moves, so it can ask for a review that the
+  finished move does not need, never miss one.
 - **A waitlist offer is judged at the lodge making it**, under that lodge's choice,
   on the nights left, with a member asked again there not yet an adult
   (`INV-GUEST-021`).
@@ -1271,6 +1276,11 @@ compliant indefinitely.
   holds the open child-nights and the decided ones, by guest id. An approval with
   none is older than the rule and covers the nights the children held then; the
   first edit that changes those nights writes them down.
+- **The status is read with the evidence.** The release before the rule wrote one
+  without the other: its approval covers the nights that were open, and a cleared
+  review has decided nothing.
+- **Leaving is not approving.** An officer who takes themselves off as a guest opens
+  a review like anybody else.
 - **An open review stays open while any gap is left**, and clears in place when none
   is (`INV-MOD-013`). Switching the rule off never clears one.
 - **One card, one decision.** The queue sends a key of the nights shown; an approval

@@ -30,6 +30,7 @@ import { dateOnlyInstantOf } from "@/lib/club-time";
 import { linkModificationToOutstandingChangeRequest } from "@/lib/booking-change-request-linkage";
 import { assertBookingEnvelopeInvariants } from "@/lib/booking-envelope-invariants";
 import { resolveDateChangeReviewFields, supervisionReviewData } from "@/lib/booking-modify-review";
+import { alertBlockedForReview } from "@/lib/blocked-for-review-alert";
 import { loadSupervisionChange, writeOtherHalfReviews } from "@/lib/adult-supervision-party";
 import {
   hostingCoverageActorOptions,
@@ -1243,7 +1244,7 @@ export async function modifyBookingDates({
     // #2576 §6: arrival and departure changes are a named change class, and moving
     // the nights can take exact-night cover away from another booking on this
     // account. The disposition travels with the actor.
-    await writeOtherHalfReviews(tx, supervision, { role: actor.role, actorId: actor.id, format });
+    const otherHalvesBlocked = await writeOtherHalfReviews(tx, supervision, { actorId: actor.id, format });
     await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
       ...hostingCoverageActorOptions({
         // #3232: THE window this booking has just vacated. This seam runs AFTER
@@ -1317,6 +1318,7 @@ export async function modifyBookingDates({
       memberId: bookingOwner(booking).memberId,
       bookingModificationId: bookingModification.id,
       priceLines,
+      otherHalvesBlocked,
       freedNights: await readNightsFreedByEdit(tx, booking, clubTodayDateOnly),
     } satisfies DateModificationTransactionResult;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
@@ -1371,6 +1373,7 @@ async function runDateChangeAfterCommitSteps({
   // cron sweep is the authority on completion.
   await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth });
 
+  alertBlockedForReview(bookingId, result);
   await dispatchDatePostTransactionSideEffects({
     bookingId,
     actorMemberId,
@@ -2009,7 +2012,7 @@ export async function adminShiftBookingDates({
     // every other coverage-breaking edit. The real officer id and the exact-state
     // token both travel into the under-lock comparison; dropping either makes the
     // 409 retry impossible or turns an attributable override into a system change.
-    await writeOtherHalfReviews(tx, supervision, { role: actor.role, actorId: actor.id, format });
+    const otherHalvesBlocked = await writeOtherHalfReviews(tx, supervision, { actorId: actor.id, format });
     await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
       ...hostingCoverageActorOptions({
         // #3232: THE window this booking has just vacated. This seam runs AFTER
@@ -2037,6 +2040,8 @@ export async function adminShiftBookingDates({
       memberId: bookingOwner(booking).memberId,
       memberEmail: bookingOwner(booking).member.email,
       memberFirstName: bookingOwner(booking).member.firstName,
+      memberName: `${bookingOwner(booking).member.firstName} ${bookingOwner(booking).member.lastName}`,
+      otherHalvesBlocked,
       guestCount: booking.guests.length,
       finalPriceCents: booking.finalPriceCents,
       paymentReference: booking.payment?.reference ?? null,
@@ -2119,6 +2124,7 @@ export async function adminShiftBookingDates({
   }
 
   startWaitlistPassForFreedNights(bookingId, result.freedNights, format);
+  alertBlockedForReview(bookingId, result);
 
   // #2576 §7/§8. An officer's date shift is never refused, so this is the path on
   // which the escalation actually happens: the shift committed a bounded

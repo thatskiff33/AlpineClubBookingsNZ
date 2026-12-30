@@ -65,8 +65,8 @@ export type ReviewedBooking = Pick<
 
 /** How one door differs from Edit Booking, which asks the member for a reason. */
 export interface SupervisionReviewDoor {
-  /** Recorded as the officer's note when their own change is the approval. */
-  approvedNote: string;
+  /** Recorded as the officer's note when their own change is the approval; null where they were not shown the nights. */
+  approvedNote: string | null;
   /** The reason written for somebody nobody can ask, given the nights. */
   automaticReason?: (nights: string) => string;
   /** A parked booking keeps its open review even with no gap left: only an officer releases it. */
@@ -147,7 +147,8 @@ export function resolveModifyReviewUpdate({
   const kept: SupervisionReviewUpdate = {
     requiresAdminReview: booking.requiresAdminReview,
     adminReviewReason: booking.adminReviewReason,
-    memberReviewJustification: justification || booking.memberReviewJustification,
+    // With no review there is nothing for a reason to explain, so none is stored.
+    memberReviewJustification: (recorded && justification) || booking.memberReviewJustification,
     adminReviewStatus: status,
     adminReviewNotes: booking.adminReviewNotes,
     adminReviewedById: booking.adminReviewedById,
@@ -187,7 +188,7 @@ export function resolveModifyReviewUpdate({
 
   const nights = nightsOf(opened);
   const review = { requiresAdminReview: true, adminReviewReason: adultSupervisionReviewReason(nights, format) };
-  if (role === "ADMIN") {
+  if (role === "ADMIN" && door.approvedNote !== null) {
     return {
       ...review,
       memberReviewJustification: justification || null,
@@ -215,15 +216,17 @@ export function resolveModifyReviewUpdate({
 }
 
 /** The same columns as a `Booking` write takes them; the flag that parks is the caller's. */
-export function supervisionReviewData({
-  parkForReview: _parkForReview,
-  adultSupervisionEvidence,
-  ...columns
-}: SupervisionReviewUpdate) {
+export function supervisionReviewData(update: SupervisionReviewUpdate) {
   return {
-    ...columns,
-    adultSupervisionEvidence: adultSupervisionEvidence
-      ? supervisionEvidenceJson(adultSupervisionEvidence)
+    requiresAdminReview: update.requiresAdminReview,
+    adminReviewReason: update.adminReviewReason,
+    memberReviewJustification: update.memberReviewJustification,
+    adminReviewStatus: update.adminReviewStatus,
+    adminReviewNotes: update.adminReviewNotes,
+    adminReviewedById: update.adminReviewedById,
+    adminReviewedAt: update.adminReviewedAt,
+    adultSupervisionEvidence: update.adultSupervisionEvidence
+      ? supervisionEvidenceJson(update.adultSupervisionEvidence)
       : Prisma.DbNull,
   };
 }

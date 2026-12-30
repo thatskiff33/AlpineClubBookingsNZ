@@ -72,12 +72,18 @@ export function childNightsInBoth(from: readonly ChildNights[], other: readonly 
 /**
  * The child-nights an officer has decided. An approval with no evidence is from
  * before the nightly rule and covers every night the children then held.
+ *
+ * The status is read with the evidence, because the release before this rule
+ * writes one and not the other while both run: its approval covers the nights that
+ * were open, and a review it cleared has decided nothing.
  */
 export function decidedChildNights(
   review: { adminReviewStatus: string | null; adultSupervisionEvidence: unknown },
   heldChildNights: readonly ChildNights[],
 ): ChildNights[] {
   const evidence = parseSupervisionEvidence(review.adultSupervisionEvidence);
-  if (evidence) return evidence.decided;
-  return review.adminReviewStatus === "APPROVED" ? joinChildNights(heldChildNights) : [];
+  if (review.adminReviewStatus === null) return [];
+  const approved = review.adminReviewStatus === "APPROVED";
+  if (evidence) return approved ? joinChildNights(evidence.decided, evidence.uncovered) : evidence.decided;
+  return approved ? joinChildNights(heldChildNights) : [];
 }

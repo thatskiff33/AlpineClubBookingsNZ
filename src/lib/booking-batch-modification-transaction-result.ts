@@ -6,6 +6,7 @@
 // `INV-SSOT`); it is re-exported here so each service keeps one import line.
 import type { BookingGuest, PaymentSource, PaymentStatus } from "@prisma/client";
 
+import type { NewlyBlockedBooking } from "@/lib/adult-supervision-party";
 import type { FreedBookingNights } from "@/lib/booking-edit-freed-nights";
 import type { ModifiedBooking } from "@/lib/booking-modification-modified-booking";
 import type { EditQuotedFigures } from "@/lib/edit-quoted-figures";
@@ -123,6 +124,8 @@ export type BatchModificationTransactionResult =
     // #1372: this edit newly dropped a paid (capacity-holding) booking into the
     // blocked minors-only review state, so the post-tx step alerts admins.
     minorsOnlyReviewNewlyFlagged: boolean;
+    /** The same for the other half of a split booking (`INV-HOST-055`). */
+    otherHalvesBlocked: NewlyBlockedBooking[];
     // MG2 #2307: cross-family member guests added by this edit, to be told after
     // the commit. Empty on every family-scope modification.
     memberGuestNotificationRows: MemberGuestAddNotificationRow[];

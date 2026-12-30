@@ -82,6 +82,32 @@ describe("what an approval covers", () => {
   });
 });
 
+describe("columns the release before this rule wrote while both ran", () => {
+  const evidence = { version: 1, uncovered: [{ guestId: "mia", nights: [SAT] }], decided: [] };
+
+  it("its approval, which leaves the evidence as it was, covers the nights that were open", () => {
+    expect(decide(recorded("APPROVED", evidence), [], [SAT])).toMatchObject({ adminReviewStatus: "APPROVED" });
+    expect(() => decide(recorded("APPROVED", evidence), [SAT], [SAT, SUN])).toThrow(BookingModifyReviewJustificationRequiredError);
+  });
+
+  it("a review it cleared has decided nothing, whatever the evidence says", () => {
+    const cleared = { ...NEVER, adultSupervisionEvidence: decided(SAT) as never };
+    expect(decide(cleared, [], [SAT], { reason: "Why" })).toMatchObject({ adminReviewStatus: "PENDING", adultSupervisionEvidence: { decided: [] } });
+  });
+});
+
+it("a reason sent when no review opens is not stored", () => {
+  expect(decide(NEVER, [SAT], [SAT], { reason: "Unasked" })).toMatchObject({ memberReviewJustification: null });
+  expect(decide(NEVER, [], [SAT], { reason: "Unasked", mode: "DISABLED" })).toMatchObject({ memberReviewJustification: null });
+});
+
+it("an officer's change does not approve nights its door never showed them", () => {
+  const door = { approvedNote: null, automaticReason: (nights: string) => `Automatic: ${nights}` };
+  expect(decide(NEVER, [], [SUN], { role: "ADMIN", door })).toMatchObject({
+    adminReviewStatus: "PENDING", adminReviewedById: null, memberReviewJustification: expect.stringMatching(/^Automatic: /),
+  });
+});
+
 describe("an open review", () => {
   const open = recorded("PENDING", { version: 1, uncovered: [{ guestId: "mia", nights: [SAT, SUN] }], decided: [] });
 

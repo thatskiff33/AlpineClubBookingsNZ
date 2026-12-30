@@ -7,6 +7,7 @@
 // re-exported here so each service keeps one import line.
 import type { PaymentSource, PaymentStatus } from "@prisma/client";
 
+import type { NewlyBlockedBooking } from "@/lib/adult-supervision-party";
 import type { FreedBookingNights } from "@/lib/booking-edit-freed-nights";
 import type { ModifiedBooking } from "@/lib/booking-modification-modified-booking";
 import type { BookingModificationPaymentContext } from "@/lib/booking-modification-settlement";
@@ -19,6 +20,8 @@ export type DateModificationTransactionResult =
   BookingModificationPaymentContext & {
     /** #3954: the reduction cancelled the unpaid ask outright, for the member's email. */
     unpaidAskCancelled: boolean;
+    /** Paid halves of a split booking this change newly keeps from check-in (`INV-HOST-055`). */
+    otherHalvesBlocked: NewlyBlockedBooking[];
     /**
      * The plain figure the emails, the response body and the Xero leg read.
      * Inherited from `BookingModificationPaymentContext` until #3371 replaced

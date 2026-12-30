@@ -59,8 +59,7 @@ import {
   MemberGuestAddThrottledError,
   startMemberGuestRefusalClock,
 } from "@/lib/member-guest-probe-guard";
-import { assessAdultSupervision, isSupervisedChild } from "@/lib/adult-supervision";
-import { loadAdultSupervisionMode } from "@/lib/adult-supervision-party";
+import { assessPlannedParty } from "@/lib/adult-supervision-party";
 import { clubFormatValues } from "@/lib/club-format-server";
 
 /**
@@ -419,7 +418,9 @@ export async function POST(request: NextRequest) {
     // A child's nights with no adult (`INV-HOST-054`), so the member sees them and
     // says why before they submit. The same consent prediction as above: somebody
     // still to be asked is not the adult.
-    const supervision = assessAdultSupervision(
+    const supervision = await assessPlannedParty(
+      prisma,
+      quoteLodgeId,
       guests.map((guest) => ({
         ageTier: guest.ageTier,
         consentStatus: awaitsAgreement(guest) ? ("PENDING" as const) : null,
@@ -428,7 +429,6 @@ export async function POST(request: NextRequest) {
         nights: guest.nights,
       })),
       { checkIn, checkOut },
-      guests.some(isSupervisedChild) ? await loadAdultSupervisionMode(quoteLodgeId, prisma) : "DISABLED",
     );
 
     return connectionJson(request, {

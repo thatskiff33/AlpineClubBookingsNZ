@@ -1,5 +1,4 @@
-import { assessAdultSupervision, isSupervisedChild } from "@/lib/adult-supervision";
-import { loadAdultSupervisionMode } from "@/lib/adult-supervision-party";
+import { assessPlannedParty } from "@/lib/adult-supervision-party";
 import { adultSupervisionQuestion } from "@/lib/adult-supervision-question";
 import { plannedSupervisionGuests } from "@/lib/booking-create-guests";
 import type { AgeTier } from "@prisma/client";
@@ -98,6 +97,22 @@ export class CopySupervisionReasonRequiredError extends Error {
   constructor(readonly question: ReturnType<typeof adultSupervisionQuestion>) {
     super(question.error);
     this.name = "CopySupervisionReasonRequiredError";
+  }
+}
+
+/**
+ * The copied nights are asked about afresh: an approval on the source booking was
+ * for its own nights and is never carried (`INV-HOST-056`).
+ */
+async function askAboutUncoveredNights(
+  lodgeId: string | null,
+  guests: Parameters<typeof plannedSupervisionGuests>[0],
+  range: { checkIn: Date; checkOut: Date },
+  format: ClubDateFormat,
+): Promise<void> {
+  const supervision = await assessPlannedParty(prisma, lodgeId, plannedSupervisionGuests(guests), range);
+  if (supervision.nights.length > 0) {
+    throw new CopySupervisionReasonRequiredError(adultSupervisionQuestion(supervision, format));
   }
 }
 
@@ -306,17 +321,8 @@ export async function copyBookingToDraft({
   });
   const guests = consentPlan.guests;
 
-  // The copied nights are asked about afresh: an approval on the source booking was
-  // for its own nights and is never carried (`INV-HOST-056`).
-  if (!adultSupervisionReason && guests.some(isSupervisedChild)) {
-    const supervision = assessAdultSupervision(
-      plannedSupervisionGuests(guests),
-      { checkIn: newCheckIn, checkOut: newCheckOut },
-      await loadAdultSupervisionMode(source.lodgeId, prisma),
-    );
-    if (supervision.nights.length > 0) {
-      throw new CopySupervisionReasonRequiredError(adultSupervisionQuestion(supervision, format));
-    }
+  if (!adultSupervisionReason) {
+    await askAboutUncoveredNights(source.lodgeId, guests, { checkIn: newCheckIn, checkOut: newCheckOut }, format);
   }
 
   const booking = await createDraftBooking({

@@ -107,8 +107,7 @@ import {
   resolveFamilyPhase,
   type FamilyFirstOptions,
 } from "@/lib/member-guest-family-first";
-import { assessAdultSupervision, isSupervisedChild } from "@/lib/adult-supervision";
-import { loadAdultSupervisionMode } from "@/lib/adult-supervision-party";
+import { assessPlannedParty } from "@/lib/adult-supervision-party";
 import { plannedSupervisionGuests } from "@/lib/booking-create-guests";
 import { adultSupervisionQuestion } from "@/lib/adult-supervision-question";
 import {
@@ -1123,7 +1122,9 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
       // Every outsider is taken as a child: whatever they turn out to be, the rule
       // cannot trip when the adults known without them cover every one of those nights.
       const coveredWithoutOutsider =
-        assessAdultSupervision(
+        (await assessPlannedParty(
+          prisma,
+          bookingLodgeId,
           [
             ...plannedSupervisionGuests(familyParty),
             ...plannedSupervisionGuests(
@@ -1131,8 +1132,7 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
             ).map((guest) => ({ ...guest, ageTier: "CHILD" })),
           ],
           requestEnvelope,
-          await loadAdultSupervisionMode(bookingLodgeId, prisma),
-        ).nights.length === 0;
+        )).nights.length === 0;
       const { primaryGuests: countedRows } = decideBookingSplit(requestParty, {
         shouldBePending: requestWouldHold,
         cancelIfGuestsBumped,
@@ -1208,12 +1208,8 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
   // failure here would say whether that outsider is a real adult, so it is the
   // neutral refusal.
   const supervision =
-    (deferredPolicyRefusal || isAuthorizedOnBehalf) && guestInputs.some(isSupervisedChild)
-      ? assessAdultSupervision(
-          plannedSupervisionGuests(guestInputs),
-          { checkIn, checkOut },
-          await loadAdultSupervisionMode(bookingLodgeId, prisma),
-        )
+    deferredPolicyRefusal || isAuthorizedOnBehalf
+      ? await assessPlannedParty(prisma, bookingLodgeId, plannedSupervisionGuests(guestInputs), { checkIn, checkOut })
       : null;
   if (deferredPolicyRefusal && supervision?.nights.length && !memberReviewJustification?.trim()) {
     return deferredPolicyRefusal();

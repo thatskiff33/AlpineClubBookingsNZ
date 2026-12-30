@@ -2,6 +2,7 @@
 
 import { FieldHint, useFieldHint } from "@/components/ui/field-hint"
 import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
 /** The choices this rule has. Refusing the booking is not one of them yet. */
 export type ChildrenWithoutAdultChoice = "INHERIT" | "DISABLED" | "ADMIN_REVIEW_REQUIRED"
@@ -49,18 +50,16 @@ export function ChildrenWithoutAdultField({
   return (
     <div className="space-y-2 max-w-md">
       <Label htmlFor="childrenWithoutAdult">Children without an adult</Label>
-      <select
-        id="childrenWithoutAdult"
-        value={value}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value as ChildrenWithoutAdultChoice)}
-        className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm disabled:bg-muted disabled:text-muted-foreground"
-        {...hint.fieldProps}
-      >
-        {forLodge ? <option value="INHERIT">Use the club-wide setting</option> : null}
-        <option value="DISABLED">{CHILDREN_LABELS.DISABLED}</option>
-        <option value="ADMIN_REVIEW_REQUIRED">{CHILDREN_LABELS.ADMIN_REVIEW_REQUIRED}</option>
-      </select>
+      <Select value={value} disabled={disabled} onValueChange={(next) => onChange(next as ChildrenWithoutAdultChoice)}>
+        <SelectTrigger id="childrenWithoutAdult" className="w-full" {...hint.fieldProps}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {forLodge ? <SelectItem value="INHERIT">Use the club-wide setting</SelectItem> : null}
+          <SelectItem value="DISABLED">{CHILDREN_LABELS.DISABLED}</SelectItem>
+          <SelectItem value="ADMIN_REVIEW_REQUIRED">{CHILDREN_LABELS.ADMIN_REVIEW_REQUIRED}</SelectItem>
+        </SelectContent>
+      </Select>
       <FieldHint {...hint.hintProps}>
         Choose what happens when a child, youth or infant would stay a night with
         no adult on their booking who has agreed to come. Any adult counts, member

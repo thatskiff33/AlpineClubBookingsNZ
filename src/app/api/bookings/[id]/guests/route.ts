@@ -1006,7 +1006,7 @@ export async function POST(
       // take exact-night cover away from another booking on this account (a night
       // range that shifts, an adult member whose row is replaced). The disposition
       // travels with the actor.
-      await writeOtherHalfReviews(tx, supervision, { role: actorRole, actorId: session.user.id, format });
+      await writeOtherHalfReviews(tx, supervision, { actorId: session.user.id, format });
       await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
           ...hostingCoverageActorOptions({
             // #3232: a guest change moves nobody's dates, so no vacated window.

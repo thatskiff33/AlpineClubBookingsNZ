@@ -480,6 +480,33 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
       await edit(parent, { checkOut: SUN, ...stays(parent, [[FRI, SAT]]) });
       expect(await untouched([child])).toEqual([before]);
     });
+
+    it("an officer's change to one half leaves the other half's nights for a decision, and officers are told of a paid one", async () => {
+      const parent = await seed([["ADULT", [FRI, SAT]]]);
+      const child = await seed([["CHILD", [FRI, SAT]]], { ownerId: parent.ownerId, parentId: parent.id });
+      const alerts = () => prisma.emailLog.count({ where: { templateName: "admin-minors-review", to: `${OFFICER}@example.invalid` } });
+      const before = await alerts();
+      await edit(parent, { checkOut: SAT, ...stays(parent, [[FRI]]) }, "OFFICER");
+      expect(await review(child)).toMatchObject({
+        status: "PAID", adminReviewStatus: "PENDING", adminReviewedById: null, memberReviewJustification: expect.stringMatching(/^Automatic: /),
+        adultSupervisionEvidence: { uncovered: [{ guestId: child.people[0]!.id, nights: [SAT] }], decided: [] },
+      });
+      await vi.waitFor(async () => expect(await alerts()).toBe(before + 1));
+      await dates.modifyBookingDates({ bookingId: parent.id, actor: { id: OFFICER, role: Role.ADMIN }, input: { checkOut: SUN }, ipAddress: "127.0.0.1" });
+      expect(await review(child)).toMatchObject({ requiresAdminReview: false });
+      await dates.adminShiftBookingDates({ bookingId: parent.id, actor: { id: OFFICER, role: Role.ADMIN }, input: { checkIn: SAT, checkOut: MON }, ipAddress: "127.0.0.1" });
+      expect(await review(child)).toMatchObject({ status: "PAID", adminReviewStatus: "PENDING", adultSupervisionEvidence: { uncovered: [{ nights: [FRI] }] } });
+      await vi.waitFor(async () => expect(await alerts()).toBe(before + 2));
+    });
+
+    it("an officer who takes themselves off as a guest is leaving, not approving the nights they leave", async () => {
+      const row = await seed([["ADULT", [FRI, SAT]], ["CHILD", [FRI, SAT]]]);
+      await prisma.bookingGuest.update({ where: { id: row.people[0]!.id }, data: { memberId: OFFICER, isMember: true } });
+      asOfficer();
+      const left = await answer(await removeRoute.DELETE(send("DELETE", { settlementMethod: "credit" }), { params: Promise.resolve({ id: row.id, guestId: row.people[0]!.id }) }));
+      expect(left.http, JSON.stringify(left.body)).toBe(200);
+      expect(await review(row)).toMatchObject({ status: "PAID", adminReviewStatus: "PENDING", adminReviewedById: null });
+    });
   });
 
   describe("the officer's card", () => {

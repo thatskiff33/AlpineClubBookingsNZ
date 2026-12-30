@@ -9,14 +9,12 @@
 import { AdminReviewStatus, type Prisma } from "@prisma/client";
 import { adultSupervisionReviewReason } from "@/lib/booking-review";
 import {
-  assessAdultSupervision,
   childNightsOf,
-  isSupervisedChild,
   nightsOf,
   type SupervisionGuest,
 } from "@/lib/adult-supervision";
 import { supervisionEvidence, supervisionEvidenceJson } from "@/lib/adult-supervision-evidence";
-import { loadAdultSupervisionMode, settleSupervisionEvidence } from "@/lib/adult-supervision-party";
+import { assessPlannedParty, settleSupervisionEvidence } from "@/lib/adult-supervision-party";
 import type { AdultMemberHostingPolicyDb } from "@/lib/adult-member-hosting-review";
 import type { SupervisionReviewColumns } from "@/lib/booking-modify-review";
 import {
@@ -108,12 +106,7 @@ export async function resolveAdminReviewFields(args: {
    */
   reviewedMemberProposal?: boolean;
 }): Promise<NewBookingReview> {
-  if (!args.guests.some(isSupervisedChild)) return NO_REVIEW;
-  const { children, nights } = assessAdultSupervision(
-    plannedSupervisionGuests(args.guests),
-    args,
-    await loadAdultSupervisionMode(args.lodgeId, args.db),
-  );
+  const { children, nights } = await assessPlannedParty(args.db, args.lodgeId, plannedSupervisionGuests(args.guests), args);
   if (children.length === 0) return NO_REVIEW;
 
   const review = {
@@ -165,12 +158,16 @@ export function reviewForHalf(
 }
 
 /** The review columns a new booking is written with. The evidence follows once its guests have ids. */
-export function newBookingReviewData({
-  blockForReview: _blockForReview,
-  adultSupervisionEvidence: _writtenOnceTheGuestsHaveIds,
-  ...columns
-}: NewBookingReview) {
-  return columns;
+export function newBookingReviewData(review: NewBookingReview) {
+  return {
+    requiresAdminReview: review.requiresAdminReview,
+    adminReviewReason: review.adminReviewReason,
+    memberReviewJustification: review.memberReviewJustification,
+    adminReviewStatus: review.adminReviewStatus,
+    adminReviewNotes: review.adminReviewNotes,
+    adminReviewedById: review.adminReviewedById,
+    adminReviewedAt: review.adminReviewedAt,
+  };
 }
 
 /** Name the children in a new booking's evidence, once their rows exist. */
