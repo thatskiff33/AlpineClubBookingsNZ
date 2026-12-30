@@ -59,6 +59,8 @@ describe("M6b: a group organiser's hand-back in the journal", () => {
       expect(g.family(child)).toMatchObject({ funded: cents, paid: cents, reserved: 0 });
       expect(g.problems(child)).toEqual([]);
     }
+    // MUTATION: one entry out of the bank per joiner, and together the one repayment.
+    expect(g.db.rows("memberMoneyLine", { account: "BANK", side: "CREDIT" }).map((line) => line.amountCents)).toEqual([4_500, 3_000]);
     const paid = g.db.writes.length;
     await g.complete(task);
     expect(g.db.writes.length).toBe(paid);
