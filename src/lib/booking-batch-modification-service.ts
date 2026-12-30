@@ -1133,8 +1133,8 @@ export async function modifyBookingBatch({
     // at `pricePreserving` only, so the quote-priced exemptions above keep the
     // meaning `modify-quote` gives them.
     const pricePreservingModification = priceClass.pricePreserving;
-    // ALP-1276: the echo skips the pricing pass's bed check, and a park takes beds.
-    if (pricePreservingModification) await assertBedsForReviewPark(tx, { booking, lodgeId: bookingLodgeId, guests: guestPlan.guestsForPricing, parkForReview: guestPlan.reviewUpdate.parkForReview });
+    // ALP-1276, ALP-1283: the echo, and an officer's edit of a DRAFT, skip the pricing pass's bed check, and a park takes beds.
+    if (pricePreservingModification || dates.skipBookingLifecycleRules) await assertBedsForReviewPark(tx, { booking: { ...booking, checkIn: dates.newCheckIn, checkOut: dates.newCheckOut }, lodgeId: bookingLodgeId, guests: guestPlan.guestsForPricing, parkForReview: guestPlan.reviewUpdate.parkForReview });
     const pricingResult = pricePreservingModification
       ? buildIdentityOnlyPricing(booking)
       : await calculateModifiedPricing(tx, {

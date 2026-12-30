@@ -37,6 +37,8 @@ const booking = {
   adminReviewedAt: null,
   createdAt: "2026-08-01T00:00:00.000Z",
   noEmails: false,
+  holdsBeds: true,
+  draftExpiresAt: null,
   member: {
     id: "member-1",
     firstName: "Riley",
@@ -260,5 +262,38 @@ describe("BookingApprovalsPanel when approval gives no beds back (ALP-1255)", ()
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Booking approved."))
     expect(toast.warning).not.toHaveBeenCalled()
+  })
+})
+
+describe("BookingApprovalsPanel on a booking that holds no beds (ALP-1283)", () => {
+  const NO_BEDS =
+    "No beds are held for this booking. Approving it does not give it any, and it can only be paid if the lodge has room then."
+  const show = async (row: Record<string, unknown>) => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [{ ...booking, ...row }] }),
+    }) as unknown as typeof fetch
+    render(<BookingApprovalsPanel />)
+    await screen.findByText("Guests on this booking")
+    return screen.queryByTestId("review-no-beds")
+  }
+
+  it("tells the officer so, and when a draft is deleted", async () => {
+    const note = await show({ status: "DRAFT", holdsBeds: false, draftExpiresAt: "2026-08-04T00:00:00.000Z" })
+    expect(note).toHaveTextContent(NO_BEDS)
+    expect(note).toHaveTextContent(/This draft is deleted after .*2026.* unless it has been paid by then, even if nobody has decided it\./)
+  })
+
+  it("names no deletion for a booking that is not a draft", async () => {
+    const note = await show({ status: "PAYMENT_PENDING", holdsBeds: false })
+    expect(note).toHaveTextContent(NO_BEDS)
+    expect(note).not.toHaveTextContent("deleted")
+  })
+
+  it.each([
+    ["still holds its beds", {}],
+    ["is already decided", { status: "DRAFT", holdsBeds: false, adminReviewStatus: "APPROVED" }],
+  ])("says nothing about one that %s", async (_name, row) => {
+    expect(await show(row)).toBeNull()
   })
 })

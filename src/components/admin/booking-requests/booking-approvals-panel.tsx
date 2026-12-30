@@ -60,6 +60,10 @@ interface BookingReviewData {
   adminReviewNotes: string | null;
   adminReviewedAt: string | null;
   createdAt: string;
+  /** ALP-1283: whether it holds its beds now; approving it gives it none. */
+  holdsBeds: boolean;
+  /** When the nightly clean-up may delete it, for a `DRAFT`. */
+  draftExpiresAt: string | null;
   // #2259: the booking's "No emails" switch. The review outcome emails
   // (`booking-review-approved` / `booking-review-rejected`) are booking-scoped,
   // so the mailer withholds them while it is on and the notify prompt stops
@@ -537,6 +541,27 @@ export function BookingApprovalsPanel({
                       ))}
                     </ul>
                   </div>
+
+                  {!decided && !booking.holdsBeds && (
+                    <div
+                      className="space-y-1 rounded-md border border-warning-6 bg-warning-3 p-3 text-sm text-warning-11"
+                      data-testid="review-no-beds"
+                    >
+                      <p>
+                        No beds are held for this booking. Approving it does not
+                        give it any, and it can only be paid if the lodge has room
+                        then.
+                      </p>
+                      {booking.status === "DRAFT" && booking.draftExpiresAt && (
+                        <p>
+                          This draft is deleted after{" "}
+                          {clubTime.instantDateTime(new Date(booking.draftExpiresAt))}{" "}
+                          unless it has been paid by then, even if nobody has
+                          decided it.
+                        </p>
+                      )}
+                    </div>
+                  )}
 
                   {booking.memberReviewJustification && (
                     <div className="rounded-md border border-warning-6 bg-warning-3 p-3 text-sm">

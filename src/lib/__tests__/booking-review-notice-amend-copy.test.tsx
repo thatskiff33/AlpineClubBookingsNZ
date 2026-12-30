@@ -110,6 +110,38 @@ describe("BookingReviewNotices pending-review copy (#3500)", () => {
     expect(container.textContent).not.toContain("cannot be changed while it is under review");
   });
 
+  describe("a booking whose review found no room (ALP-1283)", () => {
+    const NO_BEDS = "No beds are held for this booking. Once an admin approves it, it can be paid only if the lodge has room then.";
+    const at = { instantDateTime: () => "4 Jul 2026, 9:00 am" } as never;
+    const text = (row: Record<string, unknown>) =>
+      render(
+        <BookingReviewNotices
+          booking={booking({ status: "DRAFT", paymentWaitsForReview: true, holdsBeds: false, draftExpiresAt: new Date("2026-07-03T21:00:00.000Z"), ...row })}
+          club={at}
+          viewer={viewer}
+          access={accessWith(true)}
+        />,
+      ).container.textContent;
+
+    it("tells the member no beds are held, when it can be paid, and when the draft is removed", () => {
+      expect(text({})).toContain(NO_BEDS);
+      expect(text({})).toContain("This draft is removed after 4 Jul 2026, 9:00 am unless it has been paid by then, even if an admin has not decided.");
+    });
+
+    it.each([
+      ["holds its beds", { status: "AWAITING_REVIEW", holdsBeds: true, draftExpiresAt: null }],
+      ["has been decided", { reviewAwaitsOfficer: false, adminReviewStatus: "APPROVED" }],
+    ])("says none of it once the booking %s", (_name, row) => {
+      expect(text(row)).not.toContain("No beds are held");
+      expect(text(row)).not.toContain("This draft is removed");
+    });
+
+    it("names no removal time for a booking that is not a draft", () => {
+      expect(text({ status: "PAYMENT_PENDING", draftExpiresAt: null })).toContain(NO_BEDS);
+      expect(text({ status: "PAYMENT_PENDING", draftExpiresAt: null })).not.toContain("This draft is removed");
+    });
+  });
+
   it("a flagged PAID booking the viewer may edit is told to amend — never that payment cannot be taken", () => {
     const { container } = render(
       <BookingReviewNotices

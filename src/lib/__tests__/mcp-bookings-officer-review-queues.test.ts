@@ -662,6 +662,7 @@ describe("list_booking_reviews", () => {
           organisation: { name: "Reid Family Trust" },
           adminReviewedBy: { firstName: "Olive", lastName: "Officer" },
           guests: [{ firstName: "Mia", lastName: "Reid", ageTier: "YOUTH", isMember: true }],
+          holdsBeds: false,
           reviewReasonCodes: ["ADULT_SUPERVISION", "ADULT_MEMBER_HOSTING_REQUIRED"],
           reviewReasons: expect.arrayContaining([expect.any(String)]),
         },

@@ -76,9 +76,10 @@ export function bedsNotGivenBackNote(
 
 /**
  * ALP-1276 (`INV-MOD-013`): would this edit park a booking holding no beds into
- * beds the lodge does not have, since AWAITING_REVIEW holds them? For the two
+ * beds the lodge does not have, since AWAITING_REVIEW holds them? For the three
  * edits that reach a park without the batch edit's own bed check: a guest
- * removal, and an edit that keeps the price. Only a park is asked, and never for
+ * removal, an edit that keeps the price, and an officer's edit of a DRAFT
+ * (ALP-1283). `booking` carries the dates the edit leaves. Only a park is asked, and never for
  * a booking that already holds its beds, or that an officer let in over
  * capacity. The caller holds the lodge's capacity lock.
  */

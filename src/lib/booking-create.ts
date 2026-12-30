@@ -242,10 +242,11 @@ export async function resolveWaitlistAlternateLodgeIds(
 }
 
 /**
- * Create a DRAFT booking. Skips capacity locking, payment, Xero, and
- * email side effects — drafts only persist the booking + pricing + an
- * audit entry. Throws BookingPromoError if the promo code fails
- * validation.
+ * Create a DRAFT booking. Skips payment, Xero, and email side effects: drafts
+ * only persist the booking + pricing + an audit entry. Beds are checked, under
+ * the lodge lock, only for a draft an officer must review, which takes them when
+ * there is room (`INV-MOD-013`). Throws BookingPromoError if the promo code
+ * fails validation.
  */
 export async function createDraftBooking(input: DraftBookingInput): Promise<BookingWithGuests> {
   const lodgeId = requireBookingLodgeId(input.lodgeId);
@@ -286,12 +287,6 @@ export async function createDraftBooking(input: DraftBookingInput): Promise<Book
     sessionUserId,
     memberReviewJustification,
   });
-
-  // Member-created drafts that trip the no-adult rule land directly in
-  // AWAITING_REVIEW: they hold capacity while the admin is deciding and
-  // bypass the 72-hour draft expiry (which would otherwise delete them
-  // mid-review). Admin-created drafts (auto-approved) stay as DRAFT.
-  const draftStatus = review.blockForReview ? BookingStatus.AWAITING_REVIEW : BookingStatus.DRAFT;
 
   // #3123 — the CLUB's day, from its persisted `ClubTimeSettings.timeZone`
   // (`INV-CONFIG-002`), read BEFORE the transaction opens. The promotion's
@@ -337,7 +332,25 @@ export async function createDraftBooking(input: DraftBookingInput): Promise<Book
       // and the promo window below reads the same one — one day per create.
       today: dateOnlyInstantOf(todayAtClub),
     }, input.format);
-    const draftExpiresAt = review.blockForReview
+    // ALP-1283 (`INV-MOD-013`): a member's draft that trips the no-adult rule is
+    // parked in AWAITING_REVIEW, which holds beds and never expires, only if the
+    // lodge has room. With none it stays a DRAFT with its review open: no beds,
+    // no payment until an officer decides, and the ordinary 72-hour expiry.
+    // Admin-created drafts (auto-approved) stay DRAFT too.
+    const parkForReview =
+      review.blockForReview &&
+      (
+        await checkCapacityForGuestRanges(
+          bookingLodgeId,
+          checkIn,
+          checkOut,
+          getCapacityGuestRanges(guests, checkIn, checkOut),
+          undefined,
+          tx,
+        )
+      ).available;
+    const draftStatus = parkForReview ? BookingStatus.AWAITING_REVIEW : BookingStatus.DRAFT;
+    const draftExpiresAt = parkForReview
       ? null
       : new Date(Date.now() + 72 * 60 * 60 * 1000);
 

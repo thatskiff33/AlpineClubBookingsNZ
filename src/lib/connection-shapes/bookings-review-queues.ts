@@ -322,6 +322,8 @@ export type AdminBookingReviewRow = Booking & {
   organisation: Pick<Organisation, "name" | "email"> | null;
   adminReviewedBy: Pick<Member, "id" | "firstName" | "lastName"> | null;
   guests: QueueGuest[];
+  /** Whether it holds its beds now (`bookingHoldsCapacity`). One that does not can only be paid if the lodge has room. */
+  holdsBeds: boolean;
   reviewReasonCodes: BookingReviewReasonCode[];
   reviewReasons: string[];
 };
@@ -349,6 +351,7 @@ export const ADMIN_BOOKING_REVIEW_QUEUE_CONNECTION_SHAPE = connectionShapeFor<Ad
     organisation: { name: true },
     adminReviewedBy: PERSON_NAME_FIELDS,
     guests: QUEUE_GUEST_FIELDS,
+    holdsBeds: true,
     reviewReasonCodes: true,
     reviewReasons: true,
   },
