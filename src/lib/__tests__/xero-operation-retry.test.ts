@@ -65,6 +65,11 @@ const mocks = vi.hoisted(() => ({
   skipPartialGapRepairPayment: vi.fn(),
 }));
 
+// ALP-1300: a booking invoice's payment repair looks at the invoice in Xero first; here it holds no payment.
+vi.mock("@/lib/xero-invoice-balance", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/xero-invoice-balance")>()),
+  readXeroInvoice: vi.fn(async (invoiceID: string) => ({ invoiceID, payments: [] })),
+}));
 vi.mock("@/lib/xero-invoicing-guard", () =>
   import("@/lib/__tests__/helpers/xero-invoicing-guard-mock"),
 );

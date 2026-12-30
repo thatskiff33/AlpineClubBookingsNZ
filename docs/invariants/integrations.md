@@ -1612,7 +1612,8 @@ again itself, and either answer in Xero ends with one document.
 - **Not held:** updates, voids and removals; creates that look in Xero first
   (subscriptions, age-group credits, Stripe postings, receipts); extra
   invoices (`INV-PAY-183`).
-- **Limits.** A dropped connection, a 5xx or a dead worker is not marked. One
+- **Limits.** A dropped connection, a 5xx or a dead worker is not marked (a
+  PARTIAL repair's Retry after a dead worker is, `xero-unfinished-card-invoice.ts`). One
   that failed on its contact is held.
 
 Pinned by `xero-request-time-limit.test.ts`, `xero-unanswered-write.test.ts`,

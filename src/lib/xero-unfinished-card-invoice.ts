@@ -18,13 +18,16 @@ import type { XeroSyncOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { readXeroInvoice } from "@/lib/xero-invoice-balance";
-import { existingPrimaryInvoiceStripePayment, primaryInvoiceStripePaymentReference } from "@/lib/xero-primary-invoice-fee-gap";
+import { primaryInvoiceStripePaymentReference } from "@/lib/xero-primary-invoice-fee-gap";
+import { ADDITIONAL_CAPTURE_PAYMENT_ROLE } from "@/lib/additional-capture-receipt-link";
+import { CREDIT_RELEASE_PAYMENT_ROLE } from "@/lib/credit-release-payment-link";
+import { isLiveXeroPaymentStatus } from "@/lib/xero-payment-status";
 import { primaryInvoicePaymentLinks } from "@/lib/xero-primary-invoice-payment-link";
 import { recordedRepairPayment } from "@/lib/xero-partial-invoice-repair-amount";
 import { asRecord, readString } from "@/lib/xero-json";
 import { endedWithoutAnAnswer, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
-import { parsePrimaryInvoiceFeeAtLink, primaryCashIntentsAtLink, type PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
+import { parsePrimaryInvoiceFeeAtLink, paymentsOnNamedInvoiceBeforeLink, primaryCashIntentsAtLink, type PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
 import { XERO_REQUEST_TIME_LIMIT_MS, XeroRequestTimedOutError } from "@/lib/xero-request-time-limit";
 import { completeXeroSyncOperation, type XeroSyncOperationCompletion } from "@/lib/xero-sync";
 import { namedXeroErrorCode, unfinishedStepsMessage, xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
@@ -73,21 +76,26 @@ const stoppedRetry = (failure: { lastErrorMessage: string }) => ` The last Retry
 type RepairPayment = { paymentId: string; amountCents: number; reference?: string; extraLinks?: LinkedInvoice["extraLinks"] };
 
 /**
- * The payment a PARTIAL repair must not send again, or null. #4256: one an
- * earlier run recorded, read from its link, whether or not Xero still remembers
- * the idempotency key. A booking's card payment that may be in Xero is looked for
- * on the invoice instead, by the references the app sends it under, and never by
- * its amount: another payment of the same cents is not ours. A look that fails
- * throws, so nothing is paid on it.
+ * The payment a PARTIAL repair must not send again, or null. A booking's card
+ * payment is looked for on the invoice in Xero before anything is sent, whatever
+ * its last error was: a dropped connection or a 5xx may have made it too. It is
+ * known by the references the app sends it under, or as the payment the repair's
+ * own operation recorded, and never by its amount: another payment of the same
+ * cents is not ours. A look that fails throws, so nothing is paid on it. #4256:
+ * otherwise one an earlier run recorded, read from its link; never where the
+ * payment may be in Xero and the look found none of ours.
  */
 export async function findRepairPayment(
   operation: Pick<XeroSyncOperation, "localModel" | "localId" | "requestPayload">,
-  repair: { invoiceId: string; linkRole: string; amountCents: number; reference: string },
+  repair: { invoiceId: string; linkRole: string; amountCents: number; reference: string; idempotencyKey: string },
   mayBeInXero: boolean,
 ): Promise<RepairPayment | null> {
   const { invoiceId, linkRole } = repair;
   const { localModel, localId } = operation as { localModel: string; localId: string };
-  if (mayBeInXero && localModel === "Payment") return findCardPaymentInXero(localId, operation.requestPayload, repair);
+  if (localModel === "Payment") {
+    const found = await findCardPaymentInXero(localId, operation.requestPayload, repair);
+    if (found || mayBeInXero) return found;
+  }
   const links = await prisma.xeroObjectLink.findMany({
     where: { localModel, localId, xeroObjectType: "PAYMENT", role: linkRole, active: true, metadata: { path: ["invoiceId"], equals: invoiceId } },
     select: { xeroObjectId: true, xeroObjectType: true, role: true, metadata: true },
@@ -95,19 +103,43 @@ export async function findRepairPayment(
   return recordedRepairPayment(links, repair, operation.requestPayload);
 }
 
-async function findCardPaymentInXero(paymentId: string, requestPayload: unknown, repair: { invoiceId: string; amountCents: number; reference: string }): Promise<RepairPayment | null> {
+/** The roles of the other writers that pay a primary invoice under a capture's own `Stripe <intent>` reference. */
+const OTHER_CARD_PAYMENT_ROLES = [CREDIT_RELEASE_PAYMENT_ROLE, ADDITIONAL_CAPTURE_PAYMENT_ROLE];
+
+async function findCardPaymentInXero(
+  paymentId: string,
+  requestPayload: unknown,
+  repair: { invoiceId: string; amountCents: number; reference: string; idempotencyKey: string },
+): Promise<RepairPayment | null> {
   const { invoiceId, amountCents } = repair;
   const invoice = await readXeroInvoice(invoiceId);
-  const payment = await prisma.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { stripePaymentIntentId: true } });
+  const payment = await prisma.payment.findUnique({ where: { id: paymentId }, select: { stripePaymentIntentId: true } });
   // The create sent it under the intent the Payment held then, which a later card payment may have replaced: the link names it.
-  const intents = [payment.stripePaymentIntentId, ...primaryCashIntentsAtLink(parsePrimaryInvoiceFeeAtLink(requestPayload, invoiceId))];
-  for (const reference of [...intents.map(primaryInvoiceStripePaymentReference), repair.reference]) {
-    const found = existingPrimaryInvoiceStripePayment(invoice, reference);
-    if (!found) continue;
-    if (providerAmountToCents(found.amount) !== amountCents) throw new Error("This booking's card payment is on the invoice in Xero for a different amount. Nothing was sent. Check the invoice.");
-    return { paymentId: found.paymentID!, amountCents, reference, extraLinks: primaryInvoicePaymentLinks({ id: paymentId, amountCents }, invoiceId, found) };
+  const intents = [payment?.stripePaymentIntentId ?? null, ...primaryCashIntentsAtLink(parsePrimaryInvoiceFeeAtLink(requestPayload, invoiceId))];
+  const references = [...intents.map(primaryInvoiceStripePaymentReference), repair.reference];
+  // The repair's own payment, as its operation recorded it: its reference holds the club's name, which can change.
+  const sentByRepair = (await prisma.xeroSyncOperation.findMany({
+    where: { direction: "OUTBOUND", entityType: "PAYMENT", idempotencyKey: repair.idempotencyKey, status: "SUCCEEDED", xeroObjectId: { not: null } },
+    select: { xeroObjectId: true },
+  })).map((row) => row.xeroObjectId);
+  const live = (invoice.payments ?? []).filter((candidate) => candidate.paymentID && isLiveXeroPaymentStatus(candidate.status));
+  const named = live.filter((candidate) => sentByRepair.includes(candidate.paymentID!) || references.includes(candidate.reference ?? ""));
+  if (named.length === 0) return null;
+  // Another writer's payment under the same reference, or one on an invoice an officer named before the app linked it, is not this one.
+  const others = new Set<unknown>([
+    ...paymentsOnNamedInvoiceBeforeLink(requestPayload),
+    ...(await prisma.xeroObjectLink.findMany({
+      where: { xeroObjectType: "PAYMENT", xeroObjectId: { in: named.map((candidate) => candidate.paymentID!) }, role: { in: OTHER_CARD_PAYMENT_ROLES } },
+      select: { xeroObjectId: true },
+    })).map((link) => link.xeroObjectId),
+  ]);
+  const ours = named.filter((candidate) => !others.has(candidate.paymentID));
+  const found = ours.find((candidate) => providerAmountToCents(candidate.amount) === amountCents);
+  if (!found) {
+    if (ours.length === 0) return null;
+    throw new Error("This booking's card payment is on the invoice in Xero for a different amount. Nothing was sent. Check the invoice.");
   }
-  return null;
+  return { paymentId: found.paymentID!, amountCents, reference: found.reference ?? repair.reference, extraLinks: primaryInvoicePaymentLinks({ id: paymentId, amountCents }, invoiceId, found) };
 }
 
 /**
