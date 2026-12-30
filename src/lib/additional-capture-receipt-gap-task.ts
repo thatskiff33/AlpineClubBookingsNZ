@@ -13,8 +13,11 @@
  * A refusal here that an officer may answer by hand says how much of the payment
  * other writers count for ({@link recordedElsewhereNote}).
  */
+import type { AdditionalCaptureReceiptPlan } from "@/lib/additional-capture-receipt-payload";
 import { clubFormatValues } from "@/lib/club-format-server";
+import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
+import { readQueuedGapInvoiceCovering } from "@/lib/xero-primary-invoice-gap-anchors";
 import { appMayStillBillShortfall } from "@/lib/xero-primary-invoice-review-task";
 
 /** "gap-review-task" in the officer's words, for a payment held for the shortfall's invoice. */
@@ -30,9 +33,19 @@ const GAP_TASK_UNNAMED_TEXT =
 const GAP_TASK_NOT_THIS_CHANGE_TEXT =
   "no invoice the app knows of has room for it. A Xero Operations task has a shortfall on this booking's invoice with the treasurer, but this payment is not known to be for a change in that shortfall, so the app never records it on the shortfall's invoice. Retrying this operation does not help until another invoice has room. If an invoice raised by hand should take this payment, mark this operation resolved first, then record the payment on that invoice in Xero";
 
-/** ALP-1328 (`INV-PAY-191`): beside a refusal, where whose money it is cannot be told. */
+/** ALP-1328 (`INV-PAY-191`): where whose money it is cannot be told. */
 export const DISPUTED_MONEY_NOTE =
-  "The payment took over the unpaid balance of earlier changes, and another change's Xero invoice, not linked to this payment, is unpaid or still to be sent. That part was not put on the invoice for the booking's shortfall, because it may be for the other one: check that invoice first.";
+  "Another change's Xero invoice on this booking, not linked to this payment, is unpaid or still to be sent, and some of this payment may be for it. That part was not put on the invoice for the booking's shortfall: check the other invoice before you record anything by hand.";
+
+/**
+ * ALP-1328 (`INV-PAY-191`): MAY THE SHORTFALL'S MISSING INVOICE STILL REACH XERO
+ * by itself or its Retry? Not one voided there (its link is inactive), and not
+ * one an officer answered, on its own row or its Retry's: a payment held for
+ * either would be refused on every Retry.
+ */
+export async function gapInvoiceMayStillCome(gap: { anchorIds: readonly string[]; link: { active: boolean } | null } | null): Promise<boolean> {
+  return gap !== null && !gap.link && (await readQueuedGapInvoiceCovering(gap.anchorIds, 0)) !== null;
+}
 
 /** What other writers count for of a payment, and what is left. */
 export type CountedElsewhere = {
@@ -75,6 +88,17 @@ export async function recordedElsewhereNote(input: CountedElsewhere): Promise<{ 
     notes.push(`This is about the other ${rest}: record no more than that by hand.`);
   }
   return { recordedNote: notes.join(" ") };
+}
+
+/** ALP-1328: a stored plan refused with "record it by hand" also says how much of the capture it left to other writers. */
+export async function withStoredPlanNote(paymentTransactionId: string, plan: AdditionalCaptureReceiptPlan, details: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  const capture = await prisma.paymentTransaction.findUnique({ where: { id: paymentTransactionId }, select: { amountCents: true } });
+  const { recordedNote } = await recordedElsewhereNote({
+    alreadyRecordedCents: (capture?.amountCents ?? plan.capturedCents) - plan.capturedCents,
+    creditReleaseCents: plan.creditReleaseCents ?? 0,
+    restCents: plan.capturedCents,
+  });
+  return { ...details, recordedNote: [details.recordedNote, recordedNote].filter(Boolean).join(" ") };
 }
 
 /** Why the receipt is refused beside the task, in the officer's words, or null where what fits is recorded. */

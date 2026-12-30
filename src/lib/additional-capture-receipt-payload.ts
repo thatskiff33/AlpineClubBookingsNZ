@@ -60,6 +60,8 @@ export interface AdditionalCaptureReceiptPlan {
    * Absent where there were none, and on a row planned before ALP-1328.
    */
   payingOperationIds?: string[];
+  /** ALP-1328: some of the money may be for another change's invoice that does not name the payment, so an officer is told whatever the legs came to. */
+  disputed?: "carried" | "unnamed";
 }
 
 export interface QueuedAdditionalCaptureReceiptOutboxPayload {
@@ -146,6 +148,7 @@ function readPlan(value: unknown): AdditionalCaptureReceiptPlan | null {
   const share = {
     ...(creditReleaseCents === null ? {} : { creditReleaseCents }),
     ...(paying === undefined ? {} : { payingOperationIds: paying as string[] }),
+    ...(plan.disputed === "carried" || plan.disputed === "unnamed" ? { disputed: plan.disputed as "carried" | "unnamed" } : {}),
   };
   if (plan.targetInvoiceIds === undefined) return { target, invoiceId, amountCents, capturedCents, date, legs, ...share };
   if (!Array.isArray(plan.targetInvoiceIds) || plan.targetInvoiceIds.some((id) => typeof id !== "string" || id.length === 0)) return null;

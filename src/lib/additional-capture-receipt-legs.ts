@@ -49,6 +49,7 @@ export function buildStoredReceiptPlan(input: {
   creditReleaseCents: number;
   /** ALP-1328: the paying invoices whose cents were left out of `capturedCents`. */
   payingOperationIds?: readonly string[];
+  disputed?: AdditionalCaptureReceiptPlan["disputed"];
 }): AdditionalCaptureReceiptPlan {
   const first = input.legs[0];
   if (!first) throw new Error("A receipt plan needs a leg");
@@ -62,6 +63,7 @@ export function buildStoredReceiptPlan(input: {
     targetInvoiceIds: [...input.targetInvoiceIds],
     creditReleaseCents: input.creditReleaseCents,
     ...(input.payingOperationIds?.length ? { payingOperationIds: [...input.payingOperationIds] } : {}),
+    ...(input.disputed ? { disputed: input.disputed } : {}),
   };
 }
 

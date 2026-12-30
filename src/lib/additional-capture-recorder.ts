@@ -41,7 +41,7 @@ import { prisma } from "@/lib/prisma";
 import { asRecord, responseNamesXeroInvoice } from "@/lib/xero-json";
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { isRerunnableOperation } from "@/lib/xero-active-operation-statuses";
-import { billedCentsOf, gapShareLessCreditRelease, payingInvoiceCount, readGapForCapture, readGapShareCapture, type GapShare, type GapShareCapture, type RecorderInput } from "@/lib/additional-capture-gap-share";
+import { gapShareLessCreditRelease, leavesCarriedMoney, payingInvoiceCount, readGapForCapture, readGapShareCapture, type DisputedMoney, type GapShare, type GapShareCapture, type RecorderInput } from "@/lib/additional-capture-gap-share";
 import type { PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
@@ -131,7 +131,7 @@ export type CaptureRecorder =
        */
       creditReleaseCents?: number;
       /** ALP-1328: some of what it carried may be for another change's unpaid invoice that does not name it, so the gap was given none of that part. */
-      disputed?: true;
+      disputed?: DisputedMoney;
       /**
        * A paying invoice names this capture and what it bills cannot be read.
        * The receipt refuses; nothing is guessed.
@@ -262,7 +262,7 @@ async function decideBaseCaptureRecorder(input: RecorderInput, capture: GapShare
   // A paying invoice and no unpaid one records the capture, save (ALP-1328)
   // where it bills less than a capture that carried the gap changes' money.
   if (unpaidNaming.length === 0 && payingNaming.length > 0) {
-    const billsLess = mayCarry && !paying.unreadable() && paying.cents() < capture.amountCents;
+    const billsLess = mayCarry && (paying.unreadable() || paying.cents() < capture.amountCents);
     if (billsLess) gapRead = await readGapForCapture(input, capture, store);
     if (!gapRead || !leavesCarriedMoney(gapRead)) {
       return { kind: "supplementary-invoice", operationId: payingNaming[payingNaming.length - 1]!.id };
@@ -325,8 +325,9 @@ async function decideBaseCaptureRecorder(input: RecorderInput, capture: GapShare
       pushTarget(targets, seen, { kind: "CHANGE_INVOICE", operation: own, link: ownLink });
     } else if (own && recordsPayment(own.requestPayload) && changeInvoiceRecordsCapture(own.requestPayload, input.paymentIntentId)) {
       // No unpaid invoice names the capture: this paying invoice records it,
-      // save (ALP-1328) where it can be read and carried gap money is left over.
-      if (unpaidNaming.length === 0 && !(carriesGapMoney && billedCentsOf(own.requestPayload) !== null)) {
+      // save (ALP-1328) where carried gap money is left over. One whose cents
+      // cannot be read has the receipt refused, never guessed.
+      if (unpaidNaming.length === 0 && !carriesGapMoney) {
         return { kind: "supplementary-invoice", operationId: own.id };
       }
       paying.count(own);
@@ -353,14 +354,11 @@ async function decideBaseCaptureRecorder(input: RecorderInput, capture: GapShare
     targets,
     alreadyRecordedCents,
     ...(paying.operationIds.length > 0 ? { payingOperationIds: paying.operationIds } : {}),
-    ...(disputed ? { disputed: true } : {}),
+    ...(disputed ? { disputed } : {}),
     ...(namingUnreadable ? { namingUnreadable: true } : {}),
   };
 }
 
-/** Whether money the capture carried may be the gap's, or nobody can say whose it is: its receipt then records it, or tells an officer. */
-const leavesCarriedMoney = (read: Awaited<ReturnType<typeof readGapForCapture>>) =>
-  read.anchorIds.length > 0 && (read.share.gapMayTakeCents > 0 || read.disputed);
 
 /**
  * #4494 (`INV-SSOT`): WHAT OF ONE CAPTURE THE PRIMARY'S AND THE GAP INVOICE'S

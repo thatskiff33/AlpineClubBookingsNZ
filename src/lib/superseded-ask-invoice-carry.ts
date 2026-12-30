@@ -500,6 +500,9 @@ async function moveAnchorOntoCarrier(input: {
     // too. A paid invoice moved onto it would read as the whole capture's
     // recorder (`readCaptureRecorder`), and that receipt would stand down with
     // the carrier's own part recorded nowhere; unpaid, the receipt records it all.
+    // ALP-1328 (`INV-PAY-191`): the receipt's worker itself makes this move, or
+    // waits for it, before it decides money that may be this change's
+    // (`letUnlinkedInvoicesFollow`), so it is still there to pay the invoice.
     const carrierReceiptActive =
       carrierCaptured &&
       (await anchorCaptureHasReceipt(

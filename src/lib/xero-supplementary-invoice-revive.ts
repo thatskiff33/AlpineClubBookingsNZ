@@ -16,13 +16,12 @@ import {
   SUPPLEMENTARY_INVOICE_CREATE_WHERE,
   supplementaryInvoicesNamingIntentWhere,
 } from "@/lib/xero-supplementary-invoice-statuses";
+import { CAPTURED_NOT_ISSUED_ERROR_CODE, STALE_WAITING_PAYMENT_ERROR_CODE } from "@/lib/xero-supplementary-invoice-retired-codes";
 import {
   billedByOthers,
-  CAPTURED_NOT_ISSUED_ERROR_CODE,
   COVERED_ERROR_CODE,
   captureRefusalFor,
   ISSUE_REFUSAL_TEXT,
-  STALE_WAITING_PAYMENT_ERROR_CODE,
   type CapturedTransaction,
   type IssueRefusal,
 } from "@/lib/xero-supplementary-invoice-capture-rules";

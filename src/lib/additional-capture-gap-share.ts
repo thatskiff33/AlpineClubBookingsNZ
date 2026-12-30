@@ -23,8 +23,7 @@ import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { asRecord } from "@/lib/xero-json";
 import { supplementaryInvoiceBilledCents, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { isPrimaryInvoiceGapChange, readPrimaryInvoiceFeeAtLink, readPrimaryInvoiceGapBilling, type GapAnchorStore } from "@/lib/xero-primary-invoice-gap-anchors";
-import { CAPTURED_NOT_ISSUED_ERROR_CODE, STALE_WAITING_PAYMENT_ERROR_CODE } from "@/lib/xero-supplementary-invoice-capture-rules";
-
+import { RETIRED_INVOICE_CANDIDATE_CODES } from "@/lib/xero-supplementary-invoice-retired-codes";
 /** The capture whose recorder is asked for. */
 export type RecorderInput = { bookingId: string; primaryInvoiceId: string; paymentIntentId: string; bookingModificationId: string | null };
 
@@ -44,7 +43,14 @@ export type GapShareCapture = {
 };
 
 /** What other changes' unpaid invoices bill: those naming this capture, and those naming no payment that will pay them. */
-export type OtherInvoicesClaim = { namedCents: number; unlinkedCents: number };
+export type OtherInvoicesClaim = { namedCents: number; unlinkedCents: number; /** The earlier requests those unlinked ones still wait on. */ waitingOnIntentIds: string[] };
+
+/**
+ * Some of the payment may be another change's money, whose invoice does not name
+ * it: the gap was given none of that part, and an officer is told. `carried`: it
+ * took over earlier unpaid money; `unnamed`: it names no change and took over none.
+ */
+export type DisputedMoney = { how: "carried" | "unnamed"; waitingOnIntentIds: string[] };
 
 export type GapShare = {
   /** The most of the capture the gap's invoice may take. */
@@ -115,7 +121,7 @@ export async function readOtherInvoicesClaim(
     where: {
       queueType: XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE,
       requestPayload: { path: ["bookingId"], equals: input.bookingId },
-      OR: [{ status: { not: "CANCELLED" } }, { lastErrorCode: { in: [STALE_WAITING_PAYMENT_ERROR_CODE, CAPTURED_NOT_ISSUED_ERROR_CODE] } }],
+      OR: [{ status: { not: "CANCELLED" } }, { lastErrorCode: { in: [...RETIRED_INVOICE_CANDIDATE_CODES] } }],
     },
     select: { status: true, localModel: true, localId: true, requestPayload: true },
   });
@@ -129,7 +135,7 @@ export async function readOtherInvoicesClaim(
       !isPrimaryInvoiceGapPayload(row.payload) &&
       (row.changeId === null || row.changeId !== input.changeId) &&
       (row.status !== "CANCELLED" || !all.some((other) => other.status !== "CANCELLED" && other.localId === row.localId)));
-  const claim: OtherInvoicesClaim = { namedCents: 0, unlinkedCents: 0 };
+  const claim: OtherInvoicesClaim = { namedCents: 0, unlinkedCents: 0, waitingOnIntentIds: [] };
   if (others.length === 0) return claim;
 
   const requests = await store.paymentTransaction.findMany({
@@ -154,8 +160,12 @@ export async function readOtherInvoicesClaim(
     if (!named && paidByAnother(row)) continue;
     const billed = billedCentsOf(row.requestPayload);
     if (billed === null) return null;
-    if (named) claim.namedCents += billed;
-    else claim.unlinkedCents += billed;
+    if (named) {
+      claim.namedCents += billed;
+      continue;
+    }
+    claim.unlinkedCents += billed;
+    if (row.status === "WAITING_PAYMENT" && typeof row.payload?.paymentIntentId === "string") claim.waitingOnIntentIds.push(row.payload.paymentIntentId);
   }
   return claim;
 }
@@ -166,14 +176,19 @@ export async function readGapForCapture(input: RecorderInput, capture: GapShareC
   const figures = await readPrimaryInvoiceFeeAtLink(bookingId, input.primaryInvoiceId, store);
   const { gap, anchorIds } = figures ? await readPrimaryInvoiceGapBilling(bookingId, figures, store) : { gap: null, anchorIds: [] };
   const gapBillsChange = isPrimaryInvoiceGapChange({ anchorIds }, changeId);
-  if (!capture) return { figures, gap, anchorIds, gapBillsChange, share: { gapMayTakeCents: 0, heldForGap: gapBillsChange }, disputed: false };
+  if (!capture) return { figures, gap, anchorIds, gapBillsChange, share: { gapMayTakeCents: 0, heldForGap: gapBillsChange }, disputed: null };
   // Other invoices are read only where the answer turns on them.
   const asksOthers = !gapBillsChange && anchorIds.length > 0 && !capture.bookingCancelled;
   const claim = asksOthers ? await readOtherInvoicesClaim({ bookingId, paymentIntentId, changeId }, store) : null;
-  // Some of what it carried may be for an invoice nothing links to it: an officer has to say.
-  const disputed = asksOthers && capture.carriedAskCents > 0 && (claim === null || claim.unlinkedCents > 0);
+  const how = capture.carriedAskCents > 0 ? "carried" : changeId === null ? "unnamed" : null;
+  const disputed: DisputedMoney | null =
+    asksOthers && how && (claim === null || claim.unlinkedCents > 0) ? { how, waitingOnIntentIds: claim?.waitingOnIntentIds ?? [] } : null;
   return { figures, gap, anchorIds, gapBillsChange, share: gapShareOfCapture({ capture, changeId, gapBillsChange, claim }), disputed };
 }
+
+/** Whether money the capture carried may be the gap's, or nobody can say whose it is: its receipt then records it, or tells an officer. */
+export const leavesCarriedMoney = (read: Awaited<ReturnType<typeof readGapForCapture>>): boolean =>
+  read.anchorIds.length > 0 && (read.share.gapMayTakeCents > 0 || read.disputed !== null);
 
 /** The paying invoices read so far, each one's billed cents counted once. */
 export function payingInvoiceCount() {

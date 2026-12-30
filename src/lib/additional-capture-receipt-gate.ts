@@ -88,6 +88,32 @@ export async function passPlanningGate(operationId: string, bookingId: string): 
   }
 }
 
+/**
+ * ALP-1328 (`INV-PAY-140`, `INV-PAY-191`): BEFORE MONEY WHOSE CHANGE IS NOT KNOWN
+ * IS DECIDED, let the invoices it may be for follow it. Another change's invoice
+ * still waits on the request this payment took over: either that request's cancel
+ * is in flight, whose last step moves the invoice, and the receipt waits; or the
+ * move is made now, as the reaper would later. A moved invoice names the capture,
+ * so the receipt waits and pays it. Decided first, the receipt would have left
+ * that money out, and the invoice then followed unpaid with nothing to pay it.
+ * One the move refuses stays disputed, and an officer is told. Holds no lock.
+ */
+export async function letUnlinkedInvoicesFollow(input: { paymentId: string; disputed: { waitingOnIntentIds: readonly string[] } }): Promise<void> {
+  const { waitingOnIntentIds } = input.disputed;
+  if (waitingOnIntentIds.length === 0) return;
+  // Imported here: the move reaches the outbox, which dispatches to the receipt's worker.
+  const { followSupersededAskInvoicesSafely, supersededAskCancelInFlight } = await import("@/lib/superseded-ask-invoice-carry");
+  for (const intentId of waitingOnIntentIds) {
+    if (await supersededAskCancelInFlight(intentId)) {
+      throw waitFor(`An earlier card request (${intentId}) this payment took over is still being cancelled, and a change's invoice waits on it; this card payment is recorded once that invoice has followed the money`);
+    }
+  }
+  const followed = await followSupersededAskInvoicesSafely({ paymentId: input.paymentId });
+  if (followed && followed.moved > 0) {
+    throw waitFor("Another change's invoice has just been linked to this card payment, which took over its balance; it is recorded with it on the next run");
+  }
+}
+
 /** Round 3: how long a waiting receipt is left out of the outbox scan before it is looked at again. */
 export const ADDITIONAL_CAPTURE_RECEIPT_RECHECK_MS = 60 * 1000;
 
