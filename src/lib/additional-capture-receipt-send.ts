@@ -110,6 +110,7 @@ export async function sendAdditionalCaptureReceiptLegs(input: {
           roomCents,
           invoiceId: leg.invoiceId,
           recordedNote: alreadyRecordedNote(paymentIds),
+          recordedLegCents: plan.legs.slice(0, index).reduce((total, sent) => total + sent.amountCents, 0),
         });
       }
     }

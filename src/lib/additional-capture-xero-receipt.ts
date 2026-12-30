@@ -467,7 +467,7 @@ export async function recordAdditionalCaptureReceipt(
       return recordedNote ? { recordedNote } : {};
     };
     const refuseForMissing = async (missing: { operationId: string | null }) =>
-      closeRefused("gap-invoice-not-in-xero", { supplementaryOperationId: missing.operationId, ...(await recordedElsewhereNote(counted)) }, besideGap);
+      closeRefused("gap-invoice-not-in-xero", { supplementaryOperationId: missing.operationId, ...(await noteFor()) }, besideGap);
     if (missingFirst) return refuseForMissing(missingFirst);
 
     const client = await providers.getAuthenticatedXeroClient();
@@ -538,9 +538,9 @@ export async function recordAdditionalCaptureReceipt(
         );
       }
       const refusal = await gapTaskRefusal({
-        reviewOperationId: recheck.reviewOperationId, heldForGap, gapMayTake: gapMayTakeCents > 0, nothingFits: primaryFirst && legs.length === 0, counted,
+        reviewOperationId: recheck.reviewOperationId, heldForGap, gapMayTake: gapMayTakeCents > 0, nothingFits: primaryFirst && legs.length === 0,
       });
-      if (refusal) return closeRefused("gap-review-task", refusal.details, besideGap, refusal.text);
+      if (refusal) return closeRefused("gap-review-task", { ...refusal.details, ...(await noteFor()) }, besideGap, refusal.text);
     }
     if (legs.length === 0) {
       return closeRefused("nothing-due", { invoiceId: first?.invoiceId ?? primaryInvoiceId, target: first?.target ?? "PRIMARY_INVOICE", capturedCents, ...(await noteFor()) });

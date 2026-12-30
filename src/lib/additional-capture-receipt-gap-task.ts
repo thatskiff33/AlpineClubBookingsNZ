@@ -93,10 +93,11 @@ export async function recordedElsewhereNote(input: CountedElsewhere): Promise<{ 
 /** ALP-1328: a stored plan refused with "record it by hand" also says how much of the capture it left to other writers. */
 export async function withStoredPlanNote(paymentTransactionId: string, plan: AdditionalCaptureReceiptPlan, details: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   const capture = await prisma.paymentTransaction.findUnique({ where: { id: paymentTransactionId }, select: { amountCents: true } });
+  const recordedLegCents = typeof details.recordedLegCents === "number" ? details.recordedLegCents : 0;
   const { recordedNote } = await recordedElsewhereNote({
     alreadyRecordedCents: (capture?.amountCents ?? plan.capturedCents) - plan.capturedCents,
     creditReleaseCents: plan.creditReleaseCents ?? 0,
-    restCents: plan.capturedCents,
+    restCents: plan.capturedCents - recordedLegCents,
   });
   return { ...details, recordedNote: [details.recordedNote, recordedNote].filter(Boolean).join(" ") };
 }
@@ -110,14 +111,13 @@ export async function gapTaskRefusal(input: {
   gapMayTake: boolean;
   /** The booking's own invoice comes first, and no invoice has room for any of it. */
   nothingFits: boolean;
-  counted: CountedElsewhere;
 }): Promise<{ text: string; details: Record<string, unknown> } | null> {
   const { reviewOperationId } = input;
   if (!reviewOperationId) return null;
   const mayBill = await appMayStillBillShortfall(reviewOperationId);
   const held = mayBill && input.heldForGap;
   if (!held && !input.nothingFits) return null;
-  const details = { reviewOperationId, ...(await recordedElsewhereNote(input.counted)) };
+  const details = { reviewOperationId };
   if (held) return { text: GAP_TASK_HELD_TEXT, details };
   if (!mayBill) return { text: GAP_TASK_APP_SENDS_NOTHING_TEXT, details };
   return { text: input.gapMayTake ? GAP_TASK_UNNAMED_TEXT : GAP_TASK_NOT_THIS_CHANGE_TEXT, details };

@@ -11,6 +11,7 @@ import { liveRunningXeroOperationFilter } from "@/lib/xero-stale-operations";
 import { isPrimaryInvoiceGapPayload, XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE } from "@/lib/additional-capture-receipt-payload";
 import { asRecord, responseNamesXeroInvoice } from "@/lib/xero-json";
 import { sanitizeForJson } from "@/lib/xero-sync";
+import { SUPPLEMENTARY_INVOICE_CREATE_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
 import { scanSpacesWaitCode } from "@/lib/xero-operation-wait-spacing";
 
 /** The `lastErrorCode` a receipt carries while it waits (busy) and goes back to PENDING. */
@@ -109,8 +110,15 @@ export async function letUnlinkedInvoicesFollow(input: { paymentId: string; disp
     }
   }
   const followed = await followSupersededAskInvoicesSafely({ paymentId: input.paymentId });
-  if (followed && followed.moved > 0) {
-    throw waitFor("Another change's invoice has just been linked to this card payment, which took over its balance; it is recorded with it on the next run");
+  // Moved now, moved by another caller since the receipt read it, or not known
+  // (the move failed part-way): what was read is stale, so it is read again.
+  const stillWaiting = async (intentId: string) =>
+    (await prisma.xeroSyncOperation.count({
+      where: { ...SUPPLEMENTARY_INVOICE_CREATE_WHERE, status: "WAITING_PAYMENT", requestPayload: { path: ["paymentIntentId"], equals: intentId } },
+    })) > 0;
+  const stale = !followed || followed.moved > 0 || !(await Promise.all(waitingOnIntentIds.map(stillWaiting))).every(Boolean);
+  if (stale) {
+    throw waitFor("Another change's invoice may have just been linked to this card payment, which took over its balance; it is recorded with it on the next run");
   }
 }
 
