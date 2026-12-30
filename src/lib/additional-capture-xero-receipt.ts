@@ -47,7 +47,8 @@
  * unsent, save a treasurer-kept capture whose change the primary bills (#4324,
  * `INV-PAY-144`, `kept-late-capture-change-receipt.ts`).
  *
- * NEVER TWICE. One row per capture, queued under the per-anchor
+ * NEVER TWICE. One row per capture (a second only beside one that finished for a
+ * supplementary invoice and recorded nothing, ALP-1328), queued under the per-anchor
  * supplementary-invoice lock; the payment link returns early; an earlier run's
  * payment counts only when the reference matches, the amount equals the
  * receipt, and it has no active credit-release payment link. The decision is
@@ -185,12 +186,13 @@ export type AdditionalCaptureReceiptRefusal = keyof typeof REFUSAL_TEXT;
  * What an officer does once the missing invoice is voided or answered by hand,
  * which puts nothing back. `held`: another invoice comes first, so a Retry
  * records what fits. `first`: the missing one comes first, so nothing is decided
- * past it (`receiptCandidates`) and only its number, which links it, helps.
+ * past it (`receiptCandidates`) and only its number, which links it, helps; the
+ * app takes one only where Xero never answered (`asksWhereExtraInvoiceIs`).
  */
 const MISSING_INVOICE_ANSWERED_TEXT = {
-  held: "Once that invoice is voided, or you resolve its operation or give its number, retry this operation: what fits is recorded and you are told of the rest. If nothing fits, it is refused again",
+  held: "Once that invoice is voided, or you resolve its operation (with its number, where you are asked for one), retry this operation: what fits is recorded and you are told of the rest. If nothing fits, it is refused again",
   first:
-    "Once you give that invoice's number, retry this operation: what fits is recorded and you are told of the rest. If it is voided, or resolved without a number, a retry is refused again, so record the payment by hand",
+    "If you are asked for that invoice's number when you resolve its operation, and give it, retry this operation: what fits is recorded and you are told of the rest, unless nothing fits or another invoice this payment belongs on is missing too, when it is refused again. If that invoice is voided, or resolved without a number, a retry is refused again, so record the payment by hand",
 } as const;
 
 async function alertOfficer(paymentIntentId: string, operationId: string, message: string): Promise<void> {

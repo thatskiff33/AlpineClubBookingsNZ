@@ -1936,32 +1936,27 @@ balance).
 - **Share.** On a live booking the gap may take all of a capture for its own
   changes. After the primary it may take, of another change's, at most
   `carriedAskCents`; of an unnamed one, all. Never over its room.
-- **Never another's money.** What other changes' invoices bill (naming the capture, or unpaid and
-  linked to no payment that pays them) and the credit-release sweep's part
-  come out of the share. One still to follow the money (`INV-PAY-140`) is waited
-  for or moved first. One unlinked leaves an unnamed payment none; one
-  unreadable leaves none. An officer is told.
+- **Never another's money.** What other changes' invoices bill (naming the
+  capture, or unpaid and linked to no payment that pays them) and the
+  credit-release sweep's part come out of the share. One still to follow the
+  money (`INV-PAY-140`) is waited for or moved first. One unlinked leaves an
+  unnamed payment none; one unreadable leaves none. An officer is told.
 - **Cancelled:** nothing of another change's.
 - **Beside a paying invoice** that bills less than a capture carrying gap
   money, a receipt records the rest. Its plan names that invoice
-  (`payingOperationIds`), whose Retry still pays it. A receipt row an older
-  release finished as `recorded-by-supplementary-invoice`, no payment linked, is
-  no receipt to the enqueue or repair.
+  (`payingOperationIds`), whose Retry still pays it. A row finished as
+  `recorded-by-supplementary-invoice`, no payment linked, is no receipt.
 - **Held whole** (a gap change's, or one carrying) where gap money would be
   left over while the app may still bill the gap or send its missing invoice,
-  whichever comes first. One voided or answered by hand holds nothing: on the
-  receipt's Retry what fits is recorded, or it is refused, as it is where the
-  missing invoice comes first and has no number.
+  whichever comes first. One voided or answered by hand holds nothing: a Retry
+  records what fits, or is refused, as where it comes first without a number.
 - **Back to PENDING**, under the gap changes' keys: when the app queues that
   invoice, and when a send or Retry puts it in Xero. Never with a stored plan
   or an officer's mark, nor for an invoice an officer answered.
-- **Limits.** A crash between a send and the return leaves the alerted refusal
-  for Retry; one between a release and its receipt, the repair report's finding.
+- **Limits.** A crash between send and return leaves the alerted refusal for
+  Retry; between release and receipt, a repair finding.
   A receipt finished in part is not reopened.
-- Pinned by `additional-capture-gap-share.test.ts`,
-  `additional-capture-recorder.test.ts`,
-  `additional-capture-receipt-legs.realdb.test.ts`,
-  `primary-invoice-edit-race.realdb.test.ts`.
+- Pinned by `additional-capture-*` and `primary-invoice-edit-race.realdb`.
 
 ## INV-PAY-183
 

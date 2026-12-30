@@ -530,7 +530,7 @@ async function officerRetries(id: string) {
         await told.run();
         expect(await theRow()).toMatchObject({ status: "FAILED", responsePayload: { refused: "gap-invoice-not-in-xero" } });
         expect(told.createPayment).not.toHaveBeenCalled();
-        expect((await theRow()).lastErrorMessage).toContain("Once that invoice is voided, or you resolve its operation or give its number, retry this operation");
+        expect((await theRow()).lastErrorMessage).toContain("Once that invoice is voided, or you resolve its operation (with its number, where you are asked for one), retry this operation");
         await prisma.xeroSyncOperation.update({ where: { id: gap.id }, data: mark });
         if (linked) await linkInvoice(gap.localId!, CHANGE, linked.active);
         expect(await sent()).toBe(0);
@@ -547,7 +547,7 @@ async function officerRetries(id: string) {
         ["voided in Xero", { resolved: false, link: false as boolean | null }, []],
       ])("a payment whose own missing invoice comes first, once that is %s: its Retry does what its refusal said", async (_which, answer, recorded) => {
         const { told, gap } = await refusedThenInXero();
-        expect((await theRow()).lastErrorMessage).toContain("Once you give that invoice's number, retry this operation");
+        expect((await theRow()).lastErrorMessage).toContain("If you are asked for that invoice's number when you resolve its operation, and give it, retry this operation");
         told.invoices[PRIMARY].amountDueCents = 1_000;
         if (answer.resolved) await prisma.xeroSyncOperation.update({ where: { id: gap.id }, data: { manuallyResolvedAt: new Date(), manuallyResolvedById: OWNER, manuallyResolvedReason: "Answered by hand" } });
         if (answer.link !== null) await linkInvoice(gap.localId!, CHANGE, answer.link);

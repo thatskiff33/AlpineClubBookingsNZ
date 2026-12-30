@@ -828,7 +828,7 @@ describe("recordAdditionalCaptureReceipt", () => {
       await run(seam);
       expectRefused("gap-invoice-not-in-xero");
       expect(mocks.failXeroSyncOperation.mock.calls[0]?.[2]).toMatchObject({ supplementaryOperationId: "op_gap" });
-      expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining("Once that invoice is voided, or you resolve its operation or give its number, retry this operation: what fits is recorded and you are told of the rest") }));
+      expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining("Once that invoice is voided, or you resolve its operation (with its number, where you are asked for one), retry this operation: what fits is recorded and you are told of the rest") }));
       expect(storedPlan()).toBeUndefined();
       expect(seam.createXeroPaymentForInvoice).not.toHaveBeenCalled();
     });
@@ -875,8 +875,8 @@ describe("recordAdditionalCaptureReceipt", () => {
       await run();
       expectRefused("gap-invoice-not-in-xero");
       const { errorMessage } = mocks.sendAdminXeroSyncErrorAlert.mock.calls[0]![0];
-      expect(errorMessage).toContain("Once you give that invoice's number, retry this operation");
-      expect(errorMessage).toContain("If it is voided, or resolved without a number, a retry is refused again");
+      expect(errorMessage).toContain("If you are asked for that invoice's number when you resolve its operation, and give it, retry this operation");
+      expect(errorMessage).toContain("If that invoice is voided, or resolved without a number, a retry is refused again");
       expect(errorMessage).not.toContain("Once that invoice is voided");
     });
 
