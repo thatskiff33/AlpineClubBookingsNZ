@@ -4907,8 +4907,8 @@ settlement body), **`INV-PAY-040`** (the manual capacity refusal),
   only; a lost claim writes nothing. Then the refund is allocated against the
   payment, the credit written by `createCancellationCredit` (its ledger line and
   `CREDITED` event), the task's `settledAsCreditId` set, and the journal's
-  refund debt withdrawn exactly: no bank refund is owed, and the credit is in
-  the journal as every cancelled bank-transfer booking's is.
+  refund debt withdrawn exactly: no bank refund is owed, and the credit's
+  own R09 posts with it, or waits for M9 where that door skips it.
 - **The Xero account-credit note** every account credit carries is queued in
   the same transaction when the Xero module is on, and not otherwise. After
   commit the member is emailed (`imported-refund-credited`).

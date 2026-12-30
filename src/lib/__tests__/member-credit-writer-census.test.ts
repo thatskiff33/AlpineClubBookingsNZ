@@ -2,12 +2,13 @@
  * #4517 section 5: EVERY `memberCredit` WRITE UNDER `src/` IS CLASSIFIED, as posting (its row reaches the
  * member-money journal through a named door) or metadata-only (it changes no money, and names the columns it does
  * change). A site this file does not list, a listed one that has gone, one more write in a listed function, a door
- * call removed and a column added all fail.
+ * call removed, a column added, and a caller that gives a writer no journal to post to all fail.
  *
  * What it leaves to `booking-ledger-credit-writers.test.ts` (#3599, `INV-MONEY-035`): the bans on rewriting a row's
  * money or booking link, on raw SQL and on nested relation writes, and the booking-ledger sync beside each create.
- * STATED LIMIT: it proves the door is called where the write is made, not on every branch; that each writer posts its
- * row once, at the row's cents, is proven by `member-money-credit-writers.realdb.test.ts`.
+ * STATED LIMIT: it proves the door is called where the write is made and the journal is named in each call to a
+ * writer, not that every branch posts or that the journal named is live; that each writer posts its row once, at the
+ * row's cents, is proven by `member-money-credit-writers.realdb.test.ts`.
  */
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -110,7 +111,17 @@ const MENTIONS: Record<string, { count: number; why: string }> = {
 };
 
 interface FoundWrite { at: FunctionId; method: string; columns: string[] }
-interface FileScan { writes: FoundWrite[]; mentions: number; uses: Map<FunctionId, Map<string, number>> }
+interface FileScan {
+  writes: FoundWrite[];
+  mentions: number;
+  uses: Map<FunctionId, Map<string, number>>;
+  /** Functions whose parameters make the journal optional, so a caller that leaves it out compiles and posts nothing. */
+  journalOptional: string[];
+  /** Calls by plain name that name no journal in their arguments. */
+  callsWithoutJournal: { at: FunctionId; name: string }[];
+  /** Names reached so that a call by name would not be seen: renamed, re-exported, or a property of a module object. */
+  indirect: { at: FunctionId; name: string }[];
+}
 
 /** The top-level declaration a node sits in, so a write inside a transaction callback belongs to its named function. */
 function topLevelName(node: ts.Node): string {
@@ -138,13 +149,37 @@ function isValueUse(node: ts.Identifier): boolean {
   return !(("name" in parent && parent.name === node) || ts.isExportSpecifier(parent) || ts.isTypeNode(parent));
 }
 
+/** `module.name`, `{ name: other }` taken from a module, or `export { name }`: a use a search for calls by name misses. */
+function reachesIndirectly(node: ts.Identifier): boolean {
+  const { parent } = node;
+  if (ts.isPropertyAccessExpression(parent)) return parent.name === node;
+  if (ts.isBindingElement(parent)) return parent.propertyName === node;
+  return ts.isExportSpecifier(parent);
+}
+
 function scanFile(file: string, source: string): FileScan {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const writes: FoundWrite[] = [];
   const uses: FileScan["uses"] = new Map();
+  const journalOptional: string[] = [];
+  const callsWithoutJournal: FileScan["callsWithoutJournal"] = [];
+  const indirect: FileScan["indirect"] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isImportDeclaration(node)) return;
+    if (ts.isImportDeclaration(node)) {
+      const named = node.importClause?.namedBindings;
+      if (named && ts.isNamedImports(named)) {
+        for (const { propertyName } of named.elements) if (propertyName) indirect.push({ at: `${file}#(import)`, name: propertyName.text });
+      }
+      return;
+    }
     const at: FunctionId = `${file}#${topLevelName(node)}`;
+    if (ts.isFunctionDeclaration(node) && node.name && node.parameters.some((parameter) => /\bjournal\?\s*:/.test(parameter.getText()))) {
+      journalOptional.push(node.name.text);
+    }
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !node.arguments.some((argument) => /\bjournal\b/.test(argument.getText()))) {
+      callsWithoutJournal.push({ at, name: node.expression.text });
+    }
+    if (ts.isIdentifier(node) && reachesIndirectly(node)) indirect.push({ at, name: node.text });
     if (ts.isIdentifier(node) && isValueUse(node)) {
       const made = uses.get(at) ?? new Map<string, number>();
       uses.set(at, made.set(node.text, (made.get(node.text) ?? 0) + 1));
@@ -156,18 +191,24 @@ function scanFile(file: string, source: string): FileScan {
   };
   visit(tree);
   // An alias, a bracket access or a method this file does not know is a use beyond a read that is no write found above.
-  return { writes, mentions: delegateUsesBeyondReads(source, file, (name) => name === "memberCredit").length - writes.length, uses };
+  return { writes, mentions: delegateUsesBeyondReads(source, file, (name) => name === "memberCredit").length - writes.length,
+    uses, journalOptional, callsWithoutJournal, indirect };
 }
 
 const nameOf = (id: FunctionId) => id.slice(id.indexOf("#") + 1);
+
+/** Every posting writer, and every function on the way from one to its door. */
+const FOLLOWED = new Set(POSTING.flatMap(({ at, via }) => [at, ...(via ?? []).flat()]).map(nameOf));
 
 /** Everything wrong with these files against the lists above, in words. */
 function problems(sources: ReadonlyMap<string, string>): string[] {
   const found: string[] = [];
   const writes: FoundWrite[] = [];
   const uses: FileScan["uses"] = new Map();
+  const scans: FileScan[] = [];
   for (const [file, source] of sources) {
     const scan = scanFile(file, source);
+    scans.push(scan);
     writes.push(...scan.writes);
     for (const [at, made] of scan.uses) uses.set(at, made);
     const allowed = MENTIONS[file]?.count ?? 0;
@@ -190,6 +231,16 @@ function problems(sources: ReadonlyMap<string, string>): string[] {
     if (seen.get(key) !== listed.get(key)) found.push(`${key}: ${seen.get(key) ?? 0} found, ${listed.get(key) ?? 0} classified as posting or metadata-only`);
   }
 
+  // Each function followed is only ever called by its own name...
+  for (const { at, name } of scans.flatMap((scan) => scan.indirect)) {
+    if (FOLLOWED.has(name)) found.push(`${at} reaches ${name} other than by its own name, so its callers cannot be followed`);
+  }
+  // ...and a writer that posts only when given a journal is always given one.
+  const needJournal = new Set(scans.flatMap((scan) => scan.journalOptional).filter((name) => FOLLOWED.has(name)));
+  for (const { at, name } of scans.flatMap((scan) => scan.callsWithoutJournal)) {
+    if (needJournal.has(name)) found.push(`${at} calls ${name} with no journal, so the credit row it writes is never posted`);
+  }
+
   for (const site of POSTING) {
     const creates = Object.values(site.creates).reduce((sum, n) => sum + n, 0);
     for (const route of site.via ?? [[]]) {
@@ -203,6 +254,7 @@ function problems(sources: ReadonlyMap<string, string>): string[] {
         // The caller posts: then every caller must be one this census follows.
         else if (onward === 0) {
           const followed = new Set((site.via ?? []).map((other) => other[route.indexOf(next)]));
+          if (inward !== 1) found.push(`${next} calls ${nameOf(before)} ${inward} times and posts for one`);
           for (const [caller, made] of uses) {
             if (made.has(nameOf(before)) && !followed.has(caller)) found.push(`${caller} calls ${nameOf(before)}, which writes a credit row, and is not listed as posting it`);
           }
@@ -220,8 +272,7 @@ function problems(sources: ReadonlyMap<string, string>): string[] {
 
 /** Every production file under `src/` that names the delegate, a posting function or a door. */
 function creditSources(): Map<string, string> {
-  const followed = new Set(POSTING.flatMap(({ at, via }) => [at, ...(via ?? []).flat()]).map(nameOf));
-  const relevant = new RegExp(`\\b(?:memberCredit|${[...followed].join("|")})\\b`);
+  const relevant = new RegExp(`\\b(?:memberCredit|${[...FOLLOWED].join("|")})\\b`);
   return new Map(productionSourceFiles(ROOT).filter((file) => file.startsWith("src/")).flatMap((file) => {
     const source = readFileSync(join(ROOT, file), "utf8");
     return relevant.test(source) ? [[file, source] as const] : [];
@@ -238,9 +289,9 @@ describe("every memberCredit write under src/ is posting or metadata-only (#4517
 
   it("lists each of them, and each posting one reaches its door", () => {
     expect(problems(sources)).toEqual([]);
-    // Twenty creates and thirteen updates when this was written: fewer means the scan stopped seeing them.
-    expect(POSTING.flatMap(({ creates }) => Object.values(creates)).reduce((sum, n) => sum + n, 0)).toBe(20);
-    expect(METADATA).toHaveLength(13);
+    // So it cannot pass by seeing nothing: twenty creates and thirteen updates when this was written.
+    const seen = [...sources].flatMap(([file, source]) => scanFile(file, source).writes);
+    expect([seen.filter(({ method }) => CREATES.includes(method)).length, seen.filter(({ method }) => !CREATES.includes(method)).length]).toEqual([20, 13]);
   });
 
   it("follows the one re-point no delegate scan sees: a member merge moves the rows, then posts their transfer", () => {
@@ -274,6 +325,26 @@ describe("every memberCredit write under src/ is posting or metadata-only (#4517
   it("FAILS on a new caller of a writer whose callers post for it", () => {
     expect(problems(new Map([...sources, ["src/lib/new-caller.ts", "export async function take(tx) { await writeNotelessCreditDeduction(tx, {}); }"]])))
       .toEqual([expect.stringContaining("src/lib/new-caller.ts#take calls writeNotelessCreditDeduction")]);
+  });
+
+  it("FAILS on a caller that gives a writer no journal, which would commit credit the journal never hears of", () => {
+    expect(problems(new Map([...sources, ["src/lib/silent.ts", 'export const give = (tx) => createCancellationCredit(tx, "ana", 100, "booking");']])))
+      .toEqual(["src/lib/silent.ts#give calls createCancellationCredit with no journal, so the credit row it writes is never posted"]);
+  });
+
+  it.each([
+    ["a renamed import", 'import { writeNotelessCreditDeduction as w } from "./x"; export const take = (tx) => w(tx, {});'],
+    ["a module object", 'import * as r from "./x"; export const take = (tx) => r.writeNotelessCreditDeduction(tx, {});'],
+    ["a dynamic import", 'export const take = async (tx) => (await import("./x")).writeNotelessCreditDeduction(tx, {});'],
+    ["a renamed destructuring", 'export const take = async (tx) => { const { writeNotelessCreditDeduction: w } = await import("./x"); return w(tx, {}); };'],
+    ["a re-export", 'export { writeNotelessCreditDeduction as take } from "./x";'],
+  ])("FAILS on a writer reached through %s", (_form, source) => {
+    expect(problems(new Map([...sources, ["src/lib/hidden.ts", source]]))).toContainEqual(expect.stringContaining("reaches writeNotelessCreditDeduction other than by its own name"));
+  });
+
+  it("FAILS on a second hand-over inside a caller that posts for one", () => {
+    expect(edited("src/lib/own-money-receipt-recovery.ts", "const withdrawal = await writeNotelessCreditDeduction(tx, {", "await writeNotelessCreditDeduction(tx, {} as never); const withdrawal = await writeNotelessCreditDeduction(tx, {"))
+      .toEqual([expect.stringContaining("calls writeNotelessCreditDeduction 2 times and posts for one")]);
   });
 
   it("FAILS on another column in a metadata-only update, and on the delegate taken as a value", () => {

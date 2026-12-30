@@ -10,8 +10,9 @@ import { CREDIT_EVENT_KEY_PREFIX, eventKeyPrefixOf, memberMoneyEventKeys } from 
  * member-money journal holds for them as `MEMBER_CREDIT`. Read-only: it takes no lock, writes nothing and never
  * holds the booking-ledger gate; `booking-ledger:census` runs it inside `withReadOnlySnapshot`.
  *
- * A credit row the journal has never recorded (`listUnjournaledCreditRows`) is history Ledger M9 back-posts, not a
- * difference: its cents are taken out of the member's total and listed as waiting. Whatever is then left is a
+ * A credit row the journal has never recorded (`listUnjournaledCreditRows`) is left for Ledger M9 to back-post, not
+ * a difference: its cents are taken out of the member's total and listed as waiting, with why and how new the newest
+ * is, since this report cannot tell a door's skip from a writer that failed to post. Whatever is then left is a
  * difference nothing explains.
  *
  * STATED LIMIT: a spend row does not store which lot it drew on, so what `MemberCredit` has left on ONE lot cannot
@@ -31,6 +32,8 @@ export type CreditBalanceDifference =
 export interface CreditWaitingForBackPost extends Pick<UnjournaledCreditFinding, "memberId" | "class" | "reason"> {
   rows: number;
   cents: number;
+  /** The newest of them, so a row written since M5's release stands out. */
+  newestAt: Date;
 }
 
 export interface CreditBalanceCensus {
@@ -79,11 +82,11 @@ export function compareCreditBalances(facts: CreditBalanceFacts): CreditBalanceC
     }
   }
   const waiting = new Map<string, CreditWaitingForBackPost>();
-  for (const { memberId, class: creditClass, reason, amountCents } of facts.unjournaled) {
+  for (const { memberId, class: creditClass, reason, amountCents, createdAt } of facts.unjournaled) {
     add(waitingTotals, memberId, amountCents);
     const key = JSON.stringify([memberId, creditClass, reason]);
-    const group = waiting.get(key) ?? { memberId, class: creditClass, reason, rows: 0, cents: 0 };
-    waiting.set(key, { ...group, rows: group.rows + 1, cents: group.cents + amountCents });
+    const group = waiting.get(key) ?? { memberId, class: creditClass, reason, rows: 0, cents: 0, newestAt: createdAt };
+    waiting.set(key, { ...group, rows: group.rows + 1, cents: group.cents + amountCents, newestAt: createdAt > group.newestAt ? createdAt : group.newestAt });
   }
 
   const members = new Set([...rowTotals.keys(), ...journalTotals.keys()]);
@@ -107,8 +110,9 @@ const CREDIT_LINES = { where: { account: "MEMBER_CREDIT" }, select: { side: true
 
 /**
  * What the journal moved for each credit row: its own `credit:` or `credit-restore:` event, plus any reversal
- * recorded against it (`writeDownReversalLinkWhere`). The same two marks `listUnjournaledCreditRows` reads, so
- * every row is here or there. An event with no credit line counts as zero, not as absent.
+ * recorded against it (`writeDownReversalLinkWhere`): the marks `listUnjournaledCreditRows` reads. So a row is here
+ * or there, save an opening reversal's row whose grant the journal reversed: it is in neither, and only the member's
+ * total holds it. An event with no credit line counts as zero, not as absent.
  */
 async function readJournaledCents(db: Prisma.TransactionClient): Promise<Map<string, number>> {
   const cents = new Map<string, number>();

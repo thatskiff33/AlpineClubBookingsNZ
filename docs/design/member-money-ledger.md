@@ -1640,22 +1640,6 @@ the accepted form of R09 from refund payable: it nets to Dr refund payable, Cr
 credit, so a $100.00 refund ends at receivable nil, refund payable nil and
 member credit $100.00 (`booking-import.realdb.test.ts`).
 
-### M5 credit reports
-
-Two checks close M5 (#4517). `member-credit-writer-census.test.ts` lists every
-`memberCredit` write under `src/` as posting, with its door, or metadata-only,
-with its columns; an unlisted one fails.
-
-The conservation report is a section of `pnpm run booking-ledger:census`, in the
-same read-only snapshot as the list of unjournaled rows, rather than a command of
-its own (`credit-balance-census.ts`). For each member it takes the sum of their
-`MemberCredit` rows, less the rows the journal has never recorded (waiting for
-M9), and compares it with the journal's `MEMBER_CREDIT` balance; anything left is
-`MEMBER_BALANCE_UNEXPLAINED`. It also lists `ROW_CENTS_DIFFER` (a row and its
-events disagree), `JOURNAL_LOT_WITHOUT_ROW` and `LOT_ON_ANOTHER_MEMBER`. None
-holds the gate before M9. A spend row does not store which lot it drew on, so
-what `MemberCredit` has left on one lot cannot be compared: a stated limit.
-
 ### M5c remaining credit writers
 
 M5c (#4517 PR 3) posts the writers M5b left through `credit-posting.ts` and
@@ -1706,6 +1690,22 @@ applications from before the merge and their give-backs, bookings whose charge
 names the merged-away member or has a successor, restores of the merged-away
 member's applications, and moved lots the journal never saw stay skipped for
 M9 (`merged member`, `older unposted lot`).
+
+### M5 credit reports
+
+Two checks close M5 (#4517). `member-credit-writer-census.test.ts` lists every
+`memberCredit` write under `src/` as posting, with its door, or metadata-only,
+with its columns; an unlisted one fails.
+
+The conservation report is a section of `pnpm run booking-ledger:census`, in the
+same read-only snapshot as the list of unjournaled rows, rather than a command of
+its own (`credit-balance-census.ts`). For each member it takes the sum of their
+`MemberCredit` rows, less the rows the journal has never recorded (waiting for
+M9), and compares it with the journal's `MEMBER_CREDIT` balance; anything left is
+`MEMBER_BALANCE_UNEXPLAINED`. It also lists `ROW_CENTS_DIFFER` (a row and its
+events disagree), `JOURNAL_LOT_WITHOUT_ROW` and `LOT_ON_ANOTHER_MEMBER`. None
+holds the gate before M9. A spend row does not store which lot it drew on, so
+what `MemberCredit` has left on one lot cannot be compared: a stated limit.
 
 ## 11. Proposed children, in shipping order
 

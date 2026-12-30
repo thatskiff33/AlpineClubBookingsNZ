@@ -8,4 +8,4 @@ Run `pnpm run booking-ledger:census` against the production database under a SEL
 
 ## How to check it worked
 
-The section "Member credit, rows against the journal" ends its heading with "0 difference(s)". Rows listed as waiting for M9 are expected. Send any difference it lists to the developer, and change neither record.
+The section "Member credit, rows against the journal" ends its heading with "0 difference(s)". Rows listed as waiting for M9 are expected when the newest was written before this release. Send to the developer any difference it lists, and any waiting row written since the release, and change neither record.

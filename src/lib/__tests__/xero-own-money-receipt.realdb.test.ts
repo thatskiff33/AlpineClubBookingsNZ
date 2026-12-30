@@ -332,6 +332,10 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(fake.snapshot().bankTransactions.map(item => item.reference)).toEqual([`App credit ${lot!.id}`, `App credit ${lot!.id} v2`]);
       expect(await credit.getMemberCreditBalance(MEMBER, db)).toBe(CENTS);
     }
+    // #4517: the withdrawal's row is journaled by the grant's reversal, so the credit report has nothing waiting or differing.
+    const { listUnjournaledCreditRows, readCreditBalanceCensus } = await import("@/lib/member-money");
+    const census = await db.$transaction(async (tx) => readCreditBalanceCensus(tx, await listUnjournaledCreditRows(tx)));
+    expect([...census.waiting, ...census.differences].filter((entry) => entry.memberId === MEMBER)).toEqual([]);
     expect(await db.auditLog.count({ where: { entityId: lot!.id, action: action === "withdraw" ? "member.credit.receipt.withdraw" : "member.credit.receipt.record_again" } })).toBe(1);
   });
 

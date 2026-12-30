@@ -2889,23 +2889,26 @@ section says "unavailable" with the reason, and the verdict and exit status
 stand.
 
 - **Unjournaled member credit**: each account-credit row the member-money
-  journal has never recorded, with its kind and why. Rows from before the credit
-  writers posted are expected; Ledger M9 posts them.
+  journal has never recorded, with its kind and why. Rows from before this release
+  are expected; Ledger M9 posts them.
 - **Member credit, rows against the journal**: for each member, the total of
   their credit rows, less the rows waiting for M9, against the credit the journal
   holds for them. "0 difference(s)" is the expected answer, on a database with
-  old credit too. `--json` has every line under `creditBalance`.
+  old credit too. `--json` has every line under `creditBalance`. Each waiting line
+  prints when its newest row was written (UTC). A row written since the release was
+  either left out on purpose, for the reason printed, or missed by a fault, and the
+  report cannot tell which: send it to the developer.
 
 | Difference | What it means |
 | --- | --- |
 | `MEMBER_BALANCE_UNEXPLAINED` | the member's credit and the journal disagree by an amount no waiting row explains |
 | `ROW_CENTS_DIFFER` | a credit row and the journal's entry for it are for different amounts |
-| `JOURNAL_LOT_WITHOUT_ROW` | the journal holds credit on a row that no longer exists |
+| `JOURNAL_LOT_WITHOUT_ROW` | the journal names a credit row that no longer exists |
 | `LOT_ON_ANOTHER_MEMBER` | the journal holds a member's credit under someone else |
 
 Any of these is a fault to report to the developer with the printed line; do not
-edit either record. One fault can print two lines, its own and the member's
-total. What is left on a single credit cannot be compared, because a spend does
+edit either record. One fault can print two or three lines: its own, and the
+total of each member it touches. What is left on a single credit cannot be compared, because a spend does
 not record which credit it came from.
 
 #### Acknowledging the census's findings

@@ -53,9 +53,14 @@ const MONEY_FIELDS =
  */
 const CALLED_OR_READ = /^\s*\??\./;
 
-/** A nested write through a relation that holds credit rows (`schema.prisma`: Member, Booking, BookingModification). */
-const NESTED_WRITE =
-  /\b(?:credits|creditsFromCancellation|creditsApplied|creditsFromModification|requestedCreditAdjustments|approvedCreditAdjustments)\s*:\s*\{\s*(?:create|createMany|connect|connectOrCreate|set|disconnect|update|updateMany|upsert|delete|deleteMany)\b/;
+/** Every relation field in `schema.prisma` that leads to a credit row, read from the schema so a new one is covered. */
+const CREDIT_RELATIONS = [...new Set([...readFileSync(join(REPO_ROOT, "prisma/schema.prisma"), "utf8")
+  .matchAll(/^\s+(\w+)\s+MemberCredit(?:\[\]|\?)?(?=\s|$)/gm)].map((match) => match[1]!))];
+
+/** A nested write through a relation that holds credit rows. */
+const NESTED_WRITE = new RegExp(
+  `\\b(?:${CREDIT_RELATIONS.join("|")})\\s*:\\s*\\{\\s*(?:create|createMany|connect|connectOrCreate|set|disconnect|update|updateMany|upsert|delete|deleteMany)\\b`,
+);
 
 /** Raw SQL writing the table, read from the UNSTRIPPED source (the stripper blanks template literals). */
 const RAW_SQL_WRITE = /(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:public\.)?"MemberCredit"/i;
@@ -253,6 +258,10 @@ describe("every booking credit row reaches the ledger, and none is rewritten (#3
     expect(auditCreditWriters(f, 'await tx["memberCredit"].create({ data });')).not.toEqual([]);
     expect(auditCreditWriters(f, "await tx.booking.update({ where, data: { creditsApplied: { create: { amountCents: -5 } } } });")).toHaveLength(1);
     expect(auditCreditWriters(f, "await tx.booking.update({ where, data: { creditsApplied: { set: [] } } });")).toHaveLength(1);
+    // Relations the first list did not name (#4517 review): each comes from the schema now.
+    expect(CREDIT_RELATIONS).toEqual(expect.arrayContaining(["credits", "creditsApplied", "approvedCredit", "backedCredits"]));
+    expect(auditCreditWriters(f, "await tx.adminCreditAdjustmentRequest.update({ where, data: { approvedCredit: { create: { amountCents: 5 } } } });")).toHaveLength(1);
+    expect(auditCreditWriters(f, "await tx.xeroCashCredit.update({ where, data: { backedCredits: { create: { amountCents: 5 } } } });")).toHaveLength(1);
     expect(auditCreditWriters(f, 'await tx.$executeRaw`UPDATE "MemberCredit" SET "amountCents" = 0`;')).toHaveLength(1);
     expect(auditCreditWriters(f, 'await tx.$executeRaw`INSERT INTO "MemberCredit" ("id") VALUES (1)`;')).toHaveLength(1);
     expect(

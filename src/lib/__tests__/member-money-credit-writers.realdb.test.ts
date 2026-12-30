@@ -568,7 +568,7 @@ async function clean(): Promise<void> {
     expect(await creditEvents(row.id)).toEqual([]);
     const { listUnjournaledCreditRows } = await import("@/lib/member-money");
     expect(await prisma.$transaction((tx) => listUnjournaledCreditRows(tx))).toContainEqual({
-      creditId: row.id, memberId: MEMBER_ID, amountCents: 500, class: "officer-grant", reason: "incomplete approval",
+      creditId: row.id, memberId: MEMBER_ID, amountCents: 500, createdAt: expect.any(Date), class: "officer-grant", reason: "incomplete approval",
     });
   });
 
@@ -846,6 +846,45 @@ async function clean(): Promise<void> {
     expect(await lotRemaining(keeper, lot)).toBe(1_100);
     const booking = await prisma.memberMoneyLine.groupBy({ by: ["side"], where: { account: "MEMBER_CREDIT", memberId: keeper, bookingId }, _sum: { amountCents: true } });
     expect(booking.reduce((sum, row) => sum + (row.side === "CREDIT" ? 1 : -1) * (row._sum.amountCents ?? 0), 0)).toBe(-900);
+  });
+
+  /** Reverse a whole opening batch as `reverseOpeningCreditBatch` does: every grant row, on whoever now holds it. */
+  async function reverseBatch(batchId: string): Promise<void> {
+    const grants = await prisma.memberCredit.findMany({ where: { openingCreditBatchId: batchId, amountCents: { gt: 0 } }, select: { id: true, memberId: true, amountCents: true } });
+    await prisma.$transaction(async (tx) => {
+      for (const memberId of [...new Set(grants.map((grant) => grant.memberId))].sort()) await credit.lockMemberCreditLedger(memberId, tx);
+      await credit.reverseOpeningCreditRows(tx, { batchId, approvedById: OFFICER_ID, credits: grants, format: CLUB_FORMAT_TEST, journal });
+    });
+  }
+
+  it("a posted opening batch reversed whole leaves its negative row neither waiting nor a difference", async () => {
+    const { loser, lot } = await mergeable("reversed", 800);
+    const { openingCreditBatchId } = await prisma.memberCredit.findUniqueOrThrow({ where: { id: lot }, select: { openingCreditBatchId: true } });
+    await reverseBatch(openingCreditBatchId!);
+    expect(await lotRemaining(loser, lot)).toBe(0);
+    const { listUnjournaledCreditRows } = await import("@/lib/member-money");
+    expect((await prisma.$transaction((tx) => listUnjournaledCreditRows(tx))).filter((finding) => finding.memberId === loser)).toEqual([]);
+  });
+
+  // MUTATION: pair every negative opening row with the member's first grant of the batch, and the closing report finds a difference.
+  it.each([[1_000, 300], [500, 500]])("a batch reversed after two of its members merged leaves only the merged-away member's grant waiting (%i and %i)", async (loserCents, keeperCents) => {
+    const { loser, keeper, lot } = await mergeable("batch", loserCents);
+    const { openingCreditBatchId } = await prisma.memberCredit.findUniqueOrThrow({ where: { id: lot }, select: { openingCreditBatchId: true } });
+    await prisma.$transaction(async (tx) => {
+      await credit.lockMemberCreditLedger(keeper, tx);
+      // The batch's other credit. Written and posted alone: the batch writer posts every grant of the batch it is given.
+      const other = await tx.memberCredit.create({ data: { memberId: keeper, amountCents: keeperCents, type: "ADMIN_ADJUSTMENT", description: "Opening balance", approvedById: OFFICER_ID, openingCreditBatchId } });
+      const { postMemberCreditGrant } = await import("@/lib/member-money/doors");
+      await postMemberCreditGrant(tx, journal, {
+        rule: "R11", memberId: keeper, memberCreditId: other.id, cents: keeperCents, reason: "Opening balance", classification: "opening",
+        approval: { requestId: openingCreditBatchId!, requesterId: OFFICER_ID, approverId: OFFICER_ID, reason: "Opening balance" },
+      });
+    });
+    await merge(keeper, loser);
+    await reverseBatch(openingCreditBatchId!);
+    const { listUnjournaledCreditRows } = await import("@/lib/member-money");
+    const waiting = (await prisma.$transaction((tx) => listUnjournaledCreditRows(tx))).filter((finding) => finding.memberId === keeper);
+    expect(waiting.map(({ amountCents, reason }) => ({ amountCents, reason }))).toEqual([{ amountCents: -loserCents, reason: "merged member" }]);
   });
 
   it("never waits on a held credit key: the merge rolls each attempt back whole, retries, and completes once the holder lets go", async () => {

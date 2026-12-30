@@ -11,8 +11,8 @@ type Row = CreditBalanceFacts["rows"][number];
 const row = (id: string, amountCents: number, memberId = "ana"): Row => ({ id, memberId, amountCents });
 const lots = (balances: Record<string, Record<string, number>>) =>
   new Map(Object.entries(balances).map(([lot, byMember]) => [lot, new Map<string | null, number>(Object.entries(byMember))]));
-const waitingRow = (of: Row, reason: UnjournaledCreditFinding["reason"] = "no charge obligation"): UnjournaledCreditFinding =>
-  ({ creditId: of.id, memberId: of.memberId, amountCents: of.amountCents, class: of.amountCents > 0 ? "grant" : "application", reason });
+const waitingRow = (of: Row, reason: UnjournaledCreditFinding["reason"] = "no charge obligation", day = "2026-05-01"): UnjournaledCreditFinding =>
+  ({ creditId: of.id, createdAt: new Date(`${day}T00:00:00.000Z`), memberId: of.memberId, amountCents: of.amountCents, class: of.amountCents > 0 ? "grant" : "application", reason });
 
 /** Every row journaled at its own cents, unless the case says otherwise. */
 function compare(rows: Row[], balances: Record<string, Record<string, number>>, over: Partial<CreditBalanceFacts> = {}) {
@@ -44,11 +44,11 @@ describe("rows the journal has never recorded", () => {
   it("are taken out of the member's total and listed by class and reason, never as a difference", () => {
     const [oldLot, older, spent] = [row("old", 3_000), row("older", 1_000), row("spent", -500)];
     const census = compare([row("lot", 2_000), oldLot, older, spent], { lot: { ana: 2_000 } },
-      { unjournaled: [waitingRow(oldLot), waitingRow(older), waitingRow(spent, "older unposted lot")] });
+      { unjournaled: [waitingRow(oldLot), waitingRow(older, undefined, "2026-06-30"), waitingRow(spent, "older unposted lot")] });
     expect(census.differences).toEqual([]);
     expect(census.waiting).toEqual([
-      { memberId: "ana", class: "application", reason: "older unposted lot", rows: 1, cents: -500 },
-      { memberId: "ana", class: "grant", reason: "no charge obligation", rows: 2, cents: 4_000 },
+      { memberId: "ana", class: "application", reason: "older unposted lot", rows: 1, cents: -500, newestAt: new Date("2026-05-01T00:00:00.000Z") },
+      { memberId: "ana", class: "grant", reason: "no charge obligation", rows: 2, cents: 4_000, newestAt: new Date("2026-06-30T00:00:00.000Z") },
     ]);
     expect(census).toMatchObject({ members: 1, rows: 4, lots: 1, rowCents: 5_500, waitingCents: 3_500, journalCents: 2_000 });
   });

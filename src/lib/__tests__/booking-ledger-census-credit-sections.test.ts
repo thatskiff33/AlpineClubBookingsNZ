@@ -5,6 +5,7 @@
  * proven against PostgreSQL in `member-money-credit-writers.realdb.test.ts`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { summarizeBookingLedgerCensus } from "@/lib/booking-ledger-projection-census-report";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const reads = vi.hoisted(() => ({ gate: vi.fn(), unjournaled: vi.fn(), balance: vi.fn(), snapshots: vi.fn(), disconnect: vi.fn(async () => undefined) }));
@@ -18,7 +19,7 @@ vi.mock("../../../src/lib/read-only-snapshot", () => ({
   withReadOnlySnapshot: async (_client: unknown, run: (tx: unknown) => Promise<unknown>) => { reads.snapshots(); return run("the one snapshot"); },
 }));
 
-const waiting = [{ creditId: "old", memberId: "ana", amountCents: 700, class: "grant", reason: "no charge obligation" }];
+const waiting = [{ creditId: "old", memberId: "ana", amountCents: 700, createdAt: "2026-05-01T00:00:00.000Z", class: "grant", reason: "no charge obligation" }];
 const census = (differences: unknown[]) => ({ members: 1, rows: 1, lots: 0, rowCents: 700, journalCents: 0, waitingCents: 700, waiting: [], differences });
 const difference = { class: "ROW_CENTS_DIFFER", memberId: "ana", creditId: "old", rowCents: 700, journalCents: 600 };
 
@@ -36,16 +37,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** One `--json --fail-on-gap` run: its report, and the exit status it set. */
-async function run() {
-  process.argv = ["node", "booking-ledger-census.ts", "--json", "--fail-on-gap"];
+/** One `--fail-on-gap` run: what it printed, and the exit status it set. */
+async function print(...args: string[]) {
+  process.argv = ["node", "booking-ledger-census.ts", "--fail-on-gap", ...args];
   process.exitCode = undefined;
   const written: string[] = [];
   vi.spyOn(process.stdout, "write").mockImplementation((chunk) => { written.push(String(chunk)); return true; });
   vi.spyOn(process.stderr, "write").mockImplementation(() => true);
   await import("../../../scripts/booking-ledger-census");
   await vi.waitFor(() => expect(reads.disconnect).toHaveBeenCalled());
-  return { report: JSON.parse(written.join("")) as Record<string, unknown>, exitCode: process.exitCode };
+  return { text: written.join(""), exitCode: process.exitCode };
+}
+
+async function run() {
+  const { text, exitCode } = await print("--json");
+  return { report: JSON.parse(text) as Record<string, unknown>, exitCode };
 }
 
 describe("booking-ledger:census and its member-credit sections", () => {
@@ -77,5 +83,44 @@ describe("booking-ledger:census and its member-credit sections", () => {
     const { report, exitCode } = await run();
     expect(report).toEqual({ verdict: "GATE_CLOSED", unjournaledCredit: [], unjournaledCreditError: "statement timeout", creditBalance: null, creditBalanceError: "statement timeout" });
     expect(exitCode).toBe(2);
+  });
+
+  describe("as the operator reads it", () => {
+    beforeEach(() => reads.gate.mockResolvedValue(summarizeBookingLedgerCensus([], null)));
+
+    it("prints each difference with its own figures in their own places, and what is waiting with its newest row's date", async () => {
+      reads.balance.mockResolvedValue({
+        ...census([
+          { class: "MEMBER_BALANCE_UNEXPLAINED", memberId: "ana", rowCents: 900, waitingCents: 100, journalCents: 600, differenceCents: 200 },
+          difference,
+          { class: "JOURNAL_LOT_WITHOUT_ROW", memberId: "bo", creditLotId: "gone", journalCents: 300 },
+          { class: "LOT_ON_ANOTHER_MEMBER", memberId: "bo", creditLotId: "moved", rowMemberId: "ana", journalCents: 400 },
+        ]),
+        waiting: [{ memberId: "ana", class: "grant", reason: "no charge obligation", rows: 2, cents: 700, newestAt: new Date("2026-05-01T00:00:00.000Z") }],
+      });
+      const { text } = await print();
+      expect(text.slice(text.indexOf("\nMember credit, rows against")).trim().split("\n")).toEqual([
+        "Member credit, rows against the journal (does not hold the gate): 4 difference(s)",
+        "  members 1, credit rows 1, journal lots 0; rows +$7.00, waiting for M9 +$7.00, journal $0.00",
+        "  MEMBER_BALANCE_UNEXPLAINED  member ana  credit rows +$9.00  waiting +$1.00  journal +$6.00  unexplained +$2.00",
+        "  ROW_CENTS_DIFFER  member ana  row old  row +$7.00  journal +$6.00",
+        "  JOURNAL_LOT_WITHOUT_ROW  member bo  lot gone  journal +$3.00",
+        "  LOT_ON_ANOTHER_MEMBER  member bo  lot moved, whose row names member ana  journal +$4.00",
+        "  waiting for M9, per member (not a difference):",
+        "    member ana  grant  no charge obligation  2 row(s)  +$7.00  newest 2026-05-01T00:00:00.000Z",
+      ]);
+    });
+
+    it("prints the heading the after-deploy step looks for when nothing differs", async () => {
+      expect((await print()).text).toContain("Member credit, rows against the journal (does not hold the gate): 0 difference(s)\n");
+    });
+
+    it("prints the verdict, the unjournaled list and why the comparison is missing when it fails", async () => {
+      reads.balance.mockRejectedValue(new Error("statement timeout"));
+      const { text } = await print();
+      expect(text).toContain("VERDICT: GATE_");
+      expect(text).toContain("  old  grant  no charge obligation");
+      expect(text).toContain("Member credit, rows against the journal (does not hold the gate): unavailable (statement timeout)");
+    });
   });
 });
