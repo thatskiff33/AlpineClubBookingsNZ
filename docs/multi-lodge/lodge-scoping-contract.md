@@ -160,6 +160,11 @@ a `LodgeSettings` column, because one unlinked legacy row there can serve severa
 lodges. `resolveWaitlistMinimumStayBasis` is the only resolver, and the waitlist
 asks it for the lodge being **offered**, not the lodge the member asked for.
 
+`WaitlistDayPass` (`INV-CAP-045`) is a record, not a setting: at most one row per
+lodge, keyed by `lodgeId`, holding the club day its daily waitlist pass last ran
+for. It has no club-wide row, goes when the lodge is deleted, and is not part of
+a configuration export.
+
 `LodgeInstruction` follows the same rule per document key (delivered
 2026-07-03): null-`lodgeId` rows are the club-wide OPEN/CLOSE/DAY_TO_DAY
 documents, and a `[lodgeId, key]` row replaces the club-wide document of

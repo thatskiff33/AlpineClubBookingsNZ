@@ -3905,12 +3905,14 @@ confirm the updated figure; every revert to `WAITLISTED` clears the
 offered-lodge fields. When an offer lapses, or `cancelBooking` cancels the
 offered booking, the offer pass runs for the lodge that made the offer
 (`waitlistOfferLodgeId`), not the entry's own (ALP-1261). An accepted offer's
-entry and the past-date cancel start no pass.
+entry and the past-date cancel start no pass. Once per lodge per club day, the
+waitlist job also runs one for entries with a passed night and a night left.
 
 A night that has passed changes the stay, never the status (`INV-CAP-044`):
 
 ```text
 WAITLISTED, first night passed -> WAITLIST_OFFERED for the nights left, repriced, check-in asked for kept
+WAITLISTED, a night passed, a night left -> considered once a day at each lodge by the waitlist job, even when no bed came free (INV-CAP-045)
 WAITLISTED, nights left cannot be priced or are too few for the lodge's setting -> unchanged, next candidate tried
 WAITLIST_OFFERED, a night passed since the offer, accept -> WAITLIST_OFFERED, shorter stay and price commit, same deadline (OFFER_NIGHTS_CHANGED)
 WAITLIST_OFFERED, accept after an officer rejected its review -> unchanged (refused; the rejection cancels it)

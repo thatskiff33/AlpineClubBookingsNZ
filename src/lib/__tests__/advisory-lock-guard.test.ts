@@ -1025,7 +1025,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "processWaitlistForDates#1",
     tier: "GLOBAL",
     reason:
-      "The offer sweep takes the global tier then sorted active, freed, default and candidate lodge keys before booking rows. A closed home still needs its key when an open alternate can be offered. Lock selection and the under-lock read use waitlistCandidateWhere. No provider call runs under them.",
+      "The offer sweep takes the global tier then sorted active, freed, default and candidate lodge keys before booking rows. A closed home still needs its key when an open alternate can be offered. Lock selection and the under-lock read use waitlistCandidateWhere. The daily pass's claim (INV-CAP-045) is a row write after both tiers, so it commits with the offer. No provider call runs under them.",
     invariant: "INV-LOCK-002",
   },
   {

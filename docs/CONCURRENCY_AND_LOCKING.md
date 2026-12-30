@@ -384,6 +384,22 @@ transaction, so it never waits on a key its own edit holds. A replayed removal
 finds no guest, and a replayed edit frees nothing, so neither starts one. No key,
 tier, order, guarded claim or budget changed.
 
+**The daily pass for nights left adds a claim, not a lock** (ALP-1325,
+`INV-CAP-045`). The waitlist job's last step runs the `processWaitlistForDates`
+transaction above once per lodge per club day, one lodge at a time in id order,
+awaited. It reads which lodges to try outside any transaction, and nothing rests
+on that read. Under `lock(1)` and the sorted lodge keys, `claimWaitlistDayPass`
+re-reads whether the lodge is open, then moves its `WaitlistDayPass` row to
+today with an `updateMany` guarded on `clubDay < today`, or inserts the first
+row with `skipDuplicates`. A caller that changes no row returns before it reads
+a booking. `lock(1)` already serialises two copies of the job, and the claim
+lets one of them through. Closing a lodge takes the same lodge key, so the
+re-read cannot be overtaken. The claim commits or rolls back with the offer, and
+`today` is worked out after `lock(1)` is held. A failed pass is logged and
+counted in its own tally field, the other lodges still run, and
+`WaitlistReofferFailedError` reports it after the retry loop. No key, tier,
+order or budget changed. Raced in `waitlist-day-pass.realdb.test.ts`.
+
 #### The waitlist offer window's restart (#5433)
 
 `restartWaitlistOfferWindow` (`waitlist-offer-window-restart.ts`,

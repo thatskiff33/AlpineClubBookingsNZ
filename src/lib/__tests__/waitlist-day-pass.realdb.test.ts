@@ -12,7 +12,7 @@
  * The job works across the whole database, so nothing here asserts its counts.
  */
 import type { PrismaClient } from "@prisma/client";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { backendPid, RACE_TRANSACTION_BUDGET, untilBlockedBy, untilBlockedChain } from "./support/race-lock-waits";
@@ -146,6 +146,9 @@ async function dropOfferFault() {
   await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS alp1325_fault()`);
 }
 
+/** Every lock a case still holds: one that failed part-way must not leave the clean-up waiting for it. */
+const stillHeld: Array<() => Promise<unknown>> = [];
+
 /** A transaction that takes some lock, then keeps it until `release`. */
 async function holding(take: (tx: Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0]) => Promise<unknown>) {
   let release!: () => void;
@@ -158,7 +161,9 @@ async function holding(take: (tx: Parameters<Parameters<PrismaClient["$transacti
     await released;
   }, RACE_TRANSACTION_BUDGET);
   // A failed `take` rejects here instead of leaving the case waiting for a pid.
-  return { pid: await Promise.race([pid, done.then(() => pid)]), release: () => { release(); return done; } };
+  const letGo = () => { release(); return done; };
+  stillHeld.push(letGo);
+  return { pid: await Promise.race([pid, done.then(() => pid)]), release: letGo };
 }
 
 (RUN ? describe : describe.skip)("the daily waitlist pass for nights left (real PostgreSQL)", () => {
@@ -195,6 +200,10 @@ async function holding(take: (tx: Parameters<Parameters<PrismaClient["$transacti
     await clubZone("Pacific/Auckland");
     await setCapacity(LODGE_A, 1);
     await setCapacity(LODGE_B, 0);
+  });
+
+  afterEach(async () => {
+    await Promise.allSettled(stillHeld.splice(0).map((letGo) => letGo()));
   });
 
   afterAll(async () => {

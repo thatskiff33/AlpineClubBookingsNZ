@@ -1825,6 +1825,31 @@ capacity or double-booking violation.
   `waitlist-accepted-price.test.ts`, `waitlist-review-approval.test.ts`,
   `waitlist-minimum-stay-policy-route.test.ts`.
 
+### INV-CAP-045
+
+- **A night passing starts one offer pass per lodge per club day** (ALP-1325).
+  It frees no bed, so nothing else would offer the nights left
+  (`INV-CAP-044`) to an entry whose full nights have all gone.
+- **Who starts it:** the waitlist job, last, on each run. It looks for entries
+  still waiting with a passed night and a night left, by the club's day
+  (`INV-DATE-002`), on every such day, not only the first. Each open lodge they
+  could be offered, own or alternate, gets a pass from today to the latest
+  check-out. No such entry, no pass.
+- **Once a day.** `claimWaitlistDayPass` moves the lodge's `WaitlistDayPass` row
+  to today inside the pass's transaction, under its locks. A lost claim offers
+  nothing. Claim and offer commit together, so a failed pass records nothing,
+  fails the job's run, and the next run tries again. A closed lodge, or the
+  waitlist switched off, records nothing. A missed day is not made up: the next
+  run does one pass.
+- **For its own lodge only.** The pass skips places at other lodges, so another
+  lodge's entry cannot use it up. Otherwise the order is `INV-CAP-041`'s, and
+  every offer rule is unchanged.
+- **Limits.** One pass makes one offer, so a second party waits for the next
+  day. An offer holds no bed (`INV-CAP-011`), so the next day's pass, or a lapse
+  in the same run, can offer the same bed to someone else; the first to accept
+  gets it.
+- Guard: `waitlist-day-pass.realdb.test.ts`.
+
 ### INV-LIFE-062
 
 A `HutLeaderAssignment` may additionally hold ONE bed (`bedId`), which makes it
