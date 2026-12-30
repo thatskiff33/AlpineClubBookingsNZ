@@ -120,7 +120,7 @@ interface FileScan {
   journalOptional: FunctionId[];
   /** Calls by plain name that name no journal in their arguments. */
   callsWithoutJournal: { at: FunctionId; name: string }[];
-  /** Names reached so that a call by name would not be seen: renamed, re-exported, passed as a value, or a property of a module object. */
+  /** Names reached so that a call by name would not be seen: renamed, passed as a value, or a property of a module object. */
   indirect: { at: FunctionId; name: string }[];
 }
 
@@ -150,14 +150,16 @@ function isValueUse(node: ts.Identifier): boolean {
   return !(("name" in parent && parent.name === node) || ts.isExportSpecifier(parent) || ts.isTypeNode(parent));
 }
 
-/** `module.name`, `module["name"]`, `{ name: other }`, `export { name }` or the bare value: a use a search for calls by name misses. */
+/** `module.name`, `module["name"]`, `{ name: other }`, `export { name as other }` or the bare value: a use a search for calls by name misses. */
 function reachesIndirectly(node: ts.Identifier | ts.StringLiteralLike): boolean {
   const { parent } = node;
   if (ts.isElementAccessExpression(parent) && parent.argumentExpression === node) return ts.isStringLiteralLike(node);
   if (!ts.isIdentifier(node)) return false;
   if (ts.isPropertyAccessExpression(parent) && parent.name === node) return true;
   if (ts.isBindingElement(parent)) return parent.propertyName === node;
-  return ts.isExportSpecifier(parent) || (isValueUse(node) && !(ts.isCallExpression(parent) && parent.expression === node));
+  // Re-exported under its own name (`booking-modify.ts`), it is still called by that name.
+  if (ts.isExportSpecifier(parent)) return parent.propertyName === node;
+  return isValueUse(node) && !(ts.isCallExpression(parent) && parent.expression === node);
 }
 
 /** One parse per text: the cases below re-check the whole tree with one file changed. */
@@ -375,7 +377,7 @@ describe("every memberCredit write under src/ is posting or metadata-only (#4517
     ["a module object", 'import * as r from "./x"; export const take = (tx) => r.writeNotelessCreditDeduction(tx, {});'],
     ["a dynamic import", 'export const take = async (tx) => (await import("./x")).writeNotelessCreditDeduction(tx, {});'],
     ["a renamed destructuring", 'export const take = async (tx) => { const { writeNotelessCreditDeduction: w } = await import("./x"); return w(tx, {}); };'],
-    ["a re-export", 'export { writeNotelessCreditDeduction as take } from "./x";'],
+    ["a renamed re-export", 'export { writeNotelessCreditDeduction as take } from "./x";'],
   ])("FAILS on a writer reached through %s", (_form, source, name = "writeNotelessCreditDeduction") => {
     expect(problems(new Map([...sources, ["src/lib/hidden.ts", source]]))).toContainEqual(expect.stringContaining(`reaches ${name} other than by its own name`));
   });
