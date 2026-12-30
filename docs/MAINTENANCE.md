@@ -4191,8 +4191,8 @@ pnpm run xero:shared-note-owner-report --json # the same, machine-readable
    refunded total and status under each rule and as stored, and the credit notes
    that made it a candidate. Under it, each shared note names booking A (the one
    it was raised for), booking B (whose invoice it pays), how much of it does,
-   and what Stripe has returned on A's card. The output names members' payments,
-   so never post it publicly.
+   and what A has given back, by card refund or as account credit. The output
+   names members' payments, so never post it publicly.
 2. **Check each in Xero.** An edit's note is the money of the booking its edit
    was raised for. Booking A paid $400, was cut to $350, and its $50 note pays
    part of booking B's $400 invoice: cancelled in full, A gives back $350 and B
@@ -4202,12 +4202,15 @@ pnpm run xero:shared-note-owner-report --json # the same, machine-readable
    refunded in full with its note on an older invoice of B: A $400, B nothing). A
    booking cancelled at an earlier figure may have been refunded too much or too
    little.
-3. **Check each line marked CHECK.** The note still pays B, and Stripe has
-   returned money on A's card. If one of those refunds was the note's own $50,
-   A's member has had it twice. An ordinary cancellation refund is listed too, so
-   the amount alone proves nothing: open A's refunds in Stripe and ask what each
-   was for. Where the $50 did go back by hand, remove the note from B's invoice
-   in Xero, or agree with the owner how to recover it.
+3. **Check each line marked CHECK.** The note still pays B, and card booking A
+   has also given money back. If some of it was the note's own $50, A's member has
+   had it twice. That can be a refund the treasurer made by hand, or one the app
+   made: until #3993 (11 Nov 2026) a price cut on a card booking refunded the card
+   and raised a note as well. An ordinary cancellation is listed too, so the
+   amount alone proves nothing: look at A's refunds in Stripe, its account credit
+   and its edit history, and ask what each was for. Where the $50 did go back,
+   remove the note from B's invoice in Xero before B is cancelled, or agree with
+   the owner how to recover it.
 4. **Decide with the owner.** The report corrects nothing, and there is no
    repair: each stored total moves at its payment's next recount. Any refund
    or recovery for a booking already cancelled is the owner's decision.

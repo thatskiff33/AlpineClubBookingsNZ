@@ -7,8 +7,9 @@
  * a row on any other payment counts nothing (D1). So a row turning on or off
  * moves a note onto no other payment. It can still change two figures: the
  * anchor's own, and through it (D2) what a bank-transfer anchor's clamp leaves
- * out for the payments whose invoices carry the note (a card anchor's overflow
- * reads its actual card returns, which no row changes). And for a note whose
+ * out for the payments whose invoices carry the note, or how many cents of the
+ * note itself a card anchor counts, and so shares. (A row for any other note
+ * leaves a card anchor's overflow alone: that reads what it has given back.) And for a note whose
  * edit anchors name no single booking with a payment (no writer makes one; the
  * census of 2 Dec 2026), a row still outranks an allocation.
  *

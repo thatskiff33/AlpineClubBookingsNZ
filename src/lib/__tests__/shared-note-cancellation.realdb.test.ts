@@ -182,7 +182,8 @@ let prisma: PrismaClient;
   /** A's edit: $50 off its price, and the $50 credit note Xero holds for it, paying nothing yet. */
   async function cutA(kind: Kind) {
     await postHistoryEdit(prisma, NAMES, A.booking, A.edit, { reprice: { guestId: `${A.booking}-g2`, stayDate: D2, priceCents: 10_000 - NOTE_CENTS }, changeFeeCents: 0 });
-    // The note as its own writer leaves it: the outbound operation, worded as a refund, and its link to the edit.
+    // The note as a modification note's writer leaves it: the outbound operation, worded as a refund, and its link to the
+    // edit. A card cut raised one until #3993; no refund of its money is on record here, as in the owner's example.
     await prisma.xeroSyncOperation.create({
       data: {
         direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", status: "SUCCEEDED", localModel: "BookingModification", localId: A.edit,
@@ -324,12 +325,22 @@ let prisma: PrismaClient;
     expect(await cancel(B)).toBe(PAID_CENTS - NOTE_CENTS);
   });
 
-  // ---------------------------------------------------------------- the stated limit: the $50 refunded by hand as well
+  // ---------------------------------------------------------------- the stated limit: the $50 refunded on the card as well
 
-  describe("the $50 also refunded by hand on A's card while the note still pays B (the treasurer's to put right; the report lists it)", () => {
+  // By the treasurer; or by the app itself, which until #3993 refunded the card for a price cut, raised the edit's note and
+  // then a refund note for the same $50. The rule reads both as $50 of A's own given back; the report lists each to check.
+  describe.each([
+    ["by hand", false],
+    ["by the app before #3993, with its own refund note", true],
+  ] as const)("the $50 also refunded on A's card %s, while the edit's note still pays B", (_by, refundNoteLinked) => {
     beforeEach(async () => {
       await sharedNote({ a: "card", b: "bank" });
       await refundNoteByHand();
+      if (refundNoteLinked) {
+        await linkNote("Payment", A.payment, `${A.booking}-cn-refund`, "REFUND_CREDIT_NOTE", NOTE_CENTS);
+        await xeroNote(`${A.booking}-cn-refund`, NOTE_CENTS, [[A.invoice, NOTE_CENTS]]);
+      }
+      expect([await refunded(A), await refunded(B)]).toEqual([NOTE_CENTS, 0]);
     });
 
     it("A cancelled and its note synced first: B gives back $350, so $750 goes back in all", async () => {

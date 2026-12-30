@@ -27,8 +27,8 @@
  *   the cents the anchor can no longer give up (`spilledNoteCents`) count on
  *   the payments whose invoices the note is allocated to, off the anchor's
  *   own invoice, in invoice order (`spillShareCents`). A CARD anchor gives
- *   them up unless Stripe has already returned them: the overflow is what its
- *   actual card returns and the note together come to above its amount
+ *   them up unless it has already given them back: the overflow is what its
+ *   actual returns and the note together come to above its amount
  *   (`cardAnchorOverflowCents`). That its own refunded total cannot show the
  *   note (Stripe refunded nothing for it) is no reason to move it. A
  *   BANK-TRANSFER anchor's overflow is what its clamp and floors leave out,
@@ -112,8 +112,8 @@ export function countsSyncedNoteDirectly(owner: NoteOwner | undefined, paymentId
 
 /**
  * D2 for a CARD anchor: of the cents of its notes that pay other bookings'
- * invoices (`sharedCents`), those its own money no longer covers. Its actual
- * card returns (`returnedCents`, never a Xero-derived figure) and those notes
+ * invoices (`sharedCents`), those its own money no longer covers. What it has
+ * actually given back (`returnedCents`, never what its links read) and those notes
  * together cannot exceed what it paid (`amountCents`); the excess is the
  * overflow, never more than the notes. $400 paid and $350 returned leaves the
  * $50 note covered, so nothing overflows; $400 returned overflows all $50.

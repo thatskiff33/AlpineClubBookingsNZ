@@ -959,7 +959,7 @@ let refundCreatedSeconds = 0;
       };
       const use = (returnedCents: number) => ({
         creditNoteId: SHARED_NOTE, anchorPaymentId: A.payment, anchorBookingId: A.booking, anchorSource: "STRIPE", sharedCents: SHARED_CENTS,
-        anchorCardReturnedCents: returnedCents, recipients: [{ paymentId: B.payment, cents: SHARED_CENTS }],
+        anchorGivenBackCents: returnedCents, recipients: [{ paymentId: B.payment, cents: SHARED_CENTS }],
       });
       const untouched = await read();
       expect(untouched.changes).toMatchObject([

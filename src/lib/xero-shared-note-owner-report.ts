@@ -23,10 +23,12 @@
  *
  * Apart from those, and whether or not any total differs, it lists each note
  * to CHECK BY HAND: a card booking's note still paying another booking's
- * invoice while Stripe has returned money on that card. If one of those
- * returns was the note's own money, the member has had it twice. The report
- * cannot tell: an ordinary cancellation refund looks the same, so an entry is
- * a question for the treasurer, never a finding.
+ * invoice, an older one included, while that card booking has also given money
+ * back. If some of it was the note's own money, the member has had it twice:
+ * the app itself refunded the card for a price cut and raised a note too before
+ * #3993 (11 Nov 2026), and a treasurer can by hand. The report does not decide:
+ * an ordinary cancellation refund or account credit is listed too, so an entry
+ * is a question for the treasurer, never a finding.
  *
  * Candidates: every payment with both a refund row and an account-credit row
  * for one note, and every payment an edit's note reaches - its anchor, each
@@ -57,8 +59,8 @@ export type SharedNoteUse = {
   anchorSource: string;
   /** The cents of the note that pay other bookings' invoices now. */
   sharedCents: number;
-  /** What Stripe has returned on A's card; null where A was paid by bank transfer. */
-  anchorCardReturnedCents: number | null;
+  /** What A has given back, by card refund or as account credit; null where A was paid by bank transfer. */
+  anchorGivenBackCents: number | null;
   /** B: each payment whose invoice the note pays, and how much of it. */
   recipients: Array<{ paymentId: string; cents: number }>;
 };
@@ -150,13 +152,13 @@ async function candidatePayments(): Promise<Map<string, Set<string>>> {
 
 /** The notes one payment anchors that pay other bookings' invoices, as the live rule reads them. */
 function sharedNoteUses(payment: { id: string; bookingId: string; source: string }, shared: AnchorSharedNotes): SharedNoteUse[] {
-  return shared.notes.map((note) => ({
+  return shared.usedElsewhere.map((note) => ({
     creditNoteId: note.creditNoteId,
     anchorPaymentId: payment.id,
     anchorBookingId: payment.bookingId,
     anchorSource: payment.source,
     sharedCents: note.cents,
-    anchorCardReturnedCents: shared.cardReturnedCents,
+    anchorGivenBackCents: shared.cardReturnedCents,
     recipients: note.elsewhere.map(({ paymentId, cents }) => ({ paymentId, cents })),
   }));
 }
@@ -211,8 +213,8 @@ export async function findSharedNoteOwnerChanges(): Promise<SharedNoteOwnerRepor
       sharedNotes: uses.filter((use) => use.anchorPaymentId === payment.id || use.recipients.some(({ paymentId }) => paymentId === payment.id)),
     });
   }
-  // Any card return at all: which refund returned which money is not something an amount can show.
-  const possibleDoubleReturns = uses.filter((use) => (use.anchorCardReturnedCents ?? 0) > 0);
+  // Anything given back at all: which refund returned which money is not something an amount can show.
+  const possibleDoubleReturns = uses.filter((use) => (use.anchorGivenBackCents ?? 0) > 0);
   return { candidates: payments.length, changes, possibleDoubleReturns };
 }
 
@@ -234,7 +236,7 @@ export async function runSharedNoteOwnerReportCli(
   }
   const money = (cents: number) => formatCents(cents, format);
   const describeUse = (use: SharedNoteUse) =>
-    `note ${use.creditNoteId}: ${money(use.sharedCents)} of A ${use.anchorPaymentId} (booking ${use.anchorBookingId}, ${use.anchorSource}) pays B ${use.recipients.map(({ paymentId, cents }) => `${paymentId} ${money(cents)}`).join(", ")}; returned on A's card: ${use.anchorCardReturnedCents === null ? "not a card payment" : money(use.anchorCardReturnedCents)}`;
+    `note ${use.creditNoteId}: ${money(use.sharedCents)} of A ${use.anchorPaymentId} (booking ${use.anchorBookingId}, ${use.anchorSource}) pays B ${use.recipients.map(({ paymentId, cents }) => `${paymentId} ${money(cents)}`).join(", ")}; given back on A: ${use.anchorGivenBackCents === null ? "see Xero (paid by bank transfer)" : `${money(use.anchorGivenBackCents)} by card refund or account credit`}`;
   io.out(`${report.candidates} payment(s) reach a credit note another payment shares; the rule changes the refunded total or status of ${report.changes.length}.`);
   for (const change of report.changes) {
     io.out(
@@ -242,7 +244,7 @@ export async function runSharedNoteOwnerReportCli(
     );
     for (const use of change.sharedNotes) io.out(`    ${describeUse(use)}`);
   }
-  io.out(`${report.possibleDoubleReturns.length} shared note(s) to check by hand: the note still pays another booking and money has gone back on its own booking's card. An ordinary cancellation refund is listed too, so this proves nothing.`);
+  io.out(`${report.possibleDoubleReturns.length} shared note(s) to check by hand: the note still pays another booking, and its own card booking has also given money back. An ordinary cancellation is listed too, so this proves nothing.`);
   for (const use of report.possibleDoubleReturns) io.out(`  CHECK  ${describeUse(use)}`);
   io.out("Nothing was changed. A stored total still at the old figure moves to the new one at the payment's next credit-note recount.");
   return 0;

@@ -21,12 +21,15 @@ The report has two lists:
 
 - Each payment whose refunded total or status the rule changes, with its figure
   under the rule before #5466, the card rule of 2 Dec 2026 and the new rule, and
-  as stored now. Booking A, booking B, the credit note and what Stripe has
-  returned on A's card are named under it.
-- Lines marked CHECK: the note still pays booking B, and money has also gone back
-  on booking A's card. If one of those refunds was the note's own money, the
-  member has had it twice. An ordinary cancellation refund is listed too, so the
-  line is a question, not a finding: check in Stripe what each refund was for.
+  as stored now. Booking A, booking B, the credit note and what A has given back
+  are named under it.
+- Lines marked CHECK: the note still pays booking B, and booking A, paid by card,
+  has also given money back. If some of that was the note's own money, the member
+  has had it twice, and cancelling booking B could pay out $50 too much. The app
+  itself could do this until 11 November 2026: a price cut refunded the card and
+  raised a credit note too. An ordinary cancellation is listed as well, so the
+  line is a question, not a finding: check what each refund was for before
+  booking B is cancelled.
 
 The report can be run any time after the deploy: a payment a Xero sync has
 already moved is still listed. It changes nothing. Each stored total moves on

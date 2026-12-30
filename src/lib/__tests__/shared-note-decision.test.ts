@@ -371,7 +371,7 @@ describe("a card booking's note on another booking's invoice (owner decision, 30
     expect(await readAnchorSharedNotes(prisma as never, "pay-a")).toMatchObject({
       cardReturnedCents: 37_000, overflowCents: 2_000, notes: [{ creditNoteId: NOTE, cents: 5_000, elsewhere: [{ invoiceId: "inv-b", paymentId: "pay-b", cents: 5_000 }] }],
     });
-    for (const none of ["pay-b", "pay-missing"]) expect(await readAnchorSharedNotes(prisma as never, none)).toEqual({ notes: [], cardReturnedCents: null, overflowCents: 0 });
+    for (const none of ["pay-b", "pay-missing"]) expect(await readAnchorSharedNotes(prisma as never, none)).toEqual({ notes: [], usedElsewhere: [], cardReturnedCents: null, overflowCents: 0 });
   });
 });
 
@@ -423,9 +423,21 @@ describe("the read-only shared-note report (#5466)", () => {
     allocate("a", "inv-b", 5_000);
     const out: string[] = [];
     await expect(runSharedNoteOwnerReportCli([], { out: (text) => out.push(text), err: () => undefined })).resolves.toBe(0);
-    const use = "note cn-n: $50.00 of A pay-a (booking booking-a, STRIPE) pays B pay-b $50.00; returned on A's card: $50.00";
+    const use = "note cn-n: $50.00 of A pay-a (booking booking-a, STRIPE) pays B pay-b $50.00; given back on A: $50.00 by card refund or account credit";
     expect(out).toContain(`    ${use}`);
-    expect(out).toContain("1 shared note(s) to check by hand: the note still pays another booking and money has gone back on its own booking's card. An ordinary cancellation refund is listed too, so this proves nothing.");
+    expect(out).toContain("1 shared note(s) to check by hand: the note still pays another booking, and its own card booking has also given money back. An ordinary cancellation is listed too, so this proves nothing.");
     expect(out).toContain(`  CHECK  ${use}`);
+  });
+
+  it("MUTATION: a card booking's note on an OLDER invoice of B's is listed to check too, though none of it can count there", async () => {
+    db.links = []; db.edits = [];
+    db.payments[0]!.source = "STRIPE";
+    db.refunds.push({ paymentId: "pay-a", amountCents: 5_000 });
+    olderInvoiceOf("pay-b", "inv-b-old");
+    editNote("a");
+    allocate("a", "inv-b-old", 5_000);
+    // MUTATION: list only the notes that can spill (`shared.notes`) and nothing is here.
+    const report = await findSharedNoteOwnerChanges();
+    expect(report.possibleDoubleReturns).toMatchObject([{ creditNoteId: NOTE, sharedCents: 5_000, anchorGivenBackCents: 5_000, recipients: [{ paymentId: "pay-b", cents: 5_000 }] }]);
   });
 });

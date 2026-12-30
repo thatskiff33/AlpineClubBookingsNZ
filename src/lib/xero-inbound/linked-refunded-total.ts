@@ -96,7 +96,10 @@ export type SharedNoteRule = "shared-note-owner" | "card-cap-spill" | "before-54
 /** A note its anchor counts that is also allocated off the anchor's invoice: at most that much can spill (#5466 D2). */
 type Spillable = { creditNoteId: string; cents: number; correction: boolean; elsewhere: Array<{ invoiceId: string; paymentId: string; cents: number }> };
 
-type Decided = { cents: number; correctionCents: number; spillable: Spillable[]; followNoteIds: string[] };
+/** A note its anchor counts that pays any other payment's invoice, an older one included, which no spill reaches: for the report. */
+type UsedElsewhere = Pick<Spillable, "creditNoteId" | "cents" | "elsewhere">;
+
+type Decided = { cents: number; correctionCents: number; spillable: Spillable[]; usedElsewhere: UsedElsewhere[]; followNoteIds: string[] };
 
 /**
  * Each payment's refunded total as its links record it, before any clamp or
@@ -397,6 +400,7 @@ async function decideLinked(
   // counts of the note now (`followNoteIds`: one it counts at $0, voided with an allocation left on or a correction its
   // receipt no longer counts, may have spilled before), and up to what it counts, its cents can spill.
   const spillableByPayment = new Map<string, Spillable[]>();
+  const usedElsewhereByPayment = new Map<string, UsedElsewhere[]>();
   const followNoteIdsByPayment = new Map<string, string[]>();
   for (const [creditNoteId, { anchorPaymentId: paymentId }] of [...owners].sort(([a], [b]) => compareOrdinal(a, b))) {
     if (creditNoteId === excluded || paymentId === undefined || !linkedCents.has(paymentId)) continue;
@@ -409,9 +413,16 @@ async function decideLinked(
       })
       .sort((a, b) => compareOrdinal(a.invoiceId, b.invoiceId));
     const elsewhereCents = elsewhere.reduce((sum, allocation) => sum + allocation.cents, 0);
+    const counted = anchoredCounted.get(`${paymentId}|${creditNoteId}`) ?? 0;
+    const usedOn = anchoredAllocations.flatMap((allocation) => {
+      const namedPaymentId = ownerOfAnchoredInvoice.get(allocation.invoiceId);
+      if (allocation.creditNoteId !== creditNoteId || allocation.amountCents === null || namedPaymentId === undefined || namedPaymentId === paymentId) return [];
+      return [{ invoiceId: allocation.invoiceId, paymentId: namedPaymentId, cents: Math.round(allocation.amountCents) }];
+    });
+    const usedCents = Math.min(counted, usedOn.reduce((sum, allocation) => sum + allocation.cents, 0));
+    if (usedCents > 0) usedElsewhereByPayment.set(paymentId, [...(usedElsewhereByPayment.get(paymentId) ?? []), { creditNoteId, cents: usedCents, elsewhere: usedOn }]);
     if (elsewhereCents <= 0) continue;
     followNoteIdsByPayment.set(paymentId, [...(followNoteIdsByPayment.get(paymentId) ?? []), creditNoteId]);
-    const counted = anchoredCounted.get(`${paymentId}|${creditNoteId}`) ?? 0;
     if (counted <= 0) continue;
     spillableByPayment.set(paymentId, [
       ...(spillableByPayment.get(paymentId) ?? []),
@@ -446,6 +457,7 @@ async function decideLinked(
         cents: linkedCents.get(paymentId) ?? 0,
         correctionCents: correctionCents.get(paymentId) ?? 0,
         spillable: spillableByPayment.get(paymentId) ?? [],
+        usedElsewhere: usedElsewhereByPayment.get(paymentId) ?? [],
         followNoteIds: followNoteIdsByPayment.get(paymentId) ?? [],
       },
     ]),
@@ -453,10 +465,16 @@ async function decideLinked(
   return { decided, owners };
 }
 
-/** One payment's edit notes that pay other payments' invoices now, and the money it has given back by card. */
+/** One payment's edit notes that pay other payments' invoices now, and what it has given back. */
 export type AnchorSharedNotes = {
-  notes: ReadonlyArray<{ creditNoteId: string; cents: number; elsewhere: Spillable["elsewhere"] }>;
-  /** A card payment's actual returns (`organiserChildRefundedCents`); null for a bank transfer, whose returns no provider records. */
+  /** The notes that can spill: on other payments' decision invoices. */
+  notes: ReadonlyArray<UsedElsewhere>;
+  /** Every note that pays another payment's invoice, an older one included, for the report's check list. */
+  usedElsewhere: ReadonlyArray<UsedElsewhere>;
+  /**
+   * What a card payment has given back (`organiserChildRefundedCents`): its card refunds, and what a cancellation kept
+   * as account credit, which its stored total holds too. Null for a bank transfer, whose returns only its links record.
+   */
   cardReturnedCents: number | null;
   /** The cents of `notes` the payment cannot give up, which its recipients count (D2). */
   overflowCents: number;
@@ -466,11 +484,11 @@ export type AnchorSharedNotes = {
  * #5466 D2: the edit notes this payment anchors that pay other payments'
  * invoices, and how much of them overflows it.
  *
- * - **Card** (owner decision, 30 Dec 2026): what its actual card returns and
+ * - **Card** (owner decision, 30 Dec 2026): what it has actually given back and
  *   the notes come to above its amount (`cardAnchorOverflowCents`). The
  *   returns are read by the one answer every cancellation and the card cap
- *   use (`organiserChildRefundedCents`), never the Xero-derived total, which
- *   the cap holds down whenever Stripe did not refund the note itself.
+ *   use (`organiserChildRefundedCents`), never the total its links read,
+ *   which holds the note itself whether or not its money went back.
  * - **Bank transfer**: what `decideXeroRefundedColumns`'s clamp and floor
  *   leave out of its links' figure, with no spill into it, as every writer
  *   from Xero decides it.
@@ -481,21 +499,23 @@ export type AnchorSharedNotes = {
  * it). `rule` is the report's; `"card-cap-spill"` decides a card as a bank.
  */
 export async function readAnchorSharedNotes(store: Store, anchorPaymentId: string, rule: SharedNoteRule = "shared-note-owner"): Promise<AnchorSharedNotes> {
-  const none: AnchorSharedNotes = { notes: [], cardReturnedCents: null, overflowCents: 0 };
+  const none: AnchorSharedNotes = { notes: [], usedElsewhere: [], cardReturnedCents: null, overflowCents: 0 };
   const anchor = await store.payment.findUnique({
     where: { id: anchorPaymentId },
     select: { id: true, bookingId: true, amountCents: true, refundedAmountCents: true, status: true, source: true, xeroInvoiceId: true, booking: { select: { organiserSettled: true } } },
   });
   if (!anchor) return none;
   const decided = (await decideLinked(store, [anchor], {}, false)).decided.get(anchor.id);
-  if (!decided || decided.spillable.length === 0) return none;
+  if (!decided || decided.usedElsewhere.length === 0) return none;
   const cardReturnedCents = anchor.source === PaymentSource.STRIPE ? await organiserChildRefundedCents(store, anchor) : null;
+  const read = { notes: decided.spillable, usedElsewhere: decided.usedElsewhere, cardReturnedCents };
+  if (decided.spillable.length === 0) return { ...read, overflowCents: 0 };
   if (cardReturnedCents !== null && rule !== "card-cap-spill") {
     const sharedCents = decided.spillable.reduce((sum, note) => sum + note.cents, 0);
-    return { notes: decided.spillable, cardReturnedCents, overflowCents: cardAnchorOverflowCents({ sharedCents, returnedCents: cardReturnedCents, amountCents: anchor.amountCents }) };
+    return { ...read, overflowCents: cardAnchorOverflowCents({ sharedCents, returnedCents: cardReturnedCents, amountCents: anchor.amountCents }) };
   }
   const kept = await decideXeroRefundedColumns(store, { payment: anchor, decidedCents: decided.cents, correctionCents: decided.correctionCents, creditNoteId: null });
-  return { notes: decided.spillable, cardReturnedCents, overflowCents: Math.max(0, decided.cents - kept.refundedAmountCents) };
+  return { ...read, overflowCents: Math.max(0, decided.cents - kept.refundedAmountCents) };
 }
 
 /** #5466 D2: the cents of each note this payment anchors that its recipients count, with the invoices that take them. */

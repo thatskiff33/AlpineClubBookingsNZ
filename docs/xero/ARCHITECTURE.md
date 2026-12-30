@@ -3023,7 +3023,7 @@ transfer. Booking A paid $400 and an edit takes $50 off it, so A costs $350 and
 Xero holds a $50 credit note for A. The treasurer puts it towards booking B's
 $400 invoice, so B's member pays $350 and the club has taken $750. Cancelled
 with full refunds, A gives back $350 and B $400, whichever goes first and when
-only one goes.
+only one goes. The limits are at the end of this section.
 
 - **D1: an edit's note belongs to the booking it was raised for.** Only that
   booking's payment, the anchor, counts it: by its own row if it has a
@@ -3042,7 +3042,8 @@ only one goes.
   spent.** Those cents, and only those, count on the payments whose invoices the
   note was allocated to: note by note in id order, then in invoice order, each
   up to its allocation. What they are depends on how the anchor was paid.
-  - **Card** (`cardAnchorOverflowCents`): the anchor's actual card returns and
+  - **Card** (`cardAnchorOverflowCents`): what the anchor has actually given
+    back (card refunds, or account credit where its cancellation chose that) and
     its shared notes together cannot exceed what it paid; the excess is what
     counts elsewhere. A paid $400 with its $50 note on B's invoice: $350
     returned leaves B counting nothing, $370 leaves B counting $20, $400 leaves
@@ -3050,8 +3051,8 @@ only one goes.
     answer the cancellations and the card cap use: the larger of the payment's
     stored total and its refund rows, so one refund is never counted twice.
     That A's own refunded total cannot show the note, because Stripe refunded
-    nothing for it, moves nothing and claims nothing: A still reads what Stripe
-    returned.
+    nothing for it, moves nothing and claims nothing: A still reads what it
+    gave back.
   - **Bank transfer**: what the anchor's clamp and floor leave out, as before.
     Bank A paid $400 and was refunded $400 under its refund note, and its $50
     edit note paid $50 of B's invoice: A's links read $450, its clamp keeps
@@ -3115,13 +3116,23 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
   share only at A's next recount: the Xero sync of a credit note that names A (a
   note linked to A, or an edit note allocated to A's invoice), or a writer's
   recount listed above (pinned).
-- **The $50 refunded to A by hand as well.** If the treasurer also refunds A's
-  $50 by card while the note still pays B, the member has it twice. The app
-  cannot tell that refund from any other. A cancelled and recounted first gives
-  back another $350 and then B $350: $750 in all. B cancelled first, or before
-  A's recount, gives back $400 and A $350: $800 in all, $50 more than came in.
-  Nothing recovers it. The owner report lists each such note to check by hand;
-  remove the note from B's invoice in Xero before refunding A by hand.
+- **The $50 refunded on A's card as well.** Where the $50 went back on A's card
+  and the note still pays B, the member has it twice. That happens two ways: a
+  treasurer refunds it by hand; or the app did, because until #3993 (11 Nov 2026)
+  a price cut on a card booking refunded the card and raised the edit's note too.
+  The rule reads that refund as any other money A gave back and does not match it
+  to the note. A cancelled and recounted first gives back another $350 and then B
+  $350: $750 in all. B cancelled first, or before A's recount, gives back $400 and
+  A $350: $800 in all, $50 more than came in. The card rule of 2 Dec 2026 held B
+  at $350 where the app's refund had its own refund note as well. Nothing recovers
+  the $50. The owner report lists each such note to check by hand; removing the
+  note from B's invoice in Xero puts it right while B is not yet cancelled.
+- **A booking A paid partly with account credit.** The rule compares what A gave
+  back with what A paid by card alone. A cost $400, $300 by card and $100 from
+  credit, and was cut to $350: its $300 card refund already counts the $50 on B,
+  so once A is recounted B gives back $350, not $400, as it did before. Where A was
+  cut before #3809, its credit is not capped at the lower price: B cancelled first
+  gives back $400 and then A $400, $50 more than came in.
 - **An old group joiner's returns can read low.** `organiserChildRefundedCents`
   takes the larger of two records. A joiner from before #3653 whose payment
   holds one refund and whose refund rows hold a different one reads only the
