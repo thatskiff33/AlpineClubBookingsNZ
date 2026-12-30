@@ -151,13 +151,19 @@ export async function recordSupersededGroupRefund(paymentIntent: Stripe.PaymentI
  * A delivery that finds nothing left to refund. An earlier one may have refunded the payment and stopped before it
  * recorded that, which its reservation with no answer says, open or released since by the settle that took the payment;
  * only then is Stripe asked for that refund, by the app's own reason.
+ *
+ * Stripe may also have failed that refund since. Its failure event is refused while the reservation is open
+ * (`recordRefusedSupersededGroupRefund`), and no delivery that reaches here sends another refund, so nothing else can
+ * answer the reservation: the newest refund Stripe refused releases it, and that event is then taken.
  */
 export async function catchUpSupersededGroupRefund(paymentIntent: Stripe.PaymentIntent): Promise<void> {
   if (isBookingJournalInactive(await resolveBookingMoneyPostingContext())) return;
   const asked = await unansweredSupersededGroupRefund(prisma, { paymentIntentId: paymentIntent.id, senderKeyPrefix: supersededGroupRefundKey(paymentIntent.id) });
   if (!asked) return;
-  const made = (await listRefundsForPaymentIntent(paymentIntent.id)).find(isLiveSupersededGroupRefund);
-  if (made) await recordSupersededGroupRefund(paymentIntent, made, asked.stripeKey);
+  const ours = (await listRefundsForPaymentIntent(paymentIntent.id)).filter(({ metadata }) => metadata?.reason === SUPERSEDED_REFUND_REASON);
+  const answer = ours.find(isLiveSupersededGroupRefund)
+    ?? (asked.open ? ours.reduce<Stripe.Refund | undefined>((newest, each) => (newest && newest.created >= each.created ? newest : each), undefined) : undefined);
+  if (answer) await recordSupersededGroupRefund(paymentIntent, answer, asked.stripeKey);
 }
 
 /**
@@ -188,7 +194,8 @@ export async function recordHandMadeSupersededGroupRefunds(paymentIntentId: stri
 
 /**
  * Stripe failed a superseded payment's refund after making it (`refund.failed`): the journal owes it back again. One
- * whose making is not recorded yet throws while its reservation waits for that, so Stripe tells the app again after.
+ * whose making is not recorded yet throws while its reservation waits for that, so Stripe tells the app again after:
+ * the payment's own redelivery records the refund, or releases the reservation (`catchUpSupersededGroupRefund`).
  * One the journal already recorded as refused outright has nothing to take back, whatever a later request still waits for.
  */
 export async function recordRefusedSupersededGroupRefund(refund: Stripe.Refund): Promise<boolean> {

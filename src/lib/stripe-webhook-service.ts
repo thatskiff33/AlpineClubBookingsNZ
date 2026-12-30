@@ -1168,7 +1168,7 @@ async function refundSupersededGroupSettlementIntent(
 ) {
   const groupBookingId = paymentIntent.metadata?.groupBookingId ?? null;
   let outcome = askedFirst;
-  let refunded: { refund: Stripe.Refund; idempotencyKey: string };
+  let refunded: { refund: Stripe.Refund; idempotencyKey: string; madeEarlier: boolean };
   // #4103: a refusal after an earlier one, already alerted, is retried by the redelivery without a second alert.
   let repeatedRefusal = false;
   /** The apply could not be asked again: no refund was tried, and the redelivery starts afresh. */
@@ -1216,7 +1216,8 @@ async function refundSupersededGroupSettlementIntent(
       return;
     }
     // One an earlier delivery made and could not record is the answer: past Stripe's 24-hour key life, asking again is refused.
-    const refund = inStripe.find(isLiveSupersededGroupRefund) ?? await processRefund({
+    const madeEarlier = inStripe.find(isLiveSupersededGroupRefund);
+    const refund = madeEarlier ?? await processRefund({
       paymentIntentId: paymentIntent.id,
       amountCents: paymentIntent.amount,
       reason: "requested_by_customer",
@@ -1230,7 +1231,7 @@ async function refundSupersededGroupSettlementIntent(
       await recordSupersededGroupRefund(paymentIntent, refund, idempotencyKey);
       throw new Error(refusedRefundMessage(paymentIntent.amount, format));
     }
-    refunded = { refund, idempotencyKey };
+    refunded = { refund, idempotencyKey, madeEarlier: !!madeEarlier };
   } catch (refundErr) {
     logger.error(
       { err: refundErr, paymentIntentId: paymentIntent.id, groupBookingId, outcome },
@@ -1261,6 +1262,12 @@ async function refundSupersededGroupSettlementIntent(
   // released event claim retries both (the deterministic refund idempotency
   // key makes the redelivered refund a no-op).
   const mark = await markGroupSettlementIntentRefunded(paymentIntent.id);
+  // #4518 (M6b): the journal's record. For a refund this delivery made it comes last, so the mark, audit and alert never
+  // wait on the journal. One an earlier delivery made is recorded first: that delivery has told the officers unless it
+  // stopped before it could, so a journal that keeps failing does not audit and alert again each time Stripe redelivers.
+  // A failure rethrows, and the redelivery records it (`catchUpSupersededGroupRefund`, or the refund it finds in Stripe).
+  const record = () => recordSupersededGroupRefund(paymentIntent, refunded.refund, refunded.idempotencyKey);
+  if (refunded.madeEarlier) await record();
 
   logAudit({
     action: "group.settlement.superseded_intent_refunded",
@@ -1291,9 +1298,7 @@ async function refundSupersededGroupSettlementIntent(
       format
     );
   }
-  // #4518 (M6b): the journal's record, last: the refund is made, so its mark, audit and alert never wait on the journal.
-  // A failure rethrows, and the redelivery records it (`catchUpSupersededGroupRefund`, or the refund it finds in Stripe).
-  await recordSupersededGroupRefund(paymentIntent, refunded.refund, refunded.idempotencyKey);
+  if (!refunded.madeEarlier) await record();
 }
 
 /**

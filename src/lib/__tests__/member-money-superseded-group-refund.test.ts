@@ -195,6 +195,18 @@ describe("M6b: a group card payment that settled nothing", () => {
     expect(g.family()).toMatchObject({ paid: 0, reserved: 0 });
   });
 
+  it("MUTATION: a refund made, never recorded and then failed by Stripe is released by the payment's next delivery, and its failure is then taken", async () => {
+    const g = await unsettledGroup();
+    await reserveSupersededGroupRefund(INTENT, KEY, []);
+    // The delivery that made re_1 stopped before recording it, and Stripe failed it before the redelivery.
+    mocks.listRefunds.mockResolvedValue([refund("re_1", "failed")]);
+    await expect(recordRefusedSupersededGroupRefund(refund("re_1", "failed"))).rejects.toThrow(/before the app recorded it/);
+    await catchUpSupersededGroupRefund(INTENT);
+    expect(g.family()).toMatchObject({ paid: 0, reserved: 0 });
+    expect(await recordRefusedSupersededGroupRefund(refund("re_1", "failed"))).toBe(false);
+    expect(g.problems()).toEqual([]);
+  });
+
   it("MUTATION: a refund already recorded as refused is not asked for again while the request that replaces it waits", async () => {
     const g = await unsettledGroup();
     await reserveSupersededGroupRefund(INTENT, KEY, []);

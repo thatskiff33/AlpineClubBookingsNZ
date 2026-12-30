@@ -2479,6 +2479,19 @@ describe("Stripe webhook Xero alerting", () => {
       expect(told()).toEqual([expect.stringMatching(/The app refunded the charge\./)]);
     });
 
+    it("MUTATION: a refund an earlier delivery made, which the journal still cannot record, is marked but not audited or alerted again: Stripe delivers again", async () => {
+      const made = { id: "re_made", status: "succeeded", amount: 50000, metadata: { groupBookingId: "group-1", reason: "group_settlement_superseded" } };
+      mockListRefundsForPaymentIntent.mockResolvedValueOnce([made]);
+      supersededGroupJournal.record.mockRejectedValueOnce(new Error("database restarting"));
+      mockLogAudit.mockClear();
+      expect((await deliver("not_found")).status).toBe(500);
+      expect(mockProcessRefund).not.toHaveBeenCalled();
+      expect(mockMarkGroupSettlementIntentRefunded).toHaveBeenCalledTimes(1);
+      // The delivery that made it has told the officers; one email per redelivery while the journal fails would bury it.
+      expect(told()).toEqual([]);
+      expect(mockLogAudit).not.toHaveBeenCalled();
+    });
+
     it("records a refund Stripe refused under the key it was asked on", async () => {
       mockProcessRefund.mockResolvedValueOnce({ id: "re_refused", status: "failed" });
       expect((await deliver()).status).toBe(500);
