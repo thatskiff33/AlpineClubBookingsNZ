@@ -335,7 +335,7 @@ async function clean() {
     const newId = await offeredAndAccepted();
     const [oldRow, newRow] = [await annaRowId(ENTRY), await annaRowId(newId)];
     const swept = await runExpiry({ now: () => new Date("2026-09-01T00:00:00.000Z") });
-    expect(swept.expiredGuestIds).toContain(newRow);
+    expect(swept).toMatchObject({ cronStatus: "SUCCESS", expiredGuestIds: expect.arrayContaining([newRow]) });
     expect(JSON.stringify(swept)).not.toContain(oldRow);
   });
 
