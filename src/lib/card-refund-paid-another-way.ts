@@ -68,6 +68,7 @@ import {
   RefundAllocationRacedError,
 } from "@/lib/payment-transactions";
 import { kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-outbox";
+import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 
 /**
@@ -675,6 +676,7 @@ export async function closeCardRefundPaidAnotherWay(
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 
+  await recountAfterCardReturn(result.paymentId, "card-refund-paid-another-way"); // #5466
   // Round 10: only a close that queued a row kicks the outbox.
   if (paidAnotherWayXeroQueuedARow(result.xeroQueued)) {
     // The note's (or the receipt's) row committed with the close: only the kick is left.

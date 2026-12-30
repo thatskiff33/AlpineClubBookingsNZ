@@ -203,7 +203,7 @@ number and prefix, and it is listed at the end of the table below.
 | `INV-CAP-035` | Guest-night backfill: windowed deploy; repair stored nights before invoice refresh |
 | `INV-CAP-007` | Auto-allocated stays are room-continuous per booking, with bounded fallback |
 | `INV-CAP-008` | Allocation preferences are per lodge and advisory, never safety overrides |
-| `INV-CAP-009` | Automated placement never mixes one booking's minors with another's adult; manual warns |
+| `INV-CAP-009` | Automated placement never mixes one party's minors with another's adult; manual warns |
 | `INV-CAP-010` | DOUBLE: two confirmed partners; breaking that precondition sweeps future shared rows |
 | `INV-CAP-030` | Member merge sweeps only future shared bed-nights its validity re-check refuses |
 | `INV-CAP-031` | Shared doubles: placement rule, planner keys, DB caps, partner-shared headroom |

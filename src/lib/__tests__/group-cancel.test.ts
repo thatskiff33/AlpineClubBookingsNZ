@@ -108,6 +108,7 @@ const groupLedger = vi.hoisted(() => ({
   postGroupCancelChildLedgerLines: vi.fn<(tx: unknown, input: unknown) => Promise<void>>(async () => {}),
 }));
 vi.mock("@/lib/booking-ledger-group-settlement-sync", () => groupLedger);
+const sharedNotes = vi.hoisted(() => ({ recountAfterCardReturn: vi.fn(async (_paymentId: string, _writer: string) => undefined) }));
 // Promo arithmetic is exercised against PostgreSQL in cancelled-booking-promo-release.realdb.test.ts.
 vi.mock("@/lib/promo", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/promo")),
@@ -239,6 +240,7 @@ vi.mock("@/lib/adult-member-hosting-coverage-drain", () => ({
   settleHostingCoverageAfterCommit: mocks.settleHostingCoverageAfterCommit,
 }));
 vi.mock("@/lib/audit", () => ({ logAudit: mocks.logAudit }));
+vi.mock("@/lib/xero-inbound/shared-note-recount", () => ({ recountAfterCardReturn: sharedNotes.recountAfterCardReturn }));
 vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
@@ -488,6 +490,11 @@ describe("settleGroupBookingOnOrganiserCancel", () => {
       expect.objectContaining({ mirrorPlan: false, settlement: expect.objectContaining({ stripePaymentIntentId: "pi_settle_1" }) }),
     );
     expect(mocks.bookingUpdate).toHaveBeenCalledTimes(2);
+    // #5466 MUTATION: recount a joiner's shared notes only as its refund is recorded, while it still reads as live, and the
+    // booking its note pays keeps $50 too much refunded. Each is recounted once more after its own cancel.
+    const recounted = sharedNotes.recountAfterCardReturn.mock;
+    expect(recounted.calls.slice(-2)).toEqual([["pay-1", "group-cancel"], ["pay-2", "group-cancel"]]);
+    recounted.invocationCallOrder.slice(-2).forEach((order, index) => expect(order).toBeGreaterThan(mocks.bookingUpdate.mock.invocationCallOrder[index]!));
     // Joiners are told what their refund actually returned, and (#3973) that it
     // went to the group organiser's card, not their own payment method.
     expect(mocks.sendBookingCancelledEmail).toHaveBeenCalledWith(

@@ -1,4 +1,8 @@
-import { BookingStatus, Prisma, type BedAllocation } from "@prisma/client";
+import {
+  BookingStatus,
+  Prisma,
+  type BedAllocation,
+} from "@prisma/client";
 
 import { isSchoolGroupBooking } from "@/lib/school-group-booking";
 import {
@@ -7,14 +11,23 @@ import {
   type BedAllocationDisplacement,
   type BedAllocationRoom,
 } from "@/lib/bed-allocation";
+import { isAdultAgeTier } from "@/lib/bed-allocation-age-mix";
 import { createAuditLog } from "@/lib/audit";
 import { reportBedAllocationInvariantViolation } from "@/lib/bed-allocation-diagnostics";
+import {
+  loadPlannedMoveOccupants,
+  settlePlannedMoves,
+} from "@/lib/bed-allocation-planned-moves";
 import {
   dropRowsOnCustodianHeldBedNights,
   dropRowsOnOccupiedBedNights,
   dropRowsOnWholeLodgeHeldNights,
 } from "@/lib/bed-allocation-write-rechecks";
 import { bookingHoldsCapacity } from "@/lib/booking-status";
+import {
+  sameOwnerSplitSiblingWhere,
+  splitBookingParties,
+} from "@/lib/split-guest-children";
 import {
   addDaysDateOnly,
   eachDateOnlyInRange,
@@ -440,6 +453,9 @@ async function loadBookingForBedAllocation(
       checkIn: true,
       checkOut: true,
       lodgeId: true,
+      memberId: true,
+      parentBookingId: true,
+      groupBookingJoin: { select: { id: true } },
       // ADR-001 bed-allocation short-circuit (#2285): a whole-lodge-held
       // booking implicitly occupies every bed, so the lifecycle must neither
       // create nor keep per-bed rows for it. Keyed on the flag, NOT the
@@ -585,6 +601,36 @@ export async function resolveAutoAllocationEnabled(
     .autoAllocationEnabled;
 }
 
+type PartyBooking = Parameters<typeof splitBookingParties>[0][number];
+
+/**
+ * Which loaded bookings are one party (`INV-CAP-009`, ALP-1354). Built from the
+ * planner's own rows, so a cancelled, deleted or other-lodge half, or an adult who
+ * has not consented, covers nobody.
+ *
+ * A booking that only has beds in the wider load envelope is not among those rows.
+ * Its adults cover no night being placed, but it is still somebody's other half:
+ * without its party, a child displaced from their bed could not move into its room.
+ */
+function partiesForPlacement(
+  bookings: readonly PartyBooking[],
+  existingAllocations: ReadonlyArray<{
+    booking: (Omit<PartyBooking, "guests"> & { status: string }) | null;
+  }>,
+) {
+  const loadedIds = new Set(bookings.map((booking) => booking.id));
+  const envelopeOnly = new Map(
+    existingAllocations.flatMap(({ booking }) =>
+      booking &&
+      !loadedIds.has(booking.id) &&
+      isAllocatableBookingStatus(booking.status)
+        ? [[booking.id, { ...booking, guests: [] }] as const]
+        : [],
+    ),
+  );
+  return splitBookingParties([...bookings, ...envelopeOnly.values()]);
+}
+
 async function autoAllocateMissingBedNights({
   db,
   bookingId,
@@ -630,6 +676,10 @@ async function autoAllocateMissingBedNights({
         createdAt: true,
         lodgeId: true,
         requestedRoomId: true,
+        // ALP-1354: which other loaded booking is this one's split half.
+        memberId: true,
+        parentBookingId: true,
+        groupBookingJoin: { select: { id: true } },
         // #1677 envelope widening: the overlapping bookings' own stay windows
         // widen the loads below so the planner sees WHOLE stays.
         checkIn: true,
@@ -744,6 +794,10 @@ async function autoAllocateMissingBedNights({
       // the envelope as non-displaceable (#1677).
       booking: {
         select: {
+          id: true,
+          memberId: true,
+          parentBookingId: true,
+          groupBookingJoin: { select: { id: true } },
           status: true,
           createdAt: true,
           checkIn: true,
@@ -776,6 +830,8 @@ async function autoAllocateMissingBedNights({
         `${allocation.bookingGuestId}:${formatDateOnly(allocation.stayDate)}`,
     ),
   );
+
+  const parties = partiesForPlacement(bookings, existingAllocations);
 
   const plannerBookings: BedAllocationBooking[] = bookings
     // #1686: only the reconciled booking's guests are auto-placed. Other
@@ -834,6 +890,8 @@ async function autoAllocateMissingBedNights({
             // SCHOOL request bookings (#1768): adults room together,
             // students separately.
             isSchoolGroup: isSchoolGroupBooking(booking),
+            partyId: parties.get(booking.id)?.partyId,
+            partyAdultNights: parties.get(booking.id)?.adultNights,
             guests,
           }
         : null;
@@ -939,6 +997,7 @@ async function autoAllocateMissingBedNights({
       ...existingAllocations.map((allocation) => ({
         bedId: allocation.bedId,
         bookingId: allocation.bookingId,
+        partyId: parties.get(allocation.bookingId)?.partyId,
         bookingGuestId: allocation.bookingGuestId,
         roomId: allocation.roomId,
         stayDate: allocation.stayDate,
@@ -996,43 +1055,6 @@ async function autoAllocateMissingBedNights({
   };
 
   const displacements = plan.displacements ?? [];
-
-  /**
-   * Which of the planned displacements are still JUSTIFIED by the re-checked
-   * payload (#2317 review)?
-   *
-   * A displacement exists for exactly one reason: it frees the bed-night
-   * `(fromBedId, stayDate)` so a capacity-holding booking can take it. The
-   * write-time re-filters drop payload rows at ROW granularity — a whole-lodge
-   * hold covering part of a stay is the normal case — so a plan can arrive here
-   * with the displacement still in the list and the row it was clearing the way
-   * for already gone. Applying it then destroys an existing (possibly
-   * hand-placed) allocation in exchange for nothing, and writes a
-   * `provisional_displaced` audit entry for a claim that never happened.
-   *
-   * The unit is the DISPLACED BOOKING, not the individual row: #1677 relocates
-   * or unallocates a provisional stay whole and never night-splits it, so its
-   * displacement set is all-or-nothing here too. A booking's set survives when
-   * ANY bed-night its eviction freed is claimed by a surviving payload row.
-   */
-  const justifiedDisplacements = (
-    data: typeof createManyArgs.data,
-  ): BedAllocationDisplacement[] => {
-    if (displacements.length === 0) return [];
-    const claimed = new Set(
-      data.map((row) => `${row.bedId}:${formatDateOnly(row.stayDate)}`),
-    );
-    const justifiedBookingIds = new Set(
-      displacements
-        .filter((displacement) =>
-          claimed.has(`${displacement.fromBedId}:${displacement.stayDate}`),
-        )
-        .map((displacement) => displacement.bookingId),
-    );
-    return displacements.filter((displacement) =>
-      justifiedBookingIds.has(displacement.bookingId),
-    );
-  };
 
   // Write-time re-check (#2285 review): the planner's booking read happened
   // several queries ago and this reconcile is often called post-commit and
@@ -1131,14 +1153,15 @@ async function autoAllocateMissingBedNights({
     // of the database, so a bed this plan is about to free already reads as
     // free here. Running it afterwards meant an emptied payload left the
     // displacements committed and audited: a provisional booking evicted, and
-    // an audit saying its bed was returned "so a capacity-holding booking could
-    // claim it", for an allocation that was then never written.
+    // an audit saying its bed was returned "to make way for a capacity-holding
+    // booking", for an allocation that was then never written.
     //
     // The exclusion set is the FULL planned list rather than the justified
     // subset, which is not yet known — and that is sound in the only direction
-    // that matters. A displacement is dropped as unjustified precisely when NO
-    // surviving payload row claims a bed-night its booking frees, so forgiving
-    // its occupant here can never admit a row onto a bed that stays occupied.
+    // that matters. `settlePlannedMoves` below keeps every displacement whose
+    // bed-night a surviving row claims, and drops that row if the displacement
+    // cannot be made, so forgiving its occupant here can never admit a row onto
+    // a bed that stays occupied.
     const writable = await dropRowsOnOccupiedBedNights(client, data, {
       bookingId,
       // Keyed by the SOURCE bed, so a MOVE's destination is never forgiven —
@@ -1157,47 +1180,53 @@ async function autoAllocateMissingBedNights({
       return { count: 0, applied: false, appliedDisplacements: [] };
     }
 
-    // Only the displacements the re-checked payload still needs (see
-    // `justifiedDisplacements`). A row dropped by a write-time re-filter — the
-    // unallocatable-booking re-check, either hold re-filter, or the occupancy
-    // filter above — takes its displacement down with it rather than leaving a
-    // provisional booking evicted for a bed nobody ends up in.
-    const applicable = justifiedDisplacements(writable);
-    if (applicable.length < displacements.length) {
+    // A row dropped by a re-check above takes the displacements only it needed
+    // down with it, or a provisional stay is destroyed, and audited, for nothing
+    // (#2317 review). The other way round, a newcomer whose room was not cleared
+    // is not placed in it (ALP-1354). See `settlePlannedMoves`.
+    const occupants = await loadPlannedMoveOccupants(
+      client,
+      writable,
+      displacements,
+    );
+    const settled = settlePlannedMoves({
+      rows: writable,
+      displacements,
+      occupants,
+      ageTierByGuestId: new Map(
+        plannerBookings.flatMap((booking) =>
+          booking.guests.map((guest) => [guest.id, guest.ageTier ?? "ADULT"]),
+        ),
+      ),
+      partyIdByBookingId: new Map(
+        [...parties].map(([id, { partyId }]) => [id, partyId]),
+      ),
+    });
+    const applicable = settled.displacements;
+    if (
+      applicable.length < displacements.length ||
+      settled.rows.length < writable.length
+    ) {
       logger.info(
         {
           bookingId,
           plannedDisplacements: displacements.length,
           appliedDisplacements: applicable.length,
+          droppedCount: writable.length - settled.rows.length,
         },
-        "Bed allocation write-time re-check dropped displacements whose freed bed-nights are no longer claimed by the payload",
+        "Bed allocation write-time re-check dropped displacements the payload no longer needs, or rows whose room was not cleared",
       );
     }
+    if (settled.rows.length === 0) {
+      return { count: 0, applied: false, appliedDisplacements: [] };
+    }
 
-    // The rows the displacements are about to move or delete, read BEFORE the
-    // write (#2656): `updateMany`/`deleteMany` return only a count, and the
-    // shared-double repairs below need to know which of the two occupant slots
-    // each row held. Keyed by guest-night, which is unique
-    // (@@unique([bookingGuestId, stayDate])).
-    const displacedRows =
-      applicable.length === 0
-        ? []
-        : await client.bedAllocation.findMany({
-            where: {
-              OR: applicable.map((displacement) => ({
-                bookingGuestId: displacement.bookingGuestId,
-                stayDate: new Date(`${displacement.stayDate}T00:00:00.000Z`),
-              })),
-            },
-            select: {
-              bookingGuestId: true,
-              stayDate: true,
-              bedId: true,
-              isSecondOccupant: true,
-            },
-          });
+    // The rows as they were BEFORE the write (#2656): `updateMany`/`deleteMany`
+    // return only a count, and the shared-double repairs below need to know which
+    // of the two occupant slots each row held. Keyed by guest-night, which is
+    // unique (@@unique([bookingGuestId, stayDate])).
     const displacedByGuestNight = new Map(
-      displacedRows.map((row) => [
+      occupants.map((row) => [
         `${row.bookingGuestId}:${formatDateOnly(row.stayDate)}`,
         row,
       ]),
@@ -1272,7 +1301,7 @@ async function autoAllocateMissingBedNights({
 
     const created = await client.bedAllocation.createMany({
       ...createManyArgs,
-      data: writable,
+      data: settled.rows,
     });
     return {
       count: created.count,
@@ -1331,14 +1360,93 @@ async function autoAllocateMissingBedNights({
   return created.count;
 }
 
+/**
+ * Place the other half of a split booking when it has a minor's night without a
+ * bed (ALP-1354). The adult covering that night may be in the booking just placed:
+ * the member's half is placed before the non-member's half is created, and either
+ * half's nights can change later without the other being reconciled.
+ *
+ * One pass, never recursive, and only at the SAME lodge: that lodge's key is the
+ * one the caller already holds. An unpaid half waiting for an officer is placed
+ * like any other unpaid booking, as when it is reconciled itself: it "holds no
+ * beds" (`INV-MOD-013`) in the sense of `INV-CAP-004`, capacity, which is its
+ * status and never these provisional rows. The status, deleted
+ * and whole-lodge-hold filters only save a load: `autoAllocateMissingBedNights`
+ * applies the same three itself.
+ */
+async function placeLinkedHalvesMissingMinorBeds(
+  db: BedAllocationLifecycleDb,
+  booking: NonNullable<BookingForBedAllocation>,
+): Promise<number> {
+  if (!booking.lodgeId) return 0;
+  const candidates = await db.booking.findMany({
+    where: {
+      ...sameOwnerSplitSiblingWhere(booking),
+      deletedAt: null,
+      wholeLodgeHold: false,
+      status: { in: [...BED_ALLOCATABLE_BOOKING_STATUSES] },
+      lodgeId: booking.lodgeId,
+    },
+    select: {
+      id: true,
+      memberId: true,
+      parentBookingId: true,
+      groupBookingJoin: { select: { id: true } },
+      lodgeId: true,
+      checkIn: true,
+      checkOut: true,
+      guests: {
+        where: { ...OPERATIONALLY_PRESENT_GUEST_WHERE },
+        select: {
+          ageTier: true,
+          stayStart: true,
+          stayEnd: true,
+          nights: { select: { stayDate: true } },
+          bedAllocations: { select: { stayDate: true } },
+        },
+      },
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  const parties = splitBookingParties([booking, ...candidates]);
+
+  let createdCount = 0;
+  for (const half of candidates) {
+    if (parties.get(half.id)?.partyId !== parties.get(booking.id)?.partyId) {
+      continue;
+    }
+    const hasMinorWithoutBed = half.guests.some((guest) => {
+      if (isAdultAgeTier(guest.ageTier)) return false;
+      const placed = new Set(
+        guest.bedAllocations.map((row) => formatDateOnly(row.stayDate)),
+      );
+      return guest.nights.some(
+        (night) => !placed.has(formatDateOnly(night.stayDate)),
+      );
+    });
+    const range = normalizeRange({
+      checkIn: half.checkIn,
+      checkOut: half.checkOut,
+    });
+    if (!hasMinorWithoutBed || !range) continue;
+    createdCount += await autoAllocateMissingBedNights({
+      db,
+      bookingId: half.id,
+      range,
+      lodgeId: booking.lodgeId,
+    });
+  }
+  return createdCount;
+}
+
 async function recordBedDisplacementAudit(
   db: BedAllocationLifecycleDb,
   displacement: BedAllocationDisplacement,
 ): Promise<void> {
   const summary =
     displacement.type === "MOVE"
-      ? `Auto-allocation moved this provisional booking's bed on ${displacement.stayDate} to another bed so a capacity-holding booking could claim it (issue #1387).`
-      : `Auto-allocation returned this provisional booking's bed on ${displacement.stayDate} to the awaiting-allocation queue so a capacity-holding booking could claim it (issue #1387).`;
+      ? `Auto-allocation moved this provisional booking's bed on ${displacement.stayDate} to another bed to make way for a capacity-holding booking (issue #1387).`
+      : `Auto-allocation returned this provisional booking's bed on ${displacement.stayDate} to the awaiting-allocation queue to make way for a capacity-holding booking (issue #1387).`;
 
   try {
     await createAuditLog(
@@ -1398,7 +1506,8 @@ export async function reconcileBedAllocationsForBookingWithLodgeLockHeld({
     booking,
   );
 
-  // #1686: auto-placement is scoped to THIS booking on its CURRENT nights.
+  // #1686: auto-placement is scoped to THIS booking on its CURRENT nights, and to
+  // the other half of its own split party (`placeLinkedHalvesMissingMinorBeds`).
   // previousRange no longer widens the planner scan (pruning already removed
   // stale rows), so a date change/cancellation never re-plans anyone else into
   // the freed beds. When the booking cannot receive allocations at all —
@@ -1421,14 +1530,16 @@ export async function reconcileBedAllocationsForBookingWithLodgeLockHeld({
       ? { checkIn: booking.checkIn, checkOut: booking.checkOut }
       : null,
   );
-  const createdCount = currentRange
-    ? await autoAllocateMissingBedNights({
-        db,
-        bookingId,
-        range: currentRange,
-        lodgeId: booking?.lodgeId ?? null,
-      })
-    : 0;
+  let createdCount = 0;
+  if (booking && currentRange) {
+    createdCount = await autoAllocateMissingBedNights({
+      db,
+      bookingId,
+      range: currentRange,
+      lodgeId: booking.lodgeId,
+    });
+    createdCount += await placeLinkedHalvesMissingMinorBeds(db, booking);
+  }
 
   return { enabled: true, deletedCount, createdCount, promotedCount };
 }

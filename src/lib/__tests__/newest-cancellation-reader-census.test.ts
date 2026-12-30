@@ -48,6 +48,7 @@ describe("readers of a booking's newest cancellation event (#5289 review)", () =
       "src/lib/edit-financial-review-account-credit.ts",
       "src/lib/edit-financial-review-cancel-netting.ts",
       "src/lib/group-settlement-mirror-hand-back.ts",
+      "src/lib/xero-inbound/card-anchor-held.ts",
     ]);
   });
 });

@@ -274,6 +274,25 @@ describe("BookingBedAllocationPanel", () => {
     expect(url).toContain("lodgeId=lodge-1");
   });
 
+  it("says why automatic allocation left a minor's night without a bed (ALP-1354)", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        payload({
+          suggestedUnallocatedGuestNights: [
+            { bookingId: "booking-1", bookingGuestId: "guest-1", stayDate: "2026-06-03", reason: "NO_BOOKING_ADULT" },
+          ],
+        }),
+      ),
+    );
+    renderPanel();
+
+    expect(
+      await screen.findByText(
+        "No automatic bed: no adult from this booking or its linked booking is staying on 2026-06-03.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("opens the shared range dialog prefilled with the guest's own stay and the member-lock warning", async () => {
     renderPanel();
 
