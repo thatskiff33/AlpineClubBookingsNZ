@@ -35,6 +35,8 @@ vi.mock("@/lib/prisma", () => {
       store.whileWaiting = null;
     },
     bookingModification: { findMany: async () => ["mod_1", "mod_2"].map((id) => ({ id, priceDiffCents: 4500, changeFeeCents: 0 })) },
+    manualRefundTask: { findMany: async () => [] },
+    paymentTransaction: { findMany: async () => [] },
     xeroObjectLink: { findMany: async ({ where }: { where: Record<string, unknown> }) => match(store.links, where) },
     xeroSyncOperation: {
       findMany: async ({ where }: { where: Record<string, unknown> }) => match(store.operations, where),
@@ -57,7 +59,7 @@ vi.mock("@/lib/prisma", () => {
 
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE } from "@/lib/xero-operation-error-codes";
 import { readCreateSendingStamp, readSupplementaryInvoiceAttempts, unansweredSend } from "@/lib/xero-supplementary-invoice-attempts";
-import { CLAIM_ENDED_REASON, GATE_NOT_PASSED_REASON, MAY_BE_IN_XERO_REASON } from "@/lib/xero-supplementary-invoice-refusals";
+import { CLAIM_ENDED_REASON, GATE_NOT_PASSED_REASON, MAY_BE_IN_XERO_REASON, RETRY_BESIDE_OFFICER_MARKED_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 import { onlyWhileXeroKnowsKey, passSupplementaryInvoiceSendGate, sendThroughSupplementaryInvoiceGate, storedSendOfQueuedRow, SupplementaryInvoiceSendStoppedError, unsentStamp, type KeyClock } from "@/lib/xero-supplementary-invoice-send-gate";
 import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 
@@ -120,6 +122,28 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
     expect(store.locked).toEqual(["mod_1", "mod_2"]);
     const sentAt = new Date().toISOString();
     expect(mine().requestPayload).toEqual({ ...body, ...myStamp({ sentAt, firstSentAt: sentAt }) });
+  });
+
+  describe("a mark on another amount for the same change, made since an officer's Retry claimed its row (ALP-1258)", () => {
+    const retrying = { supplementaryRetry: { sourceId: "op_queued", cents: 12_000, billedChangeIds: ["mod_1"], repeatsUnansweredSend: false } };
+    beforeEach(() => {
+      store.operations.push(row("op_marked", { status: "FAILED", replayable: false }));
+    });
+
+    it("MUTATION: stops that Retry, and names the marked operation", async () => {
+      mine().requestPayload = { ...body, ...retrying, ...myStamp() };
+      await expect(pass()).rejects.toThrow(RETRY_BESIDE_OFFICER_MARKED_REASON("op_marked"));
+      expect(readCreateSendingStamp(mine().requestPayload)?.sentAt).toBeNull();
+    });
+
+    it("MUTATION: one that repeats a send Xero never answered is stopped for that send first", async () => {
+      mine().requestPayload = { ...body, ...retrying, ...myStamp({ firstSentAt: minutesAgo(4).toISOString(), earlierSendUnanswered: true }) };
+      await expect(pass()).rejects.toThrow(MAY_BE_IN_XERO_REASON("op_mine"));
+    });
+
+    it("MUTATION: an invoice that was only queued still goes", async () => {
+      await expect(pass()).resolves.toEqual(GO);
+    });
   });
 
   it("MUTATION: keeps when the row first went out unanswered", async () => {
