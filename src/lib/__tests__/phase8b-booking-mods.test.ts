@@ -3573,7 +3573,7 @@ describe("BookingModifyReviewJustificationRequiredError (#2104)", () => {
     const err = new BookingModifyReviewJustificationRequiredError();
     expect(err.code).toBe("REVIEW_JUSTIFICATION_REQUIRED");
     expect(err.status).toBe(400);
-    expect(err.message).toMatch(/written reason/i);
+    expect(err.message).toMatch(/give a reason/i);
   });
 });
 
@@ -3610,6 +3610,6 @@ describe("PUT /api/bookings/[id]/modify — review justification code (#2104)", 
 
     const body = await res.json();
     expect(body.code).toBe("REVIEW_JUSTIFICATION_REQUIRED");
-    expect(body.error).toMatch(/written reason/i);
+    expect(body.error).toMatch(/give a reason/i);
   });
 });

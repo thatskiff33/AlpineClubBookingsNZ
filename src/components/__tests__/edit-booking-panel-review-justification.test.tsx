@@ -266,7 +266,7 @@ describe("EditBookingPanel — no-adult review justification (#2104)", () => {
 
     await waitFor(() => expect(reviewField()).not.toBeNull());
     expect(
-      screen.getByText(/requires a written reason|Please add a reason/i),
+      screen.getByText(/Give a reason so an officer can look|Please add a reason/i),
     ).toBeTruthy();
   });
 
