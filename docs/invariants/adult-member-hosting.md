@@ -1259,8 +1259,8 @@ compliant indefinitely.
   nobody was shown those nights, and a paid half emails officers
   (`INV-ADDPAY-004`).
 - **Two limits.** Cancelling one half does not judge the other (ALP-1391). A linked
-  move of both halves judges each as it moves, so it can ask for a review that the
-  finished move does not need, never miss one.
+  move of both halves judges each as it moves, so it can ask for a review, and
+  email officers about one, that the finished move does not need, never miss one.
 - **A waitlist offer is judged at the lodge making it**, under that lodge's choice,
   on the nights left, with a member asked again there not yet an adult
   (`INV-GUEST-021`).

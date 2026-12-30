@@ -177,7 +177,10 @@ export async function loadSupervisionChange(
     },
   after: Party,
 ): Promise<SupervisionChange> {
-  if (!changeMatters(booking, after)) return NOTHING_TO_JUDGE;
+  // Asked of the party as it is judged: an invited adult who goes may be cover only the other half relies on.
+  if (!changeMatters({ ...withLeaversAgreed(booking, after), requiresAdminReview: booking.requiresAdminReview }, after)) {
+    return NOTHING_TO_JUDGE;
+  }
   const mode = await loadAdultSupervisionMode(booking.lodgeId, tx);
   const halves = await tx.booking.findMany({
     where: hostingSiblingWhere(booking),

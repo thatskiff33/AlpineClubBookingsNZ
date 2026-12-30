@@ -508,6 +508,26 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
       expect(await review(row)).toMatchObject({ status: "PAID", adminReviewStatus: "PENDING", adultSupervisionEvidence: { uncovered: [{ guestId: row.people[1]!.id, nights: [FRI, SAT] }] } });
     });
 
+    it("the same on a split booking, where only the other half has the child", async () => {
+      const parent = await seed([["ADULT", [FRI]], ["ADULT", [FRI, SAT]]]);
+      const child = await seed([["CHILD", [FRI, SAT]]], { ownerId: parent.ownerId, parentId: parent.id });
+      await prisma.bookingGuest.update({ where: { id: parent.people[1]!.id }, data: {
+        memberId: OFFICER, isMember: true, consentStatus: "PENDING", consentRequestedAt: day("2026-06-30"), consentExpiresAt: day("2026-08-01"),
+      } });
+      await edit(parent, { removeGuestIds: [parent.people[1]!.id] });
+      expect(await review(child)).toMatchObject({ status: "PAID", adminReviewStatus: "PENDING", adultSupervisionEvidence: { uncovered: [{ guestId: child.people[0]!.id, nights: [SAT] }] } });
+    });
+
+    it("an officer leaving an unpaid booking is let go when the lodge is full, like anybody else", async () => {
+      const row = await seed([["ADULT", [FRI]], ["CHILD", [FRI]]], { status: "PAYMENT_PENDING", paid: false });
+      await prisma.bookingGuest.update({ where: { id: row.people[0]!.id }, data: { memberId: OFFICER, isMember: true } });
+      await seed(Array.from({ length: 20 }, (): [Tier, string[]] => ["ADULT", [FRI]]));
+      asOfficer();
+      const left = await answer(await removeRoute.DELETE(send("DELETE", {}), { params: Promise.resolve({ id: row.id, guestId: row.people[0]!.id }) }));
+      expect(left.http, JSON.stringify(left.body)).toBe(200);
+      expect(await review(row)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: "PENDING" });
+    });
+
     it("an officer who takes themselves off as a guest is leaving, not approving the nights they leave", async () => {
       const row = await seed([["ADULT", [FRI, SAT]], ["CHILD", [FRI, SAT]]]);
       await prisma.bookingGuest.update({ where: { id: row.people[0]!.id }, data: { memberId: OFFICER, isMember: true } });

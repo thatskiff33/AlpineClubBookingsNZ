@@ -673,10 +673,11 @@ export async function removeBookingGuestInTransaction({
     { ...booking, lodgeId: bookingLodgeId },
     { checkIn: booking.checkIn, checkOut: booking.checkOut, guests: remainingGuests },
   );
+  const takesSelfOff = guestToRemove.memberId === actorMemberId;
   const reviewUpdate = resolveRemovalReviewUpdate({
     booking,
     // An officer taking themselves off is a guest leaving, not an officer approving it.
-    role: guestToRemove.memberId === actorMemberId ? "USER" : actorRole,
+    role: takesSelfOff ? "USER" : actorRole,
     actorId: actorMemberId,
     change: supervision,
     format,
@@ -685,7 +686,8 @@ export async function removeBookingGuestInTransaction({
   // ALP-1276: a full lodge refuses an owner's or officer's park, but never keeps
   // someone who is leaving: their review opens with the status left as it is.
   const park = { booking, lodgeId: bookingLodgeId, guests: remainingGuests, parkForReview: reviewUpdate.parkForReview };
-  if (!isSelfRemoval) await assertBedsForReviewPark(tx, park);
+  const leavesAnotherBooking = isSelfRemoval || (takesSelfOff && bookingOwner(booking).memberId !== actorMemberId);
+  if (!leavesAnotherBooking) await assertBedsForReviewPark(tx, park);
   else if (await reviewParkLacksBeds(tx, park)) reviewUpdate.parkForReview = false;
 
   // Settle the reduction through the same policy-based machinery the batch

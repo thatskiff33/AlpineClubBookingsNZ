@@ -89,7 +89,7 @@ lines: 558
 reason: two doors that had no check now judge, write and report it, each step inside the transaction it guards.
 
 function: src/lib/booking-guest-removal-service.ts#removeBookingGuestInTransaction
-lines: 804
+lines: 806
 reason: the change is judged, both halves written and the newly blocked half reported, in the removal's transaction.
 
 function: src/lib/booking-modify-plan.ts#prepareGuestPlan
