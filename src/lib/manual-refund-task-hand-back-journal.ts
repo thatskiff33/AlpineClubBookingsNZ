@@ -1,7 +1,8 @@
 import { ManualRefundTaskKind, type ManualRefundTaskDismissalOutcome, type Prisma, type StripeDisputeStatus } from "@prisma/client";
 import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
 import { isGroupOrganiserHandBackTask, readGroupOrganiserHandBackShares } from "@/lib/group-organiser-hand-back-rules";
-import { groupSettlementIdOfChild, isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back";
+import { isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back";
+import { groupSettlementIdOfChild } from "@/lib/group-organiser-paid";
 import { isCancellationOwnHandBack, isJournalHandBackTask, isLateCashHandBack, postsHandBackDebt, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
 import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
@@ -552,6 +553,7 @@ async function postGroupHandBackShares(tx: Prisma.TransactionClient, journal: Bo
   for (const share of shares) await lockBookingRowForOwnerRead(tx, share.bookingId);
   for (const share of shares) {
     await postHandBackPayment(tx, journal, { bookingId: share.bookingId, taskId: groupHandBackShareId(task.id, share.bookingId), cents: share.cents,
-      account: "BANK", fundingTransactionIds: [], groupSettlementId: held.settlementId, actorMemberId: input.actingMemberId, debtorRead: "booking-row" });
+      account: "BANK", fundingTransactionIds: [], allocation: share.funding,
+      groupSettlementId: share.funding ? null : held.settlementId, actorMemberId: input.actingMemberId, debtorRead: "booking-row" });
   }
 }

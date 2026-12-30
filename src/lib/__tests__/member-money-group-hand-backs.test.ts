@@ -9,6 +9,7 @@ import { classifyHandBacks, heldHandBackOwedCents, memberMoneyEventKeys as keys,
 import { groupHandBackShareId, postHandBackObligation } from "@/lib/member-money/doors";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
 import { postHandBackCompletion, takesHandBackJournalLocksFirst } from "@/lib/manual-refund-task-hand-back-journal";
+import { ORGANISER_SHARE_RECEIPT_REASON } from "@/lib/organiser-extra-state";
 import { GROUP_TEST_CONTEXT as context, GROUP_TEST_LODGE, GROUP_TEST_SETTLEMENT as SETTLEMENT, groupJournal, type GroupTestChild } from "./support/member-money-group-fixture";
 
 // The step takes its transaction as an argument; its module only imports the client.
@@ -42,6 +43,28 @@ async function bankGroup(children: Record<string, GroupTestChild>) {
 }
 
 describe("M6b: a group organiser's hand-back in the journal", () => {
+  it.each([true, false])("funds the original share and later invoice from the allocated receipts (group: %s)", async (group) => {
+    const g = await bankGroup({ a: { cents: 6_000, charge: 8_000 } });
+    const extra = g.extra("a", 2_000);
+    await g.sync("a", [extra.id], { payments: [{ amount: 20, date: "2026-06-22" }] });
+    g.db.seed("paymentTransaction", { id: "primary", paymentId: "a-payment", reason: ORGANISER_SHARE_RECEIPT_REASON, xeroInvoiceId: "invoice-group" });
+    const cents = group ? 7_000 : 3_000;
+    const debt = group ? groupHandBackShareId(TASK, "a") : TASK;
+    await g.owe("a", cents, debt);
+    if (group) {
+      const task = groupTask(cents, [["a", cents]]);
+      Object.assign(task.reviewContext.groupOrganiserHandBack.shares[0]!, { funding: [{ transactionId: "primary", cents: 6_000 }, { transactionId: extra.id, cents: 1_000 }] });
+      g.db.seed("manualRefundTask", task);
+      g.db.seed("bookingLedgerLine", { id: "refund", bookingId: "a", side: "SETTLEMENT", kind: "BANK_REFUND", anchorKind: "GROUP_SETTLEMENT", anchorId: SETTLEMENT, amountCents: -cents });
+      await g.complete(task);
+      expect(await g.findings()).toEqual([]);
+    } else {
+      await g.complete(joinerTask("a", cents, "edit-refund-hand-back:mod-1"), { kind: "local-allocation", refundCents: cents }, { fundingTransactionIds: [extra.id, "primary"] });
+    }
+    expect(g.family("a", debt)).toMatchObject({ funded: cents, paid: cents });
+    expect(g.collected("a")).toBe(8_000 - cents);
+  });
+
   it("owes each joiner's share on its own booking, and one repayment pays each once from its line of the receipt", async () => {
     const g = await bankGroup({ b: { cents: 4_000 }, a: { cents: 6_000 } });
     expect(await g.owe("a", 4_500)).toBe(`refund-obligation|hand-back|${TASK}:a`);

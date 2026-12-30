@@ -130,16 +130,18 @@ describe("recordGroupOrganiserHandBackShare", () => {
   });
 
   it("a later share SETS the open task to the derived total by a status-guarded update, never an increment", async () => {
-    mocks.taskFindMany.mockResolvedValue([openTask(4500, [share("child-a", 4500)])]);
+    const first = { ...share("child-a", 4500), funding: [{ transactionId: "extra-a", cents: 4500 }] };
+    const funding = [{ transactionId: "extra-b", cents: 3000 }];
+    mocks.taskFindMany.mockResolvedValue([openTask(4500, [first])]);
     mocks.ledgerFindMany.mockResolvedValue([refundLine("child-a", 4500)]);
 
-    const raised = await recordGroupOrganiserHandBackShare(tx, { ...INPUT, claimedChildId: "child-b" });
+    const raised = await recordGroupOrganiserHandBackShare(tx, { ...INPUT, claimedChildId: "child-b", funding });
 
     const { where, data } = updated();
     expect(where).toEqual({ id: "task-1", status: ManualRefundTaskStatus.OPEN });
     expect(data).toMatchObject({ amountCents: 7500, raisedAmountCents: 7500 });
     expect(data.reason).toContain("Repay the organiser $75.00 by bank transfer. Joiners' shares: Ana Joiner $45.00, Ben Joiner, Jr $30.00.");
-    expect(readGroupOrganiserHandBackShares(data.reviewContext)?.shares).toEqual([share("child-a", 4500), share("child-b", 3000)]);
+    expect(readGroupOrganiserHandBackShares(data.reviewContext)?.shares).toEqual([first, { ...share("child-b", 3000), funding }]);
     expect(mocks.create).not.toHaveBeenCalled();
     expect(raised).toEqual({ id: "task-1", amountCents: 7500, shareCents: 3000, created: false });
   });

@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { CAPTURE_CASH_ACCOUNTS, CAPTURE_KIND_RECEIPTS, CAPTURE_KINDS, type CaptureKind } from "../../booking-ledger-capture-kinds";
 import { groupSettlementShareKey } from "../../booking-ledger-posting-keys";
+import { groupOrganiserHandBackTasksWhere, readGroupOrganiserHandBackShares } from "../../group-organiser-hand-back-rules";
 import { LEDGER_ROWS_OLDEST_FIRST } from "../../payment-ledger-order";
 import { ORGANISER_CHILD_REFUND_KEY_WHERE } from "../../payment-recovery-keys";
 import { ORGANISER_EXTRA_RECEIPT_REASON } from "../../organiser-extra-state";
@@ -176,6 +177,22 @@ async function checkExtras(tx: Db, bookingIds: readonly string[], add: AddFindin
   }
 }
 
+async function extraRefunds(tx: Db, settlementId: string) {
+  const tasks = await tx.manualRefundTask.findMany({ where: groupOrganiserHandBackTasksWhere(settlementId), select: { reviewContext: true } });
+  const shares = tasks.flatMap(({ reviewContext }) => readGroupOrganiserHandBackShares(reviewContext)?.shares ?? []);
+  const ids = shares.flatMap((share) => share.funding?.map((part) => part.transactionId) ?? []);
+  const totals = new Map<string, number>();
+  if (!ids.length) return totals;
+  const extras = await tx.paymentTransaction.findMany({ where: { id: { in: ids }, reason: ORGANISER_EXTRA_RECEIPT_REASON, status: { in: [...CAPTURED_TRANSACTION_STATUS_LIST] } },
+    select: { id: true, amountCents: true, payment: { select: { bookingId: true } } } });
+  for (const extra of extras) {
+    const bookingId = extra.payment.bookingId;
+    const allocated = shares.find((share) => share.bookingId === bookingId)?.funding?.find((part) => part.transactionId === extra.id);
+    if (allocated) totals.set(bookingId, (totals.get(bookingId) ?? 0) + Math.min(extra.amountCents, allocated.cents));
+  }
+  return totals;
+}
+
 /** Independent comparison in the caller's repeatable-read, read-only snapshot. Never invokes a posting door. */
 export async function readGroupSettlementCensus(tx: Db, settlementId: string): Promise<GroupSettlementCensusFinding[]> {
   const settlement = await tx.groupBookingSettlement.findUniqueOrThrow({ where: { id: settlementId },
@@ -203,6 +220,7 @@ export async function readGroupSettlementCensus(tx: Db, settlementId: string): P
   }
   const refundLines = await tx.bookingLedgerLine.findMany({ where: { anchorKind: "GROUP_SETTLEMENT", anchorId: settlementId,
     side: "SETTLEMENT", kind: { in: ["CARD_REFUND", "BANK_REFUND"] } }, select: { bookingId: true, amountCents: true } });
+  const extras = refundLines.length && !settlement.stripePaymentIntentId ? await extraRefunds(tx, settlementId) : new Map<string, number>();
   const cardRefunds = settlement.stripePaymentIntentId ? await tx.paymentRefund.findMany({
     where: { stripePaymentIntentId: settlement.stripePaymentIntentId },
     select: { amountCents: true, status: true, payment: { select: { bookingId: true } } },
@@ -210,7 +228,8 @@ export async function readGroupSettlementCensus(tx: Db, settlementId: string): P
   // The mirror line and the card row describe one refund, so compare rather than add them. The group's total reads each whole:
   // a combined refund from before #3653 is one card row on one joiner and a mirror line on every one.
   const refundedOn = (counts: (bookingId: string) => boolean) => Math.max(0,
-    -refundLines.filter((line) => counts(line.bookingId)).reduce((sum, line) => sum + line.amountCents, 0),
+    -refundLines.filter((line) => counts(line.bookingId)).reduce((sum, line) => sum + line.amountCents, 0)
+      - [...extras].reduce((sum, [id, cents]) => counts(id) ? sum + cents : sum, 0),
     cardRefunds.filter((row) => counts(row.payment.bookingId) && isRecordedRefundStatus(row.status)).reduce((sum, row) => sum + row.amountCents, 0));
   for (const share of shares) await checkShare(tx, settlementId, share, receipt, refundedOn((id) => id === share.bookingId), add);
   await checkRefunds(tx, settlement, receipt, refundedOn(() => true), add);

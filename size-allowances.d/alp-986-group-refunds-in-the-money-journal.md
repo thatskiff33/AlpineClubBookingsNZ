@@ -20,12 +20,12 @@ reason: the calls into `superseded-group-refund-journal.ts` and the answers they
   late group payment goes back.
 
 file: src/lib/group-cancel.ts
-lines: 1151
+lines: 1153
 reason: the reservation before each of the two combined-refund sends, with the
   one description of that refund they share, and the hand-back's debt in the
   joiner's own transaction.
 
 function: src/lib/group-cancel.ts#settleGroupBookingOnOrganiserCancel
-lines: 633
+lines: 635
 reason: the same calls, at the send and in the joiner's transaction. Splitting
   the cancellation loop is a refactor of its own.

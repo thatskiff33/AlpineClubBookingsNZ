@@ -184,7 +184,7 @@ async function recordGroupCancelRefundOnRows(
   tx: Prisma.TransactionClient,
   payment: { id: string; status: PaymentStatus; refundedAmountCents: number },
   refundCents: number,
-): Promise<void> {
+) {
   await lockPaymentForRefundedTotal(tx, payment.id);
   await foldMirrorRefundIntoLedger(
     payment,
@@ -195,9 +195,9 @@ async function recordGroupCancelRefundOnRows(
     }),
     (row, amountCents) => foldIntoTransactionRefundedAmount({ paymentTransactionId: row.id, amountCents, store: tx }),
   );
-  if (refundCents <= 0) return;
+  if (refundCents <= 0) return [];
   const shareRows = await tx.paymentTransaction.findMany({ where: { paymentId: payment.id, reason: ORGANISER_SHARE_RECEIPT_REASON }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST], select: { id: true } });
-  await applyLocalRefundAllocation({ paymentId: payment.id, amountCents: refundCents, preferTransactionIds: shareRows.map((row) => row.id), store: tx });
+  return applyLocalRefundAllocation({ paymentId: payment.id, amountCents: refundCents, preferTransactionIds: shareRows.map((row) => row.id), store: tx });
 }
 
 // F3 (#1351): the recovery operation is enqueued BEFORE the inline Stripe
@@ -648,13 +648,14 @@ export async function settleGroupBookingOnOrganiserCancel(
         // #3653: a per-child refund's mirror and note are its executor's.
         if (mirrorPlan && refundForChild > 0 && payment) {
           const nextRefunded = mirrorPlanRefundedCents(payment, refundForChild);
+          let funding: Awaited<ReturnType<typeof recordGroupCancelRefundOnRows>> | undefined;
           if ((await tx.paymentTransaction.count({ where: { paymentId: payment.id, reason: ORGANISER_SHARE_RECEIPT_REASON } })) > 0) {
             // #4299 (F2): an extra invoice's cash gave this child payment
             // `PaymentTransaction` rows (`syncOrganiserExtraInvoiceCash` writes
             // the combined share's row first), which are then the record; a
             // mirror write would be undone by the next aggregate reconcile. The
             // refund goes on the rows, the share's first, as the cancel's does.
-            await recordGroupCancelRefundOnRows(tx, payment, nextRefunded - payment.refundedAmountCents);
+            funding = await recordGroupCancelRefundOnRows(tx, payment, nextRefunded - payment.refundedAmountCents);
           } else {
             // Ledger bypass is acceptable here: these organiser-settled child
             // payments have no PaymentTransaction rows (they were paid via the
@@ -704,13 +705,14 @@ export async function settleGroupBookingOnOrganiserCancel(
           // raises its one note and binds nothing: the refund debts stay
           // WAITING_PAYMENT, never released, so nothing is paid twice.
           const extraScope = settlement ? groupCancelExtraScope(settlement.id, child.id) : null;
-          if (settlement && !settlement.stripePaymentIntentId && extraScope && (await hasOrganiserExtraReservation(tx, child.id, extraScope))) {
-            raised.handBack = await recordGroupOrganiserHandBackShare(tx, { settlementId: settlement.id, organiserBookingId, plan: plannedMirrorRefunds, claimedChildId: child.id, format });
-            if (raised.handBack) await bindOrganiserExtraRefundToHandBack(tx, { bookingId: child.id, handBackTaskId: raised.handBack.id, scopeId: extraScope });
-          } else {
+          const reserved = settlement && !settlement.stripePaymentIntentId && extraScope && await hasOrganiserExtraReservation(tx, child.id, extraScope);
+          if (!reserved) {
             const queued = await enqueueXeroRefundCreditNoteOperation(payment.id, refundForChild, { createdByMemberId: sessionUserId, store: tx });
             queuedOperationId = queued.queueOperationId;
-            if (settlement && !settlement.stripePaymentIntentId) raised.handBack = await recordGroupOrganiserHandBackShare(tx, { settlementId: settlement.id, organiserBookingId, plan: plannedMirrorRefunds, claimedChildId: child.id, format });
+          }
+          if (settlement && !settlement.stripePaymentIntentId) {
+            raised.handBack = await recordGroupOrganiserHandBackShare(tx, { settlementId: settlement.id, organiserBookingId, plan: plannedMirrorRefunds, claimedChildId: child.id, funding, format });
+            if (reserved && extraScope && raised.handBack) await bindOrganiserExtraRefundToHandBack(tx, { bookingId: child.id, handBackTaskId: raised.handBack.id, scopeId: extraScope });
           }
         }
 

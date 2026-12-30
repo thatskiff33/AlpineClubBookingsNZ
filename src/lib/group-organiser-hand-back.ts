@@ -105,6 +105,7 @@ export async function recordGroupOrganiserHandBackShare(
     plan: ReadonlyMap<string, number>;
     /** The joiner whose claim, in this transaction, books its share. */
     claimedChildId: string;
+    funding?: Share["funding"];
     format: ClubFormat;
   },
 ): Promise<GroupOrganiserHandBack | null> {
@@ -116,6 +117,8 @@ export async function recordGroupOrganiserHandBackShare(
     select: { id: true, occurrenceKey: true, status: true, amountCents: true, reviewContext: true },
   });
   const owed = await joinersOwed(tx, input, tasks);
+  const claimed = owed.get(input.claimedChildId);
+  if (claimed && input.funding?.length) claimed.funding = input.funding;
   const owedCents = [...owed.values()].reduce((sum, share) => sum + share.cents, 0);
   const mainKey = groupOrganiserHandBackOccurrenceKey(input.settlementId);
   const main = tasks.find((task) => task.occurrenceKey === mainKey);
@@ -202,7 +205,7 @@ async function joinersOwed(
   const nameOf = new Map(names.map((booking) => [booking.id, bookingOwnerName(booking)]));
   for (const [bookingId, cents] of ledgerCents) {
     const known = owed.get(bookingId);
-    owed.set(bookingId, { bookingId, name: known?.name ?? nameOf.get(bookingId) ?? "a joiner", cents });
+    owed.set(bookingId, { ...known, bookingId, name: known?.name ?? nameOf.get(bookingId) ?? "a joiner", cents });
   }
   if (!owed.has(input.claimedChildId)) {
     owed.set(input.claimedChildId, {

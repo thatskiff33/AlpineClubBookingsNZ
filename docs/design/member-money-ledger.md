@@ -1648,6 +1648,13 @@ refunded yet, and Stripe redelivers. Nothing durable records it: the reservation
 transaction rolled back, so the journal holds none of it. If every redelivery
 fails, only that email and the error log say the organiser is still owed the money.
 
+When a joiner paid through both the combined invoice and a later invoice, the
+group cancellation keeps the allocated transaction ids and cents with that
+joiner's share. Completion funds R14 from those receipts in that order. The
+census excludes the later invoice's part from the combined payment's refund.
+An individual hand-back also follows the original share row back to the group's
+receipt. A share with no allocation keeps the original group-only treatment.
+
 **A hand-back whose shares do not add up** to its task posts no R14 when it is
 completed, because nobody can say whose money went back. The bank payment itself is
 recorded as before, and `GROUP_HAND_BACK_SHARES_DRIFT` lists it. Dismissing a

@@ -39,6 +39,12 @@ export function organiserHasPaidSettlement(
 export const groupSettlementOfOrganiserWhere = (organiserBookingId: string) =>
   ({ groupBooking: { organiserBookingId } }) satisfies Prisma.GroupBookingSettlementWhereInput;
 
+export async function groupSettlementIdOfChild(store: Pick<Prisma.TransactionClient, "booking" | "groupBookingSettlement">, bookingId: string): Promise<string | null> {
+  const { parentBookingId } = await store.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { parentBookingId: true } });
+  if (!parentBookingId) return null;
+  return (await store.groupBookingSettlement.findFirst({ where: groupSettlementOfOrganiserWhere(parentBookingId), select: { id: true } }))?.id ?? null;
+}
+
 /**
  * #3653 (`INV-PAY-114`): what a joiner is told when an edit would raise the
  * price of a booking the organiser paid for by card. Every door that refuses

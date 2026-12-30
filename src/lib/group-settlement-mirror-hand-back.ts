@@ -7,7 +7,7 @@ import { groupCancelInProgress } from "@/lib/group-cancel-in-progress";
 import { groupChildHandBacksFromRows, mirrorPlanShareWritten } from "@/lib/booking-ledger-group-child-plan";
 import { GROUP_MIRROR_HAND_BACK_EXCEEDS_CASH_MESSAGE } from "@/lib/edit-financial-review-refund-refusals";
 import { assertGroupMirrorHandBackWithinUnpromisedCash } from "@/lib/edit-refund-hand-back";
-import { groupSettlementOfOrganiserWhere, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
+import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { mirrorPlanRefundedCents } from "@/lib/group-settlement-refund-plan";
 import { isGroupSettlementMirrorHandBackKind } from "@/lib/group-settlement-mirror-kinds";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
@@ -70,13 +70,6 @@ export function isBankTransferHandBackRoute(
   route: EditReviewSettlementRoute | null,
 ): route is Extract<EditReviewSettlementRoute, { kind: "local-allocation" | "group-settlement-mirror" }> {
   return route?.kind === "local-allocation" || route?.kind === "group-settlement-mirror";
-}
-
-/** M6b (#4518): the group settlement whose one payment paid for this joiner's booking, or null for any other booking. */
-export async function groupSettlementIdOfChild(store: Pick<Prisma.TransactionClient, "booking" | "groupBookingSettlement">, bookingId: string): Promise<string | null> {
-  const { parentBookingId } = await store.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { parentBookingId: true } });
-  if (!parentBookingId) return null;
-  return (await store.groupBookingSettlement.findFirst({ where: groupSettlementOfOrganiserWhere(parentBookingId), select: { id: true } }))?.id ?? null;
 }
 
 /** The route a completion takes for such a hand-back (`EditReviewSettlementRoute`'s member). */

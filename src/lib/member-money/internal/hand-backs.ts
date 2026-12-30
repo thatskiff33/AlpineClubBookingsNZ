@@ -1,6 +1,7 @@
 import type { MemberMoneyOrigin, Prisma } from "@prisma/client";
 import logger from "../../logger";
-import { ORGANISER_EXTRA_RECEIPT_REASON } from "../../organiser-extra-state";
+import { groupSettlementIdOfChild } from "../../group-organiser-paid";
+import { ORGANISER_EXTRA_RECEIPT_REASON, ORGANISER_SHARE_RECEIPT_REASON } from "../../organiser-extra-state";
 import { extraReceiptEvents } from "./extra-receipt-identity";
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyApplicationTotals } from "./application-state";
@@ -188,6 +189,10 @@ async function receiptOfTransaction(tx: Db, transactionId: string, bookingId: st
     select: { id: true, stripePaymentIntentId: true, reason: true },
   });
   if (!row) return null;
+  if (row.reason === ORGANISER_SHARE_RECEIPT_REASON) {
+    const [receipt] = await groupReceiptFunding(tx, await groupSettlementIdOfChild(tx, bookingId), bookingId);
+    return receipt ? { transactionId, line: receipt.line } : null;
+  }
   if (row.reason === ORGANISER_EXTRA_RECEIPT_REASON) {
     const events = await extraReceiptEvents(tx, transactionId);
     for (const { eventKey } of events) {
@@ -225,6 +230,7 @@ export async function postHandBackPayment(tx: Db, context: BookingJournalContext
   cents: number;
   account: Account;
   fundingTransactionIds: readonly string[];
+  allocation?: readonly { transactionId: string; cents: number }[];
   groupSettlementId?: string | null;
   actorMemberId: string | null;
   debtorRead: "booking-row" | "plain";
@@ -260,7 +266,8 @@ export async function postHandBackPayment(tx: Db, context: BookingJournalContext
   }
   const state = await readMemberMoneyApplicationState(tx, input.bookingId);
   const applied = Math.min(input.cents, Math.max(0, refundFamilyOpenCents(state, live)));
-  const consumed = (await Promise.all(input.fundingTransactionIds.map((id) => receiptOfTransaction(tx, id, input.bookingId)))).flatMap((found) => (found ? [found] : []));
+  const ids = input.allocation?.map((part) => part.transactionId) ?? input.fundingTransactionIds;
+  const consumed = (await Promise.all(ids.map((id) => receiptOfTransaction(tx, id, input.bookingId)))).flatMap((found) => (found ? [found] : []));
   const receipts = [...consumed, ...await groupReceiptFunding(tx, input.groupSettlementId, input.bookingId)]
     .filter((receipt) => ownedBy(tip, lineDebtor(receipt.line)));
   let needed = applied;
@@ -269,7 +276,7 @@ export async function postHandBackPayment(tx: Db, context: BookingJournalContext
     if (needed <= 0) break;
     const fundingKey = memberMoneyEventKeys.refundFunding(`${eventKey}:${transactionId}`);
     const funded = await fundRefundFromReceipt(tx, context, { bookingId: input.bookingId, receiptLineId: line.id, obligationKey: tip.key,
-      amountCents: needed, fundingKey, trim: true, source: { ...source, version: fundingKey },
+      amountCents: Math.min(needed, input.allocation?.find((part) => part.transactionId === transactionId)?.cents ?? needed), fundingKey, trim: true, source: { ...source, version: fundingKey },
       reason: "Fund a hand-back from the receipt its payment was recorded on" });
     needed -= funded?.fundedCents ?? 0;
     if (funded) posted++;
