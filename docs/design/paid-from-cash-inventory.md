@@ -298,7 +298,7 @@ the same transaction as the money that justifies it.
 | `lib/booking-create.ts` — `requestedStatus`, `creditApplicationStatus`, zero-owed settle | writes the first status; `PAID` only with its payment | no move |
 | `lib/booking-credit-election.ts` — `settleFullyCreditCoveredBooking` | status-guarded claim; writes `PAID` with its credit | no move |
 | `lib/manual-booking-payment.ts` — `applyManualBookingPayment` | writer argument: settle to `PAID` | no move |
-| `lib/payment-reconciliation.ts` — `PAYABLE_SUCCESS_STATUS_LIST`, `settleBookingPaymentInTransaction` claim | status-guarded settle claim; writes `PAID` with its payment | no move |
+| `lib/payment-reconciliation.ts` — `PAYABLE_SUCCESS_STATUS_LIST` (in `lib/payment-settleable-statuses.ts`), `settleBookingPaymentInTransaction` claim | status-guarded settle claim; writes `PAID` with its payment | no move |
 | `lib/school-booking-request.ts` — `approveSchoolBookingRequest`, `approveMemberWholeLodgeRequest` | writes `CONFIRMED`; `PAID` only with its credit payment | no move |
 | `lib/xero-inbound/invoice-paid-effects.ts` — `syncInternetBankingPaymentsForPaidInvoice` settle | writes `PAID` with the bank receipt | no move |
 

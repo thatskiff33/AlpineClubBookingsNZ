@@ -1,4 +1,4 @@
-import { type Booking, BookingStatus, type Prisma } from "@prisma/client";
+import { AdminReviewStatus, type Booking, BookingStatus, type Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { enqueueOwnHostingCoverageReevaluation } from "@/lib/adult-member-hosting-review";
@@ -80,7 +80,8 @@ export async function approveWaitlistStay(
   }
 
   const lifecycle = await applyLifecycleTransitions(tx, {
-    booking: { ...current, status: releasedTo },
+    // As the claim left it: an open review would keep a stay with nothing to pay from being booked (`INV-MOD-013`).
+    booking: { ...current, status: releasedTo, adminReviewStatus: AdminReviewStatus.APPROVED },
     bookingId: current.id,
     newCheckIn: stay.checkIn,
     newFinalPriceCents: priceCents,

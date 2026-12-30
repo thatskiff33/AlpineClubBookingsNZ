@@ -463,6 +463,20 @@ describe("POST /api/payments/charge-saved-method", () => {
     expect(releaseCall()).toBeUndefined();
   });
 
+  // ALP-1276 (`INV-MOD-013`).
+  it("charges nothing while an officer still has to decide the booking's review", async () => {
+    primeBooking(makeBooking({ requiresAdminReview: true, adminReviewStatus: "PENDING" }));
+
+    const response = await POST(makeRequest());
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: "An officer needs to look at this booking before it can be paid. No money was taken.",
+    });
+    expect(claimCall()).toBeUndefined();
+    expect(mockChargePaymentMethod).not.toHaveBeenCalled();
+  });
+
   // #5433: this route confirms the booking by itself, so it owes the member's
   // confirmation; the webhook for the same intent, arriving later, reads
   // already_paid and sends nothing (stripe-webhook-alerts.test.ts).

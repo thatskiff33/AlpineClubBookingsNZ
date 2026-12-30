@@ -7,6 +7,8 @@
  */
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
 import { bookingOwner } from "@/lib/booking-owner";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
+import { OPEN_REVIEW_BLOCKS_PAYMENT_BODY } from "@/lib/open-review-payment-refusal";
 import { mintFreshPaymentLink } from "@/lib/payment-link-mint";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import { getDefaultLodgeId } from "@/lib/lodges";
@@ -49,6 +51,15 @@ export async function reissuePaymentLinkForToken(
 
   if (!isPayableByLink(booking.status)) {
     throw new PaymentLinkError(NOT_PAYABLE_MESSAGE, 410);
+  }
+  // ALP-1276 (`INV-MOD-013`): no pay door would take it, so no link is sent and
+  // the one they hold is left alone.
+  if (openReviewBlocksNewPayment(booking)) {
+    throw new PaymentLinkError(
+      OPEN_REVIEW_BLOCKS_PAYMENT_BODY.error,
+      409,
+      OPEN_REVIEW_BLOCKS_PAYMENT_BODY.code,
+    );
   }
 
   // Zone read BEFORE the mint transaction, which holds the capacity lock.

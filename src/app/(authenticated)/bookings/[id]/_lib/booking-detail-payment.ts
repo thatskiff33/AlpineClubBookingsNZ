@@ -14,6 +14,7 @@ import { NO_SUPERSEDED_HELD_BACK } from "@/lib/open-card-refund-owed-by-charge";
 import type { SupersededCaptureHeldBackReading } from "@/lib/superseded-capture-hold-back";
 import { keptAppliedCreditCents as keptAppliedCreditCentsOf } from "@/lib/member-credit-booking-rows";
 import { isBookingOwnAmountOwed } from "@/lib/booking-status";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { isSwitchableToInternetBanking } from "@/lib/booking-payment-flow";
 import {
   bookingPaymentTaken,
@@ -120,6 +121,10 @@ export function resolveBookingDetailPayment({
     : null;
   const internetBankingPayment =
     booking.payment?.source === "INTERNET_BANKING" ? booking.payment : null;
+  // ALP-1276 (`INV-MOD-013`): while an officer's review keeps the booking from
+  // being paid, no control or notice below asks for a card or a payment. The
+  // review notice says why (`bookingReviewNoticesFor`).
+  const reviewBlocksPayment = openReviewBlocksNewPayment(booking);
   // Switch-at-pay: a card PAYMENT_PENDING booking can move to Internet Banking
   // when the module is on (an organiser-settled or already-IB booking cannot).
   //
@@ -136,10 +141,7 @@ export function resolveBookingDetailPayment({
     !isDeleted &&
     canManageBooking &&
     !internetBankingPayment &&
-    isSwitchableToInternetBanking({
-      status: booking.status,
-      wholeLodgeHold: booking.wholeLodgeHold,
-    }) &&
+    isSwitchableToInternetBanking(booking) &&
     !booking.organiserSettled &&
     // #4357 (`INV-PAY-119`): a $0 booking still owing a recorded change fee
     // can switch too.
@@ -212,6 +214,7 @@ export function resolveBookingDetailPayment({
     !isDeleted &&
     !internetBankingPayment &&
     booking.status === "PENDING" &&
+    !reviewBlocksPayment &&
     savedCard === null;
   // Suppress when a more specific provisional banner already explains the
   // on-hold/no-charge state (the split-booking child and the bumped-guest
@@ -224,6 +227,7 @@ export function resolveBookingDetailPayment({
     !isDeleted &&
     !nonOwnerAdminViewer &&
     booking.status === "PENDING" &&
+    !reviewBlocksPayment &&
     !showSavePaymentMethodCard &&
     !isProvisionalChild &&
     !isFlaggedProvisional;
@@ -244,6 +248,7 @@ export function resolveBookingDetailPayment({
     !isDeleted &&
     !internetBankingPayment &&
     isBookingOwnAmountOwed(booking) &&
+    !reviewBlocksPayment &&
     narrativeState !== "organiser_pays";
 
   // Issue #778: surface auto-applied member credit (display only). #3991: the

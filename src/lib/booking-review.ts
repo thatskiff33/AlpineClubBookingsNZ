@@ -72,8 +72,11 @@ export const PENDING_ADULT_SUPERVISION_REVIEW = Object.freeze({
 /**
  * Whether confirming a waitlisted party, by the member or by an officer, must
  * park it in `AWAITING_REVIEW` instead of letting it be paid for: it has no adult
- * and no officer has approved that. Null when it may go on; otherwise the columns
- * to write with the park, which are none when a review is already waiting. A
+ * and no officer has approved that, or its review is still waiting. That second one
+ * holds whoever is staying now: an invited adult agreeing never closes the review,
+ * and `openReviewBlocksNewPayment` would leave it unpayable, without beds. Null when
+ * it may go on; otherwise the columns to write with the park, none for a review
+ * already waiting. A
  * review an officer turned down is asked for again when an officer confirms by hand;
  * a member's accept is refused before this.
  */
@@ -82,9 +85,9 @@ export function waitlistConfirmReviewPark(booking: {
   adminReviewStatus: AdminReviewStatus | null;
   adminReviewReason: string | null;
 }): Partial<ReviewGate & { adminReviewStatus: AdminReviewStatus; adminReviewNotes: null; adminReviewedById: null; adminReviewedAt: null }> | null {
+  if (booking.adminReviewStatus === AdminReviewStatus.PENDING) return {};
   if (!requiresAdultSupervisionReview(booking.guests)) return null;
   if (booking.adminReviewStatus === AdminReviewStatus.APPROVED) return null;
-  if (booking.adminReviewStatus === AdminReviewStatus.PENDING) return {};
   return {
     ...PENDING_ADULT_SUPERVISION_REVIEW,
     adminReviewNotes: null,
@@ -173,6 +176,44 @@ export function checkinNotBlockedByPendingReviewFilter(): Prisma.BookingWhereInp
       // explicit approval is operationally admissible; PENDING, REJECTED and
       // malformed legacy null states all remain blocked. The explicit OR also
       // avoids nullable `not` semantics silently admitting a null status.
+      { requiresAdminReview: false },
+      { adminReviewStatus: AdminReviewStatus.APPROVED },
+    ],
+  };
+}
+
+/**
+ * The unpaid statuses an edit parks for review, and a review keeps from being
+ * paid: CONFIRMED and paid bookings are neither (#1100).
+ */
+export const UNPAID_REVIEWABLE_STATUSES: readonly BookingStatus[] = [
+  BookingStatus.DRAFT,
+  BookingStatus.PENDING,
+  BookingStatus.PAYMENT_PENDING,
+];
+
+/**
+ * ALP-1276 (`INV-MOD-013`): must an officer decide this booking's review before
+ * any NEW money is taken for it? A booking under review is parked in
+ * AWAITING_REVIEW, which no pay door accepts, so this catches one left payable
+ * with its review still open. Every pay door asks it. Only an explicit approval
+ * clears it. A payment already captured is still recorded: no settle asks this.
+ */
+export function openReviewBlocksNewPayment(
+  booking: Pick<ReviewGate, "requiresAdminReview" | "adminReviewStatus"> & { status: string },
+): boolean {
+  return (
+    booking.requiresAdminReview &&
+    booking.adminReviewStatus !== AdminReviewStatus.APPROVED &&
+    UNPAID_REVIEWABLE_STATUSES.some((status) => status === booking.status)
+  );
+}
+
+/** The bookings `openReviewBlocksNewPayment` does not block, as a query. */
+export function openReviewDoesNotBlockNewPaymentFilter(): Prisma.BookingWhereInput {
+  return {
+    OR: [
+      { status: { notIn: [...UNPAID_REVIEWABLE_STATUSES] } },
       { requiresAdminReview: false },
       { adminReviewStatus: AdminReviewStatus.APPROVED },
     ],

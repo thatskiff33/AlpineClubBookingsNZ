@@ -186,6 +186,8 @@ async function expectStoredNowhere(token: string, reply = ""): Promise<void> {
     expect(sendMail.mock.calls[0][0].html).toContain("is holding your beds");
     expect((await liveLinks()).map((link) => link.tokenHash)).toEqual([tokens.hashActionToken(emailedTokens()[0])]);
     expect(await prisma.booking.findUniqueOrThrow({ where: { id: BOOKING } })).toMatchObject({ status: "CONFIRMED" });
+    // Written after the reply: wait for it, or it lands in the next test, which expects none yet.
+    await vi.waitFor(async () => expect(await audited("booking.review.approval_email")).not.toBeNull());
   });
 
   it("answers the officer while the mail server stalls, then takes the unsent link back", async () => {

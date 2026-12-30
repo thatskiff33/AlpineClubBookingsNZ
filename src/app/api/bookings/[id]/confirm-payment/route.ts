@@ -22,7 +22,8 @@ import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
 import { findPaymentTransactionByIntentId } from "@/lib/payment-transactions";
 import { getStripePaymentMethodId, queueSupersededPaymentIntentRefundRecovery } from "@/lib/payment-recovery";
 import { isSupersededCaptureOfBooking } from "@/lib/superseded-paid-intent";
-import { PaymentStatus } from "@prisma/client";
+import { BookingStatus, PaymentStatus } from "@prisma/client";
+import { settleableStatusesFor } from "@/lib/payment-settleable-statuses";
 import {
   EXISTING_CARD_TRANSACTION_STATUS_UNCONFIRMED_BODY,
   PAYMENT_RECEIVED_STATUS_UNCONFIRMED_BODY,
@@ -79,6 +80,7 @@ export async function POST(
             finalPriceCents: true,
             status: true,
             hasNonMembers: true,
+            adminReviewStatus: true,
           },
         },
       },
@@ -107,7 +109,14 @@ export async function POST(
       );
     }
 
+    // ALP-1276 (`INV-MOD-013`): an edit can park the booking for an officer while
+    // the card is being charged. A payment already taken is still recorded, so
+    // such a booking goes on to ask Stripe instead of being refused here.
+    const parkedButSettleable =
+      payment.booking.status === BookingStatus.AWAITING_REVIEW &&
+      settleableStatusesFor({ kind: "stripe" }, payment.booking).includes(payment.booking.status);
     if (
+      !parkedButSettleable &&
       !canCreateImmediatePaymentIntent({
         status: payment.booking.status,
         hasNonMembers: payment.booking.hasNonMembers,

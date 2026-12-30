@@ -31,6 +31,7 @@ import {
 } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { upsertPaymentIntentTransaction } from "@/lib/payment-transactions";
 import { cancelPaymentIntentIfCancellableWithResult } from "@/lib/stripe";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
@@ -74,9 +75,10 @@ export async function attachMintedCardIntent({
       }
       const booking = await tx.booking.findUnique({
         where: { id: bookingId },
-        select: { status: true },
+        select: { status: true, requiresAdminReview: true, adminReviewStatus: true },
       });
-      if (!booking || !payableStatuses.includes(booking.status)) {
+      // ALP-1276 (`INV-MOD-013`): a review opened while the intent was minted.
+      if (!booking || !payableStatuses.includes(booking.status) || openReviewBlocksNewPayment(booking)) {
         return "notPayable";
       }
 

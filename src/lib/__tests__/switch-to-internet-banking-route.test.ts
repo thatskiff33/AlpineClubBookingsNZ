@@ -16,7 +16,9 @@ const mocks = vi.hoisted(() => ({
   txExecuteRaw: vi.fn(),
   recordInternetBankingPaymentTransaction: vi.fn(),
   cancelPaymentIntentIfCancellableWithResult: vi.fn(),
+  getPaymentIntent: vi.fn(),
   findPaymentTransactionByIntentId: vi.fn(),
+  supersededMachineryOwnsCapture: vi.fn(async () => false),
   txPaymentFindUnique: vi.fn(),
   enqueueXeroBookingInvoiceOperation: vi.fn(),
   enqueueXeroAppliedCreditAllocationOperation: vi.fn(),
@@ -38,6 +40,7 @@ vi.mock("@/lib/booking-ledger-pending-charge", () => ({ postBindingCharge: mocks
 vi.mock("@/lib/session-guards", () => ({
   requireActiveSessionUser: mocks.requireActiveSessionUser,
 }));
+vi.mock("@/lib/superseded-capture-ownership", () => ({ supersededMachineryOwnsCapture: mocks.supersededMachineryOwnsCapture }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     lodge: {
@@ -59,6 +62,7 @@ vi.mock("@/lib/payment-transactions", () => ({
 vi.mock("@/lib/stripe", () => ({
   cancelPaymentIntentIfCancellableWithResult:
     mocks.cancelPaymentIntentIfCancellableWithResult,
+  getPaymentIntent: mocks.getPaymentIntent,
 }));
 // #4300: `isCardIntentRetired` also asks the doors' superseded check about a
 // succeeded capture (its own suite pins that); nothing here is superseded.
@@ -107,6 +111,8 @@ vi.mock("@/lib/module-settings", async () => {
 });
 
 import { POST } from "@/app/api/payments/switch-to-internet-banking/route";
+import { OPEN_REVIEW_BLOCKS_PAYMENT_BODY } from "@/lib/open-review-payment-refusal";
+import { SUPERSEDED_PAYMENT_PROCESSING_BODY } from "@/lib/payment-recovery-contract";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import {
   TRANSACTION_CONTENDED_CODE,
@@ -244,6 +250,58 @@ describe("POST /api/payments/switch-to-internet-banking", () => {
     const res = await POST(postRequest());
     expect(res.status).toBe(403);
     expect(mocks.findUnique).not.toHaveBeenCalled();
+  });
+
+  // ALP-1276 (`INV-MOD-013`).
+  it.each([
+    ["it was never paid", "requires_payment_method", PaymentStatus.PENDING, OPEN_REVIEW_BLOCKS_PAYMENT_BODY],
+    ["it was paid and refunded", "succeeded", PaymentStatus.REFUNDED, OPEN_REVIEW_BLOCKS_PAYMENT_BODY],
+    ["it is still going through", "processing", PaymentStatus.PENDING, { code: "PAYMENT_PROCESSING", error: expect.any(String) }],
+    ["it has just gone through", "succeeded", PaymentStatus.PENDING, { code: "PAYMENT_PROCESSING", error: expect.any(String) }],
+  ])("refuses a booking under review and leaves its card payment alone when %s", async (_name, intentStatus, status, body) => {
+    const booking = stripeBooking({ requiresAdminReview: true, adminReviewStatus: "PENDING" });
+    mocks.findUnique.mockResolvedValue({ ...booking, payment: { ...booking.payment, status } });
+    mocks.getPaymentIntent.mockResolvedValue({ id: "pi_123", status: intentStatus });
+    mocks.findPaymentTransactionByIntentId.mockResolvedValue(null);
+    const res = await POST(postRequest());
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual(body);
+    expect(mocks.cancelPaymentIntentIfCancellableWithResult).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("says a booking under review has an earlier payment going back, when an edit superseded it", async () => {
+    mocks.findUnique.mockResolvedValue(stripeBooking({ requiresAdminReview: true, adminReviewStatus: "PENDING" }));
+    mocks.getPaymentIntent.mockResolvedValue({ id: "pi_123", status: "succeeded" });
+    mocks.findPaymentTransactionByIntentId.mockResolvedValue(null);
+    mocks.supersededMachineryOwnsCapture.mockResolvedValueOnce(true);
+    const res = await POST(postRequest());
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual(SUPERSEDED_PAYMENT_PROCESSING_BODY);
+  });
+
+  it("does not say no money was taken on a booking recorded as paid", async () => {
+    const booking = stripeBooking({ requiresAdminReview: true, adminReviewStatus: "PENDING" });
+    mocks.findUnique.mockResolvedValue({ ...booking, payment: { ...booking.payment, stripePaymentIntentId: null, status: PaymentStatus.SUCCEEDED } });
+    const res = await POST(postRequest());
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "This booking cannot switch to Internet Banking." });
+  });
+
+  it("does not say no money was taken when Stripe cannot say", async () => {
+    mocks.findUnique.mockResolvedValue(stripeBooking({ requiresAdminReview: true, adminReviewStatus: "PENDING" }));
+    mocks.getPaymentIntent.mockRejectedValue(new Error("connection reset"));
+    const res = await POST(postRequest());
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "CARD_PAYMENT_CANCEL_UNCONFIRMED" });
+  });
+
+  it("refuses on the read under the locks when the review opened just before", async () => {
+    mocks.txBookingFindUnique.mockResolvedValue(stripeBooking({ requiresAdminReview: true, adminReviewStatus: "PENDING" }));
+    const res = await POST(postRequest());
+    expect(res.status).toBe(409);
+    expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.upsert).not.toHaveBeenCalled();
   });
 
   it("rejects with 400 when the Internet Banking module is off", async () => {

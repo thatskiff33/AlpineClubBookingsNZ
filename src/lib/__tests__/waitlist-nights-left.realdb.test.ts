@@ -255,6 +255,7 @@ async function clean() {
   await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: [...ids.in, ...payments.map(({ id }) => id)] } } });
   await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId: ids } });
   await prisma.auditLog.deleteMany({ where: { targetId: ids } });
+  await prisma.bookingModification.deleteMany({ where: { bookingId: ids } });
   await prisma.owedNotice.deleteMany({ where: { subjectId: ids } });
   await prisma.bookingEvent.deleteMany({ where: { bookingId: ids } });
   await prisma.promoRedemption.deleteMany({ where: { bookingId: ids } });
@@ -1192,6 +1193,57 @@ async function clean() {
 
     const twoFreeNights = () => givePromo(SAM, { type: "FREE_NIGHTS", percentOff: null, freeNightsPerIndividual: 2 }, -10000);
     const ledger = async (id = SAM) => (await prisma.bookingLedgerLine.findMany({ where: { bookingId: id } })).length;
+
+    // An invited adult agreed after joining the waitlist, which leaves the review open (ALP-1276, `INV-MOD-013`).
+    it.each([
+      ["accepted before the hold days", "2026-08-20T00:00:00Z", false],
+      ["accepted inside them", "2026-08-30T00:00:00Z", false],
+      ["confirmed by hand", "2026-08-30T00:00:00Z", true],
+    ] as const)("parks a party with an adult while its review is open, with its beds: %s", async (_name, when, hand) => {
+      at(when);
+      await childRate();
+      await setCapacity(LODGE_A, 2);
+      await booking(SAM, { guests: [guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" }), guestRow("2026-09-01", "2026-09-04")] });
+      await prisma.booking.update({ where: { id: SAM }, data: {
+        requiresAdminReview: true, adminReviewStatus: "PENDING", adminReviewReason: "no adult", memberReviewJustification: "Pat has been asked",
+      } });
+      if (hand) expect((await byHand()).httpStatus).toBe(200);
+      else {
+        await pass();
+        expect(await accept("2026-09-01")).toMatchObject({ success: true });
+      }
+      expect(await row(SAM)).toMatchObject({ status: "AWAITING_REVIEW", adminReviewStatus: "PENDING", adminReviewReason: "no adult", nonMemberHoldUntil: null });
+      const { checkCapacityForGuestRanges } = await import("@/lib/capacity");
+      const stay = { memberId: null, stayStart: day("2026-09-01"), stayEnd: day("2026-09-04") };
+      expect((await checkCapacityForGuestRanges(LODGE_A, stay.stayStart, stay.stayEnd, [stay])).available).toBe(false);
+      at(SECOND_MORNING);
+      expect(await approve()).toMatchObject({ status: 200, body: { checkIn: "2026-09-02", priceCents: 20000 } });
+      expect(await row(SAM)).toMatchObject({ status: "PAYMENT_PENDING", finalPriceCents: 20000 });
+    });
+
+    // An invited adult has agreed, so nobody left trips the no-adult rule. The review must stay, or nobody can decide it.
+    it("still lets an officer decide a parked party once its only child has left", async () => {
+      at("2026-08-30T00:00:00Z");
+      await childRate();
+      await setCapacity(LODGE_A, 2);
+      await booking(PAT, { status: "PAID", checkIn: "2026-10-01", checkOut: "2026-10-02" }); // makes the child's member exist
+      await booking(SAM, { guests: [guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" }), guestRow("2026-09-01", "2026-09-04")] });
+      await prisma.booking.update({ where: { id: SAM }, data: { requiresAdminReview: true, adminReviewStatus: "PENDING", memberReviewJustification: "Pat has been asked" } });
+      const child = await prisma.bookingGuest.findFirstOrThrow({ where: { bookingId: SAM, ageTier: "CHILD" } });
+      await prisma.bookingGuest.update({ where: { id: child.id }, data: { memberId: `${PAT}m` } });
+      await pass();
+      expect(await accept("2026-09-01")).toMatchObject({ success: true });
+      const { removeBookingGuestInTransaction } = await import("@/lib/booking-guest-removal-service");
+      const { resolveBookingMoneyPostingContext } = await import("@/lib/member-money/doors");
+      const journal = await resolveBookingMoneyPostingContext();
+      await prisma.$transaction((tx) => removeBookingGuestInTransaction({
+        tx, bookingId: SAM, guestId: child.id, actorMemberId: `${PAT}m`, actorRole: "USER",
+        subscriptionLockoutMode: "NO_BLOCK", yearEndMonth: 3, today: day("2026-08-30"), format: CLUB_FORMAT_TEST, journal,
+      }), { timeout: 20_000 });
+      expect(await row(SAM)).toMatchObject({ status: "AWAITING_REVIEW", requiresAdminReview: true, adminReviewStatus: "PENDING", finalPriceCents: 15000 });
+      expect((await approve()).status).toBe(200);
+      expect(await row(SAM)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED", finalPriceCents: 15000 });
+    });
 
     it("books a stay that comes to nothing, as an accept does", async () => {
       const notice = await import("@/lib/booking-review-approved-notice");
