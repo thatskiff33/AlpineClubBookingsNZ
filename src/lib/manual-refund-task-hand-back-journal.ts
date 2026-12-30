@@ -101,6 +101,11 @@ export function handBackRaisedCents(task: Pick<PaymentHandBackTask, "amountCents
   return task.raisedAmountCents ?? task.amountCents ?? 0;
 }
 
+/** The lost cents every dispute-loss hand-back on one payment has already taken off what the club owes, whatever its status now. */
+export function lossAppliedOnPayment(paymentId: string, tasks: readonly PaymentHandBackTask[]): number {
+  return tasks.filter((task) => task.paymentId === paymentId && isDisputeLossHandBack(task)).reduce((sum, task) => sum + lossAppliedByTask(task), 0);
+}
+
 /** The allocation's order (oldest first, then by id); #5197's late win walks it in reverse. */
 export const olderThan = (a: Pick<PaymentHandBackTask, "createdAt" | "id">, b: Pick<PaymentHandBackTask, "createdAt" | "id">) =>
   a.createdAt.getTime() < b.createdAt.getTime() || (a.createdAt.getTime() === b.createdAt.getTime() && a.id < b.id);
@@ -123,7 +128,7 @@ export function disputeLossAvailableToTask(task: PaymentHandBackTask, context: H
   const lost = lostCentsOnPayment(task.paymentId, context.disputes);
   const tasks = [task, ...context.paymentTasks.filter((other) => other.id !== task.id)]
     .filter((other) => other.paymentId === task.paymentId && isDisputeLossHandBack(other));
-  const applied = tasks.reduce((sum, other) => sum + lossAppliedByTask(other), 0);
+  const applied = lossAppliedOnPayment(task.paymentId, tasks);
   const olderOwed = tasks.filter((other) => other.id !== task.id && other.status === "OPEN" && olderThan(other, task))
     .reduce((sum, other) => sum + (other.amountCents ?? 0), 0);
   return Math.max(0, lost - applied - olderOwed);
