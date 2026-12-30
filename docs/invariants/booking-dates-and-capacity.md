@@ -1799,12 +1799,12 @@ capacity or double-booking violation.
   `waitlist-nights-left.ts`. Guests with none left leave.
 - **A past night is never charged.** Offers, accepts and hand confirms reprice
   the nights left (`INV-CAP-012`); one without a price is not offered or
-  booked. A finished stay is offered to nobody; an officer may confirm it by
+  booked. A finished stay is never offered; an officer may confirm it by
   hand, whole (#1723).
 - **Never booked unseen.** If another night passes before the accept, or the
   member names another check-in, or none if shortened, nothing is booked:
-  the offer and deadline stay (`OFFER_NIGHTS_CHANGED`, with nights
-  and price). Paying later keeps the accepted price.
+  the offer and deadline stay (`OFFER_NIGHTS_CHANGED`, with nights,
+  price). Paying later keeps the accepted price.
 - **Review before payment:** a paying party with no adult, or an open review at its
   own lodge, waits in `AWAITING_REVIEW`; with no adult, always at another lodge.
   **Approval never reprices.** Passed nights come off, valued as an edit does (`INV-MOD-028`): sold prices and accepted codes stay,
