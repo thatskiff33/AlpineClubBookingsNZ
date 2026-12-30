@@ -332,7 +332,7 @@ let prisma: PrismaClient;
   describe.each([
     ["by hand", false],
     ["by the app before #3993, with its own refund note", true],
-  ] as const)("the $50 also refunded on A's card %s, while the edit's note still pays B", (_by, refundNoteLinked) => {
+  ] as const)("the note's 50 dollars also refunded on A's card %s, while the edit's note still pays B", (_by, refundNoteLinked) => {
     beforeEach(async () => {
       await sharedNote({ a: "card", b: "bank" });
       await refundNoteByHand();
