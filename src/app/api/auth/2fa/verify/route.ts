@@ -3,14 +3,15 @@ import { z } from "zod";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import {
   answersOfficerChallenge,
+  checkCodeAsCountedTry,
   claimStoredTotpCode,
   consumeRecoveryCode,
-  recordTwoFactorFailure,
   verifyTwoFactorEmailCode,
 } from "@/lib/two-factor";
 import {
   markTwoFactorSessionVerified,
   passwordChangeRequiredResponse,
+  refusedTwoFactorCodeResponse,
   requireTwoFactorApiSession,
   twoFactorLockoutResponse,
 } from "@/lib/two-factor-api";
@@ -78,28 +79,18 @@ export async function POST(request: NextRequest) {
       { status: 403 },
     );
   }
-  let valid = false;
+  const { twoFactorMethod } = guard.member;
 
-  if (method === "RECOVERY") {
-    valid = await consumeRecoveryCode(guard.member.id, code);
-  } else if (method === "TOTP" && guard.member.twoFactorMethod === "TOTP") {
-    // Claims the code's step (#5610): a code already accepted is refused below
-    // exactly as a wrong one is, counted toward the lockout.
-    valid = await claimStoredTotpCode(guard.member.id, code);
-  } else if (method === "EMAIL" && guard.member.twoFactorMethod === "EMAIL") {
-    valid = await verifyTwoFactorEmailCode(guard.member.id, code);
-  }
-
-  if (!valid) {
-    // A lock in force once this failure is counted (set by it, or written by
-    // another request since the check above, which the claim then refused) is
-    // answered as the check above answers a locked member (#5610), as the
-    // identity re-check already does.
-    const lockedUntil = await recordTwoFactorFailure(guard.member.id);
-    const lockedOut = twoFactorLockoutResponse({ ...guard.member, twoFactorLockedUntil: lockedUntil });
-    if (lockedOut) return lockedOut;
-    return NextResponse.json({ error: "Invalid code" }, { status: 400 });
-  }
+  const tried = await checkCodeAsCountedTry(guard.member.id, async (counted) => {
+    if (method === "RECOVERY") return consumeRecoveryCode(counted, code);
+    // A method the member does not use still spends the try.
+    if (method !== twoFactorMethod) return false;
+    // Claims the code's step (#5610): a code already accepted is refused
+    // exactly as a wrong one is.
+    if (method === "TOTP") return claimStoredTotpCode(counted, code);
+    return verifyTwoFactorEmailCode(counted, code);
+  });
+  if (!tried.ok) return refusedTwoFactorCodeResponse(tried.lockedUntil);
 
   await markTwoFactorSessionVerified(method);
   return NextResponse.json({ ok: true });

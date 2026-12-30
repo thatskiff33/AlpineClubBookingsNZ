@@ -57,6 +57,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { prisma } from "@/lib/prisma";
+import { countedTry } from "./support/counted-two-factor-try";
 import {
   consumeRecoveryCode,
   consumeTwoFactorSessionChallenge,
@@ -186,19 +187,19 @@ describe("code hashes under the ring (#4456)", () => {
     storeRecoveryCode("member-1", "ABCD-EFGH-IJKL");
     process.env.DATA_ENCRYPTION_KEYS = `k2:${K2},k1:${K1}`;
     process.env.AUTH_SECRET = "rotated-auth-secret-0123456789abcdefghij";
-    await expect(consumeRecoveryCode("member-2", "abcd efgh ijkl")).resolves.toBe(false);
+    await expect(consumeRecoveryCode(countedTry("member-2"), "abcd efgh ijkl")).resolves.toBe(false);
     expect(vi.mocked(prisma.twoFactorRecoveryCode.findFirst)).toHaveBeenLastCalledWith({
       where: expect.objectContaining({ memberId: "member-2" }),
     });
-    await expect(consumeRecoveryCode("member-1", "abcd efgh ijkl")).resolves.toBe(true);
-    await expect(consumeRecoveryCode("member-1", "ABCD-EFGH-IJKL")).resolves.toBe(false);
+    await expect(consumeRecoveryCode(countedTry("member-1"), "abcd efgh ijkl")).resolves.toBe(true);
+    await expect(consumeRecoveryCode(countedTry("member-1"), "ABCD-EFGH-IJKL")).resolves.toBe(false);
   });
 
   it("an email code issued under the ring verifies under the ring", async () => {
     process.env.DATA_ENCRYPTION_KEYS = `k1:${K1}`;
     const { code } = await createTwoFactorEmailCode("member-1");
     expect(db.email[0]?.codeHash).toMatch(/^k1:/);
-    await expect(verifyTwoFactorEmailCode("member-1", code)).resolves.toBe(true);
+    await expect(verifyTwoFactorEmailCode(countedTry("member-1"), code)).resolves.toBe(true);
     expect(vi.mocked(prisma.twoFactorEmailCode.findFirst)).toHaveBeenLastCalledWith({
       where: expect.objectContaining({ memberId: "member-1" }),
     });
@@ -218,10 +219,10 @@ describe("legacy recovery codes are invalidated at cut-over, and the member is t
     storeRecoveryCode("member-1", "AAAA-BBBB-CCCC");
     storeRecoveryCode("member-1", "DDDD-EEEE-FFFF");
     await expect(memberHoldsRetiredRecoveryCodes("member-1")).resolves.toBe(false);
-    await expect(consumeRecoveryCode("member-1", "AAAA-BBBB-CCCC")).resolves.toBe(true);
+    await expect(consumeRecoveryCode(countedTry("member-1"), "AAAA-BBBB-CCCC")).resolves.toBe(true);
 
     process.env.DATA_ENCRYPTION_KEYS = `k1:${K1}`;
-    await expect(consumeRecoveryCode("member-1", "DDDD-EEEE-FFFF")).resolves.toBe(false);
+    await expect(consumeRecoveryCode(countedTry("member-1"), "DDDD-EEEE-FFFF")).resolves.toBe(false);
     // ...and the member still holding it is the one the notice is for.
     await expect(memberHoldsRetiredRecoveryCodes("member-1")).resolves.toBe(true);
     await expect(memberHoldsRetiredRecoveryCodes("member-2")).resolves.toBe(false);
