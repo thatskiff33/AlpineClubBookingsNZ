@@ -393,6 +393,29 @@ async function seedFixtures() {
     expect([await nightsOf("man"), await nightsOf("kid"), await nightsOf("mum")]).toEqual([NIGHTS, NIGHTS, NIGHTS]);
   });
 
+  it("a paid child's half never takes its own parents' beds", async () => {
+    const [roomA, roomB] = ROOMS as [string, string];
+    const unpaid = { status: "PAYMENT_PENDING" } as const;
+    const parent = await seed("parent", [{ name: "mum", tier: "ADULT" }, { name: "dad", tier: "ADULT" }], unpaid);
+    const strangers = await seed("strangers", [{ name: "bob", tier: "ADULT" }, { name: "bill", tier: "ADULT" }], { ...unpaid, memberId: OTHER_OWNER });
+    for (const [booking, guest, roomId, bed] of [[parent, "mum", roomA, 0], [parent, "dad", roomA, 1], [strangers, "bob", roomB, 0], [strangers, "bill", roomB, 1]] as const) {
+      await putInBed(booking, guest, roomId, bed);
+    }
+    await place(await seed("child", [{ name: "baby", tier: "CHILD" }], { ...nonMemberHalfOf(parent), status: "PAID" }));
+    expect([await nightsOf("mum"), await nightsOf("dad"), await nightsOf("baby")]).toEqual([NIGHTS, NIGHTS, NIGHTS]);
+    expect(await childrenWithStrangers()).toEqual([]);
+  });
+
+  it("a stranger takes the empty room and leaves a child with their linked adult", async () => {
+    const [roomA, roomB] = ROOMS as [string, string];
+    const parent = await seed("parent", [{ name: "mum", tier: "ADULT" }]);
+    await putInBed(parent, "mum", roomA, 0);
+    await putInBed(await seed("child", [{ name: "kid", tier: "CHILD" }], nonMemberHalfOf(parent)), "kid", roomA, 1);
+    await place(await seed("paid", [{ name: "man", tier: "ADULT" }], { memberId: OTHER_OWNER }));
+    expect(await bedsOf(`${PREFIX}kid`)).toEqual(NIGHTS.map((night) => [night, roomA]));
+    expect(await bedsOf(`${PREFIX}man`)).toEqual(NIGHTS.map((night) => [night, roomB]));
+  });
+
   it("Run Auto Allocation writes what the lifecycle would for a pair left without beds", async () => {
     const parent = await seed("parent", [{ name: "adult", tier: "ADULT" }]);
     await seed("child", [{ name: "kid", tier: "CHILD" }], nonMemberHalfOf(parent));

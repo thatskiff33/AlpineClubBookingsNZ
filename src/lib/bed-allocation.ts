@@ -10,6 +10,7 @@ import { compareOrdinal } from "@/lib/ordinal-order";
 import {
   isAdultAgeTier,
   isSameParty,
+  partsLinkedHalves,
   linkedHalfRoomsByNight,
   otherRoomNightBookingsWith,
   roomNightBlocksAdults,
@@ -2522,11 +2523,14 @@ function chooseFreeSpaceStrategy(
   }
 
   if (allowDisplacement) {
+    const freeCount = Math.max(...strategies.map((row) => row.placementCount));
     for (const room of rooms) {
       const trial = clonePlannerState(state);
-      if (tryWholeStayWithDisplacement(trial, booking, demand, [room])) {
-        addStrategy(trial, false);
-      }
+      if (!tryWholeStayWithDisplacement(trial, booking, demand, [room])) continue;
+      // Free beds that serve as many come before parting linked halves (ALP-1354).
+      const placedCount = trial.allocations.length - allocationStart;
+      if (freeCount >= placedCount && partsLinkedHalves(state, trial)) continue;
+      addStrategy(trial, false);
     }
   }
 
@@ -2969,7 +2973,8 @@ function planEvictionsForRoom(
         // one a single-entry lookup happened to return (#2656): on a shared
         // double the only wholly-displaceable occupant may be either of them.
         for (const occupant of occupantsOnBedNight(state, key)) {
-          if (occupant.bookingId !== booking.id) {
+          // Nobody is evicted for their own party (ALP-1354).
+          if (!isSameParty(state, occupant.bookingId, booking.id)) {
             candidateIds.add(occupant.bookingId);
           }
         }
@@ -3175,7 +3180,7 @@ function tryDisplaceForHeldGuestNight(
       if (occupants.some((row) => row.bookingId !== occupant.bookingId)) {
         continue;
       }
-      if (occupant.bookingId === booking.id) continue;
+      if (isSameParty(state, occupant.bookingId, booking.id)) continue;
       if (!isBookingWhollyDisplaceable(state, occupant.bookingId)) continue;
       // Evicting this occupant must clear the room-night's composition
       // conflict for the incoming guest: any conflicting row from a booking

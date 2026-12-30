@@ -60,6 +60,31 @@ export function roomNightMixKey(roomId: string, stayDate: string) {
 }
 
 /**
+ * Whether a trial layout parts two halves of one split booking (ALP-1354): they
+ * share a room on some night `before`, and no room on that night `after`. A pair
+ * moved together is not parted.
+ */
+export function partsLinkedHalves(
+  before: RoomNightAgeMixState,
+  after: RoomNightAgeMixState,
+): boolean {
+  for (const [roomNight, byBooking] of before.roomNightAgeMix) {
+    const bookingIds = [...byBooking.keys()];
+    for (const [index, one] of bookingIds.entries()) {
+      for (const other of bookingIds.slice(index + 1)) {
+        if (!isSameParty(before, one, other)) continue;
+        const night = roomNight.slice(roomNight.lastIndexOf(":"));
+        const stillTogether = [...after.roomNightAgeMix].some(
+          ([key, now]) => key.endsWith(night) && now.has(one) && now.has(other),
+        );
+        if (!stillTogether) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * Adjusts the live composition index for one occupant row (#1768). `delta`
  * is +1 on commit (seed, allocation, relocation re-add) and -1 on eviction.
  * Rows whose room cannot be resolved are skipped — they cannot collide with

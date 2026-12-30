@@ -164,6 +164,91 @@ describe("placing the halves of a split booking", () => {
   });
 });
 
+describe("displacing around a linked pair", () => {
+  const [first, second] = NIGHTS as [string, string];
+  const unpaid = (partyId: string) => ({ partyId, holdsCapacity: false, bookingCreatedAt: "2026-06-05" });
+  const evicted = (displacements: ReturnType<typeof plan>["displacements"]) => [...new Set(displacements?.map((row) => row.bookingId))];
+
+  it("evicts strangers for a paid child's half, never the child's own parents", () => {
+    const { roomsOf, displacements } = plan({
+      prioritizeCapacityHolding: true,
+      rooms: [room("a", 1, 2), room("b", 2, 2)],
+      bookings: [booking("child", [["baby", "CHILD"]], { ...PARTY, holdsCapacity: true })],
+      occupiedBedNights: [
+        ...occupied("parent", "mum", "ADULT", "a1", unpaid("parent")), ...occupied("parent", "dad", "ADULT", "a2", unpaid("parent")),
+        ...occupied("strangers", "bob", "ADULT", "b1", unpaid("strangers")), ...occupied("strangers", "bill", "ADULT", "b2", unpaid("strangers")),
+      ],
+    });
+    expect(evicted(displacements)).toEqual(["strangers"]);
+    expect(roomsOf("baby")).toEqual(["b", "b"]);
+  });
+
+  it("waits for a bed rather than evict its own parents on the one night only they are in the way", () => {
+    const { allocations, displacements, reasons } = plan({
+      prioritizeCapacityHolding: true,
+      rooms: [room("a", 1, 2)],
+      bookings: [booking("child", [["baby", "CHILD"]], { ...PARTY, holdsCapacity: true })],
+      occupiedBedNights: [
+        ...["mum", "dad"].map((id, index) => ({ bookingId: "parent", bookingGuestId: id, ageTier: "ADULT" as const, bedId: `a${index + 1}`, stayDate: first, ...unpaid("parent") })),
+        // A paid stranger the next night rules the room out for the whole stay, so each night is tried alone.
+        { bookingId: "paid", bookingGuestId: "man", ageTier: "ADULT" as const, bedId: "a1", stayDate: second, partyId: "paid", holdsCapacity: true },
+      ],
+    });
+    expect({ allocations, displacements }).toEqual({ allocations: [], displacements: undefined });
+    expect(reasons).toEqual(["NO_BED_AVAILABLE", "NO_BED_AVAILABLE"]);
+  });
+
+  /** A paid stranger arrives where `mum` (paid) and `kid` (unpaid half) share room a. */
+  const strangerArrives = (rooms: BedAllocationRoom[], kidsParty = "parent") => plan({
+    prioritizeCapacityHolding: true, rooms,
+    bookings: [booking("paid", [["man", "ADULT"]], { holdsCapacity: true })],
+    occupiedBedNights: [
+      ...occupied("parent", "mum", "ADULT", "a1", { partyId: "parent", holdsCapacity: true }),
+      ...occupied("child", "kid", "CHILD", "a2", unpaid(kidsParty)),
+    ],
+  });
+
+  it("takes an empty room rather than part a child from their linked adult", () => {
+    const { roomsOf, displacements } = strangerArrives([room("a", 1, 2), room("b", 2, 2)]);
+    expect({ man: roomsOf("man"), displacements }).toEqual({ man: ["b", "b"], displacements: undefined });
+  });
+
+  it("still parts them when there is no other bed for the booking that holds its place", () => {
+    const { roomsOf, displacements } = strangerArrives([room("a", 1, 2)]);
+    expect([roomsOf("man"), evicted(displacements)]).toEqual([["a", "a"], ["child"]]);
+  });
+
+  it("parts them rather than split the newcomer's stay, when the other room is free for one night only", () => {
+    const { roomsOf } = plan({
+      prioritizeCapacityHolding: true,
+      rooms: [room("a", 1, 2), room("b", 2, 1)],
+      bookings: [booking("paid", [["man", "ADULT"]], { holdsCapacity: true })],
+      occupiedBedNights: [
+        ...occupied("parent", "mum", "ADULT", "a1", { partyId: "parent", holdsCapacity: true }),
+        ...occupied("child", "kid", "CHILD", "a2", unpaid("parent")),
+        { bookingId: "other", bookingGuestId: "woman", ageTier: "ADULT" as const, bedId: "b1", stayDate: second, partyId: "other", holdsCapacity: true },
+      ],
+    });
+    expect(roomsOf("man")).toEqual(["a", "a"]);
+  });
+
+  it("leaves the general preference alone when nobody is parted", () => {
+    const { roomsOf, displacements } = strangerArrives([room("a", 1, 2), room("b", 2, 2)], "child");
+    expect([roomsOf("man"), evicted(displacements)]).toEqual([["a", "a"], ["child"]]);
+  });
+
+  it("does not count a pair moved to another room together as parted", () => {
+    const { roomsOf, displacements } = plan({
+      prioritizeCapacityHolding: true,
+      rooms: [room("a", 1, 2), room("b", 2, 2)],
+      bookings: [booking("paid", [["man", "ADULT"], ["woman", "ADULT"]], { holdsCapacity: true })],
+      occupiedBedNights: [...occupied("parent", "mum", "ADULT", "a1", unpaid("parent")), ...occupied("child", "kid", "CHILD", "a2", unpaid("parent"))],
+    });
+    expect([roomsOf("man"), roomsOf("woman")]).toEqual([["a", "a"], ["a", "a"]]);
+    expect(new Set(displacements?.map((row) => `${row.bookingGuestId} to ${row.toRoomId}`))).toEqual(new Set(["mum to b", "kid to b"]));
+  });
+});
+
 describe("which bookings are one party", () => {
   const half = (id: string, parentBookingId: string | null, memberId: string | null, adultNights: string[] = []) => ({
     id, parentBookingId, memberId, groupBookingJoin: null as { id: string } | null,

@@ -9,6 +9,8 @@
     when it has space.
   - An adult from any other booking still does not count, and neither does one
     from a cancelled linked booking or from a group trip's organiser.
+  - Placing a child never takes the beds of the adults in their linked booking, and
+    an arriving booking uses other free beds before it separates a child from them.
   - The bed board and the booking page now say when automatic allocation left a
     child without a bed because no adult is staying, and on which nights.
   - The board no longer warns about a child sharing a room with the adult from
