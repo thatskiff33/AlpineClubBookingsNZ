@@ -166,11 +166,13 @@ export async function readGapForCapture(input: RecorderInput, capture: GapShareC
   const figures = await readPrimaryInvoiceFeeAtLink(bookingId, input.primaryInvoiceId, store);
   const { gap, anchorIds } = figures ? await readPrimaryInvoiceGapBilling(bookingId, figures, store) : { gap: null, anchorIds: [] };
   const gapBillsChange = isPrimaryInvoiceGapChange({ anchorIds }, changeId);
-  if (!capture) return { figures, gap, anchorIds, gapBillsChange, share: { gapMayTakeCents: 0, heldForGap: gapBillsChange } };
+  if (!capture) return { figures, gap, anchorIds, gapBillsChange, share: { gapMayTakeCents: 0, heldForGap: gapBillsChange }, disputed: false };
   // Other invoices are read only where the answer turns on them.
   const asksOthers = !gapBillsChange && anchorIds.length > 0 && !capture.bookingCancelled;
   const claim = asksOthers ? await readOtherInvoicesClaim({ bookingId, paymentIntentId, changeId }, store) : null;
-  return { figures, gap, anchorIds, gapBillsChange, share: gapShareOfCapture({ capture, changeId, gapBillsChange, claim }) };
+  // Some of what it carried may be for an invoice nothing links to it: an officer has to say.
+  const disputed = asksOthers && capture.carriedAskCents > 0 && (claim === null || claim.unlinkedCents > 0);
+  return { figures, gap, anchorIds, gapBillsChange, share: gapShareOfCapture({ capture, changeId, gapBillsChange, claim }), disputed };
 }
 
 /** The paying invoices read so far, each one's billed cents counted once. */

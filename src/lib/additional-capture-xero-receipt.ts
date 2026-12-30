@@ -93,7 +93,7 @@ import {
   lateCaptureReceiptOwed,
 } from "@/lib/kept-late-capture-change-receipt";
 import { amountDueOn, ownPaymentPending, type InvoiceRead } from "@/lib/additional-capture-receipt-invoice-read";
-import { recordedElsewhereNote, GAP_TASK_HELD_TEXT, gapTaskRefusal } from "@/lib/additional-capture-receipt-gap-task";
+import { recordedElsewhereNote, DISPUTED_MONEY_NOTE, GAP_TASK_HELD_TEXT, gapTaskRefusal } from "@/lib/additional-capture-receipt-gap-task";
 import { completeRecordedReceipt, findReceiptLegPayment, sendAdditionalCaptureReceiptLegs, type OtherRecorder } from "@/lib/additional-capture-receipt-send";
 import {
   buildStoredReceiptPlan,
@@ -443,7 +443,7 @@ export async function recordAdditionalCaptureReceipt(
     }
     if (recorder.kind === "credit-release-sweep") return standDown("SUCCEEDED", `${RECORDED_BY_ANOTHER_WRITER_PREFIX}credit-release-sweep`);
     if (recorder.namingUnreadable) return closeRefused("naming-unreadable");
-    const { gap, gapMayTakeCents, heldForGap, targets, alreadyRecordedCents, creditReleaseCents = 0, payingOperationIds } = recorder;
+    const { gap, gapMayTakeCents, heldForGap, targets, alreadyRecordedCents, creditReleaseCents = 0, payingOperationIds, disputed } = recorder;
     // Only the part no other writer recorded. #4434: what is left is split
     // across the target invoices, each capped at its own room.
     const capturedCents = transaction.amountCents - alreadyRecordedCents;
@@ -534,7 +534,7 @@ export async function recordAdditionalCaptureReceipt(
       if (refusal) return closeRefused("gap-review-task", refusal.details, besideGap, refusal.text);
     }
     if (legs.length === 0) {
-      return closeRefused("nothing-due", { invoiceId: first?.invoiceId ?? primaryInvoiceId, target: first?.target ?? "PRIMARY_INVOICE", capturedCents });
+      return closeRefused("nothing-due", { invoiceId: first?.invoiceId ?? primaryInvoiceId, target: first?.target ?? "PRIMARY_INVOICE", capturedCents, ...(disputed ? { recordedNote: DISPUTED_MONEY_NOTE } : {}) });
     }
     // An invoice whose own card payment is still owed shows too much due; only
     // one this receipt would pay matters.

@@ -130,6 +130,8 @@ export type CaptureRecorder =
        * refund-note cap knows what the plan left to the sweep.
        */
       creditReleaseCents?: number;
+      /** ALP-1328: some of what it carried may be for another change's unpaid invoice that does not name it, so the gap was given none of that part. */
+      disputed?: true;
       /**
        * A paying invoice names this capture and what it bills cannot be read.
        * The receipt refuses; nothing is guessed.
@@ -262,7 +264,7 @@ async function decideBaseCaptureRecorder(input: RecorderInput, capture: GapShare
   if (unpaidNaming.length === 0 && payingNaming.length > 0) {
     const billsLess = mayCarry && !paying.unreadable() && paying.cents() < capture.amountCents;
     if (billsLess) gapRead = await readGapForCapture(input, capture, store);
-    if (!gapRead || gapRead.anchorIds.length === 0 || gapRead.share.gapMayTakeCents <= 0) {
+    if (!gapRead || !leavesCarriedMoney(gapRead)) {
       return { kind: "supplementary-invoice", operationId: payingNaming[payingNaming.length - 1]!.id };
     }
   }
@@ -277,11 +279,11 @@ async function decideBaseCaptureRecorder(input: RecorderInput, capture: GapShare
   if (kept) return { kind: "kept-late-capture-invoice", operationId: kept.id };
 
   gapRead ??= await readGapForCapture(input, capture, store);
-  const { figures, gap, anchorIds, gapBillsChange, share } = gapRead;
+  const { figures, gap, gapBillsChange, share, disputed } = gapRead;
   const recorded = await readRecordedByPrimaryOrGap(input.paymentIntentId, figures?.atLink, store);
   if (recorded.kind === "primary-invoice") return { kind: "primary-invoice" };
   if (recorded.kind === "gap-invoice") return { kind: "supplementary-invoice", operationId: recorded.operationId };
-  const carriesGapMoney = mayCarry && anchorIds.length > 0 && share.gapMayTakeCents > 0;
+  const carriesGapMoney = mayCarry && leavesCarriedMoney(gapRead);
 
   // #4434 (H2): an unpaid invoice and a paying one both name the capture. The
   // paying one's billed cents are already recorded. Unreadable billed cents
@@ -351,9 +353,14 @@ async function decideBaseCaptureRecorder(input: RecorderInput, capture: GapShare
     targets,
     alreadyRecordedCents,
     ...(paying.operationIds.length > 0 ? { payingOperationIds: paying.operationIds } : {}),
+    ...(disputed ? { disputed: true } : {}),
     ...(namingUnreadable ? { namingUnreadable: true } : {}),
   };
 }
+
+/** Whether money the capture carried may be the gap's, or nobody can say whose it is: its receipt then records it, or tells an officer. */
+const leavesCarriedMoney = (read: Awaited<ReturnType<typeof readGapForCapture>>) =>
+  read.anchorIds.length > 0 && (read.share.gapMayTakeCents > 0 || read.disputed);
 
 /**
  * #4494 (`INV-SSOT`): WHAT OF ONE CAPTURE THE PRIMARY'S AND THE GAP INVOICE'S

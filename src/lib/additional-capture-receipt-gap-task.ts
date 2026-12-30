@@ -30,6 +30,10 @@ const GAP_TASK_UNNAMED_TEXT =
 const GAP_TASK_NOT_THIS_CHANGE_TEXT =
   "no invoice the app knows of has room for it. A Xero Operations task has a shortfall on this booking's invoice with the treasurer, but this payment is not known to be for a change in that shortfall, so the app never records it on the shortfall's invoice. Retrying this operation does not help until another invoice has room. If an invoice raised by hand should take this payment, mark this operation resolved first, then record the payment on that invoice in Xero";
 
+/** ALP-1328 (`INV-PAY-191`): beside a refusal, where whose money it is cannot be told. */
+export const DISPUTED_MONEY_NOTE =
+  "The payment took over the unpaid balance of earlier changes, and another change's Xero invoice, not linked to this payment, is unpaid or still to be sent. That part was not put on the invoice for the booking's shortfall, because it may be for the other one: check that invoice first.";
+
 /** What other writers count for of a payment, and what is left. */
 export type CountedElsewhere = {
   alreadyRecordedCents: number;

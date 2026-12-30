@@ -214,6 +214,9 @@ const receiptRecorder = (overrides: Record<string, unknown> = {}) => {
     figures: { operationId: "op_primary", atLink: { xeroInvoiceId: PRIMARY, paymentIntentIdsRecordedAtLink: ["pi_primary"] } },
     gap: null,
     gapBillsChange: false,
+    // As `gapShareOfCapture` answers: all of it for one of the gap's own changes, else none.
+    gapMayTakeCents: rest.gapBillsChange ? 8000 : 0,
+    heldForGap: Boolean(rest.gapBillsChange),
     targets: chain,
     alreadyRecordedCents: 0,
     ...rest,
@@ -793,6 +796,7 @@ describe("recordAdditionalCaptureReceipt", () => {
           },
           PRIMARY_TARGET,
         ],
+        gapMayTakeCents: 8000,
       }),
     );
     const seam = providers();

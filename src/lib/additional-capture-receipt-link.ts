@@ -243,11 +243,7 @@ export async function anchorCaptureHasReceipt(
   const ids = captures.map((capture) => capture.id);
   if (ids.length === 0) return false;
   const intents = captures.flatMap((capture) => (capture.stripePaymentIntentId ? [capture.stripePaymentIntentId] : []));
-  const [links, found, kept] = await Promise.all([
-    store.xeroObjectLink.findMany({
-      where: { localModel: "PaymentTransaction", localId: { in: ids }, role: ADDITIONAL_CAPTURE_PAYMENT_ROLE, active: true },
-      select: { localId: true },
-    }),
+  const [found, kept] = await Promise.all([
     store.xeroSyncOperation.findMany({
       where: {
         localModel: "PaymentTransaction",
@@ -259,13 +255,18 @@ export async function anchorCaptureHasReceipt(
     }),
     keptInvoiceNamesCapture(store, intents),
   ]);
+  const { exceptLeftTo } = options ?? {};
   const leftToInvoice = (receipt: (typeof found)[number]) =>
-    options?.exceptLeftTo !== undefined &&
-    (readAdditionalCaptureReceiptPayload(receipt.requestPayload)?.plan?.payingOperationIds?.includes(options.exceptLeftTo) ?? false);
-  const leftIds = new Set(found.filter(leftToInvoice).map((receipt) => receipt.localId));
+    exceptLeftTo !== undefined &&
+    (readAdditionalCaptureReceiptPayload(receipt.requestPayload)?.plan?.payingOperationIds?.includes(exceptLeftTo) ?? false);
+  const left = new Set(found.filter(leftToInvoice).map((receipt) => receipt.localId));
   const receipts = found.filter((receipt) => !leftToInvoice(receipt));
+  const linked = await store.xeroObjectLink.findFirst({
+    where: { localModel: "PaymentTransaction", localId: { in: ids.filter((id) => !left.has(id)) }, role: ADDITIONAL_CAPTURE_PAYMENT_ROLE, active: true },
+    select: { id: true },
+  });
   return (
-    links.some((link) => !leftIds.has(link.localId)) ||
+    linked !== null ||
     kept ||
     receipts.some(
       (receipt) =>

@@ -73,7 +73,7 @@ type ReceiptTargetRead = {
 
 /**
  * The targets that can be read in Xero, in order, and what is missing.
- * `missingFirst`: the first target is not in Xero, so nothing is decided. A
+ * `missingFirst`: the first target is not in Xero, or there is none, so nothing is decided. A
  * missing GAP invoice is passed over and named (`missingGap`, ALP-1328
  * `INV-PAY-191`), so the worker can hold the payment for it; past any other
  * missing invoice, and on a cancelled booking, nothing is recorded, because its
@@ -104,7 +104,7 @@ export function receiptCandidates<T extends ReceiptTargetRead>(
     if (target.operation) operationByInvoice.set(invoiceId, target.operation);
     candidates.push({ target: target.kind, invoiceId });
   }
-  return { candidates, operationByInvoice, missingGap, missingFirst: null };
+  return { candidates, operationByInvoice, missingGap, missingFirst: candidates.length === 0 ? { operationId: null } : null };
 }
 
 /**
