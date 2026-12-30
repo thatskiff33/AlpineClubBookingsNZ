@@ -72,6 +72,23 @@ async function unsettledGroup(input: { organiser?: "charged" | "uncharged" | "no
 beforeEach(() => { vi.clearAllMocks(); mocks.journal = GROUP_TEST_CONTEXT; mocks.listRefunds.mockResolvedValue([]); });
 
 describe("M6b: a group card payment that settled nothing", () => {
+  it("uses the settlement's organiser and keeps that booking when the intent is replaced", async () => {
+    const g = await unsettledGroup();
+    const conflicting = { ...INTENT, metadata: { ...INTENT.metadata, groupBookingId: "another" } };
+    await reserveSupersededGroupRefund(conflicting, KEY, []);
+    expect(g.family().reserved).toBe(10_000);
+    g.db.rows("groupBookingSettlement")[0]!.stripePaymentIntentId = null;
+    await recordSupersededGroupRefund(conflicting, refund("re_1"), KEY);
+    expect(g.family()).toMatchObject({ paid: 10_000, reserved: 0 });
+  });
+
+  it.each([{ amount: 3_000 }, { metadata: { reason: "group_settlement_superseded", groupBookingId: "another" } }])("does not accept an inconsistent earlier refund as the automatic refund: %o", async (change) => {
+    const g = await unsettledGroup();
+    const earlier = { ...refund("re_partial"), ...change };
+    expect(await reserveSupersededGroupRefund(INTENT, KEY, [earlier])).toBe("refused");
+    expect(g.family()).toMatchObject({ paid: earlier.amount, reserved: 0 });
+  });
+
   it("records the cash and the debt and reserves it before Stripe, then the refund pays it, each once", async () => {
     const g = await unsettledGroup();
     expect(await reserveSupersededGroupRefund(INTENT, KEY, [])).toBe("send");

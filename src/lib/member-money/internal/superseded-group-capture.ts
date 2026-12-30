@@ -100,21 +100,22 @@ const refundRow = (fact: SupersededGroupRefundFact): RefundRow => ({ stripeRefun
  * so the next delivery's own key reserves the debt afresh. Only a payment whose R06 is in the journal. Payment row only.
  * Answers whether the journal holds the refund's R12.
  */
-export async function postSupersededGroupRefund(tx: Db, context: BookingJournalContext, input: { bookingId: string; refund: SupersededGroupRefundFact; attemptKey: string }): Promise<boolean> {
+export async function postSupersededGroupRefund(tx: Db, context: BookingJournalContext, input: { refund: SupersededGroupRefundFact; attemptKey: string }): Promise<boolean> {
   if (isBookingJournalInactive(context)) return false;
-  if (!(await eventPosted(tx, memberMoneyEventKeys.capture(input.refund.paymentIntentId)))) return false;
-  await lockMemberMoneyPayment(tx, input.bookingId);
+  const bookingId = await supersededCaptureBooking(tx, input.refund.paymentIntentId);
+  if (!bookingId) return false;
+  await lockMemberMoneyPayment(tx, bookingId);
   const row = refundRow(input.refund);
   const at = receiptFactContext(context, input.refund.at);
   if (isRecordedRefundStatus(row.status)) {
     if (await journalOf(tx, memberMoneyEventKeys.refund(row.stripeRefundId))) return true;
-    const { lodgeId } = await tx.booking.findUniqueOrThrow({ where: { id: input.bookingId }, select: { lodgeId: true } });
-    await postRefundCash(tx, at, { bookingId: input.bookingId, lodgeId }, row, input.attemptKey);
+    const { lodgeId } = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { lodgeId: true } });
+    await postRefundCash(tx, at, { bookingId, lodgeId }, row, input.attemptKey);
     return true;
   }
-  const reservation = await answeringReservation(tx, input.bookingId, row, input.attemptKey);
+  const reservation = await answeringReservation(tx, bookingId, row, input.attemptKey);
   if (!reservation) return false;
-  await releaseMemberMoneyRefundReservation(tx, at, { bookingId: input.bookingId, reservationId: reservation.id, reason: "REFUSED",
+  await releaseMemberMoneyRefundReservation(tx, at, { bookingId, reservationId: reservation.id, reason: "REFUSED",
     source: { kind: "REFUND", id: row.stripeRefundId, version: refusedReleaseVersion(reservation.attemptKey) } });
   return false;
 }
@@ -150,7 +151,7 @@ export async function postHandMadeSupersededGroupRefund(tx: Db, context: Booking
   const attemptKey = `dashboard_refund_${refund.stripeRefundId}`;
   await claimCardRefundSlice(tx, context, { ...debt, attemptKey, paymentTransactionId: null, heldByIntent: refund.paymentIntentId,
     amountCents: refund.amountCents, planAttemptKeys: [attemptKey] });
-  return postSupersededGroupRefund(tx, context, { bookingId, refund, attemptKey });
+  return postSupersededGroupRefund(tx, context, { refund, attemptKey });
 }
 
 /** R13: Stripe failed a superseded payment's refund it had made. Answers whether the journal held its R12. */
