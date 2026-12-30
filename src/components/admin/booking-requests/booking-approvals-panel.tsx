@@ -3,6 +3,7 @@ import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { adminHref } from "@/lib/admin-hubs";
 import { refusalMessageOr } from "@/lib/api-error-message";
+import { NoBedsHeldNote } from "@/components/admin/booking-requests/no-beds-held-note";
 import { bookingReviewNotice, releasedStaySentence, STAYS_UNTIL_CLOSED } from "@/components/admin/booking-requests/approval-result-notice";
 import * as refusals from "@/components/admin/booking-requests/booking-request-refusals";
 
@@ -542,26 +543,7 @@ export function BookingApprovalsPanel({
                     </ul>
                   </div>
 
-                  {!decided && !booking.holdsBeds && (
-                    <div
-                      className="space-y-1 rounded-md border border-warning-6 bg-warning-3 p-3 text-sm text-warning-11"
-                      data-testid="review-no-beds"
-                    >
-                      <p>
-                        No beds are held for this booking. Approving it does not
-                        give it any, and it can only be paid if the lodge has room
-                        then.
-                      </p>
-                      {booking.status === "DRAFT" && booking.draftExpiresAt && (
-                        <p>
-                          This draft is deleted after{" "}
-                          {clubTime.instantDateTime(new Date(booking.draftExpiresAt))}{" "}
-                          unless it has been paid by then, even if nobody has
-                          decided it.
-                        </p>
-                      )}
-                    </div>
-                  )}
+                  {!decided && !booking.holdsBeds && <NoBedsHeldNote status={booking.status} draftExpiresAt={booking.draftExpiresAt} />}
 
                   {booking.memberReviewJustification && (
                     <div className="rounded-md border border-warning-6 bg-warning-3 p-3 text-sm">
