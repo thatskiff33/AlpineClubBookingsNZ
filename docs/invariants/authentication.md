@@ -348,9 +348,9 @@ This file holds only the rules.
   no lock is in force, and sets the step. One row updated accepts; anything
   else refuses. Of two requests with the same code, exactly one is accepted.
   No advisory lock and no transaction (`INV-LOCK-001`).
-- **No guessable code is accepted while locked out.** The authenticator,
-  emailed-code and recovery-code claims carry `memberNotLockedOutAt`; a
-  passkey assertion, a signature, does not.
+- **Once five failed tries are counted, a code is refused even before the lock
+  is saved.** `memberNotLockedOutAt` guards authenticator, emailed and recovery
+  codes throughout lockout, not passkey signatures.
 - **Every check of a stored code claims.** Sign-in and the identity re-check
   (`INV-AUTH-008`) both call it, so a code used at one is refused at the
   other. The matcher is unexported; the census allows `otpauth` only in
