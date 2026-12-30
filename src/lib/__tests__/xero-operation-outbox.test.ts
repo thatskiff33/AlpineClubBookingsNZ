@@ -5911,6 +5911,49 @@ describe("releaseXeroSupplementaryInvoiceForCapturedPaymentIntent (#3641)", () =
     expect(result.outcome).not.toBe("alerted");
   });
 
+  describe("a capture that also carried earlier unpaid money (ALP-1328, INV-PAY-191)", () => {
+    const captured = (carriedAskCents: number, bookingStatus = "CONFIRMED") =>
+      mocks.findFirstPaymentTransaction.mockResolvedValue({ status: "SUCCEEDED", amountCents: 12000, carriedAskCents, payment: { booking: { status: bookingStatus } } });
+    const receiptQueued = () => mocks.enqueueAdditionalCaptureReceiptOperation.mockResolvedValue({ outcome: "queued", queueOperationId: "op_receipt" });
+    const release = () => releaseXeroSupplementaryInvoiceForCapturedPaymentIntent("pi_late");
+
+    it("MUTATION: queues its receipt beside the invoice released, and answers both for the outbox kick", async () => {
+      captured(9000);
+      receiptQueued();
+      waiting = [waitingOperation("op_waiting", 3000)];
+      await expect(release()).resolves.toEqual({ released: 2, queueOperationIds: ["op_waiting", "op_receipt"], outcome: "released" });
+      expect(mocks.enqueueAdditionalCaptureReceiptOperation).toHaveBeenCalledExactlyOnceWith("pi_late");
+    });
+
+    it("MUTATION: queues it beside one already released, so a replay after a crash still does", async () => {
+      captured(9000);
+      receiptQueued();
+      mocks.countOperations.mockResolvedValue(1);
+      await expect(release()).resolves.toEqual({ released: 1, queueOperationIds: ["op_receipt"], outcome: "already-released" });
+    });
+
+    it("answers the release alone where the enqueue finds the invoices bill all of it, or a receipt already there", async () => {
+      captured(9000);
+      waiting = [waitingOperation()];
+      for (const answer of [{ outcome: "not-eligible", reason: "recorded-by-supplementary-invoice" }, { outcome: "already-queued", queueOperationId: "op_receipt" }]) {
+        mocks.enqueueAdditionalCaptureReceiptOperation.mockResolvedValueOnce(answer);
+        await expect(release()).resolves.toEqual({ released: 1, queueOperationIds: ["op_waiting"], outcome: "released" });
+      }
+    });
+
+    it.each([
+      ["carried nothing", () => captured(0)],
+      ["was refunded with its booking's cancel", () => captured(9000, "CANCELLED")],
+      ["is still a treasurer's to decide", () => { captured(9000); mocks.findUniqueManualRefundTask.mockResolvedValue({ status: "OPEN" }); }],
+      ["did not cover the invoice, which an officer was told of", () => { captured(9000); waiting = [waitingOperation("op_waiting", 23000)]; }],
+    ])("MUTATION: asks for no receipt where the capture %s", async (_which, arrange) => {
+      waiting = [waitingOperation()];
+      arrange();
+      await release();
+      expect(mocks.enqueueAdditionalCaptureReceiptOperation).not.toHaveBeenCalled();
+    });
+  });
+
   describe("#3403 review (M2): the capture covers every invoice naming it TOGETHER, never one at a time", () => {
     it("two waiting invoices that each fit but together do not: the first goes out, the second is cancelled unsent", async () => {
       // A superseded change's $70 moved onto a $120 capture beside the request's own $60.

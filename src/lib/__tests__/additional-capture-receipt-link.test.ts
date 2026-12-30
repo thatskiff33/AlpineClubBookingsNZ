@@ -176,6 +176,18 @@ describe("anchorCaptureHasReceipt", () => {
     await expect(anchorCaptureHasReceipt(store({ captures, link: { id: "link_1" } }) as never, input, decidedOnly)).resolves.toBe(true);
   });
 
+  it("MUTATION ALP-1328 (INV-PAY-191): a receipt that left an invoice its own cents does not count for that invoice, and does for any other", async () => {
+    const input = { bookingId: "booking_1", bookingModificationId: "mod_1", paymentIntentId: "pi_1" };
+    const plan = { target: "GAP_INVOICE", invoiceId: "inv_gap", amountCents: 5_000, capturedCents: 5_000, date: "2026-06-30", payingOperationIds: ["op_own"] };
+    const receipts = [{ localId: "tx_1", status: "SUCCEEDED", requestPayload: { queueType: "ADDITIONAL_CAPTURE_RECEIPT", bookingId: "booking_1", paymentId: "pay_1", paymentTransactionId: "tx_1", paymentIntentId: "pi_1", plan } }];
+    const db = store({ captures: [{ id: "tx_1", stripePaymentIntentId: "pi_1" }], receipts });
+    await expect(anchorCaptureHasReceipt(db as never, input, { decidedOnly: true, exceptLeftTo: "op_own" })).resolves.toBe(false);
+    // Nor does its payment's link.
+    expect(db.xeroObjectLink.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({ where: expect.objectContaining({ localId: { in: [] } }) }));
+    await expect(anchorCaptureHasReceipt(db as never, input, { decidedOnly: true, exceptLeftTo: "op_other" })).resolves.toBe(true);
+    await expect(anchorCaptureHasReceipt(db as never, input, { decidedOnly: true })).resolves.toBe(true);
+  });
+
   it("MUTATION #4324 (INV-PAY-144): counts a kept late capture's own invoice naming one of the captures, in both modes", async () => {
     const input = { bookingId: "booking_1", bookingModificationId: "mod_1", paymentIntentId: "pi_kept" };
     const captures = [{ id: "tx_1", stripePaymentIntentId: "pi_kept" }];

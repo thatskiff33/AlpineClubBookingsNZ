@@ -193,7 +193,7 @@ describe("attributeGapCash (A)", () => {
 
 describe("readCaptureRecorder (B, C)", () => {
   /** What each of the recorder's three supplementary-invoice reads finds, answered by the query's shape. */
-  let found: { naming: unknown; namingRows?: unknown[]; covering: unknown; own: unknown; kept?: unknown };
+  let found: { bookingRows?: unknown[]; naming: unknown; namingRows?: unknown[]; covering: unknown; own: unknown; kept?: unknown };
   const store = {
     xeroSyncOperation: {
       findFirst: vi.fn(async ({ where }: { where: { queueType?: string; localModel?: string; requestPayload?: { path: string[] } } }) =>
@@ -202,7 +202,7 @@ describe("readCaptureRecorder (B, C)", () => {
           : where.localModel ? found.own : where.requestPayload?.path[0] === "paymentIntentId" ? found.naming : found.covering,
       ),
       findMany: vi.fn(async ({ where }: { where: { requestPayload?: { path: string[] } } }) =>
-        where.requestPayload?.path[0] === "paymentIntentId" ? (found.namingRows ?? (found.naming ? [found.naming] : [])) : [],
+        where.requestPayload?.path[0] === "paymentIntentId" ? (found.namingRows ?? (found.naming ? [found.naming] : [])) : (found.bookingRows ?? []),
       ),
     },
     xeroObjectLink: { findFirst: vi.fn() },
@@ -433,6 +433,66 @@ describe("readCaptureRecorder (B, C)", () => {
         { kind: "PRIMARY_INVOICE", operation: null, link: null },
       ],
       alreadyRecordedCents: 0,
+    });
+  });
+
+  describe("a capture for another change that carried the gap's money (ALP-1328, INV-PAY-191)", () => {
+    const gap = { operation: { id: "op_gap", status: "SUCCEEDED" }, link: { xeroObjectId: "inv_gap", active: true }, anchorIds: ["mod_racing"] };
+    const GAP = { kind: "GAP_INVOICE", operation: gap.operation, link: gap.link };
+    const PRIMARY = { kind: "PRIMARY_INVOICE", operation: null, link: null };
+    const billing = (cents: number, over: Record<string, unknown> = {}, localId = "mod_change") => ({
+      id: `op_${localId}`,
+      status: "SUCCEEDED",
+      responsePayload: null,
+      manuallyResolvedAt: null,
+      localModel: "BookingModification",
+      localId,
+      requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", bookingId: "booking_1", bookingModificationId: localId, priceDiffCents: cents, changeFeeCents: 0, recordPayment: true, ...over },
+    });
+    const captured = (over: Record<string, unknown> = {}) => store.paymentTransaction.findUnique.mockResolvedValue({ ...ROW, amountCents: 8_000, paymentId: "pay_1", carriedAskCents: 5_000, ...over });
+
+    beforeEach(() => {
+      captured();
+      mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: gap.anchorIds, gap });
+    });
+
+    it("MUTATION: offers the gap last, after the primary, for what was carried", async () => {
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", gapBillsChange: false, gapMayTakeCents: 5_000, heldForGap: true, targets: [PRIMARY, GAP] });
+      captured({ carriedAskCents: 0 });
+      await expect(read()).resolves.toMatchObject({ gapMayTakeCents: 0, heldForGap: false, targets: [PRIMARY] });
+    });
+
+    it("MUTATION: offers it nothing on a cancelled booking, or where no raced change anchors one", async () => {
+      captured({ payment: { booking: { status: "CANCELLED" } } });
+      await expect(read()).resolves.toMatchObject({ gapMayTakeCents: 0, targets: [PRIMARY] });
+      captured();
+      mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null });
+      await expect(read()).resolves.toMatchObject({ gapMayTakeCents: 0, heldForGap: false });
+    });
+
+    it.each([
+      ["naming it", () => (found.namingRows = [billing(3_000, { paymentIntentId: "pi_change" })])],
+      ["its change's own", () => (found.own = billing(3_000))],
+      ["both, the same invoice, counted once", () => { found.own = billing(3_000, { paymentIntentId: "pi_change" }); found.namingRows = [found.own]; }],
+    ])("MUTATION: a paying invoice that bills less than the capture (%s) leaves the rest to the receipt, which names it", async (_which, arrange) => {
+      arrange();
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", alreadyRecordedCents: 3_000, payingOperationIds: ["op_mod_change"], targets: [PRIMARY, GAP] });
+    });
+
+    it.each([
+      ["bills all of the capture", () => (found.namingRows = [billing(8_000, { paymentIntentId: "pi_change" })])],
+      ["has no readable figure", () => (found.own = { ...billing(0), requestPayload: { recordPayment: true } })],
+      ["and nothing was carried", () => { captured({ carriedAskCents: 0 }); found.own = billing(3_000); }],
+      ["and no change raced the first invoice", () => { mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null }); found.own = billing(3_000); }],
+    ])("MUTATION: still records it where the paying invoice %s", async (_which, arrange) => {
+      arrange();
+      await expect(read()).resolves.toMatchObject({ kind: "supplementary-invoice", operationId: "op_mod_change" });
+    });
+
+    it("MUTATION: what another change's unlinked invoice bills is not offered, and the receipt says so", async () => {
+      found.own = billing(3_000);
+      found.bookingRows = [found.own, billing(5_000, { recordPayment: false }, "mod_other")];
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", gapMayTakeCents: 0, heldForGap: false, disputed: true, targets: [PRIMARY] });
     });
   });
 
