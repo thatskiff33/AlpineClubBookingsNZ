@@ -162,6 +162,497 @@ as a red flag and check the release notes before deploying.
 
 ## v0.15.0 → v0.16.0
 
+### Upgrade checklist for this release
+
+The order to work in, from `v0.15.0` to this release. Every step points at the
+section that explains it; none of them replaces it. The production runbook
+([`PRODUCTION_UPGRADE_RUNBOOK.md`](PRODUCTION_UPGRADE_RUNBOOK.md)) is the
+procedure these steps fit into.
+
+How to read it:
+
+- A number such as #6112 means the step that ends "From #6112" in
+  [After deploying this release](#after-deploying-this-release). Read that step
+  in full before you act on it. It also says how to check it worked.
+- That list opens by saying its steps are done once the release is deployed.
+  Some of them start earlier. Where this checklist puts one before or during the
+  deploy, follow this checklist.
+- "The old version has fully stopped" means that no web server, worker,
+  scheduler or cron runner from the previous release is running.
+- This release needs a maintenance window (#5744). It is not an ordinary
+  deploy with both versions running side by side.
+
+#### How to run the commands on a Docker-only server
+
+A production server has Docker and nothing else, so `pnpm run ...` typed at its
+prompt fails with `command not found`. Run each report inside the migration
+image instead.
+
+1. Name the image. After the deploy, use the "Migration image" the deploy script
+   printed; before it, the one the running release was deployed with. The deploy
+   script does not leave this set for you, and without it Compose can use an old
+   image or start a build.
+
+   ```bash
+   export MIGRATE_IMAGE=<the migration image>
+   docker pull "$MIGRATE_IMAGE"
+   ```
+
+2. Run the report, and save its output on the server, outside the container:
+
+   ```bash
+   docker compose --profile migrate run --rm --no-deps -T migrate \
+     pnpm run --silent payments:audit-refunded-total > ~/refunded-total.txt
+   ```
+
+3. Where a step says to read a restored backup, give the address with `-e`,
+   before the word `migrate`:
+
+   ```bash
+   docker compose --profile migrate run --rm --no-deps -T \
+     -e DATABASE_URL="$RESTORED_DATABASE_URL" migrate \
+     pnpm run --silent payments:audit-refunded-total > ~/refunded-total.txt
+   ```
+
+   `DATABASE_URL=... docker compose ...` does not work: the setting never reaches
+   the container, and the report reads the live database.
+
+The `migrate` service is given the database address and the time zone, and none of
+the club's keys or mail settings. The reports in this checklist need no more than
+that. Do not use this form for a command that calls Stripe or Xero, or sends email.
+
+#### Before the deploy
+
+**Operator: plan the window**
+
+1. Confirm the release you run is `v0.15.0`. A club on an older release does each
+   release's steps in order, one release at a time ([Principles](#principles)).
+   The v0.14.0
+   [saved-card boundary](#saved-card-upgrade-and-rollback-boundary-5270) still
+   sets the rollback floor.
+2. Read #5744 and the runbook's
+   [windowed migration deploy sequence](PRODUCTION_UPGRADE_RUNBOOK.md#24-windowed-migration-deploy-sequence),
+   then choose the maintenance window and tell members and officers when it is.
+3. Work through the runbook's
+   [§1 pre-flight](PRODUCTION_UPGRADE_RUNBOOK.md#1-pre-flight), including the
+   [restore-tested backup](PRODUCTION_UPGRADE_RUNBOOK.md#11-verified-restore-tested-database-backup-with-s3-durability-confirmed),
+   and cross-check the pending migrations against the safety ledger
+   ([how to read it](#how-to-read-docsblue_green_migration_safetytsv)).
+4. Only if the club has a large email log: read the ledger row for
+   `20270108080100_add_email_log_message_id_index`. Its index build makes every
+   write to the email log wait, so sends wait too. The row says to measure the
+   table first, and gives the command that builds the index beforehand and the
+   check that a pre-built index is valid.
+
+**Operator: check the club's connections**
+
+5. Only if the club's Stripe secret key is a restricted key (`rk_…`): confirm in
+   the Stripe dashboard that it can create refunds (#6074) and has read access to
+   charges (#6064), and grant what is missing. Without this a group's card payment
+   can be taken while the group stays unpaid.
+6. In the Xero developer portal, add `accounting.banktransactions` to the allowed
+   scopes of the club's Xero app (#5798, the first of its two steps). Do not
+   reconnect Xero yet: a reconnect before the deploy grants nothing new.
+7. Only if the club's bounces are read from a mailbox: check that the live site is
+   declared as live (#6113). From this release only a declared live site reads the
+   mailbox.
+8. Only if you added database logins of your own that create temporary tables: list
+   them in `AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES` in `.env`, as
+   [AI Diagnostics' read-only database role is set up by every deploy](#ai-diagnostics-read-only-database-role-is-set-up-by-every-deploy)
+   says.
+
+**Operator: look at the club's records before they change**
+
+9. Run the read-only count of open edit reviews against the live database (#5571)
+   and write the number down. If it is not zero, the clean-up is the first job
+   after the deploy.
+10. Optional: save a copy of the Xero hut-fee item codes the upgrade deletes
+    (#5705). They are not kept anywhere, so the copy has to be taken before the
+    migration runs.
+
+**Officer: Google Analytics**
+
+11. Only if the club has Google Analytics switched on: switch off "Page changes
+    based on browser history events" in Google Analytics (#5608).
+
+**Operator: tell people**
+
+12. Tell every Full Admin, and every officer whose role can edit Finance or
+    Support & System, that they must set up an authenticator app or a passkey, and
+    that they have a grace period (#5770). Make sure whoever runs the server knows
+    the command for a club whose only Full Admin loses theirs. See
+    [Officers must hold an authenticator app or a passkey (#4620)](#officers-must-hold-an-authenticator-app-or-a-passkey-4620).
+13. Give every finance officer, and anyone who can change the subscription rules,
+    the list headed "Leave alone until the old version has fully stopped", below.
+    Do this before the window starts.
+
+14. Treasurer: settle what was already dealt with by hand, or the new version can
+    bill or record it a second time (#6153). Under **Admin → Finance → Xero Sync →
+    Operations**, with Status set to FAILED:
+    - for each `PRIMARY_INVOICE_UNDERBILLED` task already billed by hand, or that
+      you are going to bill by hand, or where nothing is due: press **Resolve (fixed
+      in Xero)** now, and raise an invoice only after that;
+    - for each payment marked `ADDITIONAL_CAPTURE_RECEIPT_REFUSED` that you have
+      already recorded in Xero, in whole or in part: press **Resolve (fixed in
+      Xero)** now, then record only the rest by hand.
+
+    Leave the other tasks open: the new version sends those invoices itself. The
+    filters to use, and each case, are in #6153's step.
+
+#### During the deploy
+
+**Operator: the window**
+
+1. Follow #5744 in its own order: take a fresh backup and verify that it restores;
+   remove public traffic; stop the old web colour and every old worker, scheduler
+   and cron runner, and prevent them restarting; confirm no old database session
+   remains; take a second backup, which is the one a rollback restores; set the
+   three settings; run the deploy; keep everything old stopped
+   until the new version is ready; then restore traffic. One migration,
+   `20270110010000_member_money_lines_differ`, is the reason. All the others
+   added since `v0.15.0` are marked compatible with the old release.
+2. Disconnect every other database client too, such as a reporting tool. The
+   deploy refuses to migrate while any app container runs or any other client is
+   connected to the app's database
+   ([runbook §2.4](PRODUCTION_UPGRADE_RUNBOOK.md#24-windowed-migration-deploy-sequence)).
+3. Leave Stripe fee and payout postings off (#5777).
+
+**Everyone: leave alone until the old version has fully stopped**
+
+4. Finance officers, in **Money to settle** on the admin payments page:
+   - do not mark a cancelled booking's hand-back task as paid back (#6079);
+   - leave late bank transfer refunds alone: do not mark one paid, give it as
+     account credit, close it or put it back (#6112);
+   - on a bank or cash refund, do not use "The member declined it, so the club
+     keeps it" ("The member declined it" on an approved appeal's refund) or
+     "Raised in error" (#5738).
+5. Finance officers, for the extra invoice a booking change can have:
+   - leave every failed one under **Admin → Finance → Xero Sync → Operations**
+     alone: do not press Retry, Mark non-replayable or Resolve (fixed in Xero),
+     and raise none by hand (#6138);
+   - do not start billing a shortfall by hand, unless its task was resolved before
+     the deploy (#6153);
+   - do not settle a booking-change review as money owed (#6138). #6149 says why
+     this matters where an extra invoice for that change was already marked
+     non-replayable or resolved.
+6. Finance officers, on **Admin → Finance → Xero Unallocated Payments**:
+   - do not deduct, convert, or ask for or approve a mark (#6116);
+   - do not ask for or approve a **Deduct the duplicate** request (#6136).
+7. Finance officers: do not request any credit of a member's own money (#5722).
+   This hold lasts until the old version's Xero outbox workers have stopped too.
+8. Finance officers: do not use **Undo match** on
+   **Admin → Help & system → Stuck States** (#6049), and do not use
+   **Record the Stripe refund** there (#6152).
+9. Anyone who can change the subscription rules: leave **Their age today**
+   unselected and do not import that choice (#5190). This hold lasts until the
+   old version's billing workers have stopped too.
+
+#### After the deploy
+
+**First**
+
+1. Operator: do the check in #5744, and confirm that only the new version is
+   serving requests and running background jobs. Tell the officers in steps 4 to
+   9 above that they can start again only once this is confirmed.
+2. Operator, only if the count of open edit reviews before the deploy was not
+   zero: settle them with the clean-up (#5571). Do this as the first thing, before
+   anyone edits those bookings.
+3. Operator: work through the runbook's
+   [§3 post-upgrade checklist](PRODUCTION_UPGRADE_RUNBOOK.md#3-post-upgrade-checklist),
+   including the
+   [§3.4 money and integrations spot-check](PRODUCTION_UPGRADE_RUNBOOK.md#34-spot-check-money-and-integrations).
+
+**Operator: connections and settings**
+
+4. Reconnect Xero from **Admin → Finance → Xero Setup** (#5798, the second of its
+   two steps). Until then Xero is expected to refuse the receipt for a member's own
+   money, so do this before step 19.
+5. Only if the club's Stripe secret key is a restricted key: grant the read access
+   #5069 lists, then check Background Jobs. #5069 also says how the owner can
+   store Stripe history from before the last 7 days. See
+   [Stripe balance evidence is swept every 15 minutes (#5069)](#stripe-balance-evidence-is-swept-every-15-minutes-5069).
+6. Only if the club names a bounce mailbox: do the two checks in #6113, at least 35
+   minutes after the deploy has finished. Then check that the mailbox's user may
+   mark messages as read (#5606).
+7. Run the Group Trip cover re-check, first without and then with `--apply`
+   (#5572). Do it even though the old version was stopped for the deploy: it also
+   covers what the old version left before that.
+8. Only if this installation has `CADDY_LEGACY_ROUTES=on`: check the legacy
+   dashboard (#5623). See
+   [The legacy dashboard route no longer forwards the app's cookies (#5611)](#the-legacy-dashboard-route-no-longer-forwards-the-apps-cookies-5611).
+9. Only if you run the app without Docker Compose: set `ADMIN_ALERT_SPOOL_DIR`
+   (#5573).
+10. On staging: run the Stripe smoke check in test mode, and leave the webhook
+    endpoint's own API version setting alone (#5605). If staging cannot fetch its
+    Postgres image, see #5895. If you open the staging app from another computer by
+    the machine's network address, see #5659.
+11. Tell officers that the admin area now opens on the hub menu, that nothing needs
+    updating, and that a Stuck States page opened before the deploy must be
+    refreshed (#5800, #6049).
+12. A Full Admin opens the **Officer two-factor** card under **Admin → Club
+    settings → Login & Security** and checks who has not set up an app or a passkey
+    yet (#5770).
+
+**Operator: reports for the treasurer and the owner**
+
+Keep every list below off the public repository and its issues.
+
+13. Take a new backup now that the old version has fully stopped, restore it, and
+    run these against the restored copy, not the live database:
+    - the settled-cash report, once. #6079 and #6065 each read a different part of
+      the same report;
+    - the refunded-total report (#6053).
+14. Run these against the live database:
+    - `pnpm run member-money:refund-reservations --reconcile` (#5535). The same
+      command with `--dry-run` comes next (#5653). Its `--repair-refund-families`
+      form is run only if you agree to close the rows it lists;
+    - `pnpm run booking-ledger:census`, once. #5738 and #5653 both read it;
+    - the read-only query for refund tasks that add up to more than the payment
+      still holds (#5829);
+    - the shared credit note report (#5647);
+    - `pnpm run xero:booking-repair --dry-run`, once. #5781 and #5760 each read
+      different findings from it. It can be very long, so save it to a file;
+    - the guest stay-range report (#5833).
+15. Only if the club has run `pnpm run booking-ledger:back-post` before this
+    release: run it again without `--apply` and read the report (#5820). It can take
+    several minutes. It ends with exit code 2 when some bookings could not be posted:
+    that is a result to read, not a crash.
+
+**Treasurer and finance officers: settings**
+
+16. Only if the club is GST-registered, or has a registration scheduled, and
+    goodwill posts to an expense account: map **Sales tax on expenses** (#5932).
+    Until then goodwill credit notes wait and are not sent.
+17. Look over the hut-fee item codes for any the club meant to remove (#5731).
+18. Reject any "Member's own money" request still waiting from before the deploy,
+    and ask again choosing where the money arrived (#5722).
+19. Before anyone requests own-money credit received at the bank, set **Member Money
+    Received at Bank** under the Xero account mappings (#5722). Then do the check in
+    #5722.
+
+**Treasurer and finance officers: refunds and bank transfers**
+
+Work in this order. Have the lists from steps 13 and 14 beside you.
+
+20. Read the refunded-total list first (#6053). It names bookings that must not be
+    refunded more, and says what to check in Xero before refunding more on a
+    cancelled bank-transfer booking.
+21. Settle every booking the #5829 query listed: decide which refund task stands and
+    dismiss the other.
+22. Late bank transfer refunds (#6112). Do its checks for any that was closed, put
+    back, paid or given as credit while both versions were running. Then look for any
+    closed as **Raised in error** before this update because the money never came.
+    Closed tasks are listed for only 30 days.
+23. Cancelled bookings where a second bank transfer was not handed back (#6079).
+24. Organisations' bank transfers reported as account credit that was never given
+    (#6065).
+25. Open refund tasks on card bookings Stripe has no record of (#5650). Close each
+    before its booking takes another card payment.
+26. Only if one of the two answers in step 4 was used on a bank or cash refund
+    during the upgrade: do the audit log check and correct the records (#5738).
+27. Read through **Refunds matched automatically** on Stuck States, and tell a
+    finance officer about any match made during the switch (#6049). On the same page,
+    check that **Record the Stripe refund** opens the window #6152 describes, then
+    close it with **Cancel**.
+
+**Treasurer and finance officers: Xero**
+
+28. Answer each job marked **Needs an answer** under **Admin → Finance → Xero Sync →
+    Operations**, then the card refunds on Stuck States that have come back for a
+    larger amount (#6072).
+29. Only if someone has voided a failed card refund's reversal invoice in Xero: record
+    its replacement, or follow the other cases in #6101.
+30. Only if anyone pressed one of the buttons in step 5, raised an extra invoice by
+    hand, or settled a booking-change review during the deploy: compare the invoices
+    in Xero with what the change should bill (#6138, #6149).
+    Treasurer, about an hour after the deploy and in the order of #6153's step:
+    follow each `PRIMARY_INVOICE_UNDERBILLED` task still open; look again for refused
+    card payments; look for payments the old version recorded only in part; and look
+    for extra invoices marked before the upgrade whose difference was never billed.
+    Always resolve first, then bill by hand.
+31. Look at each entry on **Xero Unallocated Payments** that asks for a deduction.
+    Check the member's credit history before you deduct anything (#6116, #6136).
+32. Go through the two sets of card refunds with no credit note in Xero: #5781, then
+    #5760. Check each invoice in Xero before raising a note.
+33. Review the shared credit note list with the treasurer, checking each payment in
+    Xero (#5647). Correct nothing automatically. From then on, before cancelling a
+    booking whose invoice was partly paid by another booking's credit note, go
+    through the questions about that other booking in #5647's step, and ask the
+    owner if the answer to any is yes.
+34. Only if a group organiser's whole-group card refund was closed on Stuck States as
+    "Paid another way" since `v0.14.0` (17 Nov 2026): check each joiner's invoice in
+    Xero for a second credit note (#5538).
+
+**Booking officer**
+
+35. On **Booking requests**, choose **Converted** and open each stay still to come
+    (#6159). Some hold no beds, or have no payment deadline, until an officer acts.
+    Then choose **Approvals** and the **Rejected** filter, and look for an
+    organisation's booking that still reads PAID or COMPLETED (#6198): cancel the
+    PAID ones, and take the COMPLETED ones to the treasurer.
+    Then, on **Approvals** with **Pending**, decide each booking still waiting for a
+    review, nearest check-in first, and look in **Bookings** for the older ones
+    that tab does not show (#6202). Their members cannot pay until you decide.
+    Last, where automatic bed allocation is on, look over the bed board for the
+    warning about a child in a room with an adult from a different booking (#6211).
+    The upgrade does not change rooms already shared.
+
+**Owner: decisions that come out of the reports**
+
+36. Decide what to do about: money given twice (#6053); refunds or recoveries on
+    bookings already cancelled (#5647); refund debts to close on the surviving member
+    (#5653); guest stay ranges that disagree (#5833); and whether to run the ledger
+    back-post with `--apply` (#5820).
+
+**Time limits**
+
+37. Keep these in view:
+    - 14 days, unless the club changed it: the grace period for officers to set up an
+      app or a passkey (#5770);
+    - 30 days from the day it was closed: how long a closed refund task stays listed
+      and can be put back (#6112);
+    - 15 days after the event: how long Stripe's dashboard offers **Resend** (#6074,
+      #6049).
+
+**Later, and only if you use it**
+
+38. **Their age today**: first ask Membership to fill in **Joined Date** for members
+    who joined during the current season before this release, where it is empty
+    (#5190).
+39. Stripe fee and payout postings in the journal: read
+    [Report the Stripe clearing account](MAINTENANCE.md#report-the-stripe-clearing-account-m8-5069)
+    before turning them on, and #5777 for what an older version then shows.
+
+40. Officer: only if your club saved its own wording for the **Booking Review
+    Approved** email, replace its sentence about completing payment with
+    `{{approvalNote}}`, or press **Restore Default** (#6188).
+
+**Nothing to do, but worth reading**
+
+41. [An authenticator code is accepted once (#5610)](#an-authenticator-code-is-accepted-once-5610),
+    [A voided card refund credit note waits for an officer (#6010)](#a-voided-card-refund-credit-note-waits-for-an-officer-6010),
+    [The Stripe fee and payout poster's tables, switched off (#4997)](#the-stripe-fee-and-payout-posters-tables-switched-off-4997)
+    and
+    [The Stripe fees and payouts card, with posting still locked (#4997)](#the-stripe-fees-and-payouts-card-with-posting-still-locked-4997).
+
+**Known fault in this release**
+
+- Treasurer: a cancelled booking can receive more than one late bank transfer. If an
+  earlier refund on it shows only as a Xero credit note, and the first late transfer
+  had no amount the app could read, the refund task for the next transfer can be too
+  large. Example: a member paid $200, had $120 back, then paid another $50. The
+  tasks should bring the total given back to $250, but could bring it to $370. Before
+  you pay back a second late transfer, add up everything received and everything
+  already given back, and never give back more than was received.
+
+#### If you roll back
+
+**First: find out whether you can**
+
+1. Operator: from the first ledger row that holds `LINES_DIFFER`, the previous
+   release must not be started. Stay on the new release and fix forward, or restore
+   the backup taken for the window (#5744). The migration's `rollback.sql` tells you:
+   it stops with an error if there is such a row. Run it again with everything
+   stopped before you start the old version.
+   The same holds once a Stripe fee posting has used the `INPUT_GST` account: the
+   previous release cannot read it (the safety ledger row for
+   `20270113010000_stripe_fee_tax_treatment`). This can only have happened if a Full
+   Admin chose to post input GST and the postings were turned on.
+2. Never go below `v0.14.0`
+   ([saved-card boundary](#saved-card-upgrade-and-rollback-boundary-5270)). See also
+   [Rollback](../DEPLOYMENT.md#rollback) in `DEPLOYMENT.md`.
+
+**Before you go back, while the new version is still running**
+
+3. Finance officers and the treasurer:
+   - stop new own-money receipt requests, and approve or reject all that are waiting
+     (#5722);
+   - approve or reject every mark still waiting on Unallocated Payments (#6116);
+   - reject every **Deduct the duplicate** request still waiting (#6136);
+   - settle every failed or part-finished Xero operation that says Xero did not answer
+     in time, and check that no group's combined invoice is still waiting for an
+     earlier one (#6155);
+   - answer everything under the voided or retired card refund notes on Stuck States,
+     record every hand-made note with **I've already made one**, and write down what
+     [A voided card refund credit note waits for an officer (#6010)](#a-voided-card-refund-credit-note-waits-for-an-officer-6010)
+     says to write down;
+   - read through **Refunds matched automatically** and tell a finance officer about
+     the matches made around that time (#6049);
+   - answer no more **Record the Stripe refund** questions. Let the app try the refunds
+     under **Waiting to be sent after an answer** on Stuck States, or undo the answers
+     there (#6152).
+4. Operator:
+   - drain the receipt workers, then run the query in #5722. Do not roll back unless
+     it returns zero;
+   - read the whole of "If you go back to the old version" in #6049, and run the query
+     there that lists the card refund rows an **Undo match** made. Where the app made a
+     refund it has not recorded, get it recorded while the new version is still
+     running;
+   - run the read-only query in #6152, and do not go back until it returns no rows.
+     Where a refund has stopped retrying, Finance checks it in Stripe and settles it
+     on the new version first. Run the query again after any part payment. An empty
+     list on Stuck States is not enough: it covers only the first try.
+
+**While you go back**
+
+5. Until the new version has fully stopped, keep to step 5 of "During the deploy"
+   again: leave failed extra invoices alone and settle no booking-change review as
+   money owed (#6138, #6149).
+
+**For as long as the old version runs**
+
+6. Finance officers:
+   - do not mark a cancelled booking's hand-back task as paid back (#6079);
+   - do not use **The member declined it** or **Raised in error** on a bank or cash
+     refund (#5738);
+   - if the club chose **Their age today**, hold subscription billing: the old version
+     treats that choice as not made and bills by the earlier rules (#5190);
+   - leave late bank transfer refunds alone (#6112);
+   - do not settle a booking-change review as money owed where the change has a failed
+     extra invoice, or one that was marked non-replayable or resolved (#6138, #6149).
+     #6138 keeps the rule about settling for as long as `v0.15.0` runs;
+   - do not close a card refund that **Undo match** raised again, and do not pay one
+     without checking Stripe first (#6049);
+   - do not use **Nothing left owed** on a card refund of the same amount as a Stripe
+     refund whose match was undone, or that was recorded as paying none of the debts,
+     on that payment (#6049);
+   - do not answer or undo **Record the Stripe refund** on a card refund that was
+     answered on the new version. If a refund that covered several debts fails later,
+     do not use **Paid another way** on it or on a balance carried forward from it
+     (#6152);
+   - if you went back with an answered refund still waiting, check what the member has
+     had in Stripe before you pay anything more on that booking, and read the end of
+     #6152's step;
+   - do not add an amount already taken off with **Deduct the duplicate** as credit
+     again, and do not deduct it again (#6136);
+   - do not act on the list on Unallocated Payments (the safety ledger row for
+     `20270115060000_credit_overlap_marks`);
+   - follow the rest of "Rolling back" in
+     [Voided card refund notes](xero/ARCHITECTURE.md#voided-card-refund-notes-6010).
+7. Operator: if Stripe fee and payout postings were ever turned on, expect the old
+   version's Stripe clearing report to read them as incomplete (#5777).
+
+**When the new version runs again**
+
+8. If **Refunds matched automatically** was not read before going back, read it now
+   (#6049). Finish the last step of "Rolling back" for voided card refund notes, linked
+   in step 6.
+   Then do again every after-deploy step that looks for something the old version
+   did while it ran: #5535, #5653, #5738, #5829, #6053, #6065, #6079 and #6112.
+   The reports only read, and a repair already made posts nothing a second time.
+   Where Stripe refused the rest of an answered card refund while the old version ran,
+   do not undo that answer: settle it with **Paid another way** or **Try the card
+   again** (#6152).
+
+**If only one change has to come off**
+
+9. These two are switches in the code, not rollbacks. Each needs a new build and a
+   deploy:
+   - officer sign-in: set `OFFICER_SIGN_IN_ENFORCED` to `false` (#5770). A Full
+     Admin can also turn the rule off for the club on the **Officer two-factor**
+     card, with no deploy;
+   - the hub menu: set `ADMIN_HUBS_LIVE` to `false` (#5800).
+
 ### Officers must hold an authenticator app or a passkey (#4620)
 
 **Before the deploy: tell your officers.** This release switches officer
@@ -1308,7 +1799,7 @@ procedure these steps fit into.
    upgrading (#4982): the upgrade action under
    [Sentry](../CONFIGURATION.md#sentry) in `CONFIGURATION.md`.
 5. Do the two steps marked "Before or during the deploy" in
-   [After deploying this release](#after-deploying-this-release).
+   [After deploying this release](#after-deploying-this-release-1).
 6. Read, so that a later upgrade is not blocked:
    [Four unused columns leave the app's queries (#5396, #5407)](#four-unused-columns-leave-the-apps-queries-5396-5407).
 
@@ -1324,7 +1815,7 @@ procedure these steps fit into.
      [Starter privacy policy lists its recipients and names your host (#5007)](#starter-privacy-policy-lists-its-recipients-and-names-your-host-5007)
      and
      [Starter privacy policy names the AI apps members connect (#5305)](#starter-privacy-policy-names-the-ai-apps-members-connect-5305);
-   - the step in [After deploying this release](#after-deploying-this-release)
+   - the step in [After deploying this release](#after-deploying-this-release-1)
      that says when a subscription liability rule may be chosen;
    - the safety ledger row for `20270107030000_member_lifecycle_unarchive`
      (#5540), whose operator note is to build subject access reports after
@@ -1352,7 +1843,7 @@ procedure these steps fit into.
    [Give older activity records a seven-year expiry (#5265)](#give-older-activity-records-a-seven-year-expiry-5265).
    Read its counts before applying.
 6. Work through the rest of
-   [After deploying this release](#after-deploying-this-release).
+   [After deploying this release](#after-deploying-this-release-1).
 
 ### Find refund notes Xero voided that the app still counts (#4336)
 
