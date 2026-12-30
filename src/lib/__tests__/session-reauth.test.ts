@@ -160,11 +160,12 @@ describe("session reauthentication (#4616)", () => {
   });
 
   it("counts a wrong authenticator code toward the two-factor lockout", async () => {
-    mockPrisma.member.findUnique.mockResolvedValueOnce({ totpSecret: null });
-    // The database-side increment returns the count this failure reached (#5610).
-    mockPrisma.member.updateManyAndReturn.mockResolvedValueOnce([
-      { twoFactorFailedAttempts: TWO_FACTOR_MAX_FAILED_ATTEMPTS },
-    ]);
+    // The fifth try: fewer than four counted does not match, exactly four does,
+    // and that write stores the lock before the code is read (INV-AUTH-018).
+    mockPrisma.member.updateMany.mockResolvedValueOnce({ count: 0 });
+    mockPrisma.member.findUnique
+      .mockResolvedValueOnce({ totpSecret: null })
+      .mockResolvedValueOnce({ twoFactorLockedUntil: new Date(Date.now() + 15 * 60 * 1000) });
 
     const result = await proveSessionReauth({
       member: appMember(),
@@ -175,7 +176,10 @@ describe("session reauthentication (#4616)", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.status).toBe(429);
     expect(mockPrisma.member.updateMany).toHaveBeenCalledWith({
-      where: expect.objectContaining({ id: "member-1" }),
+      where: expect.objectContaining({
+        id: "member-1",
+        twoFactorFailedAttempts: TWO_FACTOR_MAX_FAILED_ATTEMPTS - 1,
+      }),
       data: {
         twoFactorFailedAttempts: 0,
         twoFactorLockedUntil: expect.any(Date),
@@ -193,7 +197,8 @@ describe("session reauthentication (#4616)", () => {
     expect(mockClaim).toHaveBeenCalledWith("member@example.com");
     expect(mockClear).not.toHaveBeenCalled();
     expect(mockPrisma.member.update).not.toHaveBeenCalled();
-    // Not counted toward the two-factor lockout either (#5610: an increment).
+    // Not counted toward the two-factor lockout either.
+    expect(mockPrisma.member.updateMany).not.toHaveBeenCalled();
     expect(mockPrisma.member.updateManyAndReturn).not.toHaveBeenCalled();
     expect(mockUpgrade).not.toHaveBeenCalled();
 

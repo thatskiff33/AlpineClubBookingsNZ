@@ -4,8 +4,8 @@ import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { getAuditRequestContext } from "@/lib/audit";
 import { requireEnrolmentProof } from "@/lib/require-recent-auth";
 import {
+  checkCodeAsCountedTry,
   enrollTwoFactor,
-  recordTwoFactorFailure,
   verifyTwoFactorEmailCode,
 } from "@/lib/two-factor";
 import {
@@ -13,6 +13,7 @@ import {
   factorResetEnrolmentResponse,
   markTwoFactorSessionVerified,
   passwordChangeRequiredResponse,
+  refusedTwoFactorCodeResponse,
   requireTwoFactorApiSession,
   twoFactorLockoutResponse,
 } from "@/lib/two-factor-api";
@@ -77,14 +78,10 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const valid = await verifyTwoFactorEmailCode(
-    guard.member.id,
-    parsed.data.code,
+  const tried = await checkCodeAsCountedTry(guard.member.id, (counted) =>
+    verifyTwoFactorEmailCode(counted, parsed.data.code),
   );
-  if (!valid) {
-    await recordTwoFactorFailure(guard.member.id);
-    return NextResponse.json({ error: "Invalid code" }, { status: 400 });
-  }
+  if (!tried.ok) return refusedTwoFactorCodeResponse(tried.lockedUntil);
 
   let recoveryCodes: string[];
   try {
