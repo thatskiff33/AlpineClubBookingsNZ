@@ -199,6 +199,25 @@ function bankTransactionApi(fake: XeroFake, { call, key, one, takeRecalculate }:
   } satisfies Partial<Record<keyof Api, unknown>>;
 }
 
+/** An invoice on the wire, in the fields a list may filter by; `Date` is one the caller sent. */
+type WireInvoice = { InvoiceID: string; InvoiceNumber: string; Contact: { ContactID: string }; Reference?: string; Date?: unknown };
+
+// One reference or number, or (ALP-1343) the membership sync's: a contact, where it names one, and a range of issue days.
+function invoicesWhere(where?: string): (invoice: WireInvoice) => boolean {
+  if (where === undefined) return () => true;
+  const [, field, value] = /^(Reference|InvoiceNumber)=="([^"\\]*)"$/.exec(where) ?? [];
+  if (field !== undefined) return (i) => (field === "Reference" ? i.Reference : i.InvoiceNumber) === value;
+  const membership = /^(?:Contact\.ContactID=guid\("([^"\\]+)"\) AND )?Date >= DateTime\((\d+),(\d+),1\) AND Date < DateTime\((\d+),(\d+),1\) AND Type=="ACCREC"$/.exec(where);
+  if (!membership) throw new Error(`The Xero test transport does not model the where clause ${where}`);
+  const [, contactID, fromYear, fromMonth, toYear, toMonth] = membership;
+  const firstOf = (year?: string, month?: string) => `${year}-${month?.padStart(2, "0")}-01`;
+  return (i) => {
+    const issued = i.Date;
+    if (typeof issued !== "string") throw new Error(`Invoice ${i.InvoiceID} has no issue day, so a range of days cannot be matched`);
+    return (contactID === undefined || i.Contact.ContactID === contactID) && issued >= firstOf(fromYear, fromMonth) && issued < firstOf(toYear, toMonth);
+  };
+}
+
 /** `numberCreditNotes` numbers every note as Xero does, for a suite whose officer reads the number there and types it (ALP-1198). */
 export function xeroTransport(fake: XeroFake, { numberCreditNotes = false } = {}) {
   let sequence = 0;
@@ -290,7 +309,6 @@ export function xeroTransport(fake: XeroFake, { numberCreditNotes = false } = {}
       };
     });
   };
-  type WireInvoice = ReturnType<typeof invoices>[number];
   const notes = () => {
     const state = fake.snapshot();
     return state.creditNotes.map(n => ({
@@ -340,22 +358,6 @@ export function xeroTransport(fake: XeroFake, { numberCreditNotes = false } = {}
     const address = email?.[1];
     if (address === undefined) throw new Error(`The Xero test transport does not model the where clause ${where}`);
     return (c: Record<string, unknown>) => String(c.EmailAddress ?? "").toLowerCase() === address.toLowerCase();
-  };
-
-  // One reference or number, or (ALP-1343) the membership sync's: a contact, where it names one, and a range of issue days.
-  const invoicesWhere = (where?: string) => {
-    if (where === undefined) return () => true;
-    const [, field, value] = /^(Reference|InvoiceNumber)=="([^"\\]*)"$/.exec(where) ?? [];
-    if (field !== undefined) return (i: WireInvoice) => (field === "Reference" ? i.Reference : i.InvoiceNumber) === value;
-    const membership = /^(?:Contact\.ContactID=guid\("([^"\\]+)"\) AND )?Date >= DateTime\((\d+),(\d+),1\) AND Date < DateTime\((\d+),(\d+),1\) AND Type=="ACCREC"$/.exec(where);
-    if (!membership) throw new Error(`The Xero test transport does not model the where clause ${where}`);
-    const [, contactID, fromYear, fromMonth, toYear, toMonth] = membership;
-    const firstOf = (year?: string, month?: string) => `${year}-${month?.padStart(2, "0")}-01`;
-    return (i: WireInvoice) => {
-      const issued = (i as { Date?: unknown }).Date;
-      if (typeof issued !== "string") throw new Error(`Invoice ${i.InvoiceID} has no issue day, so a range of days cannot be matched`);
-      return (contactID === undefined || i.Contact.ContactID === contactID) && issued >= firstOf(fromYear, fromMonth) && issued < firstOf(toYear, toMonth);
-    };
   };
 
   // Xero's paging: without `page` every match, with it one slice of `pageSize` (default 100).
@@ -494,10 +496,12 @@ export function xeroTransport(fake: XeroFake, { numberCreditNotes = false } = {}
     failAfterApply(operation: "createInvoices" | "createCreditNotes" | "createCreditNoteAllocation" | "updateCreditNote" | "createBankTransactions" | "createBankTransfer" | "createContactGroupContacts", failure: XeroHttpFailure | XeroTransportFailure) { afterApplyFailures.set(operation, failure); },
     /** The next call of this operation runs, then its reply waits until the returned function is called: a request still in flight while another runs. `reached` resolves once a call is waiting. */
     holdReplyAfterApply(operation: "createInvoices" | "createCreditNotes" | "getInvoices"): (() => void) & { reached: Promise<void> } {
-      const release = Promise.withResolvers<void>();
-      const reached = Promise.withResolvers<void>();
-      heldReplies.set(operation, { until: release.promise, reached: reached.resolve });
-      return Object.assign(() => release.resolve(), { reached: reached.promise });
+      let release = () => {};
+      let markReached = () => {};
+      const until = new Promise<void>((resolve) => { release = resolve; });
+      const reached = new Promise<void>((resolve) => { markReached = resolve; });
+      heldReplies.set(operation, { until, reached: markReached });
+      return Object.assign(release, { reached });
     },
     /** Make the next invoice, credit note or Spend/Receive Money create, or invoice update, work every line's tax out itself, ignoring any sent (#5208, #5473). */
     recalculateTaxNext() { recalculateTax = true; },

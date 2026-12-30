@@ -147,6 +147,7 @@ File: [`invariants/money.md`](invariants/money.md). Prefix `INV-MONEY`.
 | `INV-MONEY-055` | A credit restore is a new lot linked to its applications |
 | `INV-MONEY-056` | Stripe fees and payouts post once, by balance transaction id |
 | `INV-MONEY-057` | Organiser cash is one receipt, never another payment by each child |
+| `INV-MONEY-058` | Two live invoices on one season stay known; an officer is told |
 
 ## Booking Dates And Capacity
 

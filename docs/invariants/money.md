@@ -1419,3 +1419,31 @@ decision, 18 Dec 2026, #4518). Rows withheld for good fall under the second.
 
 Pins: `booking-ledger-group-settlement.realdb.test.ts`, `organiser-extra-doors.realdb.test.ts`,
 `member-money-group-receipts.test.ts`.
+
+## INV-MONEY-058
+
+A season row (`MemberSubscription`) names one Xero invoice. Where a charge's own
+invoice takes over a row already on a different live one, that other invoice is
+never lost silently: in the transaction that moves the row, or meets a paid row
+the worker leaves alone, it is kept as an active `XeroObjectLink` on the row,
+role `OTHER_SUBSCRIPTION_INVOICE`, and an officer is told by one Xero Operations
+review task (`SECOND_LIVE_SUBSCRIPTION_INVOICE`). The row still moves to the
+charge's invoice, which a cancellation credits.
+
+Both writers that move a row onto a charge's invoice do this through
+`subscription-other-live-invoice.ts`: the invoice worker, and a membership check
+that follows the charge. The same invoice, no other invoice, or one Xero reads
+as voided or deleted records nothing. An invoice Xero cannot be asked about
+counts as live, and never stops the member's own being saved.
+
+The new invoice is emailed straight away, as any is (owner decision,
+31 Dec 2026, ALP-1343). One task exists for each row and pair of invoices, ever:
+a resolved one is not raised again.
+
+The family hold (`INV-MONEY-011`, `INV-MONEY-051`) judges each other invoice as
+it judges one on the row. So a club with a `PER_MEMBER` fee at the member's
+season-start tier is told, and its family is not held. The link goes inactive
+once Xero shows that invoice voided or deleted.
+
+Pins: `subscription-second-live-invoice.realdb.test.ts`,
+`subscription-other-live-invoice.test.ts`.

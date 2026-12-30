@@ -1388,10 +1388,7 @@ export async function refreshAllMembershipStatuses(
   const year =
     seasonYear ?? clubSeasonYear(await readClubTimeZoneOutsideRequest(), undefined, yearEndMonth);
   const syncStartedAt = new Date();
-  const cursor = await getXeroSyncCursor(
-    MEMBERSHIP_SYNC_CURSOR_RESOURCE,
-    getMembershipSyncCursorScope(year)
-  );
+  const cursor = await getXeroSyncCursor(MEMBERSHIP_SYNC_CURSOR_RESOURCE, getMembershipSyncCursorScope(year));
   const cursorMetadata = getXeroSyncCursorMetadata(cursor?.metadata);
   const ifModifiedSince = cursor?.cursorDateTime
     ? new Date(cursor.cursorDateTime.getTime() - MEMBERSHIP_CURSOR_OVERLAP_MS)

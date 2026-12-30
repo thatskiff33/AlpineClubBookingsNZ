@@ -5,6 +5,7 @@ import type {
   Prisma,
   PrismaClient,
   Role,
+  SubscriptionStatus,
 } from "@prisma/client";
 
 import { chargeFamilyAxisKey } from "@/lib/membership-charge-axis";
@@ -149,6 +150,8 @@ type FamilyHoldVerdict =
       holds: true;
       /** The live invoice that holds the family; where a family charge's claim does, the one on the member's row. */
       invoice: LiveInvoice | null;
+      /** The season row's status, or null where another invoice holds the family: it is not that one's (ALP-1343). */
+      rowStatus: SubscriptionStatus | null;
       /** #2161 FINDING 1: held by the fail-closed unresolvable-basis path, so the officer can see WHY. */
       basisUnresolvable: boolean;
     }
@@ -260,7 +263,7 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
         && claim.charge.familyGroupId === row.familyGroupId
         && !ownChargeIds.includes(claim.chargeId),
     );
-    if (coverageSuppresses) return { holds: true, basisUnresolvable: false, invoice: row.liveInvoices[0] ?? null };
+    if (coverageSuppresses) return { holds: true, basisUnresolvable: false, invoice: row.liveInvoices[0] ?? null, rowStatus: sub?.status ?? null };
     let passed: FamilyHoldVerdict = { holds: false, differenceInvoiceFor: null, invoice: null };
     for (const invoice of row.liveInvoices) {
       const verdict = await judgeInvoice(row, invoice);
@@ -272,6 +275,7 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
 
   /** One live invoice, judged on its own: the bare-invoice half of {@link judge}. */
   const judgeInvoice = async (row: FamilyInvoiceHolder, invoice: LiveInvoice): Promise<FamilyHoldVerdict> => {
+    const [sub] = row.member.subscriptions;
     // #2161 FINDING 1 (FAIL CLOSED): a bare live-invoice holder (no PER_FAMILY
     // coverage claim) suppresses its family unless its OWN basis PROVABLY
     // resolves to a non-PER_FAMILY (PER_MEMBER-ish) value. A null / unresolvable
@@ -318,7 +322,7 @@ export function createFamilyInvoiceHoldRule({ db, seasonYear, ...resolve }: {
     if (holderKey && resolve.isDifferenceInvoiceHolder(holderKey, row.memberId)) {
       return { holds: false, differenceInvoiceFor: holderKey, invoice };
     }
-    return { holds: true, basisUnresolvable: basis == null, invoice };
+    return { holds: true, basisUnresolvable: basis == null, invoice, rowStatus: sub && sub.xeroInvoiceId === invoice.id ? sub.status : null };
   };
 
   // The difference invoices the preview let past, as its warning about an entry

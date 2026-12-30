@@ -138,12 +138,14 @@ describe("membership charge reconciliation", () => {
     // #2147: releaseVoidedSubscriptionInvoice runs inside prisma.$transaction —
     // pass a tx client exposing the delegates it writes.
     mocks.transaction.mockImplementation(async (callback: (tx: unknown) => unknown) => callback({
+      $executeRaw: vi.fn(),
       membershipSubscriptionChargeCoverage: { findFirst: mocks.coverageFindFirst, updateMany: mocks.coverageUpdateMany },
       membershipSubscriptionCharge: { updateMany: mocks.chargeUpdateMany, findMany: vi.fn(async () => []) },
     // #5190 PR 3: the sweep maps top-up invoices to their adjustments; none here.
     memberSubscriptionAgeUpAdjustment: { findMany: vi.fn(async () => []) },
       memberSubscription: {
         findUnique: mocks.subscriptionFindUnique,
+        findMany: vi.fn(async () => []),
         upsert: mocks.subscriptionUpsert,
         update: mocks.subscriptionUpdate,
         updateMany: mocks.subscriptionUpdateMany,

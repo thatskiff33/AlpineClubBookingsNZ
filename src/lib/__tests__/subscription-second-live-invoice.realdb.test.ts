@@ -323,8 +323,10 @@ let youthFrom = 0;
       // The row is on the charge's own invoice, which a cancellation credits.
       expect(await tomsCharge()).toMatchObject({ status: "EMAILED", lastErrorCode: null });
       expect(await tomsRow()).toMatchObject({ status: "UNPAID", xeroInvoiceId: own });
-      expect(await otherLinks()).toEqual([{ xeroObjectId: family, active: true }]);
+      // The preview shows the invoice that holds the family, without the status of Tom's own.
+      expect((await previewClub()).alreadyInvoicedFamilies).toEqual([expect.objectContaining({ xeroInvoiceNumber: family, status: null })]);
       await expectFamilyHeld(family);
+      expect(await otherLinks()).toEqual([{ xeroObjectId: family, active: true }]);
 
       const [task, ...more] = await tasks();
       expect(more).toEqual([]);
@@ -372,6 +374,17 @@ let youthFrom = 0;
       await expectFamilyHeld(family);
     });
 
+    it("nothing can put another invoice on the row between the record's read and the move", async () => {
+      await seedBilledTom();
+      const { id } = await tomsRow();
+      const { recordOtherLiveInvoices } = await import("@/lib/subscription-other-live-invoice");
+      await prisma.$transaction(async (tx) => {
+        await recordOtherLiveInvoices(tx, { rowIds: [id], invoice: { id: `${PREFIX}own`, number: null }, seasonYear: SEASON_YEAR, voidedInvoiceIds: new Set() });
+        const relink = prisma.$executeRaw`SELECT 1 FROM "MemberSubscription" WHERE "id" = ${id} FOR NO KEY UPDATE NOWAIT`;
+        await expect(relink).rejects.toThrow(/could not obtain lock/);
+      });
+    });
+
     it("the row found paid by the family's invoice while the worker is in Xero keeps both invoices known", async () => {
       await seedBilledTom();
       const family = await raiseFamilyInvoice();
@@ -401,6 +414,20 @@ let youthFrom = 0;
       await webhook(family);
       expect(await otherLinks()).toEqual([{ xeroObjectId: family, active: false }]);
       expect((await tomsRow()).xeroInvoiceId).toBe(own);
+      await expectFamilyBilled();
+    });
+
+    it("the scheduled refresh lets the family go too, where no webhook came", async () => {
+      const { family } = await secondInvoiceJourney();
+      fake.voidInvoice(family);
+      const cursors = { resourceType: "MEMBERSHIP_INVOICE_SYNC" };
+      const before = await prisma.xeroSyncCursor.findMany({ where: cursors, select: { id: true } });
+      try {
+        await sync.refreshAllMembershipStatuses(SEASON_YEAR, { includeBackfillCandidates: false, yearEndMonth: YEAR_END_MONTH });
+      } finally {
+        await prisma.xeroSyncCursor.deleteMany({ where: { ...cursors, id: { notIn: before.map(({ id }) => id) } } });
+      }
+      expect(await otherLinks()).toEqual([{ xeroObjectId: family, active: false }]);
       await expectFamilyBilled();
     });
 

@@ -862,8 +862,7 @@ export async function buildSubscriptionBillingPreview(input: {
       holderMemberId: row.memberId,
       holderName: `${row.member.firstName} ${row.member.lastName}`.trim(),
       xeroInvoiceNumber: verdict.invoice?.number ?? null,
-      // The row's status is that of the invoice it names, never of another one (ALP-1343).
-      status: verdict.invoice && verdict.invoice.id !== sub?.xeroInvoiceId ? null : sub?.status ?? null,
+      status: verdict.rowStatus,
       hasLiveInvoice: verdict.invoice != null,
       basisUnresolvable: verdict.basisUnresolvable,
     };
