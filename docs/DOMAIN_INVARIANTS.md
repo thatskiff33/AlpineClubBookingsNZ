@@ -1172,6 +1172,7 @@ headings the index keeps verbatim.
 | `INV-AUTH-015` | Email single-use links built on configured origin; templates place them alone |
 | `INV-AUTH-016` | Passkey sign-in needs no email and counts as both steps |
 | `INV-AUTH-017` | Four emailed links spend their token only on a button press |
+| `INV-AUTH-018` | Two-factor tries are counted before the code is checked; five, then locked |
 
 ## AI App Connections
 

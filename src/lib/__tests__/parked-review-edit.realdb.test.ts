@@ -92,6 +92,7 @@ let consent: typeof import("@/lib/member-guest-consent-service");
 let consentList: typeof import("@/lib/member-guest-consent-exceptions");
 let reviewRoute: typeof import("@/app/api/admin/bookings/[id]/review/route");
 let queueRoute: typeof import("@/app/api/admin/booking-reviews/route");
+let cancelRoute: typeof import("@/app/api/bookings/[id]/cancel/route");
 let role: SuiteEnvironmentRoleDeclaration | undefined;
 let restoreBudget: (() => void) | undefined;
 let priorModules: { xeroIntegration: boolean; internetBankingPayments: boolean } | null | undefined;
@@ -293,6 +294,12 @@ async function decide(booking: Seeded, decision: "APPROVED" | "REJECTED", notify
   return answer(await reviewRoute.PATCH(send("PATCH", { status: decision, adminNotes: "Looked at it.", notifyMember }), params(booking)));
 }
 
+/** The owner cancels their own booking, from its page. */
+const cancelOwn = async (booking: Seeded) => {
+  asOwner(booking);
+  return answer(await cancelRoute.POST(send("POST", { refundMethod: "card" }), params(booking)));
+};
+
 /** The card payment for the booking's price goes through at Stripe; nothing has told the app. */
 async function mintAndCapture(booking: Seeded): Promise<string> {
   const minted = await pay(booking);
@@ -386,6 +393,7 @@ async function pendingApprovals(): Promise<string[]> {
     consentList = await import("@/lib/member-guest-consent-exceptions");
     reviewRoute = await import("@/app/api/admin/bookings/[id]/review/route");
     queueRoute = await import("@/app/api/admin/booking-reviews/route");
+    cancelRoute = await import("@/app/api/bookings/[id]/cancel/route");
     await clean();
     await prisma.member.upsert({ where: { id: OFFICER }, create: {
       id: OFFICER, email: `${OFFICER}@example.invalid`, passwordHash: "not-a-password", firstName: "Review", lastName: "Officer", ageTier: "ADULT", role: Role.ADMIN, canLogin: true,
@@ -960,6 +968,77 @@ async function pendingApprovals(): Promise<string[]> {
       await takeSelfOff(booking, leaving);
       expect((await decide(booking, "REJECTED")).http).toBe(200);
       expect(await read(booking)).toMatchObject({ status: "CANCELLED", adminReviewStatus: "REJECTED" });
+    });
+
+    // ALP-1356 (`INV-MOD-057`): a review waits for an officer only while its booking has not ended.
+    describe("the owner cancels it before an officer decides", () => {
+      const ENDED = { http: 409, body: { error: "This booking was cancelled, so there is no review to decide." } };
+      const DECISIONS = ["REJECTED", "APPROVED"] as const;
+      const review = (booking: Seeded) => prisma.booking.findUniqueOrThrow({ where: { id: booking.id }, select: {
+        status: true, requiresAdminReview: true, adminReviewStatus: true, adminReviewNotes: true, adminReviewedById: true, adminReviewedAt: true,
+      } });
+      const UNDECIDED = { status: "CANCELLED", requiresAdminReview: true, adminReviewStatus: "PENDING", adminReviewNotes: null, adminReviewedById: null, adminReviewedAt: null };
+      const decisionsAudited = (booking: Seeded) => prisma.auditLog.count({ where: { targetId: booking.id, action: { startsWith: "booking.review." } } });
+
+      /** Someone has left it in a full lodge: unpaid, with its review open. */
+      async function unpaidUnderReview(at: BookingStatus): Promise<Seeded> {
+        const booking = await seed(SEPTEMBER, { status: at });
+        const leaving = await adultHasAgreed(booking);
+        await fill();
+        await takeSelfOff(booking, leaving);
+        await expectWaitingUnparked(booking, at);
+        return booking;
+      }
+      /** Paid by card, then its only adult left: still paid, with its review open. */
+      async function paidUnderReview(): Promise<Seeded> {
+        const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING" });
+        const intent = await mintAndCapture(booking);
+        capture(intent);
+        await deliverSucceeded(intent);
+        expect((await takeSelfOff(booking, await adultHasAgreed(booking))).http).toBe(200);
+        expect(await read(booking)).toMatchObject({ status: "PAID", adminReviewStatus: "PENDING" });
+        return booking;
+      }
+      const UNDER_REVIEW = [
+        ["PENDING", () => unpaidUnderReview("PENDING")],
+        ["PAYMENT_PENDING", () => unpaidUnderReview("PAYMENT_PENDING")],
+        ["PAID", paidUnderReview],
+      ] as const;
+
+      it.each(UNDER_REVIEW)("a %s booking leaves the Approvals tab, and neither decision can be made on it", async (_at, underReview) => {
+        const booking = await underReview();
+        expect(await pendingApprovals()).toContain(booking.id);
+        const cancelled = await cancelOwn(booking);
+        expect(cancelled.http, JSON.stringify(cancelled.body)).toBe(200);
+        expect(await pendingApprovals()).not.toContain(booking.id);
+        for (const decision of DECISIONS) {
+          expect(await decide(booking, decision, true)).toEqual(ENDED);
+          expect(await review(booking)).toEqual(UNDECIDED);
+        }
+        expect(await decisionsAudited(booking)).toBe(0);
+      });
+
+      it.each(UNDER_REVIEW)("a %s booking not cancelled is still listed, and can still be declined", async (_at, underReview) => {
+        const booking = await underReview();
+        expect(await pendingApprovals()).toContain(booking.id);
+        expect((await decide(booking, "REJECTED")).http).toBe(200);
+        expect(await review(booking)).toMatchObject({ status: "CANCELLED", adminReviewStatus: "REJECTED", adminReviewedById: OFFICER });
+      });
+
+      it.each(DECISIONS)("a cancel that commits while the officer's %s waits for the lock leaves nothing recorded", async (decision) => {
+        const booking = await unpaidUnderReview("PAYMENT_PENDING");
+        restoreBudget = raiseRaceTransactionBudget(prisma);
+        let deciding: ReturnType<typeof decide> | undefined;
+        await prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+          deciding = decide(booking, decision, true);
+          await untilBlockedBy(prisma, [await backendPid(tx)]);
+          await tx.booking.update({ where: { id: booking.id }, data: { status: "CANCELLED" } });
+        });
+        expect(await deciding!).toEqual({ http: 409, body: { error: "This booking has already been reviewed or cancelled" } });
+        expect(await review(booking)).toEqual(UNDECIDED);
+        expect(await decisionsAudited(booking)).toBe(0);
+      });
     });
 
     it.each([

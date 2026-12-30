@@ -1,4 +1,13 @@
-import type { BookingChangeRequestStatus, Prisma } from "@prisma/client";
+import type {
+  AdminReviewStatus,
+  BookingChangeRequestStatus,
+  BookingStatus,
+  Prisma,
+} from "@prisma/client";
+import {
+  ADDITIONAL_ASK_RETIRED_BOOKING_STATUSES,
+  isAdditionalAskRetiredBookingStatus,
+} from "@/lib/additional-payment-chase";
 
 /**
  * The where-clause behind each Booking Requests queue, defined once (#4969,
@@ -11,15 +20,43 @@ import type { BookingChangeRequestStatus, Prisma } from "@prisma/client";
  * Pure and Prisma-client-free, so any route or service can import it.
  */
 
-/** Approvals: bookings held for an admin review. */
+/**
+ * ALP-1356 (`INV-MOD-057`): the bookings whose review waits for an officer. The
+ * review is open and the booking has not ended: whoever or whatever ends it
+ * (CANCELLED, BUMPED or deleted) ends the wait, without writing to the review.
+ */
+export function reviewAwaitsOfficerFilter() {
+  return {
+    deletedAt: null,
+    adminReviewStatus: "PENDING",
+    status: { notIn: [...ADDITIONAL_ASK_RETIRED_BOOKING_STATUSES] },
+  } satisfies Prisma.BookingWhereInput;
+}
+
+/** `reviewAwaitsOfficerFilter`, for a booking already read. */
+export function reviewAwaitsOfficer(booking: {
+  status: BookingStatus;
+  deletedAt: Date | null;
+  adminReviewStatus: AdminReviewStatus | null;
+}): boolean {
+  return (
+    !booking.deletedAt &&
+    booking.adminReviewStatus === "PENDING" &&
+    !isAdditionalAskRetiredBookingStatus(booking.status)
+  );
+}
+
+/** Approvals: bookings waiting for an officer's review, or already decided. */
 export function buildBookingReviewListWhere(
   status: "PENDING" | "APPROVED" | "REJECTED" | "ALL",
 ): Prisma.BookingWhereInput {
+  if (status === "PENDING") return reviewAwaitsOfficerFilter();
+  if (status !== "ALL") return { deletedAt: null, adminReviewStatus: status };
   return {
-    deletedAt: null,
-    ...(status === "ALL"
-      ? { adminReviewStatus: { not: null } }
-      : { adminReviewStatus: status }),
+    OR: [
+      reviewAwaitsOfficerFilter(),
+      { deletedAt: null, adminReviewStatus: { in: ["APPROVED", "REJECTED"] } },
+    ],
   };
 }
 

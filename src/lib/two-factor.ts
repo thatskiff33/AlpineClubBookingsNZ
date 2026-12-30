@@ -25,7 +25,7 @@ import {
 import { assertLegacyWriteAllowed } from "@/lib/data-encryption-legacy-write-guard";
 import { assertEnrolmentNotSuperseded } from "@/lib/officer-factor-reset";
 import type { TwoFactorChallengeProof } from "@/lib/two-factor-challenge";
-import { memberNotLockedOutAt } from "@/lib/two-factor-lockout";
+import { spendCountedTry, type CountedTwoFactorTry } from "@/lib/two-factor-lockout";
 import { prisma } from "@/lib/prisma";
 import {
   LEGACY_ENCRYPTION_VERSION,
@@ -45,6 +45,7 @@ import {
 
 // The failed-attempt count and lockout live in their own module (#5610).
 export {
+  checkCodeAsCountedTry,
   clearTwoFactorLockout,
   getActiveTwoFactorLockout,
   recordTwoFactorFailure,
@@ -339,9 +340,11 @@ type TotpEnrolmentProof = {
  * secret already stored use `claimStoredTotpCode`, which records the step.
  */
 export function verifyTotpEnrolmentCode(
+  counted: CountedTwoFactorTry,
   secretBase32: string,
   code: string,
 ): TotpEnrolmentProof | null {
+  spendCountedTry(counted);
   const step = matchTotpStep(secretBase32, code, Date.now());
   if (step === null) return null;
   return { secret: secretBase32, step } as TotpEnrolmentProof;
@@ -373,24 +376,23 @@ export async function createTwoFactorEmailCode(memberId: string) {
   return { code, expiresAt };
 }
 
-export async function verifyTwoFactorEmailCode(memberId: string, code: string) {
+export async function verifyTwoFactorEmailCode(counted: CountedTwoFactorTry, code: string) {
+  const memberId = spendCountedTry(counted);
   const record = await prisma.twoFactorEmailCode.findFirst({
     where: { memberId, codeHash: { in: twoFactorCodeHashCandidates(normalizeOtpCode(code)) } },
   });
 
-  const now = new Date();
   if (
     !record ||
     record.memberId !== memberId ||
     record.used ||
-    record.expiresAt.getTime() <= now.getTime()
+    record.expiresAt.getTime() <= Date.now()
   ) {
     return false;
   }
 
-  // Not while the member is locked out, in the claim itself (#5610).
   const updated = await prisma.twoFactorEmailCode.updateMany({
-    where: { id: record.id, used: false, member: { is: memberNotLockedOutAt(now) } },
+    where: { id: record.id, used: false },
     data: { used: true },
   });
   return updated.count === 1;
@@ -464,21 +466,23 @@ export async function consumeTwoFactorSessionChallenge(
  * after the first commits, matches nothing and is refused. No advisory lock and
  * no transaction (INV-LOCK-001): one single-row statement is the whole claim.
  *
- * The same update also requires the member not to be locked out at the
- * instant the code is matched, so a correct code that arrives after another
- * request wrote the lock is refused, and the lock stays: the routes check the
- * lock on an earlier read, which cannot see a lock written since.
+ * The lock is not read here: the counted try was taken only with no lock in
+ * force, and the fifth try has itself just stored one (INV-AUTH-018).
  *
  * The claim is also guarded on the ciphertext read, as recovery codes are on
  * their hash (#4456), so a secret cleared or replaced since the read is not
  * claimed. A data-key re-wrap of the same secret committing between the read
- * and the update refuses that attempt, which the caller counts as a failure;
+ * and the update refuses that attempt, whose try is already counted;
  * no step was recorded, so the same code works again on a retry.
  *
- * Returns false for a wrong, reused or locked-out code, so a caller treats all
- * three the same way: same message, same status, same failure count.
+ * Returns false for a wrong or a reused code, so a caller treats both the same
+ * way: same message, same status, and one try spent.
  */
-export async function claimStoredTotpCode(memberId: string, code: string): Promise<boolean> {
+export async function claimStoredTotpCode(
+  counted: CountedTwoFactorTry,
+  code: string,
+): Promise<boolean> {
+  const memberId = spendCountedTry(counted);
   const member = await prisma.member.findUnique({
     where: { id: memberId },
     select: { totpSecret: true, totpLastAcceptedStep: true },
@@ -488,11 +492,10 @@ export async function claimStoredTotpCode(memberId: string, code: string): Promi
     return false;
   }
 
-  const nowMs = Date.now();
   const step = matchTotpStep(
     decryptTwoFactorSecret(member.totpSecret),
     code,
-    nowMs,
+    Date.now(),
     member.totpLastAcceptedStep,
   );
   if (step === null) return false;
@@ -501,17 +504,15 @@ export async function claimStoredTotpCode(memberId: string, code: string): Promi
     where: {
       id: memberId,
       totpSecret: member.totpSecret,
-      AND: [
-        { OR: [{ totpLastAcceptedStep: null }, { totpLastAcceptedStep: { lt: step } }] },
-        memberNotLockedOutAt(new Date(nowMs)),
-      ],
+      OR: [{ totpLastAcceptedStep: null }, { totpLastAcceptedStep: { lt: step } }],
     },
     data: { totpLastAcceptedStep: step },
   });
   return claimed.count === 1;
 }
 
-export async function consumeRecoveryCode(memberId: string, code: string) {
+export async function consumeRecoveryCode(counted: CountedTwoFactorTry, code: string) {
+  const memberId = spendCountedTry(counted);
   const record = await prisma.twoFactorRecoveryCode.findFirst({
     where: { memberId, codeHash: { in: twoFactorCodeHashCandidates(normalizeRecoveryCode(code)) } },
   });
@@ -521,17 +522,14 @@ export async function consumeRecoveryCode(memberId: string, code: string) {
   }
 
   // Claimed on the hash it matched too, so a code the data-key re-encrypt
-  // retired meanwhile (its hash rewritten) is not used after all (#4456); and
-  // not while the member is locked out (#5610).
-  const now = new Date();
+  // retired meanwhile (its hash rewritten) is not used after all (#4456).
   const updated = await prisma.twoFactorRecoveryCode.updateMany({
     where: {
       id: record.id,
       codeHash: record.codeHash,
       usedAt: null,
-      member: { is: memberNotLockedOutAt(now) },
     },
-    data: { usedAt: now },
+    data: { usedAt: new Date() },
   });
   return updated.count === 1;
 }
