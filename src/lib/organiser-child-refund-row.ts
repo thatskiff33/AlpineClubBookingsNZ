@@ -9,7 +9,7 @@
  * predicate for a row already read. A module of its own, importing nothing at
  * run time, so all three can load it.
  */
-import type { Prisma } from "@prisma/client";
+import type { PaymentStatus, Prisma } from "@prisma/client";
 
 export const ORGANISER_CHILD_REFUND_ROW_WHERE = {
   paymentTransactionId: null,
@@ -22,4 +22,10 @@ export function isOrganiserChildRefundRow(
   booking: { organiserSettled: boolean },
 ): boolean {
   return refund.paymentTransactionId === null && booking.organiserSettled;
+}
+
+/** The group settlement's status the counted refunds on its combined intent imply. */
+export function settlementStatusForRefunds(refundedCents: number, capturedCents: number): PaymentStatus {
+  if (refundedCents <= 0) return "SUCCEEDED";
+  return refundedCents >= capturedCents ? "REFUNDED" : "PARTIALLY_REFUNDED";
 }

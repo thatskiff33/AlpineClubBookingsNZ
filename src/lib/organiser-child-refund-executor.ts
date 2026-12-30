@@ -33,7 +33,7 @@ import {
   planOrganiserCancelChildRefunds,
 } from "@/lib/organiser-child-refund";
 import { organiserChildRefundMarkedPlan, organiserChildRefundWasRearmed } from "@/lib/organiser-child-refund-rearm";
-import { isOrganiserChildRefundRow } from "@/lib/organiser-child-refund-row";
+import { isOrganiserChildRefundRow, settlementStatusForRefunds } from "@/lib/organiser-child-refund-row";
 import {
   alertExhaustedPaymentRecoveryOperation,
   markPaymentRecoveryOperationFailed,
@@ -48,6 +48,7 @@ import {
 import { EXCLUDED_LEDGER_REFUND_STATUSES, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { syncBookingLedgerSettlements } from "@/lib/booking-ledger-settlement-sync";
 import { lockPaymentForRefundedTotal, recordStripeRefundLedgerEntry } from "@/lib/payment-transactions";
+import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { prisma } from "@/lib/prisma";
 import { listRefundsForPaymentIntent, processRefund, STRIPE_IDEMPOTENCY_KEY_LIFETIME_MS } from "@/lib/stripe";
 import { stripeReferenceId } from "@/lib/stripe-references";
@@ -94,12 +95,6 @@ const KEY_EXPIRY_MARGIN_MS = 60 * 60 * 1000;
 export function reopenedRetryAt(refund: Pick<Stripe.Refund, "created">, now: Date): Date {
   const keyExpiresAt = refund.created * 1000 + STRIPE_IDEMPOTENCY_KEY_LIFETIME_MS + KEY_EXPIRY_MARGIN_MS;
   return new Date(Math.max(now.getTime(), keyExpiresAt));
-}
-
-/** The settlement status the counted refunds on its combined intent imply. */
-function settlementStatusForRefunds(refundedCents: number, capturedCents: number): PaymentStatus {
-  if (refundedCents <= 0) return PaymentStatus.SUCCEEDED;
-  return refundedCents >= capturedCents ? PaymentStatus.REFUNDED : PaymentStatus.PARTIALLY_REFUNDED;
 }
 
 /**
@@ -297,6 +292,7 @@ export async function finishRecordedOrganiserChildRefund(input: {
       logger.error({ err, operationId: operation.id }, "Failed to kick the Xero refund note for an organiser child refund"),
     );
   }
+  await recountAfterCardReturn(payment.id, "organiser-child-refund"); // #5466: a replay too, so a lost run is made good
   if (!recorded.created) return;
   const amount = formatCents(refund.amount, format);
   logger.info(
@@ -576,6 +572,7 @@ export async function recordOrganiserChildRefundStatus(
       : { ...taken, debt: { kind: "left", status: owed.status } as const };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 
+  if (reversedCents > 0) await recountAfterCardReturn(row.paymentId, "organiser-child-refund-failed"); // #5466
   const logged = { stripeRefundId: refund.id, paymentId: row.paymentId, reversedCents, organiserChildRefundKey: metadataKey };
   switch (debt.kind) {
     case "nothing":

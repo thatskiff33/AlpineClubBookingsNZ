@@ -43,6 +43,7 @@ import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS, type
 import { isRecordedRefundStatus, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { isRowRaisedForAPerson } from "@/lib/payment-recovery-keys";
 import { postCardRefundCash, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
+import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { prisma } from "@/lib/prisma";
 
 export type ListedDashboardRefund = {
@@ -458,7 +459,7 @@ export async function settleListedDashboardRefunds(input: {
 }): Promise<DashboardSettleResult | null> {
   if (!dashboardAnswerDelegate(prisma)) return null;
   const journal = await resolveBookingMoneyPostingContext(); // before the transaction (INV-LOCK-004)
-  return prisma.$transaction(async (tx) => {
+  const settled = await prisma.$transaction(async (tx) => {
     await lockPaymentForRefundedTotal(tx, input.paymentId);
     const applied = await applyDashboardRefundAnswers(tx, input);
     const justAnswered = new Set([...applied.adoptedByOperation.values()].flatMap((adopted) => adopted.map(({ refundId }) => refundId)));
@@ -466,6 +467,8 @@ export async function settleListedDashboardRefunds(input: {
     await oweDashboardRefundMatchedAlerts(tx, applied.matchedAnswerIds);
     return applied;
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
+  await recountAfterCardReturn(input.paymentId, "dashboard-refund-matched"); // #5466: after the refund's own recount, which read the debt as owed
+  return settled;
 }
 
 /** Every Stripe refund a live answer records as paying this debt. */

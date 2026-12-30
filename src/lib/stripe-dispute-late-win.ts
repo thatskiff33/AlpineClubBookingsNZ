@@ -8,7 +8,7 @@ import {
   handBackRaisedCents,
   isDisputeLossHandBack,
   isLostDisputeDismissal,
-  lossAppliedByTask,
+  lossAppliedOnPayment,
   lostCentsOnPayment,
   olderThan,
   readPaymentHandBackTasks,
@@ -49,7 +49,7 @@ export type LateWinOwedAgain = {
 /** The allocation in reverse, for one payment: pure, so the walk is tested without a database. */
 export function lateWinOwedAgain(paymentId: string, tasks: readonly PaymentHandBackTask[], disputes: HandBackDisputes): LateWinOwedAgain {
   const lossTasks = tasks.filter((task) => task.paymentId === paymentId && isDisputeLossHandBack(task));
-  const applied = lossTasks.reduce((sum, task) => sum + lossAppliedByTask(task), 0);
+  const applied = lossAppliedOnPayment(paymentId, tasks);
   let owed = Math.max(0, applied - lostCentsOnPayment(paymentId, disputes));
   const result: LateWinOwedAgain = { reopen: [], reduced: [] };
   for (const task of [...lossTasks].sort((a, b) => (olderThan(a, b) ? 1 : olderThan(b, a) ? -1 : 0))) {

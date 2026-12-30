@@ -53,6 +53,7 @@ import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { isRecordedRefundStatus, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
+import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { formatCents } from "@/lib/utils";
 
 const NOT_WAITING = "This Stripe refund is not waiting for an answer. Refresh the list.";
@@ -156,6 +157,7 @@ export async function answerDashboardRefund(input: {
     await followDashboardAnswersInJournal(tx, journal, { paymentId: viewed.paymentId, justAnswered: new Set([input.stripeRefundId, ...moved]) });
     return rows;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  await recountAfterCardReturn(viewed.paymentId, "dashboard-refund-answered"); // #5466: what this payment still owes has moved
   await sendAnsweredRows(settled, format);
   return settled;
 }
@@ -397,6 +399,7 @@ export async function undoDashboardRefundAnswer(input: {
     );
     return askAbout;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  if (viewed) await recountAfterCardReturn(viewed.paymentId, "dashboard-refund-undone"); // #5466
   await alertDashboardAnswerExhaustion(exhaustion);
   for (const charge of owedAgainOn) await askWhichOtherRefundPaid(charge);
 }

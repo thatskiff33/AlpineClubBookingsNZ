@@ -857,7 +857,7 @@ export async function applyStripeRefundNoteLinkRepairs(
       "Repaired Stripe refund credit-note link coverage (#2901/#2902)"
     );
     // #5466: a row turned on or off moves this payment's figure as its booking's edit notes' anchor, and so their D2
-    // spill. Loaded at call time: the recount reaches the bank floor, which imports this module (no static cycle). A
+    // spill (a card anchor's, by a refund recorded since its last recount or the edit note's own row). Loaded at call time: the recount reaches the bank floor, which imports this module (no static cycle). A
     // load failure is reported like any recount problem; the commit stands and the run goes on.
     if (outcome.reactivated + outcome.deactivated > 0) {
       try {

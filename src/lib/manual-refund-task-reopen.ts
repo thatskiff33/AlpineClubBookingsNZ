@@ -19,7 +19,7 @@ import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
 import { resolveBookingDoorClock, type BookingJournalContext } from "@/lib/member-money/doors";
 import { readDisputesByBookingId } from "@/lib/stripe-dispute-hold";
 import { stripeDisputeLateWinReopenKey } from "@/lib/stripe-dispute-keys";
-import { MANUAL_REFUND_TASK_DISMISS_ACTION, receiptPutBackMetadata, recordManualRefundTaskClosureAudit } from "@/lib/manual-refund-task-audit";
+import { readBookingStatusAtDismissal, receiptPutBackMetadata, recordManualRefundTaskClosureAudit } from "@/lib/manual-refund-task-audit";
 import { loweredMetadata, recordManualRefundTaskReopenAudit } from "@/lib/manual-refund-task-reopen-audit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
@@ -37,6 +37,7 @@ import { GROUP_CANCEL_SETTLED_REFUND_EVENT_REASON } from "@/lib/cancel-card-refu
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { setTransactionLockTimeout } from "@/lib/member-merge-booking-lock";
+import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { CLEARED_FOUR_WAY_STATE, CLEARED_SET_ASIDE, hasUnfinishedReopen, UnfinishedReopenError } from "@/lib/manual-refund-task-four-way-state";
 
 /**
@@ -282,11 +283,12 @@ export async function reopenManualRefundTask({
   }
   // `INV-LOCK-004`: a journal hand-back's restored debt (#5197, #5480) posts on the journal read before the transaction.
   const { journal } = await resolveBookingDoorClock();
-  return prisma.$transaction(async (tx) => {
+  const { paymentId, ...result } = await prisma.$transaction(async (tx) => {
     const reopened = await reopenInTransaction(tx, journal, taskId, { by: "officer", actingMemberId, note: trimmedNote });
     if (reopened === "already-open") throw new ManualBookingPaymentError(REOPEN_ALREADY_OPEN_MESSAGE, 409);
     const { task, forLess } = reopened;
     return {
+      paymentId: task.paymentId,
       taskId: task.id,
       bookingId: task.bookingId,
       kind: task.kind,
@@ -295,6 +297,8 @@ export async function reopenManualRefundTask({
       reopenedForLess: forLess ? { ...forLess, payee: bankTransferRefundPayee(task.booking) } : null,
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  if (paymentId) await recountAfterCardReturn(paymentId, "hand-back-reopened"); // #5466: owed again
+  return result;
 }
 
 /**
@@ -310,13 +314,15 @@ export async function reopenManualRefundTask({
  */
 export async function reopenHandBackAfterLateWin({ taskId, disputeId }: { taskId: string; disputeId: string }): Promise<"reopened" | "already-open"> {
   const { journal } = await resolveBookingDoorClock();
-  return prisma.$transaction(async (tx) => {
+  const { outcome, paymentId } = await prisma.$transaction(async (tx) => {
     await setTransactionLockTimeout(tx, LATE_WIN_REOPEN_LOCK_TIMEOUT_MS);
     const reopened = await reopenInTransaction(tx, journal, taskId, { by: "late-win", disputeId });
-    if (reopened === "already-open") return "already-open";
+    if (reopened === "already-open") return { outcome: "already-open" as const, paymentId: null };
     await writeAlertMarker({ key: stripeDisputeLateWinReopenKey(disputeId, reopened.task.id), store: tx });
-    return "reopened";
+    return { outcome: "reopened" as const, paymentId: reopened.task.paymentId };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  if (paymentId) await recountAfterCardReturn(paymentId, "hand-back-reopened"); // #5466
+  return outcome;
 }
 
 /** #5355: the answer when a closure door finds an unfinished reopen twice running. */
@@ -673,9 +679,8 @@ const CANCELLATION_EVENT_WHERE = [
  *   without the task (`counted`). Any other REFUNDED event (another hand-back marked paid, a card refund row's close,
  *   a duplicate capture's refund) is not one, so it falls through to the next record;
  * - the dismissal's own audit row, written in its transaction, says the booking read CANCELLED under its locks
- *   (`bookingStatusAtClosure`). Another recorded status means the cancel came later (`counted`); none (a dismissal
- *   recorded before #5197, or no audit row) cannot be told either way (`status-unrecorded`), so it is never reopened and
- *   never reported as counted by the cancellation.
+ *   (`readBookingStatusAtDismissal`). Another status means the cancel came later (`counted`); none (dismissed before
+ *   #5197, or no audit row) cannot be told (`status-unrecorded`): never reopened, never reported as counted by the cancel.
  */
 async function dismissalAgainstCancellation(
   tx: Prisma.TransactionClient,
@@ -687,12 +692,7 @@ async function dismissalAgainstCancellation(
     select: { id: true },
   });
   if (laterCancellation !== null) return "counted";
-  const dismissal = await tx.auditLog.findFirst({
-    where: { entityType: "ManualRefundTask", entityId: task.id, action: MANUAL_REFUND_TASK_DISMISS_ACTION },
-    orderBy: { createdAt: "desc" },
-    select: { metadata: true },
-  });
-  const status = (dismissal?.metadata as { bookingStatusAtClosure?: unknown } | null | undefined)?.bookingStatusAtClosure;
+  const status = await readBookingStatusAtDismissal(tx, task.id);
   if (status === undefined || status === null) return "status-unrecorded";
   return status === BookingStatus.CANCELLED ? "after-cancel" : "counted";
 }
