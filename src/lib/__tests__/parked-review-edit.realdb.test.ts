@@ -1089,7 +1089,7 @@ async function pendingApprovals(): Promise<string[]> {
     });
 
     it.each(["DECLINE", "LAPSE"] as const)("an invited adult's %s takes them off, and nothing needs attention", async (how) => {
-      const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING", data: NEVER_ASKED });
+      const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING" });
       const invited = await adultStillToAgree(booking);
       await fill();
       if (how === "DECLINE") {

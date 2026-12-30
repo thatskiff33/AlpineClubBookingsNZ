@@ -187,13 +187,25 @@ export async function loadSupervisionChange(
   return supervisionChange(mode, booking, after, halves);
 }
 
+/**
+ * The party before a change, with each guest the change takes off read as having
+ * agreed. An invited adult who says no, never answers or is taken off was still who
+ * the child was to stay with, so their going opens those nights (`INV-HOST-056`).
+ */
+function withLeaversAgreed(before: Party, after: Party): Party {
+  const staying = new Set(after.guests.map((guest) => guest.id));
+  const guests = before.guests.map((guest) => (staying.has(guest.id) ? guest : { ...guest, consentStatus: null }));
+  return { checkIn: before.checkIn, checkOut: before.checkOut, guests };
+}
+
 /** The same, over what was read. */
 export function supervisionChange(
   mode: AdultSupervisionMode,
-  booking: Party,
+  stored: Party,
   after: Party,
   halves: readonly OtherHalf[],
 ): SupervisionChange {
+  const booking = withLeaversAgreed(stored, after);
   return {
     ...changeOf(mode, { before: booking, after }, { before: halves, after: halves }),
     otherHalves: halves.map((half) => {

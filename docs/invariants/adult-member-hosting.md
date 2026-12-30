@@ -1281,6 +1281,8 @@ compliant indefinitely.
 - **The status is read with the evidence.** The release before the rule wrote one
   without the other: its approval covers the nights that were open, and a cleared
   review has decided nothing.
+- **An invited adult who goes was cover.** One who says no, never answers or is
+  taken off opens the nights they were to stay, though they never counted as agreed.
 - **Leaving is not approving.** An officer who takes themselves off as a guest opens
   a review like anybody else.
 - **An open review stays open while any gap is left**, and clears in place when none

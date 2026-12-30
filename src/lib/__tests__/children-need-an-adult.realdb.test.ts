@@ -499,6 +499,15 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
       await vi.waitFor(async () => expect(await alerts()).toBe(before + 2));
     });
 
+    it("an invited adult who never agreed was still the child's cover: taking them off opens their nights", async () => {
+      const row = await seed([["ADULT", [FRI, SAT]], ["CHILD", [FRI, SAT, SUN]]]);
+      await prisma.bookingGuest.update({ where: { id: row.people[0]!.id }, data: {
+        memberId: OFFICER, isMember: true, consentStatus: "PENDING", consentRequestedAt: day("2026-06-30"), consentExpiresAt: day("2026-08-01"),
+      } });
+      await edit(row, { removeGuestIds: [row.people[0]!.id], memberReviewJustification: "They cannot come." });
+      expect(await review(row)).toMatchObject({ status: "PAID", adminReviewStatus: "PENDING", adultSupervisionEvidence: { uncovered: [{ guestId: row.people[1]!.id, nights: [FRI, SAT] }] } });
+    });
+
     it("an officer who takes themselves off as a guest is leaving, not approving the nights they leave", async () => {
       const row = await seed([["ADULT", [FRI, SAT]], ["CHILD", [FRI, SAT]]]);
       await prisma.bookingGuest.update({ where: { id: row.people[0]!.id }, data: { memberId: OFFICER, isMember: true } });
