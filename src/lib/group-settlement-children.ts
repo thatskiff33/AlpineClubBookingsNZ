@@ -5,6 +5,7 @@
  */
 import { BookingStatus, type Prisma } from "@prisma/client";
 import type { GroupSettlementChildWorth } from "@/lib/group-settlement-invoice-binding";
+import { openReviewDoesNotBlockNewPaymentFilter } from "@/lib/booking-review";
 import { organiserHasPaidSettlement } from "@/lib/group-organiser-paid";
 import { prisma } from "@/lib/prisma";
 import { committedGroupChildrenWhere } from "@/lib/xero-group-settlement-invoice-children";
@@ -30,12 +31,16 @@ export interface SettleableChild extends GroupSettlementChildWorth {
   status: BookingStatus;
 }
 
-/** All organiser-settled children of the group still awaiting settlement. */
+/**
+ * All organiser-settled children of the group still awaiting settlement. One
+ * whose review keeps it from being paid is left out, as a parked one is
+ * (ALP-1276, `INV-MOD-013`).
+ */
 export async function loadSettleableChildren(
   organiserBookingId: string
 ): Promise<SettleableChild[]> {
   return prisma.booking.findMany({
-    where: { parentBookingId: organiserBookingId, ...SETTLEABLE_CHILD_WHERE },
+    where: { parentBookingId: organiserBookingId, ...SETTLEABLE_CHILD_WHERE, ...openReviewDoesNotBlockNewPaymentFilter() },
     select: { id: true, finalPriceCents: true, status: true, payment: CHILD_FEE_SELECT },
   });
 }

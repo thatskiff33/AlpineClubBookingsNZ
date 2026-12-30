@@ -174,6 +174,7 @@ vi.mock("@/lib/club-format-server", async (importOriginal) => ({
 
 import { POST } from "@/app/api/admin/bookings/[id]/confirm-pending-guests/route";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { openReviewDoesNotBlockNewPaymentFilter } from "@/lib/booking-review";
 import { UNSUPPORTED_CHARGE_CURRENCY_ADMIN_MESSAGE } from "@/lib/stripe-charge-currency";
 import {
   HOSTING_COVERAGE_RETRY_CODE,
@@ -385,6 +386,24 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     expect(mocks.upsertPaymentIntentTransaction).not.toHaveBeenCalled();
     expect(mocks.markBookingPaymentSucceeded).not.toHaveBeenCalled();
     expect(mocks.sendPaymentFailureAlert).not.toHaveBeenCalled();
+  });
+
+  // ALP-1276 (`INV-MOD-013`): the review is decided on the Approvals tab first.
+  it.each([
+    ["a saved card to charge", {}],
+    ["nothing to charge", { finalPriceCents: 0 }],
+    ["no saved card", { payment: null }],
+  ])("confirms nothing while the review is open: %s", async (_which, fields) => {
+    primeBooking(makeBooking({ ...fields, requiresAdminReview: true, adminReviewStatus: "PENDING" }));
+
+    const res = await POST(makeRequest(), { params });
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({
+      error: "An officer needs to look at this booking before it can be paid. No money was taken.",
+    });
+    expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.chargePaymentMethod).not.toHaveBeenCalled();
   });
 
   it("charges the saved card and confirms to PAID, clearing the hold", async () => {
@@ -1816,7 +1835,7 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     expect(res.status).toBe(200);
     expect(body).toMatchObject({ status: "PAYMENT_PENDING", charged: false });
     expect(mocks.bookingUpdateMany).toHaveBeenCalledWith({
-      where: { id: "b1", status: "PENDING" },
+      where: { id: "b1", status: "PENDING", ...openReviewDoesNotBlockNewPaymentFilter() },
       data: { status: "PAYMENT_PENDING", nonMemberHoldUntil: null },
     });
     expect(mocks.chargePaymentMethod).not.toHaveBeenCalled();
@@ -2186,7 +2205,7 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
           code: TRANSACTION_CONTENDED_CODE,
         });
         expect(mocks.bookingUpdateMany).toHaveBeenCalledWith({
-          where: { id: "b1", status: "PENDING" },
+          where: { id: "b1", status: "PENDING", ...openReviewDoesNotBlockNewPaymentFilter() },
           data: { status: "PAYMENT_PENDING", nonMemberHoldUntil: null },
         });
       },

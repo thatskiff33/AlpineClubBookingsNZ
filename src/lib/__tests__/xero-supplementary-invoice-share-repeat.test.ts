@@ -27,7 +27,7 @@ vi.mock("@/lib/prisma", async () => {
       xeroSyncOperation: find(() => db.operations),
       xeroObjectLink: find(() => db.links),
       bookingModification: { ...find(() => db.changes), findMany: async () => db.changes },
-      manualRefundTask: { findUnique: async () => db.task },
+      manualRefundTask: { findUnique: async () => db.task, findMany: async () => [] },
     },
   };
 });

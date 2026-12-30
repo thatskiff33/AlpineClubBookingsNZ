@@ -687,7 +687,7 @@ describe("POST /api/bookings/[id]/guests: a pending outsider adult is not the re
     } as unknown as (typeof booking.guests)[number]);
     return booking;
   }
-  async function reviewFlagAfterAddingAChild(consentStatus: "PENDING" | "CONFIRMED") {
+  async function addAChild(consentStatus: "PENDING" | "CONFIRMED") {
     const tx = makeTx(bookingWithOutsiderAdult(consentStatus));
     // A non-member child rate, so the added child prices.
     tx.season.findMany.mockResolvedValue([
@@ -702,17 +702,37 @@ describe("POST /api/bookings/[id]/guests: a pending outsider adult is not the re
     mockTransaction.mockImplementation((fn: any) => fn(tx));
     const { POST } = await import("@/app/api/bookings/[id]/guests/route");
     const res = await POST(guestsRequest({ guests: [CHILD_GUEST] }), params);
-    expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
-    const data = tx.booking.update.mock.calls.at(-1)?.[0]?.data as Record<string, unknown>;
-    return data.requiresAdminReview;
+    const written = tx.booking.update.mock.calls.at(-1)?.[0]?.data as Record<string, unknown> | undefined;
+    return { tx, res, body: await res.json(), written };
   }
 
-  it("flags the booking for review when the only adult has not agreed yet", async () => {
-    expect(await reviewFlagAfterAddingAChild("PENDING")).toBe(true);
+  // ALP-1276 (`INV-MOD-013`): this route has no field for the written reason that
+  // opens a review, so it points at Edit Booking instead of leaving a flag no
+  // officer can decide.
+  it("sends a member to Edit Booking, writing nothing, when the only adult has not agreed yet", async () => {
+    const { tx, res, body } = await addAChild("PENDING");
+    expect(res.status).toBe(400);
+    expect(body.error).toContain("Open Edit Booking");
+    expect(tx.bookingGuest.create).not.toHaveBeenCalled();
+    expect(tx.booking.update).not.toHaveBeenCalled();
+  });
+
+  it("records an officer's own add as approved, naming the officer", async () => {
+    mockedAuth.mockResolvedValue(makeAdminSession() as any);
+    const { res, body, written } = await addAChild("PENDING");
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(written).toMatchObject({
+      requiresAdminReview: true,
+      adminReviewStatus: "APPROVED",
+      adminReviewedById: "admin1",
+    });
+    expect(written?.adminReviewedAt).toBeInstanceOf(Date);
   });
 
   it("CONTROL: an outsider adult who has agreed still counts", async () => {
-    expect(await reviewFlagAfterAddingAChild("CONFIRMED")).toBeFalsy();
+    const { res, body, written } = await addAChild("CONFIRMED");
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(written).toMatchObject({ requiresAdminReview: false, adminReviewStatus: null });
   });
 });
 

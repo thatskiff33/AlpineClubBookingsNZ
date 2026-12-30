@@ -115,16 +115,8 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { readClearedCreditElectionCents, readSettledAdditionalPayment } from "@/lib/manual-mark-paid-metadata";
 import { owePaidConfirmationAfterFreshClaim } from "@/lib/paid-booking-confirmation-owed";
+import { PAYABLE_SUCCESS_STATUS_LIST, settleableStatusesFor } from "@/lib/payment-settleable-statuses";
 import { consumeCaptureAwaitingSettle } from "@/lib/unsettled-capture-marker";
-
-const PAYABLE_SUCCESS_STATUS_LIST = [
-  BookingStatus.PAYMENT_PENDING,
-  BookingStatus.CONFIRMED,
-  BookingStatus.PENDING,
-  BookingStatus.DRAFT,
-] as const;
-
-const PAYABLE_SUCCESS_STATUSES = new Set<string>(PAYABLE_SUCCESS_STATUS_LIST);
 
 // #2397: the payment statuses a manual settlement may settle FROM, and the
 // refusal for everything else, live in the leaf `booking-payment-state` module
@@ -206,7 +198,7 @@ async function prepareManualSettlement(
     );
   }
 
-  if (!PAYABLE_SUCCESS_STATUSES.has(booking.status)) {
+  if (!PAYABLE_SUCCESS_STATUS_LIST.includes(booking.status)) {
     throw new ManualBookingPaymentError(manualPaymentStatusRefusal(booking.status), 409);
   }
 
@@ -881,7 +873,8 @@ async function settleBookingPaymentInTransaction(
       return { outcome: "superseded_capture" as const, booking, paymentId: payment.id, bumpedBookingIds: [] as string[] };
     }
 
-    if (!PAYABLE_SUCCESS_STATUSES.has(booking.status)) {
+    const settleableStatuses = settleableStatusesFor(settlement, booking);
+    if (!settleableStatuses.includes(booking.status)) {
       throw new Error(`Booking is not payable from status ${booking.status}`);
     }
 
@@ -969,7 +962,7 @@ async function settleBookingPaymentInTransaction(
       // happen" — but guarding the write means a concurrent status transition
       // that somehow slipped the lock can never be clobbered back to CANCELLED.
       const voided = await tx.booking.updateMany({
-        where: { id: booking.id, status: { in: [...PAYABLE_SUCCESS_STATUS_LIST] } },
+        where: { id: booking.id, status: { in: [...settleableStatuses] } },
         data: {
           status: BookingStatus.CANCELLED,
           draftExpiresAt: null,
@@ -1162,7 +1155,7 @@ async function settleBookingPaymentInTransaction(
     // (the re-read above already gated on this), but the guard means a cancel
     // that somehow raced past the lock cannot be resurrected to PAID.
     const claimed = await tx.booking.updateMany({
-      where: { id: booking.id, status: { in: [...PAYABLE_SUCCESS_STATUS_LIST] } },
+      where: { id: booking.id, status: { in: [...settleableStatuses] } },
       data: { status: BookingStatus.PAID, draftExpiresAt: null, savedCardClaimAt: null },
     });
     if (claimed.count === 0) {

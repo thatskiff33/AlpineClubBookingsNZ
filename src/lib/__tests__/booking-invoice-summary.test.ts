@@ -21,6 +21,8 @@ function booking(
     organiserSettled: false,
     parentBookingId: null,
     finalPriceCents: 60_000,
+    requiresAdminReview: false,
+    adminReviewStatus: null,
     payment: {
       status: "SUCCEEDED",
       source: "STRIPE",
@@ -115,6 +117,13 @@ describe("bookingInvoiceSummary", () => {
       balanceCents: 60_000,
       balanceWhen: "AFTER_CONFIRMATION",
     });
+  });
+
+  it("ALP-1276: a booking left payable with its review open is due after the review, not now", () => {
+    const ib = { status: "PENDING", source: "INTERNET_BANKING", _count: { transactions: 0 } };
+    const review = (adminReviewStatus: string) => booking({ status: "PAYMENT_PENDING", requiresAdminReview: true, adminReviewStatus }, ib);
+    expect(bookingInvoiceSummary(review("PENDING"), owed(60_000))).toMatchObject({ balanceCents: 60_000, balanceWhen: "AFTER_REVIEW" });
+    expect(bookingInvoiceSummary(review("APPROVED"), owed(60_000))).toMatchObject({ balanceCents: 60_000, balanceWhen: "NOW" });
   });
 
   it("never counts a credit note folded into a never-paid bank-transfer payment as money received (#3924)", () => {
