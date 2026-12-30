@@ -139,3 +139,11 @@ export function isWaitlistConfirmAwaitingOperator(value: unknown): boolean {
  */
 export const WAITLIST_CROSS_LODGE_WEBSITE_ONLY_CODE =
   "CROSS_LODGE_OFFER_WEBSITE_ONLY" as const;
+
+/**
+ * A night of the offered stay passed before the member confirmed (`INV-CAP-044`).
+ * Nothing is booked and the offer stands on its own deadline, now for the nights
+ * left, so this is NOT `offerRevoked`: the answer carries the new check-in,
+ * check-out and price, and the member confirms again. The route answers 409.
+ */
+export const WAITLIST_OFFER_NIGHTS_CHANGED_CODE = "OFFER_NIGHTS_CHANGED" as const;

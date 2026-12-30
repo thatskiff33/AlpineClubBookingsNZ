@@ -749,6 +749,7 @@ describe("confirmCrossLodgeWaitlistOffer paid-up-adult requirement (#2543)", () 
     // participant mapper rather than passed raw.
     expect(mocks.prismaBookingGuestFindMany).toHaveBeenCalledWith({
       where: { bookingId: "entry-1" },
+      include: { nights: true },
     });
     expect(input.participants).toEqual([
       expect.objectContaining({

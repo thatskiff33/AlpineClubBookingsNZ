@@ -50,7 +50,10 @@ same fixed lock order. The hosting file is keyed on `scope` alone — one row pe
 scope, and the database enforces that with a unique `scopeKey` — so unlike its
 sibling its natural key is strong. Deleting a scope's row returns it to the
 built-in default rather than storing "off", which is a real difference: only a
-stored `DISABLED` survives as a decision an admin can see they made.
+stored `DISABLED` survives as a decision an admin can see they made. A third,
+optional file, `booking-policies/waitlist-minimum-stay.csv` (ALP-1269), is a
+replace-set of the same shape when a bundle carries it and changes nothing when
+it does not.
 
 The original reasoning, which the hosting file inherits unchanged:
 Minimum-stay policies have no transactional foreign-key dependants and the

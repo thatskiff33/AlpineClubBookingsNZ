@@ -15,7 +15,7 @@ const d = parseDateOnly;
 const keys = (nights: Date[] | undefined) => nights?.map(formatDateOnly);
 
 /** A booking of 10-13 August whose guest "bg-gap" holds the 10th and 12th only. */
-const booking = { checkIn: d("2026-08-10"), checkOut: d("2026-08-13") };
+const booking = { checkIn: d("2026-08-10"), checkOut: d("2026-08-13"), waitlistRequestedCheckIn: null };
 const storedGuests = [
   {
     id: "bg-full",

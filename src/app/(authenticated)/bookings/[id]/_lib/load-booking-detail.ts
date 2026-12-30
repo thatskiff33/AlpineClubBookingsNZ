@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { ASK_CAUSE_ROWS } from "@/lib/additional-ask-cause";
 import { prisma } from "@/lib/prisma";
+import { waitlistRemovedGuestCount } from "@/lib/waitlist-offer-checks";
 import {
   netCollectedBookingSelect,
   netCollectedCaptureEvidenceSelect,
@@ -299,6 +300,7 @@ export async function loadBookingDetail(
       : null;
   return {
     ...booking,
+    waitlistRemovedGuestCount: await waitlistRemovedGuestCount(prisma, booking),
     moneyReconciliation: reconcileStoredBookingMoney(booking),
     groupSettlementInvoiceCreate,
   };

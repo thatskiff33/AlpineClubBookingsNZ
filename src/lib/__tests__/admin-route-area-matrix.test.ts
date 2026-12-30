@@ -176,6 +176,8 @@ const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
   "/api/admin/booking-policies/minimum-stay/[id]": "bookings",
   "/api/admin/booking-policies/periods": "bookings",
   "/api/admin/booking-policies/periods/[id]": "bookings",
+  // ALP-1269: the waitlist's minimum-stay setting, on the Minimum Stay page.
+  "/api/admin/booking-policies/waitlist-minimum-stay": "bookings",
   "/api/admin/booking-requests": "bookings",
   "/api/admin/booking-requests/[id]/approve": "bookings",
   "/api/admin/booking-requests/[id]/contacts": "bookings",

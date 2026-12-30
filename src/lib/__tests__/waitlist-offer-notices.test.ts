@@ -104,6 +104,7 @@ function notice(overrides: Partial<WaitlistOfferNotice> = {}): WaitlistOfferNoti
     expiresAt: EXPIRES_AT,
     checkIn: new Date("2026-09-01T00:00:00.000Z"),
     checkOut: new Date("2026-09-03T00:00:00.000Z"),
+    requestedCheckIn: null,
     guestCount: 2,
     recipientMemberId: "m1",
     email: "ada@example.test",
@@ -137,7 +138,7 @@ function bookingRow(overrides: Record<string, unknown> = {}) {
     memberId: "m1",
     member: { id: "m1", email: "ada@example.test", firstName: "Ada", lastName: "Proof" },
     organisation: null,
-    _count: { guests: 2 },
+    guests: [{ ageTier: "ADULT", consentStatus: null }, { ageTier: "CHILD", consentStatus: null }],
     ...overrides,
   };
 }
@@ -286,6 +287,12 @@ describe("the first attempt, straight after the offer commits", () => {
 });
 
 describe("the sweep's offer email (owner decision D2; the told rule, review B)", () => {
+  it("retains the removal count and checks the remaining guests for review", async () => {
+    db.bookingFindUnique.mockResolvedValue(bookingRow({ guests: [{ ageTier: "CHILD", consentStatus: null }] }));
+    await sweep(MEMBER, ref({ ...memberMarker, payload: { removedGuestCount: 2 } }));
+    expect(send.offer.mock.calls[0]!.at(-1)).toMatchObject({ removedGuestCount: 2, reviewBeforePayment: true });
+  });
+
   it("restarts the window on the sweep's clock first, audits it, then sends once with the deadline in force, and clears the marker", async () => {
     const handle = ref(memberMarker);
     // The sweep's own instant, not the process clock (frozen at NOW in tests).

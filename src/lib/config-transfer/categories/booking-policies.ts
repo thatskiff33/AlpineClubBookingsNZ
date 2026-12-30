@@ -21,10 +21,12 @@ import {
   exportAdultMemberHosting,
   planAdultMemberHosting,
 } from "./adult-member-hosting";
+import { bundledLodgeSlugs } from "./bundled-lodge-slugs";
 import {
-  folderLodgeSlug,
-  lodgeFolderSegments,
-} from "./lodge-config";
+  applyWaitlistMinimumStay,
+  exportWaitlistMinimumStay,
+  planWaitlistMinimumStay,
+} from "./waitlist-minimum-stay";
 import { asStr, RowValidator, type Valid } from "../values";
 import { formatDateOnly } from "@/lib/date-only";
 import { compareOrdinal } from "@/lib/ordinal-order";
@@ -142,15 +144,6 @@ function triggerDaysValue(value: unknown): Valid<number[]> {
     return { ok: false, message: "must not contain duplicate weekdays" };
   }
   return { ok: true, value: [...days].sort((a, b) => a - b) };
-}
-
-function bundledLodgeSlugs(ctx: PlanContext): Set<string> {
-  if (!ctx.selectedCategories?.includes("lodge-config")) return new Set();
-  return new Set(
-    lodgeFolderSegments(ctx.files)
-      .map((segment) => folderLodgeSlug(ctx.files, segment))
-      .filter((slug): slug is string => slug !== null),
-  );
 }
 
 async function loadCurrent(db: ReadDb): Promise<{
@@ -378,6 +371,7 @@ export const bookingPoliciesExporter: CategoryExporter = {
       // #2364 travels in this category because it IS a booking policy and an
       // operator moving "booking policies" between clubs means all of them.
       await exportAdultMemberHosting(ctx),
+      await exportWaitlistMinimumStay(ctx),
     ];
   },
 };
@@ -397,6 +391,11 @@ async function planBookingPolicies(ctx: PlanContext): Promise<CategoryPlanResult
   items.push(...hosting.items);
   errors.push(...hosting.errors);
   fingerprintParts.push(...hosting.fingerprintParts);
+  const waitlistStay = await planWaitlistMinimumStay(ctx);
+  items.push(...waitlistStay.items);
+  warnings.push(...waitlistStay.warnings);
+  errors.push(...waitlistStay.errors);
+  fingerprintParts.push(...waitlistStay.fingerprintParts);
 
   if (!ctx.files.has(MINIMUM_STAY_POLICIES_FILE)) {
     errors.push(
@@ -533,6 +532,7 @@ async function applyBookingPolicies(ctx: ApplyContext): Promise<CategoryApplyRes
   // replace-set keeps the whole category's destructive work in one place at the
   // end of one transaction. Both are rolled back together on any failure.
   await applyAdultMemberHosting(ctx, result);
+  await applyWaitlistMinimumStay(ctx, result);
   return result;
 }
 

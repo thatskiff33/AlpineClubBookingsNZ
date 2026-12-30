@@ -113,6 +113,13 @@ describe("force-confirming a waitlisted booking", () => {
     expect(await screen.findByText(expected)).toBeInTheDocument();
     expect(screen.queryByText(/Forbidden/)).not.toBeInTheDocument();
   });
+  it.each([[1, "1 guest whose nights have passed is no longer on this booking."], [0, null]])("says how many guests came off: %i (ALP-1269)", async (removedGuestCount, said) => {
+    serve({ forceConfirm: json({ success: true, status: "PAYMENT_PENDING", overbooked: true, overbookDates: ["2026-07-01"], auditAction: "a", unpaidFinishedStay: false, removedGuestCount }) });
+    await forceConfirm();
+    expect(await screen.findByText("Force-confirmed overbooked booking")).toBeInTheDocument();
+    if (said) expect(screen.getByText(said)).toBeInTheDocument();
+    else expect(screen.queryByText(/no longer on this booking/)).toBeNull();
+  });
   it("a 403 page that is not JSON is still a refusal and shows the shared reason", async () => {
     serve({ forceConfirm: () => new Response("<html>Forbidden</html>", { status: 403, headers: { "Content-Type": "text/html" } }) });
     await forceConfirm();

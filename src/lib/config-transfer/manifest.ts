@@ -33,6 +33,13 @@ import { z } from "zod";
  * that it had replaced the club's complete booking-policy set, leaving the
  * source and target quietly disagreeing about a rule that governs who may bring
  * guests. Re-exporting from the current app costs an operator one click.
+ *
+ * STILL v4 (ALP-1269): `booking-policies/waitlist-minimum-stay.csv` joined that
+ * category as an OPTIONAL file, so bundles clubs already hold still import. An
+ * absent file means "leave them alone" and the preview says so, as lodge
+ * capacity (#3407) and the hut-leader ticks (#3819) did. The cost is that an
+ * app from before it ignores the file, and that app has no such setting to
+ * apply it to.
  */
 export const CONFIG_TRANSFER_FORMAT_VERSION = 4;
 

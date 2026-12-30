@@ -1146,6 +1146,7 @@ describe("path 1 — batch modification reprice (booking-modify-plan)", () => {
       booking: {
         memberId: ANN,
         lodgeId: "lodge-1",
+        checkIn: new Date("2026-08-01T00:00:00Z"),
         promoRedemptions: promoRedemption ? [promoRedemption] : [],
       } as unknown as ApplyArgs[1]["booking"],
       bookingId: "booking-1",
@@ -1268,6 +1269,7 @@ describe("the price a partial promotion produces reaches every surface unchanged
         booking: {
           memberId: ANN,
           lodgeId: "lodge-1",
+          checkIn: new Date("2026-08-01T00:00:00Z"),
           promoRedemptions: STORED_REDEMPTION ? [STORED_REDEMPTION] : [],
         } as unknown as Parameters<typeof applyPromoCodeChanges>[1]["booking"],
         bookingId: "booking-1",

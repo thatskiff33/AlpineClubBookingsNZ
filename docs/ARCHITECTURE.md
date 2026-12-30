@@ -2539,7 +2539,9 @@ against the **offered** lodge, whose policy set replaces rather than merges with
 the club-wide one. Both run outside any transaction and fail closed without
 consuming the offer — the entry reverts to `WAITLISTED` under the relevant
 lodge's capacity lock and the member gets a plain sentence with code
-`MINIMUM_STAY_VIOLATION`. On the batch modify path the check runs only when the
+`MINIMUM_STAY_VIOLATION`. Once a night of the stay has passed, both count the
+nights the offer was stamped with (`INV-CAP-044`), and the offer pass asks the
+same question first. On the batch modify path the check runs only when the
 edit actually moves a night (`resolveTargetDates().datesChanged`, the resolved
 envelope after any `guestStayRanges` widening); a guest add, removal, name fix
 or credit election leaves the nights alone, cannot admit a new violation, and is
@@ -2549,6 +2551,13 @@ expose the same structure as advisory data; policy check first resolves omitted
 lodge context to the active default and rejects an unknown/inactive explicit
 lodge. All evaluators receive the resolved booking lodge, so a lodge-specific
 policy cannot silently fall back to the club default.
+
+`WaitlistMinimumStayPolicy` (`INV-CAP-044`) sits beside it: one row per scope
+saying which nights the minimum stay counts when the waitlist offers somebody
+whose first night has passed. `src/lib/waitlist-minimum-stay-policy.ts` resolves
+lodge, then club, then the built-in default, and the card on the Minimum Stay
+page shares that page's **Rules for** select and view-only banner
+(`minimum-night-stay-section.tsx`).
 
 This is intentionally not the approval workflow. No exception row is persisted,
 no `HOLD` capacity is reserved, no hard failure becomes reviewable, and no

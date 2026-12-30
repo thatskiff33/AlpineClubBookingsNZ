@@ -97,10 +97,11 @@ function contentionError(code: "P2028" | "P2034") {
   );
 }
 
-function post() {
+function post(body?: unknown) {
   return POST(
     new NextRequest("http://localhost/api/bookings/booking-1/waitlist-confirm", {
       method: "POST",
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }),
     { params: Promise.resolve({ id: "booking-1" }) },
   );
@@ -193,6 +194,7 @@ describe("zero-dollar waitlist participant contention (#2597)", () => {
         waitlistOfferExpiresAt: null,
         waitlistOfferedLodgeId: null,
         waitlistOfferedPriceCents: null,
+        waitlistOfferMinimumStayBasis: null,
       },
     });
     // The compensation runs on explicit budgets rather than Prisma's 2s/5s
@@ -484,5 +486,65 @@ describe("waitlist offer acceptance contention (INV-LOCK-006)", () => {
     mocks.confirmWaitlistOffer.mockRejectedValue(new Error("unrelated"));
 
     await expect(post()).rejects.toThrow("unrelated");
+  });
+});
+
+// ALP-1269 (`INV-CAP-044`): the page sends the first night it showed.
+describe("the first night the member was shown", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.auth.mockResolvedValue({ user: { id: "member-1" } });
+    mocks.requireActiveSessionUser.mockResolvedValue(null);
+    mocks.confirmWaitlistOffer.mockResolvedValue({ success: false, error: "No" });
+  });
+
+  it.each([
+    ["the date it was sent", { checkIn: "2026-08-20" }, new Date("2026-08-20T00:00:00.000Z")],
+    ["nothing when the request has no body", undefined, undefined],
+  ])("passes on %s", async (_name, body, shownCheckIn) => {
+    await post(body);
+
+    expect(mocks.confirmWaitlistOffer.mock.calls[0]![3]).toEqual({
+      crossLodgeOnWebsiteOnly: false,
+      shownCheckIn,
+    });
+  });
+
+  it("refuses a date it cannot read, and accepts nothing", async () => {
+    const response = await post({ checkIn: "20/08/2026" });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "Invalid input" });
+    expect(mocks.confirmWaitlistOffer).not.toHaveBeenCalled();
+  });
+
+  it("answers 409 with the nights and price now on offer when they changed", async () => {
+    mocks.confirmWaitlistOffer.mockResolvedValue({
+      success: false,
+      error: "The nights changed.",
+      code: "OFFER_NIGHTS_CHANGED",
+      nightsChanged: {
+        checkIn: new Date("2026-08-21T00:00:00.000Z"),
+        checkOut: new Date("2026-08-22T00:00:00.000Z"),
+        priceCents: 5000,
+        shortened: true,
+        removedGuests: ["Kit Smith"],
+        reviewBeforePayment: true,
+      },
+    });
+
+    const response = await post({ checkIn: "2026-08-20" });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: "The nights changed.",
+      code: "OFFER_NIGHTS_CHANGED",
+      checkIn: "2026-08-21",
+      checkOut: "2026-08-22",
+      priceCents: 5000,
+      removedGuestCount: 1,
+      reviewBeforePayment: true,
+    });
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
 });

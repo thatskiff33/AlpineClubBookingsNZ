@@ -75,7 +75,8 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
 vi.mock("@/lib/logger", () => ({
   default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
-vi.mock("@/lib/booking-promotions", () => ({
+vi.mock("@/lib/booking-promotions", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/booking-promotions")),
   priceStoredBookingPromotions: h.priceStoredBookingPromotions,
   persistRepricedPromotions: h.persistRepricedPromotions,
 }));
