@@ -1522,8 +1522,13 @@ way. It refuses to retry a later amount's own failed invoice too, because the fu
 amount was billed by hand. It also refuses to resolve while any invoice for the change is queued or being
 sent, one for a later amount included.
 
-An invoice already queued or being sent when you press **Mark non-replayable** on
-another one is not changed by it. So look in Xero again after any later amount on that change settles.
+An invoice already queued when you press **Mark non-replayable** on another one is
+not changed by it. That includes a late card payment's invoice that a **Retry** put
+back on the queue. Any other **Retry** of the change's own invoice looks for your
+mark once more just before it sends. If it finds one it sends nothing, and the
+operation goes back to failed with the same message. A **Retry** already past that
+last check still goes. So look in Xero again once nothing for the change is queued or
+running, and after any later amount on that change settles.
 
 **When the app asks Xero again by itself.** Where Xero never answered, and
 another amount on the same change settles within 5 minutes, the app asks Xero

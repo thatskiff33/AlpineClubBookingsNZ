@@ -123,7 +123,7 @@ export const FINANCE_XERO_SYNC_MCP_ACTIONS: readonly McpAction[] = [
     id: "retry_xero_operation",
     title: "Retry a Xero sync operation",
     summary:
-      "Queues a failed or partly completed Xero operation (`id`, from `list_xero_operations`) to run again in the background, and answers with the queued retry's id. It runs the same work the operation tried, so it may create or update the document in Xero, which cannot be withdrawn from the app; the operation's own guards refuse one that is resolved by hand, non-replayable or already running. Harmless to repeat.",
+      "Queues a failed or partly completed Xero operation (`id`, from `list_xero_operations`) to run again in the background, and answers with the queued retry's id. It runs the same work the operation tried, so it may create or update the document in Xero, which cannot be withdrawn from the app; the operation's own guards refuse one that is resolved by hand, non-replayable or already running, and a booking change's extra invoice where an officer marked another part of the same change resolved or non-replayable, unless the app billed that amount alone, on an invoice of its own. Harmless to repeat.",
     method: "POST",
     path: "/api/admin/xero/operations/[id]/retry",
     params: routeIdParamsSchema,

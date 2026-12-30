@@ -1695,11 +1695,14 @@ lock of its transaction, and no Xero call under it. Who asks it:
   review charge's own caller after its commit, which held nothing and took no key
   before, it now opens one short transaction under the change's key;
 - **the late-capture requeue**, under the keys it already holds;
-- **an officer's Retry of a change's own invoice** (ALP-1258), in its plan and in
-  the plan made again under the keys its claim holds: a mark on any other attempt,
-  whatever its amount, refuses it. A mark that commits first is seen there. A
-  non-replayable mark on another amount that comes second stands, and that Retry
-  goes; a resolve that comes second is refused;
+- **an officer's Retry of a change's own invoice** (ALP-1258), in its plan, in the
+  plan made again under the keys its claim holds, and last in the send gate under
+  the same keys: a mark on any other attempt, whatever its amount, refuses it. A
+  non-replayable mark on another amount that commits after the claim and before the
+  gate stands, and the gate stops that Retry. One that commits after the gate
+  stands, and that Retry goes. A resolve is refused from the claim on. The gate asks
+  only a row that says which request it replays (`replayedRequestId`), so a queued
+  invoice still goes beside such a mark, a late capture's requeued one included;
 - **the mark, and the Retry claim,** of a second ask's own row each take that
   share's change key as well as the task's, sorted (`keysOfAttempt`), so they
   exclude the readers above, and the Retry is refused after a resolve of the
@@ -1712,7 +1715,8 @@ change's key and a task's key cannot cross. A request queued BEFORE the mark is 
 undone by it: a resolve is refused beside it, and a mark non-replayable on another
 attempt stands while it goes. Proven against real PostgreSQL by
 `xero-supplementary-invoice-races.realdb.test.ts`, the mark and the enqueue each
-waiting on the other's key in both orders.
+waiting on the other's key in both orders, and the mark landing between a Retry's
+claim and its gate.
 
 ### Supplementary invoice anchor: a gap checked again beside its own earlier invoice (ALP-1257)
 

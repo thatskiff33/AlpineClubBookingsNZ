@@ -25,7 +25,7 @@ import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementa
  * queues a change's full total, or raises a queued request to it, asks here
  * first, holding the change's own key, which is the key a mark is written under.
  * An officer's Retry asks here too (ALP-1258), among its own rules
- * (`planSupplementaryInvoiceRetry`).
+ * (`planSupplementaryInvoiceRetry`) and again just before it sends (`askBeforeSend`).
  *
  * No `server-only`: the booking-vs-Xero repair's command line reaches the enqueue.
  */
