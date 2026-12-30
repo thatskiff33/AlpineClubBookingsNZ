@@ -598,7 +598,7 @@ describe("owing a later transfer back (ALP-1117)", () => {
       const { reason } = (taskCreate.mock.calls[0]![0] as { data: { reason: string } }).data;
       expect(reason).toContain("this task is for part of it, and an email to finance covers the rest.");
       expect(reason).toMatch(/as "The money never arrived"\.$/);
-      expect(laterCashAlert(owed!, CLUB_FORMAT_TEST).errorMessage).toContain("Another $120.00 is not in that task");
+      expect(laterCashAlert(owed!, CLUB_FORMAT_TEST).errorMessage).toContain("$120.00 of the money on the invoice is not in that task");
     });
 
     it("MUTATION: one not proved is told of where a receipt sized from the cash would hide it", async () => {
@@ -632,7 +632,7 @@ describe("owing a later transfer back (ALP-1117)", () => {
       const owed = await owe(30_000);
       expect(owed).toMatchObject({ doubt: "voided", leftOutCents: 15_000, cents: 3_000 });
       expect(told()).toMatchObject([{ asked: 15_000, reason: "above-cash" }]);
-      expect(laterCashAlert(owed!, CLUB_FORMAT_TEST).errorMessage).toMatch(/Another \$150\.00 is not in that task.*has been voided/);
+      expect(laterCashAlert(owed!, CLUB_FORMAT_TEST).errorMessage).toMatch(/\$150\.00 of the money on the invoice is not in that task.*has been voided/);
     });
 
     it("MUTATION: one not proved is told once for its reason and amount, and again for another", async () => {

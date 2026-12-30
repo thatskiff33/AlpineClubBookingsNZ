@@ -260,7 +260,7 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
         const later = async () => (await tasksNow()).filter((task) => task.occurrenceKey?.startsWith("later-cash"));
         expect(await later()).toMatchObject([{ amountCents: 5_000 }]);
         expect((await later())[0].reason).toContain("this task is for part of it, and an email to finance covers the rest");
-        expect(lastAlert().errorMessage).toContain("Another $120.00 is not in that task");
+        expect(lastAlert().errorMessage).toContain("$120.00 of the money on the invoice is not in that task");
         await arrive(PAID, 5_000);
         await arrive(PAID, 5_000, 3_000);
         expect((await later()).map((task) => task.amountCents).sort()).toEqual([3_000, 5_000]);
