@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   settingsFind: vi.fn(),
@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   familyGroupMemberGroupBy: vi.fn(),
   familyMarkerFindMany: vi.fn(),
   chargeUpsert: vi.fn(),
+  chargeFindUnique: vi.fn(),
+  chargeCount: vi.fn(),
   subscriptionCreateMany: vi.fn(),
   subscriptionFind: vi.fn(),
   subscriptionFindMany: vi.fn(),
@@ -33,6 +35,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/xero-invoicing-guard", () =>
   import("@/lib/__tests__/helpers/xero-invoicing-guard-mock"),
 );
+vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
 vi.mock("@/lib/prisma", () => {
   const client = {
     $executeRaw: vi.fn(),
@@ -40,7 +43,7 @@ vi.mock("@/lib/prisma", () => {
     membershipSubscriptionBillingSettings: { findUnique: mocks.settingsFind },
     membershipLockoutSettings: { findUnique: mocks.lockoutFind },
     membershipSubscriptionChargeCoverage: { findMany: mocks.coverageFindMany, findUnique: mocks.coverageFindUnique, findFirst: mocks.coverageFindFirst },
-    membershipSubscriptionCharge: { findMany: mocks.chargeFindMany, upsert: mocks.chargeUpsert },
+    membershipSubscriptionCharge: { findMany: mocks.chargeFindMany, findUnique: mocks.chargeFindUnique, count: mocks.chargeCount, upsert: mocks.chargeUpsert },
     familyGroupMember: { findMany: mocks.familyGroupMemberFindMany, groupBy: mocks.familyGroupMemberGroupBy },
     familyGroupSeasonInvoiceMarker: { findMany: mocks.familyMarkerFindMany },
     membershipBillingException: { updateMany: mocks.exceptionUpdateMany, upsert: mocks.exceptionUpsert },
@@ -61,6 +64,8 @@ vi.mock("@/lib/xero-mappings", () => ({ getResolvedAccountMapping: mocks.mapping
 vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.audit }));
 vi.mock("@/lib/xero-subscription-invoices", () => ({ enqueueMembershipSubscriptionChargeOperation: mocks.enqueue }));
 
+import { setXeroInvoicingEnabled } from "@/lib/__tests__/helpers/xero-invoicing-guard-mock";
+import { postSubscriptionCharge, TEST_JOURNAL } from "./support/subscription-doors-double";
 import {
   buildSubscriptionBillingPreview,
   confirmSubscriptionBillingPreview,
@@ -105,12 +110,84 @@ describe("membership subscription confirmation", () => {
     mocks.mapping.mockResolvedValue({ code: "203", itemCode: "SUB", codeExplicitlyConfigured: true });
     mocks.subscriptionFind.mockResolvedValue(seasonRow());
     mocks.chargeUpsert.mockResolvedValue({ id: "charge-1" });
+    mocks.chargeFindUnique.mockResolvedValue(null);
+    mocks.chargeCount.mockResolvedValue(0);
     mocks.operationCount.mockResolvedValue(0);
     mocks.operationCreate.mockResolvedValue({ id: "operation-1" });
     mocks.transaction.mockImplementation(async (callback: (client: unknown) => unknown) => callback(mocks.client));
     // Subscription-category decoupling: no category fee by default — this
     // file's default member has no subscriptionCategory on their assignment.
     mocks.categoryFee.mockResolvedValue(null);
+  });
+
+  describe("the money journal and billing in the app only (#4519)", () => {
+    const decisionDate = new Date("2026-07-13T00:00:00.000Z");
+    const row = { id: "charge-1", billingBasis: "PER_MEMBER", chargedAmountCents: 12_000, recipientMemberId: "member-1", createdAt: new Date("2026-07-13T02:00:00Z"),
+      components: [{ id: "k1", label: "Fee", chargedAmountCents: 12_000 }] };
+    const previewIn = (xeroInvoicingOff: boolean) => buildSubscriptionBillingPreview({ seasonYear: 2026, decisionDate, xeroInvoicingOff });
+    const confirmOf = (preview: Awaited<ReturnType<typeof previewIn>>) =>
+      confirmSubscriptionBillingPreview({ preview, expectedConfirmationToken: preview.confirmationToken, source: "ANNUAL_BATCH", confirmedByMemberId: "officer-1" });
+    const globalLockTaken = () => vi.mocked((mocks.client as { $executeRaw: ReturnType<typeof vi.fn> }).$executeRaw).mock.calls
+      .map((call) => (call[0] as string[]).join("?")).findIndex((sql) => sql.includes("pg_advisory_xact_lock(1)"));
+
+    beforeEach(() => mocks.chargeUpsert.mockResolvedValue(row));
+    afterEach(() => setXeroInvoicingEnabled(true));
+
+    it("posts a new charge once, in the confirm's own transaction, naming whom it covers; a repeat posts nothing", async () => {
+      await confirmOf(await previewIn(false));
+      expect(postSubscriptionCharge).toHaveBeenCalledExactlyOnceWith(mocks.client, TEST_JOURNAL, expect.objectContaining({
+        createdAt: row.createdAt, voidedChargeIds: [], actorMemberId: "officer-1",
+        facts: expect.objectContaining({ chargeId: "charge-1", chargedAmountCents: 12_000, coveredSubscriptionIds: ["subscription-1"] }),
+      }));
+      expect(globalLockTaken()).toBe(-1);
+      mocks.chargeFindUnique.mockResolvedValue({ id: "charge-1" });
+      await confirmOf(await previewIn(false));
+      expect(postSubscriptionCharge).toHaveBeenCalledTimes(1);
+    });
+
+    it("billing a voided season again takes lock(1) before the season key, and names the voided charge", async () => {
+      mocks.chargeFindMany.mockImplementation(async ({ where }: { where: { status?: unknown } }) => (where.status === "VOIDED" ? [{ id: "charge-voided" }] : []));
+      await confirmOf(await previewIn(false));
+      expect(globalLockTaken()).toBe(0);
+      expect(vi.mocked(postSubscriptionCharge).mock.calls[0]?.[2]).toMatchObject({ voidedChargeIds: ["charge-voided"] });
+    });
+
+    it("with Xero off, confirms the charge for the app only: still posted, and nothing queued for Xero", async () => {
+      setXeroInvoicingEnabled(false);
+      mocks.mapping.mockResolvedValue({ code: "200", itemCode: null, codeExplicitlyConfigured: false });
+      const preview = await previewIn(true);
+      expect(preview.exceptions).toEqual([]);
+      await confirmOf(preview);
+      expect(mocks.chargeUpsert.mock.calls[0]?.[0].create).toMatchObject({ appOnly: true, status: "QUEUED", xeroAccountCode: "200" });
+      expect(mocks.operationCreate).not.toHaveBeenCalled();
+      expect(postSubscriptionCharge).toHaveBeenCalledTimes(1);
+    });
+
+    it("with Xero on, a charge is never app only and its invoice is queued (control)", async () => {
+      await confirmOf(await previewIn(false));
+      expect(mocks.chargeUpsert.mock.calls[0]?.[0].create).toMatchObject({ appOnly: false });
+      expect(mocks.operationCreate).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([true, false])("refuses as changed when Xero was switched since the preview (previewed with it off: %s)", async (previewedOff) => {
+      const preview = await previewIn(previewedOff);
+      setXeroInvoicingEnabled(previewedOff);
+      await expect(confirmOf(preview)).rejects.toThrow(/preview changed/i);
+      expect(mocks.transaction).not.toHaveBeenCalled();
+    });
+
+    it("the two modes never share a confirmation token", async () => {
+      expect((await previewIn(true)).confirmationToken).not.toBe((await previewIn(false)).confirmationToken);
+    });
+
+    it("an approval with Xero off raises the app-only charge, says so, and asks Xero for nothing", async () => {
+      setXeroInvoicingEnabled(false);
+      mocks.chargeCount.mockResolvedValue(1);
+      const result = await queueApprovedMembershipSubscriptionCharges({ memberIds: ["member-1"], approvedByMemberId: "officer-1", decisionDate });
+      expect(result).toEqual({ chargeIds: ["charge-1"], exceptionCount: 0, billedInAppOnly: true });
+      expect(mocks.enqueue).not.toHaveBeenCalled();
+      expect(mocks.operationCreate).not.toHaveBeenCalled();
+    });
   });
 
   it("atomically snapshots the mapping and coverage, then replays to the existing charge", async () => {
@@ -363,7 +440,7 @@ describe("membership subscription confirmation", () => {
     expect(upsert.create).toMatchObject({ code: "CLOSED_FAMILY_PARTLY_REVERSED", source: "NEW_MEMBER_APPROVAL", familyGroupId: "family-1" });
     expect(upsert.create.message).toContain("It was not invoiced on membership approval");
     // Counted, so the approver sees "requires Finance review".
-    expect(result).toEqual({ chargeIds: [], exceptionCount: 1, xeroInvoicingOff: false });
+    expect(result).toEqual({ chargeIds: [], exceptionCount: 1, billedInAppOnly: false });
     // The approver's audit row records it as withheld, not acknowledged.
     expect(mocks.audit).toHaveBeenCalledTimes(1);
     const details = JSON.parse((mocks.audit.mock.calls[0]![0] as { details: string }).details) as Record<string, unknown>;
@@ -397,7 +474,7 @@ describe("membership subscription confirmation", () => {
     expect(mocks.exceptionUpsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({ code: "CLOSED_FAMILY_PARTLY_REVERSED", source: "NEW_MEMBER_APPROVAL" }),
     }));
-    expect(result).toEqual({ chargeIds: [], exceptionCount: 1, xeroInvoicingOff: false });
+    expect(result).toEqual({ chargeIds: [], exceptionCount: 1, billedInAppOnly: false });
   });
 
   it("membership approval withholds a re-bill that sits beside a member's own Xero invoice (review round 5 item 2)", async () => {
@@ -433,7 +510,7 @@ describe("membership subscription confirmation", () => {
     expect(mocks.exceptionUpsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({ code: "CLOSED_FAMILY_REBILL_BESIDE_INVOICE", source: "NEW_MEMBER_APPROVAL" }),
     }));
-    expect(result).toEqual({ chargeIds: [], exceptionCount: 1, xeroInvoicingOff: false });
+    expect(result).toEqual({ chargeIds: [], exceptionCount: 1, billedInAppOnly: false });
   });
 
   it("freezes one component snapshot per line in the same transaction (#1932, E6)", async () => {
@@ -735,7 +812,7 @@ describe("membership subscription confirmation", () => {
       });
       expect(upsert.create.message).toContain("This family's Couple charge");
       // The approval path reports whether Xero invoicing was off (#4986).
-      expect(result).toEqual({ chargeIds: [], exceptionCount: 1, xeroInvoicingOff: false });
+      expect(result).toEqual({ chargeIds: [], exceptionCount: 1, billedInAppOnly: false });
     });
 
     it("mints a charge on the category axis with membershipType* null and subscriptionCategory* populated", async () => {

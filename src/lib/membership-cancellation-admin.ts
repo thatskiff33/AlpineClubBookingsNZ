@@ -56,7 +56,7 @@ import { prisma } from "@/lib/prisma";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
 import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
-import { cancellationMayLetOffAppOnlyCharge, letOffAppOnlyChargesOnCancellation } from "@/lib/subscription-journal-postings";
+import { cancellationMayLetOffAppOnlyCharge, letOffAppOnlyChargesOnCancellation } from "@/lib/membership-cancellation-journal";
 import { adminListPage, adminQueueCreatedOrder } from "@/lib/admin-list-page";
 import { queueApprovedMembershipCancellationXeroOperations } from "@/lib/xero-operation-outbox";
 

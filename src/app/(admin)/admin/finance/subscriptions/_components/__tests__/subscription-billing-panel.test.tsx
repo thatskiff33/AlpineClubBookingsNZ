@@ -29,7 +29,7 @@ vi.mock("@/components/confirm-dialog", () => ({
 
 import {
   MISSING_XERO_ACCOUNT_MAPPING_CODE,
-  SUBSCRIPTION_INVOICING_XERO_OFF_MESSAGE,
+  SUBSCRIPTION_BILLED_IN_APP_ONLY_MESSAGE,
 } from "@/lib/xero-invoicing-off";
 import { SubscriptionBillingPanel } from "@/app/(admin)/admin/finance/subscriptions/_components/subscription-billing-panel";
 
@@ -209,17 +209,35 @@ describe("subscription billing panel", () => {
     };
   }
 
-  it("with Xero off, explains why, hides the mapping exception and disables Confirm and Retry (#4986)", async () => {
+  it("with Xero off, confirms in the app only, hides the mapping exception and disables Retry (#4986, #4519)", async () => {
     mocks.canEdit.mockReturnValue(true);
     vi.stubGlobal("fetch", vi.fn(() => successResponse(xeroPayload(false, 1) as never)));
     render(<SubscriptionBillingPanel seasonYear={2026} />);
-    expect(await screen.findByText("Subscription invoicing needs Xero")).toBeTruthy();
-    expect(screen.getByText(new RegExp(escapeRegExp(SUBSCRIPTION_INVOICING_XERO_OFF_MESSAGE)))).toBeTruthy();
+    expect(await screen.findByText("Confirming bills in the app only")).toBeTruthy();
+    expect(screen.getByText(new RegExp(escapeRegExp(SUBSCRIPTION_BILLED_IN_APP_ONLY_MESSAGE)))).toBeTruthy();
     expect(screen.getByText("1 charge is waiting for Xero")).toBeTruthy();
     expect(screen.queryByText("Set the subscription income account in Xero mappings")).toBeNull();
     expect(screen.getByText("Open exceptions").nextSibling?.textContent).toBe("1");
-    expect(screen.getByRole("button", { name: "Confirm and queue annual batch" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("button", { name: "Retry" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Confirm and queue annual batch" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm in the app only" }));
+    expect((await screen.findByRole("alertdialog")).textContent).toMatch(/billed in the app only.*No Xero invoice is made/);
+    expect(screen.getByRole("button", { name: "Retry", hidden: true }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("shows an app-only charge as owed or paid with no Retry, and cash held after a close (#4519)", async () => {
+    mocks.canEdit.mockReturnValue(true);
+    const body = payload();
+    const charge = { ...body.charges[0]!, status: "QUEUED", lastErrorCode: null, lastErrorMessage: null, xeroInvoiceNumber: null, appOnly: true, heldCents: 0 };
+    const covering = (status: string) => [{ memberName: "Sam", releasedAt: null, subscription: { status } }];
+    vi.stubGlobal("fetch", vi.fn(() => successResponse({ ...body, charges: [
+      { ...charge, id: "owed", coverage: covering("NOT_INVOICED") }, { ...charge, id: "paid", coverage: covering("PAID") },
+      { ...charge, id: "closed", appOnly: false, status: "NOT_REQUIRED", billingBasis: "PER_MEMBER", recipientName: "Sam Smith", heldCents: 11_500, coverage: [] },
+    ] } as never)));
+    render(<SubscriptionBillingPanel seasonYear={2026} />);
+    expect(await screen.findByText("In the app: owed")).toBeTruthy();
+    expect(screen.getByText("In the app: paid")).toBeTruthy();
+    expect(screen.getByText(/\$115\.00 held for Sam Smith/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("with Xero on, shows the mapping exception and leaves Confirm and Retry live (control, #4986)", async () => {
@@ -227,7 +245,7 @@ describe("subscription billing panel", () => {
     vi.stubGlobal("fetch", vi.fn(() => successResponse(xeroPayload(true, 0) as never)));
     render(<SubscriptionBillingPanel seasonYear={2026} />);
     expect(await screen.findByText("Set the subscription income account in Xero mappings")).toBeTruthy();
-    expect(screen.queryByText("Subscription invoicing needs Xero")).toBeNull();
+    expect(screen.queryByText("Confirming bills in the app only")).toBeNull();
     expect(screen.queryByText(/waiting for Xero/)).toBeNull();
     expect(screen.getByRole("button", { name: "Confirm and queue annual batch" }).hasAttribute("disabled")).toBe(false);
     expect(screen.getByRole("button", { name: "Retry" }).hasAttribute("disabled")).toBe(false);

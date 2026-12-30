@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * guard and each write's shape.
  */
 const mocks = vi.hoisted(() => ({
+  executeRaw: vi.fn(),
   chargeFindUnique: vi.fn(),
   chargeUpdateMany: vi.fn(),
   subscriptionUpdateMany: vi.fn(),
@@ -17,8 +18,11 @@ const mocks = vi.hoisted(() => ({
   tx: {} as Record<string, unknown>,
 }));
 
+vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
+vi.mock("@/lib/club-format-server", () => ({ clubFormatValues: async () => CLUB_FORMAT_TEST }));
 vi.mock("@/lib/prisma", () => {
   const tx = {
+    $executeRaw: mocks.executeRaw,
     membershipSubscriptionCharge: { findUnique: mocks.chargeFindUnique, updateMany: mocks.chargeUpdateMany },
     memberSubscription: { updateMany: mocks.subscriptionUpdateMany },
     membershipSubscriptionChargeCoverage: { updateMany: mocks.coverageUpdateMany },
@@ -31,6 +35,8 @@ vi.mock("@/lib/xero-subscription-invoices", () => ({
   findLiveSubscriptionInvoiceOperation: mocks.findLiveOperation,
 }));
 
+import { closeSubscriptionCharge } from "@/lib/member-money/doors";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import {
   CloseAlreadyPaidChargeError,
   closeAlreadyPaidSubscriptionCharge,
@@ -85,6 +91,29 @@ describe("closeAlreadyPaidSubscriptionCharge (#4098)", () => {
         ({ count: counts[where.subscription.status] ?? 0 }),
     );
   }
+
+  it("takes lock(1) before anything else and reverses the charge in the journal after winning the claim (#4519)", async () => {
+    await closeAlreadyPaidSubscriptionCharge(INPUT);
+    expect(mocks.executeRaw.mock.calls.map((call) => (call[0] as string[]).join("?"))).toEqual(["SELECT pg_advisory_xact_lock(1)"]);
+    expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.chargeFindUnique.mock.invocationCallOrder[0]!);
+    expect(closeSubscriptionCharge).toHaveBeenCalledExactlyOnceWith(mocks.tx, expect.anything(), { chargeId: "charge-1", actorMemberId: "officer-1" });
+    expect(vi.mocked(closeSubscriptionCharge).mock.invocationCallOrder[0]).toBeGreaterThan(mocks.chargeUpdateMany.mock.invocationCallOrder[0]!);
+  });
+
+  it("says whose cash is now held, and records it on the audit row (#4519)", async () => {
+    vi.mocked(closeSubscriptionCharge).mockResolvedValueOnce({ heldCents: 11_500 });
+    mocks.chargeFindUnique.mockResolvedValue(conflictedCharge({ recipientName: "Sam Smith" }));
+    const { message } = await closeAlreadyPaidSubscriptionCharge(INPUT);
+    expect(message).toContain("$115.00 recorded on it is now held for Sam Smith");
+    expect(message).toContain("not refunded and is not credit");
+    expect(JSON.parse(mocks.audit.mock.calls[0]?.[0].details)).toMatchObject({ heldCents: 11_500 });
+  });
+
+  it("a lost claim touches no journal entry (#4519)", async () => {
+    mocks.chargeUpdateMany.mockResolvedValue({ count: 0 });
+    await expect(closeAlreadyPaidSubscriptionCharge(INPUT)).rejects.toBeInstanceOf(CloseAlreadyPaidChargeError);
+    expect(closeSubscriptionCharge).not.toHaveBeenCalled();
+  });
 
   it("closes the charge, re-checks PAID in a guarded write, releases the claims and audits the officer and reason", async () => {
     await expect(closeAlreadyPaidSubscriptionCharge(INPUT)).resolves.toEqual({

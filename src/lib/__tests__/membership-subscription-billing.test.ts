@@ -280,24 +280,6 @@ describe("membership subscription billing", () => {
   // #4986 (INV-INT-040): approval billing writes charges that go out through the
   // Xero outbox. With the module off it builds nothing and says why, so the
   // approval can tell the officer to bill outside the app.
-  it("approval billing with Xero off builds no preview, freezes no charge and reports it", async () => {
-    setXeroInvoicingEnabled(false);
-    try {
-      const result = await queueApprovedMembershipSubscriptionCharges({
-        memberIds: ["member-1"],
-        approvedByMemberId: "admin-1",
-      });
-      expect(result).toEqual({ chargeIds: [], exceptionCount: 0, xeroInvoicingOff: true });
-      expect(mocks.members.findMany).not.toHaveBeenCalled();
-      expect(mocks.executeRaw).not.toHaveBeenCalled();
-      expect(mocks.billingExceptions.updateMany).not.toHaveBeenCalled();
-      expect(mocks.billingExceptions.upsert).not.toHaveBeenCalled();
-      expect(mocks.enqueueChargeOperation).not.toHaveBeenCalled();
-    } finally {
-      setXeroInvoicingEnabled(true);
-    }
-  });
-
   describe("the default decision date", () => {
     // One block below pins its own instant to put the club's day on a season edge;
     // the root hook re-freezes the DEFAULT rather than a suite's pin, so hand it
@@ -681,8 +663,8 @@ describe("membership subscription billing", () => {
   // #4986: while Xero is off the page's read-only preview shows what is owed.
   // An unset mapping is not the reason nothing can be invoiced then, so it
   // neither drops the entries nor raises its exception. Confirm never passes it.
-  it("with Xero off, the read-only preview keeps every entry and raises no mapping exception", async () => {
-    mocks.mapping.mockResolvedValue({ code: null, itemCode: null, codeExplicitlyConfigured: false });
+  it("with Xero off, the preview keeps every entry at the default account code and raises no mapping exception", async () => {
+    mocks.mapping.mockResolvedValue({ code: "200", itemCode: null, codeExplicitlyConfigured: false });
     mocks.members.findMany.mockResolvedValue([member("m1"), member("m2")]);
     const preview = await buildSubscriptionBillingPreview({
       seasonYear: 2026,
@@ -690,9 +672,9 @@ describe("membership subscription billing", () => {
       xeroInvoicingOff: true,
     });
     expect(preview.entries).toHaveLength(2);
-    expect(preview.entries.every((entry) => entry.xeroAccountCode === null)).toBe(true);
+    expect(preview.entries.every((entry) => entry.xeroAccountCode === "200")).toBe(true);
     expect(preview.exceptions).toEqual([]);
-    expect(mocks.mapping).not.toHaveBeenCalled();
+    expect(preview.xeroInvoicingOff).toBe(true);
   });
 
   it("groups same-family per-family coverage under the explicit active recipient", async () => {

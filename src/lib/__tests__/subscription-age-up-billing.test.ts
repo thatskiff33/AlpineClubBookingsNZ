@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   startOperation: vi.fn(),
 }));
 
+vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/authoritative-fees", () => ({ getEffectiveMembershipAnnualFee: mocks.effectiveFee }));
 vi.mock("@/lib/xero-mappings", () => ({ getResolvedAccountMapping: mocks.mapping }));
@@ -26,6 +27,7 @@ vi.mock("@/lib/xero-sync", () => ({
   startXeroSyncOperation: mocks.startOperation,
 }));
 
+import { TEST_JOURNAL } from "./support/subscription-doors-double";
 import { AGE_TIER_DEFAULTS, type AgeTierSettingData } from "@/lib/policies/age-tier";
 import { __setFinancialYearEndMonthForTesting, getFinancialYearEndMonth } from "@/lib/financial-year";
 import { liabilityRuleFor, seasonChargeLiabilityRule, type SubscriptionLiabilitySettings } from "@/lib/policies/subscription";
@@ -966,7 +968,7 @@ describe("confirmAgeUpAdjustments", () => {
         findUnique: vi.fn(async () => existingAdjustment),
         create: vi.fn(async () => ({ id: "adjustment-1" })),
       },
-      membershipSubscriptionCharge: { upsert: vi.fn(async () => ({ id: "charge-top-up" })) },
+      membershipSubscriptionCharge: { findUnique: vi.fn(async (): Promise<{ id: string } | null> => null), upsert: vi.fn(async () => ({ id: "charge-top-up", createdAt: new Date("2026-07-01T00:00:00Z") })) },
     };
     return { tx, client: tx as unknown as Prisma.TransactionClient };
   }
@@ -980,6 +982,7 @@ describe("confirmAgeUpAdjustments", () => {
       preview: { ageUpAdjustments: items, dueDays: 30, yearEndMonth },
       source: "ANNUAL_BATCH",
       confirmedByMemberId: "officer-1",
+      journal: TEST_JOURNAL as never,
     });
 
   it("ends a June club's top-up coverage on 30 June, whatever the process cache says (#5604)", async () => {

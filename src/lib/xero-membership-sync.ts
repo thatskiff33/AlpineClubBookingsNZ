@@ -10,7 +10,7 @@
 import { Invoice, type XeroClient } from "xero-node";
 import logger from "@/lib/logger";
 import { prisma } from "./prisma";
-import { recordSubscriptionInvoicePayments } from "@/lib/subscription-journal-postings";
+import { recordSubscriptionInvoicePayments } from "@/lib/subscription-xero-receipts";
 import { clubSeasonYear } from "./financial-year";
 import { SEASON_YEAR_MAX, SEASON_YEAR_MIN } from "@/lib/season-year-range";
 import { refreshFinancialYearConfig } from "@/lib/financial-year-server";

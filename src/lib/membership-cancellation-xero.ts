@@ -15,7 +15,7 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
 import { prisma } from "@/lib/prisma";
-import { postCancellationCreditNoteWaiver } from "@/lib/subscription-journal-postings";
+import { postCancellationCreditNoteWaiver } from "@/lib/membership-cancellation-journal";
 import {
   buildXeroIdempotencyKey,
   buildXeroPayloadHash,

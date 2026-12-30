@@ -447,7 +447,7 @@ export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number })
                 {data.preview.entries.map((entry) => (
                   <div key={entry.key} className="rounded-md border p-3 text-sm">
                     <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{chargeAxisDisplayName({ membershipTypeName: entry.membershipTypeName, subscriptionCategoryName: entry.subscriptionCategoryName ?? null })} · {entry.recipient.name}</span><span className="tabular-nums">{formatCents(entry.chargedAmountCents, format)}</span></div>
-                    <p className="text-muted-foreground">{entry.billingBasis.replaceAll("_", " ")} · {entry.coveredMonths}/12 months · covers {entry.coveredMembers.map((member) => member.name).join(", ")}{entry.xeroAccountCode ? ` · Xero ${entry.xeroAccountCode}${entry.xeroItemCode ? ` / ${entry.xeroItemCode}` : ""}` : ""}</p>
+                    <p className="text-muted-foreground">{entry.billingBasis.replaceAll("_", " ")} · {entry.coveredMonths}/12 months · covers {entry.coveredMembers.map((member) => member.name).join(", ")}{entry.xeroAccountCode && !xeroInvoicingOff ? ` · Xero ${entry.xeroAccountCode}${entry.xeroItemCode ? ` / ${entry.xeroItemCode}` : ""}` : ""}</p>
                     {/* #2161 (D2): a PER_FAMILY charge can be marked as already
                         invoiced when the operator knows an ambiguous legacy
                         invoice already covered the family. */}

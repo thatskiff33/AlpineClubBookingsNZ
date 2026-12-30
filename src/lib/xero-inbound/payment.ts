@@ -2,7 +2,7 @@ import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { prisma } from "@/lib/prisma";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { syncAgeUpTopUpInvoiceById } from "@/lib/subscription-age-up-sync";
-import { recordSubscriptionInvoicePayments } from "@/lib/subscription-journal-postings";
+import { recordSubscriptionInvoicePayments } from "@/lib/subscription-xero-receipts";
 import { checkMembershipStatus } from "@/lib/xero-membership-sync";
 import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { invoicePaymentLinkMetadataFromXero } from "@/lib/xero-payment-link-metadata";

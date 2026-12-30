@@ -1,7 +1,7 @@
 import { reconcileOrganiserExtraInvoiceCash } from "@/lib/organiser-extra-receipt";
 import { type Invoice } from "xero-node";
 import { prisma } from "@/lib/prisma";
-import { recordSubscriptionInvoicePayments } from "@/lib/subscription-journal-postings";
+import { recordSubscriptionInvoicePayments } from "@/lib/subscription-xero-receipts";
 import { clubToday } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import {
