@@ -11424,8 +11424,8 @@ no lock, key or order is added, and the apply transaction is unchanged.
 Since #5466 an edit's credit note that two payments reach counts on the payment
 of the booking the edit was raised for, its anchor, whatever rows other payments
 hold (D1). Only the cents that anchor has already given back count on the payment
-whose invoice the note paid (D2): for a card, its actual card returns and the
-note above what it paid; for a bank transfer, what its clamp leaves out. So a
+whose invoice the note paid (D2): for a card, what it has actually given back
+and the note above what it paid; for a bank transfer, what its clamp leaves out. So a
 recipient B's figure reads anchor A's (`shared-note-owner.ts`, `INV-PAY-126`).
 B's decision reads A's links, A's `Payment` row and a card A's refund rows
 without locking A, in whatever snapshot or

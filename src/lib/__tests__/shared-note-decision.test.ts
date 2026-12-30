@@ -353,6 +353,15 @@ describe("a card booking's note on another booking's invoice (owner decision, 30
     expect(await centsOf()).toEqual({ a: 8_000, b: 1_000, c: 3_000 });
   });
 
+  it("the stated limit: a booking A paid partly with account credit counts only its card money, so its full card refund leaves the note to B", async () => {
+    // A cost $400: $300 by card, $100 from credit; its $300 back on the card is what its cancellation owes.
+    db.payments.push({ ...pay("a", "STRIPE"), amountCents: 30_000 }, pay("b"));
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    returned("pay-a", 30_000);
+    expect(await centsOf()).toEqual({ a: 5_000, b: 5_000 });
+  });
+
   it("a note on an older invoice of B's is no shared cents: it spills nowhere even with all of A returned", async () => {
     db.payments.push(pay("a", "STRIPE"), pay("b"));
     olderInvoiceOf("pay-b", "inv-b-old");
@@ -423,7 +432,7 @@ describe("the read-only shared-note report (#5466)", () => {
     allocate("a", "inv-b", 5_000);
     const out: string[] = [];
     await expect(runSharedNoteOwnerReportCli([], { out: (text) => out.push(text), err: () => undefined })).resolves.toBe(0);
-    const use = "note cn-n: $50.00 of A pay-a (booking booking-a, STRIPE) pays B pay-b $50.00; given back on A: $50.00 by card refund or account credit";
+    const use = "note cn-n: $50.00 of A pay-a (booking booking-a, STRIPE) pays B pay-b $50.00; given back on A: $50.00 by card refund, account credit or hand-back";
     expect(out).toContain(`    ${use}`);
     expect(out).toContain("1 shared note(s) to check by hand: the note still pays another booking, and its own card booking has also given money back. An ordinary cancellation is listed too, so this proves nothing.");
     expect(out).toContain(`  CHECK  ${use}`);

@@ -3043,7 +3043,7 @@ only one goes. The limits are at the end of this section.
   note was allocated to: note by note in id order, then in invoice order, each
   up to its allocation. What they are depends on how the anchor was paid.
   - **Card** (`cardAnchorOverflowCents`): what the anchor has actually given
-    back (card refunds, or account credit where its cancellation chose that) and
+    back (card refunds, account credit from its cancellation, hand-backs) and
     its shared notes together cannot exceed what it paid; the excess is what
     counts elsewhere. A paid $400 with its $50 note on B's invoice: $350
     returned leaves B counting nothing, $370 leaves B counting $20, $400 leaves
@@ -3118,15 +3118,18 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
   recount listed above (pinned).
 - **The $50 refunded on A's card as well.** Where the $50 went back on A's card
   and the note still pays B, the member has it twice. That happens two ways: a
-  treasurer refunds it by hand; or the app did, because until #3993 (11 Nov 2026)
-  a price cut on a card booking refunded the card and raised the edit's note too.
+  treasurer refunds it by hand; or the app did, because before release 0.14.0
+  (#3993) a price cut on a card booking refunded the card and raised the edit's
+  note too.
   The rule reads that refund as any other money A gave back and does not match it
   to the note. A cancelled and recounted first gives back another $350 and then B
   $350: $750 in all. B cancelled first, or before A's recount, gives back $400 and
   A $350: $800 in all, $50 more than came in. The card rule of 2 Dec 2026 held B
   at $350 where the app's refund had its own refund note as well. Nothing recovers
-  the $50. The owner report lists each such note to check by hand; removing the
-  note from B's invoice in Xero puts it right while B is not yet cancelled.
+  the $50. The owner report lists each such note to check by hand. Removing the
+  note from B's invoice is no remedy alone: B's payment stays at $400 though its
+  member paid $350, so B then gives back $400. It is right only once B's member
+  has paid the $50 that removing it leaves owing.
 - **A booking A paid partly with account credit.** The rule compares what A gave
   back with what A paid by card alone. A cost $400, $300 by card and $100 from
   credit, and was cut to $350: its $300 card refund already counts the $50 on B,

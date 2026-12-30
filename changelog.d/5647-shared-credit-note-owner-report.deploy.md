@@ -26,10 +26,12 @@ The report has two lists:
 - Lines marked CHECK: the note still pays booking B, and booking A, paid by card,
   has also given money back. If some of that was the note's own money, the member
   has had it twice, and cancelling booking B could pay out $50 too much. The app
-  itself could do this until 11 November 2026: a price cut refunded the card and
-  raised a credit note too. An ordinary cancellation is listed as well, so the
-  line is a question, not a finding: check what each refund was for before
-  booking B is cancelled.
+  itself did this before the site was upgraded to 0.14.0: a price cut refunded
+  the card and raised a credit note too. An ordinary cancellation is listed as
+  well, so the line is a question, not a finding: check what each refund was for,
+  and agree any recovery, before booking B is cancelled. Do not just remove the
+  note from booking B's invoice: that is right only if B's member also pays the
+  $50 it leaves owing.
 
 The report can be run any time after the deploy: a payment a Xero sync has
 already moved is still listed. It changes nothing. Each stored total moves on

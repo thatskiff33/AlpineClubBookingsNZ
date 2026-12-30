@@ -354,6 +354,15 @@ let prisma: PrismaClient;
       expect(await cancel(A)).toBe(A_FINAL_CENTS);
     });
 
+    it("removing the note from B's invoice is no remedy alone: B is still held at $400, so B gives back $50 more than its member paid", async () => {
+      expect(await cancel(A)).toBe(A_FINAL_CENTS);
+      await syncCancellationNote(A, A_FINAL_CENTS);
+      expect(await refunded(B)).toBe(NOTE_CENTS);
+      await xeroNote(NOTE, NOTE_CENTS, []);
+      expect(await refunded(B)).toBe(0);
+      expect(await cancel(B)).toBe(PAID_CENTS);
+    });
+
     it("A cancelled, B cancelled before A's recount: the same $50 over", async () => {
       expect(await cancel(A)).toBe(A_FINAL_CENTS);
       expect(await cancel(B)).toBe(PAID_CENTS);

@@ -472,8 +472,8 @@ export type AnchorSharedNotes = {
   /** Every note that pays another payment's invoice, an older one included, for the report's check list. */
   usedElsewhere: ReadonlyArray<UsedElsewhere>;
   /**
-   * What a card payment has given back (`organiserChildRefundedCents`): its card refunds, and what a cancellation kept
-   * as account credit, which its stored total holds too. Null for a bank transfer, whose returns only its links record.
+   * What a card payment has given back (`organiserChildRefundedCents`): its card refunds, and the account credit and
+   * hand-backs its stored total holds too. Null for a bank transfer, whose returns only its links record.
    */
   cardReturnedCents: number | null;
   /** The cents of `notes` the payment cannot give up, which its recipients count (D2). */

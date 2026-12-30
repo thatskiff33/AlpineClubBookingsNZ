@@ -4191,8 +4191,8 @@ pnpm run xero:shared-note-owner-report --json # the same, machine-readable
    refunded total and status under each rule and as stored, and the credit notes
    that made it a candidate. Under it, each shared note names booking A (the one
    it was raised for), booking B (whose invoice it pays), how much of it does,
-   and what A has given back, by card refund or as account credit. The output
-   names members' payments, so never post it publicly.
+   and what A has given back (card refunds, account credit and hand-backs). The
+   output names members' payments, so never post it publicly.
 2. **Check each in Xero.** An edit's note is the money of the booking its edit
    was raised for. Booking A paid $400, was cut to $350, and its $50 note pays
    part of booking B's $400 invoice: cancelled in full, A gives back $350 and B
@@ -4205,13 +4205,20 @@ pnpm run xero:shared-note-owner-report --json # the same, machine-readable
 3. **Check each line marked CHECK.** The note still pays B, and card booking A
    has also given money back. If some of it was the note's own $50, A's member has
    had it twice. That can be a refund the treasurer made by hand, or one the app
-   made: until #3993 (11 Nov 2026) a price cut on a card booking refunded the card
-   and raised a note as well. An ordinary cancellation is listed too, so the
-   amount alone proves nothing: look at A's refunds in Stripe, its account credit
-   and its edit history, and ask what each was for. Where the $50 did go back,
-   remove the note from B's invoice in Xero before B is cancelled, or agree with
-   the owner how to recover it.
-4. **Decide with the owner.** The report corrects nothing, and there is no
+   made: before the site was upgraded to 0.14.0 (#3993) a price cut on a card
+   booking refunded the card and raised a note as well. An ordinary cancellation
+   is listed too, so the amount alone proves nothing: look at A's refunds in
+   Stripe, its account credit, its completed refund tasks and its edit history,
+   and ask what each was for. Where the $50 did go back, agree with the owner how
+   to recover it before B is cancelled. Do not just remove the note from B's
+   invoice: B's member paid $350, the app holds B at $400, and B would then give
+   back $400. Removing it is right only if B's member also pays the $50 that
+   leaves owing.
+4. **Booking A paid partly with account credit.** The rule sets what A gave back
+   against what A paid by card or bank alone, so B can show the $50 as refunded
+   after A is cancelled although A kept to its own price. B's member is then paid
+   $50 too little; check both bookings before cancelling B.
+5. **Decide with the owner.** The report corrects nothing, and there is no
    repair: each stored total moves at its payment's next recount. Any refund
    or recovery for a booking already cancelled is the owner's decision.
 
