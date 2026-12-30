@@ -56,6 +56,7 @@ let bookingsRoute: typeof import("@/app/api/bookings/route");
 let lifecycle: typeof import("@/lib/bed-allocation-lifecycle");
 let board: typeof import("@/lib/bed-allocation-board");
 let autoAllocate: typeof import("@/lib/bed-allocation-auto-allocate");
+let move: typeof import("@/lib/bed-allocation-move");
 let savedModules: { bedAllocation: boolean } | null = null;
 
 const RANGE = { from: day(NIGHTS[0]!), to: day(CHECK_OUT), fromDate: NIGHTS[0]!, toDate: CHECK_OUT };
@@ -97,6 +98,14 @@ async function bedsOf(guest: string): Promise<Array<[string, string]>> {
   return rows.map((row) => [row.stayDate.toISOString().slice(0, 10), row.roomId]);
 }
 const nightsOf = async (guest: string) => (await bedsOf(`${PREFIX}${guest}`)).map(([night]) => night);
+
+/** What the officer's reviewed move of `guest`'s whole stay to a bed in `roomId` is refused for. */
+async function reviewMove(guest: string, roomId: string) {
+  const anchor = await prisma.bedAllocation.findFirstOrThrow({ where: { bookingGuestId: `${PREFIX}${guest}` }, orderBy: { stayDate: "asc" } });
+  const request = { anchorAllocationId: anchor.id, destinationBedId: `${roomId}-bed-1`, scope: "BOOKING_GUEST" } as const;
+  const preview = await move.previewBedAllocationMove(request);
+  return { request: { ...request, previewDigest: preview.digest }, refusals: preview.conflicts.map((conflict) => [conflict.stayDate, conflict.code]) };
+}
 
 const dashboard = () => board.getBedAllocationDashboard({ range: RANGE, lodgeId: LODGE });
 
@@ -215,6 +224,7 @@ async function seedFixtures() {
     lifecycle = await import("@/lib/bed-allocation-lifecycle");
     board = await import("@/lib/bed-allocation-board");
     autoAllocate = await import("@/lib/bed-allocation-auto-allocate");
+    move = await import("@/lib/bed-allocation-move");
     const email = await import("@/lib/email");
     vi.spyOn(email, "sendAdminNewBookingAlert").mockResolvedValue(undefined as never);
     vi.spyOn(email, "sendBookingConfirmedEmail").mockResolvedValue(undefined as never);
@@ -448,5 +458,57 @@ async function seedFixtures() {
     expect(await nightsOf("kid")).toEqual(NIGHTS);
     expect(await bedsOf(`${PREFIX}kid`)).toEqual(await bedsOf(`${PREFIX}adult`));
     expect((await dashboard()).warnings).toEqual([]);
+  });
+
+  it.each([
+    ["the child into the linked adult's room", "kid", "adult"],
+    ["the adult into the linked child's room", "adult", "kid"],
+  ])("an officer can move %s", async (_name, moving, staying) => {
+    const [roomA, roomB] = ROOMS as [string, string];
+    const parent = await seed("parent", [{ name: "adult", tier: "ADULT" }]);
+    const child = await seed("child", [{ name: "kid", tier: "CHILD" }], nonMemberHalfOf(parent));
+    const bookingOf = { adult: parent, kid: child } as Record<string, string>;
+    await putInBed(bookingOf[staying]!, staying, roomA, 0);
+    await putInBed(bookingOf[moving]!, moving, roomB, 0);
+
+    const { request, refusals } = await reviewMove(moving, roomA);
+    expect(refusals).toEqual([]);
+    expect(await move.applyBedAllocationMove({ request, actorMemberId: OWNER })).toMatchObject({ movedRowCount: 3 });
+    expect(await bedsOf(`${PREFIX}${moving}`)).toEqual(NIGHTS.map((night) => [night, roomA]));
+    expect((await dashboard()).warnings).toEqual([]);
+  });
+
+  it.each([
+    ["another member's booking", { memberId: OTHER_OWNER }, () => ({})],
+    ["the same member's other, unlinked booking", {}, () => ({})],
+    ["the organiser of the group trip the child's booking joined", { memberId: OTHER_OWNER }, (adults: string) => ({ parentBookingId: adults })],
+    ["a cancelled linked half", { status: "CANCELLED" }, nonMemberHalfOf],
+    ["a deleted linked half", { deletedAt: day("2026-06-30") }, nonMemberHalfOf],
+  ] as const)("an officer still cannot move a child in with an adult from %s", async (_name, adultFields, childFields) => {
+    const [roomA, roomB] = ROOMS as [string, string];
+    const adults = await seed("adults", [{ name: "adult", tier: "ADULT" }], adultFields);
+    await putInBed(adults, "adult", roomA, 0);
+    await putInBed(await seed("child", [{ name: "kid", tier: "CHILD" }], childFields(adults)), "kid", roomB, 0);
+
+    const { request, refusals } = await reviewMove("kid", roomA);
+    expect(refusals).toEqual(NIGHTS.map((night) => [night, "ADULT_MINOR_MIX"]));
+    await expect(move.applyBedAllocationMove({ request, actorMemberId: OWNER })).rejects.toMatchObject({ code: "MOVE_CONFLICT" });
+    expect(await bedsOf(`${PREFIX}kid`)).toEqual(NIGHTS.map((night) => [night, roomB]));
+  });
+
+  it("an officer still cannot move a joiner's child in with the organiser once both accounts are one member", async () => {
+    const [roomA, roomB] = ROOMS as [string, string];
+    const organiser = await seed("organiser", [{ name: "adult", tier: "ADULT" }]);
+    await putInBed(organiser, "adult", roomA, 0);
+    const joiner = await seed("joiner", [{ name: "kid", tier: "CHILD" }], { parentBookingId: organiser });
+    await putInBed(joiner, "kid", roomB, 0);
+    // `cleanCase` deletes the organiser's booking, which takes the trip with it.
+    await prisma.groupBooking.create({
+      data: {
+        organiserBookingId: organiser, organiserMemberId: OWNER, joinCode: `${PREFIX}trip`, paymentMode: "EACH_PAYS_OWN",
+        joins: { create: { bookingId: joiner, joinerMemberId: OWNER } },
+      },
+    });
+    expect((await reviewMove("kid", roomA)).refusals).toEqual(NIGHTS.map((night) => [night, "ADULT_MINOR_MIX"]));
   });
 });
