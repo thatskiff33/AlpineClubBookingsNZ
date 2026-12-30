@@ -418,8 +418,8 @@ export async function recordHandBackDismissal(tx: Prisma.TransactionClient, jour
 /**
  * #5005 child D (owner decision O1): a cancelled imported booking's hand-back given as account credit
  * (`giveImportedRefundAsCredit`). No bank refund will be paid, so the debt the cancel's raise posted is withdrawn
- * exactly, as an allowed dismissal's is; the credit itself waits for ledger M5, as every cancelled bank-transfer
- * booking's credit does. After the completion's claim and under its locks, so a lost claim leaves the debt; a
+ * exactly, as an allowed dismissal's is; `createCancellationCredit` has already posted the credit itself (R09), or
+ * left it for M9 where that door skips it. After the completion's claim and under its locks, so a lost claim leaves the debt; a
  * journal refusal rolls the credit back.
  */
 export async function withdrawCreditedHandBackDebt(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {

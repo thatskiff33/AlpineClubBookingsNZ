@@ -81,7 +81,7 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     importOnly: true,
   },
   "scripts/booking-ledger-census.ts": {
-    reason: "the census command asks whether the club's journal is inactive (a pure decision on its format)",
+    reason: "the census command asks whether the club's journal is inactive, and prints the two member-credit reports (read-only)",
     importOnly: false,
   },
   // #4910: the nightly check runs the same census, so it asks the same question of the club's format.
