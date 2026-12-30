@@ -7,7 +7,9 @@
  *  2. Where the cancel settled card money, the invoice and the refund's note end
  *     with Xero's bank and income both at what the club kept, however the note
  *     stands, and asking again adds nothing.
- *  3. A link's save that loses its wait for `lock(1)` never makes a second
+ *  3. The same where a paid change left the first invoice short, and that
+ *     shortfall's invoice (`INV-PAY-191`) is in Xero, was refused, or never was.
+ *  4. A link's save that loses its wait for `lock(1)` never makes a second
  *     invoice, payment or email.
  *
  * REAL: the member's cancel, the enqueues, both workers, the officer's Retry and
@@ -33,13 +35,16 @@ vi.mock("@/lib/xero-invoice-email", async (actual) => ({
     return { body: {} };
   },
 }));
-const stripe = vi.hoisted(() => ({ refunds: 0 }));
+/** The refunds Stripe made, which it lists when it is asked. */
+const stripe = vi.hoisted(() => ({ refunds: [] as Array<{ payment_intent: string }> }));
 vi.mock("@/lib/stripe", async (actual) => ({
   ...((await actual()) as object),
   processRefund: async (asked: { amountCents: number; paymentIntentId: string; metadata?: object }) => {
-    stripe.refunds += 1;
-    return { id: `re_race1294_${stripe.refunds}`, object: "refund", status: "succeeded", amount: asked.amountCents, payment_intent: asked.paymentIntentId, charge: "ch_1294", currency: "nzd", reason: null, created: Math.floor(Date.now() / 1000), metadata: asked.metadata ?? {} };
+    const refund = { id: `re_race1294_${stripe.refunds.length + 1}`, object: "refund", status: "succeeded", amount: asked.amountCents, payment_intent: asked.paymentIntentId, charge: "ch_1294", currency: "nzd", reason: null, created: Math.floor(Date.now() / 1000), metadata: asked.metadata ?? {} };
+    stripe.refunds.push(refund);
+    return refund;
   },
+  listRefundsForPaymentIntent: async (intent: string) => stripe.refunds.filter((refund) => refund.payment_intent === intent),
   cancelPaymentIntentIfCancellable: async (id: string) => ({ paymentIntent: { id, status: "canceled" }, canceled: true }),
 }));
 /** The one budget a wait for `lock(1)` runs on, so a test can let it run out in a moment. */
@@ -56,6 +61,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
   afterEach(async () => {
     mail.asked = [];
     mail.beforeSend = null;
+    stripe.refunds = [];
     wait.budget.timeout = 30_000;
     const payment = { payment: { bookingId: h.BOOKING } };
     await h.prisma.paymentRefund.deleteMany({ where: payment });
@@ -163,6 +169,37 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
     await cancelWorkEnded();
     await h.runWorkers();
     expect(invoices()).toEqual([]);
+  }
+  /**
+   * From the moment Xero has made the invoice, somebody else holds `lock(1)` for
+   * longer than the save's budget. The wait is a statement PostgreSQL does not
+   * give up, so a try is told it lost only once the key is free again. With
+   * `every`, the budget stays too short for any try to finish.
+   */
+  async function lockHeldOnceMade({ every }: { every: boolean }) {
+    let holder: Promise<unknown> = Promise.resolve();
+    await aroundInvoiceCreate("after", firstOnly(async () => {
+      await new Promise<void>((held) => {
+        holder = h.prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+          held();
+          await new Promise((release) => setTimeout(release, 500));
+        }, { timeout: 60_000 });
+      });
+      wait.budget.timeout = every ? 1 : 250;
+    }));
+    return { ended: async () => { await holder; wait.budget.timeout = 30_000; } };
+  }
+  /** The invoice is in Xero, with its payment or its email, and the booking does not say so. */
+  async function madeAndNotLinked(how: "card" | "bank transfer", refundPercentage = 75) {
+    if (how === "card") await paidByCard(refundPercentage);
+    else await h.internetBankingBooking(20_000);
+    const lock = await lockHeldOnceMade({ every: true });
+    await queueInvoice();
+    await h.runWorkers();
+    await lock.ended();
+    expect(await linkedInvoice()).toBeNull();
+    expect(await invoiceRow()).toMatchObject({ status: "FAILED", xeroObjectId: h.fake.snapshot().invoices[0]!.invoiceID, requestPayload: expect.objectContaining({ invoiceNamedByApp: true }) });
   }
   /** The nightly self-heal, a day later, and what it queued. */
   async function nightly() {
@@ -495,6 +532,116 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
     });
   });
 
+  describe("a change of 50 dollars, paid by card, made the first invoice bill less than the booking was worth", () => {
+    const CHANGE = "pi_race1294_change";
+    /** The booking goes from 200 dollars to 250, and the member pays the 50 by card. */
+    async function changePaid() {
+      const change = await h.prisma.bookingModification.create({ data: { bookingId: h.BOOKING, memberId: h.MEMBER, modificationType: "BATCH_MODIFY", previousData: {}, newData: { primaryInvoiceSettlement: { settledAgainstPrimaryInvoice: true } }, priceDiffCents: 5_000 } });
+      await h.reprice(25_000);
+      await h.prisma.paymentTransaction.create({ data: { paymentId: h.PAYMENT, kind: "ADDITIONAL", source: "STRIPE", amountCents: 5_000, status: "SUCCEEDED", stripePaymentIntentId: CHANGE, bookingModificationId: change.id } });
+      await h.prisma.payment.update({ where: { id: h.PAYMENT }, data: { amountCents: 25_000 } });
+    }
+    const shortfallRows = () => noteRows("SUPPLEMENTARY_INVOICE");
+    const receipts = () => noteRows("ADDITIONAL_CAPTURE_RECEIPT");
+    /** The booking is cancelled, and half of the 250 dollars goes back to the card. */
+    async function cancelHalfBack() {
+      await cancel();
+      await cancelWorkEnded();
+      await h.runWorkers();
+    }
+
+    /**
+     * The change lands while Xero makes the first invoice, which is linked with its
+     * shortfall queued; the run then fails before it can finish its operation.
+     */
+    async function firstInvoiceFailedAfterItsShortfall({ refused }: { refused: boolean }) {
+      await paidByCard(50);
+      await aroundInvoiceCreate("before", async (nth) => {
+        if (nth === 1) await changePaid();
+        else if (refused && nth === 2) throw Object.assign(new Error("Xero refused: 400 account code"), { response: { statusCode: 400 } });
+      });
+      await h.prisma.$executeRawUnsafe(`CREATE FUNCTION race_1294_no_end() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'race-1294: no end today'; END $$`);
+      await h.prisma.$executeRawUnsafe(`CREATE TRIGGER race_1294_no_end BEFORE UPDATE ON "XeroSyncOperation" FOR EACH ROW WHEN (NEW."queueType" = 'BOOKING_INVOICE' AND NEW."status" = 'SUCCEEDED') EXECUTE FUNCTION race_1294_no_end()`);
+      try {
+        await queueInvoice();
+        await h.runWorkers();
+      } finally {
+        await h.prisma.$executeRawUnsafe(`DROP TRIGGER race_1294_no_end ON "XeroSyncOperation"`);
+        await h.prisma.$executeRawUnsafe(`DROP FUNCTION race_1294_no_end()`);
+      }
+      expect(await invoiceRow()).toMatchObject({ status: "FAILED" });
+      expect(await linkedInvoice()).not.toBeNull();
+    }
+
+    it("the shortfall's invoice is in Xero with its own payment: the first invoice's Retry adds nothing, and Xero ends at the 125 dollars the club kept", async () => {
+      await firstInvoiceFailedAfterItsShortfall({ refused: false });
+      await cancelHalfBack();
+      await retryInvoice();
+      expect(await invoiceRow()).toMatchObject({ status: "SUCCEEDED" });
+      expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 0, status: "PAID" }, { totalCents: 5_000, amountDueCents: 0, status: "PAID" }]);
+      expect(h.noteCents()).toEqual([12_500]);
+      expect(books()).toEqual({ bank: 12_500, income: 12_500 });
+      expect(await tasks()).toEqual([]);
+      await askingAgainAddsNothing();
+    });
+
+    it("Xero refused the shortfall's invoice: the first invoice's Retry raises no other, and the change's 50 dollars stay on a failed operation an officer sees", async () => {
+      await firstInvoiceFailedAfterItsShortfall({ refused: true });
+      await cancelHalfBack();
+      await retryInvoice();
+      expect(await invoiceRow()).toMatchObject({ status: "SUCCEEDED" });
+      expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 0, status: "PAID" }]);
+      expect(h.noteCents()).toEqual([12_500]);
+      // 75 here, and the 50 that neither the refused invoice nor its payment brought in: the 125 the club kept.
+      expect(books()).toEqual({ bank: 7_500, income: 7_500 });
+      expect(await shortfallRows()).toMatchObject([{ status: "FAILED", requestPayload: expect.objectContaining({ primaryInvoiceGap: true, priceDiffCents: 5_000 }) }]);
+      expect(await receipts()).toMatchObject([{ status: "FAILED", responsePayload: { refused: "gap-invoice-not-in-xero" } }]);
+      await askingAgainAddsNothing();
+    });
+
+    it("MUTATION: the shortfall's invoice was withdrawn unsent: a Retry after the cancel does not queue it again", async () => {
+      await firstInvoiceFailedAfterItsShortfall({ refused: true });
+      const [row] = await shortfallRows();
+      await h.prisma.xeroSyncOperation.update({ where: { id: row!.id }, data: { status: "CANCELLED" } });
+      await cancelHalfBack();
+      await retryInvoice();
+      expect(await shortfallRows()).toMatchObject([{ status: "CANCELLED" }]);
+      expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 0, status: "PAID" }]);
+      expect(books()).toEqual({ bank: 7_500, income: 7_500 });
+      await askingAgainAddsNothing();
+    });
+
+    it("MUTATION: Xero never had the first invoice: the Retry bills all 250 dollars on it, both payments are on it, and there is no shortfall", async () => {
+      await paidByCard(50);
+      await xeroRefusesTheFirst();
+      await queueInvoice();
+      await h.runWorkers();
+      await changePaid();
+      await cancelHalfBack();
+      await retryInvoice();
+      expect(invoices()).toEqual([{ totalCents: 25_000, amountDueCents: 0, status: "PAID" }]);
+      expect(h.noteCents()).toEqual([12_500]);
+      expect(books()).toEqual({ bank: 12_500, income: 12_500 });
+      expect((await invoiceRow()).requestPayload).toMatchObject({ primaryInvoiceBilledFee: { primaryInvoiceCashCents: 25_000, paymentIntentIdsRecordedAtLink: [INTENT, CHANGE] } });
+      expect([...(await shortfallRows()), ...(await receipts()), ...(await tasks())]).toEqual([]);
+      await askingAgainAddsNothing();
+    });
+
+    it("MUTATION: Xero made the first invoice and its link was lost: the Retry after the cancel links it, no shortfall is billed, and the treasurer is told of the 50 dollars", async () => {
+      await madeAndNotLinked("card", 50);
+      await changePaid();
+      await cancelHalfBack();
+      await retryInvoice();
+      expect(invoices()).toEqual([{ totalCents: 20_000, amountDueCents: 0, status: "PAID" }]);
+      expect(h.noteCents()).toEqual([12_500]);
+      // 75 here and the 50 the treasurer is asked to put right: the 125 the club kept.
+      expect(books()).toEqual({ bank: 7_500, income: 7_500 });
+      expect(await tasks()).toMatchObject([{ lastErrorCode: "PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF", requestPayload: expect.objectContaining({ cardMoneyLeftOffCents: 5_000 }) }]);
+      expect([...(await shortfallRows()), ...(await receipts())]).toEqual([]);
+      await askingAgainAddsNothing();
+    });
+  });
+
   describe("money captured after the cancel", () => {
     /** The refund's note, voided in Xero with no officer's answer yet, as an inbound sync leaves it. */
     const voidedNote = () => h.prisma.xeroObjectLink.create({ data: { localModel: "Payment", localId: h.PAYMENT, xeroObjectType: "CREDIT_NOTE", xeroObjectId: "race-1294-voided", xeroObjectNumber: "CN-1294", role: "REFUND_CREDIT_NOTE", active: false, metadata: { status: "VOIDED", amountCents: 15_000, watermarkCents: 15_000 } } });
@@ -546,37 +693,6 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
   });
 
   describe("the save of the link loses its wait for lock(1)", () => {
-    /**
-     * From the moment Xero has made the invoice, somebody else holds `lock(1)` for
-     * longer than the save's budget. The wait is a statement PostgreSQL does not
-     * give up, so a try is told it lost only once the key is free again. With
-     * `every`, the budget stays too short for any try to finish.
-     */
-    async function lockHeldOnceMade({ every }: { every: boolean }) {
-      let holder: Promise<unknown> = Promise.resolve();
-      await aroundInvoiceCreate("after", firstOnly(async () => {
-        await new Promise<void>((held) => {
-          holder = h.prisma.$transaction(async (tx) => {
-            await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-            held();
-            await new Promise((release) => setTimeout(release, 500));
-          }, { timeout: 60_000 });
-        });
-        wait.budget.timeout = every ? 1 : 250;
-      }));
-      return { ended: async () => { await holder; wait.budget.timeout = 30_000; } };
-    }
-    /** The invoice is in Xero, with its payment or its email, and the booking does not say so. */
-    async function madeAndNotLinked(how: "card" | "bank transfer") {
-      if (how === "card") await paidByCard(75);
-      else await h.internetBankingBooking(20_000);
-      const lock = await lockHeldOnceMade({ every: true });
-      await queueInvoice();
-      await h.runWorkers();
-      await lock.ended();
-      expect(await linkedInvoice()).toBeNull();
-      expect(await invoiceRow()).toMatchObject({ status: "FAILED", xeroObjectId: h.fake.snapshot().invoices[0]!.invoiceID, requestPayload: expect.objectContaining({ invoiceNamedByApp: true }) });
-    }
     /** One invoice, linked, with one card payment or one email, and nothing left on the row that names it. */
     async function madeOnce(how: "card" | "bank transfer") {
       expect(h.invoiceCents()).toEqual([20_000]);
