@@ -30,6 +30,7 @@ import {
   formatClubInstantTime,
   formatClubInstantWeekdayDate,
   formatClubLongDate,
+  formatClubLongDayMonth,
   formatClubLongWeekday,
   formatClubLongWeekdayDate,
   formatClubLongWeekdayDayMonth,
@@ -234,6 +235,7 @@ describe("the five shapes CT-4 added, and the local formatters four of them reti
       "Thursday, 16 April 2026",
     );
     expect(formatClubDayMonth(cd("2026-04-16"), NZ)).toBe("16 Apr");
+    expect(formatClubLongDayMonth(cd("2026-04-16"), NZ)).toBe("16 April");
     expect(formatClubShortMonthYear(cd("2026-04-16"), NZ)).toBe("Apr 2026");
     expect(formatClubLongWeekday(cd("2026-04-16"), NZ)).toBe("Thursday");
     expect(formatClubShortMonth(cd("2026-04-16"), NZ)).toBe("Apr");
@@ -255,6 +257,7 @@ describe("the five shapes CT-4 added, and the local formatters four of them reti
     const rendered = [
       formatClubLongWeekdayDate(day, NZ),
       formatClubDayMonth(day, NZ),
+      formatClubLongDayMonth(day, NZ),
       formatClubShortMonthYear(day, NZ),
       formatClubLongWeekday(day, NZ),
       formatClubShortMonth(day, NZ),
@@ -530,6 +533,7 @@ describe("#3566: a club on another locale reads its dates in that locale", () =>
     ["weekday", formatClubWeekday],
     ["longWeekday", formatClubLongWeekday],
     ["dayMonth", formatClubDayMonth],
+    ["longDayMonth", formatClubLongDayMonth],
     ["weekdayDayMonth", formatClubWeekdayDayMonth],
     ["longWeekdayDayMonth", formatClubLongWeekdayDayMonth],
     ["longWeekdayDate", formatClubLongWeekdayDate],
@@ -699,6 +703,8 @@ describe("#3566: the format argument is required, and the compiler is the census
       () => formatClubLongWeekday(day),
       // @ts-expect-error — formatClubDayMonth(date) has no one-argument form (#3566)
       () => formatClubDayMonth(day),
+      // @ts-expect-error — formatClubLongDayMonth(date) has no one-argument form (#3566)
+      () => formatClubLongDayMonth(day),
       // @ts-expect-error — formatClubWeekdayDay(date) has no one-argument form (#3566)
       () => formatClubWeekdayDay(day),
       // @ts-expect-error — formatClubWeekdayDayMonth(date) has no one-argument form (#3566)
@@ -739,7 +745,7 @@ describe("#3566: the format argument is required, and the compiler is the census
       () => bindClubTime(AUCKLAND),
     ];
     // The directives are the assertion; the closures are never called.
-    expect(calls).toHaveLength(28);
+    expect(calls).toHaveLength(29);
   });
 });
 

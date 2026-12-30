@@ -16,7 +16,7 @@ vi.mock("@/components/lodge-select", () => ({
 
 import { loadRefusalCases, refusalCases } from "@/lib/__tests__/support/refund-refusal-cases";
 import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
-import { MinimumNightStaySection } from "../minimum-night-stay-section";
+import { ScopedMinimumNightStaySection } from "./support/scoped-minimum-night-stay-section";
 import {
   MIN_STAY_LOAD_FAILED,
   MIN_STAY_VIEW_FORBIDDEN,
@@ -61,7 +61,7 @@ const POLICY = {
 };
 // This club shows no scope select, so no sentence mentions a lodge.
 const CLUB_WRITES = minimumStayWrites(false);
-const panel: ReactElement = <MinimumNightStaySection />;
+const panel: ReactElement = <ScopedMinimumNightStaySection />;
 const reply = (status: number, body: unknown) => Response.json(body, { status });
 
 /** GETs answer the list (or `listAnswer`); every write answers `write`. */

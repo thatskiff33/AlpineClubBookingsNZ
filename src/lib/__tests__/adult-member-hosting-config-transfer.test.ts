@@ -63,6 +63,7 @@ function db(hosting: unknown[] = [clubPolicy, lodgePolicy]): ReadDb {
     lodge: { findMany: vi.fn().mockResolvedValue([lodge]) },
     minimumStayPolicy: { findMany: vi.fn().mockResolvedValue([]) },
     adultMemberHostingPolicy: { findMany: vi.fn().mockResolvedValue(hosting) },
+    waitlistMinimumStayPolicy: { findMany: vi.fn().mockResolvedValue([]) },
   } as unknown as ReadDb;
 }
 

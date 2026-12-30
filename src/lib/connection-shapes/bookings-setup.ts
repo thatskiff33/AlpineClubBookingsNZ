@@ -21,6 +21,7 @@ import type {
   MembershipTypeSeasonRate,
   MinimumStayPolicy,
   Season,
+  WaitlistMinimumStayBasis,
 } from "@prisma/client";
 
 import type { AgeTierSettingData } from "@/lib/age-tier";
@@ -34,6 +35,7 @@ import type {
   AdultMemberHostingSettingSource,
   EffectiveAdultMemberHostingMode,
 } from "@/lib/policies/adult-member-hosting";
+import type { WaitlistMinimumStaySource } from "@/lib/waitlist-minimum-stay-policy";
 
 // ---------------------------------------------------------------------------
 // Seasons
@@ -234,6 +236,35 @@ export const ADMIN_ADULT_MEMBER_HOSTING_CONNECTION_SHAPE = connectionShapeFor<Ad
     hostScopeSource: true,
     preview: true,
   },
+});
+
+// ---------------------------------------------------------------------------
+// The waitlist and the minimum stay
+// ---------------------------------------------------------------------------
+
+/** The route's GET and save body: this scope's answer, the club's, and the one in force. */
+export type WaitlistMinimumStayAnswer = {
+  scopeKey: string;
+  lodgeId: string | null;
+  /** Null on a lodge that follows the club. */
+  basis: WaitlistMinimumStayBasis | null;
+  version: number;
+  configured: boolean;
+  clubBasis: WaitlistMinimumStayBasis;
+  effective: {
+    basis: WaitlistMinimumStayBasis;
+    source: WaitlistMinimumStaySource;
+  };
+};
+
+export const ADMIN_WAITLIST_MINIMUM_STAY_CONNECTION_SHAPE = connectionShapeFor<WaitlistMinimumStayAnswer>({
+  scopeKey: true,
+  lodgeId: true,
+  basis: true,
+  version: true,
+  configured: true,
+  clubBasis: true,
+  effective: { basis: true, source: true },
 });
 
 // ---------------------------------------------------------------------------

@@ -10,7 +10,9 @@ import { additionalPaymentEpisodeStartedAt } from "@/lib/additional-payment-chas
 import { InternetBankingPaymentCard } from "./internet-banking-payment-card";
 import { ConfirmDraftButton } from "@/components/confirm-draft-button";
 import { WaitlistOfferCard } from "@/components/waitlist-offer-card";
+import { waitlistOfferWaitsForReview } from "@/lib/booking-review";
 import { getBookingPaymentMode } from "@/lib/booking-payment-flow";
+import { formatDateOnly } from "@/lib/date-only";
 import { WAITLIST_OFFER_HOURS } from "@/lib/waitlist";
 import { isBookingOwnAmountOwed } from "@/lib/booking-status";
 import type { BookingDetailRecord } from "../_lib/load-booking-detail";
@@ -47,6 +49,20 @@ function waitlistPauseCopy(reason: NonNullable<DisplayedWaitlistPosition["paused
       : "This lodge is closed. You may still get offers at other open lodges you chose. Your original join time still counts.";
   }
   return "Offers are paused. When they resume, the queue will use the original date and time this booking joined the waitlist.";
+}
+
+/** What an open offer covers and costs: the nights left, with the check-in first asked for (`INV-CAP-044`). */
+function waitlistOfferTerms(booking: BookingDetailRecord) {
+  return {
+    removedGuestCount: booking.waitlistRemovedGuestCount,
+    reviewBeforePayment: waitlistOfferWaitsForReview(booking, booking.waitlistOfferedPriceCents ?? booking.finalPriceCents),
+    checkIn: formatDateOnly(booking.checkIn),
+    checkOut: formatDateOnly(booking.checkOut),
+    requestedCheckIn: booking.waitlistRequestedCheckIn && formatDateOnly(booking.waitlistRequestedCheckIn),
+    finalPriceCents: booking.finalPriceCents,
+    offeredLodgeName: booking.waitlistOfferedLodge?.name ?? null,
+    offeredPriceCents: booking.waitlistOfferedPriceCents,
+  };
 }
 
 /**
@@ -199,9 +215,7 @@ export function BookingPaymentCards({
         <WaitlistOfferCard
           bookingId={booking.id}
           expiresAt={booking.waitlistOfferExpiresAt.toISOString()}
-          finalPriceCents={booking.finalPriceCents}
-          offeredLodgeName={booking.waitlistOfferedLodge?.name ?? null}
-          offeredPriceCents={booking.waitlistOfferedPriceCents}
+          {...waitlistOfferTerms(booking)}
         />
       )}
 

@@ -58,6 +58,7 @@ import {
 } from "@/lib/connection-shapes-bookings";
 import { promoValidateConnectionRequestSchema } from "@/lib/promo-validate-request";
 import { refundAppealRequestSchema } from "@/lib/refund-appeal-request";
+import { waitlistConfirmRequestSchema } from "@/lib/waitlist-confirm-request";
 import type { McpAction, McpWebsiteOnlyAction } from "@/lib/mcp/catalogue";
 
 export const MCP_BOOKING_ACTIONS: readonly McpAction[] = [
@@ -350,10 +351,11 @@ export const MCP_BOOKING_ACTIONS: readonly McpAction[] = [
     id: "accept_waitlist_offer",
     title: "Accept a waitlist offer",
     summary:
-      "Accepts the place the club has offered on one of the signed-in member's waitlisted bookings. If `requiresPayment` is true the member must pay on the website to keep it; if `requiresSetup` is true the booking is held as pending and the member saves a card on the website, charged only once the booking is confirmed. An offer at another lodge is refused (409): the member accepts it on the website, which shows the lodge and price. Confirms the booking and can lead to emails to other members on a group trip, so confirm with the member first.",
+      "Accepts the place the club has offered on one of the signed-in member's waitlisted bookings. If `requiresPayment` is true the member must pay on the website to keep it; if `requiresSetup` is true the booking is held as pending and the member saves a card on the website, charged only once the booking is confirmed. An offer at another lodge is refused (409): the member accepts it on the website, which shows the lodge and price. A party with no adult staying waits for the club to approve it (`status` is `AWAITING_REVIEW`) before it can be paid for; with nothing to pay it is booked at once. Send `checkIn`, the first night the member was told (YYYY-MM-DD). When a night has passed since, or one has passed and `checkIn` is missing, nothing is booked: the answer is a 409 with the code `OFFER_NIGHTS_CHANGED`, the offer stands, and `checkIn`, `checkOut` and `priceCents` are what it now covers. `removedGuestCount` is how many guests this request took off because all their nights have passed (the booking lists who is left), and `reviewBeforePayment` is true when the club must approve the booking before it can be paid for (never when there is nothing to pay). Tell the member all of this and ask again before accepting. Confirms the booking and can lead to emails to other members on a group trip, so confirm with the member first.",
     method: "POST",
     path: "/api/bookings/[id]/waitlist-confirm",
     params: bookingIdParamsSchema,
+    body: waitlistConfirmRequestSchema,
     kind: "destructive",
     returns: WAITLIST_OFFER_ACCEPTED_CONNECTION_SHAPE,
     core: false,

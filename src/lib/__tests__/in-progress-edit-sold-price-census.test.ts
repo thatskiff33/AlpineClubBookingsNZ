@@ -441,7 +441,9 @@ const EDITED_LOCKS_CALL = /(?<!function\s)\beditedGuestPricingLocks\s*\(/g;
  * Every door that writes a new booking total after an edit, and the in-progress
  * planner the quote and save share: each takes it through
  * `editedBookingTotalCents`, so a headline a parked edit froze keeps its gap
- * rather than being settled by the edit (#4317 review H1, `INV-SSOT-001`).
+ * rather than being settled by the edit (#4317 review H1, `INV-SSOT-001`). The
+ * approval of a waitlist stay values the nights left as an edit does, so it is
+ * one more (ALP-1269, `INV-CAP-044`).
  */
 const EDITED_TOTAL_SITES = [
   "src/app/api/bookings/[id]/guests/route.ts",
@@ -450,6 +452,7 @@ const EDITED_TOTAL_SITES = [
   "src/lib/booking-edit-guest-ranges.ts",
   "src/lib/booking-guest-removal-service.ts",
   "src/lib/booking-modify-plan.ts",
+  "src/lib/waitlist-accepted-price.ts",
 ] as const;
 const EDITED_TOTAL_CALL = /(?<!function\s)\beditedBookingTotalCents\s*\(/g;
 
@@ -457,9 +460,11 @@ const EDITED_TOTAL_CALL = /(?<!function\s)\beditedBookingTotalCents\s*\(/g;
  * #4317 review round 4: an in-progress edit never re-decides its promotion. It
  * carries the plan's capped figure, and the save scales the stored records to
  * it in ONE place, the in-progress arm of `applyPromoCodeChanges`; the round-3
- * engine re-decision (`inProgressPlanGuestNightRates`) stays deleted.
+ * engine re-decision (`inProgressPlanGuestNightRates`) stays deleted. The
+ * approval of a waitlist stay is no edit: it caps the accepted codes at the
+ * total accepted, once, with the same helper (ALP-1269, `INV-MONEY-029`).
  */
-const CARRIED_CAP_SITES = ["src/lib/booking-modify-plan.ts"] as const;
+const CARRIED_CAP_SITES = ["src/lib/booking-modify-plan.ts", "src/lib/waitlist-accepted-price.ts"] as const;
 const CARRIED_CAP_CALL = /(?<!function\s)\bcapCarriedPromotionRecords\s*\(/g;
 const RE_DECIDED_PLAN_RATES = /\binProgressPlanGuestNightRates\b/;
 
@@ -522,10 +527,12 @@ describe("valued locked-night reader census (#4317, INV-MOD-028)", { timeout: CE
       .sort();
     expect(
       found,
-      "#4317 review round 4: only applyPromoCodeChanges' in-progress arm scales a capped promotion's records",
+      "#4317 review round 4: only applyPromoCodeChanges' in-progress arm and the waitlist approval scale a capped promotion's records",
     ).toEqual([...CARRIED_CAP_SITES]);
-    const plan = sources.find((file) => repoRelative(file.absolute) === CARRIED_CAP_SITES[0])!;
-    expect([...plan.code.matchAll(CARRIED_CAP_CALL)]).toHaveLength(1);
+    for (const site of CARRIED_CAP_SITES) {
+      const { code } = sources.find((file) => repoRelative(file.absolute) === site)!;
+      expect([...code.matchAll(CARRIED_CAP_CALL)], site).toHaveLength(1);
+    }
     expect(
       sources.filter((file) => RE_DECIDED_PLAN_RATES.test(file.code)).map((file) => repoRelative(file.absolute)),
       "#4317 review round 4: an in-progress plan hands the promotion engine no nights",

@@ -21,7 +21,7 @@ vi.mock("@/components/lodge-select", () => ({
 import { expectToHoldFocus } from "@/lib/__tests__/helpers/focus";
 import { getAdminPage } from "@/lib/admin-hubs";
 import { BookingPeriodsSection } from "../booking-periods-section";
-import { MinimumNightStaySection } from "../minimum-night-stay-section";
+import { ScopedMinimumNightStaySection } from "./support/scoped-minimum-night-stay-section";
 
 // #4087: these two sections open a per-row editor that is its own component,
 // unmounted on close, so `useSectionEditState`'s own return never runs. The list
@@ -147,7 +147,7 @@ describe("the list editors move focus INTO the editor they open (#4115)", () => 
 
   it("Add Policy focuses the new policy's first field", async () => {
     stubList([]);
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     press(await screen.findByRole("button", { name: "Add Policy" }));
 
     await expectToHoldFocus(screen.getByLabelText("Policy Name"));
@@ -155,7 +155,7 @@ describe("the list editors move focus INTO the editor they open (#4115)", () => 
 
   it("a policy row's Edit focuses that row's editor", async () => {
     stubList([POLICY]);
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     press(await screen.findByRole("button", { name: "Edit" }));
 
     const name = screen.getByLabelText("Policy Name") as HTMLInputElement;
@@ -167,7 +167,7 @@ describe("the list editors move focus INTO the editor they open (#4115)", () => 
 describe("MinimumNightStaySection returns focus from its editor (#4087)", () => {
   it("returns to Add Policy after Cancel", async () => {
     stubList([]);
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     press(await screen.findByRole("button", { name: "Add Policy" }));
     press(button("Cancel"));
 
@@ -198,7 +198,7 @@ describe("MinimumNightStaySection returns focus from its editor (#4087)", () => 
         return new Response(JSON.stringify([POLICY]), { status: 200 });
       }),
     );
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     const originalEdit = await screen.findByRole("button", { name: "Edit" });
     press(originalEdit);
     fireEvent.change(screen.getByLabelText("Policy Name"), {
@@ -232,7 +232,7 @@ describe("MinimumNightStaySection returns focus from its editor (#4087)", () => 
           : new Response(JSON.stringify([POLICY]), { status: 200 }),
       ),
     );
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     press(await screen.findByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText("Policy Name"), {
       target: { value: "Winter weekends" },

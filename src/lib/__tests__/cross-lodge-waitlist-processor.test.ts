@@ -76,6 +76,7 @@ vi.mock("@/lib/email", () => ({
 vi.mock("@/lib/audit", () => ({ logAudit: mocks.logAudit }));
 
 import { confirmWaitlistOffer, processWaitlistForDates } from "@/lib/waitlist";
+import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
 import { canOfferAtAnotherLodge } from "@/lib/waitlist-queue";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
@@ -116,6 +117,8 @@ function makeTx(candidates: ReturnType<typeof candidate>[]) {
     // from here when another lodge's entry named the offered entry's lodge. A
     // missing row is OWN_LODGE_FIRST.
     bookingDefaults: { findUnique: vi.fn().mockResolvedValue(null) },
+    // ALP-1269: no row, so the minimum stay counts the nights asked for.
+    waitlistMinimumStayPolicy: { findMany: vi.fn().mockResolvedValue([]) },
     lodge: {
       findMany: vi.fn().mockResolvedValue([{ id: "lodge-a" }, { id: "lodge-b" }]),
       findUnique: vi.fn().mockResolvedValue({ name: "River Lodge" }),
@@ -473,12 +476,13 @@ describe("confirmWaitlistOffer cross-lodge dispatch", () => {
       newBookingId: "booking-new",
     });
 
-    const result = await confirmWaitlistOffer("entry-a", "member-1", CLUB_FORMAT_TEST);
+    const result = await confirmWaitlistOffer("entry-a", "member-1", CLUB_FORMAT_TEST, { shownCheckIn: CHECK_IN });
 
     expect(mocks.confirmCrossLodgeWaitlistOffer).toHaveBeenCalledWith(
       "entry-a",
       "member-1",
       CLUB_FORMAT_TEST,
+      CHECK_IN,
     );
     expect(result).toEqual({ success: true, newBookingId: "booking-new" });
   });
@@ -511,18 +515,23 @@ describe("cross-lodge waitlist source contracts", () => {
   it("every revert to WAITLISTED clears the cross-lodge offer fields", () => {
     // Both revert sites in waitlist.ts (confirm capacity-loss, expiry) and
     // the shared helper in waitlist-offer-revert.ts must null the offered
-    // lodge and price alongside the offer timestamps.
+    // lodge and price alongside the offer timestamps: one shared constant.
     const revertBlocks =
       waitlistSource.match(
         /data:\s*\{[^}]*status: BookingStatus\.WAITLISTED[^}]*\}/g,
       ) ?? [];
     expect(revertBlocks.length).toBeGreaterThanOrEqual(2);
     for (const block of revertBlocks) {
-      expect(block).toContain("waitlistOfferedLodgeId: null");
-      expect(block).toContain("waitlistOfferedPriceCents: null");
+      expect(block).toContain("...CLEARED_WAITLIST_OFFER");
     }
-    expect(revertSource).toContain("waitlistOfferedLodgeId: null");
-    expect(revertSource).toContain("waitlistOfferedPriceCents: null");
+    expect(revertSource).toContain("...CLEARED_WAITLIST_OFFER");
+    expect(CLEARED_WAITLIST_OFFER).toEqual({
+      waitlistOfferedAt: null,
+      waitlistOfferExpiresAt: null,
+      waitlistOfferedLodgeId: null,
+      waitlistOfferedPriceCents: null,
+      waitlistOfferMinimumStayBasis: null,
+    });
   });
 
   it("the confirm path re-checks the quoted price and never mutates the entry's lodgeId", () => {

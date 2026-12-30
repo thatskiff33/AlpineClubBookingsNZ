@@ -407,6 +407,7 @@ describe("path 1 — batch modification reprice (booking-modify-plan)", () => {
       booking: {
         memberId: "member-1",
         lodgeId: "lodge-1",
+        checkIn: new Date("2026-08-01T00:00:00Z"),
         promoRedemptions: promoRedemption ? [promoRedemption] : [],
       } as unknown as ApplyArgs[1]["booking"],
       bookingId: "booking-1",

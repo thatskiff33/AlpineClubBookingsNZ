@@ -9,6 +9,7 @@ import { releaseBookingPromoRedemptions } from "@/lib/promo";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { clubTodayAsStoredDate, waitlistStayEndedWhere, waitlistStayHasEnded } from "@/lib/waitlist-stay-ended";
+import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
 
 const DEFAULT_WAITLIST_TRANSACTION_RETRY_ATTEMPTS = 3;
 const DEFAULT_WAITLIST_TRANSACTION_RETRY_DELAY_MS = 500;
@@ -162,8 +163,7 @@ async function processWaitlistCronOnce(tally: ReofferTally): Promise<{
         data: {
           status: BookingStatus.CANCELLED,
           waitlistPosition: null,
-          waitlistOfferedAt: null,
-          waitlistOfferExpiresAt: null,
+          ...CLEARED_WAITLIST_OFFER,
         },
       });
       if (claimed.count === 0) return null;
