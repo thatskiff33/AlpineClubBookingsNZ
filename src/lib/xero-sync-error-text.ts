@@ -50,6 +50,15 @@ export function unansweredStepErrorFields(responsePayload: unknown): ReturnType<
 }
 
 /**
+ * ALP-1300: what a PARTIAL row says when a card payment was not recorded and a
+ * step after it failed too. Where either got no answer the time-out's own words
+ * stay, so the officer is told to look in Xero before pressing Retry.
+ */
+export function unfinishedStepsMessage(what: string, responsePayload: unknown): string {
+  return `${what} ${unansweredStepErrorFields(responsePayload)?.lastErrorMessage ?? "Retry to finish both."}`;
+}
+
+/**
  * #4256: the `lastErrorCode` and redacted `lastErrorMessage` a failure records.
  * One home for `failXeroSyncOperation` and the PARTIAL claim's give-back in
  * `xero-operation-retry`, so the two never record the same throw differently.

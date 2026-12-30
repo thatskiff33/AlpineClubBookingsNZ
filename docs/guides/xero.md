@@ -99,6 +99,27 @@ does not record a refund (#4315).
    Failed** lists the operations it did not queue, each with its id and reason.
    The list leaves out failures that cannot be replayed, and a refusal made when a
    retry runs is shown only on that row.
+   If a booking invoice says the card payment was not recorded and the invoice
+   checks did not finish, choose **Retry in background**. The app checks the
+   same invoice again, applies any outstanding credit and records the card
+   amount, not the full bill. It does not charge the member again. If it
+   says a request timed out, look at the invoice in Xero before you retry: the
+   payment or credit may already be there.
+
+   - **Only the card payment or only the credit is there:** choose **Retry in
+     background**. It adds what is missing and records the one already there. It
+     knows the app's card payment by its reference, not its amount.
+   - **Neither is there:** choose **Retry in background**. It adds both.
+   - **Both are there:** choose **Retry in background**. It adds nothing and
+     closes the operation.
+   - **You recorded the card payment yourself:** do not retry, as the app could
+     record it again. Check the credit is on the invoice too, then mark the
+     operation resolved.
+
+   If the operation still says this after one Retry, read the error at the end of
+   its message, fix that, then choose Retry once more. For a late card payment the
+   club kept, Retry also checks for a refund note.
+
    An operation still **Running** after 15 minutes is stuck: nothing will finish
    it. Its row shows **Mark failed**. Give a reason, and it moves to **Failed**
    with an audit entry, keeping any earlier error so you can see what to fix.

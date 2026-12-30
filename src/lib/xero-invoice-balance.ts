@@ -28,7 +28,7 @@ export type XeroInvoiceBalance = {
 /** The seam tests and the cron hand in; production reads Xero. */
 export type XeroInvoiceBalanceReader = (invoiceId: string) => Promise<XeroInvoiceBalance>;
 
-export const readXeroInvoiceBalance: XeroInvoiceBalanceReader = async (invoiceId) => {
+export async function readXeroInvoice(invoiceId: string) {
   const { xero, tenantId } = await getAuthenticatedXeroClient();
   const response = await callXeroApi(() => xero.accountingApi.getInvoice(tenantId, invoiceId), {
     operation: "getInvoice",
@@ -38,8 +38,13 @@ export const readXeroInvoiceBalance: XeroInvoiceBalanceReader = async (invoiceId
   });
   const invoice = response.body.invoices?.[0];
   if (!invoice?.invoiceID) throw new XeroInvoiceNotFoundError(`Xero invoice ${invoiceId} was not found`);
+  return invoice;
+}
+
+export const readXeroInvoiceBalance: XeroInvoiceBalanceReader = async (invoiceId) => {
+  const invoice = await readXeroInvoice(invoiceId);
   return {
-    invoiceId: invoice.invoiceID,
+    invoiceId: invoice.invoiceID!,
     status: String(invoice.status ?? "").toUpperCase(),
     amountDueCents: providerAmountToCents(invoice.amountDue),
     invoiceNumber: invoice.invoiceNumber ?? null,

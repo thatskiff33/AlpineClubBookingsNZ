@@ -23,7 +23,7 @@
  * A payment shown to belong to another invoice (the invoice pointer cleared and
  * the invoice raised again, `admin-payment-invoice-service.ts`) is never linked
  * under this one. Both links are written by the operation's completion through
- * `upsertXeroObjectLink`; the replay's is create-only (`createOnly`).
+ * `upsertXeroObjectLink`; replay and repair only fill missing links.
  */
 import { readRecordedPrimaryInvoicePayment } from "@/lib/capture-receipt-senders";
 import logger from "@/lib/logger";
@@ -43,6 +43,14 @@ export function primaryInvoicePaymentLinks(
   if (!paymentId) return [];
   const amountCents = providerAmountToCents(readNumber(recorded?.amount)) ?? payment.amountCents;
   return paymentLink(payment.id, invoiceId, paymentId, readString(recorded?.invoiceNumber), amountCents);
+}
+
+export function recoveredPrimaryInvoicePaymentLinks(
+  payment: { id: string; amountCents: number },
+  invoiceId: string,
+  sent: unknown,
+): XeroObjectLinkInput[] {
+  return createOnly(primaryInvoicePaymentLinks(payment, invoiceId, sent));
 }
 
 function paymentLink(
@@ -71,9 +79,10 @@ function paymentLink(
  * by the first run, an earlier replay, the PARTIAL repair or the inbound sync,
  * keeps its metadata and its activity, so one the inbound sync retired is never
  * reactivated (#4531). Where no link is written, its absence is harmless on
- * this path: the PARTIAL repair reads a missing link as "not recorded" and
- * would pay again (`deleted-payment-holdback.ts`), but the replay closes its
- * row SUCCEEDED, never PARTIAL, so that repair never runs on it.
+ * this path: a replay that gets this far closes its row SUCCEEDED, so the
+ * PARTIAL repair never runs on it. One whose card payment failed or went
+ * unanswered leaves its row PARTIAL first, and that repair looks on the invoice
+ * in Xero before it pays (ALP-1300, `xero-unfinished-card-invoice.ts`).
  */
 export async function replayedPrimaryInvoicePaymentLinks(
   payment: { id: string; amountCents: number },
@@ -83,12 +92,12 @@ export async function replayedPrimaryInvoicePaymentLinks(
   const kept = asRecord(stored);
   const keptPaymentId = readString(kept?.paymentID);
   const keptInvoiceId = readString(asRecord(kept?.invoice)?.invoiceID);
-  if (keptPaymentId && keptInvoiceId) return keptInvoiceId === invoiceId ? createOnly(primaryInvoicePaymentLinks(payment, invoiceId, kept)) : invoiceMismatch(invoiceId, keptInvoiceId, keptPaymentId);
+  if (keptPaymentId && keptInvoiceId) return keptInvoiceId === invoiceId ? recoveredPrimaryInvoicePaymentLinks(payment, invoiceId, kept) : invoiceMismatch(invoiceId, keptInvoiceId, keptPaymentId);
   const receipt = await readRecordedPrimaryInvoicePayment(payment.id);
   if (keptPaymentId) {
     // Kept without its invoice: the receipt, where it records this payment, says which invoice it was sent against.
     if (receipt?.providerPaymentId === keptPaymentId && receipt.invoiceId !== invoiceId) return invoiceMismatch(invoiceId, receipt.invoiceId, keptPaymentId);
-    return createOnly(primaryInvoicePaymentLinks(payment, invoiceId, kept));
+    return recoveredPrimaryInvoicePaymentLinks(payment, invoiceId, kept);
   }
   if (!receipt) return [];
   if (receipt.invoiceId !== invoiceId) return invoiceMismatch(invoiceId, receipt.invoiceId, receipt.providerPaymentId);
