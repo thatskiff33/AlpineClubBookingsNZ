@@ -20,6 +20,7 @@
  */
 import {
   readAdditionalCaptureReceiptPayload,
+  receiptLeftToSupplementaryInvoice,
   splitReceiptLegsSummary,
   XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE,
 } from "@/lib/additional-capture-receipt-payload";
@@ -87,6 +88,8 @@ export type AdditionalCaptureReceiptEvidence = {
    * naming the capture. Read only for captures with no receipt row or link.
    */
   recordedElsewhereIntentIds: ReadonlySet<string>;
+  /** ALP-1328: of a capture no receipt has, the cents other writers do record, where it is not all of it. */
+  partlyRecordedCentsByIntentId: ReadonlyMap<string, number>;
   /** Whether the primary's stored figures say which captures its cash covered. */
   primaryCoverageKnown: boolean;
   /**
@@ -156,6 +159,8 @@ export async function loadAdditionalCaptureReceiptEvidence(
     const operationsByTransactionId = new Map<string, XeroOperationRecord[]>();
     for (const operation of operations) {
       if (!operation.localId || operation.queueType !== XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE) continue;
+      // ALP-1328: finished for a supplementary invoice: no receipt. A payment linked still says recorded; else who records the capture is read below.
+      if (receiptLeftToSupplementaryInvoice(operation)) continue;
       operationsByTransactionId.set(operation.localId, [
         ...(operationsByTransactionId.get(operation.localId) ?? []),
         operation,
@@ -167,6 +172,7 @@ export async function loadAdditionalCaptureReceiptEvidence(
       linksByTransactionId.set(link.localId, [...(linksByTransactionId.get(link.localId) ?? []), link]);
     }
     const recordedElsewhereIntentIds = new Set<string>();
+    const partlyRecordedCentsByIntentId = new Map<string, number>();
     const receiptModificationIds = new Set<string>();
     for (const capture of captures) {
       const hasReceipt =
@@ -193,12 +199,14 @@ export async function loadAdditionalCaptureReceiptEvidence(
         store,
       );
       if (recorder.kind !== "receipt") recordedElsewhereIntentIds.add(capture.stripePaymentIntentId);
+      else if (recorder.alreadyRecordedCents > 0) partlyRecordedCentsByIntentId.set(capture.stripePaymentIntentId, recorder.alreadyRecordedCents);
     }
     evidence.set(booking.id, {
       operationsByTransactionId,
       recordedTransactionIds,
       linksByTransactionId,
       recordedElsewhereIntentIds,
+      partlyRecordedCentsByIntentId,
       primaryCoverageKnown: figures?.atLink.paymentIntentIdsRecordedAtLink !== undefined,
       receiptModificationIds,
     });
@@ -208,6 +216,9 @@ export async function loadAdditionalCaptureReceiptEvidence(
 
 const SUMMARY =
   "Card payment not recorded in Xero: the member paid this booking change by card after its Xero invoice was raised, and no Xero invoice records that payment, so the invoice shows as part-unpaid though Stripe holds the money.";
+
+const PART_SUMMARY =
+  "Card payment only partly recorded in Xero: the member paid by card for more than one booking change at once, and Xero invoices are to record only part of that payment, so the rest still shows as unpaid though Stripe holds the money. Do not record the whole payment by hand: alreadyRecordedCents is the part already accounted for.";
 
 const REFUSED_SUMMARY =
   "Card payment not recorded in Xero: the app checked the booking's Xero invoices and could not record this booking change's card payment against either. Its Xero operation says why; record it by hand in Xero and mark the operation resolved, or fix the cause and retry it.";
@@ -282,6 +293,8 @@ export function addUnrecordedAdditionalCaptureFindings({
       continue;
     }
     const countedKnown = evidence.primaryCoverageKnown;
+    const alreadyRecordedCents = evidence.partlyRecordedCentsByIntentId.get(paymentIntentId) ?? 0;
+    const summary = alreadyRecordedCents > 0 ? PART_SUMMARY : SUMMARY;
     const action = addAction(actionMap, {
       key: `queue:additional-capture-receipt:${paymentIntentId}`,
       bookingId: booking.id,
@@ -295,10 +308,10 @@ export function addUnrecordedAdditionalCaptureFindings({
       code: "ADDITIONAL_CAPTURE_NOT_RECORDED_IN_XERO",
       severity: countedKnown ? "critical" : "manual_review",
       summary: countedKnown
-        ? SUMMARY
-        : `${SUMMARY} This invoice was raised before the app recorded which card payments it counted, so check Xero first: the payment may already be on it.`,
+        ? summary
+        : `${summary} This invoice was raised before the app recorded which card payments it counted, so check Xero first: the payment may already be on it.`,
       safeToAutoApply: countedKnown,
-      details,
+      details: alreadyRecordedCents > 0 ? { ...details, alreadyRecordedCents } : details,
       actionKeys: [action.key],
     });
   }

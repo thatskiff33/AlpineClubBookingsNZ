@@ -3914,12 +3914,14 @@ confirm the updated figure; every revert to `WAITLISTED` clears the
 offered-lodge fields. When an offer lapses, or `cancelBooking` cancels the
 offered booking, the offer pass runs for the lodge that made the offer
 (`waitlistOfferLodgeId`), not the entry's own (ALP-1261). An accepted offer's
-entry and the past-date cancel start no pass.
+entry and the past-date cancel start no pass. Once per lodge per club day, the
+waitlist job also runs one for entries with a passed night and a night left.
 
 A night that has passed changes the stay, never the status (`INV-CAP-044`):
 
 ```text
 WAITLISTED, first night passed -> WAITLIST_OFFERED for the nights left, repriced, check-in asked for kept
+WAITLISTED, a night passed, a night left -> considered once a day at each lodge by the waitlist job, even when no bed came free (INV-CAP-045)
 WAITLISTED, nights left cannot be priced or are too few for the lodge's setting -> unchanged, next candidate tried
 WAITLIST_OFFERED, a night passed since the offer, accept -> WAITLIST_OFFERED, shorter stay and price commit, same deadline (OFFER_NIGHTS_CHANGED)
 WAITLIST_OFFERED, accept after an officer rejected its review -> unchanged (refused; the rejection cancels it)
@@ -6400,12 +6402,16 @@ primary booking invoice create saves its link -> worth gap check (#3980,
       for want of it (gap-review-task, gap-invoice-not-in-xero), with no stored
       decision and no officer's mark -> PENDING, in the same transaction; they
       wait for the invoice and are recorded once it is in Xero (ALP-1257)
-    a card receipt for a change in the shortfall, more than its invoices have
-      room for, while the app may still bill the shortfall -> FAILED whole
-      (gap-review-task), so its rest is not lost. A receipt for any other
-      change, or naming none, is recorded at once as far as it fits. So is one
-      for a change in the shortfall once a person resolved the task (by its
-      Retry), or where the app never bills the shortfall (no change can carry
+    that invoice refused by Xero (FAILED), then sent by its Retry -> once its
+      link is stored, those receipts refused beside it -> PENDING, unless an
+      officer marked either (ALP-1328, INV-PAY-191)
+    a card receipt for a change in the shortfall, or one that carried its unpaid
+      balance (INV-PAY-191), more than its invoices have room for, while the app
+      may still bill the shortfall (gap-review-task) or send its missing invoice
+      (gap-invoice-not-in-xero) -> FAILED whole, so its rest is not lost,
+      whichever invoice comes first. Any other receipt is recorded at once as
+      far as it fits. So is one held for the task once a person resolved it (by
+      its Retry), or where the app never bills the shortfall (no change can carry
       it, or measured on the worth of the day). An officer is told of the rest
 change's card capture kept, nothing parked on its intent, primary invoice
   linked (#3953, INV-PAY-139), or the primary's link save for every captured
@@ -6414,8 +6420,12 @@ change's card capture kept, nothing parked on its intent, primary invoice
   or created under the change's supplementary-invoice anchor lock - unless the
   booking is cancelled or paid by internet banking, or another writer records
   the capture (the primary's payment, the change's own supplementary invoice,
-  or one naming or covering it, or a kept-capture invoice); a replay, or the
-  webhook and the confirm route at once, find it (already-released)
+  or one naming or covering it, or a kept-capture invoice). A paying invoice
+  that bills less than a capture carrying the shortfall's money leaves the rest
+  to the receipt, queued when that invoice is released (INV-PAY-191). A replay,
+  or the webhook and the confirm route at once, find it (already-released). One
+  found SUCCEEDED as recorded-by-supplementary-invoice with no payment linked is
+  queued afresh where the recorder now says a receipt is owed (ALP-1328)
 late change capture KEPT on a cancelled, invoiced booking (the #3639 task
   DISMISSED; #4324, INV-PAY-144) -> the keep's one decision, under the task row
   then the change's anchor lock (the repair tool's QUEUE_KEPT_LATE_CAPTURE_RECORD

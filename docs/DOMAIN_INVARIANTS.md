@@ -214,6 +214,7 @@ number and prefix, and it is listed at the end of the table below.
 | `INV-CAP-042` | A lapsed offer's place goes on down the queue |
 | `INV-CAP-043` | An offer's window runs from the email that tells the member |
 | `INV-CAP-044` | A late waitlist offer covers only the nights left |
+| `INV-CAP-045` | A passed night starts one offer pass per lodge a day |
 | `INV-CAP-011` | Waitlisted and offered bookings hold no capacity until confirmed |
 | `INV-CAP-012` | A waitlist offer reprices at current rates and states what is payable |
 | `INV-CAP-013` | A member is present on only one live booking per lodge night |
@@ -376,6 +377,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-136` | An edit racing the primary invoice create is refused or measured |
 | `INV-PAY-137` | An IB organiser-paid joiner's refund goes to the organiser, on its mirror |
 | `INV-PAY-139` | A change capture nothing else records is recorded once, against its invoice |
+| `INV-PAY-191` | The gap's money reaches the gap's invoice, whichever request collected it |
 | `INV-PAY-183` | A supplementary invoice's retry bills what it was queued to bill |
 | `INV-PAY-140` | A superseded card change's waiting invoice follows the carrying request |
 | `INV-PAY-141` | A card refund's reversal keeps its bank-paid closes and shortfalls |

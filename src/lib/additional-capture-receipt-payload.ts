@@ -53,6 +53,15 @@ export interface AdditionalCaptureReceiptPlan {
    * `capturedCents` (0 where none). Absent on a row planned before #4380.
    */
   creditReleaseCents?: number;
+  /**
+   * ALP-1328 (`INV-PAY-191`): the paying supplementary invoices (outbox
+   * operations) the plan left their own cents to, out of `capturedCents`. An
+   * officer's Retry of one still records its payment (`anchorCaptureHasReceipt`).
+   * Absent where there were none, and on a row planned before ALP-1328.
+   */
+  payingOperationIds?: string[];
+  /** ALP-1328: some of the money may be for another change's invoice that does not name the payment, so an officer is told whatever the legs came to. */
+  disputed?: "carried" | "unnamed";
 }
 
 export interface QueuedAdditionalCaptureReceiptOutboxPayload {
@@ -134,7 +143,13 @@ function readPlan(value: unknown): AdditionalCaptureReceiptPlan | null {
   if (plan.creditReleaseCents !== undefined && (creditReleaseCents === null || !Number.isInteger(creditReleaseCents) || creditReleaseCents < 0)) {
     return null;
   }
-  const share = creditReleaseCents === null ? {} : { creditReleaseCents };
+  const paying = plan.payingOperationIds;
+  if (paying !== undefined && (!Array.isArray(paying) || paying.some((id) => typeof id !== "string" || id.length === 0))) return null;
+  const share = {
+    ...(creditReleaseCents === null ? {} : { creditReleaseCents }),
+    ...(paying === undefined ? {} : { payingOperationIds: paying as string[] }),
+    ...(plan.disputed === "carried" || plan.disputed === "unnamed" ? { disputed: plan.disputed as "carried" | "unnamed" } : {}),
+  };
   if (plan.targetInvoiceIds === undefined) return { target, invoiceId, amountCents, capturedCents, date, legs, ...share };
   if (!Array.isArray(plan.targetInvoiceIds) || plan.targetInvoiceIds.some((id) => typeof id !== "string" || id.length === 0)) return null;
   const targetInvoiceIds = plan.targetInvoiceIds as string[];
@@ -269,7 +284,19 @@ export const RECORDED_BY_ANOTHER_WRITER_PREFIX = "recorded-by-";
  * live receipt.
  */
 export function additionalCaptureReceiptStoodDown(row: { status: string; responsePayload?: unknown }): boolean {
-  if (row.status !== "SUCCEEDED") return false;
-  const skipped = readString(asRecord(row.responsePayload)?.skipped);
-  return skipped !== null && skipped.startsWith(RECORDED_BY_ANOTHER_WRITER_PREFIX);
+  return stoodDownFor(row)?.startsWith(RECORDED_BY_ANOTHER_WRITER_PREFIX) ?? false;
 }
+
+/** Why a finished row sent nothing, or null. */
+const stoodDownFor = (row: { status: string; responsePayload?: unknown }): string | null =>
+  row.status === "SUCCEEDED" ? readString(asRecord(row.responsePayload)?.skipped) : null;
+
+/**
+ * ALP-1328 (`INV-PAY-191`): A RECEIPT ROW THAT FINISHED BECAUSE A SUPPLEMENTARY
+ * INVOICE WAS SAID TO RECORD THE CAPTURE. Code from before `INV-PAY-191`, still
+ * running during a deploy, says so even where that invoice bills only part. With
+ * no payment linked such a row is no receipt: the enqueue and the repair report
+ * ask who records the capture again (`readCaptureRecorder`).
+ */
+export const receiptLeftToSupplementaryInvoice = (row: { status: string; responsePayload?: unknown }): boolean =>
+  stoodDownFor(row) === `${RECORDED_BY_ANOTHER_WRITER_PREFIX}supplementary-invoice`;
