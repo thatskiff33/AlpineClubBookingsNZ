@@ -10,9 +10,13 @@
   if nobody has decided it by then. Approving it does not give it beds or more
   time: it can be paid only once the lodge has room.
 
-  An officer's change to a draft that is still waiting is refused when the nights
-  have no room: "Not enough beds available for these changes". Nothing is changed.
-  A booking an officer let in over capacity is not refused.
+  An officer's change that leaves such a draft still waiting for review is refused
+  when the nights have no room: "Not enough beds available for these changes".
+  Nothing is changed. The price preview does not check for beds first. Adding an
+  adult, which ends the review, is not refused.
+
+  When an officer approves such a draft, the email to the member now says that no
+  beds are held, and when it will be removed.
 
   The card on **Booking requests**, **Approvals** now says when a booking holds no
   beds, and when a draft will be deleted. The member's booking page says the same,

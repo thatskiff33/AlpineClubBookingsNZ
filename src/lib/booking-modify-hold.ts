@@ -171,7 +171,7 @@ export async function resolveEditedBookingHold(
   //
   // #2266: DRAFT parks too, in CREATE PARITY — a member-created draft that
   // trips the no-adult rule at booking-create lands directly in
-  // AWAITING_REVIEW (booking-create.ts), so a member DRAFT edit that trips
+  // AWAITING_REVIEW when the lodge has room (`placeNewDraft`), so a member DRAFT edit that trips
   // the same rule must land in the same place. Without this, the edit wrote
   // adminReviewStatus PENDING while the booking STAYED DRAFT — and the DRAFT
   // pay/confirm doors did not check review fields, so a minors-only booking
