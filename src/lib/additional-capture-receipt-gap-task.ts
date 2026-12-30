@@ -4,7 +4,8 @@
  * where the invoices in Xero would leave some of the payment over.
  *
  * HELD WHOLE when, and only when, the app may still bill the shortfall and the
- * payment's change is one its invoice would bill, whichever invoice comes first:
+ * payment is for a change its invoice would bill, or carried such a change's
+ * unpaid balance (ALP-1328, `INV-PAY-191`), whichever invoice comes first:
  * a receipt that ends after recording a part is never brought back, so nothing
  * would record its rest. Any other payment is recorded as far as it fits, and
  * is refused only where nothing fits.
@@ -18,10 +19,13 @@ import { appMayStillBillShortfall } from "@/lib/xero-primary-invoice-review-task
 
 /** "gap-review-task" in the officer's words, for a payment held for the shortfall's invoice. */
 export const GAP_TASK_HELD_TEXT =
-  "the booking's Xero invoice bills less than the booking is worth, and a Xero Operations task has that shortfall with the treasurer; this payment is for a change in it. This operation recorded nothing, even if part of the payment would fit an invoice in Xero now. If the app queues the shortfall's invoice later, this payment is tried again then, and you are told of any part no invoice can take. Once a person has resolved that task, the app sends no invoice for it: retry this operation, and any part that fits is recorded and you are told of the rest. If you record this payment by hand instead, mark this operation resolved first";
+  "the booking's Xero invoice bills less than the booking is worth, and a Xero Operations task has that shortfall with the treasurer; this payment is for a change in it, or carries the unpaid balance of one. This operation recorded nothing, even if part of the payment would fit an invoice in Xero now. If the app queues the shortfall's invoice later, this payment is tried again then, and you are told of any part no invoice can take. Once a person has resolved that task, the app sends no invoice for it: retry this operation, and any part that fits is recorded and you are told of the rest. If you record this payment by hand instead, mark this operation resolved first";
 /** The same reason in the words for a task the app sends no invoice for, where nothing fits. The row keeps that reason, so it goes back if the app ever does queue one. */
 const GAP_TASK_APP_SENDS_NOTHING_TEXT =
   "no invoice the app knows of has room for it, and the app sends none for the Xero Operations task on this booking's invoice: a person has resolved that task, or the app never sends one for it. Retrying this operation does not help until one of those has room. If an invoice raised by hand should take this payment, mark this operation resolved first, then record the payment on that invoice in Xero";
+/** The same reason in the words for a payment naming no change, which that shortfall's invoice may take, where nothing fits now. */
+const GAP_TASK_UNNAMED_TEXT =
+  "no invoice the app knows of has room for it. A Xero Operations task has a shortfall on this booking's invoice with the treasurer, and this payment names no booking change, so it may be for that shortfall. If the app queues the shortfall's invoice later, this payment is tried again then, and you are told of any part no invoice can take. If you record this payment by hand instead, mark this operation resolved first";
 /** The same reason in the words for a payment that shortfall's invoice would never take, where nothing fits. */
 const GAP_TASK_NOT_THIS_CHANGE_TEXT =
   "no invoice the app knows of has room for it. A Xero Operations task has a shortfall on this booking's invoice with the treasurer, but this payment is not known to be for a change in that shortfall, so the app never records it on the shortfall's invoice. Retrying this operation does not help until another invoice has room. If an invoice raised by hand should take this payment, mark this operation resolved first, then record the payment on that invoice in Xero";
@@ -72,7 +76,10 @@ export async function recordedElsewhereNote(input: CountedElsewhere): Promise<{ 
 /** Why the receipt is refused beside the task, in the officer's words, or null where what fits is recorded. */
 export async function gapTaskRefusal(input: {
   reviewOperationId: string | null;
-  gapBillsChange: boolean;
+  /** The payment is for one of the shortfall's changes, or carried their money. */
+  heldForGap: boolean;
+  /** The shortfall's invoice could take some of it, once queued. */
+  gapMayTake: boolean;
   /** The booking's own invoice comes first, and no invoice has room for any of it. */
   nothingFits: boolean;
   counted: CountedElsewhere;
@@ -80,8 +87,10 @@ export async function gapTaskRefusal(input: {
   const { reviewOperationId } = input;
   if (!reviewOperationId) return null;
   const mayBill = await appMayStillBillShortfall(reviewOperationId);
-  const held = mayBill && input.gapBillsChange;
+  const held = mayBill && input.heldForGap;
   if (!held && !input.nothingFits) return null;
   const details = { reviewOperationId, ...(await recordedElsewhereNote(input.counted)) };
-  return { text: held ? GAP_TASK_HELD_TEXT : mayBill ? GAP_TASK_NOT_THIS_CHANGE_TEXT : GAP_TASK_APP_SENDS_NOTHING_TEXT, details };
+  if (held) return { text: GAP_TASK_HELD_TEXT, details };
+  if (!mayBill) return { text: GAP_TASK_APP_SENDS_NOTHING_TEXT, details };
+  return { text: input.gapMayTake ? GAP_TASK_UNNAMED_TEXT : GAP_TASK_NOT_THIS_CHANGE_TEXT, details };
 }

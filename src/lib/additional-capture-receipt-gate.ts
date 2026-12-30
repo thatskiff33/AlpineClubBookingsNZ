@@ -173,7 +173,8 @@ export async function switchUnsentRecorderUnpaid(
  * may alert), and set unpaid, guarded on FAILED or PARTIAL - naming nothing
  * only where its payment provably never reached Xero, otherwise still naming
  * its captures so the sweep keeps holding (`unpaidGapPayloadIfOverlapping`).
- * `raisedUnpaid` says this call turned it unpaid.
+ * `raisedUnpaid` says this call turned it unpaid. ALP-1328 (`INV-PAY-191`): a
+ * receipt that left this very invoice its own cents does not turn it unpaid.
  */
 export async function supplementaryReplayMayRecordPayment(input: {
   operationId: string;
@@ -200,7 +201,7 @@ export async function supplementaryReplayMayRecordPayment(input: {
         bookingModificationId: input.bookingModificationId,
         paymentIntentId: typeof payload?.paymentIntentId === "string" ? payload.paymentIntentId : null,
       },
-      { decidedOnly: true },
+      { decidedOnly: true, exceptLeftTo: input.operationId },
     );
     if (!recorded) return { recordPayment: true, raisedUnpaid: false };
     // Only an unsent row - one the Retry may run - is set unpaid.

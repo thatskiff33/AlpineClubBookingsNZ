@@ -53,6 +53,13 @@ export interface AdditionalCaptureReceiptPlan {
    * `capturedCents` (0 where none). Absent on a row planned before #4380.
    */
   creditReleaseCents?: number;
+  /**
+   * ALP-1328 (`INV-PAY-191`): the paying supplementary invoices (outbox
+   * operations) the plan left their own cents to, out of `capturedCents`. An
+   * officer's Retry of one still records its payment (`anchorCaptureHasReceipt`).
+   * Absent where there were none, and on a row planned before ALP-1328.
+   */
+  payingOperationIds?: string[];
 }
 
 export interface QueuedAdditionalCaptureReceiptOutboxPayload {
@@ -134,7 +141,12 @@ function readPlan(value: unknown): AdditionalCaptureReceiptPlan | null {
   if (plan.creditReleaseCents !== undefined && (creditReleaseCents === null || !Number.isInteger(creditReleaseCents) || creditReleaseCents < 0)) {
     return null;
   }
-  const share = creditReleaseCents === null ? {} : { creditReleaseCents };
+  const paying = plan.payingOperationIds;
+  if (paying !== undefined && (!Array.isArray(paying) || paying.some((id) => typeof id !== "string" || id.length === 0))) return null;
+  const share = {
+    ...(creditReleaseCents === null ? {} : { creditReleaseCents }),
+    ...(paying === undefined ? {} : { payingOperationIds: paying as string[] }),
+  };
   if (plan.targetInvoiceIds === undefined) return { target, invoiceId, amountCents, capturedCents, date, legs, ...share };
   if (!Array.isArray(plan.targetInvoiceIds) || plan.targetInvoiceIds.some((id) => typeof id !== "string" || id.length === 0)) return null;
   const targetInvoiceIds = plan.targetInvoiceIds as string[];

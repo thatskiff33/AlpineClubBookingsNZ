@@ -311,6 +311,7 @@ export async function releaseXeroSupplementaryInvoiceForCapturedPaymentIntent(
     select: {
       status: true,
       amountCents: true,
+      carriedAskCents: true,
       payment: { select: { bookingId: true, booking: { select: { status: true } } } },
     },
   });
@@ -423,6 +424,16 @@ export async function releaseXeroSupplementaryInvoiceForCapturedPaymentIntent(
       }
     }
     outcome = alreadyReleased ? "already-released" : "none-queued";
+  }
+  // ALP-1328 (`INV-PAY-191`): the invoices released may bill less than a capture
+  // that also carried earlier unpaid money. Its receipt then records the rest;
+  // where they bill all of it, the enqueue's recorder refuses one.
+  const invoicesGoOut = outcome === "released" || outcome === "requeued" || outcome === "already-released";
+  if (invoicesGoOut && !alerted && !alreadyAlerted && (captured?.carriedAskCents ?? 0) > 0) {
+    const receipt = await enqueueAdditionalCaptureReceiptOperation(paymentIntentId);
+    if (receipt.outcome === "queued") {
+      return { released: released + 1, queueOperationIds: [...queueOperationIds, receipt.queueOperationId], outcome };
+    }
   }
   return { released, queueOperationIds, outcome };
 }

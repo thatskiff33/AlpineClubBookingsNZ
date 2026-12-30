@@ -47,6 +47,8 @@ export function buildStoredReceiptPlan(input: {
   targetInvoiceIds: readonly string[];
   /** #4380: the sweep's share left out of `capturedCents`. */
   creditReleaseCents: number;
+  /** ALP-1328: the paying invoices whose cents were left out of `capturedCents`. */
+  payingOperationIds?: readonly string[];
 }): AdditionalCaptureReceiptPlan {
   const first = input.legs[0];
   if (!first) throw new Error("A receipt plan needs a leg");
@@ -59,7 +61,50 @@ export function buildStoredReceiptPlan(input: {
     legs: input.legs.map((leg) => ({ ...leg })),
     targetInvoiceIds: [...input.targetInvoiceIds],
     creditReleaseCents: input.creditReleaseCents,
+    ...(input.payingOperationIds?.length ? { payingOperationIds: [...input.payingOperationIds] } : {}),
   };
+}
+
+type ReceiptTargetRead = {
+  kind: AdditionalCaptureReceiptTarget;
+  operation: { id: string } | null;
+  link: { active: boolean; xeroObjectId: string } | null;
+};
+
+/**
+ * The targets that can be read in Xero, in order, and what is missing.
+ * `missingFirst`: the first target is not in Xero, so nothing is decided. A
+ * missing GAP invoice is passed over and named (`missingGap`, ALP-1328
+ * `INV-PAY-191`), so the worker can hold the payment for it; past any other
+ * missing invoice, and on a cancelled booking, nothing is recorded, because its
+ * room cannot be read. Pure.
+ */
+export function receiptCandidates<T extends ReceiptTargetRead>(
+  targets: readonly T[],
+  { primaryInvoiceId, cancelled }: { primaryInvoiceId: string; cancelled: boolean },
+) {
+  const candidates: Array<{ target: AdditionalCaptureReceiptTarget; invoiceId: string }> = [];
+  const operationByInvoice = new Map<string, NonNullable<T["operation"]>>();
+  let missingGap: { operationId: string | null } | null = null;
+  for (const target of targets) {
+    if (target.kind === "PRIMARY_INVOICE") {
+      // #4324 (`INV-PAY-144`): on a cancelled booking the receipt is capped at the
+      // invoice billing the change; nothing spills onto the booking's own invoice.
+      if (!cancelled || candidates.length === 0) candidates.push({ target: "PRIMARY_INVOICE", invoiceId: primaryInvoiceId });
+      continue;
+    }
+    const invoiceId = target.link?.active ? target.link.xeroObjectId : null;
+    if (!invoiceId) {
+      const missing = { operationId: target.operation?.id ?? null };
+      if (candidates.length === 0) return { candidates, operationByInvoice, missingGap, missingFirst: missing };
+      if (target.kind !== "GAP_INVOICE" || cancelled) break;
+      missingGap = missing;
+      continue;
+    }
+    if (target.operation) operationByInvoice.set(invoiceId, target.operation);
+    candidates.push({ target: target.kind, invoiceId });
+  }
+  return { candidates, operationByInvoice, missingGap, missingFirst: null };
 }
 
 /**
