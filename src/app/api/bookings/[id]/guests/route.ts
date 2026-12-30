@@ -1,7 +1,7 @@
 import { queueOrganiserExtraForChange } from "@/lib/organiser-extra-invoice-queue";
 import { memberBookingReply, NextRequest, NextResponse } from "@/lib/member-booking-reply";
 import { bookingPromoCodeLabel, bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
-import { repriceBookingPromotions } from "@/lib/booking-promotions";
+import { promoArrivalDate, repriceBookingPromotions } from "@/lib/booking-promotions";
 import { bookingOwner } from "@/lib/booking-owner";
 import {
   checkOwnDependantIdentityForParty,
@@ -115,10 +115,9 @@ import {
   PaidUpAdultMemberRequiredError,
   toSubscriptionLockoutParticipants,
 } from "@/lib/subscription-lockout-enforcement";
-import {
-  ADULT_SUPERVISION_REVIEW_REASON,
-  requiresAdultSupervisionReview,
-} from "@/lib/booking-review";
+import { requiresAdultSupervisionReview } from "@/lib/booking-review";
+// Imported directly, not through the barrel: route tests mock the barrel whole.
+import { resolveGuestAddReviewFields } from "@/lib/booking-modify-review";
 import {
   activeLifecycleEditRefusal,
   getBookingEditPolicy,
@@ -600,9 +599,13 @@ export async function POST(
           consentStatus: guestConsentStatus(guest),
         })),
       ]);
-      const adminReviewReason = requiresAdminReview
-        ? ADULT_SUPERVISION_REVIEW_REASON
-        : null;
+      // The full edit's own answer (`INV-MOD-013`), decided before anything is written.
+      const reviewFields = resolveGuestAddReviewFields({
+        booking,
+        role: actorRole,
+        actorId: session.user.id,
+        nowFlagged: requiresAdminReview,
+      });
 
       const groupDiscountSetting = await tx.groupDiscountSetting.findUnique({
         where: { id: "default" },
@@ -808,7 +811,7 @@ export async function POST(
           bookingId,
           redemptions: promoRedemptions,
           memberId: bookingOwner(booking).memberId,
-          bookingCheckIn: booking.checkIn,
+          bookingCheckIn: promoArrivalDate(booking),
           totalPriceCents: newTotalPriceCents,
           guests: guestNightRates,
           lodgeId: bookingLodgeId,
@@ -946,27 +949,11 @@ export async function POST(
       // one payment write itself (no fee: an add charges none); 409 if the link moved.
       const settledAgainstPrimaryInvoice = await writeEditOnPayment(tx, { payment: booking.payment, changeFeeCents: 0, settledAgainstCombinedInvoice: paidByOrganiserInternetBanking(booking) });
 
-      // This route only adds guests, so the no-adult rule can only change
-      // from flagged → cleared (by adding an adult). When that happens, wipe
-      // the review state IN PLACE: the booking keeps its status. It cannot be
-      // parked in AWAITING_REVIEW here — the edit door above refuses that
-      // status — so the only release from review is the officer review route
-      // (#3500, `INV-MOD-013`). The rule cannot newly trip through this route.
-      const reviewCleared = booking.requiresAdminReview && !requiresAdminReview;
-      const reviewFieldUpdates = reviewCleared
-        ? {
-            requiresAdminReview: false,
-            adminReviewReason: null,
-            memberReviewJustification: null,
-            adminReviewStatus: null,
-            adminReviewNotes: null,
-            adminReviewedById: null,
-            adminReviewedAt: null,
-          }
-        : {
-            requiresAdminReview,
-            adminReviewReason,
-          };
+      // `reviewFields` is written IN PLACE: the booking keeps its status, whether
+      // an added adult clears the review or an officer's add is recorded
+      // approved. A member's add that newly trips the rule was refused above, and
+      // the edit door refuses AWAITING_REVIEW, so the only release from review is
+      // the officer review route (#3500, `INV-MOD-013`).
 
       const updatedBooking = await tx.booking.update({
         where: { id: bookingId },
@@ -977,8 +964,8 @@ export async function POST(
           finalPriceCents: newFinalPriceCents,
           hasNonMembers,
           nonMemberHoldUntil,
+          ...reviewFields,
           status: holdAdjustedStatus,
-          ...reviewFieldUpdates,
         },
         include: { guests: true, payment: true },
       });

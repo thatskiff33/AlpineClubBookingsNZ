@@ -1,5 +1,7 @@
 import { AdminReviewStatus, BookingStatus, type Prisma } from "@prisma/client";
+import { requiresAdultSupervisionReview } from "@/lib/adult-supervision";
 import { isCapacityHoldingBookingStatus } from "@/lib/booking-status";
+import { asksMembersAtAnotherLodge, guestsAtAnotherLodge, type MemberGuestReplacementPolicy } from "@/lib/member-guest-consent-replace";
 
 export const ADULT_SUPERVISION_REVIEW_REASON =
   "This booking does not include an adult guest, so it should be reviewed by an admin.";
@@ -59,7 +61,67 @@ export function bookingReviewReasonSentences(
 
 // The adult-supervision rule lives in its client-safe home (#3770); re-exported
 // here so every server caller keeps importing it from the review module.
-export { requiresAdultSupervisionReview } from "@/lib/adult-supervision";
+export { requiresAdultSupervisionReview };
+
+/** The columns that ask an officer to review a party with no adult. */
+export const PENDING_ADULT_SUPERVISION_REVIEW = Object.freeze({
+  requiresAdminReview: true,
+  adminReviewStatus: AdminReviewStatus.PENDING,
+  adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
+});
+
+/**
+ * Whether confirming a waitlisted party, by the member or by an officer, must
+ * park it in `AWAITING_REVIEW` instead of letting it be paid for: it has no adult
+ * and no officer has approved that, or its review is still waiting. That second one
+ * holds whoever is staying now: an invited adult agreeing never closes the review,
+ * and `openReviewBlocksNewPayment` would leave it unpayable, without beds. Null when
+ * it may go on; otherwise the columns to write with the park, none for a review
+ * already waiting. A
+ * review an officer turned down is asked for again when an officer confirms by hand;
+ * a member's accept is refused before this.
+ */
+export function waitlistConfirmReviewPark(booking: {
+  guests: Parameters<typeof requiresAdultSupervisionReview>[0];
+  adminReviewStatus: AdminReviewStatus | null;
+  adminReviewReason: string | null;
+}): Partial<ReviewGate & { adminReviewStatus: AdminReviewStatus; adminReviewNotes: null; adminReviewedById: null; adminReviewedAt: null }> | null {
+  if (booking.adminReviewStatus === AdminReviewStatus.PENDING) return {};
+  if (!requiresAdultSupervisionReview(booking.guests)) return null;
+  if (booking.adminReviewStatus === AdminReviewStatus.APPROVED) return null;
+  return {
+    ...PENDING_ADULT_SUPERVISION_REVIEW,
+    adminReviewNotes: null,
+    adminReviewedById: null,
+    adminReviewedAt: null,
+    adminReviewReason: booking.adminReviewReason ?? ADULT_SUPERVISION_REVIEW_REASON,
+  };
+}
+
+/**
+ * Whether accepting an offer at `priceCents` waits for an officer. The member's own
+ * lodge books a stay with nothing to pay at once. Another lodge books the party
+ * anew, so an approval on this entry does not go with it and a party with no
+ * adult always waits there, a free one included. A member who agreed to come here
+ * is asked again there (`INV-GUEST-021`), so they are not an adult yet.
+ */
+export function waitlistOfferWaitsForReview(
+  booking: Parameters<typeof waitlistConfirmReviewPark>[0] & { waitlistOfferedLodgeId: string | null },
+  priceCents: number,
+  memberGuestPolicy: MemberGuestReplacementPolicy,
+): boolean {
+  return booking.waitlistOfferedLodgeId
+    ? requiresAdultSupervisionReview(guestsAtAnotherLodge(booking.guests, memberGuestPolicy))
+    : priceCents > 0 && waitlistConfirmReviewPark(booking) !== null;
+}
+
+/** Whether accepting an offer at another lodge asks an invited member, for that lodge, to come. */
+export function waitlistOfferAsksMembersAgain(
+  booking: Pick<Parameters<typeof waitlistOfferWaitsForReview>[0], "guests" | "waitlistOfferedLodgeId">,
+  memberGuestPolicy: MemberGuestReplacementPolicy,
+): boolean {
+  return booking.waitlistOfferedLodgeId !== null && asksMembersAtAnotherLodge(booking.guests, memberGuestPolicy);
+}
 
 type ReviewGate = {
   requiresAdminReview: boolean;
@@ -125,6 +187,44 @@ export function checkinNotBlockedByPendingReviewFilter(): Prisma.BookingWhereInp
       // explicit approval is operationally admissible; PENDING, REJECTED and
       // malformed legacy null states all remain blocked. The explicit OR also
       // avoids nullable `not` semantics silently admitting a null status.
+      { requiresAdminReview: false },
+      { adminReviewStatus: AdminReviewStatus.APPROVED },
+    ],
+  };
+}
+
+/**
+ * The unpaid statuses an edit parks for review, and a review keeps from being
+ * paid: CONFIRMED and paid bookings are neither (#1100).
+ */
+export const UNPAID_REVIEWABLE_STATUSES: readonly BookingStatus[] = [
+  BookingStatus.DRAFT,
+  BookingStatus.PENDING,
+  BookingStatus.PAYMENT_PENDING,
+];
+
+/**
+ * ALP-1276 (`INV-MOD-013`): must an officer decide this booking's review before
+ * any NEW money is taken for it? A booking under review is parked in
+ * AWAITING_REVIEW, which no pay door accepts, so this catches one left payable
+ * with its review still open. Every pay door asks it. Only an explicit approval
+ * clears it. A payment already captured is still recorded: no settle asks this.
+ */
+export function openReviewBlocksNewPayment(
+  booking: Pick<ReviewGate, "requiresAdminReview" | "adminReviewStatus"> & { status: string },
+): boolean {
+  return (
+    booking.requiresAdminReview &&
+    booking.adminReviewStatus !== AdminReviewStatus.APPROVED &&
+    UNPAID_REVIEWABLE_STATUSES.some((status) => status === booking.status)
+  );
+}
+
+/** The bookings `openReviewBlocksNewPayment` does not block, as a query. */
+export function openReviewDoesNotBlockNewPaymentFilter(): Prisma.BookingWhereInput {
+  return {
+    OR: [
+      { status: { notIn: [...UNPAID_REVIEWABLE_STATUSES] } },
       { requiresAdminReview: false },
       { adminReviewStatus: AdminReviewStatus.APPROVED },
     ],

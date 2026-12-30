@@ -118,7 +118,7 @@ export const XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE = "SUPPLEMENTARY_INVOICE_ST
 export const PRIMARY_INVOICE_REVIEW_CODES = { OVERBILLED: "PRIMARY_INVOICE_OVERBILLED", UNDERBILLED: "PRIMARY_INVOICE_UNDERBILLED", UNMATCHED_CASH: "PRIMARY_INVOICE_UNMATCHED_CASH" } as const;
 
 /**
- * ALP-1343 (`INV-MONEY-058`): the officer's task where a member's season holds
+ * ALP-1343 (`INV-MONEY-059`): the officer's task where a member's season holds
  * two live invoices, the one the app raised and one already on their record. As
  * above, no send failed and the stored message is shown whole.
  */
@@ -131,3 +131,8 @@ export const SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE = "SECOND_LIVE_SUBSCRIPTION_I
  * retries or resolves the row (`xero-unanswered-write.ts`).
  */
 export const XERO_WRITE_UNANSWERED_ERROR_CODE = "XERO_WRITE_UNANSWERED";
+
+/** The row's last run ended without the app hearing: a dead worker, or a write ended at the time limit. What it sent may be in Xero. */
+export function endedWithoutAnAnswer(code: string | null): boolean {
+  return code === XERO_ORPHANED_STALE_RUNNING_ERROR_CODE || code === XERO_WRITE_UNANSWERED_ERROR_CODE;
+}

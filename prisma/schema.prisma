@@ -2173,11 +2173,12 @@ model Booking {
   organiserSettled          Boolean            @default(false)
   // ALP-1164: when an organiserSettled joiner came to stand where they do in the
   // group: joined, bed claimed or given back; approved while waiting for payment, or
-  // released from review by the approval; given an officer's capacity hold while
-  // waiting for payment; or, on a free place held or waited for, first given
-  // something to pay. The trigger
-  // "Booking_stamp_group_place_since" (20270115050000_group_place_since) is its one
-  // writer, and ignores a value the application supplies. Kept, and meaning
+  // released from review by the approval; open review closed by an edit while waiting
+  // for payment (ALP-1350); given an officer's capacity hold while waiting for
+  // payment; or, on a free place held or waited for, first given something to pay.
+  // The trigger "Booking_stamp_group_place_since" (20270115050000_group_place_since,
+  // its function replaced by 20270115120000_group_place_since_review_cleared) is its
+  // one writer, and ignores a value the application supplies. Kept, and meaning
   // something, ONLY while organiserSettled is true: a joiner switched to paying for
   // themselves keeps their last value. NULL on a joiner not saved since the column
   // was added. `src/lib/group-settlement-clean-up.ts` is the one reader, and falls
@@ -2243,6 +2244,18 @@ model Booking {
   // exactly as before ADR-004. Money in integer cents.
   waitlistOfferedLodgeId    String?
   waitlistOfferedPriceCents Int?
+  // The check-in this waitlist stay asked for (`INV-CAP-044`). Set the first time
+  // an offer or a hand confirm covers only the nights left, and when a stay from
+  // the waitlist with a night left is held for review, shortened or whole.
+  // Shortening it again keeps it; an edit that moves the check-in clears it.
+  // Approval reads it to know the stay came from the waitlist and may have lost
+  // nights since. Null: none of these, or the stay had already finished when an
+  // officer confirmed it by hand, so it is approved whole.
+  waitlistRequestedCheckIn     DateTime?                  @db.Date
+  // Which nights the minimum stay counts for the offer that stands, frozen when
+  // it was made. Null with an offer open: made before the column, so the nights
+  // asked for. Cleared with the other offer columns.
+  waitlistOfferMinimumStayBasis WaitlistMinimumStayBasis?
   deletedAt                 DateTime?
   deletedById               String?
   deletedReason             String?            @db.VarChar(500)
@@ -4582,6 +4595,46 @@ model MinimumStayPolicy {
   @@index([lodgeId])
 }
 
+// Which nights the minimum stay counts when the waitlist offers somebody whose
+// first night has passed (`INV-CAP-044`): the nights they asked for, or only
+// the nights that are left. It never changes which nights are offered.
+enum WaitlistMinimumStayBasis {
+  NIGHTS_ASKED_FOR
+  NIGHTS_LEFT
+}
+
+// One row per scope: the club's, and any lodge that answers for itself.
+model WaitlistMinimumStayPolicy {
+  id       String                    @id @default(cuid())
+  // Null = the club-wide row.
+  lodgeId  String?
+  // `COALESCE(lodgeId, 'club-wide')`, held by a CHECK, because a unique index on
+  // a nullable `lodgeId` would admit two club-wide rows
+  // (`AdultMemberHostingPolicy.scopeKey`).
+  scopeKey String                    @unique
+  // Null = "use the club's setting", which a CHECK refuses on the club's row.
+  basis    WaitlistMinimumStayBasis?
+  // The compare-and-swap token: every writer that changes `basis` adds one.
+  version  Int                       @default(1)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lodge Lodge? @relation(fields: [lodgeId], references: [id], onDelete: Restrict)
+
+  @@index([lodgeId])
+}
+
+// The club day a lodge's daily waitlist offer pass last ran for (`INV-CAP-045`).
+// One row per lodge, moved on each time; no row = no pass yet. Written only by
+// `claimWaitlistDayPass`, in the pass's own transaction.
+model WaitlistDayPass {
+  lodgeId String   @id
+  clubDay DateTime @db.Date
+
+  lodge Lodge @relation(fields: [lodgeId], references: [id], onDelete: Cascade)
+}
+
 // ---------------------------------------------------------------------------
 // Adult-member hosting policy (#2364, epic decision D-R3/D-R4)
 // ---------------------------------------------------------------------------
@@ -6202,6 +6255,8 @@ model Lodge {
   bookingPeriods           BookingPeriod[]
   minimumStayPolicies      MinimumStayPolicy[]
   adultMemberHostingPolicy AdultMemberHostingPolicy[]
+  waitlistMinimumStayPolicies WaitlistMinimumStayPolicy[]
+  waitlistDayPass          WaitlistDayPass?
   hutLeaderAssignments     HutLeaderAssignment[]
   memberAccess             MemberLodgeAccess[]
   promoCodes               PromoCodeLodge[]
@@ -10485,6 +10540,9 @@ model MemberMoneySourcePosting {
 }
 
 /// M4a: a durable claim on a refund family, using Stripe's attempt key verbatim.
+/// `paymentTransactionId` holds the source id of the receipt that funds it (M6b,
+/// #4518): the capture's PaymentTransaction, or, where none holds the capture, the
+/// group settlement or the payment intent the receipt was posted for. Not a foreign key.
 model MemberMoneyRefundReservation {
   id String @id @default(cuid())
   attemptKey String @unique

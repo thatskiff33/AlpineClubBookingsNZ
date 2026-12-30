@@ -108,6 +108,7 @@ const groupLedger = vi.hoisted(() => ({
   postGroupCancelChildLedgerLines: vi.fn<(tx: unknown, input: unknown) => Promise<void>>(async () => {}),
 }));
 vi.mock("@/lib/booking-ledger-group-settlement-sync", () => groupLedger);
+const sharedNotes = vi.hoisted(() => ({ recountAfterCardReturn: vi.fn(async (_paymentId: string, _writer: string) => undefined) }));
 // Promo arithmetic is exercised against PostgreSQL in cancelled-booking-promo-release.realdb.test.ts.
 vi.mock("@/lib/promo", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/promo")),
@@ -119,10 +120,41 @@ vi.mock("@/lib/promo", async (importOriginal) => ({
 // against PostgreSQL (booking-ledger-group-settlement.realdb.test.ts); here only
 // WHERE the organiser cancel books each share and WHEN it alerts.
 const handBack = vi.hoisted(() => ({
-  recordGroupOrganiserHandBackShare: vi.fn<(tx: unknown, input: unknown) => Promise<{ id: string; amountCents: number; created: boolean } | null>>(async () => null),
+  recordGroupOrganiserHandBackShare: vi.fn<(tx: unknown, input: unknown) => Promise<{ id: string; amountCents: number; shareCents: number; created: boolean } | null>>(async () => null),
   alertUnsentGroupOrganiserHandBacks: vi.fn<(input: unknown) => Promise<void>>(async () => {}),
 }));
 vi.mock("@/lib/group-organiser-hand-back", () => handBack);
+// M6b (#4518): each share's refund debt; its lines are proved in `member-money-group-hand-backs.test.ts`.
+const handBackDebt = vi.hoisted(() => ({ postHandBackObligation: vi.fn<(tx: unknown, journal: unknown, input: unknown) => Promise<null>>(async () => null) }));
+vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
+  ...handBackDebt,
+}));
+
+// M6b (#4518): the journal's one step before each group sender, run for real so what it decides is seen here.
+const journalStep = vi.hoisted(() => ({
+  reserveGroupCardRefundAttempt: vi.fn<(journal: unknown, operation: unknown) => Promise<void>>(),
+  reserveCardRefundAttempt: vi.fn(async () => {}),
+}));
+vi.mock("@/lib/organiser-child-refund-send", async (importOriginal) => {
+  const original = (await importOriginal()) as typeof import("@/lib/organiser-child-refund-send");
+  journalStep.reserveGroupCardRefundAttempt.mockImplementation((journal, operation) => original.reserveGroupCardRefundAttempt(journal as never, operation as never));
+  return { ...original, reserveGroupCardRefundAttempt: journalStep.reserveGroupCardRefundAttempt };
+});
+vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/payment-transactions")),
+  reserveCardRefundAttempt: journalStep.reserveCardRefundAttempt,
+}));
+
+/** #4518: the step was asked for this combined refund, before Stripe was, and held nothing: it pays no one child's debt. */
+function expectCombinedRefundPassedTheJournalStep(amountCents: number) {
+  expect(journalStep.reserveGroupCardRefundAttempt.mock.calls.map(([, operation]) => operation)).toEqual([{
+    type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: "group_settlement_refund_recovery_settle-1", bookingId: ORG_BOOKING,
+    paymentId: null, paymentIntentId: "pi_settle_1", amountCents,
+  }]);
+  expect(journalStep.reserveGroupCardRefundAttempt.mock.invocationCallOrder[0]).toBeLessThan(mocks.processRefund.mock.invocationCallOrder[0]);
+  expect(journalStep.reserveCardRefundAttempt).not.toHaveBeenCalled();
+}
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -208,6 +240,7 @@ vi.mock("@/lib/adult-member-hosting-coverage-drain", () => ({
   settleHostingCoverageAfterCommit: mocks.settleHostingCoverageAfterCommit,
 }));
 vi.mock("@/lib/audit", () => ({ logAudit: mocks.logAudit }));
+vi.mock("@/lib/xero-inbound/shared-note-recount", () => ({ recountAfterCardReturn: sharedNotes.recountAfterCardReturn }));
 vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
@@ -457,6 +490,11 @@ describe("settleGroupBookingOnOrganiserCancel", () => {
       expect.objectContaining({ mirrorPlan: false, settlement: expect.objectContaining({ stripePaymentIntentId: "pi_settle_1" }) }),
     );
     expect(mocks.bookingUpdate).toHaveBeenCalledTimes(2);
+    // #5466 MUTATION: recount a joiner's shared notes only as its refund is recorded, while it still reads as live, and the
+    // booking its note pays keeps $50 too much refunded. Each is recounted once more after its own cancel.
+    const recounted = sharedNotes.recountAfterCardReturn.mock;
+    expect(recounted.calls.slice(-2)).toEqual([["pay-1", "group-cancel"], ["pay-2", "group-cancel"]]);
+    recounted.invocationCallOrder.slice(-2).forEach((order, index) => expect(order).toBeGreaterThan(mocks.bookingUpdate.mock.invocationCallOrder[index]!));
     // Joiners are told what their refund actually returned, and (#3973) that it
     // went to the group organiser's card, not their own payment method.
     expect(mocks.sendBookingCancelledEmail).toHaveBeenCalledWith(
@@ -1119,12 +1157,13 @@ describe("settleGroupBookingOnOrganiserCancel re-drivability (#1236)", () => {
     expect(mocks.calculateRefundAmount).not.toHaveBeenCalled();
     // The refund runs exactly once (Stripe dedups the retried key upstream).
     expect(mocks.processRefund).toHaveBeenCalledTimes(1);
-    expect(mocks.processRefund).toHaveBeenCalledWith(
-      expect.objectContaining({
-        amountCents: 4500,
-        idempotencyKey: "group_cancel_refund_settle-1",
-      })
-    );
+    expect(mocks.processRefund.mock.calls).toEqual([[{
+      paymentIntentId: "pi_settle_1",
+      amountCents: 4500,
+      metadata: { groupBookingId: GROUP_ID, reason: "organiser_cancellation" },
+      idempotencyKey: "group_cancel_refund_settle-1",
+    }]]);
+    expectCombinedRefundPassedTheJournalStep(4500);
     // Settlement flips, mirror applied.
     expect(mocks.settlementUpdate).toHaveBeenCalledWith({
       where: { id: "settle-1" },
@@ -1410,7 +1449,7 @@ describe("executeGroupSettlementRefundPlan (#1351)", () => {
       amountCents: 9000,
       stripePaymentIntentId: "pi_settle_1",
       refundPlan: { "child-1": 4500, "child-2": 4500 },
-      groupBooking: { id: GROUP_ID, status: GroupBookingStatus.CANCELLED },
+      groupBooking: { id: GROUP_ID, status: GroupBookingStatus.CANCELLED, organiserBookingId: ORG_BOOKING },
       ...overrides,
     };
   }
@@ -1449,6 +1488,7 @@ describe("executeGroupSettlementRefundPlan (#1351)", () => {
       // refunded, response lost) is replayed, never repeated.
       idempotencyKey: "group_cancel_refund_settle-1",
     });
+    expectCombinedRefundPassedTheJournalStep(9000);
     expect(mocks.settlementUpdate).toHaveBeenCalledWith({
       where: { id: "settle-1" },
       data: { status: PaymentStatus.REFUNDED },
@@ -1821,8 +1861,8 @@ describe("adult-member hosting on an organiser cancel (#3209)", () => {
 });
 
 describe("#4042: an organiser's Internet Banking group cancel books each share on the organiser's hand-back", () => {
-  const CREATED = { id: "task-1", amountCents: 4500, created: true };
-  const GROWN = { id: "task-1", amountCents: 7500, created: false };
+  const CREATED = { id: "task-1", amountCents: 4500, shareCents: 4500, created: true };
+  const GROWN = { id: "task-1", amountCents: 7500, shareCents: 3000, created: false };
 
   function ibGroup(overrides: Record<string, unknown> = {}) {
     mocks.groupBookingFindUnique.mockResolvedValue({
@@ -1865,6 +1905,13 @@ describe("#4042: an organiser's Internet Banking group cancel books each share o
     const [firstShare, secondShare] = handBack.recordGroupOrganiserHandBackShare.mock.invocationCallOrder;
     expect(mocks.paymentUpdate.mock.invocationCallOrder[0]).toBeLessThan(firstShare!);
     expect(mocks.enqueueXeroRefund.mock.invocationCallOrder[0]).toBeLessThan(firstShare!);
+    // M6b (#4518): each share's debt (R05) on the joiner's own booking, in the same claim, after its R04.
+    expect(handBackDebt.postHandBackObligation.mock.calls.map(([db, , input]) => [db, input])).toEqual([
+      [txClient, { bookingId: "child-1", taskId: "task-1:child-1", amountCents: 4500, origin: "APP", actorMemberId: ORGANISER, debtorRead: "booking-row" }],
+      [txClient, { bookingId: "child-2", taskId: "task-1:child-2", amountCents: 3000, origin: "APP", actorMemberId: ORGANISER, debtorRead: "booking-row" }],
+    ]);
+    handBackDebt.postHandBackObligation.mock.invocationCallOrder.forEach((order, index) =>
+      expect(order).toBeGreaterThan(groupLedger.postGroupCancelChildLedgerLines.mock.invocationCallOrder[index]!));
     // The alert sweep runs once, after every child - it sends any unsent alert, re-reading the final total.
     expect(handBack.alertUnsentGroupOrganiserHandBacks).toHaveBeenCalledTimes(1);
     expect(handBack.alertUnsentGroupOrganiserHandBacks).toHaveBeenCalledWith({ settlementId: "settle-ib", organiserBookingId: ORG_BOOKING, format: CLUB_FORMAT_TEST });
@@ -1955,6 +2002,7 @@ describe("#4042: an organiser's Internet Banking group cancel books each share o
     await settleGroupBookingOnOrganiserCancel(ORG_BOOKING, ORGANISER, "1.2.3.4", CLUB_FORMAT_TEST);
 
     expect(handBack.recordGroupOrganiserHandBackShare).not.toHaveBeenCalled();
+    expect(handBackDebt.postHandBackObligation).not.toHaveBeenCalled();
     // Only the Internet Banking groups run the sweep; a card group never does.
     expect(handBack.alertUnsentGroupOrganiserHandBacks.mock.calls.map(([input]) => input)).toEqual([
       { settlementId: "settle-ib", organiserBookingId: ORG_BOOKING, format: CLUB_FORMAT_TEST },

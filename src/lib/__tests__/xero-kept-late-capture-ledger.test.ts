@@ -322,7 +322,8 @@ vi.mock("@/lib/stripe", () => ({
 }));
 // The keep's evidence reads the REAL retired codes (#4324), from
 // `xero-supplementary-invoice-capture-rules`, which is not mocked.
-vi.mock("@/lib/xero-supplementary-invoice-late-capture", () => ({
+vi.mock("@/lib/xero-supplementary-invoice-late-capture", async (importOriginal) => ({
+  captureInvoicesGoOut: ((await importOriginal()) as { captureInvoicesGoOut: unknown }).captureInvoicesGoOut,
   // The approval task decides (`decideLateCapture`'s task arm), as every late capture here has one.
   lateCaptureRefundState: async ({ paymentIntentId }: { paymentIntentId: string }) => {
     const task = h.table("manualRefundTask").find((r) => r.lateCaptureApprovalIntentId === paymentIntentId);

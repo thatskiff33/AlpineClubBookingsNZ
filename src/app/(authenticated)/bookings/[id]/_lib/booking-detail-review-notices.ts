@@ -2,6 +2,8 @@ import {
   CHANGE_REQUEST_UNNAMED_SUMMARY,
   linkedGuestChangeRequestSummary,
 } from "@/lib/booking-change-request-guest-view";
+import { reviewAwaitsOfficer } from "@/lib/booking-request-queue-where";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import type { BookingDetailViewer } from "./booking-detail-viewer";
 import type { BookingDetailRecord } from "./load-booking-detail";
 
@@ -26,6 +28,10 @@ export interface BookingReviewNoticesData
     | "adminReviewNotes"
     | "memberReviewJustification"
   > {
+  /** ALP-1356: an officer can still decide it: open, on a booking that has not ended. */
+  reviewAwaitsOfficer: boolean;
+  /** ALP-1276: an officer must decide before it can be paid, parked or not. */
+  paymentWaitsForReview: boolean;
   changeRequests: BookingChangeRequestNotice[];
 }
 
@@ -55,6 +61,9 @@ export function bookingReviewNoticesFor(
     adminReviewReason: booking.adminReviewReason,
     adminReviewNotes: readsAll ? booking.adminReviewNotes : null,
     memberReviewJustification: readsAll ? booking.memberReviewJustification : null,
+    reviewAwaitsOfficer: reviewAwaitsOfficer(booking),
+    paymentWaitsForReview:
+      booking.status === "AWAITING_REVIEW" || openReviewBlocksNewPayment(booking),
     changeRequests: booking.changeRequests.map((request) => ({
       id: request.id,
       status: request.status,

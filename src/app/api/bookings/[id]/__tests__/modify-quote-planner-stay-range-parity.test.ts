@@ -1797,7 +1797,7 @@ function promoPreviewParty(
     checkOut: delta.checkOut ? D(delta.checkOut) : booking.checkOut,
     guests: party,
     edit: withBooking ? {
-      booking: { checkIn: booking.checkIn, checkOut: booking.checkOut },
+      booking: { checkIn: booking.checkIn, checkOut: booking.checkOut, waitlistRequestedCheckIn: null },
       storedGuests: guests.map((guest) => ({
         id: guest.id,
         memberId: guest.memberId,

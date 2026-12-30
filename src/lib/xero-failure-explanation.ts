@@ -203,9 +203,9 @@ const ONLY_A_LOOKUP_FAILED =
 const ONLY_THE_PAYMENT_IS_LEFT =
   "This invoice is already in Xero. What did not finish is recording its payment there. Check the invoice in Xero: if the payment is on it, use “Resolve (fixed in Xero)”; if not, press Retry in background.";
 
-/** ALP-1198: the same for any other part-finished document, whose row does not say here which step is left. */
+/** ALP-1198: the same for any other part-finished document, whose row does not say here which step is left, or how many (ALP-1300). */
 function onlyALaterStepIsLeft(noun: string): string {
-  return `This ${noun} is already in Xero. What did not finish is a later step, such as recording its payment or applying it. Check the ${noun} in Xero: if that step is done there, use “Resolve (fixed in Xero)”; if not, press Retry in background. Do not retry without checking, because the step could be done twice.`;
+  return `This ${noun} is already in Xero. What did not finish is a later step, such as recording its payment or applying it, and there can be more than one. Check the ${noun} in Xero: if every such step is done there, use “Resolve (fixed in Xero)”; if not, press Retry in background. Do not retry without checking, because the step could be done twice.`;
 }
 
 /** ALP-1154: added to any other failure where Xero never answered an earlier send of the invoice. A Retry's own row is another operation, so it names the invoice. */
@@ -401,9 +401,9 @@ function explainUnrecordedReversal(message: string): Template {
   return link ? { ...template, xeroLink: { label: anotherRefunds ? "Open the other refund's invoice in Xero" : "Open the invoice in Xero", url: link } } : template;
 }
 
-/** A message the app wrote for the officer: redacted again and shown whole. */
 /** The next step where the stored message is the app's own instructions. */
 const FOLLOW_OWN_MESSAGE = "Follow the steps in that message, and look in Xero first. There is nothing to retry on this row itself.";
+/** A message the app wrote for the officer: redacted again and shown whole. */
 const ownMessage = (message: string) => (!message || message === REDACTED_SECRET ? "The reason was not recorded." : redactSensitiveText(message));
 
 export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanation {
@@ -419,7 +419,8 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
   const row: ExtraInvoice = { extraInvoice, nothingOfItInXero };
   /** ALP-1154: whatever failed this time, an earlier send may have raised the invoice, and the steps for that are added once. */
   const done = (template: Template): XeroFailureExplanation => {
-    if ((invoiceInXero || input.documentInXero) && (template.kind === "TIMED_OUT" || template.kind === "LOST_TRACK")) {
+    // ALP-1300: by its code too, since a later refusal's wording can sit beside the time-out's in one message.
+    if ((invoiceInXero || input.documentInXero) && (template.kind === "TIMED_OUT" || template.kind === "LOST_TRACK" || code === XERO_WRITE_UNANSWERED_ERROR_CODE)) {
       return { ...template, nextStep: invoiceInXero ? ONLY_THE_PAYMENT_IS_LEFT : onlyALaterStepIsLeft(noun), technicalDetail };
     }
     const steps = code === XERO_WRITE_UNANSWERED_ERROR_CODE && !extraInvoice && input.unansweredRow && unansweredCreateSteps(input.unansweredRow);

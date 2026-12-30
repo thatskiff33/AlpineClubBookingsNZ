@@ -40,6 +40,7 @@ files=(
   src/lib/__tests__/additional-capture-receipt.realdb.test.ts
   src/lib/__tests__/additional-capture-receipt-legs.realdb.test.ts
   src/lib/__tests__/primary-invoice-edit-race.realdb.test.ts
+  src/lib/__tests__/xero-card-payment-recovery.realdb.test.ts
   src/lib/__tests__/unpaid-edit-change-fee-owed.realdb.test.ts
   # #5288: an unlinked Internet Banking booking's edit increase is asked for.
   src/lib/__tests__/ib-unlinked-fee-ask.realdb.test.ts
@@ -102,6 +103,8 @@ files=(
   src/lib/__tests__/card-refund-dead-row-repair.realdb.test.ts
   # #5466: a credit note direct on one payment and allocated to another's invoice counts once.
   src/lib/__tests__/xero-shared-note-counted-once.realdb.test.ts
+  # ALP-1352: what the two bookings sharing it give back, through the real preview and cancellation, by card and by bank.
+  src/lib/__tests__/shared-note-cancellation.realdb.test.ts
   # #5562: an edit's note voided in Xero hands the card payment on its invoice to the recount.
   src/lib/__tests__/voided-modification-note-card-recount.realdb.test.ts
   # #3911: the same void on a bank transfer with no proof of capture, raced under lock(1).
@@ -128,6 +131,8 @@ files=(
   src/lib/__tests__/late-capture-in-flight-hold-back.realdb.test.ts
   # #5355: the hand-back suites whose dismissal now needs a reason.
   src/lib/__tests__/member-money-hand-backs.realdb.test.ts
+  # #4518 (M6b): two joiners refunded at once from one group payment, one share raced, and a payment that settled nothing.
+  src/lib/__tests__/member-money-group-refunds.realdb.test.ts
   # #5553: two refund notes recording one debt at once; the loser retries and records ALREADY_COVERED.
   src/lib/__tests__/refund-note-manifest-race.realdb.test.ts
   # #5478: a group child's primary invoice under live combined cover records ALREADY_COVERED, covered after release.
@@ -176,6 +181,10 @@ files=(
   src/lib/__tests__/subscription-flush-confirm-races.realdb.test.ts
   # ALP-1255: an approved, unpaid request booking keeps its beds and deadline through an edit, a review release and "Confirm pending guests now".
   src/lib/__tests__/request-booking-edit-keeps-beds.realdb.test.ts
+  # ALP-1276: an edit that needs an officer keeps the booking parked with its beds, no new payment starts meanwhile, and a card payment already taken is recorded; raced both ways.
+  src/lib/__tests__/parked-review-edit.realdb.test.ts
+  # ALP-1350: the unpaid-group clean-up leaves a joiner whose review waits for an officer until their check-in day is over; raced against a review opening.
+  src/lib/__tests__/group-clean-up-open-review.realdb.test.ts
   # ALP-1281: a review approval's payment link is the booking's one live link, and its token is stored nowhere.
   src/lib/__tests__/review-approved-payment-link.realdb.test.ts
   # ALP-1265: a notice opened or acknowledged twice at once, and each against the other, one held just before its write.
@@ -184,6 +193,10 @@ files=(
   src/lib/__tests__/find-or-add-setting-races.realdb.test.ts
   # ALP-1299: a member merge against a notice the kept member opens, and a school approval against that merge.
   src/lib/__tests__/member-merge-late-key-races.realdb.test.ts
+  # ALP-1269: a waiting member offered, accepting or confirmed by hand after a night has passed, and two accepts at once.
+  src/lib/__tests__/waitlist-nights-left.realdb.test.ts
+  # ALP-1363: an invited member's answer, or none, when a waitlist offer moves the party to another lodge.
+  src/lib/__tests__/waitlist-cross-lodge-consent.realdb.test.ts
   # ALP-1161: an organisation's paid bank transfer cancelled by an officer or a rejection: handed back by hand once, as the preview said; its card payment goes back to the card.
   src/lib/__tests__/organisation-paid-cancel-hand-back.realdb.test.ts
 )

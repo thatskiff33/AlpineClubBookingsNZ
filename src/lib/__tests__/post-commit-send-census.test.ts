@@ -153,34 +153,28 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
       "Outside the paths #5433's plan traced; to be traced with #5433 PR 7 (group settlement): refunding a superseded group settlement intent after the settlement applied, whose alert is listed under its own unit.",
   },
   "src/lib/stripe-webhook-service.ts#refundSupersededGroupSettlementIntent#alertSupersededGroupSettlementIntent": {
-    calls: 2,
-    after: ["applyGroupSettlementSucceeded", "markGroupSettlementIntentRefunded"],
+    calls: 3,
+    after: ["reserveSupersededGroupRefund", "reserveSupersededGroupRefund", "markGroupSettlementIntentRefunded"],
     reason:
-      "Outside the paths #5433's plan traced; to be traced with #5433 PR 7 (group settlement): the officers' alert after a superseded group settlement intent is marked refunded. The first call, that the refund failed, follows an apply that settled nothing and committed nothing (ALP-1126), and rethrows so Stripe redelivers.",
+      "Outside the paths #5433's plan traced; to be traced with #5433 PR 7 (group settlement): the officers' alert after a superseded group settlement intent is marked refunded. The first call (#4518), that the journal refused the refund, follows a refusal that rolled back; a stop before it is redelivered, refused again and told then. The second, that the refund failed, follows an apply that settled nothing and committed nothing (ALP-1126) and at most the refund's own reservation, and rethrows so Stripe redelivers.",
   },
-  "src/lib/stripe-webhook-service.ts#refundSupersededGroupSettlementIntent#alertGroupSettlementFoundRefunded": {
-    calls: 1,
-    after: ["applyGroupSettlementSucceeded"],
+  "src/lib/stripe-webhook-service.ts#refundSupersededGroupSettlementIntent#finishGroupPaymentNotOwedBack": {
+    calls: 2,
+    after: ["applyGroupSettlementSucceeded", "reserveSupersededGroupRefund"],
     reason:
-      "ALP-1126, to be traced with #5433 PR 7 (group settlement): the same alert as handlePaymentIntentSucceeded's below, for a refund found when the apply is asked again just before the refund.",
+      "ALP-1126 and #4518, to be traced with #5433 PR 7 (group settlement): the same alerts as handlePaymentIntentSucceeded's below, when the payment turns out not to be owed back just before the refund: the apply is asked again, or the journal's reserve step finds the group paid by it and posts nothing.",
   },
   "src/lib/stripe-webhook-service.ts#refundSupersededGroupSettlementIntent#alertPaidGroupSettlementRefundedOnce": {
     calls: 1,
     after: ["markGroupSettlementIntentRefunded"],
     reason:
-      "ALP-1126, to be traced with #5433 PR 7 (group settlement): the officers' alert that a group was marked paid with a payment as it was refunded. Stored for the sweep before it is sent, and a stop before that store is recovered by the redelivery (alertPaidGroupIfAlreadyRefunded, below).",
+      "ALP-1126, to be traced with #5433 PR 7 (group settlement): the officers' alert that a group was marked paid with a payment as it was refunded. Stored for the sweep before it is sent, and a stop before that store is recovered by the redelivery (finishGroupPaymentNotOwedBack, below).",
   },
-  "src/lib/stripe-webhook-service.ts#handlePaymentIntentSucceeded#alertPaidGroupIfAlreadyRefunded": {
+  "src/lib/stripe-webhook-service.ts#handlePaymentIntentSucceeded#finishGroupPaymentNotOwedBack": {
     calls: 1,
     after: ["applyGroupSettlementSucceeded"],
     reason:
-      "Not a notice a committed change owes (ALP-1126): the apply found the group already paid and committed nothing. This is the recovery itself, for a delivery that stopped between its refund and its alert; a failure rethrows, so Stripe redelivers.",
-  },
-  "src/lib/stripe-webhook-service.ts#handlePaymentIntentSucceeded#alertGroupSettlementFoundRefunded": {
-    calls: 1,
-    after: ["applyGroupSettlementSucceeded"],
-    reason:
-      "ALP-1113, to be traced with #5433 PR 7 (group settlement): the officers' alert that a group payment was already refunded in Stripe, after the apply marks the settlement refunded. Sent only by the delivery that marked it, so a stop between the mark and the alert loses it, as for the superseded-intent alert above.",
+      "ALP-1126 and ALP-1113, to be traced with #5433 PR 7 (group settlement): two officers' alerts. That the group is paid with a payment since refunded is not a notice a committed change owes: this is the recovery itself, for a delivery that stopped between its refund and its alert, and a failure rethrows, so Stripe redelivers. That the payment was already refunded in Stripe is sent only by the delivery that marked it, so a stop between the mark and the alert loses it, as for the superseded-intent alert above.",
   },
   "src/lib/stripe-webhook-service.ts#handleAdditionalModificationPaymentSucceeded#alertPaymentAmountMismatch": {
     calls: 1,
@@ -449,6 +443,12 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
   "src/lib/group-settlement.ts#createGroupSettlementInvoice#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/group-settlement.ts#settleConfirmedChildrenAndNotify#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/internet-banking-payment-cron.ts#releaseExpiredInternetBankingHolds#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
+  "src/lib/waitlist.ts#confirmWaitlistOffer#alertAdminsOfWaitlistAcceptToReview": {
+    calls: 1,
+    after: ["$transaction"],
+    reason:
+      "Already recovered (ALP-1269): the committed booking waits in the Approvals queue and its count until an officer decides it, as a direct booking that needs review does. The email is a nudge, best effort like that booking's own (`alertAdminsOfNewBooking`).",
+  },
   "src/lib/waitlist.ts#confirmWaitlistOffer#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/xero-inbound/invoice-paid-effects.ts#syncInternetBankingPaymentsForPaidInvoice#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/cron-group-settlement-reaper.ts#reapStaleGroupSettlements#resendUnsentGroupOrganiserHandBackAlerts": {

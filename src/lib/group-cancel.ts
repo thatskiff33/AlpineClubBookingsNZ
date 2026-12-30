@@ -88,7 +88,7 @@ import { cancelRefundableBaseCents, hasCapturedPayment } from "@/lib/booking-pay
 import { readCardPlanHeldBack, readRefundedAfterCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { cancelNotOwnedCents } from "@/lib/paid-cancellation-money";
 import { postGroupCancelChildLedgerLines, postGroupSettlementRefundLedgerLine } from "@/lib/booking-ledger-group-settlement-sync";
-import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
+import { groupHandBackShareId, postHandBackObligation, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { formatCents } from "@/lib/utils";
 import { reconcileHostingReviewForSystemCancellation } from "@/lib/adult-member-hosting-system-cancellation";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
@@ -116,6 +116,8 @@ import {
 } from "@/lib/payment-recovery";
 import { deserializeRefundPlan, isMirrorRefundPlan, mirrorPlanRefundedCents, organiserCancelJoinerEmailRefund } from "@/lib/group-settlement-refund-plan";
 import { refundOrganiserCancelChildren } from "@/lib/organiser-child-refund-executor";
+import { reserveGroupCardRefundAttempt } from "@/lib/organiser-child-refund-send";
+import { buildGroupSettlementRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { readGroupChildMirrorForPlanReplay } from "@/lib/group-settlement-mirror-hand-back";
 import { alertUnsentGroupOrganiserHandBacks, recordGroupOrganiserHandBackShare, type GroupOrganiserHandBack } from "@/lib/group-organiser-hand-back";
 import { enqueueXeroGroupSettlementInvoiceVoidOperation } from "@/lib/xero-group-settlement-void-outbox";
@@ -132,6 +134,7 @@ import { applyLocalRefundAllocation, foldIntoTransactionRefundedAmount, lockPaym
 import { foldMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold";
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 
 /** #4299: the scope of one child's invoice debts, frozen with the group cancel's plan. */
@@ -182,7 +185,7 @@ async function recordGroupCancelRefundOnRows(
   tx: Prisma.TransactionClient,
   payment: { id: string; status: PaymentStatus; refundedAmountCents: number },
   refundCents: number,
-): Promise<void> {
+) {
   await lockPaymentForRefundedTotal(tx, payment.id);
   await foldMirrorRefundIntoLedger(
     payment,
@@ -193,9 +196,9 @@ async function recordGroupCancelRefundOnRows(
     }),
     (row, amountCents) => foldIntoTransactionRefundedAmount({ paymentTransactionId: row.id, amountCents, store: tx }),
   );
-  if (refundCents <= 0) return;
+  if (refundCents <= 0) return [];
   const shareRows = await tx.paymentTransaction.findMany({ where: { paymentId: payment.id, reason: ORGANISER_SHARE_RECEIPT_REASON }, orderBy: [...LEDGER_ROWS_OLDEST_FIRST], select: { id: true } });
-  await applyLocalRefundAllocation({ paymentId: payment.id, amountCents: refundCents, preferTransactionIds: shareRows.map((row) => row.id), store: tx });
+  return applyLocalRefundAllocation({ paymentId: payment.id, amountCents: refundCents, preferTransactionIds: shareRows.map((row) => row.id), store: tx });
 }
 
 // F3 (#1351): the recovery operation is enqueued BEFORE the inline Stripe
@@ -460,6 +463,7 @@ export async function settleGroupBookingOnOrganiserCancel(
       activeChildStatuses: ACTIVE_CHILD_STATUSES,
       todayAtClub,
       format,
+      actorMemberId: sessionUserId,
     }));
   }
   for (const cents of refundByChildId.values()) {
@@ -468,6 +472,8 @@ export async function settleGroupBookingOnOrganiserCancel(
   // #3854: the plan as frozen, which a failed card refund below does not clear.
   const plannedMirrorRefunds = new Map(refundByChildId);
 
+  // #4627: the journal's posting context, resolved before any child's transaction (`INV-LOCK-004`).
+  const journal = await resolveBookingMoneyPostingContext();
   // Refund + settlement flip, guarded on SUCCEEDED so it fires exactly once
   // across re-drives: the plan survives this flip, so a re-drive after the flip
   // skips this block and only applies the reconstructed mirror below (crash after
@@ -515,6 +521,7 @@ export async function settleGroupBookingOnOrganiserCancel(
     }
 
     try {
+      await reserveGroupCardRefundAttempt(journal, combinedRefundRow(settlement.id, settlement.stripePaymentIntentId, organiserBookingId, totalRefundCents));
       const refund = await processRefund({
         paymentIntentId: settlement.stripePaymentIntentId,
         amountCents: totalRefundCents,
@@ -599,8 +606,6 @@ export async function settleGroupBookingOnOrganiserCancel(
     }
   }
 
-  // #4627: the journal's posting context, resolved before any child's transaction (`INV-LOCK-004`).
-  const journal = await resolveBookingMoneyPostingContext();
   // #4042 (`INV-PAY-124`): the organiser's hand-back is alerted once the loop ends (finally), at least once.
   try {
   for (const child of children) {
@@ -644,13 +649,14 @@ export async function settleGroupBookingOnOrganiserCancel(
         // #3653: a per-child refund's mirror and note are its executor's.
         if (mirrorPlan && refundForChild > 0 && payment) {
           const nextRefunded = mirrorPlanRefundedCents(payment, refundForChild);
+          let funding: Awaited<ReturnType<typeof recordGroupCancelRefundOnRows>> | undefined;
           if ((await tx.paymentTransaction.count({ where: { paymentId: payment.id, reason: ORGANISER_SHARE_RECEIPT_REASON } })) > 0) {
             // #4299 (F2): an extra invoice's cash gave this child payment
             // `PaymentTransaction` rows (`syncOrganiserExtraInvoiceCash` writes
             // the combined share's row first), which are then the record; a
             // mirror write would be undone by the next aggregate reconcile. The
             // refund goes on the rows, the share's first, as the cancel's does.
-            await recordGroupCancelRefundOnRows(tx, payment, nextRefunded - payment.refundedAmountCents);
+            funding = await recordGroupCancelRefundOnRows(tx, payment, nextRefunded - payment.refundedAmountCents);
           } else {
             // Ledger bypass is acceptable here: these organiser-settled child
             // payments have no PaymentTransaction rows (they were paid via the
@@ -700,13 +706,14 @@ export async function settleGroupBookingOnOrganiserCancel(
           // raises its one note and binds nothing: the refund debts stay
           // WAITING_PAYMENT, never released, so nothing is paid twice.
           const extraScope = settlement ? groupCancelExtraScope(settlement.id, child.id) : null;
-          if (settlement && !settlement.stripePaymentIntentId && extraScope && (await hasOrganiserExtraReservation(tx, child.id, extraScope))) {
-            raised.handBack = await recordGroupOrganiserHandBackShare(tx, { settlementId: settlement.id, organiserBookingId, plan: plannedMirrorRefunds, claimedChildId: child.id, format });
-            if (raised.handBack) await bindOrganiserExtraRefundToHandBack(tx, { bookingId: child.id, handBackTaskId: raised.handBack.id, scopeId: extraScope });
-          } else {
+          const reserved = settlement && !settlement.stripePaymentIntentId && extraScope && await hasOrganiserExtraReservation(tx, child.id, extraScope);
+          if (!reserved) {
             const queued = await enqueueXeroRefundCreditNoteOperation(payment.id, refundForChild, { createdByMemberId: sessionUserId, store: tx });
             queuedOperationId = queued.queueOperationId;
-            if (settlement && !settlement.stripePaymentIntentId) raised.handBack = await recordGroupOrganiserHandBackShare(tx, { settlementId: settlement.id, organiserBookingId, plan: plannedMirrorRefunds, claimedChildId: child.id, format });
+          }
+          if (settlement && !settlement.stripePaymentIntentId) {
+            raised.handBack = await recordGroupOrganiserHandBackShare(tx, { settlementId: settlement.id, organiserBookingId, plan: plannedMirrorRefunds, claimedChildId: child.id, funding, format });
+            if (reserved && extraScope && raised.handBack) await bindOrganiserExtraRefundToHandBack(tx, { bookingId: child.id, handBackTaskId: raised.handBack.id, scopeId: extraScope });
           }
         }
 
@@ -736,6 +743,11 @@ export async function settleGroupBookingOnOrganiserCancel(
           plannedRefundCents: plannedMirrorRefunds.get(child.id) ?? 0,
           journal,
         });
+        // M6b (#4518, `INV-MONEY-058`): R05, after this child's R04 above: the club owes the share back until the organiser is repaid.
+        if (raised.handBack) {
+          await postHandBackObligation(tx, journal, { bookingId: child.id, taskId: groupHandBackShareId(raised.handBack.id, child.id),
+            amountCents: raised.handBack.shareCents, origin: "APP", actorMemberId: sessionUserId, debtorRead: "booking-row" });
+        }
         return queuedOperationId;
       }, LOCK1_HOLDER_TRANSACTION_BUDGET);
     } catch (err) {
@@ -747,6 +759,9 @@ export async function settleGroupBookingOnOrganiserCancel(
     }
 
     if (!childClaimed) continue;
+
+    // #5466: its card refund above was recorded while it still read as live; what it holds for its notes is known now.
+    if (child.payment) await recountAfterCardReturn(child.payment.id, "group-cancel");
 
     // Best-effort outbox worker kick, kept POST-commit (the outbox cron drains
     // the row regardless). Never inside the tx: that would put a Xero provider
@@ -978,6 +993,7 @@ export async function recordLegacyGroupChildRefundRecovered(input: {
   outcome: string;
 }): Promise<void> {
   const { child, settlementId, groupBookingId, paymentId, refundedCents, queuedOperationId, format, outcome } = input;
+  await recountAfterCardReturn(paymentId, "legacy-group-refund"); // #5466
   if (queuedOperationId && (await isXeroConnected())) {
     void kickQueuedXeroOutboxOperationsIfConnected({ limit: 1 }).catch((xeroErr) =>
       logger.error(
@@ -1016,6 +1032,12 @@ export async function recordLegacyGroupChildRefundRecovered(input: {
   );
 }
 
+/** The combined refund as its recovery row names it (`enqueueGroupSettlementRefundRecovery`), for the journal's step before Stripe. It has no payment of its own (the row's anchor only satisfies a foreign key), so the step holds nothing for it until M9 (#4521) gives these old plans a debt and names the payment it sits on. */
+function combinedRefundRow(settlementId: string, paymentIntentId: string, organiserBookingId: string, amountCents: number) {
+  return { type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: buildGroupSettlementRefundRecoveryIdempotencyKey(settlementId),
+    bookingId: organiserBookingId, paymentId: null, paymentIntentId, amountCents };
+}
+
 export async function executeGroupSettlementRefundPlan(
   settlementId: string,
   format: ClubFormat,
@@ -1052,6 +1074,8 @@ export async function executeGroupSettlementRefundPlan(
       groupBookingId: settlement.groupBookingId,
       reason: "organiser_cancellation",
     };
+    await reserveGroupCardRefundAttempt(await resolveBookingMoneyPostingContext(),
+      combinedRefundRow(settlement.id, settlement.stripePaymentIntentId, settlement.groupBooking.organiserBookingId, totalRefundCents));
     const refund = await processRefund({
       paymentIntentId: settlement.stripePaymentIntentId,
       amountCents: totalRefundCents,

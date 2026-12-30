@@ -87,6 +87,12 @@ until fixed. A valid header-only `booking-policies/minimum-stay.csv` or
 `booking-policies/adult-member-hosting.csv` explicitly
 clears the set; a blank or malformed file never does.
 
+`booking-policies/waitlist-minimum-stay.csv` carries the waitlist's minimum-stay
+setting. It is optional: a bundle without it leaves this app's setting alone, and
+the preview says so. When it is there it replaces the club's and every lodge's
+answer, like the two files above. Leave `basis` blank for a lodge that follows
+the club.
+
 `booking-policies/adult-member-hosting.csv` gained a fourth column,
 `hostScopes` (#2569). Leave the cell **blank** to inherit — a lodge following the
 club, or a club that has not chosen — or name the scopes that count, separated by

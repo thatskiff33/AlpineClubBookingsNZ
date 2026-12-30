@@ -455,7 +455,9 @@ describe("#2266 door 2 — create-payment-intent's DRAFT arm refuses an unresolv
 
     expect(res.status).toBe(409);
     const body = await res.json();
-    expect(body.error).toMatch(/admin review/i);
+    expect(body.error).toBe(
+      "An officer needs to look at this booking before it can be paid. No money was taken.",
+    );
     // The DRAFT -> PAYMENT_PENDING claim never ran and no election was
     // consumed: the member's credit stays untouched behind the refusal.
     expect(mocks.txBookingUpdateMany).not.toHaveBeenCalled();

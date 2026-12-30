@@ -8,9 +8,10 @@ import type { CashRefundMethod } from "../../xero-refund-method";
 import { CARD_REFUND_STILL_OWED_ORIGIN_SELECT, cardRefundStillOwedOrigin } from "../../card-refund-still-owed-origin";
 import { paymentRecoveryOperationIdOfPaidAnotherWay } from "../../manual-refund-task-settlement-rules";
 import { cardRefundRowFailedRefundIds } from "../../open-card-refund-owed";
+import { isOrganiserChildRefundKey } from "../../payment-recovery-keys";
 import { memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
 import { eventPosted } from "./booking-journal-read";
-import { memberMoneyChainTip, refundObligationChain } from "./refund-family";
+import { memberMoneyChainTip, refundObligationChain, reservationGenerationsWhere } from "./refund-family";
 import { appliedObligationsOfEvents, cardRefundAppliedObligations } from "./refund-obligation-map";
 import { planFailedLaterRefundReversal, planRefundNote, type RefundExportComponent, type RefundExportPlan, type RefundExportProblem } from "./refund-note-plan";
 import { planRefundNotePayment } from "./refund-payment-plan";
@@ -370,13 +371,21 @@ export async function recordRefundNotePaymentManifest(input: {
   });
 }
 
+/** The Stripe refunds that answered a key's reservations, oldest first, failed since or not. */
+async function refundsAnsweringKey(db: Db, stripeKey: string): Promise<string[]> {
+  const answered = await db.memberMoneyRefundReservation.findMany({ where: { ...reservationGenerationsWhere(stripeKey), release: { is: { reason: "ANSWERED" } } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { release: { select: { stripeRefundId: true } } } });
+  return [...new Set(answered.flatMap(({ release }) => release?.stripeRefundId ?? []))];
+}
+
 /**
  * The R13 a paid-another-way close's reversal invoice answers: the close's
  * record names the card refund row it closed, that row (or, for a still-owed
  * rest, the row it was first owed on) names the refund Stripe failed later, and
  * that refund's R12 names the reversal batch (`reversal:<journalId>`) whose
  * Stripe-clearing debit put the cash back. A row naming no failed refund, or
- * several, answers no one R13.
+ * several, answers no one R13. A group joiner's row (M6b, #4518) is sent again on its own key and marks only its first
+ * failure, so its refunds are read from what answered that key's reservations.
  */
 async function resolveFailedLaterRefundReversal(db: Db, closeTaskId: string): Promise<RefundExportComponent | RefundExportProblem> {
   const close = await db.manualRefundTask.findUnique({ where: { id: closeTaskId }, select: { kind: true, occurrenceKey: true } });
@@ -385,7 +394,7 @@ async function resolveFailedLaterRefundReversal(db: Db, closeTaskId: string): Pr
   const closed = await db.paymentRecoveryOperation.findUnique({ where: { id: operationId }, select: CARD_REFUND_STILL_OWED_ORIGIN_SELECT });
   if (!closed) return { problem: `the card refund row ${operationId} close ${closeTaskId} names is gone` };
   const row = (await cardRefundStillOwedOrigin(db, closed.idempotencyKey)) ?? closed;
-  const failed = cardRefundRowFailedRefundIds(row);
+  const failed = isOrganiserChildRefundKey(row.idempotencyKey) ? await refundsAnsweringKey(db, row.idempotencyKey) : cardRefundRowFailedRefundIds(row);
   if (failed.length !== 1) return { problem: `card refund row ${row.id} is owed for ${failed.length} failed refunds, not one` };
   const r12Key = memberMoneyEventKeys.refund(failed[0]!);
   const r12 = await db.memberMoneyEvent.findUnique({ where: { eventKey: r12Key }, select: { journal: { select: { id: true } } } });

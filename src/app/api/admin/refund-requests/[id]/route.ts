@@ -50,6 +50,7 @@ import {
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { reviewSchema } from "@/lib/refund-request-review-schema";
+import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { reviewedRefundRequestInclude } from "@/lib/refund-request-reviewed-include";
 
 /** #3827 (`INV-PAY-118`): thrown inside the approval to roll its claim back. */
@@ -247,7 +248,7 @@ export async function PUT(
           refundRequestId: id,
           childBookingId: booking.id,
           childPayment: lockedPayment,
-          amountCents: approvedAmountCents,
+          amountCents: approvedAmountCents, journal, actorMemberId: session.user.id,
         });
         // #3956: refunded to the group organiser's card through this debt.
         await auditApproval(tx, { bankTransferCents: 0, organiserCardRefundOperationId: debt.id });
@@ -432,6 +433,7 @@ export async function PUT(
     }
 
     const { refundPlan, plannedAmountCents, bankTransferCents, organiserChildDebtId } = capped;
+    await recountAfterCardReturn(payment.id, "refund-request-approved"); // #5466: owed from here, whether or not Stripe answers now
 
     // #3956: the organiser-card refund runs now, outside any transaction; a
     // failure leaves its debt owed for the recovery runner. Its Xero note is

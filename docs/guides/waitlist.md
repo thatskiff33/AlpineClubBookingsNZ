@@ -69,7 +69,12 @@ which by definition that booking is not. See
 
    "May" is deliberate: when a bed frees at the other lodge, the member is
    offered it only if they are allowed to book there and that lodge has rates
-   for their nights.
+   for their nights. If your club needs a paid-up adult on the booking, the party
+   must have one for that lodge too. A member they invited does not count until
+   they have agreed to the other lodge, so such a party waits for its own lodge.
+   So does a party with a member who agreed to come, if you have since switched
+   member guests off, because that member could not be asked again. If you switch
+   them off after the offer, accepting it returns the party to the waitlist.
 
 4. **When an offer lapses.** The entry goes back to its original place and
    number, and in the same run the place is offered to the next party behind it
@@ -121,7 +126,8 @@ linked bookings, each of them can make its own. These changes look for someone t
   removed, one guest's nights are cut, or the stay is shortened or moved;
 - a member added as a guest declines, or does not answer in time, and is taken
   off the booking;
-- an unpaid booking loses its place, or an earlier offer lapses.
+- an unpaid booking loses its place, or an earlier offer lapses;
+- a waiting member's first night passes. See [The daily check](#the-daily-check).
 
 Moving a stay from 1 to 4 September to 2 to 5 September frees only the night of
 1 September. Someone waiting just for 3 September will not get that offer, even
@@ -143,8 +149,132 @@ one offer at its own lodge if it has room. An offer **away** from the member's
 chosen lodge requires their opt-in to the lodge where the bed came free.
 When an offer at another lodge lapses or is cancelled, the place came free at
 that lodge.
-An entry can still get an offer after its first night if it overlaps a freed
-night. The waitlist job removes past stays on their checkout day, not on arrival.
+The waitlist job removes past stays on their checkout day, not on arrival. Until
+then a waiting member can still be offered [the nights left](#when-a-night-has-passed).
+
+### The daily check
+
+Soon after midnight in the club's time zone, the waitlist job looks for members
+who are still waiting, whose first night has passed and who have a night left.
+Each open lodge they are waiting for gets one search a day for someone to offer.
+Nothing needs to be cancelled first.
+
+For example, Sam is waiting for 1 to 4 September and only 1 September is full.
+Soon after midnight on 2 September, Sam is offered the 2 nights left. If
+2 September is full too, the search on 3 September offers Sam the last night.
+
+- **Each search makes one offer.** If two parties are waiting and both would fit,
+  the second waits for the next day, or for a bed to come free.
+- **A member's own lodge comes first.** If the search at one lodge reaches a
+  member who is waiting at another, and their own lodge has room too, they are
+  offered their own. That offer still counts as the one search for the lodge being
+  searched, so the next party there waits for the next day.
+- **A member whose offer has just lapsed goes last.** Anyone else who fits is
+  offered first.
+- **An open offer does not hold the bed.** The next day a second person can be
+  offered the same bed while the first offer is still open. This can also happen
+  on the same day if an offer lapses at the same time as the daily search, or if
+  two lodges' searches both lead to an offer at the same lodge. The first to
+  accept gets it.
+- **If the job was not running for a day**, the next day makes one search, not
+  one for each day missed.
+- **If a search fails**, that lodge is searched again on the job's next run,
+  about 30 minutes later. The job usually shows as failed. If the database fails
+  while an offer is being priced, it can show as successful with no offer made.
+
+### When a night has passed
+
+A waiting member keeps their place when their first night passes, and is offered
+only the nights left.
+
+For example, Sam is waiting for 1 to 4 September, three nights at $50. On
+2 September a bed comes free. Sam is offered the 2 nights left, for $100. It does
+not matter whether 1 September was full.
+
+- **A night passes at midnight**, in the club's time zone. At 11pm on
+  2 September, the night of 2 September can still be booked.
+- **The price is worked out again** for the nights left, at today's rates. A
+  guest who was only staying a night that has passed is taken off the booking. A
+  promo code that depends on the arrival date is still judged on the date the
+  member first asked for. At another lodge, the price is that lodge's price for
+  the nights left.
+- **If the nights left cannot be priced**, for example because a rate is missing,
+  no offer is made and the next person is tried.
+- **The minimum stay** counts the nights they asked for, unless you choose
+  otherwise for the club or a lodge. See
+  [Booking Policies](booking-policies.md#waitlist-when-a-night-has-passed).
+- **If another night passes before they accept**, nothing is booked straight
+  away. They are shown the new dates and price and asked to confirm again. The
+  offer still ends at the same time.
+- **If the nights left have no adult staying**, the booking waits for your review
+  when the member accepts, and they cannot pay until you approve it. You get the
+  booking review email. If there is nothing to pay at the member's own lodge, the
+  stay is booked at once, and the party cannot check in until you approve it. If
+  that stay is also held for a non-member, it is booked only once the hold has
+  ended and you have approved it. At another lodge, you must approve it before it
+  is confirmed.
+- **An invited member counts as an adult only once they have agreed to come.** An
+  offer at another lodge makes a new booking, so a member who agreed to the first
+  lodge is asked again for the new one. One who has not answered yet keeps the
+  same deadline, and one who said no is not asked. For example, Anna agrees to
+  join Sam and a child at one lodge, and Sam accepts a place at another. Anna gets
+  an email about the new lodge, and the booking waits for your review. It still
+  waits after Anna agrees. Before Sam accepts, the offer says that Anna will be
+  asked again, that the booking may need an officer's approval, and that it may be
+  refused if the lodge requires an adult member to stay. If your
+  club only tells members they were added, Anna still counts and is told.
+- **If a review was already waiting for your decision**, a booking at the member's
+  own lodge waits for it in the same way, even when an adult has agreed to come
+  since. If there is a price to pay, it keeps its beds.
+- **If a stored night price is unknown after an edit**, the entry is not offered
+  once a night has passed, and it cannot be confirmed by hand. Changing season
+  rates cannot fix it. Check availability before cancelling and booking the
+  remaining nights afresh. Cancelling loses the waitlist place.
+- **At another lodge**, a very old entry that has no price for each night is
+  passed over once a night has gone. You can still confirm it by hand.
+
+#### When you approve a stay from the waitlist
+
+Nights can pass while the booking waits for your review. Approving takes them off
+and shows you the new dates and price, how many guests came off, whether the stay
+is now booked, and any credit that went back. The approval email tells the member
+which nights passed, and the dates and price now.
+
+- **The member pays the price they accepted**, less the nights that have passed.
+  Each night left keeps its price, whatever the rates are now. A promo code they
+  accepted still counts, even if it has since ended. The total is never more than
+  they accepted. For example, Sam accepted three nights for $150. One night
+  passes, then the rate goes up. You approve two nights for $100.
+- **If you changed what a promo code takes off while the booking waited**, the
+  member gets whichever is cheaper for the nights and guests left: what the codes
+  took off when they accepted, or what they take off now. With more than one
+  code, they are compared all together. An older booking may not record what its
+  codes took off. Then only what they take off now counts, so if you cut a code
+  the member can pay up to the whole total they accepted, even though a night has
+  passed. Check the new price.
+- **If you changed who a promo code is for**, it still counts for whoever it was
+  for when they accepted. An older booking may not record that. Check its new
+  price: it can be higher than you expect, but never above the total they
+  accepted.
+- **A promo code used only for a guest who has come off** is given back, so that
+  member can use it again. One exception is an older booking that does not record
+  what its codes took off: if you have cut a code since, or changed who it is for,
+  the code can stay used. The other is a booking whose stored total is lower than
+  its guests' prices add up to, where the codes would take off more than that
+  total leaves to pay.
+- **Credit** used on the booking above the new price goes back to the member.
+- **If nothing is left to pay**, the stay is booked when you approve it. If the
+  lodge has no bed, nothing changes: free a bed and approve again, or decline.
+  If you choose to email the member, they get the approval and the confirmation.
+- **If the price would fall and the booking already has an invoice, a bank transfer
+  or a payment**, it cannot be approved. Decline it, then make a new booking for
+  the nights left.
+- **If every night has passed**, decline it. A stay that had already finished when
+  you confirmed it by hand stays whole.
+
+In the queue, **Stay** shows the nights left and the dates asked for. A price
+marked **Includes nights that have passed** is worked out again when the entry is
+offered.
 
 These changes free beds but do **not** send an offer, so check the queue
 yourself afterwards: releasing an admin capacity hold or a whole-lodge hold, a
@@ -174,6 +304,11 @@ given up.
 3. If the booking would exceed capacity, the overbook dialog lists the affected
    dates. Click **Confirm Anyway (Overbook)** to proceed — this writes a
    critical audit record you can open from the confirmation.
+
+If some nights have passed, only the nights left are booked and charged, and you
+are never refused for the minimum stay. If those nights cannot be priced, nothing
+changes and the message says what to do. A stay that has completely
+finished can still be confirmed: it is booked and charged whole.
 
 ### Return a stranded free confirm to the waitlist
 
@@ -271,6 +406,8 @@ Force-confirming any of these skips the email choice, as described above.
 | "Offer email may already have arrived" badge | The app stopped while it was sending the offer email, so nobody can say whether it was delivered. It is not sent again by itself | Ask the member whether they have it before the offer runs out. If they do, choose **Archive** on [Email Deliverability](email-deliverability.md); the badge stays until the offer is accepted or ends. If they do not, choose **Try again** there. Trying again without asking could send it to them twice |
 | The same badge, saying a second copy was not sent | Somebody chose **Try again**, but **No emails** was on for the booking, or the member's address was blocked, so only the first copy can have arrived | Ask the member whether they have the offer. If they do not, contact them directly: this email is not sent again |
 | "Offer email held back (not the live site)" badge | This copy is not the club's live site, so it records emails and never sends them | Nothing to do: on the live site the email goes |
+| "Some nights of this stay have passed, and the nights left could not be priced" | A season rate is missing for one of those nights | Check the lodge's season rates, then confirm again. Nothing was changed |
+| "A night left has no stored price after an edit" | An earlier change to the booking left a night without a known price, and a season rate cannot fill it in | Check availability, then cancel the entry and make a new booking for the nights left. The waitlist place is lost |
 | Confirming warns about overbooking | The lodge is full for those nights | Use **Confirm Anyway (Overbook)** only when you intend to overbook; it is audited |
 | "Unpaid finished stay created" after confirming | The confirmed stay is in the past and unpaid | Chase it from the **Unpaid Finished Stays** queue on the [Bookings](bookings.md) list |
 | A member says their free waitlist confirmation "did nothing", and the booking is not on this queue | The confirmation got half-way and could not undo itself | Open the booking from **Admin → Bookings → Bookings** and press **Return to waitlist** in the Admin tools card — see [above](#return-a-stranded-free-confirm-to-the-waitlist) |

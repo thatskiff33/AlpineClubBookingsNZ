@@ -9,7 +9,7 @@ import {
 } from "@prisma/client";
 import { raiseEditRefundHandBackIfOwed } from "@/lib/edit-refund-hand-back";
 import { bookingPromoCodeLabel, bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
-import { repriceBookingPromotions } from "@/lib/booking-promotions";
+import { promoArrivalDate, repriceBookingPromotions } from "@/lib/booking-promotions";
 import {
   type SeasonRateData,
 } from "@/lib/pricing";
@@ -30,6 +30,7 @@ import {
 } from "@/lib/policies/booking-route-decisions";
 import {
   ADULT_SUPERVISION_REVIEW_REASON,
+  PENDING_ADULT_SUPERVISION_REVIEW,
   minorsReviewAlertShouldFire,
   requiresAdultSupervisionReview,
 } from "@/lib/booking-review";
@@ -62,6 +63,7 @@ import {
 } from "@/lib/booking-modify";
 // Imported directly, not through the barrel: route tests mock the barrel whole.
 import { EDIT_DOOR_BOOKING_INCLUDE } from "@/lib/booking-modify-validation";
+import { assertBedsForReviewPark, reviewParkLacksBeds } from "@/lib/booking-modify-hold";
 import { readNightsFreedByEdit, type FreedBookingNights } from "@/lib/booking-edit-freed-nights";
 import { creditGiveBackHistory } from "@/lib/booking-credit-give-back-marker";
 import type { SupersededPrimaryPaymentIntent } from "@/lib/booking-payment-cleanup";
@@ -218,15 +220,14 @@ function resolveRemovalReviewUpdate({
   nowFlagged: boolean;
   removedGuestName: string;
 }): RemovalReviewUpdate {
-  if (!nowFlagged) {
+  // A self-removal can reach a parked booking (`SELF_REMOVABLE_GUEST_BOOKING_STATUSES`),
+  // and an invited adult may have agreed since it parked. Only the officer's route
+  // releases AWAITING_REVIEW (#3500, `INV-MOD-013`), and it needs the open review. A
+  // declined one stays declined while its cancel is still to finish.
+  const parkedWithReview = booking.status === "AWAITING_REVIEW" && booking.adminReviewStatus !== null;
+  if (!nowFlagged && !parkedWithReview) {
     // Rule cleared (or never tripped): wipe review state so the booking
-    // returns to the normal lifecycle, in place — the status is untouched. A
-    // self-removal CAN reach an AWAITING_REVIEW booking (it is in
-    // `SELF_REMOVABLE_GUEST_BOOKING_STATUSES`), but it can never clear the
-    // review there: a no-adult park is all-minor, so any surviving subset
-    // stays flagged, and a request hold is refused first by
-    // `assertBookingNotQuotePriced`. Only the officer review route releases
-    // AWAITING_REVIEW (#3500, `INV-MOD-013`).
+    // returns to the normal lifecycle, in place — the status is untouched.
     return {
       requiresAdminReview: false,
       adminReviewReason: null,
@@ -239,7 +240,7 @@ function resolveRemovalReviewUpdate({
     };
   }
 
-  // Still (or already) flagged with a recorded review: preserve it — admins
+  // Still flagged, or parked, with a recorded review: preserve it — admins
   // are not re-prompted just because the guest list shuffled.
   if (booking.requiresAdminReview && booking.adminReviewStatus !== null) {
     return {
@@ -270,10 +271,8 @@ function resolveRemovalReviewUpdate({
   }
 
   return {
-    requiresAdminReview: true,
-    adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
+    ...PENDING_ADULT_SUPERVISION_REVIEW,
     memberReviewJustification: `Automatic: removing ${removedGuestName} left no adult on this booking.`,
-    adminReviewStatus: AdminReviewStatus.PENDING,
     adminReviewNotes: null,
     adminReviewedById: null,
     adminReviewedAt: null,
@@ -740,9 +739,9 @@ export async function removeBookingGuestInTransaction({
   const priceDiffCents = d3CompatibleBookingMoneyBuildUpCents(moneyBuildUpSelection);
   // Owner rule (#1100): a booking left with only non-adults must go through
   // admin approval, even if it was previously paid and approved for a
-  // different composition. The self-removing guest is never blocked — the
-  // removal proceeds and the booking is flagged with an automatic
-  // justification (no written reason can be demanded of someone leaving).
+  // different composition. The self-removing guest is never asked for a
+  // written reason — the removal proceeds and the booking is flagged with an
+  // automatic justification (nothing can be demanded of someone leaving).
   const reviewUpdate = resolveRemovalReviewUpdate({
     booking,
     actorRole,
@@ -750,6 +749,11 @@ export async function removeBookingGuestInTransaction({
     nowFlagged: requiresAdultSupervisionReview(remainingGuests),
     removedGuestName: `${guestToRemove.firstName} ${guestToRemove.lastName}`,
   });
+  // ALP-1276: a full lodge refuses an owner's or officer's park, but never keeps
+  // someone who is leaving: their review opens with the status left as it is.
+  const park = { booking, lodgeId: bookingLodgeId, guests: remainingGuests, parkForReview: reviewUpdate.parkForReview };
+  if (!isSelfRemoval) await assertBedsForReviewPark(tx, park);
+  else if (await reviewParkLacksBeds(tx, park)) reviewUpdate.parkForReview = false;
 
   // Settle the reduction through the same policy-based machinery the batch
   // modify path uses (#1014): a captured payment is refunded/credited only up
@@ -1014,7 +1018,7 @@ export async function removeBookingGuestInTransaction({
     plan: paymentImpact.organiserChildRefund,
     bookingId,
     payment: booking.payment,
-    bookingModificationId: bookingModification.id,
+    bookingModificationId: bookingModification.id, journal, actorMemberId,
   });
 
   // #2364. Removing a guest cuts both ways: taking out the only adult member
@@ -1189,7 +1193,7 @@ export async function recalculateBookingPromo({
     bookingId,
     redemptions,
     memberId: bookingOwner(booking).memberId,
-    bookingCheckIn: booking.checkIn,
+    bookingCheckIn: promoArrivalDate(booking),
     totalPriceCents: newTotalPriceCents,
     guests: guestNightRates,
     lodgeId:

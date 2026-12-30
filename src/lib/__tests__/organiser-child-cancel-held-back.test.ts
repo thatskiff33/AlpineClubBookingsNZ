@@ -13,6 +13,12 @@ vi.mock("@/lib/card-plan-held-back", async (importOriginal) => ({
   readCardPlanHeldBack: heldBack.readCardPlanHeldBack,
 }));
 
+// The R05 each debt posts has its own suite (`organiser-child-refund-obligation.test.ts`).
+vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
+  resolveBookingMoneyPostingContext: vi.fn(async () => ({ inactive: "unusable-currency", detail: "test" })),
+}));
+
 const calls: string[] = [];
 const created: Array<{ amountCents: number; paymentId: string }> = [];
 const tx = {
@@ -59,6 +65,7 @@ const plan = () => planOrganiserCancelChildRefunds({
   activeChildStatuses: ["PAID"],
   daysUntilCheckIn: 300,
   policy: [{ daysBeforeStay: 0, refundPercentage: 100, creditRefundPercentage: 100, fixedFeeCents: 0, creditFixedFeeCents: 0 }],
+  actorMemberId: null,
 });
 
 beforeEach(() => {

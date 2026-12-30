@@ -138,6 +138,9 @@ vi.mock("@/lib/booking-ledger-cancellation-sync", () => cancellationLedger);
 const appliedCredit = vi.hoisted(() => ({
   deriveBookingAppliedCreditCents: vi.fn<(...args: unknown[]) => Promise<number>>(async () => 0),
 }));
+// #4518 (M6b): a joiner's R05 posts on PostgreSQL (`organiser-child-refund.realdb.test.ts`); here, that the door hands its debt over.
+const childRefundDoor = vi.hoisted(() => ({ postOrganiserChildRefundObligation: vi.fn(async (..._args: unknown[]) => {}) }));
+vi.mock("@/lib/organiser-child-refund-obligation", () => childRefundDoor);
 // #4516 (M4b): the receipt hook runs on PostgreSQL (`member-money-receipts.realdb.test.ts`), not on this fake store.
 const receiptDoors = vi.hoisted(() => ({ postBookingReceipts: vi.fn(async () => 0), postRefundObligation: vi.fn(async () => null), postHandBackObligation: vi.fn(async () => null) }));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
@@ -2438,6 +2441,12 @@ describe("cancelBooking credit refunds", () => {
           amountCents: 2500,
         }),
       });
+      // #4518 (M6b): the row just written is the debt that posts, for the member who cancelled.
+      expect(childRefundDoor.postOrganiserChildRefundObligation).toHaveBeenCalledWith(
+        expect.anything(),
+        { id: "op_child_cancel", amountCents: 2500 },
+        expect.objectContaining({ origin: "APP", actorMemberId: "member_1" }),
+      );
       expect(mocks.runPaymentRecoveryOperationNow).toHaveBeenCalledWith("op_child_cancel", CLUB_FORMAT_TEST);
       // Nothing else moves the money or claims it moved.
       expect(mocks.createCancellationCredit).not.toHaveBeenCalled();
@@ -5175,6 +5184,7 @@ describe("cancelBooking no-payment claim-first (issue #1311)", () => {
         // Cross-lodge offer residue is cleared on cancel too (ADR-004 / Low).
         waitlistOfferedLodgeId: null,
         waitlistOfferedPriceCents: null,
+        waitlistOfferMinimumStayBasis: null,
       },
     });
   });
@@ -5350,6 +5360,7 @@ describe("cancelBooking no-payment claim-first (issue #1311)", () => {
         waitlistPosition: null,
         waitlistOfferedLodgeId: null,
         waitlistOfferedPriceCents: null,
+        waitlistOfferMinimumStayBasis: null,
       },
     });
     // ALP-1261: the place given up was at lodge B, so the pass runs there, read
@@ -5519,6 +5530,7 @@ describe("cancelBooking requireRequestHold guard (issue #1406)", () => {
         // Cross-lodge offer residue is cleared on cancel too (ADR-004 / Low).
         waitlistOfferedLodgeId: null,
         waitlistOfferedPriceCents: null,
+        waitlistOfferMinimumStayBasis: null,
       },
     });
     // The booking-request pointer to this hold is detached at the source (#1254).

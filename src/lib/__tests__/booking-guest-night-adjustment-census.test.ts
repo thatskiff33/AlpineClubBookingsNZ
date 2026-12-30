@@ -150,16 +150,17 @@ const PROMO_WRITERS: Record<string, (code: string) => void> = {
     expect(everyWriteIsFollowedBy(code, /\bawait recalculateBookingPromo\(/, RECORD)).toBe(true);
     expect(precedes(code, RECORD, /store\.booking\.updateMany\(/)).toBe(true);
   },
-  "src/lib/waitlist.ts": (code) => {
+  "src/lib/waitlist-nights-left.ts": (code) => {
     // Promotion first, then nights, then the totals — all inside the
     // degrade-to-snapshot try — and the record AFTER the catch, so a refusal
-    // fails the sweep transaction instead of committing a half-reprice (C1).
+    // fails the sweep transaction instead of committing a half-reprice (C1). A
+    // shortened stay never degrades: part-written, it fails the transaction (INV-CAP-044).
     expect(precedes(code, /\bawait recalculateBookingPromo\(/, /bookingGuestNight\.createMany\(/)).toBe(true);
     expect(precedes(code, /bookingGuestNight\.createMany\(/, RECORD)).toBe(true);
     expect(
       precedes(
         code,
-        /\} catch \(err\) \{\s*logger\.error\(\s*\{ err, bookingId: candidate\.id \},\s*"Failed to reprice waitlisted booking/,
+        /\} catch \(err\) \{\s*if \(shortened\) \{\s*if \(writing\) throw err;[\s\S]{0,120}\}\s*logger\.error\(\s*\{ err, bookingId: candidate\.id \},\s*"Failed to reprice waitlisted booking/,
         RECORD,
       ),
     ).toBe(true);
@@ -210,6 +211,15 @@ const PROMO_WRITERS: Record<string, (code: string) => void> = {
     // their build-up over the stored nights, before it moves any money.
     expect(everyWriteIsFollowedBy(code, /\bawait persistRepricedPromotions\(/, RECORD)).toBe(true);
     expect(precedes(code, RECORD, /\bawait applyPaymentAdjustments\(/)).toBe(true);
+  },
+  "src/lib/waitlist-accepted-price.ts": (code) => {
+    // ALP-1269: approving a waitlist stay writes the codes, then the nights left,
+    // then records. Where the accepted total caps it, the stored rows are read
+    // before the nights go and scaled as the batch save scales them.
+    expect(everyWriteIsFollowedBy(code, /\bawait persistRepricedPromotions\(/, RECORD)).toBe(true);
+    expect(code).toMatch(/await persistRepricedPromotions\([\s\S]*?await writeNightsLeft\([\s\S]*?await recordBookingNightAdjustments\([\s\S]*?return finalPriceCents;/);
+    expect(code).toMatch(/await snapshotBookingNightAdjustments\([\s\S]*?await capCarriedPromotionRecords\([\s\S]*?await writeNightsLeft\([\s\S]*?await restoreBookingNightAdjustments\(/);
+    expect(code).toMatch(/restoreBookingNightAdjustments\(tx, \{[\s\S]{0,100}scaleSurvivors: carriedCapRowScaler\(scaled\)/);
   },
   "prisma/demo-seed.ts": (code) => {
     // The paid FREE_NIGHTS fixture is a real canonical promotion write, even
@@ -309,8 +319,9 @@ describe("INV-MONEY-029 night adjustment build-up census", () => {
     // INV-MONEY-029's exception: a capped carried promotion's surviving rows are
     // scaled to the cap. One function computes it (`scaleCappedCarriedRows`),
     // picked by `carriedCapRowScaler` only for records the cap scaled (a
-    // clearing scaler otherwise); the batch save alone hands it to the writer,
-    // which applies whatever scaler it is handed, on its one branch.
+    // clearing scaler otherwise); the batch save and the waitlist approval
+    // (ALP-1269) alone hand it to the writer, which applies whatever scaler it is
+    // handed, on its one branch.
     const CAP = "src/lib/carried-promotion-cap.ts";
     expect(read(CAP)).toMatch(/export const scaleCappedCarriedRows: CappedCarryScaler = /);
     expect(read(CAP)).toMatch(/return recordsScaled \? scaleCappedCarriedRows : \(rows\) => rows\.map\(\(\) => null\);/);
@@ -324,7 +335,10 @@ describe("INV-MONEY-029 night adjustment build-up census", () => {
       if (/\bscaleSurvivors:/.test(code)) handedOver.push(relative);
       if (relative !== CAP) expect(code, relative).not.toMatch(/\bscaleCappedCarriedRows\b/);
     }
-    expect(handedOver).toEqual(["src/lib/booking-batch-modification-service.ts"]);
+    expect(handedOver.sort()).toEqual([
+      "src/lib/booking-batch-modification-service.ts",
+      "src/lib/waitlist-accepted-price.ts",
+    ]);
   }, CENSUS_TIMEOUT_MS);
 
   it("pairs every promotion writer with the recorder, in the order the night rows allow", () => {

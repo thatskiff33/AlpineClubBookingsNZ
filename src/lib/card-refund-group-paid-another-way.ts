@@ -74,10 +74,17 @@ import {
   isOrganiserChildAppealRefundKey,
   isOrganiserChildRefundKey,
 } from "@/lib/payment-recovery-keys";
+import {
+  postPaidAnotherWayClose,
+  resolveBookingMoneyPostingContext,
+  resolveCardRefundObligation,
+  type BookingJournalContext,
+} from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
 import { listRefundsForPaymentIntent } from "@/lib/stripe";
 import { formatCents } from "@/lib/utils";
 import { kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-outbox";
+import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { describeRefundMethod } from "@/lib/xero-refund-method";
 
 /**
@@ -241,10 +248,12 @@ export async function closeGroupCardRefundPaidAnotherWay(
   // `INV-LOCK-004`: the club's zone, for the Xero notes' date, is read before the transaction.
   const clubZone = await readClubTimeZoneOutsideRequest();
 
+  const journal = await resolveBookingMoneyPostingContext();
+
   const result = await prisma.$transaction(async (tx) => {
     const locked = await lockDeadCardRefundRow(tx, input.operationId, REFUSALS, "either-group");
     if (locked.operation.paymentIntentId !== snap.paymentIntentId) throw new DeadCardRefundActionError(CHANGED, 409);
-    const close: CloseContext = { snap, input, note, format, clubZone, closedAt: new Date() };
+    const close: CloseContext = { snap, input, note, format, clubZone, journal, closedAt: new Date() };
     const body = childKey ? await closePerJoiner(tx, locked, close) : await closeLegacy(tx, locked, close);
     // Every outcome is the officer's close of the row, so every one is audited under `payment` with its note.
     await createAuditLog(
@@ -281,6 +290,8 @@ export async function closeGroupCardRefundPaidAnotherWay(
   if (result.finish) {
     await finishRecordedOrganiserChildRefund(result.finish);
   }
+  // #5466: the joiners this close recorded money back on (the two follow-ups recount their own).
+  for (const paymentId of result.bankPaidPaymentIds) await recountAfterCardReturn(paymentId, "group-card-refund-paid-another-way");
   for (const follow of result.legacyFollowUps) {
     await recordLegacyGroupChildRefundRecovered(follow);
   }
@@ -344,6 +355,8 @@ interface CloseBody {
   outcome: GroupCardRefundPaidAnotherWayResult["outcome"];
   finish: Parameters<typeof finishRecordedOrganiserChildRefund>[0] | null;
   legacyFollowUps: Parameters<typeof recordLegacyGroupChildRefundRecovered>[0][];
+  /** #5466: the joiners' payments this close recorded a bank refund on. */
+  bankPaidPaymentIds: string[];
   /** #5267: what the bank close queued in Xero, and how many outbox rows it can run now. */
   xeroQueued: GroupCardRefundXeroQueued;
   xeroRowsQueued: number;
@@ -358,6 +371,7 @@ interface CloseContext {
   note: string;
   format: ClubFormat;
   clubZone: ClubTimeZone;
+  journal: BookingJournalContext;
   closedAt: Date;
 }
 
@@ -402,6 +416,7 @@ async function closePerJoiner(tx: Prisma.TransactionClient, locked: Locked, clos
       paymentId: payment.id,
       settlement,
       refund,
+      journal: close.journal,
       claimWhere: deadRowClaimWhere(operation),
     });
     if (recorded.claimed === 0) throw new DeadCardRefundActionError(CHANGED, 409);
@@ -420,6 +435,7 @@ async function closePerJoiner(tx: Prisma.TransactionClient, locked: Locked, clos
         format,
       },
       legacyFollowUps: [],
+      bankPaidPaymentIds: [],
       ...NOTHING_QUEUED,
       auditMetadata: { stripeRefundId: refund.id },
     };
@@ -466,6 +482,21 @@ async function closePerJoiner(tx: Prisma.TransactionClient, locked: Locked, clos
     amountCents: input.amountCents,
     officerMemberId: input.actingMemberId,
   });
+  // #4518 (R14): what the bank paid of the joiner's debt, funded from its part of the organiser's receipt.
+  const amountCents = input.amountCents;
+  await postPaidAnotherWayClose(tx, close.journal, {
+    bookingId: booking.id,
+    debts: [{ obligation: await resolveCardRefundObligation(tx, operation), amountCents, restCents: 0 }],
+    recordId: record.recordId,
+    amountCents,
+    restCents: 0,
+    rest: null,
+    attemptKeys: [operation.idempotencyKey],
+    transactionIds: [],
+    groupSettlementId: settlement.id,
+    closedAt: close.closedAt,
+    actorMemberId: input.actingMemberId,
+  });
   if (!isOrganiserChildAppealRefundKey(operation.idempotencyKey)) {
     await recordBookingEvent(
       {
@@ -486,6 +517,7 @@ async function closePerJoiner(tx: Prisma.TransactionClient, locked: Locked, clos
     outcome: "bank",
     finish: null,
     legacyFollowUps: [],
+    bankPaidPaymentIds: [payment.id],
     xeroQueued: record.xeroQueued,
     xeroRowsQueued: paidAnotherWayXeroQueuedARow(record.xeroQueued) ? 1 : 0,
     auditMetadata: { manualRefundTaskId: record.recordId },
@@ -513,6 +545,7 @@ async function closeLegacy(tx: Prisma.TransactionClient, locked: Locked, close: 
     paymentId: locked.payment.id,
     finish: null,
     ...NOTHING_QUEUED,
+    bankPaidPaymentIds: [],
     auditMetadata: {},
   };
 
@@ -578,6 +611,7 @@ async function closeLegacy(tx: Prisma.TransactionClient, locked: Locked, close: 
       xeroQueued: groupCardRefundXeroQueued(records.map((record) => record.xeroQueued)),
       xeroRowsQueued: records.filter((record) => paidAnotherWayXeroQueuedARow(record.xeroQueued)).length,
       auditMetadata: { raised: raised.map((row) => row.child.id), records },
+      bankPaidPaymentIds: raised.map((row) => row.paymentId),
       legacyFollowUps: [],
     };
   }

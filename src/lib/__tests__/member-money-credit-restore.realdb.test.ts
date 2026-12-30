@@ -185,8 +185,8 @@ async function clean(): Promise<void> {
     const findings = await prisma.$transaction((tx) => memberMoney.listUnjournaledCreditRows(tx));
     const byId = (id: string) => findings.find((finding) => finding.creditId === id);
     expect(findings.filter((finding) => finding.memberId === MEMBER_ID)).toHaveLength(3);
-    expect(byId(restore.id)).toEqual({ creditId: restore.id, memberId: MEMBER_ID, class: "restore", reason: "unposted grant" });
-    expect(byId(cash.id)).toEqual({ creditId: cash.id, memberId: MEMBER_ID, class: "grant", reason: "unposted grant" });
-    expect(byId(bare.id)).toEqual({ creditId: bare.id, memberId: MEMBER_ID, class: "restore", reason: "unrestorable link" });
+    expect(byId(restore.id)).toEqual({ creditId: restore.id, memberId: MEMBER_ID, amountCents: 600, createdAt: expect.any(Date), class: "restore", reason: "unposted grant" });
+    expect(byId(cash.id)).toEqual({ creditId: cash.id, memberId: MEMBER_ID, amountCents: 600, createdAt: expect.any(Date), class: "grant", reason: "unposted grant" });
+    expect(byId(bare.id)).toEqual({ creditId: bare.id, memberId: MEMBER_ID, amountCents: 600, createdAt: expect.any(Date), class: "restore", reason: "unrestorable link" });
   });
 });

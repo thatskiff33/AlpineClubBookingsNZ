@@ -5,7 +5,6 @@ import { useSearchParams } from "next/navigation";
 import { replaceOwnSearch } from "@/hooks/own-address";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle } from "lucide-react";
-import { formatCents } from "@/lib/utils";
 import type { WaitlistOfferEmailDelivery } from "@/lib/waitlist-offer-email-visibility";
 import type { WaitlistPausedReason } from "@/lib/waitlist-queue";
 import { Card, CardContent } from "@/components/ui/card";
@@ -66,7 +65,8 @@ import {
   heldBackByNoEmails,
   withheldOfferNextStep,
 } from "./offer-email-wording";
-import { formatWaitingContext } from "./waiting-wording";
+import { formatWaitingContext, type WaitlistStayFields } from "./waiting-wording";
+import { DepartedGuestsCard, WaitlistPrice, WaitlistStay } from "./waitlist-stay";
 
 // #2668: a capacity write whose outcome is unknown says so once, in the shared builder's words.
 const FORCE_CONFIRM_UNCONFIRMED = unverifiedWriteMessage(
@@ -76,14 +76,12 @@ const FORCE_CONFIRM_UNCONFIRMED = unverifiedWriteMessage(
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
-interface WaitlistEntry {
+interface WaitlistEntry extends WaitlistStayFields {
   id: string;
   memberName: string;
   memberEmail: string;
   /** `null` for an organisation-owned entry, which has no member page (#3369). */
   memberId: string | null;
-  checkIn: string;
-  checkOut: string;
   guestCount: number;
   status: string;
   waitlistPosition: number | null;
@@ -120,6 +118,8 @@ interface ForceConfirmReport {
   notifiedMember: boolean | null;
   // #2259: the booking's "No emails" switch decided, not the admin.
   noEmails: boolean;
+  /** Guests taken off because their nights have passed (`INV-CAP-044`). */
+  removedGuestCount: number;
 }
 
 function parsePositiveInteger(value: string | null, fallback: number) {
@@ -456,6 +456,7 @@ export default function AdminWaitlistPage() {
           unpaidFinishedStay: data.unpaidFinishedStay === true,
           notifiedMember: notifyMember ?? null,
           noEmails,
+          removedGuestCount: Number(data.removedGuestCount ?? 0),
         });
         await loadEntries();
       } else if (
@@ -570,6 +571,8 @@ export default function AdminWaitlistPage() {
           </CardContent>
         </Card>
       )}
+
+      <DepartedGuestsCard count={forceConfirmReport?.removedGuestCount ?? 0} />
 
       {forceConfirmReport?.overbooked && (
         <Card className="border-danger/20 bg-danger-muted">
@@ -807,13 +810,10 @@ export default function AdminWaitlistPage() {
                     )}
                   </TableCell>
                   <TableCell>
-                    <div>{entry.checkIn}</div>
-                    <div className="text-xs text-muted-foreground">to {entry.checkOut}</div>
+                    <WaitlistStay entry={entry} format={format} />
                   </TableCell>
                   <TableCell>{entry.guestCount}</TableCell>
-                  <TableCell>
-                    {formatCents(entry.finalPriceCents, format)}
-                  </TableCell>
+                  <TableCell><WaitlistPrice entry={entry} format={format} /></TableCell>
                   <TableCell>
                     <div className="space-y-1">
                       <Badge variant="secondary" className={bookingStatusClass(entry.status)}>

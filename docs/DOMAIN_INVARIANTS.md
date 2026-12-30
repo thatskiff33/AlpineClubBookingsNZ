@@ -147,7 +147,8 @@ File: [`invariants/money.md`](invariants/money.md). Prefix `INV-MONEY`.
 | `INV-MONEY-055` | A credit restore is a new lot linked to its applications |
 | `INV-MONEY-056` | Stripe fees and payouts post once, by balance transaction id |
 | `INV-MONEY-057` | Organiser cash is one receipt, never another payment by each child |
-| `INV-MONEY-058` | Two live invoices on one season stay known; an officer is told |
+| `INV-MONEY-058` | Organiser refunds are each joiner's own debt, funded from its share |
+| `INV-MONEY-059` | Two live invoices on one season stay known; an officer is told |
 
 ## Booking Dates And Capacity
 
@@ -203,7 +204,7 @@ number and prefix, and it is listed at the end of the table below.
 | `INV-CAP-035` | Guest-night backfill: windowed deploy; repair stored nights before invoice refresh |
 | `INV-CAP-007` | Auto-allocated stays are room-continuous per booking, with bounded fallback |
 | `INV-CAP-008` | Allocation preferences are per lodge and advisory, never safety overrides |
-| `INV-CAP-009` | Automated placement never mixes one booking's minors with another's adult; manual warns |
+| `INV-CAP-009` | Automated placement never mixes one party's minors with another's adult; manual warns |
 | `INV-CAP-010` | DOUBLE: two confirmed partners; breaking that precondition sweeps future shared rows |
 | `INV-CAP-030` | Member merge sweeps only future shared bed-nights its validity re-check refuses |
 | `INV-CAP-031` | Shared doubles: placement rule, planner keys, DB caps, partner-shared headroom |
@@ -214,6 +215,8 @@ number and prefix, and it is listed at the end of the table below.
 | `INV-CAP-041` | A waitlist position is read from the live queue, never stored |
 | `INV-CAP-042` | A lapsed offer's place goes on down the queue |
 | `INV-CAP-043` | An offer's window runs from the email that tells the member |
+| `INV-CAP-044` | A late waitlist offer covers only the nights left |
+| `INV-CAP-045` | A passed night starts one offer pass per lodge a day |
 | `INV-CAP-011` | Waitlisted and offered bookings hold no capacity until confirmed |
 | `INV-CAP-012` | A waitlist offer reprices at current rates and states what is payable |
 | `INV-CAP-013` | A member is present on only one live booking per lodge night |
@@ -376,6 +379,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-136` | An edit racing the primary invoice create is refused or measured |
 | `INV-PAY-137` | An IB organiser-paid joiner's refund goes to the organiser, on its mirror |
 | `INV-PAY-139` | A change capture nothing else records is recorded once, against its invoice |
+| `INV-PAY-191` | The gap's money reaches the gap's invoice, whichever request collected it |
 | `INV-PAY-183` | A supplementary invoice's retry bills what it was queued to bill |
 | `INV-PAY-140` | A superseded card change's waiting invoice follows the carrying request |
 | `INV-PAY-141` | A card refund's reversal keeps its bank-paid closes and shortfalls |
@@ -467,6 +471,7 @@ Prefix `INV-GUEST`.
 | `INV-GUEST-018` | That table is generated from the code table by a test |
 | `INV-GUEST-019` | Own dependants leave the guest split at create, edit and exception doors |
 | `INV-GUEST-020` | Family is judged before any beyond-family member is resolved |
+| `INV-GUEST-021` | A waitlist offer accepted at another lodge asks agreed members again |
 
 ## Booking Modifications
 
@@ -1171,6 +1176,7 @@ headings the index keeps verbatim.
 | `INV-AUTH-015` | Email single-use links built on configured origin; templates place them alone |
 | `INV-AUTH-016` | Passkey sign-in needs no email and counts as both steps |
 | `INV-AUTH-017` | Four emailed links spend their token only on a button press |
+| `INV-AUTH-018` | Two-factor tries are counted before the code is checked; five, then locked |
 
 ## AI App Connections
 

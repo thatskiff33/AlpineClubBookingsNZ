@@ -1,6 +1,6 @@
 /**
  * Real-PostgreSQL proof that a member's own new invoice never hides another
- * live one already on their season (ALP-1343, `INV-MONEY-058`).
+ * live one already on their season (ALP-1343, `INV-MONEY-059`).
  *
  * THE FAULT. An unpaid invoice for a whole family sits on a child's own Xero
  * contact. A billing run charges the child a part season. Before the invoice

@@ -1,6 +1,8 @@
 import type { Prisma } from "@prisma/client";
 import { ASK_CAUSE_ROWS } from "@/lib/additional-ask-cause";
 import { prisma } from "@/lib/prisma";
+import { loadMemberGuestReplacementPolicy } from "@/lib/member-guest-add-policy";
+import { waitlistRemovedGuestCount } from "@/lib/waitlist-offer-checks";
 import {
   netCollectedBookingSelect,
   netCollectedCaptureEvidenceSelect,
@@ -256,6 +258,8 @@ export async function loadBookingDetail(
                   // than a third copy of its columns.
                   ...BOOKING_MONEY_RECONCILIATION_SELECT,
                   status: true,
+                  requiresAdminReview: true,
+                  adminReviewStatus: true,
                   // #3672: a joiner of a paid organiser-pays group pays for
                   // themselves; the card must not count them as owed.
                   organiserSettled: true,
@@ -299,6 +303,9 @@ export async function loadBookingDetail(
       : null;
   return {
     ...booking,
+    waitlistRemovedGuestCount: await waitlistRemovedGuestCount(prisma, booking),
+    /** How an offer at another lodge treats this party's invited members (`INV-GUEST-021`). */
+    memberGuestReplacementPolicy: await loadMemberGuestReplacementPolicy(),
     moneyReconciliation: reconcileStoredBookingMoney(booking),
     groupSettlementInvoiceCreate,
   };

@@ -1012,8 +1012,12 @@ describe("consent columns have exactly one writer", () => {
       "the strand reader carries each strand's stored consent to the promo re-price",
     "src/lib/edit-night-valuation.ts":
       "the valued strand reader (#4317) carries each guest's stored consent to the acceptance promo re-price",
-    "src/lib/waitlist.ts":
+    "src/lib/waitlist-accepted-price.ts":
+      "the waitlist approval hides a guest who had yet to agree when it works out what an accepted code gave",
+    "src/lib/waitlist-nights-left.ts":
       "the waitlist offer hands each guest's stored consent to the promo re-price",
+    "src/lib/waitlist-offer-notices.ts":
+      "the offer email reads each guest's stored consent to say whether the party must wait for review",
     "src/app/api/promo-codes/validate/route.ts":
       "the promo preview marks a guest the booker says awaits acceptance as pending, and an edit preview reads an owned booking's stored consent (#3492)",
     // #4199, #4202: a READER. The edit preview's row read (moved out of the
@@ -1040,6 +1044,10 @@ describe("consent columns have exactly one writer", () => {
     // accept. It composes no consent shape and writes nothing.
     "src/lib/booking-money-lines.ts":
       "the change email's Guests Added line reads each added guest's stored consent state to say who has not yet accepted",
+    // ALP-1363 (`INV-GUEST-021`): a WRITER, through the one column writer. It says
+    // what each stored consent becomes when a waitlist offer rebooks the party.
+    "src/lib/member-guest-consent-replace.ts":
+      "plans the consent a replacement booking at another lodge starts with, and closes the replaced booking's open requests",
     "src/lib/bed-allocation-move.ts":
       "the reviewed move digest reads each guest's stored consent state, and the conflict pass refuses a guest who is not operationally present",
     // #2376's AI-diagnostics booking pack. Three files, all READERS, none of

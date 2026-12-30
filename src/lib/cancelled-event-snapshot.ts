@@ -17,7 +17,15 @@ const CANCELLATION_SNAPSHOT = z.object({
   paidAmountCents: z.number().int().nullable().optional(),
   cancelledBecause: z.string().nullable().optional(),
   // #3611's frozen ledger figures; absent on a snapshot written before it.
-  ledger: z.object({ keptCents: z.number().int(), policyKeptCents: z.number().int().optional() }).nullable().optional(),
+  ledger: z
+    .object({
+      keptCents: z.number().int(),
+      policyKeptCents: z.number().int().optional(),
+      appliedCreditCents: z.number().int().optional(),
+      creditRestoredCents: z.number().int().optional(),
+    })
+    .nullable()
+    .optional(),
 });
 
 type CancelledEventSnapshot = {
@@ -28,6 +36,8 @@ type CancelledEventSnapshot = {
   cancelledBecause: string | null;
   keptCents: number | null;
   policyKeptCents: number | null;
+  appliedCreditCents: number | null;
+  creditRestoredCents: number | null;
 };
 
 /** The one parser of that snapshot; null where it is not one. */
@@ -43,5 +53,7 @@ export function parseCancelledEventSnapshot(snapshot: unknown): CancelledEventSn
     cancelledBecause: parsed.data.cancelledBecause ?? null,
     keptCents: parsed.data.ledger?.keptCents ?? null,
     policyKeptCents: parsed.data.ledger?.policyKeptCents ?? null,
+    appliedCreditCents: parsed.data.ledger?.appliedCreditCents ?? null,
+    creditRestoredCents: parsed.data.ledger?.creditRestoredCents ?? null,
   };
 }

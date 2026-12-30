@@ -67,6 +67,9 @@ vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
   // #5290 (PR #5650 review): the raise's intentless-row writer; the realdb suites prove what it writes.
   seedUnevidencedCardCapture: vi.fn(async () => null),
 }));
+// #4518 (M6b): a joiner's R05 posts on PostgreSQL (`organiser-child-refund.realdb.test.ts`); here, that the door hands its debt over.
+const childRefundDoor = vi.hoisted(() => ({ postOrganiserChildRefundObligation: vi.fn(async (..._args: unknown[]) => {}) }));
+vi.mock("@/lib/organiser-child-refund-obligation", () => childRefundDoor);
 // #4516 (M4d): the hand-back's R05 is the journal's (`member-money-refunds.realdb.test.ts` proves R05); here, that the raise asks for it.
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
@@ -75,7 +78,8 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
 vi.mock("@/lib/logger", () => ({
   default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
-vi.mock("@/lib/booking-promotions", () => ({
+vi.mock("@/lib/booking-promotions", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/booking-promotions")),
   priceStoredBookingPromotions: h.priceStoredBookingPromotions,
   persistRepricedPromotions: h.persistRepricedPromotions,
 }));
@@ -950,6 +954,10 @@ describe("an organiser-paid child's reduction goes back to the organiser's card,
       data: expect.objectContaining({ amountCents: 6000, paymentIntentId: "pi_combined", paymentId: "pay-1" }),
     });
     expect(h.persistRepricedPromotions).toHaveBeenCalled();
+    // #4518 (M6b): the row just written is the debt that posts, with the journal the caller resolved.
+    expect(childRefundDoor.postOrganiserChildRefundObligation).toHaveBeenCalledWith(
+      client, expect.objectContaining({ id: "debt-1", amountCents: 6000 }), expect.objectContaining({ journal: JOURNAL, actorMemberId: "cara" }),
+    );
 
     await settleGuestAcceptanceRepriceAfterCommit({
       bookingId: "booking-1",

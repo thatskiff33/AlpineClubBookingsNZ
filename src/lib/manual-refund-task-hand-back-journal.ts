@@ -1,16 +1,19 @@
 import { ManualRefundTaskKind, type ManualRefundTaskDismissalOutcome, type Prisma, type StripeDisputeStatus } from "@prisma/client";
 import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
+import { isGroupOrganiserHandBackTask, readGroupOrganiserHandBackShares } from "@/lib/group-organiser-hand-back-rules";
 import { isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back";
-import { isCancellationOwnHandBack, isJournalHandBackTask, isLateCashHandBack, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
+import { groupSettlementIdOfChild } from "@/lib/group-organiser-paid";
+import { isCancellationOwnHandBack, isJournalHandBackTask, isLateCashHandBack, postsHandBackDebt, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
 import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
 import {
-  lowerReopenedHandBackObligation, postHandBackCloseOut, postHandBackPayment, postRefundObligation, restoreHandBackObligation, reverseHandBackCloseOut,
+  groupHandBackShareId, lockBookingRowForOwnerRead, lowerReopenedHandBackObligation, postHandBackCloseOut, postHandBackPayment, postRefundObligation, restoreHandBackObligation, reverseHandBackCloseOut,
   withdrawRefundObligation,
   type BookingJournalContext,
 } from "@/lib/member-money/doors";
 import { MemberMoneyPlanError, memberMoneyEventKeys } from "@/lib/member-money";
 import logger from "@/lib/logger";
+import { compareOrdinal } from "@/lib/ordinal-order";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import {
   DISPUTED_HAND_BACK_FULLY_LOST_REDUCTION_REFUSAL, DISPUTED_HAND_BACK_LOST_NOT_PAYABLE, DISPUTED_HAND_BACK_NOTHING_TO_REDUCE, DISPUTED_HAND_BACK_PARTLY_LOST_REFUSAL,
@@ -101,6 +104,11 @@ export function handBackRaisedCents(task: Pick<PaymentHandBackTask, "amountCents
   return task.raisedAmountCents ?? task.amountCents ?? 0;
 }
 
+/** The lost cents every dispute-loss hand-back on one payment has already taken off what the club owes, whatever its status now. */
+export function lossAppliedOnPayment(paymentId: string, tasks: readonly PaymentHandBackTask[]): number {
+  return tasks.filter((task) => task.paymentId === paymentId && isDisputeLossHandBack(task)).reduce((sum, task) => sum + lossAppliedByTask(task), 0);
+}
+
 /** The allocation's order (oldest first, then by id); #5197's late win walks it in reverse. */
 export const olderThan = (a: Pick<PaymentHandBackTask, "createdAt" | "id">, b: Pick<PaymentHandBackTask, "createdAt" | "id">) =>
   a.createdAt.getTime() < b.createdAt.getTime() || (a.createdAt.getTime() === b.createdAt.getTime() && a.id < b.id);
@@ -123,7 +131,7 @@ export function disputeLossAvailableToTask(task: PaymentHandBackTask, context: H
   const lost = lostCentsOnPayment(task.paymentId, context.disputes);
   const tasks = [task, ...context.paymentTasks.filter((other) => other.id !== task.id)]
     .filter((other) => other.paymentId === task.paymentId && isDisputeLossHandBack(other));
-  const applied = tasks.reduce((sum, other) => sum + lossAppliedByTask(other), 0);
+  const applied = lossAppliedOnPayment(task.paymentId, tasks);
   const olderOwed = tasks.filter((other) => other.id !== task.id && other.status === "OPEN" && olderThan(other, task))
     .reduce((sum, other) => sum + (other.amountCents ?? 0), 0);
   return Math.max(0, lost - applied - olderOwed);
@@ -333,9 +341,9 @@ const DISMISSAL_OUTCOME_OF_REASON: Readonly<Record<HandBackDismissalReason, Manu
   "never-arrived": "RAISED_IN_ERROR",
 };
 
-/** Whether the completion takes `lock(1)` and the booking row first: a late-capture approval or a journal hand-back. */
+/** Whether the completion takes `lock(1)` and the booking row first: a late-capture approval or a hand-back the journal holds a debt for. */
 export function takesHandBackJournalLocksFirst(head: HandBackFacts & { lateCaptureApprovalIntentId: string | null }): boolean {
-  return head.lateCaptureApprovalIntentId != null || isJournalHandBackTask(head);
+  return head.lateCaptureApprovalIntentId != null || postsHandBackDebt(head);
 }
 
 /**
@@ -413,8 +421,8 @@ export async function recordHandBackDismissal(tx: Prisma.TransactionClient, jour
 /**
  * #5005 child D (owner decision O1): a cancelled imported booking's hand-back given as account credit
  * (`giveImportedRefundAsCredit`). No bank refund will be paid, so the debt the cancel's raise posted is withdrawn
- * exactly, as an allowed dismissal's is; the credit itself waits for ledger M5, as every cancelled bank-transfer
- * booking's credit does. After the completion's claim and under its locks, so a lost claim leaves the debt; a
+ * exactly, as an allowed dismissal's is; `createCancellationCredit` has already posted the credit itself (R09), or
+ * left it for M9 where that door skips it. After the completion's claim and under its locks, so a lost claim leaves the debt; a
  * journal refusal rolls the credit back.
  */
 export async function withdrawCreditedHandBackDebt(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {
@@ -497,12 +505,15 @@ export async function restoreReopenedHandBackDebt(tx: Prisma.TransactionClient, 
  * from the receipts the allocation just consumed. A journal refusal rolls the completion back.
  *
  * #5480: both bank-transfer routes (`isBankTransferHandBackRoute`). A joiner's hand-back paid to the group organiser
- * onto the child's payment mirror (`group-settlement-mirror`, #3949) pays its debt too: by bank, always, and funded
- * from no receipt, as the mirror has no transaction for an allocation to consume. Without it the debt the raise
+ * onto the child's payment mirror (`group-settlement-mirror`, #3949) pays its debt too: by bank, always. The mirror has
+ * no transaction for an allocation to consume, so it is funded from the joiner's share of the receipt of the
+ * organiser's one payment (#4518). Without it the debt the raise
  * posted stayed open on a closed task (`HAND_BACK_OBLIGATION_DRIFT`). Idempotent through `postHandBackPayment`'s key.
+ *
+ * M6b (#4518, `INV-MONEY-058`): a group organiser's hand-back pays each joiner's debt instead (`postGroupHandBackShares`).
  */
 export async function postHandBackCompletion(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {
-  task: HandBackFacts & { id: string; bookingId: string; paymentId: string | null };
+  task: HandBackFacts & { id: string; bookingId: string; paymentId: string | null; amountCents: number | null; reviewContext: Prisma.JsonValue };
   route: EditReviewSettlementRoute | null;
   settled: boolean;
   inCash: boolean;
@@ -510,14 +521,44 @@ export async function postHandBackCompletion(tx: Prisma.TransactionClient, journ
   actingMemberId: string;
 }): Promise<void> {
   const { task, route } = input;
+  if (input.settled && isGroupOrganiserHandBackTask(task)) return postGroupHandBackShares(tx, journal, { task, actingMemberId: input.actingMemberId });
   if (!input.settled || !isBankTransferHandBackRoute(route) || route.refundCents <= 0 || task.paymentId === null) return;
   const review = task.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW;
-  if (!review && !isJournalHandBackTask(task)) return;
+  if (!review && !postsHandBackDebt(task)) return;
   if (review) {
     await postRefundObligation(tx, journal, { bookingId: task.bookingId, scope: "review", id: task.id, amountCents: route.refundCents,
       origin: "OFFICER", actorMemberId: input.actingMemberId, debtorRead: "booking-row", reason: "Refund owed, paid back by hand" });
   }
   await postHandBackPayment(tx, journal, { bookingId: task.bookingId, taskId: task.id, cents: route.refundCents,
     account: input.inCash && route.kind === "local-allocation" ? "CASH" : "BANK", fundingTransactionIds: input.fundingTransactionIds,
+    groupSettlementId: route.kind === "group-settlement-mirror" ? await groupSettlementIdOfChild(tx, task.bookingId) : null,
     actorMemberId: input.actingMemberId, debtorRead: "booking-row" });
+}
+
+/**
+ * M6b (#4518, R14): the club repaid the group's organiser in one bank transfer, which pays every joiner's share the
+ * task holds (R05, `recordGroupOrganiserHandBackShare`), each on the joiner's own booking and funded from its share of
+ * the receipt. The completion holds `lock(1)`, under which shares are added, and confirmed the task's total
+ * (`groupOrganiserHandBackRefusal`), so the shares are the ones the officer paid. Every booking row is taken first, in
+ * id order, then each Payment row as its share posts (`INV-LOCK-002`). Shares that do not add up to the task's amount
+ * cannot say whose money went back, so nothing posts and the census names the task (`GROUP_HAND_BACK_SHARES_DRIFT`).
+ */
+async function postGroupHandBackShares(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {
+  task: { id: string; amountCents: number | null; reviewContext: Prisma.JsonValue };
+  actingMemberId: string;
+}): Promise<void> {
+  const { task } = input;
+  const held = readGroupOrganiserHandBackShares(task.reviewContext);
+  const shares = [...(held?.shares ?? [])].sort((a, b) => compareOrdinal(a.bookingId, b.bookingId));
+  if (!held || shares.reduce((sum, share) => sum + share.cents, 0) !== task.amountCents) {
+    logger.error({ manualRefundTaskId: task.id, amountCents: task.amountCents, shares: shares.length },
+      "A group organiser's hand-back was paid, but its joiners' shares do not add up to it, so the journal records none of them (#4518)");
+    return;
+  }
+  for (const share of shares) await lockBookingRowForOwnerRead(tx, share.bookingId);
+  for (const share of shares) {
+    await postHandBackPayment(tx, journal, { bookingId: share.bookingId, taskId: groupHandBackShareId(task.id, share.bookingId), cents: share.cents,
+      account: "BANK", fundingTransactionIds: [], allocation: share.funding,
+      groupSettlementId: share.funding ? null : held.settlementId, actorMemberId: input.actingMemberId, debtorRead: "booking-row" });
+  }
 }

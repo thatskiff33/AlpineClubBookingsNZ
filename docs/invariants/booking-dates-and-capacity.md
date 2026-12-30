@@ -1032,7 +1032,9 @@ owner decisions on #3820):
   bookings by displacing whole provisional stays (#1387 preserved) — falling
   back to the legacy per-night split only when no single room can host the
   stay; fallback bookings are reported in
-  `BedAllocationPlan.roomContinuityFallbackBookingIds`. Displacement relocates
+  `BedAllocationPlan.roomContinuityFallbackBookingIds`. One exception: free beds
+  that place as many guest-nights, even across rooms, come before parting a child
+  from their linked half's adult (ALP-1354). Displacement relocates
   or unallocates a provisional booking's ENTIRE visible stay (one destination
   room) and never night-splits it — whole-stay room claims (Phase 2) evict
   newest bookings first, while the per-night fallback (Phase 3) selects
@@ -1078,9 +1080,12 @@ owner decisions on #3820):
   from booking X must never also contain an adult from a DIFFERENT booking —
   planner-enforced in both placement directions on every path (whole-stay,
   per-night split, adult spread, displacement eviction/relocation), including
-  against pre-existing `occupiedBedNights`; an occupant row with no booking
+  against pre-existing `occupiedBedNights`, and held again at the write
+  (`settlePlannedMoves`): no room cleared, no newcomer in it. An occupant row with no booking
   attribution conservatively blocks minors (counted as an unknown adult) but
-  not adults. Same-booking mixing is unrestricted, and minors-only ROOMS are
+  not adults. The two live halves of one owner's split booking (#738) are one
+  booking for this whole rule (`splitBookingParties`, ALP-1354); a Group Trip
+  joiner is not. Same-booking mixing is unrestricted, and minors-only ROOMS are
   allowed: the booking-level rule stays night-scoped (Phase 0
   `NO_BOOKING_ADULT` — a minor needs a same-booking adult on-site that night,
   not in the same room). SCHOOL-request bookings (`isSchoolGroup`, from the
@@ -1095,9 +1100,9 @@ owner decisions on #3820):
   the positive control. The planner never rewrites persisted violations
   (manual/legacy rows) — the board surfaces them as `MINOR_ADULT_MIX` warnings;
   the manual board itself is warned, not blocked, **by design** (owner decision,
-  2026-07-11, closing the deferral from #1768/PR #1775): the invariant binds
-  every automated placement path, while the manual board deliberately stays an
-  admin-judgment escape hatch with the warning as its guard. Do not add a hard
+  2026-07-11): the invariant binds every automated placement path; the manual
+  board is an admin-judgment escape hatch with the warning as its guard. The
+  reviewed move (#2595) alone refuses it, by this party rule. Do not add a hard
   block without a fresh owner decision.
 
 ### INV-CAP-010
@@ -1239,6 +1244,11 @@ capacity or double-booking violation.
   confirmation. The creation-time price snapshot is not a price lock — an
   identical booking made directly on the offer day pays the same. If repricing
   fails, the offer proceeds at the stored snapshot rather than being blocked.
+- Two exceptions once a night of the stay has passed (`INV-CAP-044`). A
+  shortened stay has no stored-price fallback, because that price covers nights
+  that have gone: if it cannot be priced it is not offered. And the lodge's
+  setting can let it through under a minimum stay that would refuse the same
+  nights booked directly.
 
 ### INV-CAP-013
 
@@ -1736,7 +1746,7 @@ capacity or double-booking violation.
   only the part that held the lapsed offer rotates. The other keeps its order.
   Lapses follow both parts (owner decision, 23 Nov 2026).
 - **Nothing is stored.** Every other caller of `processWaitlistForDates` walks
-  the plain order. The lapsed booking keeps its join time and number.
+  the plain order; the daily pass only puts the run's lapses last (`INV-CAP-045`). The lapsed booking keeps its join time and number.
 - **Limits.** Offers hold no capacity (`INV-CAP-011`), so: a later, unrelated
   pass can offer a still-free place to a member who let it lapse; several
   lapses on the same nights can put out more offers than free beds (never more
@@ -1783,6 +1793,69 @@ capacity or double-booking violation.
 - Guards: `waitlist-offer-window.test.ts`,
   `waitlist-offer-window-restart.test.ts`, `waitlist-offer-notices.test.ts`,
   `waitlist.test.ts`, `waitlist-owed-notices.realdb.test.ts`.
+
+### INV-CAP-044
+
+- **Once a waiting member's first night has passed, the waitlist offers only the
+  nights left** (ALP-1269, #4480). A
+  night has passed when the club's day is after it (`INV-DATE-002`). Place
+  kept: `createdAt` never moves (`INV-CAP-041`).
+- Every offer, accept, hand confirm and approval shortens through
+  `waitlist-nights-left.ts`. Guests with none left leave.
+- **A past night is never charged.** Offers, accepts and hand confirms reprice
+  the nights left (`INV-CAP-012`); one without a price is not offered or
+  booked. A finished stay is never offered; an officer may confirm it by
+  hand, whole (#1723).
+- **Never booked unseen.** If another night passes before the accept, or the
+  member names another check-in, or none if shortened, nothing is booked:
+  the offer and deadline stay (`OFFER_NIGHTS_CHANGED`, with nights,
+  price). Paying later keeps the accepted price.
+- **Review before payment:** a paying party with no adult, or an open review at its
+  own lodge, waits in `AWAITING_REVIEW`; elsewhere, no agreed adult (`INV-GUEST-021`) always waits.
+  **Approval never reprices.** Passed nights come off, valued as an edit does (`INV-MOD-028`): sold prices and accepted codes stay,
+  never above the accepted total or below $0. Codes keep whom they reached, and
+  take off the nights left what they did then or do now, whichever totals
+  more.
+  Excess credit returns; $0 is booked, or refused without a bed. If the price
+  would fall, an invoice, bank transfer or payment refuses it. A stay
+  finished while waiting is refused; one finished at hand confirm is approved
+  whole.
+- `waitlistRequestedCheckIn` keeps the arrival for promo eligibility.
+- **The minimum stay is each club's or lodge's setting** (`INV-CONFIG-001`):
+  `WaitlistMinimumStayPolicy`, lodge over club over the default, which counts
+  the nights asked for. Accept reads only the offer's stamp. Force-confirm never
+  checks it.
+- Guards: `waitlist-nights-left.test.ts`,
+  `waitlist-nights-left.realdb.test.ts`,
+  `waitlist-accepted-price.test.ts`, `waitlist-review-approval.test.ts`,
+  `waitlist-minimum-stay-policy-route.test.ts`.
+
+### INV-CAP-045
+
+- **A night passing starts one offer pass per lodge per club day** (ALP-1325).
+  It frees no bed, so nothing else would offer the nights left
+  (`INV-CAP-044`) to an entry whose full nights have all gone.
+- **Who starts it:** the waitlist job, last, on each run. It looks for entries
+  still waiting with a passed night and a night left, by the club's day
+  (`INV-DATE-002`), on every such day, not only the first. Each open lodge they
+  could be offered, own or alternate, gets a pass from today to the latest
+  check-out. No such entry, no pass.
+- **Once a day.** `claimWaitlistDayPass` moves the lodge's `WaitlistDayPass` row
+  to today inside the pass's transaction, under its locks. A lost claim offers
+  nothing. Claim and offer commit together: a failed pass records nothing and the
+  next run tries again. It fails the job's run, unless pricing caught the
+  database error. A closed lodge, or the waitlist switched off, records nothing.
+  A missed day is not made up.
+- **For its own lodge's places**, in `INV-CAP-041` order, with this run's lapses
+  last (`INV-CAP-042`). A visitor from another lodge is offered their own lodge
+  first, if it has room (`waitlistDayPassOpportunities`). That spends the
+  searched lodge's day, not the home lodge's, so no pass makes two offers; the
+  entry has left the queue, so it is not offered twice.
+- **Limits.** One pass makes one offer, so a second party waits for the next
+  day. An offer holds no bed (`INV-CAP-011`), so another pass or a lapse in the
+  same run, or the next day's pass, can offer the same bed to someone else; the
+  first to accept gets it.
+- Guards: `waitlist-day-pass.realdb.test.ts`, `waitlist-queue.test.ts`.
 
 ### INV-LIFE-062
 

@@ -1,5 +1,5 @@
 /**
- * A member's season held by TWO live Xero invoices (ALP-1343, `INV-MONEY-058`).
+ * A member's season held by TWO live Xero invoices (ALP-1343, `INV-MONEY-059`).
  *
  * A season row (`MemberSubscription`) names one invoice. When the app raises
  * the member's own, it moves the row to it, because a cancellation credits the
@@ -130,7 +130,7 @@ const shownAs = ({ id, number }: InvoiceName) => (number && redactSensitiveText(
 export function secondLiveInvoiceMessage(other: InvoiceName, own: InvoiceName): string {
   const [first, second] = [shownAs(other), shownAs(own)];
   return `This member has two live subscription invoices in Xero for the same season: ${first}, which was already on their record, and ${second}, which the app raised for them and emails as usual. `
-    + `Check both in Xero. If ${first} already covers this member, void ${second} in Xero, and give back anything paid on it. `
+    + `Check both in Xero. If ${first} already covers everyone billed on ${second}, void ${second} in Xero, and give back anything paid on it. `
     + `Xero will not void an invoice that holds a payment, so in that case credit ${second} and refund the money in Xero instead. `
     + "If both are right, change nothing. Then choose Resolve (fixed in Xero).";
 }

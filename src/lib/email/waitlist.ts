@@ -4,6 +4,7 @@ import {
   waitlistOfferTemplate,
   waitlistPlaceRestoredTemplate,
 } from "@/lib/email-templates/waitlist";
+import { composeOptionalEmailLine } from "@/lib/email-message-notes";
 import { EMAIL_DEFAULT_LODGE_NAME } from "@/lib/email-message-settings";
 import { formatCents as formatMoneyCents } from "@/lib/utils";
 import { sendEmail, type EmailSendOutcome } from "./core";
@@ -15,6 +16,8 @@ import {
 import { renderEmailHtml } from "@/lib/email-theme";
 import { emailCalendarDay, emailClubDateTime } from "@/lib/email-templates-club-time";
 import type { ClubFormat } from "@/lib/club-format";
+import { departedGuestsNote, waitlistNightsPassedNote, waitlistMembersAskedAgainNote, waitlistReviewNote } from "@/lib/waitlist-nights-passed-wording";
+import type { CalendarDate } from "@/lib/club-time";
 import { WAITLIST_OFFER_TEMPLATE_NAME } from "./waitlist-offer-template";
 
 // ---- Waitlist emails ----
@@ -91,7 +94,24 @@ export async function sendWaitlistOfferEmail(
   // that figure, so the explanation belongs with it. Null on every other offer,
   // which renders exactly as before.
   subscriptionMemberRateNotice?: string | null,
+  // `INV-CAP-044`: the check-in the member asked for, when nights of their stay
+  // have passed and this offer is for the ones left. Null on every other offer,
+  // which renders exactly as before.
+  requestedCheckIn?: Date | null,
+  details?: { today: CalendarDate; reviewBeforePayment?: boolean; membersAskedAgain?: boolean; removedGuestCount: number },
 ): Promise<EmailSendOutcome> {
+  const nightsPassedNote = [
+    waitlistNightsPassedNote({ requestedCheckIn, checkIn, checkOut, today: details?.today }, format),
+    departedGuestsNote(details?.removedGuestCount ?? 0),
+    waitlistMembersAskedAgainNote({
+      membersAskedAgain: details?.membersAskedAgain,
+    }),
+    waitlistReviewNote({
+      membersAskedAgain: details?.membersAskedAgain,
+      reviewBeforePayment: details?.reviewBeforePayment,
+      priceCents,
+    }),
+  ].filter(Boolean).join(" ") || null;
   // #5433: the core's result, so the owed notice can tell a skipped send.
   return sendEmail({
     to: email,
@@ -107,6 +127,7 @@ export async function sendWaitlistOfferEmail(
       format,
       crossLodgeOffer,
       subscriptionMemberRateNotice,
+      nightsPassedNote,
     )),
     bookingContext: bookingOwnerEmailContext(
       bookingContext.bookingId,
@@ -128,6 +149,7 @@ export async function sendWaitlistOfferEmail(
       ...(subscriptionMemberRateNotice
         ? { subscriptionMemberRateNotice }
         : {}),
+      nightsPassedNote: composeOptionalEmailLine(null, nightsPassedNote),
     },
     lodgeId,
     idempotencyKey: bookingContext.idempotencyKey,

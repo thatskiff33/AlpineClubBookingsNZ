@@ -868,7 +868,7 @@ export async function checkMembershipStatus(
         status: status.status, paidAt: status.paidAt,
         xeroInvoiceId: matchedInvoiceId, xeroInvoiceNumber: matchedInvoiceNumber, xeroOnlineInvoiceUrl: onlineInvoiceUrl,
       };
-      // ALP-1343 (`INV-MONEY-058`): a check that began before the invoice worker can save another invoice over the charge's own.
+      // ALP-1343 (`INV-MONEY-059`): a check that began before the invoice worker can save another invoice over the charge's own.
       const rowIds = immutableChargeInvoiceId && existingSubscription ? [existingSubscription.id] : [];
       const voidedInvoiceIds = await readVoidedOtherInvoices({ xero, tenantId }, { rowIds, invoiceId: matchedInvoiceId });
       const subscriptionRecord = await prisma.$transaction(async (tx) => {

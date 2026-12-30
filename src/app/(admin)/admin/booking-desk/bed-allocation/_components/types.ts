@@ -1,3 +1,5 @@
+import type { SplitBookingHalf } from "@/lib/split-guest-children";
+
 // Mirrors the Prisma BedType enum (#1675). Kept as a local union so the board
 // components need no @prisma/client import.
 export type BedType = "SINGLE" | "BUNK_TOP" | "BUNK_BOTTOM" | "DOUBLE";
@@ -76,9 +78,9 @@ export interface DashboardBookingSummary {
   // Preferred room requested at booking time (#706). Inactive rooms are
   // surfaced as a warning chip rather than treated as a preference.
   requestedRoom: DashboardRequestedRoom | null;
-  // Split-booking group link (#738). Set on the provisional non-member child;
-  // null on the member booking and on un-split bookings.
-  parentBookingId: string | null;
+  // Which half of one owner's split booking (#738) this is, decided by the
+  // server; null for every other booking, a Group Trip joiner's included.
+  splitHalf: SplitBookingHalf | null;
   // Exclusive whole-lodge hold on THIS booking (ADR-001, #120): shown as a
   // board banner, never in the awaiting-allocation bucket.
   wholeLodgeHold: boolean;
@@ -260,6 +262,9 @@ export interface BucketGuestGroup {
   guestAgeTier: string;
   memberName: string;
   stayDates: string[];
+  // Why automatic allocation will not place a minor on some of these nights
+  // (ALP-1354); null when the only reason is a full lodge.
+  unplacedReason?: string | null;
 }
 
 export const BUCKET_DROPPABLE_ID = "bucket";

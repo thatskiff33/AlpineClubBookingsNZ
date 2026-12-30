@@ -77,7 +77,7 @@ export function groupOrganiserHandBackRefusal(
  */
 export type GroupOrganiserHandBackShares = {
   settlementId: string;
-  shares: Array<{ bookingId: string; name: string; cents: number }>;
+  shares: Array<{ bookingId: string; name: string; cents: number; funding?: readonly { transactionId: string; cents: number }[] }>;
   /** When its "Manual refund needed" alert went out (ISO): it is never sent again. */
   alertSentAt?: string;
   /** When a run claimed the right to send it (ISO): a lease no other run sends under until it expires. */
@@ -97,9 +97,11 @@ export function readGroupOrganiserHandBackShares(reviewContext: unknown): GroupO
   const { settlementId, shares, alertSentAt, alertClaimedAt, alertUndeliveredCount } = value as Record<string, unknown>;
   if (typeof settlementId !== "string" || !Array.isArray(shares)) return null;
   const parsed = shares.flatMap((share: unknown) => {
-    const { bookingId, name, cents } = (share ?? {}) as Record<string, unknown>;
+    const { bookingId, name, cents, funding } = (share ?? {}) as Record<string, unknown>;
+    const allocated = Array.isArray(funding) && funding.every((part) => typeof part?.transactionId === "string" && Number.isSafeInteger(part.cents) && part.cents > 0)
+      && funding.reduce((sum, part) => sum + part.cents, 0) === cents;
     return typeof bookingId === "string" && typeof name === "string" && Number.isInteger(cents) && (cents as number) > 0
-      ? [{ bookingId, name, cents: cents as number }]
+      ? [{ bookingId, name, cents: cents as number, ...(allocated ? { funding } : {}) }]
       : [];
   });
   return {

@@ -91,6 +91,9 @@ import { owedOfficerAlertOutcome } from "@/lib/owed-notice/officer-alert";
 import { alertOfficersOncePastCutoff, pastCutoffAlertKey } from "@/lib/owed-notice/past-cutoff-once";
 import { owedNoticeId, owedNoticeMarker, recordOwedNotices, type OwedNoticeMarker } from "@/lib/owed-notice/store";
 import { prisma } from "@/lib/prisma";
+import { waitlistOfferAsksMembersAgain, waitlistOfferWaitsForReview } from "@/lib/booking-review";
+import { loadMemberGuestReplacementPolicy } from "@/lib/member-guest-add-policy";
+import { clubToday } from "@/lib/club-time";
 import {
   evaluateNonMemberPricingRequirements,
   toSubscriptionLockoutParticipants,
@@ -120,13 +123,15 @@ const OFFICERS_KIND: OwedNoticeKind = "waitlist-offer-officers";
 
 /** One offer's owed notices: the booking, the offer's time, and the position the officers' alert quotes. */
 export interface OwedWaitlistOffer {
+  removedGuestCount?: number;
   bookingId: string;
   offeredAt: Date;
   position: number;
 }
 
-const memberInput = (owed: Pick<OwedWaitlistOffer, "bookingId" | "offeredAt">) => ({
+const memberInput = (owed: Omit<OwedWaitlistOffer, "position">) => ({
   kind: MEMBER_KIND,
+  ...(owed.removedGuestCount ? { payload: { removedGuestCount: owed.removedGuestCount } } : {}),
   subjectId: owed.bookingId,
   eventAt: owed.offeredAt,
 });
@@ -162,6 +167,8 @@ export async function recordWaitlistOfferNoticesOwed(
 
 /** What the offer's notices say, as the offer pass knew it or as a sweep reads it again. */
 export interface WaitlistOfferNotice {
+  reviewBeforePayment?: boolean;
+  membersAskedAgain?: boolean;
   bookingId: string;
   status: BookingStatus;
   /** The offer's identity, `waitlistOfferedAt`; null once the booking holds no offer. */
@@ -169,6 +176,8 @@ export interface WaitlistOfferNotice {
   expiresAt: Date | null;
   checkIn: Date;
   checkOut: Date;
+  /** The check-in asked for, once a night has passed (`INV-CAP-044`); null for a whole stay. */
+  requestedCheckIn: Date | null;
   guestCount: number;
   recipientMemberId: string | null;
   email: string;
@@ -198,11 +207,14 @@ const OFFER_NOTICE_SELECT = Prisma.validator<Prisma.BookingSelect>()({
   finalPriceCents: true,
   checkIn: true,
   checkOut: true,
+  waitlistRequestedCheckIn: true,
   lodgeId: true,
   memberId: true,
   member: { select: { id: true, email: true, firstName: true, lastName: true } },
   organisation: { select: { name: true, email: true } },
-  _count: { select: { guests: true } },
+  adminReviewStatus: true,
+  adminReviewReason: true,
+  guests: { select: { ageTier: true, consentStatus: true } },
 });
 
 /** The offer as it stands now, read outside any transaction; null when the booking is gone. */
@@ -210,6 +222,8 @@ async function loadWaitlistOfferNotice(marker: OwedNoticeMarker): Promise<Waitli
   const booking = await prisma.booking.findUnique({ where: { id: marker.subjectId }, select: OFFER_NOTICE_SELECT });
   if (!booking) return null;
   const owner = bookingOwner(booking);
+  const memberGuestPolicy = await loadMemberGuestReplacementPolicy();
+  const priceCents = booking.waitlistOfferedPriceCents ?? booking.finalPriceCents;
   return {
     bookingId: booking.id,
     status: booking.status,
@@ -217,12 +231,15 @@ async function loadWaitlistOfferNotice(marker: OwedNoticeMarker): Promise<Waitli
     expiresAt: booking.waitlistOfferExpiresAt,
     checkIn: booking.checkIn,
     checkOut: booking.checkOut,
-    guestCount: booking._count.guests,
+    requestedCheckIn: booking.waitlistRequestedCheckIn,
+    guestCount: booking.guests.length,
+    reviewBeforePayment: waitlistOfferWaitsForReview(booking, priceCents, memberGuestPolicy),
+    membersAskedAgain: waitlistOfferAsksMembersAgain(booking, memberGuestPolicy),
     recipientMemberId: owner.memberId,
     email: owner.member.email,
     firstName: owner.member.firstName,
     memberName: `${owner.member.firstName} ${owner.member.lastName}`,
-    priceCents: booking.waitlistOfferedPriceCents ?? booking.finalPriceCents,
+    priceCents,
     lodgeId: booking.lodgeId,
     offeredLodgeId: booking.waitlistOfferedLodgeId,
     offeredLodgeName: booking.waitlistOfferedLodge?.name ?? null,
@@ -320,6 +337,8 @@ async function sendOfferEmail(
       offerLodgeIdOf(notice),
       notice.offeredLodgeId ? { lodgeName: notice.offeredLodgeName } : null,
       rateNotice,
+      notice.requestedCheckIn,
+      { today: clubToday(notice.zone), reviewBeforePayment: notice.reviewBeforePayment, membersAskedAgain: notice.membersAskedAgain, removedGuestCount: payloadNumber(marker, "removedGuestCount") ?? 0 },
     );
   } catch (err) {
     logger.error({ err, bookingId: notice.bookingId, job }, "Failed to send waitlist offer email");
@@ -457,12 +476,11 @@ async function sendOfferEmailFromSweep(
   }
 }
 
-/** The position the officers' alert quotes, from the marker's payload; null when it cannot be read. */
-function payloadPosition(marker: OwedNoticeMarker): number | null {
+function payloadNumber(marker: OwedNoticeMarker, key: "position" | "removedGuestCount"): number | null {
   const payload = marker.payload;
   if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
-  const position = (payload as Record<string, unknown>).position;
-  return typeof position === "number" && Number.isSafeInteger(position) ? position : null;
+  const value = payload[key];
+  return typeof value === "number" && Number.isSafeInteger(value) ? value : null;
 }
 
 /** Whether the offer email's own owed notice still stands. */
@@ -485,7 +503,7 @@ async function offerEmailStillOwed(marker: OwedNoticeMarker): Promise<boolean> {
  * nothing replays it. Never throws.
  */
 async function alertOfficersOfOffer(notice: WaitlistOfferNotice, marker: OwedNoticeMarker, { job }: OwedNoticeRun): Promise<OwedNoticeOutcome> {
-  const position = payloadPosition(marker);
+  const position = payloadNumber(marker, "position");
   if (position === null) {
     logger.error({ key: marker.id, job }, "A waitlist offer's officer alert has no readable queue position; cleared without sending it");
     return "settled";

@@ -402,6 +402,17 @@ describe("describeMemberGuestConsentBadge (owner decision MG2-M-2 as ticked)", (
     consentExpiresAt: EXPIRES,
   };
 
+  // ALP-1363: the request closed because the booking was replaced; nothing lapsed or failed.
+  it.each(["MEMBER", "ADMIN"] as const)("does not call a cancelled booking's closed request lapsed (%s)", (audience) => {
+    const badge = (bookingCancelled: boolean) =>
+      describeMemberGuestConsentBadge({
+        guest: guest("g", "m-1", LAPSED),
+        audience, bookingCancelled, timeZone: CLUB_ZONE, format: CLUB_FORMAT_TEST,
+      });
+    expect(badge(true)).toBeNull();
+    expect(badge(false)?.label).toContain("Lapsed");
+  });
+
   it("gives family and non-member rows no badge at all, whoever is looking", () => {
     for (const audience of ["MEMBER", "ADMIN"] as const) {
       expect(

@@ -1,7 +1,7 @@
 import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
 import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { bookingPromoCodeLabel, bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
-import { applyBookingPromotions, type PromotionApplicationInput } from "@/lib/booking-promotions";
+import { applyBookingPromotions, promoArrivalDate, type PromotionApplicationInput } from "@/lib/booking-promotions";
 import type { AgeTier } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { auth } from "@/lib/auth";
@@ -792,8 +792,8 @@ export async function POST(
   };
 
   // Identity-only preview (#1099): a name fix never reprices, so the quote is
-  // the stored state with zero deltas — no pricing engine, no capacity check,
-  // safe for quoted and legacy bookings alike. #2266 routes a credit-only
+  // the stored state with zero deltas — no pricing engine, no capacity check (a
+  // save that parks makes its own, ALP-1276), safe for quoted and legacy bookings. #2266 routes a credit-only
   // election through the same echo for the same reason. The save holds the
   // stored final price on exactly these edits (ALP-573), so the zeros below
   // are what it settles.
@@ -2142,7 +2142,7 @@ export async function POST(
       ? null
       : await applyBookingPromotions(applications, {
           memberId: bookingOwner(booking).memberId,
-          bookingCheckIn: newCheckIn,
+          bookingCheckIn: promoArrivalDate(booking, newCheckIn),
           totalPriceCents: newTotalPriceCents,
           guests: quoteGuestNightRates,
           db: prisma,

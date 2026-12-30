@@ -97,6 +97,21 @@ export default async function DelegateConsentPage({
       ) : state.kind === "BOOKING_REMOVED" ? (
         // Only the target or an accepted delegate reaches this (#5266).
         <RemovedBookingNotice links={[{ href: "/", label: "Back to the home page" }]} />
+      ) : state.kind === "BOOKING_CANCELLED" ? (
+        <Card>
+          <CardHeader>
+            <CardTitle headingLevel={2}>This booking was cancelled</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm text-muted-foreground">
+            <p>
+              There is nothing to answer here. If the booking moved to another
+              lodge, look for a newer email about it.
+            </p>
+            <Button asChild variant="outline" size="sm">
+              <Link href="/">Back to the home page</Link>
+            </Button>
+          </CardContent>
+        </Card>
       ) : state.kind === "MODULE_OFF" ? (
         <Card>
           <CardHeader>

@@ -199,7 +199,7 @@ describe("PATCH /api/admin/bookings/[id]/review", () => {
     });
 
     expect(mocks.sendApprovedEmail).toHaveBeenCalledWith(
-      "b1", "Approved on the condition that...", CLUB_FORMAT_TEST, undefined,
+      "b1", "Approved on the condition that...", CLUB_FORMAT_TEST, undefined, undefined,
     );
     expect(mocks.cancelBooking).not.toHaveBeenCalled();
     // Approval moves toward payment, so the member keeps the code (#4909).
@@ -484,9 +484,9 @@ describe("PATCH /api/admin/bookings/[id]/review", () => {
       checkOut: new Date("2026-07-03"),
     });
     mocks.bookingUpdateMany.mockResolvedValue({ count: 1 });
-    mocks.cancelBooking.mockResolvedValue({
-      status: 409,
-      error: "This booking is already being cancelled",
+    mocks.cancelBooking.mockImplementation(async () => {
+      mocks.bookingFindUnique.mockRejectedValue(new Error("Database unavailable after conflict"));
+      return { status: 409, error: "This booking is already being cancelled" };
     });
 
     const response = await PATCH(
@@ -500,6 +500,37 @@ describe("PATCH /api/admin/bookings/[id]/review", () => {
       reviewRecorded: true,
       cancellationStatusUnconfirmed: true,
     });
+    expect(mocks.sendRejectedEmail).not.toHaveBeenCalled();
+  });
+
+  // ALP-1356: a member's cancel can land between the decline's commit and its own cancel.
+  it.each([
+    ["had already ended, so it is a benign 409", "CANCELLED", 409, { cancellationStatusUnconfirmed: true }],
+    ["has not ended, so it is still a fault", "PAID", 500, { cancellationPending: true }],
+  ])("the cancellation is refused and the booking %s", async (_name, statusAfter, http, flags) => {
+    const booking = {
+      id: "b1",
+      memberId: "m1",
+      adminReviewStatus: "PENDING",
+      status: "PAID",
+      member: { email: "member@example.com", firstName: "Alex" },
+      checkIn: new Date("2026-07-01"),
+      checkOut: new Date("2026-07-03"),
+    };
+    mocks.bookingFindUnique.mockResolvedValue(booking);
+    mocks.bookingUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.cancelBooking.mockImplementation(async () => {
+      mocks.bookingFindUnique.mockResolvedValue({ ...booking, status: statusAfter });
+      return { status: 400, error: "Only some bookings can be cancelled" };
+    });
+
+    const response = await PATCH(
+      makeRequest({ status: "REJECTED", adminNotes: "No adult attending." }),
+      { params },
+    );
+
+    expect(response.status).toBe(http);
+    await expect(response.json()).resolves.toMatchObject({ reviewRecorded: true, ...flags });
     expect(mocks.sendRejectedEmail).not.toHaveBeenCalled();
   });
 

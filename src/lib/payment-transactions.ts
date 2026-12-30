@@ -1034,6 +1034,14 @@ export async function recordStripeRefundsAgainstTransaction({
   // Alerted once its commit is ours; joined to a caller's transaction, returned for the caller to alert after its commit.
   if (isRootPrismaClient(store)) await alertFailedLaterCardRefunds(recorded.failedLaterDebts);
   if (isRootPrismaClient(store) && recorded.capOverflow) await alertCardRefundCapOverflow(recorded.capOverflow);
+  // #5466: the bookings this one's shared credit notes pay count what it has now given back. Every card refund the app,
+  // the webhook, the recovery job or the refund read-back records passes here, always on the root client.
+  // A module that will not load must not report a committed refund as failed.
+  if (isRootPrismaClient(store)) {
+    await import("@/lib/xero-inbound/shared-note-recount")
+      .then(({ recountAfterCardReturn }) => recountAfterCardReturn(paymentId, "card-refund"))
+      .catch((err: unknown) => logger.error({ err, paymentId }, "Could not recount the bookings a card refund's shared notes pay (#5466)"));
+  }
   return recorded;
 }
 
@@ -1797,7 +1805,8 @@ export async function reserveCardRefundAttempt(journal: BookingJournalContext, i
   }
 }
 
-async function reportCardRefundReservationRefused(input: CardRefundSliceReservation, error: MemberMoneyReservationRefused): Promise<void> {
+/** The refusal, logged and audited after its rollback; a sender with its own claim (a superseded group payment's, M6b) reports the same way. */
+export async function reportCardRefundReservationRefused(input: CardRefundSliceReservation, error: MemberMoneyReservationRefused): Promise<void> {
   logger.error({ err: error, paymentId: input.paymentId, attemptKey: input.attemptKey, obligation: input.obligation, amountCents: input.amountCents },
     "A card refund's reservation was refused: Stripe was not asked for this slice (#4516)");
   try {
@@ -1812,7 +1821,8 @@ async function reportCardRefundReservationRefused(input: CardRefundSliceReservat
       outcome: "failure",
       summary: "A card refund was not sent: the refund it would pay is already reserved or paid from that card payment. Check the booking's refunds before paying anything by hand.",
       metadata: { attemptKey: input.attemptKey, obligation: { scope: input.obligation.scope, id: input.obligation.id },
-        paymentTransactionId: input.paymentTransactionId, amountCents: input.amountCents, problems: [...error.problems] },
+        paymentTransactionId: input.paymentTransactionId, ...(input.heldByIntent ? { paymentIntentId: input.heldByIntent } : {}),
+        amountCents: input.amountCents, problems: [...error.problems] },
     });
   } catch (auditError) {
     logger.error({ err: auditError, paymentId: input.paymentId }, "Could not audit a refused card refund reservation (#4516)");

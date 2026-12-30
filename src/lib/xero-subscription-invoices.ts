@@ -501,7 +501,7 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
   }
   if (!invoiceId) throw new Error("Xero did not return an invoice identifier for the subscription charge.");
 
-  // ALP-1343 (`INV-MONEY-058`): a covered row already on another live invoice keeps that one known too.
+  // ALP-1343 (`INV-MONEY-059`): a covered row already on another live invoice keeps that one known too.
   const ownInvoice = { id: invoiceId, number: invoiceNumber };
   const rowIds = charge.coverage.map((row) => row.subscription.id);
   const voidedInvoiceIds = await readVoidedOtherInvoices({ xero, tenantId }, { rowIds, invoiceId });

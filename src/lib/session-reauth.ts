@@ -14,6 +14,7 @@ import {
 import { claimPasswordAttempt, clearPasswordAttempts } from "@/lib/login-throttle";
 import { LOGIN_THROTTLED_CODE } from "@/lib/login-throttle-policy";
 import {
+  checkCodeAsCountedTry,
   claimStoredTotpCode,
   clearTwoFactorLockout,
   getActiveTwoFactorLockout,
@@ -252,11 +253,12 @@ export async function proveSessionReauth(input: {
 
   if (input.factor === "TOTP") {
     // Claims the code's step (#5610): a code already accepted, here or at
-    // sign-in, is refused and counted exactly as a wrong one.
-    const valid = await claimStoredTotpCode(member.id, input.code ?? "");
-    if (!valid) {
-      const lockedUntil = await recordTwoFactorFailure(member.id);
-      if (lockedUntil) return lockoutResult(lockedUntil);
+    // sign-in, is refused exactly as a wrong one.
+    const tried = await checkCodeAsCountedTry(member.id, (counted) =>
+      claimStoredTotpCode(counted, input.code ?? ""),
+    );
+    if (!tried.ok) {
+      if (tried.lockedUntil) return lockoutResult(tried.lockedUntil);
       return { ok: false, status: 400, error: INVALID_PROOF_ERROR };
     }
     await clearTwoFactorLockout(member.id);

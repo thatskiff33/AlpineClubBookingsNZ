@@ -99,6 +99,27 @@ does not record a refund (#4315).
    Failed** lists the operations it did not queue, each with its id and reason.
    The list leaves out failures that cannot be replayed, and a refusal made when a
    retry runs is shown only on that row.
+   If a booking invoice says the card payment was not recorded and the invoice
+   checks did not finish, choose **Retry in background**. The app checks the
+   same invoice again, applies any outstanding credit and records the card
+   amount, not the full bill. It does not charge the member again. If it
+   says a request timed out, look at the invoice in Xero before you retry: the
+   payment or credit may already be there.
+
+   - **Only the card payment or only the credit is there:** choose **Retry in
+     background**. It adds what is missing and records the one already there. It
+     knows the app's card payment by its reference, not its amount.
+   - **Neither is there:** choose **Retry in background**. It adds both.
+   - **Both are there:** choose **Retry in background**. It adds nothing and
+     closes the operation.
+   - **You recorded the card payment yourself:** do not retry, as the app could
+     record it again. Check the credit is on the invoice too, then mark the
+     operation resolved.
+
+   If the operation still says this after one Retry, read the error at the end of
+   its message, fix that, then choose Retry once more. For a late card payment the
+   club kept, Retry also checks for a refund note.
+
    An operation still **Running** after 15 minutes is stuck: nothing will finish
    it. Its row shows **Mark failed**. Give a reason, and it moves to **Failed**
    with an audit entry, keeping any earlier error so you can see what to fix.
@@ -1473,8 +1494,8 @@ Follow this order, so that no failed one can be sent again beside yours
    invoice's number if it is in Xero, so the app can match the member's payment
    to it, or say the change was billed another way (ALP-1198).
 
-If a message tells you to **Retry** an operation, do that instead and do not mark
-it: an operation marked non-replayable can never be sent again.
+If a message tells you to **Retry** an operation, do that instead. Do not mark it,
+or any other operation for that change: a mark cannot be undone.
 
 **What a mark stops, and what it does not.** It stops that one invoice from being
 sent again, by **Retry**, **Retry all** or the queue. If the same invoice is
@@ -1482,6 +1503,22 @@ already waiting for a card payment, it is stopped when its turn comes and shows 
 a failed operation: raise it by hand if it is missing. A few failed operations
 stopped before the app had settled what to send. Marking one of those stops
 whichever invoice for that change's total is waiting in the same way.
+
+It also stops **Retry** of any failed invoice for the same change at another
+amount (ALP-1258). For example, Xero refuses a $90 invoice, then $30 more settles
+and Xero refuses the full $120 too. You raise the $90 by hand and mark it. A
+**Retry** of the $120 would bill the $90 twice, so the app refuses it and says that
+an officer marked an earlier part. Mark the $120 non-replayable too, look in Xero,
+and raise the missing $30 by hand. An amount the app billed alone, on an invoice of
+its own, can still be retried until you resolve the change's own invoice.
+
+**If you marked an invoice but nobody raised it.** The app cannot tell, and a mark
+cannot be undone, so that amount is yours to bill by hand. First wait for any
+operation for the change that is queued, running or waiting for a card payment: it
+may still bill the amount. Then look in Xero to be sure the invoice is not there.
+Mark every failed operation for the change non-replayable, then raise by hand
+everything that is missing: in the example, the full $120. Then press **Resolve
+(fixed in Xero)** on each of them.
 
 **What happens to an amount settled later on the same change** (ALP-1225). Your
 mark, or **Resolve (fixed in Xero)**, means that part is yours to bill. The app
@@ -1506,8 +1543,13 @@ way. It refuses to retry a later amount's own failed invoice too, because the fu
 amount was billed by hand. It also refuses to resolve while any invoice for the change is queued or being
 sent, one for a later amount included.
 
-An invoice already queued when you press **Mark non-replayable** is not changed by
-it. So look in Xero again after any later amount on that change settles.
+An invoice already queued when you press **Mark non-replayable** on another one is
+not changed by it. That includes a late card payment's invoice that a **Retry** put
+back on the queue. Any other **Retry** of the change's own invoice looks for your
+mark once more just before it sends. If it finds one it sends nothing, and the
+operation goes back to failed with the same message. A **Retry** already past that
+last check still goes. So look in Xero again once nothing for the change is queued or
+running, and after any later amount on that change settles.
 
 **When the app asks Xero again by itself.** Where Xero never answered, and
 another amount on the same change settles within 5 minutes, the app asks Xero
@@ -1594,7 +1636,7 @@ does not repeat the note, so write the amount down first.
 | A Xero sync alert says **the refunds Xero accounts for on a bank-transfer payment add up to less than the refunds the club recorded on it** | Xero is short a refund credit note for money the club has paid back. The alert names the payment, its booking and, when Xero gave one, the credit note whose change raised it. The app kept its own record of the refunds. It is not raised while a refund credit note for the payment is still waiting to be sent to Xero (or failed and can still be retried), and an invoice correction (a price cut) counts beside the recorded refunds, so neither makes Xero look short. When a bank-transfer payment is recorded paid, the booking's staff timeline shows **Bank-transfer refunds kept above what Xero shows**, and the alert is sent once even if the app stopped part-way: it stays owed until it reaches an admin or waits in the email retry, and the hourly limit on other Xero alerts does not hold it back | The alert's advice, in its own words: "A refund on this payment may have no Xero credit note of its own: a later refund can be counted under the payment's first refund note instead of getting its own. Check the booking's invoice in Xero and raise a credit note by hand only for a refund whose credit note was never raised. Never raise one by hand for a refund whose credit note was voided in Xero: a voided note is handled on the treasurer's refund list or on Stuck States, and once it has been answered there, any replacement note comes from that answer." Open the booking's invoice in Xero and compare its refund credit notes with the refunds on the booking. A note you raise by hand is not linked to the payment in the app, so the alert can come back when the payment's other notes change in Xero: check your note is there and carry on. The payment's refunded total stays at the club's own record unless an older version had already lowered it; see [the deploy note](../xero/ARCHITECTURE.md#a-later-refund-folded-into-the-first-note-4230) |
 | A credit note voided in Xero still looks live here | The Xero app is not subscribed to Credit Notes, or the void was delivered before credit-note events were reconciled | In the Xero developer portal (**My Apps → your app → Webhooks**), tick **Credit Notes** as well as Invoices and Contacts. Then open **Inbound Events**, filter Category to CREDITNOTE, and **Replay** the void. A later void is recorded on its own. A payment's voided refund note is then switched off, whatever the payment, and the payment's refunded total is recounted. Replaying the same void again recounts it again and does not undo or re-adopt anything, though it may send the refund divergence alert again. A refund request's own voided note is switched off too, but moves no refunded total. An internet-banking payment's voided refund is then handled each night as [Voided bank-transfer refund notes](../xero/ARCHITECTURE.md#voided-bank-transfer-refund-notes-4162) describes |
 | A membership subscription invoice operation is **Failed** with "Membership subscription charge not found: [REDACTED]" | A fault before this release (#3971): the job lost the charge it was meant to invoice, so the member was never invoiced | Press **Retry in background** on the row. It goes back to the queue and the next Xero run invoices and emails the member; check the charge in [Subscriptions](subscriptions.md) afterwards. If one charge has several failed rows, only the newest offers the button; the older ones are superseded and need nothing, and show as repaired once it succeeds |
-| An operation is stuck **Running** with no Retry button | Its run stopped without finishing it — a worker was interrupted, or (before this release) a requeue failed early | After 15 minutes the row shows **Mark failed**. Use it, fix the cause named in the error, then **Retry in background**. Not for an extra invoice for a booking change that may have reached Xero: check Xero, raise by hand only what is missing (and nothing while another operation for that change is queued, running or waiting), and once the change's full amount is billed mark every failed operation for it resolved (ALP-1125) |
+| An operation is stuck **Running** with no Retry button | Its run stopped without finishing it — a worker was interrupted, or (before this release) a requeue failed early | After 15 minutes the row shows **Mark failed**. Use it, fix the cause named in the error, then **Retry in background**. Not for the card payment for credit used in Xero, which an alert says "may or may not be recorded": it is never sent again and has no Retry. Check the booking's invoice in Xero, record the payment by hand if it is missing, then press **Mark failed** and **Resolve (fixed in Xero)** (ALP-1271). If the payment operation is queued or lacks a start time, **Mark failed** is unavailable. Ask your system administrator for help instead. Not for an extra invoice for a booking change that may have reached Xero: check Xero, raise by hand only what is missing (and nothing while another operation for that change is queued, running or waiting), and once the change's full amount is billed mark every failed operation for it resolved (ALP-1125) |
 | A **REQUEUE** row says "not marked replayable" | A requeue is never replayed itself. Its error names the original operation and says where that operation now stands | Find the original operation it names. If it is back to **Failed**, fix the cause and requeue it again |
 | A **REVIEW** operation, `PRIMARY_INVOICE_OVERBILLED` or `PRIMARY_INVOICE_UNDERBILLED`, says a booking's primary invoice bills more or less than the booking is worth | The booking was changed in the seconds its first Xero invoice was being raised (#3980, `INV-PAY-136`). A shortfall is normally billed automatically on a supplementary invoice; this task appears when the invoice bills too much, or when no change could carry the shortfall — including a change already billed by the invoice for a late card payment the club kept (#4324), when the message asks you to bill only what that invoice does not. The same goes where another invoice for one of those changes is on its way, was already sent, failed and may still be retried, or may be in Xero from an attempt Xero never answered (ALP-1125, ALP-1154, ALP-1257), or where the shortfall's own invoice failed and an officer marked it non-replayable or resolved without giving its number (ALP-1225, ALP-1257). Where you resolve it by giving the number of an invoice Xero never answered for (ALP-1198), that invoice bills the shortfall: no task is needed, and there is nothing more to bill. Any other mark raises nothing by itself. After one of those, if the app had already closed a task for that shortfall, the task opens again at the next scheduled run, within about 15 minutes, unless the booking has been cancelled: choose Resolve on it before you bill. If you marked it without giving a number and there never was a task, one appears only if the booking's first invoice operation runs again, and one that has finished normally does not, so bill the difference yourself when you mark it. In each of those cases mark every failed operation for those changes resolved too, once the full amount is billed. It also appears for the whole invoice when you give the number of an invoice Xero never answered for and the booking was cancelled meanwhile (ALP-1198). If the club kept some of the card payment, that message says how much: do not void that invoice, because the money belongs on it. The message says by how much and, for an overcharge, how the change was settled (refund paid out, account credit, an unpaid request reduced). Where the app can tell that a card payment no invoice has recorded holds the whole shortfall, it says not to ask the member to pay again. A message without that sentence does not mean nothing was paid: look for a payment, or a card payment receipt, before you ask. **While a shortfall's task is open, the app still tries to bill it**: at every scheduled run, about every 15 minutes, it checks again, and once nothing else can bill those changes it sends the invoice and closes the task. That happens only where another invoice for those changes is withdrawn before it reaches Xero, or finishes with no invoice there; voiding one in Xero does not count. It never happens where no change could carry the shortfall, where another invoice is already in Xero or an officer marked one, or on a cancelled booking; the message says which. The closed task says "Closed by the app, not by a person" and names the operation that sends the invoice; do not bill that one by hand. A card payment for the change that had failed because the invoice was missing goes back in the queue then, and is recorded once the invoice is in Xero, with any part no invoice can take reported to you. While the task is open, a card payment for one of the shortfall's own changes is recorded only if all of it fits invoices already there: otherwise none of it is, so that no part is lost. A payment for any other change does not wait for the task: the part that fits is recorded at once and you are told of the rest. Where another invoice was already sent or marked, that holds too, and the app will not send this one, so resolve the task rather than wait. The exception is a shortfall no change could carry, which the app can never send: there the part that fits is recorded at once. Once **you** have resolved the task, **Retry in background** on the card payment records the part that fits an invoice the app knows of, and tells you what is left. If you **Retry** a failed invoice yourself instead, Retry the card payment's failed operation too once the invoice is in Xero. If you record such a payment in Xero yourself, first choose **Resolve (fixed in Xero)** on its failed operation, or it can be recorded twice. Once **you** resolve the task, the app never bills that shortfall | Check the invoice in Xero. **For an overcharge**, raise a credit note for the amount if one is due, keeping in mind any refund already paid out, then **Resolve (fixed in Xero)**. **For a shortfall**, leave the task open only while another invoice for those changes is on its way, or failed and you are going to Retry it, and look again when that has finished. Otherwise the app will not send this one, so do not wait for it. To bill it by hand, choose **Resolve (fixed in Xero)** FIRST, then bill it, or only the part another invoice does not cover where the message says there is one. Billing first and resolving later can bill the member twice. If Resolve is refused because the app sends the invoice itself, do not bill it by hand. **Retry** is not available on the task: if the app's own invoice failed, retry that operation |
 | A booking is under **Failed** operations but not under **Missing invoices** | Its invoice reached Xero before a later step of the same operation failed; the list reads the club's invoice records, not the operation's status | Nothing to raise — do not **Trigger All Missing** for it. Open the booking to see which step is outstanding, then **Retry in background** or **Resolve (fixed in Xero)** on the operation |

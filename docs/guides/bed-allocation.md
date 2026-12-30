@@ -126,6 +126,9 @@ rearrange or re-approve allocations that already exist.
 The shipped preference order is:
 
 1. **Keep each booking together** — use fewer rooms for one booking on a night.
+   When members and non-members booked together are stored as two linked bookings,
+   a booking with a child also counts the rooms its linked booking is in, so the
+   child joins that room before a requested one.
 2. **Keep guests in the same room and bed** — prefer continuity between their
    consecutive allocated nights.
 3. **Honour the requested room** — prefer new placements in the room requested
@@ -199,6 +202,11 @@ are taken, never by whom.
    **Manual** drafts and must be approved again. The preview also shows a
    shared-double promotion or any hold, occupancy, age-mix, booking, consent,
    lodge, member, or partner conflict that prevents the whole move.
+   An age-mix conflict means the move would put a child in a room with an adult
+   from another booking. When members and non-members booked together are stored
+   as two linked bookings, those two count as one, so a child can move in with the
+   adult on their linked booking. An adult from any other booking still blocks the
+   move, including the organiser or another joiner of a group trip.
 5. Click **Confirm move**. Every changed night moves together or none does; the
    system never auto-allocates replacement beds. If anything relevant changed
    since preview, the dialog keeps your scope, shows the refreshed details, and
@@ -444,6 +452,7 @@ bed for another booking.
 | "Bed allocations changed after the preview" | A row was moved, approved, removed, or otherwise changed while you were reviewing | Read the refreshed counts and consequences, then apply that new preview if it is still what you intend. If the dialog says the preview is no longer current instead, click **Preview removal** to load a new one. |
 | The removal preview finds no allocations | The selected scope has no rows in the selected categories | Change the scope or categories; nothing can be applied from a zero-match preview |
 | Removed guests remain unallocated | Reviewed removal never runs the planner automatically | Place them by hand or explicitly click **Run Auto Allocation** when you are ready |
+| A child says "No automatic bed: no adult from this booking or its linked booking is staying on …" | Automatic allocation places anyone who is not an adult only on nights when an adult from the same booking is staying. When members and non-members were booked together, the app may store them as two linked bookings, and an adult in either one counts. An adult from any other booking does not, including the organiser of a group trip, and nor does an adult who has not yet agreed to come | If an adult on the booking still has to agree, ask them to. Otherwise check whether an adult should be staying on those nights, and correct the booking. The child is then placed automatically if there is room. If you are happy with the arrangement as it is, place the child by hand |
 | A focused booking is "not on the board" | The deep-linked booking is outside the date range or was cancelled | Adjust Date In / Date Out to bring it into view |
 | "The board window is out of range" | You typed more than 31 nights, or a Date Out before Date In | Narrow the dates, or use ‹ › to step a month at a time |
 | "Showing part of this stay" | You followed a link for a booking longer than the board window | Step forward with › to see the rest of the stay |

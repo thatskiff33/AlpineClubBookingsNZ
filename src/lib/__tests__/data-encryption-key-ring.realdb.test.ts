@@ -43,6 +43,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import type { IntegrationCredentialNamespace } from "@/lib/integration-credential-namespaces";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
+import { countedTry } from "./support/counted-two-factor-try";
 import { releaseOnDisconnect } from "./support/release-on-disconnect";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
@@ -395,12 +396,12 @@ let observerClient: PrismaClient;
     expect(twoFactor.decryptTwoFactorSecret(await storedTotp())).toBe(TOTP_SECRET);
     // The retired code signs no one in, here or on a colour without the ring,
     // and its member is still told to regenerate.
-    expect(await twoFactor.consumeRecoveryCode(MEMBER_ID, LEGACY_CODE)).toBe(false);
+    expect(await twoFactor.consumeRecoveryCode(countedTry(MEMBER_ID), LEGACY_CODE)).toBe(false);
     expect(await twoFactor.memberHoldsRetiredRecoveryCodes(MEMBER_ID)).toBe(true);
     process.env.AUTH_SECRET = AUTH;
     delete process.env.DATA_ENCRYPTION_LEGACY_KEY;
     delete process.env.DATA_ENCRYPTION_KEYS;
-    expect(await twoFactor.consumeRecoveryCode(MEMBER_ID, LEGACY_CODE)).toBe(false);
+    expect(await twoFactor.consumeRecoveryCode(countedTry(MEMBER_ID), LEGACY_CODE)).toBe(false);
     expect(await twoFactor.memberHoldsRetiredRecoveryCodes(MEMBER_ID)).toBe(true);
   });
 

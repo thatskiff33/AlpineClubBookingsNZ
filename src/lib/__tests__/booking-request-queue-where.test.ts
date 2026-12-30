@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { AdminReviewStatus, BookingStatus } from "@prisma/client";
 import { ADMIN_LIST_DEFAULT_PAGE_SIZE } from "@/lib/admin-list-page";
+import { matchesWhere } from "./support/prisma-where";
 
 // #4969 review (INV-SSOT): the where-clause behind each Booking Requests queue
 // is built once, and the list a tab shows and the count that badges it both
@@ -40,18 +42,49 @@ import {
   buildLockedPeriodChangeRequestListWhere,
   buildModificationExceptionQueueWhere,
   buildNewBookingExceptionQueueWhere,
+  reviewAwaitsOfficer,
+  reviewAwaitsOfficerFilter,
 } from "@/lib/booking-request-queue-where";
 
 describe("booking request queue where-builders (#4969)", () => {
-  it("Approvals: undeleted bookings in the asked review status, or any review for ALL", () => {
-    expect(buildBookingReviewListWhere("PENDING")).toEqual({
+  it("Approvals: PENDING leaves out ended bookings, decided filters keep them, ALL is the two together (ALP-1356)", () => {
+    const waiting = {
       deletedAt: null,
       adminReviewStatus: "PENDING",
+      status: { notIn: ["CANCELLED", "BUMPED"] },
+    };
+    expect(buildBookingReviewListWhere("PENDING")).toEqual(waiting);
+    // A rejected booking IS cancelled, so the decided filters must not narrow by status.
+    expect(buildBookingReviewListWhere("REJECTED")).toEqual({
+      deletedAt: null,
+      adminReviewStatus: "REJECTED",
     });
     expect(buildBookingReviewListWhere("ALL")).toEqual({
-      deletedAt: null,
-      adminReviewStatus: { not: null },
+      OR: [
+        waiting,
+        { deletedAt: null, adminReviewStatus: { in: ["APPROVED", "REJECTED"] } },
+      ],
     });
+  });
+
+  it("a review waits for an officer only while its booking has not ended, the same as a query and for a row (ALP-1356)", () => {
+    const where = reviewAwaitsOfficerFilter();
+    const waiting = new Set<string>();
+    for (const status of Object.values(BookingStatus)) {
+      for (const adminReviewStatus of [...Object.values(AdminReviewStatus), null]) {
+        for (const deletedAt of [null, new Date("2026-06-30T00:00:00.000Z")]) {
+          const row = { status, adminReviewStatus, deletedAt };
+          const selected = matchesWhere(row, where);
+          expect(reviewAwaitsOfficer(row), JSON.stringify(row)).toBe(selected);
+          if (selected) waiting.add(status);
+        }
+      }
+    }
+    expect([...waiting].sort()).toEqual(
+      Object.values(BookingStatus)
+        .filter((status) => status !== "CANCELLED" && status !== "BUMPED")
+        .sort(),
+    );
   });
 
   it("Changes: locked-period requests only, whatever the status", () => {

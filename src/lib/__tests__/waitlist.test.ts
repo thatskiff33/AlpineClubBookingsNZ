@@ -106,6 +106,8 @@ const fenceTxBookingFindMany = fenceBookingFindMany(
 
 const mockTx = {
   $executeRaw: mockExecuteRaw,
+  // ALP-1269: no row, so the minimum stay counts the nights asked for.
+  waitlistMinimumStayPolicy: { findMany: async () => [] },
   member: { findMany: fenceMemberFindMany() },
   lodge: {
     findFirst: vi.fn().mockResolvedValue({ id: "lodge-1" }),
@@ -468,12 +470,12 @@ describe("processWaitlistForDates", () => {
   });
 
   // #5259: the offer-time reprice places the stay in the season the club's
-  // RESOLVED year-end gives it. A stay from 15 June 2026 is in the 2026 season
-  // under a March or December year-end and the 2025 season under a June one.
+  // RESOLVED year-end gives it. A stay from 15 June 2027 is in the 2027 season
+  // under a March or December year-end and the 2026 season under a June one.
   it.each([
-    [3, 2026],
-    [6, 2025],
-    [12, 2026],
+    [3, 2027],
+    [6, 2026],
+    [12, 2027],
   ])("reprices an offer under a year-end of month %i in season %i", async (yearEndMonth, seasonYear) => {
     const { processWaitlistForDates } = await import("@/lib/waitlist");
     const { checkCapacityForGuestRanges: mockCheckCapacity } = await import("@/lib/capacity");
@@ -484,8 +486,8 @@ describe("processWaitlistForDates", () => {
         lodge: { active: true },
         id: "booking1",
         memberId: "m1",
-        checkIn: new Date("2026-06-15"),
-        checkOut: new Date("2026-06-17"),
+        checkIn: new Date("2027-06-15"),
+        checkOut: new Date("2027-06-17"),
         createdAt: new Date("2026-04-01"),
         totalPriceCents: 20000,
         finalPriceCents: 20000,
@@ -499,8 +501,8 @@ describe("processWaitlistForDates", () => {
     mockTx.booking.count.mockResolvedValue(0);
 
     await processWaitlistForDates({
-      checkIn: new Date("2026-06-15"),
-      checkOut: new Date("2026-06-17"),
+      checkIn: new Date("2027-06-15"),
+      checkOut: new Date("2027-06-17"),
     }, CLUB_FORMAT_TEST);
 
     expect(mockPriceWithPolicy).toHaveBeenCalledWith(
@@ -597,7 +599,10 @@ describe("processWaitlistForDates", () => {
       // explanation for it. NULL here, and for the right reason rather than by
       // accident: this party is not repriced for an unpaid subscription, so there
       // is nothing to explain.
-      null
+      null,
+      // ALP-1269: no night has passed, nobody came off, and it can be paid at once.
+      null,
+      { today: "2026-07-01", reviewBeforePayment: false, membersAskedAgain: false, removedGuestCount: 0 }
     );
     // ...and "for the right reason" is asserted, not asserted-about. The notice is
     // wrapped in a try/catch that degrades to null rather than losing an offer, so
@@ -938,7 +943,10 @@ describe("processWaitlistForDates", () => {
       null,
       // #2543's twelfth argument — the unpaid-subscription rate reason. Null:
       // nobody on this party is repriced.
-      null
+      null,
+      // ALP-1269: no night has passed, nobody came off, and it can be paid at once.
+      null,
+      { today: "2026-07-01", reviewBeforePayment: false, membersAskedAgain: false, removedGuestCount: 0 }
     );
   });
 
@@ -1147,7 +1155,10 @@ describe("processWaitlistForDates", () => {
       null,
       // #2543's twelfth argument — the unpaid-subscription rate reason. Null:
       // nobody on this party is repriced.
-      null
+      null,
+      // ALP-1269: no night has passed, nobody came off, and it can be paid at once.
+      null,
+      { today: "2026-07-01", reviewBeforePayment: false, membersAskedAgain: false, removedGuestCount: 0 }
     );
   });
 
@@ -1536,6 +1547,8 @@ describe("confirmWaitlistOffer", () => {
         withNonMember: true,
       }),
     });
+    // The unlocked read sees the same dates, or the claim would ask for a retry.
+    mockBookingFindUnique.mockImplementation((args) => mockTxBookingFindUnique(args));
     (mockCheckCapacity as ReturnType<typeof vi.fn>).mockResolvedValue({ available: true });
     mockTx.booking.update.mockResolvedValue({});
 
@@ -1574,6 +1587,8 @@ describe("confirmWaitlistOffer", () => {
         withNonMember: true,
       }),
     });
+    // The unlocked read sees the same dates, or the claim would ask for a retry.
+    mockBookingFindUnique.mockImplementation((args) => mockTxBookingFindUnique(args));
     (mockCheckCapacity as ReturnType<typeof vi.fn>).mockResolvedValue({ available: true });
     mockTx.booking.update.mockResolvedValue({});
 
@@ -2291,7 +2306,7 @@ describe("a lapsed offer's place goes on down the queue (#5410, INV-CAP-042)", (
 
     const result = await expireStaleOffers(CLUB_FORMAT_TEST);
 
-    expect(result).toEqual({ expiredCount: 1, reofferedCount: 1, failedReofferCount: 0 });
+    expect(result).toEqual({ expiredCount: 1, reofferedCount: 1, failedReofferCount: 0, lapsed: expect.any(Array) });
     expect(offeredIds()).toEqual(["q2"]);
     expect(mockTx.booking.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "q1", status: "WAITLIST_OFFERED" }, data: expect.objectContaining({ status: "WAITLISTED" }) }),
@@ -2315,7 +2330,7 @@ describe("a lapsed offer's place goes on down the queue (#5410, INV-CAP-042)", (
     // to q3 (q2 lapsed in the same run, so it comes after q3 and q4), and q2's
     // to q4: neither member who let an offer lapse is offered straight back.
     expect(candidateReads()).toHaveLength(2);
-    expect(result).toEqual({ expiredCount: 2, reofferedCount: 2, failedReofferCount: 0 });
+    expect(result).toEqual({ expiredCount: 2, reofferedCount: 2, failedReofferCount: 0, lapsed: expect.any(Array) });
     expect(offeredIds()).toEqual(["q3", "q4"]);
   });
 
@@ -2348,7 +2363,7 @@ describe("a lapsed offer's place goes on down the queue (#5410, INV-CAP-042)", (
 
       const result = await expireStaleOffers(CLUB_FORMAT_TEST);
 
-      expect(result).toEqual({ expiredCount: 3, reofferedCount: 2, failedReofferCount: 1 });
+      expect(result).toEqual({ expiredCount: 3, reofferedCount: 2, failedReofferCount: 1, lapsed: expect.any(Array) });
       expect(offeredIds()).toEqual(["next-1", "next-3"]);
       expect(candidateReads().map((args) => args.where.checkIn!.lt)).toEqual([
         nightsOf(1).checkOut,
@@ -2434,7 +2449,7 @@ describe("a lapsed offer's place goes on down the queue (#5410, INV-CAP-042)", (
 
       const result = await expireStaleOffers(CLUB_FORMAT_TEST);
 
-      expect(result).toEqual({ expiredCount: 2, reofferedCount: 1, failedReofferCount: 1 });
+      expect(result).toEqual({ expiredCount: 2, reofferedCount: 1, failedReofferCount: 1, lapsed: expect.any(Array) });
       expect(offeredIds()).toEqual(["next-2"]);
       expect(logger.error).toHaveBeenCalledWith(
         expect.objectContaining({ lapsedBookingId: "l1", checkIn: nightsOf(1).checkIn }),

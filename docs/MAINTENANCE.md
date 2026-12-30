@@ -2499,7 +2499,32 @@ The default and `--dry-run` perform read-only checks. JSON findings distinguish
 `COLLECTION_ON_REVERSED_RECEIPT` (a reversed receipt whose collection still applies cash).
 Missing M4b receipts give exit status 2 and hold M4c's deployment. If no M4b receipt is missing,
 group census findings give exit status 3. Inspect `groupFindings` in either case; historical group
-receipts are reported, never posted by this command. Unapplied cash is
+receipts are reported, never posted by this command. Six group classes are about
+money that went back out of a group's one payment (Ledger M6b, #4518):
+
+- `GROUP_CHILD_COUNTED_TWICE`: the receipt credits one joiner more than once.
+- `GROUP_REFUND_EXCEEDS_RECEIPT`: the group's refunds come to more than its payment.
+  A joiner's refund paid another way is not in that total; if its card refund then
+  went out as well, `UNAPPLIED_CARD_REFUND` lists it.
+  Check Stripe first: the organiser may have been overpaid.
+- `GROUP_REFUND_WITHOUT_OBLIGATION`: a joiner's card refund is owed or was made with
+  no debt in the journal. Expected for a refund owed between M6a's deploy and M6b's,
+  and for one the old version raised during M6b's switch; report any other.
+- `GROUP_REFUND_BEFORE_RECEIPT`: refunds of a group settled before M6a, whose
+  payment is not in the journal. Expected: M9 (#4521) rebuilds that history.
+- `GROUP_CAPTURE_SETTLED_AND_REFUNDED`: one card payment settled its group and was
+  also refunded as settling nothing. Look the payment up in Stripe first. If the
+  refund stands there, the group is marked paid with money the club no longer holds,
+  so collect it again or correct the group by hand.
+- `GROUP_CAPTURE_COUNTED_TWICE`: one card payment settled its group, and the journal
+  still holds the listed cents of it on the organiser's booking as owed back, with no
+  refund of them recorded. It can happen when the old version settles the group during
+  M6b's switch, or when staff refunded part of the payment by hand before it settled
+  the group (the class above then lists that part). Look the payment up in Stripe: if
+  the listed cents were not refunded, the group rightly has them and only the journal
+  is wrong. Do not collect them again; give it to a developer.
+
+Unapplied cash is
 expected after catch-up; it remains available without inferring collection, and
 no later receipt hook collects a receipt the catch-up posted.
 `OVER_COLLECTED` is also expected until M4c records refunds. A booking whose
@@ -2553,9 +2578,23 @@ undid without the journal, or one left standing on a refund Stripe failed.
 `--reconcile` puts it right, with one exception: a refund whose own cash entry
 was posted as paying the debt stays listed, and a developer must look at it.
 `CARD_REFUND_WITHOUT_EVENT`
-is a counted refund the next cash-writer run on its payment posts.
+is a counted refund the next cash-writer run on its payment posts. Since Ledger
+M6b (#4518) this command also follows a joiner's refunds out of a group
+organiser's card payment, so each one made before M6b is listed here once, and
+that run posts it on no debt. A joiner's refund from a group settled before M6a
+has no receipt to reserve against: it is sent as before, its debt posts when the
+joiner's charge is in the journal, and its cash posts on no debt, so it is listed as `RESERVATION_SKIPPED_NO_RECEIPT` and
+its booking disagrees on `JOURNAL_REFUND_PAYABLE` as any unapplied refund does
+(M9, #4521, rebuilds that history). During M6b's switch the old version can
+send a joiner's refund the new one reserved: the reservation is listed as
+`STRANDED_RESERVATION` and holds that joiner's share until the owner releases
+it. `--reconcile` cannot answer it, because the row of such a refund marks no
+refund made; after `--release` the refund and its debt stay listed as
+unapplied.
 `PAID_ANOTHER_WAY_WITHOUT_EVENT` is a "Paid another way" close with no R14: one
-made before M4c (M9 back-posts history) or while the journal was inactive.
+made before M4c (M9 back-posts history), one made while the journal was
+inactive, or, for a joiner's refund out of a group organiser's card payment,
+one made before M6b (#4518).
 `KEPT_REST_WITHOUT_CLOSE_OUT` is a part close whose record says the club kept
 the rest, whose R14 paid its debt in the journal, and whose rest has no
 close-out. A close whose debt was never in the journal posts its bank cash
@@ -2594,7 +2633,13 @@ that paid no debt although the task's debt is the journal's;
 `HAND_BACK_OBLIGATION_DRIFT`, a debt whose open cents differ from what its task
 still owes (open while the task is closed, closed while it is open, or open
 with no task row behind it); and `KEEP_WITHOUT_EVENT`, a late capture the
-treasurer kept with no keep in the journal. Each is a journal that no longer
+treasurer kept with no keep in the journal. Since Ledger M6b (#4518) a group
+organiser's hand-back is read as one hand-back per joiner, on the joiner's booking,
+excluding any from before the journal's first debt for a share or for raced cash,
+and `GROUP_HAND_BACK_SHARES_DRIFT` names one whose joiners' shares do not add up to
+its amount, of any age while it is open: paying it is recorded as before, but the journal cannot say whose money
+went back. Dismissed cash that raced a later invoice's cancellation stays listed as
+`HAND_BACK_OBLIGATION_DRIFT`, because the club still owes it. Each is a journal that no longer
 says what the task says: a door that skipped the journal, a row changed outside
 one, or a door that does not yet post its step. Report each as a defect;
 nothing here repairs it. A hand-back paid onto a group organiser's settlement
@@ -2602,7 +2647,8 @@ mirror, or put back on the queue after its dismissal, before the upgrade that
 posts those steps (#5480) stays listed and has no repair: acknowledge it as you
 do the blue/green ones below. During the blue/green switch that deploys M4d, the old
 colour can still raise or pay a hand-back after the new one's first event, and
-such a task is listed too: acknowledge those once the old colour has drained.
+such a task is listed too: acknowledge those once the old colour has drained. The
+same goes for M6b's switch, for a joiner's share and for raced cash.
 
 Expected until the milestone that answers unapplied refunds: a refund that
 stays unapplied (a debt raised before M4c, a Stripe dashboard refund not recorded
@@ -2840,7 +2886,7 @@ It prints:
   (`CONFIRMED_WITHOUT_R01`) a booking created after the journal's first
   confirmation and confirmed on the ledger with none, (`JOURNAL_INACTIVE`,
   once) a club whose currency no card can be charged in, for which the journal
-  posts nothing, the five M4d hand-back classes (#5185,
+  posts nothing, the six hand-back classes (#5185, #4518,
   [card refund reservations](#reconcile-and-census-card-refund-reservations-m4c)
   explains each), and `REFUND_PAYABLE_UNBALANCED` (#5668,
   [what to do about one](#when-the-nightly-check-says-a-refund-debt-is-out-of-balance-5668)).
@@ -2870,7 +2916,9 @@ It prints:
   lists every booking, its amount and its evidence);
 - what the owner's acknowledgement file released, and any entry in it that is
   stale or matches nothing;
-- the verdict, `GATE_OPEN` or `GATE_CLOSED`, with every reason it is closed.
+- the verdict, `GATE_OPEN` or `GATE_CLOSED`, with every reason it is closed;
+- after the verdict, two member-credit sections that never hold the gate
+  ([below](#the-member-credit-sections-4517)).
 
 ```bash
 DATABASE_URL=<non-prod copy, or production under a SELECT-only role> pnpm run booking-ledger:census
@@ -2879,6 +2927,38 @@ DATABASE_URL=<...> pnpm run booking-ledger:census --fail-on-gap   # exit 2 unles
 DATABASE_URL=<...> pnpm run booking-ledger:census --acknowledged <owner-file.json>
 DATABASE_URL=<...> pnpm run booking-ledger:census --write-acknowledgement-draft <new-file.json>
 ```
+
+#### The member-credit sections (#4517)
+
+Both read one further read-only snapshot, after the verdict. If they fail, the
+section says "unavailable" with the reason, and the verdict and exit status
+stand.
+
+- **Unjournaled member credit**: each account-credit row the member-money
+  journal has never recorded, with its kind and why. Rows from before the
+  release that added these sections (#4517) are expected; Ledger M9 posts them.
+- **Member credit, rows against the journal**: for each member, the total of
+  their credit rows, less the rows waiting for M9, against the credit the journal
+  holds for them. "0 difference(s)" is the expected answer, on a database with
+  old credit too. `--json` has every line under `creditBalance`. Each waiting line
+  prints when its newest row was written (UTC), newest line first. A row written
+  since the release that added these sections (#4517) was either left out on
+  purpose, for the reason printed, or missed by a fault. The report cannot tell
+  which, so send it to the developer.
+
+| Difference | What it means |
+| --- | --- |
+| `MEMBER_BALANCE_UNEXPLAINED` | the member's credit and the journal disagree by an amount no waiting row explains |
+| `ROW_CENTS_DIFFER` | a credit row and the journal's entry for it are for different amounts |
+| `JOURNAL_LOT_WITHOUT_ROW` | the journal names a credit row that no longer exists |
+| `LOT_ON_ANOTHER_MEMBER` | the journal holds a member's credit under someone else |
+
+Any of these is a fault to report to the developer with the printed line; do not
+edit either record. One fault can print two or three lines: its own, and the
+total of each member it touches. What is left on a single credit cannot be
+compared, because a spend does not record which credit it came from.
+
+#### Acknowledging the census's findings
 
 **The owner's workflow for the class lists.** Every class instance needs its own
 entry, so on a real history the file is long; the census drafts it rather than
@@ -4167,37 +4247,88 @@ pnpm run xero:stuck-queued-report --release <id> <id> ...   # fails exactly the 
 Before #5466 the Xero recount counted a credit note once per payment, so a note
 with a row on one payment and an allocation to another payment's invoice
 counted on both. Since #5466 it counts once: an edit's note on the payment of
-the booking the edit was raised for, with what that payment's clamp or card cap
-leaves out on the payment whose invoice the note paid, and one test decides
+the booking the edit was raised for, paid by card or bank alike, and only what
+that booking has already given back on the payment whose invoice the note paid
+(owner decision, 30 Dec 2026). One test decides
 whether a payment's own refund and account-credit rows count a note
 ([Xero guide](xero/ARCHITECTURE.md#shared-credit-notes)). A stored total moves
 to the new figure at that payment's next credit-note recount.
 
 **When to run it:** once, on the live deployment, after upgrading to a build
-with #5466. It decides each candidate's figure under the old rule and the new
-one from the links as they are now, so a payment a recount has already moved is
-still listed. It is read-only (no write, no lock, no alert, no Xero call): safe
+with #5466. It decides each candidate's figure from the links as they are now,
+under the rule before #5466, the card rule of 2 Dec 2026 (a card booking's note
+moved to the other booking; replaced before any release carried it, so it
+matters only to a site that ran a build between) and the new rule. So a payment
+a recount has already moved is still listed. It is read-only (no write, no lock, no alert, no Xero call): safe
 at any time.
 
 ```bash
-pnpm run xero:shared-note-owner-report         # each payment: old rule, new rule, stored, and the notes
+pnpm run xero:shared-note-owner-report         # each payment: every rule's figure, stored, and the notes
 pnpm run xero:shared-note-owner-report --json # the same, machine-readable
 ```
 
 1. **Read it.** Each line names the payment, its booking, how it was paid, its
-   refunded total and status under the old rule, the new rule and as stored,
-   and the credit notes that made it a candidate. The output names members'
-   payments, so never post it publicly.
-2. **Check each in Xero.** An edit's note belongs to the booking its edit was
-   raised for. The part that booking's payment cannot show counts on the
-   booking whose invoice the note paid: a card payment Stripe never refunded
-   the note on, or a bank transfer already refunded in full (booking A, $400
-   by bank, refunded in full, its $50 note on booking B's invoice: A stays at
-   $400 and B shows $50). What that payment cannot show of a note on an older
-   invoice another booking is still linked to counts nowhere (the same A with
-   its note on an older invoice of B: A $400, B nothing). A booking
-   cancelled at the old figure may have been refunded too much or too little.
-3. **Decide with the owner.** The report corrects nothing, and there is no
+   refunded total and status under each rule and as stored, and the credit notes
+   that made it a candidate. Under it, each shared note names booking A (the one
+   it was raised for), booking B (whose invoice it pays), how much of it does,
+   and what A has given back (card refunds, account credit and hand-backs). The
+   output names members' payments, so never post it publicly.
+2. **Check each in Xero.** An edit's note is the money of the booking its edit
+   was raised for. Booking A paid $400, was cut to $350, and its $50 note pays
+   part of booking B's $400 invoice: cancelled in full, A gives back $350 and B
+   $400. Once the $50 has gone back to A as well, B counts it and gives back
+   $350. What A has given back of a note on
+   an older invoice another booking is still linked to counts nowhere (bank A
+   refunded in full with its note on an older invoice of B: A $400, B nothing). A
+   booking cancelled at an earlier figure may have been refunded too much or too
+   little.
+3. **Check each line marked CHECK.** The note still pays B, and card booking A
+   has also given money back. If some of it was the note's own $50, A's member has
+   had it once on the card and once through B. That can be a refund the treasurer
+   made by hand, or one the app made: before the site was upgraded to 0.14.0
+   (#3993) a price cut on a card booking refunded the card and raised a note as
+   well. The app then gives B back $350, not $400, so the two bookings never give
+   back more than the $750 that came in. An ordinary cancellation is listed too, so
+   the amount alone proves nothing: look at A's refunds in Stripe, its account
+   credit, its completed refund tasks and its edit history, and ask what each was
+   for. Do not just remove the note from B's invoice: B's member paid $350, the app
+   holds B at $400, and B would then give back $400. Removing it is right only if
+   B's member also pays the $50 that leaves owing.
+4. **Check each line marked CHECK OPEN.** Card booking A has given money back, and
+   its credit note still has money left on it in Xero. Before 0.14.0 the app left
+   notes like this open. If A's member already had the $50 on their card, the note
+   is not theirs to spend again: agree with the owner what to do with it before
+   anyone uses it on another invoice.
+5. **Check by hand where the figures can still be wrong.** Before cancelling B,
+   look at A:
+   - **A's price was raised, or A paid extra, after its note was used on B.** The
+     app catches up only when Xero next syncs a credit note of A's. A cut to $350,
+     its note used on B, then raised to $400 with the $50 unpaid: B cancelled first
+     gives back $400 and then A $400, $800 of the $750 that came in. If A paid the
+     extra $50, B can instead show $50 refunded that is still its member's.
+   - **B is already cancelled and paid out.** Do not then refund the note's $50 on
+     A's card: B has given back $400, and with A's $350 the club would pay out $800
+     of the $750 that came in.
+   - **A was cancelled with part kept and the $50 refunded after that, A was a
+     joiner cancelled with its whole group, or the club kept money on A outside its
+     policy (a refund by hand dismissed, a price review that returned less), and the
+     note's $50 has also gone back.** What the policy kept of a price cut is
+     recorded, and the app allows for it. Otherwise the app can take the money kept as the
+     note's and give B back $400 where $350 is right. It never gives back more than
+     came in this way, but the club loses the $50 it was entitled to keep.
+   - **A has an open refund task for the price cut its note came from.** Complete or
+     dismiss it before cancelling B, or B gives back $400 as well as the $50.
+   - **A lost card dispute on A.** The app counts only what was taken off A's refund
+     by hand. If the bank took more, B can give back money that has already gone.
+   - **The club later refunded a share its policy had kept of A's price cut.** If
+     another of A's notes also paid B, B can give back too little, by up to that
+     share.
+   - **A's notes were used on more than one booking.** Check all of them together:
+     where one is already cancelled, the $50 can land on it and not on the other.
+   - **A was paid by bank transfer, partly with account credit.** B can show the $50
+     as refunded once A is cancelled, although A gave back only its own price. B's
+     member is then paid $50 too little. The report does not mark such an A.
+6. **Decide with the owner.** The report corrects nothing, and there is no
    repair: each stored total moves at its payment's next recount. Any refund
    or recovery for a booking already cancelled is the owner's decision.
 

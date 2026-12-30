@@ -14,6 +14,7 @@
 import { BookingStatus, type Prisma } from "@prisma/client";
 
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
+import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
 
 export async function revertOfferToWaitlisted(
   tx: Prisma.TransactionClient,
@@ -41,10 +42,7 @@ export async function revertOfferToWaitlisted(
     },
     data: {
       status: BookingStatus.WAITLISTED,
-      waitlistOfferedAt: null,
-      waitlistOfferExpiresAt: null,
-      waitlistOfferedLodgeId: null,
-      waitlistOfferedPriceCents: null,
+      ...CLEARED_WAITLIST_OFFER,
     },
   });
   if (reverted.count === 0) return false;

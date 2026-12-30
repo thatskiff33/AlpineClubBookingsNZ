@@ -344,21 +344,16 @@ This file holds only the rules.
 - **The claim is one guarded update.** `claimStoredTotpCode` in
   [`two-factor.ts`](../../src/lib/two-factor.ts) matches the code to its
   step, skipping steps already used, then runs one `updateMany` that matches
-  only while the stored step is null or lower, the secret is the one read and
-  no lock is in force, and sets the step. One row updated accepts; anything
+  only while the stored step is null or lower and the secret is the one read,
+  and sets the step. One row updated accepts; anything
   else refuses. Of two requests with the same code, exactly one is accepted.
   No advisory lock and no transaction (`INV-LOCK-001`).
-- **No guessable code is accepted while locked out.** The authenticator,
-  emailed-code and recovery-code claims carry `memberNotLockedOutAt`; a
-  passkey assertion, a signature, does not.
 - **Every check of a stored code claims.** Sign-in and the identity re-check
   (`INV-AUTH-008`) both call it, so a code used at one is refused at the
   other. The matcher is unexported; the census allows `otpauth` only in
   `two-factor.ts`.
-- **A refused reuse looks like a wrong code**: the same message, status and
-  count toward the two-factor lockout. Failed attempts recorded at the same
-  moment are each counted: `recordTwoFactorFailure` increments in the
-  database; the counter resets only beside a lock.
+- **A refused reuse looks like a wrong code**: the same message and status,
+  and one try spent (`INV-AUTH-018`).
 - **The step belongs to the secret.** Enrolment saves the enrolling code's
   step with the new secret, so that code cannot sign in afterwards; the same
   secret enrolled again keeps the greater step. Every
@@ -463,3 +458,33 @@ This file holds only the rules.
   `src/lib/__tests__/email-link-token-spend.test.ts` the endpoints. A new
   emailed link that acts belongs in both.
 - Stated limit: a scanner that presses buttons can still spend a link.
+
+## INV-AUTH-018
+
+- **Two-factor sign-in counts each try before it checks the code.**
+  `checkCodeAsCountedTry` in
+  [`two-factor-lockout.ts`](../../src/lib/two-factor-lockout.ts) takes the try
+  with one guarded update of the member row, then runs the check. The checks in
+  `two-factor.ts` take the `CountedTwoFactorTry` only it makes, so an uncounted
+  check does not compile. One check for each try: a used or kept one throws.
+- **Every door that takes a code uses it**: sign-in with an authenticator,
+  emailed or recovery code, the identity re-check (`INV-AUTH-008`), and
+  enrolment by email or with an authenticator app.
+- **Five tries, then fifteen minutes.** At most five codes are checked before
+  the member is locked. The fifth try
+  stores the lock and resets the count in one write, before its code is
+  checked. A right code still succeeds on any of the five.
+- **A try that finds no room checks nothing.** While a lock is in force it adds
+  no count and never extends the lock. A full count with no lock becomes a
+  fifteen-minute lock, so nobody stays refused.
+- **Only a recorded success clears the count and the lock**:
+  `markTwoFactorSessionVerified`, `enrollTwoFactor` or `proveSessionReauth`,
+  never the match itself. A check that stops part-way has spent its try.
+- **One answer:** the lock message while a lock is in force, otherwise the
+  wrong-code answer (`refusedTwoFactorCodeResponse`; the re-check words its
+  own).
+- **Passkeys are the exception.** An assertion is a signature, not a code that
+  can be guessed. A failed one, or a proof the member may not use, is counted
+  afterwards by `recordTwoFactorFailure`, in the same count.
+- `two-factor-counted-try.realdb.test.ts` proves the count at every door;
+  `two-factor-counted-try.test.ts`, one check for each try.

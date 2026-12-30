@@ -373,6 +373,15 @@ deeper reference for what each category contains and the import safety model.
   other read as an intentional clear. Adding this file is why bundles are format
   version 4; a version 3 reader would ignore it while reporting that it had
   replaced the club's complete booking-policy set.
+
+  A THIRD file, `booking-policies/waitlist-minimum-stay.csv` (ALP-1269), carries
+  which nights the minimum stay counts for a waitlist offer once a night has
+  passed. Its ordered header is `scope,basis`: `scope` as above, `basis` is
+  `NIGHTS_ASKED_FOR`, `NIGHTS_LEFT`, or blank for a lodge that follows its club
+  (blank is refused for `club-wide`). It is **optional**: a bundle without it
+  leaves the target's setting alone and Preview says so, which is why it stays
+  within format version 4. When it is present it is the complete set, under the
+  same replace-set rules.
 - **lodge-config** — lodges, rooms, beds, seasons, season rates, lodge
   instructions (content images bundled + remapped), chore templates, and each
   lodge's bed-allocation settings. Each

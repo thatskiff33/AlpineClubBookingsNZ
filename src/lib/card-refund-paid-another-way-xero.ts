@@ -12,7 +12,7 @@ import {
 import type { PaidAnotherWayXeroNote } from "@/lib/manual-refund-task-settlement-rules";
 import { lateCaptureIntentOfCardRefundOperation } from "@/lib/late-capture-paid-another-way";
 import { cardRefundSliceFailedRefundIds, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
-import { organiserChildRefundWasReopened } from "@/lib/organiser-child-refund";
+import { organiserChildRefundWasReopened } from "@/lib/organiser-child-refund-rearm";
 import { cardRefundFailedLaterRefundId, isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
 import { readRefundNoteCoverageAboveCashCents } from "@/lib/refund-note-coverage-above-cash";
 import {

@@ -129,9 +129,38 @@ export function promotionApplicationOrder<A extends { promoCode: { internal?: bo
 }
 
 type GuestClaim = { wholeGuestBy: string | null; nights: Map<string, string> };
+/** What earlier codes took, by the guest's place in the caller's list. */
+export type PromotionClaims = Map<number, GuestClaim>;
 
 function nightKey(stayDate: Date): string {
   return calendarDateOfDateOnlyInstant(stayDate);
+}
+
+/**
+ * Mark what a code took, so no later one is shown it (INV-MONEY-039). Any target
+ * claims — a partial (`maxNightlyValueCents`) or zero-amount night included; a
+ * per-guest target claims the guest's remaining nights.
+ */
+export function claimForPromotion(
+  claims: PromotionClaims,
+  code: string,
+  targets: readonly Pick<PromoAdjustmentTarget, "guestIndex" | "scope" | "stayDate">[],
+): void {
+  for (const target of targets) {
+    const claim = claims.get(target.guestIndex) ?? { wholeGuestBy: null, nights: new Map() };
+    claims.set(target.guestIndex, claim);
+    if (target.scope === "guest") {
+      claim.wholeGuestBy ??= code;
+      continue;
+    }
+    if (!target.stayDate) {
+      throw new Error(
+        "INV-MONEY-039: a promo code discounted a night with no date, so a later code cannot tell it is taken (#3827).",
+      );
+    }
+    const key = nightKey(target.stayDate);
+    if (!claim.nights.has(key)) claim.nights.set(key, code);
+  }
 }
 
 /**
@@ -141,7 +170,7 @@ function nightKey(stayDate: Date): string {
  * guest nobody has claimed from is passed as the caller's own object, which is
  * what keeps the first code's arguments byte-identical.
  */
-function promotionView(
+export function promotionView(
   guests: readonly PromotionGuest[],
   claims: ReadonlyMap<number, GuestClaim> | null,
 ): { view: PromotionGuest[]; toOriginal: number[] } {
@@ -269,7 +298,7 @@ export async function applyBookingPromotions<A extends PromotionApplicationInput
   },
 ): Promise<BookingPromotionsResult<A>> {
   const ordered = promotionApplicationOrder(applications);
-  const claims = new Map<number, GuestClaim>();
+  const claims: PromotionClaims = new Map();
   const outcomes: PromotionApplicationOutcome<A>[] = [];
   let priceAdjustmentCents = 0;
   const adjustmentTargets: PromoAdjustmentTarget[] = [];
@@ -390,24 +419,7 @@ export async function applyBookingPromotions<A extends PromotionApplicationInput
     const targets = result.discount.adjustmentTargets;
     adjustmentTargets.push(...targets);
     if (!later) continue;
-    // INV-MONEY-039: any target claims — a partial (`maxNightlyValueCents`) or
-    // zero-amount night included; a per-guest target claims the guest's
-    // remaining nights.
-    for (const target of targets) {
-      const claim = claims.get(target.guestIndex) ?? { wholeGuestBy: null, nights: new Map() };
-      claims.set(target.guestIndex, claim);
-      if (target.scope === "guest") {
-        claim.wholeGuestBy ??= application.code;
-        continue;
-      }
-      if (!target.stayDate) {
-        throw new Error(
-          "INV-MONEY-039: a promo code discounted a night with no date, so a later code cannot tell it is taken (#3827).",
-        );
-      }
-      const key = nightKey(target.stayDate);
-      if (!claim.nights.has(key)) claim.nights.set(key, application.code);
-    }
+    claimForPromotion(claims, application.code, targets);
   }
 
   return {
@@ -454,6 +466,31 @@ export interface BookingPromotionsReprice {
   adjustmentTargets: PromoAdjustmentTarget[];
   /** The codes the booking still carries, joined for display, or null. */
   remainingPromoCodeLabel: string | null;
+}
+
+/** A stored booking's check-in, and the one its waitlist entry asked for. */
+interface StoredArrival {
+  checkIn: Date;
+  waitlistRequestedCheckIn: Date | null;
+}
+
+/**
+ * The check-in a shortened waitlist stay asked for, after an edit
+ * (`INV-CAP-044`): kept while the check-in stays put, and gone once it moves,
+ * because the arrival is then the one the edit chose. Every writer of a
+ * booking's check-in stores this answer.
+ */
+export function requestedCheckInAfterEdit(booking: StoredArrival, newCheckIn: Date): Date | null {
+  return newCheckIn.getTime() === booking.checkIn.getTime() ? booking.waitlistRequestedCheckIn : null;
+}
+
+/**
+ * The arrival a code limited to arrival dates is judged on: the check-in asked
+ * for while a shortened waitlist stay keeps its check-in (`INV-CAP-044`), and
+ * the booking's own check-in otherwise.
+ */
+export function promoArrivalDate(booking: StoredArrival, newCheckIn: Date = booking.checkIn): Date {
+  return requestedCheckInAfterEdit(booking, newCheckIn) ?? newCheckIn;
 }
 
 /** The inputs of a re-price, as every re-price path holds them. */

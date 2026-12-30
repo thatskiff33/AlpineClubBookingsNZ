@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Invoice } from "xero-node";
 
 /**
- * The parts of ALP-1343 (`INV-MONEY-058`) that need no database: what the
+ * The parts of ALP-1343 (`INV-MONEY-059`) that need no database: what the
  * officer reads, and a Xero read that must never stop the member's own invoice
  * being saved. The rows, links and locks are proved on PostgreSQL in
  * `subscription-second-live-invoice.realdb.test.ts`.
@@ -42,7 +42,7 @@ describe("what the officer reads", () => {
   ])("names %s and %s so that the stored message survives redaction", (otherNumber, ownNumber, first, second) => {
     const message = secondLiveInvoiceMessage({ id: OTHER, number: otherNumber }, { id: OWN, number: ownNumber });
     expect(redactSensitiveText(message)).toBe(message);
-    expect(message).toContain(`If ${first} already covers this member, void ${second} in Xero`);
+    expect(message).toContain(`If ${first} already covers everyone billed on ${second}, void ${second} in Xero`);
 
     // Xero Operations shows it whole, and offers nothing to retry.
     const shown = explainXeroFailure({ code: SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE, message, entityType: PRIMARY_INVOICE_REVIEW_ENTITY_TYPE });

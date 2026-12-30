@@ -740,12 +740,13 @@ describe("the booking OWNER reaches every evaluation (#2543, owner decision 3 Au
     // cross-lodge twin unfixed would mean the answer depended on which lodge the
     // sweep happened to offer.
     const source = readRepoFile("src/lib/waitlist-cross-lodge.ts");
-    const calls = paidUpEvaluationCalls(source);
+    const calls = paidUpEvaluationCalls(readRepoFile("src/lib/waitlist-other-lodge-pricing.ts"));
 
+    // ALP-1363: one evaluation for the offer pass and the accept, so they cannot disagree.
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toContain(
-      "bookingOwnerMemberId: bookingOwner(preflight).memberId",
-    );
+    expect(calls[0]).toContain("bookingOwnerMemberId: input.ownerMemberId");
+    expect(source).toContain("ownerMemberId: bookingOwner(preflight).memberId");
+    expect(readRepoFile("src/lib/waitlist.ts")).toContain("ownerMemberId: bookingOwner(candidate).memberId");
   });
 
   it("the exception-request re-evaluation resolves the owner server-side, so the widened door opens", () => {
@@ -877,6 +878,7 @@ describe("the mode is threaded to the money, not re-read inside the locks (#2543
     // #4197: the breakdown reads the main pass, so its three extra pricing calls went.
     ["src/app/api/bookings/[id]/modify-quote/route.ts", "subscriptionLockoutMode,", 5],
     ["src/lib/waitlist.ts", "subscriptionLockoutMode,", 2],
+    ["src/lib/waitlist-nights-left.ts", "subscriptionLockoutMode,", 1],
   ] as const;
 
   it.each(THREADED)(
@@ -963,7 +965,7 @@ describe("the mode is threaded to the money, not re-read inside the locks (#2543
     const source = readRepoFile("src/lib/waitlist-cross-lodge.ts");
     const modeRead = source.indexOf("await resolveSubscriptionLockoutMode()");
     const evaluation = source.indexOf(
-      "await evaluateNonMemberPricingRequirements(prisma, {",
+      "await evaluateOtherLodgePricing(prisma, {",
     );
     const phaseOne = source.indexOf(
       "// Phase 1 — validate the offer and re-check the quote",

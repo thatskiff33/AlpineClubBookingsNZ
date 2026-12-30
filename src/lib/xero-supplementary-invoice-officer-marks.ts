@@ -24,7 +24,8 @@ import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementa
  * change's full $120.00, so the member was asked for $210.00. Every step that
  * queues a change's full total, or raises a queued request to it, asks here
  * first, holding the change's own key, which is the key a mark is written under.
- * An officer's Retry has its own rules (`planSupplementaryInvoiceRetry`).
+ * An officer's Retry asks here too (ALP-1258), among its own rules
+ * (`planSupplementaryInvoiceRetry`) and again just before it sends (`askBeforeSend`).
  *
  * No `server-only`: the booking-vs-Xero repair's command line reaches the enqueue.
  */

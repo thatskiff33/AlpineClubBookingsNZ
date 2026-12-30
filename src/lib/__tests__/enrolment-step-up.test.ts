@@ -68,10 +68,10 @@ vi.mock("@/lib/webauthn", () => ({
 
 vi.mock("@/lib/two-factor", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/two-factor")),
+  checkCodeAsCountedTry: (await import("./support/counted-two-factor-try")).countedTryDouble(),
   enrollTwoFactor: mocks.enrollTwoFactor,
   replaceRecoveryCodes: mocks.replaceRecoveryCodes,
   verifyTwoFactorEmailCode: vi.fn().mockResolvedValue(true),
-  recordTwoFactorFailure: vi.fn().mockResolvedValue(null),
   verifyTotpEnrolmentCode: vi.fn().mockReturnValue({ secret: "BASE32SECRETBASE32", step: 59_428_800 }),
   generateTotpEnrollment: vi.fn().mockReturnValue({
     secret: "BASE32SECRET",

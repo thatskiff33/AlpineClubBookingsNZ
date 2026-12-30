@@ -117,8 +117,12 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
   },
   {
     site: "reserveOrganiserExtraRacedCash#1", tier: "GLOBAL",
-    reason: "#4299: cash that arrived while extra waivers were queued reserves every plan's policy-tiered organiser hand-back and refund note atomically. Each plan's reservation is a delta over the rows re-read under this key, so two waivers of one invoice (or of one plan) never reserve the same raced cash; the scope and occurrence keys back it. Provider calls run outside.",
+    reason: "#4299: cash that arrived while extra waivers were queued reserves every plan's policy-tiered organiser hand-back and refund note atomically. Each plan's reservation is a delta over the rows re-read under this key, so two waivers of one invoice (or of one plan) never reserve the same raced cash; the scope and occurrence keys back it. M6b (#4518): the hand-back's journal debt (R05) posts beside its task, under this key and then the child's booking and Payment rows. Provider calls run outside.",
     invariant: "INV-LOCK-001",
+  },
+  {
+    site: "reserveSupersededGroupRefund#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
+    reason: "#4518 (Ledger M6b): the webhook refunds a group card payment that settled nothing. Under the key every settle takes, it re-reads that the payment still settles no group, then posts its cash, the debt to give it back and that refund's reservation, so a settle and a reservation of one payment are never both decided from before the other. Then the organiser's booking row and Payment row, as every refund door. Stripe is read before it and asked after its commit; no new key.",
   },
   {
     site: "tryAcquireGlobalLock#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
@@ -846,7 +850,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "planOrganiserCancelChildRefunds#1",
     tier: "GLOBAL",
     reason:
-      "#3653: an organiser cancel freezes one refund debt per paid child and the settlement's plan in one transaction. The headroom it reads - refunds recorded on the combined intent plus child-refund debts still owed - is written by edit doors (which already hold this key) and by the refund recorder below, so the read and the inserts must be one decision on the settlement cohort's key. Provider calls run after commit.",
+      "#3653: an organiser cancel freezes one refund debt per paid child and the settlement's plan in one transaction. The headroom it reads - refunds recorded on the combined intent plus child-refund debts still owed - is written by edit doors (which already hold this key) and by the refund recorder below, so the read and the inserts must be one decision on the settlement cohort's key. M6b (#4518): each child's journal debt (R05) posts beside its row, under this key and then the child's booking and Payment rows. Provider calls run after commit.",
     invariant: "INV-LOCK-001",
   },
   {
@@ -860,7 +864,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "recordOrganiserChildRefundStatus#1",
     tier: "GLOBAL",
     reason:
-      "#3653 fix round: taking a failed organiser child refund back out - its refund row, the child's mirror, the settlement status and reopening its debt - is the inverse of the recorder above and commits as one unit on the same key, so a concurrent edit or cancel reading the combined headroom sees the refund either recorded or owed again, never neither. Then the Payment row, the order every refunded-total writer takes, and a re-read under both. ALP-889: reached from the payments cron's read-back and the refund-failed webhook; the refund row's status-guarded refresh is the claim, so of the two only one takes a failure back out. The site now has three further branches: it inserts a first-seen refused row (a refusal the webhook saw before the refund's own row), raises a twice-failed debt dead through `markPaymentRecoveryOperationFailed`, and reads the debt's \"Paid another way\" close record before moving the debt; each runs only after the re-read under both locks. Stripe was read before the transaction opened.",
+      "#3653 fix round: taking a failed organiser child refund back out - its refund row, the child's mirror, the settlement status and reopening its debt - is the inverse of the recorder above and commits as one unit on the same key, so a concurrent edit or cancel reading the combined headroom sees the refund either recorded or owed again, never neither. Then the Payment row, the order every refunded-total writer takes, and a re-read under both. ALP-889: reached from the payments cron's read-back and the refund-failed webhook; the refund row's status-guarded refresh is the claim, so of the two only one takes a failure back out. M6b (#4518): the journal's reversal (R13) posts in the same transaction. The site now has three further branches: it inserts a first-seen refused row (a refusal the webhook saw before the refund's own row), raises a twice-failed debt dead through `markPaymentRecoveryOperationFailed`, and reads the debt's \"Paid another way\" close record before moving the debt; each runs only after the re-read under both locks. Stripe was read before the transaction opened.",
     invariant: "INV-LOCK-001",
   },
   {
@@ -987,42 +991,35 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
 
   // ── Waitlist ──────────────────────────────────────────────────────────────
   {
+    site: "returnCrossLodgeOffer#1",
+    tier: "GLOBAL",
+    reason:
+      "A refused cross-lodge offer goes back to WAITLISTED without being consumed, after the minimum-stay refusal and (#2543) the paid-up-adult one. That lifecycle transition must exclude cancel and expiry before taking both lodge keys in sorted order, so the member keeps their place instead of the offer being burnt by a racing writer.",
+    invariant: "INV-LOCK-002",
+  },
+  {
     site: "confirmCrossLodgeWaitlistOffer#1",
     tier: "GLOBAL",
     reason:
-      "The minimum-stay refusal returns the entry to WAITLISTED without consuming the offer, which is a lifecycle transition that must exclude cancel and expiry before taking the entry's lodge key.",
+      "Phase-one validation re-reads the offer under the locks before the cross-lodge claim, so an expiry or a cancel cannot move it between the read and the claim. It also writes the nights left when one has passed (INV-CAP-044), so it then takes both lodge keys in sorted order.",
     invariant: "INV-LOCK-002",
   },
   {
     site: "confirmCrossLodgeWaitlistOffer#2",
     tier: "GLOBAL",
     reason:
-      "#2543: the paid-up-adult refusal fails closed down the same release path, so it takes the same cohort — the member keeps their place instead of the offer being burnt by a racing writer.",
+      "Capacity-exceeded compensation reverts the claim across two lodges, so it takes the global tier once and then both lodge keys in sorted order — a cross-lodge path may never reverse the topology.",
     invariant: "INV-LOCK-002",
   },
   {
     site: "confirmCrossLodgeWaitlistOffer#3",
     tier: "GLOBAL",
     reason:
-      "Phase-one validation re-reads the offer under the locks before the cross-lodge claim, so an expiry or a cancel cannot move it between the read and the claim.",
-    invariant: "INV-LOCK-002",
-  },
-  {
-    site: "confirmCrossLodgeWaitlistOffer#4",
-    tier: "GLOBAL",
-    reason:
-      "Capacity-exceeded compensation reverts the claim across two lodges, so it takes the global tier once and then both lodge keys in sorted order — a cross-lodge path may never reverse the topology.",
-    invariant: "INV-LOCK-002",
-  },
-  {
-    site: "confirmCrossLodgeWaitlistOffer#5",
-    tier: "GLOBAL",
-    reason:
       "A price mismatch against the quote cancels the fresh booking and refreshes the stored offer; that cancel is a lifecycle transition on the offered lodge and joins the cohort before it.",
     invariant: "INV-LOCK-002",
   },
   {
-    site: "confirmCrossLodgeWaitlistOffer#6",
+    site: "confirmCrossLodgeWaitlistOffer#4",
     tier: "GLOBAL",
     reason:
       "Phase three cancels the waitlist entry and links the two bookings, a lifecycle write on the entry's own lodge that must not cross a concurrent expiry.",
@@ -1032,7 +1029,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "processWaitlistForDates#1",
     tier: "GLOBAL",
     reason:
-      "The offer sweep takes the global tier then sorted active, freed, default and candidate lodge keys before booking rows. A closed home still needs its key when an open alternate can be offered. Lock selection and the under-lock read use waitlistCandidateWhere. No provider call runs under them.",
+      "The offer sweep takes the global tier then sorted active, freed, default and candidate lodge keys before booking rows. A closed home still needs its key when an open alternate can be offered. Lock selection and the under-lock read use waitlistCandidateWhere. The daily pass's claim (INV-CAP-045) is a row write after both tiers, so it commits with the offer. No provider call runs under them.",
     invariant: "INV-LOCK-002",
   },
   {
@@ -1606,6 +1603,10 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // call inside. No new raw site, no new key. A card receipt refused for want of
   // the gap's invoice looks for it once more under the same keys, the same way
   // (`refusedReceiptWaitsForNewGapInvoice`, `additional-capture-receipt-requeue.ts`).
+  // ALP-1328 (`INV-PAY-191`): the same module's return after the send
+  // (`returnReceiptsOnceGapInvoiceIsInXero`) takes those keys again once a
+  // supplementary invoice's send has completed, in one short transaction opened
+  // holding nothing, no Xero call inside. No new raw site, no new key.
 };
 
 // Every entry here is now a LOCK-ONLY statement (#2289): it selects a constant,
@@ -1947,6 +1948,11 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // See docs/CONCURRENCY_AND_LOCKING.md -> "Adding a member who may already be
   // in the group".
   "src/lib/family-group-membership.ts": 6,
+  // ALP-1363 (`INV-GUEST-021`): a create that must ask an agreed member again
+  // holds the club's module settings row FOR SHARE, after lock(1) and the lodge
+  // key, so switching member guests off waits for it. Counterpart: the modules
+  // route, whose update takes that row first and no advisory key.
+  "src/lib/member-guest-add-policy.ts": 1,
   // ALP-1267: a dependant unlink takes the dependant's own `Member` row FOR NO KEY
   // UPDATE, after the parent who stays and before the read that decides its one
   // write, so two unlinks of one dependant take turns. Counterparts are the

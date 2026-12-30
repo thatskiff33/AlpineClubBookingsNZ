@@ -224,6 +224,9 @@ function confirmedChild(id: string) {
     groupPlaceSince: new Date(NOW.getTime() - 49 * HOUR),
     // Saved since by its member, which is no reason to wait (ALP-1164).
     updatedAt: NOW,
+    status: BookingStatus.PAYMENT_PENDING,
+    deletedAt: null,
+    adminReviewStatus: null,
   };
 }
 
@@ -957,6 +960,8 @@ describe("expiry of reaped organiser-pays children (#1094)", () => {
       where: {
         id: "child-1",
         status: BookingStatus.PAYMENT_PENDING,
+        // ALP-1350: and only with the review they had then, here none.
+        adminReviewStatus: null,
         OR: [
           { groupPlaceSince: new Date(NOW.getTime() - 49 * HOUR) },
           { groupPlaceSince: null, updatedAt: new Date(NOW.getTime() - 49 * HOUR) },

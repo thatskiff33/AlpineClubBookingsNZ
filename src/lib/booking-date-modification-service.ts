@@ -5,11 +5,12 @@ import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
+import { clampAppliedCreditOutsideReview } from "@/lib/booking-modify-settlement";
 import { bookingAmountOwedCents, bookingWorthCents, feeOwedAfterEditCents } from "@/lib/booking-payment-state";
 import { type AgeTier, type BookingStatus, PaymentStatus, type Role } from "@prisma/client";
 
 import { bookingPromoCodeLabel, bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
-import { repriceBookingPromotions } from "@/lib/booking-promotions";
+import { promoArrivalDate, repriceBookingPromotions, requestedCheckInAfterEdit } from "@/lib/booking-promotions";
 import type { BookingGuestNightPriceSource } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { ApiError } from "@/lib/api-error";
@@ -84,7 +85,6 @@ import { creditGiveBackHistory } from "@/lib/booking-credit-give-back-marker";
 import { assertNoBookingMemberNightConflicts } from "@/lib/booking-member-night-conflicts";
 import { markCrossFamilyGuestsOnBooking } from "@/lib/member-guest-add-policy";
 import {
-  clampAppliedCreditToBookingPrice,
   createBookingModificationCredit,
   deriveBookingAppliedCreditCents,
   lockBookingOwnerCreditLedger, requireMemberCreditRecipient,
@@ -690,7 +690,7 @@ export async function modifyBookingDates({
         bookingId,
         redemptions: promoRedemptions,
         memberId: bookingOwner(booking).memberId,
-        bookingCheckIn: newCheckIn,
+        bookingCheckIn: promoArrivalDate(booking, newCheckIn),
         totalPriceCents: newTotalPriceCents,
         guests: guestNightRates,
         lodgeId: bookingLodgeId,
@@ -817,7 +817,7 @@ export async function modifyBookingDates({
     // #4661 review F1: what a card intent must now be for, as the batch lifecycle compares.
     let owedCents = bookingWorthCents({ finalPriceCents: newFinalPriceCents, changeFeeCents: recordedChangeFeeCents });
     if (appliedBeforeClamp > 0) {
-      const clampedCredit = await clampAppliedCreditToBookingPrice(
+      const clampedCredit = await clampAppliedCreditOutsideReview(booking, appliedBeforeClamp,
         {
           memberId: bookingOwner(booking).memberId,
           bookingId,
@@ -836,7 +836,7 @@ export async function modifyBookingDates({
       });
       owedCents = effectivePriceCents;
       if (
-        effectivePriceCents === 0 &&
+        !clampedCredit.reviewOpen && effectivePriceCents === 0 &&
         (newStatus === "PAYMENT_PENDING" ||
           (newStatus === "CONFIRMED" && unpaidConfirmedWholeLodge))
       ) {
@@ -1043,7 +1043,7 @@ export async function modifyBookingDates({
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
       data: {
-        checkIn: newCheckIn,
+        checkIn: newCheckIn, waitlistRequestedCheckIn: requestedCheckInAfterEdit(booking, newCheckIn),
         checkOut: newCheckOut,
         totalPriceCents: newTotalPriceCents,
         discountCents: newDiscountCents,
@@ -1210,7 +1210,7 @@ export async function modifyBookingDates({
       plan: payments.organiserChildRefund,
       bookingId,
       payment: booking.payment,
-      bookingModificationId: bookingModification.id,
+      bookingModificationId: bookingModification.id, journal, actorMemberId: actor.id,
     });
 
     // Fire the deferred envelope constraint triggers here so a violation is
@@ -1875,7 +1875,7 @@ export async function adminShiftBookingDates({
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
       data: {
-        checkIn: newCheckIn,
+        checkIn: newCheckIn, waitlistRequestedCheckIn: requestedCheckInAfterEdit(booking, newCheckIn),
         checkOut: newCheckOut,
         nonMemberHoldUntil: newNonMemberHoldUntil,
         status: newStatus,

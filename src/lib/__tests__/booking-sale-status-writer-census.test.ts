@@ -42,6 +42,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { RELEASE_ADMIN_CAPACITY_HOLD_UPDATE, RELEASE_WHOLE_LODGE_HOLD_UPDATE } from "@/lib/booking-status";
 import { compareOrdinal } from "@/lib/ordinal-order";
+import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
 import { callsInOwnBody, delegateCallsInOwnBody, enclosingFunction } from "./support/function-scope";
 import { productionSourceFiles } from "./support/prisma-delegate-read-scan";
 import { type SingleFileProgram, singleFileProgram } from "./support/single-file-program";
@@ -74,6 +75,7 @@ const REVIEWED: Record<string, Classification> = {
   "src/app/api/bookings/[id]/confirm-draft/route.ts|PAID|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "a $0 draft confirms (#4738)" },
   "src/app/api/bookings/[id]/waitlist-confirm/route.ts|PAID|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "a $0 waitlist offer confirms (#4738)" },
   "src/lib/booking-import/write.ts|PAID|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "an imported free stay confirms (#5005); a paid one settles through the settle" },
+  "src/lib/waitlist-review-approval.ts|PAID|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "an officer approves a waitlist stay with nothing left to pay (ALP-1269)" },
   "src/lib/cron-confirm-pending.ts|PAID|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "the cron confirms a $0 provisional booking (#4738)" },
   // --- CANCELLED: a cancellation ---
   "src/lib/booking-cancel.ts|CANCELLED|5": { kind: "POSTS", call: "postCancellationLedgerLines", why: "every cancel path: R04, pending or confirmed" },
@@ -96,7 +98,12 @@ const REVIEWED: Record<string, Classification> = {
   "src/lib/booking-guest-removal-service.ts|computed:lifecycle.newStatus{?}|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "the zero-dollar auto-pay confirms" },
   "src/app/api/admin/bookings/[id]/force-confirm/route.ts|computed:nextStatus{AWAITING_REVIEW,PAID,PAYMENT_PENDING}|1": { kind: "POSTS", call: "postStoredBookingConfirmationLedgerLines", why: "PAID only for a $0 booking, which confirms (#4738); otherwise AWAITING_REVIEW or PAYMENT_PENDING" },
   "src/app/api/bookings/[id]/guests/route.ts|computed:holdAdjustedStatus{?,PAYMENT_PENDING}|1": { kind: "NO_SALE_STATUS", why: "unchanged, or PENDING to PAYMENT_PENDING" },
+  "src/app/api/bookings/[id]/guests/route.ts|spread:reviewFields{?}|1": { kind: "NO_SALE_STATUS", why: "the same write's seven review columns from resolveGuestAddReviewFields, which carry no status (pinned by awaiting-review-release-one-writer.test.ts)" },
   "src/lib/booking-create.ts|computed:effectiveStatus{?,AWAITING_REVIEW,CONFIRMED,PAYMENT_PENDING,PENDING}|1": { kind: "NO_SALE_STATUS", why: "AWAITING_REVIEW or the requested PENDING, PAYMENT_PENDING or CONFIRMED" },
+  "src/app/api/admin/bookings/[id]/force-confirm/route.ts|spread:reviewPark{?}|1": { kind: "NO_SALE_STATUS", why: "the review columns of `waitlistConfirmReviewPark` (ALP-1269), never a status" },
+  "src/lib/waitlist.ts|payload:updateData{?,AWAITING_REVIEW,PAYMENT_PENDING,PENDING}|1": { kind: "NO_SALE_STATUS", why: "a member's waitlist accept: it waits for payment, a hold's end or an officer, and spreads the same review columns" },
+  "src/lib/waitlist-nights-left.ts|spread:shortenedStayColumns(candidate, stay){?}|1": { kind: "NO_SALE_STATUS", why: "the nights left of a waitlist entry (ALP-1269): its dates and review columns, never its status" },
+  "src/lib/waitlist-nights-left.ts|spread:shortenedStayColumns(entry, stay){?}|1": { kind: "NO_SALE_STATUS", why: "the same columns, for an entry offered at another lodge" },
   "src/lib/payment-reconciliation.ts|computed:restoredStatus{?,PAYMENT_PENDING}|1": { kind: "NO_SALE_STATUS", why: "a mark-paid reversal restores the unpaid status" },
 };
 
@@ -129,6 +136,7 @@ const PAID_PAYMENT_ROW: Record<string, string> = {
   "src/app/api/bookings/[id]/confirm-draft/route.ts|PAID|1": "payment.create",
   "src/app/api/bookings/[id]/waitlist-confirm/route.ts|PAID|1": "payment.create",
   "src/lib/booking-import/write.ts|PAID|1": "createZeroPriceConfirmationPayment",
+  "src/lib/waitlist-review-approval.ts|PAID|1": "applyLifecycleTransitions",
   "src/lib/cron-confirm-pending.ts|PAID|1": "writeZeroWorthConfirmPayment",
   "src/lib/booking-date-modification-service.ts|computed:newStatus{?,PAID,PAYMENT_PENDING}|1": "payment.upsert",
   "src/lib/booking-batch-modification-service.ts|computed:lifecycle.newStatus{?}|1": "applyLifecycleTransitions",
@@ -153,6 +161,7 @@ function paymentRowCallsInOwnBody(scope: ts.Node, call: string): number {
 
 /** Spreads of an imported constant, checked here to hold no `status` at all. */
 const STATUS_FREE_CONSTANTS: Record<string, object> = {
+  CLEARED_WAITLIST_OFFER,
   RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
   RELEASE_WHOLE_LODGE_HOLD_UPDATE,
 };

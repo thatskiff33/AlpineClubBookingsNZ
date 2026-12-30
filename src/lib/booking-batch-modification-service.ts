@@ -6,9 +6,9 @@ import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
 import { resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
 import type { Role } from "@prisma/client";
-
 import { bookingPromoCodeLabel } from "@/lib/booking-promo-redemptions";
 import { bookingOwner } from "@/lib/booking-owner";
+import { requestedCheckInAfterEdit } from "@/lib/booking-promotions";
 import { readReductionAgainstUnpaidAsk } from "@/lib/additional-ask-reduction";
 import { queueEditAskFollowUps } from "@/lib/unpaid-ask-billed-offset-note";
 import { logAudit } from "@/lib/audit";
@@ -138,6 +138,7 @@ import { formatDateOnly } from "@/lib/date-only";
 import { loadCancellationPolicy } from "@/lib/cancellation";
 import { calculateFullReductionSettlementOptions, fullReductionLockedReads, refundableCashForModification } from "@/lib/booking-modify-settlement-options";
 import { buildIdentityOnlyPricing } from "@/lib/booking-identity-only-pricing";
+import { assertBedsForReviewPark } from "@/lib/booking-modify-hold";
 import { assertOfficerWorkPartyCorrectionCall, workPartyCorrectionCodeDay, workPartyCorrectionRecord, workPartyCorrectionSkipsBedCheck, type OfficerWorkPartyCorrection } from "@/lib/booking-batch-work-party-correction";
 import { bookingFinalPriceCents } from "@/lib/booking-final-price";
 import { postModificationLedgerLines } from "@/lib/booking-ledger-modification-sync";
@@ -1125,16 +1126,15 @@ export async function modifyBookingBatch({
     // price-preserving for the same reason and takes the same echo.
     //
     // #2978 review: an other-lodge election is NEVER price-preserving, whatever
-    // else the request carries. A name edit plus a tick used to take this echo,
-    // which writes the per-guest flag from the election while leaving every
-    // locked night exactly as it was — the officer sees the tick land and the
-    // total never moves, and the row then reads "(Other Club Member)" beside a
-    // fee that says otherwise. Same reasoning as `linkGuestToMember`: a re-rate
+    // else the request carries. This echo would write the per-guest flag and
+    // leave every locked night as it was, so the row would read "(Other Club
+    // Member)" beside a fee that says otherwise. Same reasoning as `linkGuestToMember`: a re-rate
     // has to reach the rate resolver. `classifyModificationRequest` folds it in
     // at `pricePreserving` only, so the quote-priced exemptions above keep the
     // meaning `modify-quote` gives them.
     const pricePreservingModification = priceClass.pricePreserving;
-
+    // ALP-1276: the echo skips the pricing pass's bed check, and a park takes beds.
+    if (pricePreservingModification) await assertBedsForReviewPark(tx, { booking, lodgeId: bookingLodgeId, guests: guestPlan.guestsForPricing, parkForReview: guestPlan.reviewUpdate.parkForReview });
     const pricingResult = pricePreservingModification
       ? buildIdentityOnlyPricing(booking)
       : await calculateModifiedPricing(tx, {
@@ -1556,7 +1556,7 @@ export async function modifyBookingBatch({
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
       data: {
-        checkIn: dates.newCheckIn,
+        checkIn: dates.newCheckIn, waitlistRequestedCheckIn: requestedCheckInAfterEdit(booking, dates.newCheckIn),
         checkOut: dates.newCheckOut,
         totalPriceCents: newTotalPriceCents,
         discountCents: promo.newDiscountCents,
@@ -1580,9 +1580,9 @@ export async function modifyBookingBatch({
         // capacity against the new nights/guests, so RECONCILE the marker —
         // stamp when admitted over capacity behind a confirm, CLEAR a prior
         // stamp when the change fits, so a stale flag can't suppress a
-        // legitimate cancel later. A price-preserving edit checked nothing, so an
-        // unpaid approved request, which keeps its beds, keeps it too (ALP-1255).
-        ...(pricePreservingModification && editsUnpaidApprovedRequest
+        // legitimate cancel later. A price-preserving edit moved no guest or night
+        // and re-checked nothing, so the approval still stands (ALP-1282).
+        ...(pricePreservingModification
           ? {}
           : { capacityOverriddenAt: capacityOverridden ? new Date() : null, capacityOverriddenByMemberId: capacityOverridden ? actor.id : null }),
         // #2266: the stored credit election (#2265). A conditional spread so
@@ -1871,7 +1871,7 @@ export async function modifyBookingBatch({
       plan: payments.organiserChildRefund,
       bookingId,
       payment: booking.payment,
-      bookingModificationId: bookingModification.id,
+      bookingModificationId: bookingModification.id, journal: preparation.journal, actorMemberId: actor.id,
     });
 
     // Fire the deferred envelope constraint triggers here so a violation is

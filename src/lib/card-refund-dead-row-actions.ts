@@ -37,6 +37,7 @@ import { cardRefundFailedLaterRefundId } from "@/lib/payment-recovery-keys";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 
 /**
@@ -119,7 +120,7 @@ export async function closeCardRefundNothingLeftOwed(input: NothingLeftOwedInput
   if (expected.length === 0 || expected.length !== input.expectedStripeRefundIds.length) {
     throw new DeadCardRefundActionError("Name the Stripe refunds that cover this card refund, each once.", 400);
   }
-  return prisma.$transaction(async (tx) => {
+  const closed = await prisma.$transaction(async (tx) => {
     const { operation, payment, booking } = await lockDeadCardRefundRow(tx, input.operationId, REFUSALS);
     const { ownCents, owedCents } = deadCardRefundStillOwed(payment, operation.id);
     if (owedCents !== 0) {
@@ -161,6 +162,8 @@ export async function closeCardRefundNothingLeftOwed(input: NothingLeftOwedInput
     });
     return { operationId: operation.id, bookingId: operation.bookingId, paymentId: payment.id, coveredBy };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  await recountAfterCardReturn(closed.paymentId, "card-refund-nothing-owed"); // #5466
+  return closed;
 }
 
 /**

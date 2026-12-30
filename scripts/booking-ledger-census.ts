@@ -30,7 +30,7 @@ import {
   type BookingLedgerCensusReport,
 } from "../src/lib/booking-ledger-projection-census-report";
 import { censusBookingLedgerProjection } from "../src/lib/booking-ledger-projection-census-store";
-import { bookingJournalInactiveReason, listUnjournaledCreditRows, type UnjournaledCreditFinding } from "../src/lib/member-money";
+import { bookingJournalInactiveReason, listUnjournaledCreditRows, readCreditBalanceCensus, type CreditBalanceCensus, type CreditBalanceDifference, type UnjournaledCreditFinding } from "../src/lib/member-money";
 import { withReadOnlySnapshot } from "../src/lib/read-only-snapshot";
 import { prisma } from "../src/lib/prisma";
 import { formatCents, formatSignedCents } from "../src/lib/utils";
@@ -40,7 +40,8 @@ const USAGE = `Usage:
                                  [--write-acknowledgement-draft <new-file.json>]
 
   --json                 Print the whole report (every disagreement, class
-                         instance, coverage gap and integrity finding) as JSON.
+                         instance, coverage gap and integrity finding) as JSON,
+                         with unjournaledCredit and creditBalance.
   --fail-on-gap          Exit with status 2 unless the verdict is GATE_OPEN.
   --acknowledged <file>  The owner's acknowledgements: a JSON array of
                          {bookingId, identity or class, cents, reference}. An
@@ -178,6 +179,51 @@ function unjournaledCreditSection(rows: readonly UnjournaledCreditFinding[]): st
   return out.join("\n");
 }
 
+function describeDifference(row: CreditBalanceDifference, money: (cents: number) => string): string {
+  const member = `member ${row.memberId ?? "(none)"}`;
+  switch (row.class) {
+    case "MEMBER_BALANCE_UNEXPLAINED":
+      return `${member}  credit rows ${money(row.rowCents)}  waiting ${money(row.waitingCents)}  journal ${money(row.journalCents)}  unexplained ${money(row.differenceCents)}`;
+    case "ROW_CENTS_DIFFER":
+      return `${member}  row ${row.creditId}  row ${money(row.rowCents)}  journal ${money(row.journalCents)}`;
+    case "JOURNAL_LOT_WITHOUT_ROW":
+      return `${member}  lot ${row.creditLotId}  journal ${money(row.journalCents)}`;
+    case "LOT_ON_ANOTHER_MEMBER":
+      return `${member}  lot ${row.creditLotId}, whose row names member ${row.rowMemberId}  journal ${money(row.journalCents)}`;
+  }
+}
+
+/** #4517: each member's credit rows against the journal's credit for them. Not a gate. */
+function creditBalanceSection(census: CreditBalanceCensus, format: ClubFormat): string {
+  const money = (cents: number) => formatSignedCents(cents, format);
+  const out = [
+    "", `Member credit, rows against the journal (does not hold the gate): ${census.differences.length} difference(s)`,
+    `  members ${census.members}, credit rows ${census.rows}, journal lots ${census.lots}; rows ${money(census.rowCents)}, waiting for M9 ${money(census.waitingCents)}, journal ${money(census.journalCents)}`,
+  ];
+  for (const row of census.differences.slice(0, EXAMPLES * 2)) out.push(`  ${row.class}  ${describeDifference(row, money)}`);
+  if (census.differences.length > EXAMPLES * 2) out.push("  … (--json for all)");
+  if (census.waiting.length > 0) out.push("  waiting for M9, per member, newest first (not a difference):");
+  for (const row of census.waiting.slice(0, EXAMPLES)) out.push(`    member ${row.memberId}  ${row.class}  ${row.reason}  ${row.rows} row(s)  ${money(row.cents)}  newest ${row.newestAt.toISOString()}`);
+  if (census.waiting.length > EXAMPLES) out.push("    … (--json for all)");
+  return out.join("\n");
+}
+
+/** Both credit reads, of one snapshot, so a row posted between them is never both waiting and in the journal. A failure is reported, never thrown. */
+async function readCreditCensus(): Promise<{ unjournaled?: UnjournaledCreditFinding[]; balance?: CreditBalanceCensus; error?: string }> {
+  const credit: { unjournaled?: UnjournaledCreditFinding[]; balance?: CreditBalanceCensus; error?: string } = {};
+  try {
+    await withReadOnlySnapshot(prisma, async (tx) => {
+      const unjournaled = await listUnjournaledCreditRows(tx);
+      credit.unjournaled = unjournaled;
+      credit.balance = await readCreditBalanceCensus(tx, unjournaled);
+    }, { timeout: 120_000 });
+  } catch (error: unknown) {
+    credit.error = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`Member credit census failed; the booking-ledger gate is unchanged: ${credit.error}\n`);
+  }
+  return credit;
+}
+
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
   // Refuse before reading anything; the write itself refuses again (`wx`).
@@ -189,20 +235,21 @@ async function main(): Promise<void> {
   const report = await censusBookingLedgerProjection(prisma, { acknowledgements, journalInactive: bookingJournalInactiveReason(format) });
   // The gate report is printed before the credit walk. That walk is not a gate, and a slow history must not swallow the verdict.
   if (!options.json) process.stdout.write(`${summary(report, format)}\n`);
-  let unjournaledCredit: UnjournaledCreditFinding[] = [];
-  let unjournaledCreditError: string | undefined;
-  try {
-    unjournaledCredit = await withReadOnlySnapshot(prisma, (tx) => listUnjournaledCreditRows(tx), { timeout: 120_000 });
-  } catch (error: unknown) {
-    unjournaledCreditError = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`Unjournaled credit census failed; the booking-ledger gate above is unchanged: ${unjournaledCreditError}\n`);
-  }
+  const credit = await readCreditCensus();
+  // The list may have been read before the comparison failed; it is then still printed.
+  const unjournaledCreditError = credit.unjournaled ? undefined : credit.error;
+  const creditBalanceError = credit.balance ? undefined : credit.error;
   if (options.json) {
-    process.stdout.write(`${JSON.stringify({ ...report, unjournaledCredit, ...(unjournaledCreditError ? { unjournaledCreditError } : {}) }, null, 2)}\n`);
-  } else if (unjournaledCreditError) {
-    process.stdout.write(`\nUnjournaled member credit (M9 back-posts these; they do not hold the gate): unavailable (${unjournaledCreditError})\n`);
+    process.stdout.write(`${JSON.stringify({
+      ...report,
+      unjournaledCredit: credit.unjournaled ?? [], ...(unjournaledCreditError ? { unjournaledCreditError } : {}),
+      creditBalance: credit.balance ?? null, ...(creditBalanceError ? { creditBalanceError } : {}),
+    }, null, 2)}\n`);
   } else {
-    process.stdout.write(`${unjournaledCreditSection(unjournaledCredit)}\n`);
+    process.stdout.write(credit.unjournaled ? `${unjournaledCreditSection(credit.unjournaled)}\n`
+      : `\nUnjournaled member credit (M9 back-posts these; they do not hold the gate): unavailable (${unjournaledCreditError})\n`);
+    process.stdout.write(credit.balance ? `${creditBalanceSection(credit.balance, format)}\n`
+      : `\nMember credit, rows against the journal (does not hold the gate): unavailable (${creditBalanceError})\n`);
   }
   if (options.draft) process.stderr.write(`${writeDraft(options.draft, draftBookingLedgerAcknowledgements(report))}\n`);
   if (options.failOnGap && report.verdict !== "GATE_OPEN") process.exitCode = 2;

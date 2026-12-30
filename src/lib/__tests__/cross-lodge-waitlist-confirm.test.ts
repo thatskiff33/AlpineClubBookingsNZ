@@ -46,6 +46,8 @@ const txClient = {
     update: mocks.bookingUpdate,
     updateMany: mocks.bookingUpdateMany,
   },
+  // ALP-1363: the consent requests a cancelled booking leaves open are closed with it.
+  bookingGuest: { updateMany: vi.fn(async () => ({ count: 0 })) },
   lodge: { findUnique: mocks.lodgeFindUnique },
   season: { findMany: mocks.seasonFindMany },
   groupDiscountSetting: { findUnique: mocks.groupDiscountFindUnique },
@@ -749,6 +751,7 @@ describe("confirmCrossLodgeWaitlistOffer paid-up-adult requirement (#2543)", () 
     // participant mapper rather than passed raw.
     expect(mocks.prismaBookingGuestFindMany).toHaveBeenCalledWith({
       where: { bookingId: "entry-1" },
+      include: { nights: true },
     });
     expect(input.participants).toEqual([
       expect.objectContaining({

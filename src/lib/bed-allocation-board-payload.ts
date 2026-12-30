@@ -6,11 +6,12 @@
  */
 import type { BedType } from "@prisma/client";
 import type {
-  BedAllocationAgeTier,
   BedAllocationCandidate,
   UnallocatedGuestNight,
 } from "@/lib/bed-allocation";
+import type { BedAllocationAgeTier } from "@/lib/bed-allocation-age-mix";
 import type { BedAllocationSettingsPayload } from "@/lib/bed-allocation-admin-settings";
+import type { SplitBookingHalf } from "@/lib/split-guest-children";
 
 export interface AdminBedAllocationWarning {
   id: string;
@@ -74,8 +75,12 @@ export interface DashboardBooking {
   memberName: string;
   guests: DashboardGuest[];
   requestedRoom: DashboardRequestedRoom | null;
-  // Split-booking group link (#738): set on the provisional non-member child.
+  // The stored link to another booking: a split booking's member half (#738), or
+  // a Group Trip joiner's organiser (#796). It does not say which.
   parentBookingId: string | null;
+  // Which half of one owner's split booking this is (ALP-1364); null for every
+  // other booking, a Group Trip joiner's and organiser's included.
+  splitHalf: SplitBookingHalf | null;
   // Exclusive whole-lodge hold on THIS booking (ADR-001, #120): its guests are
   // short-circuited out of per-bed allocation and shown as an exclusive-hold
   // banner instead. Admin-only signal.

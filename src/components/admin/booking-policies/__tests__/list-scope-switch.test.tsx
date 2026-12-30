@@ -83,7 +83,7 @@ vi.mock("../policy-scope-select", () => ({
 
 import { getAdminPage } from "@/lib/admin-hubs";
 import { BookingPeriodsSection } from "../booking-periods-section";
-import { MinimumNightStaySection } from "../minimum-night-stay-section";
+import { ScopedMinimumNightStaySection } from "./support/scoped-minimum-night-stay-section";
 import { minimumStayWrites } from "../minimum-stay-refusals";
 import { periodWrites } from "../booking-period-refusals";
 
@@ -280,7 +280,7 @@ describe("MinimumNightStaySection scope switching (#2142 review)", () => {
       [CLUB_MIN_STAY],
       [{ ...CLUB_MIN_STAY, id: "lodge-min", name: "Lodge One Saturdays" }],
     );
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     await waitFor(() =>
       expect(screen.getByText("Club Wide Saturdays")).toBeTruthy(),
     );
@@ -295,7 +295,7 @@ describe("MinimumNightStaySection scope switching (#2142 review)", () => {
 
   it("shows no rows and no row actions when the switch FAILS", async () => {
     const fetchMock = stubFetch([CLUB_MIN_STAY], "fail");
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     await waitFor(() =>
       expect(screen.getByText("Club Wide Saturdays")).toBeTruthy(),
     );
@@ -320,7 +320,7 @@ describe("MinimumNightStaySection scope switching (#2142 review)", () => {
 
   it("closes an open editor on a scope switch", async () => {
     stubFetch([CLUB_MIN_STAY], []);
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy(),
     );
@@ -366,7 +366,7 @@ describe("a failed FIRST load is unknown, not empty (#2142 review)", () => {
       "fetch",
       vi.fn(async () => new Response("{}", { status: 500 })),
     );
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
 
     await waitFor(() =>
       expect(
@@ -404,7 +404,7 @@ describe("the scope select survives its own scope change (#2142 review)", () => 
     ],
     [
       "MinimumNightStaySection",
-      () => <MinimumNightStaySection />,
+      () => <ScopedMinimumNightStaySection />,
       [CLUB_MIN_STAY],
       [{ ...CLUB_MIN_STAY, id: "lodge-min", name: "Lodge One Saturdays" }],
     ],
@@ -458,7 +458,7 @@ describe("the feedback live regions are registered before they have content (#21
     ],
     [
       "MinimumNightStaySection",
-      () => <MinimumNightStaySection />,
+      () => <ScopedMinimumNightStaySection />,
       /Could not load the minimum stay policies/i,
     ],
   ];
@@ -535,7 +535,7 @@ describe("the unknown-scope card can retry in place (#2142 review)", () => {
           : jsonResponse([CLUB_MIN_STAY]),
       ),
     );
-    render(<MinimumNightStaySection />);
+    render(<ScopedMinimumNightStaySection />);
     await waitFor(() =>
       expect(
         screen.getByText(
@@ -569,7 +569,7 @@ describe.each([
   },
   {
     name: "MinimumNightStaySection",
-    section: () => <MinimumNightStaySection />,
+    section: () => <ScopedMinimumNightStaySection />,
     row: CLUB_MIN_STAY,
     outcomes: minimumStayWrites,
     failed: /Could not load the minimum/i,

@@ -4,6 +4,7 @@ import {
   CAPTURED_TRANSACTION_STATUS_LIST,
   OPEN_INTENT_TRANSACTION_STATUS_LIST,
 } from "@/lib/payment-transaction-status";
+import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { IMMEDIATE_PAYMENT_BOOKING_STATUSES } from "@/lib/booking-status";
 
 export type BookingPaymentMode = "payment" | "setup";
@@ -177,13 +178,16 @@ export function buildUnpaidConfirmedWholeLodgeWhere(): Prisma.BookingWhereInput 
  *   booking that switched with a bed hold) and is refused by the caller's
  *   "not already Internet Banking" check, not by this rule.
  *
+ * Neither may switch while an officer's review keeps it from being paid
+ * (ALP-1276, `INV-MOD-013`).
+ *
  * The caller still applies its own gates (modules on, not deleted, not
  * organiser-settled, not already Internet Banking, a price to pay).
  */
-export function isSwitchableToInternetBanking(booking: {
-  status: string;
-  wholeLodgeHold?: boolean | null;
-}): boolean {
+export function isSwitchableToInternetBanking(
+  booking: Parameters<typeof openReviewBlocksNewPayment>[0] & { wholeLodgeHold?: boolean | null },
+): boolean {
+  if (openReviewBlocksNewPayment(booking)) return false;
   if (booking.status === "PAYMENT_PENDING") return true;
   return booking.status === "CONFIRMED" && booking.wholeLodgeHold === true;
 }

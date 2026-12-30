@@ -121,7 +121,11 @@ header and any empty, malformed, missing, extra, or reordered schema blocks the
 entire policy plan. Only a valid header-only file means "clear this set".
 
 The same strictness covers `booking-policies/adult-member-hosting.csv` (#2364),
-the second file in that category, for the same reason.
+the second file in that category, for the same reason. The third,
+`booking-policies/waitlist-minimum-stay.csv` (ALP-1269), is as strict when it is
+present but may be absent: absent means "not carried", the target keeps its
+answers, and the preview says so. A missing file therefore deletes nothing, so
+adding it raised no version.
 
 The manifest version is an exact capability boundary, not a semver range:
 `readBundle` accepts only `formatVersion === CONFIG_TRANSFER_FORMAT_VERSION`.

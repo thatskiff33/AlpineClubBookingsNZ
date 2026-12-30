@@ -1164,13 +1164,13 @@ permits a past check-in within a **365-day rolling lookback**
 (`RETROACTIVE_BOOKING_MAX_LOOKBACK_DAYS`); it is enforced at the route **and**
 re-checked in `createConfirmedBooking` against the **resolved stay envelope**
 (guest nights can expand the stay before the requested check-in, #713 — the
-route's lookback and lock-date guards also run on the envelope check-in). Two
-internal callers legitimately create a booking whose check-in is already past
-and carry the service-only `allowPastCheckIn` marker instead: group join (the
-child inherits the organiser's whole-stay dates, #1387) and cross-lodge waitlist
-confirm (a 48-hour offer accepted after NZ midnight) — the marker skips only the
-past-date rejection, never the retroactive semantics, and is not exposed via the
-API. Any of the three flags (`allowPastDates`, `confirmOverCapacity`,
+route's lookback and lock-date guards also run on the envelope check-in). One
+internal caller legitimately creates a booking whose check-in is already past
+and carries the service-only `allowPastCheckIn` marker instead: group join (the
+child inherits the organiser's whole-stay dates, #1387) — the marker skips only
+the past-date rejection, never the retroactive semantics, and is not exposed via
+the API. A cross-lodge waitlist offer accepted after NZ midnight no longer needs
+it: it books only the nights left (`INV-CAP-044`). Any of the three flags (`allowPastDates`, `confirmOverCapacity`,
 `notifyMember`) present without the ADMIN role is a 403; the flag combination is
 validated (any flag without `forMemberId` → 400, `confirmOverCapacity` with
 `draft`/`waitlist` → 400, retroactive `draft`/`waitlist` → 400). A retroactive

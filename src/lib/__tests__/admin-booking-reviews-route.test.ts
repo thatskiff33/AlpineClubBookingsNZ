@@ -37,10 +37,16 @@ function rows(prefix: string, count: number) {
   return Array.from({ length: count }, (_, index) => ({ id: `${prefix}-${index}` }));
 }
 
-const pendingWhere = { deletedAt: null, adminReviewStatus: "PENDING" };
-const decidedWhere = {
+const pendingWhere = {
   deletedAt: null,
-  adminReviewStatus: { in: ["APPROVED", "REJECTED"] },
+  adminReviewStatus: "PENDING",
+  status: { notIn: ["CANCELLED", "BUMPED"] },
+};
+const decidedStatuses = { adminReviewStatus: { in: ["APPROVED", "REJECTED"] } };
+/** The ALL clause (waiting, or decided) narrowed to its decided half. */
+const decidedWhere = {
+  OR: [pendingWhere, { deletedAt: null, ...decidedStatuses }],
+  ...decidedStatuses,
 };
 
 /**

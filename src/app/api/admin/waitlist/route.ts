@@ -15,6 +15,8 @@ import {
 } from "@/lib/connection-shapes/bookings-review-queues";
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { getWaitlistOfferEmailDeliveries } from "@/lib/waitlist-offer-email-visibility";
+import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
+import { waitlistStayLeft } from "@/lib/waitlist-nights-left";
 import {
   WAITLIST_QUEUE_ORDER_BY,
   getDisplayedWaitlistPositions,
@@ -59,6 +61,17 @@ const querySchema = adminWaitlistQuerySchema
     }
   });
 
+/** `INV-CAP-044`: what an offer would cover today, beside the check-in asked for. */
+function nightsLeftFields(entry: Parameters<typeof waitlistStayLeft>[0], today: Date) {
+  const stay = waitlistStayLeft(entry, today);
+  // A finished stay has no nights left, but an earlier offer may have shortened it.
+  const requestedCheckIn = stay ? stay.requestedCheckIn : entry.waitlistRequestedCheckIn;
+  return {
+    firstNightLeft: stay && formatDateOnly(stay.checkIn),
+    requestedCheckIn: requestedCheckIn && formatDateOnly(requestedCheckIn),
+  };
+}
+
 /**
  * GET /api/admin/waitlist — waitlisted and offered bookings, in queue order.
  * Also the AI app action `list_waitlist` (ALP-719).
@@ -98,7 +111,12 @@ export async function GET(request: NextRequest) {
         member: { select: { id: true, firstName: true, lastName: true, email: true } },
         // #3369: the owner may be an Organisation; bookingOwner() reads both.
         organisation: { select: { name: true, email: true } },
-        guests: { select: { id: true, firstName: true, lastName: true, ageTier: true, isMember: true } },
+        guests: {
+          select: {
+            id: true, firstName: true, lastName: true, ageTier: true, isMember: true,
+            stayStart: true, stayEnd: true, nights: { select: { stayDate: true } },
+          },
+        },
       },
       // The queue's own join order (#5402).
       orderBy: WAITLIST_QUEUE_ORDER_BY,
@@ -114,6 +132,8 @@ export async function GET(request: NextRequest) {
   // or paused entry, and the reason says which pause it is (ALP-1211).
   const positions = await getDisplayedWaitlistPositions(prisma, bookings);
 
+  const today = await clubTodayDateOnlyInstant();
+
   const entries = bookings.map((b): AdminWaitlistEntry => ({
     id: b.id,
     memberName: `${bookingOwner(b).member.firstName} ${bookingOwner(b).member.lastName}`,
@@ -124,8 +144,9 @@ export async function GET(request: NextRequest) {
     memberId: bookingOwner(b).memberId,
     checkIn: formatDateOnly(b.checkIn),
     checkOut: formatDateOnly(b.checkOut),
+    ...nightsLeftFields(b, today),
     guestCount: b.guests.length,
-    guests: b.guests,
+    guests: b.guests.map(({ id, firstName, lastName, ageTier, isMember }) => ({ id, firstName, lastName, ageTier, isMember })),
     status: b.status,
     waitlistPosition: positions.get(b.id)?.position ?? null,
     waitlistPausedReason: positions.get(b.id)?.pausedReason ?? null,

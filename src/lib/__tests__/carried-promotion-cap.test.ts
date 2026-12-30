@@ -135,6 +135,31 @@ describe("scaleCarriedRedemptions", () => {
     ).not.toBeNull();
   });
 
+  describe("one code raised the price beside one that cut it (ALP-1269, a waitlist approval's floor and ceiling)", () => {
+    const mixed = [redemption("r1", 5_000, [["owner", 5_000]]), redemption("r2", -6_000, [["owner", -6_000]])];
+    it("is not stretched past the stored figure: $10 off would become $350 on and $420 off", () => {
+      expect(scaleCarriedRedemptions(mixed, -1_000, -7_000)).toBeNull();
+    });
+    it("is not turned round: a net cut made a net rise would swap which code raised", () => {
+      expect(scaleCarriedRedemptions(mixed, -1_000, 500)).toBeNull();
+    });
+    it.each([["stretched", -7_000], ["turned round", 9_500]])("one code that raised one member and cut another is not %s", (_, cap) => {
+      const setPrice = [redemption("r1", -1_000, [["child", 5_000], ["adult", -6_000]])];
+      expect(scaleCarriedRedemptions(setPrice, -1_000, cap)).toBeNull();
+      expect(figures(scaleCarriedRedemptions(setPrice, -1_000, -500))).toMatchObject([{ allocations: [["child", 2_500, 0, 0], ["adult", -3_000, 3_000, 0]] }]);
+    });
+    it("is still scaled to a share of the stored figure", () => {
+      expect(figures(scaleCarriedRedemptions(mixed, -1_000, -500))).toMatchObject([
+        { priceAdjustmentCents: 2_500 }, { priceAdjustmentCents: -3_000 },
+      ]);
+    });
+    it("codes that all cut are stretched in proportion", () => {
+      expect(figures(scaleCarriedRedemptions(
+        [redemption("r1", -4_000, [["owner", -4_000]]), redemption("r2", -6_000, [["owner", -6_000]])], -10_000, -12_000,
+      ))).toMatchObject([{ priceAdjustmentCents: -4_800 }, { priceAdjustmentCents: -7_200 }]);
+    });
+  });
+
   it("scales nothing where the records do not add up to the stored figure, or there are none", () => {
     expect(scaleCarriedRedemptions([redemption("r1", -3_000, [["owner", -3_000]])], -5_000, -1_000)).toBeNull();
     expect(scaleCarriedRedemptions([], -5_000, -1_000)).toBeNull();
