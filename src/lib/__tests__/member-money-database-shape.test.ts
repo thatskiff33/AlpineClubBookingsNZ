@@ -13,7 +13,7 @@ import { CAPTURE_EVIDENCE_KEYS } from "@/lib/member-money/internal/application-r
 import { MEMBER_MONEY_DATABASE_SHAPE } from "@/lib/member-money/internal/database-shape";
 import { MEMBER_MONEY_RELATIONS } from "@/lib/member-money-tables";
 
-const MIGRATION = ["20261127010000_member_money_journal", "20261210080000_member_money_applications", "20261221030000_member_money_export_manifest", "20261222050000_member_money_export_supplementary", "20270105100100_member_money_export_coverage_release", "20270115090000_member_money_group_refund_captures"].map((name) => readFileSync(`prisma/migrations/${name}/migration.sql`, "utf8")).join("\n");
+const MIGRATION = ["20261127010000_member_money_journal", "20261210080000_member_money_applications", "20261221030000_member_money_export_manifest", "20261222050000_member_money_export_supplementary", "20270105100100_member_money_export_coverage_release", "20270115100000_member_money_group_refund_captures"].map((name) => readFileSync(`prisma/migrations/${name}/migration.sql`, "utf8")).join("\n");
 
 /** Each relation's names, sorted, from `[relation, name]` pairs. */
 function namesByRelation(pairs: Iterable<readonly [string, string]>) {
@@ -45,7 +45,7 @@ describe("member money database shape (#4513)", () => {
   });
 
   it("reads a line's capture from the same two evidence keys the app writes and reads it by (#4518)", () => {
-    const latest = readFileSync("prisma/migrations/20270115090000_member_money_group_refund_captures/migration.sql", "utf8");
+    const latest = readFileSync("prisma/migrations/20270115100000_member_money_group_refund_captures/migration.sql", "utf8");
     const read = [...new Set([...latest.matchAll(/evidence->>'(\w+)'/g)].map(([, key]) => key))].sort();
     expect(read).toEqual(Object.values(CAPTURE_EVIDENCE_KEYS).sort());
   });
