@@ -34,7 +34,7 @@ function buildBooking(
     checkOut: "2026-07-12",
     memberName: "Example Member",
     requestedRoom: null,
-    parentBookingId: null,
+    splitHalf: null,
     wholeLodgeHold: false,
     overlapsExclusiveHold: false,
     ...overrides,

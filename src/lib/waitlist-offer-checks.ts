@@ -7,9 +7,10 @@
 import { BookingStatus, WaitlistMinimumStayBasis, type Booking, type Prisma } from "@prisma/client";
 
 import { logAudit } from "@/lib/audit";
-import { waitlistOfferWaitsForReview } from "@/lib/booking-review";
+import { waitlistOfferAsksMembersAgain, waitlistOfferWaitsForReview } from "@/lib/booking-review";
 import type { ClubFormat } from "@/lib/club-format";
 import logger from "@/lib/logger";
+import type { MemberGuestReplacementPolicy } from "@/lib/member-guest-consent-replace";
 import { formatCents } from "@/lib/utils";
 import { WAITLIST_OFFER_NIGHTS_CHANGED_CODE } from "@/lib/waitlist-confirm-recovery-contract";
 import { readWaitlistMinimumStayBasis } from "@/lib/waitlist-minimum-stay-policy";
@@ -156,7 +157,9 @@ export function offerNightsChanged(
   priceCents: number,
   format: ClubFormat,
   booking: Omit<Parameters<typeof waitlistOfferWaitsForReview>[0], "guests">,
+  memberGuestPolicy: MemberGuestReplacementPolicy,
 ) {
+  const offered = { ...booking, guests: stay.guests };
   return {
     success: false as const,
     error:
@@ -168,7 +171,9 @@ export function offerNightsChanged(
       checkIn: stay.checkIn,
       checkOut: stay.checkOut,
       priceCents,
-      reviewBeforePayment: waitlistOfferWaitsForReview({ ...booking, guests: stay.guests }, priceCents),
+      reviewBeforePayment: waitlistOfferWaitsForReview(offered, priceCents, memberGuestPolicy),
+      /** Set for an offer at another lodge only. */
+      membersAskedAgain: booking.waitlistOfferedLodgeId ? waitlistOfferAsksMembersAgain(offered, memberGuestPolicy) : undefined,
       /** False when only the page was out of date, so this answer wrote nothing. */
       shortened: stay.nightsGone,
       /** For the audit record only: the member's answer leaves it out. */

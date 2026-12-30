@@ -24,12 +24,25 @@ export const WAITLIST_OFFER_NOT_BOOKED_YET = "Nothing is booked yet.";
  * What an offer says when the club must approve it, which
  * `waitlistOfferWaitsForReview` decides. A free one that waits has nothing to pay.
  */
-export function waitlistReviewNote({ reviewBeforePayment, priceCents }: {
+export function waitlistReviewNote({ reviewBeforePayment, priceCents, membersAskedAgain }: {
   reviewBeforePayment: boolean | undefined;
   priceCents: number;
+  membersAskedAgain?: boolean;
 }): string | null {
+  if (membersAskedAgain) return "The new booking may need an officer's approval. It may be refused if the lodge requires an adult member to stay.";
   if (!reviewBeforePayment) return null;
   return `The club must approve this booking before ${priceCents > 0 ? "you can pay" : "it is confirmed"}.`;
+}
+
+/**
+ * What an offer at another lodge says when invited members will be asked again
+ * (`INV-GUEST-021`), before the member accepts.
+ */
+export function waitlistMembersAskedAgainNote({ membersAskedAgain }: {
+  membersAskedAgain?: boolean;
+}): string | null {
+  if (!membersAskedAgain) return null;
+  return "The members you invited will be asked again, because this is a different lodge.";
 }
 
 /** Told to the member as a count only: names stay in the audit record. */
