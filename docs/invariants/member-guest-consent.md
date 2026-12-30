@@ -344,3 +344,31 @@ leave a stale row here.
   a member's behalf keeps the detailed answers.
 - **Not yet before the lookup on create:** promo usage caps and guest
   eligibility, and race-only refusals.
+
+## INV-GUEST-021
+
+- **An offer accepted at another lodge asks an agreed member again** (ALP-1363).
+  The accept books the party afresh (ADR-004) and consent never carries
+  (`INV-GUEST-011`). On the new booking:
+  - not answered stays `PENDING` on the same deadline, raised only to leave two
+    hours to answer;
+  - `CONFIRMED`, however it was given, is planned as a member's new add:
+    `PENDING` where the club asks first, told where it only notifies;
+  - `DECLINED` and `EXPIRED` copy as they are, and nobody is emailed;
+  - `NULL` stays `NULL` (`INV-GUEST-004`). A missing answer is never a yes.
+- **Every rule reads the consent the new booking will hold.** The offer asks adult
+  supervision and the paid-up adult first; hosting is asked only by the accept.
+- **The offer says so first**: its email and card tell the member that invited
+  members will be asked again, that an officer may need to approve, and that a lodge
+  requiring an adult member to stay may refuse. No offer is
+  made where the paid-up-adult rule would refuse the accept.
+- **The replaced booking's open requests close with it.** `PENDING` becomes
+  `EXPIRED` in the transaction that cancels the entry, or the new booking a moved
+  price undoes. An answer already given stands. Nobody is emailed about it.
+- **With member guests switched off**, a waiting member is still waiting. Nobody is
+  emailed, because the link would not work. A party with an agreed member the club
+  would have to ask again is not offered another lodge, and an accept is refused and
+  the entry returned to the waitlist. The create asks again under a share lock on
+  the settings row, so a switch in between cannot slip through.
+- Home: `member-guest-consent-replace.ts`. Guard:
+  `waitlist-cross-lodge-consent.realdb.test.ts`.

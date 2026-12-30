@@ -75,6 +75,11 @@ export type DelegateConsentPageState =
    * delegate (owner decision 20 Nov 2026, #5266; `INV-ADDPAY-034`).
    */
   | { kind: "BOOKING_REMOVED" }
+  /**
+   * The booking was cancelled, told ONLY to an accepted delegate. An accepted
+   * offer at another lodge does this and asks again there (`INV-GUEST-021`).
+   */
+  | { kind: "BOOKING_CANCELLED" }
   /** The viewer IS the target; their surface is the booking page (D-11). */
   | { kind: "TARGET_SELF"; bookingId: string }
   /** An accepted delegate, but the module has been switched off since. */
@@ -206,6 +211,7 @@ export async function resolveDelegateConsentPageState(params: {
   });
   if (!isDelegate) return { kind: "NOT_FOUND" };
   if (bookingRemoved) return { kind: "BOOKING_REMOVED" };
+  if (guest.booking.status === "CANCELLED") return { kind: "BOOKING_CANCELLED" };
 
   // Only an ACCEPTED delegate gets past this line; every state below may
   // honestly describe the request because the caller is entitled to know.

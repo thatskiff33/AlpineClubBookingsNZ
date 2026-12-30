@@ -1100,9 +1100,9 @@ owner decisions on #3820):
   the positive control. The planner never rewrites persisted violations
   (manual/legacy rows) — the board surfaces them as `MINOR_ADULT_MIX` warnings;
   the manual board itself is warned, not blocked, **by design** (owner decision,
-  2026-07-11, closing the deferral from #1768/PR #1775): the invariant binds
-  every automated placement path, while the manual board deliberately stays an
-  admin-judgment escape hatch with the warning as its guard. Do not add a hard
+  2026-07-11): the invariant binds every automated placement path; the manual
+  board is an admin-judgment escape hatch with the warning as its guard. The
+  reviewed move (#2595) alone refuses it, by this party rule. Do not add a hard
   block without a fresh owner decision.
 
 ### INV-CAP-010
@@ -1811,7 +1811,7 @@ capacity or double-booking violation.
   the offer and deadline stay (`OFFER_NIGHTS_CHANGED`, with nights,
   price). Paying later keeps the accepted price.
 - **Review before payment:** a paying party with no adult, or an open review at its
-  own lodge, waits in `AWAITING_REVIEW`; with no adult, always at another lodge.
+  own lodge, waits in `AWAITING_REVIEW`; elsewhere, no agreed adult (`INV-GUEST-021`) always waits.
   **Approval never reprices.** Passed nights come off, valued as an edit does (`INV-MOD-028`): sold prices and accepted codes stay,
   never above the accepted total or below $0. Codes keep whom they reached, and
   take off the nights left what they did then or do now, whichever totals
