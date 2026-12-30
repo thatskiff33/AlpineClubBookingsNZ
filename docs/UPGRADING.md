@@ -570,13 +570,19 @@ Work in this order. Have the lists from steps 13 and 14 beside you.
 
 **Known fault in this release**
 
-- Treasurer: a cancelled booking can receive more than one late bank transfer. If an
-  earlier refund on it shows only as a Xero credit note, and the first late transfer
-  had no amount the app could read, the refund task for the next transfer can be too
-  large. Example: a member paid $200, had $120 back, then paid another $50. The
-  tasks should bring the total given back to $250, but could bring it to $370. Before
-  you pay back a second late transfer, add up everything received and everything
-  already given back, and never give back more than was received.
+- Treasurer: the refund task for a late bank transfer on a cancelled booking can be
+  too large. It happens when the app had not recorded the member's payment before the
+  cancellation, and an earlier refund shows only as a Xero credit note. Two examples,
+  each with $120 already given back that way:
+  - A $200 transfer arrives, and the app can read its amount. The task should be for
+    $80, but is for $200. In all, $320 could go back on $200 received.
+  - A $200 transfer arrives with no amount the app can read, and the task is for $80,
+    which is right. Another $50 arrives. Its task should be for $50, but is for $170.
+    In all, $370 could go back on $250 received.
+
+  Before you pay back any late transfer on a cancelled booking, add up everything
+  received and everything already given back, including refunds made in Xero. Never
+  give back more than was received.
 
 #### If you roll back
 
