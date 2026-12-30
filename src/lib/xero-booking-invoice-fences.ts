@@ -70,7 +70,7 @@ export async function closeInvoiceNotOwed(booking: BookingToInvoice, payment: No
     return true;
   }
 
-  // ALP-1294 (`INV-PAY-191`): nothing is owed on a booking cancelled before it was invoiced, unless its cancel settled
+  // ALP-1294 (`INV-PAY-193`): nothing is owed on a booking cancelled before it was invoiced, unless its cancel settled
   // money already taken. An invoice already named is there, so it is linked all the same, and the treasurer is told of it.
   if (booking.status === BookingStatus.CANCELLED && !(await readNamedBookingInvoice(booking.id)) && (await cancelledBookingOwesNoInvoice(booking))) {
     await closeInvoiceOfCancelledBooking(booking.id, claim);

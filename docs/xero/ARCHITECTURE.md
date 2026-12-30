@@ -1046,10 +1046,10 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-resolve-member-credit-note` | "Resolve by hand" on a credit note that backs a member's account credit: which rows ask for its number, the check, and the locked record of the note, its link and the credit's stamp (ALP-1198, `INV-INT-028`). |
 | `xero-resolve-invoice` | "Resolve by hand" on an invoice Xero never answered for (ALP-1198, `INV-INT-058`): which rows ask for a number and what the screen says. The answer is `xero-resolve-booking-invoice`'s or `xero-resolve-extra-invoice`'s; `xero-resolve-invoice-copy` holds the words. |
 | `xero-resolve-booking-invoice` | A booking's own invoice: the number is checked in Xero, named on the unanswered row under `lock(1)` and the Payment row, and that row's own Retry queued. |
-| `xero-named-invoice` | What the booking invoice worker does with an invoice its operation names, by an officer (ALP-1198) or by the app itself (ALP-1294): reads it instead of creating another, forgets one voided since, and takes up its payments. In the link's own transaction it raises the treasurer's review task where the booking was cancelled meanwhile (`INV-PAY-136`, `INV-PAY-191`), and one where a named invoice already held money that is not the booking's card payment. |
+| `xero-named-invoice` | What the booking invoice worker does with an invoice its operation names, by an officer (ALP-1198) or by the app itself (ALP-1294): reads it instead of creating another, forgets one voided since, and takes up its payments. In the link's own transaction it raises the treasurer's review task where the booking was cancelled meanwhile (`INV-PAY-136`, `INV-PAY-193`), and one where a named invoice already held money that is not the booking's card payment. |
 | `xero-booking-invoice-mark` | An operation row that names its booking invoice before the booking is linked to it: the officer's mark, the app's own, written as soon as Xero answers (ALP-1294), and its clearing at the link. |
 | `xero-booking-invoice-fences` | The bookings a create raises no invoice for, asked before Xero is asked for anything: settled another way, on the organiser's combined invoice, or cancelled owing nothing. |
-| `xero-cancelled-booking-invoice` | A booking cancelled before it had its invoice (ALP-1294, `INV-PAY-191`): whether one is owed, the card money it records, and the credit notes queued once it is linked. |
+| `xero-cancelled-booking-invoice` | A booking cancelled before it had its invoice (ALP-1294, `INV-PAY-193`): whether one is owed, the card money it records, and the credit notes queued once it is linked. |
 | `xero-cancelled-booking-invoice-copy` | Leaf, pure: what that booking's closed operation says, which Retry reads back. |
 | `xero-unrecorded-booking-invoice` | Leaf, pure: the error of a booking invoice Xero made whose id could not be written on its operation (ALP-1294). |
 | `missing-refund-notes` | Queues the refund credit notes one card payment still misses, for the nightly self-heal and once a cancelled booking's invoice is linked. |
@@ -5192,7 +5192,7 @@ recorded fee), not its fee alone:
   cancelled, and money already on it that the card payment's reference does not
   match (`PRIMARY_INVOICE_UNMATCHED_CASH`). Both commit with the link. It
   carries three more about a cancelled booking's invoice (ALP-1294,
-  `INV-PAY-191`): what is still due on one the cancel overtook, committed with
+  `INV-PAY-193`): what is still due on one the cancel overtook, committed with
   the link, a refund whose credit note was refused
   (`PRIMARY_INVOICE_REFUND_NOTE_REFUSED`) and card money the invoice was too
   small to hold (`PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF`). The booking-vs-Xero repair pass expects no invoice or
