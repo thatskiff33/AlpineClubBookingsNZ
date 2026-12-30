@@ -1949,10 +1949,10 @@ balance).
 - **Held whole** (a gap change's, or one carrying) where gap money would be
   left over while the app may still bill the gap or send its missing invoice,
   whichever comes first. One voided or answered by hand holds nothing: a Retry
-  records what fits, or is refused, as where it comes first without a number.
+  records what fits, or is refused, as where it comes first, unnumbered.
 - **Back to PENDING**, under the gap changes' keys: when the app queues that
-  invoice, and when a send or Retry puts it in Xero. Never with a stored plan
-  or an officer's mark, nor for an invoice an officer answered.
+  invoice, or a send or Retry puts it in Xero. Never with a stored plan or an
+  officer's mark, nor for an invoice an officer answered.
 - **Limits.** A crash between send and return leaves the alerted refusal for
   Retry; between release and receipt, a repair finding.
   A receipt finished in part is not reopened.
