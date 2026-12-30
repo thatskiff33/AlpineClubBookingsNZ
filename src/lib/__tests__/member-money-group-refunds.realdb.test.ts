@@ -101,8 +101,9 @@ async function chargeOrganiser(g: GroupHistory, cents = 3_000) {
 }
 
 const intentOf = (g: GroupHistory) => ({ id: g.pi!, amount: GROUP_CHILD_CENTS * g.children.length, metadata: { groupBookingId: g.group } }) as unknown as Stripe.PaymentIntent;
+/** The app's own full refund, carrying the group and reason the webhook stamps on every one it sends. */
 const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
-  ({ id, amount: intentOf(g).amount, status, created: 1_782_864_000, metadata: { reason: SUPERSEDED_REFUND_REASON } }) as unknown as Stripe.Refund;
+  ({ id, amount: intentOf(g).amount, status, created: 1_782_864_000, metadata: { groupBookingId: g.group, reason: SUPERSEDED_REFUND_REASON } }) as unknown as Stripe.Refund;
 
 (RUN ? describe : describe.skip)("M6b group refunds on PostgreSQL", { timeout: 90_000 }, () => {
   beforeAll(async () => {
