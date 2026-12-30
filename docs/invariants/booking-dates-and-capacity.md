@@ -1792,7 +1792,7 @@ capacity or double-booking violation.
 ### INV-CAP-044
 
 - **Once a waiting member's first night has passed, the waitlist offers only the
-  nights left** (ALP-1269, #4480, owner decisions, 28-29 Dec 2026). A
+  nights left** (ALP-1269, owner decisions on #4480). A
   night has passed when the club's day is after it (`INV-DATE-002`). Place
   kept: `createdAt` never moves (`INV-CAP-041`).
 - Every offer, accept, hand confirm and approval shortens through
