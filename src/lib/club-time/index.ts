@@ -105,6 +105,7 @@ export {
   formatClubInstantWeekdayDate,
   formatClubInstantWeekdayDayMonth,
   formatClubLongDate,
+  formatClubLongDayMonth,
   formatClubLongWeekday,
   formatClubLongWeekdayDate,
   formatClubLongWeekdayDayMonth,

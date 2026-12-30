@@ -29,6 +29,7 @@
  * database.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { NextRequest } from "next/server";
 import * as OTPAuth from "otpauth";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -51,6 +52,11 @@ const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const PREFIX = "race-5610-totp-";
 const MEMBER = `${PREFIX}member`;
 const ADMIN = `${PREFIX}admin`;
+vi.mock("@/lib/auth", () => ({
+  auth: async () => ({ user: { id: MEMBER, twoFactorRequired: true } }),
+  updateSession: vi.fn(),
+}));
+vi.mock("@/lib/rate-limit", () => ({ rateLimiters: { twoFactorVerify: {} }, applyRateLimit: async () => null }));
 const STEP_MS = 30_000;
 /** Fixed, so the codes are the same on every run of the frozen clock. */
 const SECRET = OTPAuth.Secret.fromUTF8("single-use-authenticator-race-5610").base32;
@@ -235,6 +241,56 @@ async function storedStep(): Promise<number | null> {
       where: { id: MEMBER },
       select: { twoFactorLockedUntil: true, totpLastAcceptedStep: true },
     })).toEqual({ twoFactorLockedUntil: lockedUntil, totpLastAcceptedStep: null });
+  });
+
+  describe("once five failed tries are counted, a code is refused even before the lock is saved", () => {
+    beforeEach(async () => {
+      await prisma.member.update({
+        where: { id: MEMBER },
+        data: { twoFactorFailedAttempts: twoFactor.TWO_FACTOR_MAX_FAILED_ATTEMPTS },
+      });
+    });
+
+    it("counts the refusal and lets the member sign in when the lock ends", async () => {
+      const { POST } = await import("@/app/api/auth/2fa/verify/route");
+      const { updateSession } = await import("@/lib/auth");
+      const verify = () => POST(new NextRequest("http://localhost/api/auth/2fa/verify", {
+        method: "POST",
+        body: JSON.stringify({ method: "TOTP", code: codeAt() }),
+      }));
+      expect((await verify()).status).toBe(429);
+      expect(updateSession).not.toHaveBeenCalled();
+      expect(await storedStep()).toBeNull();
+      const member = await prisma.member.findUniqueOrThrow({ where: { id: MEMBER } });
+      expect(member.twoFactorFailedAttempts).toBe(0);
+      const until = member.twoFactorLockedUntil;
+      if (!until || until.getTime() <= Date.now()) throw new Error("Expected an active lock");
+
+      const now = new Date();
+      try {
+        vi.setSystemTime(until);
+        expect((await verify()).status).toBe(200);
+        expect(updateSession).toHaveBeenCalledOnce();
+        expect(await storedStep()).toBe(nowStep());
+      } finally {
+        vi.setSystemTime(now);
+      }
+    });
+
+    it("leaves the emailed code unused", async () => {
+      const { code } = await twoFactor.createTwoFactorEmailCode(MEMBER);
+      await expect(twoFactor.verifyTwoFactorEmailCode(MEMBER, code)).resolves.toBe(false);
+      expect(await prisma.twoFactorEmailCode.count({ where: { memberId: MEMBER, used: false } })).toBe(1);
+    });
+
+    it("leaves the recovery code unused", async () => {
+      const code = "ABCD-EFGH-LOCK";
+      const { id } = await prisma.twoFactorRecoveryCode.create({
+        data: { memberId: MEMBER, codeHash: twoFactor.hashRecoveryCode(code) },
+      });
+      await expect(twoFactor.consumeRecoveryCode(MEMBER, code)).resolves.toBe(false);
+      expect(await prisma.twoFactorRecoveryCode.findUniqueOrThrow({ where: { id } })).toMatchObject({ usedAt: null });
+    });
   });
 
   it("refuses a correct recovery code while the member is locked out, and accepts it once the lock ends", async () => {

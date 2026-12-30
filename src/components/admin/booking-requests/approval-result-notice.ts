@@ -1,11 +1,14 @@
 import type { ApprovalEmailAnswer } from "@/lib/booking-review-approved-answer";
-import type { ClubDateFormat } from "@/lib/club-time";
+import type { ClubFormat } from "@/lib/club-format";
+import { formatStayDate, type ClubDateFormat } from "@/lib/club-time";
 import type { AdminBookingRequestApprovalAnswer } from "@/lib/connection-shapes/bookings-requests";
 import {
   memberManualInvoiceSentence,
   schoolManualInvoiceSentence,
 } from "@/lib/manual-invoice-reason";
 import { overlappingBookingsSentence } from "@/lib/overlapping-bookings-sentence";
+import { formatCents } from "@/lib/utils";
+import { departedGuestsNote } from "@/lib/waitlist-nights-passed-wording";
 
 type ApprovalAnswer<Type extends AdminBookingRequestApprovalAnswer["type"]> = Extract<
   AdminBookingRequestApprovalAnswer,
@@ -78,8 +81,30 @@ export function bookingReviewNotice(review: {
 }
 
 /**
- * #1790 honesty: approve sends only the review-approved email, so suppressing it
- * means no email at all. Reject also triggers the shared cancellation flow,
+ * The nights and price an approval released a waitlist stay for (`INV-CAP-044`):
+ * nights can pass while it waits for review. Then whether that booked it, with
+ * nothing left to pay, and what credit went back. Empty for every other decision.
+ */
+export function releasedStaySentence(
+  answer: {
+    checkIn?: string; checkOut?: string; priceCents?: number; removedGuestCount?: number;
+    booked?: boolean; creditReturnedCents?: number;
+  } | null,
+  format: ClubFormat,
+): string {
+  if (!answer?.checkIn || !answer.checkOut || answer.priceCents === undefined) return "";
+  return [
+    ` The booking is for ${formatStayDate(answer.checkIn, format)} to ${formatStayDate(answer.checkOut, format)}, at ${formatCents(answer.priceCents, format)}.`,
+    departedGuestsNote(answer.removedGuestCount ?? 0),
+    answer.booked && "Nothing was left to pay, so it is booked now.",
+    answer.creditReturnedCents && `${formatCents(answer.creditReturnedCents, format)} of account credit went back to the member.`,
+  ].filter(Boolean).join(" ");
+}
+
+/**
+ * #1790 honesty: approve sends the review-approved email and, for a waitlist stay
+ * with nothing left to pay, the booking-confirmed one (ALP-1269). Suppressing
+ * withholds both, so it means no email at all. Reject also triggers the shared cancellation flow,
  * whose cancellation notice is deliberately always-notify (#1730,
  * DOMAIN_INVARIANTS), so a suppressed reject only withholds the review-declined
  * explainer: the member is still emailed.

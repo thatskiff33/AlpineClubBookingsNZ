@@ -328,6 +328,13 @@ describe("accept_waitlist_offer", () => {
     expect(findMcpAction("accept_waitlist_offer")?.kind).toBe("destructive");
   });
 
+  it("explains every field of the answer that asks the member again (ALP-1269)", () => {
+    const summary = findMcpAction("accept_waitlist_offer")?.summary;
+    for (const field of ["`checkIn`", "`checkOut`", "`priceCents`", "`removedGuestCount`", "`reviewBeforePayment`"]) {
+      expect(summary).toContain(field);
+    }
+  });
+
   it("refuses a connection a cross-lodge offer with 409; the browser may still accept it", async () => {
     // The service refuses a connection (`waitlist-confirm-minimum-stay.test.ts`
     // proves nothing is written); the route asks it to, and only for a connection.

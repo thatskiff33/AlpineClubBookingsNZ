@@ -1,13 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseOptionalJsonRequestBody } from "@/lib/api-json";
-import { bookingPromoEmailFields } from "@/lib/booking-promo-email-options";
 import { bookingOwner } from "@/lib/booking-owner";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
 import { requireAdmin } from "@/lib/session-guards";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { prisma } from "@/lib/prisma";
-import { AdminReviewStatus, BookingStatus } from "@prisma/client";
-import { requiresAdultSupervisionReview } from "@/lib/booking-review";
+import { BookingStatus } from "@prisma/client";
+import { waitlistConfirmReviewPark } from "@/lib/booking-review";
 import {
   acquireLodgeCapacityLock,
   checkCapacityForGuestRanges,
@@ -23,9 +22,8 @@ import {
 } from "@/lib/over-capacity-confirmation";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { createAuditLog, getAuditRequestContext } from "@/lib/audit";
-import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
-import { sendBookingConfirmedEmail } from "@/lib/email";
-import { getProvisionalNonMemberChildSummary } from "@/lib/booking-split-summary";
+import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
+import { clubTimeZone } from "@/lib/club-time/server";
 import logger from "@/lib/logger";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { enqueueOwnHostingCoverageReevaluation } from "@/lib/adult-member-hosting-review";
@@ -34,6 +32,17 @@ import { clubFormatValues } from "@/lib/club-format-server";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
+import { resolveSubscriptionLockoutMode } from "@/lib/member-subscription-eligibility";
+import {
+  FORCE_CONFIRM_INCLUDE,
+  nightsLeftUnpriced,
+  bookNightsLeftByHand,
+  sendForceConfirmedEmail,
+} from "@/lib/waitlist-force-confirm";
+import { waitlistStayLeft } from "@/lib/waitlist-nights-left";
+import { guestNames, removedGuestsAuditField } from "@/lib/waitlist-offer-checks";
+import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
 import { adminForceConfirmBodySchema } from "@/lib/admin-bookings-schemas/bookings";
 import {
   ADMIN_FORCE_CONFIRM_CONNECTION_SHAPE,
@@ -66,11 +75,12 @@ export async function POST(
   const allowOverbook = parsed.data.allowOverbook ?? false;
   const notifyMember = parsed.data.notifyMember;
   const auditRequest = getAuditRequestContext(request);
-  // The club's calendar day from the PERSISTED timezone (CT-4, #2870; INV-CONFIG-002),
-  // as the UTC-midnight value `Booking.checkOut` (`@db.Date`) compares against. Resolved
-  // before the transaction, which holds the global advisory lock and must not wait on a
-  // settings read over a second connection.
-  const clubTodayDateOnly = await clubTodayDateOnlyInstant();
+  // The club's PERSISTED timezone (CT-4, #2870; INV-CONFIG-002) and what the nights left
+  // are priced from, resolved before the transaction, which holds the global advisory lock
+  // and must not wait on a settings read over a second connection (`INV-LOCK-004`).
+  const clubZone = await clubTimeZone();
+  const yearEndMonth = await refreshFinancialYearConfig();
+  const subscriptionLockoutMode = await resolveSubscriptionLockoutMode();
   // The club's format (#3565), resolved once, before any transaction or
   // lock below — never per amount and never inside a transaction.
   const format = await clubFormatValues();
@@ -81,29 +91,34 @@ export async function POST(
   try {
     const result = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-      const booking = await tx.booking.findUnique({
+      const waiting = await tx.booking.findUnique({
         where: { id: bookingId },
-        // #3369: the owner may be an Organisation; bookingOwner() reads both.
-        include: { guests: { include: { nights: true } }, member: true, organisation: { select: { name: true, email: true } }, promoRedemptions: { include: { promoCode: true } } },
+        include: FORCE_CONFIRM_INCLUDE,
       });
 
-      if (!booking) {
+      if (!waiting) {
         return { error: "Booking not found", status: 404 };
       }
 
-      if (booking.status !== BookingStatus.WAITLISTED && booking.status !== BookingStatus.WAITLIST_OFFERED) {
+      if (waiting.status !== BookingStatus.WAITLISTED && waiting.status !== BookingStatus.WAITLIST_OFFERED) {
         return { error: "Booking is not waitlisted", status: 400 };
       }
 
-      const bookingLodgeId = booking.lodgeId ?? (await getDefaultLodgeId(tx));
+      const bookingLodgeId = waiting.lodgeId ?? (await getDefaultLodgeId(tx));
       await acquireLodgeCapacityLock(tx, bookingLodgeId);
+
+      // The nights left (`INV-CAP-044`), at the club's day under the locks. Null once
+      // every night has passed: that stay is still confirmed whole (#1723).
+      const todayAtClub = clubToday(clubZone);
+      const clubTodayDateOnly = dateOnlyInstantOf(todayAtClub);
+      const stay = waitlistStayLeft(waiting, clubTodayDateOnly);
 
       // Check capacity
       const { available, nightDetails } = await checkCapacityForGuestRanges(
         bookingLodgeId,
-        booking.checkIn,
-        booking.checkOut,
-        booking.guests,
+        stay?.checkIn ?? waiting.checkIn,
+        waiting.checkOut,
+        stay?.guests ?? waiting.guests,
         undefined,
         tx
       );
@@ -133,42 +148,34 @@ export async function POST(
         };
       }
 
+      // Repriced only once nothing above can refuse: a returned refusal commits what was
+      // written before it.
+      const booking = stay?.nightsGone
+        ? await bookNightsLeftByHand(tx, waiting, stay, bookingLodgeId, todayAtClub, { format, yearEndMonth, subscriptionLockoutMode })
+        : waiting;
+      if (!booking) return nightsLeftUnpriced(stay!.guests);
+
       // Re-check the no-adult rule before letting a waitlisted booking
       // bypass review. If it still trips and review hasn't been resolved,
       // park it in AWAITING_REVIEW instead of advancing to payment.
-      const ruleStillTrips = requiresAdultSupervisionReview(booking.guests);
-      const reviewUnresolved =
-        ruleStillTrips &&
-        booking.adminReviewStatus !== AdminReviewStatus.APPROVED;
+      const reviewPark = waitlistConfirmReviewPark(booking);
 
-      const nextStatus = reviewUnresolved
+      const nextStatus = reviewPark
         ? BookingStatus.AWAITING_REVIEW
         : booking.finalPriceCents === 0
           ? BookingStatus.PAID
           : BookingStatus.PAYMENT_PENDING;
 
-      // Backfill the review fields if they weren't set when the booking
-      // was originally created (older waitlisted rows pre-date the new
-      // review workflow).
-      const reviewBackfill =
-        reviewUnresolved && booking.adminReviewStatus === null
-          ? {
-              requiresAdminReview: true,
-              adminReviewStatus: AdminReviewStatus.PENDING,
-              adminReviewReason:
-                booking.adminReviewReason ??
-                "This booking does not include an adult guest, so it should be reviewed by an admin.",
-            }
-          : {};
-
       await tx.booking.update({
         where: { id: bookingId },
         data: {
           status: nextStatus,
+          ...(reviewPark && { waitlistRequestedCheckIn: stay ? stay.requestedCheckIn ?? stay.checkIn : null }),
           waitlistPosition: null,
-          waitlistOfferedAt: null,
-          waitlistOfferExpiresAt: null,
-          ...reviewBackfill,
+          ...CLEARED_WAITLIST_OFFER,
+          // Fills in the review columns of an older waitlisted row that pre-dates
+          // the review workflow.
+          ...reviewPark,
           // Persisted capacity override (#1771): a waitlist force-confirm that
           // admits over the ceiling (!available under allowOverbook) stamps the
           // acting admin so payment-time re-checks honour it. Guarded — never
@@ -206,8 +213,8 @@ export async function POST(
         bookingId,
         db: tx,
         previousRange: {
-          checkIn: booking.checkIn,
-          checkOut: booking.checkOut,
+          checkIn: waiting.checkIn,
+          checkOut: waiting.checkOut,
         },
       });
       const overbooked = !available;
@@ -269,7 +276,9 @@ export async function POST(
             overbookedNights,
             checkIn: booking.checkIn.toISOString(),
             checkOut: booking.checkOut.toISOString(),
+            requestedCheckIn: booking.waitlistRequestedCheckIn?.toISOString(),
             guestCount: booking.guests.length,
+            ...removedGuestsAuditField(guestNames(stay?.departed ?? [])),
             finalPriceCents: booking.finalPriceCents,
             parkedForAdminReview: nextStatus === BookingStatus.AWAITING_REVIEW,
             ...notifyAuditFields,
@@ -311,6 +320,7 @@ export async function POST(
         overbooked,
         status: nextStatus,
         unpaidFinishedStay: createdUnpaidFinishedStay,
+        removedGuestCount: stay?.departed.length ?? 0,
       };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 
@@ -326,34 +336,13 @@ export async function POST(
       );
     }
 
-    const { booking, overbooked, overbookDates, auditAction, status, unpaidFinishedStay } = result;
+    const { booking, overbooked, overbookDates, auditAction, status, unpaidFinishedStay, removedGuestCount } = result;
 
     // #2576 §9: drain what the force-confirm queued, now that it has committed.
     await settleHostingCoverageAfterCommit({ bookingId });
 
     if (status === BookingStatus.PAID && notifyMember !== false) {
-      // Split-booking parent (#738/#1942): describe the provisional non-member
-      // child so the force-confirm confirmation explains the separate later
-      // charge. Read-only; null on non-split bookings.
-      const provisionalGuests = await getProvisionalNonMemberChildSummary({
-        id: booking.id,
-        memberId: bookingOwner(booking).memberId,
-      });
-      sendBookingConfirmedEmail(
-        { bookingId: booking.id, recipientMemberId: bookingOwner(booking).memberId },
-        bookingOwner(booking).member.email,
-        bookingOwner(booking).member.firstName,
-        booking.checkIn,
-        booking.checkOut,
-        booking.guests.length,
-        booking.finalPriceCents,
-        format,
-        {
-          lodgeId: booking.lodgeId,
-          ...(provisionalGuests ? { provisionalGuests } : {}),
-          ...bookingPromoEmailFields(booking),
-        },
-      ).catch((err) => logger.error({ err, bookingId }, "Failed to send confirmation after force-confirm"));
+      await sendForceConfirmedEmail(booking, format);
     }
 
     const answer: AdminForceConfirmAnswer = {
@@ -363,6 +352,7 @@ export async function POST(
       overbookDates,
       status,
       unpaidFinishedStay,
+      removedGuestCount,
     };
     return connectionJson(request, answer, ADMIN_FORCE_CONFIRM_CONNECTION_SHAPE);
   } catch (err) {

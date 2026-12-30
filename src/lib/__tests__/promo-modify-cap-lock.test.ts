@@ -130,6 +130,8 @@ function runSwap(tx: ReturnType<typeof makeTx>["tx"]) {
     booking: {
       memberId: "member-1",
       lodgeId: "lodge-1",
+      checkIn: new Date("2026-08-01T00:00:00Z"),
+      waitlistRequestedCheckIn: null,
       // Outgoing code sorts AFTER the incoming one, so a naive
       // "lock what you are about to use" would take them out of order.
       promoRedemptions: [{
@@ -202,6 +204,8 @@ describe("applyPromoCodeChanges promo row locking (#2299)", () => {
       booking: {
         memberId: "member-1",
         lodgeId: "lodge-1",
+        checkIn: new Date("2026-08-01T00:00:00Z"),
+        waitlistRequestedCheckIn: null,
         promoRedemptions: [{
           id: "redemption-old",
           promoCodeId: "promo-z",

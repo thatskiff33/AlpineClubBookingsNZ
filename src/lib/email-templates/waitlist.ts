@@ -63,6 +63,9 @@ export function waitlistOfferTemplate(
   // it is safe in an email a family member may open. Null renders exactly as
   // before.
   subscriptionMemberRateNotice?: string | null,
+  // `INV-CAP-044`: why the dates are not the ones asked for, when nights of the
+  // stay have passed. Null renders exactly as before.
+  nightsPassedNote?: string | null,
 ): string {
   const lodgeLabel = crossLodgeOffer?.lodgeName ?? "another of our lodges";
   return layout(`
@@ -77,7 +80,7 @@ export function waitlistOfferTemplate(
               ", one of the alternate lodges you said you'd accept for your waitlisted booking."
           )
         : paragraph("Hi " + escapeHtml(firstName) + ", great news — a spot has become available for your waitlisted booking.")
-    }
+    }${nightsPassedNote ? paragraph(escapeHtml(nightsPassedNote)) : ""}
     ${infoTable([
       ...(crossLodgeOffer && crossLodgeOffer.lodgeName
         ? [{ label: "Lodge", value: escapeHtml(crossLodgeOffer.lodgeName) }]

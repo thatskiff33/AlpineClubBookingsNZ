@@ -17,6 +17,7 @@ import { cancelBooking } from "@/lib/booking-cancel";
 import { bedsNotGivenBackNote, requestBedsAtRelease } from "@/lib/booking-modify-hold";
 import { sendBookingReviewRejectedEmail } from "@/lib/email";
 import { answerWithReviewApprovedNotice } from "@/lib/booking-review-approved-answer";
+import { reviewClaimContended } from "@/lib/booking-review-claim-contended";
 import logger from "@/lib/logger";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
@@ -24,6 +25,8 @@ import { releaseBookingPromoRedemptions } from "@/lib/promo";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { WAITLIST_APPROVAL_INCLUDE } from "@/lib/waitlist-accepted-price";
+import { approveWaitlistStay, finishWaitlistApproval, waitlistApprovalContext } from "@/lib/waitlist-review-approval";
 
 const reviewSchema = z
   .object({
@@ -51,8 +54,7 @@ async function loadPendingReviewUnderEligibilityLocks(
 
   const current = await tx.booking.findUnique({
     where: { id: bookingId },
-    // #3369: the owner may be an Organisation; bookingOwner() reads both.
-    include: { member: true, organisation: { select: { name: true, email: true } }, originBookingRequest: { select: { id: true } }, guests: { include: { nights: true } } },
+    include: WAITLIST_APPROVAL_INCLUDE,
   });
   if (
     !current ||
@@ -67,20 +69,6 @@ async function loadPendingReviewUnderEligibilityLocks(
 /** The claim found the review already decisioned: someone else got there first. */
 function alreadyReviewedResponse(): NextResponse {
   return NextResponse.json({ error: "This booking has already been reviewed" }, { status: 409 });
-}
-
-/**
- * `INV-LOCK-006`: a review claim that ran out of its lock(1) budget rolled back
- * with nothing recorded, so it answers the shared retryable 503.
- */
-function reviewClaimContended(err: unknown, bookingId: string): NextResponse {
-  const contended = transactionContendedResponse(
-    err,
-    "Booking review claim contended for the lock(1) budget",
-    { context: { bookingId } },
-  );
-  if (contended) return contended;
-  throw err;
 }
 
 /**
@@ -173,6 +161,7 @@ export async function PATCH(
     parsed.data.notifyMember === false ? { notifyMember: false } : {};
 
   if (parsed.data.status === "APPROVED") {
+    const waitlistContext = await waitlistApprovalContext(booking, format);
     // Approval can make a live booking eligible for the roster. Join the
     // roster's global -> immutable-lodge order, then re-read and claim under
     // those locks so it cannot validate the old PENDING state and insert later.
@@ -186,6 +175,12 @@ export async function PATCH(
 
       const parkedForReview = current.status === BookingStatus.AWAITING_REVIEW;
       const requestBeds = parkedForReview ? await requestBedsAtRelease(tx, current) : "none";
+      // Only a parked pre-payment booking is released; a flagged paid one keeps
+      // its status (#1100). PENDING keeps a request's beds (`INV-MOD-013`).
+      const released = {
+        ...(parkedForReview ? { status: BookingStatus.PAYMENT_PENDING } : {}),
+        ...(requestBeds === "kept" ? { status: BookingStatus.PENDING } : {}),
+      };
       const claim = await tx.booking.updateMany({
         where: {
           id: bookingId,
@@ -198,16 +193,14 @@ export async function PATCH(
           adminReviewNotes: parsed.data.adminNotes || null,
           adminReviewedById: session.user.id,
           adminReviewedAt: reviewedAt,
-          // Only a parked pre-payment booking is released; a flagged paid one
-          // keeps its status (#1100). PENDING keeps a request's beds (`INV-MOD-013`).
-          ...(parkedForReview ? { status: BookingStatus.PAYMENT_PENDING } : {}),
-          ...(requestBeds === "kept" ? { status: BookingStatus.PENDING } : {}),
+          ...released,
         },
       });
       if (claim.count !== 1) return null;
 
+      const release = await approveWaitlistStay(tx, current, released.status ?? current.status, waitlistContext, session.user.id);
       await reconcileBedAllocationsForBookingWithLodgeLockHeld({ bookingId, db: tx });
-      return { ...current, bedsNote: bedsNotGivenBackNote(requestBeds, current) };
+      return { ...current, ...release?.booking, release, bedsNote: bedsNotGivenBackNote(requestBeds, current) };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => reviewClaimContended(err, bookingId));
     if (reviewedBooking instanceof NextResponse) return reviewedBooking;
 
@@ -234,20 +227,23 @@ export async function PATCH(
       memberDisclosure: parsed.data.adminNotes
         ? { visibility: "member-facing", text: parsed.data.adminNotes }
         : { visibility: "internal" },
-      metadata: { decision: "APPROVED", ...reviewedBooking.bedsNote, ...notifyAuditFields },
+      metadata: { decision: "APPROVED", ...reviewedBooking.release?.audit, ...reviewedBooking.bedsNote, ...notifyAuditFields },
       ipAddress,
     });
+
+    const { release } = reviewedBooking;
+    await finishWaitlistApproval(bookingId, release, format, parsed.data.notifyMember !== false);
 
     // #1790: approve always emails the member unless the admin chose not to
     // notify (default is notify; the suppression is audited above).
     const notice = parsed.data.notifyMember === false ? {} : {
       approvalEmail: await answerWithReviewApprovedNotice(
-        [bookingId, parsed.data.adminNotes, format, reviewedBooking.bedsNote.bedsNotGivenBack],
+        [bookingId, parsed.data.adminNotes, format, reviewedBooking.bedsNote.bedsNotGivenBack, release?.memberNote],
         { memberId: session.user.id, subjectMemberId: bookingOwner(reviewedBooking).memberId, ipAddress },
       ),
     };
 
-    return NextResponse.json({ success: true, decision: "APPROVED", ...reviewedBooking.bedsNote, ...notice });
+    return NextResponse.json({ success: true, decision: "APPROVED", ...release?.answer, ...reviewedBooking.bedsNote, ...notice });
   }
 
   // A rejected review remains operationally ineligible until cancellation has

@@ -118,7 +118,7 @@ export async function POST(req: NextRequest) {
   // #4199, #4202: each guest's nights and sold prices, as the save has them (`INV-EXCEPT-022`).
   const stays = resolvePromoPreviewStaysOrRefusal({ ...parsed.data, edit: edited?.edit ?? null });
   if ("refusal" in stays) return NextResponse.json({ error: stays.refusal }, { status: 400 });
-  const { checkIn, checkOut, guests } = stays;
+  const { checkIn, checkOut, arrivalDate, guests } = stays;
   /** The stored row for this guest, only when it is this guest's own member's row. */
   const storedRowFor = (guest: { bookingGuestId?: string; memberId?: string }) => {
     const row = guest.bookingGuestId ? storedGuestById?.get(guest.bookingGuestId) : undefined;
@@ -326,7 +326,7 @@ export async function POST(req: NextRequest) {
           workPartyPromo: workPartyEvent ? promoCode : null,
           workPartyEvent,
           memberId: effectiveMemberId,
-          checkIn,
+          checkIn: arrivalDate,
           totalPriceCents: price.totalPriceCents,
           guests: promoGuests,
           lodgeId: quoteLodgeId,
@@ -355,7 +355,7 @@ export async function POST(req: NextRequest) {
           : [],
         {
           memberId: effectiveMemberId,
-          bookingCheckIn: checkIn,
+          bookingCheckIn: arrivalDate,
           totalPriceCents: price.totalPriceCents,
           guests: promoGuests,
           db: prisma,

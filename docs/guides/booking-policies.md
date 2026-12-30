@@ -177,6 +177,31 @@ rules — see
    the set. Review every deletion and keep the automatic pre-apply backup. This
    is the sole replace-set exception — ordinary config categories do not delete.
 
+#### Waitlist: when a night has passed
+
+Someone on the waitlist keeps their place when their first night passes, and is
+offered only the nights that are left. The card below the minimum-stay policies
+decides which nights your minimum stay counts for them.
+
+1. Under **Rules for**, choose the club or one lodge.
+2. Click **Edit** on **Waitlist: when a night has passed** and choose:
+   - **The nights they asked for (default)**: they are still offered the nights
+     that are left.
+   - **The nights that are left**: if those are too few for your minimum stay,
+     they are passed over and the next person is tried. They stay on the
+     waitlist.
+   - **Use the club's setting** (one lodge only): the lodge follows the club, and
+     the card shows the club's answer.
+3. Click **Save**.
+
+For example, Sam asked for three nights and one has passed. With a three-night
+minimum, **The nights they asked for** offers Sam the 2 nights left.
+**The nights that are left** passes Sam over and tries the next person.
+
+An offer that is already open keeps the answer it was made under. An offer at
+another lodge uses that lodge's answer. Confirming a waitlisted booking by hand
+is never refused for the minimum stay.
+
 ### Adult Member Hosting
 
 Some clubs want a club member present whenever non-member guests are staying.
@@ -461,6 +486,7 @@ into every lodge.
 | Apply to nights added after booking | Group Discount | Whether a later edit (extra nights, extra guests) earns the discount on the nights it adds | on | Nights already booked keep their booked price in either state; a club with the discount off is unaffected |
 | Minimum nights | Minimum Stay | Nights required when a trigger day is included | 2 | Minimum 2 |
 | Trigger days | Minimum Stay | Which weekdays activate the rule | Sat | At least one day |
+| Waitlist: when a night has passed | Minimum Stay | Which nights the minimum stay counts for a waitlist offer once a night has passed | The nights they asked for (club); Use the club's setting (lodge) | Changes the next offer, not one already open |
 | Pre-arrival reminder | Cancellation → club-wide defaults | Days before check-in to send arrival details | 3 days | 1–30; a booking already reminded is not reminded again |
 | First reminder to pay an extra amount | Cancellation → club-wide defaults | Delay after an additional amount is raised | 3 days | 1–30; immediate reminders for released credit keep their existing rule |
 | Policy-exception hold | Cancellation → club-wide defaults | Review window for a new held request | 7 days | 1–30; capped at the first held night, with a 24-hour floor. Existing requests keep their stamped deadline |

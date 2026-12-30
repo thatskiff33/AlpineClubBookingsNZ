@@ -1,7 +1,7 @@
 import { connectionJson, NextRequest, NextResponse } from "@/lib/member-booking-connection-reply";
 import { BOOKING_GUESTS_IN_DOCUMENT_ORDER } from "@/lib/booking-guest-document-order";
 import { bookingPromoCodeLabel, bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
-import { applyBookingPromotions, type PromotionApplicationInput } from "@/lib/booking-promotions";
+import { applyBookingPromotions, promoArrivalDate, type PromotionApplicationInput } from "@/lib/booking-promotions";
 import type { AgeTier } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { auth } from "@/lib/auth";
@@ -2142,7 +2142,7 @@ export async function POST(
       ? null
       : await applyBookingPromotions(applications, {
           memberId: bookingOwner(booking).memberId,
-          bookingCheckIn: newCheckIn,
+          bookingCheckIn: promoArrivalDate(booking, newCheckIn),
           totalPriceCents: newTotalPriceCents,
           guests: quoteGuestNightRates,
           db: prisma,

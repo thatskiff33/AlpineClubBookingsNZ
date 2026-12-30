@@ -112,7 +112,7 @@ at all** — so a line you write as `Door code: {{doorCode}}` prints a bare
 
 That is why several tokens are **pre-composed whole lines** rather than bare
 values: `{{doorCodeNote}}`, `{{reasonNote}}`, `{{adminNoteLine}}`,
-`{{reviewNoteLine}}`, `{{committeeNote}}`, `{{amountRecordedNote}}`,
+`{{reviewNoteLine}}`, `{{committeeNote}}`, `{{nightsPassedNote}}`, `{{amountRecordedNote}}`,
 `{{promoSummary}}`, `{{creditNote}}`, `{{checkoutChoreNote}}`,
 `{{provisionalGuestsNote}}` and their
 siblings each render the **entire** line — label, value and the blank line after
@@ -470,7 +470,11 @@ to pay, should not pay yet, or are asked to contact the club. The second goes to
 someone with no login who still has to pay, and carries their payment link
 (`{{payUrl}}`). In both, `{{approvalNote}}` is the sentence that says what
 happens next for that booking: pay, save a payment method, pay the club's
-invoice, sign in, wait because the lodge has no beds, or contact the club. Write
+invoice, sign in, wait because the lodge has no beds, or contact the club. When
+approving took nights or guests off a
+[stay from the waitlist](waitlist.md#when-you-approve-a-stay-from-the-waitlist),
+it goes on to say which nights have passed, the dates and price now, and how many
+guests came off. Write
 it after a comma, as in
 `Hi {{firstName}}, {{approvalNote}}`. The app chooses the sentence, so keep the
 token rather than typing one of them.
@@ -696,6 +700,16 @@ ask for a payment that would be refused.
 > stay marked. During the switch, a server still running the version before it
 > marks every email to the address on a bounce or a complaint (a "not spam"
 > report included), as before, and sends no complaint alert.
+
+> **Upgrade note (ALP-1269, waitlist offers for the nights left).** When a night of
+> a waitlisted stay has passed, the **Waitlist Offer** email is for the nights
+> left and says so: "You asked for 1 to 4 September. The night of 1 September has
+> passed, so this offer is for the nights left." The sentence is the new
+> `{{nightsPassedNote}}` token. It also says how many guests came off the booking,
+> and, on any waitlist offer, when the club must approve it before payment, or
+> before a free stay at another lodge is confirmed. If your club
+> saved its own wording for that email, the dates and price in it are already
+> right, but the sentence appears only once you add the token.
 
 > **Upgrade note (#5535, matched Stripe refunds).** A new alert,
 > **Admin Dashboard Refund Matched** (`admin-dashboard-refund-matched`), tells the

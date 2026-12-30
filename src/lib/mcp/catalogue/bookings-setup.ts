@@ -26,6 +26,7 @@ import {
   minimumStayUpdateBodySchema,
   seasonCreateBodySchema,
   seasonUpdateBodySchema,
+  waitlistMinimumStayBodySchema,
 } from "@/lib/admin-bookings-schemas/setup";
 import { policySchema as cancellationPolicyBodySchema } from "@/lib/booking-policy-cancellation-schema";
 import {
@@ -45,6 +46,7 @@ import {
   ADMIN_SEASON_CONNECTION_SHAPE,
   ADMIN_SEASON_LIST_CONNECTION_SHAPE,
   ADMIN_SETUP_DELETED_CONNECTION_SHAPE,
+  ADMIN_WAITLIST_MINIMUM_STAY_CONNECTION_SHAPE,
 } from "@/lib/connection-shapes/bookings-setup";
 
 import type { McpAction } from "../catalogue";
@@ -304,6 +306,32 @@ export const BOOKINGS_SETUP_MCP_ACTIONS: readonly McpAction[] = [
     body: adultMemberHostingBodySchema,
     kind: "destructive",
     returns: ADMIN_ADULT_MEMBER_HOSTING_CONNECTION_SHAPE,
+    core: false,
+  },
+
+  // --- The waitlist and the minimum stay ---------------------------------------
+  {
+    id: "get_waitlist_minimum_stay_setting",
+    title: "Read the waitlist minimum-stay setting",
+    summary:
+      "Officer: which nights the minimum stay counts when the waitlist offers somebody whose first night has passed, for the club or, with `lodgeId`, one lodge: NIGHTS_ASKED_FOR (they are still offered the nights left) or NIGHTS_LEFT (too few, and the next person is tried). Gives this scope's own `basis` (null follows the club), `version`, `configured`, the club's answer, and under `effective` the one in force.",
+    method: "GET",
+    path: "/api/admin/booking-policies/waitlist-minimum-stay",
+    query: adminPolicyLodgeQuerySchema,
+    kind: "read",
+    returns: ADMIN_WAITLIST_MINIMUM_STAY_CONNECTION_SHAPE,
+    core: false,
+  },
+  {
+    id: "update_waitlist_minimum_stay_setting",
+    title: "Change the waitlist minimum-stay setting",
+    summary:
+      "Officer: sets which nights the minimum stay counts when the waitlist offers somebody whose first night has passed, for the club or, with `lodgeId`, one lodge. Send the `version` read by `get_waitlist_minimum_stay_setting`; a changed setting is refused with 409. An offer already open keeps the answer it was made under. Answers the saved setting and what is now in force.",
+    method: "PUT",
+    path: "/api/admin/booking-policies/waitlist-minimum-stay",
+    body: waitlistMinimumStayBodySchema,
+    kind: "destructive",
+    returns: ADMIN_WAITLIST_MINIMUM_STAY_CONNECTION_SHAPE,
     core: false,
   },
 

@@ -152,6 +152,14 @@ club default. The member booking page, the wizard's policy check
 (`GET /api/booking-policies/check`, which now also returns the schedule rows)
 and the cancel flow all read the same lodge's schedule.
 
+`WaitlistMinimumStayPolicy` (`INV-CAP-044`) is one answer, not a list, so it
+follows a narrower rule: one row per scope, unique on `scopeKey`. A lodge's own
+answer wins, then the club's, then the built-in default. A lodge row holding a
+null `basis` follows the club; a CHECK refuses null on the club's row. It is not
+a `LodgeSettings` column, because one unlinked legacy row there can serve several
+lodges. `resolveWaitlistMinimumStayBasis` is the only resolver, and the waitlist
+asks it for the lodge being **offered**, not the lodge the member asked for.
+
 `LodgeInstruction` follows the same rule per document key (delivered
 2026-07-03): null-`lodgeId` rows are the club-wide OPEN/CLOSE/DAY_TO_DAY
 documents, and a `[lodgeId, key]` row replaces the club-wide document of

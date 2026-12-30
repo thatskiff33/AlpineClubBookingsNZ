@@ -257,6 +257,8 @@ export interface AdminForceConfirmAnswer {
   overbookDates: string[];
   status: BookingStatus;
   unpaidFinishedStay: boolean;
+  /** Guests whose nights have all passed, taken off the booking (`INV-CAP-044`). */
+  removedGuestCount: number;
 }
 
 export const ADMIN_FORCE_CONFIRM_CONNECTION_SHAPE = connectionShapeFor<AdminForceConfirmAnswer>({
@@ -265,6 +267,7 @@ export const ADMIN_FORCE_CONFIRM_CONNECTION_SHAPE = connectionShapeFor<AdminForc
   overbookDates: true,
   status: true,
   unpaidFinishedStay: true,
+  removedGuestCount: true,
 });
 
 /** `POST /api/admin/bookings/[id]/fresh-email-copy`. */

@@ -147,6 +147,7 @@ describe("applyPromoCodeChanges — beneficiary binding at apply time (#2266 MED
       booking: {
         memberId: "m1",
         lodgeId: "lodge-1",
+        checkIn: new Date("2026-09-14T00:00:00.000Z"),
         promoRedemption: null,
       } as never,
       bookingId: "b1",

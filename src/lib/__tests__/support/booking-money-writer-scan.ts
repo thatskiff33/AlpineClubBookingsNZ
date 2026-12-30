@@ -1071,6 +1071,33 @@ function expressionUsesCanonicalDiscount(
       expressionUsesCanonicalDiscount(binding, promo, source, seen)
     );
   }
+  // The rule's one home, fed the payload's own adjustment.
+  if (
+    ts.isCallExpression(expression) &&
+    ts.isIdentifier(expression.expression) &&
+    expression.expression.text === "bookingDiscountCents"
+  ) {
+    const argument = expression.arguments[0];
+    if (
+      !argument ||
+      !ts.isObjectLiteralExpression(argument) ||
+      argument.properties.length !== 1 ||
+      !importedCanonicalBinding(expression.expression, source, "src/lib/booking-final-price")
+    ) {
+      return false;
+    }
+    const property = argument.properties[0]!;
+    const operand = ts.isShorthandPropertyAssignment(property)
+      ? property.name
+      : ts.isPropertyAssignment(property)
+        ? property.initializer
+        : undefined;
+    return (
+      operand !== undefined &&
+      propertyName(property.name!) === "promoAdjustmentCents" &&
+      canonicalOperandMatches(operand, acceptedOperand(promo), source)
+    );
+  }
   if (
     ts.isCallExpression(expression) &&
     ts.isPropertyAccessExpression(expression.expression) &&
