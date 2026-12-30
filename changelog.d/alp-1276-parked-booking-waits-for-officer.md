@@ -16,7 +16,7 @@
   **Paid**, keeps its beds, and stays on the Approvals tab. If the change altered the price, that payment is cancelled, or
   refunded if it had already gone through.
 
-  Four related changes:
+  Five related changes:
 
   - A member's change that sends a booking to an officer is refused when the
     booking holds no beds yet and the lodge has no room for the party. This now
@@ -34,6 +34,9 @@
   - When an organiser pays for a group, a joiner whose own review is still open
     is no longer emailed to pay. They are asked when an officer approves, unless
     the officer turns that email off.
+  - A waitlisted booking whose review is still open now waits for the officer when
+    the member accepts an offer with a price to pay, or an officer confirms it by
+    hand, even if an adult has agreed to come since. It keeps its beds.
 
   Rejecting a booking that is already paid refunds the member by the club's
   normal cancellation rules.

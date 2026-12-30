@@ -44,6 +44,6 @@ and raises the price. Cancel that booking and make it again.
 
 No unpaid booking under **Requires review** still says **Admin review
 required.** None of the unpaid cards you found is still on the
-**Pending** list. A new one can appear later, when a member accepts a waitlist
-offer before their review is decided, or takes themselves off a booking while the
-lodge is full. Decide it the same way.
+**Pending** list. A new one can appear later, when a member takes themselves
+off a booking while the lodge is full, or accepts a free stay from the waitlist
+that needs a review. Decide it the same way.

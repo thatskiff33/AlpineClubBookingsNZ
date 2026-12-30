@@ -222,6 +222,8 @@ describe("confirming a waitlisted party with no adult (ALP-1269)", () => {
 
   it("parks it and leaves a waiting review as it is", () => {
     expect(waitlistConfirmReviewPark({ ...waiting, adminReviewStatus: AdminReviewStatus.PENDING })).toEqual({});
+    // An invited adult who has since agreed does not close it (ALP-1276).
+    expect(waitlistConfirmReviewPark({ ...waiting, guests: [child, adult], adminReviewStatus: AdminReviewStatus.PENDING })).toEqual({});
   });
 
   it("asks again for a review an officer turned down, so somebody can decide it", () => {

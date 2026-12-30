@@ -1800,17 +1800,17 @@ capacity or double-booking violation.
 - **A past night is never charged.** Offers, accepts and hand confirms reprice
   the nights left (`INV-CAP-012`); one without a price is not offered or
   booked. A finished stay is offered to nobody; an officer may confirm it by
-  hand, at whole price (#1723).
+  hand, whole (#1723).
 - **Never booked unseen.** If another night passes before the accept, or the
   member names another check-in, or none if shortened, nothing is booked:
-  the offer and deadline stay; the answer is `OFFER_NIGHTS_CHANGED` with the
-  nights and price. Paying later keeps the accepted price.
-- **Review before payment:** a party without an adult, paying or offered another
-  lodge, waits in `AWAITING_REVIEW`. **Approval never reprices.** It takes passed
-  nights off, valued as an edit does (`INV-MOD-028`): sold prices and accepted codes stay,
+  the offer and deadline stay (`OFFER_NIGHTS_CHANGED`, with nights
+  and price). Paying later keeps the accepted price.
+- **Review before payment:** a paying party with no adult or an open review waits
+  in `AWAITING_REVIEW`; one with no adult always does at another lodge.
+  **Approval never reprices.** Passed nights come off, valued as an edit does (`INV-MOD-028`): sold prices and accepted codes stay,
   never above the accepted total or below $0. Codes keep whom they reached, and
-  take off the nights left what they did then or do now, whichever is more,
-  compared together.
+  take off the nights left what they did then or do now, whichever totals
+  more.
   Excess credit returns; $0 is booked, or refused without a bed. If the price
   would fall, an invoice, bank transfer or payment refuses it. A stay
   finished while waiting is refused; one finished at hand confirm is approved

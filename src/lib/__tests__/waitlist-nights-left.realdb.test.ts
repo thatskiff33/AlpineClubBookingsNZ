@@ -1193,6 +1193,33 @@ async function clean() {
     const twoFreeNights = () => givePromo(SAM, { type: "FREE_NIGHTS", percentOff: null, freeNightsPerIndividual: 2 }, -10000);
     const ledger = async (id = SAM) => (await prisma.bookingLedgerLine.findMany({ where: { bookingId: id } })).length;
 
+    // An invited adult agreed after joining the waitlist, which leaves the review open (ALP-1276, `INV-MOD-013`).
+    it.each([
+      ["accepted before the hold days", "2026-08-20T00:00:00Z", false],
+      ["accepted inside them", "2026-08-30T00:00:00Z", false],
+      ["confirmed by hand", "2026-08-30T00:00:00Z", true],
+    ] as const)("parks a party with an adult while its review is open, with its beds: %s", async (_name, when, hand) => {
+      at(when);
+      await childRate();
+      await setCapacity(LODGE_A, 2);
+      await booking(SAM, { guests: [guestRow("2026-09-01", "2026-09-04", { ageTier: "CHILD" }), guestRow("2026-09-01", "2026-09-04")] });
+      await prisma.booking.update({ where: { id: SAM }, data: {
+        requiresAdminReview: true, adminReviewStatus: "PENDING", adminReviewReason: "no adult", memberReviewJustification: "Pat has been asked",
+      } });
+      if (hand) expect((await byHand()).httpStatus).toBe(200);
+      else {
+        await pass();
+        expect(await accept("2026-09-01")).toMatchObject({ success: true });
+      }
+      expect(await row(SAM)).toMatchObject({ status: "AWAITING_REVIEW", adminReviewStatus: "PENDING", adminReviewReason: "no adult", nonMemberHoldUntil: null });
+      const { checkCapacityForGuestRanges } = await import("@/lib/capacity");
+      const stay = { stayStart: day("2026-09-01"), stayEnd: day("2026-09-04") };
+      expect((await checkCapacityForGuestRanges(LODGE_A, stay.stayStart, stay.stayEnd, [stay])).available).toBe(false);
+      at(SECOND_MORNING);
+      expect(await approve()).toMatchObject({ status: 200, body: { checkIn: "2026-09-02", priceCents: 20000 } });
+      expect(await row(SAM)).toMatchObject({ status: "PAYMENT_PENDING", finalPriceCents: 20000 });
+    });
+
     it("books a stay that comes to nothing, as an accept does", async () => {
       const notice = await import("@/lib/booking-review-approved-notice");
       const told = vi.spyOn(notice, "sendReviewApprovedNotice").mockResolvedValue("sent");

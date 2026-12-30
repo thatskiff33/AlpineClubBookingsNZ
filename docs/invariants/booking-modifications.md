@@ -684,23 +684,24 @@ byte-for-byte unchanged. The clamp is idempotent under transaction re-drive.
 A modification under review does NOT refund credit or auto-$0-pay before an admin
 approves it (F4, #1887), as at booking-create; its credit is only read, to tell
 what it owes. The release lands
-PAYMENT_PENDING, where the clamp runs. One exception: a booking parked as an
+PAYMENT_PENDING, where the clamp runs; a waitlist stay left with nothing to pay
+is booked (`INV-CAP-044`). One exception: a booking parked as an
 unpaid approved request (`wasParkedAsUnpaidApprovedRequest`) is released to PENDING, keeping its beds
 and payment deadline, if under the lodge lock its party still fits its own
 nights, itself left out of the count, or carries an overbooking stamp
-(`requestBedsAtRelease`). Otherwise the lodge lacks those beds: it lands
+(`requestBedsAtRelease`). Otherwise it lands
 PAYMENT_PENDING, and the reply and audit entry say so unless an admin capacity
 hold keeps them (`INV-MOD-018`; owner decision 28 Dec 2026, [recorded on #4480](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8147652151)).
 That release has ONE writer, the officer review route. Every edit
 door refuses AWAITING_REVIEW; a linked guest's self-removal reaches a parked
-booking but cannot clear its review: a no-adult park is all-minor and a request
-hold is refused first as quote-priced.
+booking but cannot clear its review: a no-adult park is all-minor, a request
+hold refused first as quote-priced.
 A flagged PAID/CONFIRMED booking clears its review in place and keeps its
 status. Pin: `awaiting-review-release-one-writer.test.ts`.
-A park takes beds, so parking a booking that holds none needs room
+Parking a booking that holds no beds needs room
 (`assertBedsForReviewPark`). Someone leaving (self-removal, decline, lapse) is
 never refused for that: with no room the review opens PENDING and the status
-and hold stay as they are. A guest add never parks
+and hold stay. A guest add never parks
 (`resolveGuestAddReviewFields`).
 While the review is open an unpaid booking takes no new payment, parked or not,
 nor credit change (`openReviewBlocksNewPayment`; not unpaid CONFIRMED, #1100). A card
