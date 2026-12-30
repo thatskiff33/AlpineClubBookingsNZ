@@ -17,7 +17,7 @@
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None
 - Mutation checks, each guard taken out once, its tests seen red in `src/lib/__tests__/waitlist-cross-lodge-consent.realdb.test.ts` on PostgreSQL, then put back:
   - the new rows' consent columns not passed: 11 red
-  - an agreed member kept as agreed when the rules are judged: 5 red; when the row is written: 5 red
+  - an agreed member kept as agreed when the rules are judged: 6 red; when the row is written: 5 red
   - a declined guest's columns dropped: 1 red, "... the only adult declined: still declined, and not asked"
   - the two-hour floor: 1 red, "gives at least two hours to answer ..."
   - the paid-up-adult check reading the old booking's consent: 2 red
