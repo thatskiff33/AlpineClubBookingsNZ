@@ -68,6 +68,7 @@ import {
   fitBoardWindow,
   stepBoardWindowByMonths,
 } from "@/lib/bed-allocation-board-window";
+import { noBookingAdultReason } from "@/lib/bed-allocation-unplaced-reason";
 import { BucketBoard } from "./_components/bucket-board";
 import { RoomTable } from "./_components/room-table";
 import {
@@ -227,6 +228,7 @@ function deriveBoardLodgeScope(input: {
 
 function buildBucketGroups(
   unallocatedGuestNights: DashboardGuestNight[],
+  suggestions: DashboardPayload["suggestedUnallocatedGuestNights"] | undefined,
 ): BucketGuestGroup[] {
   const groups = new Map<string, BucketGuestGroup>();
 
@@ -249,6 +251,11 @@ function buildBucketGroups(
 
   for (const group of groups.values()) {
     group.stayDates.sort();
+    group.unplacedReason = noBookingAdultReason(
+      group.bookingGuestId,
+      group.stayDates,
+      suggestions,
+    );
   }
 
   return [...groups.values()];
@@ -732,7 +739,11 @@ export default function AdminBedAllocationPage() {
   }, [payload]);
 
   const bucketGroups = useMemo(
-    () => buildBucketGroups(payload?.unallocatedGuestNights ?? []),
+    () =>
+      buildBucketGroups(
+        payload?.unallocatedGuestNights ?? [],
+        payload?.suggestedUnallocatedGuestNights,
+      ),
     [payload],
   );
 

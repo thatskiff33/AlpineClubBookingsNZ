@@ -1076,6 +1076,21 @@ describe("bed allocation lifecycle", () => {
     expect(result.createdCount).toBe(1);
   });
 
+  it("looks for the other half of a split booking only at the lodge whose key is held (ALP-1354)", async () => {
+    const db = makeDb();
+    db.booking.findUnique.mockResolvedValue({
+      id: "member-half", memberId: "member-1", parentBookingId: null, lodgeId: "lodge-1",
+      status: BookingStatus.PAID, deletedAt: null, checkIn: NIGHT, checkOut: NIGHT_END, guests: [],
+    });
+
+    await reconcileBedAllocationsForBooking({ bookingId: "member-half", db: db as any });
+
+    const wheres = db.booking.findMany.mock.calls.map(([args]: any[]) => args.where);
+    expect(wheres).toEqual([
+      expect.objectContaining({ OR: [{ parentBookingId: "member-half" }], memberId: "member-1", lodgeId: "lodge-1" }),
+    ]);
+  });
+
   it("prunes and skips the planner entirely when reconciling a cancelled booking (issue #1686)", async () => {
     // A cancelled booking cannot receive allocations, so reconcile takes the
     // fast path: pruning releases its beds, NOTHING is re-planned into them,

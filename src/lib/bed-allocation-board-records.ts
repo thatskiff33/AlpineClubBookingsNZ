@@ -21,6 +21,7 @@ import { bookingOwner } from "@/lib/booking-owner";
 import { BED_ALLOCATABLE_BOOKING_STATUSES } from "@/lib/bed-allocation-lifecycle";
 import { lodgeNullTolerantScope } from "@/lib/lodges";
 import { bookingHoldsCapacity } from "@/lib/booking-status";
+import type { SplitBookingParty } from "@/lib/split-guest-children";
 import { bookingsOverlap, sameLodgeNullTolerant } from "@/lib/capacity";
 import { OPERATIONALLY_PRESENT_GUEST_WHERE } from "@/lib/member-guest-consent";
 import {
@@ -92,6 +93,7 @@ export async function loadBookingRecords(
       lodgeId: true,
       requestedRoomId: true,
       parentBookingId: true,
+      memberId: true,
       // Whether this booking is the converted booking of a BookingRequest — an
       // accepted-but-unpaid quote / approved request holds capacity even while
       // PENDING (#1254), which the Held/Provisional badge must reflect. The
@@ -390,6 +392,7 @@ export function guestNightKey(bookingGuestId: string, stayDate: string) {
 export function candidateGuestBookings(
   bookings: DashboardBookingRecord[],
   guestNights: PlannerGuestNight[],
+  parties: Map<string, SplitBookingParty>,
 ): BedAllocationBooking[] {
   const bookingById = new Map(bookings.map((booking) => [booking.id, booking]));
   const guestsByBooking = new Map<string, BedAllocationBooking["guests"]>();
@@ -427,6 +430,9 @@ export function candidateGuestBookings(
         // separately — covers both the converted booking and a SCHOOL
         // request's pre-approval held booking.
         isSchoolGroup: isSchoolGroupBooking(booking),
+        // The halves of a split booking are one party (INV-CAP-009, ALP-1354).
+        partyId: parties.get(booking.id)?.partyId,
+        partyAdultNights: parties.get(booking.id)?.adultNights,
         guests,
       };
     })

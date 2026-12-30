@@ -5832,7 +5832,10 @@ The public lifecycle reconciler owns a transaction and takes global `lock(1)`
 before resolving and taking the booking's immutable lodge lock; callers already
 holding global use `reconcileBedAllocationsForBookingWithGlobalLockHeld`.
 It takes the lodge key again if the caller already holds both. Those callers
-can also use the explicitly named lodge-lock-held seam. Room/bed
+can also use the explicitly named lodge-lock-held seam. After placing the booking
+it places the other half of its split pair once, if that half has a minor's night
+without a bed (ALP-1354). That adds no key: it takes only a half at the same
+lodge, whose key is the one already held. Room/bed
 inventory update/delete, manual placement/range assignment, reviewed removal,
 reviewed move, and approval similarly expose transaction-owning public wrappers plus narrow
 `*WithLocksHeld` internals for existing transactions. A caller must never pass a

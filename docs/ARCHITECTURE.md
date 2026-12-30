@@ -2742,7 +2742,8 @@ same-owner cover, a separate urgent incident opens without changing
 10. Bed allocations reconcile when bookings are confirmed, modified, waitlist
    confirmed, force-confirmed, cancelled, completed, or deleted. That reconcile
    auto-fills missing guest nights from active room/bed inventory for the
-   reconciled booking **only** (#1686) — it never opportunistically re-plans
+   reconciled booking and the other half of its own split pair **only** (#1686,
+   ALP-1354) — it never opportunistically re-plans
    other bookings into idle or freed beds; lodge-wide re-planning is the
    explicit admin "Run auto-allocation" board action. Admins can also manually
    move, approve, or reviewed-remove allocations. Reviewed removal never invokes

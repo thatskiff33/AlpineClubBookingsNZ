@@ -1,4 +1,6 @@
-import { BookingStatus, type Prisma } from "@prisma/client";
+import { BookingStatus, type AgeTier, type Prisma } from "@prisma/client";
+
+import { getExplicitGuestBedNightKeys } from "@/lib/booking-guest-stay-ranges";
 
 /**
  * Which linked bookings are genuine split guest children (#738): still PENDING,
@@ -32,4 +34,70 @@ export function isSplitGuestChild(booking: {
     booking.hasNonMembers === SPLIT_GUEST_CHILD_WHERE.hasNonMembers &&
     booking.groupBookingJoin === null
   );
+}
+
+/**
+ * Whether `child` is the provisional half of `parent`'s split booking (#738), as
+ * opposed to a Group Trip joiner: a joiner shares `parentBookingId` but always has
+ * another owner. An organisation's booking has no member, and is never split.
+ */
+export function isSameOwnerSplitHalf(
+  child: { id: string; parentBookingId: string | null; memberId: string | null },
+  parent: { id: string; memberId: string | null },
+): boolean {
+  return (
+    child.parentBookingId === parent.id &&
+    child.memberId !== null &&
+    child.memberId === parent.memberId &&
+    child.id !== parent.id
+  );
+}
+
+export interface SplitBookingParty {
+  /** The member half's id for both halves; a booking's own id when it is not split. */
+  partyId: string;
+  /** Nights on which an adult of any half is staying. Shared by the halves. */
+  adultNights: ReadonlySet<string>;
+}
+
+/**
+ * The party each booking belongs to for bed placement (`INV-CAP-009`, ALP-1354):
+ * the halves of one split booking are one party, every other booking is its own.
+ *
+ * It knows only the bookings it is given, so the caller's query decides who
+ * counts: leave out a cancelled half and its adult covers nobody.
+ */
+export function splitBookingParties(
+  bookings: ReadonlyArray<{
+    id: string;
+    parentBookingId: string | null;
+    memberId: string | null;
+    guests: ReadonlyArray<{
+      ageTier: AgeTier;
+      stayStart: Date;
+      stayEnd: Date;
+      nights: { stayDate: Date }[];
+    }>;
+  }>,
+): Map<string, SplitBookingParty> {
+  const bookingById = new Map(bookings.map((booking) => [booking.id, booking]));
+  const adultNightsByParty = new Map<string, Set<string>>();
+  const parties = new Map<string, SplitBookingParty>();
+  for (const booking of bookings) {
+    const parent = booking.parentBookingId
+      ? bookingById.get(booking.parentBookingId)
+      : undefined;
+    const partyId =
+      parent && isSameOwnerSplitHalf(booking, parent) ? parent.id : booking.id;
+    const adultNights = adultNightsByParty.get(partyId) ?? new Set<string>();
+    adultNightsByParty.set(partyId, adultNights);
+    for (const guest of booking.guests) {
+      if (guest.ageTier !== "ADULT") continue;
+      for (const night of getExplicitGuestBedNightKeys(guest) ?? []) {
+        adultNights.add(night);
+      }
+    }
+    parties.set(booking.id, { partyId, adultNights });
+  }
+  return parties;
 }

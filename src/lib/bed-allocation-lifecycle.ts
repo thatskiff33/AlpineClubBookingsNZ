@@ -1,8 +1,14 @@
-import { BookingStatus, Prisma, type BedAllocation } from "@prisma/client";
+import {
+  AdminReviewStatus,
+  BookingStatus,
+  Prisma,
+  type BedAllocation,
+} from "@prisma/client";
 
 import { isSchoolGroupBooking } from "@/lib/school-group-booking";
 import {
   buildFirstFitBedAllocationPlan,
+  isAdultAgeTier,
   type BedAllocationBooking,
   type BedAllocationDisplacement,
   type BedAllocationRoom,
@@ -15,6 +21,7 @@ import {
   dropRowsOnWholeLodgeHeldNights,
 } from "@/lib/bed-allocation-write-rechecks";
 import { bookingHoldsCapacity } from "@/lib/booking-status";
+import { splitBookingParties } from "@/lib/split-guest-children";
 import {
   addDaysDateOnly,
   eachDateOnlyInRange,
@@ -440,6 +447,8 @@ async function loadBookingForBedAllocation(
       checkIn: true,
       checkOut: true,
       lodgeId: true,
+      memberId: true,
+      parentBookingId: true,
       // ADR-001 bed-allocation short-circuit (#2285): a whole-lodge-held
       // booking implicitly occupies every bed, so the lifecycle must neither
       // create nor keep per-bed rows for it. Keyed on the flag, NOT the
@@ -630,6 +639,9 @@ async function autoAllocateMissingBedNights({
         createdAt: true,
         lodgeId: true,
         requestedRoomId: true,
+        // ALP-1354: which other loaded booking is this one's split half.
+        memberId: true,
+        parentBookingId: true,
         // #1677 envelope widening: the overlapping bookings' own stay windows
         // widen the loads below so the planner sees WHOLE stays.
         checkIn: true,
@@ -777,6 +789,10 @@ async function autoAllocateMissingBedNights({
     ),
   );
 
+  // Built from the rows above, so a cancelled, deleted or other-lodge half, or an
+  // adult who has not consented, covers nobody (INV-CAP-009, ALP-1354).
+  const parties = splitBookingParties(bookings);
+
   const plannerBookings: BedAllocationBooking[] = bookings
     // #1686: only the reconciled booking's guests are auto-placed. Other
     // overlapping bookings were loaded above so the planner can widen the load
@@ -834,6 +850,8 @@ async function autoAllocateMissingBedNights({
             // SCHOOL request bookings (#1768): adults room together,
             // students separately.
             isSchoolGroup: isSchoolGroupBooking(booking),
+            partyId: parties.get(booking.id)?.partyId,
+            partyAdultNights: parties.get(booking.id)?.adultNights,
             guests,
           }
         : null;
@@ -939,6 +957,7 @@ async function autoAllocateMissingBedNights({
       ...existingAllocations.map((allocation) => ({
         bedId: allocation.bedId,
         bookingId: allocation.bookingId,
+        partyId: parties.get(allocation.bookingId)?.partyId,
         bookingGuestId: allocation.bookingGuestId,
         roomId: allocation.roomId,
         stayDate: allocation.stayDate,
@@ -1331,6 +1350,104 @@ async function autoAllocateMissingBedNights({
   return created.count;
 }
 
+/**
+ * Place the other half of a split booking when it has a minor's night without a
+ * bed (ALP-1354). The adult covering that night may be in the booking just placed:
+ * the member's half is placed before the non-member's half is created, and either
+ * half's nights can change later without the other being reconciled.
+ *
+ * One pass, never recursive, and only at the SAME lodge: that lodge's key is the
+ * one the caller already holds. It leaves out a half whose review is undecided or
+ * turned down while it holds no beds, which must not gain any until an officer
+ * approves it (ALP-1276). The status, deleted and whole-lodge-hold filters only
+ * save a load: `autoAllocateMissingBedNights` applies the same three itself.
+ */
+async function placeLinkedHalvesMissingMinorBeds(
+  db: BedAllocationLifecycleDb,
+  booking: NonNullable<BookingForBedAllocation>,
+): Promise<number> {
+  if (!booking.memberId || !booking.lodgeId) return 0;
+  const candidates = await db.booking.findMany({
+    where: {
+      id: { not: booking.id },
+      deletedAt: null,
+      wholeLodgeHold: false,
+      status: { in: [...BED_ALLOCATABLE_BOOKING_STATUSES] },
+      memberId: booking.memberId,
+      lodgeId: booking.lodgeId,
+      OR: [
+        { parentBookingId: booking.id },
+        ...(booking.parentBookingId ? [{ id: booking.parentBookingId }] : []),
+      ],
+    },
+    select: {
+      id: true,
+      memberId: true,
+      parentBookingId: true,
+      checkIn: true,
+      checkOut: true,
+      status: true,
+      requiresAdminReview: true,
+      adminReviewStatus: true,
+      adminCapacityHoldAt: true,
+      originBookingRequest: { select: { id: true } },
+      guests: {
+        where: { ...OPERATIONALLY_PRESENT_GUEST_WHERE },
+        select: {
+          ageTier: true,
+          stayStart: true,
+          stayEnd: true,
+          nights: { select: { stayDate: true } },
+          bedAllocations: { select: { stayDate: true } },
+        },
+      },
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  const parties = splitBookingParties([booking, ...candidates]);
+
+  let createdCount = 0;
+  for (const half of candidates) {
+    if (parties.get(half.id)?.partyId !== parties.get(booking.id)?.partyId) {
+      continue;
+    }
+    const reviewUnapproved =
+      half.requiresAdminReview &&
+      half.adminReviewStatus !== AdminReviewStatus.APPROVED;
+    if (
+      reviewUnapproved &&
+      !bookingHoldsCapacity({
+        status: half.status,
+        isRequestConverted: Boolean(half.originBookingRequest),
+        hasAdminCapacityHold: Boolean(half.adminCapacityHoldAt),
+      })
+    ) {
+      continue;
+    }
+    const hasMinorWithoutBed = half.guests.some((guest) => {
+      if (isAdultAgeTier(guest.ageTier)) return false;
+      const placed = new Set(
+        guest.bedAllocations.map((row) => formatDateOnly(row.stayDate)),
+      );
+      return guest.nights.some(
+        (night) => !placed.has(formatDateOnly(night.stayDate)),
+      );
+    });
+    const range = normalizeRange({
+      checkIn: half.checkIn,
+      checkOut: half.checkOut,
+    });
+    if (!hasMinorWithoutBed || !range) continue;
+    createdCount += await autoAllocateMissingBedNights({
+      db,
+      bookingId: half.id,
+      range,
+      lodgeId: booking.lodgeId,
+    });
+  }
+  return createdCount;
+}
+
 async function recordBedDisplacementAudit(
   db: BedAllocationLifecycleDb,
   displacement: BedAllocationDisplacement,
@@ -1398,7 +1515,8 @@ export async function reconcileBedAllocationsForBookingWithLodgeLockHeld({
     booking,
   );
 
-  // #1686: auto-placement is scoped to THIS booking on its CURRENT nights.
+  // #1686: auto-placement is scoped to THIS booking on its CURRENT nights, and to
+  // the other half of its own split party (`placeLinkedHalvesMissingMinorBeds`).
   // previousRange no longer widens the planner scan (pruning already removed
   // stale rows), so a date change/cancellation never re-plans anyone else into
   // the freed beds. When the booking cannot receive allocations at all —
@@ -1421,14 +1539,16 @@ export async function reconcileBedAllocationsForBookingWithLodgeLockHeld({
       ? { checkIn: booking.checkIn, checkOut: booking.checkOut }
       : null,
   );
-  const createdCount = currentRange
-    ? await autoAllocateMissingBedNights({
-        db,
-        bookingId,
-        range: currentRange,
-        lodgeId: booking?.lodgeId ?? null,
-      })
-    : 0;
+  let createdCount = 0;
+  if (booking && currentRange) {
+    createdCount = await autoAllocateMissingBedNights({
+      db,
+      bookingId,
+      range: currentRange,
+      lodgeId: booking.lodgeId,
+    });
+    createdCount += await placeLinkedHalvesMissingMinorBeds(db, booking);
+  }
 
   return { enabled: true, deletedCount, createdCount, promotedCount };
 }

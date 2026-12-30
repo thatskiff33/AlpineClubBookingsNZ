@@ -30,6 +30,7 @@ import {
   collapseNightRuns,
   stayWindowPage,
 } from "@/lib/bed-allocation-board-window";
+import { noBookingAdultReason } from "@/lib/bed-allocation-unplaced-reason";
 import { BEDS_LOAD_FAILED, PANEL_CONFIRM_BEDS_UNCONFIRMED, panelConfirmBedsRefusal, panelLoadRefusal } from "@/components/admin/bed-desk-refusals";
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path";
 import {
@@ -137,6 +138,12 @@ interface PanelPayload {
   bookings: PanelBooking[];
   allocations: PanelAllocation[];
   unallocatedGuestNights: PanelGuestNight[];
+  /** Why automatic allocation leaves a night unplaced. Optional for the reason given on `custodianHolds`. */
+  suggestedUnallocatedGuestNights?: Array<{
+    bookingGuestId: string;
+    stayDate: string;
+    reason: string;
+  }>;
   exclusiveHolds: PanelExclusiveHold[];
   /*
    * Optional, and every read below tolerates its absence (#2286, the board's
@@ -253,6 +260,8 @@ interface GuestRow {
   runs: PlacedRun[];
   placedNightCount: number;
   unplacedNightCount: number;
+  /** Why automatic allocation will not place this minor (ALP-1354), if that is why. */
+  unplacedReason: string | null;
 }
 
 function nightWord(count: number) {
@@ -492,6 +501,7 @@ export function BookingBedAllocationPanel({
         runs: [],
         placedNightCount: 0,
         unplacedNightCount: 0,
+        unplacedReason: null,
       };
       byId.set(id, created);
       return created;
@@ -532,6 +542,15 @@ export function BookingBedAllocationPanel({
       row.name = night.guestName;
       row.ageTier = row.ageTier ?? night.guestAgeTier;
       row.unplacedNightCount += 1;
+    }
+    for (const row of byId.values()) {
+      row.unplacedReason = noBookingAdultReason(
+        row.id,
+        guestNights
+          .filter((night) => night.bookingGuestId === row.id)
+          .map((night) => night.stayDate),
+        payload?.suggestedUnallocatedGuestNights,
+      );
     }
 
     // A 90-night stay must not render 90 identical lines: contiguous nights on
@@ -588,7 +607,7 @@ export function BookingBedAllocationPanel({
     return [...byId.values()].sort((left, right) =>
       left.name.localeCompare(right.name),
     );
-  }, [allocations, guestNights, guests, bookingRow, custodianHeldBedNights]);
+  }, [allocations, guestNights, guests, bookingRow, custodianHeldBedNights, payload]);
 
   const draftCount = allocations.filter(
     (allocation) => !allocation.approvedAt,
@@ -958,6 +977,11 @@ export function BookingBedAllocationPanel({
                       {row.unplacedNightCount} not placed
                       {paged ? " (this page)" : ""}
                     </div>
+                    {row.unplacedReason ? (
+                      <p className="mt-1 text-xs text-warning">
+                        {row.unplacedReason}
+                      </p>
+                    ) : null}
                   </div>
                   <ViewOnlyActionButton
                     canEdit={canEdit}

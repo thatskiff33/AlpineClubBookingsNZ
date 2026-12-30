@@ -24,6 +24,7 @@ import {
   tryLockHostingCoverageOwners,
 } from "@/lib/adult-member-hosting-coverage-lock";
 import { bookingOwner } from "@/lib/booking-owner";
+import { isSameOwnerSplitHalf } from "@/lib/split-guest-children";
 import {
   parseStoredHostingReview,
   readGroupTripCoverFreshness,
@@ -669,9 +670,7 @@ export async function readInheritedSplitPairGroupTrips(
     // forbids as an identity source.
     const inherited = inheritedSplitPairGroupTrip(
       child,
-      parents.filter(
-        (parent) => parent.memberId === child.memberId && parent.id !== child.id,
-      ),
+      parents.filter((parent) => isSameOwnerSplitHalf(child, parent)),
     );
     if (inherited) identities.set(child.id, inherited);
   }

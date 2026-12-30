@@ -4193,7 +4193,12 @@ Auto-allocation plans booking-first and whole-stay-first (issue #1677). Per
 booking (capacity-holding first on the lifecycle path, then createdAt/id), the
 planner runs three phases after an adult-coverage carve-out (Phase 0: a
 minor-night without a party adult that night or an existing adult allocation is
-reported `NO_BOOKING_ADULT` and removed from demand):
+reported `NO_BOOKING_ADULT` and removed from demand). The two live halves of a
+split booking (#738) are one party here (`INV-CAP-009`, ALP-1354). Because the
+member's half is placed before the other exists, and either can change later,
+placing one half then places the other once if it has a minor's night without a
+bed. It skips a half whose review is not approved while it holds no beds. The
+phases:
 
 1. **Whole-stay in free space** — the first candidate room (rooms already
    holding the booking's allocations, then the requested room, then sort

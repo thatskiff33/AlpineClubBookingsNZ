@@ -1080,7 +1080,9 @@ owner decisions on #3820):
   per-night split, adult spread, displacement eviction/relocation), including
   against pre-existing `occupiedBedNights`; an occupant row with no booking
   attribution conservatively blocks minors (counted as an unknown adult) but
-  not adults. Same-booking mixing is unrestricted, and minors-only ROOMS are
+  not adults. The two live halves of one owner's split booking (#738) are one
+  booking for this whole rule (`splitBookingParties`, ALP-1354); a Group Trip
+  joiner is not. Same-booking mixing is unrestricted, and minors-only ROOMS are
   allowed: the booking-level rule stays night-scoped (Phase 0
   `NO_BOOKING_ADULT` — a minor needs a same-booking adult on-site that night,
   not in the same room). SCHOOL-request bookings (`isSchoolGroup`, from the

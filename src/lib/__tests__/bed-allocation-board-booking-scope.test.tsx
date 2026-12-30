@@ -235,6 +235,30 @@ describe("bed allocation board — booking scope on the deep link (#2678)", () =
     expect(screen.getByText("Focused booking")).toBeInTheDocument();
   });
 
+  it("says on the waiting guest why automatic allocation will not place them (ALP-1354)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          ...buildPayload(),
+          unallocatedGuestNights: ["2026-07-02", "2026-07-03"].map((stayDate) => ({
+            bookingId: "booking-1", bookingGuestId: "kid", guestName: "Kid Visitor", guestAgeTier: "CHILD", memberName: "Example Member", stayDate,
+          })),
+          suggestedUnallocatedGuestNights: [
+            { bookingId: "booking-1", bookingGuestId: "kid", stayDate: "2026-07-03", reason: "NO_BOOKING_ADULT" },
+          ],
+        }),
+      }),
+    );
+    render(<AdminBedAllocationPage />);
+    expect(
+      await screen.findByText(
+        "No automatic bed: no adult from this booking or its linked booking is staying on 2026-07-03.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("lets the focus go when the admin deliberately picks another lodge", async () => {
     render(<AdminBedAllocationPage />);
     await screen.findByTestId("room-table");
