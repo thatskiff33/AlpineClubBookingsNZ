@@ -484,9 +484,9 @@ describe("PATCH /api/admin/bookings/[id]/review", () => {
       checkOut: new Date("2026-07-03"),
     });
     mocks.bookingUpdateMany.mockResolvedValue({ count: 1 });
-    mocks.cancelBooking.mockResolvedValue({
-      status: 409,
-      error: "This booking is already being cancelled",
+    mocks.cancelBooking.mockImplementation(async () => {
+      mocks.bookingFindUnique.mockRejectedValue(new Error("Database unavailable after conflict"));
+      return { status: 409, error: "This booking is already being cancelled" };
     });
 
     const response = await PATCH(

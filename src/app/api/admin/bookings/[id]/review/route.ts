@@ -289,7 +289,7 @@ export async function PATCH(
   // every other status uses the shared cancellation/refund flow after commit.
   if (reviewedBooking.status !== BookingStatus.DRAFT) {
     let cancelResult;
-    let alreadyEnded = false;
+    let cancellationConflict: boolean;
     try {
       cancelResult = await cancelBooking(
         bookingId,
@@ -300,7 +300,8 @@ export async function PATCH(
         "card",
       );
       // A cancel that finished before this one read the booking (ALP-1356).
-      alreadyEnded = "error" in cancelResult && (await readBookingHasEnded(bookingId));
+      cancellationConflict = "error" in cancelResult &&
+        (cancelResult.status === 409 || await readBookingHasEnded(bookingId));
     } catch (err) {
       return rejectedCancellationFailedResponse(err, bookingId);
     }
@@ -309,7 +310,7 @@ export async function PATCH(
       // A concurrent cancel won the single-flight claim (#1160): surface the 409
       // rather than mislabelling it a 500. The review was already recorded and the
       // booking is being/has been cancelled, so this is a benign race, not a fault.
-      if (cancelResult.status === 409 || alreadyEnded) {
+      if (cancellationConflict) {
         return NextResponse.json(
           {
             error: cancelResult.error,
