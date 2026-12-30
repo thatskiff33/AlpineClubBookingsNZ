@@ -640,6 +640,7 @@ describe("owing a later transfer back (ALP-1117)", () => {
       ["$200 dismissed, then $80 paid by an approved request beside it", 20_000, 20_000, [8_000], 5_000],
       ["$80 dismissed, the refund taken off it already: both count", 8_000, 20_000, [], 5_000],
       ["$300 refunded beside $200 dismissed: what did go back always counts", 20_000, 20_000, [], 0, 30_000],
+      ["$200 dismissed, then all of it paid by an approved request: both went back, so both count", 20_000, 20_000, [20_000], 0],
     ] as Array<[string, number, number, number[], number, number?]>)("MUTATION: an item an officer dismissed and the refund a note records are not one money told twice: %s", async (_name, dismissedCents, receiptCents, appeals, expected, noteCents = 12_000) => {
       taskFindMany.mockResolvedValue([
         task(dismissedCents, { status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR" }),
