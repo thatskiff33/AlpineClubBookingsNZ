@@ -17,6 +17,7 @@ import { storedShortBookingId } from "@/lib/booking-reference";
 import { resolveOrganiserBilling, resolveOrganiserXeroContact } from "@/lib/organiser-billing";
 import { sendSupplementaryInvoiceNotices } from "@/lib/xero-supplementary-invoice-notices";
 import { bookingOwner } from "@/lib/booking-owner";
+import { finishSentSupplementaryInvoice } from "@/lib/xero-supplementary-invoice-after-send";
 import logger from "@/lib/logger";
 import { extraInvoiceReference, furtherExtraInvoiceReference, organiserExtraInvoiceReference } from "@/lib/xero-booking-invoice-reference";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
@@ -48,7 +49,6 @@ import {
   invoicedPartyContactRepair,
 } from "@/lib/organisation-xero-contacts";
 import { readStripeCaptureDocumentDate } from "@/lib/stripe-capture-date";
-import { queueWaitingPaidAnotherWayNote } from "@/lib/paid-another-way-receipt-note";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { isCalendarDate } from "@/lib/club-time";
 import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
@@ -65,7 +65,7 @@ import {
 } from "@/lib/xero-modification-line-items";
 import type { ClubFormat } from "@/lib/club-format";
 import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
-import { planSupplementaryInvoiceLines, recordCaptureReceiptManifest, recordSupplementaryInvoiceManifest } from "@/lib/member-money/doors";
+import { planSupplementaryInvoiceLines, recordSupplementaryInvoiceManifest } from "@/lib/member-money/doors";
 import { recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
 import { planXeroLineTaxSend, storedXeroLineTaxSend } from "@/lib/xero-line-tax-send";
 
@@ -628,28 +628,8 @@ export async function createXeroSupplementaryInvoice(params: {
   await recordSupplementaryInvoiceManifest({ ...manifestRequest, taxOverrides: send.taxOverrides, sentLines: send.lines, billedLines,
     earlierAttempts: send.earlierAttempts, providerInvoiceId: createdInvoiceId });
 
-  // #3924 round 8 (owner, 8 Oct 2026: "Raise a refund note for all";
-  // `INV-PAY-122`): this invoice may be the receipt of a late card charge
-  // whose approved refund was closed as paid another way while it was still
-  // on its way to Xero. That close's bank-transfer note waits for it, and is
-  // queued now that it is here. After the row completes, never failing it: the
-  // invoice is in Xero. A failure is logged; the nightly credit check runs the
-  // step again (`queueWaitingPaidAnotherWayNotesForPayment`, round 9),
-  // and the repair tool raises the note (`PAID_ANOTHER_WAY_REFUND_NOTE_NOT_QUEUED`).
-  // Read off this row's queued payload, so only the outbox path runs it - an
-  // officer's retry of a FAILED one goes back through the outbox (round 9).
-  const releasedForIntent = queuedRequestPayload?.paymentIntentId;
-  // #4525 (Ledger M13): the payment's capture receipt, after the row stored its link; a capture neither the queued payload nor the caller names is a conflict.
-  if (sentPayment) await recordCaptureReceiptManifest({ bookingId, paymentIntentId: (typeof releasedForIntent === "string" && releasedForIntent) || params.captureIntentId || null,
-    paymentKey: sentPayment.key, amountCents: netAmountCents, providerPaymentId: sentPayment.paymentId, invoiceId: createdInvoiceId, reference: sentPayment.reference, bankCode: sentPayment.bankCode });
-  if (typeof releasedForIntent === "string" && releasedForIntent) {
-    await queueWaitingPaidAnotherWayNote(releasedForIntent).catch((error: unknown) =>
-      logger.error(
-        { err: error, bookingId, paymentIntentId: releasedForIntent, invoiceId: createdInvoiceId },
-        "Sent a late card charge's change invoice but could not queue the refund note a paid-another-way close waits for",
-      ),
-    );
-  }
+  const queuedForIntent = typeof queuedRequestPayload?.paymentIntentId === "string" && queuedRequestPayload.paymentIntentId ? queuedRequestPayload.paymentIntentId : null;
+  await finishSentSupplementaryInvoice({ bookingId, invoiceId: createdInvoiceId, queuedForIntent, captureIntentId: params.captureIntentId ?? null, sentPayment, amountCents: netAmountCents });
   return createdInvoiceId;
 }
 

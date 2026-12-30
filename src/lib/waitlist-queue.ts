@@ -252,11 +252,13 @@ const isCrossLodgeLapse = (key: WaitlistLapseKey) =>
   key.offeredLodgeId !== key.lodgeId;
 
 /**
- * What `expireStaleOffers` hands one offer pass: the lapse whose place the pass
- * re-offers, and every lapse of the same run (`key` included).
+ * The lapses one offer pass is told of: every lapse of the same run, and, from
+ * `expireStaleOffers`, the one whose place the pass re-offers (`key`, also in
+ * `run`). The daily pass re-offers no one place, so it has no `key`
+ * (`INV-CAP-045`).
  */
 export type WaitlistLapse = {
-  key: WaitlistLapseKey;
+  key?: WaitlistLapseKey;
   run: readonly WaitlistLapseKey[];
 };
 
@@ -272,14 +274,14 @@ export function waitlistOffersNeedCrossLodgeOrder(
 ): boolean {
   return (
     opportunities.cross.length > 0 ||
-    (lapse !== undefined && isCrossLodgeLapse(lapse.key))
+    (lapse?.key !== undefined && isCrossLodgeLapse(lapse.key))
   );
 }
 
 /**
  * The order an offer pass walks: `orderWaitlistOpportunities`, then, for a pass
- * that re-offers a lapsed place, `rotateWaitlistOpportunitiesAfterLapse`. Every
- * caller but `expireStaleOffers` passes no lapse and walks the plain order.
+ * told of lapses, `rotateWaitlistOpportunitiesAfterLapse`. Every caller but
+ * `expireStaleOffers` and the daily pass passes none and walks the plain order.
  * `crossLodgeOrder` may be `null` only when `waitlistOffersNeedCrossLodgeOrder`
  * is false.
  */
@@ -327,7 +329,9 @@ export function orderWaitlistOffers<T extends WaitlistQueueEntry>(
  * comparison, so it is the same when the entry is not in the list at all: its
  * last open destination closed or "No emails" was turned on while the offer stood
  * (ALP-1211). Starting from the front there would offer the place again to
- * those who had their turn before it. Never applied by the position reader:
+ * those who had their turn before it. With no lapsed place to start after (the
+ * daily pass, `INV-CAP-045`), nothing rotates and the run's lapses still go last.
+ * Never applied by the position reader:
  * positions (`INV-CAP-041`) do not change when an offer lapses.
  */
 function rotateWaitlistOpportunitiesAfterLapse<T extends WaitlistQueueEntry>(
@@ -336,19 +340,22 @@ function rotateWaitlistOpportunitiesAfterLapse<T extends WaitlistQueueEntry>(
   lapse?: WaitlistLapse,
 ): WaitlistOpportunity<T>[] {
   if (!lapse) return [...ordered];
-  const matches = (opportunity: WaitlistOpportunity<T>, key: WaitlistLapseKey) =>
-    opportunity.candidate.id === key.id && opportunity.offerLodgeId === key.offeredLodgeId;
-  const isPivot = (opportunity: WaitlistOpportunity<T>) => matches(opportunity, lapse.key);
+  const { key: pivot, run } = lapse;
+  const isPivot = (opportunity: WaitlistOpportunity<T>) =>
+    opportunity.candidate.id === pivot?.id && opportunity.offerLodgeId === pivot.offeredLodgeId;
   // By booking alone (owner decision, 23 Nov 2026): a member whose offer lapsed
   // in this run is last for every place the run re-offers, at any lodge. The
   // pivot's own booking is left out, so its other opportunity stays in place.
   const isOtherLapse = (opportunity: WaitlistOpportunity<T>) =>
-    opportunity.candidate.id !== lapse.key.id &&
-    lapse.run.some((key) => key.id === opportunity.candidate.id);
-  const lapsed: WaitlistOpportunityPlace = {
-    ...lapse.key,
-    cross: isCrossLodgeLapse(lapse.key),
-  };
+    opportunity.candidate.id !== pivot?.id &&
+    run.some((key) => key.id === opportunity.candidate.id);
+  const lapsesLast = (all: readonly WaitlistOpportunity<T>[]) => [
+    ...all.filter((o) => !isPivot(o) && !isOtherLapse(o)),
+    ...all.filter(isOtherLapse),
+    ...all.filter(isPivot),
+  ];
+  if (!pivot) return lapsesLast(ordered);
+  const lapsed: WaitlistOpportunityPlace = { ...pivot, cross: isCrossLodgeLapse(pivot) };
   // Within one part every opportunity is of one kind, so the `MERGED` order is
   // that part's order too.
   const startAfterLapsed = (part: readonly WaitlistOpportunity<T>[]) => {
@@ -366,11 +373,7 @@ function rotateWaitlistOpportunitiesAfterLapse<T extends WaitlistQueueEntry>(
         });
   // The lapses leave their part for the end of the whole walk (owner decision,
   // 23 Nov 2026): "own lodge first" does not protect a member who just lapsed.
-  return [
-    ...walk.filter((o) => !isPivot(o) && !isOtherLapse(o)),
-    ...walk.filter(isOtherLapse),
-    ...walk.filter(isPivot),
-  ];
+  return lapsesLast(walk);
 }
 
 /** What the position reader needs to place a booking in its lodge's queue. */

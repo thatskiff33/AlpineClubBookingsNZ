@@ -193,7 +193,7 @@ describe("attributeGapCash (A)", () => {
 
 describe("readCaptureRecorder (B, C)", () => {
   /** What each of the recorder's three supplementary-invoice reads finds, answered by the query's shape. */
-  let found: { naming: unknown; namingRows?: unknown[]; covering: unknown; own: unknown; kept?: unknown };
+  let found: { bookingRows?: unknown[]; naming: unknown; namingRows?: unknown[]; covering: unknown; own: unknown; kept?: unknown };
   const store = {
     xeroSyncOperation: {
       findFirst: vi.fn(async ({ where }: { where: { queueType?: string; localModel?: string; requestPayload?: { path: string[] } } }) =>
@@ -202,7 +202,7 @@ describe("readCaptureRecorder (B, C)", () => {
           : where.localModel ? found.own : where.requestPayload?.path[0] === "paymentIntentId" ? found.naming : found.covering,
       ),
       findMany: vi.fn(async ({ where }: { where: { requestPayload?: { path: string[] } } }) =>
-        where.requestPayload?.path[0] === "paymentIntentId" ? (found.namingRows ?? (found.naming ? [found.naming] : [])) : [],
+        where.requestPayload?.path[0] === "paymentIntentId" ? (found.namingRows ?? (found.naming ? [found.naming] : [])) : (found.bookingRows ?? []),
       ),
     },
     xeroObjectLink: { findFirst: vi.fn() },
@@ -211,6 +211,8 @@ describe("readCaptureRecorder (B, C)", () => {
     // #4380: no approval task, so the share is the ledger's as it stands.
     manualRefundTask: { findUnique: vi.fn(async () => null) },
   };
+  /** The capture's row beside its amount: it carried nothing, on a live booking. */
+  const ROW = { carriedAskCents: 0, reason: null as string | null, payment: { booking: { status: "CONFIRMED" } } };
   const input = { bookingId: "booking_1", primaryInvoiceId: "inv_primary", paymentIntentId: "pi_change", bookingModificationId: "mod_change" };
   const figures = { operationId: "op_primary", atLink: { xeroInvoiceId: "inv_primary", paymentIntentIdsRecordedAtLink: ["pi_primary"] } };
   const read = () => readCaptureRecorder(input, store as never);
@@ -223,7 +225,7 @@ describe("readCaptureRecorder (B, C)", () => {
     vi.clearAllMocks();
     found = { naming: null, covering: null, own: null };
     store.xeroObjectLink.findFirst.mockResolvedValue(null);
-    store.paymentTransaction.findUnique.mockResolvedValue({ amountCents: 8_000, paymentId: "pay_1" });
+    store.paymentTransaction.findUnique.mockResolvedValue({ ...ROW, amountCents: 8_000, paymentId: "pay_1" });
     store.paymentTransaction.findMany.mockResolvedValue([]);
     mocks.readPrimaryInvoiceFeeAtLink.mockResolvedValue(figures);
     mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null });
@@ -235,6 +237,8 @@ describe("readCaptureRecorder (B, C)", () => {
       figures,
       gap: null,
       gapBillsChange: false,
+      gapMayTakeCents: 0,
+      heldForGap: false,
       targets: [{ kind: "PRIMARY_INVOICE", operation: null, link: null }],
       alreadyRecordedCents: 0,
     });
@@ -254,7 +258,7 @@ describe("readCaptureRecorder (B, C)", () => {
     });
 
     it("stands down where the sweep records all of it", async () => {
-      store.paymentTransaction.findUnique.mockResolvedValue({ amountCents: 4_000, paymentId: "pay_1" });
+      store.paymentTransaction.findUnique.mockResolvedValue({ ...ROW, amountCents: 4_000, paymentId: "pay_1" });
       store.paymentTransaction.findMany.mockResolvedValue([ledgerRow({ id: "r1", status: "SUCCEEDED" })]);
       await expect(readCaptureRecorder({ ...input, paymentIntentId: "pi_release", bookingModificationId: null }, store as never)).resolves.toEqual({
         kind: "credit-release-sweep",
@@ -262,7 +266,7 @@ describe("readCaptureRecorder (B, C)", () => {
     });
 
     it("MUTATION #4380 (A1): a late capture refunded since that still owes its receipt stays the sweep's, as the sweep plans it", async () => {
-      store.paymentTransaction.findUnique.mockResolvedValue({ amountCents: 4_000, paymentId: "pay_1", status: "REFUNDED" });
+      store.paymentTransaction.findUnique.mockResolvedValue({ ...ROW, amountCents: 4_000, paymentId: "pay_1", status: "REFUNDED" });
       store.paymentTransaction.findMany.mockResolvedValue([ledgerRow({ id: "r1", status: "REFUNDED" })]);
       const read = () => readCaptureRecorder({ ...input, paymentIntentId: "pi_release", bookingModificationId: null }, store as never);
       // Kept (DISMISSED): the receipt is owed, so the share is read as it was captured.
@@ -274,7 +278,7 @@ describe("readCaptureRecorder (B, C)", () => {
     });
 
     it("records only the rest of a capture it shares with an edit's own money", async () => {
-      store.paymentTransaction.findUnique.mockResolvedValue({ amountCents: 6_500, paymentId: "pay_1" });
+      store.paymentTransaction.findUnique.mockResolvedValue({ ...ROW, amountCents: 6_500, paymentId: "pay_1" });
       store.paymentTransaction.findMany.mockResolvedValue([
         ledgerRow({ id: "r1", status: "PENDING" }),
         ledgerRow({ id: "r2", reason: "edit_price_increase", amountCents: 6_500, carriedAskCents: 4_000, status: "SUCCEEDED", stripePaymentIntentId: "pi_edit" }),
@@ -285,7 +289,7 @@ describe("readCaptureRecorder (B, C)", () => {
     });
 
     it("stands down for a capture the sweep holds for an officer", async () => {
-      store.paymentTransaction.findUnique.mockResolvedValue({ amountCents: 4_000, paymentId: "pay_1" });
+      store.paymentTransaction.findUnique.mockResolvedValue({ ...ROW, amountCents: 4_000, paymentId: "pay_1" });
       store.paymentTransaction.findMany.mockResolvedValue([ledgerRow({ id: "r1", status: "PARTIALLY_REFUNDED" })]);
       await expect(readCaptureRecorder({ ...input, paymentIntentId: "pi_release", bookingModificationId: null }, store as never)).resolves.toEqual({
         kind: "credit-release-sweep",
@@ -334,6 +338,8 @@ describe("readCaptureRecorder (B, C)", () => {
       figures,
       gap: null,
       gapBillsChange: false,
+      gapMayTakeCents: 0,
+      heldForGap: false,
       targets: [
         { kind: "CHANGE_INVOICE", operation, link: repairLink },
         { kind: "PRIMARY_INVOICE", operation: null, link: null },
@@ -402,6 +408,8 @@ describe("readCaptureRecorder (B, C)", () => {
       figures,
       gap: null,
       gapBillsChange: false,
+      gapMayTakeCents: 0,
+      heldForGap: false,
       targets: [{ kind: "PRIMARY_INVOICE", operation: null, link: null }],
       alreadyRecordedCents: 0,
     });
@@ -418,11 +426,80 @@ describe("readCaptureRecorder (B, C)", () => {
       figures,
       gap,
       gapBillsChange: true,
+      gapMayTakeCents: 8_000,
+      heldForGap: true,
       targets: [
         { kind: "GAP_INVOICE", operation: gap.operation, link: gap.link },
         { kind: "PRIMARY_INVOICE", operation: null, link: null },
       ],
       alreadyRecordedCents: 0,
+    });
+  });
+
+  describe("a capture for another change that carried the gap's money (ALP-1328, INV-PAY-191)", () => {
+    const gap = { operation: { id: "op_gap", status: "SUCCEEDED" }, link: { xeroObjectId: "inv_gap", active: true }, anchorIds: ["mod_racing"] };
+    const GAP = { kind: "GAP_INVOICE", operation: gap.operation, link: gap.link };
+    const PRIMARY = { kind: "PRIMARY_INVOICE", operation: null, link: null };
+    const billing = (cents: number, over: Record<string, unknown> = {}, localId = "mod_change") => ({
+      id: `op_${localId}`,
+      status: "SUCCEEDED",
+      responsePayload: null,
+      manuallyResolvedAt: null,
+      localModel: "BookingModification",
+      localId,
+      requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", bookingId: "booking_1", bookingModificationId: localId, priceDiffCents: cents, changeFeeCents: 0, recordPayment: true, ...over },
+    });
+    const captured = (over: Record<string, unknown> = {}) => store.paymentTransaction.findUnique.mockResolvedValue({ ...ROW, amountCents: 8_000, paymentId: "pay_1", carriedAskCents: 5_000, ...over });
+
+    beforeEach(() => {
+      captured();
+      mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: gap.anchorIds, gap });
+    });
+
+    it("MUTATION: offers the gap last, after the primary, for what was carried", async () => {
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", gapBillsChange: false, gapMayTakeCents: 5_000, heldForGap: true, targets: [PRIMARY, GAP] });
+      captured({ carriedAskCents: 0 });
+      await expect(read()).resolves.toMatchObject({ gapMayTakeCents: 0, heldForGap: false, targets: [PRIMARY] });
+    });
+
+    it("MUTATION: offers it nothing on a cancelled booking, or where no raced change anchors one", async () => {
+      captured({ payment: { booking: { status: "CANCELLED" } } });
+      await expect(read()).resolves.toMatchObject({ gapMayTakeCents: 0, targets: [PRIMARY] });
+      captured();
+      mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null });
+      await expect(read()).resolves.toMatchObject({ gapMayTakeCents: 0, heldForGap: false });
+    });
+
+    it.each([
+      ["naming it", () => (found.namingRows = [billing(3_000, { paymentIntentId: "pi_change" })])],
+      ["its change's own", () => (found.own = billing(3_000))],
+      ["both, the same invoice, counted once", () => { found.own = billing(3_000, { paymentIntentId: "pi_change" }); found.namingRows = [found.own]; }],
+    ])("MUTATION: a paying invoice that bills less than the capture (%s) leaves the rest to the receipt, which names it", async (_which, arrange) => {
+      arrange();
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", alreadyRecordedCents: 3_000, payingOperationIds: ["op_mod_change"], targets: [PRIMARY, GAP] });
+    });
+
+    it.each([
+      ["bills all of the capture", () => (found.namingRows = [billing(8_000, { paymentIntentId: "pi_change" })])],
+      ["and nothing was carried", () => { captured({ carriedAskCents: 0 }); found.own = billing(3_000); }],
+      ["and no change raced the first invoice", () => { mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null }); found.own = billing(3_000); }],
+    ])("MUTATION: still records it where the paying invoice %s", async (_which, arrange) => {
+      arrange();
+      await expect(read()).resolves.toMatchObject({ kind: "supplementary-invoice", operationId: "op_mod_change" });
+    });
+
+    it("MUTATION: a paying invoice whose figure cannot be read has the receipt refused, not the rest forgotten", async () => {
+      found.own = { ...billing(0), requestPayload: { recordPayment: true } };
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", namingUnreadable: true });
+      found.namingRows = [{ ...billing(0), requestPayload: { recordPayment: true, paymentIntentId: "pi_change" } }];
+      found.own = null;
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", namingUnreadable: true });
+    });
+
+    it("MUTATION: what another change's unlinked invoice bills is not offered, and the receipt says so", async () => {
+      found.own = billing(3_000);
+      found.bookingRows = [found.own, billing(5_000, { recordPayment: false }, "mod_other")];
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", gapMayTakeCents: 0, heldForGap: false, disputed: { how: "carried", waitingOnIntentIds: [] }, targets: [PRIMARY] });
     });
   });
 
@@ -444,6 +521,8 @@ describe("readCaptureRecorder (B, C)", () => {
       figures,
       gap: null,
       gapBillsChange: false,
+      gapMayTakeCents: 0,
+      heldForGap: false,
       targets: [
         { kind: "CHANGE_INVOICE", operation: own, link: ownLink },
         { kind: "PRIMARY_INVOICE", operation: null, link: null },
@@ -489,7 +568,7 @@ describe("readCaptureRecorder (B, C)", () => {
   it("MUTATION round 4 (item 3): compares what the gap and the primary took against the GROSS capture, never net of a refund", async () => {
     // 80.00 captured, 30.00 refunded since, the gap took 50.00: net is covered,
     // gross is not, so the receipt records the 30.00 rest (the refund is its own note).
-    store.paymentTransaction.findUnique.mockResolvedValue({ amountCents: 8_000 });
+    store.paymentTransaction.findUnique.mockResolvedValue({ ...ROW, amountCents: 8_000 });
     found.covering = gapCovering(5_000);
     await expect(read()).resolves.toMatchObject({ kind: "receipt", alreadyRecordedCents: 5_000 });
     expect(store.paymentTransaction.findUnique).toHaveBeenCalledWith({
@@ -521,6 +600,8 @@ describe("readCaptureRecorder (B, C)", () => {
       figures,
       gap,
       gapBillsChange: false,
+      gapMayTakeCents: 0,
+      heldForGap: false,
       targets: [{ kind: "PRIMARY_INVOICE", operation: null, link: null }],
       alreadyRecordedCents: 0,
     });

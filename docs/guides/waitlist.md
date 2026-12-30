@@ -126,7 +126,8 @@ linked bookings, each of them can make its own. These changes look for someone t
   removed, one guest's nights are cut, or the stay is shortened or moved;
 - a member added as a guest declines, or does not answer in time, and is taken
   off the booking;
-- an unpaid booking loses its place, or an earlier offer lapses.
+- an unpaid booking loses its place, or an earlier offer lapses;
+- a waiting member's first night passes. See [The daily check](#the-daily-check).
 
 Moving a stay from 1 to 4 September to 2 to 5 September frees only the night of
 1 September. Someone waiting just for 3 September will not get that offer, even
@@ -150,6 +151,36 @@ When an offer at another lodge lapses or is cancelled, the place came free at
 that lodge.
 The waitlist job removes past stays on their checkout day, not on arrival. Until
 then a waiting member can still be offered [the nights left](#when-a-night-has-passed).
+
+### The daily check
+
+Soon after midnight in the club's time zone, the waitlist job looks for members
+who are still waiting, whose first night has passed and who have a night left.
+Each open lodge they are waiting for gets one search a day for someone to offer.
+Nothing needs to be cancelled first.
+
+For example, Sam is waiting for 1 to 4 September and only 1 September is full.
+Soon after midnight on 2 September, Sam is offered the 2 nights left. If
+2 September is full too, the search on 3 September offers Sam the last night.
+
+- **Each search makes one offer.** If two parties are waiting and both would fit,
+  the second waits for the next day, or for a bed to come free.
+- **A member's own lodge comes first.** If the search at one lodge reaches a
+  member who is waiting at another, and their own lodge has room too, they are
+  offered their own. That offer still counts as the one search for the lodge being
+  searched, so the next party there waits for the next day.
+- **A member whose offer has just lapsed goes last.** Anyone else who fits is
+  offered first.
+- **An open offer does not hold the bed.** The next day a second person can be
+  offered the same bed while the first offer is still open. This can also happen
+  on the same day if an offer lapses at the same time as the daily search, or if
+  two lodges' searches both lead to an offer at the same lodge. The first to
+  accept gets it.
+- **If the job was not running for a day**, the next day makes one search, not
+  one for each day missed.
+- **If a search fails**, that lodge is searched again on the job's next run,
+  about 30 minutes later. The job usually shows as failed. If the database fails
+  while an offer is being priced, it can show as successful with no offer made.
 
 ### When a night has passed
 

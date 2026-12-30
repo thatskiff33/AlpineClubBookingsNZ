@@ -11,6 +11,7 @@ import { liveRunningXeroOperationFilter } from "@/lib/xero-stale-operations";
 import { isPrimaryInvoiceGapPayload, XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE } from "@/lib/additional-capture-receipt-payload";
 import { asRecord, responseNamesXeroInvoice } from "@/lib/xero-json";
 import { sanitizeForJson } from "@/lib/xero-sync";
+import { SUPPLEMENTARY_INVOICE_CREATE_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
 import { scanSpacesWaitCode } from "@/lib/xero-operation-wait-spacing";
 
 /** The `lastErrorCode` a receipt carries while it waits (busy) and goes back to PENDING. */
@@ -85,6 +86,39 @@ export async function passPlanningGate(operationId: string, bookingId: string): 
   });
   if (otherId) {
     throw waitFor(`Another card payment receipt for this booking (operation ${otherId}) is being recorded; this one waits for it`);
+  }
+}
+
+/**
+ * ALP-1328 (`INV-PAY-140`, `INV-PAY-191`): BEFORE MONEY WHOSE CHANGE IS NOT KNOWN
+ * IS DECIDED, let the invoices it may be for follow it. Another change's invoice
+ * still waits on the request this payment took over: either that request's cancel
+ * is in flight, whose last step moves the invoice, and the receipt waits; or the
+ * move is made now, as the reaper would later. A moved invoice names the capture,
+ * so the receipt waits and pays it. Decided first, the receipt would have left
+ * that money out, and the invoice then followed unpaid with nothing to pay it.
+ * One the move refuses stays disputed, and an officer is told. Holds no lock.
+ */
+export async function letUnlinkedInvoicesFollow(input: { paymentId: string; disputed: { waitingOnIntentIds: readonly string[] } }): Promise<void> {
+  const { waitingOnIntentIds } = input.disputed;
+  if (waitingOnIntentIds.length === 0) return;
+  // Imported here: the move reaches the outbox, which dispatches to the receipt's worker.
+  const { followSupersededAskInvoicesSafely, supersededAskCancelInFlight } = await import("@/lib/superseded-ask-invoice-carry");
+  for (const intentId of waitingOnIntentIds) {
+    if (await supersededAskCancelInFlight(intentId)) {
+      throw waitFor(`An earlier card request (${intentId}) this payment took over is still being cancelled, and a change's invoice waits on it; this card payment is recorded once that invoice has followed the money`);
+    }
+  }
+  const followed = await followSupersededAskInvoicesSafely({ paymentId: input.paymentId });
+  // Moved now, moved by another caller since the receipt read it, or not known
+  // (the move failed part-way): what was read is stale, so it is read again.
+  const stillWaiting = async (intentId: string) =>
+    (await prisma.xeroSyncOperation.count({
+      where: { ...SUPPLEMENTARY_INVOICE_CREATE_WHERE, status: "WAITING_PAYMENT", requestPayload: { path: ["paymentIntentId"], equals: intentId } },
+    })) > 0;
+  const stale = !followed || followed.moved > 0 || !(await Promise.all(waitingOnIntentIds.map(stillWaiting))).every(Boolean);
+  if (stale) {
+    throw waitFor("Another change's invoice may have just been linked to this card payment, which took over its balance; it is recorded with it on the next run");
   }
 }
 
@@ -173,7 +207,8 @@ export async function switchUnsentRecorderUnpaid(
  * may alert), and set unpaid, guarded on FAILED or PARTIAL - naming nothing
  * only where its payment provably never reached Xero, otherwise still naming
  * its captures so the sweep keeps holding (`unpaidGapPayloadIfOverlapping`).
- * `raisedUnpaid` says this call turned it unpaid.
+ * `raisedUnpaid` says this call turned it unpaid. ALP-1328 (`INV-PAY-191`): a
+ * receipt that left this very invoice its own cents does not turn it unpaid.
  */
 export async function supplementaryReplayMayRecordPayment(input: {
   operationId: string;
@@ -200,7 +235,7 @@ export async function supplementaryReplayMayRecordPayment(input: {
         bookingModificationId: input.bookingModificationId,
         paymentIntentId: typeof payload?.paymentIntentId === "string" ? payload.paymentIntentId : null,
       },
-      { decidedOnly: true },
+      { decidedOnly: true, exceptLeftTo: input.operationId },
     );
     if (!recorded) return { recordPayment: true, raisedUnpaid: false };
     // Only an unsent row - one the Retry may run - is set unpaid.
