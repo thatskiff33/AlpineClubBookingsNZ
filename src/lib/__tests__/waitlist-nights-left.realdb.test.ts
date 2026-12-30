@@ -1214,7 +1214,7 @@ async function clean() {
       }
       expect(await row(SAM)).toMatchObject({ status: "AWAITING_REVIEW", adminReviewStatus: "PENDING", adminReviewReason: "no adult", nonMemberHoldUntil: null });
       const { checkCapacityForGuestRanges } = await import("@/lib/capacity");
-      const stay = { stayStart: day("2026-09-01"), stayEnd: day("2026-09-04") };
+      const stay = { memberId: null, stayStart: day("2026-09-01"), stayEnd: day("2026-09-04") };
       expect((await checkCapacityForGuestRanges(LODGE_A, stay.stayStart, stay.stayEnd, [stay])).available).toBe(false);
       at(SECOND_MORNING);
       expect(await approve()).toMatchObject({ status: 200, body: { checkIn: "2026-09-02", priceCents: 20000 } });
