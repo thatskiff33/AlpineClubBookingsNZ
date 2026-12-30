@@ -689,13 +689,13 @@ is booked (`INV-CAP-044`). One exception: a booking parked as an
 unpaid approved request (`wasParkedAsUnpaidApprovedRequest`) is released to PENDING, keeping its beds
 and payment deadline, if under the lodge lock its party still fits its own
 nights, itself left out of the count, or carries an overbooking stamp
-(`requestBedsAtRelease`). Otherwise it lands
+(`requestBedsAtRelease`). Otherwise the lodge lacks those beds: it lands
 PAYMENT_PENDING, and the reply and audit entry say so unless an admin capacity
 hold keeps them (`INV-MOD-018`; owner decision 28 Dec 2026, [recorded on #4480](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8147652151)).
 That release has ONE writer, the officer review route. Every edit
 door refuses AWAITING_REVIEW; a linked guest's self-removal reaches a parked
-booking but cannot clear its review: a no-adult park is all-minor, a request
-hold refused first as quote-priced.
+booking but keeps its review open, whoever is left; a request hold is refused
+as quote-priced.
 A flagged PAID/CONFIRMED booking clears its review in place and keeps its
 status. Pin: `awaiting-review-release-one-writer.test.ts`.
 Parking a booking that holds no beds needs room

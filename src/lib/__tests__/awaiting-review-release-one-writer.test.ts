@@ -23,10 +23,10 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
  * once, below, to name the door it leans on). The removal arm is the exception:
  * a linked guest's SELF-removal skips that door and `AWAITING_REVIEW` is in
  * `SELF_REMOVABLE_GUEST_BOOKING_STATUSES`, so it does reach
- * `resolveRemovalReviewUpdate` — and was still dead, because a no-adult park is
- * all-minor (any surviving subset stays flagged) and a request hold carries
- * `heldBookingId`, which `assertBookingNotQuotePriced` refuses first
- * (`booking-guest-consent-authority.test.ts` pins the status staying put). The
+ * `resolveRemovalReviewUpdate`. That keeps the status and the open review of a
+ * parked booking, whoever is left (`booking-guest-consent-authority.test.ts` pins
+ * both), and a request hold carries `heldBookingId`, which
+ * `assertBookingNotQuotePriced` refuses first. The
  * owner's decision on #3500 deleted the four arms rather than opening a door,
  * so the next reader is not told a self-service route out of review exists.
  *

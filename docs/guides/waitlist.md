@@ -177,8 +177,9 @@ not matter whether 1 September was full.
   that stay is also held for a non-member, it is booked only once the hold has
   ended and you have approved it. At another lodge, you must approve it before it
   is confirmed.
-- **If a review was already waiting for your decision**, the booking waits for it
-  in the same way, even when an adult has agreed to come since. It keeps its beds.
+- **If a review was already waiting for your decision**, a booking at the member's
+  own lodge waits for it in the same way, even when an adult has agreed to come
+  since. It keeps its beds.
 - **If a stored night price is unknown after an edit**, the entry is not offered
   once a night has passed, and it cannot be confirmed by hand. Changing season
   rates cannot fix it. Check availability before cancelling and booking the

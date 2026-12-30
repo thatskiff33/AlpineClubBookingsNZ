@@ -35,8 +35,9 @@
     is no longer emailed to pay. They are asked when an officer approves, unless
     the officer turns that email off.
   - A waitlisted booking whose review is still open now waits for the officer when
-    the member accepts an offer with a price to pay, or an officer confirms it by
-    hand, even if an adult has agreed to come since. It keeps its beds.
+    the member accepts an offer at their own lodge with a price to pay, or an
+    officer confirms it by hand, even if an adult has agreed to come since. It
+    keeps its beds.
 
   Rejecting a booking that is already paid refunds the member by the club's
   normal cancellation rules.

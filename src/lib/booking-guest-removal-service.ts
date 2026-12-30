@@ -220,15 +220,13 @@ function resolveRemovalReviewUpdate({
   nowFlagged: boolean;
   removedGuestName: string;
 }): RemovalReviewUpdate {
-  if (!nowFlagged) {
+  // A self-removal can reach a parked booking (`SELF_REMOVABLE_GUEST_BOOKING_STATUSES`),
+  // and an invited adult may have agreed since it parked. Only the officer's route
+  // releases AWAITING_REVIEW (#3500, `INV-MOD-013`), and it needs the open review.
+  const waitsForOfficer = booking.status === "AWAITING_REVIEW" && booking.adminReviewStatus === AdminReviewStatus.PENDING;
+  if (!nowFlagged && !waitsForOfficer) {
     // Rule cleared (or never tripped): wipe review state so the booking
-    // returns to the normal lifecycle, in place — the status is untouched. A
-    // self-removal CAN reach an AWAITING_REVIEW booking (it is in
-    // `SELF_REMOVABLE_GUEST_BOOKING_STATUSES`), but it can never clear the
-    // review there: a no-adult park is all-minor, so any surviving subset
-    // stays flagged, and a request hold is refused first by
-    // `assertBookingNotQuotePriced`. Only the officer review route releases
-    // AWAITING_REVIEW (#3500, `INV-MOD-013`).
+    // returns to the normal lifecycle, in place — the status is untouched.
     return {
       requiresAdminReview: false,
       adminReviewReason: null,
@@ -241,7 +239,7 @@ function resolveRemovalReviewUpdate({
     };
   }
 
-  // Still (or already) flagged with a recorded review: preserve it — admins
+  // Still flagged, or parked, with a recorded review: preserve it — admins
   // are not re-prompted just because the guest list shuffled.
   if (booking.requiresAdminReview && booking.adminReviewStatus !== null) {
     return {

@@ -994,8 +994,8 @@ describe("a consent removal runs the SELF-REMOVAL gate set (D-14)", () => {
   it("leaves an AWAITING_REVIEW booking parked when a guest removes themselves (#3500)", async () => {
     // The self-removal door admits a parked booking, so this is the one removal
     // that reaches `resolveRemovalReviewUpdate` on AWAITING_REVIEW. Here the
-    // survivor is an adult, so the review clears — and the status is still not
-    // touched: only the officer review route releases it (INV-MOD-013).
+    // survivor is an adult, and the review still stays open with the status: only
+    // the officer review route releases it, and it needs the review (INV-MOD-013).
     expect(SELF_REMOVABLE_GUEST_BOOKING_STATUSES.has(BookingStatus.AWAITING_REVIEW)).toBe(true);
 
     const booking = makeBooking({ status: BookingStatus.AWAITING_REVIEW, targetConsent: "CONFIRMED" });
@@ -1007,8 +1007,8 @@ describe("a consent removal runs the SELF-REMOVAL gate set (D-14)", () => {
     expect(result.removedGuest.id).toBe(TARGET_GUEST);
     const written = tx.booking.update.mock.calls[0][0].data as Record<string, unknown>;
     expect(written.status).toBe(BookingStatus.AWAITING_REVIEW);
-    expect(written.requiresAdminReview).toBe(false);
-    expect(written.adminReviewStatus).toBeNull();
+    expect(written.requiresAdminReview).toBe(true);
+    expect(written.adminReviewStatus).toBe("PENDING");
   });
 
   it("refuses the SAME removal on the SAME booking when it comes from the owner path", async () => {

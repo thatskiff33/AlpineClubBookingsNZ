@@ -1805,8 +1805,8 @@ capacity or double-booking violation.
   member names another check-in, or none if shortened, nothing is booked:
   the offer and deadline stay (`OFFER_NIGHTS_CHANGED`, with nights
   and price). Paying later keeps the accepted price.
-- **Review before payment:** a paying party with no adult or an open review waits
-  in `AWAITING_REVIEW`; one with no adult always does at another lodge.
+- **Review before payment:** a paying party with no adult, or an open review at its
+  own lodge, waits in `AWAITING_REVIEW`; with no adult, always at another lodge.
   **Approval never reprices.** Passed nights come off, valued as an edit does (`INV-MOD-028`): sold prices and accepted codes stay,
   never above the accepted total or below $0. Codes keep whom they reached, and
   take off the nights left what they did then or do now, whichever totals
