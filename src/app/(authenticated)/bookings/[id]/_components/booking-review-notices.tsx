@@ -48,6 +48,7 @@ export function BookingReviewNotices({
     !access.canCancel
       ? memberCancelRefusal(booking.status)
       : null;
+  const endedBeforeReview = booking.adminReviewStatus === "PENDING" && !booking.reviewAwaitsOfficer;
   return (
     <>
       {booking.createdBy && (
@@ -60,17 +61,17 @@ export function BookingReviewNotices({
         <div className="space-y-2 rounded-md border border-warning-6 bg-warning-3 px-4 py-3 text-sm text-warning-11">
           <p>
             <strong>
-              {booking.reviewAwaitsOfficer
-                ? "Awaiting admin review."
-                : booking.adminReviewStatus === "PENDING"
-                  ? "This booking ended before an admin reviewed it."
+              {endedBeforeReview
+                ? "This booking ended before an admin reviewed it."
+                : booking.reviewAwaitsOfficer
+                  ? "Awaiting admin review."
                   : booking.adminReviewStatus === "APPROVED"
                     ? "Approved by admin."
                     : booking.adminReviewStatus === "REJECTED"
                       ? "Declined by admin."
                       : "Admin review required."}
             </strong>{" "}
-            {booking.adminReviewReason ?? "This booking needs manual review by an admin."}
+            {!endedBeforeReview && (booking.adminReviewReason ?? "This booking needs manual review by an admin.")}
           </p>
           {booking.reviewAwaitsOfficer &&
             (booking.paymentWaitsForReview || access.canModify) && (

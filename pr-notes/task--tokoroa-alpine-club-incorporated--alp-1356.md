@@ -23,4 +23,5 @@
   - `readBookingHasEnded` after the cancel: 1 red in `admin-booking-review-route.test.ts`, "... had already ended, so it is a benign 409"
   - reading the booking again even on a cancellation 409: `admin-booking-review-route.test.ts`, "keeps committed-rejection facts on an ordinary cancellation 409", got 500 instead of 409 when that extra read failed
   - the booking page's "You can amend the booking" line shown again: 6 red in `booking-review-notices-audience.test.tsx`
+  - showing the original instruction to seek review after the booking ended: 6 red in `booking-review-notices-audience.test.tsx`, "says a %s booking ended first, and promises no decision", for owners and guests
 - A test changed that pinned the old answer: `waitlist-nights-left.realdb.test.ts` let an officer approve a booking already cancelled, to clear its card. The card now goes by itself, so the same case expects the 409 and an untouched review.
