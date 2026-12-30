@@ -68,7 +68,7 @@ const mocks = vi.hoisted(() => ({
 // ALP-1300: a booking invoice's payment repair looks at the invoice in Xero first. Here it holds, live and under no
 // reference of the app's, each payment the suite's links name: a link stands only while its payment is on the invoice.
 vi.mock("@/lib/xero-invoice-balance", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/xero-invoice-balance")>()),
+  ...((await importOriginal()) as typeof import("@/lib/xero-invoice-balance")),
   readXeroInvoice: vi.fn(async (invoiceID: string) => {
     const links: { xeroObjectId: string; xeroObjectType?: string }[] = (await mocks.findManyXeroObjectLink()) ?? [];
     return { invoiceID, payments: links.filter((link) => link.xeroObjectType === "PAYMENT").map((link) => ({ paymentID: link.xeroObjectId, reference: "Recorded earlier", status: "AUTHORISED" })) };

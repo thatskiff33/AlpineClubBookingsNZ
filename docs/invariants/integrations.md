@@ -1608,12 +1608,10 @@ again itself, and either answer in Xero ends with one document.
   cancelled, or the invoice holds money its card payment does not explain.
 - **An allocation sent again looks first,** and records one there.
 - **Card payments.** The credit-release sweep sends no second one and alerts daily.
-  A booking invoice's Retry looks first, by reference. A later error keeps the code.
 - **Not held:** updates, voids and removals; creates that look in Xero first
   (subscriptions, age-group credits, Stripe postings, receipts); extra
   invoices (`INV-PAY-183`).
-- **Limits.** A dropped connection, a 5xx or a dead worker is not marked (a
-  PARTIAL repair's Retry after a dead worker is, `xero-unfinished-card-invoice.ts`). One
+- **Limits.** A dropped connection, a 5xx or a dead worker is not marked. One
   that failed on its contact is held.
 
 Pinned by `xero-request-time-limit.test.ts`, `xero-unanswered-write.test.ts`,
