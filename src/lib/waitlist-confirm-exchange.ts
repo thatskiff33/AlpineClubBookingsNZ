@@ -29,5 +29,7 @@ export function nightsChangedAnswer(
     priceCents: changed.priceCents,
     removedGuestCount: changed.removedGuests.length,
     reviewBeforePayment: changed.reviewBeforePayment,
+    // An offer at another lodge only, which an app connection cannot accept.
+    ...(changed.membersAskedAgain === undefined ? {} : { membersAskedAgain: changed.membersAskedAgain }),
   };
 }

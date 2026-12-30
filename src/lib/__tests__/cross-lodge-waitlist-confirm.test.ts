@@ -46,6 +46,8 @@ const txClient = {
     update: mocks.bookingUpdate,
     updateMany: mocks.bookingUpdateMany,
   },
+  // ALP-1363: the consent requests a cancelled booking leaves open are closed with it.
+  bookingGuest: { updateMany: vi.fn(async () => ({ count: 0 })) },
   lodge: { findUnique: mocks.lodgeFindUnique },
   season: { findMany: mocks.seasonFindMany },
   groupDiscountSetting: { findUnique: mocks.groupDiscountFindUnique },

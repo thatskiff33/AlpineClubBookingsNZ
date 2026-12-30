@@ -45,6 +45,7 @@ import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
 import { priceBookingGuestsWithMembershipTypePolicy } from "@/lib/membership-type-policy";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "@/lib/capacity";
+import { assertMemberGuestsCanStillAnswer } from "@/lib/member-guest-add-policy";
 import { postBindingCharge } from "@/lib/booking-ledger-pending-charge";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
 import {
@@ -803,6 +804,7 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
       // The caller-provided id is also the immutable capacity-lock key.  The
       // authoritative active/access/requested-room reads belong after it.
       await acquireLodgeCapacityLock(tx, lodgeId);
+      if (input.requiresFreshMemberAgreement) await assertMemberGuestsCanStillAnswer(tx);
       await stopRepeatPress(tx, input.attempt);
       const bookingLodgeId = await resolveBookingLodgeId(
         tx,
