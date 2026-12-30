@@ -2153,6 +2153,8 @@ async function holdLock(lock: (tx: Prisma.TransactionClient) => Promise<unknown>
       });
       createId = create.id;
     });
+    /** A cancelled booking's shortfall is not billed (ALP-1294, `INV-PAY-192`), so the gap check of these races runs on a live one. */
+    const bookingIs = (status: "PAID" | "CANCELLED") => prisma.booking.update({ where: { id: BOOKING_ID }, data: { status } });
     const runGapCheck = () => gapCheck.queuePrimaryInvoiceWorthGap({ bookingId: BOOKING_ID, atLink: figures, figuresOperationId: createId });
     const gapRows = () =>
       prisma.xeroSyncOperation.findMany({
@@ -2167,7 +2169,16 @@ async function holdLock(lock: (tx: Prisma.TransactionClient) => Promise<unknown>
     const reviewRows = () =>
       prisma.xeroSyncOperation.findMany({ where: { localModel: "Booking", localId: BOOKING_ID }, select: { id: true } });
 
+    it("MUTATION: the booking was cancelled before the gap check: it bills nothing, and the kept capture has an invoice of its own", async () => {
+      expect(await runGapCheck()).toMatchObject({ gapCents: 16_000, queueOperationId: null, reviewOperationId: null });
+      expect(await gapRows()).toEqual([]);
+      expect(await dismiss()).toMatchObject({ kind: "kept-invoice-queued" });
+      expect(await keptRows()).toMatchObject([{ requestPayload: expect.objectContaining({ paymentIntentId: CHANGE_INTENT, capturedCents: 8_000 }) }]);
+      expect(await reviewRows()).toEqual([]);
+    });
+
     it("MUTATION: the keep holds the second anchor with its kept invoice undecided - the gap check queues behind it, then is refused, and the treasurer's task names the change", { timeout: 30_000 }, async () => {
+      await bookingIs("PAID");
       const holder = await holdLock(async (tx) => {
         await tx.manualRefundTask.updateMany({ where: { id: TASK_ID, status: "OPEN" }, data: { status: "DISMISSED", completedAt: new Date(), note: "kept (race proof)" } });
         const plan = await keep.planKeptLateCaptureXeroRecord({
@@ -2214,7 +2225,9 @@ async function holdLock(lock: (tx: Prisma.TransactionClient) => Promise<unknown>
     });
 
     it("the reverse order: the gap invoice is queued first, so the keep finds it billing the change and records the capture's receipt on it - no kept invoice", { timeout: 30_000 }, async () => {
+      await bookingIs("PAID");
       const result = await runGapCheck();
+      await bookingIs("CANCELLED");
       expect(result).toMatchObject({ gapCents: 16_000 });
       // The gap invoice bills both racing edits' 160.00, on the first anchor; nothing on the capture's own change.
       const gaps = await gapRows();
