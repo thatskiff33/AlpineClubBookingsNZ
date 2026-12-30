@@ -26,6 +26,6 @@ reason: the reservation before each of the two combined-refund sends, with the
   joiner's own transaction.
 
 function: src/lib/group-cancel.ts#settleGroupBookingOnOrganiserCancel
-lines: 635
+lines: 638
 reason: the same calls, at the send and in the joiner's transaction. Splitting
   the cancellation loop is a refactor of its own.
