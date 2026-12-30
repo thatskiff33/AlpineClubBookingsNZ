@@ -3,12 +3,14 @@ import { BookingStatus, type Booking, type Prisma } from "@prisma/client";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "./capacity";
 import { bookingOwner } from "@/lib/booking-owner";
 import { alertAdminsOfWaitlistAcceptToReview } from "@/lib/booking-create-notices";
-import { waitlistConfirmReviewPark, waitlistOfferWaitsForReview } from "@/lib/booking-review";
+import { waitlistConfirmReviewPark, waitlistOfferAsksMembersAgain, waitlistOfferWaitsForReview } from "@/lib/booking-review";
+import { loadMemberGuestReplacementPolicy } from "@/lib/member-guest-add-policy";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { isMemberEligibleToBookLodge } from "@/lib/lodge-access";
 import {
   confirmCrossLodgeWaitlistOffer,
+  evaluateOtherLodgePricing,
   quoteWaitlistEntryAtLodge,
 } from "@/lib/waitlist-cross-lodge";
 import {
@@ -131,6 +133,7 @@ export async function processWaitlistForDates(
   // `src/instrumentation.node.ts` through `cron-waitlist.ts`. The day itself is
   // worked out under the global lock: a pass can wait for it across midnight.
   const clubZone = await readClubTimeZoneOutsideRequest();
+  const memberGuestPolicy = await loadMemberGuestReplacementPolicy();
 
   try {
     await prisma.$transaction(async (tx) => {
@@ -238,6 +241,17 @@ export async function processWaitlistForDates(
             yearEndMonth,
           );
           if (!quote.offerable) continue;
+          // Not offered where the accept would refuse it for want of a paid-up
+          // adult: that puts the entry back here, to be offered and refused again.
+          const pricing = await evaluateOtherLodgePricing(tx, {
+            mode: subscriptionLockoutMode,
+            lodgeId: offerLodgeId,
+            yearEndMonth,
+            stay,
+            ownerMemberId: bookingOwner(candidate).memberId,
+            memberGuestPolicy,
+          });
+          if (pricing?.violation) continue;
           if (!(await dropPastNightsAtStoredPrices(tx, candidate, stay))) continue;
           const offeredLodge = await tx.lodge.findUnique({
             where: { id: offerLodgeId },
@@ -319,7 +333,8 @@ export async function processWaitlistForDates(
             checkOut: stay.checkOut,
             requestedCheckIn: stay.requestedCheckIn,
             guestCount: stay.guests.length,
-            reviewBeforePayment: waitlistOfferWaitsForReview({ ...candidate, waitlistOfferedLodgeId: offeredLodgeId, guests: stay.guests }, offerPriceCents),
+            reviewBeforePayment: waitlistOfferWaitsForReview({ ...candidate, waitlistOfferedLodgeId: offeredLodgeId, guests: stay.guests }, offerPriceCents, memberGuestPolicy),
+            membersAskedAgain: waitlistOfferAsksMembersAgain({ waitlistOfferedLodgeId: offeredLodgeId, guests: stay.guests }, memberGuestPolicy),
             recipientMemberId: owner.memberId ?? "",
             email: owner.member.email,
             firstName: owner.member.firstName,
@@ -578,6 +593,7 @@ export async function confirmWaitlistOffer(
   let minimumStayCheckedOffer = false;
   const clubZone = await readClubTimeZoneOutsideRequest();
   const yearEndMonth = await refreshFinancialYearConfig(); // #5604: once, outside the transaction
+  const memberGuestPolicy = await loadMemberGuestReplacementPolicy();
   // #2543 — set by the pre-transaction check below and returned on success.
   let subscriptionMemberRateNotice: string | null = null;
   const subscriptionLockoutMode = await resolveSubscriptionLockoutMode();
@@ -789,10 +805,10 @@ export async function confirmWaitlistOffer(
           return { success: false, error: WAITLIST_NIGHTS_LEFT_UNPRICED_ERROR };
         }
         await reconcileBedAllocationsForBookingWithGlobalLockHeld({ bookingId, db: tx, previousRange: { checkIn: booking.checkIn, checkOut: booking.checkOut } });
-        return offerNightsChanged(stay, priceCents, format, booking);
+        return offerNightsChanged(stay, priceCents, format, booking, memberGuestPolicy);
       }
       if (shownNightsAreStale(options.shownCheckIn, stay)) {
-        return offerNightsChanged(stay, booking.finalPriceCents, format, booking);
+        return offerNightsChanged(stay, booking.finalPriceCents, format, booking, memberGuestPolicy);
       }
 
       // Determine new status using the same logic as booking creation.
@@ -810,7 +826,7 @@ export async function confirmWaitlistOffer(
       // A party with no adult, or a review still open, waits for an officer before it can pay. With nothing
       // to pay it books, and lodge check-in waits for the officer instead (F27).
       reviewPark = waitlistConfirmReviewPark(booking);
-      const newStatus = waitlistOfferWaitsForReview(booking, booking.finalPriceCents)
+      const newStatus = waitlistOfferWaitsForReview(booking, booking.finalPriceCents, memberGuestPolicy)
         ? BookingStatus.AWAITING_REVIEW
         : shouldBePending ? BookingStatus.PENDING : BookingStatus.PAYMENT_PENDING;
 

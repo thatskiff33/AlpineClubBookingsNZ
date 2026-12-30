@@ -12,6 +12,7 @@ import {
   WAITLIST_OFFER_NOT_BOOKED_YET,
   departedGuestsNote,
   waitlistNightsPassed,
+  waitlistMembersAskedAgainNote,
   waitlistNightsPassedNote,
   waitlistReviewNote,
 } from "@/lib/waitlist-nights-passed-wording";
@@ -29,13 +30,15 @@ import { useClubFormat } from "@/components/club-format-provider";
 /** What the offer covers, as `YYYY-MM-DD` lodge nights. */
 interface OfferTerms {
   reviewBeforePayment?: boolean;
+  /** Invited members are asked again at another lodge (`INV-GUEST-021`). */
+  membersAskedAgain?: boolean;
   removedGuestCount?: number;
   checkIn: string;
   checkOut: string;
   priceCents: number;
 }
 
-interface WaitlistOfferCardProps extends Pick<OfferTerms, "reviewBeforePayment" | "removedGuestCount"> {
+interface WaitlistOfferCardProps extends Pick<OfferTerms, "reviewBeforePayment" | "membersAskedAgain" | "removedGuestCount"> {
   bookingId: string;
   expiresAt: string;
   checkIn: string;
@@ -84,6 +87,7 @@ export function WaitlistOfferCard({
   checkOut,
   requestedCheckIn,
   reviewBeforePayment,
+  membersAskedAgain,
   removedGuestCount,
   finalPriceCents,
   offeredLodgeName,
@@ -113,6 +117,7 @@ export function WaitlistOfferCard({
     checkOut,
     priceCents: updatedPriceCents ?? offeredPriceCents ?? finalPriceCents,
     reviewBeforePayment,
+    membersAskedAgain,
     removedGuestCount,
   };
   // A night passed before the member confirmed, so the server asks them again at
@@ -215,6 +220,7 @@ export function WaitlistOfferCard({
           checkOut: data.checkOut,
           priceCents: data.priceCents,
           reviewBeforePayment: data.reviewBeforePayment ?? terms.reviewBeforePayment,
+          membersAskedAgain: data.membersAskedAgain ?? terms.membersAskedAgain,
           removedGuestCount: (terms.removedGuestCount ?? 0) + (data.removedGuestCount ?? 0),
         });
         return;
@@ -278,6 +284,7 @@ export function WaitlistOfferCard({
     reviewBeforePayment: terms.reviewBeforePayment,
     priceCents: displayPriceCents,
   });
+  const askedAgainNote = waitlistMembersAskedAgainNote(terms);
   const price = formatCents(displayPriceCents, format);
   const expiresInstant = parseInstant(expiresAt);
 
@@ -345,6 +352,7 @@ export function WaitlistOfferCard({
         <OfferCountdown timeLeft={timeLeft} isExpired={isExpired} />
 
         {!!terms.removedGuestCount && <p className="text-sm">{departedGuestsNote(terms.removedGuestCount)}</p>}
+        {askedAgainNote && <p className="text-sm">{askedAgainNote}</p>}
         {(reviewNote || displayPriceCents > 0) && (
           <p className="text-sm text-muted-foreground">
             {reviewNote ?? "You will be prompted to complete payment after confirming."}

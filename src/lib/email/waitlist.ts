@@ -16,7 +16,7 @@ import {
 import { renderEmailHtml } from "@/lib/email-theme";
 import { emailCalendarDay, emailClubDateTime } from "@/lib/email-templates-club-time";
 import type { ClubFormat } from "@/lib/club-format";
-import { departedGuestsNote, waitlistNightsPassedNote, waitlistReviewNote } from "@/lib/waitlist-nights-passed-wording";
+import { departedGuestsNote, waitlistNightsPassedNote, waitlistMembersAskedAgainNote, waitlistReviewNote } from "@/lib/waitlist-nights-passed-wording";
 import type { CalendarDate } from "@/lib/club-time";
 import { WAITLIST_OFFER_TEMPLATE_NAME } from "./waitlist-offer-template";
 
@@ -98,11 +98,15 @@ export async function sendWaitlistOfferEmail(
   // have passed and this offer is for the ones left. Null on every other offer,
   // which renders exactly as before.
   requestedCheckIn?: Date | null,
-  details?: { today: CalendarDate; reviewBeforePayment?: boolean; removedGuestCount: number },
+  details?: { today: CalendarDate; reviewBeforePayment?: boolean; membersAskedAgain?: boolean; removedGuestCount: number },
 ): Promise<EmailSendOutcome> {
   const nightsPassedNote = [
     waitlistNightsPassedNote({ requestedCheckIn, checkIn, checkOut, today: details?.today }, format),
     departedGuestsNote(details?.removedGuestCount ?? 0),
+    waitlistMembersAskedAgainNote({
+      membersAskedAgain: details?.membersAskedAgain,
+      reviewBeforePayment: details?.reviewBeforePayment,
+    }),
     waitlistReviewNote({
       reviewBeforePayment: details?.reviewBeforePayment,
       priceCents,

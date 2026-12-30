@@ -91,7 +91,8 @@ import { owedOfficerAlertOutcome } from "@/lib/owed-notice/officer-alert";
 import { alertOfficersOncePastCutoff, pastCutoffAlertKey } from "@/lib/owed-notice/past-cutoff-once";
 import { owedNoticeId, owedNoticeMarker, recordOwedNotices, type OwedNoticeMarker } from "@/lib/owed-notice/store";
 import { prisma } from "@/lib/prisma";
-import { waitlistOfferWaitsForReview } from "@/lib/booking-review";
+import { waitlistOfferAsksMembersAgain, waitlistOfferWaitsForReview } from "@/lib/booking-review";
+import { loadMemberGuestReplacementPolicy } from "@/lib/member-guest-add-policy";
 import { clubToday } from "@/lib/club-time";
 import {
   evaluateNonMemberPricingRequirements,
@@ -167,6 +168,7 @@ export async function recordWaitlistOfferNoticesOwed(
 /** What the offer's notices say, as the offer pass knew it or as a sweep reads it again. */
 export interface WaitlistOfferNotice {
   reviewBeforePayment?: boolean;
+  membersAskedAgain?: boolean;
   bookingId: string;
   status: BookingStatus;
   /** The offer's identity, `waitlistOfferedAt`; null once the booking holds no offer. */
@@ -220,6 +222,7 @@ async function loadWaitlistOfferNotice(marker: OwedNoticeMarker): Promise<Waitli
   const booking = await prisma.booking.findUnique({ where: { id: marker.subjectId }, select: OFFER_NOTICE_SELECT });
   if (!booking) return null;
   const owner = bookingOwner(booking);
+  const memberGuestPolicy = await loadMemberGuestReplacementPolicy();
   const priceCents = booking.waitlistOfferedPriceCents ?? booking.finalPriceCents;
   return {
     bookingId: booking.id,
@@ -230,7 +233,8 @@ async function loadWaitlistOfferNotice(marker: OwedNoticeMarker): Promise<Waitli
     checkOut: booking.checkOut,
     requestedCheckIn: booking.waitlistRequestedCheckIn,
     guestCount: booking.guests.length,
-    reviewBeforePayment: waitlistOfferWaitsForReview(booking, priceCents),
+    reviewBeforePayment: waitlistOfferWaitsForReview(booking, priceCents, memberGuestPolicy),
+    membersAskedAgain: waitlistOfferAsksMembersAgain(booking, memberGuestPolicy),
     recipientMemberId: owner.memberId,
     email: owner.member.email,
     firstName: owner.member.firstName,
@@ -334,7 +338,7 @@ async function sendOfferEmail(
       notice.offeredLodgeId ? { lodgeName: notice.offeredLodgeName } : null,
       rateNotice,
       notice.requestedCheckIn,
-      { today: clubToday(notice.zone), reviewBeforePayment: notice.reviewBeforePayment, removedGuestCount: payloadNumber(marker, "removedGuestCount") ?? 0 },
+      { today: clubToday(notice.zone), reviewBeforePayment: notice.reviewBeforePayment, membersAskedAgain: notice.membersAskedAgain, removedGuestCount: payloadNumber(marker, "removedGuestCount") ?? 0 },
     );
   } catch (err) {
     logger.error({ err, bookingId: notice.bookingId, job }, "Failed to send waitlist offer email");

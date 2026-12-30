@@ -28,7 +28,17 @@ import {
 // booking-create module, which would replace this binding with undefined and
 // break the `instanceof` check below. booking-create re-exports the same class.
 import { DuplicateStayConflictError } from "@/lib/booking-create-types";
+import { noticeMemberGuestsAdded } from "@/lib/booking-guest-notices";
 import { getNonMemberHoldDays } from "@/lib/cancellation";
+import { loadMemberGuestReplacementPolicy } from "@/lib/member-guest-add-policy";
+import type { GuestWithConsent } from "@/lib/member-guest-consent";
+import {
+  closeReplacedConsentRequests,
+  guestsAtAnotherLodge,
+  planReplacementConsent,
+  type MemberGuestReplacementPolicy,
+} from "@/lib/member-guest-consent-replace";
+import type { SubscriptionLockoutMode } from "@/lib/membership-lockout-settings";
 import { resolveSubscriptionLockoutMode } from "@/lib/member-subscription-eligibility";
 import { formatMissingPaidUpAdultWaitlistRefusal } from "@/lib/policies/subscription-lockout-pricing";
 import { MISSING_NIGHTLY_RATE_MESSAGE, MissingNightlyRateError } from "@/lib/policies/missing-nightly-rate";
@@ -175,6 +185,42 @@ export async function quoteWaitlistEntryAtLodge(
   }
 }
 
+/**
+ * #2543's paid-up-adult rule for a party booked afresh at another lodge: the
+ * offer pass asks it before offering, and the accept again, so a member is never
+ * sent an offer this rule already refuses. Judged on the consent the NEW booking
+ * will hold (`INV-GUEST-021`): a member who is about to be asked again is not yet
+ * the party's paid-up adult.
+ */
+export async function evaluateOtherLodgePricing(
+  db: Parameters<typeof evaluateNonMemberPricingRequirements>[0],
+  input: {
+    mode: SubscriptionLockoutMode;
+    lodgeId: string;
+    yearEndMonth: number;
+    stay: {
+      checkIn: Date;
+      checkOut: Date;
+      guests: ReadonlyArray<Parameters<typeof toSubscriptionLockoutParticipants>[0][number] & GuestWithConsent>;
+    };
+    ownerMemberId: string | null;
+    memberGuestPolicy: MemberGuestReplacementPolicy;
+  },
+) {
+  const { stay, yearEndMonth } = input;
+  return evaluateNonMemberPricingRequirements(db, {
+    mode: input.mode,
+    lodgeId: input.lodgeId,
+    seasonYear: seasonYearOfStoredDate(stay.checkIn, yearEndMonth), yearEndMonth,
+    checkIn: stay.checkIn,
+    checkOut: stay.checkOut,
+    // Owner decision, 3 Aug 2026: the requirement follows the unfinancial
+    // member, not only their bed, so the entry's owner is judged too.
+    bookingOwnerMemberId: input.ownerMemberId,
+    participants: toSubscriptionLockoutParticipants(guestsAtAnotherLodge(stay.guests, input.memberGuestPolicy)),
+  });
+}
+
 export interface CrossLodgeConfirmResult {
   success: boolean;
   error?: string;
@@ -311,6 +357,7 @@ export async function confirmCrossLodgeWaitlistOffer(
   // `cron-waitlist.ts` reaches this module from `src/instrumentation.node.ts`,
   // where `server-only` throws at import.
   const clubZone = await readClubTimeZoneOutsideRequest();
+  const memberGuestPolicy = await loadMemberGuestReplacementPolicy();
   // Phase 0 — #2363 minimum stay at the OFFERED lodge, evaluated OUTSIDE any
   // transaction (the house pattern for pre-write policy checks; Phase 1 below
   // holds that lodge's capacity lock, and a policy read on a second pool
@@ -395,19 +442,19 @@ export async function confirmCrossLodgeWaitlistOffer(
     // Deliberately OUTSIDE any transaction, for both house reasons:
     // `resolveSubscriptionLockoutMode` can reseed the financial-year cache from
     // Xero, and Phase 1 below holds the offered lodge's capacity lock.
-    const nonMemberPricing = await evaluateNonMemberPricingRequirements(prisma, {
+    //
+    // The offer pass asked the same question before offering, so this refuses only
+    // when something changed since; the entry then waits, and is not offered here
+    // again until the party passes.
+    const nonMemberPricing = await evaluateOtherLodgePricing(prisma, {
       mode: await resolveSubscriptionLockoutMode(),
       lodgeId: offeredLodgeId,
-      seasonYear: seasonYearOfStoredDate(stay.checkIn, yearEndMonth), yearEndMonth,
-      checkIn: stay.checkIn,
-      checkOut: stay.checkOut,
-      // Owner decision, 3 Aug 2026: the requirement follows the unfinancial
-      // member, not only their bed. The enclosing condition has already
-      // established that this offer belongs to `memberId`, so the entry's owner is
-      // the member promoting it — and stays the owner of the booking Phase 2
-      // creates, which is passed `effectiveMemberId: memberId`.
-      bookingOwnerMemberId: bookingOwner(preflight).memberId,
-      participants: toSubscriptionLockoutParticipants(stay.guests),
+      yearEndMonth,
+      stay,
+      // The enclosing condition has already established that this offer belongs to
+      // `memberId`, who stays the owner of the booking Phase 2 creates.
+      ownerMemberId: bookingOwner(preflight).memberId,
+      memberGuestPolicy,
     });
     if (nonMemberPricing?.violation) {
       logger.warn(
@@ -599,7 +646,7 @@ export async function confirmCrossLodgeWaitlistOffer(
           where: { id: entry.id },
           data: { waitlistOfferedPriceCents: quote.finalPriceCents },
         });
-        return { ok: false as const, result: offerNightsChanged(stay, quote.finalPriceCents, format, entry) };
+        return { ok: false as const, result: offerNightsChanged(stay, quote.finalPriceCents, format, entry, memberGuestPolicy) };
       }
       if (quote.finalPriceCents !== entry.waitlistOfferedPriceCents) {
         // Rates moved between offer and confirm: refresh the stored quote
@@ -659,6 +706,15 @@ export async function confirmCrossLodgeWaitlistOffer(
     entry.id,
     entry.guests.map((guest) => guest.id),
   );
+  // Their consent does not carry as it is: `INV-GUEST-021`. Without this the new
+  // rows would say nobody had to be asked, and every rule below would count them.
+  const consent = planReplacementConsent({
+    guests: entry.guests,
+    policy: memberGuestPolicy,
+    timeZone: clubZone,
+    now: new Date(),
+    bookingCheckIn: entry.checkIn,
+  });
   const guests: BookingGuestInput[] = entry.guests.map((guest) => ({
     firstName: guest.firstName,
     lastName: guest.lastName,
@@ -669,6 +725,7 @@ export async function confirmCrossLodgeWaitlistOffer(
     stayEnd: guest.stayEnd,
     nights: guest.nights.length > 0 ? guest.nights : null,
     carriedDietary: carriedDietary.get(guest.id),
+    memberGuestConsent: consent.columnsByGuestId.get(guest.id),
   }));
   const hasNonMembers = guests.some((guest) => !guest.isMember);
   const holdDays = hasNonMembers ? await getNonMemberHoldDays(entry.checkIn, offeredLodgeId) : 7;
@@ -699,7 +756,7 @@ export async function confirmCrossLodgeWaitlistOffer(
       cancelIfGuestsBumped: entry.cancelIfGuestsBumped,
       // Stored only when the new booking needs a review; the member cannot write one here.
       memberReviewJustification:
-        entry.memberReviewJustification?.trim() || "Automatic: no adult is staying, and the waitlist entry had no written reason.",
+        entry.memberReviewJustification?.trim() || "Automatic: no adult has agreed to stay at this lodge, and the waitlist entry had no written reason.",
       lodgeId: offeredLodgeId,
       status,
       shouldBePending,
@@ -813,6 +870,7 @@ export async function confirmCrossLodgeWaitlistOffer(
         if (cancelled.count === 0) {
           throw new Error("Replacement booking changed before price-drift unwind");
         }
+        await closeReplacedConsentRequests(tx, newBooking.id);
         await reconcileBedAllocationsForBookingWithLodgeLockHeld({
           bookingId: newBooking.id,
           db: tx,
@@ -904,6 +962,7 @@ export async function confirmCrossLodgeWaitlistOffer(
         },
       });
       if (cancelled.count === 0) return false;
+      await closeReplacedConsentRequests(tx, entry.id);
       await reconcileBedAllocationsForBookingWithLodgeLockHeld({
         bookingId: entry.id,
         db: tx,
@@ -953,6 +1012,13 @@ export async function confirmCrossLodgeWaitlistOffer(
       newStatus: newBooking.status,
       waitlistEntryCleanupCompleted,
     },
+  });
+
+  // Asked, or told, about the booking that now exists. Never throws.
+  await noticeMemberGuestsAdded({
+    booking: newBooking,
+    entriesByMemberId: consent.entriesByMemberId,
+    actor: { kind: "MEMBER" },
   });
 
   return {

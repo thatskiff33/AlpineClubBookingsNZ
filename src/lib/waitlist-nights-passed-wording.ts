@@ -32,6 +32,20 @@ export function waitlistReviewNote({ reviewBeforePayment, priceCents }: {
   return `The club must approve this booking before ${priceCents > 0 ? "you can pay" : "it is confirmed"}.`;
 }
 
+/**
+ * What an offer at another lodge says when invited members will be asked again
+ * (`INV-GUEST-021`), before the member accepts. Until they answer, no rule counts
+ * them, so the club may need to approve; `waitlistReviewNote` says when it must.
+ */
+export function waitlistMembersAskedAgainNote({ membersAskedAgain, reviewBeforePayment }: {
+  membersAskedAgain?: boolean;
+  reviewBeforePayment?: boolean;
+}): string | null {
+  if (!membersAskedAgain) return null;
+  const asked = "The members you invited will be asked again, because this is a different lodge";
+  return reviewBeforePayment ? `${asked}.` : `${asked}. The club may need to approve the booking.`;
+}
+
 /** Told to the member as a count only: names stay in the audit record. */
 export function departedGuestsNote(count: number) {
   if (!count) return null;

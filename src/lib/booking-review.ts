@@ -1,6 +1,7 @@
 import { AdminReviewStatus, BookingStatus, type Prisma } from "@prisma/client";
 import { requiresAdultSupervisionReview } from "@/lib/adult-supervision";
 import { isCapacityHoldingBookingStatus } from "@/lib/booking-status";
+import { guestsAtAnotherLodge, type MemberGuestReplacementPolicy } from "@/lib/member-guest-consent-replace";
 
 export const ADULT_SUPERVISION_REVIEW_REASON =
   "This booking does not include an adult guest, so it should be reviewed by an admin.";
@@ -101,15 +102,29 @@ export function waitlistConfirmReviewPark(booking: {
  * Whether accepting an offer at `priceCents` waits for an officer. The member's own
  * lodge books a stay with nothing to pay at once. Another lodge books the party
  * anew, so an approval on this entry does not go with it and a party with no
- * adult always waits there, a free one included.
+ * adult always waits there, a free one included. A member who agreed to come here
+ * is asked again there (`INV-GUEST-021`), so they are not an adult yet.
  */
 export function waitlistOfferWaitsForReview(
   booking: Parameters<typeof waitlistConfirmReviewPark>[0] & { waitlistOfferedLodgeId: string | null },
   priceCents: number,
+  memberGuestPolicy: MemberGuestReplacementPolicy,
 ): boolean {
   return booking.waitlistOfferedLodgeId
-    ? requiresAdultSupervisionReview(booking.guests)
+    ? requiresAdultSupervisionReview(guestsAtAnotherLodge(booking.guests, memberGuestPolicy))
     : priceCents > 0 && waitlistConfirmReviewPark(booking) !== null;
+}
+
+/** Whether accepting an offer at another lodge asks an invited member, for that lodge, to come. */
+export function waitlistOfferAsksMembersAgain(
+  booking: Pick<Parameters<typeof waitlistOfferWaitsForReview>[0], "guests" | "waitlistOfferedLodgeId">,
+  memberGuestPolicy: MemberGuestReplacementPolicy,
+): boolean {
+  return (
+    booking.waitlistOfferedLodgeId !== null &&
+    memberGuestPolicy.membersCanAnswer &&
+    guestsAtAnotherLodge(booking.guests, memberGuestPolicy).some((guest) => guest.consentStatus === "PENDING")
+  );
 }
 
 type ReviewGate = {

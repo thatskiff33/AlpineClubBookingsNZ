@@ -15,6 +15,7 @@ import {
   type MemberGuestConsentColumns,
   type MemberGuestConsentSubStateId,
 } from "@/lib/member-guest-consent";
+import type { MemberGuestReplacementPolicy } from "@/lib/member-guest-consent-replace";
 import { loadMemberGuestSettings } from "@/lib/member-guest-settings";
 
 /**
@@ -132,6 +133,20 @@ export async function loadMemberGuestAddPolicy(): Promise<MemberGuestAddPolicy> 
     pendingHoldExpiryDays: settings.pendingHoldExpiryDays,
     timeZone,
   };
+}
+
+/**
+ * The settings a booking replaced at another lodge is judged by (`INV-GUEST-021`).
+ * Read before any transaction opens, like the policy above. Unlike it, the
+ * settings are read with the module off too: guests asked while it was on are
+ * still waiting, and hiding the settings would read their silence as a yes.
+ */
+export async function loadMemberGuestReplacementPolicy(): Promise<MemberGuestReplacementPolicy> {
+  const [membersCanAnswer, { approvalRequired, pendingHoldExpiryDays }] = await Promise.all([
+    isEffectiveModuleEnabled(MEMBER_GUEST_MODULE_KEY),
+    loadMemberGuestSettings(),
+  ]);
+  return { membersCanAnswer, approvalRequired, pendingHoldExpiryDays };
 }
 
 /**
