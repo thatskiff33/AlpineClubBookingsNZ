@@ -163,7 +163,7 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
   });
 
   describe.each(OWNERS)("the case, for a %s", (owner) => {
-    it.each([100, 50, 0])("MUTATION THE CASE at %s%% back: $120, $80 and $50 go back on $250, in the app and in Xero, and the same report again adds nothing", async (percentage) => {
+    it.each([100, 50, 0])("MUTATION THE CASE at %s percent back: 120, 80 and 50 dollars go back on 250, in the app and in Xero, and the same report again adds nothing", async (percentage) => {
       await refundedThenCancelled(owner, { percentage });
       await arriveUnreadable();
       expect(await givenBack()).toEqual([8_000]);
@@ -240,7 +240,7 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
       expect(await noticesNow()).toEqual([]);
     });
 
-    describe("a refund that is not proved: the transfer's own $50 at most, and the officers are told once of the other $120", () => {
+    describe("a refund that is not proved: the transfer's own 50 dollars at most, and the officers are told once of the other 120", () => {
       const CAUSES = [
         ["hold-released", () => prisma.payment.update({ where: { id: PAYMENT_ID }, data: { internetBankingHoldReleasedAt: new Date("2026-06-29T00:00:00.000Z") } })],
         ["voided", () => syncNote(REFUND, "VOIDED")],
@@ -296,7 +296,7 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
         expect(notice).toHaveBeenCalledTimes(2);
       });
 
-      it.each(["read", "not read"] as const)("NOT PROVED BY THE RECEIPT, first amount %s: nothing is owed, and the officers hear of the $50 and then the $100", async (first) => {
+      it.each(["read", "not read"] as const)("NOT PROVED BY THE RECEIPT, first amount %s: nothing is owed, and the officers hear of the 50 dollars and then the 100", async (first) => {
         await refundedThenCancelled(owner, { cents: 30_000 });
         if (first === "read") await arrive(PAID);
         else await arriveUnreadable();
@@ -324,7 +324,7 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
       });
     });
 
-    it.each([100, 50])("MUTATION PAID BEFORE THE CANCEL at %s%% back: the receipt holds the refunded money, so the later $50 is owed in full", async (percentage) => {
+    it.each([100, 50])("MUTATION PAID BEFORE THE CANCEL at %s percent back: the receipt holds the refunded money, so the later 50 dollars are owed in full", async (percentage) => {
       await booked();
       if (owner === "organisation") await ownedByOrganisation("PAYMENT_PENDING");
       await arrive(PAID);
@@ -400,7 +400,7 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
       expect(notice).toHaveBeenCalledTimes(1);
     });
 
-    it.each(OWNERS)("TWO DELIVERIES AT ONCE, for a %s: one $50 task", async (owner) => {
+    it.each(OWNERS)("TWO DELIVERIES AT ONCE, for a %s: one task for 50 dollars", async (owner) => {
       await refundedThenCancelled(owner);
       await arriveUnreadable();
       await bothOverlapping(() => arrive(PAID, 5_000), () => arrive(PAID, 5_000));

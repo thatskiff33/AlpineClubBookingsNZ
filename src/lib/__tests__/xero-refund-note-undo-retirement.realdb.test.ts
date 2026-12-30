@@ -2192,7 +2192,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       expect(await books()).toMatchObject({ refunded: REFUND, noted: REFUND, liveNotes: [noteId] });
     });
 
-    it.each(["the transfer first", "the undo first", "both at once"] as const)("MUTATION (undo beside a later transfer, %s): one $50 item, and $250 in all", async (order) => {
+    it.each(["the transfer first", "the undo first", "both at once"] as const)("MUTATION (undo beside a later transfer, %s): one item for 50 dollars, and 250 in all", async (order) => {
       const noteId = await firstTransferThenRetired();
       if (order === "the transfer first") {
         // Between the undo's read of Xero and its locks.
