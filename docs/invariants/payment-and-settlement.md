@@ -950,7 +950,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   policy snapshot, no cancellation credit, no LIVE booking-cancel refund recovery
   operation) and is never auto-applied: an operator executes it with
   `--apply --apply-action <key>` (#1491). Rows flattened by the old defect are
-  not backfilled. Uninvoiced at cancel: `INV-PAY-193`.
+  not backfilled. Uninvoiced at cancel: `INV-PAY-192`.
 
 ## INV-PAY-106
 
@@ -992,7 +992,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 ## INV-PAY-110
 
 **Related: `INV-PAY-106`** (who decides), **`INV-PAY-104`**
-(the change's waiting invoice), **`INV-PAY-179` and `INV-PAY-193`**.
+(the change's waiting invoice), **`INV-PAY-179` and `INV-PAY-192`**.
 
 - **A kept late capture is recorded as a card receipt** (owner and
   orchestrator decisions 29 Sep 2026, [#3635](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/3635)):
@@ -5731,7 +5731,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   `card-refund-part-repaid.realdb.test.ts`, `card-refund-part-repaid.test.ts`,
   `dead-card-refunds-panel.test.tsx`.
 
-## INV-PAY-193
+## INV-PAY-192
 
 **Related: `INV-PAY-018`** (what a cancel owes), **`INV-PAY-106`** (its
 decision), **`INV-PAY-110`** (late captures) **and `INV-INT-058`** (one

@@ -1607,7 +1607,7 @@ itself.
 - **The app names an invoice it made** on its row at once; a Retry links that
   one. Unwritten, it ends unanswered.
 - **Finance's task commits with the link:** booking cancelled
-  (`INV-PAY-193`), or unexplained money on it.
+  (`INV-PAY-192`), or unexplained money on it.
 - **An allocation sent again looks first,** and records one there.
 - **Card payments.** The credit-release sweep sends none again and alerts daily.
   A booking invoice's Retry looks first, by reference.
