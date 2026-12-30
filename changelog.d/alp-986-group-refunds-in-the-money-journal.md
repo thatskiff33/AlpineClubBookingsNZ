@@ -16,7 +16,8 @@
   as before. For a group card payment that arrived too late, the app now sends none in
   five cases: Stripe already holds the app's refund of it; Stripe holds an earlier app
   refund for a different amount or group; staff have already refunded it by hand; the
-  journal has no room left for the refund; or the group was paid with it. If the app cannot record the
+  journal has no room left for the refund; or the group is paid with it, or was first paid
+  with it. If the app cannot record the
   refund in the journal first, it sends none yet, emails the officers, and tries again
   each time Stripe sends the payment again. The read-only money checks now also list
   group refunds that do not match the group's payment; groups paid for before the
