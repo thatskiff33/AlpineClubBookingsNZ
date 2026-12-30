@@ -15,6 +15,9 @@
  *    already held money that is not the booking's card payment by its
  *    reference. The app counted it as part of that payment, where the booking
  *    still held card money; a person checks.
+ *  - REFUND_NOTE_REFUSED (ALP-1294): a cancelled booking's invoice was raised
+ *    with the card money its refund gave back on it, and the app would not
+ *    queue that refund's credit note, so a person raises it.
  *
  * THE TASK IS A `XeroSyncOperation` ROW, written FAILED and not replayable, so
  * it shows in the Xero Operations panel as an active failure with its message,
@@ -84,7 +87,9 @@ interface PrimaryInvoiceReviewWording {
   cardAlreadyTaken?: boolean;
   /** ALP-1198 (`INV-INT-058`): an invoice Xero never answered for, found there by an officer after the booking was cancelled. */
   cancelledBeforeFound?: boolean;
-  /** With `cancelledBeforeFound`: the card money the club still holds for the booking, which belongs on that invoice. */
+  /** ALP-1294: the booking was cancelled while the app was raising the invoice; `gapCents` is what is still due on it. */
+  cancelledWhileRaised?: boolean;
+  /** With `cancelledBeforeFound` or `cancelledWhileRaised`: the card money the club still holds for the booking, which belongs on that invoice. */
   keptCardCents?: number;
   cardPaymentWrite?: CardPaymentWrite;
   /** An UNMATCHED_CASH task's: the booking held no card money to count it as (ALP-1198). */
@@ -121,6 +126,15 @@ function gapSentence(input: PrimaryInvoiceReviewWording, format: ClubFormat): st
       : input.cardPaymentWrite === "failed" ? "could not confirm whether Xero recorded the rest. Check that the rest is there; if not, press Retry on this invoice's own operation"
       : "recorded no additional card payment";
     return `Please check a payment on the primary Xero invoice of ${reference}. When the app linked the invoice it already held ${amount} that the app could not match to the booking's card payment by its reference. The app counted that ${amount} as part of the card payment and ${recorded}. The ${amount} may be the same card payment typed in by hand, and then nothing is wrong. If it is separate money, such as a bank transfer, the member paid that ${amount} on top of the card payment: put the payments right in Xero, and refund the ${amount} or keep it as the member's credit if it is not owed. Then choose Resolve (fixed in Xero).`;
+  }
+  if (input.kind === "REFUND_NOTE_REFUSED") {
+    return `The booking of ${reference} was cancelled, and its primary Xero invoice carries the whole card payment, ${amount} of which was refunded. The app did not queue that refund's credit note: a refund note on this payment was settled by hand, and the app cannot tell what it covers. Check in Xero whether a credit note for the ${amount} is there. If not, raise it against the invoice and record its refund from the Stripe account. Then choose Resolve (fixed in Xero).`;
+  }
+  if (input.cancelledWhileRaised) {
+    const cancelled = `The booking of ${reference} was cancelled while its primary Xero invoice was being raised, so the cancellation found no invoice to clear. The invoice is now in Xero with ${amount} still due, and nothing more is owed on the booking.`;
+    if (!input.keptCardCents) return `${cancelled} Void the invoice if nothing is paid on it; otherwise credit the ${amount}. Then choose Resolve (fixed in Xero).`;
+    const payment = input.cardPaymentWrite === "failed" ? " Its card payment is not confirmed yet: press Retry on this invoice's own operation first." : "";
+    return `${cancelled} The club kept ${formatCents(input.keptCardCents, format)} of the card payment, and that money belongs on this invoice, so do not void it.${payment} Credit the ${amount} in Xero, then choose Resolve (fixed in Xero).`;
   }
   if (input.cancelledBeforeFound && input.keptCardCents) {
     const kept = formatCents(input.keptCardCents, format);
@@ -320,7 +334,7 @@ export async function raisePrimaryInvoiceReviewTask(
   const standing = input.kind === "UNDERBILLED" ? tasks.find(resolvedByAPerson) : task;
   if (standing) return { operationId: standing.id, alreadyRaised: true };
 
-  const words = input.cancelledBeforeFound ? { ...input, keptCardCents: await keptCardCents(db, input.bookingId) } : input;
+  const words = input.cancelledBeforeFound || input.cancelledWhileRaised ? { ...input, keptCardCents: await keptCardCents(db, input.bookingId) } : input;
   const now = new Date();
   const told = {
     lastErrorCode: PRIMARY_INVOICE_REVIEW_CODES[input.kind],

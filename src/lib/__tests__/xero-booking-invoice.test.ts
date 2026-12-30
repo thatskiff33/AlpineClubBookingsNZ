@@ -159,6 +159,8 @@ const mocks = vi.hoisted(() => {
       findMany: vi.fn().mockResolvedValue([]),
       // #3809: no applied-credit deallocation is on its way for an edit's note to wait on.
       findFirst: vi.fn().mockResolvedValue(null),
+      // ALP-1294: the write of a made invoice's id on its own row.
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
   };
   // #4656: a refund note's record asks, inside its transaction, that no other create row records the
@@ -310,6 +312,7 @@ vi.mock("@/lib/stripe-cash-refund-evidence", () => ({
 vi.mock("@/lib/xero-links", () => ({
   buildXeroContactUrl: vi.fn((contactId: string) => `https://go.xero.test/contact/${contactId}`),
   buildXeroInvoiceUrl: vi.fn((invoiceId: string) => `https://go.xero.test/invoice/${invoiceId}`),
+  stripXeroOrgShortCode: vi.fn((url: string) => url),
 }));
 
 vi.mock("@/lib/xero-sync", async (importOriginal) => {
@@ -1049,6 +1052,7 @@ describe("createXeroInvoiceForBooking", () => {
       // The operation row as the database holds it; the outbox's hand-back keeps its response.
       const row: { status: string; responsePayload: unknown } = { status: "RUNNING", responsePayload: null };
       const store = mocks.prisma.xeroSyncOperation as unknown as Record<string, unknown>;
+      const { updateMany } = store;
       store.updateMany = vi.fn(async ({ data }: { data: { responsePayload?: unknown } }) => {
         if ("responsePayload" in data) row.responsePayload = data.responsePayload;
         return { count: 1 };
@@ -1068,7 +1072,7 @@ describe("createXeroInvoiceForBooking", () => {
         mocks.prisma.booking.findUnique.mockResolvedValue(cardCreditBooking({ xeroInvoiceId: "inv_1", xeroInvoiceNumber: "INV-1" }));
         await expect(createXeroInvoiceForBooking("booking_1", { syncOperation: claim, allocationWaitReturnsToQueue: true })).resolves.toBe("inv_1");
       } finally {
-        delete store.updateMany;
+        store.updateMany = updateMany;
         mocks.prisma.xeroSyncOperation.findUnique.mockResolvedValue({ invoiceEmailDelivery: null });
       }
       const completed = mocks.completeXeroSyncOperation.mock.calls.at(-1)![1] as { status: string; responsePayload: Record<string, unknown> };
@@ -1649,7 +1653,7 @@ describe("createXeroInvoiceForBooking", () => {
         mocks.prisma.xeroSyncOperation.findFirst.mockResolvedValue(null);
       });
 
-      it("takes lock(1) before its link is written, and an ordinary create takes none", async () => {
+      it("MUTATION: takes lock(1) before its link is written, and so does an ordinary create (ALP-1294)", async () => {
         // A cancel under lock(1) that read "no invoice" must commit before the link, or find it.
         mocks.prisma.booking.findUnique.mockResolvedValue(cardCreditBooking({ amountCents: 10_000, creditAppliedCents: 0 }));
         const globalLocks = () => mocks.tx.$executeRaw.mock.calls.filter(([sql]) => String(sql).includes("pg_advisory_xact_lock(1)"));
@@ -1660,7 +1664,8 @@ describe("createXeroInvoiceForBooking", () => {
         mocks.xeroClientInstance.accountingApi.createInvoices.mockResolvedValue({ body: { invoices: [{ invoiceID: "inv_2", invoiceNumber: "INV-2", status: "AUTHORISED", total: 100, amountDue: 100 }] } });
         mocks.xeroClientInstance.accountingApi.createPayment.mockResolvedValue({ body: { payments: [{ paymentID: "xpay_2", amount: 100 }] } });
         await expect(run()).resolves.toBe("inv_2");
-        expect(globalLocks()).toHaveLength(0);
+        expect(globalLocks()).toHaveLength(1);
+        expect(mocks.tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.tx.payment.updateMany.mock.invocationCallOrder.at(-1)!);
       });
 
       it("records only the rest where part of the card money is on it", async () => {

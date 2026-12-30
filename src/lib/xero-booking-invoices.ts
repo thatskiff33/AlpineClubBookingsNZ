@@ -75,7 +75,8 @@ import { handBackWaitingInvoiceRun, readWaitingInvoiceOutcome } from "@/lib/xero
 import { cardPaymentAtLink, leaveCardPaymentForRepair, readCardPaymentErrorAtLink } from "@/lib/xero-unfinished-card-invoice";
 import { primaryInvoicePaymentLinks, replayedPrimaryInvoicePaymentLinks } from "@/lib/xero-primary-invoice-payment-link";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
-import { finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, namedInvoiceAtLink, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines } from "@/lib/xero-named-invoice";
+import { finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, nameMadeInvoiceOnRow, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines, savedWithInvoiceLink } from "@/lib/xero-named-invoice";
+import { cancelledBookingOwesNoInvoice, cardMoneyForCancelledBooking, closeInvoiceOfCancelledBooking, queueNotesOfCancelledBooking } from "@/lib/xero-cancelled-booking-invoice";
 import { storedXeroInvoiceSendOutcome, type XeroInvoiceEmailFailureCause } from "@/lib/xero-booking-invoice-outcome";
 import {
   bookingMoneyBuildUpFromProjection,
@@ -284,9 +285,12 @@ export async function createXeroInvoiceForBooking(
     // died before or inside its gap check re-runs it here, from what the invoice
     // billed and the booking's worth as recorded with the link. Idempotent.
     const named = options?.syncOperation ? await readNamedBookingInvoice(bookingId) : null; // ALP-1198
-    const foundCancelled = await foundAfterCancel(named, booking);
+    const cancelled = booking.status === BookingStatus.CANCELLED;
+    const foundCancelled = cancelled && (await foundAfterCancel(named ?? { invoiceId: booking.payment.xeroInvoiceId, namedBy: null }, booking));
     // Cancelled since the link: that cancel cleared the invoice, so no difference is owed on it.
-    if (!foundCancelled && !(named && booking.status === BookingStatus.CANCELLED)) await recheckPrimaryInvoiceWorthGap({ bookingId, xeroInvoiceId: booking.payment.xeroInvoiceId, createdByMemberId: options?.createdByMemberId });
+    if (!foundCancelled && !(named && cancelled)) await recheckPrimaryInvoiceWorthGap({ bookingId, xeroInvoiceId: booking.payment.xeroInvoiceId, createdByMemberId: options?.createdByMemberId });
+    // ALP-1294: the run that linked it may have died before it queued the cancellation's credit notes.
+    if (foundCancelled && named?.namedBy !== "officer") await queueNotesOfCancelledBooking({ bookingId, paymentId: booking.payment.id, xeroInvoiceId: booking.payment.xeroInvoiceId, createdByMemberId: options?.createdByMemberId });
     // Retry-safe: a prior run that raised the invoice but failed before/at the
     // applied-credit allocation re-drives the idempotent engine here (#1641).
     await settleCardAppliedCreditAllocation(booking.payment, bookingId, options?.createdByMemberId);
@@ -364,6 +368,12 @@ export async function createXeroInvoiceForBooking(
       });
     }
     return null;
+  }
+
+  // ALP-1294: nothing is owed on a booking cancelled before it was invoiced, unless its cancel settled money already
+  // taken. An invoice already named is there, so it is linked all the same, and the treasurer is told of it.
+  if (booking.status === BookingStatus.CANCELLED && !(await readNamedBookingInvoice(bookingId)) && (await cancelledBookingOwesNoInvoice(booking))) {
+    return closeInvoiceOfCancelledBooking(bookingId, options?.syncOperation);
   }
 
   /*
@@ -521,12 +531,14 @@ export async function createXeroInvoiceForBooking(
   const lineItems = manifestPlan?.outcome === "COVERED" ? manifestPlan.lines : primaryLines.lines;
   // ALP-1198 (`INV-INT-058`): one an officer named is read, never sent again, and its row keeps the request it answered.
   const named = await readNamedBookingInvoice(bookingId);
+  // ALP-1294: what the card payment on a cancelled booking's invoice comes to. One an officer named keeps the net capture.
+  const cancelledCardMoney = booking.status === BookingStatus.CANCELLED && named?.namedBy !== "officer" ? await cardMoneyForCancelledBooking(booking.payment, capturesAtBuild) : null;
   // #3980: the worth this read gives and what its lines bill, stored with the link.
   const builtFrom = {
     worthCents: bookingWorthCents({ finalPriceCents: booking.finalPriceCents, changeFeeCents: booking.payment.changeFeeCents }),
     lineTotalCents: invoiceLineItemsTotalCents(lineItems),
     markedModificationIdsAtBuild: named ? named.markedModificationIdsAtBuild : markedModificationIdsAtBuild, // a named one was built by the send Xero never answered
-    capturesAtBuild, // #3953: the captures its cash figure counts, oldest first
+    capturesAtBuild: cancelledCardMoney?.capturesAtBuild ?? capturesAtBuild, // #3953: the captures its cash figure counts, oldest first
   };
 
   // Read once, outside the closure: `buildInvoice` runs for the recorded
@@ -591,7 +603,7 @@ export async function createXeroInvoiceForBooking(
   // invoice, no email, ids at warn, operation closed CANCELLED with the reason.
   const freshProvenance = await prisma.payment.findUnique({
     where: { id: booking.payment.id },
-    select: { manuallyMarkedPaidAt: true },
+    select: { manuallyMarkedPaidAt: true, status: true, booking: { select: { id: true, status: true, organiserSettled: true } } },
   });
   if (freshProvenance?.manuallyMarkedPaidAt) {
     const lateSkipReason =
@@ -610,6 +622,10 @@ export async function createXeroInvoiceForBooking(
       responsePayload: { skipped: true, reason: lateSkipReason },
     });
     return null;
+  }
+  // ALP-1294: and a cancel can have committed in those seconds too. One that commits after this is caught at the link.
+  if (freshProvenance?.booking && !named && (await cancelledBookingOwesNoInvoice({ ...freshProvenance.booking, payment: freshProvenance }))) {
+    return closeInvoiceOfCancelledBooking(bookingId, operationClaim);
   }
 
   // #4525 review: outside the try, so a run that fails after Xero took the
@@ -667,6 +683,8 @@ export async function createXeroInvoiceForBooking(
     });
 
     const createdInvoice = liveInvoiceFrom(response);
+    // ALP-1294 (`INV-INT-058`): its id goes on the row before anything that can fail or wait, so no later run sends a second.
+    if (!named) await nameMadeInvoiceOnRow(operationId!, createdInvoice);
     // #5208: Xero must keep the GST sent on each line; a difference pauses the overrides. Never throws. This run sent a named one nothing.
     if (!named) await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId!, bookingId, documentRole: "PRIMARY_BOOKING_INVOICE", providerInvoiceId: createdInvoice.invoiceID,
       invoiceNumber: createdInvoice.invoiceNumber ?? null, documentKind: "CREATE", sent: lineItems, returned: createdInvoice.lineItems ?? [], earlierAttempts });
@@ -687,7 +705,8 @@ export async function createXeroInvoiceForBooking(
     let paymentWriteError: unknown = null;
     const paymentSource = booking.payment.source ?? PaymentSource.STRIPE;
     const paymentCaptured = isCapturedPaymentStatus(booking.payment.status);
-    const netCapturedCents = Math.max(
+    // ALP-1294: on a cancelled booking, with each refund a note of its own takes back out.
+    const netCapturedCents = cancelledCardMoney?.netCapturedCents ?? Math.max(
       0,
       booking.payment.amountCents - (booking.payment.refundedAmountCents ?? 0)
     );
@@ -835,7 +854,7 @@ export async function createXeroInvoiceForBooking(
     */
     let invoiceEmailFailureCause: XeroInvoiceEmailFailureCause | null = null;
     const shouldEmailInvoice = // #5288, #5603: not where a booking edit, before or during this run, asked the member, net of credit, itself
-      booking.payment.source === PaymentSource.INTERNET_BANKING && !(named && foundInvoiceNeedsNoEmail(createdInvoice, booking)) && !(await bookingEditAskedForInvoice(operationId, queuedInvoiceEmailInstruction));
+      booking.payment.source === PaymentSource.INTERNET_BANKING && booking.status !== BookingStatus.CANCELLED && !(named && foundInvoiceNeedsNoEmail(createdInvoice, booking)) && !(await bookingEditAskedForInvoice(operationId, queuedInvoiceEmailInstruction));
 
     // #2258 (owner decision D10): the per-booking "No emails" switch withholds
     // EVERYTHING for the booking, including the invoice email XERO sends on our
@@ -995,7 +1014,10 @@ export async function createXeroInvoiceForBooking(
 
     const editAskedBeforeSend = invoiceEmailPolicy?.kind === "allow" &&
       (await bookingEditAskedJustBeforeSend(operationId, queuedInvoiceEmailInstruction, { bookingId, invoiceId: createdInvoice.invoiceID }));
-    if (invoiceEmailPolicy?.kind === "allow" && !editAskedBeforeSend) {
+    // ALP-1294: never to the member of a booking cancelled since this run read it.
+    const cancelledBeforeSend = invoiceEmailPolicy?.kind === "allow" &&
+      (await prisma.booking.findUnique({ where: { id: bookingId }, select: { status: true } }))?.status === BookingStatus.CANCELLED;
+    if (invoiceEmailPolicy?.kind === "allow" && !editAskedBeforeSend && !cancelledBeforeSend) {
       const invoiceEmailIdempotencyKey = buildXeroIdempotencyKey(
         "booking",
         bookingId,
@@ -1040,11 +1062,14 @@ export async function createXeroInvoiceForBooking(
     // same transaction — what the invoice billed, the change fee the payment
     // held at that instant, the booking's worth then and the cash above (#3955
     // review X4, round 4 finding 1; #3980). The gap check and its retry read
-    // only those figures. ALP-1198: a named invoice's tasks for finance commit with them.
-    const namedAtLink = named ? await namedInvoiceAtLink(named, booking, {
+    // only those figures. ALP-1198, ALP-1294: the tasks finance needs for a named invoice, or a cancelled booking's, commit with them.
+    const { payment: bookingPayment } = booking;
+    const savedWithLink = await savedWithInvoiceLink(named ?? { invoiceId: createdInvoice.invoiceID, operationId: operationId!, askedCents: builtFrom.lineTotalCents, namedBy: null }, booking, {
       invoice: createdInvoice, paidByCard: paymentSource === PaymentSource.STRIPE, countedAsCardMoney: stripeCashToRecord, cardPaymentReference: stripePaymentReference,
       cardPaymentWrite: paymentWriteError ? "failed" : shouldRecordStripeInvoicePayment || existingStripePayment ? "recorded" : undefined,
-    }, options?.createdByMemberId) : undefined;
+      // A failed card payment is still this invoice's: its Retry records it.
+      stillDueCents: async (tx) => Math.max(0, (providerAmountToCents(createdInvoice.amountDue) ?? builtFrom.lineTotalCents) - (shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0) - (await cardSettleAppliedCreditCents(bookingId, bookingPayment, tx))),
+    }, options?.createdByMemberId);
     const feeAtLink = await persistPrimaryInvoiceLink({
       operationId: operationId!,
       paymentId: booking.payment.id,
@@ -1052,7 +1077,7 @@ export async function createXeroInvoiceForBooking(
       billed: primaryInvoiceBilledFee(createdInvoice.invoiceID, createdInvoice.lineItems ?? lineItems),
       built: builtFrom,
       primaryInvoiceCashCents,
-      primaryInvoiceAttemptedCashCents: shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0, cardPaymentAtLink: cardPaymentAtLink(paymentWriteError), namedByOfficer: namedAtLink,
+      primaryInvoiceAttemptedCashCents: shouldRecordStripeInvoicePayment ? invoicePaymentCents : 0, cardPaymentAtLink: cardPaymentAtLink(paymentWriteError), savedWithLink,
     });
     const invoiceLink = {
       xeroObjectType: "INVOICE",
@@ -1099,7 +1124,7 @@ export async function createXeroInvoiceForBooking(
 
     // #3955 review X4, #3980: an edit during this create, or a lost response replayed, can leave the invoice billing other than the booking
     // was worth at the link. A shortfall goes on a supplementary invoice; an overcharge, or a shortfall no edit anchors, is the treasurer's task. A second save keeps the first's figures; with none stored, this run's are measured.
-    const worthGap = namedAtLink?.foundCancelled ? NO_GAP : feeAtLink
+    const worthGap = savedWithLink.foundCancelled ? NO_GAP : feeAtLink
       ? await queuePrimaryInvoiceWorthGap({
           bookingId,
           atLink: feeAtLink,
@@ -1112,6 +1137,11 @@ export async function createXeroInvoiceForBooking(
           createdByMemberId: options?.createdByMemberId,
           unstoredSave: { built: builtFrom, billedTotalCents: invoiceLineItemsTotalCents(createdInvoice.lineItems ?? lineItems) },
         });
+
+    // ALP-1294: the credit notes of a cancellation waited for this invoice. A failure fails the row, and its Retry queues them.
+    if (savedWithLink.foundCancelled && named?.namedBy !== "officer") {
+      await queueNotesOfCancelledBooking({ bookingId, paymentId: booking.payment.id, xeroInvoiceId: createdInvoice.invoiceID, createdByMemberId: options?.createdByMemberId });
+    }
 
     // #3955 round 5 (finding 3): captured cash the cap left off, untaken, is never silent.
     const primaryInvoiceCashShortfall = unrecordedPrimaryInvoiceCash({
@@ -1140,7 +1170,7 @@ export async function createXeroInvoiceForBooking(
           error: invoiceEmailError,
           failureCause: invoiceEmailFailureCause, // #3001: which of the three faults it was.
           skipped:
-            !shouldEmailInvoice || editAskedBeforeSend || invoiceEmailWithheld || invoiceEmailWithheldByCreationChoice ||
+            !shouldEmailInvoice || editAskedBeforeSend || cancelledBeforeSend || invoiceEmailWithheld || invoiceEmailWithheldByCreationChoice ||
             invoiceEmailGateUnreadable || invoiceEmailPolicy?.kind === "withhold",
           // #2258: a DELIBERATE withhold only. An unreadable switch is a fault and
           // is reported through the error above (status PARTIAL), never

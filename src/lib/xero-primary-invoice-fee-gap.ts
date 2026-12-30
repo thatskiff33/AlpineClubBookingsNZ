@@ -30,13 +30,14 @@
  * soon as it can be while their task is open, and never once a person has
  * resolved it (ALP-1257; `xero-primary-invoice-shortfall-sweep.ts` asks again).
  */
-import { BookingStatus, PaymentSource } from "@prisma/client";
+import { BookingStatus, PaymentSource, type Prisma } from "@prisma/client";
 import type { Invoice, LineItem, Payment as XeroPayment } from "xero-node";
 
 import { bookingWorthCents, hasCapturedPayment, recordedChangeFeeCents } from "@/lib/booking-payment-state";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import type { NamedInvoiceAtLink } from "@/lib/xero-named-invoice";
+import { isTransactionContention } from "@/lib/prisma-errors";
+import { requestWithoutInvoiceMark, type SavedWithInvoiceLink } from "@/lib/xero-named-invoice";
 import { closeShortfallTasksForInvoice, MEASURED_ON_WORTH_NOW, NO_CHANGE_CARRIES_SHORTFALL, raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
 import {
   primaryInvoiceGapAnchors,
@@ -49,7 +50,6 @@ import {
 } from "@/lib/xero-primary-invoice-gap-anchors";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
-import { asRecord } from "@/lib/xero-json";
 import { isLiveXeroPaymentStatus } from "@/lib/xero-payment-status";
 import {
   capturesRecordedAtLink,
@@ -127,9 +127,10 @@ export function cardSettleAllocatesAppliedCredit(payment: CardSettlePayment): bo
 export async function cardSettleAppliedCreditCents(
   bookingId: string,
   payment: CardSettlePayment,
+  db: Pick<Prisma.TransactionClient, "memberCredit"> = prisma,
 ): Promise<number> {
   if (!cardSettleAllocatesAppliedCredit(payment)) return 0;
-  return unallocatedAppliedCents(bookingId, prisma);
+  return unallocatedAppliedCents(bookingId, db);
 }
 
 /**
@@ -201,6 +202,31 @@ export function unrecordedPrimaryInvoiceCash(input: {
   return { netCapturedCents, invoicePaymentCents: primaryInvoiceCashCents, gapInvoiceCashCents, unrecordedCashCents };
 }
 
+/** How often the link's save is tried where it loses its wait for a lock. */
+const LINK_SAVE_ATTEMPTS = 3;
+
+interface PrimaryInvoiceLinkInput {
+  operationId: string;
+  paymentId: string;
+  xeroInvoiceNumber: string | null;
+  billed: PrimaryInvoiceBilledFee;
+  /** #3980: what the create's own read said the booking was worth, and the total of the lines it sent. */
+  built: {
+    worthCents: number;
+    lineTotalCents: number;
+    markedModificationIdsAtBuild?: readonly string[];
+    capturesAtBuild?: ReadonlyArray<{ paymentIntentId: string; netCents: number }>;
+  };
+  /** The Stripe cash recorded against this invoice, computed once by the create. */
+  primaryInvoiceCashCents: number;
+  /** The Stripe payment the create itself tried to write: what a repair records (#4010). */
+  primaryInvoiceAttemptedCashCents: number;
+  /** ALP-1300: how that payment ended where it was not recorded. */
+  cardPaymentAtLink?: PrimaryInvoiceFeeAtLink["cardPaymentAtLink"];
+  /** ALP-1198, ALP-1294: what else commits with the link: cash found on the invoice, and the tasks finance needs for it. */
+  savedWithLink?: SavedWithInvoiceLink;
+}
+
 /**
  * Saves the payment's invoice link and, in the SAME transaction, records on
  * the create operation what the invoice billed, the fee the payment held at
@@ -223,30 +249,29 @@ export function unrecordedPrimaryInvoiceCash(input: {
  * again would read the worth after edits that were properly billed against the
  * linked invoice, and bill them a second time. A link to a DIFFERENT invoice is
  * overwritten and measured, as it always was.
+ *
+ * `lock(1)` FIRST, ON EVERY SAVE (ALP-1294, `INV-LOCK-001`, `INV-LOCK-002`). A
+ * cancel reads whether the booking has an invoice under that key, and clears the
+ * one it finds. So whichever of the two commits second sees the other: the
+ * cancel finds the link, or this save finds the booking cancelled and says so
+ * (`bookingCancelledAtLink`). A save that lost its wait wrote nothing and is
+ * tried again, itself alone; one that loses them all fails the run, whose row
+ * names the invoice (`nameMadeInvoiceOnRow`), so its Retry sends no second.
  */
-export async function persistPrimaryInvoiceLink(input: {
-  operationId: string;
-  paymentId: string;
-  xeroInvoiceNumber: string | null;
-  billed: PrimaryInvoiceBilledFee;
-  /** #3980: what the create's own read said the booking was worth, and the total of the lines it sent. */
-  built: {
-    worthCents: number;
-    lineTotalCents: number;
-    markedModificationIdsAtBuild?: readonly string[];
-    capturesAtBuild?: ReadonlyArray<{ paymentIntentId: string; netCents: number }>;
-  };
-  /** The Stripe cash recorded against this invoice, computed once by the create. */
-  primaryInvoiceCashCents: number;
-  /** The Stripe payment the create itself tried to write: what a repair records (#4010). */
-  primaryInvoiceAttemptedCashCents: number;
-  /** ALP-1300: how that payment ended where it was not recorded. */
-  cardPaymentAtLink?: PrimaryInvoiceFeeAtLink["cardPaymentAtLink"];
-  /** ALP-1198: an officer named this invoice, so a cancel may have been told there was none. `lock(1)` orders the two: whichever commits second sees the other. What it holds, and the tasks finance needs for it, commit with the link. */
-  namedByOfficer?: NamedInvoiceAtLink;
-}): Promise<PrimaryInvoiceFeeAtLink | null> {
+export async function persistPrimaryInvoiceLink(input: PrimaryInvoiceLinkInput): Promise<PrimaryInvoiceFeeAtLink | null> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await savePrimaryInvoiceLink(input);
+    } catch (error) {
+      if (attempt >= LINK_SAVE_ATTEMPTS || !isTransactionContention(error)) throw error;
+      logger.warn({ err: error, attempt, operationId: input.operationId, xeroInvoiceId: input.billed.xeroInvoiceId }, "The save of a booking invoice's link lost its wait for a lock and is tried again (ALP-1294)");
+    }
+  }
+}
+
+function savePrimaryInvoiceLink(input: PrimaryInvoiceLinkInput): Promise<PrimaryInvoiceFeeAtLink | null> {
   return prisma.$transaction(async (tx) => {
-    if (input.namedByOfficer) await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const link = { xeroInvoiceId: input.billed.xeroInvoiceId, xeroInvoiceNumber: input.xeroInvoiceNumber };
     const fresh = await tx.payment.updateMany({ where: { id: input.paymentId, xeroInvoiceId: null }, data: link });
     if (fresh.count === 0) {
@@ -255,7 +280,8 @@ export async function persistPrimaryInvoiceLink(input: {
         select: { xeroInvoiceId: true },
       });
       if (current.xeroInvoiceId === input.billed.xeroInvoiceId) {
-        await input.namedByOfficer?.raiseTasks(tx, null);
+        await input.savedWithLink?.raiseTasks(tx, null);
+        await clearAppInvoiceMark(tx, input.savedWithLink?.namingOperationId);
         return null;
       }
       await tx.payment.update({ where: { id: input.paymentId }, data: link });
@@ -296,15 +322,23 @@ export async function persistPrimaryInvoiceLink(input: {
       where: { id: input.operationId },
       data: {
         requestPayload: sanitizeForJson({
-          ...(asRecord(operation?.requestPayload) ?? {}),
-          ...input.namedByOfficer?.stored,
+          ...requestWithoutInvoiceMark(operation?.requestPayload, ["app"]),
+          ...input.savedWithLink?.stored,
           [PRIMARY_INVOICE_FEE_AT_LINK_KEY]: atLink,
         }),
       },
     });
-    await input.namedByOfficer?.raiseTasks(tx, atLink);
+    if (input.savedWithLink?.namingOperationId !== input.operationId) await clearAppInvoiceMark(tx, input.savedWithLink?.namingOperationId);
+    await input.savedWithLink?.raiseTasks(tx, atLink);
     return atLink;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+}
+
+/** The payment now names the invoice, so the row the app wrote it on no longer has to: a later run takes the exit for a linked one. */
+async function clearAppInvoiceMark(tx: Prisma.TransactionClient, operationId: string | undefined): Promise<void> {
+  if (!operationId) return;
+  const row = await tx.xeroSyncOperation.findUniqueOrThrow({ where: { id: operationId }, select: { requestPayload: true } });
+  await tx.xeroSyncOperation.update({ where: { id: operationId }, data: { requestPayload: sanitizeForJson(requestWithoutInvoiceMark(row.requestPayload, ["app"])) } });
 }
 
 /**

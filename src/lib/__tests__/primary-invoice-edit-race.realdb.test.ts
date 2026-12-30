@@ -1175,14 +1175,14 @@ async function reviewTasks() {
     );
     await holding.promise;
     // Read while the booking still stood, as the worker's own read was.
-    const { namedInvoiceAtLink } = await import("@/lib/xero-named-invoice");
-    const namedByOfficer = await namedInvoiceAtLink(
-      { operationId: operation.id, invoiceId: INVOICE_ID, invoiceNumber: "INV-3980", askedCents: PRICE_CENTS, markedModificationIdsAtBuild: [] },
-      { id: BOOKING_ID, status: "CONFIRMED" }, { invoice: { amountPaid: 40 }, paidByCard: true, countedAsCardMoney: true, cardPaymentReference: "Stripe pi_1" },
+    const { savedWithInvoiceLink } = await import("@/lib/xero-named-invoice");
+    const savedWithLink = await savedWithInvoiceLink(
+      { namedBy: "officer", operationId: operation.id, invoiceId: INVOICE_ID, invoiceNumber: "INV-3980", askedCents: PRICE_CENTS },
+      { id: BOOKING_ID, status: "CONFIRMED" }, { invoice: { amountPaid: 40 }, paidByCard: true, countedAsCardMoney: true, cardPaymentReference: "Stripe pi_1", stillDueCents: async () => 0 },
     );
     const save = gap.persistPrimaryInvoiceLink({
       operationId: operation.id, paymentId: PAYMENT_ID, xeroInvoiceNumber: "INV-3980", billed: gap.primaryInvoiceBilledFee(INVOICE_ID, []),
-      built: { worthCents: PRICE_CENTS, lineTotalCents: PRICE_CENTS }, primaryInvoiceCashCents: 0, primaryInvoiceAttemptedCashCents: 0, namedByOfficer,
+      built: { worthCents: PRICE_CENTS, lineTotalCents: PRICE_CENTS }, primaryInvoiceCashCents: 0, primaryInvoiceAttemptedCashCents: 0, savedWithLink,
     });
     let queued = 0;
     try {

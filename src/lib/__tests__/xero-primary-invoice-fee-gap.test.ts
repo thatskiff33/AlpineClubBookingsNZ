@@ -617,7 +617,7 @@ describe("the primary invoice's change-fee gap (#3955 X4)", () => {
       persistPrimaryInvoiceLink({
         operationId: "op_retry", paymentId: "pay_1", xeroInvoiceNumber: "INV-1", billed: primaryInvoiceBilledFee("inv_1", [guestLine]),
         built: { worthCents: 20_000, lineTotalCents: 20_000 }, primaryInvoiceCashCents: 0, primaryInvoiceAttemptedCashCents: 0,
-        namedByOfficer: { stored: {}, foundCancelled: false, raiseTasks },
+        savedWithLink: { stored: {}, foundCancelled: false, raiseTasks },
       });
     const atLink = await save();
     expect(raiseTasks.mock.calls).toEqual([[expect.anything(), atLink]]);

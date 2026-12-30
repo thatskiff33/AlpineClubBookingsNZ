@@ -76,6 +76,7 @@ import {
   readCashRefundMethod,
 } from "@/lib/xero-payment-credit-note-payload";
 import { partialInvoiceNotRepairableReason, partialInvoiceOperationHasPaymentFault } from "@/lib/xero-partial-invoice-retry";
+import { CANCELLED_BOOKING_NO_INVOICE_REFUSAL, cancelledBookingNoInvoiceReason } from "@/lib/xero-cancelled-booking-invoice-copy";
 import { bookingInvoiceRetryMessage, cardPaymentMayBeInXero, findRepairPayment, repairFailureFields, resumeUnfinishedCardInvoice } from "@/lib/xero-unfinished-card-invoice";
 import { readAdditionalCaptureReceiptPayload } from "@/lib/additional-capture-receipt-payload";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
@@ -1693,11 +1694,16 @@ export async function retryXeroSyncOperation(
         // The handler abandoned the mint and already closed the operation
         // CANCELLED with the reason. Report honestly — this retry created
         // nothing and never will. #4299 B1: the reason it recorded says which
-        // fence: a place the group organiser paid by internet banking, or the
-        // manual mark-paid provenance re-check.
+        // fence: a place the group organiser paid by internet banking, a cancelled
+        // booking that owes nothing, or the manual mark-paid provenance re-check.
         const closed = await prisma.xeroSyncOperation.findUnique({ where: { id: operation.id }, select: { responsePayload: true } });
-        if (asRecord(closed?.responsePayload)?.refusal === ORGANISER_COMBINED_INVOICE_PLACE_REFUSAL) {
+        const { refusal } = asRecord(closed?.responsePayload) ?? {};
+        if (refusal === ORGANISER_COMBINED_INVOICE_PLACE_REFUSAL) {
           return { message: `No invoice was created: ${ORGANISER_COMBINED_INVOICE_PLACE_MESSAGE} The operation was closed.` };
+        }
+        // ALP-1294: the booking was cancelled before it had an invoice, and owes none.
+        if (refusal === CANCELLED_BOOKING_NO_INVOICE_REFUSAL) {
+          return { message: `No invoice was created: ${cancelledBookingNoInvoiceReason(bookingId)} The operation was closed.` };
         }
         return {
           message:

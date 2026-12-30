@@ -97,13 +97,7 @@ export async function resolveRefundNoteEligibleCash(
   }
   const centsByIntent = await readRecordedRefundCentsByIntent(payment.id, db);
   const intents = [...centsByIntent.keys()];
-  const lateIntents = await findLateCapturePaymentIntents(intents, db);
-  // #4170: on a cancelled booking, a capture that landed after the cancel is a
-  // late capture before its record row exists too (lost, or refunded outside
-  // the app) - `readCaptureLandedAfterCancellation`'s rule, for many at once.
-  for (const intent of await findUnrecordedLateCaptureIntents(payment.id, intents.filter((i) => !lateIntents.has(i)), db)) {
-    lateIntents.add(intent);
-  }
+  const lateIntents = await findLateCaptureIntentsOnPayment(payment.id, intents, db);
   let lateCaptureExcludedCents = 0;
   for (const intent of lateIntents) {
     const refundedCents = centsByIntent.get(intent) ?? 0;
@@ -146,6 +140,23 @@ export async function readRecordedRefundCentsByIntent(
     );
   }
   return centsByIntent;
+}
+
+/**
+ * The late captures among these intents of one payment: recorded as such, or
+ * (#4170), on a cancelled booking, landed after the cancel with no record row
+ * yet (lost, or refunded outside the app) - `readCaptureLandedAfterCancellation`'s
+ * rule, for many at once. ALP-1294: a cancelled booking's own invoice asks too,
+ * since a late capture's money is on a receipt of its own.
+ */
+export async function findLateCaptureIntentsOnPayment(
+  paymentId: string,
+  paymentIntentIds: readonly string[],
+  db: Prisma.TransactionClient = prisma,
+): Promise<Set<string>> {
+  const late = await findLateCapturePaymentIntents([...paymentIntentIds], db);
+  for (const intent of await findUnrecordedLateCaptureIntents(paymentId, paymentIntentIds.filter((id) => !late.has(id)), db)) late.add(intent);
+  return late;
 }
 
 /**
