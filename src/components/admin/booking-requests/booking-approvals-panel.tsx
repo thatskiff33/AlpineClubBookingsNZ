@@ -556,7 +556,7 @@ export function BookingApprovalsPanel({
                   {booking.memberReviewJustification && (
                     <div className="rounded-md border border-warning-6 bg-warning-3 p-3 text-sm">
                       <p className="font-medium text-warning-11">
-                        Member&apos;s reason for booking without an adult
+                        Member&apos;s reason for the nights with no adult
                       </p>
                       <p className="mt-1 whitespace-pre-wrap text-warning-11">
                         {booking.memberReviewJustification}
