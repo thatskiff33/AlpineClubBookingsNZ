@@ -23,9 +23,8 @@ import { Prisma } from "@prisma/client";
 import type { ClubFormat } from "../src/lib/club-format";
 import { getClubFormat } from "../src/lib/club-format-settings";
 import {
-  BOOKING_LEDGER_ACKNOWLEDGEMENT_FILE,
   draftBookingLedgerAcknowledgements,
-  type BookingLedgerAcknowledgement,
+  parseBookingLedgerAcknowledgements,
   type BookingLedgerAcknowledgementDraft,
   type BookingLedgerCensusReport,
 } from "../src/lib/booking-ledger-projection-census-report";
@@ -47,7 +46,8 @@ const USAGE = `Usage:
                          {bookingId, identity or class, cents, reference}. An
                          entry matching a disagreement or class instance to the
                          cent no longer holds the gate; a mismatched one is
-                         reported stale and still holds it.
+                         reported stale and still holds it, and so does one
+                         that matches no finding.
   --write-acknowledgement-draft <file>
                          Write a DRAFT acknowledgement file, in the format
                          --acknowledged reads: one entry, to the cent, per
@@ -58,10 +58,6 @@ const USAGE = `Usage:
   --help, -h      Show this help.
 
 Read-only: one snapshot, no writes, no provider calls.`;
-
-function readAcknowledgements(path: string): BookingLedgerAcknowledgement[] {
-  return BOOKING_LEDGER_ACKNOWLEDGEMENT_FILE.parse(JSON.parse(readFileSync(path, "utf8")));
-}
 
 /** Local output only; `wx` refuses an existing file even if one appeared mid-run. */
 function writeDraft(path: string, draft: BookingLedgerAcknowledgementDraft): string {
@@ -156,7 +152,7 @@ function summary(report: BookingLedgerCensusReport, format: ClubFormat): string 
   for (const entry of acknowledged.stale) {
     out.push(`  STALE: ${entry.bookingId}  ${entry.identity ?? entry.class}  signed off at ${money(entry.cents)}, now ${entry.foundCents.map(money).join(" / ")} — still holds the gate`);
   }
-  for (const entry of acknowledged.unmatched) out.push(`  UNMATCHED: ${entry.bookingId}  ${entry.identity ?? entry.class}  ${money(entry.cents)} matches no finding`);
+  for (const entry of acknowledged.unmatched) out.push(`  UNMATCHED: ${entry.bookingId}  ${entry.identity ?? entry.class}  ${money(entry.cents)} matches no finding — holds the gate; remove it from the file`);
   out.push("");
   out.push(`Unclassified disagreements: ${report.disagreements.length}`);
   for (const row of report.disagreements.slice(0, EXAMPLES * 2)) {
@@ -230,7 +226,7 @@ async function main(): Promise<void> {
   if (options.draft && existsSync(options.draft)) throw new Error(`Refusing to overwrite ${options.draft}: write the draft to a new file.`);
   // The club's currency (#3565), read once, outside the snapshot. JSON keeps integer cents.
   const format = await getClubFormat();
-  const acknowledgements = options.acknowledged ? readAcknowledgements(options.acknowledged) : [];
+  const acknowledgements = options.acknowledged ? parseBookingLedgerAcknowledgements(readFileSync(options.acknowledged, "utf8")) : [];
   // #4627: a club whose currency no card can be charged in has an inactive journal; one finding says so.
   const report = await censusBookingLedgerProjection(prisma, { acknowledgements, journalInactive: bookingJournalInactiveReason(format) });
   // The gate report is printed before the credit walk. That walk is not a gate, and a slow history must not swallow the verdict.

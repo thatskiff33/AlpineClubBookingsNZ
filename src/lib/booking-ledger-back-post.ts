@@ -69,6 +69,7 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { planGroupChildBackPost } from "@/lib/booking-ledger-back-post-group";
+import { completedReviewsWithoutRebase, judgeBackPost, readLegacyCardRefundPlan, recordLegacyCardRefunds, seedLegacyPaymentRows } from "@/lib/booking-ledger-back-post-legacy";
 import { handBackHasNoCardRefund, postHandBackLedgerLine } from "@/lib/booking-ledger-hand-back";
 import { postCancellationLedgerLines } from "@/lib/booking-ledger-cancellation-sync";
 import { countBookingJournalEvents, isJournalEraBooking, readJournalSince } from "@/lib/member-money";
@@ -86,6 +87,8 @@ import {
   postConfirmationEditsWithoutLines,
   type BookingLedgerEvaluation,
 } from "@/lib/booking-ledger-projection-census";
+import { legacySeedCents } from "@/lib/booking-ledger-projection-census-classes";
+import type { BookingLedgerAcknowledgement } from "@/lib/booking-ledger-projection-census-report";
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
 import { cancelledSnapshotKept, evaluateWithJournal, readBookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-store";
 import { bookingHasConfirmationLines, findPostedChargeLines } from "@/lib/booking-ledger-read";
@@ -106,7 +109,11 @@ import {
 } from "@/lib/booking-modification-lines";
 import {
   backPostTotals,
+  NO_BACK_POST_EXTRAS,
+  type BackPostExtras,
+  type BackPostLegacyRefund,
   type BackPostRefusal,
+  type BackPostStaleAcknowledgement,
   type BookingBackPostOutcome,
   type BookingLedgerBackPostRun,
 } from "@/lib/booking-ledger-back-post-report";
@@ -114,6 +121,7 @@ import { bookingOwner } from "@/lib/booking-owner";
 import { isPaidLikeBookingStatus } from "@/lib/booking-status";
 import { handsBackByHand, settlementRefundedMember } from "@/lib/manual-refund-hand-back-route";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
+import { getClubFormat } from "@/lib/club-format-settings";
 import { acquireLodgeCapacityLock } from "@/lib/lodge-capacity-lock";
 import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
 import { lockMemberCreditLedgers } from "@/lib/member-credit-ledger-lock";
@@ -122,7 +130,7 @@ import { bookingsCreditRowsWhere, cancellationCreditRestoreWhere } from "@/lib/m
 
 type CannotPost = Extract<BookingBackPostOutcome, { kind: "CANNOT_POST" }>;
 
-function cannotPost(bookingId: string, reason: BackPostRefusal, detail: string, evaluation?: BookingLedgerEvaluation): CannotPost {
+function cannotPost(bookingId: string, reason: BackPostRefusal, detail: string, evaluation?: BookingLedgerEvaluation, stale: BackPostStaleAcknowledgement[] = []): CannotPost {
   return {
     bookingId,
     kind: "CANNOT_POST",
@@ -133,6 +141,7 @@ function cannotPost(bookingId: string, reason: BackPostRefusal, detail: string, 
       .map(({ identity, columnCents, ledgerCents, deltaCents }) => ({ identity, columnCents, ledgerCents, deltaCents })),
     coverage: evaluation?.coverage ?? [],
     integrity: (evaluation?.integrity ?? []).map((finding) => `${finding.kind} on line ${finding.lineId}: ${finding.detail}`),
+    staleAcknowledgements: stale,
   };
 }
 
@@ -145,6 +154,9 @@ class BackPostRollback extends Error {
 }
 
 type Tx = Prisma.TransactionClient;
+
+/** What every booking of a run is posted and judged with, read once before the first. */
+type RunContext = { journal: BookingJournalContext; currency: string; acknowledgements: readonly BookingLedgerAcknowledgement[] };
 
 // ---------------------------------------------------------------------------
 // Locks: the live posters' own, in canonical order (INV-LOCK-002)
@@ -498,21 +510,28 @@ function namedClasses(evaluation: BookingLedgerEvaluation): string[] {
  * and judge the result. Throws `BackPostRollback` for a refusal; returns the
  * outcome otherwise (the caller rolls a dry run back itself).
  */
-async function backPostBooking(tx: Tx, bookingId: string, journal: BookingJournalContext): Promise<BookingBackPostOutcome> {
-  if (!(await lockBookingForBackPost(tx, bookingId))) return { bookingId, kind: "NOTHING_TO_POST", classes: [] };
+async function backPostBooking(tx: Tx, bookingId: string, { journal, currency, acknowledgements }: RunContext): Promise<BookingBackPostOutcome> {
+  if (!(await lockBookingForBackPost(tx, bookingId))) {
+    const acknowledgementsGone = acknowledgements.filter((entry) => entry.bookingId === bookingId);
+    return { ...NO_BACK_POST_EXTRAS, bookingId, kind: "NOTHING_TO_POST", classes: [], acknowledgementsGone };
+  }
   const lineIds = async () =>
     (await tx.bookingLedgerLine.findMany({ where: { bookingId }, select: { id: true } })).map((line) => line.id);
   const before = new Set(await lineIds());
   const journalBefore = await countBookingJournalEvents(tx, bookingId);
 
-  const first = await readBookingLedgerCensusRow(tx, bookingId);
-  if (!first) return { bookingId, kind: "NOTHING_TO_POST", classes: [] };
+  const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: BOOKING_SELECT });
+  // #4521: a pre-ledger payment's missing rows first, so everything below reads them.
+  const seededRows = booking.payment ? await seedLegacyPaymentRows(tx, booking.payment.id) : [];
+  const first = (await readBookingLedgerCensusRow(tx, bookingId))!;
   // A group child with no lines that cannot be posted is refused like any
   // other booking: the census plans the same lines and holds the gate on it
   // (#3854 F1), so it is never left in `GROUP_SETTLEMENT_OFF_LEDGER`.
-  const refuse = (outcome: CannotPost) => new BackPostRollback(outcome);
+  // Every refusal names the reviews that closed without re-pricing (#4521 Q4): the owner's to decide.
+  const unrebased = completedReviewsWithoutRebase(first);
+  const refuse = (outcome: CannotPost) =>
+    new BackPostRollback(unrebased.length === 0 ? outcome : { ...outcome, detail: `${outcome.detail}; completed review(s) ${unrebased.join(", ")} recorded no re-price` });
 
-  const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: BOOKING_SELECT });
   const steps: string[] = [];
   const group = await planGroupChildBackPost(tx, {
     census: first,
@@ -550,6 +569,20 @@ async function backPostBooking(tx: Tx, bookingId: string, journal: BookingJourna
     });
   }
 
+  // #4521: a card refund with no row of its own, from Stripe's stored records or not at all. Judged only now, with the
+  // credit and hand-back lines on the ledger: each explains its own cents of the refunded total first (`legacySeedCents`).
+  let recordedRefunds: BackPostLegacyRefund[] = [];
+  if (booking.payment && legacySeedCents(first) > 0) {
+    const plan = await readLegacyCardRefundPlan(tx, (await readBookingLedgerCensusRow(tx, bookingId))!, currency);
+    if (plan?.kind === "unproven") throw refuse({ ...cannotPost(bookingId, "LEGACY_REFUND_UNPROVEN", plan.detail), disagreements: [
+      { identity: "Refunded total no row explains", columnCents: plan.unexplainedCents, ledgerCents: plan.provenCents, deltaCents: plan.unexplainedCents - plan.provenCents },
+    ] });
+    if (plan) {
+      recordedRefunds = await recordLegacyCardRefunds(tx, booking.payment.id, plan.refunds);
+      await syncBookingLedgerSettlements({ paymentId: booking.payment.id, store: tx });
+    }
+  }
+
   const charges = await planHistoricChargeLines(tx, booking, first, group !== null);
   if ("kind" in charges) throw refuse(charges);
   await writeBookingLedgerRows(tx, buildBookingLedgerRows([...charges.postings, ...(group?.postings ?? [])]));
@@ -582,20 +615,17 @@ async function backPostBooking(tx: Tx, bookingId: string, journal: BookingJourna
   const after = await readBookingLedgerCensusRow(tx, bookingId);
   // With the journal comparison (#4627): a fill that left the journal behind is refused too.
   const evaluation = evaluateWithJournal(after ?? first);
-  const disagrees = evaluation.identities.some((identity) => identity.status === "DISAGREE");
-  if (disagrees || evaluation.coverage.length > 0 || evaluation.integrity.length > 0) {
-    const what = [
-      ...(disagrees ? ["a disagreement"] : []),
-      ...(evaluation.coverage.length > 0 ? [`coverage ${evaluation.coverage.join(", ")}`] : []),
-      ...(evaluation.integrity.length > 0 ? ["an integrity finding"] : []),
-    ].join(", ");
-    throw refuse(cannotPost(bookingId, "CENSUS_WOULD_NOT_PASS", `the census would report ${what}`, evaluation));
-  }
+  const judgement = judgeBackPost(evaluation, acknowledgements);
+  if (judgement.kind === "refuse") throw refuse(cannotPost(bookingId, judgement.reason, judgement.detail, evaluation, judgement.stale));
+  const extras: BackPostExtras = { seededRows, recordedRefunds, acknowledged: judgement.used, acknowledgementsGone: judgement.gone };
   const inserted = (await lineIds()).filter((id) => !before.has(id)).sort();
   const classes = namedClasses(evaluation);
   const journalBatches = (await countBookingJournalEvents(tx, bookingId)) - journalBefore;
-  if (inserted.length === 0) return journalBatches > 0 ? { bookingId, kind: "JOURNAL_ONLY", journalBatches, steps, classes } : { bookingId, kind: "NOTHING_TO_POST", classes };
-  return { bookingId, kind: "POSTED", lines: inserted.length, lineIds: inserted, journalBatches, steps, classes };
+  if (inserted.length === 0) {
+    if (journalBatches > 0) return { ...extras, bookingId, kind: "JOURNAL_ONLY", journalBatches, steps, classes };
+    return { ...extras, bookingId, kind: seededRows.length > 0 ? "PAYMENT_ROWS_ONLY" : "NOTHING_TO_POST", classes };
+  }
+  return { ...extras, bookingId, kind: "POSTED", lines: inserted.length, lineIds: inserted, journalBatches, steps, classes };
 }
 
 // ---------------------------------------------------------------------------
@@ -638,12 +668,12 @@ async function backPostOne(
   client: Pick<PrismaClient, "$transaction">,
   bookingId: string,
   apply: boolean,
-  journal: BookingJournalContext,
+  context: RunContext,
 ): Promise<BookingBackPostOutcome> {
   try {
     return await client.$transaction(
       async (tx) => {
-        const result = await backPostBooking(tx, bookingId, journal);
+        const result = await backPostBooking(tx, bookingId, context);
         // A dry run posts, judges and then rolls everything back.
         if (!apply) throw new BackPostRollback(result.kind === "POSTED" ? { ...result, lineIds: [] } : result);
         return result;
@@ -669,6 +699,8 @@ export async function runBookingLedgerBackPost(args: {
   /** These bookings only, in this order; otherwise every booking by id. */
   bookingIds?: readonly string[] | null;
   limit?: number | null;
+  /** #4521: the owner's acknowledgement file, as the census reads it. */
+  acknowledgements?: readonly BookingLedgerAcknowledgement[];
   /** Called as each booking finishes, so an operator sees progress and a crash loses nothing reported. */
   onOutcome?: (outcome: BookingBackPostOutcome) => void;
 }): Promise<BookingLedgerBackPostRun> {
@@ -676,15 +708,18 @@ export async function runBookingLedgerBackPost(args: {
   const startedAt = new Date().toISOString();
   const outcomes: BookingBackPostOutcome[] = [];
   // #4627: the journal's posting context, once per run, before any booking's transaction.
-  const journal = await resolveBookingMoneyPostingContext();
+  // #4521: with it, the currency a stored Stripe refund must be in.
+  const acknowledgements = args.acknowledgements ?? [];
+  const context: RunContext = { journal: await resolveBookingMoneyPostingContext(), currency: (await getClubFormat()).currencyCode, acknowledgements };
   const one = async (bookingId: string) => {
-    const outcome = await backPostOne(args.client, bookingId, args.apply, journal);
+    const outcome = await backPostOne(args.client, bookingId, args.apply, context);
     outcomes.push(outcome);
     args.onOutcome?.(outcome);
   };
 
-  if (args.bookingIds && args.bookingIds.length > 0) {
-    for (const id of args.bookingIds) await one(id);
+  const named = args.bookingIds && args.bookingIds.length > 0 ? args.bookingIds : null;
+  if (named) {
+    for (const id of named) await one(id);
   } else {
     let after: string | null = null;
     const limit = args.limit ?? Number.POSITIVE_INFINITY;
@@ -696,5 +731,9 @@ export async function runBookingLedgerBackPost(args: {
     }
   }
 
-  return { mode: args.apply ? "apply" : "dry-run", runId, startedAt, finishedAt: new Date().toISOString(), outcomes, totals: backPostTotals(outcomes) };
+  // Only a whole-history run can say a booking an entry names is not there.
+  const seen = new Set(outcomes.map((outcome) => outcome.bookingId));
+  const wholeHistory = named === null && (args.limit ?? null) === null;
+  const acknowledgementsNotFound = wholeHistory ? acknowledgements.filter((entry) => !seen.has(entry.bookingId)) : [];
+  return { mode: args.apply ? "apply" : "dry-run", runId, startedAt, finishedAt: new Date().toISOString(), outcomes, acknowledgementsNotFound, totals: backPostTotals(outcomes) };
 }

@@ -325,6 +325,12 @@ export async function seedUnevidencedCardCapture(
   return id;
 }
 
+/**
+ * THE seeding writer: a pre-ledger payment's missing rows (`legacyBackfillRows`), then the payment as it now
+ * reads. Some callers hold no Payment row lock, so two can seed one payment at once: the insert waits for the
+ * other's and skips a row it made (`ON CONFLICT DO NOTHING`), and the re-read finds the winner's (#4521). An
+ * intent whose row is on ANOTHER payment is still refused, as the unique key always refused it.
+ */
 export async function ensurePaymentTransactionsBackfilled(
   store: PaymentStore,
   paymentId: string
@@ -333,8 +339,23 @@ export async function ensurePaymentTransactionsBackfilled(
   if (!payment) return null;
   const rows = legacyBackfillRows(payment);
   if (rows.length === 0) return payment;
-  await Promise.all(rows.map((data) => store.paymentTransaction.create({ data })));
-  return loadPaymentWithTransactions(store, paymentId);
+  const { count } = await store.paymentTransaction.createMany({ data: rows, skipDuplicates: true });
+  const seeded = await loadPaymentWithTransactions(store, paymentId);
+  if (count < rows.length && seeded) await refuseIntentsOfAnotherPayment(store, seeded, rows);
+  return seeded;
+}
+
+async function refuseIntentsOfAnotherPayment(
+  store: PaymentStore,
+  payment: NonNullable<Awaited<ReturnType<typeof loadPaymentWithTransactions>>>,
+  rows: ReturnType<typeof legacyBackfillRows>,
+): Promise<void> {
+  const held = new Set(payment.transactions.map((transaction) => transaction.stripePaymentIntentId));
+  for (const { stripePaymentIntentId } of rows) {
+    if (!stripePaymentIntentId || held.has(stripePaymentIntentId)) continue;
+    const row = await store.paymentTransaction.findUnique({ where: { stripePaymentIntentId }, select: { paymentId: true } });
+    if (row) throw new IntentLedgerRowOnAnotherPaymentError(stripePaymentIntentId, payment.id, row.paymentId);
+  }
 }
 
 /**
