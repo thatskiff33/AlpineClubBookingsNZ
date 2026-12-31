@@ -84,7 +84,7 @@ lines: 467
 reason: a title and a detail for a held refund beside the appeal's, in the one loop that builds both rows.
 
 file: src/lib/member-guest-consent-service.ts
-lines: 1466
+lines: 1470
 reason: a declined or expired guest is removed through the guest door's own step, so its result carries what that put on hold, and one call tells the officers after its commit.
 
 function: src/components/edit-booking/price-summary-card.tsx#PriceSummaryCard
