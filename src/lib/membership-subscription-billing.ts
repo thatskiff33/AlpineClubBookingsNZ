@@ -21,7 +21,7 @@ import {
   SUBSCRIPTION_CHARGE_JOURNAL_SELECT,
 } from "@/lib/subscription-journal-postings";
 import { postSubscriptionExemption, resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
-import { ensureMemberSeasonSubscription, isPaidOrInvoicedSeasonRow, PAID_OR_INVOICED_SEASON_ROW } from "@/lib/member-season-subscription";
+import { claimBilledSeasonRows, ensureMemberSeasonSubscription, isPaidOrInvoicedSeasonRow, PAID_OR_INVOICED_SEASON_ROW, type BilledSeasonRow } from "@/lib/member-season-subscription";
 import { createAuditLog } from "@/lib/audit";
 import { getEffectiveMembershipAnnualFee, getEffectiveSubscriptionCategoryFee, getFamilyBillingMode } from "@/lib/authoritative-fees";
 import { calendarDateOfDateOnlyInstant, clubToday, dateOnlyInstantOf } from "@/lib/club-time";
@@ -2227,31 +2227,6 @@ export async function confirmSubscriptionBillingPreview(input: {
     chargeIds: [...new Set(chargeIds)],
     exceptionCount: countWithheldExceptions(input.preview.exceptions, input.source),
   };
-}
-
-type BilledSeasonRow = { id: string; status: SubscriptionStatus };
-
-/**
- * #4519: the last write of a confirm says again, in its `WHERE`, that every row it
- * billed is as it read it and still neither paid nor on an invoice. A payment
- * marked while the confirm ran saw no charge to pay, so the bill would stay owed
- * by a member who reads as paid: false refuses the whole confirm. A mark that
- * comes after waits here for the commit, finds the new charge and asks for a retry.
- *
- * Billed in the app only, a row that read NOT_REQUIRED becomes NOT_INVOICED. The
- * invoice worker would make it UNPAID; with no invoice nothing else ever would,
- * and a row that is not required can be neither marked paid nor let off.
- */
-async function claimBilledSeasonRows(tx: Prisma.TransactionClient, billed: readonly BilledSeasonRow[], { appOnly }: { appOnly: boolean }): Promise<boolean> {
-  let claimed = 0;
-  for (const status of [...new Set(billed.map((row) => row.status))].sort()) {
-    const { count } = await tx.memberSubscription.updateMany({
-      where: { id: { in: billed.filter((row) => row.status === status).map((row) => row.id) }, status, xeroInvoiceId: null },
-      data: { status: appOnly && status === "NOT_REQUIRED" ? "NOT_INVOICED" : status },
-    });
-    claimed += count;
-  }
-  return claimed === billed.length;
 }
 
 /**

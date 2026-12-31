@@ -8,7 +8,7 @@ lines: 418
 reason: each action already lives in this one handler; the added lines pass the Xero mode, read the held cash and answer a lost lock wait.
 
 file: src/lib/membership-cancellation-admin.ts
-lines: 1182
+lines: 1188
 reason: the let-off is one step of the approval transaction; its logic is in membership-cancellation-journal.ts.
 
 file: src/lib/membership-cancellation-xero.ts
@@ -16,11 +16,11 @@ lines: 1428
 reason: the let-off follows each allocation this function makes and reads the link it writes; the posting is in membership-cancellation-journal.ts.
 
 file: src/lib/xero-membership-sync.ts
-lines: 1704
+lines: 1716
 reason: the sync takes out the hand payment in the transaction that clears its mark; the reversal is in subscription-journal-postings.ts.
 
 function: src/lib/manual-subscription-payment.ts#applyManualSubscriptionPayment
-lines: 325
+lines: 333
 reason: one call per direction, inside the transaction that writes the mark.
 
 function: src/lib/member-merge.ts#executeMemberMerge
@@ -28,7 +28,7 @@ lines: 878
 reason: one lock call that must sit between the advisory keys and the first Member read.
 
 function: src/lib/membership-cancellation-admin.ts#reviewMembershipCancellationParticipant
-lines: 478
+lines: 484
 reason: the lock, the let-off and the transaction budget belong to this one transaction.
 
 function: src/lib/membership-cancellation-xero.ts#createXeroMembershipCancellationCreditNote
@@ -44,5 +44,13 @@ lines: 1118
 reason: the joining fee posts inside the approval transaction, before the invoice step that may fail.
 
 function: src/lib/xero-membership-sync.ts#checkMembershipStatus
-lines: 467
+lines: 470
 reason: the reversal shares the transaction that clears the mark.
+
+file: src/app/(admin)/admin/membership/membership-cancellations/page.tsx
+lines: 1320
+reason: one sentence added to the notice an officer already reads here; a component for one paragraph would hide it.
+
+function: src/app/(admin)/admin/membership/membership-cancellations/page.tsx#MembershipCancellationRequests
+lines: 955
+reason: the same sentence, in the notice this function already renders.

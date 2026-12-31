@@ -1497,16 +1497,16 @@ Pins: `member-money-subscription-charges.test.ts`,
 What settles or reduces a subscription charge (#4519, Ledger M7).
 
 - **Xero cash (R07)** posts only from a payment object read on the charge's own
-  invoice: its own id, exact whole cents, the club's currency. A PAID status, a
-  zero balance or a credit note is never cash. A payment Xero reports deleted is
-  reversed once; one missing from a read is not deleted. A voided invoice proves
+  invoice: its own id, exact whole cents, the club's currency. A PAID status, zero
+  balance or credit note is never cash. A payment Xero reports deleted is
+  reversed once; one missing from a read is not. A voided invoice proves
   its payments deleted: they reverse before its season is released.
 - **Hand cash (R08)** posts the unpaid amount once every member covered is settled,
   one at least by hand; one Xero paid on this bill's invoice does not count. With
   no live charge it pays the voided one still in the books. Unmarking, or a sync
   that clears the mark, reverses it.
-- **After a reversal**, the same open charge's other held receipts pay it, then a
-  standing hand mark is topped up. Never a closed charge, never another's cash.
+- **After a reversal**, the open charge's own held receipts pay it, then a
+  standing hand mark is topped up. Never another charge's cash.
 - **Closing as already paid** posts no cash: it reverses R18 exactly. Cash
   recorded earlier, or marked again after, stays held: not refunded, not credit,
   never put to a later bill (owner decision, 31 Dec 2026).
