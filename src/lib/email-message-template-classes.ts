@@ -76,6 +76,8 @@ export const ADMIN_SYSTEM_TEMPLATE_NAMES = new Set<EmailAuditTemplateName>([
   // ALP-1131: money on a cancelled booking's invoice the app can't place. Same
   // audience, sender and lock.
   "admin-late-cash-after-cancel",
+  // ALP-1230: a bank transfer refund on hold until an officer checks. Same audience, sender and lock.
+  "admin-bank-refund-held",
   // #4211: a card capture the duplicate-capture guard kept on a paid booking with
   // no usable record of which payment settled it. Same audience, sender and lock.
   "admin-duplicate-capture-kept",
@@ -244,6 +246,8 @@ export const LOCKED_DELIVERY_TEMPLATE_NAMES = new Set<EmailAuditTemplateName>([
   // ALP-1131: the same lock - the app raised no task and credited nothing, and no
   // board lists the money, so muting it would leave it with nobody.
   "admin-late-cash-after-cancel",
+  // ALP-1230: the same lock - a member's refund waits for the officer's answer.
+  "admin-bank-refund-held",
   // #4211: the same lock - nothing was refunded automatically and the club may
   // hold the price twice, so muting it would leave the money with nobody.
   "admin-duplicate-capture-kept",

@@ -1,0 +1,162 @@
+/**
+ * The bookings and the REAL doors of `bank-refund-beside-its-note.realdb.test.ts`
+ * (ALP-1230, `INV-PAY-195`): a $400 bank transfer, its edits, the treasurer's
+ * close, a note typed into Xero, the note worker, the cancel and the officer's
+ * answer. No provider is called: Xero and Stripe are the shared fakes.
+ */
+import type { PrismaClient } from "@prisma/client";
+import { vi } from "vitest";
+import { noReductionAgainstUnpaidAsk } from "@/lib/additional-ask-reduction";
+import { createHistoryBooking, historyNames } from "./booking-ledger-history";
+import { CLUB_FORMAT_TEST } from "./club-format-fixture";
+import { syncFakeXeroCreditNote } from "./fake-xero-credit-note-sync";
+import { raiseQueuedNote } from "./fake-xero-note-worker";
+
+const NIGHT = { priceCents: 10_000, priceSource: "SOLD" as const };
+
+export function heldBankRefundBookings(prefix: string, database: () => PrismaClient) {
+  const names = historyNames(prefix);
+  let made = 0;
+
+  /** Two guests for two nights at $100, $400 in all, paid by bank transfer onto the booking's own invoice. */
+  async function paidBooking() {
+    const db = database();
+    const id = `${prefix}${++made}`;
+    const paymentId = `${id}-payment`;
+    const invoiceId = `${id}-inv`;
+    await createHistoryBooking(db, names, id, { payment: { amountCents: 40_000, source: "INTERNET_BANKING", xeroInvoiceId: invoiceId }, guests: [[NIGHT, NIGHT], [NIGHT, NIGHT]] });
+    await db.booking.update({ where: { id }, data: { status: "PAID" } });
+    await db.payment.update({ where: { id: paymentId }, data: { status: "SUCCEEDED" } });
+    await db.paymentTransaction.create({ data: { id: `${id}-txn`, paymentId, kind: "PRIMARY", source: "INTERNET_BANKING", amountCents: 40_000, status: "SUCCEEDED", xeroInvoiceId: invoiceId, reason: "internet_banking_booking_payment" } });
+    await db.xeroObjectLink.create({ data: { localModel: "Payment", localId: paymentId, xeroObjectType: "INVOICE", xeroObjectId: invoiceId, role: "PRIMARY_INVOICE", active: true } });
+    return bookingDoors({ id, paymentId, invoiceId });
+  }
+
+  function bookingDoors({ id, paymentId, invoiceId }: { id: string; paymentId: string; invoiceId: string }) {
+    const db = database();
+    const noteIdOf = (nth: number) => `${id}-typed-${nth}`;
+
+    /** Xero's reading of one note, applied to the booking's invoice or to none, through the real sync. */
+    const syncNote = (noteId: string, cents: number, { voided = false, applied = true }: { voided?: boolean; applied?: boolean } = {}) =>
+      syncFakeXeroCreditNote({
+        creditNoteID: noteId, creditNoteNumber: `CN-${noteId}`, status: voided ? "VOIDED" : "AUTHORISED", total: cents / 100,
+        appliedAmount: applied && !voided ? cents / 100 : 0, remainingCredit: applied ? 0 : cents / 100,
+        updatedDateUTC: new Date(voided ? "2026-06-30T12:00:00Z" : "2026-06-30T11:00:00Z"),
+        allocations: applied && !voided ? [{ invoice: { invoiceID: invoiceId }, amount: cents / 100 }] : [], payments: [],
+      });
+
+    return {
+      id, paymentId, noteIdOf, syncNote,
+
+      /** A note typed into Xero that names no refund, on record before every refund the app raises, or after them. */
+      async typedNote(cents: number, { when = "after", nth = 1, applied = true }: { when?: "before" | "after"; nth?: number; applied?: boolean } = {}) {
+        const noteId = noteIdOf(nth);
+        await db.xeroObjectLink.create({
+          data: {
+            localModel: "Payment", localId: paymentId, xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId, xeroObjectNumber: `CN-${noteId}`, role: "REFUND_CREDIT_NOTE", active: true,
+            // The clock is frozen, so the order is given.
+            createdAt: new Date(new Date().getTime() + (when === "before" ? -60_000 : 60_000 * nth)), metadata: { amountCents: cents, status: "AUTHORISED" },
+          },
+        });
+        await syncNote(noteId, cents, { applied });
+      },
+
+      /** Takes the second night off both guests ($200), or whatever the cash allows, back by bank transfer or as credit. */
+      async cutNight(method: "card" | "credit" = "card") {
+        const { modifyBookingDates } = await import("@/lib/booking-date-modification-service");
+        return modifyBookingDates({ bookingId: id, actor: { id: names.officerId, role: "ADMIN" }, ipAddress: "127.0.0.1", input: { checkIn: "2027-08-01", checkOut: "2027-08-02", settlementMethod: method } } as never) as unknown as Promise<Record<string, unknown>>;
+      },
+
+      /** The batch door: takes the second guest off. */
+      async removeGuestByBatch(method: "card" | "credit" | undefined) {
+        const { modifyBookingBatch } = await import("@/lib/booking-batch-modification-service");
+        return modifyBookingBatch({ bookingId: id, actor: { id: names.officerId, role: "ADMIN" }, ipAddress: "127.0.0.1", format: CLUB_FORMAT_TEST, todayAtClub: "2026-07-01", input: { removeGuestIds: [`${id}-g2`], ...(method ? { settlementMethod: method } : {}) } } as never) as unknown as Promise<Record<string, unknown>>;
+      },
+
+      /** The guest door: the same change through its own service. */
+      async removeGuestByItsOwnDoor(method: "card" | "credit" | undefined) {
+        const { removeBookingGuest } = await import("@/lib/booking-guest-removal-service");
+        return removeBookingGuest({ bookingId: id, guestId: `${id}-g2`, actor: { id: names.officerId, role: "ADMIN" }, ipAddress: "127.0.0.1", ...(method ? { settlementMethod: method } : {}) } as never) as unknown as Promise<Record<string, unknown>>;
+      },
+
+      /** The treasurer marks the oldest open refund paid. */
+      async payOpenTask() {
+        const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
+        const task = await db.manualRefundTask.findFirstOrThrow({ where: { bookingId: id, status: "OPEN" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+        await resolveManualRefundTask({ taskId: task.id, resolution: "completed", note: null, actingMemberId: names.officerId, confirmedAmountCents: null, direction: null, recordedNightPrices: null }, CLUB_FORMAT_TEST);
+      },
+
+      /** Every note the app has queued for this booking, raised in the fake Xero and read back, in cents. */
+      async raiseQueuedNotes(): Promise<number[]> {
+        const raised: number[] = [];
+        for (;;) {
+          const edits = (await db.bookingModification.findMany({ where: { bookingId: id }, select: { id: true } })).map((edit) => edit.id);
+          const row = await db.xeroSyncOperation.findFirst({ where: { status: "PENDING", localId: { in: [paymentId, ...edits] }, entityType: "CREDIT_NOTE" } });
+          if (!row) return raised;
+          const noteId = `${id}-raised-${row.id}`;
+          const [cents] = await raiseQueuedNote(row.id, noteId);
+          const after = await db.xeroSyncOperation.findUniqueOrThrow({ where: { id: row.id }, select: { status: true, lastErrorMessage: true } });
+          if (cents === undefined || after.status === "PENDING") throw new Error(`The note was not raised: ${after.status} ${after.lastErrorMessage}`);
+          raised.push(cents);
+          await syncNote(noteId, cents);
+        }
+      },
+
+      /** The edit's own note will never be raised. */
+      failQueuedNotes: () => db.xeroSyncOperation.updateMany({ where: { status: "PENDING", localModel: "BookingModification" }, data: { status: "FAILED", replayable: false } }),
+
+      async cancel(percent = 100) {
+        const cancellation = await import("@/lib/cancellation");
+        const policy = vi.spyOn(cancellation, "loadCancellationPolicy").mockResolvedValue([{ daysBeforeStay: 0, refundPercentage: percent, creditRefundPercentage: percent }] as never);
+        try {
+          const { cancelBooking } = await import("@/lib/booking-cancel");
+          return await cancelBooking(id, names.memberId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card");
+        } finally {
+          policy.mockRestore();
+        }
+      },
+
+      /** The officer's answer through the real route. */
+      async answer(body: { status: "APPROVED"; approvedAmountCents: number } | { status: "REJECTED" }, nth = 1) {
+        const { raceSession } = await import("./race-session-double");
+        const { NextRequest } = await import("next/server");
+        const { PUT } = await import("@/app/api/admin/refund-requests/[id]/route");
+        raceSession.current = { user: { id: names.officerId, role: "ADMIN" } } as never;
+        const requestId = `held_${id}_${nth}`;
+        const response = await PUT(
+          new NextRequest(`http://localhost/api/admin/refund-requests/${requestId}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ notifyMember: false, ...body }) }),
+          { params: Promise.resolve({ id: requestId }) },
+        );
+        return { http: response.status, error: ((await response.json()) as { error?: string }).error };
+      },
+
+      /** What the app shows refunded, and what an edit, a cancel and an appeal could still size on. */
+      async shown() {
+        const payment = await db.payment.findUniqueOrThrow({ where: { id: paymentId }, include: { transactions: true } });
+        const { refundableCashForModification } = await import("@/lib/booking-modify-settlement-options");
+        return {
+          refunded: payment.refundedAmountCents, status: payment.status, onRows: payment.transactions.reduce((sum, row) => sum + row.refundedAmountCents, 0),
+          leftForAnEdit: await refundableCashForModification(db, payment as never, noReductionAgainstUnpaidAsk(-10_000), { advice: true }),
+        };
+      },
+
+      /** Everything the member has been given or is promised, in cents: refunds paid, refunds to pay, credit. */
+      async given() {
+        const tasks = await db.manualRefundTask.findMany({ where: { bookingId: id, status: { in: ["OPEN", "COMPLETED"] } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+        const credits = await db.memberCredit.findMany({ where: { sourceBookingId: id, amountCents: { gt: 0 } } });
+        return {
+          paid: tasks.filter((task) => task.status === "COMPLETED").map((task) => task.amountCents),
+          toPay: tasks.filter((task) => task.status === "OPEN").map((task) => task.amountCents),
+          credit: credits.map((credit) => credit.amountCents),
+        };
+      },
+
+      requests: async () =>
+        (await db.refundRequest.findMany({ where: { bookingId: id }, orderBy: { id: "asc" } })).map((request) => ({ id: request.id.replace(id, "B"), status: request.status, cents: request.requestedAmountCents })),
+      markers: async () =>
+        (await db.bookingEvent.findMany({ where: { bookingId: id, snapshot: { path: ["kind"], equals: "bank_refund_held" } }, orderBy: { id: "asc" } })).map((event) => event.snapshot as { alertSentAt: string | null; refundRequestId: string | null; manualRefundTaskId: string | null; notes: Array<{ creditNoteId: string; cents: number }> }),
+    };
+  }
+
+  return { names, paidBooking };
+}

@@ -1,0 +1,253 @@
+/**
+ * Real-PostgreSQL proofs that a bank transfer gives back no more than was paid
+ * where one refund is known only from its Xero credit note and another only from
+ * the app (ALP-1230, `INV-PAY-195`), through the REAL edits, the REAL close of a
+ * refund task, the REAL note worker and credit-note sync, the REAL cancel and
+ * the REAL refund request route.
+ *
+ * The case: $400 is paid and $360 refunded, which only its note records. An edit
+ * hands back the last $40, whose own note is still queued. The cancel used to
+ * see $40 left and give it again: $440 on $400.
+ *
+ * The other half (owner decision, 31 Dec 2026): a note typed into Xero after a
+ * refund may be that refund's paperwork or a second refund. The money is held as
+ * one request until an officer says which.
+ *
+ * Amounts are cents. No provider is called. Ordinary Vitest runs skip the file;
+ * it cleans its own `race-alp1230-` rows.
+ */
+import type { PrismaClient } from "@prisma/client";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanHistories, seedHistoryFixtures } from "./support/booking-ledger-history";
+import { heldBankRefundBookings } from "./support/held-bank-refund";
+import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { raceSession } from "./support/race-session-double";
+
+vi.mock("@/lib/stripe", async (importOriginal) => (await import("./support/stripe-race-double")).stripeRaceDouble(await importOriginal()));
+vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
+
+const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
+const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
+const PREFIX = "race-alp1230-";
+
+let prisma: PrismaClient;
+const { names, paidBooking } = heldBankRefundBookings(PREFIX, () => prisma);
+type Doors = Awaited<ReturnType<typeof paidBooking>>;
+
+const HELD = (cents: number, status = "PENDING", nth = 1) => ({ id: `held_B_${nth}`, status, cents });
+
+describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230)", { timeout: 120_000 }, () => {
+  let b: Doors;
+
+  beforeAll(async () => {
+    assertSafeRaceDbUrl(RACE_DB_URL, "ALP-1230");
+    process.env.DATABASE_URL = RACE_DB_URL;
+    ({ prisma } = await import("@/lib/prisma"));
+    await clean();
+    await seedHistoryFixtures(prisma, PREFIX);
+    await prisma.member.update({ where: { id: names.officerId }, data: { canLogin: true, accessRoles: { create: { role: "ADMIN" } } } });
+    await prisma.lodgeSettings.create({ data: { id: names.lodgeId, lodgeId: names.lodgeId, capacity: 200 } });
+    await prisma.cancellationPolicy.updateMany({ where: { lodgeId: names.lodgeId }, data: { refundPercentage: 100, creditRefundPercentage: 100 } });
+    await prisma.clubModuleSettings.upsert({ where: { id: "default" }, create: { id: "default", xeroIntegration: true }, update: { xeroIntegration: true } });
+  });
+  beforeEach(async () => { b = await paidBooking(); });
+  afterEach(async () => {
+    raceSession.current = null;
+    await prisma.xeroSyncOperation.deleteMany({ where: { status: "PENDING" } });
+  });
+  afterAll(async () => {
+    if (!prisma) return;
+    await clean();
+    await prisma.$disconnect();
+  });
+
+  /** Only this file's rows: every booking, payment and edit it makes carries its prefix, or belongs to one that does. */
+  async function clean() {
+    const ours = { startsWith: PREFIX };
+    const edits = (await prisma.bookingModification.findMany({ where: { bookingId: ours }, select: { id: true } })).map((edit) => edit.id);
+    const localId = { OR: [{ localId: ours }, { localId: { in: edits } }] };
+    await prisma.memberCreditNoteAllocation.deleteMany({ where: { memberCredit: { memberId: ours } } });
+    await prisma.xeroObjectLink.deleteMany({ where: { OR: [localId, { xeroObjectId: ours }] } });
+    await prisma.xeroSyncOperation.deleteMany({ where: localId });
+    await prisma.refundRequest.deleteMany({ where: { bookingId: ours } });
+    await prisma.lodgeSettings.deleteMany({ where: { id: ours } });
+    await cleanHistories(prisma, PREFIX);
+  }
+
+  describe("the brief's case: $360 only its note records, then an edit's last $40", () => {
+    it("MUTATION: counts both, so the cancel gives nothing more", async () => {
+      await b.typedNote(36_000, { when: "before" });
+      await b.cutNight();
+      await b.payOpenTask();
+      expect(await b.shown()).toEqual({ refunded: 40_000, status: "REFUNDED", onRows: 4_000, leftForAnEdit: 0 });
+      expect((await b.cancel()).status).toBe(200);
+      expect(await b.given()).toEqual({ paid: [4_000], toPay: [], credit: [] });
+      // The $40's own note, raised after the cancel, counts it once.
+      expect(await b.raiseQueuedNotes()).toEqual([4_000]);
+      expect(await b.shown()).toMatchObject({ refunded: 40_000, status: "REFUNDED", onRows: 40_000 });
+      expect(await b.requests()).toEqual([]);
+    });
+
+    it("with the edit's note made first, still gives nothing more", async () => {
+      await b.typedNote(36_000, { when: "before" });
+      await b.cutNight();
+      await b.payOpenTask();
+      expect(await b.raiseQueuedNotes()).toEqual([4_000]);
+      expect(await b.shown()).toMatchObject({ refunded: 40_000, leftForAnEdit: 0 });
+      await b.cancel();
+      expect(await b.given()).toEqual({ paid: [4_000], toPay: [], credit: [] });
+    });
+
+    it("counts a note applied to no invoice, which used to let $600 out", async () => {
+      await b.typedNote(36_000, { when: "before", applied: false });
+      await b.cutNight();
+      await b.payOpenTask();
+      expect(await b.shown()).toMatchObject({ refunded: 40_000, leftForAnEdit: 0 });
+      await b.cancel();
+      expect(await b.given()).toEqual({ paid: [4_000], toPay: [], credit: [] });
+    });
+
+    it("counts the $40 given as account credit too", async () => {
+      await b.typedNote(36_000, { when: "before" });
+      await b.cutNight("credit");
+      expect(await b.shown()).toMatchObject({ refunded: 40_000 });
+      await b.cancel();
+      expect(await b.given()).toEqual({ paid: [], toPay: [], credit: [4_000] });
+    });
+  });
+
+  describe("clear refunds are paid at once, never held", () => {
+    it.each([
+      ["no note at all", async () => {}, 40_000],
+      ["a note and no edit", async () => b.typedNote(20_000), 20_000],
+      ["the edit's own note still queued", async () => { await b.cutNight(); await b.payOpenTask(); }, 20_000],
+      ["the edit's own note made", async () => { await b.cutNight(); await b.payOpenTask(); await b.raiseQueuedNotes(); }, 20_000],
+    ])("%s", async (_name, before, creditCents) => {
+      await before();
+      await b.cancel();
+      expect((await b.given()).credit).toEqual([creditCents]);
+      expect(await b.requests()).toEqual([]);
+      expect(await b.markers()).toEqual([]);
+    });
+  });
+
+  describe("a $200 note typed in after a $200 refund", () => {
+    /** The edit's $200 paid; its own note made, still queued, or never to be made; then the typed note. */
+    const unclear = async (ownNote: "made" | "queued" | "failed" = "failed") => {
+      await b.cutNight();
+      await b.payOpenTask();
+      if (ownNote === "made") await b.raiseQueuedNotes();
+      if (ownNote === "failed") await b.failQueuedNotes();
+      await b.typedNote(20_000);
+    };
+
+    it.each(["made", "queued", "failed"] as const)("MUTATION: the cancel holds $200 as one request, the edit's own note %s", async (ownNote) => {
+      await unclear(ownNote);
+      expect(await b.shown()).toEqual({ refunded: 20_000, status: "PARTIALLY_REFUNDED", onRows: 20_000, leftForAnEdit: 0 });
+      await b.cancel();
+      expect(await b.given()).toEqual({ paid: [20_000], toPay: [], credit: [] });
+      expect(await b.requests()).toEqual([HELD(20_000)]);
+      expect(await b.markers()).toMatchObject([{ refundRequestId: `held_${b.id}_1`, manualRefundTaskId: null, notes: [{ creditNoteId: b.noteIdOf(1), cents: 20_000 }] }]);
+      // Another reading of the note changes nothing while it waits.
+      await b.syncNote(b.noteIdOf(1), 20_000);
+      expect(await b.shown()).toMatchObject({ refunded: 20_000, onRows: 20_000 });
+    });
+
+    it("the same refund: approved for exactly what is held, once, and paid through the refund list", async () => {
+      await unclear("made");
+      await b.cancel();
+      expect(await b.answer({ status: "APPROVED", approvedAmountCents: 15_000 })).toMatchObject({ http: 409, error: expect.stringContaining("$200.00") });
+      const answers = await Promise.all([b.answer({ status: "APPROVED", approvedAmountCents: 20_000 }), b.answer({ status: "APPROVED", approvedAmountCents: 20_000 })]);
+      expect(answers.map(({ http }) => http).sort()).toEqual([200, 409]);
+      expect(await b.given()).toEqual({ paid: [20_000], toPay: [20_000], credit: [] });
+      await b.payOpenTask();
+      expect(await b.raiseQueuedNotes()).toEqual([20_000]);
+      await b.syncNote(b.noteIdOf(1), 20_000);
+      expect(await b.shown()).toMatchObject({ refunded: 40_000, status: "REFUNDED", onRows: 40_000, leftForAnEdit: 0 });
+      expect(await b.given()).toEqual({ paid: [20_000, 20_000], toPay: [], credit: [] });
+    });
+
+    it("MUTATION: a second refund: declined, its cents go onto the payment and cannot be asked for again", async () => {
+      await unclear("made");
+      await b.cancel();
+      expect((await b.answer({ status: "REJECTED" })).http).toBe(200);
+      expect(await b.shown()).toEqual({ refunded: 40_000, status: "REFUNDED", onRows: 40_000, leftForAnEdit: 0 });
+      await b.syncNote(b.noteIdOf(1), 20_000);
+      expect(await b.shown()).toMatchObject({ refunded: 40_000, onRows: 40_000 });
+      expect((await b.answer({ status: "APPROVED", approvedAmountCents: 20_000 })).http).toBe(400);
+      expect(await b.given()).toEqual({ paid: [20_000], toPay: [], credit: [] });
+    });
+
+    it("holds exactly what a 50% policy would have paid, and a decline still counts the whole note", async () => {
+      await unclear();
+      await b.cancel(50);
+      expect(await b.requests()).toEqual([HELD(10_000)]);
+      expect((await b.given()).credit).toEqual([]);
+      await b.answer({ status: "REJECTED" });
+      expect(await b.shown()).toMatchObject({ refunded: 40_000 });
+    });
+
+    it("holds only the note's part of what is left", async () => {
+      await b.cutNight();
+      await b.payOpenTask();
+      await b.failQueuedNotes();
+      await b.typedNote(10_000);
+      await b.cancel();
+      expect((await b.given()).credit).toEqual([10_000]);
+      expect(await b.requests()).toEqual([HELD(10_000)]);
+    });
+
+    it("two typed notes: the sync keeps one on the payment, and all that is left is held", async () => {
+      await unclear();
+      await b.typedNote(20_000, { nth: 2 });
+      expect(await b.shown()).toMatchObject({ refunded: 20_000, leftForAnEdit: 0 });
+      await b.cancel();
+      expect(await b.given()).toEqual({ paid: [20_000], toPay: [], credit: [] });
+      expect(await b.requests()).toEqual([HELD(20_000)]);
+    });
+
+    it("a note voided while the request waits gave nothing back, so a decline counts nothing", async () => {
+      await unclear();
+      await b.cancel();
+      await b.syncNote(b.noteIdOf(1), 20_000, { voided: true });
+      await b.answer({ status: "REJECTED" });
+      expect(await b.shown()).toMatchObject({ refunded: 20_000 });
+    });
+
+    describe("on a live booking, at a second edit", () => {
+      it("MUTATION: holds the edit's $100, a later cancel adds to that request, and one answer settles both", async () => {
+        await unclear();
+        expect(await b.removeGuestByBatch(undefined)).toMatchObject({ refundAmountCents: 0, accountCreditAmountCents: 0 });
+        expect(await b.requests()).toEqual([HELD(10_000)]);
+        await b.cancel();
+        expect(await b.requests()).toEqual([HELD(20_000)]);
+        expect(await b.markers()).toHaveLength(1);
+        // The page the officer read before the cancel cannot pay the old amount.
+        expect((await b.answer({ status: "APPROVED", approvedAmountCents: 10_000 })).http).toBe(409);
+        expect((await b.answer({ status: "APPROVED", approvedAmountCents: 20_000 })).http).toBe(200);
+        expect(await b.given()).toEqual({ paid: [20_000], toPay: [20_000], credit: [] });
+      });
+
+      it("answered as the same refund, a later cancel pays the rest and holds nothing", async () => {
+        await unclear();
+        await b.removeGuestByBatch(undefined);
+        await b.answer({ status: "APPROVED", approvedAmountCents: 10_000 });
+        await b.payOpenTask();
+        await b.raiseQueuedNotes();
+        expect(await b.shown()).toMatchObject({ refunded: 30_000 });
+        await b.cancel();
+        expect(await b.given()).toEqual({ paid: [20_000, 10_000], toPay: [], credit: [10_000] });
+        expect(await b.requests()).toEqual([HELD(10_000, "APPROVED")]);
+      });
+
+      it("answered as a second refund, nothing is left for the cancel", async () => {
+        await unclear();
+        await b.removeGuestByBatch(undefined);
+        await b.answer({ status: "REJECTED" });
+        expect(await b.shown()).toMatchObject({ refunded: 40_000, status: "REFUNDED", onRows: 20_000, leftForAnEdit: 0 });
+        await b.cancel();
+        expect(await b.given()).toEqual({ paid: [20_000], toPay: [], credit: [] });
+      });
+    });
+  });
+});

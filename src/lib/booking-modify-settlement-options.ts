@@ -33,6 +33,7 @@ import { cardPlanHeldBackCents, readCardPlanHeldBack, readCardPlanHeldBackAsAdvi
 import { paidByOrganiser, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { bookingHasCardToRefund } from "@/lib/refundable-card-intent";
 import { paymentDisputedCaptureCents, type CaptureDisputeHold } from "@/lib/stripe-dispute-hold";
+import { type HeldBankRefund, readHeldBankRefund } from "@/lib/xero-inbound/unproved-note-refund";
 import { heldForDisputeSettlementCents } from "@/lib/edit-dispute-held-settlement";
 
 export type BookingModificationSettlementOptions = {
@@ -80,7 +81,8 @@ export type BookingModificationSettlementOptions = {
  * the card plan's hold-back (`readCardPlanHeldBack`), and at a door whether `lock(1)` is held.
  */
 export type ModificationRefundCashDb = OpenNonCancellationHandBackDb &
-  Parameters<typeof readCardPlanHeldBack>[0];
+  Parameters<typeof readCardPlanHeldBack>[0] &
+  Parameters<typeof readHeldBankRefund>[0];
 
 /** ALP-1035: how the edit's cash basis reads: at a door under its `lock(1)` (asserted), or lock-free for the quote. */
 export type ModificationRefundCashRead = {
@@ -166,17 +168,33 @@ export async function editReductionRefundsToCard(
  * `refundedAmountCents`. So `refundedAmountCents` is re-read after the hold-back (never below the door's figure):
  * a refund recorded in between is then counted twice, never missed, and the one cash figure every arm (card,
  * credit, hand-back) is sized on can only err low. The quote reads it lock-free (`advice`).
+ *
+ * ALP-1230 (`INV-PAY-195`): nor the bank transfer money held while an officer says which refund a credit note is for.
+ * The edit files that part as a request where it settles (`holdEditRefund`, `applyPaymentAdjustments`).
  */
 export async function refundableCashForModification(
   db: ModificationRefundCashDb,
   payment: LoadedBookingForModify["payment"],
   reduction: ReductionAgainstUnpaidAsk,
-  { advice = false }: ModificationRefundCashRead = {},
+  read: ModificationRefundCashRead = {},
 ): Promise<number> {
+  const { cashCents, held } = await refundableCashBesideHeld(db, payment, reduction, read);
+  return Math.max(0, cashCents - (held?.heldCents ?? 0));
+}
+
+/** The same cash before the money held for an officer's check comes off, and that money (`holdEditRefund` sizes its request on both). */
+export async function refundableCashBesideHeld(
+  db: ModificationRefundCashDb,
+  payment: LoadedBookingForModify["payment"],
+  reduction: ReductionAgainstUnpaidAsk,
+  { advice = false }: ModificationRefundCashRead = {},
+): Promise<{ cashCents: number; held: HeldBankRefund | null }> {
   let cashCents = await refundableCashNetOfOpenHandBacks(db, payment);
   // With no refundable cash there is nothing to hold back, so no read.
   let heldBackCents = 0;
+  let held: HeldBankRefund | null = null;
   if (payment && cashCents > 0) {
+    held = await readHeldBankRefund(db, payment.id);
     const heldBack = await (advice ? readCardPlanHeldBackAsAdvice(db, payment.id) : readCardPlanHeldBack(db, payment.id));
     heldBackCents = cardPlanHeldBackCents(heldBack);
     // Refunded re-read AFTER owed, so a refund recorded in between is held twice, never missed.
@@ -188,7 +206,7 @@ export async function refundableCashForModification(
   const paidFeeCents = reduction.organiserExtras && payment
     ? effectiveOrganiserPaidChangeFeeCents(payment.changeFeeCents, reduction.organiserExtras)
     : 0;
-  return Math.max(0, cashCents - paidFeeCents - heldBackCents);
+  return { cashCents: Math.max(0, cashCents - paidFeeCents - heldBackCents), held };
 }
 
 /**
@@ -324,7 +342,7 @@ export async function calculateModificationSettlementOptions({
  * cash not yet refunded AND not already promised back by an open edit refund
  * hand-back, nor (ALP-1035) held back by the card plan.
  */
-function settlementBasisCents(
+export function settlementBasisCents(
   booking: Pick<LoadedBookingForModify, "status" | "payment">,
   netChargeCents: number,
   refundableCashCents: number,

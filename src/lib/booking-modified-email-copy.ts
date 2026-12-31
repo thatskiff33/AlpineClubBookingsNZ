@@ -35,6 +35,16 @@ export function organiserCardRefundPendingSentence(amount: string): string {
 }
 
 /**
+ * ALP-1230 (`INV-PAY-195`): a bank transfer refund held while an officer says
+ * whether a Xero credit note is for a refund already made. ONE sentence for the
+ * cancel dialog and its answer, the cancelled and edited emails, the booking
+ * page and the AI app. Never beside "refunded in full" or "no refund applies".
+ */
+export function heldRefundSentence(amount: string): string {
+  return `${amount} is on hold while the club checks whether it has already been refunded to you. The club will let you know.`;
+}
+
+/**
  * #3653, #3973: a joiner cancelling behind the group organiser's cancellation,
  * which already carries this booking's refund to the organiser's card as its
  * own debt. `refunded` is that debt's own status (`SUCCEEDED`). The cancel, its

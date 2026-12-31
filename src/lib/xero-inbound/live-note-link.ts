@@ -1,6 +1,7 @@
 /**
  * WHETHER ANY LIVE LINK COULD MAKE A PAID BANK TRANSFER COUNT AN INVOICE
- * CORRECTION (ALP-1068, `INV-PAY-126`), asked before the decision itself
+ * CORRECTION (ALP-1068, `INV-PAY-126`) OR A REFUND ONLY ITS OWN NOTE RECORDS
+ * (ALP-1230, `INV-PAY-195`), asked before the decision itself
  * (`readRecountedRefundedTotal`, 20 to 30 reads). False proves none can, which
  * is most bank transfers; it is wider than the decision on purpose, so true
  * only means "decide".
@@ -8,7 +9,7 @@
  * A correction reaches a payment only through an edit's note on its own booking
  * (on the booking or any of its edits), or an allocation on the payment or on
  * its invoice: its own, or while none is stamped one it is linked to
- * (`decisionInvoiceIdsOf`). Raw because one statement has to join links to edits
+ * (`decisionInvoiceIdsOf`). A refund's note is linked to the payment. Raw because one statement has to join links to edits
  * and `XeroObjectLink` has no relation to either.
  *
  * A leaf: `payment-transactions.ts` imports it statically and asks it while it
@@ -19,10 +20,13 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { decodeRawRows } from "@/lib/raw-sql-rows";
 import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
+import { REFUND_CREDIT_NOTE_LINK_WHERE } from "@/lib/xero-refund-note-status";
 import { NOTE_ALLOCATION_ROLE, ROLELESS_ALLOCATION_ROLE } from "@/lib/xero-note-allocation-link-roles";
 
 /** The two kinds of link either reading below looks for, each written once. */
 const LIVE_NOTE = Prisma.sql`note."active" AND note."xeroObjectType" = 'CREDIT_NOTE' AND note."role" = ${MODIFICATION_CREDIT_NOTE_ROLE}`;
+/** ALP-1230 (`INV-PAY-195`): the payment's own refund note, which the recount adds to the rows where only it records its refund. */
+const LIVE_REFUND_NOTE = Prisma.sql`own."active" AND own."xeroObjectType" = ${REFUND_CREDIT_NOTE_LINK_WHERE.xeroObjectType} AND own."role" = ${REFUND_CREDIT_NOTE_LINK_WHERE.role} AND own."localModel" = 'Payment'`;
 const LIVE_ALLOCATION = Prisma.sql`allocation."active" AND allocation."xeroObjectType" = 'ALLOCATION' AND allocation."role" IN (${NOTE_ALLOCATION_ROLE}, ${ROLELESS_ALLOCATION_ROLE})`;
 const LIVE_PAYMENT_INVOICE = Prisma.sql`invoice."active" AND invoice."xeroObjectType" = 'INVOICE' AND invoice."localModel" = 'Payment'`;
 
@@ -43,6 +47,8 @@ const NOTE_LINK_ROW = z.object({ linked: z.boolean() });
 export async function hasLiveNoteLink(store: Prisma.TransactionClient, payment: LinkedPayment): Promise<boolean> {
   const returned = await store.$queryRaw`
     SELECT EXISTS (
+      SELECT 1 FROM "XeroObjectLink" AS own WHERE ${LIVE_REFUND_NOTE} AND own."localId" = ${payment.id}
+    ) OR EXISTS (
       SELECT 1 FROM "XeroObjectLink" AS note
       WHERE ${LIVE_NOTE}
         AND ((note."localModel" = 'Booking' AND note."localId" = ${payment.bookingId})
@@ -74,6 +80,8 @@ export async function loadLiveNoteLinkReach(store: Prisma.TransactionClient): Pr
     UNION SELECT 'booking', edit."bookingId" FROM "XeroObjectLink" AS note
       JOIN "BookingModification" AS edit ON edit."id" = note."localId"
       WHERE ${LIVE_NOTE} AND note."localModel" = 'BookingModification'
+    UNION SELECT 'payment', own."localId" FROM "XeroObjectLink" AS own
+      WHERE ${LIVE_REFUND_NOTE}
     UNION SELECT 'payment', allocation."localId" FROM "XeroObjectLink" AS allocation
       WHERE ${LIVE_ALLOCATION} AND allocation."localModel" = 'Payment'
     UNION SELECT 'invoice', allocation."metadata"->>'invoiceId' FROM "XeroObjectLink" AS allocation

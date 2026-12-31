@@ -1,0 +1,46 @@
+/**
+ * ALP-1230 (`INV-PAY-195`) - the words of the officers' notice that a bank
+ * transfer refund waits on them, shared by its hand-built HTML
+ * (`email-templates/admin-bank-refund-held.ts`) and the `{{heldRefundNote}}`
+ * token (#2268). Pure: the caller passes the club's formatters.
+ */
+export type HeldRefundNoteFacts = {
+  /** Held on the Refund requests page; false where the officer's own refund task carries the check. */
+  held: boolean;
+  amount: string;
+  /** Each credit note by its number, its amount and the day the app first saw it. */
+  notes: Array<{ number: string | null; amount: string; recordedOn: string | null }>;
+  /** The day the first refund the notes may be for was raised. */
+  refundRaisedOn: string | null;
+};
+
+/** "Xero credit note CN-12 for $200.00, first seen 3 Jul 2026". */
+export function heldRefundNotePhrase({ number, amount, recordedOn }: HeldRefundNoteFacts["notes"][number]): string {
+  return `Xero credit note ${number ?? "with no number"} for ${amount}${recordedOn ? `, first seen ${recordedOn}` : ""}`;
+}
+
+/** What the check is, for the email, the refund list and the page alike. */
+export function heldRefundCheckSentence({ notes, refundRaisedOn }: Pick<HeldRefundNoteFacts, "notes" | "refundRaisedOn">): string {
+  const named = notes.map(heldRefundNotePhrase).join("; ");
+  const one = notes.length === 1;
+  return `${named}. ${one ? "It does" : "They do"} not say which refund ${one ? "it is" : "they are"} for. ${one ? "It" : "They"} may be the paperwork for a refund already on this booking${refundRaisedOn ? `, raised ${refundRaisedOn}` : ""}, or for a second refund. Check the club's bank account.`;
+}
+
+export function heldRefundNote(facts: HeldRefundNoteFacts): string {
+  const check = heldRefundCheckSentence(facts);
+  return facts.held
+    ? `A bank transfer refund of ${facts.amount} is on hold and has not been paid. ${check} If the member was refunded once, choose "Same refund" on the Refund requests page and the ${facts.amount} goes on the refund list to pay. If the bank shows a second refund, choose "Second refund" and nothing more is paid.`
+    : `A bank transfer refund of ${facts.amount} is on the refund list, with a check to make before it is paid. ${check} If there was only one refund, pay it. If the bank shows a second refund, do not pay it: dismiss the task and say why.`;
+}
+
+/**
+ * The line of a refund task that carries the check itself, after the reason it was raised with. The reason gives way to
+ * it at the column's limit, never the other way round.
+ */
+export function reasonWithHeldCheck(reason: string, check: { notes: ReadonlyArray<{ creditNoteNumber: string | null }> } | null, maxLength: number): string {
+  if (!check) return reason.slice(0, maxLength);
+  const [first, ...others] = check.notes.map(({ creditNoteNumber }) => creditNoteNumber ?? "with no number");
+  const named = `Xero credit note ${first}${others.length > 0 ? ` and ${others.length} more` : ""}`;
+  const line = ` CHECK FIRST: ${named} may be for a refund already made, or for a second one. Check the club's bank account before you pay. If a second refund has already gone, do not pay this: dismiss it.`;
+  return `${reason.slice(0, maxLength - line.length)}${line}`;
+}

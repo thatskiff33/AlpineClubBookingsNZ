@@ -410,6 +410,47 @@ export function asIbLateCashUnprovedSnapshot(value: unknown): IbLateCashUnproved
 }
 
 /**
+ * ALP-1230 (`INV-PAY-195`): a bank transfer refund the app cannot size, because
+ * a credit note typed into Xero may be the paperwork for a refund already on
+ * record, or a second one. Written in the transaction that held the money, or
+ * that raised the officer's task carrying the check; the officers are emailed
+ * once, claimed and recorded sent as the notices above are
+ * (`owed-marker-alerts.ts`). Cancels nothing.
+ */
+export const BANK_REFUND_HELD_EVENT_KIND = "bank_refund_held" as const;
+
+export const BANK_REFUND_HELD_EVENT_REASON =
+  "A bank transfer refund is on hold. A credit note in Xero may be for a refund already made, or for a second one, and the app can't tell which. Finance answers it on the Refund requests page. This note cancels nothing.";
+
+export const BANK_REFUND_TO_CHECK_EVENT_REASON =
+  "A bank transfer refund was put on the refund list with a check to make first. A credit note in Xero may be for a refund already made, or for a second one, and the app can't tell which. This note cancels nothing.";
+
+export interface BankRefundHeldEventSnapshot {
+  kind: typeof BANK_REFUND_HELD_EVENT_KIND;
+  paymentId: string;
+  /** What the officer answers: the held refund request, or the task that carries the check itself. Never both. */
+  refundRequestId: string | null;
+  manualRefundTaskId: string | null;
+  /** The refund in question, in integer cents. */
+  cents: number;
+  /** The credit notes nobody can place, each with the cents that may be a refund already on record. */
+  notes: Array<{ creditNoteId: string; creditNoteNumber: string | null; cents: number; recordedAt: string | null }>;
+  /** When the first refund those notes may be for was raised (ISO). */
+  refundRaisedAt: string | null;
+  /** As the notices above. */
+  alertClaimedAt: string | null;
+  alertSentAt: string | null;
+  alertUndeliveredCount?: number;
+}
+
+export function asBankRefundHeldSnapshot(value: unknown): BankRefundHeldEventSnapshot | null {
+  if (value && typeof value === "object" && (value as { kind?: unknown }).kind === BANK_REFUND_HELD_EVENT_KIND) {
+    return value as BankRefundHeldEventSnapshot;
+  }
+  return null;
+}
+
+/**
  * #3672 (`INV-PAY-109`): the payer switch. An organiser-pays group's
  * settlement was paid without this joiner on the bill, so the booking now pays
  * for itself. Written inside the switch transaction, so every switched joiner
@@ -504,6 +545,8 @@ export const SETTLEMENT_MARKERS = [
   { ...IB_LATE_CASH_MARKER, reason: IB_LATE_CASH_UNPROVED_EVENT_REASON },
   { ...IB_LATE_CASH_MARKER, reason: IB_LATE_CASH_CLOSED_TASK_EVENT_REASON },
   { ...IB_LATE_CASH_MARKER, reason: IB_LATE_CASH_NOTE_REFUND_EVENT_REASON },
+  { kind: BANK_REFUND_HELD_EVENT_KIND, reason: BANK_REFUND_HELD_EVENT_REASON, adminTitle: "Bank transfer refund on hold", tone: "warning" },
+  { kind: BANK_REFUND_HELD_EVENT_KIND, reason: BANK_REFUND_TO_CHECK_EVENT_REASON, adminTitle: "Bank transfer refund to check before paying", tone: "warning" },
   {
     kind: GROUP_JOINER_PAYS_OWN_EVENT_KIND,
     reason: GROUP_JOINER_PAYS_OWN_EVENT_REASON,

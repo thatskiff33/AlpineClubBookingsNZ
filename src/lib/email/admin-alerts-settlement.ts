@@ -9,6 +9,8 @@ import { adminSecondInstrumentSettlementConflictTemplate } from "@/lib/email-tem
 import { adminBankTransferSettlementFigureTemplate } from "@/lib/email-templates/admin-bank-transfer-settlement";
 import { adminLateCashAfterCancelTemplate } from "@/lib/email-templates/admin-late-cash-after-cancel";
 import { type LateCashAfterCancelAmounts, lateCashAfterCancelNote } from "@/lib/late-cash-after-cancel-note";
+import { adminBankRefundHeldTemplate } from "@/lib/email-templates/admin-bank-refund-held";
+import { heldRefundNote } from "@/lib/bank-refund-held-note";
 import { adminDuplicateCaptureKeptTemplate } from "@/lib/email-templates/admin-duplicate-capture-kept";
 import { adminSupersededCaptureRefusedTemplate } from "@/lib/email-templates/admin-superseded-capture-refused";
 import { supersededCaptureRefusedAction, supersededCaptureRefusedParagraph } from "@/lib/superseded-capture-refused-note";
@@ -24,7 +26,7 @@ import { formatCents as formatMoneyCents } from "@/lib/utils";
 import { sendUnmuteableAdminAlert } from "./admin-alerts-shared";
 import { stampXeroOrganisation } from "./admin-alert-xero-links";
 import { renderEmailHtml } from "@/lib/email-theme";
-import { emailCalendarDay } from "@/lib/email-templates-club-time";
+import { emailCalendarDay, emailClubDate } from "@/lib/email-templates-club-time";
 import type { ClubFormat } from "@/lib/club-format";
 import { adminHref } from "@/lib/admin-hubs";
 import { getAppBaseUrl } from "@/lib/app-url";
@@ -219,6 +221,55 @@ export async function sendAdminLateCashAfterCancelAlert(data: LateCashAfterCance
       bookingUrl,
       reviewUrl,
       lateCashNote: lateCashAfterCancelNote(data, (cents) => formatMoneyCents(cents, format)),
+    },
+    requirement: { area: "finance", level: "edit" },
+  });
+}
+
+/**
+ * ALP-1230 (`INV-PAY-195`): a bank transfer refund is on hold, or on the refund
+ * list with a check to make first, because a credit note in Xero may be for a
+ * refund already made. ITS OWN SUBJECT, NOT GATED ON A NOTIFICATION PREFERENCE
+ * and delivery-locked in the registry, through `sendUnmuteableAdminAlert`, as
+ * its siblings here: a member waits for the answer. Same audience: whoever can
+ * edit finance. Sent once per marker by the caller (`owed-marker-alerts.ts`).
+ */
+export async function sendAdminBankRefundHeldAlert(data: {
+  memberName: string;
+  checkIn: Date;
+  checkOut: Date;
+  bookingId: string;
+  held: boolean;
+  cents: number;
+  notes: ReadonlyArray<{ creditNoteNumber: string | null; cents: number; recordedAt: string | null }>;
+  refundRaisedAt: string | null;
+},
+  format: ClubFormat,
+) {
+  const baseUrl = getAppBaseUrl();
+  const reviewUrl = `${baseUrl}${adminHref(data.held ? "refund-requests" : "payments")}`;
+  const bookingUrl = `${baseUrl}/bookings/${data.bookingId}`;
+  const day = (value: string | null) => (value === null ? null : emailClubDate(new Date(value)));
+  const facts = {
+    held: data.held,
+    amount: formatMoneyCents(data.cents, format),
+    notes: data.notes.map((note) => ({ number: note.creditNoteNumber, amount: formatMoneyCents(note.cents, format), recordedOn: day(note.recordedAt) })),
+    refundRaisedOn: day(data.refundRaisedAt),
+  };
+
+  return sendUnmuteableAdminAlert({
+    subject: `Bank transfer refund to check: ${data.memberName}`,
+    html: await renderEmailHtml(() => adminBankRefundHeldTemplate({ ...data, ...facts, bookingUrl, reviewUrl })),
+    templateName: "admin-bank-refund-held",
+    templateData: {
+      memberName: data.memberName,
+      checkIn: emailCalendarDay(data.checkIn),
+      checkOut: emailCalendarDay(data.checkOut),
+      bookingReference: formatBookingReference(data.bookingId),
+      amount: formatMoneyCents(data.cents, format),
+      bookingUrl,
+      reviewUrl,
+      heldRefundNote: heldRefundNote(facts),
     },
     requirement: { area: "finance", level: "edit" },
   });

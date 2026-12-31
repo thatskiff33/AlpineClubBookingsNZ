@@ -49,6 +49,8 @@ import {
 } from "@/lib/organiser-child-appeal-refund";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { isHeldRefundRequestId } from "@/lib/held-refund-request";
+import { countSecondRefund } from "@/lib/xero-inbound/unproved-note-refund";
 import { reviewSchema } from "@/lib/refund-request-review-schema";
 import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { reviewedRefundRequestInclude } from "@/lib/refund-request-reviewed-include";
@@ -107,6 +109,7 @@ export async function PUT(
   const { status, adminNotes, approvedAmountCents, notifyMember } = parsed.data;
   const booking = refundRequest.booking;
   const payment = booking.payment;
+  const held = isHeldRefundRequestId(id); // ALP-1230 (`INV-PAY-195`): the app's own request, never the member's appeal
 
   let cardRefund = NO_CARD_REFUND_OWED; // #4117: what its card refund left unmade, queued or not, and why
   let madeSlices: ReadonlyArray<{ madeRefundId?: string }> = []; // #4312: the refunds its inline attempt made
@@ -139,7 +142,8 @@ export async function PUT(
     // money the treasurer already decided on. Kept for the owner to revisit.
     // An appeal exists only on a cancelled booking, so the message must not
     // tell the officer to cancel it.
-    if (payment.manuallyMarkedPaidAt) {
+    // ALP-1230: a held request is not an appeal. Its money was never put on a task, so approving it re-promises nothing.
+    if (payment.manuallyMarkedPaidAt && !held) {
       return NextResponse.json(
         {
           error:
@@ -194,8 +198,10 @@ export async function PUT(
       // one waited for the lock is "already reviewed", never a cap refusal read
       // from money that approval has since spoken for. The claim below stays the
       // authority; this re-read only puts the answer before the cap.
-      const current = await tx.refundRequest.findUnique({ where: { id }, select: { status: true } });
+      const current = await tx.refundRequest.findUnique({ where: { id }, select: { status: true, requestedAmountCents: true } });
       if (current?.status !== "PENDING") return { kind: "lost" as const };
+      // ALP-1230: paid for exactly what was held, or not at all: a cancel can have added to it since the page was read.
+      if (held && current.requestedAmountCents !== approvedAmountCents) return { kind: "heldAmountMoved" as const, heldCents: current.requestedAmountCents ?? 0 };
       // #4124 F2 (`INV-LOCK-002`): the Payment row, BEFORE every read below, so no
       // writer holding it without `lock(1)` (a hand-back's completion, a refund's
       // record, a failed-later debt) lands between them (`RefundAppealHandedBack`).
@@ -364,6 +370,13 @@ export async function PUT(
     });
 
     if (capped.kind === "contended") return capped.response;
+
+    if (capped.kind === "heldAmountMoved") {
+      return NextResponse.json(
+        { error: `The amount on hold is ${money.cents(capped.heldCents)}, and it can only be paid in full. Reload the page and answer it again.` },
+        { status: 409 }
+      );
+    }
 
     if (capped.kind === "exceeds") {
       return NextResponse.json(
@@ -611,7 +624,7 @@ export async function PUT(
     }
   } else {
     // REJECTED
-    const rejected = await prisma.refundRequest.updateMany({
+    const declineClaim = (db: Prisma.TransactionClient) => db.refundRequest.updateMany({
       where: { id, status: "PENDING" },
       data: {
         status: "REJECTED",
@@ -621,6 +634,21 @@ export async function PUT(
         reviewedAt: new Date(),
       },
     });
+    // ALP-1230 (`INV-PAY-195`): declining a held request says its credit note was a second refund, so its cents go onto the
+    // payment with the claim, under the approval's own locks in its order. An appeal's decline moves no money and takes none.
+    const rejected = !held || !payment ? await declineClaim(prisma) : await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+      await lockBookingRowForOwnerRead(tx, booking.id);
+      await lockPaymentForRefundedTotal(tx, payment.id);
+      const claimed = await declineClaim(tx);
+      if (claimed.count === 1) await countSecondRefund(tx, { bookingId: booking.id, refundRequestId: id });
+      return claimed;
+    }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => {
+      const contended = transactionContendedResponse(err, "Held refund decline contended for the lock(1) budget", { context: { refundRequestId: id } });
+      if (contended) return { contended };
+      throw err;
+    });
+    if ("contended" in rejected) return rejected.contended;
 
     if (rejected.count !== 1) {
       return NextResponse.json(
