@@ -438,7 +438,7 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
   },
   "src/lib/cron-confirm-pending.ts#confirmPendingBookings#alertAdminsOfBookingToReview": {
     calls: 1,
-    after: ["recoverStaleSavedCardClaims, resolveHoldWindowUnderLock"],
+    after: ["resolveHoldWindowUnderLock"],
     reason:
       "Already recovered (ALP-1385): the hold that opened a review waits in the Approvals queue and its count until an officer decides it. The email is a nudge, best effort like an accepted waitlist offer's.",
   },

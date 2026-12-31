@@ -18,6 +18,8 @@ import {
   REFUNDED_CARD_TRANSACTION_REPAYMENT_REQUIRED_MESSAGE,
   SUPERSEDED_CARD_PAYMENT_REFUNDING_BODY,
   SUPERSEDED_CARD_PAYMENT_REFUNDING_MESSAGE,
+  PAYMENT_NO_BEDS_BODY,
+  PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY,
   PREVIOUS_PAYMENT_REFUNDING_NOTICE,
   SWITCHED_TO_INTERNET_BANKING_BODY,
   SWITCHED_TO_INTERNET_BANKING_MESSAGE,
@@ -502,6 +504,23 @@ describe("BookingPaymentWrapper", () => {
     );
     expect(alert).toHaveTextContent(SWITCHED_TO_INTERNET_BANKING_MESSAGE);
     expect(alert).not.toHaveTextContent(/pay later/i);
+    expect(screen.queryByText("payment-form")).toBeNull();
+    expect(Sentry.captureException).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["there are not enough beds", PAYMENT_NO_BEDS_BODY, false],
+    ["that, and that an earlier payment is going back", PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY, true],
+  ])("says %s, with no card form and no error report (ALP-1378)", async (_what, body, goingBack) => {
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ ...body, error: "raw server text" }) });
+
+    render(<BookingPaymentWrapper bookingId="booking-1" amountCents={12500} paymentMode="payment" onPaymentComplete={vi.fn()} />);
+
+    const alert = screen.getByRole("alert", { hidden: true });
+    await waitFor(() => expect(alert).toHaveTextContent(body.error));
+    expect(/returned to your card/.test(alert.textContent ?? "")).toBe(goingBack);
+    expect(alert).toHaveTextContent("Not enough beds");
+    expect(alert).not.toHaveTextContent(/couldn't start|pay later/i);
     expect(screen.queryByText("payment-form")).toBeNull();
     expect(Sentry.captureException).not.toHaveBeenCalled();
   });

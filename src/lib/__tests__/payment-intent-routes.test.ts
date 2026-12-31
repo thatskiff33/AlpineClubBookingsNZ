@@ -201,6 +201,8 @@ import {
   EXISTING_CARD_TRANSACTION_STATUS_UNCONFIRMED_BODY,
   PAYMENT_RECEIVED_STATUS_UNCONFIRMED_BODY,
   REFUNDED_CARD_TRANSACTION_REPAYMENT_REQUIRED_BODY,
+  PAYMENT_NO_BEDS_BODY,
+  PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY,
   PAYMENT_PROCESSING_BODY,
   SUPERSEDED_CARD_PAYMENT_REFUNDING_BODY,
   SUPERSEDED_PAYMENT_PROCESSING_MESSAGE,
@@ -241,6 +243,8 @@ beforeEach(() => {
   mocks.getProvisionalNonMemberChildSummary.mockResolvedValue(null);
   mockAuth.mockResolvedValue({ user: { id: "member-1", role: "MEMBER", accessRoles: [{ role: "USER" }] } });
   mockFindOrCreateCustomer.mockResolvedValue({ id: "cus_123" });
+  // ALP-1378: the lodge has room, so a card payment may be offered.
+  mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: true });
   mocks.markBookingPaymentSucceeded.mockResolvedValue({
     outcome: "paid",
     bookingId: "booking-1",
@@ -958,10 +962,11 @@ describe("payment intent routes", () => {
       guests: [{ id: "guest-1", isMember: true }],
       payment: null,
     });
-    mockStripeCreatePaymentIntent.mockResolvedValue({
-      id: "pi_orphan",
-      client_secret: "cs_orphan",
-      amount: 12500,
+    // Cancelled as the card payment is made, after the check that offered it.
+    let status = "PAYMENT_PENDING";
+    mockStripeCreatePaymentIntent.mockImplementation(async () => {
+      status = "CANCELLED";
+      return { id: "pi_orphan", client_secret: "cs_orphan", amount: 12500 };
     });
     const txPaymentUpsert = vi.fn();
     mockPrisma.$transaction.mockImplementation(
@@ -969,7 +974,7 @@ describe("payment intent routes", () => {
         fn({
           $executeRaw: vi.fn(),
           payment: { findUnique: vi.fn().mockResolvedValue(null), upsert: txPaymentUpsert },
-          booking: { findUnique: vi.fn().mockResolvedValue({ status: "CANCELLED" }) },
+          booking: { findUnique: vi.fn(async () => ({ status, guests: [] })) },
         })
     );
     const cancel = vi.mocked(cancelPaymentIntentIfCancellableWithResult);
@@ -2654,8 +2659,7 @@ describe("generic-catch error-message leak (F31 #1888)", () => {
 
     expect(res.status).toBe(409);
     expect(body).toEqual({
-      error:
-        "Not enough beds available for your dates. Please choose different dates.",
+      ...PAYMENT_NO_BEDS_BODY,
     });
   });
 
@@ -2760,17 +2764,161 @@ describe("generic-catch error-message leak (F31 #1888)", () => {
 
     it("drops a card payment made while the review was being opened", async () => {
       mockPrisma.booking.findUnique.mockResolvedValue(underReview({ requiresAdminReview: false, adminReviewStatus: null }));
-      mockStripeCreatePaymentIntent.mockResolvedValue({ id: "pi_new", client_secret: "cs_new", amount: 12500 });
+      // It opens as the card payment is made, after the check that offered it.
+      let opened = false;
+      mockStripeCreatePaymentIntent.mockImplementation(async () => {
+        opened = true;
+        return { id: "pi_new", client_secret: "cs_new", amount: 12500 };
+      });
       mockPrisma.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
         fn({
           $executeRaw: vi.fn(),
           payment: { findUnique: vi.fn().mockResolvedValue(null), upsert: mockPrisma.payment.upsert },
-          booking: { findUnique: vi.fn().mockResolvedValue(underReview()) },
+          booking: { findUnique: vi.fn(async () => (opened ? underReview() : underReview({ requiresAdminReview: false, adminReviewStatus: null }))) },
         }));
       const { status, body } = await press();
+      expect(opened).toBe(true);
       expect(status).toBe(409);
       expect(body.clientSecret).toBeUndefined();
       expect(mockPrisma.payment.upsert).not.toHaveBeenCalled();
+    });
+  });
+
+  // ALP-1378 (`INV-LOCKOUT-042`): the pay step offers a card payment only to a
+  // booking the lodge has beds for. The same cases on real rows are in
+  // held-booking-pays-when-overbooked.realdb.test.ts.
+  describe("a card payment on a full lodge", () => {
+    const SET = new Date("2026-06-01T00:00:00.000Z");
+    const NO_BEDS = { status: 409, body: PAYMENT_NO_BEDS_BODY };
+    const CONFLICT = { status: 409, body: { error: "This booking is no longer payable. Reload the booking and try again." } };
+    const unpaid = (overrides: Record<string, unknown> = {}) => ({
+      id: "booking-1", memberId: "member-1", status: "PAYMENT_PENDING", hasNonMembers: true, organiserSettled: false,
+      finalPriceCents: 12500, lodgeId: "lodge-1", creditElectionCents: null, capacityOverriddenAt: null, adminCapacityHoldAt: null,
+      originBookingRequest: null, checkIn: new Date("2026-08-15"), checkOut: new Date("2026-08-17"),
+      member: { id: "member-1", email: "member@example.com", firstName: "Test", lastName: "Member" }, guests: [], payment: null,
+      ...overrides,
+    });
+    /** What the check reads under the lock. */
+    const underLock = vi.fn();
+    let inTransaction = false;
+    const withPayment = (status: string) => {
+      mockPrisma.booking.findUnique.mockResolvedValue(unpaid({ payment: { id: "pay-1", stripePaymentIntentId: "pi_old", status: "PENDING" } }));
+      mockGetPaymentIntent.mockResolvedValue({ id: "pi_old", client_secret: "cs_old", currency: "nzd", status, amount: 12500, payment_method: null });
+    };
+    /** Each way a card payment comes to be offered. */
+    const OFFERS: Record<string, () => void> = {
+      "a first payment": () => { mockPrisma.booking.findUnique.mockResolvedValue(unpaid()); },
+      "one already started": () => withPayment("requires_payment_method"),
+      "a new one after a refund": () => {
+        withPayment("succeeded");
+        mocks.findPaymentTransactionByIntentId.mockResolvedValueOnce({ status: "REFUNDED" });
+      },
+    };
+    const press = async () => {
+      const res = await createPaymentIntentRoute(new NextRequest("http://localhost/api/payments/create-payment-intent", {
+        method: "POST", body: JSON.stringify({ bookingId: "booking-1" }), headers: { "Content-Type": "application/json" },
+      }));
+      return { status: res.status, body: await res.json() };
+    };
+    const nothingOffered = () => {
+      expect(mockFindOrCreateCustomer).not.toHaveBeenCalled();
+      expect(mockStripeCreatePaymentIntent).not.toHaveBeenCalled();
+      expect(cancelPaymentIntentIfCancellableWithResult).not.toHaveBeenCalled();
+      expect(mockPrisma.paymentTransaction.updateMany).not.toHaveBeenCalled();
+    };
+
+    beforeEach(() => {
+      inTransaction = false;
+      underLock.mockReset().mockResolvedValue(unpaid());
+      mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: false, nightDetails: [] });
+      const outside = <T,>(value: T) => async () => {
+        expect(inTransaction).toBe(false);
+        return value;
+      };
+      mockFindOrCreateCustomer.mockImplementation(outside({ id: "cus_123" }));
+      mockStripeCreatePaymentIntent.mockImplementation(outside({ id: "pi_new", client_secret: "cs_new", amount: 12500 }));
+      mockPrisma.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
+        inTransaction = true;
+        try {
+          return await fn({ ...mockPrisma, booking: { ...mockPrisma.booking, findUnique: underLock }, payment: { ...mockPrisma.payment, findUnique: vi.fn().mockResolvedValue(null) } });
+        } finally {
+          inTransaction = false;
+        }
+      });
+    });
+
+    describe.each(Object.keys(OFFERS))("%s", (which) => {
+      beforeEach(() => OFFERS[which]!());
+
+      it("is refused when the booking holds no beds, and nothing is made, cancelled or written", async () => {
+        expect(await press()).toEqual(NO_BEDS);
+        nothingOffered();
+      });
+
+      it.each([
+        ["cancelled", () => unpaid({ status: "CANCELLED" })],
+        ["gone", () => null],
+      ])("is refused when the booking read under the lock is %s", async (_what, booking) => {
+        underLock.mockResolvedValue(booking());
+        expect(await press()).toEqual(CONFLICT);
+        nothingOffered();
+      });
+
+      it("is refused when a review opened just before", async () => {
+        underLock.mockResolvedValue(unpaid({ requiresAdminReview: true, adminReviewStatus: "PENDING" }));
+        expect(await press()).toMatchObject({ status: 409, body: { code: "OPEN_REVIEW_BLOCKS_PAYMENT" } });
+        nothingOffered();
+      });
+
+      it.each([
+        ["an officer holds its beds", { adminCapacityHoldAt: SET }],
+        ["an officer let it in over capacity", { capacityOverriddenAt: SET }],
+      ])("is offered when %s", async (_why, right) => {
+        underLock.mockResolvedValue(unpaid(right));
+        expect(await press()).toMatchObject({ status: 200, body: { clientSecret: which === "one already started" ? "cs_old" : "cs_new" } });
+      });
+    });
+
+    it("says an earlier payment is going back as well, when a later change replaced it", async () => {
+      withPayment("succeeded");
+      // Its cancel row already handed the capture off; its refund row owns it.
+      mockPrisma.paymentRecoveryOperation.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "op-superseded-refund" });
+      try {
+        expect(await press()).toEqual({ status: 409, body: PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY });
+        nothingOffered();
+      } finally {
+        mockPrisma.paymentRecoveryOperation.findFirst.mockReset().mockResolvedValue(null);
+      }
+    });
+
+    it("tells a draft there are no beds without saying it is saved", async () => {
+      const draft = unpaid({ status: "DRAFT", hasNonMembers: false });
+      mockPrisma.booking.findUnique.mockResolvedValue(draft);
+      underLock.mockResolvedValue(draft);
+      const refused = await press();
+      expect(refused).toEqual(NO_BEDS);
+      expect(refused.body.error).not.toMatch(/saved|nothing was charged/i);
+    });
+
+    it("hands back a payment the bank is processing without counting beds", async () => {
+      withPayment("processing");
+      expect(await press()).toMatchObject({ status: 200, body: { paymentIntentId: "pi_old" } });
+      expect(mocks.checkCapacityForGuestRanges).not.toHaveBeenCalled();
+    });
+
+    it("records a payment that went through without counting beds", async () => {
+      withPayment("succeeded");
+      expect(await press()).toMatchObject({ status: 200, body: { alreadyPaid: true } });
+      expect(mocks.checkCapacityForGuestRanges).not.toHaveBeenCalled();
+    });
+
+    it("counts a draft's beds once, as it leaves draft", async () => {
+      const draft = unpaid({ status: "DRAFT", hasNonMembers: false });
+      mockPrisma.booking.findUnique.mockResolvedValue(draft);
+      underLock.mockResolvedValueOnce(draft).mockResolvedValue(unpaid());
+      mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: true });
+      expect(await press()).toMatchObject({ status: 200, body: { clientSecret: "cs_new" } });
+      expect(mocks.checkCapacityForGuestRanges).toHaveBeenCalledTimes(1);
     });
   });
 

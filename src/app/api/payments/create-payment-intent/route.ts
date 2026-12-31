@@ -1,4 +1,5 @@
 import { checkBedsForPayment } from "@/lib/payment-bed-check";
+import { refuseUnlessMayPay } from "@/lib/pay-step-card-offer";
 import { receiptCaptureTime } from "@/lib/stripe-capture-date";
 import { NextRequest, NextResponse } from "next/server";
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
@@ -75,6 +76,7 @@ import {
   PaymentIntentCapacityError,
   PaymentIntentConflictError,
   PaymentIntentReviewPendingError,
+  noLongerPayableResponse,
   refuseUndecidedDraft,
   switchedToInternetBankingResponse,
 } from "@/lib/payment-intent-route-errors";
@@ -675,7 +677,10 @@ export async function POST(request: NextRequest) {
         if (reuseRefusal === "wait") return NextResponse.json({ ...SUPERSEDED_PAYMENT_PROCESSING_BODY, creditElection }, { status: 409 });
       } else if (existingIntent.client_secret && existingIntent.status !== "canceled") {
         // #5470 case (b): the member completes this intent themselves, so an officer's "do not notify" no longer holds for it.
-        if (intentAwaitsMember(existingIntent)) await handPaidConfirmationToMember(prisma, { stripePaymentIntentId: existingIntent.id });
+        if (intentAwaitsMember(existingIntent)) {
+          if (!draftTransition) await refuseUnlessMayPay(booking.id); // One being paid is never refused here.
+          await handPaidConfirmationToMember(prisma, { stripePaymentIntentId: existingIntent.id });
+        }
         return NextResponse.json({
           clientSecret: existingIntent.client_secret,
           paymentIntentId: existingIntent.id,
@@ -695,6 +700,7 @@ export async function POST(request: NextRequest) {
     if (reviewBlocksPayment) return NextResponse.json({ ...openReviewPaymentRefusal(null, supersededCapture), creditElection }, { status: 409 });
     // #99: below the card minimum, refused before the customer lookup or any mint.
     if (localChargeRefusal(format, effectivePriceCents) instanceof BelowStripeMinimumError) return NextResponse.json({ ...BELOW_STRIPE_MINIMUM_MEMBER_BODY, creditElection }, { status: 409 });
+    if (!draftTransition) await refuseUnlessMayPay(booking.id, supersededCapture);
     // Find or create Stripe customer
     // #3369: the Stripe customer is keyed on WHO OWNS the booking. A school's
     // is keyed on its organisation, which is what stops a second customer being
@@ -774,13 +780,7 @@ export async function POST(request: NextRequest) {
       return switchedToInternetBankingResponse();
     }
     if (attached === "notPayable") {
-      return NextResponse.json(
-        {
-          error:
-            "This booking is no longer payable. Reload the booking and try again.",
-        },
-        { status: 409 }
-      );
+      return noLongerPayableResponse();
     }
 
     return NextResponse.json({
@@ -817,9 +817,8 @@ export async function POST(request: NextRequest) {
         : undefined,
     );
     if (hostingRetry) return hostingRetry;
-    // An expected answer, before any intent exists; not logged, as its body names children.
-    if (error instanceof PaymentIntentReviewPendingError) return NextResponse.json(error.body, { status: 409 });
-    logger.error({ err: error }, "Error creating payment intent");
+    // An expected answer, not logged: its body can name children (`INV-HOST-058`).
+    if (!(error instanceof PaymentIntentReviewPendingError)) logger.error({ err: error }, "Error creating payment intent");
     if (receivedPaymentIntentId) {
       // Stripe is authoritative for capture. Any non-participant error after
       // that fact was observed leaves the browser unable to distinguish a
@@ -853,25 +852,16 @@ export async function POST(request: NextRequest) {
     if (error instanceof CreditElectionIntentConflictError) {
       return NextResponse.json(CREDIT_ELECTION_NOT_APPLIED_BODIES.otherPaymentStarted, { status: 409 });
     }
-    if (
-      error instanceof PaymentIntentCapacityError ||
-      error instanceof PaymentIntentConflictError
-    ) {
-      return NextResponse.json({ error: error.message }, { status: 409 });
-    }
+    if (error instanceof PaymentIntentCapacityError) return NextResponse.json(error.body, { status: 409 });
+    if (error instanceof PaymentIntentConflictError) return noLongerPayableResponse();
+    if (error instanceof PaymentIntentReviewPendingError) return NextResponse.json(error.body, { status: 409 });
     // The $0 settlement lost its status-guarded claim: a concurrent cancel got
     // there first and the whole transaction rolled back (including the credit
     // application), so nothing was settled and nothing was spent.
     // #3567 (currency) and #99 (minimum): refused locally; nothing was charged.
     if (isLocalChargeRefusal(error)) return NextResponse.json(error instanceof BelowStripeMinimumError ? BELOW_STRIPE_MINIMUM_MEMBER_BODY : { error: CURRENCY_REFUSED }, { status: 409 });
     if (error instanceof CreditCoveredSettlementConflictError) {
-      return NextResponse.json(
-        {
-          error:
-            "This booking is no longer payable. Reload the booking and try again.",
-        },
-        { status: 409 }
-      );
+      return noLongerPayableResponse();
     }
     return NextResponse.json(
       { error: "Failed to create payment intent" },
