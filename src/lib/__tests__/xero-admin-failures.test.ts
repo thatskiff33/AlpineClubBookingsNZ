@@ -74,6 +74,32 @@ describe("getFailedXeroOperationOverview", () => {
     expect(await getFailedXeroOperationOverview()).toMatchObject({ totalFailedRows: 0, activeFailedCount: 1, activeOperations: [] });
   });
 
+  describe("a credit note an officer's Retry sent on a row of its own (ALP-1270)", () => {
+    const at = (day: number) => new Date(Date.UTC(2026, 5, day));
+    const note = (id: string, day: number, over: Record<string, unknown> = {}) =>
+      makeOperation({ id, entityType: "CREDIT_NOTE", localModel: "Payment", localId: "payment_1", correlationKey: `note:${id}`, manuallyResolvedAt: null, createdAt: at(day), ...over });
+    const first = note("first", 1, { lastErrorCode: "429" });
+    const last = (over: Record<string, unknown> = {}) => note("last", 2, { lastErrorCode: "XERO_WRITE_UNANSWERED", requestPayload: { retryOfOperationId: "first" }, ...over });
+    const active = async (...rows: Array<ReturnType<typeof makeOperation>>) => {
+      const { matchesWhere } = await import("@/lib/__tests__/support/prisma-where");
+      mocks.prisma.xeroSyncOperation.findMany.mockImplementation(async ({ where }: { where: { queueType?: string } }) => (where.queueType ? [] : rows.filter((row) => matchesWhere(row, where))));
+      return (await getFailedXeroOperationOverview()).activeOperations.map((row) => row.id);
+    };
+
+    it("MUTATION: only its last send is to be dealt with", async () => {
+      expect(await active(last(), first)).toEqual(["last"]);
+    });
+    it("MUTATION: once that is resolved, or a later one made the note, nothing is", async () => {
+      expect(await active(last({ manuallyResolvedAt: at(3) }), first)).toEqual([]);
+      expect(await active(last({ status: "SUCCEEDED", lastErrorCode: null, xeroObjectId: "note-1" }), first)).toEqual([]);
+      const third = note("third", 3, { status: "SUCCEEDED", xeroObjectId: "note-1", requestPayload: { retryOfOperationId: "last" } });
+      expect(await active(third, last(), first)).toEqual([]);
+    });
+    it("another refund's note on the same payment is still to be dealt with", async () => {
+      expect(await active(note("other", 1, { lastErrorCode: "400" }), last({ manuallyResolvedAt: at(3) }), first)).toEqual(["other"]);
+    });
+  });
+
   it("counts only the latest unresolved root issue as active and marks repaired rows as legacy", async () => {
     const failedOperations = [
       makeOperation({

@@ -18,5 +18,10 @@
 
   On upgrade, operations already failed by **Mark failed** or **Reset stale
   running**, and not settled since, start to hold further copies too. Ones that
-  failed earlier with a dropped connection or a Xero error do not: check Xero
-  before you retry those.
+  failed earlier with a dropped connection or a Xero error are left out of **Retry
+  all** where the app can tell, but **Retry** on one of them still sends it: check
+  Xero first.
+
+  A credit note's **Retry** sends it as a new operation. If that one is cut off
+  too, only the new operation can be retried, once you have looked in Xero.
+  Before, **Retry** on the old one could make a second note.

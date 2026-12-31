@@ -6214,7 +6214,11 @@ CREATE or ALLOCATE RUNNING -> request ended at its time limit, its connection
   dropped, or a 5xx on any try -> FAILED, XERO_WRITE_UNANSWERED (ALP-1198,
   ALP-1270, `INV-INT-058`). A dead worker's, reset as stale
   (ORPHANED_STALE_RUNNING), is held the same way. A refusal, or a connection that
-  never opened -> FAILED under its status or no code, and holds nothing. Until a later run or an
+  never opened -> FAILED under its status or no code, and holds nothing. A
+  stalled run that comes back after the reset and records PARTIAL clears that
+  code, unless a step of its own went unanswered. A credit note's Retry sends on
+  a row of its own: while that one is unanswered, Retry on any other row of the
+  note is refused (409), and settling it settles them. Until a later run or an
   officer settles it, a queued copy of the same document -> CANCELLED
   (`earlier-send-unanswered`), and the payment's refund notes -> back to PENDING
   (REFUND_NOTE_AWAITING_RESOLVE), with no Xero call. A group's replacement

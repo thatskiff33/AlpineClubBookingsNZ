@@ -997,7 +997,7 @@ export async function completeXeroSyncOperation(
     // ALP-1270 (`INV-INT-058`): this run heard from Xero, so its answer replaces "no answer", which a stale reset or an
     // earlier run left on its row. Only that: a PARTIAL keeps every other code, some of which fence the row, and one another
     // caller sharing this claim has already recorded as PARTIAL (#1354) speaks for that caller's own step.
-    if (status === "PARTIAL" && !unansweredStep) {
+    if (status === "PARTIAL" && !unansweredStep && !options?.retryClaim) {
       await tx.xeroSyncOperation.updateMany({
         where: { AND: [{ id: operationId, ...guard }, { status: { in: ["RUNNING", "FAILED"] }, lastErrorCode: { in: [...ENDED_WITHOUT_AN_ANSWER_CODES] } }] },
         data: { lastErrorCode: null, lastErrorMessage: null },

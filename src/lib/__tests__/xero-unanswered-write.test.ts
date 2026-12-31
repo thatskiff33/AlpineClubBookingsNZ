@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ rows: [] as Array<Record<string, unknown>> }));
+const db = vi.hoisted(() => ({ rows: [] as Array<Record<string, unknown>>, links: [] as Array<Record<string, unknown>> }));
 vi.mock("@/lib/prisma", async () => {
   const { matchesWhere } = await import("@/lib/__tests__/support/prisma-where");
   const matching = (where: Record<string, unknown>) => db.rows.filter((row) => matchesWhere(row, where));
@@ -11,6 +11,7 @@ vi.mock("@/lib/prisma", async () => {
         findUnique: async ({ where }: { where: Record<string, unknown> }) => matching(where)[0] ?? null,
         findMany: async ({ where }: { where: Record<string, unknown> }) => matching(where),
       },
+      xeroObjectLink: { findMany: async ({ where }: { where: Record<string, unknown> }) => db.links.filter((link) => matchesWhere(link, where)) },
     },
   };
 });
@@ -20,7 +21,7 @@ import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { ENDED_WITHOUT_AN_ANSWER_CODES, XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-requeue-key";
-import { assertNoUnansweredRefundNote, findResolvedUnansweredCreate, findUnansweredCreateHolding, findUnansweredRefundNote, isUnansweredXeroCreate, unansweredCreateRetryRefusal, unansweredInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
+import { assertNoUnansweredRefundNote, otherSendRetryRefusal, findResolvedUnansweredCreate, findUnansweredCreateHolding, findUnansweredRefundNote, isUnansweredXeroCreate, unansweredCreateRetryRefusal, unansweredInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
 
 type Row = Parameters<typeof findUnansweredCreateHolding>[0] & Parameters<typeof isUnansweredXeroCreate>[0];
 
@@ -30,7 +31,7 @@ describe("a create Xero never answered (ALP-1198)", () => {
   const row = (id: string, over: Record<string, unknown> = {}) =>
     ({
       id, direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", queueType: "BOOKING_INVOICE", localModel: "Payment", localId: "payment_1",
-      status: "PENDING", correlationKey: "booking-invoice:1", lastErrorCode: null, manuallyResolvedAt: null, xeroObjectId: null, requestPayload: null,
+      status: "PENDING", correlationKey: "booking-invoice:1", lastErrorCode: null, manuallyResolvedAt: null, xeroObjectId: null, requestPayload: null, responsePayload: null,
       createdAt: at(0), completedAt: null, ...over,
     }) as unknown as Row & Record<string, unknown>;
   const unanswered = (id: string, over: Record<string, unknown> = {}) =>
@@ -39,7 +40,90 @@ describe("a create Xero never answered (ALP-1198)", () => {
   const requeueOf = (id: string, over: Record<string, unknown> = {}) =>
     row(`requeue_${id}`, { operationType: XERO_REQUEUE_OPERATION_TYPE, queueType: null, correlationKey: buildXeroOperationRequeueCorrelationKey(id), status: "SUCCEEDED", createdAt: at(5), completedAt: at(6), ...over });
   const copy = row("copy", { createdAt: at(10) });
-  beforeEach(() => { db.rows = []; });
+  beforeEach(() => { db.rows = []; db.links = []; });
+
+  /** ALP-1270: an officer's Retry sends a credit note again on a row of its own, so one document can have several failed rows. */
+  describe("a document sent on more than one row", () => {
+    const ACCOUNT = { entityType: "CREDIT_NOTE", queueType: "MODIFICATION_ACCOUNT_CREDIT_NOTE", localModel: "BookingModification", localId: "edit_1" };
+    const retryOf = (id: string, fields: object = {}) => ({ requestPayload: { retryOfOperationId: id, ...fields } });
+    /** A refund note names what it refunds; an edit's account credit is queued under one key and retried under another. */
+    const KINDS: Array<[string, Record<string, unknown>, object]> = [
+      ["a refund note", NOTE, { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5000 }],
+      ["a change's account credit note", ACCOUNT, {}],
+    ];
+    const sent = (kind: Record<string, unknown>, fields: object, originalCode: string) => {
+      const original = unanswered("original", { ...kind, lastErrorCode: originalCode, correlationKey: "queued:1" });
+      const last = unanswered("last", { ...kind, ...retryOf("original", fields), correlationKey: "sent:1", createdAt: at(20), completedAt: at(21) });
+      db.rows = [original, last];
+      return { original, last };
+    };
+
+    it.each(KINDS.flatMap(([name, kind, fields]) => ["429", "400", "503", XERO_WRITE_UNANSWERED_ERROR_CODE].map((code) => ({ name, kind, fields, code }))))(
+      "MUTATION: $name whose first send ended $code: only the last row, which Xero never answered, may be retried", async ({ kind, fields, code }) => {
+        const { original, last } = sent(kind, fields, code);
+        for (const options of [{ unattended: false }, { unattended: true }]) expect(await unansweredCreateRetryRefusal(original as never, options)).toContain("operation last");
+        expect(await unansweredCreateRetryRefusal(last as never, { unattended: false })).toBeNull();
+        // And a copy the app queues by itself is held by the last one, whichever key it has.
+        expect(await findUnansweredCreateHolding(row("copy", { ...kind, correlationKey: "queued:1", createdAt: at(30) }))).toMatchObject({ id: "last" });
+      });
+
+    it.each(KINDS)("MUTATION: %s: an officer's Resolve of the last row settles the first, and a mark made before the first was sent does not", async (_name, kind, fields) => {
+      const { original, last } = sent(kind, fields, "429");
+      db.rows = [original, { ...last, manuallyResolvedAt: at(30) }];
+      expect(await otherSendRetryRefusal(original)).toContain("An officer has resolved the last send");
+      db.rows = [original, { ...last, manuallyResolvedAt: at(-1) }];
+      expect(await otherSendRetryRefusal(original)).toBeNull();
+    });
+
+    it("MUTATION: a note a later send made keeps the first from making another, while that note stands", async () => {
+      const { original, last } = sent(ACCOUNT, {}, "400");
+      db.rows = [original, { ...last, status: "SUCCEEDED", lastErrorCode: null, xeroObjectId: "note-1" }];
+      db.links = [{ xeroObjectType: "CREDIT_NOTE", xeroObjectId: "note-1", active: true, metadata: null }];
+      expect(await otherSendRetryRefusal(original)).toContain("made by a later send, operation last");
+      db.links = [{ ...db.links[0], metadata: { status: "VOIDED" } }];
+      expect(await otherSendRetryRefusal(original)).toBeNull();
+    });
+
+    it("another change's note, and an invoice that is retried on its own row, are not refused", async () => {
+      const { last } = sent(ACCOUNT, {}, "400");
+      expect(await otherSendRetryRefusal(row("other", { ...ACCOUNT, correlationKey: "queued:2" }))).toBeNull();
+      expect(last.id).toBe("last");
+      const invoice = unanswered("invoice");
+      db.rows = [invoice];
+      expect(await unansweredCreateRetryRefusal(invoice as never, { unattended: false })).toBeNull();
+    });
+
+    it("MUTATION: a refund note's officer Retry that is already running stops where a later send of the same note went unanswered", async () => {
+      sent(NOTE, { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5000 }, "429");
+      db.rows.push(requeueOf("original", { status: "RUNNING", completedAt: null }), requeueOf("last", { status: "RUNNING", completedAt: null }));
+      await expect(assertNoUnansweredRefundNote("payment_1", "requeue_original")).rejects.toMatchObject({ message: expect.stringContaining("last") });
+      await expect(assertNoUnansweredRefundNote("payment_1", "requeue_last")).resolves.toBeUndefined();
+    });
+  });
+
+  describe("a row that failed before an unclear ending had a code (ALP-1270)", () => {
+    const old = (statusCode: number, body: unknown, over: object = {}) =>
+      unanswered("old", { lastErrorCode: statusCode ? String(statusCode) : null, requestPayload: { invoices: [{}] }, responsePayload: { response: { statusCode, body } }, ...over });
+    const inRetryAll = async (row: ReturnType<typeof old>) => {
+      db.rows = [row];
+      return (await unansweredCreateRetryRefusal(row as never, { unattended: true })) === null;
+    };
+    it.each([
+      ["a 503", old(503, {})], ["a 408", old(408, {})], ["a dropped connection", old(0, "read ECONNRESET")],
+      ["a dropped connection, wrapped as the outbox stores it", unanswered("old", { lastErrorCode: null, requestPayload: { creditNotes: [{}] }, responsePayload: { name: "Error", message: JSON.stringify({ response: { statusCode: 0, body: "socket hang up" } }) } })],
+    ])("MUTATION: %s is left out of Retry all, and an officer may still retry it alone", async (_which, row) => {
+      expect(await inRetryAll(row)).toBe(false);
+      expect(await unansweredCreateRetryRefusal(row as never, { unattended: false })).toBeNull();
+    });
+    it.each([
+      ["a refusal", old(400, {})], ["a rate limit", old(429, {})], ["a connection that never opened", old(0, "connect ETIMEDOUT 203.0.113.1:443")],
+      ["a 503 to a look in Xero, before the invoice was sent", old(503, {}, { requestPayload: { queueType: "BOOKING_INVOICE" } })],
+      ["an error of the app's own", unanswered("old", { lastErrorCode: null, requestPayload: { invoices: [{}] }, responsePayload: { name: "Error", message: "Database unavailable" } })],
+      ["an invoice Xero is known to have", old(503, {}, { xeroObjectId: "inv-1" })],
+      ["a joining fee, which looks in Xero first", old(503, {}, { queueType: "ENTRANCE_FEE_INVOICE" })],
+    ])("%s goes with Retry all", async (_which, row) => expect(await inRetryAll(row)).toBe(true));
+  });
+
 
   it.each([
     ["a booking invoice", {}],
