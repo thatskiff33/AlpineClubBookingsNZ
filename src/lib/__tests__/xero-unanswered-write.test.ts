@@ -75,6 +75,19 @@ describe("a create Xero never answered (ALP-1198)", () => {
       expect(await otherSendRetryRefusal(original)).toBeNull();
     });
 
+    it.each(KINDS)("MUTATION: %s: while a later send is stuck running, no other row is retried; a refund note's live one is waited for instead", async (_name, kind, fields) => {
+      for (const code of ["400", XERO_WRITE_UNANSWERED_ERROR_CODE]) {
+        const { original, last } = sent(kind, fields, code);
+        const running = (minutes: number) => ({ ...last, status: "RUNNING", lastErrorCode: null, completedAt: null, startedAt: new Date(Date.now() - minutes * 60_000) });
+        db.rows = [original, running(16)];
+        expect(await otherSendRetryRefusal(original)).toContain("Operation last is sending this same document");
+        db.rows = [original, running(1)];
+        const live = await otherSendRetryRefusal(original);
+        if (kind === NOTE) expect(live).toBeNull();
+        else expect(live).toContain("Operation last is sending this same document");
+      }
+    });
+
     it("MUTATION: a note a later send made keeps the first from making another, while that note stands", async () => {
       const { original, last } = sent(ACCOUNT, {}, "400");
       db.rows = [original, { ...last, status: "SUCCEEDED", lastErrorCode: null, xeroObjectId: "note-1" }];

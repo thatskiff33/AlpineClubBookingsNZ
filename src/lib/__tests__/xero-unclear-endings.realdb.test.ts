@@ -251,6 +251,14 @@ async function nightlyCheck() {
       expect(h.noteCents()).toEqual([note.cents]);
     });
 
+    it.each(NOTES.flatMap((note) => (["400", "503"] as const).map((first) => ({ note, name: note.name, first }))))("MUTATION: $name, first $first: where the Retry's worker died and only the Retry's row was marked failed, the first is not sent again", async ({ note, first }) => {
+      const { original, last } = await retryCutOff(note, first, "made");
+      await h.prisma.xeroSyncOperation.update({ where: { id: last.id }, data: { status: "RUNNING", lastErrorCode: null, completedAt: null, startedAt: new Date(Date.now() - 60 * 60_000) } });
+      await expect(h.queueRetry(original.id)).rejects.toThrow(`Operation ${last.id} is sending this same document`);
+      expect(await retryAll()).toMatchObject({ queued: 0 });
+      expect(h.noteCents()).toEqual([note.cents]);
+    });
+
     it.each(["429", "400", "503"] as const)("a booking's invoice and a joining fee, first %s, use their own row again: the Retry of it is never refused", async (first) => {
       const fee = () => h.outbox.enqueueXeroEntranceFeeInvoiceOperation(h.MEMBER, { amountCents: 5_000, description: "Joining fee" });
       await h.internetBankingBooking(20_000);

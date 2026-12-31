@@ -1597,9 +1597,9 @@ raises it again: either answer leaves one document.
   PENDING. The self-heal, Retry all and booking repair never repeat it, nor a
   PARTIAL row whose later payment or allocation went unanswered. A later run or
   officer settles it. A late answer replaces a stale reset's.
-- **A note's Retry has its own row.** Only the last unanswered send is retried;
-  settling it settles the rest.
-- **It starts the 5xx pause**
+- **A note's Retry has its own row.** Only the last unanswered send is retried,
+  and none while one runs; settling it settles the rest.
+- **It starts** the 5xx pause.
 - **Officers are told once** per money document (`INV-INT-042`).
 - **There: Resolve asks which.** A booking's invoice is named by number; its
   Retry links it. An extra invoice takes its number or

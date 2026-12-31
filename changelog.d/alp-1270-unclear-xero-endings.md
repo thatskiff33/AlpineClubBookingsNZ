@@ -23,5 +23,6 @@
   Xero first.
 
   A credit note's **Retry** sends it as a new operation. If that one is cut off
-  too, only the new operation can be retried, once you have looked in Xero.
+  too, only the new operation can be retried, once you have looked in Xero. If it
+  is stuck as running, mark it failed first.
   Before, **Retry** on the old one could make a second note.
