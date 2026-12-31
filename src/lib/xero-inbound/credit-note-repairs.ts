@@ -685,10 +685,14 @@ async function restoredCreditAtCancel(tx: Prisma.TransactionClient, bookingId: s
   return (await appliedCreditSettledByCancel(bookingId, tx)) ? 0 : null;
 }
 
-function allocationChangeCents(restoredCents: number | null, targetCents: number, allocatedCents: number, appliedCents: number, ledgerDelta: number) {
+function allocationChangeCents(input: {
+  restoredCents: number | null; targetCents: number; newSlices: number;
+  allocatedCents: number; appliedCreditCents: number; ledgerDelta: number;
+}) {
+  const { restoredCents, targetCents, newSlices, allocatedCents, appliedCreditCents, ledgerDelta } = input;
   if (restoredCents === null || targetCents === 0) return ledgerDelta;
-  const kept = keptAppliedCreditCents({ bookingStatus: CANCELLED_BOOKING_STATUS, appliedCreditCents: appliedCents, restoredCreditCents: restoredCents });
-  if (kept === 0 && ledgerDelta > 0) return ledgerDelta;
+  const kept = keptAppliedCreditCents({ bookingStatus: CANCELLED_BOOKING_STATUS, appliedCreditCents, restoredCreditCents: restoredCents });
+  if (kept === 0 && newSlices === 0) return ledgerDelta;
   return Math.max(0, allocatedCents - kept);
 }
 
@@ -796,13 +800,7 @@ export async function repairAccountCreditAllocationBusinessState(
     // Read the settled amount and all note slices under it, never Xero itself.
     await prisma.$transaction(async (tx) => {
       const creditLedgerMemberId = bookingOwner(payment.booking).memberId;
-      // #3369: this whole repair is about a MEMBER's applied credit — the
-      // ledger rows, the per-member lock that serialises them against the
-      // spend engine, and the `creditAppliedCents` they sum to. An
-      // organisation-owned booking has no member ledger, so there is nothing
-      // here to repair and no key to take. Skipping is the answer, not a
-      // branch inside one: a null advisory key would degenerate to a shared
-      // key, which is an `INV-LOCK` hazard visible only under concurrency.
+      // #3369: organisations have no member ledger. Never lock a null key.
       if (!creditLedgerMemberId) return;
       await lockMemberCreditLedger(creditLedgerMemberId, tx);
       // #4347: judged on the account-credit row as stored under the lock (a plain read; no new lock).
@@ -924,7 +922,7 @@ export async function repairAccountCreditAllocationBusinessState(
         }
       }
 
-      await repairLegacyAppliedCreditNoteAllocationsForBooking(
+      const newSlices = await repairLegacyAppliedCreditNoteAllocationsForBooking(
         payment.bookingId,
         target.invoiceId,
         tx,
@@ -974,7 +972,10 @@ export async function repairAccountCreditAllocationBusinessState(
         -(currentLedger._sum.amountCents ?? 0),
       );
       const providerAwareAppliedCents = preciseCents + unallocatedCents + cashCoveredCents;
-      const ledgerDeltaCents = allocationChangeCents(restoredCents, target.amountCents, preciseCents, currentAppliedCents, providerAwareAppliedCents - currentAppliedCents);
+      const ledgerDeltaCents = allocationChangeCents({
+        restoredCents, targetCents: target.amountCents, newSlices, allocatedCents: preciseCents,
+        appliedCreditCents: currentAppliedCents, ledgerDelta: providerAwareAppliedCents - currentAppliedCents,
+      });
       if (restoredCents !== null && ledgerDeltaCents !== 0) {
         skippedAllocations += 1;
         restoredBookingAllocationChanges.push({

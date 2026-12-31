@@ -366,6 +366,17 @@ describe("provider-aware inbound applied-credit repair", () => {
     }));
   });
 
+  it.each([0, 1])("fully restored: alert only on a new allocation (new slices: %i)", async (created) => {
+    h.memberCreditFindRestores.mockResolvedValue([{ amountCents: 3000 }]);
+    h.repairPrecise.mockResolvedValue(created);
+    h.allocationAggregate.mockResolvedValue({ _sum: { amountCents: 3000 } });
+    h.memberCreditAggregate.mockResolvedValue({ _sum: { amountCents: -3000 } })
+      .mockResolvedValueOnce({ _sum: { amountCents: 0 } });
+    await repairAccountCreditAllocationBusinessState("cn-1", [{ invoiceId: "invoice-1", amountCents: 3000 }]);
+    expect(h.memberCreditCreate).not.toHaveBeenCalled();
+    expect(h.notifyXeroSyncError).toHaveBeenCalledTimes(created);
+  });
+
   it.each([
     { name: "nothing restored, the first of two notes", restored: 0, target: 1200, total: 1200, alerts: 0 },
     { name: "nothing restored, a cent over", restored: 0, target: 1200, total: 3001, alerts: 1 },
