@@ -116,6 +116,8 @@ export function unattributedCapturesWhere(bookingId: string): Prisma.PaymentTran
  * written. That row carries its payment's date (`legacyBackfillRows`, #4521),
  * older than every change, so its own date would rule it out of the change it
  * was asked for. A change made after the row was last written is not that one.
+ * It says only "may": it can stop the app asking for money again, never prove
+ * that a change was paid, so nothing records cash in Xero by it.
  */
 export function maybeAskedSinceWhere(changedAt: Date) {
   return {

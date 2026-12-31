@@ -8,7 +8,10 @@
   A collected extra that may never have reached the payment's total is listed
   unless Stripe's stored records match. So is any old payment where a stored
   Stripe charge differs from the row it would get. An old payment's added row carries the
-  payment's own date, so it never starts a reminder email. `--acknowledged <file>` takes
+  payment's own date, so it never starts a reminder email. Everywhere in the app, that row
+  now counts as older than an extra or a card charge asked for since: the newer
+  one is the one shown as owing, and a refund comes off the newest charge first.
+  A Xero retry never takes that row as proof that a change was paid. `--acknowledged <file>` takes
   the same file as `booking-ledger:census`. In both commands, an entry that
   matches nothing any more now fails the check until it is removed. No money
   moves, and nothing is sent to Stripe or Xero. Two parts of the app adding the

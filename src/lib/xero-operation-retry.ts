@@ -3,7 +3,6 @@ import { SUBSCRIPTION_INVOICING_XERO_OFF_MESSAGE } from "@/lib/xero-invoicing-of
 import { readOrganiserExtraAdjustmentPayload } from "@/lib/organiser-extra-adjustment-payload";
 import type { XeroContactUpdateData } from "@/lib/xero-contacts";
 import { supplementaryReplayMayRecordPayment } from "@/lib/additional-capture-receipt-gate";
-import { maybeAskedSinceWhere } from "@/lib/additional-capture-receipt-link";
 import {
   isLateCaptureApprovalChangeInvoice,
 } from "@/lib/late-capture-change-invoice-retry";
@@ -1724,8 +1723,9 @@ export async function retryXeroSyncOperation(
       // clearing account for an uncaptured (e.g. Internet-Banking)
       // supplementary invoice. Where no queued payload survives (the flag is
       // gone), derive it from capture evidence: record only when a SUCCEEDED ADDITIONAL Stripe
-      // transaction on this booking matches the modification net and may postdate it (`maybeAskedSinceWhere`:
-      // the intent is minted with the edit, so an earlier same-amount capture belongs to another edit).
+      // transaction on this booking matches the modification net and postdates it (the intent is minted with the
+      // edit, so an earlier same-amount capture belongs to another edit; a pre-ledger payment's seeded extra
+      // carries its payment's date (#4521), so it never proves which edit it paid).
       // Never record cash without evidence — a skipped payment stays
       // recoverable via the PARTIAL invoice-repair path.
       const recordPayment = source
@@ -1738,7 +1738,7 @@ export async function retryXeroSyncOperation(
                 source: "STRIPE",
                 status: "SUCCEEDED",
                 amountCents: netAmountCents,
-                ...maybeAskedSinceWhere(modification.createdAt),
+                createdAt: { gte: modification.createdAt },
               },
               select: { id: true },
             })

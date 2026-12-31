@@ -2249,18 +2249,18 @@ describe("retryXeroSyncOperation", () => {
   });
 
   it.each([
-    ["seeded after the change was made", true, "2026-07-02T00:00:00Z"],
-    ["last written before it", false, "2026-06-30T00:00:00Z"],
-  ])("a pre-ledger payment's extra, dated with its payment and %s, is card evidence for it: %s (#4521)", async (_name, recorded, updatedAt) => {
+    ["dated with its payment, however lately it was written", false, { reason: LEGACY_ADDITIONAL_BACKFILL_REASON, createdAt: new Date("2026-04-01T00:00:00Z") }],
+    ["asked for with the change, as any other extra is", true, { reason: null, createdAt: new Date("2026-07-01T00:00:01Z") }],
+  ])("a paid extra of the change's own amount, %s, is card evidence for it: %s (#4521)", async (_name, recorded, row) => {
     mocks.findUniqueOperation.mockResolvedValue(
       makeOperation({ entityType: "INVOICE", operationType: "CREATE", localModel: "BookingModification", localId: "mod_seeded", requestPayload: {} })
     );
     mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 2500, changeFeeCents: 500, createdAt: new Date("2026-07-01T00:00:00Z") });
-    const seeded = {
-      id: "seeded", payment: { bookingId: "book_123" }, kind: "ADDITIONAL", source: "STRIPE", status: "SUCCEEDED", amountCents: 3000,
-      reason: LEGACY_ADDITIONAL_BACKFILL_REASON, createdAt: new Date("2026-04-01T00:00:00Z"), updatedAt: new Date(updatedAt),
+    const extra = {
+      id: "extra", payment: { bookingId: "book_123" }, kind: "ADDITIONAL", source: "STRIPE", status: "SUCCEEDED", amountCents: 3000,
+      updatedAt: new Date("2026-07-02T00:00:00Z"), ...row,
     };
-    mocks.findFirstPaymentTransaction.mockImplementation(async ({ where }: { where: WhereInput }) => (matchesWhere(seeded, where) ? { id: seeded.id } : null));
+    mocks.findFirstPaymentTransaction.mockImplementation(async ({ where }: { where: WhereInput }) => (matchesWhere(extra, where) ? { id: extra.id } : null));
 
     await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" });
 
