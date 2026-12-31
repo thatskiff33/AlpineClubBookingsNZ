@@ -9,6 +9,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import RefundRequestsPage from "@/app/(admin)/admin/finance/refund-requests/page";
+import { MARK_PAID_FIRST, NOT_BY_BANK_TRANSFER, SECOND_REFUND_QUESTION } from "@/lib/refunds-on-record-words";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
@@ -22,7 +23,8 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({ ...((
 const held = (stillInXero = true) => ({
   id: "held_booking-1_1", bookingId: "booking-1", memberId: "member-1", reason: "Held by the app", requestedAmountCents: 20_000, status: "PENDING",
   adminNotes: null, approvedAmountCents: null, reviewedAt: null, createdAt: "2026-06-20T00:00:00.000Z",
-  heldRefund: { refundRaisedAt: "2026-06-10T00:00:00.000Z", notes: [{ creditNoteId: "note-1", creditNoteNumber: "CN-0042", cents: 20_000, recordedAt: "2026-06-15T00:00:00.000Z", stillInXero }] },
+  heldRefund: { refundRaisedAt: "2026-06-10T00:00:00.000Z", notes: [{ creditNoteId: "note-1", creditNoteNumber: "CN-0042", cents: 20_000, recordedAt: "2026-06-15T00:00:00.000Z", stillInXero }],
+    onRecord: [{ how: "to-pay", cents: 20_000, at: "2026-06-10T00:00:00.000Z", creditNoteNumber: null }, { how: "credit", cents: 5_000, at: "2026-06-12T00:00:00.000Z", creditNoteNumber: null }] },
   booking: {
     id: "booking-1", checkIn: "2026-07-10", checkOut: "2026-07-12", finalPriceCents: 20_000, status: "CANCELLED", noEmails: false, creditsFromCancellation: [],
     payment: { source: "INTERNET_BANKING", status: "PARTIALLY_REFUNDED", amountCents: 40_000, refundedAmountCents: 20_000, stripePaymentIntentId: null }, appealCeilingCents: 20_000, appealCardRefundOwedCents: 0,
@@ -49,9 +51,20 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 it("says what to check: the credit note, when it came, and when the earlier refund was raised", async () => {
   render(<RefundRequestsPage />);
   expect(await screen.findByText(/Aroha Ngata: refund on hold/)).toBeInTheDocument();
-  expect(screen.getByText(/Xero credit note CN-0042 for \$200\.00, first seen 15 Jun 2026\..*raised 10 Jun 2026.*Check the club's bank account\./)).toBeInTheDocument();
+  expect(screen.getByText(/Xero credit note CN-0042 for \$200\.00, first seen 15 Jun 2026\..*raised 10 Jun 2026.*or for a second refund\./)).toBeInTheDocument();
   expect(screen.queryByText(/appeal/i, { selector: "h2, h3, li, p.rounded-md" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
+});
+
+it("MUTATION: lists the refunds on record, what to do with one not yet paid, and asks the one question", async () => {
+  render(<RefundRequestsPage />);
+  expect(await screen.findByText("$200.00 on the refund list since 10 Jun 2026, not yet paid")).toBeInTheDocument();
+  expect(screen.getByText("$50.00 as account credit on 12 Jun 2026")).toBeInTheDocument();
+  expect(screen.getByText(MARK_PAID_FIRST)).toBeInTheDocument();
+  expect(screen.getByText(NOT_BY_BANK_TRANSFER)).toBeInTheDocument();
+  expect(screen.getByText(SECOND_REFUND_QUESTION)).toBeInTheDocument();
+  expect(screen.getByText(/^Yes: choose Second refund/)).toBeInTheDocument();
+  expect(screen.getByText(/^No: choose Same refund/)).toBeInTheDocument();
 });
 
 it.each([
@@ -62,7 +75,9 @@ it.each([
   fireEvent.click(await screen.findByRole("button", { name: answer }));
   expect(await screen.findByText(title)).toBeInTheDocument();
   expect(sent).toEqual([]);
-  if (body.status === "REJECTED") expect(screen.getByText(/You can't undo this in the app/)).toBeInTheDocument();
+  const dialog = screen.getByText(/You can't undo this in the app/);
+  expect(dialog).toHaveTextContent(`${SECOND_REFUND_QUESTION} You are answering ${body.status === "REJECTED" ? "yes" : "no"}`);
+  if (body.status === "APPROVED") expect(dialog).toHaveTextContent("dismissing the refund later still leaves the credit note answered as the same refund");
   fireEvent.click(screen.getByRole("button", { name: confirm }));
   await waitFor(() => expect(sent).toEqual([{ url: "/api/admin/refund-requests/held_booking-1_1", body }]));
 });

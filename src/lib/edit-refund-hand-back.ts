@@ -33,6 +33,7 @@ import { readSupersededCaptureHeldBack, type SupersededCaptureHeldBackReading } 
 import { type HeldTaskCheck, readHeldBankRefund, recordHeldCheckOnTask } from "@/lib/xero-inbound/unproved-note-refund";
 import { readUncountedNoteRefundCents } from "@/lib/xero-inbound/uncounted-note-refunds";
 import { waitingHeldRefundCents } from "@/lib/xero-inbound/held-refund-answers";
+import { isHeldRefundRequestId } from "@/lib/held-refund-request";
 import { reasonWithHeldCheck } from "@/lib/bank-refund-held-note";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import { bankTransferRefundPayee, type BankTransferRefundPayee } from "@/lib/group-organiser-paid";
@@ -239,7 +240,7 @@ export async function raiseRefundRequestHandBack(
         // #5290 (PR #5650 review): whether no card could carry it, fixed here, so its close's bank refund line never
         // re-reads a card that appeared since (the same record an edit's and a cancel's hand-back keep).
         reviewContext: await bookingNoCardRefundAtRaiseContext(tx, bookingId),
-        reason: refundRequestHandBackReason({ bookingId, payee }).slice(0, MANUAL_REFUND_TASK_REASON_MAX),
+        reason: refundRequestHandBackReason({ bookingId, payee, held: isHeldRefundRequestId(refundRequestId) }).slice(0, MANUAL_REFUND_TASK_REASON_MAX),
       },
     ],
     skipDuplicates: true,

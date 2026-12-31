@@ -8,10 +8,12 @@ import type { ReactNode } from "react"
 import Link from "next/link"
 import { useClubTime } from "@/components/club-time-provider"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { heldRefundCheckSentence, heldRefundNotePhrase } from "@/lib/bank-refund-held-note"
+import { RefundsOnRecord } from "@/components/admin/refunds-on-record"
+import { heldRefundNotePhrase, heldRefundNotesSentence } from "@/lib/bank-refund-held-note"
 import type { ClubFormat } from "@/lib/club-format"
 import { formatStayDateOrNull } from "@/lib/club-time"
 import { HELD_REFUND_CLOSED_DETAIL, HELD_REFUND_PAID_DETAIL, HELD_REFUND_SECOND_LABEL, HELD_REFUND_TITLE, heldRefundSameLabel } from "@/lib/held-refund-request"
+import { type RefundOnRecord, SECOND_REFUND_QUESTION } from "@/lib/refunds-on-record-words"
 import { formatCents } from "@/lib/utils"
 import { RefundAppealHeaderActions, type RefundAppealHeaderInput } from "./_appeal-header-actions"
 
@@ -19,6 +21,8 @@ import { RefundAppealHeaderActions, type RefundAppealHeaderInput } from "./_appe
 export interface HeldRefundQuestion {
   refundRaisedAt: string | null
   notes: Array<{ creditNoteId: string; creditNoteNumber: string | null; cents: number; recordedAt: string | null; stillInXero: boolean }>
+  /** Every refund the app has on record, which the officer compares with the bank. */
+  onRecord: RefundOnRecord[]
 }
 
 export interface HeldRefundCardRequest extends RefundAppealHeaderInput {
@@ -61,7 +65,7 @@ export function HeldRefundCard({ req, format, answerButton }: {
         </div>
         {notes.length > 0 && (
           <p className="rounded-md bg-muted p-3">
-            {heldRefundCheckSentence({ notes: notes.map(wordsOf), refundRaisedOn: day(req.heldRefund?.refundRaisedAt) })}
+            {heldRefundNotesSentence({ notes: notes.map(wordsOf), refundRaisedOn: day(req.heldRefund?.refundRaisedAt) })}
           </p>
         )}
         {req.status === "PENDING" && gone.length > 0 && (
@@ -71,9 +75,10 @@ export function HeldRefundCard({ req, format, answerButton }: {
         )}
         {req.status === "PENDING" ? (
           <>
+            <RefundsOnRecord refunds={req.heldRefund?.onRecord ?? []} format={format} />
             <ul className="list-disc space-y-1 pl-5">
-              <li>The bank shows one refund: choose {heldRefundSameLabel(amount)}. It goes on the refund list to pay.</li>
-              <li>The bank shows a second refund: choose {HELD_REFUND_SECOND_LABEL}.</li>
+              <li>No: choose {heldRefundSameLabel(amount)}. It goes on the refund list to pay.</li>
+              <li>Yes: choose {HELD_REFUND_SECOND_LABEL}.</li>
             </ul>
             <div className="flex flex-wrap gap-2 pt-2">
               {answerButton("APPROVED", heldRefundSameLabel(amount), "default")}
@@ -88,9 +93,9 @@ export function HeldRefundCard({ req, format, answerButton }: {
   )
 }
 
-/** The confirmation's words for each answer: the second can't be undone in the app. */
+/** The confirmation's words for each answer: neither can be undone in the app. */
 export function heldRefundConfirmation(status: "APPROVED" | "REJECTED", amount: string): { title: string; description: string; withEmail: string; withoutEmail: string } {
   return status === "APPROVED"
-    ? { title: `Pay ${amount}?`, description: `The bank shows one refund, so ${amount} is still owed. It goes on the refund list for the club to pay by bank transfer.`, withEmail: "Pay and email member", withoutEmail: "Pay without emailing" }
-    : { title: "Close this as a second refund?", description: `Nothing is paid, and the credit note is counted as a refund the member already has. You can't undo this in the app, so check the bank account first.`, withEmail: "Close and email member", withoutEmail: "Close without emailing" }
+    ? { title: `Pay ${amount}?`, description: `${SECOND_REFUND_QUESTION} You are answering no, so ${amount} is still owed. It goes on the refund list for the club to pay by bank transfer. You can't undo this in the app: dismissing the refund later still leaves the credit note answered as the same refund.`, withEmail: "Pay and email member", withoutEmail: "Pay without emailing" }
+    : { title: "Close this as a second refund?", description: `${SECOND_REFUND_QUESTION} You are answering yes, so nothing is paid, and the credit note is counted as a refund the member already has. You can't undo this in the app.`, withEmail: "Close and email member", withoutEmail: "Close without emailing" }
 }

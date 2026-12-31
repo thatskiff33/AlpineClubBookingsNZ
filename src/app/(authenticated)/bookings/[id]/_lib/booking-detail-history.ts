@@ -25,7 +25,8 @@ import { bookingPaymentTaken } from "@/lib/payment-net-collected";
 import { getCancellationSettlementBreakdown } from "@/lib/payment-status-display";
 import { readCancelledCardRefund, readCardShortfallTaskStatuses } from "@/lib/cancel-card-refund-shortfall-status";
 import { readMemberAppealOutcomes } from "@/lib/refund-appeal-outcome";
-import { heldRefundSummary, latestRefundAppealSummary } from "@/lib/refund-appeal-summary";
+import { readHeldRefundState } from "@/lib/xero-inbound/held-refund-answers";
+import { latestRefundAppealSummary } from "@/lib/refund-appeal-summary";
 import type { BookingDetailRecord } from "./load-booking-detail";
 import type { BookingDetailViewer } from "./booking-detail-viewer";
 
@@ -118,7 +119,7 @@ export async function loadBookingDetailHistory({
     `linked_guest` audience below. The amount owed is the same for everyone.
   */
   const latestAppeal = latestRefundAppealSummary(booking.refundRequests);
-  const { facts, cardShortfallStatuses, cancelledCardRefund, latestAppealOutcome } = await withReadOnlySnapshot(prisma, async (tx) => {
+  const { facts, cardShortfallStatuses, heldRefund, cancelledCardRefund, latestAppealOutcome } = await withReadOnlySnapshot(prisma, async (tx) => {
     const read = await readBookingNarrativeMoneyFacts(tx, booking.id);
     // Gone since the page read it (a draft deleted): not found, as a fresh load would say.
     if (!read) notFound();
@@ -127,6 +128,8 @@ export async function loadBookingDetailHistory({
       facts: read,
       // #4097: a card cancel's shortfall tasks, so the narrative says where each part stands.
       cardShortfallStatuses: cancelled ? await readCardShortfallTaskStatuses(booking.id, tx) : {},
+      // ALP-1230 (`INV-PAY-195`): where the refund on hold stands, its refund task included.
+      heldRefund: cancelled ? await readHeldRefundState(tx, booking.id) : undefined,
       // #4125: a card cancel's refund with no REFUNDED event - still being sent, made, or stalled;
       // #4145: closed "Paid another way", what the officer paid back.
       cancelledCardRefund: cancelled ? await readCancelledCardRefund(booking.id, tx) : {},
@@ -169,8 +172,7 @@ export async function loadBookingDetailHistory({
     // own read is never told with no restore.
     cancellationRestoredCreditCents: getCancellationSettlementBreakdown(0, facts.booking.creditsFromCancellation)
       .restoredAppliedCreditCents,
-    // ALP-1230 (`INV-PAY-195`): where the refund on hold stands, from the requests this page already holds.
-    cardShortfallStatuses: { ...cardShortfallStatuses, heldRefund: heldRefundSummary(booking.refundRequests)?.status },
+    cardShortfallStatuses: { ...cardShortfallStatuses, heldRefund },
     additionalCollectionPending,
     ...cancelledCardRefund,
     booking: {

@@ -238,7 +238,7 @@ export async function GET(
       manualRefund: booking.payment.manuallyMarkedPaidAt !== null || refundMethodForced === "organisation_by_hand",
       refundDisputed: disputed && organiserCard === null && !organiserByBank, // #4911: to the treasurer on the credit tier, as a manual settlement is
       refundMethodForced,
-      heldForCheck: heldForCheckCents > 0 ? { cents: heldForCheckCents, note: heldRefundSentence((await clubFormatValues().then((values) => formatCents(heldForCheckCents, values)))) } : null,
+      heldForCheck: heldForCheckCents > 0 ? { cents: heldForCheckCents, note: heldRefundSentence(formatCents(heldForCheckCents, await clubFormatValues()), bookingOwner(booking).memberId === session.user.id ? "you" : "the member") } : null,
     }), CANCEL_PREVIEW_CONNECTION_SHAPE);
   } catch (error) {
     logger.error({ err: error }, "Error generating cancel preview");

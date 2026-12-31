@@ -11,6 +11,7 @@ import { adminLateCashAfterCancelTemplate } from "@/lib/email-templates/admin-la
 import { type LateCashAfterCancelAmounts, lateCashAfterCancelNote } from "@/lib/late-cash-after-cancel-note";
 import { adminBankRefundHeldTemplate } from "@/lib/email-templates/admin-bank-refund-held";
 import { heldRefundNote } from "@/lib/bank-refund-held-note";
+import { type RefundOnRecord, refundOnRecordPhrase } from "@/lib/refunds-on-record-words";
 import { adminDuplicateCaptureKeptTemplate } from "@/lib/email-templates/admin-duplicate-capture-kept";
 import { adminSupersededCaptureRefusedTemplate } from "@/lib/email-templates/admin-superseded-capture-refused";
 import { supersededCaptureRefusedAction, supersededCaptureRefusedParagraph } from "@/lib/superseded-capture-refused-note";
@@ -243,6 +244,7 @@ export async function sendAdminBankRefundHeldAlert(data: {
   cents: number;
   notes: ReadonlyArray<{ creditNoteNumber: string | null; cents: number; recordedAt: string | null }>;
   refundRaisedAt: string | null;
+  onRecord: readonly RefundOnRecord[];
 },
   format: ClubFormat,
 ) {
@@ -255,6 +257,7 @@ export async function sendAdminBankRefundHeldAlert(data: {
     amount: formatMoneyCents(data.cents, format),
     notes: data.notes.map((note) => ({ number: note.creditNoteNumber, amount: formatMoneyCents(note.cents, format), recordedOn: day(note.recordedAt) })),
     refundRaisedOn: day(data.refundRaisedAt),
+    onRecord: data.onRecord.map((refund) => ({ how: refund.how, phrase: refundOnRecordPhrase(refund, { amount: (cents) => formatMoneyCents(cents, format), day: (iso) => emailClubDate(new Date(iso)) }) })),
   };
 
   return sendUnmuteableAdminAlert({

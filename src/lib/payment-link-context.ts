@@ -5,7 +5,7 @@
  * booking is paid; token resolution stays in `payment-link.ts`, and the
  * wording comes from `booking-narrative.ts`, which this module only feeds.
  */
-import { latestHeldRefundStatus } from "@/lib/xero-inbound/held-refund-answers";
+import { readHeldRefundState } from "@/lib/xero-inbound/held-refund-answers";
 import { BookingStatus, PaymentSource } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { reviewReasonFor } from "@/lib/booking-review";
@@ -130,7 +130,7 @@ export async function getPaymentLinkContext(
       // #4097: a card cancel's shortfall parts, so the page says which are done.
       cardShortfallStatuses: cancelled ? await readCardShortfallTaskStatuses(booking.id, tx) : {},
       // ALP-1230 (`INV-PAY-195`): where a refund on hold stands.
-      heldRefund: cancelled ? await latestHeldRefundStatus(tx, booking.id) : undefined,
+      heldRefund: cancelled ? await readHeldRefundState(tx, booking.id) : undefined,
       // #4125: a card cancel's refund with no REFUNDED event - still being sent, made, or stalled;
       // #4145: closed "Paid another way", what the officer paid back.
       cancelledCardRefund: cancelled ? await readCancelledCardRefund(booking.id, tx) : {},

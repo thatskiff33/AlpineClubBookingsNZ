@@ -9,7 +9,8 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import { heldRefundNote, reasonWithHeldCheck } from "@/lib/bank-refund-held-note";
-import { bookingCancelledRefundSentence, heldRefundSentence } from "@/lib/booking-modified-email-copy";
+import { beforeSecondRefundQuestion, MARK_PAID_FIRST, NOT_BY_BANK_TRANSFER, SECOND_REFUND_QUESTION } from "@/lib/refunds-on-record-words";
+import { bookingCancelledRefundSentence, type HeldRefundAnswered, heldRefundSentence } from "@/lib/booking-modified-email-copy";
 import { resolveBookingNarrative, type NarrativeEvent } from "@/lib/booking-narrative";
 import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
 import { bookingCancelledTemplate } from "@/lib/email-templates/booking";
@@ -36,7 +37,7 @@ describe("the cancelled email", () => {
 
 describe("the booking page", () => {
   const event = (type: BookingEventType, day: string, extra: Partial<NarrativeEvent>): NarrativeEvent => ({ type, occurredAt: new Date(`2026-05-${day}T00:00:00.000Z`), amountCents: null, reason: null, snapshot: null, ...extra });
-  const told = ({ settled = 0, retained = 20_000, answer }: { settled?: number; retained?: number; answer?: "PENDING" | "APPROVED" | "REJECTED" } = {}) =>
+  const told = ({ settled = 0, retained = 20_000, answer, guest = false }: { settled?: number; retained?: number; answer?: "waiting" | HeldRefundAnswered; guest?: boolean } = {}) =>
     resolveBookingNarrative({
       club: bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST),
       cashCover: null,
@@ -44,6 +45,7 @@ describe("the booking page", () => {
       cancellationDetailsShown: false,
       cancellationRestoredCreditCents: 0,
       cardShortfallStatuses: { heldRefund: answer },
+      ownerCreditHidden: guest,
       booking: { status: "CANCELLED", finalPriceCents: 20_000, amountOwed: { owedCents: 0, dueCents: 0, appliedCreditCents: 0 }, checkIn: new Date("2026-08-01T00:00:00.000Z"), checkOut: new Date("2026-08-03T00:00:00.000Z"), firstName: "Sam", adminReviewStatus: null, adminReviewNotes: null, adminReviewReason: null },
       events: [
         event(BookingEventType.MEMBER_PAID, "02", { amountCents: 40_000 }),
@@ -62,9 +64,18 @@ describe("the booking page", () => {
     expect(told({ settled: 5_000, retained: 25_000 })).toMatch(/\$50\.00 was added to your account credit on .* and \$50\.00 was retained\. \$200\.00 is on hold/);
   });
 
-  it("MUTATION: says the answer once there is one", () => {
-    expect(told({ answer: "APPROVED" })).toContain("The club has checked, and $200.00 is still owed to you.");
-    expect(told({ answer: "REJECTED" })).toContain("The club has checked, and the $200.00 that was on hold had already been refunded to you");
+  it("MUTATION: says the answer once there is one, and what became of a refund still owed", () => {
+    expect(told({ answer: "still_owed" })).toContain("The club has checked, and $200.00 is still owed to you. The club will refund $200.00 to you by bank transfer.");
+    expect(told({ answer: "already_refunded" })).toContain("The club has checked, and the $200.00 that was on hold had already been refunded to you");
+    expect(told({ answer: "paid" })).toContain("The club checked the $200.00 that was on hold, and refunded it to you by bank transfer.");
+    expect(told({ answer: "declined" })).toContain("You declined it, so the club has kept it.");
+    expect(told({ answer: "closed" })).toContain("closed it, so nothing more is being refunded.");
+    for (const answer of ["paid", "declined", "closed"] as const) expect(told({ answer })).not.toMatch(/still owed to you\. The club will/);
+  });
+
+  it("MUTATION: names the person who booked to a linked guest, and the member to an officer", () => {
+    expect(told({ guest: true })).toContain("already been refunded to the person who booked. The club will let the person who booked know.");
+    expect(heldRefundSentence("$200.00", "the member")).toBe("$200.00 is on hold while the club checks whether it has already been refunded to the member. The club will let the member know.");
   });
 });
 
@@ -76,10 +87,23 @@ it("MUTATION: is never read as the member's latest appeal", () => {
 });
 
 describe("the officers' words", () => {
-  const facts = { amount: "$200.00", notes: [{ number: "CN-1", amount: "$200.00", recordedOn: "3 Jul 2026" }], refundRaisedOn: "1 Jul 2026" };
-  it("say which answer does what, or what to do with the task", () => {
-    expect(heldRefundNote({ ...facts, held: true })).toMatch(/on hold and has not been paid\. Xero credit note CN-1 for \$200\.00, first seen 3 Jul 2026\..*"Same refund".*"Second refund"/);
-    expect(heldRefundNote({ ...facts, held: false })).toMatch(/on the refund list, with a check to make.*dismiss it as "Raised in error"/);
+  const facts = { amount: "$200.00", notes: [{ number: "CN-1", amount: "$200.00", recordedOn: "3 Jul 2026" }], refundRaisedOn: "1 Jul 2026", onRecord: [{ how: "bank" as const, phrase: "$200.00 by bank transfer, marked paid 2 Jul 2026" }] };
+  it("MUTATION: list the refunds on record, ask the one question, and say which answer does what", () => {
+    const asked = "Refunds the app has on record for this payment: $200.00 by bank transfer, marked paid 2 Jul 2026. Check the club's bank account. Does the bank show a refund that is not in this list?";
+    const held = heldRefundNote({ ...facts, held: true });
+    expect(held).toContain(asked);
+    expect(held).toMatch(/If it does not, choose "Same refund".*If it does, choose "Second refund" and nothing more is paid\. Neither answer can be undone/);
+    const task = heldRefundNote({ ...facts, held: false });
+    expect(task).toContain(asked);
+    expect(task).toMatch(/If it does not, pay it\. If it does, do not pay it: dismiss it as "Raised in error"/);
+    for (const words of [held, task]) expect(words).not.toMatch(/shows? (one|a second) refund|refunded once/);
+  });
+
+  it("MUTATION: say to mark an unpaid one paid first, and that credit is no bank transfer, only where one is listed", () => {
+    expect(beforeSecondRefundQuestion([{ how: "bank" }, { how: "note" }, { how: "unknown" }])).toEqual([]);
+    expect(beforeSecondRefundQuestion([{ how: "to-pay" }])).toEqual([MARK_PAID_FIRST]);
+    expect(beforeSecondRefundQuestion([{ how: "credit" }])).toEqual([NOT_BY_BANK_TRANSFER]);
+    expect(beforeSecondRefundQuestion([{ how: "card" }, { how: "to-pay" }])).toEqual([MARK_PAID_FIRST, NOT_BY_BANK_TRANSFER]);
   });
 
   it("MUTATION: keep the check on a task whatever the length of its reason", () => {
@@ -87,6 +111,7 @@ describe("the officers' words", () => {
     expect(reason).toHaveLength(500);
     expect(reason).toContain("CHECK FIRST: Xero credit note CN-1 and 1 more");
     expect(reason).toMatch(/dismiss it as "Raised in error", and the app puts back anything still owed\.$/);
+    expect(reason).toContain(SECOND_REFUND_QUESTION);
     expect(reasonWithHeldCheck("short", null, 500)).toBe("short");
   });
 });

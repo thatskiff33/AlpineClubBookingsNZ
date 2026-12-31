@@ -40,19 +40,33 @@ export function organiserCardRefundPendingSentence(amount: string): string {
  * cancel dialog and its answer, the cancelled and edited emails, the booking
  * page and the AI app. Never beside "refunded in full" or "no refund applies".
  */
-export function heldRefundSentence(amount: string): string {
-  return `${amount} is on hold while the club checks whether it has already been refunded to you. The club will let you know.`;
+export function heldRefundSentence(amount: string, to: HeldRefundRecipient = "you"): string {
+  return `${amount} is on hold while the club checks whether it has already been refunded to ${to}. The club will let ${to} know.`;
 }
 
 /** Before a change is saved, which decides how much: some of its refund will wait as above. */
 export const HELD_REFUND_EDIT_NOTE =
   "Part of this refund will be on hold while the club checks whether it has already been refunded. The club will let you know.";
 
-/** The same refund once an officer has answered: still owed, so paid by bank transfer, or already refunded. */
-export function heldRefundAnsweredSentence(amount: string, answer: "still_owed" | "already_refunded"): string {
-  return answer === "still_owed"
-    ? `The club has checked, and ${amount} is still owed to you. ${bankTransferRefundSentence(amount)}`
-    : `The club has checked, and the ${amount} that was on hold had already been refunded to you, so there is nothing more to pay.`;
+/** Whose refund it is, to its reader: the booker, or an officer or a linked guest reading about the booker. */
+export type HeldRefundRecipient = "you" | "the member" | "the organisation" | "the person who booked";
+
+/** What became of it once an officer answered: still owed, then paid, declined by the member or closed; or already refunded. */
+export type HeldRefundAnswered = "still_owed" | "paid" | "declined" | "closed" | "already_refunded";
+
+export function heldRefundAnsweredSentence(amount: string, answer: HeldRefundAnswered, to: HeldRefundRecipient = "you"): string {
+  switch (answer) {
+    case "still_owed":
+      return `The club has checked, and ${amount} is still owed to ${to}. The club will refund ${amount} to ${to} by bank transfer.`;
+    case "paid":
+      return `The club checked the ${amount} that was on hold, and refunded it to ${to} by bank transfer.`;
+    case "declined":
+      return `The club checked the ${amount} that was on hold, and it was still owed to ${to}. ${capitalise(to)} declined it, so the club has kept it.`;
+    case "closed":
+      return `The club checked the ${amount} that was on hold and closed it, so nothing more is being refunded.`;
+    case "already_refunded":
+      return `The club has checked, and the ${amount} that was on hold had already been refunded to ${to}, so there is nothing more to pay.`;
+  }
 }
 
 /**

@@ -37,10 +37,13 @@ import {
   CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED,
 } from "@/lib/manual-settlement-reversal-event";
 import { prisma } from "@/lib/prisma";
+import { carriesHeldCheck } from "@/lib/bank-refund-held-note";
+import type { RefundOnRecord } from "@/lib/refunds-on-record-words";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { notOwedIfSecondCents, readWaitingHeldRequest } from "./held-refund-answers";
 import { readUnnamedRefundNotes } from "./note-only-refunds";
 import { readNoteOnlyBesideRows, type UnclearRefundNote } from "./note-only-beside-rows";
+import { readRefundsOnRecord } from "./refunds-on-record";
 import { readUncountedNoteRefunds } from "./uncounted-note-refunds";
 import { type OwedAlertScope, type OwedMarkerAlert, sendOwedMarkerAlerts } from "./owed-marker-alerts";
 
@@ -226,12 +229,26 @@ export async function readHeldMarker(db: Pick<Tx, "bookingEvent">, bookingId: st
 export async function readHeldRequestNotes(
   db: Tx,
   { bookingId, refundRequestId }: { bookingId: string; refundRequestId: string },
-): Promise<{ refundRaisedAt: string | null; notes: Array<BankRefundHeldEventSnapshot["notes"][number] & { stillInXero: boolean }> } | null> {
+): Promise<{ refundRaisedAt: string | null; notes: Array<BankRefundHeldEventSnapshot["notes"][number] & { stillInXero: boolean }>; onRecord: RefundOnRecord[] } | null> {
   const marker = await readHeldMarker(db, bookingId, { refundRequestId });
   if (!marker) return null;
   const { unnamed } = await readUnnamedRefundNotes(db, marker.snapshot.paymentId);
   const standing = new Set(unnamed.map((note) => note.linkedNoteId));
-  return { refundRaisedAt: marker.snapshot.refundRaisedAt, notes: marker.snapshot.notes.map((note) => ({ ...note, stillInXero: standing.has(note.creditNoteId) })) };
+  return { refundRaisedAt: marker.snapshot.refundRaisedAt, notes: marker.snapshot.notes.map((note) => ({ ...note, stillInXero: standing.has(note.creditNoteId) })), onRecord: await onRecordFor(db, bookingId, marker.snapshot) };
+}
+
+/** What the officer compares with the bank for one question, as it stands now. */
+const onRecordFor = (db: Tx, bookingId: string, { paymentId, notes, manualRefundTaskId }: BankRefundHeldEventSnapshot): Promise<RefundOnRecord[]> =>
+  readRefundsOnRecord(db, { bookingId, paymentId, aboutNoteIds: notes.map(({ creditNoteId }) => creditNoteId), exceptTaskId: manualRefundTaskId ?? undefined });
+
+/** The same list for each open refund task that carries the check itself, by task id. */
+export async function readCheckedTasksOnRecord(db: Tx, tasks: ReadonlyArray<{ id: string; bookingId: string; reason: string | null }>): Promise<Map<string, RefundOnRecord[]>> {
+  const onRecord = new Map<string, RefundOnRecord[]>();
+  for (const task of tasks.filter(carriesHeldCheck)) {
+    const marker = await readHeldMarker(db, task.bookingId, { manualRefundTaskId: task.id });
+    if (marker) onRecord.set(task.id, await onRecordFor(db, task.bookingId, marker.snapshot));
+  }
+  return onRecord;
 }
 
 /** Whether what the marker asks still waits for an officer. */
@@ -249,7 +266,8 @@ const bankRefundHeldAlert = (format: ClubFormat): OwedMarkerAlert<BankRefundHeld
     // Answered while its email was still owed: asking again would be wrong, so the notice is closed unsent.
     if (!(await stillWaits(snapshot))) return "no-longer-needed";
     const booking = await prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { checkIn: true, checkOut: true, ...BOOKING_OWNER_NAME_SELECT } });
-    return sendAdminBankRefundHeldAlert({ memberName: bookingOwnerName(booking), checkIn: booking.checkIn, checkOut: booking.checkOut, bookingId, held: snapshot.refundRequestId !== null, cents: snapshot.cents, notes: snapshot.notes, refundRaisedAt: snapshot.refundRaisedAt }, format);
+    const onRecord = await onRecordFor(prisma, bookingId, snapshot);
+    return sendAdminBankRefundHeldAlert({ onRecord, memberName: bookingOwnerName(booking), checkIn: booking.checkIn, checkOut: booking.checkOut, bookingId, held: snapshot.refundRequestId !== null, cents: snapshot.cents, notes: snapshot.notes, refundRaisedAt: snapshot.refundRaisedAt }, format);
   },
 });
 

@@ -170,6 +170,90 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
       expect(await b.given()).toEqual({ paid: [20_000, 20_000], toPay: [], credit: [] });
     });
 
+    describe("the refunds the officer compares with the bank", () => {
+      it("MUTATION: two edits' bank refunds and a note for the second one: both are listed, the bank shows no other, and the member ends with the $400 paid", async () => {
+        await b.cutNight();
+        await b.payOpenTask();
+        await b.removeGuestByBatch("card");
+        await b.payOpenTask();
+        await b.failQueuedNotes();
+        await b.typedNote(10_000);
+        await b.cancel();
+        expect(await b.requests()).toEqual([HELD(10_000)]);
+        // At the bank: $200 and $100. Both are here, so it is the same refund.
+        expect(await b.onRecord()).toEqual([["bank", 20_000], ["bank", 10_000]]);
+        await b.answer({ status: "APPROVED", approvedAmountCents: 10_000 });
+        await b.payOpenTask();
+        expect(await b.given()).toEqual({ paid: [20_000, 10_000, 10_000], toPay: [], credit: [] });
+        expect(await b.shown()).toMatchObject({ refunded: 40_000, onRows: 40_000 });
+      });
+
+      it("MUTATION: an edit's account credit and one bank refund typed into Xero: the credit is listed as credit, the bank's $200 is not in the list, and the member ends with $400", async () => {
+        await b.cutNight("credit");
+        await b.failQueuedNotes();
+        await b.typedNote(20_000);
+        await b.cancel();
+        expect(await b.requests()).toEqual([HELD(20_000)]);
+        expect(await b.onRecord()).toEqual([["credit", 20_000]]);
+        await b.answer({ status: "REJECTED" });
+        // $200 credit, and the $200 the bank shows.
+        expect(await b.given()).toEqual({ paid: [], toPay: [], credit: [20_000] });
+        expect(await b.shown()).toMatchObject({ refunded: 40_000, onRows: 40_000, leftForAnEdit: 0 });
+      });
+
+      it("MUTATION: one the bank shows but the app has not marked paid is listed as not yet paid; marked paid first, it is counted and paid once", async () => {
+        await b.cutNight();
+        await b.failQueuedNotes();
+        await b.typedNote(20_000);
+        await b.cancel();
+        expect(await b.requests()).toEqual([HELD(20_000)]);
+        expect(await b.onRecord()).toEqual([["to-pay", 20_000]]);
+        await b.payOpenTask("edit");
+        expect(await b.onRecord()).toEqual([["bank", 20_000]]);
+        // The bank's one $200 is in the list now, so the $200 on hold is still owed: $400 in all.
+        await b.answer({ status: "APPROVED", approvedAmountCents: 20_000 });
+        await b.payOpenTask();
+        expect(await b.given()).toEqual({ paid: [20_000, 20_000], toPay: [], credit: [] });
+        expect(await b.shown()).toMatchObject({ refunded: 40_000, onRows: 40_000 });
+      });
+
+      it("MUTATION: a refund known only from an older note is listed by it, never the note asked about", async () => {
+        await b.typedNote(5_000, { when: "before" });
+        await b.cutNight();
+        await b.payOpenTask();
+        await b.failQueuedNotes();
+        // The sync keeps one typed note on the payment, so the later one is linked without a reading.
+        await b.typedNote(10_000, { nth: 2, read: false });
+        await b.cancel();
+        expect(await b.requests()).toEqual([HELD(10_000)]);
+        expect(await b.onRecord()).toEqual(expect.arrayContaining([["note", 5_000], ["bank", 20_000]]));
+        expect(await b.onRecord()).not.toContainEqual(["note", 10_000]);
+      });
+
+      it("MUTATION: a refund task that carries the check shows the same list, without itself", async () => {
+        await unclear();
+        await b.ownedByOrganisation();
+        await b.cancel();
+        expect((await b.given()).toPay).toEqual([20_000]);
+        expect(await b.onRecord("task")).toEqual([["bank", 20_000]]);
+      });
+    });
+
+    it("MUTATION: the booking's story follows the refund after the answer: waiting, owed, then paid; or declined; or already refunded", async () => {
+      await unclear();
+      expect(await b.story()).toBeUndefined();
+      await b.cancel();
+      expect(await b.story()).toBe("waiting");
+      await b.answer({ status: "APPROVED", approvedAmountCents: 20_000 });
+      expect(await b.story()).toBe("still_owed");
+      await b.dismissOpenTask("club-keeps");
+      expect(await b.story()).toBe("declined");
+      await b.reopenDismissedTask();
+      expect(await b.story()).toBe("still_owed");
+      await b.payOpenTask();
+      expect(await b.story()).toBe("paid");
+    });
+
     it("MUTATION: a second refund: declined, its cents go onto the payment and cannot be asked for again", async () => {
       await unclear("made");
       await b.cancel();

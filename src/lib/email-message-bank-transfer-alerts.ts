@@ -102,7 +102,7 @@ export function bankTransferAlertSampleValue(token: string): string | undefined 
   }
   // ALP-1230: previewed as a held refund, the usual case.
   if (token === "heldRefundNote") {
-    return heldRefundNote({ held: true, amount: "$200.00", notes: [{ number: "CN-0042", amount: "$200.00", recordedOn: "3 Jul 2026" }], refundRaisedOn: "1 Jul 2026" });
+    return heldRefundNote({ held: true, amount: "$200.00", notes: [{ number: "CN-0042", amount: "$200.00", recordedOn: "3 Jul 2026" }], refundRaisedOn: "1 Jul 2026", onRecord: [{ how: "bank", phrase: "$200.00 by bank transfer, marked paid 2 Jul 2026" }] });
   }
   return undefined;
 }

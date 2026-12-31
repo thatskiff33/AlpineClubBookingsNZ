@@ -75,7 +75,7 @@ export function CancelBookingSuccessPanel({
           </p>
         )}
         {result?.heldForCheckCents && result.heldForCheckCents > 0 ? (
-          <p className="text-sm text-info-11">{heldRefundSentence(formatCents(result.heldForCheckCents, format))}</p>
+          <p className="text-sm text-info-11">{heldRefundSentence(formatCents(result.heldForCheckCents, format), onBehalfOf ? `the ${onBehalfOf}` : "you")}</p>
         ) : null}
         {/* B5 (#2262): a manual (cash / off-Xero) settlement has no card to
             refund to and mints no account credit — the club hands the money

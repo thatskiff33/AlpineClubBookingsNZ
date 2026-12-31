@@ -14,6 +14,9 @@
  */
 import { BookingEventType, type Prisma } from "@prisma/client";
 import { HELD_REFUND_REQUEST_ID_PREFIX, heldRefundRequestIdPrefixOf } from "@/lib/held-refund-request";
+import type { CardShortfallTaskStatuses } from "@/lib/cancelled-refund-states";
+import { isDeclinedHandBackTask } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { asBankRefundHeldSnapshot, BANK_REFUND_HELD_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 
@@ -110,12 +113,26 @@ export async function waitingHeldRefundCents(db: Pick<Prisma.TransactionClient, 
   return waiting._sum.requestedAmountCents ?? 0;
 }
 
-/** Where the booking's latest held refund request stands, for a page that holds none of its requests. */
-export async function latestHeldRefundStatus(db: Pick<Prisma.TransactionClient, "refundRequest">, bookingId: string) {
+/**
+ * Where the booking's latest held refund stands, for its story on the booking page and the payment link: waiting, already
+ * refunded, or still owed and then what became of its refund task (paid, declined by the member, or closed).
+ */
+export async function readHeldRefundState(
+  db: Pick<Prisma.TransactionClient, "refundRequest" | "manualRefundTask">,
+  bookingId: string,
+): Promise<CardShortfallTaskStatuses["heldRefund"]> {
   const request = await db.refundRequest.findFirst({
     where: { bookingId, id: exactPrefix(heldRefundRequestIdPrefixOf(bookingId)) },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: { status: true },
+    select: { id: true, status: true },
   });
-  return request?.status;
+  if (!request) return undefined;
+  if (request.status !== "APPROVED") return request.status === "PENDING" ? "waiting" : "already_refunded";
+  const task = await db.manualRefundTask.findUnique({
+    where: { occurrenceKey: refundRequestHandBackOccurrenceKey(request.id) },
+    select: { status: true, dismissalOutcome: true },
+  });
+  if (task?.status === "COMPLETED") return "paid";
+  if (task?.status === "DISMISSED") return isDeclinedHandBackTask(task) ? "declined" : "closed";
+  return "still_owed";
 }

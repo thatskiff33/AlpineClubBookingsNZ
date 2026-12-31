@@ -229,6 +229,21 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
         };
       },
 
+      /** The refunds the officer is shown beside the nth held request, or the newest open task that carries the check. */
+      async onRecord(nth: number | "task" = 1): Promise<Array<[how: string, cents: number]>> {
+        const { readCheckedTasksOnRecord, readHeldRequestNotes } = await import("@/lib/xero-inbound/unproved-note-refund");
+        const shownWith = nth === "task"
+          ? [...(await readCheckedTasksOnRecord(db, await db.manualRefundTask.findMany({ where: { bookingId: id, status: "OPEN" } }))).values()].at(-1)
+          : (await readHeldRequestNotes(db, { bookingId: id, refundRequestId: `held_${id}_${nth}` }))?.onRecord;
+        return (shownWith ?? []).map(({ how, cents }) => [how, cents]);
+      },
+
+      /** Where the booking's story says the held refund stands. */
+      async story() {
+        const { readHeldRefundState } = await import("@/lib/xero-inbound/held-refund-answers");
+        return readHeldRefundState(db, id);
+      },
+
       requests: async () =>
         (await db.refundRequest.findMany({ where: { bookingId: id }, orderBy: { id: "asc" } })).map((request) => ({ id: request.id.replace(id, "B"), status: request.status, cents: request.requestedAmountCents })),
       markers: async () =>

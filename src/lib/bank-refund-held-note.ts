@@ -4,6 +4,8 @@
  * (`email-templates/admin-bank-refund-held.ts`) and the `{{heldRefundNote}}`
  * token (#2268). Pure: the caller passes the club's formatters.
  */
+import { type RefundOnRecordHow, refundsOnRecordParagraph, SECOND_REFUND_QUESTION } from "@/lib/refunds-on-record-words";
+
 export type HeldRefundNoteFacts = {
   /** Held on the Refund requests page; false where the officer's own refund task carries the check. */
   held: boolean;
@@ -12,6 +14,8 @@ export type HeldRefundNoteFacts = {
   notes: Array<{ number: string | null; amount: string; recordedOn: string | null }>;
   /** The day the first refund the notes may be for was raised. */
   refundRaisedOn: string | null;
+  /** Every refund the app has on record, which the officer compares with the bank. */
+  onRecord: ReadonlyArray<{ how: RefundOnRecordHow; phrase: string }>;
 };
 
 /** "Xero credit note CN-12 for $200.00, first seen 3 Jul 2026". */
@@ -19,18 +23,18 @@ export function heldRefundNotePhrase({ number, amount, recordedOn }: HeldRefundN
   return `Xero credit note ${number ?? "with no number"} for ${amount}${recordedOn ? `, first seen ${recordedOn}` : ""}`;
 }
 
-/** What the check is, for the email, the refund list and the page alike. */
-export function heldRefundCheckSentence({ notes, refundRaisedOn }: Pick<HeldRefundNoteFacts, "notes" | "refundRaisedOn">): string {
+/** What the notes may be, for the email and the page. The list and the question after it are `refunds-on-record-words.ts`. */
+export function heldRefundNotesSentence({ notes, refundRaisedOn }: Pick<HeldRefundNoteFacts, "notes" | "refundRaisedOn">): string {
   const named = notes.map(heldRefundNotePhrase).join("; ");
   const one = notes.length === 1;
-  return `${named}. ${one ? "It does" : "They do"} not say which refund ${one ? "it is" : "they are"} for. ${one ? "It" : "They"} may be the paperwork for a refund already on this booking${refundRaisedOn ? `, raised ${refundRaisedOn}` : ""}, or for a second refund. Check the club's bank account.`;
+  return `${named}. ${one ? "It does" : "They do"} not say which refund ${one ? "it is" : "they are"} for. ${one ? "It" : "They"} may be the paperwork for a refund already on this booking${refundRaisedOn ? `, raised ${refundRaisedOn}` : ""}, or for a second refund.`;
 }
 
 export function heldRefundNote(facts: HeldRefundNoteFacts): string {
-  const check = heldRefundCheckSentence(facts);
+  const check = `${heldRefundNotesSentence(facts)} ${refundsOnRecordParagraph(facts.onRecord)}`;
   return facts.held
-    ? `A bank transfer refund of ${facts.amount} is on hold and has not been paid. ${check} If the member was refunded once, choose "Same refund" on the Refund requests page and the ${facts.amount} goes on the refund list to pay. If the bank shows a second refund, choose "Second refund" and nothing more is paid.`
-    : `A bank transfer refund of ${facts.amount} is on the refund list, with a check to make before it is paid. ${check} If there was only one refund, pay it. If the bank shows a second refund, do not pay it: dismiss it as "Raised in error". The app counts the second refund, and puts anything still owed back on the list.`;
+    ? `A bank transfer refund of ${facts.amount} is on hold and has not been paid. ${check} If it does not, choose "Same refund" on the Refund requests page and the ${facts.amount} goes on the refund list to pay. If it does, choose "Second refund" and nothing more is paid. Neither answer can be undone in the app.`
+    : `A bank transfer refund of ${facts.amount} is on the refund list, with a check to make before it is paid. ${check} If it does not, pay it. If it does, do not pay it: dismiss it as "Raised in error". The app counts the second refund, and puts anything still owed back on the list.`;
 }
 
 /** Stored in tasks' reasons and read back by `carriesHeldCheck`: never reword it, or older tasks lose their answer. */
@@ -55,6 +59,6 @@ export function reasonWithHeldCheck(reason: string, check: { notes: ReadonlyArra
   if (!check) return reason.slice(0, maxLength);
   const [first, ...others] = check.notes.map(({ creditNoteNumber }) => creditNoteNumber ?? "with no number");
   const named = `Xero credit note ${first}${others.length > 0 ? ` and ${others.length} more` : ""}`;
-  const line = `${HELD_CHECK_MARK}${named} may be for a refund already made, or for a second one. Check the club's bank account before you pay. If a second refund has already gone, do not pay this: dismiss it as "Raised in error", and the app puts back anything still owed.`;
+  const line = `${HELD_CHECK_MARK}${named} may be for a refund already made, or for a second one. Before you pay, compare the bank with the app's list of refunds, below. ${SECOND_REFUND_QUESTION} If it does, do not pay this: dismiss it as "Raised in error", and the app puts back anything still owed.`;
   return `${reason.slice(0, maxLength - line.length)}${line}`;
 }

@@ -11536,7 +11536,11 @@ against the matrix. No advisory key is added, and no order changes
   sender records what it sent on its own claim. While a deploy runs both
   versions, an old server's cancel can still give an unclear refund, its decline
   of a held request counts nothing on the payment, and its appeal page calls the
-  request an appeal.
+  request an appeal. Nor does an old server know the hold's marker, which is a
+  `CANCELLED` event like ALP-1131's: until the new version answers, its readers of
+  those events do not leave it out, so a booking's page, payment link or history
+  can take the marker for the cancellation and tell the wrong story. That is
+  display only, and right again once the new version serves the page.
 - **The same settle, beside a task an officer closed** (ALP-1136,
   `INV-PAY-188`). No key, order or row lock is added. The payment's tasks, read
   under the locks above, now give their Xero payment ids and what a close as

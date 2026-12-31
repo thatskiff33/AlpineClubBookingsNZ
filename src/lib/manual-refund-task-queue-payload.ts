@@ -1,3 +1,4 @@
+import type { RefundOnRecord } from "@/lib/refunds-on-record-words";
 import type { HandBackDismissalOutcome } from "@/lib/manual-refund-task-four-way-state";
 import { bookingOwner } from "@/lib/booking-owner";
 import {
@@ -154,6 +155,8 @@ export type AutoRefundedManualRefundTaskRow = {
 };
 
 export type OpenManualRefundTaskPayload = {
+  /** ALP-1230 (`INV-PAY-195`): set where a credit note has to be checked before this refund is paid. */
+  refundsOnRecord: RefundOnRecord[] | null;
   id: string;
   bookingId: string;
   amountCents: number | null;
@@ -282,8 +285,10 @@ export function toOpenManualRefundTaskPayloads(
   tasks: readonly OpenManualRefundTaskRow[],
   viewerMemberId: string | null | undefined,
   disputes: ReadonlyMap<string, HandBackDisputeContext>,
+  /** ALP-1230: by task, the refunds on record its payer compares with the bank first (`readCheckedTasksOnRecord`). */
+  onRecord: ReadonlyMap<string, RefundOnRecord[]> = new Map(),
 ): OpenManualRefundTaskPayload[] {
-  return tasks.map((task) => toOpenManualRefundTaskPayload(task, viewerMemberId, disputes.get(task.bookingId) ?? NO_HAND_BACK_DISPUTES));
+  return tasks.map((task) => ({ ...toOpenManualRefundTaskPayload(task, viewerMemberId, disputes.get(task.bookingId) ?? NO_HAND_BACK_DISPUTES), refundsOnRecord: onRecord.get(task.id) ?? null }));
 }
 
 export function toOpenManualRefundTaskPayload(
@@ -299,6 +304,7 @@ export function toOpenManualRefundTaskPayload(
   const followUp = isBankRefundVoidFollowUpTask(task) ? readBankRefundVoidFollowUpContext(task.reviewContext) : null;
 
   return {
+    refundsOnRecord: null,
     id: task.id,
     bookingId: task.bookingId,
     amountCents: task.amountCents,

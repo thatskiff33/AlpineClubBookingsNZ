@@ -215,6 +215,23 @@ describe("an approved appeal's bank part (#4516 review A)", () => {
     expect(t.caps()).toEqual([]);
   });
 
+  it("MUTATION: put back twice, an R05 whose concession is only part of it posts exactly that part each time (ALP-1230: a hold an edit and a cancel both added to)", async () => {
+    const t = await setup();
+    await t.capture(10_000);
+    await postHandBackObligation(t.db.tx, context, { bookingId: t.id, taskId: "mixed-task", amountCents: 10_000, origin: "OFFICER", actorMemberId: OFFICER, debtorRead: "booking-row", concessionCents: 6_000 });
+    t.db.globalLockHeld = true;
+    const newest = () => t.linesOf(t.db.rows("memberMoneyEvent", { kind: "REFUND_OBLIGATION" }).map((e) => String(e.eventKey)).at(-1)!);
+    const first = newest();
+    expect(first).toEqual(["CREDIT MEMBER_RECEIVABLE 6000", "CREDIT REFUND_PAYABLE 10000", "DEBIT GOODWILL 6000", "DEBIT MEMBER_RECEIVABLE 10000"]);
+    for (const time of ["first", "second"]) {
+      await withdrawRefundObligation(t.db.tx, context, { bookingId: t.id, scope: "hand-back", id: "mixed-task", reason: "dismissed", senderKeyPrefix: `hand-back-dismiss:mixed-task:${time}` });
+      expect(balance(t, "GOODWILL")).toBe(0);
+      expect(await restoreHandBackObligation(t.db.tx, context, { bookingId: t.id, taskId: "mixed-task", amountCents: 10_000, origin: "OFFICER", actorMemberId: OFFICER, reason: "put back" })).toBe("reposted");
+      expect(newest()).toEqual(first);
+      expect(balance(t, "GOODWILL")).toBe(6_000);
+    }
+  });
+
   it("#5480: an R05 raised without the concession posts again without it, whatever kind the task is", async () => {
     const { t, restored, repost } = await reopened(false);
     expect(restored).toBe("reposted");

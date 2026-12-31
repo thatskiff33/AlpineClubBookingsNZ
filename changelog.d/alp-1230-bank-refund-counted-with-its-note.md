@@ -8,6 +8,7 @@
   refund already made or for a second one, it no longer pays and stays silent. It puts that part of the
   refund on hold, emails everyone who can edit finance, and lists it on
   [Refunds & Credits](../docs/guides/refund-requests.md#answer-a-refund-on-hold) with two answers: "Same
-  refund", which pays it, or "Second refund", which pays nothing. The member is told it is on hold while
+  refund", which pays it, or "Second refund", which pays nothing. The page, the email and the refund task
+  list every refund the app has on record, and ask whether the bank shows one that is not in the list. The member is told it is on hold while
   the club checks, and gets the answer by email. Where an officer already pays the refund by hand, the
   refund task says what to check first.

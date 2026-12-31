@@ -195,15 +195,23 @@ note's number, the day the app first saw it and the day the earlier refund was
 raised. The member is told the amount is on hold while the club checks, and that
 the club will let them know. They asked for nothing, so it is not an appeal.
 
-1. Check the club's bank account for refunds to that member.
-2. Give one of the two answers. Each asks you to confirm and whether to email the
-   member.
-   - **Same refund: pay $200.00** if the bank shows one refund. The amount goes on
-     the refund list on **Admin → Finance → Payments**. Send it, then mark it paid
-     there. It is always the whole amount on hold.
-   - **Second refund: pay nothing** if the bank shows two. The credit note is
-     counted as a refund the member already has, so it can't be asked for again.
-     You can't undo this in the app, so check the bank first.
+1. Read the list of every refund the app has on record for the payment: the
+   amount, the date, and how it went. That is by bank transfer, as account credit,
+   to a card, or on the refund list and not yet paid.
+2. If the bank shows a payment for one that is **not yet paid** in the list, mark
+   that one paid on the refund list first, then come back. It is not a second
+   refund, and it must not be paid twice.
+3. Ask one question: **Does the bank show a refund that is not in this list?** Don't
+   just count the refunds at the bank. Account credit and card refunds are not bank
+   transfers, so a bank transfer for the same amount is not in the list.
+4. Give one of the two answers. Each asks you to confirm and whether to email the
+   member. You can't undo either in the app, so check the bank first.
+   - **No: Same refund: pay $200.00.** The amount goes on the refund list on
+     **Admin → Finance → Payments**. Send it, then mark it paid there. It is always
+     the whole amount on hold. Dismissing it there later does not reopen the
+     question: the credit note stays answered as the same refund.
+   - **Yes: Second refund: pay nothing.** The credit note is counted as a refund the
+     member already has, so it can't be asked for again.
 
 If the booking is cancelled while a refund from an earlier change is on hold, the
 cancellation's part is added to the same request. If that happens while you have
@@ -212,8 +220,9 @@ credit note has been voided in Xero since, the page says so.
 
 Where an officer pays the refund anyway (an organisation's booking, a booking the
 group organiser paid for by bank transfer, or a cash payment that is cancelled),
-nothing is put on hold. The refund task says **CHECK FIRST** and names the credit
-note. If a second refund has already gone, dismiss the task and choose **Raised in
+nothing is put on hold. The refund task says **CHECK FIRST**, names the credit
+note, and shows the same list and question. If the bank shows a refund that is not
+in the list, dismiss the task and choose **Raised in
 error**. The app then counts that refund. If the credit note was for less than the
 task, the part still owed comes back on the list as a new task. Any other reason
 says nothing about the credit note, so the app asks again at the next refund. You
