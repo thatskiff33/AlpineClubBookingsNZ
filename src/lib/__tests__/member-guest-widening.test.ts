@@ -974,8 +974,12 @@ describe("consent columns have exactly one writer", () => {
     // #3770, "only agreed adults count": READERS that state each planned row's
     // consent (`consentStatus: guestConsentStatus(guest)`) for the
     // adult-supervision rule. They compose no consent shape and write nothing.
-    "src/app/api/bookings/route.ts":
-      "the create route states each planned row's consent for the adult-supervision pre-flight",
+    "src/app/api/bookings/quote/route.ts":
+      "the quote predicts each row's consent for the adult-supervision rule; writes nothing",
+    "src/lib/adult-supervision-party.ts":
+      "the adult-supervision rule's guest select, shared by every stored-party reader, and its reading of a guest who goes",
+    "src/lib/booking-linked-date-move-reviews.ts":
+      "a linked move reads which booking has an adult who has agreed to come, so that one moves first; writes nothing",
     "src/lib/booking-create-guests.ts":
       "the create services' review gate states each planned row's consent for the adult-supervision rule",
     // #5005: a READER of nothing stored. The import planner states every
@@ -1016,8 +1020,6 @@ describe("consent columns have exactly one writer", () => {
       "the waitlist approval hides a guest who had yet to agree when it works out what an accepted code gave",
     "src/lib/waitlist-nights-left.ts":
       "the waitlist offer hands each guest's stored consent to the promo re-price",
-    "src/lib/waitlist-offer-notices.ts":
-      "the offer email reads each guest's stored consent to say whether the party must wait for review",
     "src/app/api/promo-codes/validate/route.ts":
       "the promo preview marks a guest the booker says awaits acceptance as pending, and an edit preview reads an owned booking's stored consent (#3492)",
     // #4199, #4202: a READER. The edit preview's row read (moved out of the

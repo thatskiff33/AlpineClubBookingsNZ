@@ -25,13 +25,15 @@ const tx = {
   // #2364: the create transaction reconciles the hosting review from the rows it
   // just wrote. `findUnique` answering undefined is the "booking not found"
   // branch, which writes nothing — right for a double that models one create.
-  booking: { create: mocks.bookingCreate, findUnique: vi.fn() },
+  booking: { create: mocks.bookingCreate, findUnique: vi.fn(), update: vi.fn() },
   // #3276: the night adjustment build-up writer reads and rewrites these.
   bookingGuestNightAdjustment: {
     deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
     createMany: vi.fn().mockResolvedValue({ count: 0 }),
     findMany: vi.fn().mockResolvedValue([]),
   },
+  // The created rows, read back to name the children in the review's evidence.
+  bookingGuest: { findMany: vi.fn(async () => []) },
   bookingGuestNight: {
     findMany: vi.fn().mockResolvedValue([]),
     updateMany: vi.fn().mockResolvedValue({ count: 0 }),
@@ -42,6 +44,9 @@ const tx = {
   memberCredit: { create: mocks.memberCreditCreate, aggregate: vi.fn() },
 };
 
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: vi.fn(

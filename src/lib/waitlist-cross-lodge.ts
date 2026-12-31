@@ -70,6 +70,7 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { offerSnapshotAcrossWindowRestart } from "@/lib/waitlist-offer-epoch";
 import { revertOfferToWaitlisted } from "@/lib/waitlist-offer-revert";
 import { CLEARED_WAITLIST_OFFER } from "@/lib/waitlist-offer-fields";
+import { loadAdultSupervisionMode } from "@/lib/adult-supervision-party";
 import { dropPastNightsAtStoredPrices, waitlistStayLeft } from "@/lib/waitlist-nights-left";
 import {
   WAITLIST_STAY_FINISHED_REFUSAL,
@@ -599,7 +600,7 @@ export async function confirmCrossLodgeWaitlistOffer(
         yearEndMonth,
       );
       // A night with no known price leaves the entry no sum to shorten to.
-      if (!quote.offerable || !(await dropPastNightsAtStoredPrices(tx, entry, stay))) {
+      if (!quote.offerable || !(await dropPastNightsAtStoredPrices(tx, entry, stay, format))) {
         await revertOfferToWaitlisted(tx, entry);
         return {
           ok: false as const,
@@ -620,7 +621,7 @@ export async function confirmCrossLodgeWaitlistOffer(
           where: { id: entry.id },
           data: { waitlistOfferedPriceCents: quote.finalPriceCents },
         });
-        return { ok: false as const, result: offerNightsChanged(stay, quote.finalPriceCents, format, entry, memberGuestPolicy) };
+        return { ok: false as const, result: offerNightsChanged(stay, quote.finalPriceCents, format, entry, memberGuestPolicy, await loadAdultSupervisionMode(offeredLodgeId, tx)) };
       }
       if (quote.finalPriceCents !== entry.waitlistOfferedPriceCents) {
         // Rates moved between offer and confirm: refresh the stored quote

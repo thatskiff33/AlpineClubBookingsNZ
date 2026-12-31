@@ -6,6 +6,7 @@ import { requireAdmin } from "@/lib/session-guards";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { prisma } from "@/lib/prisma";
 import { BookingStatus } from "@prisma/client";
+import { loadAdultSupervisionMode } from "@/lib/adult-supervision-party";
 import { waitlistConfirmReviewPark } from "@/lib/booking-review";
 import {
   acquireLodgeCapacityLock,
@@ -155,10 +156,10 @@ export async function POST(
         : waiting;
       if (!booking) return nightsLeftUnpriced(stay!.guests);
 
-      // Re-check the no-adult rule before letting a waitlisted booking
-      // bypass review. If it still trips and review hasn't been resolved,
+      // Re-check for a child's night with no adult before letting a waitlisted
+      // booking bypass review. If there is one and review hasn't been resolved,
       // park it in AWAITING_REVIEW instead of advancing to payment.
-      const reviewPark = waitlistConfirmReviewPark(booking);
+      const reviewPark = waitlistConfirmReviewPark(booking, await loadAdultSupervisionMode(bookingLodgeId, tx), format);
 
       const nextStatus = reviewPark
         ? BookingStatus.AWAITING_REVIEW

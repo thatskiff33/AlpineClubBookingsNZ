@@ -127,6 +127,11 @@ interface BaseInput {
   guestDietarySeeding: BookingGuestDietarySeeding;
   memberReviewJustification?: string;
   /**
+   * The officer's reason for booking a child on nights with no adult, after being
+   * shown those nights (`INV-HOST-054`). Absent on a member's own booking.
+   */
+  adultSupervisionReason?: string;
+  /**
    * The explicit reason an ADMIN gave for booking a party the adult-member
    * hosting policy would otherwise send to review (#2364, epic decision D-R4).
    *
@@ -401,7 +406,7 @@ export class BookingPromoError extends Error {
 export class BookingReviewJustificationRequiredError extends Error {
   constructor() {
     super(
-      "A reason is required when booking minors without an adult guest. Please explain so an admin can review."
+      "A child on this booking would stay a night with no adult who has agreed to come. Please say why so an admin can review it."
     );
     this.name = "BookingReviewJustificationRequiredError";
   }

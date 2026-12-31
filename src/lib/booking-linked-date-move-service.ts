@@ -4,6 +4,7 @@ import {
   reconcileAdultMemberHostingReviewWithSiblings,
 } from "@/lib/adult-member-hosting-review";
 import { bookingOwner } from "@/lib/booking-owner";
+import { coverMovesFirst, linkedMoveReviewsLeft } from "@/lib/booking-linked-date-move-reviews";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { EditPriceChangedError } from "@/lib/edit-quoted-figures";
 import {
@@ -288,7 +289,7 @@ async function runLinkedDateMove(
         dependent,
       );
 
-    for (const dependent of stranded) {
+    for (const dependent of await coverMovesFirst(tx, stranded)) {
       const target = targetOf(dependent);
       const dependentPaidBy = await tx.booking.findUnique({ where: { id: dependent.bookingId }, select: ORGANISER_PAID_SELECT });
       if (dependentPaidBy && paidByOrganiser(dependentPaidBy)) organiserPaidIds.add(dependent.bookingId);
@@ -345,6 +346,7 @@ async function runLinkedDateMove(
           // from these results, so a waiver applied only to the message would
           // have told the member the fee was waived and charged it anyway.
           ...(bothChangeFeesCharged ? {} : { waiveChangeFee: true }),
+          linkedMoveDependent: true, // `INV-HOST-057`: its review opens for an officer, and nobody is asked why
         });
         linked.push({
           stranded: dependent,
@@ -477,11 +479,12 @@ async function runLinkedDateMove(
     // #3949 review round 7: what those bookings refund to their organisers instead, told to the member apart.
     const moved = [{ bookingId: args.bookingId, result: primary }, ...linked.flatMap((e) => (e.result ? [{ bookingId: e.stranded.bookingId, result: e.result }] : []))];
     const organiserCents = (ids: Set<string>) => moved.reduce((cents, m) => cents + (ids.has(m.bookingId) ? m.result.refundAmountCents : 0), 0);
+    const reviews = await linkedMoveReviewsLeft(tx, linked.flatMap((e) => (e.result ? [{ bookingId: e.stranded.bookingId, result: e.result }] : [])));
     const quote = combineLinkedMoveQuote({
       primary: memberMoney(args.bookingId, primary),
       primaryId: args.bookingId,
       primaryRange,
-      linked: linked.map((entry) => (entry.result ? { ...entry, result: memberMoney(entry.stranded.bookingId, entry.result) } : entry)),
+      linked: linked.map((entry) => (entry.result ? { ...entry, review: reviews.get(entry.stranded.bookingId), result: memberMoney(entry.stranded.bookingId, entry.result) } : entry)),
       bothChangeFeesCharged,
       // Whether a card-or-credit choice ALREADY travelled with this request, which
       // decides whether the offer's money sentence promises a question. In
@@ -500,6 +503,7 @@ async function runLinkedDateMove(
           ...entry.target,
         })),
       ],
+      reviews: quote.linked,
       combinedAmountDueCents: quote.combinedAmountDueCents,
       combinedRefundCents: quote.combinedRefundCents,
       combinedChangeFeeCents: quote.combinedChangeFeeCents,

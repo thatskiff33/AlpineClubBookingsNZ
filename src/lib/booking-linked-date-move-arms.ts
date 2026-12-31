@@ -14,6 +14,7 @@ import {
   offerLinkedDateMove,
   type LinkedDateMoveArgs,
 } from "@/lib/booking-linked-date-move-service";
+import { dateChangeReasonNotAskedHere } from "@/lib/booking-modify-review";
 import type { BatchModifyInput } from "@/lib/booking-modify-validation";
 
 /** How a caller says what the member answered, if anything. */
@@ -37,6 +38,10 @@ export interface LinkedDateMoveAnswer {
  *
  * An over-capacity CONFIRMATION is also the opposite of what the `NO_CAPACITY` arm
  * is for, and a guest or promo edit is not part of a two-booking date move at all.
+ *
+ * The member's typed reason goes with it (`INV-HOST-057`): it is about the dates of
+ * the booking they asked to move. It is never given to a booking dragged along.
+ *
  * Deriving the same input for the quote and for the apply is what keeps the figure
  * the member accepted the figure they are charged.
  */
@@ -44,6 +49,7 @@ export function linkedMoveQuoteInput(input: {
   checkIn?: string;
   checkOut?: string;
   settlementMethod?: BatchModifyInput["settlementMethod"];
+  memberReviewJustification?: BatchModifyInput["memberReviewJustification"];
   quotedFigures?: BatchModifyInput["quotedFigures"];
 }): BatchModifyInput {
   return {
@@ -52,6 +58,9 @@ export function linkedMoveQuoteInput(input: {
     ...(input.checkOut !== undefined ? { checkOut: input.checkOut } : {}),
     ...(input.settlementMethod
       ? { settlementMethod: input.settlementMethod }
+      : {}),
+    ...(input.memberReviewJustification
+      ? { memberReviewJustification: input.memberReviewJustification }
       : {}),
   };
 }
@@ -183,5 +192,9 @@ export async function modifyBookingDatesWithLinkedMoveSupport(
           : {}),
         ...(linkedMove ? { hostingCoverageLinkedMove: linkedMove } : {}),
       }),
-  );
+  ).catch((error: unknown) => {
+    // This door has no field for a reason, so a linked move that needs the booking's
+    // own is answered as the single move is: pointed at Edit Booking.
+    throw dateChangeReasonNotAskedHere(error);
+  });
 }

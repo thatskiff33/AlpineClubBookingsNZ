@@ -88,8 +88,8 @@ export function BookingReviewNotices({
                 {booking.paymentWaitsForReview && access.canModify && " "}
                 {access.canModify &&
                   (amendNeedsRoom
-                    ? "You can amend the booking to include an adult guest, which clears this flag, once the lodge has room for the whole party, or on other dates."
-                    : "You can amend the booking to include an adult guest if you would like to clear this flag.")}
+                    ? "You can amend the booking so that an adult stays every night a child does, which clears this flag, once the lodge has room for the whole party, or on other dates."
+                    : "You can amend the booking so that an adult stays every night a child does if you would like to clear this flag.")}
               </p>
             )}
           {booking.reviewAwaitsOfficer && booking.paymentWaitsForReview && !booking.holdsBeds && (

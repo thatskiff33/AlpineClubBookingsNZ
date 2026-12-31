@@ -123,6 +123,73 @@ async function renderWith(
 }
 
 describe("adult-member hosting settings card (#2364)", () => {
+  describe("children without an adult (INV-HOST-054)", () => {
+    const withChildren = (policy: typeof CONFIGURED_CLUB | typeof UNCONFIGURED_CLUB, stored: string | null, effective = "ADMIN_REVIEW_REQUIRED") => ({
+      ...policy, supervisionMode: stored,
+      effective: { ...policy.effective, supervisionMode: effective, supervisionModeSource: stored ? "CLUB_WIDE" : "BUILT_IN_DEFAULT" },
+    });
+    const field = () => screen.findByLabelText("Children without an adult");
+    Element.prototype.scrollIntoView ??= () => {};
+
+    it("shows officer approval where nobody has chosen, says other bookings do not count, and saves the choice", async () => {
+      const fetchMock = await renderWith(async (_url, init) =>
+        json(init?.method === "PUT" ? withChildren(CONFIGURED_CLUB, "DISABLED", "DISABLED") : withChildren(CONFIGURED_CLUB, null)));
+      expect((await field()).textContent).toBe("Send to a Booking Officer to approve");
+      expect(screen.getByText(/An adult on another booking does not count for children yet, even where it counts for non-member guests\./)).toBeTruthy();
+      expect(screen.getByText(/goes to a Booking Officer\. Any adult on the booking who has agreed to come counts/)).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      const save = screen.getByRole("button", { name: /Save Hosting Policy/ }) as HTMLButtonElement;
+      expect(save.disabled).toBe(true);
+      fireEvent.keyDown(await field(), { key: "ArrowDown" });
+      const options = await screen.findAllByRole("option");
+      expect(options.map((option) => option.textContent)).toEqual(["Allowed, no adult needed", "Send to a Booking Officer to approve"]);
+      fireEvent.keyDown(options[0]!, { key: "Enter" });
+      fireEvent.click(save);
+      await waitFor(() => expect(screen.getByText("Children: a child may stay a night with no adult.")).toBeTruthy());
+      const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT")!;
+      expect(JSON.parse(String(put[1]!.body))).toMatchObject({ mode: "ADMIN_REVIEW_REQUIRED", supervisionMode: "DISABLED" });
+    });
+
+    it("is not stored by a save that only changes something else, for a club or a lodge that has not chosen", async () => {
+      const fetchMock = await renderWith(async () => json(withChildren(CONFIGURED_CLUB, null)));
+      expect((await field()).textContent).toBe("Send to a Booking Officer to approve");
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      fireEvent.change(screen.getByLabelText("Exception capacity handling"), { target: { value: "NO_HOLD" } });
+      fireEvent.click(screen.getByRole("button", { name: /Save Hosting Policy/ }));
+      await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true));
+      const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT")!;
+      expect(JSON.parse(String(put[1]!.body))).toMatchObject({ capacityMode: "NO_HOLD" });
+      expect(JSON.parse(String(put[1]!.body))).not.toHaveProperty("supervisionMode");
+    });
+
+    it("sends a lodge back to the club's answer", async () => {
+      const lodge = { ...withChildren(CONFIGURED_CLUB, "DISABLED", "DISABLED"), scopeKey: "lodge-1", lodgeId: "lodge-1", mode: "INHERIT", hostScopes: null };
+      const fetchMock = await renderWith(async (url, init) => json(url.includes("lodgeId=lodge-1") || init?.method === "PUT" ? lodge : CONFIGURED_CLUB));
+      fireEvent.change(screen.getByLabelText("Rules for"), { target: { value: "lodge-1" } });
+      await waitFor(async () => expect((await field()).textContent).toBe("Allowed, no adult needed"));
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      fireEvent.keyDown(await field(), { key: "ArrowDown" });
+      fireEvent.keyDown((await screen.findAllByRole("option")).find((option) => option.textContent === "Use the club-wide setting")!, { key: "Enter" });
+      fireEvent.click(screen.getByRole("button", { name: /Save Hosting Policy/ }));
+      await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true));
+      const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT")!;
+      expect(JSON.parse(String(put[1]!.body))).toMatchObject({ lodgeId: "lodge-1", supervisionMode: "INHERIT" });
+    });
+
+    it("is left out of the page and the save when the server sent nothing about it", async () => {
+      const fetchMock = await renderWith(async () => json(CONFIGURED_CLUB));
+      await screen.findByLabelText(/Non-member guests without an adult member/);
+      expect(screen.queryByLabelText("Children without an adult")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      fireEvent.change(screen.getByLabelText("Exception capacity handling"), { target: { value: "NO_HOLD" } });
+      fireEvent.click(screen.getByRole("button", { name: /Save Hosting Policy/ }));
+      await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true));
+      const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT")!;
+      expect(JSON.parse(String(put[1]!.body))).not.toHaveProperty("supervisionMode");
+    });
+  });
+
   it("loads read-only, and Edit reveals Save/Cancel", async () => {
     await renderWith(async () => json(CONFIGURED_CLUB));
     const mode = (await screen.findByLabelText(

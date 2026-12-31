@@ -680,6 +680,7 @@ const OWNERSHIP_COMPARISON_SITES: readonly string[] = [
   "src/lib/booking-email-authority.ts::bookingOwner(booking).memberId === recipientMemberId#0",
   "src/lib/booking-guest-removal-service.ts::(bookingOwner(booking).memberId === actorMemberId || actorRole === \"ADMIN\");#0",
   "src/lib/booking-guest-removal-service.ts::bookingOwner(booking).memberId === actorMemberId ? \"BOOKER\" : \"OTHER_PARTY_MEMBER\",#0",
+  "src/lib/booking-guest-removal-service.ts::const leavesAnotherBooking = isSelfRemoval || (takesSelfOff && bookingOwner(booking).memberId !== actorMemberId);#0",
   "src/lib/booking-import/refund-credit-rule.ts::if (bookingOwner(task.booking).memberId === null) return IMPORTED_REFUND_CREDIT_ORGANISATION;#0",
   "src/lib/booking-linked-date-move-service.ts::if (args.actor.id !== bookingOwner(before).memberId) {#0",
   "src/lib/booking-member-night-conflicts.ts::const isOwnBooking = bookingOwner(guest.booking).memberId === actorMemberId;#0",

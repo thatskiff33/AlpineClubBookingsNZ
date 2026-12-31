@@ -17,9 +17,10 @@ async function offer({ priceCents, otherLodge, requestedCheckIn = null, removedG
   priceCents: number; otherLodge: boolean; requestedCheckIn?: Date | null; removedGuestCount?: number; membersAskedAgain?: boolean; adult?: boolean;
 }) {
   const reviewBeforePayment = waitlistOfferWaitsForReview({
-    guests: [{ ageTier: adult ? "ADULT" : "CHILD", consentStatus: null }], adminReviewStatus: null, adminReviewReason: null,
+    checkIn: parseDateOnly("2026-09-02"), checkOut: parseDateOnly("2026-09-05"),
+    guests: [{ ageTier: adult ? "ADULT" : "CHILD", consentStatus: null, stayStart: null, stayEnd: null, nights: null }], adminReviewStatus: null, adultSupervisionEvidence: null,
     waitlistOfferedLodgeId: otherLodge ? "other" : null,
-  }, priceCents, { approvalRequired: true, pendingHoldExpiryDays: 7, membersCanAnswer: true });
+  }, priceCents, { approvalRequired: true, pendingHoldExpiryDays: 7, membersCanAnswer: true }, "ADMIN_REVIEW_REQUIRED");
   await sendWaitlistOfferEmail(
     { bookingId: "stay", recipientMemberId: "owner", idempotencyKey: "stay:1" } as Parameters<typeof sendWaitlistOfferEmail>[0],
     "sam@example.test", "Sam", parseDateOnly("2026-09-02"), parseDateOnly("2026-09-05"), 1,

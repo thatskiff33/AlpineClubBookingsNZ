@@ -24,6 +24,9 @@ const mocks = vi.hoisted(() => ({
   logAudit: vi.fn(),
 }));
 
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: mocks.transaction,

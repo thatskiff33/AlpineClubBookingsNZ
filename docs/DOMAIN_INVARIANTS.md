@@ -618,6 +618,10 @@ Prefix `INV-HOST`.
 | `INV-HOST-051` | Linked move is atomic, settles once; both change fees unless disabled |
 | `INV-HOST-052` | Declined linked moves record their own cause, registered a release early |
 | `INV-HOST-053` | Re-evaluation explanations belong to their booking; explained causes never overwritten |
+| `INV-HOST-054` | Children need an adult every night: a club choice, lodge override |
+| `INV-HOST-055` | Children's rule: any agreed adult on the party, night by night |
+| `INV-HOST-056` | Only new gaps open a review; approvals cover the nights shown |
+| `INV-HOST-057` | Whose edit a leaver or linked move is; the officer's card |
 
 ### Booking requests
 

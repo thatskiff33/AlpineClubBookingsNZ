@@ -7,6 +7,7 @@
 // re-exported here so each service keeps one import line.
 import type { PaymentSource, PaymentStatus } from "@prisma/client";
 
+import type { NewlyBlockedBooking } from "@/lib/adult-supervision-party";
 import type { FreedBookingNights } from "@/lib/booking-edit-freed-nights";
 import type { ModifiedBooking } from "@/lib/booking-modification-modified-booking";
 import type { BookingModificationPaymentContext } from "@/lib/booking-modification-settlement";
@@ -19,6 +20,10 @@ export type DateModificationTransactionResult =
   BookingModificationPaymentContext & {
     /** #3954: the reduction cancelled the unpaid ask outright, for the member's email. */
     unpaidAskCancelled: boolean;
+    /** Paid halves of a split booking this change newly keeps from check-in (`INV-HOST-055`). */
+    otherHalvesBlocked: NewlyBlockedBooking[];
+    /** What the reply says of it; null when that half has no new gap. */
+    otherHalfNotice: string | null;
     /**
      * The plain figure the emails, the response body and the Xero leg read.
      * Inherited from `BookingModificationPaymentContext` until #3371 replaced
@@ -81,4 +86,6 @@ export type DateModificationResponse = {
   // Admin override (issue #1668): true when an over-capacity target was
   // explicitly confirmed. Always false on the standard (hard-blocked) path.
   capacityOverridden: boolean;
+  /** A child's nights this change left with no adult on the other half of a split booking, in words (`INV-HOST-055`). */
+  otherHalfNotice: string | null;
 };
