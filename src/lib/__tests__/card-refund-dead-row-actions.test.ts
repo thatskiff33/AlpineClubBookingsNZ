@@ -408,7 +408,7 @@ describe("Try the card again (decision 5)", () => {
     const findMany = vi.fn(async () => [entry("op-1", "re_x", "re_y"), entry("op-2", "re_x"), entry("op-3", "re_z"), entry("op-2"), { entityId: "op-4", metadata: null }]);
     expect(await releasedByAnswerAbout({ auditLog: { findMany } } as never, ["op-1", "op-2", "op-3", "op-4", "op-5"], "re_x")).toEqual(new Map([["op-1", { onlyAsked: false }]]));
     // The entry says too where the app had stopped it only to ask, which outlives a try (ALP-1242).
-    findMany.mockResolvedValue([{ entityId: "op-1", metadata: { releasedByStripeRefundIds: ["re_x"], stoppedOnlyToAsk: true } }]);
+    findMany.mockResolvedValue([{ entityId: "op-1", metadata: { releasedByStripeRefundIds: ["re_x"], stoppedOnlyToAsk: true } }] as never);
     expect(await releasedByAnswerAbout({ auditLog: { findMany } } as never, ["op-1"], "re_x")).toEqual(new Map([["op-1", { onlyAsked: true }]]));
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { action: "booking-payment.card-refund.try-card-again", entityType: "PaymentRecoveryOperation", entityId: { in: ["op-1", "op-2", "op-3", "op-4", "op-5"] } },
