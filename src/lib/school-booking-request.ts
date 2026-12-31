@@ -1292,10 +1292,10 @@ export async function approveSchoolBookingRequest(input: {
         }
 
         // F6 (#1352): re-check per-night capacity for the NEW guest list
-        // before the swap, excluding the held booking's own guests — the hold
-        // reserved only the ORIGINAL N spots, and a guestOverride can approve
-        // M > N children whose extra beds may already be taken on some
-        // nights. Runs under the same advisory lock as every other capacity
+        // before the swap — the hold reserved only the ORIGINAL N spots, and a
+        // guestOverride can approve M > N children whose extra beds may already
+        // be taken on some nights. A party no bigger than the hold keeps its
+        // beds whoever came in since (ALP-1374). Runs under the same advisory lock as every other capacity
         // writer, mirroring the fresh-create branch below; the sentinel
         // aborts the transaction, so the APPROVED status-claim rolls back and
         // the admin sees the same capacityExceeded outcome with the full

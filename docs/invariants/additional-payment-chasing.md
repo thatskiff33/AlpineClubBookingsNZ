@@ -349,19 +349,23 @@ this exposure.
 
 ### INV-ADDPAY-008
 
-School approval re-checks per-night capacity for the FINAL guest list on both
-branches before anything flips to a capacity-holding status (#1352, #1911,
-#1881). Fresh-create is a capacity-only admission and takes the canonical
-per-lodge capacity lock. Held-reuse excludes the held booking's own guests from
-the capacity check and takes global `lock(1)` -> per-lodge because it must
+School and public request approval re-check per-night capacity for the FINAL
+guest list, with beds held or not, before anything flips to a capacity-holding
+status (#1352, #1911, #1881, #3817). A fresh school booking is a capacity-only
+admission and takes the canonical per-lodge capacity lock. Held-reuse takes
+global `lock(1)` -> per-lodge because it must
 exclude cancellation/release of the existing AWAITING_REVIEW booking. It
 re-reads the request and hold under both locks and claims
 `AWAITING_REVIEW -> CONFIRMED` with a status-guarded update; a lost claim rolls
-back every guest/member/payment/audit side effect. A hold reserves only the
-originally held
-guest count, so an admin child-count override at approval can never confirm
-more beds than actually remain on any night; the admin sees the same
-capacityExceeded outcome as the fresh path. That override is resolved by ONE
+back every guest/member/payment/audit side effect. Held-reuse asks
+`checkBedsForHeldParty`, night by night: a party taking no more beds than the
+lodge counts today, its hold included, goes through, though others were
+overbooked, given the whole lodge, or capacity was cut. Extra beds must fit, and
+none may be added under another booking's whole-lodge hold; only failing nights
+are named, as capacityExceeded. That follows
+[ADR-001](../exclusive-booking/decisions/ADR-001-exclusive-whole-lodge-hold.md)
+owner decisions 1 and 5 (13 July 2026) (ALP-1374). A school's child-count
+override is resolved by ONE
 function for both moments it is applied (#3412, `resolveSchoolGuestOverride`):
 the #2342 strict read, the teachers preserved, the children regenerated, the
 lodge's bed count bounding the result, and a member link on a row the

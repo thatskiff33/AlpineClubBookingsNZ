@@ -2390,8 +2390,8 @@ export async function approveBookingRequest(input: {
           };
         }
 
-        // Re-check the NEW guest list, excluding the held booking, before the
-        // swap (#3817 review; the school path's F6 re-check, #1352): a guest's
+        // Re-check the NEW guest list against the held beds (ALP-1374) before
+        // the swap (#3817 review; the school path's F6 re-check, #1352): a guest's
         // `memberId` waives a ticked custodian's space (`INV-DATE-030`), so a
         // re-quote moving that link off the custodian adds a person. Under the
         // locks above; the sentinel rolls the APPROVED claim back.
