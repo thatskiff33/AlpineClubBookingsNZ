@@ -8,7 +8,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-import { refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { bankRefundVoidFollowUpOccurrenceKey } from "@/lib/bank-refund-void-follow-up-key";
+import { editRefundHandBackOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { REFUND_CREDIT_NOTE_LINK_WHERE } from "@/lib/xero-refund-note-status";
 import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import { namesNoHandBack, readNoteOnlyRefunds } from "@/lib/xero-inbound/note-only-refunds";
@@ -149,9 +150,26 @@ describe("the refunds nobody can prove", () => {
     // The late transfer's own item, sized less the note already there.
     tasks = [handBack("task-1", "OPEN", new Date("2026-06-01T00:00:00.000Z"))];
     await expect(read()).resolves.toEqual({ cents: 11_000, doubt: null });
-    // An edit's or a refund request's open item has a note of another role.
-    tasks = [{ ...handBack("task-1", "OPEN"), occurrenceKey: refundRequestHandBackOccurrenceKey("request-1") }];
-    await expect(read()).resolves.toEqual({ cents: 11_000, doubt: null });
+    // Made at the same moment as the item, it may be for it.
+    tasks = [handBack("task-1", "OPEN", NOTED_AT)];
+    await expect(read()).resolves.toEqual({ cents: 3_000, doubt: "may-be-recorded" });
+  });
+
+  it.each([
+    ["a refund request's", refundRequestHandBackOccurrenceKey("request-1"), { cents: 0, doubt: "may-be-recorded" }],
+    ["a voided note's refund to re-confirm", bankRefundVoidFollowUpOccurrenceKey("payment-1", "note-0"), { cents: 0, doubt: "may-be-recorded" }],
+    ["a booking change's, whose money the settle does not count", editRefundHandBackOccurrenceKey("edit-1"), { cents: 12_000, doubt: null }],
+  ])("MUTATION may-be-recorded: beside an open item that is not the cancellation's own: %s", async (_name, occurrenceKey, expected) => {
+    tasks = [{ ...handBack("task-1", "OPEN"), occurrenceKey }];
+    await expect(read()).resolves.toEqual(expected);
+  });
+
+  it("MUTATION may-be-recorded: with several items open, a note is judged by the first of them, in whatever order they are read", async () => {
+    const [first, second] = [handBack("task-1", "OPEN"), handBack("task-2", "OPEN", new Date("2026-06-01T00:00:00.000Z"))];
+    for (const open of [[first, second], [second, first]]) {
+      tasks = open;
+      await expect(read()).resolves.toEqual({ cents: 0, doubt: "may-be-recorded" });
+    }
   });
 
   it("MUTATION may-be-recorded: a note recorded by hand is dated by that record", async () => {

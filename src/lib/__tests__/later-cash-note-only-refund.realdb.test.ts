@@ -470,6 +470,72 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
     expect(await noticesNow()).toEqual([]);
   });
 
+  it("MUTATION TWO OPEN ITEMS AND A HAND-MADE NOTE BETWEEN THEM: $50 and $30 are open and $50 is returned by hand, so a later $20 is still listed", async () => {
+    await booked();
+    await cancelled("organisation");
+    await arrive(5_000);
+    await arrive(5_000, 3_000);
+    expect(await givenBack()).toEqual([3_000, 5_000]);
+    const [first, second] = await tasksNow();
+    await prisma.manualRefundTask.update({ where: { id: first.id }, data: { createdAt: new Date(Date.now() - 120_000) } });
+    await prisma.manualRefundTask.update({ where: { id: second.id }, data: { createdAt: new Date(Date.now() + 120_000) } });
+    await refundNote(5_000, { synced: false });
+    await arrive(5_000, 3_000, 2_000);
+    await arrive(5_000, 3_000, 2_000);
+    expect(await givenBack()).toEqual([2_000, 3_000, 5_000]);
+    expect(lastAlert().errorMessage).toContain("it may be one the app has counted already");
+    expect(await noticesNow()).toEqual([]);
+  });
+
+  describe("a hand-made note beside an open item that is not the cancellation's own, $200 received (`INV-PAY-117`)", () => {
+    const openItem = (occurrenceKey: string, amountCents: number) =>
+      prisma.manualRefundTask.create({ data: { bookingId: BOOKING_ID, paymentId: PAYMENT_ID, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey, amountCents, raisedAmountCents: amountCents, reason: "Another door's item" } });
+    const firstTransfer = async () => {
+      await booked();
+      await cancelled("organisation");
+      await arrive(PAID);
+      expect(await givenBack()).toEqual([PAID]);
+      return (await tasksNow())[0].id;
+    };
+
+    it("MUTATION A REFUND REQUEST'S: it pays the closed $200 item, and its $200 note is that money, so a later $50 is owed", async () => {
+      await closeOne(await firstTransfer(), "club-keeps");
+      const { refundRequestHandBackOccurrenceKey } = await import("@/lib/manual-refund-task-settlement-rules");
+      await openItem(refundRequestHandBackOccurrenceKey(`${PREFIX}-request`), PAID);
+      await refundNote(PAID, { synced: false, afterItems: true });
+      await arrive(PAID, 5_000);
+      await arrive(PAID, 5_000);
+      expect(await givenBack()).toEqual([5_000, PAID, PAID]);
+      expect(lastAlert().errorMessage).toContain("it may be one the app has counted already");
+      expect(await noticesNow()).toEqual([]);
+    });
+
+    it("MUTATION A VOIDED NOTE'S REFUND TO RE-CONFIRM: the paid $200 item still counts, so a new $200 note is not counted beside it, and a later $50 is owed", async () => {
+      await firstTransfer();
+      expect(await paidAndNoted()).toEqual([PAID]);
+      const { bankRefundVoidFollowUpOccurrenceKey } = await import("@/lib/bank-refund-void-follow-up-key");
+      await openItem(bankRefundVoidFollowUpOccurrenceKey(PAYMENT_ID, `${PREFIX}-voided`), PAID);
+      await refundNote(PAID, { synced: false, afterItems: true });
+      await arrive(PAID, 5_000);
+      await arrive(PAID, 5_000);
+      expect(await givenBack()).toEqual([5_000, PAID, PAID]);
+      expect(lastAlert().errorMessage).toContain("it may be one the app has counted already");
+    });
+
+    it("MUTATION A BOOKING CHANGE'S: its $50 is in no sum, so its $50 note counts once, and a later $20 is not given back on top of $250", async () => {
+      await firstTransfer();
+      // Paid, so the booking change's is the only open item the note could be for.
+      expect(await paidAndNoted()).toEqual([PAID]);
+      const { editRefundHandBackOccurrenceKey } = await import("@/lib/manual-refund-task-settlement-rules");
+      await openItem(editRefundHandBackOccurrenceKey(`${PREFIX}-edit`), 5_000);
+      await refundNote(5_000, { synced: false, afterItems: true });
+      await arrive(PAID, 2_000);
+      await arrive(PAID, 2_000);
+      expect(await givenBack()).toEqual([5_000, PAID]);
+      expect(await noticesNow()).toEqual([{ asked: 2_000, reason: "above-cash" }]);
+    });
+  });
+
   describe("a $170 item from before this fix, beside $120 refunded by note and $80 of account credit, on $250", () => {
     const oldItem = async () => {
       await refundedThenCancelled("member");

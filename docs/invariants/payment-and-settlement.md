@@ -5748,8 +5748,8 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - **A later one** adds them to what was dealt with. With no late credit or task
   on record the receipts hold them, so only cents above come off.
 - **Not proved, never guessed** (`doubt`): a released hold's old clearing note, a
-  hand-back no note names (completed, or open when the note was made), a card
-  refund beside it, a retired, voided or set-aside note, no readable amount, an
+  hand-back no note names (completed, or open when the note was made; never an
+  edit's), a card refund beside it, a retired, voided or set-aside note, no readable amount, an
   edit's own refund note, a dismissed task that with the note exceeds the
   receipts (counted once). A later transfer
   then raises at most unreceipted cash.

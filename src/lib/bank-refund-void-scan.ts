@@ -255,13 +255,10 @@ async function completedRefundTasks(db: Reader, paymentId: string): Promise<Comp
   return tasks.flatMap((task): CompletedRefundTask[] => {
     const review = task.kind === "EDIT_FINANCIAL_REVIEW";
     if (!review && task.kind !== "CANCELLED_BOOKING_HAND_BACK") return [];
-    const refundNote = review ? notedReviewIds.has(task.id) : isRefundNotedHandBack(task);
+    const refundNote = review ? notedReviewIds.has(task.id) : !isEditRefundHandBackTask(task) && !isRefundRequestHandBackTask(task);
     return [{ id: task.id, amountCents: task.amountCents, notedAs: refundNote ? "refund-note" : "another-role", review, cardRecord: isCardRefundBankRecordTask(task) }];
   });
 }
-
-/** Whether a hand-back's refund is recorded by a `REFUND_CREDIT_NOTE`: an edit's and a refund request's have a note of another role. */
-export const isRefundNotedHandBack = (task: Parameters<typeof isEditRefundHandBackTask>[0] & Parameters<typeof isRefundRequestHandBackTask>[0]) => !isEditRefundHandBackTask(task) && !isRefundRequestHandBackTask(task);
 
 /** The completed tasks whose refunds a `REFUND_CREDIT_NOTE` records (`completedRefundTasks`), by id. */
 export async function refundNoteHandBackTasks(db: Reader, paymentId: string): Promise<Map<string, { cardRecord: boolean }>> {

@@ -18,9 +18,10 @@
  * Reads only, on the caller's transaction, under the locks the caller holds.
  */
 import type { Prisma } from "@prisma/client";
-import { isRefundNotedHandBack, noteHandBackTaskId, refundNoteHandBackTasks } from "@/lib/bank-refund-void-scan";
+import { noteHandBackTaskId, refundNoteHandBackTasks } from "@/lib/bank-refund-void-scan";
 import { cardRefundIdOfNoteRow } from "@/lib/card-refund-own-note-share";
 import { LATE_CASH_NOTE_REFUND_DOUBTS, type LateCashNoteRefundDoubt } from "@/lib/late-cash-after-cancel-note";
+import { CANCELLATION_HAND_BACK_WHERE, isEditRefundHandBackTask, NON_CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { handBackNamedInPayload } from "@/lib/refund-note-hand-back-keys";
 import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import { isStandingRetirement } from "@/lib/xero-missing-refund-note";
@@ -84,10 +85,16 @@ async function mayBeRecordedAlready(tx: Tx, paymentId: string, namedTaskIds: Rea
  * When the first hand-back still open, that no note names, was raised, or null. A note made since may be that refund, sent
  * by hand before anyone marked it paid. One already there when it was raised is not: a late transfer's item is sized less
  * the notes it finds.
+ *
+ * EVERY KIND WHOSE MONEY THE SETTLE ALREADY COUNTS (`INV-PAY-117`): a cancellation's own, an approved refund request's
+ * (it pays a closed item's money) and the re-confirmation of a voided note's refund (its completed item still counts). A
+ * note made for one of those would count that money twice. Not a booking change's: the settle counts none of its money,
+ * so a note for it is counted once, and doubting that note would give the money back again. A card refund's "Paid
+ * another way" record is never open.
  */
 async function firstOpenHandBackAt(tx: Tx, paymentId: string, namedTaskIds: ReadonlySet<string>): Promise<Date | null> {
-  const open = await tx.manualRefundTask.findMany({ where: { paymentId, status: "OPEN", kind: "CANCELLED_BOOKING_HAND_BACK" }, select: { id: true, kind: true, occurrenceKey: true, createdAt: true } });
-  const raised = open.flatMap((task) => (isRefundNotedHandBack(task) && !namedTaskIds.has(task.id) ? [task.createdAt] : []));
+  const open = await tx.manualRefundTask.findMany({ where: { paymentId, status: "OPEN", OR: [CANCELLATION_HAND_BACK_WHERE, NON_CANCELLATION_HAND_BACK_WHERE] }, select: { id: true, kind: true, occurrenceKey: true, createdAt: true } });
+  const raised = open.flatMap((task) => (!isEditRefundHandBackTask(task) && !namedTaskIds.has(task.id) ? [task.createdAt] : []));
   return raised.reduce<Date | null>((first, at) => (first === null || at < first ? at : first), null);
 }
 

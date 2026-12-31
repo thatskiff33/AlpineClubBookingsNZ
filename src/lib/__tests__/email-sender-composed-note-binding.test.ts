@@ -669,6 +669,10 @@ describe("#2320 review — senders supply the composed notes their defaults rend
     expect(besideTasks).toContain("This booking also has refund tasks: $80.00 still to be paid, $50.00 paid back, $170.00 closed without being paid here. Check what each one really sent back.");
     expect(besideTasks).toContain("because refunds it knows only from their Xero credit notes, added to this booking's refund tasks, already cover it.");
     expect(took).not.toContain("also has refund tasks");
+    // Only the tasks there are: never "$0.00 paid back".
+    const oneTask = await rendered({ invoiceCashCents: 28000, newMoneyCents: 3000, noteRefund: { reason: "above-cash", raisedCents: 0, tasks: { openCents: 8000, paidCents: 0, closedUnpaidCents: 0 } } });
+    expect(oneTask).toContain("This booking also has refund tasks: $80.00 still to be paid. Check what each one really sent back.");
+    expect(oneTask).not.toContain("$0.00");
     expect(await rendered({ invoiceCashCents: 35000, newMoneyCents: 5000, noteRefundDoubt: "voided", noteRefund: { reason: "above-cash", raisedCents: 0 } })).toContain("has been voided. The app can't tell whether that refund should come off this money");
     // ALP-1245: where the receipts prove nothing, a refund nobody can prove is named too.
     expect(await rendered({ invoiceCashCents: 25000, receiptCents: 20000, noteRefundDoubt: "voided" })).toContain("a Xero credit note for a refund on this payment has been voided. The app can't tell whether that refund should come off this money");

@@ -29,7 +29,7 @@ vi.mock("@/lib/xero-inbound/note-only-refunds", () => ({ readNoteOnlyRefunds: mo
 
 import { laterCashHandBackOccurrenceKey, lateCashNoted, ORGANISATION_LATE_CASH_MARK } from "@/lib/late-cash-task-marks";
 import { automaticCancelledBookingRefundTaskReasons } from "@/lib/late-capture-reason-sentences";
-import { cancelCardShortfallOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { cancelCardShortfallOccurrenceKey, editRefundHandBackOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { IB_LATE_CASH_UNPROVED_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 import { PART_PAYMENT_RECOGNISED_REASON } from "@/lib/part-payment-recognition-reason";
 import { IB_LATE_CAPACITY_CANCEL_REASON, IB_LATER_CASH_REASON, IB_RECEIPT_FROM_CASH_REASON, IB_RECEIPT_KEPT_REASON, neverArrivedReceiptReason, receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
@@ -594,6 +594,8 @@ describe("owing a later transfer back (ALP-1117)", () => {
       noted(0, "voided");
       const owed = await owe(25_000);
       expect(owed).toMatchObject({ cents: 5_000, leftOutCents: 12_000 });
+      // The reason is the doubt, so the notice does not say it a second time.
+      expect(noticeCreate.mock.calls[0]![0].data.snapshot).not.toHaveProperty("noteRefundDoubt");
       expect(told()).toEqual([{ asked: 12_000, reason: "voided", cents: 12_000, askedCents: 0, raisedCents: 5_000, tasks: { openCents: 8_000, paidCents: 0, closedUnpaidCents: 0 } }]);
       const { reason } = (taskCreate.mock.calls[0]![0] as { data: { reason: string } }).data;
       expect(reason).toContain("this task is for part of it, and an email to finance covers the rest.");
@@ -750,6 +752,9 @@ describe("owing a later transfer back (ALP-1117)", () => {
         task(5_000, { id: "task-2", status: "COMPLETED" }),
         task(3_000, { id: "task-3", status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR" }),
         task(1_000, { id: "task-4", status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR", neverArrivedReceiptCents: 1_000 }),
+        // Not the cancellation's own: none of their money is in the sum.
+        task(9_000, { id: "task-5", occurrenceKey: editRefundHandBackOccurrenceKey("edit-1") }),
+        task(7_000, { id: "task-6", status: "COMPLETED", partPaymentReviewPaymentId: "payment-1" }),
       ]);
       receiptFindMany.mockResolvedValue([receipt(20_000)]);
       noted(12_000);
