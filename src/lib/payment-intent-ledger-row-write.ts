@@ -23,6 +23,7 @@
  */
 import type { Prisma } from "@prisma/client";
 
+import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import type { PaymentStore } from "@/lib/payment-transactions";
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 
@@ -68,6 +69,7 @@ export async function refuseIntentRowsOnAnotherPayment(
 ): Promise<void> {
   const elsewhere = await store.paymentTransaction.findFirst({
     where: { stripePaymentIntentId: { in: rows.flatMap((row) => row.stripePaymentIntentId ?? []) }, paymentId: { not: paymentId } },
+    orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
     select: { stripePaymentIntentId: true, paymentId: true },
   });
   if (elsewhere?.stripePaymentIntentId) throw new IntentLedgerRowOnAnotherPaymentError(elsewhere.stripePaymentIntentId, paymentId, elsewhere.paymentId);

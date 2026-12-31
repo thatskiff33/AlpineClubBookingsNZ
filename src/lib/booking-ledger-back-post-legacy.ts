@@ -29,6 +29,7 @@ import { legacySeedCents, unrecordedRefundedCents } from "@/lib/booking-ledger-p
 import { summarizeBookingLedgerCensus, type BookingLedgerAcknowledgement } from "@/lib/booking-ledger-projection-census-report";
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
 import { compareOrdinal } from "@/lib/ordinal-order";
+import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isRecordedRefundStatus, LEGACY_BACKFILL_REASONS } from "@/lib/payment-transaction-status";
 import { ensurePaymentTransactionsBackfilled, loadPaymentWithTransactions, recordStripeRefundLedgerEntry } from "@/lib/payment-transactions";
 import { findLateCaptureIntentsOnPayment } from "@/lib/refund-note-eligible-cash";
@@ -154,7 +155,7 @@ export async function readLegacyCardRefundPlan(tx: Tx, row: BookingLedgerCensusR
   if (unexplainedCents <= 0 || !row.payment) return null;
   const seeded = await tx.paymentTransaction.findMany({
     where: { paymentId: row.payment.id, reason: { in: [...LEGACY_BACKFILL_REASONS] }, stripePaymentIntentId: { not: null } },
-    orderBy: { id: "asc" },
+    orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
     select: { id: true, stripePaymentIntentId: true },
   });
   const charges = seeded.map((txn): LegacyCharge => ({
