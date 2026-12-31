@@ -110,11 +110,16 @@ function bookings(lines: string[]): ParsedImportBooking[] {
 
 type DecidedRow = { bookingRef: string; status: BookingImportRowStatus; refusalReason: string | null; refusalCode: string | null };
 
-function fakeDb(options: { lodge?: typeof LODGE | null; importedRefs?: string[]; decided?: DecidedRow[] } = {}) {
+function fakeDb(options: { childrenRule?: "DISABLED"; lodge?: typeof LODGE | null; importedRefs?: string[]; decided?: DecidedRow[] } = {}) {
   const db = {
     lodge: {
       findUnique: vi.fn(async () => (options.lodge === undefined ? LODGE : options.lodge)),
       count: vi.fn(async () => 1),
+    },
+    adultMemberHostingPolicy: {
+      findMany: vi.fn(async () =>
+        options.childrenRule ? [{ lodgeId: null, mode: "DISABLED", capacityMode: "NO_HOLD", supervisionMode: options.childrenRule }] : [],
+      ),
     },
     member: {
       findMany: vi.fn(async () =>
@@ -356,11 +361,15 @@ describe("planBookingImport: the reasons a booking is refused", () => {
     expect(result.refusedByCode).toEqual({ HOSTING: { bookings: 1, guests: 1, guestNights: 2, amountCents: 100 } });
   });
 
-  it("refuses children with no adult staying", async () => {
-    const { result } = await plan([line({ ref: "B1", child: "Kit", amount: "1.00" })]);
-    expect(result.rows[0]!.refusals).toEqual([
-      { code: "SUPERVISION", message: "Has children with no adult staying; enter this booking through Book on Behalf" },
+  it("refuses a child's night with no adult, naming it, unless the club allows them", async () => {
+    const party = [
+      line({ ref: "B1", member: PEOPLE.ann, checkIn: "2026-08-10", checkOut: "2026-08-11", amount: "1.00" }),
+      line({ ref: "B1", child: "Kit" }),
+    ];
+    expect((await plan(party)).result.rows[0]!.refusals).toEqual([
+      { code: "SUPERVISION", message: `Has a child with no adult staying on ${day("2026-08-11")}; enter this booking through Book on Behalf` },
     ]);
+    expect((await plan(party, { childrenRule: "DISABLED" })).result.rows[0]!).toMatchObject({ outcome: "IMPORT", refusals: [] });
   });
 
   it("lists every reason a booking fails, in the checking order", async () => {

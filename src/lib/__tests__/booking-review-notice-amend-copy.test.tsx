@@ -20,7 +20,7 @@ import { BookingReviewNotices } from "@/app/(authenticated)/bookings/[id]/_compo
  * each sentence shows only where it is true.
  */
 
-const AMEND = "You can amend the booking to include an adult guest";
+const AMEND = "You can amend the booking so that an adult stays every night a child does";
 const NO_PAYMENT = "Payment cannot be taken until an admin approves";
 
 function booking(overrides: Record<string, unknown>) {

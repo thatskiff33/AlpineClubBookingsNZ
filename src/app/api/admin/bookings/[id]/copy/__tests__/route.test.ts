@@ -9,7 +9,10 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/session-guards", () => ({ requireAdmin: h.requireAdmin }));
-vi.mock("@/lib/admin-booking-copy", () => ({ copyBookingToDraft: h.copyBookingToDraft }));
+vi.mock("@/lib/admin-booking-copy", async () => ({
+  copyBookingToDraft: h.copyBookingToDraft,
+  CopySupervisionReasonRequiredError: class CopySupervisionReasonRequiredError extends Error {},
+}));
 vi.mock("@/lib/logger", () => ({ default: h.logger }));
 
 import { POST } from "@/app/api/admin/bookings/[id]/copy/route";

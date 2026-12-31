@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ADULT_SUPERVISION_REVIEW_REASON } from "@/lib/booking-review";
 import { BookingEventType } from "@prisma/client";
 
 /**
@@ -537,7 +538,7 @@ describe("booking page history narrative tells a status change from its snapshot
 // The page's own viewer rule runs here, so each case is what that viewer's page is built from.
 describe("the booking page's narrative shows a guest only what concerns their stay (ALP-1318)", () => {
   const NOTE = "Words the officer wrote";
-  const REVIEW_REASON = "No adult guest on the booking";
+  const REVIEW_REASON = "A child has no adult who has agreed to come on 4 Jul 2026.";
 
   async function historyAs(id: string, role: string, adminReviewStatus: "APPROVED" | "REJECTED") {
     const booking = {
@@ -554,8 +555,10 @@ describe("the booking page's narrative shows a guest only what concerns their st
 
   it("tells a linked guest the booking was declined, without the review note", async () => {
     const history = await historyAs("guest-1", "USER", "REJECTED");
-    expect(history.bookingNarrative).toMatchObject({ state: "declined", message: `This booking request was declined: ${REVIEW_REASON}` });
+    expect(history.bookingNarrative).toMatchObject({ state: "declined", message: `This booking request was declined: ${ADULT_SUPERVISION_REVIEW_REASON}` });
     expect(JSON.stringify(history)).not.toContain(NOTE);
+    // Nor the nights the stored reason names (ALP-1353).
+    expect(JSON.stringify(history)).not.toContain(REVIEW_REASON);
   });
 
   it("words an approved booking for a linked guest from what is owed, never from the review note", async () => {

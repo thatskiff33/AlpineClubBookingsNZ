@@ -46,7 +46,7 @@ decision can be made on it (`INV-MOD-057`). Approval keeps the status too; the n
 as it does for any booking without beds. An owner's or officer's own edit is
 refused instead, an officer's edit of a `DRAFT` included (ALP-1283).
 
-A member's new draft with no adult does the same (ALP-1283). `createDraftBooking`
+A member's new draft with a child's night no adult covers does the same (ALP-1283). `createDraftBooking`
 checks the party's own nights under the lodge lock. With room the draft is parked
 in `AWAITING_REVIEW` with its beds and no expiry. With none it is saved as
 `DRAFT`, its review `PENDING`, with no beds and the ordinary 72-hour expiry, so
@@ -543,7 +543,7 @@ Lodge check-in gate (F27 / #1372 + #1422) — status-preserving. A booking that
 carries a pending admin review (`requiresAdminReview` true and
 `adminReviewStatus = PENDING`) is BLOCKED from lodge check-in, but the block
 never changes the booking's status. The canonical case is a paid booking edited
-down to only under-18 guests (no adult): it stays PAID (captured-money
+so that a child has a night with no adult (`INV-HOST-054`): it stays PAID (captured-money
 invariant, #1100) yet cannot arrive until an admin clears the review. The block
 is reason-agnostic (#1422): any pending admin review gates check-in — today
 adult-supervision is the only such reason, but a future review type inherits the
@@ -3616,6 +3616,19 @@ new-member approval -> configured plan -> QUEUED
 new-member approval -> incomplete plan -> OPEN billing exception (approval stays APPROVED)
 QUEUED -> outbox claim -> invoice create OR exact existing-invoice adoption
 invoice identity persisted locally -> INVOICE_CREATED -> Xero email -> EMAILED
+  a covered season row already on ANOTHER live invoice -> row moves to this one (a PAID row stays); the other is
+  kept as an active OTHER_SUBSCRIPTION_INVOICE link on the row, and a REVIEW operation
+  SECOND_LIVE_SUBSCRIPTION_INVOICE is written FAILED, replayable false, once ever for that row and pair
+  (INV-MONEY-059, ALP-1343); the charge, its operation and its email go on unchanged
+    -> officer settles it in Xero, then Resolve (fixed in Xero); terminal, never raised again
+    -> own invoice voided -> active other link still stops a replacement bill for the member
+    -> other invoice voided, deleted or excluded by Finance -> link inactive, no longer holds billing; a season row
+       still naming that invoice -> NOT_INVOICED
+    -> member linked to a different Xero contact, or merged -> no change; it holds until voided or excluded
+  a webhook before the worker saves the invoice id -> the active charge's reference identifies it for the same check
+  an invoice recorded for another purpose, such as a joining fee -> no other link or task
+  a membership check that began before that save and links the other invoice after it -> the next check follows the
+  charge's invoice, and records the same link and task
 INVOICE_CREATED -> email fails -> EMAIL_FAILED -> retry -> same invoice -> EMAILED
 outbox claim -> charge already invoiced AND emailed -> operation SUCCEEDED (skipped ALREADY_EMAILED; no provider call) (#3971)
 FAILED operation -> Xero Operations Retry -> same row PENDING, same correlation key (charge from localId, INV-INT-026)
@@ -3909,8 +3922,8 @@ receipt, a booking that used the credit remains short by that amount in Xero.
 capacity unavailable -> WAITLISTED
 capacity opens/admin offers -> WAITLIST_OFFERED
 offer accepted -> confirmed or paid booking
-offer accepted with a price to pay, or force-confirmed, for a party with no adult and no approval, or at its own lodge with its review still open -> AWAITING_REVIEW
-offer accepted at another lodge for a party with no agreed adult there (an invited member is asked again), approved before or not -> AWAITING_REVIEW
+offer accepted with a price to pay, or force-confirmed, for a party with a child's night no adult covers and no approval for it, or at its own lodge with its review still open -> AWAITING_REVIEW
+offer accepted at another lodge for a party with a child's night no agreed adult covers there (an invited member is asked again), approved before or not -> AWAITING_REVIEW
 offer expires/declined -> WAITLISTED or CANCELLED
 stranded free confirm, admin repair -> WAITLISTED
 ```

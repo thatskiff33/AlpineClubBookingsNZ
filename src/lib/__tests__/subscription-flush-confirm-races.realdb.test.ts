@@ -354,6 +354,24 @@ const settled = (work: Promise<unknown>) => work.then(() => "saved", (error: unk
       expect(refreshed.entries).toEqual([]);
     });
 
+    it("an other invoice linked after preview stops the confirm", async () => {
+      const { id } = await addRow({ status: "NOT_INVOICED" });
+      const confirm = await preparedConfirm();
+      const adding = beforeAddingRow();
+      const outcome = settled(confirm());
+      await adding.reached;
+      try {
+        await prisma.xeroObjectLink.create({ data: {
+          localId: id, localModel: "MemberSubscription", xeroObjectType: "SUBSCRIPTION",
+          role: "OTHER_SUBSCRIPTION_INVOICE", xeroObjectId: `${PREFIX}other`,
+        } });
+      } finally {
+        adding.release();
+      }
+      expect(await outcome).toMatchObject(REFRESH);
+      expect(await billed()).toEqual([{ seasonYear: SEASON_YEAR, charges: [] }]);
+    });
+
     it("a row that was there, and is marked paid after the confirm drew up its bill, is not billed either", async () => {
       const { id } = await addRow({ status: "NOT_INVOICED" });
       const confirm = await preparedConfirm();

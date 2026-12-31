@@ -1,7 +1,7 @@
 "use client";
 
 import type { FamilyBillingMode } from "@prisma/client";
-import type { SubscriptionBillingAgeUpAdjustment } from "@/lib/membership-subscription-billing-types";
+import type { SubscriptionBillingAgeUpAdjustment, SubscriptionBillingPreview } from "@/lib/membership-subscription-billing-types";
 import { ageUpAdjustmentTotals } from "@/lib/membership-charge-calculation";
 import { AgeUpAdjustmentsList } from "./age-up-adjustments-list";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -87,12 +87,7 @@ type BillingData = {
     // #2147 (D3): members suppressed from the preview because their season
     // subscription already holds a live Xero invoice. Shown in a collapsed
     // "Already invoiced" section with their invoice number, never re-billed.
-    alreadyInvoiced: Array<{
-      memberId: string;
-      memberName: string;
-      xeroInvoiceNumber: string | null;
-      status: string;
-    }>;
+    alreadyInvoiced: SubscriptionBillingPreview["alreadyInvoiced"];
     // #2147 FINDING 1: family groups suppressed from a second PER_FAMILY charge
     // because a group member already holds a live season invoice or an active
     // coverage claim. Shown in the same "Already invoiced" section, labelled as
@@ -154,6 +149,46 @@ type BillingData = {
   xeroInvoicing?: { enabled: boolean; awaitingXeroCount: number };
   settings: { invoiceDueDays: number; familyBillingMode: FamilyBillingMode };
 };
+
+function InvoicedMembers({ rows, seasonYear, canEdit, disabled, post }: {
+  rows: SubscriptionBillingPreview["alreadyInvoiced"];
+  seasonYear: number;
+  canEdit: boolean | undefined;
+  disabled: boolean;
+  post: (body: Record<string, unknown>) => Promise<boolean>;
+}) {
+  const { confirm, confirmDialog } = useConfirm();
+  async function excludeInvoice(memberId: string, name: string, invoice: { id: string; number: string | null }) {
+    const accepted = await confirm({
+      title: `Exclude ${invoice.number ?? invoice.id} for ${name}?`,
+      description: `Only do this if the invoice is not a subscription for ${seasonYear}. The next run may bill the member or family again. Nothing changes in Xero. This cannot be undone. Mark family as already invoiced can hold the family again, but not a member billed on their own: if that invoice is voided later, they are billed again.`,
+      confirmLabel: "Exclude invoice",
+    });
+    if (accepted) await post({ action: "EXCLUDE_OTHER_INVOICE", seasonYear, memberId, invoiceId: invoice.id });
+  }
+  return <>
+    {confirmDialog}
+    <ul className="mt-2 space-y-1">
+      {rows.map((row) => (
+        <li key={row.memberId} className="flex flex-wrap items-center justify-between gap-2">
+          <span>{row.memberName}</span>
+          {row.xeroInvoiceNumber || !row.otherInvoices?.length ? (
+            <span className="tabular-nums text-muted-foreground">
+              {row.xeroInvoiceNumber ?? "No Xero number"} · {row.status.replaceAll("_", " ")}
+            </span>
+          ) : null}
+          {row.otherInvoices?.map((invoice) => (
+            <span key={invoice.id} className="flex items-center gap-2">
+              {invoice.number ?? invoice.id}
+              <ViewOnlyActionButton canEdit={canEdit} describeReason={false} type="button" size="sm" variant="outline" disabled={disabled}
+                onClick={() => void excludeInvoice(row.memberId, row.memberName, invoice)}>Not a subscription for this season</ViewOnlyActionButton>
+            </span>
+          ))}
+        </li>
+      ))}
+    </ul>
+  </>;
+}
 
 export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number }) {
   const format = useClubFormat();
@@ -510,16 +545,8 @@ export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number })
                   These members already have a Xero invoice for this season, so they are not re-billed. Record payment against the existing invoice in Xero (or void it there to re-bill).
                 </p>
                 {(data.preview.alreadyInvoiced ?? []).length > 0 ? (
-                  <ul className="mt-2 space-y-1">
-                    {(data.preview.alreadyInvoiced ?? []).map((row) => (
-                      <li key={row.memberId} className="flex flex-wrap items-center justify-between gap-2">
-                        <span>{row.memberName}</span>
-                        <span className="tabular-nums text-muted-foreground">
-                          {row.xeroInvoiceNumber ?? "No Xero number"} · {row.status.replaceAll("_", " ")}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
+                  <InvoicedMembers rows={data.preview.alreadyInvoiced} seasonYear={data.preview.seasonYear} canEdit={canEditFinance}
+                    disabled={working || data.preview.seasonYear !== seasonYear} post={post} />
                 ) : null}
                 {(data.preview.alreadyInvoicedFamilies ?? []).length > 0 ? (
                   <ul className="mt-2 space-y-2">

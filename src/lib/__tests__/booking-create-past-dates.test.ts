@@ -115,10 +115,9 @@ vi.mock("@/lib/payment-transactions", () => ({
 
 vi.mock("@/lib/audit", () => ({ logAudit: (...a: unknown[]) => h.logAudit(...a) }));
 
-vi.mock("@/lib/booking-review", () => ({
-  ADULT_SUPERVISION_REVIEW_REASON: "no-adult",
-  requiresAdultSupervisionReview: vi.fn().mockReturnValue(false),
-}));
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 
 vi.mock("@/lib/bed-allocation-lifecycle", () => ({
   reconcileBedAllocationsForBookingWithGlobalLockHeld: (...a: unknown[]) =>

@@ -91,6 +91,7 @@ import { owedOfficerAlertOutcome } from "@/lib/owed-notice/officer-alert";
 import { alertOfficersOncePastCutoff, pastCutoffAlertKey } from "@/lib/owed-notice/past-cutoff-once";
 import { owedNoticeId, owedNoticeMarker, recordOwedNotices, type OwedNoticeMarker } from "@/lib/owed-notice/store";
 import { prisma } from "@/lib/prisma";
+import { loadAdultSupervisionMode, SUPERVISION_GUEST_SELECT } from "@/lib/adult-supervision-party";
 import { waitlistOfferAsksMembersAgain, waitlistOfferWaitsForReview } from "@/lib/booking-review";
 import { loadMemberGuestReplacementPolicy } from "@/lib/member-guest-add-policy";
 import { clubToday } from "@/lib/club-time";
@@ -213,8 +214,8 @@ const OFFER_NOTICE_SELECT = Prisma.validator<Prisma.BookingSelect>()({
   member: { select: { id: true, email: true, firstName: true, lastName: true } },
   organisation: { select: { name: true, email: true } },
   adminReviewStatus: true,
-  adminReviewReason: true,
-  guests: { select: { ageTier: true, consentStatus: true } },
+  adultSupervisionEvidence: true,
+  guests: { select: SUPERVISION_GUEST_SELECT },
 });
 
 /** The offer as it stands now, read outside any transaction; null when the booking is gone. */
@@ -233,7 +234,12 @@ async function loadWaitlistOfferNotice(marker: OwedNoticeMarker): Promise<Waitli
     checkOut: booking.checkOut,
     requestedCheckIn: booking.waitlistRequestedCheckIn,
     guestCount: booking.guests.length,
-    reviewBeforePayment: waitlistOfferWaitsForReview(booking, priceCents, memberGuestPolicy),
+    reviewBeforePayment: waitlistOfferWaitsForReview(
+      booking,
+      priceCents,
+      memberGuestPolicy,
+      await loadAdultSupervisionMode(waitlistOfferLodgeId(booking), prisma),
+    ),
     membersAskedAgain: waitlistOfferAsksMembersAgain(booking, memberGuestPolicy),
     recipientMemberId: owner.memberId,
     email: owner.member.email,

@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import type { BookingAttemptInput } from "@/lib/booking-create-attempt";
 import type { BookingReply, RefusedBookingReply } from "../_lib/booking-create-refusals";
-import { readQuestion, type AskedQuestion, type CapacityAnswer, type DeskPress, type HostingAnswer } from "../_lib/desk-questions";
+import { readQuestion, type AskedQuestion, type CapacityAnswer, type DeskPress, type HostingAnswer, type SupervisionAnswer } from "../_lib/desk-questions";
 import { useDeskBookingPress } from "./use-desk-booking-press";
 
 /** The question on the page. `changed`: the officer has answered it, about other facts. */
@@ -12,7 +12,8 @@ export type DeskQuestion = AskedQuestion & { changed: boolean };
 /** A question with its own kind of answer: neither can be given for the other. */
 export type GivenAnswer =
   | { question: Extract<DeskQuestion, { kind: "capacity" }>; answer: CapacityAnswer }
-  | { question: Extract<DeskQuestion, { kind: "hosting" }>; answer: HostingAnswer };
+  | { question: Extract<DeskQuestion, { kind: "hosting" }>; answer: HostingAnswer }
+  | { question: Extract<DeskQuestion, { kind: "supervision" }>; answer: SupervisionAnswer };
 
 /**
  * The questions a create can be refused with, and the officer's answers to them
@@ -67,7 +68,7 @@ export function useDeskQuestions() {
     const changed = Boolean(known?.facts && asked.facts && known.facts !== asked.facts);
     delete answersRef.current[asked.kind];
     // The old reason was written about other nights, so it is not offered again.
-    if (changed && asked.kind === "hosting") setReason("");
+    if (changed && asked.kind !== "capacity") setReason("");
     setQuestion({ ...asked, changed });
     return true;
   }
@@ -75,6 +76,7 @@ export function useDeskQuestions() {
   function changeReason(next: string) {
     // The reason being typed replaces the one already given, sent or not.
     delete answersRef.current.hosting;
+    delete answersRef.current.supervision;
     setReason(next);
   }
 

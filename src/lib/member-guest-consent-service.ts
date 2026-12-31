@@ -17,6 +17,7 @@ import {
   type RemoveBookingGuestResult,
 } from "@/lib/booking-guest-removal-service";
 import type { FreedBookingNights } from "@/lib/booking-edit-freed-nights";
+import { alertBlockedForReview } from "@/lib/blocked-for-review-alert";
 import { startWaitlistPassForFreedNights } from "@/lib/booking-edit-waitlist-pass";
 import { resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
 import { createModificationAdditionalPaymentIntent } from "@/lib/booking-modification-settlement";
@@ -128,8 +129,8 @@ export type MemberGuestConsentOutcome =
    * email quotes it to the booking owner, so a second calculation here would be a
    * second chance to tell them the wrong number.
    */
-  | { outcome: "DECLINED"; removed: true; creditCents: number; freedNights?: FreedBookingNights | null; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit }
-  | { outcome: "EXPIRED"; removed: true; creditCents: number; freedNights?: FreedBookingNights | null; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit }
+  | { outcome: "DECLINED"; removed: true; creditCents: number; freedNights?: FreedBookingNights | null; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; removal?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit }
+  | { outcome: "EXPIRED"; removed: true; creditCents: number; freedNights?: FreedBookingNights | null; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; removal?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit }
   /** Claimed, but the guest is still on the booking and an admin must act. */
   | {
       outcome: "BLOCKED";
@@ -377,6 +378,7 @@ async function removeClaimedConsentGuest(
   xeroSettlement: GuestRemovalXeroSettlement;
   askRetirement: RemoveBookingGuestResult | undefined;
   paymentRequest: SilentEditPaymentRequestEdit;
+  result: RemoveBookingGuestResult;
 }> {
   try {
     const result = await removeBookingGuestInTransaction({
@@ -412,6 +414,7 @@ async function removeClaimedConsentGuest(
           ? result
           : undefined,
       paymentRequest: guestRemovalPaymentRequestEdit(result),
+      result,
     };
   } catch (err) {
     const refusal = consentRemovalRefusalMessage(err);
@@ -695,6 +698,7 @@ export async function respondToMemberGuestConsent(params: {
         freedNights: removal.freedNights,
         xeroSettlement: removal.xeroSettlement,
         askRetirement: removal.askRetirement,
+        removal: removal.result,
         paymentRequest: removal.paymentRequest,
       } as const;
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
@@ -838,6 +842,7 @@ export async function expireMemberGuestConsent(params: {
         freedNights: removal.freedNights,
         xeroSettlement: removal.xeroSettlement,
         askRetirement: removal.askRetirement,
+        removal: removal.result,
         paymentRequest: removal.paymentRequest,
       } as const;
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
@@ -1018,6 +1023,11 @@ async function runConsentAfterCommitSteps(
       logger.error({ err, bookingId, guestId }, "Failed to settle the asks a member-guest consent removal retired");
       return null;
     });
+  }
+
+  // A no, or a lapse, can take away a child's only adult, as any removal can.
+  if ((outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") && outcome.removal) {
+    alertBlockedForReview(bookingId, outcome.removal);
   }
 
   // `INV-LOCKOUT-073`: the owner's email about this names a credit, never an

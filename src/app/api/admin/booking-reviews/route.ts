@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/session-guards";
-import { buildBookingReviewListWhere } from "@/lib/booking-request-queue-where";
+import { loadSupervisionReviewCards } from "@/lib/adult-supervision-card";
+import { buildBookingReviewListWhere, reviewAwaitsOfficer } from "@/lib/booking-request-queue-where";
 import {
   bookingReviewReasonCodes,
   bookingReviewReasonSentences,
@@ -128,6 +129,10 @@ export async function GET(req: NextRequest) {
     decision route (`PATCH .../review`) cannot action — a dead end. #2365 owns
     broadening the queue together with the decision path that makes it usable.
   */
+  const cards = await loadSupervisionReviewCards(
+    prisma,
+    rows.filter(reviewAwaitsOfficer).map((booking) => booking.id),
+  );
   const data = rows.map(({ originBookingRequest, ...booking }) => {
     const codes = bookingReviewReasonCodes(booking);
     return {
@@ -139,6 +144,8 @@ export async function GET(req: NextRequest) {
       }),
       reviewReasonCodes: codes,
       reviewReasons: bookingReviewReasonSentences(codes),
+      /** The nights the officer is asked about; null once decided. */
+      reviewCard: cards.get(booking.id) ?? null,
     };
   });
 

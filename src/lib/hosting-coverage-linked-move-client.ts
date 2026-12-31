@@ -31,8 +31,10 @@ import {
 } from "@/lib/edit-quoted-figures";
 import { EDIT_REFUND_ROUTES, editRefundDestinationPhrase, type EditRefundRoute } from "@/lib/edit-refund-route";
 import { HOSTING_COVERAGE_STATE_KEY_PATTERN } from "@/lib/hosting-coverage-override-client";
+import { describeSupervisionNights } from "@/lib/adult-supervision";
 import { isCalendarDate } from "@/lib/club-time";
 import type { ClubFormat } from "@/lib/club-format";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
  * One booking the offer would move alongside the one the member asked about.
@@ -43,7 +45,7 @@ import type { ClubFormat } from "@/lib/club-format";
  * takes on no browser dependency by naming it, and two hand-kept copies of a wire
  * shape are two things that can disagree about what the server sends.
  */
-export interface HostingCoverageLinkedMoveBooking {
+export interface HostingCoverageLinkedMoveBooking extends LinkedMoveReview {
   /**
    * #5238 (`INV-MOD-062`): this booking's figures as the offer priced them,
    * echoed on `MOVE_BOTH` so its save refuses rather than settle another amount.
@@ -75,6 +77,45 @@ export interface HostingCoverageLinkedMoveBooking {
   priceDiffCents: number;
   /** Integer cents. The late-notice change fee this booking's own move attracts. */
   changeFeeCents: number;
+}
+
+/**
+ * What moving a booking leaves for an officer (`INV-HOST-057`). The offer's message
+ * says it (`linkedMoveReviewSentences`), so the browser does not read these fields.
+ */
+export interface LinkedMoveReview {
+  /** A child's nights with no adult who has agreed to come, which an officer must approve. */
+  reviewNights?: string[];
+  /** Nobody on the booking can check in until then; false when it is unpaid and waits to be paid instead. */
+  cannotCheckIn?: boolean;
+  /** The same on the other half of a split booking, when that half stays where it is. */
+  otherPart?: { nights: string[]; cannotCheckIn: boolean } | null;
+}
+
+/** Those that name a night, in one order, as the accept key binds them. */
+export function linkedMoveReviews(
+  bookings: ReadonlyArray<LinkedMoveReview & { bookingId: string }>,
+): Array<Required<LinkedMoveReview> & { bookingId: string }> {
+  return bookings
+    .flatMap(({ bookingId, reviewNights = [], cannotCheckIn = false, otherPart = null }) =>
+      reviewNights.length > 0 || otherPart ? [{ bookingId, reviewNights, cannotCheckIn, otherPart }] : [],
+    )
+    .sort((a, b) => compareOrdinal(a.bookingId, b.bookingId));
+}
+
+/** What the offer tells the member of that before they accept. */
+export function linkedMoveReviewSentences(
+  { reference, reviewNights = [], cannotCheckIn = false, otherPart }: Pick<HostingCoverageLinkedMoveBooking, "reference"> & LinkedMoveReview,
+  format: ClubFormat,
+): string[] {
+  const say = (where: string, nights: readonly string[], blocksCheckIn: boolean) =>
+    `On ${where}, a child would stay with no adult who has agreed to come on ` +
+    `${describeSupervisionNights(nights, format)}. An officer must approve that, and ` +
+    `${blocksCheckIn ? "nobody on it can check in" : "it cannot be paid"} until then.`;
+  return [
+    ...(reviewNights.length > 0 ? [say(`booking ${reference}`, reviewNights, cannotCheckIn)] : []),
+    ...(otherPart ? [say(`the other part of booking ${reference}, which stays where it is`, otherPart.nights, otherPart.cannotCheckIn)] : []),
+  ];
 }
 
 export interface HostingCoverageLinkedMovePromptData {

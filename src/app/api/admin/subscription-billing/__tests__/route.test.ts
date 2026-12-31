@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   confirmPreview: vi.fn(),
   reconcile: vi.fn(),
   enqueue: vi.fn(),
+  excludeInvoice: vi.fn(),
   audit: vi.fn(),
   revalidatePath: vi.fn(),
   charges: { findMany: vi.fn(), count: vi.fn() },
@@ -36,6 +37,7 @@ vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), warn: vi.fn() },
 }));
 vi.mock("@/lib/xero-subscription-invoices", () => ({ enqueueMembershipSubscriptionChargeOperation: mocks.enqueue }));
+vi.mock("@/lib/subscription-other-live-invoice", () => ({ excludeOtherSubscriptionInvoice: mocks.excludeInvoice }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.audit }));
 // #4098: the close's own guards are pinned in its service test; the route owns
 // the edit guard, the payload schema and the error mapping.
@@ -377,6 +379,16 @@ describe("admin subscription billing route", () => {
     const response = await POST(request({ action: "MARK_FAMILY_INVOICED", seasonYear: 2026, familyGroupId: "ghost" }));
     expect(response.status).toBe(404);
     expect(mocks.familyMarker.create).not.toHaveBeenCalled();
+  });
+
+  it("requires finance edit to exclude another invoice and supplies the signed-in officer", async () => {
+    const body = { action: "EXCLUDE_OTHER_INVOICE", seasonYear: 2026, memberId: "member-1", invoiceId: "invoice-1" };
+    mocks.requireAdmin.mockResolvedValueOnce({ ok: false, response: new NextResponse(null, { status: 403 }) });
+    expect((await POST(request(body))).status).toBe(403);
+    expect(mocks.requireAdmin).toHaveBeenCalledWith({ permission: { area: "finance", level: "edit" } });
+    expect(mocks.excludeInvoice).not.toHaveBeenCalled();
+    expect((await POST(request(body))).status).toBe(200);
+    expect(mocks.excludeInvoice).toHaveBeenCalledWith(body, "admin-1");
   });
 
   it("UNMARK_FAMILY_INVOICED releases the active marker and audits", async () => {

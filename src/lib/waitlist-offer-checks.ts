@@ -7,6 +7,7 @@
 import { BookingStatus, WaitlistMinimumStayBasis, type Booking, type Prisma } from "@prisma/client";
 
 import { logAudit } from "@/lib/audit";
+import type { AdultSupervisionMode } from "@/lib/adult-supervision";
 import { waitlistOfferAsksMembersAgain, waitlistOfferWaitsForReview } from "@/lib/booking-review";
 import type { ClubFormat } from "@/lib/club-format";
 import logger from "@/lib/logger";
@@ -156,10 +157,12 @@ export function offerNightsChanged(
   stay: Pick<StayRange, "checkIn" | "checkOut" | "nightsGone"> & { departed: readonly GuestName[]; guests: Parameters<typeof waitlistOfferWaitsForReview>[0]["guests"] },
   priceCents: number,
   format: ClubFormat,
-  booking: Omit<Parameters<typeof waitlistOfferWaitsForReview>[0], "guests">,
+  booking: Omit<Parameters<typeof waitlistOfferWaitsForReview>[0], "guests" | "checkIn" | "checkOut">,
   memberGuestPolicy: MemberGuestReplacementPolicy,
+  /** The choice for children with no adult at the lodge making the offer. */
+  supervisionMode: AdultSupervisionMode,
 ) {
-  const offered = { ...booking, guests: stay.guests };
+  const offered = { ...booking, checkIn: stay.checkIn, checkOut: stay.checkOut, guests: stay.guests };
   return {
     success: false as const,
     error:
@@ -171,7 +174,7 @@ export function offerNightsChanged(
       checkIn: stay.checkIn,
       checkOut: stay.checkOut,
       priceCents,
-      reviewBeforePayment: waitlistOfferWaitsForReview(offered, priceCents, memberGuestPolicy),
+      reviewBeforePayment: waitlistOfferWaitsForReview(offered, priceCents, memberGuestPolicy, supervisionMode),
       /** Set for an offer at another lodge only. */
       membersAskedAgain: booking.waitlistOfferedLodgeId ? waitlistOfferAsksMembersAgain(offered, memberGuestPolicy) : undefined,
       /** False when only the page was out of date, so this answer wrote nothing. */

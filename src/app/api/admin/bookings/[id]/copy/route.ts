@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { ApiError } from "@/lib/api-error";
-import { copyBookingToDraft } from "@/lib/admin-booking-copy";
+import { CopySupervisionReasonRequiredError, copyBookingToDraft } from "@/lib/admin-booking-copy";
 import { adminBookingCopyBodySchema } from "@/lib/admin-bookings-schemas/bookings";
 import { ADMIN_BOOKING_COPY_CONNECTION_SHAPE } from "@/lib/connection-shapes/bookings-bookings";
 import { connectionJson } from "@/lib/mcp-connection-request";
@@ -40,6 +40,7 @@ export async function POST(
       sourceBookingId: bookingId,
       targetCheckIn: parsed.data.checkIn,
       adminMemberId: guard.session.user.id,
+      adultSupervisionReason: parsed.data.adultSupervisionReason,
     });
     return connectionJson(request, result, ADMIN_BOOKING_COPY_CONNECTION_SHAPE);
   } catch (error) {
@@ -50,6 +51,9 @@ export async function POST(
       { context: { bookingId } },
     );
     if (contended) return contended;
+    if (error instanceof CopySupervisionReasonRequiredError) {
+      return NextResponse.json(error.question, { status: 409 });
+    }
     if (error instanceof ApiError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }

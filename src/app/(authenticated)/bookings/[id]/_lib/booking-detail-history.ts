@@ -6,6 +6,7 @@ import { bookingMoneyReconciliationForViewer } from "@/lib/booking-money-reconci
 import type { BoundClubTime } from "@/lib/club-time";
 import type { ClubFormat } from "@/lib/club-format";
 import { buildBookingHistoryItems } from "@/lib/booking-history";
+import { reviewReasonFor } from "@/lib/booking-review";
 import { loadRateMembershipLabelResolver } from "@/lib/rate-membership-label";
 import {
   narrativePaymentTaken,
@@ -181,7 +182,7 @@ export async function loadBookingDetailHistory({
       adminReviewStatus: facts.booking.adminReviewStatus,
       // ALP-1318: the officer's note, by the same rule as `bookingReviewNoticesFor`.
       adminReviewNotes: canSeeOwnerCredit ? facts.booking.adminReviewNotes : null,
-      adminReviewReason: facts.booking.adminReviewReason,
+      adminReviewReason: reviewReasonFor(facts.booking, { readsNights: canSeeOwnerCredit }),
     },
     events: narrativeEvents,
   }, format);

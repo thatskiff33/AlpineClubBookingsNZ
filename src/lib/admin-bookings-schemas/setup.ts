@@ -294,6 +294,9 @@ const hostScopesSchema = z
   .strict()
   .nullable();
 
+export const SUPERVISION_REFUSE_UNAVAILABLE_MESSAGE =
+  "Children without an adult can be allowed or sent to a Booking Officer. Refusing the booking is not available yet.";
+
 export const adultMemberHostingBodySchema = z.object({
   mode: z
     .enum(["INHERIT", "DISABLED", "ADMIN_REVIEW_REQUIRED", "ENFORCED"])
@@ -301,6 +304,15 @@ export const adultMemberHostingBodySchema = z.object({
   hostScopes: hostScopesSchema
     .optional()
     .describe("Which adult members count as hosts; null or omitted inherits the club's choice. At least one must be true."),
+  // Children need an adult (`INV-HOST-054`). Absent leaves the stored choice
+  // alone, so a page or app from before this field cannot reset it. ENFORCED is
+  // the hosting rule's only: nothing can refuse on it here yet.
+  supervisionMode: z
+    .enum(["INHERIT", "DISABLED", "ADMIN_REVIEW_REQUIRED"], {
+      error: SUPERVISION_REFUSE_UNAVAILABLE_MESSAGE,
+    })
+    .optional()
+    .describe("What happens when a child stays a night with no adult who has agreed to come: DISABLED allows it, ADMIN_REVIEW_REQUIRED sends the booking to an officer, INHERIT (a lodge only) follows the club-wide choice. Omit to leave it as it is."),
   // Required on EVERY write, with no server-side default (epic decision D-R6:
   // capacity mode is per policy and explicit for new policies). The column has
   // no database default either, so there is nowhere for an unstated value to

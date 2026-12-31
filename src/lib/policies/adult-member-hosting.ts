@@ -10,6 +10,7 @@ import type {
   UncoveredGuestNight,
 } from "@/lib/booking-policy-exceptions";
 import { ADULT_MEMBER_HOST_SCOPES } from "@/lib/booking-policy-exceptions";
+import type { AdultSupervisionMode } from "@/lib/adult-supervision";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
@@ -133,6 +134,8 @@ export interface AdultMemberHostingPolicyLike {
    * rather than failing to compile.
    */
   hostScopeSameGroupTrip?: boolean | null;
+  /** Children need an adult (`INV-HOST-054`): NULL or absent means this row did not decide. */
+  supervisionMode?: AdultMemberHostingMode | null;
 }
 
 /**
@@ -243,6 +246,12 @@ export interface ResolvedAdultMemberHostingPolicy {
    */
   hostScopes: AdultMemberHostScopeSet;
   hostScopeSource: AdultMemberHostingSettingSource;
+  /**
+   * What happens to a child staying a night with no adult (`INV-HOST-054`),
+   * resolved on its own: neither `mode` nor the host scopes change it.
+   */
+  supervisionMode: AdultSupervisionMode;
+  supervisionModeSource: AdultMemberHostingSettingSource;
 }
 
 /** Frozen onto every violation so a snapshot names the rule it came from. */
@@ -458,7 +467,10 @@ export function resolveAdultMemberHostingPolicy(
   // scope set, or override the scope set while inheriting the consequence, so a
   // lodge row that says INHERIT about its MODE can still carry a custom scope
   // set — which is why this cannot be folded into the branches below.
-  const hostScopes = resolveHostScopes(lodgeRow, clubRow);
+  const independent = {
+    ...resolveHostScopes(lodgeRow, clubRow),
+    ...resolveSupervisionMode(lodgeRow, clubRow),
+  };
 
   if (lodgeRow && lodgeRow.mode !== "INHERIT") {
     return {
@@ -471,7 +483,7 @@ export function resolveAdultMemberHostingPolicy(
         lodgeId: effectiveLodgeId,
         effectiveLodgeId,
       },
-      ...hostScopes,
+      ...independent,
     };
   }
 
@@ -494,7 +506,7 @@ export function resolveAdultMemberHostingPolicy(
         lodgeId: null,
         effectiveLodgeId,
       },
-      ...hostScopes,
+      ...independent,
     };
   }
 
@@ -512,7 +524,7 @@ export function resolveAdultMemberHostingPolicy(
       lodgeId: null,
       effectiveLodgeId,
     },
-    ...hostScopes,
+    ...independent,
   };
 }
 
@@ -542,6 +554,25 @@ function resolveHostScopes(
   return {
     hostScopes: DEFAULT_ADULT_MEMBER_HOST_SCOPES,
     hostScopeSource: "BUILT_IN_DEFAULT",
+  };
+}
+
+/**
+ * Resolve the children-need-an-adult choice (`INV-HOST-054`): the lodge's, else
+ * the club's, else an officer approves. A stored ENFORCED is read as officer
+ * approval, never as off: nothing can refuse on it yet, and a club that asked for
+ * the stricter answer must not get none.
+ */
+function resolveSupervisionMode(
+  lodgeRow: AdultMemberHostingPolicyLike | null,
+  clubRow: AdultMemberHostingPolicyLike | null,
+): Pick<ResolvedAdultMemberHostingPolicy, "supervisionMode" | "supervisionModeSource"> {
+  const decided = (row: AdultMemberHostingPolicyLike | null) =>
+    row?.supervisionMode && row.supervisionMode !== "INHERIT" ? row.supervisionMode : null;
+  const chosen = decided(lodgeRow) ?? decided(clubRow);
+  return {
+    supervisionMode: chosen === "DISABLED" ? "DISABLED" : "ADMIN_REVIEW_REQUIRED",
+    supervisionModeSource: decided(lodgeRow) ? "LODGE" : chosen ? "CLUB_WIDE" : "BUILT_IN_DEFAULT",
   };
 }
 

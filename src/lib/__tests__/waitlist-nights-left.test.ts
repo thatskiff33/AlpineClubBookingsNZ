@@ -206,7 +206,7 @@ describe("what is written", () => {
 
   it("for another lodge, keeps the stored prices that remain, or nothing when one is not known", async () => {
     const entry = sam();
-    await expect(dropPastNightsAtStoredPrices(client, entry, waitlistStayLeft(entry, TODAY)!)).resolves.toBe(true);
+    await expect(dropPastNightsAtStoredPrices(client, entry, waitlistStayLeft(entry, TODAY)!, CLUB_FORMAT_TEST)).resolves.toBe(true);
     expect(priceGuests).not.toHaveBeenCalled();
     expect(tx.booking.update.mock.calls[0]![0].data).toMatchObject({ checkIn: day(2), finalPriceCents: 10000 });
     expect(tx.bookingGuest.update).toHaveBeenCalledWith({
@@ -216,14 +216,14 @@ describe("what is written", () => {
     vi.clearAllMocks();
     const unknown = sam({ guests: [guest("g1", [1, 2, 3])] });
     unknown.guests[0]!.nights[2]!.priceCents = null;
-    await expect(dropPastNightsAtStoredPrices(client, unknown, waitlistStayLeft(unknown, TODAY)!)).resolves.toBe(false);
+    await expect(dropPastNightsAtStoredPrices(client, unknown, waitlistStayLeft(unknown, TODAY)!, CLUB_FORMAT_TEST)).resolves.toBe(false);
     expect(tx.booking.update).not.toHaveBeenCalled();
     expect(tx.bookingGuestNight.deleteMany).not.toHaveBeenCalled();
   });
 
   it("for another lodge, never lets the stored discount take the nights left below nothing", async () => {
     const entry = sam({ promoAdjustmentCents: -12000 });
-    await dropPastNightsAtStoredPrices(client, entry, waitlistStayLeft(entry, TODAY)!);
+    await dropPastNightsAtStoredPrices(client, entry, waitlistStayLeft(entry, TODAY)!, CLUB_FORMAT_TEST);
     expect(tx.booking.update.mock.calls[0]![0].data).toMatchObject({
       totalPriceCents: 10000, discountCents: 10000, promoAdjustmentCents: -10000, finalPriceCents: 0,
     });

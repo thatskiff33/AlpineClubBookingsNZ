@@ -336,6 +336,9 @@ describe("one authoritative evaluator and one resolver (#2569 §6, §7)", () => 
     for (const column of declared) {
       expect(window, column).toContain(`${column}: true,`);
     }
+    // The children's choice (`INV-HOST-054`) is read by the same select, and a
+    // column left out of it would read as "nobody chose".
+    expect(window).toContain("supervisionMode: true,");
     // And nothing that is not declared: a column deleted from the schema but left
     // here is the same runtime failure in reverse.
     const selected = [...window.matchAll(/(hostScope\w+):\s*true/g)]
@@ -1122,6 +1125,16 @@ describe("the same-owner refusal and the escalation seam (#2576 §6, §8, §9)",
     expect(batchService).toContain(
       "waiveChangeFee === true && chargeableChangeFeeCents > 0",
     );
+  });
+
+  it("lets only a linked move skip a booking's own reason (INV-HOST-057)", () => {
+    // `linkedMoveDependent` opens a review with a reason nobody typed, so a request must never carry it.
+    expect(sourceFilesNaming("linkedMoveDependent: true")).toEqual(["src/lib/booking-linked-date-move-service.ts"]);
+    expect(sourceFilesNaming("linkedMoveDependent")).toEqual([
+      "src/lib/booking-batch-modification-service.ts",
+      "src/lib/booking-linked-date-move-service.ts",
+      "src/lib/booking-modify-plan.ts",
+    ]);
   });
 
   it("states the dependent cohort clauses once, not at four sites (#3232)", () => {

@@ -30,6 +30,7 @@ import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/session-guards";
 import { subscriptionBillingPreviewSummary } from "@/lib/subscription-billing-preview-summary";
+import { excludeOtherSubscriptionInvoice } from "@/lib/subscription-other-live-invoice";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { enqueueMembershipSubscriptionChargeOperation } from "@/lib/xero-subscription-invoices";
@@ -244,18 +245,20 @@ export async function POST(request: Request) {
         await createAuditLog({
           action: "membership-subscription-billing.mark-family",
           category: "payment",
-          entityType: "FamilyGroup",
-          entityId: familyGroupId,
-          memberId: guard.session.user.id,
-          targetId: familyGroupId,
+          entityType: "FamilyGroup", entityId: familyGroupId,
+          memberId: guard.session.user.id, targetId: familyGroupId,
           details: JSON.stringify({ seasonYear, note: trimmedNote }),
         });
       }
       invalidate();
-      return connectionJson(request, {
-        success: true,
-        message: created ? "Family marked as already invoiced for this season." : "Family is already marked as invoiced.",
-      }, SUBSCRIPTION_BILLING_FAMILY_MARKER_CONNECTION_SHAPE);
+      const message = created ? "Family marked as already invoiced for this season." : "Family is already marked as invoiced.";
+      return connectionJson(request, { success: true, message }, SUBSCRIPTION_BILLING_FAMILY_MARKER_CONNECTION_SHAPE);
+    }
+    if (parsed.data.action === "EXCLUDE_OTHER_INVOICE") {
+      const released = await excludeOtherSubscriptionInvoice(parsed.data, guard.session.user.id);
+      invalidate();
+      const message = released ? "Invoice excluded for this season. Check the refreshed preview before billing." : "This invoice no longer holds the member.";
+      return NextResponse.json({ success: true, message });
     }
     if (parsed.data.action === "UNMARK_FAMILY_INVOICED") {
       // #2161 (D2): release the active marker (row retained for audit). Idempotent:
@@ -269,18 +272,14 @@ export async function POST(request: Request) {
         await createAuditLog({
           action: "membership-subscription-billing.unmark-family",
           category: "payment",
-          entityType: "FamilyGroup",
-          entityId: familyGroupId,
-          memberId: guard.session.user.id,
-          targetId: familyGroupId,
+          entityType: "FamilyGroup", entityId: familyGroupId,
+          memberId: guard.session.user.id, targetId: familyGroupId,
           details: JSON.stringify({ seasonYear, released: released.count }),
         });
       }
       invalidate();
-      return connectionJson(request, {
-        success: true,
-        message: released.count > 0 ? "Family marker removed; it can be billed again." : "Family was not marked as invoiced.",
-      }, SUBSCRIPTION_BILLING_FAMILY_MARKER_CONNECTION_SHAPE);
+      const message = released.count > 0 ? "Family marker removed; it can be billed again." : "Family was not marked as invoiced.";
+      return connectionJson(request, { success: true, message }, SUBSCRIPTION_BILLING_FAMILY_MARKER_CONNECTION_SHAPE);
     }
     if (parsed.data.action === "REFRESH_PREVIEW") {
       if (!isDateOnlyString(parsed.data.decisionDate)) {

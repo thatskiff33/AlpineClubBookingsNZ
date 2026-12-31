@@ -1,3 +1,6 @@
+import { assessPlannedParty } from "@/lib/adult-supervision-party";
+import { adultSupervisionQuestion } from "@/lib/adult-supervision-question";
+import { plannedSupervisionGuests } from "@/lib/booking-create-guests";
 import type { AgeTier } from "@prisma/client";
 
 import { bookingOwner } from "@/lib/booking-owner";
@@ -89,14 +92,41 @@ function toApiError(
   return missingRateForOfficer(error, "This booking cannot be copied to those dates");
 }
 
+/** The copy would book a child on nights with no adult, and the officer has given no reason yet. */
+export class CopySupervisionReasonRequiredError extends Error {
+  constructor(readonly question: ReturnType<typeof adultSupervisionQuestion>) {
+    super(question.error);
+    this.name = "CopySupervisionReasonRequiredError";
+  }
+}
+
+/**
+ * The copied nights are asked about afresh: an approval on the source booking was
+ * for its own nights and is never carried (`INV-HOST-056`).
+ */
+async function askAboutUncoveredNights(
+  lodgeId: string | null,
+  guests: Parameters<typeof plannedSupervisionGuests>[0],
+  range: { checkIn: Date; checkOut: Date },
+  format: ClubDateFormat,
+): Promise<void> {
+  const supervision = await assessPlannedParty(prisma, lodgeId, plannedSupervisionGuests(guests), range);
+  if (supervision.nights.length > 0) {
+    throw new CopySupervisionReasonRequiredError(adultSupervisionQuestion(supervision, format));
+  }
+}
+
 export async function copyBookingToDraft({
   sourceBookingId,
   targetCheckIn,
   adminMemberId,
+  adultSupervisionReason,
 }: {
   sourceBookingId: string;
   targetCheckIn: string;
   adminMemberId: string;
+  /** The officer's reason, given once they have been shown the nights. */
+  adultSupervisionReason?: string | undefined;
 }) {
   // The club's format (#3565), resolved once, before any transaction or
   // lock below — never per amount and never inside a transaction.
@@ -291,6 +321,7 @@ export async function copyBookingToDraft({
   });
   const guests = consentPlan.guests;
 
+  if (!adultSupervisionReason) await askAboutUncoveredNights(source.lodgeId, guests, { checkIn: newCheckIn, checkOut: newCheckOut }, format);
   const booking = await createDraftBooking({
     format,
     yearEndMonth,
@@ -305,6 +336,7 @@ export async function copyBookingToDraft({
     checkOut: newCheckOut,
     guests,
     notes: source.notes ?? undefined,
+    adultSupervisionReason,
     expectedArrivalTime: source.expectedArrivalTime ?? undefined,
     // #3029 (`INV-MOD-059`, `INV-GUEST-011`): a copy is a NEW stay, so its guest
     // rows are seeded afresh from the members' current profiles and the source
