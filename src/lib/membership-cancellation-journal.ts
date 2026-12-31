@@ -1,8 +1,9 @@
 import type { Prisma } from "@prisma/client";
-import { resolveSubscriptionMoneyPostingContext, waiveSubscriptionCharge, type BookingJournalContext } from "@/lib/member-money/doors";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { lockSubscriptionCharges, resolveSubscriptionMoneyPostingContext, waiveSubscriptionCharge, type BookingJournalContext } from "@/lib/member-money/doors";
 import { countOtherLiveMembersCoveredByCharge } from "@/lib/membership-cancellation-subscription-credit";
 import { prisma } from "@/lib/prisma";
-import { SETTLED_SUBSCRIPTION_STATUSES } from "@/lib/subscription-charge-already-paid";
+import { MEMBERSHIP_CHARGE_NO_INVOICE_STATUSES, SETTLED_SUBSCRIPTION_STATUSES } from "@/lib/subscription-charge-already-paid";
 
 /*
  * R20 (#4519, Ledger M7; `INV-MONEY-060`): what an approved membership
@@ -27,7 +28,7 @@ export async function postCancellationCreditNoteWaiver(input: { invoiceId: strin
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     await waiveSubscriptionCharge(tx, journal, { chargeId: charge.id, waiver: { kind: "cancellation", participantId: input.participantId },
       cents: input.creditedCents, actorMemberId: input.actorMemberId ?? null });
-  });
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
 /** The charges billed in the app only that a leaving member's cancellation may let off: unpaid, covering them now. */
@@ -43,11 +44,25 @@ export async function cancellationMayLetOffAppOnlyCharge(memberId: string, seaso
 }
 
 /**
+ * Hold the charges an approval may let off, straight after `lock(1)` and before
+ * the member's own row: a payment marked by hand and a member merge both take a
+ * charge before a member (`INV-LOCK-002`), so the approval does too.
+ */
+export async function lockAppOnlyChargesForCancellation(tx: Tx, memberId: string, seasonYear: number): Promise<void> {
+  await lockSubscriptionCharges(tx, (await appOnlyChargesOf(tx, memberId, seasonYear)).map((charge) => charge.id));
+}
+
+/**
  * R20 for a charge billed in the app only (#4519), in the approval's own
  * transaction: there is no Xero credit note to wait for. The rule is the one a
  * Xero bill follows (#2400): only the last member it covers who is still with the
  * club lets it off, the leaver must not have paid, and what was paid is kept. The
- * caller holds `lock(1)`, so two of a family leaving at once are judged in turn.
+ * caller holds `lock(1)` and the charge, so two of a family leaving at once are
+ * judged in turn.
+ *
+ * The charge itself is then done: it reads VOIDED, as a charge whose Xero invoice
+ * was voided does, and releases its members, so it no longer shows as owed and
+ * anyone it covered who rejoins this season can be billed again.
  */
 export async function letOffAppOnlyChargesOnCancellation(tx: Tx, journal: BookingJournalContext,
   input: { memberId: string; seasonYear: number; participantId: string; actorMemberId: string }): Promise<void> {
@@ -55,4 +70,10 @@ export async function letOffAppOnlyChargesOnCancellation(tx: Tx, journal: Bookin
   if (!charge || (await countOtherLiveMembersCoveredByCharge(tx, { chargeId: charge.id, leavingMemberId: input.memberId })) > 0) return;
   await waiveSubscriptionCharge(tx, journal, { chargeId: charge.id, waiver: { kind: "cancellation", participantId: input.participantId },
     cents: "unpaid", actorMemberId: input.actorMemberId });
+  const retired = await tx.membershipSubscriptionCharge.updateMany({
+    where: { id: charge.id, appOnly: true, status: { notIn: [...MEMBERSHIP_CHARGE_NO_INVOICE_STATUSES] } }, data: { status: "VOIDED" },
+  });
+  if (retired.count === 0) return;
+  await tx.memberSubscription.updateMany({ where: { chargeCoverage: { some: { chargeId: charge.id, releasedAt: null } } }, data: { voidGeneration: { increment: 1 } } });
+  await tx.membershipSubscriptionChargeCoverage.updateMany({ where: { chargeId: charge.id, releasedAt: null }, data: { releasedAt: new Date() } });
 }

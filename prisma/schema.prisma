@@ -180,6 +180,8 @@ enum MembershipSubscriptionChargeStatus {
   // membership sync. The row is KEPT for audit; its coverage claim is released
   // (MembershipSubscriptionChargeCoverage.releasedAt) so the member becomes
   // re-billable. Every delivery/retry consumer ignores a VOIDED charge.
+  // #4519: also a charge billed in the app only (`appOnly`) that a cancellation
+  // let off because the last member it covered left; released the same way.
   VOIDED
 }
 

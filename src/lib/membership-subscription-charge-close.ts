@@ -1,5 +1,6 @@
 import { createAuditLog } from "@/lib/audit";
 import { clubFormatValues } from "@/lib/club-format-server";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { closeSubscriptionCharge, resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
 import {
@@ -264,5 +265,5 @@ export async function closeAlreadyPaidSubscriptionCharge(input: {
       closed: true,
       message: heldCents === 0 ? closed : `${closed} The ${formatCents(heldCents, format)} recorded on it is now held for ${charge.recipientName}. It is not refunded and is not credit they can spend.`,
     };
-  });
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }

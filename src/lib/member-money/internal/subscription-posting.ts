@@ -61,6 +61,19 @@ export async function lockSubscriptionCharges(tx: Db, chargeIds: readonly string
   }
 }
 
+/**
+ * Hold every charge that names these members or covers their seasons, so a
+ * member merge takes charges before `Member` rows like every writer that marks,
+ * closes or lets off a charge (`INV-LOCK-002`).
+ */
+export async function lockSubscriptionChargesOfMembers(tx: Db, memberIds: readonly string[]): Promise<void> {
+  const mine = { in: [...memberIds] };
+  const charges = await tx.membershipSubscriptionCharge.findMany({
+    where: { OR: [{ recipientMemberId: mine }, { coverage: { some: { subscription: { memberId: mine } } } }] }, select: { id: true },
+  });
+  await lockSubscriptionCharges(tx, charges.map((charge) => charge.id));
+}
+
 interface ChargeBooks {
   chargeId: string;
   recipient: Extract<MemberMoneyDebtor, { kind: "MEMBER" }>;
@@ -280,12 +293,12 @@ export async function postSubscriptionManualReceipt(tx: Db, context: BookingJour
   return true;
 }
 
-/** An officer took back a hand-recorded payment: the receipt and what it paid are reversed, on a closed charge too. Caller holds the charge row. */
+/** A hand-recorded payment was taken back, by an officer or because Xero now decides the subscription: the receipt and what it paid are reversed, on a closed charge too. Caller holds the charge row. */
 export async function reverseSubscriptionManualReceipt(tx: Db, context: BookingJournalContext, input: Actor & { chargeId: string }): Promise<boolean> {
   if (isBookingJournalInactive(context)) return false;
   const receipt = (await receiptsOfCharges(tx, [input.chargeId])).find((row) => row.kind === "manual");
   if (!receipt) return false;
-  await reverseReceipt(tx, context, input.chargeId, receipt, { origin: "OFFICER", reason: "Subscription marked unpaid", actorMemberId: input.actorMemberId });
+  await reverseReceipt(tx, context, input.chargeId, receipt, { origin: input.actorMemberId ? "OFFICER" : "XERO", reason: input.actorMemberId ? "Subscription marked unpaid" : "Xero replaced the payment recorded by hand", actorMemberId: input.actorMemberId });
   return true;
 }
 

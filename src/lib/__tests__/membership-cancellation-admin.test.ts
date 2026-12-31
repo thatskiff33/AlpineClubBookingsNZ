@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => {
     tx,
     mayLetOff: vi.fn(async () => false),
     letOff: vi.fn(async () => undefined),
+    lockCharges: vi.fn(async () => undefined),
     transaction: vi.fn(async (callback: (txArg: typeof tx) => unknown) =>
       callback(tx),
     ),
@@ -77,6 +78,7 @@ vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-d
 vi.mock("@/lib/membership-cancellation-journal", () => ({
   cancellationMayLetOffAppOnlyCharge: mocks.mayLetOff,
   letOffAppOnlyChargesOnCancellation: mocks.letOff,
+  lockAppOnlyChargesForCancellation: mocks.lockCharges,
 }));
 vi.mock("@/lib/audit", () => ({
   createAuditLog: mocks.createAuditLog,
@@ -331,6 +333,8 @@ describe("membership cancellation admin review", () => {
     await reviewMembershipCancellationParticipant({ requestId: "request-1", participantId: "participant-1", action: "approve", adminMemberId: "admin-1" });
     expect(mocks.tx.$executeRaw.mock.calls.map((call) => (call[0] as string[]).join("?"))[0]).toBe("SELECT pg_advisory_xact_lock(1)");
     expect(mocks.letOff).toHaveBeenCalledExactlyOnceWith(mocks.tx, expect.anything(), { memberId: "member-1", seasonYear: 2026, participantId: "participant-1", actorMemberId: "admin-1" });
+    // The charge before the member's row, as a payment marked by hand and a merge take them.
+    expect(mocks.lockCharges.mock.invocationCallOrder[0]).toBeLessThan(mocks.tx.member.update.mock.invocationCallOrder[0]!);
     // After the member is marked cancelled, so they no longer count as covered.
     expect(mocks.letOff.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.tx.member.update.mock.invocationCallOrder[0]!);
   });

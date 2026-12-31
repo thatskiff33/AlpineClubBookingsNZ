@@ -93,9 +93,11 @@ async function booksOf(tx: Prisma.TransactionClient, chargeIds: readonly string[
 /** Whether the app reads a live charge as paid: every member it covers settled, one of them by paying; or a top-up Xero reads as paid. */
 function readsAsPaid(charge: Charge): boolean {
   if (charge.ageUpAdjustment) return charge.ageUpAdjustment.xeroInvoiceStatus === "PAID";
-  const active = charge.coverage.filter((row) => row.releasedAt === null);
-  return active.some((row) => row.subscription.status === "PAID") && active.every((row) => isSubscriptionSettled(row.subscription.status));
+  return paidBy(charge.coverage.filter((row) => row.releasedAt === null));
 }
+
+const paidBy = (covered: Charge["coverage"]) =>
+  covered.some((row) => row.subscription.status === "PAID") && covered.every((row) => isSubscriptionSettled(row.subscription.status));
 
 type Voided = { chargeId: string; subscriptionId: string };
 
@@ -159,7 +161,9 @@ function compareCharge(
     return;
   }
   if (charge.status === "VOIDED") {
-    if (unpaid > 0) note("VOIDED_DEBT_STANDS", unpaid);
+    // A void releases its members, so all it covered say whether it was paid since.
+    if (unpaid > 0 && paidBy(charge.coverage)) fault("PAID_WITHOUT_PROOF", unpaid);
+    else if (unpaid > 0) note("VOIDED_DEBT_STANDS", unpaid);
     return;
   }
   if (books.reversed) { fault("REVERSAL_DRIFT", charge.chargedAmountCents); return; }

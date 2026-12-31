@@ -286,7 +286,7 @@ export async function applyManualSubscriptionPayment(
         );
       }
       const now = new Date();
-      const [coveringChargeId] = await lockChargesCovering(tx, subscription.id, { active: true });
+      await lockChargesCovering(tx, subscription.id);
       // Status-fenced write: re-assert every guard inside the WHERE so a
       // concurrent second click, manual mark-paid, or Xero sync between the
       // read above and this write cannot double-apply or clobber (F4).
@@ -311,9 +311,7 @@ export async function applyManualSubscriptionPayment(
           409,
         );
       }
-      if (coveringChargeId) {
-        await postManualSubscriptionReceiptWhenSettled(tx, journal, { chargeId: coveringChargeId, paidAt: now, actorMemberId: input.actingMemberId });
-      }
+      await postManualSubscriptionReceiptWhenSettled(tx, journal, { subscriptionId: subscription.id, paidAt: now, actorMemberId: input.actingMemberId });
       const updated = await tx.memberSubscription.findUniqueOrThrow({
         where: { id: subscription.id },
         select: { id: true, memberId: true, seasonYear: true, status: true },
@@ -390,7 +388,7 @@ export async function applyManualSubscriptionPayment(
         409,
       );
     }
-    const coveringChargeIds = await lockChargesCovering(tx, subscription.id, { active: false });
+    const coveringChargeIds = await lockChargesCovering(tx, subscription.id);
     const restoredStatus: SubscriptionStatus = subscription.xeroInvoiceId
       ? "UNPAID"
       : "NOT_INVOICED";

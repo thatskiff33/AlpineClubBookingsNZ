@@ -1,4 +1,5 @@
 import { isPrismaUniqueConstraintError, isTransactionContention } from "@/lib/prisma-errors";
+import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { revalidateAdminPage } from "@/lib/admin-page-revalidation";
 import { NextRequest, NextResponse } from "next/server";
 import { parseJsonRequestBody } from "@/lib/api-json";
@@ -405,6 +406,9 @@ export async function POST(request: Request) {
     if (error instanceof CloseAlreadyPaidChargeError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
+    // #4519: a close waits for `lock(1)`. Losing that wait rolled it back whole.
+    const contended = transactionContendedResponse(error, "Subscription billing action contended for a transaction budget");
+    if (contended) return contended;
     logger.error({ err: error }, "Subscription billing action failed");
     return NextResponse.json(
       { error: "Subscription billing action failed." },

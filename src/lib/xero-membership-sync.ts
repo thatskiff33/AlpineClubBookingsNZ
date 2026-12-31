@@ -10,6 +10,8 @@
 import { Invoice, type XeroClient } from "xero-node";
 import logger from "@/lib/logger";
 import { prisma } from "./prisma";
+import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
+import { lockChargesCovering, reverseManualSubscriptionReceipts } from "@/lib/subscription-journal-postings";
 import { recordSubscriptionInvoicePayments } from "@/lib/subscription-xero-receipts";
 import { clubSeasonYear } from "./financial-year";
 import { SEASON_YEAR_MAX, SEASON_YEAR_MIN } from "@/lib/season-year-range";
@@ -864,7 +866,13 @@ export async function checkMembershipStatus(
     let subscriptionRecordId: string | null = null;
     if (matchedInvoiceId) {
       const clubTodayForFanout = dateOnlyInstantOf(clubTodayCalendarDate);
+      // #4519: resolved before the transaction (`INV-LOCK-004`).
+      const journal = await resolveSubscriptionMoneyPostingContext();
       const subscriptionRecord = await prisma.$transaction(async (tx) => {
+        // The charges before the row, as a mark by hand takes them, so whether a
+        // hand-recorded payment stands here cannot change before it is cleared.
+        const chargeIds = existingSubscription ? await lockChargesCovering(tx, existingSubscription.id) : [];
+        const markedByHand = chargeIds.length > 0 && (await tx.memberSubscription.count({ where: { memberId, seasonYear: year, manuallyMarkedPaidAt: { not: null } } })) > 0;
         const row = await tx.memberSubscription.upsert({
           where: {
             memberId_seasonYear: { memberId, seasonYear: year },
@@ -889,6 +897,9 @@ export async function checkMembershipStatus(
             paidAt: status.paidAt,
           },
         });
+        // Xero's answer replaces the mark, so the cash it recorded comes out too:
+        // left in, Xero's own payment for the same money would be counted beside it.
+        if (markedByHand) await reverseManualSubscriptionReceipts(tx, journal, { chargeIds, actorMemberId: null });
         await enqueueHostingCoverageReevaluationForMember(
           memberId,
           tx,

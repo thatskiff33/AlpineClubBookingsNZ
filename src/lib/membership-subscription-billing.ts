@@ -17,6 +17,7 @@ import {
 import { DEFAULT_MEMBERSHIP_SUBSCRIPTION_BILLING_SETTINGS } from "@/config/club-settings-defaults";
 import {
   confirmBillsVoidedChargeAgain,
+  lockVoidedChargesOfMembers,
   postConfirmedSubscriptionCharge,
   SUBSCRIPTION_CHARGE_JOURNAL_SELECT,
 } from "@/lib/subscription-journal-postings";
@@ -2023,6 +2024,8 @@ export async function confirmSubscriptionBillingPreview(input: {
   await prisma.$transaction(async (tx) => {
     if (billsVoidedAgain) await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     await lockSubscriptionBillingSeason(tx, input.preview.seasonYear);
+    // Before any subscription or member row, as every other holder takes a charge.
+    if (billsVoidedAgain) await lockVoidedChargesOfMembers(tx, input.preview.seasonYear, expectedMemberIds);
     const familyHolds: { rule?: FamilyInvoiceHoldRule } = {};
     const preview = await buildSubscriptionBillingPreview({
       seasonYear: input.preview.seasonYear,
@@ -2280,6 +2283,9 @@ export async function confirmSubscriptionBillingPreview(input: {
   }, {
     // A whole-club annual run touches every member sequentially; see the
     // constant for why Prisma's default 5s budget is not enough (#1886, F12).
+    // INV-LOCK-006 exception: a run that bills a voided charge again (#4519)
+    // holds lock(1) for the whole-club confirm, whose own work needs this longer
+    // budget. The route answers a lost wait as a retryable 503.
     timeout: SUBSCRIPTION_BILLING_CONFIRM_TIMEOUT_MS,
   });
   return {

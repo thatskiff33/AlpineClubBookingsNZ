@@ -54,7 +54,8 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import logger from "@/lib/logger";
 import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
-import { resolveBookingMoneyPostingContext, resolveSubscriptionMoneyPostingContext, waiveSubscriptionCharge } from "@/lib/member-money/doors";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { lockSubscriptionCharges, resolveBookingMoneyPostingContext, resolveSubscriptionMoneyPostingContext, waiveSubscriptionCharge } from "@/lib/member-money/doors";
 import { postAgeUpCreditLot } from "@/lib/member-credit-age-up";
 import { getSeasonEndCalendarDate } from "@/lib/policies/subscription";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
@@ -236,6 +237,8 @@ export async function settleAgeUpCreditOnInvoice(adjustmentId: string, creditNot
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     await lockMemberCreditLedger(memberId, tx);
+    // Before the adjustment's row: a member merge takes them in that order too.
+    await lockSubscriptionCharges(tx, [adjustment.seasonChargeId]);
     const claimed = await tx.memberSubscriptionAgeUpAdjustment.updateMany({
       where: { id: adjustmentId, kind: "CREDIT", status: "PENDING", creditInvoiceId: { not: null }, memberCreditId: null },
       data: { status: "CREDITED_ON_INVOICE", xeroCreditNoteId: creditNoteId },
@@ -257,7 +260,7 @@ export async function settleAgeUpCreditOnInvoice(adjustmentId: string, creditNot
       });
     }
     return true;
-  });
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
 export async function createAgeUpCredit(input: {

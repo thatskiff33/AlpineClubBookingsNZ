@@ -60,15 +60,19 @@ import {
 
 function wireTransaction(
   subscriptionRow: Record<string, unknown> | null,
-  options?: { fencedCount?: number; coveringChargeIds?: string[]; unsettledCovered?: number },
+  options?: { fencedCount?: number; coveringChargeIds?: string[]; unsettledCovered?: number; chargeStatus?: string },
 ) {
   const tx = {
     // #4519: the charges covering the subscription, and how many others they cover are still to pay.
     membershipSubscriptionChargeCoverage: {
       findMany: vi.fn().mockResolvedValue((options?.coveringChargeIds ?? []).map((chargeId) => ({ chargeId }))),
-      count: vi.fn().mockResolvedValue(options?.unsettledCovered ?? 0),
+    },
+    membershipSubscriptionCharge: {
+      findMany: vi.fn().mockResolvedValue((options?.coveringChargeIds ?? []).map((id) => ({ id, status: options?.chargeStatus ?? "QUEUED",
+        coverage: [{ subscriptionId: "sub-1", releasedAt: options?.chargeStatus === "VOIDED" ? new Date() : null }, { subscriptionId: "sub-2", releasedAt: options?.chargeStatus === "VOIDED" ? new Date() : null }] }))),
     },
     memberSubscription: {
+      count: vi.fn().mockResolvedValue(options?.unsettledCovered ?? 0),
       findUnique: vi.fn().mockResolvedValue(subscriptionRow),
       updateMany: vi.fn().mockResolvedValue({ count: options?.fencedCount ?? 1 }),
       findUniqueOrThrow: vi.fn().mockImplementation(async () => ({
@@ -97,6 +101,14 @@ describe("the money journal beside a hand-recorded payment (#4519)", () => {
     await applyManualSubscriptionPayment(paid);
     expect(postSubscriptionManualReceipt).toHaveBeenCalledExactlyOnceWith(tx, TEST_JOURNAL, expect.objectContaining({ chargeId: "charge-1", actorMemberId: "admin-1", paidAt: expect.any(Date) }));
     expect(vi.mocked(lockSubscriptionCharges).mock.invocationCallOrder[0]).toBeLessThan(tx.memberSubscription.updateMany.mock.invocationCallOrder[0]!);
+  });
+
+  it("with no live bill, records the cash on the voided one nobody has billed again, asking about every member it covered", async () => {
+    const tx = wireTransaction(unpaidRow, { coveringChargeIds: ["newer", "older"], chargeStatus: "VOIDED" });
+    postSubscriptionManualReceipt.mockResolvedValueOnce(false);
+    await applyManualSubscriptionPayment(paid);
+    expect(tx.memberSubscription.count.mock.calls[0]![0]).toMatchObject({ where: { id: { in: ["sub-1", "sub-2"] } } });
+    expect(postSubscriptionManualReceipt.mock.calls.map((call) => (call[2] as { chargeId: string }).chargeId)).toEqual(["newer", "older"]);
   });
 
   it("records nothing while another member on the charge has still to pay, or where no charge covers them", async () => {

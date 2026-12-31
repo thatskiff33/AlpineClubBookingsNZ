@@ -55,6 +55,7 @@ import { buildPrecomputedEntranceFeeContext } from "@/lib/xero-outbox-entrance-f
 import {
   buildEntranceFeeInvoiceIdempotencyKey,
   ENTRANCE_FEE_EXEMPT_MESSAGE,
+  getJoiningFeeItemCode,
 } from "@/lib/xero-mappings";
 import { createXeroCreditNoteForModification } from "@/lib/xero-modification-credit-notes";
 import { allocateAppliedCreditForBooking } from "@/lib/xero-applied-credit-allocation";
@@ -156,7 +157,7 @@ export async function enqueueXeroEntranceFeeInvoiceOperation(
     store?: Prisma.TransactionClient;
     /**
      * The membership season the joining fee is resolved in. REQUIRED alongside
-     * `store`: the chain below (`getEntranceFeeContext` ->
+     * `store`: the chain below (`getJoiningFeeTerms` ->
      * `resolveMemberJoiningFeeClassification`) would otherwise read the club's
      * timezone on the global client while the caller's transaction holds its
      * advisory locks, and that season picks the `JoiningFee` row whose amount
@@ -166,7 +167,7 @@ export async function enqueueXeroEntranceFeeInvoiceOperation(
     /**
      * The day the joining fee's schedule window is evaluated on. REQUIRED
      * alongside `store` for the identical reason as `seasonYear`, and enforced
-     * by `getEntranceFeeContext` (#3123): it selects the `JoiningFee` row whose
+     * by `getJoiningFeeTerms` (#3123): it selects the `JoiningFee` row whose
      * `amountCents` lands on an immutable invoice, and resolving it below a
      * caller's open transaction would read `ClubTimeSettings` on the global
      * client while that transaction holds its advisory locks.
@@ -244,7 +245,7 @@ export async function enqueueXeroEntranceFeeInvoiceOperation(
     requestPayload: {
       queueType: XERO_OUTBOX_ENTRANCE_FEE_TYPE,
       category: fee.category,
-      itemCode: fee.itemCode,
+      itemCode: await getJoiningFeeItemCode(fee.category),
       feeAmountCents,
       ...(description ? { description } : {}),
     },

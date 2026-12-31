@@ -31,7 +31,6 @@ import {
   everyActiveCoveredSubscriptionSettled,
   isChargeClosableAsAlreadyPaid,
   isChargeClosedAsAlreadyPaid,
-  isSubscriptionSettled,
   isOfficerDecisionException,
   isInvoicingPreviewWarning,
   STRAY_INVOICE_AFTER_CLOSE_CODE,
@@ -160,11 +159,22 @@ type BillingData = {
   settings: { invoiceDueDays: number; familyBillingMode: FamilyBillingMode };
 };
 
-/** A charge's state in words. One billed in the app only has no delivery to report: it is owed, or it is paid. */
+/** Whether every member the charge covers now is paid or owes nothing. False for an older cached payload that does not say. */
+const chargeSettled = (charge: BillingData["charges"][number]): boolean =>
+  charge.coverage.every((row) => row.subscription !== undefined) &&
+  everyActiveCoveredSubscriptionSettled(charge.coverage.map((row) => ({ releasedAt: row.releasedAt ?? null, subscription: row.subscription! })));
+
+/**
+ * A charge's state in words. One billed in the app only has no delivery to
+ * report: it is owed, paid, or let off when its last member left. A family's is
+ * paid once every member it covers is marked, so a part-marked one says so.
+ */
 function chargeBadge(charge: BillingData["charges"][number]): string {
   if (!charge.appOnly) return charge.status.replaceAll("_", " ");
-  const active = charge.coverage.filter((row) => row.releasedAt == null);
-  return active.length > 0 && active.every((row) => isSubscriptionSettled(row.subscription?.status ?? "")) ? "In the app: paid" : "In the app: owed";
+  if (charge.status === "VOIDED") return "In the app: let off";
+  const paid = charge.coverage.some((row) => row.releasedAt == null && row.subscription?.status === "PAID");
+  if (!paid) return "In the app: owed";
+  return chargeSettled(charge) ? "In the app: paid" : "In the app: owed, some members marked paid";
 }
 
 export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number }) {
@@ -308,11 +318,7 @@ export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number })
   // NOT_REQUIRED for an exempt member). A partly paid
   // charge shows its conflict message, which names the paths that work.
   const canOfferClose = (charge: BillingData["charges"][number]) =>
-    isChargeClosableAsAlreadyPaid(charge) &&
-    charge.coverage.every((row) => row.subscription !== undefined) &&
-    everyActiveCoveredSubscriptionSettled(
-      charge.coverage.map((row) => ({ releasedAt: row.releasedAt ?? null, subscription: row.subscription! })),
-    );
+    isChargeClosableAsAlreadyPaid(charge) && chargeSettled(charge);
 
   // #4098: the inline reason editor IS the confirm step, as for the family
   // marker; the reason is required and the server refuses a blank one. A
@@ -427,7 +433,7 @@ export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number })
           <>
             {xeroInvoicingOff ? (
               <Alert variant="info" title="Confirming bills in the app only">
-                {SUBSCRIPTION_BILLED_IN_APP_ONLY_MESSAGE} Tell each member what they owe. When they pay, record it in the subscriptions list with Mark as paid (manual).
+                {SUBSCRIPTION_BILLED_IN_APP_ONLY_MESSAGE} Tell each member what they owe. When they pay, record it in the subscriptions list with Mark as paid (manual). For a family charge, mark every member it covers.
               </Alert>
             ) : null}
             {xeroInvoicingOff && awaitingXeroCount > 0 ? (

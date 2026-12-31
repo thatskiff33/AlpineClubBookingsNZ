@@ -96,6 +96,7 @@ export { resolveStripeProviderFactClock } from "./internal/door-context";
 export {
   closeSubscriptionCharge,
   lockSubscriptionCharges,
+  lockSubscriptionChargesOfMembers,
   postJoiningFee,
   postSubscriptionCharge,
   postSubscriptionExemption,

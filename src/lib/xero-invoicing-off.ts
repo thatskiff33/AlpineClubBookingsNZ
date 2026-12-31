@@ -22,7 +22,7 @@ export const SUBSCRIPTION_BILLED_IN_APP_ONLY_MESSAGE =
 
 /** The approval's note to the officer, only when it raised an app-only charge. */
 export const SUBSCRIPTION_BILLED_IN_APP_ONLY_ON_APPROVAL_MESSAGE =
-  "Xero is not enabled, so the new subscription charge is billed in the app only. No Xero invoice will be made for it. Tell the member what they owe, and record the payment with Mark as paid (manual).";
+  "Xero is not enabled, so the new subscription charge is billed in the app only. No Xero invoice will be made for it. Tell the member what they owe, and record the payment with Mark as paid (manual). For a family charge, mark every member it covers.";
 
 /**
  * The annual-batch confirm's answer when Xero was switched off after its entry

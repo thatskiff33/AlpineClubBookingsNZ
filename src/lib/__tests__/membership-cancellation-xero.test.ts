@@ -226,23 +226,26 @@ describe("membership cancellation Xero operations", () => {
 
     it("a retry that allocates the note it finds lets the debt off then", async () => {
       invoice(123.45);
-      mocks.xeroObjectLinkFindFirst.mockResolvedValueOnce(note).mockResolvedValueOnce(null);
+      mocks.xeroObjectLinkFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(note).mockResolvedValueOnce(null);
       mocks.createCreditNoteAllocation.mockResolvedValue({ body: { allocations: [{ amount: 123.45 }] } });
       await run();
       expect(mocks.createCreditNotes).not.toHaveBeenCalled();
       expect(mocks.waiver).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ participantId: "participant_1", creditedCents: 12_345 }));
     });
 
-    it("a run that finds nothing due lets off what an earlier run recorded allocating", async () => {
+    // Xero reads a credited invoice as PAID, so a sync between the failed entry and the retry must not lose the let-off.
+    it.each(["UNPAID", "PAID"])("a retry on a subscription now read as %s first lets off what an earlier run recorded allocating, for the amount recorded", async (status) => {
+      mocks.memberSubscriptionFindUnique.mockResolvedValue({ ...unpaid, status });
       invoice(0);
-      mocks.xeroObjectLinkFindFirst.mockResolvedValueOnce(note).mockResolvedValueOnce({ id: "allocation-link" });
+      mocks.xeroObjectLinkFindFirst.mockResolvedValueOnce({ metadata: { invoiceId: "inv_sub_1", amountCents: 12_345, participantId: "participant_1" } }).mockResolvedValueOnce(note);
       await run();
-      expect(mocks.waiver).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ participantId: "participant_1", creditedCents: 12_345 }));
+      expect(mocks.xeroObjectLinkFindFirst.mock.calls[0]![0]).toMatchObject({ where: { localId: "sub_1", xeroObjectType: "ALLOCATION", active: true, metadata: { path: ["participantId"], equals: "participant_1" } } });
+      expect(mocks.waiver).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ invoiceId: "inv_sub_1", participantId: "participant_1", creditedCents: 12_345 }));
     });
 
     it("a balance of zero with no recorded allocation is the member paying, not a credit", async () => {
       invoice(0);
-      mocks.xeroObjectLinkFindFirst.mockResolvedValueOnce(note).mockResolvedValueOnce(null);
+      mocks.xeroObjectLinkFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(note).mockResolvedValueOnce(null);
       await run();
       expect(mocks.waiver).not.toHaveBeenCalled();
     });
@@ -611,6 +614,8 @@ describe("membership cancellation Xero operations", () => {
       // The sibling won the insert race, so this one's claim conflicts.
       mocks.xeroObjectLinkCreateMany.mockResolvedValue({ count: 0 });
       mocks.xeroObjectLinkFindFirst
+        // No allocation recorded for this cancellation (#4519).
+        .mockResolvedValueOnce(null)
         // The existing-credit-note lookup — keyed on THIS subscription, so a
         // racing sibling's credit note is invisible to it.
         .mockResolvedValueOnce(null)
@@ -891,6 +896,7 @@ describe("membership cancellation Xero operations", () => {
       unpaidFamilySubscription();
       // A previous run created the note; only the allocation is outstanding.
       mocks.xeroObjectLinkFindFirst
+        .mockResolvedValueOnce(null)
         .mockResolvedValueOnce({
           xeroObjectId: "cn_existing",
           xeroObjectNumber: "CN-9",

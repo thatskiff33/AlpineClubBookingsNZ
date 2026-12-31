@@ -52,11 +52,12 @@ import {
   serializeDate,
   serializeMember,
 } from "@/lib/member-serialization";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { prisma } from "@/lib/prisma";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
 import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
-import { cancellationMayLetOffAppOnlyCharge, letOffAppOnlyChargesOnCancellation } from "@/lib/membership-cancellation-journal";
+import { cancellationMayLetOffAppOnlyCharge, letOffAppOnlyChargesOnCancellation, lockAppOnlyChargesForCancellation } from "@/lib/membership-cancellation-journal";
 import { adminListPage, adminQueueCreatedOrder } from "@/lib/admin-list-page";
 import { queueApprovedMembershipCancellationXeroOperations } from "@/lib/xero-operation-outbox";
 
@@ -831,7 +832,10 @@ export async function reviewMembershipCancellationParticipant({
   const now = new Date();
   await prisma.$transaction(async (tx) => {
     // Before every other lock, and only then (`INV-LOCK-002`): it takes revenue back.
-    if (journal) await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    if (journal) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+      await lockAppOnlyChargesForCancellation(tx, participant.memberId, seasonYear);
+    }
     if (action === "approve") {
       // Admin-account guards (issue #1604/#1622). Approving a cancellation
       // clears active/canLogin on the target, a de-login of the same class the
@@ -1085,7 +1089,7 @@ export async function reviewMembershipCancellationParticipant({
       now,
       note,
     );
-  });
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 
   if (action === "approve") {
     // #2576 §8: settle the re-evaluation the cancellation recorded, now it has

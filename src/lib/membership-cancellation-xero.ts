@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { z } from "zod";
 import { Contact, type Contacts, type CreditNote } from "xero-node";
 import { getManagedGroupUniverse } from "@/lib/xero-member-grouping";
 import { buildMembershipCancellationApprovalBlockedMessage } from "@/lib/membership-cancellation-blocker-messages";
@@ -321,20 +321,25 @@ async function findStrandedSubscriptionInvoice(subscription: {
   };
 }
 
-/** The cents of a cancellation credit note already allocated to its invoice, as this app recorded both; 0 when it did not. */
-async function allocatedCancellationCents(subscriptionId: string, note: { xeroObjectId: string; metadata: Prisma.JsonValue }, invoiceId: string): Promise<number> {
-  const { metadata } = note;
-  const cents = metadata !== null && typeof metadata === "object" && !Array.isArray(metadata) ? metadata.amountCents : null;
-  if (typeof cents !== "number" || !Number.isSafeInteger(cents)) return 0;
-  const allocated = await prisma.xeroObjectLink.findFirst({
+/**
+ * #4519: what this participant's cancellation has already put on an invoice, from
+ * the allocation this app recorded once Xero took it. The one proof of a credit:
+ * a balance of zero, or a subscription read as paid, can as well be the member paying.
+ */
+async function recordedCancellationAllocation(subscriptionId: string, participantId: string): Promise<{ invoiceId: string; creditedCents: number } | null> {
+  const link = await prisma.xeroObjectLink.findFirst({
     where: {
       localModel: "MemberSubscription", localId: subscriptionId, xeroObjectType: "ALLOCATION", active: true,
-      xeroObjectId: buildAllocationId(note.xeroObjectId, invoiceId, cents), role: MEMBERSHIP_CANCELLATION_CREDIT_ALLOCATION_ROLE,
+      role: MEMBERSHIP_CANCELLATION_CREDIT_ALLOCATION_ROLE, metadata: { path: ["participantId"], equals: participantId },
     },
-    select: { id: true },
+    orderBy: { createdAt: "asc" },
+    select: { metadata: true },
   });
-  return allocated ? cents : 0;
+  const recorded = RECORDED_ALLOCATION.safeParse(link?.metadata);
+  return recorded.success ? { invoiceId: recorded.data.invoiceId, creditedCents: recorded.data.amountCents } : null;
 }
+
+const RECORDED_ALLOCATION = z.object({ invoiceId: z.string().min(1), amountCents: z.number().int().positive() });
 
 export async function createXeroMembershipCancellationCreditNote(
   params: {
@@ -365,6 +370,13 @@ export async function createXeroMembershipCancellationCreditNote(
 
   const operationClaim = params.syncOperation ?? null;
   const operationId = operationClaim?.id ?? null;
+  // #4519: an earlier run put the note on the invoice and stopped before its
+  // journal entry. Asked before anything below can skip, because the sync reads
+  // a credited invoice as paid and a paid subscription raises no credit.
+  const allocated = await recordedCancellationAllocation(subscription.id, params.participantId);
+  if (allocated) {
+    await postCancellationCreditNoteWaiver({ ...allocated, participantId: params.participantId, actorMemberId: params.createdByMemberId });
+  }
   const shouldCredit =
     (subscription.status === "UNPAID" || subscription.status === "OVERDUE") &&
     Boolean(subscription.xeroInvoiceId);
@@ -637,13 +649,6 @@ export async function createXeroMembershipCancellationCreditNote(
 
   const amountCents = centsFromAmount(invoice.amountDue ?? invoice.total);
   if (amountCents <= 0) {
-    // #4519: an earlier run put this note on the invoice and stopped before its
-    // journal entry. Only its recorded allocation proves that: a balance of zero
-    // can as well be the member paying.
-    const creditedCents = existingCreditLink ? await allocatedCancellationCents(subscription.id, existingCreditLink, invoiceId) : 0;
-    if (creditedCents > 0) {
-      await postCancellationCreditNoteWaiver({ invoiceId, participantId: params.participantId, creditedCents, actorMemberId: params.createdByMemberId });
-    }
     if (operationClaim) {
       await completeXeroSyncOperation(operationClaim, {
         responsePayload: {

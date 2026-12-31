@@ -20,7 +20,7 @@ import {
 import { OPEN_DELETION_REQUEST_STATUSES } from "@/lib/deletion-request-decision";
 import { deleteOwnedMemberPhotoBlobs } from "@/lib/member-photo";
 import { memberDisplayName } from "@/lib/member-serialization";
-import { isBookingJournalInactive, postMemberCreditMergeTransfer, postMemberMergeTransfer, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
+import { isBookingJournalInactive, lockSubscriptionChargesOfMembers, postMemberCreditMergeTransfer, postMemberMergeTransfer, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { MemberCreditLedgerBusyError, tryLockMemberCreditLedgers } from "@/lib/member-credit-ledger-lock";
 import { lockFamilyGroupsOf } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
@@ -1740,6 +1740,12 @@ export async function executeMemberMerge(params: {
         },
       );
     }
+
+    // #4519: the first rows merge takes. Marking a subscription paid or unpaid,
+    // and a cancellation, hold the charge and then wait for the `Member` row;
+    // merge re-points charges after it holds those rows, so without this the two
+    // would wait for each other.
+    await lockSubscriptionChargesOfMembers(tx, [masterId, loserId]);
 
     const [masterFull, loserFull] = await Promise.all([
       tx.member.findUnique({ where: { id: masterId } }),

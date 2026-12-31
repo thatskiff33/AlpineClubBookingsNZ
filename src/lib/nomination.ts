@@ -1904,7 +1904,7 @@ export async function approveMemberApplication(
           createdByMemberId: adminMemberId,
           // The season resolved BEFORE this transaction opened. Required by the
           // enqueue whenever a transaction client is supplied, because the
-          // joining-fee chain below it (`getEntranceFeeContext` ->
+          // joining-fee chain below it (`getJoiningFeeTerms` ->
           // `resolveMemberJoiningFeeClassification`) would otherwise read the
           // club's zone from the database while this transaction holds the
           // application and member-lifecycle locks — and that season selects the

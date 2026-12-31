@@ -154,6 +154,41 @@ const censusOf = async (chargeIds: string[]) => {
     expect(await censusOf([old.chargeId, rebill.chargeId])).toEqual({ faults: [], information: [] });
   });
 
+  it("cash marked after a void pays the voided bill, so nobody is told a paid season is still owed (#4519)", async () => {
+    const sam = await payingMember();
+    await (await bill([sam]))();
+    const { chargeId, subscriptionId } = await chargeOf(sam);
+    const voidedInvoiceId = await invoice(chargeId);
+    await sync.releaseVoidedSubscriptionInvoice({ subscriptionId, memberId: sam, seasonYear: SEASON, voidedInvoiceId });
+    await db.memberSubscription.update({ where: { id: subscriptionId }, data: { status: "PAID" } });
+    expect((await censusOf([chargeId])).faults).toEqual([["PAID_WITHOUT_PROOF", 11_500]]);
+    await db.memberSubscription.update({ where: { id: subscriptionId }, data: { status: "NOT_INVOICED" } });
+    await mark(subscriptionId, "paid");
+    expect([await collected(chargeId), await balance(sam)]).toEqual([11_500, 0]);
+    expect(await censusOf([chargeId])).toEqual({ faults: [], information: [] });
+    await mark(subscriptionId, "unpaid");
+    expect([await collected(chargeId), await balance(sam)]).toEqual([0, 11_500]);
+  });
+
+  it("a mark waits for a merge that holds the member's charges, before it writes the subscription or the member (#4519)", async () => {
+    const sam = await payingMember();
+    await (await bill([sam]))();
+    const { chargeId, subscriptionId } = await chargeOf(sam);
+    let marked: Promise<unknown> | undefined;
+    await db.$transaction(async (tx) => {
+      await doors.lockSubscriptionChargesOfMembers(tx, [sam]);
+      let done = false;
+      marked = mark(subscriptionId, "paid").then(() => { done = true; });
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(done).toBe(false);
+      // The merge can still take both rows: the mark holds neither.
+      await tx.$executeRaw`SELECT 1 FROM "MemberSubscription" WHERE "id" = ${subscriptionId} FOR UPDATE NOWAIT`;
+      await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${sam} FOR UPDATE NOWAIT`;
+    });
+    await marked;
+    expect(await collected(chargeId)).toBe(11_500);
+  });
+
   it("a family's cash posts whole on the last mark, once when two officers mark at the same moment, and comes back on any unmark", async () => {
     const [parent, partner] = [await fixture.member(), await fixture.member()];
     const family = await fixture.charge(parent, [34_500], {}, [parent, partner]);
@@ -232,6 +267,10 @@ const censusOf = async (chargeIds: string[]) => {
     await Promise.all([leave(parent), leave(partner)]);
     expect([await live(chargeId), await balance(parent)]).toEqual([0, 0]);
     expect(await db.memberMoneyEvent.count({ where: { eventKey: { startsWith: `subscription-cancellation:${PREFIX}p-` } } })).toBe(1);
+    // Done with: it no longer reads as owed, and a member who rejoins this season can be billed again.
+    const done = await db.membershipSubscriptionCharge.findUniqueOrThrow({ where: { id: chargeId }, select: { status: true, coverage: { select: { releasedAt: true, subscription: { select: { voidGeneration: true } } } } } });
+    expect([done.status, done.coverage.every((row) => row.releasedAt !== null && row.subscription.voidGeneration === 1)]).toEqual(["VOIDED", true]);
+    expect(await censusOf([chargeId])).toEqual({ faults: [], information: [] });
   });
 
   it("a credit note's waiver posts once and never touches a bill from before M7", async () => {

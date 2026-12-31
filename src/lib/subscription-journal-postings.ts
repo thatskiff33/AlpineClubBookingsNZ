@@ -46,6 +46,11 @@ export async function confirmBillsVoidedChargeAgain(seasonYear: number, memberId
   return memberIds.length > 0 && (await voidedChargesOf(prisma, { seasonYear, memberId: { in: [...memberIds] } })).length > 0;
 }
 
+/** Hold the voided charges a confirm is about to replace, before it writes a new one: the row order of `lockSubscriptionCharges`' other callers. */
+export async function lockVoidedChargesOfMembers(tx: Tx, seasonYear: number, memberIds: readonly string[]): Promise<void> {
+  await lockSubscriptionCharges(tx, (await voidedChargesOf(tx, { seasonYear, memberId: { in: [...memberIds] } })).map((charge) => charge.id));
+}
+
 /** R18 for a charge row this transaction has just written. A row found by its key is a repeat, and posts nothing. */
 export async function postConfirmedSubscriptionCharge(tx: Tx, journal: BookingJournalContext, input: {
   charge: Prisma.MembershipSubscriptionChargeGetPayload<{ select: typeof SUBSCRIPTION_CHARGE_JOURNAL_SELECT }>;
@@ -62,35 +67,47 @@ export async function postConfirmedSubscriptionCharge(tx: Tx, journal: BookingJo
 }
 
 /**
- * R08 after an officer marked a member paid by hand, holding the charge row
+ * R08 after an officer marked a member paid by hand, holding the charge rows
  * taken before the subscription's own write. The charge's whole amount posts
  * once, on the mark that leaves every subscription it covers either marked paid
  * by hand or not required. A family with a member still to pay posts nothing,
  * and the subscription census lists it.
+ *
+ * The charge is the one billing the member now. With none, it is a voided one
+ * nobody has billed again: a void leaves the debt standing, so the cash pays it.
+ * A void releases its members, so all it ever covered are asked about. A voided
+ * charge already replaced, let off or paid asks for nothing, and nothing posts.
  */
 export async function postManualSubscriptionReceiptWhenSettled(tx: Tx, journal: BookingJournalContext,
-  input: { chargeId: string; paidAt: Date; actorMemberId: string }): Promise<void> {
-  const unsettled = await tx.membershipSubscriptionChargeCoverage.count({
-    where: { chargeId: input.chargeId, releasedAt: null, subscription: { NOT: SETTLED_BY_HAND } },
+  input: { subscriptionId: string; paidAt: Date; actorMemberId: string }): Promise<void> {
+  const covering = await tx.membershipSubscriptionCharge.findMany({
+    where: { coverage: { some: { subscriptionId: input.subscriptionId } }, OR: [{ status: "VOIDED" }, { coverage: { some: { subscriptionId: input.subscriptionId, releasedAt: null } } }] },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { id: true, status: true, coverage: { select: { subscriptionId: true, releasedAt: true } } },
   });
-  if (unsettled === 0) await postSubscriptionManualReceipt(tx, journal, input);
+  const active = covering.filter((charge) => charge.coverage.some((row) => row.subscriptionId === input.subscriptionId && row.releasedAt === null));
+  for (const charge of active.length > 0 ? active : covering) {
+    const covered = charge.coverage.filter((row) => charge.status === "VOIDED" || row.releasedAt === null).map((row) => row.subscriptionId);
+    const unsettled = await tx.memberSubscription.count({ where: { id: { in: covered }, NOT: SETTLED_BY_HAND } });
+    if (unsettled === 0 && await postSubscriptionManualReceipt(tx, journal, { chargeId: charge.id, paidAt: input.paidAt, actorMemberId: input.actorMemberId })) return;
+  }
 }
 
 const SETTLED_BY_HAND = {
   OR: [{ status: "NOT_REQUIRED" }, { status: "PAID", manuallyMarkedPaidAt: { not: null }, xeroInvoiceId: null }],
 } satisfies Prisma.MemberSubscriptionWhereInput;
 
-/** Every charge that ever covered a subscription, its rows held: an unmark takes back the cash on a closed charge too. */
-export async function lockChargesCovering(tx: Tx, subscriptionId: string, only: { active: boolean }): Promise<string[]> {
+/** Every charge that ever covered a subscription, its rows held: a mark can pay a voided one, and an unmark takes back the cash on a closed one too. */
+export async function lockChargesCovering(tx: Tx, subscriptionId: string): Promise<string[]> {
   const covering = await tx.membershipSubscriptionChargeCoverage.findMany({
-    where: { subscriptionId, ...(only.active ? { releasedAt: null } : {}) }, distinct: ["chargeId"], orderBy: { chargeId: "asc" }, select: { chargeId: true },
+    where: { subscriptionId }, distinct: ["chargeId"], orderBy: { chargeId: "asc" }, select: { chargeId: true },
   });
   const chargeIds = covering.map((row) => row.chargeId);
   await lockSubscriptionCharges(tx, chargeIds);
   return chargeIds;
 }
 
-/** An officer took back a payment recorded by hand: reverse its receipt wherever it stands. The caller holds the rows (`lockChargesCovering`). */
-export async function reverseManualSubscriptionReceipts(tx: Tx, journal: BookingJournalContext, input: { chargeIds: readonly string[]; actorMemberId: string }): Promise<void> {
+/** A payment recorded by hand no longer stands, taken back by an officer or replaced by what Xero says: reverse its receipt wherever it is. The caller holds the rows (`lockChargesCovering`). */
+export async function reverseManualSubscriptionReceipts(tx: Tx, journal: BookingJournalContext, input: { chargeIds: readonly string[]; actorMemberId: string | null }): Promise<void> {
   for (const chargeId of input.chargeIds) await reverseSubscriptionManualReceipt(tx, journal, { chargeId, actorMemberId: input.actorMemberId });
 }

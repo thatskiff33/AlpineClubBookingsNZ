@@ -14,6 +14,7 @@ export const resolveSubscriptionMoneyPostingContext = vi.fn(async () => TEST_JOU
 export const resolveBookingMoneyPostingContext = vi.fn(async () => TEST_JOURNAL);
 export const isBookingJournalInactive = () => false;
 export const lockSubscriptionCharges = vi.fn(async (_tx: unknown, _chargeIds: readonly string[]) => undefined);
+export const lockSubscriptionChargesOfMembers = vi.fn(async (_tx: unknown, _memberIds: readonly string[]) => undefined);
 export const postSubscriptionCharge = vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => "posted");
 export const postSubscriptionExemption = vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => undefined);
 export const postJoiningFee = vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => true);
