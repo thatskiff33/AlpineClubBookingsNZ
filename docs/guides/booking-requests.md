@@ -446,7 +446,10 @@ then Save or Cancel.
    downstream reads it: the price, the list of attendees the school sees, the
    guest count in their email, the beds held when you send the quote, and the
    booking created at approval. The named teachers and parent helpers are kept
-   exactly as submitted, and the group can never exceed the lodge's capacity.
+   exactly as submitted. The numbers you save can never exceed the lodge's
+   capacity. Beds already held are the exception: if the lodge's bed count is cut
+   after they were held, the group can still be approved, as long as it takes no
+   more beds than are held.
 
    When the school knows the adult headcount but not every name, use **Correct
    this request** to enter **Adult names pending** separately from the named
@@ -492,6 +495,16 @@ then Save or Cancel.
    confirmation while they wait; accepting does not create an invoice, payment
    link, or hut-leader PIN. Use **Decline** with an optional reason to release
    the held beds and turn it down.
+
+   A request whose beds are held can be approved even if others were then booked
+   over capacity or given the whole lodge, or the lodge's bed count was cut, as
+   long as its party takes no more beds than are held; any extra bed needs room,
+   and is refused while another booking holds the whole lodge.
+
+   After a cut, approving a general request does not make its beds safe: if it is
+   still unpaid at its payment deadline and the lodge is now too small, the booking
+   can be cancelled. Before approving, check there is room, or tell the requester
+   that paying before the deadline is what secures the beds.
 
    After school approval, the success message confirms the booking and whether
    teacher hut-leader assignments were created (they are, only when the
@@ -1045,7 +1058,7 @@ cannot, so that is an ordinary bit of tidying rather than something to report.
 | A booking needs a review, but it is not on the Approvals tab. Its page says **Admin review required.** and the member cannot pay | An earlier version did not record that anyone was waiting to decide. To find these, open **Bookings**, set **Changes** to **Requires review**, and open each unpaid booking whose stay has not ended. **Awaiting admin review.** or **Approved by admin.** means it is fine | Check it as you would any review. If you are happy with it and check-in is after today, open **Edit Booking** and save a small change, such as correcting a guest's name. That approves it in your name, and the member can then pay. Before you save, the panel lists each child's nights with no adult, which are the nights you approve. Only a non-member's name can be corrected: if every guest is a member, add a night and save, then take it off again. That needs room in the lodge, and so does any change when guests stay different nights. If check-in is today, or the stay has started, a small change is refused. Tick **Move locked/past dates (admin override)** instead, choose **Recalculate price**, move check-out one day later and save, then do the same to move it back. If the lodge is full, each save first asks you to tick that you are overbooking it; a whole-lodge hold on those nights refuses it. Do not move check-out if guests stay different nights: it puts everyone on every night and raises the price. Cancel that booking and make it again. If you are not happy with it, or cannot make room, cancel it |
 | After you approve, a member is told **Fully credit-covered bookings do not take card payment** | Their account credit covers the whole price, and approving did not book it. That happens to a booking approved before an update fixed this, and to one that already had a payment record, came from a booking request, or was not `AWAITING_REVIEW` on its card. Any other is booked when you approve it | Check the lodge has room, then open **Edit Booking** and save a small change, such as correcting a guest's name. That marks it paid and returns any credit above the price. It needs a check-in after today and a non-member guest whose name can be corrected. Without those it cannot be finished in the app yet |
 | A member cannot take a guest off or correct a name, and is told **Not enough beds available for these changes** | The booking is unpaid and holds no beds yet, and the lodge is full. Taking a guest off in **Edit Booking** then needs free beds, and so does any change that sends the booking to an officer. Your own change to a `DRAFT` needs them too if it leaves it waiting on **Approvals**; adding an adult does not, and nor does **Shift dates only**. Nothing was changed. A full lodge never stops a guest taking themselves off | Free some beds and ask the member to try again, or cancel the booking. For a name on a booking already on **Approvals**, deciding the review is enough |
-| Approve fails with a capacity message | The lodge is full for one or more nights | The dialog lists the full dates; free capacity or adjust the request |
+| Approve fails with a capacity message | The lodge is full for one or more nights | The dialog lists the full dates; free capacity or adjust the request. If the request already holds beds, only the extra ones need room |
 | Approving a policy exception says the request "stays pending" | The lodge filled up between the member asking and you deciding | Nothing was created. The queue has already refreshed, so approve it again once beds free up, or refuse it with a reason |
 | Approving a policy exception asks you where a refund should go | The change reduces the price of a booking that is already paid, so the money has to go somewhere | Pick **Refund to the card** or **Account credit** on the decision form, then approve again |
 | Approving a policy exception says it was approved "but some follow-up work failed" | The booking really was created or changed — a later step (an email, an accounting hand-off, an audit write) did not finish | The request is APPROVED and the booking is real. Do NOT approve again. Check the booking, and tell the member yourself if they did not get the email |
