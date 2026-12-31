@@ -805,7 +805,13 @@ Before it reads the booking, the back-post seeds the payment's missing
 transaction rows through the live seeding writer
 (`ensurePaymentTransactionsBackfilled`), inside the same transaction and locks
 (owner decision Q1, 26 Oct 2026). Only a payment that names a Stripe intent can
-be seeded. A seeded row's refunded total says how much went back, never in how
+be seeded. Each row carries its payment's date, because an extra dated today
+would be chased as if asked for today. Seeding splits the payment's total
+between its charges, which clears the Net Collected warning about a collected
+extra (`summarizeAdditionalLedgerGap`). So where it would, Stripe's stored
+captures must show each charge at the seeded figure, or the booking is refused
+(`LEGACY_CAPTURE_UNPROVEN`). A payment naming one intent as both charges is
+refused too. A seeded row's refunded total says how much went back, never in how
 many parts, so a card refund with no `PaymentRefund` row is recorded only from
 Stripe's own stored records (`StripeBalanceTransactionEvidence`), each under its
 Stripe id: in the club's currency, none of them failed later, none recorded
@@ -817,7 +823,8 @@ total first. Otherwise the booking is refused whole
 recording it would raise the Xero refund note the app asks for, an officer's
 question about a voided one included, which a
 first refund row can do (`resolveStripeCashRefundEvidence`; the owner's question
-on #3879), or where the charge is a late capture. The refund
+on #3879), where it would make the refunded total read as short
+(`deriveRefundedTotalShortfall`), or where the charge is a late capture. The refund
 rows are written without raising the refunded total, which already counts them.
 The back-post reads the owner's acknowledgement file by this census's own
 matching rule (`judgeBackPost`): an exact entry lets its disagreement stand, a
