@@ -5,7 +5,7 @@ import { adminHref } from "@/lib/admin-hubs";
 import { refusalMessageOr } from "@/lib/api-error-message";
 import { NoBedsHeldNote } from "@/components/admin/booking-requests/no-beds-held-note";
 import { bookingReviewNotice, releasedStaySentence, STAYS_UNTIL_CLOSED } from "@/components/admin/booking-requests/approval-result-notice";
-import { adminNotesLabel, ReviewNights } from "@/components/admin/booking-requests/review-nights";
+import { adminNotesLabel, missingNotesRefusal, ReviewNights } from "@/components/admin/booking-requests/review-nights";
 import type { SupervisionReviewCard } from "@/lib/adult-supervision-card";
 import * as refusals from "@/components/admin/booking-requests/booking-request-refusals";
 
@@ -238,13 +238,9 @@ export function BookingApprovalsPanel({
   // notify-choice dialog. Both decisions email the member either way, so the
   // dialog always asks; the actual PATCH runs from confirmNotify.
   function requestDecision(bookingId: string, decision: "APPROVED" | "REJECTED") {
-    const adminNotes = notesById[bookingId]?.trim() ?? "";
-    if (decision === "REJECTED" && !adminNotes) {
-      showActionError("Please add admin notes before rejecting so the member gets a reason.");
-      return;
-    }
-    if (decision === "APPROVED" && !adminNotes && cardOf(bookingId)?.hostingPending) {
-      showActionError("Please add admin notes: approving also accepts guests with no adult member hosting them.");
+    const notesRefusal = notesById[bookingId]?.trim() ? null : missingNotesRefusal(decision, cardOf(bookingId));
+    if (notesRefusal) {
+      showActionError(notesRefusal);
       return;
     }
     setError("");

@@ -25,7 +25,7 @@ lines: 497
 reason: the quote predicts consent for the party it prices and answers the nights.
 
 file: src/lib/booking-create.ts
-lines: 2059
+lines: 2053
 reason: each create passes its lodge and nights to the rule and names the children once their rows exist, in its own transaction.
 
 file: src/lib/member-guest-consent-service.ts
@@ -65,11 +65,11 @@ lines: 482
 reason: one more field in the card's one draft and save; the control is its own component.
 
 function: src/components/admin/booking-requests/booking-approvals-panel.tsx#BookingApprovalsPanel
-lines: 569
+lines: 566
 reason: the card's key and nights; the list is its own component.
 
 function: src/lib/booking-create.ts#createDraftBooking
-lines: 327
+lines: 319
 reason: each create passes its lodge and nights to the rule and names the children once their rows exist, in its own transaction.
 
 function: src/lib/booking-create.ts#createConfirmedBooking
@@ -89,7 +89,7 @@ lines: 558
 reason: two doors that had no check now judge, write and report it, each step inside the transaction it guards.
 
 function: src/lib/booking-guest-removal-service.ts#removeBookingGuestInTransaction
-lines: 806
+lines: 805
 reason: the change is judged, both halves written and the newly blocked half reported, in the removal's transaction.
 
 function: src/lib/booking-modify-plan.ts#prepareGuestPlan

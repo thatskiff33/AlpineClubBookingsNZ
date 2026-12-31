@@ -10,6 +10,17 @@ export function adminNotesLabel(card: SupervisionReviewCard | null): string {
     : "Admin notes (required to reject; optional for approval)";
 }
 
+/** Why a decision cannot go ahead with no notes, or null when it needs none. */
+export function missingNotesRefusal(
+  decision: "APPROVED" | "REJECTED",
+  card: SupervisionReviewCard | null | undefined,
+): string | null {
+  if (decision === "REJECTED") return "Please add admin notes before rejecting so the member gets a reason.";
+  return card?.hostingPending
+    ? "Please add admin notes: approving also accepts guests with no adult member hosting them."
+    : null;
+}
+
 /**
  * The nights an officer is deciding on an open no-adult review (`INV-HOST-056`),
  * with the hosting rule's beside them when that review is open too: one card, one
