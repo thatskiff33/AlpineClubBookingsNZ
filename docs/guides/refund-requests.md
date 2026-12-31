@@ -200,7 +200,8 @@ the club will let them know. They asked for nothing, so it is not an appeal.
    credit, to a card, or on the refund list and not yet paid.
 2. If the bank shows a payment for one that is **not yet paid** in the list, mark
    that one paid on the refund list first, then come back. It is not a second
-   refund, and it must not be paid twice.
+   refund, and it must not be paid twice. If one says **by bank transfer or in
+   cash**, the app has no record of which, so find out first.
 3. Ask one question: **Does the bank show a refund that is not in this list?** Don't
    just count the refunds at the bank. Account credit, cash and card refunds are not bank
    transfers, so a bank transfer for the same amount is not in the list.

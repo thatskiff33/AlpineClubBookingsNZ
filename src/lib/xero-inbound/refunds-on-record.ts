@@ -40,16 +40,16 @@ export async function readRefundsOnRecord(
   const everyTask = await db.manualRefundTask.findMany({
     where: {
       paymentId,
-      status: { in: ["OPEN", "COMPLETED"] },
       settledAsCreditId: null,
       OR: [CANCELLATION_HAND_BACK_WHERE, NON_CANCELLATION_HAND_BACK_WHERE],
       ...(exceptTaskId ? { NOT: { id: exceptTaskId } } : {}),
     },
     select: { id: true, status: true, amountCents: true, createdAt: true, completedAt: true, reviewContext: true },
   });
-  // A voided note's refund is asked about again on a task of its own, while the first one stays completed.
+  // A voided note's refund is asked about again on a task of its own, while the first one stays completed. That task says
+  // whether the money went, dismissed ones too: then it did not.
   const askedAgain = new Set(everyTask.flatMap((task) => readBankRefundVoidFollowUpContext(task.reviewContext)?.originalTaskId ?? []));
-  const tasks = everyTask.filter((task) => !askedAgain.has(task.id));
+  const tasks = everyTask.filter((task) => task.status !== "DISMISSED" && !askedAgain.has(task.id));
   const paidAs = await readPaidAs(db, tasks.flatMap((task) => (task.status === "COMPLETED" ? [task.id] : [])));
   const credits = await db.memberCredit.findMany({ where: { sourceBookingId: bookingId, ...ACCOUNT_CREDIT_DISPOSITION_WHERE }, select: { amountCents: true, createdAt: true } });
   const cards = await db.paymentRefund.findMany({ where: { paymentId, status: { notIn: [...EXCLUDED_LEDGER_REFUND_STATUSES] } }, select: { amountCents: true, createdAt: true, stripeCreatedAt: true } });

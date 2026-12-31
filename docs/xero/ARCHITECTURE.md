@@ -2287,6 +2287,9 @@ refund reads as a bank refund. It is matched to a note of exactly its cents
 recorded since it was made, the latest first, and that note is neither counted
 nor asked about (`readFailedCardRefundNotes`). Where no note matches, or a voided
 one may have been its own, that much of a later note is held like any other doubt.
+The officer answering a held refund compares the bank with every refund the app has
+on record (`readRefundsOnRecord`), never by counting: one paid as account credit is
+not at the bank, and a note may be the paperwork for either of two that are.
 The payment's own live refund note now opens the recount and the audit
 (`hasLiveNoteLink`, `loadLiveNoteLinkReach`). The floor sends no shortfall alert
 while a held refund waits, while an edit's own note can still be raised

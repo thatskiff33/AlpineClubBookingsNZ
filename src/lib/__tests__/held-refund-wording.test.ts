@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import { heldRefundNote, reasonWithHeldCheck } from "@/lib/bank-refund-held-note";
-import { beforeSecondRefundQuestion, MARK_PAID_FIRST, NOT_BY_BANK_TRANSFER, SECOND_REFUND_QUESTION } from "@/lib/refunds-on-record-words";
+import { beforeSecondRefundQuestion, FIND_OUT_HOW_PAID, MARK_PAID_FIRST, NOT_BY_BANK_TRANSFER, SECOND_REFUND_QUESTION } from "@/lib/refunds-on-record-words";
 import { bookingCancelledRefundSentence, type HeldRefundAnswered, heldRefundSentence } from "@/lib/booking-modified-email-copy";
 import { resolveBookingNarrative, type NarrativeEvent } from "@/lib/booking-narrative";
 import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
@@ -110,7 +110,8 @@ describe("the officers' words", () => {
   it("MUTATION: say to mark an unpaid one paid first, and that credit is no bank transfer, only where one is listed", () => {
     expect(beforeSecondRefundQuestion([{ how: "bank" }, { how: "note" }, { how: "unknown" }])).toEqual([]);
     expect(beforeSecondRefundQuestion([{ how: "to-pay" }])).toEqual([MARK_PAID_FIRST]);
-    for (const how of ["credit", "cash", "card", "by-hand"] as const) expect(beforeSecondRefundQuestion([{ how }])).toEqual([NOT_BY_BANK_TRANSFER]);
+    for (const how of ["credit", "cash", "card"] as const) expect(beforeSecondRefundQuestion([{ how }])).toEqual([NOT_BY_BANK_TRANSFER]);
+    expect(beforeSecondRefundQuestion([{ how: "by-hand" }])).toEqual([FIND_OUT_HOW_PAID]);
     expect(beforeSecondRefundQuestion([{ how: "card" }, { how: "to-pay" }])).toEqual([MARK_PAID_FIRST, NOT_BY_BANK_TRANSFER]);
   });
 

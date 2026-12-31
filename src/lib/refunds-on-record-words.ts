@@ -41,10 +41,12 @@ export const SECOND_REFUND_QUESTION = "Does the bank show a refund that is not i
 export const MARK_PAID_FIRST = "If the bank shows a payment for one listed as not yet paid, mark that one paid on the refund list first. It is not a second refund, and it must not be paid twice.";
 export const NOT_BY_BANK_TRANSFER = "Account credit, cash and card refunds are not bank transfers, so a bank transfer for the same amount is not in this list.";
 
+export const FIND_OUT_HOW_PAID = "Where the list says \"by bank transfer or in cash\", the app has no record of which. Find out before you answer: one paid in cash does not account for a bank transfer.";
+
 /** The lines between the list and the question, only those that apply. */
 export function beforeSecondRefundQuestion(refunds: readonly Pick<RefundOnRecord, "how">[]): string[] {
   const any = (...how: RefundOnRecordHow[]) => refunds.some((refund) => how.includes(refund.how));
-  return [...(any("to-pay") ? [MARK_PAID_FIRST] : []), ...(any("credit", "card", "cash", "by-hand") ? [NOT_BY_BANK_TRANSFER] : [])];
+  return [...(any("to-pay") ? [MARK_PAID_FIRST] : []), ...(any("by-hand") ? [FIND_OUT_HOW_PAID] : []), ...(any("credit", "card", "cash") ? [NOT_BY_BANK_TRANSFER] : [])];
 }
 
 /** The list and the question as one paragraph, for an email. */

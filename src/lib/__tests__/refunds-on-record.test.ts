@@ -11,11 +11,12 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/xero-inbound/note-only-beside-rows", () => ({ readRefundNotesBesideFailures: mocks.notes }));
 vi.mock("@/lib/xero-inbound/recounted-refunded-total", () => ({ readRecountedRefundedTotal: mocks.recounted }));
 
+import { BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY } from "@/lib/bank-refund-void-follow-up-copy";
 import { memberMoneyEventKeys } from "@/lib/member-money";
 import { readRefundsOnRecord } from "@/lib/xero-inbound/refunds-on-record";
 
 const day = (n: number) => new Date(`2026-05-${String(n).padStart(2, "0")}T00:00:00.000Z`);
-const task = (id: string, status: "OPEN" | "COMPLETED", cents: number, on: number, reviewContext: unknown = null) =>
+const task = (id: string, status: "OPEN" | "COMPLETED" | "DISMISSED", cents: number, on: number, reviewContext: unknown = null) =>
   ({ id, status, amountCents: cents, createdAt: day(on), completedAt: status === "COMPLETED" ? day(on + 1) : null, reviewContext });
 const note = (id: string, cents: number, on: number, answer: string | null = null) => ({ linkedNoteId: id, number: `CN-${id}`, cents, since: day(on), answer });
 
@@ -56,9 +57,12 @@ it("MUTATION: says how each went, oldest first: bank or cash by the journal, nei
 it("MUTATION: a refund back on the list because its note was voided is listed once, as still to pay", async () => {
   tasks = [
     task("paid", "COMPLETED", 10_000, 1),
-    task("again", "OPEN", 10_000, 5, { bankRefundVoid: { voidedCreditNoteId: "cn", voidedAt: "2026-05-05T00:00:00.000Z", originalTaskId: "paid", reversedLineId: "line" } }),
+    task("again", "OPEN", 10_000, 5, { [BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY]: { voidedCreditNoteId: "cn", voidedAt: "2026-05-05T00:00:00.000Z", originalTaskId: "paid", reversedLineId: "line" } }),
   ];
   await expect(listed()).resolves.toEqual([["to-pay", 10_000, "05"]]);
+  // Dismissed: that money never went, so neither is a refund.
+  tasks = [tasks[0]!, { ...tasks[1]!, status: "DISMISSED" }];
+  await expect(listed()).resolves.toEqual([]);
 });
 
 it("MUTATION: lists a note older than every other refund, or one called a second refund, but never one asked about or a later one nobody has asked about", async () => {
