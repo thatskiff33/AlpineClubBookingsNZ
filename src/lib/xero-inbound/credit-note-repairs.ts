@@ -681,6 +681,13 @@ async function restoredCreditAtCancel(tx: Prisma.TransactionClient, bookingId: s
   return booking?.status === CANCELLED_BOOKING_STATUS ? 0 : null;
 }
 
+/** What the cancellation kept of the applied credit, less what an overpayment still holds of it: no note may allocate that part. */
+async function keptCreditNotesMayHoldCents(tx: Prisma.TransactionClient, bookingId: string, credit: { appliedCents: number; restoredCents: number }): Promise<number> {
+  const keptCents = keptAppliedCreditCents({ bookingStatus: CANCELLED_BOOKING_STATUS, appliedCreditCents: credit.appliedCents, restoredCreditCents: credit.restoredCents });
+  const { xeroAllocatedCashCreditCents } = await loadBookingClearingCoverage(tx, bookingId);
+  return Math.max(0, keptCents - xeroAllocatedCashCreditCents);
+}
+
 /** Records the refusal and alerts officers. Called after the target's own commit: the alert reads EmailLog and sends mail. */
 async function tellOfRefusedAllocationChange(creditNoteId: string, refused: RefusedAllocationChange, format: ClubFormat): Promise<void> {
   const errorMessage = refusedAllocationChangeMessage(creditNoteId, refused, format);
@@ -961,12 +968,9 @@ export async function repairAccountCreditAllocationBusinessState(
       const providerAwareAppliedCents = preciseCents + unallocatedCents + cashCoveredCents;
       const ledgerDeltaCents = providerAwareAppliedCents - currentAppliedCents;
       if (restoredCents !== null) {
-        const keptCents = keptAppliedCreditCents({ bookingStatus: CANCELLED_BOOKING_STATUS, appliedCreditCents: currentAppliedCents, restoredCreditCents: restoredCents });
-        // Kept credit an overpayment still holds is no note's to allocate, so a note's rise is measured without it.
-        const { xeroAllocatedCashCreditCents } = await loadBookingClearingCoverage(tx, payment.bookingId);
         const { changeCents, ...detail } = settledAllocationChange({
           beforeCents: allocatedBeforeCents, allocatedCents: preciseCents,
-          keptCents: Math.max(0, keptCents - xeroAllocatedCashCreditCents),
+          keptCents: await keptCreditNotesMayHoldCents(tx, payment.bookingId, { appliedCents: currentAppliedCents, restoredCents }),
         });
         if (changeCents !== 0) {
           skippedAllocations += 1;
