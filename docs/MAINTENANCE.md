@@ -1923,13 +1923,18 @@ before that existed, or whose receipt never queued, raises
 `ADDITIONAL_CAPTURE_NOT_RECORDED_IN_XERO`. It never fires on a cancelled
 booking, on a booking with no Xero invoice, or where another document records
 the payment: the invoice's own payment, the change's own supplementary invoice
-where it records a payment, or one naming or paying it. Its `QUEUE_ADDITIONAL_CAPTURE_RECEIPT` action
+where it records a payment, or one naming or paying it. Where such an invoice
+bills less than a payment that also carried unpaid money for the booking's first
+invoice, the finding is raised for the rest, with what is already recorded
+(`alreadyRecordedCents`, ALP-1370). Its `QUEUE_ADDITIONAL_CAPTURE_RECEIPT` action
 queues the receipt, which reads the invoice in Xero first and records the
 payment only against money still due, or refuses and emails the treasurer; it
 is auto-applied only where the invoice's stored figures say its own payment did
 not cover the capture. Where the invoice predates those figures the finding is
 `manual_review`: check Xero for the payment first, then apply the action by key
-if it is missing. A receipt that failed is offered for retry
+if it is missing. If the booking is now paid by internet banking the finding is
+`manual_review` with nothing to apply: record the payment by hand, and expect the
+finding on every later run. A receipt that failed is offered for retry
 (`BLOCKED_BY_XERO_OPERATION`); one the worker refused (code
 `ADDITIONAL_CAPTURE_RECEIPT_REFUSED`) is reported for an officer - its
 operation says why; record the payment by hand and mark it resolved, or fix the
@@ -1937,7 +1942,10 @@ cause and **Retry**. The tool's own missing-supplementary-invoice action raises
 that invoice unpaid where the change's capture is recorded, or may be being
 recorded, by its receipt (its Xero payment linked, the operation running, or its
 payment already decided); a receipt that has decided nothing yet then records the
-payment against that unpaid invoice. A **Retry** of a change's supplementary
+payment against that unpaid invoice. If that receipt was refused, press
+**Retry** on it once the invoice is raised, and it pays it. If it has already
+finished, nothing pays the raised invoice: record on it by hand the amount the
+officer's email gave (ALP-1370). A **Retry** of a change's supplementary
 invoice whose card payment its own receipt records raises it unpaid, and says
 so. That holds for an officer's review charge
 too (its change is read from the charge), and for an older capture whose change

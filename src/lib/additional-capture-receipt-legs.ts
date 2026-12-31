@@ -5,6 +5,7 @@
  * cents and recognises a plan already stored.
  */
 import type { AdditionalCaptureReceiptLeg, AdditionalCaptureReceiptPlan, AdditionalCaptureReceiptTarget } from "@/lib/additional-capture-receipt-payload";
+import type { CaptureRecorder } from "@/lib/additional-capture-recorder";
 import { asRecord } from "@/lib/xero-json";
 
 /** What one invoice can take of the capture, as Xero shows it now. */
@@ -157,4 +158,32 @@ export function everyPlannedLegLinked(
   links: readonly { metadata: unknown }[],
 ): boolean {
   return legs.length > 0 && linkedReceiptLegCount(legs, links) === legs.length;
+}
+
+/**
+ * Another writer that now records a capture whose receipt already stored its
+ * plan, or null where the plan still stands. Pure. A paying invoice the plan
+ * left its own cents to is no rival (a booking cancelled since reads it as the
+ * whole capture's recorder, ALP-1328). One the plan did not know of is: always
+ * where the paying invoices record the whole capture, else where they and the
+ * plan's payments together would come to more than was captured (ALP-1370).
+ */
+export function rivalOfStoredPlan(
+  recorder: CaptureRecorder,
+  plan: AdditionalCaptureReceiptPlan | null,
+  capturedCents: number,
+): { kind: CaptureRecorder["kind"]; operationId: string | null } | null {
+  const planned = plan?.payingOperationIds ?? [];
+  if (recorder.kind === "receipt") {
+    const unplanned = recorder.payingOperationIds?.find((id) => !planned.includes(id));
+    if (!plan || !unplanned) return null;
+    const planCents = plan.legs.reduce((sum, leg) => sum + leg.amountCents, 0);
+    if (!recorder.namingUnreadable && planCents + recorder.alreadyRecordedCents <= capturedCents) return null;
+    return { kind: "supplementary-invoice", operationId: unplanned };
+  }
+  if (recorder.kind === "supplementary-invoice" && recorder.operationId && planned.includes(recorder.operationId)) {
+    const unplanned = recorder.payingOperationIds?.find((id) => !planned.includes(id));
+    return unplanned ? { kind: recorder.kind, operationId: unplanned } : null;
+  }
+  return { kind: recorder.kind, operationId: "operationId" in recorder ? recorder.operationId : null };
 }

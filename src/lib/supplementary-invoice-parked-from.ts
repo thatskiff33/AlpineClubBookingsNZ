@@ -28,6 +28,15 @@ export const SUPPLEMENTARY_INVOICE_MOVED_UNPAID_KEY = "movedUnpaidOntoCarrier";
  */
 export const SUPPLEMENTARY_INVOICE_TAKEN_BACK_FROM_KEY = "takenBackFromPaymentIntentId";
 
+/** The invoices taken back from this request: its capture, where kept, paid each one's change a second time. */
+export function supplementaryInvoicesTakenBackFromWhere(paymentIntentId: string) {
+  return {
+    ...SUPPLEMENTARY_INVOICE_CREATE_WHERE,
+    status: { not: "CANCELLED" },
+    requestPayload: { path: [SUPPLEMENTARY_INVOICE_TAKEN_BACK_FROM_KEY], equals: paymentIntentId },
+  } satisfies Prisma.XeroSyncOperationWhereInput;
+}
+
 /**
  * The intent whose ask a waiting supplementary invoice's money was first asked
  * on: the one it was parked on, or, once a supersession moved it onto the

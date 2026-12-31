@@ -24,7 +24,7 @@
  * writer took, are recorded against each invoice in turn, capped at that
  * invoice's room. What none of them can take is told to an officer.
  *
- * ONE RECORDER PER CAPTURE (`additional-capture-recorder.ts`). The worker
+ * ONE RECORDER PER CENT (`additional-capture-recorder.ts`). The worker
  * stands down for the primary's own payment or a paying supplementary or gap
  * invoice that records this capture. One receipt plans per booking at a time,
  * waiting back to PENDING during a running invoice create. A gap invoice never
@@ -73,6 +73,7 @@ import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoic
 import { XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
 import { asRecord } from "@/lib/xero-json";
 import { buildXeroIdempotencyKey, completeXeroSyncOperation, failXeroSyncOperation, sanitizeForJson } from "@/lib/xero-sync";
+import { drawFromShare, legsFitShare } from "@/lib/additional-capture-gap-share";
 import { readCaptureRecorder } from "@/lib/additional-capture-recorder";
 import { refusedReceiptWaitsForNewGapInvoice } from "@/lib/additional-capture-receipt-requeue";
 import {
@@ -95,7 +96,7 @@ import {
   lateCaptureReceiptOwed,
 } from "@/lib/kept-late-capture-change-receipt";
 import { amountDueOn, ownPaymentPending, type InvoiceRead } from "@/lib/additional-capture-receipt-invoice-read";
-import { recordedElsewhereNote, DISPUTED_MONEY_NOTE, gapInvoiceMayStillCome, GAP_TASK_HELD_TEXT, gapTaskRefusal, withStoredPlanNote } from "@/lib/additional-capture-receipt-gap-task";
+import { captureFiguresNote, recordedElsewhereNote, DISPUTED_MONEY_NOTE, gapInvoiceMayStillCome, GAP_TASK_HELD_TEXT, gapTaskRefusal, paidTwiceNote, withStoredPlanNote } from "@/lib/additional-capture-receipt-gap-task";
 import { completeRecordedReceipt, findReceiptLegPayment, sendAdditionalCaptureReceiptLegs, type OtherRecorder } from "@/lib/additional-capture-receipt-send";
 import {
   buildStoredReceiptPlan,
@@ -103,6 +104,7 @@ import {
   fillAdditionalCaptureReceiptLegs,
   receiptCandidates,
   invoiceIdsForReceiptTargets,
+  rivalOfStoredPlan,
   sameInvoiceIds,
 } from "@/lib/additional-capture-receipt-legs";
 import {
@@ -170,6 +172,8 @@ const REFUSAL_TEXT = {
     "the invoice's own card payment has not been recorded in Xero yet (its operation is PARTIAL); retry this once that is repaired",
   "nothing-due":
     "the Xero invoice this payment belongs to has nothing left due once any account credit still to be allocated to it is allowed for, so recording it would overpay that invoice",
+  "share-withheld":
+    "the Xero invoice this payment could go on still has money due, but the app cannot tell that any of what is left of this payment is for it, so nothing was recorded on it. Check what this payment was for, record what is missing by hand, then mark this operation resolved",
   "recorded-elsewhere":
     "it was decided and stored before another document came to record the same payment (a supplementary invoice for the change, naming it or covering it). Check Xero shows the payment on one invoice only, correct it by hand if not, then mark this operation resolved",
   "change-unknown":
@@ -177,7 +181,7 @@ const REFUSAL_TEXT = {
   "figures-changed":
     "the invoice no longer has the amount this payment was sized at, and Xero shows no payment of this amount that is not already the credit-release payment. Record it by hand in Xero, then mark this operation resolved",
   "naming-unreadable":
-    "a Xero invoice that names this card payment is set to record part of it, but what that invoice bills could not be read, so nothing was guessed. Check that invoice, record the payment by hand, then mark this operation resolved",
+    "a Xero invoice that names this card payment is set to record part of it, but what that invoice bills could not be read, so nothing was guessed. Check that invoice, record only what is missing by hand, then mark this operation resolved",
 } as const;
 
 export type AdditionalCaptureReceiptRefusal = keyof typeof REFUSAL_TEXT;
@@ -398,6 +402,7 @@ export async function recordAdditionalCaptureReceipt(
         source: true,
         status: true,
         amountCents: true,
+        carriedAskCents: true,
         stripePaymentIntentId: true,
         bookingModificationId: true,
         reason: true,
@@ -458,8 +463,9 @@ export async function recordAdditionalCaptureReceipt(
       return standDown("SUCCEEDED", `${RECORDED_BY_ANOTHER_WRITER_PREFIX}${recorder.kind}`, { operationId: recorder.operationId });
     }
     if (recorder.kind === "credit-release-sweep") return standDown("SUCCEEDED", `${RECORDED_BY_ANOTHER_WRITER_PREFIX}credit-release-sweep`);
-    if (recorder.namingUnreadable) return closeRefused("naming-unreadable");
-    const { gap, gapMayTakeCents, heldForGap, targets, alreadyRecordedCents, creditReleaseCents = 0, payingOperationIds, disputed } = recorder;
+    const refuseUnreadable = async () => closeRefused("naming-unreadable", await captureFiguresNote(transaction));
+    if (recorder.namingUnreadable) return refuseUnreadable();
+    const { gap, heldForGap, targets, alreadyRecordedCents, creditReleaseCents = 0, payingOperationIds, disputed } = recorder;
     // Only the part no other writer recorded. #4434: what is left is split
     // across the target invoices, each capped at its own room.
     const capturedCents = transaction.amountCents - alreadyRecordedCents;
@@ -477,7 +483,7 @@ export async function recordAdditionalCaptureReceipt(
     const besideGap = { primaryInvoiceId, gap };
     /** What an officer must know before recording it by hand: the part others record, and whose money it may be. */
     const noteFor = async () => {
-      const recordedNote = [(await recordedElsewhereNote(counted)).recordedNote, disputed ? DISPUTED_MONEY_NOTE : null].filter(Boolean).join(" ");
+      const recordedNote = [(await recordedElsewhereNote(counted)).recordedNote, await paidTwiceNote(paymentIntentId, capturedCents), disputed ? DISPUTED_MONEY_NOTE : null].filter(Boolean).join(" ");
       return recordedNote ? { recordedNote } : {};
     };
     const refuseForMissing = async (missing: { operationId: string | null }, answered: keyof typeof MISSING_INVOICE_ANSWERED_TEXT) =>
@@ -522,29 +528,31 @@ export async function recordAdditionalCaptureReceipt(
     }
 
     const withRoom = [];
+    const share = drawFromShare(recorder);
     for (const candidate of candidates) {
       const read = reads.get(candidate.invoiceId);
       if (!read) return closeRefused("xero-unreadable", { invoiceId: candidate.invoiceId });
       const dueCents =
         candidate.target === "PRIMARY_INVOICE" ? await primaryInvoiceRoom(bookingId, read, payment, capturedCents) : amountDueOn(read);
-      const roomCents = candidate.target === "GAP_INVOICE" ? Math.min(dueCents, gapMayTakeCents) : dueCents;
-      withRoom.push({ ...candidate, roomCents });
+      withRoom.push({ ...candidate, dueCents, roomCents: share.roomFor(candidate.target, dueCents) });
     }
     const legs = fillAdditionalCaptureReceiptLegs(capturedCents, withRoom);
     const recordedSoFar = legs.reduce((total, leg) => total + leg.amountCents, 0);
     const first = withRoom[0];
     const primaryFirst = first?.target === "PRIMARY_INVOICE";
+    // What the first invoice took of the share is no longer the gap's to wait for.
+    const held = heldForGap && share.leftCents() > 0;
     // ALP-1328 (`INV-PAY-191`): the gap's invoice is not in Xero, and money it could
     // take would be left over. A finished receipt is never brought back, so the whole
     // payment waits for that invoice (`additional-capture-receipt-requeue.ts`). One
     // that will never come holds nothing: what fits is recorded, the rest told.
-    if (missingGap && Math.min(capturedCents - recordedSoFar, gapMayTakeCents) > 0 && (legs.length === 0 || (heldForGap && (await gapInvoiceMayStillCome(gap))))) {
+    if (missingGap && Math.min(capturedCents - recordedSoFar, share.leftCents()) > 0 && (legs.length === 0 || (held && (await gapInvoiceMayStillCome(gap))))) {
       return refuseForMissing(missingGap, "held");
     }
     // #4324: never on a cancelled booking - nothing new is billed there.
     // What another invoice leaves over raises a gap only for a payment the gap may
     // take from: the primary's figures at link time do not bill a later change.
-    if (!cancelled && !gap && recordedSoFar < capturedCents && (primaryFirst || heldForGap)) {
+    if (!cancelled && !gap && recordedSoFar < capturedCents && (primaryFirst || held)) {
       const { recheckPrimaryInvoiceWorthGap } = await import("@/lib/xero-primary-invoice-fee-gap");
       const recheck = await recheckPrimaryInvoiceWorthGap({ bookingId, xeroInvoiceId: primaryInvoiceId, createdByMemberId: params.createdByMemberId });
       if (recheck.queueOperationId) {
@@ -553,12 +561,13 @@ export async function recordAdditionalCaptureReceipt(
         );
       }
       const refusal = await gapTaskRefusal({
-        reviewOperationId: recheck.reviewOperationId, heldForGap, gapMayTake: gapMayTakeCents > 0, nothingFits: primaryFirst && legs.length === 0,
+        reviewOperationId: recheck.reviewOperationId, heldForGap: held, gapMayTake: share.leftCents() > 0, nothingFits: primaryFirst && legs.length === 0,
       });
       if (refusal) return closeRefused("gap-review-task", { ...refusal.details, ...(await noteFor()) }, besideGap, refusal.text);
     }
     if (legs.length === 0) {
-      return closeRefused("nothing-due", { invoiceId: first?.invoiceId ?? primaryInvoiceId, target: first?.target ?? "PRIMARY_INVOICE", capturedCents, ...(await noteFor()) });
+      const withheld = withRoom.some((candidate) => candidate.dueCents > 0);
+      return closeRefused(withheld ? "share-withheld" : "nothing-due", { invoiceId: first?.invoiceId ?? primaryInvoiceId, target: first?.target ?? "PRIMARY_INVOICE", capturedCents, ...(await noteFor()) });
     }
     // An invoice whose own card payment is still owed shows too much due; only
     // one this receipt would pay matters.
@@ -606,14 +615,15 @@ export async function recordAdditionalCaptureReceipt(
       if (!plan.targetInvoiceIds || !sameInvoiceIds(nowIds, plan.targetInvoiceIds)) return "target-moved" as const;
       // ALP-1328: what others record has changed, or another invoice has come to claim part of what the gap was given.
       if (now.alreadyRecordedCents !== alreadyRecordedCents) return "target-moved" as const;
-      if (plan.legs.some((leg) => leg.target === "GAP_INVOICE" && leg.amountCents > now.gapMayTakeCents)) return "target-moved" as const;
+      if (!legsFitShare(plan.legs, now)) return "target-moved" as const;
       const written = await tx.xeroSyncOperation.updateMany({
         where: { id: operationId, ...ownRunningClaim(params.syncOperation), lastErrorCode: ADDITIONAL_CAPTURE_RECEIPT_PLANNING_CODE },
         data: { requestPayload: sanitizeForJson({ ...(asRecord(row?.requestPayload) ?? {}), plan }) },
       });
       return written.count === 1 ? ("stored" as const) : ("lost-claim" as const);
     });
-    if (stored === "change-unknown" || stored === "naming-unreadable") return closeRefused(stored);
+    if (stored === "naming-unreadable") return refuseUnreadable();
+    if (stored === "change-unknown") return closeRefused(stored);
     if (stored === "not-kept") return null;
     if (stored === "target-moved") {
       throw waitFor("The invoice this card payment belongs to changed while it was being decided; it is decided again on the next run");
@@ -629,7 +639,7 @@ export async function recordAdditionalCaptureReceipt(
   async function recorderNowElsewhere(): Promise<OtherRecorder | null> {
     const capture = await prisma.paymentTransaction.findUnique({
       where: { id: paymentTransactionId },
-      select: { bookingModificationId: true, reason: true, payment: { select: { xeroInvoiceId: true } } },
+      select: { amountCents: true, bookingModificationId: true, reason: true, payment: { select: { xeroInvoiceId: true } } },
     });
     const primaryInvoiceId = capture?.payment.xeroInvoiceId;
     if (!primaryInvoiceId) return null;
@@ -639,15 +649,8 @@ export async function recordAdditionalCaptureReceipt(
       paymentIntentId,
       bookingModificationId: captureChangeId(capture),
     });
-    if (recorder.kind === "receipt") return null;
-    // ALP-1328: an invoice the stored plan left its own cents to is no rival (a
-    // booking cancelled since reads it as the whole capture's recorder).
-    if (recorder.kind === "supplementary-invoice" && recorder.operationId && queued?.plan?.payingOperationIds?.includes(recorder.operationId)) return null;
-    return {
-      kind: recorder.kind,
-      operationId: "operationId" in recorder ? recorder.operationId : null,
-      changeId: captureChangeId(capture),
-    };
+    const rival = rivalOfStoredPlan(recorder, queued?.plan ?? null, capture.amountCents);
+    return rival && { ...rival, changeId: captureChangeId(capture) };
   }
 
   /** Rounds 6 and 9: this receipt's payment is in Xero and another invoice would record it too - set unpaid where unsent (`switchUnsentRecorderUnpaid`); an officer checks Xero either way. */
