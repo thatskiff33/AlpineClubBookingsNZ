@@ -26,4 +26,8 @@ export const reverseSubscriptionManualReceipt = vi.fn(async (_tx: unknown, _jour
 export const postSubscriptionXeroReceipt = vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => true);
 export const reverseSubscriptionXeroReceipt = vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => true);
 export const closeSubscriptionCharge = vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => ({ heldCents: 0 }));
+export const clearCoveredVoidedCharge = vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => 11_500);
+export const restoreClearedVoidedCharge = vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => 11_500);
+/** ALP-1396: what the journal holds for each voided charge. None, unless a suite says. */
+export const voidedChargeBooks = vi.fn(async (_db: unknown, _chargeIds: readonly string[]) => new Map<string, { state: "owed" | "cleared"; holdsPayment: boolean }>());
 export const waiveSubscriptionCharge = vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => 0);

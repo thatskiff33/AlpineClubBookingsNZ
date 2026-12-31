@@ -22,6 +22,8 @@ export interface XeroSyncCursorMetadata {
   membershipCount?: number;
   windowStart?: string;
   windowEnd?: string;
+  /** The club day whose first membership refresh looked at the season's voided bills (ALP-1396). */
+  voidedBillsSettledOn?: string;
 }
 
 export function toPrismaJson(
@@ -120,6 +122,8 @@ export function getXeroSyncCursorMetadata(
       typeof value.windowStart === "string" ? value.windowStart : undefined,
     windowEnd:
       typeof value.windowEnd === "string" ? value.windowEnd : undefined,
+    voidedBillsSettledOn:
+      typeof value.voidedBillsSettledOn === "string" ? value.voidedBillsSettledOn : undefined,
   };
 }
 

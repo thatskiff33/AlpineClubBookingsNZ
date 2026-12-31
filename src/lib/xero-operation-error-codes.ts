@@ -128,6 +128,12 @@ export const PRIMARY_INVOICE_REVIEW_CODES = { OVERBILLED: "PRIMARY_INVOICE_OVERB
 export const SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE = "SECOND_LIVE_SUBSCRIPTION_INVOICE";
 
 /**
+ * ALP-1396 (`INV-MONEY-060`): the officer's task where a voided family bill stays
+ * owed because another invoice covers only some of the family. Likewise.
+ */
+export const VOIDED_FAMILY_BILL_PART_COVERED_CODE = "VOIDED_FAMILY_BILL_PART_COVERED";
+
+/**
  * ALP-1198 (`INV-INT-058`): the app ended a write to Xero at its time limit, so
  * Xero may have made the change. On a FAILED create nobody has settled, the app
  * sends no other copy of that document by itself: an officer checks Xero, then

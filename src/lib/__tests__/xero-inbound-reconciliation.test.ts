@@ -110,6 +110,7 @@ const mocks = vi.hoisted(() => ({
   // #2109 FIX-3: the inbound reconciler now gates the "looks like a
   // subscription" decision on a STRONG match via hasStrongSubscriptionInvoiceMatch.
   hasStrongSubscriptionInvoiceMatch: vi.fn(),
+  settleVoidedBills: vi.fn(async (_invoiceId: string) => undefined),
   buildSubscriptionInvoiceMatchOptions: vi.fn(),
   getAccountMapping: vi.fn(),
   lodgeFindFirst: vi.fn(),
@@ -501,6 +502,9 @@ vi.mock("@/lib/xero-membership-sync", async (importOriginal) => {
     refreshAllMembershipStatuses: mocks.refreshAllMembershipStatuses,
   };
 });
+
+// ALP-1396: what it decides is proved in its own suite; here, that it is asked, and when.
+vi.mock("@/lib/subscription-void-cover-settle", () => ({ settleVoidedChargesOnInvoice: mocks.settleVoidedBills }));
 
 vi.mock("@/lib/xero-subscription-invoice-match", async (importOriginal) => {
   const actual = (await importOriginal()) as typeof import("@/lib/xero-subscription-invoice-match");
@@ -1200,6 +1204,11 @@ describe("processStoredXeroInboundEvents", () => {
         xeroInvoiceNumber: "INV-001",
       },
     });
+    // ALP-1396: last, so it reads the links and season rows this event left.
+    expect(mocks.settleVoidedBills).toHaveBeenCalledExactlyOnceWith("inv_1");
+    for (const earlier of [mocks.checkMembershipStatus, mocks.upsertXeroObjectLink]) {
+      expect(mocks.settleVoidedBills.mock.invocationCallOrder[0]).toBeGreaterThan(earlier.mock.invocationCallOrder.at(-1)!);
+    }
     expect(mocks.checkMembershipStatus).toHaveBeenCalledWith("mem_1", 2026, { yearEndMonth: 3 });
     expect(mocks.upsertXeroObjectLink).toHaveBeenCalledWith(
       expect.objectContaining({

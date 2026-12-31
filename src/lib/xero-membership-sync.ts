@@ -32,11 +32,13 @@ import { seasonStartMonthOf } from "@/lib/financial-year";
 import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { UNINVOICED_SEASON_ROW } from "@/lib/member-season-subscription";
-import { buildSubscriptionInvoiceMatchOptions, findSubscriptionInvoice } from "@/lib/xero-subscription-invoice-match";
+import { buildSubscriptionInvoiceMatchOptions, findSubscriptionInvoice, hasStrongSubscriptionInvoiceMatch, type SubscriptionInvoiceMatchOptions } from "@/lib/xero-subscription-invoice-match";
 import { determineSubscriptionStatus } from "@/lib/xero-subscription-invoice-status";
 import { owesSubscriptionForAccess } from "@/lib/subscription-lockout-facts";
 import { syncAgeUpTopUpInvoices, withoutAgeUpTopUpInvoices } from "@/lib/subscription-age-up-sync";
-import { OTHER_SUBSCRIPTION_INVOICE_ROLE, readRetiredOtherInvoiceIds, readVoidedOtherInvoices, recordOtherLiveInvoices, retireVoidedOtherInvoices } from "@/lib/subscription-other-live-invoice";
+import { invoicesOfAppCharges, OTHER_SUBSCRIPTION_INVOICE_ROLE } from "@/lib/subscription-cover-facts";
+import { readRetiredOtherInvoiceIds, readVoidedOtherInvoices, recordOtherLiveInvoices, retireVoidedOtherInvoices } from "@/lib/subscription-other-live-invoice";
+import { settleVoidedChargesOfRow, settleVoidedChargesOfSeason } from "@/lib/subscription-void-cover-settle";
 import {
   lockSubscriptionBillingSeason,
   SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS,
@@ -518,24 +520,64 @@ async function writeXeroDerivedSubscriptionState(input: {
   return outcome;
 }
 
-export async function checkMembershipStatus(
-  memberId: string,
-  seasonYear?: number,
-  options?: CheckMembershipStatusOptions
-): Promise<{
+interface MembershipStatusCheck {
   status: MembershipSubscriptionStatus;
   xeroInvoiceId?: string;
   paidAt?: Date;
   xeroOnlineInvoiceUrl?: string | null;
-}> {
+}
+
+/**
+ * One member's season as Xero has it now. However the check ends, a voided bill of
+ * theirs is then settled against their other invoices (ALP-1396): the check may
+ * have voided it, linked the invoice that covers them, or cleared that one.
+ */
+export async function checkMembershipStatus(
+  memberId: string,
+  seasonYear?: number,
+  options?: CheckMembershipStatusOptions
+): Promise<MembershipStatusCheck> {
+  const yearEndMonth = options?.yearEndMonth ?? await refreshFinancialYearConfig();
+  const year =
+    seasonYear ?? clubSeasonYear(await readClubTimeZoneOutsideRequest(), undefined, yearEndMonth);
+  try {
+    return await readMembershipStatus(memberId, year, { ...options, yearEndMonth });
+  } finally {
+    await settleVoidedChargesOfRow({ memberId, seasonYear: year });
+  }
+}
+
+/**
+ * The season invoice among a contact's invoices, for a row no live charge bills.
+ * ALP-1396: a voided invoice must not hide the live one raised by hand beside it,
+ * so one that is neither voided nor an app charge's own is preferred, provided it
+ * is as clearly a subscription as today's pick (a hut fee sharing a code is not).
+ * The invoice the row already names stays in the running, so its void is still
+ * seen and released first. With nothing to prefer, the pick is as it always was.
+ */
+async function findSeasonInvoice(candidates: Invoice[], currentInvoiceId: string | null, year: number, matchOptions: SubscriptionInvoiceMatchOptions): Promise<Invoice | null> {
+  const pick = findSubscriptionInvoice(candidates, year, matchOptions);
+  if (!pick) return null;
+  const ownCharges = await invoicesOfAppCharges(prisma, candidates.flatMap(({ invoiceID }) => invoiceID ?? []));
+  const live = findSubscriptionInvoice(
+    candidates.filter((invoice) => (currentInvoiceId !== null && invoice.invoiceID === currentInvoiceId)
+      || (!isVoidedXeroInvoice(invoice) && !ownCharges.has(invoice.invoiceID ?? ""))),
+    year, matchOptions,
+  );
+  const isStrong = (invoice: Invoice) => hasStrongSubscriptionInvoiceMatch([invoice], year, matchOptions);
+  return live && (isStrong(live) || !isStrong(pick)) ? live : pick;
+}
+
+async function readMembershipStatus(
+  memberId: string,
+  year: number,
+  options: CheckMembershipStatusOptions & { yearEndMonth: number }
+): Promise<MembershipStatusCheck> {
+  const { yearEndMonth } = options;
   const member = await prisma.member.findUnique({
     where: { id: memberId },
   });
   if (!member) throw new Error(`Member not found: ${memberId}`);
-
-  const yearEndMonth = options?.yearEndMonth ?? await refreshFinancialYearConfig();
-  const year =
-    seasonYear ?? clubSeasonYear(await readClubTimeZoneOutsideRequest(), undefined, yearEndMonth);
 
   // #1944 non-clobber guard: never let Xero discovery downgrade a subscription
   // that was manually marked paid outside the Xero pipeline. The finance:edit
@@ -733,7 +775,7 @@ export async function checkMembershipStatus(
       // #5190 PR 3: an age-up top-up is never the member's season invoice.
       const retired = await readRetiredOtherInvoiceIds(existingSubscription?.id);
       const candidates = invoices.filter(({ invoiceID }) => !invoiceID || !retired.has(invoiceID));
-      subscriptionInvoice = findSubscriptionInvoice(await withoutAgeUpTopUpInvoices(candidates), year, matchOptions);
+      subscriptionInvoice = await findSeasonInvoice(await withoutAgeUpTopUpInvoices(candidates), existingSubscription?.xeroInvoiceId ?? null, year, matchOptions);
     }
 
     if (!subscriptionInvoice) {
@@ -1002,7 +1044,8 @@ export async function checkMembershipStatus(
  * repeat sync run, a manual-mark-paid row (null xeroInvoiceId), or a concurrent
  * release is a no-op. #4519: the void itself posts nothing to the money journal. It
  * is a fact about a document, not a decision to let the member off, so the debt
- * stands until a new bill replaces it. Cash marked by hand for a family comes back
+ * stands until a new bill replaces it, or another invoice is seen to cover everyone
+ * it was for (ALP-1396, `subscription-void-cover-settle.ts`, after this commits). Cash marked by hand for a family comes back
  * out when it was recorded because this invoice was paid. Note the deliberate lockout-reading change: a voided
  * invoice now reads as NOT_INVOICED (not locked out) rather than the pre-#2147
  * UNPAID (locked out) — see docs/guides/subscriptions.md and
@@ -1393,6 +1436,11 @@ export async function refreshAllMembershipStatuses(
     await throttle(MEMBERSHIP_SYNC_THROTTLE_MS);
   }
 
+  // ALP-1396: the first refresh of the club's day looks at every voided bill of the
+  // season, for a change in Xero that reached the app through no invoice of a member's.
+  const clubDay = clubToday(await readClubTimeZoneOutsideRequest());
+  if (cursorMetadata.voidedBillsSettledOn !== clubDay) await settleVoidedChargesOfSeason(year);
+
   const completedAt = new Date();
   await upsertXeroSyncCursor({
     resourceType: MEMBERSHIP_SYNC_CURSOR_RESOURCE,
@@ -1405,6 +1453,7 @@ export async function refreshAllMembershipStatuses(
       affectedMemberCount: affectedMembersList.length,
       windowStart: windowStart.toISOString(),
       windowEnd: windowEnd.toISOString(),
+      voidedBillsSettledOn: clubDay,
     },
   });
 

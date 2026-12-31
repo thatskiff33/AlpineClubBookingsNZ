@@ -5,6 +5,7 @@ import { xeroConnectionNeverOpened } from "@/lib/xero-json";
 import {
   PRIMARY_INVOICE_REVIEW_CODES,
   SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE,
+  VOIDED_FAMILY_BILL_PART_COVERED_CODE,
   XERO_ORPHANED_STALE_RUNNING_ERROR_CODE,
   XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE,
   XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE,
@@ -79,6 +80,7 @@ export type XeroFailureKind =
   | "INVOICE_STOPPED"
   | "INVOICE_WORTH_GAP"
   | "SECOND_LIVE_INVOICE"
+  | "VOIDED_BILL_PART_COVERED"
   | "PERIOD_LOCKED"
   | "ACCOUNT_CODE"
   | "CONTACT_ARCHIVED"
@@ -460,6 +462,10 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
     // ALP-1343: likewise.
     if (code === SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE) {
       return done(known("SECOND_LIVE_INVOICE", "This member has two live subscription invoices in Xero for one season.", ownMessage(message), FOLLOW_OWN_MESSAGE));
+    }
+    // ALP-1396: likewise.
+    if (code === VOIDED_FAMILY_BILL_PART_COVERED_CODE) {
+      return done(known("VOIDED_BILL_PART_COVERED", "A voided family subscription bill is still owed: another invoice covers only some of the family.", ownMessage(message), FOLLOW_OWN_MESSAGE));
     }
     if (code === CREDIT_NOTE_SPENT_OUTSIDE_APP_CODE) {
       return done(
