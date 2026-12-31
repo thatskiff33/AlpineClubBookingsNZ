@@ -19,6 +19,7 @@
  * `xero-held-documents-both-answers.realdb.test.ts`. Ordinary Vitest runs skip
  * the whole file. It owns its `race-1270` rows.
  */
+import type { Prisma } from "@prisma/client";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ENVIRONMENT_ROLE_ENV_VAR } from "@/lib/environment-role-declaration";
@@ -81,6 +82,14 @@ async function invoicedBooking(cents: number, credit: "CANCELLATION_REFUND" | "B
 }
 /** The row as the version before this one left it: no code of its own, and Xero's answer beside it. What it sent stays as its writer stored it. */
 const asFailedBefore = (id: string) => h.prisma.xeroSyncOperation.update({ where: { id }, data: { lastErrorCode: "503", responsePayload: { response: { statusCode: 503, body: {} } } } });
+/** A Retry's own row as the version before this one left it: an account credit note's said neither which kind of note it is nor which row it ran again. */
+async function asRetriedBefore(id: string) {
+  const { requestPayload } = await h.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id } });
+  const payload = requestPayload as Record<string, Prisma.InputJsonValue>;
+  const { queueType } = payload;
+  const before = Object.fromEntries(Object.entries(payload).filter(([key]) => !["queueType", "bookingId", "paymentId", "bookingModificationId", "retryOfOperationId"].includes(key)));
+  if (queueType === "ACCOUNT_CREDIT_NOTE" || queueType === "MODIFICATION_ACCOUNT_CREDIT_NOTE") await h.prisma.xeroSyncOperation.update({ where: { id }, data: { queueType: null, requestPayload: before } });
+}
 /** The nightly check, three days on, and what it queued. */
 async function nightlyCheck() {
   h.later(3 * 24 * 60);
@@ -337,7 +346,9 @@ async function nightlyCheck() {
         const original = await fails(note.queue, "400");
         const last = await fails(() => h.queueRetry(original.id), "503", "made");
         await asFailedBefore(last.id);
+        await asRetriedBefore(last.id);
         await settle(note, last.id);
+        if (note.backsCredit) expect((await h.prisma.memberCredit.findUniqueOrThrow({ where: { id: `${P}-credit` } })).xeroCreditNoteId).toBe(h.fake.snapshot().creditNotes[0]!.creditNoteID);
         expect(await stillToDo()).toEqual([]);
         await expect(h.queueRetry(original.id)).rejects.toThrow(/An officer has resolved the last send/);
         expect(await retryAll()).toMatchObject({ queued: 0 });
@@ -394,6 +405,7 @@ async function nightlyCheck() {
         const hidden = await fails(note.queue, "503", answer);
         await asFailedBefore(hidden.id);
         const shown = await fails(() => h.queueRetry(hidden.id), then);
+        await asRetriedBefore(shown.id);
         expect(shown.id).not.toBe(hidden.id);
         expect(await stillToDo()).toEqual([shown.id]); // Active only lists just this one, and it says 429 or 400.
         return { hidden, shown };
@@ -416,7 +428,44 @@ async function nightlyCheck() {
         await h.retry(shown.id);
         expect(h.noteCents()).toEqual([note.cents]);
         expect(await retryAll()).toMatchObject({ queued: 0 });
+        for (const row of await noteRows()) await h.queueRetry(row.id).catch(() => undefined);
+        await h.runWorkers();
         expect(h.noteCents()).toEqual([note.cents]);
+        if (!note.backsCredit) return;
+        // The kind of note it was from the first: the member's to spend, on no invoice.
+        expect(h.allocationCents()).toEqual([]);
+        expect((await h.prisma.memberCredit.findUniqueOrThrow({ where: { id: `${P}-credit` } })).xeroCreditNoteId).toBe(h.fake.snapshot().creditNotes[0]!.creditNoteID);
+      });
+
+      it("MUTATION: a change's own account credit note and a review task's share of it are two notes, though the old version's Retry of each says neither", async () => {
+        await invoicedBooking(3_000, "BOOKING_MODIFICATION_REFUND");
+        const queue = (names: object) => h.outbox.enqueueXeroModificationAccountCreditNoteOperation({ bookingId: h.BOOKING, refundAmountCents: 3_000, bookingModificationId: `${P}-edit`, ...names });
+        const own = await fails(() => queue({}), "400");
+        const share = await fails(() => queue({ reviewTaskId: `${P}-task` }), "400");
+        const sharesRetry = await fails(() => h.queueRetry(share.id), "400");
+        const ownsRetry = await fails(() => h.queueRetry(own.id), "503", "made");
+        await asFailedBefore(ownsRetry.id);
+        for (const { id } of [ownsRetry, sharesRetry]) await asRetriedBefore(id);
+        expect((await stillToDo()).sort()).toEqual([ownsRetry.id, sharesRetry.id].sort());
+        expect(await h.resolve(ownsRetry.id, await h.noteNumber())).toMatchObject({ status: 200 });
+        await expect(h.queueRetry(own.id)).rejects.toThrow(/An officer has resolved the last send/);
+        expect(await stillToDo()).toEqual([sharesRetry.id]);
+        await h.retry(sharesRetry.id);
+        expect(h.noteCents()).toEqual([3_000, 3_000]);
+        expect(await stillToDo()).toEqual([]);
+      });
+
+      it("MUTATION: a change's account credit note queued again is not sent once an officer has resolved the old version's Retry of it, which carries the note's other name", async () => {
+        const note = NOTES.find(({ name }) => name === "a change's account credit note")!;
+        await note.seed();
+        const original = await fails(note.queue, "400");
+        const last = await fails(() => h.queueRetry(original.id), "503", "made");
+        await asFailedBefore(last.id);
+        await asRetriedBefore(last.id);
+        await note.queue(); // Queued before the mark, so its own look for a recorded note finds none.
+        const copy = (await noteRows()).at(-1)!;
+        expect(copy).toMatchObject({ status: "PENDING" });
+        expect(await h.resolve(last.id, await h.noteNumber())).toMatchObject({ status: 409, said: expect.stringContaining("A new copy of this Xero document is queued") });
       });
 
       it.each(all)("MUTATION: $name refused both times leaves no doubt: Retry all sends it, once", async (note) => {
@@ -455,7 +504,19 @@ async function nightlyCheck() {
       expect(await stillToDo()).toEqual([]);
       // One sized from the payment may run again: it finds nothing left to raise.
       if (note.name === "a card refund's note") await h.retry(last.id);
-      else await expect(h.queueRetry(last.id)).rejects.toThrow(`made by a later send, operation ${original.id}`);
+      else await expect(h.queueRetry(last.id)).rejects.toThrow(`made by another send, operation ${original.id}`);
+      expect(h.noteCents()).toEqual([note.cents]);
+    });
+
+    it.each([...NOTES, refundRequest])("MUTATION: $name: the first send came back with its note just before its Retry's row was made, and that Retry was refused: its row makes no second", async (note) => {
+      await note.seed();
+      const original = await fails(note.queue, "dead worker", "made");
+      const last = await fails(() => h.queueRetry(original.id), "400");
+      await h.workerComesBack();
+      const justBefore = new Date(last.createdAt.getTime() - 1_000);
+      await h.prisma.xeroSyncOperation.update({ where: { id: original.id }, data: { completedAt: justBefore } });
+      if (note.name === "a card refund's note") await h.retry(last.id); // Sized from the payment: it finds nothing left to raise.
+      else await expect(h.queueRetry(last.id)).rejects.toThrow(`operation ${original.id}`);
       expect(h.noteCents()).toEqual([note.cents]);
     });
 
@@ -536,6 +597,17 @@ async function nightlyCheck() {
       await h.runInto("503");
       const id = await failedBefore(creditRows);
       expect(await h.resolve(id)).toMatchObject({ status: 409, said: expect.stringContaining("Press Retry in background instead") });
+      await h.retry(id);
+      await ageUpCreditOnInvoice();
+    });
+
+    it.each(["made", "never-arrived"] as const)("an age-group change's credit, %s with a 503, then refused with a 429 on that same row: Retry, as the deploy note says, finishes it with one note", async (answer) => {
+      await ageUpCredit();
+      h.xero.loseNext("createCreditNotes", answer, 0, "503");
+      await queueAgeUpCredit();
+      await h.runInto("503");
+      const id = await failedBefore(creditRows);
+      await h.prisma.xeroSyncOperation.update({ where: { id }, data: { lastErrorCode: "429", responsePayload: { response: { statusCode: 429, body: {} } } } });
       await h.retry(id);
       await ageUpCreditOnInvoice();
     });

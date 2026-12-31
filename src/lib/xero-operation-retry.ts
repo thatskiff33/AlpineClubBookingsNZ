@@ -75,6 +75,7 @@ import {
   readCashRefundMethod,
 } from "@/lib/xero-payment-credit-note-payload";
 import { partialInvoiceNotRepairableReason, partialInvoiceOperationHasPaymentFault } from "@/lib/xero-partial-invoice-retry";
+import { getOperationQueueTypeHint } from "@/lib/xero-operation-queue-type-hint";
 import { settledNoteRetryRefusal } from "@/lib/xero-unanswered-write";
 import { abandonedInvoiceRetryMessage, bookingInvoiceRetryMessage, cardPaymentMayBeInXero, findRepairPayment, repairFailureFields, resumeUnfinishedCardInvoice } from "@/lib/xero-unfinished-card-invoice";
 import { readAdditionalCaptureReceiptPayload } from "@/lib/additional-capture-receipt-payload";
@@ -1920,13 +1921,9 @@ export async function retryXeroSyncOperation(
 
       // An account-credit settlement must be rebuilt as an UNAPPLIED credit
       // note, never applied against the invoice — the member already holds
-      // the matching spendable credit locally. Discriminate via the queued
-      // payload, falling back to the enqueue-time queueType column when a
-      // prior execution overwrote the payload (#1354 decision 2).
-      const isAccountCredit =
-        queuedPayload?.queueType === XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE ||
-        (!queuedPayload &&
-          operation.queueType === XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE);
+      // the matching spendable credit locally. A Retry's own row from before
+      // ALP-1270 says so in its key alone (#1354 decision 2).
+      const isAccountCredit = getOperationQueueTypeHint(operation) === XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE;
       if (isAccountCredit) {
         const paymentId =
           queuedPayload?.queueType === XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE

@@ -6263,8 +6263,10 @@ CREATE or ALLOCATE RUNNING -> request ended at its time limit, its connection
   a row of its own: while that one is unanswered, Retry on any other row of the
   note is refused (409), and settling it settles them, whatever code it carries
   (`readNoteSettlement`; a note sized from the payment only where that send went
-  unanswered). So does a send that made the note and finished after the other was
-  made, SUCCEEDED or PARTIAL. A retry belongs to the row it names, never to another refund's that
+  unanswered). So does a send that made the note, SUCCEEDED or PARTIAL; for a note
+  sized from the payment, only where it finished after the other was made. A
+  change's account credit note is one note under both its keys
+  (`documentKeys`). A retry belongs to the row it names, never to another refund's that
   shares its key (`refundNoteRetryGroups`). Until a later run or an
   officer settles it, a queued copy of the same document -> CANCELLED
   (`earlier-send-unanswered`), and the payment's refund notes -> back to PENDING

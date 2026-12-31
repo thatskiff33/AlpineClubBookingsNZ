@@ -10,7 +10,9 @@
  * - the same correlation key, between rows that name no original among those
  *   read: a run of the same note keys its Xero call the same way, which is how
  *   `findSupersedingRefundNoteRun` (#4424) knows a row was superseded. Never where
- *   the two name different hand-backs or refunds;
+ *   the two name different hand-backs or refunds. A change's account-credit note
+ *   is queued under one name and retried under another, and both are its key
+ *   (`documentKey`): the version before ALP-1270 stamped no original on that Retry;
  * - the retry's recorded original (`retryOfOperationId`), stamped by the
  *   officer's retry (`retryXeroSyncOperation`) where the keys can differ. It
  *   names the original directly (#4051 section 8, option A). The retry runs
@@ -32,7 +34,9 @@
  */
 import { REDACTED_SECRET } from "@/lib/redact-sensitive-json";
 import { NOTE_TASK_KEYS } from "@/lib/refund-note-hand-back-keys";
+import { oldestFirst } from "@/lib/row-order";
 import { asRecord, readString } from "@/lib/xero-json";
+import { documentKey } from "@/lib/xero-operation-queue-type-hint";
 
 /** The payload key a retry's row records its original under. */
 const RETRY_OF_OPERATION_ID_KEY = "retryOfOperationId" as const;
@@ -65,10 +69,6 @@ export const namesWhatItWasRaisedFor = (requestPayload: unknown): boolean => rea
 
 type RetryGroupRow = { id: string; createdAt: Date; correlationKey: string | null; requestPayload: unknown };
 
-/** The order a payment's note rows are counted in, so no total depends on the order they were read in. */
-export const oldestFirst = (a: Pick<RetryGroupRow, "id" | "createdAt">, b: Pick<RetryGroupRow, "id" | "createdAt">): number =>
-  a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1);
-
 /**
  * Each row's retry group, as the id of one row in it. A row named by no other
  * and naming none is its own group. Only the rows given are linked: a retry
@@ -99,8 +99,9 @@ export function refundNoteRetryGroups(given: ReadonlyArray<RetryGroupRow>): Map<
     }
     if (!row.correlationKey) continue;
     const raisedFor = readRaisedFor(row.requestPayload);
-    const notes = byKey.get(row.correlationKey) ?? [];
-    byKey.set(row.correlationKey, notes);
+    const key = documentKey(row.correlationKey);
+    const notes = byKey.get(key) ?? [];
+    byKey.set(key, notes);
     const same = notes.find((note) => [...raisedFor].every(([key, id]) => (note.raisedFor.get(key) ?? id) === id));
     if (!same) notes.push({ id: row.id, raisedFor });
     else {

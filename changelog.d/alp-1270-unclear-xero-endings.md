@@ -34,5 +34,11 @@
   Two refunds of one payment are kept apart, so settling one never holds back the
   other's credit note.
 
-  **Resolve** is now refused on a joining fee's, subscription's or group's invoice
-  that failed this way before the upgrade as well: **Retry** is what links it.
+  A booking change's account credit note and an older **Retry** of it are now one
+  note, though the old version filed them under two names. **Retry** on the older
+  one makes the member's account credit again, not a credit on the invoice, and
+  **Resolve** asks for its number.
+
+  **Resolve** is now refused on a joining fee's, subscription's or group's invoice,
+  and an age-group change's credit, that failed this way before the upgrade as
+  well: **Retry** is what links it.

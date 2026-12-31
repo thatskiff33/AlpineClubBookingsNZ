@@ -18,9 +18,9 @@ Before anyone presses **Retry** or **Retry Active Failed** on the Xero operation
 
 Leave out a row that was never retried and shows `400` or `429`, or `ECONNREFUSED` or `ENOTFOUND`: Xero did not make that one.
 
-**Settle these by Retry, never by Resolve.** The app refuses **Resolve** on them where the technical details show one of those errors, and says what to do.
+**Settle these by Retry, never by Resolve.** The app refuses **Resolve** on them where the technical details show one of those errors, and says what to do. Where a later error has replaced it, the app accepts **Resolve**: do not use it.
 
-- **A joining fee's or a subscription's invoice:** press **Retry in background**. The app looks in Xero first, links the invoice if it is there, and makes one only if it is not.
+- **A joining fee's or a subscription's invoice, or an age-group change's credit** (its details say `AGE_UP_CREDIT`): press **Retry in background**. The app looks in Xero first, finishes with the document that is there, and makes one only if there is none. **Resolve** would leave a member's age-group credit unfinished for good.
 - **A group's combined invoice:** look in Xero. If the invoice is there, void it; if it carries a payment, move that payment first. Then press **Retry in background**, whether it was there or not. The app makes the invoice the group needs now and links it.
 
 **Settle every other one like this.** Look in Xero for the document, by the member, the amount and the booking's reference.

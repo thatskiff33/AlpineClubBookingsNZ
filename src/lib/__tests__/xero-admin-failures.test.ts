@@ -134,6 +134,17 @@ describe("getFailedXeroOperationOverview", () => {
       expect(await active(third, second, note("first", 1, gone))).toEqual(["third"]);
       expect(await active(again, third, second, note("first", 1, gone))).toEqual([]);
     });
+    it("MUTATION: a change's account credit note and the old version's Retry of it are one failure, settled by either; a review task's share is another", async () => {
+      const change = (id: string, day: number, name: string, over: Record<string, unknown> = {}, task = "") =>
+        note(id, day, { localModel: "BookingModification", localId: "edit_1", queueType: null, requestPayload: { refundAmountCents: 3_000 }, correlationKey: `booking-mod:edit_1:${task}${name}:3000:v1`, lastErrorCode: "429", ...over });
+      const queued = (over = {}) => change("queued", 1, "mod-account-credit-note", over);
+      const retried = (over = {}) => change("retried", 2, "mod-unapplied-credit-note", over);
+      expect(await active(retried(), queued())).toEqual(["retried"]);
+      expect(await active(retried(), queued({ manuallyResolvedAt: at(4) }))).toEqual([]);
+      linked();
+      expect(await active(retried({ status: "SUCCEEDED", xeroObjectId: "note-1" }), queued())).toEqual([]);
+      expect(await active(change("share", 3, "mod-unapplied-credit-note", {}, "review-task:t:"), retried(), queued({ manuallyResolvedAt: at(4) }))).toEqual(["share"]);
+    });
     it("another refund's note on the same payment is still to be dealt with", async () => {
       expect(await active(note("other", 1, { lastErrorCode: "400" }), last({ manuallyResolvedAt: at(3) }), first)).toEqual(["other"]);
     });

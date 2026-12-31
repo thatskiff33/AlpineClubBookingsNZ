@@ -21,7 +21,7 @@ import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { ENDED_WITHOUT_AN_ANSWER_CODES, XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE, XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-requeue-key";
-import { assertNoUnansweredRefundNote, otherSendRetryRefusal, findResolvedUnansweredCreate, findUnansweredCreateHolding, findUnansweredRefundNote, isUnansweredXeroCreate, unansweredCreateRetryRefusal, unansweredInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
+import { assertNoUnansweredRefundNote, otherSendRetryRefusal, readNoteSettlement, findResolvedUnansweredCreate, findUnansweredCreateHolding, findUnansweredRefundNote, isUnansweredXeroCreate, unansweredCreateRetryRefusal, unansweredInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
 
 type Row = Parameters<typeof otherSendRetryRefusal>[0] & Parameters<typeof isUnansweredXeroCreate>[0];
 
@@ -116,7 +116,7 @@ describe("a create Xero never answered (ALP-1198)", () => {
       const { original, last } = sent(ACCOUNT, {}, "400");
       db.rows = [original, { ...last, status: "SUCCEEDED", lastErrorCode: null, xeroObjectId: "note-1" }];
       db.links = [{ xeroObjectType: "CREDIT_NOTE", xeroObjectId: "note-1", active: true, metadata: null }];
-      expect(await otherSendRetryRefusal(original)).toContain("made by a later send, operation last");
+      expect(await otherSendRetryRefusal(original)).toContain("made by another send, operation last");
       db.links = [{ ...db.links[0], metadata: { status: "VOIDED" } }];
       expect(await otherSendRetryRefusal(original)).toBeNull();
     });
@@ -124,17 +124,55 @@ describe("a create Xero never answered (ALP-1198)", () => {
     const NOTE_1 = { xeroObjectType: "CREDIT_NOTE", xeroObjectId: "note-1", active: true, metadata: null };
     const madeNote = { status: "SUCCEEDED", lastErrorCode: null, xeroObjectId: "note-1" };
 
-    it.each([
-      ["finished after this one was made", at(25), true],
-      ["finished before this one was made", at(15), false],
-    ])("MUTATION: an earlier send whose note stands settles a Retry of it only where it %s", async (_which, completedAt, settled) => {
+    it.each([["after", at(25)], ["just before", at(19)]])("MUTATION: an earlier send whose note stands settles a refused Retry of it, though it finished %s that Retry's row was made", async (_which, completedAt) => {
       const { original, last } = sent(ACCOUNT, {}, "400");
       const refused = { ...last, lastErrorCode: "400" };
       db.rows = [{ ...original, ...madeNote, completedAt }, refused];
       db.links = [NOTE_1];
-      const answer = await otherSendRetryRefusal(refused);
-      if (settled) expect(answer).toContain("operation original");
-      else expect(answer).toBeNull();
+      expect(await otherSendRetryRefusal(refused)).toContain("operation original");
+    });
+
+    it.each([
+      ["finished before the other was made", { completedAt: at(15) }, true],
+      ["finished after it", { completedAt: at(25) }, false],
+      ["left no finish time, and was made before it", { completedAt: null }, true],
+      ["left no finish time, and was made after it", { completedAt: null, createdAt: at(25) }, false],
+    ])("MUTATION: a card refund's note that %s: whether it may only share the other's key", async (_which, times, onlyShares) => {
+      const refund = { ...NOTE, requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5000 } };
+      const send = unanswered("earlier", { ...refund, ...madeNote, ...times }) as never;
+      db.links = [NOTE_1];
+      const { settles, mayOnlyShareAKey } = await readNoteSettlement([send]);
+      const other = row("later", { ...refund, createdAt: at(20) }) as never;
+      expect([mayOnlyShareAKey(send, other), settles(send, other)]).toEqual([onlyShares, !onlyShares]);
+    });
+
+    describe("a change's account credit note and its Retry from before ALP-1270, whose row says what it is in its key alone", () => {
+      const key = (name: string, task = "") => `booking-mod:edit_1:${task}${name}:3000:v1`;
+      const QUEUED = "mod-account-credit-note";
+      const RETRIED = "mod-unapplied-credit-note";
+      const EDIT = { entityType: "CREDIT_NOTE", localModel: "BookingModification", localId: "edit_1" };
+      const queued = (id: string, over: object = {}) => unanswered(id, { ...EDIT, queueType: "MODIFICATION_ACCOUNT_CREDIT_NOTE", correlationKey: key(QUEUED), lastErrorCode: "503", ...over });
+      const retried = (id: string, over: object = {}) => unanswered(id, { ...EDIT, queueType: null, requestPayload: { creditNotes: [{}], refundAmountCents: 3000 }, correlationKey: key(RETRIED), createdAt: at(20), completedAt: at(21), lastErrorCode: "429", ...over });
+
+      it("MUTATION: resolving either settles the other, and a review task's share of the change stays its own note", async () => {
+        db.rows = [queued("first", { manuallyResolvedAt: at(30) }), retried("last")];
+        expect(await otherSendRetryRefusal(db.rows[1] as never)).toContain("operation first");
+        db.rows = [queued("first"), retried("last", { manuallyResolvedAt: at(30) })];
+        expect(await otherSendRetryRefusal(db.rows[0] as never)).toContain("operation last");
+        db.rows = [queued("first", { manuallyResolvedAt: at(30) }), retried("share", { correlationKey: key(RETRIED, "review-task:task_1:") })];
+        expect(await otherSendRetryRefusal(db.rows[1] as never)).toBeNull();
+      });
+      it("MUTATION: an unanswered Retry holds a copy queued under the first name, and once resolved closes it", async () => {
+        db.rows = [queued("first"), retried("last", { lastErrorCode: XERO_WRITE_UNANSWERED_ERROR_CODE })];
+        const copy = row("copy", { ...EDIT, queueType: "MODIFICATION_ACCOUNT_CREDIT_NOTE", correlationKey: key(QUEUED), createdAt: at(40) });
+        expect(await findUnansweredCreateHolding(copy)).toMatchObject({ id: "last" });
+        const both = db.rows;
+        db.rows = [both[1]!]; // The first row need not be there to tie them.
+        expect(await findUnansweredCreateHolding(copy)).toMatchObject({ id: "last" });
+        db.rows = [both[0]!, { ...both[1]!, manuallyResolvedAt: at(30) }];
+        expect(await findResolvedUnansweredCreate(copy)).toMatchObject({ id: "last" });
+        expect(await findResolvedUnansweredCreate({ ...copy, correlationKey: key(QUEUED, "review-task:task_1:") } as never)).toBeNull();
+      });
     });
 
     it("MUTATION: a note that is made but not yet applied keeps the first send from making another", async () => {
@@ -153,7 +191,7 @@ describe("a create Xero never answered (ALP-1198)", () => {
         return otherSendRetryRefusal(db.rows[0] as never);
       };
       expect(await refusalOf({})).toBeNull();
-      expect(await refusalOf({ refundRequestId: "request_1" })).toContain("made by a later send");
+      expect(await refusalOf({ refundRequestId: "request_1" })).toContain("made by another send");
     });
 
     describe("Retry all, where an older send of the note failed in doubt before such an ending had a code", () => {

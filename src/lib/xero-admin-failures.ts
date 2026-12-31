@@ -5,6 +5,7 @@ import { isRefundRequestNoteOperation } from "@/lib/refund-request-credit-note";
 import { readUnstatedReversalRowIds } from "@/lib/xero-card-refund-reversal-outbox";
 import { asRecord, readString } from "@/lib/xero-json";
 import { parseXeroOperationRequeueOriginalId } from "@/lib/xero-operation-queue";
+import { documentKey } from "@/lib/xero-operation-queue-type-hint";
 import { readNoteSettlement } from "@/lib/xero-unanswered-write";
 
 const REDACTED_SECRET = "[REDACTED]";
@@ -61,7 +62,7 @@ function readOriginalOperationId(
 
 function buildFallbackRootKey(operation: FailedOperation) {
   if (operation.correlationKey) {
-    return `correlation:${operation.correlationKey}`;
+    return `correlation:${documentKey(operation.correlationKey)}`;
   }
 
   if (operation.localModel && operation.localId) {

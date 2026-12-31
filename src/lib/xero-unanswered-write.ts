@@ -13,6 +13,7 @@ import { asRecord, storedResponseLeavesDoubt } from "@/lib/xero-json";
 import { namesItsInvoice } from "@/lib/xero-booking-invoice-mark";
 import { endedWithoutAnAnswer, ENDED_WITHOUT_AN_ANSWER_CODES } from "@/lib/xero-operation-error-codes";
 import { holdsRecordedXeroSuccess } from "@/lib/xero-operation-outcome-guard";
+import { documentKeys } from "@/lib/xero-operation-queue-type-hint";
 import { XERO_OUTBOX_BOOKING_INVOICE_TYPE, XERO_OUTBOX_ENTRANCE_FEE_TYPE, XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_TYPE, XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { buildXeroOperationRequeueCorrelationKey, parseXeroOperationRequeueOriginalId } from "@/lib/xero-requeue-key";
 import { isRefundCreditNoteLinkCancelledInXero, isRetryOfVoidedRefundRequestNote, VOIDED_REQUEST_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-status";
@@ -188,7 +189,8 @@ function sameDocument(rows: readonly XeroSyncOperation[], operation: { id: strin
   const groupOf = refundNoteRetryGroups(rows);
   // Its key says which only where it is not among them: a retry can share a key with another document (ALP-1270).
   const own = groupOf.get(operation.id);
-  const groups = new Set(own ? [own] : rows.filter((row) => operation.correlationKey !== null && row.correlationKey === operation.correlationKey).map((row) => groupOf.get(row.id)));
+  const keys = operation.correlationKey ? documentKeys(operation.correlationKey) : [];
+  const groups = new Set(own ? [own] : rows.filter((row) => row.correlationKey !== null && keys.includes(row.correlationKey)).map((row) => groupOf.get(row.id)));
   return new Set(rows.filter((row) => groups.has(groupOf.get(row.id))).map((row) => row.id));
 }
 
@@ -243,7 +245,7 @@ export async function findResolvedUnansweredCreate(operation: HeldOperation, db:
   if (!correlationKey || operationType !== "CREATE" || (entityType !== "INVOICE" && entityType !== "CREDIT_NOTE")) return null;
   if (ASKS_ABOUT_RESOLVED_ITSELF.includes(operation.queueType) || isPaymentRefundNoteCreateRow(operation)) return null;
   return db.xeroSyncOperation.findFirst({
-    where: { id: { not: operation.id }, correlationKey, entityType, operationType, lastErrorCode: { in: [...ENDED_WITHOUT_AN_ANSWER_CODES] }, manuallyResolvedAt: { not: null } },
+    where: { id: { not: operation.id }, correlationKey: { in: documentKeys(correlationKey) }, entityType, operationType, lastErrorCode: { in: [...ENDED_WITHOUT_AN_ANSWER_CODES] }, manuallyResolvedAt: { not: null } },
     select: { id: true },
   });
 }
@@ -333,7 +335,7 @@ export async function otherSendRetryRefusal(operation: HeldOperation & Parameter
     const inDoubt = unattended && others.find((row) => endedInDoubtBeforeCodes(row) && !others.some((send) => send.id !== row.id && settles(send, row)));
     return inDoubt ? anotherSendInDoubt(inDoubt.id) : null;
   }
-  return `${settled.manuallyResolvedAt ? "An officer has resolved the last send of this same document" : "This document is already in Xero, made by a later send"}, operation ${settled.id}, so there is nothing to retry here.${sharesItsKeyWithAnyRefund(operation) ? ANOTHER_REFUND_IS_RAISED : ""}`;
+  return `${settled.manuallyResolvedAt ? "An officer has resolved the last send of this same document" : "This document is already in Xero, made by another send"}, operation ${settled.id}, so there is nothing to retry here.${sharesItsKeyWithAnyRefund(operation) ? ANOTHER_REFUND_IS_RAISED : ""}`;
 }
 
 /**
@@ -370,8 +372,7 @@ async function otherCreditNoteSends(operation: HeldOperation): Promise<XeroSyncO
 }
 
 /**
- * Another send of the same credit note that settled it after `operation` was
- * made (`readNoteSettlement`). A note sized from what is uncovered is not asked
+ * Another send of the same credit note that settled it (`readNoteSettlement`). A note sized from what is uncovered is not asked
  * whether one of them made it: a note already there leaves it nothing to raise,
  * and one that only shares its key may be another refund's.
  */
@@ -388,12 +389,12 @@ const isSizedFromWhatIsUncovered = (row: Parameters<typeof isPaymentRefundNoteCr
  * THE rule for when one of `sends` settled another send of the same credit note
  * (`INV-SSOT-001`): the Retry's refusal and the failure list both ask it.
  * - `noteStands`: it made the note, whether or not the steps after it are done, and Xero has not voided or deleted it since.
- * - `settles`: its note stands, and it finished after the other was made: a stalled
- *   send can come back with its note once its Retry has failed. Or an officer
+ * - `settles`: its note stands, whenever it finished: a stalled send can come back
+ *   with its note just before or after its Retry's row is made. Or an officer
  *   resolved it after the other was made. A note sized from what is uncovered counts
  *   that second only where Xero never answered: sized again, it finds the resolved one.
- * - `mayOnlyShareAKey`: it finished before the other was made, and its key is a
- *   running total another refund can reach again, so it says nothing of the other.
+ * - `mayOnlyShareAKey`, the one exception: it finished before the other was made, and its
+ *   key is a running total another refund can reach again, so it says nothing of the other.
  */
 export async function readNoteSettlement(sends: readonly XeroSyncOperation[]) {
   const noteIds = sends.flatMap((send) => (holdsRecordedXeroSuccess(send.status) && send.xeroObjectId !== null ? [send.xeroObjectId] : []));
@@ -403,11 +404,11 @@ export async function readNoteSettlement(sends: readonly XeroSyncOperation[]) {
   });
   const standing = new Set(links.filter((link) => !isRefundCreditNoteLinkCancelledInXero(link.metadata)).map((link) => link.xeroObjectId));
   const noteStands = (send: Pick<XeroSyncOperation, "status" | "xeroObjectId">) => holdsRecordedXeroSuccess(send.status) && send.xeroObjectId !== null && standing.has(send.xeroObjectId);
-  const finishedSince = (send: Pick<XeroSyncOperation, "completedAt" | "createdAt">, other: Pick<XeroSyncOperation, "createdAt">) => (send.completedAt ?? send.createdAt) >= other.createdAt;
+  const mayOnlyShareAKey = (send: XeroSyncOperation, other: Pick<XeroSyncOperation, "createdAt">): boolean =>
+    isSizedFromWhatIsUncovered(send) && (send.completedAt ?? send.createdAt) < other.createdAt;
   const settles = (send: XeroSyncOperation, other: Pick<XeroSyncOperation, "createdAt">): boolean =>
     (send.manuallyResolvedAt !== null && send.manuallyResolvedAt >= other.createdAt && (endedWithoutAnAnswer(send.lastErrorCode) || !isSizedFromWhatIsUncovered(send))) ||
-    (noteStands(send) && finishedSince(send, other));
-  const mayOnlyShareAKey = (send: XeroSyncOperation, other: Pick<XeroSyncOperation, "createdAt">): boolean => isSizedFromWhatIsUncovered(send) && !finishedSince(send, other);
+    (noteStands(send) && !mayOnlyShareAKey(send, other));
   return { noteStands, settles, mayOnlyShareAKey };
 }
 

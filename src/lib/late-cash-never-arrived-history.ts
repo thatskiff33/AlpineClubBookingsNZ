@@ -12,6 +12,7 @@ import { isLaterTransfersTask, LATE_CASH_AFTER_NEVER_ARRIVED_MARK, listsEveryPay
 import { MANUAL_REFUND_TASK_DISMISS_ACTION, putsReceiptBack } from "@/lib/manual-refund-task-audit";
 import type { HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { MANUAL_REFUND_TASK_REOPEN_ACTION } from "@/lib/manual-refund-task-reopen-audit";
+import { oldestFirst } from "@/lib/row-order";
 
 /** One stretch the task stood closed so: `until` is the reopen that ended it, or null while it lasts. */
 type NeverArrivedClose = { from: Date; until: Date | null };
@@ -95,8 +96,6 @@ export function mayHoldMoneyOf(closed: ClosedTask, history: NeverArrivedHistory,
   if (raisedByOlderServer(raised)) return raised.createdAt >= history.closes[0].from;
   return namesAsNeverArrived(raised, closed.id) || stoodAsNeverArrived(history, raised.createdAt);
 }
-
-const oldestFirst = (a: RaisedLateCashTask, b: RaisedLateCashTask) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1);
 
 /**
  * Every one of the payment's tasks that may hold the money of `closed`, oldest first, for the settle and for Mark paid.

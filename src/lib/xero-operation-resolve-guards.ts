@@ -10,6 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-requeue-key";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
+import { documentKeys } from "@/lib/xero-operation-queue-type-hint";
 import { isAppliedCreditLedgerOperation } from "@/lib/xero-applied-credit-operation-serialization";
 import { holdsUnrecordedRefundNote } from "@/lib/xero-refund-note-in-flight";
 import { AGE_UP_CREDIT_RESOLVE_REFUSAL } from "@/lib/xero-unanswered-exit";
@@ -181,7 +182,7 @@ export const QUEUED_LIVE_COPY_REFUSAL =
 
 /**
  * A live copy of the same document queued beside this operation (review N3):
- * same correlation key, still PENDING, RUNNING or WAITING_PAYMENT. Resolving
+ * same correlation key by either of its names (`documentKeys`), still PENDING, RUNNING or WAITING_PAYMENT. Resolving
  * now would leave that copy to mint a second document. The outbox also
  * cancels such a copy after a resolve (`findResolvedSiblingSince`); this is the
  * cheap, earlier answer.
@@ -214,7 +215,7 @@ export async function findQueuedLiveCopy(
   return db.xeroSyncOperation.findFirst({
     where: {
       id: { not: operation.id },
-      correlationKey: operation.correlationKey,
+      correlationKey: { in: documentKeys(operation.correlationKey) },
       entityType: operation.entityType,
       operationType: operation.operationType,
       status: { in: XERO_ACTIVE_OPERATION_STATUSES.filter((status) => !fenced || status !== "PENDING") },

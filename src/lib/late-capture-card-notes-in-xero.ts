@@ -25,7 +25,8 @@ import {
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { xeroRefusedOperation } from "@/lib/xero-error-shape";
 import { readRefundNoteLinks, refundNoteIdSetsOf } from "@/lib/xero-refund-note-status";
-import { oldestFirst, refundNoteRetryGroups } from "@/lib/refund-note-retry-group";
+import { refundNoteRetryGroups } from "@/lib/refund-note-retry-group";
+import { oldestFirst } from "@/lib/row-order";
 import { asRecord, readString } from "@/lib/xero-json";
 
 type CardNoteStore = Pick<Prisma.TransactionClient, "xeroSyncOperation" | "xeroObjectLink">;

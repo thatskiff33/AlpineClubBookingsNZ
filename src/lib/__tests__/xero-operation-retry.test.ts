@@ -4314,7 +4314,7 @@ describe("retryXeroSyncOperation", () => {
         expect.objectContaining({
           where: expect.objectContaining({
             id: { not: "op_123" },
-            correlationKey: "membership-charge:charge_1:invoice-and-email:v1",
+            correlationKey: { in: ["membership-charge:charge_1:invoice-and-email:v1"] },
             manuallyResolvedAt: { gt: queuedAt },
           }),
         }),

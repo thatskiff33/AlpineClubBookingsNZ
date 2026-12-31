@@ -64,6 +64,19 @@ describe("refundNoteRetryGroups", () => {
     expect(together([named("none", "k", {}, 1), named("a", "k", { cardRefundId: "1" }, 2), named("b", "k", { cardRefundId: "2" }, 3), named("a2", "k", { cardRefundId: "1" }, 4)])).toEqual(["a+a2+none", "b"]);
   });
 
+  it("MUTATION (ALP-1270): a change's account credit note and the old version's Retry of it, under the note's other name and naming no original, are one note; a review task's share, another amount and the change's note against the invoice are not", () => {
+    const key = (name: string, task = "", cents = 3000) => `booking-mod:edit:${task}${name}:${cents}:v1`;
+    const keys = {
+      queued: key("mod-account-credit-note"), retried: key("mod-unapplied-credit-note"),
+      share: key("mod-account-credit-note", "review-task:t:"), shareRetried: key("mod-unapplied-credit-note", "review-task:t:"),
+      dearer: key("mod-unapplied-credit-note", "", 4000), onInvoice: key("mod-credit-note"),
+    };
+    const groups = refundNoteRetryGroups(Object.entries(keys).map(([id, correlationKey], index) => ({ id, createdAt: new Date(Date.UTC(2026, 5, 1 + index)), correlationKey, requestPayload: {} })));
+    expect(groups.get("retried")).toBe(groups.get("queued"));
+    expect(groups.get("shareRetried")).toBe(groups.get("share"));
+    expect(new Set(groups.values()).size).toBe(4);
+  });
+
   it("a retry whose original is not among the rows stands alone; a row with no key and no original is its own group", () => {
     const groups = refundNoteRetryGroups([row("r", "k2", "elsewhere"), row("a", null), row("b", null)]);
     expect([groups.get("r"), groups.get("a"), groups.get("b")]).toEqual(["r", "a", "b"]);
