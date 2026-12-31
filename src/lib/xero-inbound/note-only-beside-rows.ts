@@ -162,7 +162,7 @@ async function readFailedCardRefundNotes(
       spareCardNotes.splice(spare, 1);
       continue;
     }
-    const mayHaveFallen = fallenNotes.some((note) => (note.cents ?? amountCents) === amountCents && mayBe(note.since, madeAt));
+    const mayHaveFallen = fallenNotes.some((note) => (note.cents ?? amountCents) >= amountCents && mayBe(note.since, madeAt));
     const its = mayHaveFallen ? undefined : latestFirst.find((note) => note.cents === amountCents && !itsNotes.has(note.creditNoteId) && mayBe(note.since, madeAt) && answers.get(note.creditNoteId)?.answer !== "second");
     if (its) itsNotes.add(its.creditNoteId);
     else withoutNote.push({ madeAt, leftCents: amountCents });

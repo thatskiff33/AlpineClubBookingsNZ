@@ -161,7 +161,7 @@ describe("beside a card refund Stripe failed later", () => {
 
   it("MUTATION: where a voided note of its cents may have been its own, the one that stands is asked about, never taken for it", async () => {
     failedRefund();
-    for (const cents of [5_000, null]) {
+    for (const cents of [5_000, 15_000, null]) {
       fallenNotes = [{ cents, since: day(2) }];
       unnamed([note("bank", 5_000, day(3))]);
       await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 5_000, heldCents: 5_000 });
