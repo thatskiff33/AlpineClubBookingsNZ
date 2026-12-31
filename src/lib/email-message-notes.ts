@@ -415,6 +415,13 @@ export function adminSplitSettlementCancelledLeadParagraph(
     : "A split booking's non-member guest portion was still unpaid at the end of its check-in day, with no saved card to charge (the member had paid their own place by internet banking). The provisional guest booking has now been automatically cancelled. No payment was taken and no beds were held. The member has been notified; the member's own linked booking is settled and is unaffected.";
 }
 
+const OWN_BOOKING_STILL_CONFIRMED = "your own booking is unaffected and remains confirmed";
+
+/** ALP-1376: whether an email already written promises that, for a retry that must not repeat it once it has stopped being true. */
+export function saysOwnBookingStillConfirmed(body: string): boolean {
+  return body.includes(OWN_BOOKING_STILL_CONFIRMED);
+}
+
 /**
  * #2268 — the one member-facing sentence about their OWN booking, shared by the
  * hand-built HTML below and the `{{ownBookingNote}}` token the admin-editable
@@ -427,7 +434,7 @@ export function splitGuestPortionOwnBookingLine(
   parentConfirmed: boolean,
 ): string {
   return parentConfirmed
-    ? "This only affects your guests' provisional place — your own booking is unaffected and remains confirmed."
+    ? `This only affects your guests' provisional place — ${OWN_BOOKING_STILL_CONFIRMED}.`
     : "This only affects your guests' provisional place — your own linked booking has not been changed by this cancellation.";
 }
 

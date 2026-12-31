@@ -104,7 +104,8 @@ cancelled and that the club will be in touch.
 **When the lodge had no beds left** (ALP-1376), the member or organisation gets
 one **Booking Cancelled: the Lodge Was Full** email. It gives the reason and says
 what goes back. Officers get one notice of the cancellation with the same
-figures. Officers get a **Payment Failed** alert as well only when there is
+figures, unless your club has [turned that notice off](notification-rules.md).
+Officers get a **Payment Failed** alert as well only when there is
 something to check: an organisation's booking, a part payment, cash shared with
 other bookings on the invoice, a refund recorded only in Xero, or an amount Xero
 did not give in full.

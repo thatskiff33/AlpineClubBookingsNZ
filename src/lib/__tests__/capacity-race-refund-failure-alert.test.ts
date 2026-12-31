@@ -39,10 +39,22 @@ describe("alertRefundFailure", () => {
     expect((mocks.send.mock.calls[0]![0] as { memberName: string }).memberName.trim()).toBe("School");
   });
 
+  it("returns only once the alert has gone: the notices a sweep recovers wait for it", async () => {
+    let sent!: () => void;
+    mocks.send.mockReturnValue(new Promise<void>((resolve) => { sent = resolve; }));
+    let returned = false;
+    const raised = raise("refused").then(() => { returned = true; });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(returned).toBe(false);
+    sent();
+    await raised;
+    expect(returned).toBe(true);
+  });
+
   it("logs an alert that could not be sent, and still returns", async () => {
     const down = new Error("mail is down");
     mocks.send.mockRejectedValue(down);
     await expect(raise("refused")).resolves.toBeUndefined();
-    await vi.waitFor(() => expect(mocks.error).toHaveBeenCalledExactlyOnceWith({ err: down, bookingId: "bk", paymentIntentId: "pi_1" }, "Failed to alert admins about capacity refund failure"));
+    expect(mocks.error).toHaveBeenCalledExactlyOnceWith({ err: down, bookingId: "bk", paymentIntentId: "pi_1" }, "Failed to alert admins about capacity refund failure");
   });
 });

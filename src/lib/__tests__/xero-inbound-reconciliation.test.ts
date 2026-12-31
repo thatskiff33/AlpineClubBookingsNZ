@@ -150,8 +150,8 @@ vi.mock("@/lib/booking-ledger-confirmation-sync", () => confirmationLedger);
 const handBackFold = vi.hoisted(() => ({ foldCorrectionBesideHandBack: vi.fn(async () => {}), refundedCentsNoRowShows: vi.fn(async () => 0) }));
 vi.mock("@/lib/xero-inbound/organisation-hand-back-fold", () => handBackFold);
 // No refund here is known only from its Xero note (ALP-1245): `later-cash-note-only-refund.realdb.test.ts` has those.
-const noteOnly = vi.hoisted(() => ({ cents: 0 }));
-vi.mock("@/lib/xero-inbound/note-only-refunds", () => ({ readNoteOnlyRefunds: async () => ({ cents: noteOnly.cents, doubt: null }) }));
+const noteOnly = vi.hoisted(() => ({ cents: 0, doubt: null as LateCashNoteRefundDoubt | null }));
+vi.mock("@/lib/xero-inbound/note-only-refunds", () => ({ readNoteOnlyRefunds: async () => ({ cents: noteOnly.cents, doubt: noteOnly.doubt }) }));
 
 // #4516 (M4b): the receipt hook runs on PostgreSQL (`member-money-receipts.realdb.test.ts`), not on this fake store.
 const receiptDoors = vi.hoisted(() => ({ postBookingReceipts: vi.fn(async () => 0), postHandBackObligation: vi.fn(async () => null) }));
@@ -553,6 +553,7 @@ import {
 } from "@/lib/email";
 import { deliverLodgeFullNotices, recordLodgeFullNoticesOwed } from "@/lib/lodge-full-cancellation-notices";
 import logger from "@/lib/logger";
+import type { LateCashNoteRefundDoubt } from "@/lib/late-cash-after-cancel-note";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { internetBankingLateCashCreditDescription } from "@/lib/internet-banking-late-cash-credit";
 
@@ -3028,6 +3029,24 @@ describe("processStoredXeroInboundEvents", () => {
       bookingId: "booking_ib_cap", figures: { method: "club_to_check", refundCents: 0, checkCents: 0, creditRestoredCents: 0 },
     });
     expect(vi.mocked(sendAdminPaymentFailureAlert).mock.calls.map(([alert]) => alert.errorMessage)).toEqual([expect.stringContaining("no member account credit was created")]);
+  });
+
+  // ALP-1376: each is the only reason on its own case; a clean credit sends no such alert (#3792's case above).
+  it.each([
+    { reason: "Xero gave no amount for one of its payments", payments: [{ paymentID: "xpay_ib_cap", amount: 123.45 }, { paymentID: "xpay_no_amount" }], cents: 0, doubt: null, credited: 12345, says: "could not be fully verified" },
+    { reason: "a refund only its Xero note records came off it", payments: undefined, cents: 4345, doubt: null, credited: 8000, says: "$80.00 is left to give back" },
+    { reason: "such a refund is not proved", payments: undefined, cents: 0, doubt: "no-amount", credited: 12345, says: "the app can't read its amount" },
+  ])("MUTATION TO CHECK: the officers keep the payment alert beside a credit when $reason (ALP-1376)", async ({ payments, cents, doubt, credited, says }) => {
+    mockCapacityFailInboundEvent({ invoicePayments: payments });
+    Object.assign(noteOnly, { cents, doubt });
+    try {
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 1, failed: 0 });
+    } finally {
+      Object.assign(noteOnly, { cents: 0, doubt: null });
+    }
+    expect(mocks.memberCreditCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ amountCents: credited }) });
+    expect(vi.mocked(sendAdminPaymentFailureAlert).mock.calls.map(([alert]) => alert.errorMessage)).toEqual([expect.stringContaining(says)]);
+    expect(deliverLodgeFullNotices).toHaveBeenCalledWith(expect.objectContaining({ figures: { method: "credit", refundCents: credited, checkCents: 0, creditRestoredCents: 0 } }), CLUB_FORMAT_TEST);
   });
 
   it("clamps the late-capacity-failure credit to the invoice's cash on a mixed invoice (#1459)", async () => {

@@ -61,12 +61,20 @@ The **Your authenticator was reset** email (#4618) is account-security mail,
 like the password-reset and email-change notices. It goes to the member whose
 authenticator and passkeys were reset, and no booking flag withholds it.
 
-**Booking Cancelled: Lodge Full When Payment Arrived** (ALP-1376) is an ordinary
-admin template here, on by default. It tells officers that a card payment or bank
-transfer arrived after the lodge had filled, so the booking was cancelled, and
-what goes back. Set it to *Do not email* if your club does not want it; the
-member is still told, and money an officer has to deal with still raises its own
-alert. Each officer can also turn it off with their payment failure preference.
+**Booking Cancelled: Lodge Full When Payment Arrived** (ALP-1376, listed as
+*Admin Lodge Full Booking Cancelled*) is an ordinary admin template here, on by
+default. It tells officers that a card payment or bank transfer arrived after the
+lodge had filled, so the booking, or only the place for a member's guests, was
+cancelled, and what goes back. Each officer can also turn it off with their
+payment failure preference.
+
+Think before you set it to *Do not email*. A bank transfer credited to the member
+in full no longer sends the **Payment Failed** alert, because this notice gives
+the same amounts. A club that turns this notice off is not told of those
+cancellations at all. The member is still told, and **Payment Failed** still comes
+when there is something to check: an organisation's booking, nothing credited, a
+part payment, cash shared with other bookings on the invoice, an amount Xero did
+not give in full, or a refund that only a Xero credit note records.
 
 The three "not sent" alerts, **Booking confirmation not sent**, **Waitlist
 email not sent** and **Booking email not sent** (#5433), are ordinary admin

@@ -13,6 +13,8 @@ import {
   lodgeFullRefundMessage,
   type LodgeFullCancellationFigures,
 } from "@/lib/lodge-full-cancellation-figures";
+import { LODGE_FULL_PLACE_COPY, type LodgeFullCancelledPlace } from "@/lib/lodge-full-cancelled-place";
+import { formatCents } from "@/lib/utils";
 import type { AdminAlertRecipientsResult } from "./admin-alert-send-result";
 import { sendToAdmins } from "./admin-alerts-shared";
 import { sendEmail, type EmailSendOutcome } from "./core";
@@ -34,6 +36,7 @@ export async function sendBookingLodgeFullCancelledEmail(data: {
   checkOut: Date;
   lodgeId: string | null;
   figures: LodgeFullCancellationFigures;
+  place: LodgeFullCancelledPlace;
   /** #2430: the owner's `Member.canLogin`; false for an organisation. */
   recipientCanBookOnline: boolean;
   /** Absent only for a cancellation whose notice could not be recorded as owed. */
@@ -46,19 +49,23 @@ export async function sendBookingLodgeFullCancelledEmail(data: {
     deliveryAddress: data.email,
     templateName: BOOKING_LODGE_FULL_CANCELLED_TEMPLATE,
   });
+  const copy = LODGE_FULL_PLACE_COPY[data.place];
+  const money = (cents: number) => formatCents(cents, format);
   const rebook = bookingBumpedRebookAction(data.recipientCanBookOnline);
   return sendEmail({
     to: data.email,
-    subject: `Booking cancelled: the lodge was full - ${EMAIL_DEFAULT_LODGE_NAME}`,
+    subject: `${copy.memberHeading} - ${EMAIL_DEFAULT_LODGE_NAME}`,
     html: await renderEmailHtml(() => bookingLodgeFullCancelledTemplate({ ...data, calendarNote: calendar.note }, format)),
     bookingContext: bookingOwnerEmailContext(data.bookingId, data.recipientMemberId),
     templateName: BOOKING_LODGE_FULL_CANCELLED_TEMPLATE,
     templateData: {
       firstName: data.firstName,
+      cancelledHeading: copy.memberHeading,
+      cancelledPlaceNote: copy.memberNote,
       checkIn: emailCalendarDay(data.checkIn),
       checkOut: emailCalendarDay(data.checkOut),
-      refundMessage: lodgeFullRefundMessage(data.figures, format),
-      creditRestoredMessage: lodgeFullCreditRestoredMessage(data.figures, format),
+      refundMessage: lodgeFullRefundMessage(data.figures, money),
+      creditRestoredMessage: lodgeFullCreditRestoredMessage(data.figures, money),
       calendarRemovalNote: calendar.note,
       rebookLabel: rebook.label,
       rebookPath: rebook.path,
@@ -82,19 +89,23 @@ export async function sendAdminLodgeFullBookingCancelledAlert(data: {
   checkOut: Date;
   guestCount: number;
   figures: LodgeFullCancellationFigures;
+  place: LodgeFullCancelledPlace;
 }, format: ClubFormat): Promise<AdminAlertRecipientsResult> {
+  const copy = LODGE_FULL_PLACE_COPY[data.place];
   const bookingUrl = buildBookingDetailUrl(data.bookingId);
   return sendToAdmins({
-    subject: `Booking cancelled, lodge full when payment arrived: ${data.memberName}`,
+    subject: `${copy.officersHeading}: ${data.memberName}`,
     html: await renderEmailHtml(() => adminLodgeFullBookingCancelledTemplate({ ...data, bookingUrl }, format)),
     templateName: "admin-lodge-full-booking-cancelled",
     templateData: {
       memberName: data.memberName,
+      cancelledHeading: copy.officersHeading,
+      cancelledPlaceNote: copy.officersNote,
       bookingReference: formatBookingReference(data.bookingId),
       checkIn: emailCalendarDay(data.checkIn),
       checkOut: emailCalendarDay(data.checkOut),
       guestCount: data.guestCount,
-      goingBack: lodgeFullGoingBack(data.figures, format),
+      goingBack: lodgeFullGoingBack(data.figures, (cents) => formatCents(cents, format)),
       bookingUrl,
     },
     preferenceKey: "adminPaymentFailure",

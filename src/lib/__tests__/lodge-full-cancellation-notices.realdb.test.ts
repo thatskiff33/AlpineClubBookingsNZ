@@ -1,5 +1,5 @@
 /**
- * ALP-1376 (`INV-PAY-193`): a booking cancelled because the lodge was full when
+ * ALP-1376 (`INV-PAY-194`): a booking cancelled because the lodge was full when
  * its payment arrived tells its owner once and the officers once, whichever door
  * the payment came through and however many report it, and the email says what
  * really went back. Against real PostgreSQL.
@@ -86,6 +86,7 @@ let notices: typeof import("@/lib/lodge-full-cancellation-notices");
 let drain: typeof import("@/lib/owed-notice/drain");
 let owedDeliver: typeof import("@/lib/owed-notice/deliver");
 let retry: typeof import("@/lib/email/retry-still-wanted");
+let paidAnotherWay: typeof import("@/lib/card-refund-paid-another-way");
 let payRoute: typeof import("@/app/api/payments/create-payment-intent/route");
 let linkRoute: typeof import("@/app/api/pay/[token]/payment-intent/route");
 let chargeRoute: typeof import("@/app/api/payments/charge-saved-method/route");
@@ -131,6 +132,8 @@ async function clean(): Promise<void> {
   await prisma.paymentTransaction.deleteMany({ where: { paymentId } });
   await prisma.payment.deleteMany({ where: { bookingId } });
   await prisma.bookingGuestNightAdjustment.deleteMany({ where: { bookingId } });
+  await prisma.promoRedemption.deleteMany({ where: { bookingId } });
+  await prisma.promoCode.deleteMany({ where: { id: { startsWith: PREFIX } } });
   await prisma.bookingGuest.deleteMany({ where: { bookingId } });
   await prisma.booking.updateMany({ where: { id: bookingId }, data: { parentBookingId: null } });
   await prisma.booking.deleteMany({ where: { id: bookingId } });
@@ -152,7 +155,7 @@ async function seed(at: BookingStatus, guests = 2, data: Partial<Prisma.BookingU
       nights: { create: NIGHTS.map((stayDate) => ({ stayDate, priceCents: GUEST_CENTS / 3, priceSource: "SOLD" as const })) },
     })) },
   } });
-  return { id: booking.id, ownerId: owner.id };
+  return { id: booking.id, ownerId: data.memberId ?? owner.id };
 }
 type Seeded = Awaited<ReturnType<typeof seed>>;
 
@@ -194,7 +197,9 @@ const webhookLands = (intent: string) => webhook.processStripeWebhookEvent(strip
 
 /** $300 paid by card while the lodge filled: Stripe has the money and nothing has told the app. */
 async function paidByCardAsTheLodgeFilled(data: Partial<Prisma.BookingUncheckedCreateInput> = {}) {
-  const booking = await seed("PAYMENT_PENDING", 2, data);
+  return paysByLinkAsTheLodgeFills(await seed("PAYMENT_PENDING", 2, data));
+}
+async function paysByLinkAsTheLodgeFills(booking: Seeded) {
   const minted = await payByLink(booking);
   expect(minted.http, JSON.stringify(minted.body)).toBe(200);
   const intent = minted.body.paymentIntentId as string;
@@ -251,6 +256,10 @@ async function told(booking: Seeded) {
   const rowsTo = (address: string) => rows.filter((row) => row.to === address).map((row) => `${row.templateName}:${row.status}`);
   return { member: rowsTo(email), officers: rowsTo(`${OFFICER}@example.invalid`), memberMail: mailTo(email), officerMail: mailTo(OFFICER) };
 }
+/** A bank transfer's "Payment Failed" alert is sent beside the notices, not before them: wait until it has gone. */
+const untilOfficersSent = (booking: Seeded, template: string) =>
+  vi.waitFor(async () => expect((await told(booking)).officers).toContain(`${template}:SENT`), { timeout: 5_000 });
+
 /** The member told once, the officers told once, and nothing left owed. Returns the two emails' text. */
 async function expectEachToldOnce(booking: Seeded, alsoToOfficers: string[] = []) {
   const reached = await told(booking);
@@ -259,7 +268,7 @@ async function expectEachToldOnce(booking: Seeded, alsoToOfficers: string[] = []
   expect(reached.officers.filter((row) => !row.startsWith(OFFICERS_TEMPLATE)).sort()).toEqual(alsoToOfficers);
   expect(reached.memberMail).toHaveLength(1);
   expect(await prisma.owedNotice.count({ where: { subjectId: booking.id } })).toBe(0);
-  return { member: reached.memberMail[0]!.text, officers: reached.officerMail.find((mail) => mail.subject.startsWith("Booking cancelled, lodge full"))!.text };
+  return { member: reached.memberMail[0]!.text, officers: reached.officerMail.find((mail) => mail.subject.includes("Lodge Full When Payment Arrived"))!.text };
 }
 /** What really went back: Stripe's refunds, and the owner's account credit now. */
 async function wentBack(booking: Seeded) {
@@ -299,6 +308,7 @@ const sweep = (afterMinutes: number) =>
     drain = await import("@/lib/owed-notice/drain");
     owedDeliver = await import("@/lib/owed-notice/deliver");
     retry = await import("@/lib/email/retry-still-wanted");
+    paidAnotherWay = await import("@/lib/card-refund-paid-another-way");
     payRoute = await import("@/app/api/payments/create-payment-intent/route");
     linkRoute = await import("@/app/api/pay/[token]/payment-intent/route");
     chargeRoute = await import("@/app/api/payments/charge-saved-method/route");
@@ -449,7 +459,7 @@ const sweep = (afterMinutes: number) =>
     it("$120 of cash on a $300 invoice closed by a credit note: the officers also get the alert to check it", async () => {
       const { booking, paymentId } = await awaitingTransferAsTheLodgeFilled();
       await xeroReports(booking, paymentId, 12_000, { status: "PAID", total: 300, amountCredited: 180 });
-      await vi.waitFor(async () => expect((await told(booking)).officers).toHaveLength(2));
+      await untilOfficersSent(booking, "admin-payment-failure");
       const { member } = await expectEachToldOnce(booking, ["admin-payment-failure:SENT"]);
       expect(await wentBack(booking)).toEqual({ status: "CANCELLED", cardCents: 0, creditCents: 12_000 });
       expect(member).toContain("A credit of $120.00 has been added to your account");
@@ -465,7 +475,7 @@ const sweep = (afterMinutes: number) =>
       } finally {
         read.mockRestore();
       }
-      await vi.waitFor(async () => expect((await told(booking)).officers).toHaveLength(2));
+      await untilOfficersSent(booking, "admin-payment-failure");
       const { member, officers } = await expectEachToldOnce(booking, ["admin-payment-failure:SENT"]);
       expect(await wentBack(booking)).toEqual({ status: "CANCELLED", cardCents: 0, creditCents: 0 });
       expect(member).toContain("The club will check your bank transfer for this booking and will be in touch about any refund.");
@@ -474,12 +484,99 @@ const sweep = (afterMinutes: number) =>
     });
   });
 
+  describe("whose place was cancelled", () => {
+    /** Sam's own place, and two guests' provisional half that Sam then pays for by link as the lodge fills. */
+    async function paidForGuestsAsTheLodgeFilled(own: BookingStatus) {
+      const ownHalf = await seed(own, 1);
+      return { ownHalf, ...(await paysByLinkAsTheLodgeFills(await seed("PENDING", 2, { memberId: ownHalf.ownerId, parentBookingId: ownHalf.id }))) };
+    }
+
+    it("MUTATION SPLIT: only the guests' half is cancelled, and Sam is told their own paid place stands", async () => {
+      const { ownHalf, booking, intent } = await paidForGuestsAsTheLodgeFilled("PAID");
+      await webhookLands(intent);
+      const { member, officers } = await expectEachToldOnce(booking);
+      expect(await wentBack(booking)).toEqual({ status: "CANCELLED", cardCents: 30_000, creditCents: 0 });
+      expect((await wentBack(ownHalf)).status).toBe("PAID");
+      expect(member).toContain("so your guests' place has been cancelled. This only affects your guests' provisional place — your own booking is unaffected and remains confirmed.");
+      expect(member).not.toContain("You no longer have a place");
+      expect(member).not.toContain("your booking has been cancelled");
+      expect(officers).toContain("so the place for their guests was cancelled automatically. Their own booking is unaffected and remains confirmed.");
+    });
+
+    it("MUTATION SPLIT, OWN HALF GONE SINCE: a delayed email does not promise a place Sam has cancelled", async () => {
+      stopped.on = true;
+      const { ownHalf, booking, intent } = await paidForGuestsAsTheLodgeFilled("PAID");
+      await webhookLands(intent);
+      stopped.on = false;
+      await prisma.booking.update({ where: { id: ownHalf.id }, data: { status: "CANCELLED" } });
+      expect(await sweep(31)).toMatchObject({ delivered: 2 });
+      const { member } = await expectEachToldOnce(booking);
+      expect(member).toContain("You no longer have a place on these dates.");
+      expect(member).not.toContain("remains confirmed");
+    });
+
+    it("MUTATION JOINER: a group joiner who pays their own way has no place, whatever the organiser's booking says", async () => {
+      const organiser = await seed("PAID", 1);
+      const joiner = await seed("PAYMENT_PENDING", 2, { parentBookingId: organiser.id });
+      await prisma.groupBooking.create({ data: {
+        id: `${PREFIX}${organiser.id}`, organiserBookingId: organiser.id, organiserMemberId: organiser.ownerId, joinCode: organiser.id.slice(-8).toUpperCase(), paymentMode: "EACH_PAYS_OWN",
+        joins: { create: { bookingId: joiner.id, joinerMemberId: joiner.ownerId, isMember: true } },
+      } });
+      const { booking, intent } = await paysByLinkAsTheLodgeFills(joiner);
+      await webhookLands(intent);
+      const { member, officers } = await expectEachToldOnce(booking);
+      expect(member).toContain("so your booking has been cancelled. You no longer have a place on these dates.");
+      expect(member).not.toContain("guests' place");
+      expect(officers).toContain("so the booking was cancelled automatically.");
+      expect(await told(organiser)).toMatchObject({ member: [], memberMail: [] });
+    });
+  });
+
+  describe("who is told, and of what", () => {
+    it("a booking with a promo code: the figure is what was charged after the discount, and the code can be used again", async () => {
+      const booking = await seed("PAYMENT_PENDING", 2, { discountCents: 5_000, finalPriceCents: 25_000 });
+      const promoCodeId = `${PREFIX}promo`;
+      await prisma.promoCode.create({ data: { id: promoCodeId, code: promoCodeId.toUpperCase(), type: "FIXED_AMOUNT", valueCents: 5_000, currentRedemptions: 1 } });
+      await prisma.promoRedemption.create({ data: { bookingId: booking.id, memberId: booking.ownerId, promoCodeId, discountCents: 5_000, freeNightsUsed: 0 } });
+      const { intent } = await paysByLinkAsTheLodgeFills(booking);
+      await webhookLands(intent);
+      const { member } = await expectEachToldOnce(booking);
+      expect(await wentBack(booking)).toEqual({ status: "CANCELLED", cardCents: 25_000, creditCents: 0 });
+      expect(member).toContain("A refund of $250.00 is on its way");
+      expect(member).not.toContain("$300.00");
+      expect(await prisma.promoRedemption.count({ where: { promoCodeId } })).toBe(0);
+      expect((await prisma.promoCode.findUniqueOrThrow({ where: { id: promoCodeId } })).currentRedemptions).toBe(0);
+    });
+
+    it("an owner whose email comes from another adult: one email, to that adult's address, that never sends them to a sign-in", async () => {
+      const adult = await seed("PAID", 1);
+      const { booking, intent } = await paidByCardAsTheLodgeFilled();
+      const { email } = await prisma.member.findUniqueOrThrow({ where: { id: adult.ownerId }, select: { email: true } });
+      await prisma.member.update({ where: { id: booking.ownerId }, data: { email, inheritEmailFromId: adult.ownerId, inheritEmailChoiceId: adult.ownerId, canLogin: false } });
+      await webhookLands(intent);
+      const { member } = await expectEachToldOnce(booking);
+      expect(member).toContain("Hi Sam,");
+      expect(member).toContain("Contact the Club");
+      expect(member).not.toContain("Book Again");
+    });
+
+    it("a member who is only a guest on the booking is not emailed: its owner is", async () => {
+      const guest = await seed("PAID", 1);
+      const { booking, intent } = await paidByCardAsTheLodgeFilled();
+      const { id } = await prisma.bookingGuest.findFirstOrThrow({ where: { bookingId: booking.id }, select: { id: true } });
+      await prisma.bookingGuest.update({ where: { id }, data: { memberId: guest.ownerId, isMember: true } });
+      await webhookLands(intent);
+      await expectEachToldOnce(booking);
+      expect(await told(guest)).toMatchObject({ member: [], memberMail: [] });
+    });
+  });
+
   describe("a card refund is never called made while it is only planned", () => {
     it("Stripe refuses at first and the retry job still owes it: on its way", async () => {
       const { booking, intent } = await paidByCardAsTheLodgeFilled();
       stripeRefusesRefunds();
       await webhookLands(intent);
-      await vi.waitFor(async () => expect((await told(booking)).officers).toHaveLength(2));
+      await untilOfficersSent(booking, "admin-payment-failure");
       const { member } = await expectEachToldOnce(booking, ["admin-payment-failure:SENT"]);
       expect((await wentBack(booking)).cardCents).toBe(0);
       expect(member).toContain("A refund of $300.00 is on its way to your original payment method.");
@@ -498,7 +595,23 @@ const sweep = (afterMinutes: number) =>
       expect(reached.member).toEqual([`${MEMBER_TEMPLATE}:SENT`]);
       expect(reached.memberMail[0]!.text).toContain("The club will be in touch about the $300.00 refund.");
       expect(reached.memberMail[0]!.text).not.toContain("on its way");
-      expect(reached.officerMail.find((mail) => mail.subject.startsWith("Booking cancelled, lodge full"))!.text).toContain("Going back $300.00 for the club to check ");
+      expect(reached.officerMail.find((mail) => mail.subject.includes("Lodge Full When Payment Arrived"))!.text).toContain("Going back $300.00 for the club to check ");
+    });
+
+    it("MUTATION PAID ANOTHER WAY: the club pays the $300 back by hand before the notices go, so neither says it is still to come", async () => {
+      const { booking, intent } = await paidByCardAsTheLodgeFilled();
+      stripeRefusesRefunds();
+      stopped.on = true;
+      await webhookLands(intent);
+      await refundRetriesRunOut(booking);
+      const { id: operationId } = await prisma.paymentRecoveryOperation.findFirstOrThrow({ where: { bookingId: booking.id }, select: { id: true } });
+      await paidAnotherWay.closeCardRefundPaidAnotherWay({ operationId, amountCents: 30_000, paidBack: "full", expectedOwedCents: 30_000, note: "Bank transfer", actingMemberId: OFFICER });
+      stopped.on = false;
+      expect(await sweep(31)).toMatchObject({ delivered: 2 });
+      const reached = await told(booking);
+      expect(reached.memberMail[0]!.text).toContain("$300.00 could not go back to your card and was paid back to you another way.");
+      expect(reached.memberMail[0]!.text).not.toContain("in touch");
+      expect(reached.officerMail.find((mail) => mail.subject.includes("Lodge Full When Payment Arrived"))!.text).toContain("Going back $300.00 already paid back another way ");
     });
 
     it("MUTATION STALE COPY: an email that failed to send is replayed while the refund is still owed, and retired once it is not; the officers are told instead", async () => {

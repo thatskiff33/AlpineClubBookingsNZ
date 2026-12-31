@@ -878,10 +878,15 @@ ask for a payment that would be refused.
 > and one who paid by bank transfer was not told why. Both now get one email,
 > **Booking Lodge Full Cancelled**, however the payment was reported. It says the
 > lodge filled first, and what goes back: a card refund that is on its way, an
-> account credit, any account credit restored, or an amount the club will be in
-> touch about. `{{refundMessage}}` and `{{creditRestoredMessage}}` carry those
-> sentences and `{{rebookLabel}}` and `{{rebookPath}}` the button; keep the first
-> two if you edit the wording. It replaces **Booking Cancelled** for these bank
+> account credit, any account credit restored, an amount already paid back another
+> way, or an amount the club will be in touch about. `{{refundMessage}}` and `{{creditRestoredMessage}}` carry those
+> sentences and `{{rebookLabel}}` and `{{rebookPath}}` the button.
+> `{{cancelledPlaceNote}}` says whose place was cancelled, and
+> `{{cancelledHeading}}` is the heading and subject that go with it: when a member
+> paid for their guests' part of a booking and only that part was cancelled, they
+> say so, and whether the member's own place still stands. Keep
+> `{{cancelledPlaceNote}}` and the two money sentences if you edit the wording,
+> and do not add that the member has no place: it is not always so. It replaces **Booking Cancelled** for these bank
 > transfers, so wording you saved for that message does not apply here.
 >
 > Officers get one new notice too, **Admin Lodge Full Booking Cancelled**, which

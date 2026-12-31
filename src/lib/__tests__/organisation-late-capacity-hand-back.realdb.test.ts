@@ -21,6 +21,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwedLodgeFullNotices } from "@/lib/lodge-full-cancellation-notices";
+import { formatCents } from "@/lib/utils";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { assertSafeKeptSettleRaceDbUrl, keptBankSettleFixture } from "./support/kept-bank-settle-fixture";
 import { organisationLateCash, type ReportedCash } from "./support/organisation-late-cash";
@@ -133,7 +134,7 @@ async function chargedOnTheJournal(): Promise<void> {
   /** The cancellation email's own refund line, as the organisation reads it, from the notice handed to the delivery (ALP-1376). */
   async function emailedRefundLines(): Promise<string[]> {
     const { lodgeFullRefundMessage } = await import("@/lib/lodge-full-cancellation-figures");
-    return (cancelledNotice.mock.calls as unknown[][]).map((call) => lodgeFullRefundMessage((call[0] as OwedLodgeFullNotices).figures, CLUB_FORMAT_TEST));
+    return (cancelledNotice.mock.calls as unknown[][]).map((call) => lodgeFullRefundMessage((call[0] as OwedLodgeFullNotices).figures, (cents) => formatCents(cents, CLUB_FORMAT_TEST)));
   }
 
   beforeAll(async () => {
@@ -468,7 +469,7 @@ async function chargedOnTheJournal(): Promise<void> {
     expect(await listed()).toEqual([]);
   });
 
-  it("A MEMBER'S BOOKING: the $300 is credited, its note queued, and the email says so", async () => {
+  it("A MEMBER'S BOOKING IS STILL CREDITED: the $300 is credited, its note queued, and the email says so", async () => {
     await bookInvoicedAndCutTo(30_000);
     await prisma.booking.update({ where: { id: BOOKING_ID }, data: { status: "PAYMENT_PENDING" } });
     await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { internetBankingHoldSlots: false } });

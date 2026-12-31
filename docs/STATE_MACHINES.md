@@ -2285,7 +2285,7 @@ promise is backed by a once-ever officers' alert on the booking naming the
 rest (`alertCapacityRaceRefundShortfall`) and (#4154, `INV-PAY-135`) by a
 hand-back task to check for it, raised OPEN in the void's claim. The void also
 records, as its last write, the member's email and the officers' notice of the
-cancellation (ALP-1376, `INV-PAY-193`; "Email Retry Lifecycle" below), so
+cancellation (ALP-1376, `INV-PAY-194`; "Email Retry Lifecycle" below), so
 they are told once whichever card door lands first. The
 narrative counts every settlement event of a capacity race, so the task
 marked paid back (its REFUNDED event) removes the follow-up line; dismissed,
@@ -5792,7 +5792,7 @@ returns before any marker is written. Owner decisions D9, D10 and D11 (27 Nov
   missing-payment-method path, which only logs.
 
 A payment that arrives for a booking holding no beds, on a lodge that has since
-filled, adds two kinds (ALP-1376, `INV-PAY-193`,
+filled, adds two kinds (ALP-1376, `INV-PAY-194`,
 `lodge-full-cancellation-notices.ts`): `lodge-full-cancelled-member` (the
 member's `booking-lodge-full-cancelled`) and `lodge-full-cancelled-officers`
 (`admin-lodge-full-booking-cancelled`). The transaction that cancels records
@@ -5804,11 +5804,17 @@ cents: what goes back, the part of it to check, and account credit restored; one
 that cannot be read names no figure. The member's event key is
 `<bookingId>:<cancelledAtMs>`. Cleared when the booking is gone, deleted or no
 longer `CANCELLED`; the waits and cut-offs are the hold-ended cancellations'. A
-card door delivers after its refund attempt, whichever way that went. As each
+card door delivers after its refund attempt, whichever way that went, and after
+the alert that the attempt failed, which no sweep would recover. As each
 notice is sent it reads the card refund's row (`readCancelledCardRefund`): on its
-way while Stripe has it or the retry job still owes it, otherwise all of it is to
-check. The email retry job asks the same before it replays a failed copy that
-says "on its way", and retires one that has stopped being true
+way while Stripe has it or the retry job still owes it; paid back another way, or
+checked and closed, where an officer has closed it so since; otherwise to check.
+It also reads whose place was cancelled: the guests' half of a split booking
+(`isSameOwnerSplitHalf`, never a group joiner) leaves the member's own half, and
+the wording says that half is confirmed, or unchanged, only while it stands. The
+email retry job asks the same before it replays a failed copy that says a refund
+is "on its way" or the member's own booking "remains confirmed", and retires one
+that has stopped being true
 (`email/retry-still-wanted.ts`); the next sweep then alerts the officers.
 
 After a send, the member kinds other than the payment link's first attempt

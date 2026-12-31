@@ -149,6 +149,12 @@ vi.mock("@/lib/prisma", () => ({
     bookingEvent: { create: (...args: unknown[]) => bookingEvents.create(...args) },
   },
 }));
+// ALP-1376: the real recording, and a delivery that only notes when it was called.
+const lodgeFull = vi.hoisted(() => ({ deliver: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}) }));
+vi.mock("@/lib/lodge-full-cancellation-notices", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/lodge-full-cancellation-notices")),
+  deliverLodgeFullNotices: lodgeFull.deliver,
+}));
 const bookingEvents = vi.hoisted(() => ({ create: vi.fn<(...args: unknown[]) => Promise<object>>(async () => ({})) }));
 const refusalReplan = vi.hoisted(() => ({ updateMany: vi.fn<(...args: unknown[]) => Promise<{ count: number }>>(async () => ({ count: 1 })) }));
 
@@ -1374,7 +1380,7 @@ describe("markBookingPaymentSucceeded", () => {
       );
     });
 
-    describe("the notices the cancellation owes (ALP-1376, INV-PAY-193)", () => {
+    describe("the notices the cancellation owes (ALP-1376, INV-PAY-194)", () => {
       const settle = () => markBookingPaymentSucceeded({
         format: CLUB_FORMAT_TEST, bookingId: "booking-1", paymentIntentId: "pi_race", amountCents: 10000, paymentMethodId: "pm_123",
       });
@@ -1389,6 +1395,17 @@ describe("markBookingPaymentSucceeded", () => {
         await settle();
         expect(markers()).toEqual(bothSay({ method: "card_pending", refundCents: 10000, checkCents: 0, creditRestoredCents: 2500 }));
         expect(mocks.owedNoticeCreateMany.mock.invocationCallOrder[0]).toBeGreaterThan(journalDoors.postBookingReceipts.mock.invocationCallOrder[0]!);
+      });
+
+      it("MUTATION ALERT FIRST: are delivered once, after the alert that the refund failed, which nothing would send again", async () => {
+        primeCapacityRaceLoss();
+        lodgeFull.deliver.mockClear();
+        mocks.restoreCreditFromBooking.mockResolvedValue(0);
+        mocks.refundPaymentTransactions.mockRejectedValue(new Error("Stripe is unavailable (503)"));
+        mocks.sendAdminPaymentFailureAlert.mockImplementation(async () => { expect(lodgeFull.deliver).not.toHaveBeenCalled(); });
+        expect((await settle()).outcome).toBe("cancelled_refund_failed");
+        expect(mocks.sendAdminPaymentFailureAlert).toHaveBeenCalledOnce();
+        expect(lodgeFull.deliver).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ bookingId: "booking-1", recorded: true }), CLUB_FORMAT_TEST);
       });
 
       it.each([

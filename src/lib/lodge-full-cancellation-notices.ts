@@ -1,5 +1,5 @@
 /**
- * ALP-1376 (`INV-PAY-193`): A BOOKING CANCELLED BECAUSE THE LODGE WAS FULL WHEN
+ * ALP-1376 (`INV-PAY-194`): A BOOKING CANCELLED BECAUSE THE LODGE WAS FULL WHEN
  * ITS PAYMENT ARRIVED OWES ITS OWNER AN EMAIL, AND THE OFFICERS A NOTICE.
  *
  * A booking that holds no beds can be paid after the lodge has filled. The
@@ -26,18 +26,26 @@
  * way" while Stripe has it or the retry job still owes it, read from its
  * recovery row by the booking page's own reader (`readCancelledCardRefund`) as
  * each notice is sent. Once nothing will send it (its retries are used up, it
- * failed later, or it was paid another way), all of it is "to check". An email
+ * failed later) it is "to check", and what an officer has since paid back another
+ * way says so. An email
  * that said "on its way", failed to send, and is no longer true when the email
  * retry job reaches it is retired, not sent
  * (`lodgeFullCancelledEmailStillWanted`), and the officers are alerted instead.
- * A payload that cannot be read names no figure at all.
+ * A payload that cannot be read names no figure at all. Stated limit: a bank
+ * transfer's hand-back, or the part of a charge to check, that is paid before a
+ * delayed notice goes is still said to be the club's to deal with.
+ *
+ * WHOSE PLACE. A split booking's guests' half is paid for on its own, so its
+ * cancellation can leave the member's own place standing. Both notices, and the
+ * alert for an email that did not arrive, say which
+ * (`lodgeFullCancelledPlace`), read as each is sent.
  *
  * Locks (`INV-LOCK-001`): the markers are one insert of two rows on primary
  * keys, under the `lock(1)` and lodge lock the cancel already holds, with no
  * read, provider call or settings query (`INV-INT-003`). Everything else runs
  * after the commit on the base client and takes no advisory key.
  */
-import { Prisma } from "@prisma/client";
+import { BookingStatus, Prisma } from "@prisma/client";
 
 import { ALERT_NOBODY_ELIGIBLE_RETRY_MS } from "@/lib/alert-cooldown";
 import { saysCardRefundOnItsWay } from "@/lib/booking-modified-email-copy";
@@ -51,9 +59,11 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { durableEmailLogId } from "@/lib/email/attempt-log";
 import { sendAdminLodgeFullBookingCancelledAlert, sendBookingLodgeFullCancelledEmail } from "@/lib/email/lodge-full-cancelled";
 import { BOOKING_LODGE_FULL_CANCELLED_TEMPLATE } from "@/lib/email/owed-notice-templates";
+import { saysOwnBookingStillConfirmed } from "@/lib/email-message-notes";
 import type { EmailStillWantedCheck } from "@/lib/email/retry-still-wanted";
 import { holdEndedMemberSendBy, holdEndedMovedOn } from "@/lib/hold-ended-cancellation-notices";
 import { LODGE_FULL_REFUND_METHODS, type LodgeFullCancellationFigures } from "@/lib/lodge-full-cancellation-figures";
+import type { LodgeFullCancelledPlace } from "@/lib/lodge-full-cancelled-place";
 import logger from "@/lib/logger";
 import {
   deliverOwedNotice,
@@ -81,15 +91,43 @@ import {
   type OwedNoticeMarker,
 } from "@/lib/owed-notice/store";
 import { prisma } from "@/lib/prisma";
+import { isSameOwnerSplitHalf } from "@/lib/split-guest-children";
 
 type Audience = "member" | "officers";
 
 const AUDIENCES: readonly Audience[] = ["member", "officers"];
 const KIND = { member: "lodge-full-cancelled-member", officers: "lodge-full-cancelled-officers" } as const satisfies Record<Audience, OwedNoticeKind>;
 
-/** The booking as both notices need it: the shared read, and whether its owner can sign in (#2430). */
+/** What `lodgeFullCancelledPlace` reads: the half this booking may be the guests' of, and whether it is a group joiner's. */
+const PLACE_SELECT = Prisma.validator<Prisma.BookingSelect>()({
+  id: true,
+  memberId: true,
+  parentBookingId: true,
+  groupBookingJoin: { select: { id: true } },
+  parentBooking: { select: { id: true, memberId: true, status: true, deletedAt: true } },
+});
+type PlaceBooking = Prisma.BookingGetPayload<{ select: typeof PLACE_SELECT }>;
+
+const CONFIRMED_STATUSES: readonly BookingStatus[] = [BookingStatus.CONFIRMED, BookingStatus.PAID, BookingStatus.COMPLETED];
+const ENDED_STATUSES: readonly BookingStatus[] = [BookingStatus.CANCELLED, BookingStatus.BUMPED];
+
+/**
+ * Whose place this cancellation took, as things stand now. Only the guests' half
+ * of a split booking leaves its owner a place, and only while their own half
+ * stands. A group joiner shares `parentBookingId` with the organiser's booking,
+ * which is not theirs: theirs is a whole booking.
+ */
+function lodgeFullCancelledPlace(booking: PlaceBooking): LodgeFullCancelledPlace {
+  const own = booking.parentBooking;
+  if (!own || booking.groupBookingJoin || !isSameOwnerSplitHalf(booking, own)) return "whole";
+  if (own.deletedAt || ENDED_STATUSES.includes(own.status)) return "whole";
+  return CONFIRMED_STATUSES.includes(own.status) ? "guests-own-confirmed" : "guests-own-unsettled";
+}
+
+/** The booking as both notices need it: the shared read, whose place it was, and whether its owner can sign in (#2430). */
 const LODGE_FULL_NOTICE_SELECT = Prisma.validator<Prisma.BookingSelect>()({
   ...OWED_BOOKING_NOTICE_SELECT,
+  ...PLACE_SELECT,
   member: { select: { ...OWED_BOOKING_NOTICE_SELECT.member.select, canLogin: true } },
 });
 type LodgeFullBooking = Prisma.BookingGetPayload<{ select: typeof LODGE_FULL_NOTICE_SELECT }>;
@@ -143,11 +181,48 @@ async function isCardRefundOnItsWay(bookingId: string): Promise<boolean> {
   return (cardRefundState === "on-its-way" || cardRefundState === "settled") && !cardRefundFailedLater?.length;
 }
 
-/** The figures as they can be told now: a card refund nothing will send any more is all for the club to check. */
+/**
+ * The figures as they can be told now. What the cancel planned to refund to the
+ * card is, part by part: on its way; paid back another way, or checked and closed
+ * (an officer's "Paid another way" close, `cardRefundClose`, or a later one's of
+ * a refund Stripe failed after making it); or, if nothing will send it any more,
+ * for the club to check.
+ */
 async function figuresNow(marker: OwedNoticeMarker): Promise<LodgeFullCancellationFigures> {
   const figures = figuresOf(marker);
-  if (figures.method !== "card_pending" || figures.checkCents >= figures.refundCents) return figures;
-  return (await isCardRefundOnItsWay(marker.subjectId)) ? figures : { ...figures, checkCents: figures.refundCents };
+  const plannedCents = figures.refundCents - figures.checkCents;
+  if (figures.method !== "card_pending" || plannedCents <= 0) return figures;
+  const { cardRefundState: state, cardRefundClose: close, cardRefundFailedLater: failedLater = [] } = await readCancelledCardRefund(marker.subjectId);
+  let left = plannedCents;
+  const take = (cents: number) => {
+    const taken = Math.max(0, Math.min(cents, left));
+    left -= taken;
+    return taken;
+  };
+  const failedCents = failedLater.reduce((sum, { amountCents }) => sum + amountCents, 0);
+  let paidBackCents = 0;
+  let closedCents = 0;
+  // The failed refunds first: what they became is theirs, not the refund's own.
+  for (const failed of failedLater) {
+    if (failed.state !== "paid-another-way") continue;
+    paidBackCents += take(failed.paidBackCents ?? failed.amountCents);
+    closedCents += take(failed.unpaidCents ?? 0);
+  }
+  const failedOnItsWay = failedLater.reduce((sum, each) => sum + (each.state === "on-its-way" || each.state === "settled" ? each.amountCents : 0), 0);
+  let onItsWayCents = take(failedOnItsWay);
+  if (state === "paid-another-way") {
+    paidBackCents += take(close ? close.paidBackCents : plannedCents - failedCents);
+    closedCents += take(close?.unpaidCents ?? 0);
+    onItsWayCents += take((close?.madeCents ?? 0) - failedCents) + take(close?.stillOwed?.state === "on-its-way" ? close.stillOwed.amountCents : 0);
+  } else if (state === "on-its-way" || state === "settled") {
+    onItsWayCents += take(plannedCents - failedCents);
+  }
+  return {
+    ...figures,
+    checkCents: figures.refundCents - onItsWayCents - paidBackCents - closedCents,
+    ...(paidBackCents > 0 ? { paidBackCents } : {}),
+    ...(closedCents > 0 ? { closedCents } : {}),
+  };
 }
 
 /** The booking as a send needs it, and the club's format, read outside any transaction. */
@@ -173,7 +248,7 @@ function memberEmail(booking: LodgeFullBooking, marker: OwedNoticeMarker, job: s
     emailLogId: durableEmailLogId(BOOKING_LODGE_FULL_CANCELLED_TEMPLATE, memberKey(marker)),
     label: "member's lodge-full cancellation email",
     log: { bookingId: marker.subjectId, key: marker.id, job },
-    alertOfficers: () => alertOfficersBookingNoticeUnsent(marker, "lodge-full-cancelled", booking),
+    alertOfficers: () => alertOfficersBookingNoticeUnsent(marker, lodgeFullCancelledPlace(booking) === "whole" ? "lodge-full-cancelled" : "lodge-full-guests-cancelled", booking),
   };
 }
 
@@ -190,6 +265,7 @@ async function trySendMemberEmail({ booking, format }: LodgeFullSubject, marker:
       checkOut: booking.checkOut,
       lodgeId: booking.lodgeId,
       figures: await figuresNow(marker),
+      place: lodgeFullCancelledPlace(booking),
       recipientCanBookOnline: owner.member.canLogin ?? false,
       idempotencyKey,
     }, format);
@@ -216,6 +292,7 @@ function deliverOfficers({ booking, format }: LodgeFullSubject, marker: OwedNoti
       checkOut: booking.checkOut,
       guestCount: booking.guests.length,
       figures: await figuresNow(marker),
+      place: lodgeFullCancelledPlace(booking),
     }, format),
   );
 }
@@ -288,15 +365,17 @@ export async function deliverLodgeFullNotices(owed: OwedLodgeFullNotices, format
  * The email retry job's question before it replays a failed copy
  * (`email/retry-still-wanted.ts`): no, once the booking is no longer cancelled,
  * or once the copy says a card refund is on its way that nothing will send any
- * more. The retired row reads as not delivered, so the owed notice's next sweep
+ * more, or that the member's own half stands when it does not. The retired row reads as not delivered, so the owed notice's next sweep
  * alerts the officers.
  */
 export const lodgeFullCancelledEmailStillWanted: EmailStillWantedCheck = async ({ id, bookingId }) => {
   if (!bookingId) return true;
-  const booking = await prisma.booking.findUnique({ where: { id: bookingId }, select: { status: true, deletedAt: true } });
+  const booking = await prisma.booking.findUnique({ where: { id: bookingId }, select: { status: true, deletedAt: true, ...PLACE_SELECT } });
   const movedOn = booking ? holdEndedMovedOn(booking) : "the booking is gone";
-  if (movedOn) return movedOn;
+  if (!booking || movedOn) return movedOn ?? true;
   const copy = await prisma.emailLog.findUnique({ where: { id }, select: { htmlBody: true, bookingRetryHtmlBody: true } });
-  if (![copy?.htmlBody, copy?.bookingRetryHtmlBody].some((body) => body && saysCardRefundOnItsWay(body))) return true;
+  const copySays = (promise: (body: string) => boolean) => [copy?.htmlBody, copy?.bookingRetryHtmlBody].some((body) => body && promise(body));
+  if (copySays(saysOwnBookingStillConfirmed) && lodgeFullCancelledPlace(booking) !== "guests-own-confirmed") return "the member's own booking is no longer confirmed";
+  if (!copySays(saysCardRefundOnItsWay)) return true;
   return (await isCardRefundOnItsWay(bookingId)) || "its card refund is no longer on its way";
 };

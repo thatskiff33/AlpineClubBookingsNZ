@@ -5766,7 +5766,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - Pinned by `later-cash-note-only-refund.realdb.test.ts`,
   `note-only-refunds.test.ts`, `later-cash-hand-back.test.ts`.
 
-## INV-PAY-193
+## INV-PAY-194
 
 **Related: `INV-PAY-135`**, **`INV-PAY-117`**, **`INV-INT-004`**, **`INV-LOCKOUT-042`**.
 
@@ -5783,9 +5783,13 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   part no refund carries, the credit or hand-back, credit restored. The bank's
   face amount is never named for money not credited.
 - **A card refund is never called made.** It is "on its way" only while Stripe
-  has it or the retry job still owes it, read as each notice is sent; otherwise
-  all of it is to check. A failed copy saying "on its way" is retired, not
-  replayed, once that is untrue, and the officers are alerted.
+  has it or the retry job still owes it, read as each notice is sent. What an
+  officer has since paid back another way says so; the rest is to check.
+- **Never told they have no place when they do.** The guests' half of a split
+  booking (never a group joiner's) says only that half went, and that the
+  member's own stands only while it does (`lodgeFullCancelledPlace`).
+- **A failed copy** promising either is retired, not replayed, once it is
+  untrue, and the officers are alerted.
 - **A door that refuses before money moves** owes nothing.
 - The officers' "Payment Failed" alert goes for a bank transfer only when there
   is something to check.

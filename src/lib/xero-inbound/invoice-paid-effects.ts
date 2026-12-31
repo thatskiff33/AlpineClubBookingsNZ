@@ -1102,7 +1102,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
               review: await routeLateCashToPartPaymentReview(tx, { paymentId: fresh.id, eventInvoiceId: invoiceId, cash: invoiceCash }),
             });
             const { cents, method } = organisationHandBackEmailRefund(organisationHandBack, receiptFigure.mixedInvoiceExpectedCents ?? receiptFigure.receiptCents);
-            // ALP-1376 (`INV-PAY-193`): the cancel owes its owner's and officers' notices, recorded as this transaction's last write.
+            // ALP-1376 (`INV-PAY-194`): the cancel owes its owner's and officers' notices, recorded as this transaction's last write.
             const lodgeFullNotices = await recordLodgeFullNoticesOwed(tx, {
               bookingId: fresh.bookingId,
               figures: { method, refundCents: cents, checkCents: 0, creditRestoredCents },
@@ -1161,7 +1161,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
             store: tx, memberCreditId: (mintedCredit ?? existingCredit)?.id,
           });
 
-          // ALP-1376 (`INV-PAY-193`): as above. With nothing credited the club checks the transfer, and no figure is named.
+          // ALP-1376 (`INV-PAY-194`): as above. With nothing credited the club checks the transfer, and no figure is named.
           const lodgeFullNotices = await recordLodgeFullNoticesOwed(tx, {
             bookingId: fresh.bookingId,
             figures: { method: mintableCents > 0 ? "credit" : "club_to_check", refundCents: mintableCents, checkCents: 0, creditRestoredCents },
