@@ -391,12 +391,12 @@ function chargePaidAnotherRow({ recoveryOperations, refunds }: Parameters<typeof
 /**
  * `INV-SSOT` (ALP-1242): what a row sized on its charge's ledger still has to give back, where its charge can say: what the charge still holds,
  * as its runner sizes it. Money that went back before the row was raised is the member's already. Null where the row is sized another way,
- * its charge holds nothing, or what that charge gave back may have paid another debt, so what it holds may not be what the member is owed: a
- * refund on it is marked on a card refund, or the owed figure gives it to another row, or some of it went back another way than by card.
+ * its charge holds nothing, or what that charge gave back may have paid another debt, so what it holds may not be what the member is owed: the
+ * owed figure gives a refund on it to another row, by a mark or by its amount, or some of it went back another way than by card.
  */
 export function leftOnItsCharge(payment: CardRefundAttributionRow, operation: ReArmedRow & { id: string }): number | null {
   const sends = isSizedOnLedger(operation) ? reArmWouldSendCents(operation) : null;
-  if (sends === null || sends === 0 || chargePaidAnotherRow(payment, operation)) return null;
+  if (sends === null || sends === 0) return null;
   const gaveBack = payment.refunds.filter((refund) => refund.paymentTransactionId === operation.paymentTransactionId && isCountedCardRefund(refund));
   if (gaveBack.reduce((sum, { amountCents }) => sum + amountCents, 0) !== ownCharge(operation)!.refundedAmountCents) return null;
   const others = [...cardRefundsAttributedByOperation(payment)].filter(([id]) => id !== operation.id).flatMap(([, refunds]) => refunds.map(({ stripeRefundId }) => stripeRefundId));

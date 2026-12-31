@@ -705,6 +705,12 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
       expect(tryCardAgainRefusal(others(), superseded({ amountCents: 15_000, refundedAmountCents: 4_000 }), owed)).toBeNull();
     });
 
+    it("MUTATION: refused beside a hand-made refund nobody has explained, while it still owes more than its charge holds: nobody can tell whose the rest was (ALP-1242)", () => {
+      const row = { ...superseded({ amountCents: 15_000, refundedAmountCents: 4_000 }), lastError: `${refundsToCheckSentence(["re_2"])} ${UNEXPLAINED_REFUND_HOLD_REASON}` };
+      expect(tryCardAgainRefusal(others(), row, owed)).toMatch(/holds less than what is still owed on it.*ask a developer/);
+      expect(tryCardAgainRefusal(others(), row, { ownCents: 11_000, owedCents: 11_000 })).toBeNull();
+    });
+
     it("MUTATION: refused when a refund made on its charge paid another card refund - what the charge has left is not what is owed", () => {
       const row = { ...superseded({ amountCents: 15_000, refundedAmountCents: 4_000 }), paymentTransactionId: "txn-old" };
       const refund = { stripeRefundId: "re_x", paymentTransactionId: "txn-old", amountCents: 4_000, status: "succeeded", createdAt: new Date(0), stripeCreatedAt: new Date(0) };

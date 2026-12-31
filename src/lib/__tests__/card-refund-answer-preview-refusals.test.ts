@@ -14,7 +14,7 @@ import type { GivenAnswer } from "@/lib/card-refund-answer-plan";
 import { liveAnswersOnPayments } from "@/lib/card-refund-dashboard-answer-store";
 import type { DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
-import { refundsToCheckSentence, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
+import { refundsToCheckSentence, STRIPE_MAY_HAVE_REFUNDED_BEFORE, UNEXPLAINED_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
 import { cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 import { prisma } from "@/lib/prisma";
 
@@ -117,6 +117,19 @@ describe("answer options refuse with the same plan the writer uses", () => {
       { debt: null, refusal: null, rows: [{ operationId: "A", kind: "release", sendCents: 8_000 }] },
     ] }]);
     expect(shown.dashboardRefunds![0]).not.toHaveProperty("answerId");
+  });
+
+  it("MUTATION: names a replaced payment's refund by what its charge has left, as the row does (ALP-1242)", async () => {
+    const charge = { paymentId: "pay-1", amountCents: 8_000, refundedAmountCents: 2_000 };
+    const { row, payment, debts } = fixture({ type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-old", paymentTransaction: charge, lastError: `${refundsToCheckSentence(["re_x"])} ${UNEXPLAINED_REFUND_HOLD_REASON}` } as object);
+    const early = new Date(raised.getTime() - 60_000);
+    payment.refunds.push({ ...payment.refunds[0]!, stripeRefundId: "re_early", paymentTransactionId: "txn-old", amountCents: 2_000, createdAt: early, stripeCreatedAt: early });
+    Object.assign(debts, { unsentOnLedger: new Map([["A", 6_000]]) });
+    const shown = await asks(row, payment, []);
+    expect(shown.answerDebts).toMatchObject([{ operationId: "A", amountCents: 6_000 }]);
+    expect(shown.dashboardRefunds![0]!.options).toMatchObject([
+      { debt: { amountCents: 6_000 }, rows: [{ kind: "part", sendCents: 1_000 }] }, { debt: null, rows: [{ kind: "release", sendCents: 6_000 }] },
+    ]);
   });
 
   it("offers the stored answer again where the row is held on it since, and that settles it", async () => {
