@@ -84,7 +84,7 @@ export function bookingReviewNotice(review: {
  * The nights and price an approval released a waitlist stay for (`INV-CAP-044`):
  * nights can pass while it waits for review. Then whether that booked it, with
  * nothing left to pay, and what credit went back. Also said of any other parked
- * booking the approval booked (`INV-MOD-013`). Empty for every other decision.
+ * booking the approval booked (`INV-MOD-065`). Empty for every other decision.
  */
 export function releasedStaySentence(
   answer: {

@@ -31,7 +31,7 @@ import { clubFormatValues } from "@/lib/club-format-server";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { WAITLIST_APPROVAL_INCLUDE } from "@/lib/waitlist-accepted-price";
-import { approveFreeStay, approveWaitlistStay, finishParkedApproval, parkedApprovalContext } from "@/lib/waitlist-review-approval";
+import { approveParkedStay, finishParkedApproval, parkedApprovalContext } from "@/lib/waitlist-review-approval";
 
 const reviewSchema = z
   .object({
@@ -223,9 +223,7 @@ export async function PATCH(
           byMemberId: session.user.id,
         }));
 
-      const releasedTo = released.status ?? current.status;
-      const release = await approveWaitlistStay(tx, current, releasedTo, parkedContext, session.user.id)
-        ?? await approveFreeStay(tx, current, releasedTo, parkedContext, session.user.id);
+      const release = await approveParkedStay(tx, current, released.status ?? current.status, parkedContext, session.user.id);
       await reconcileBedAllocationsForBookingWithLodgeLockHeld({ bookingId, db: tx });
       return { ...current, ...release?.booking, release, decidedNights: { supervision: uncoveredNights.flatMap(({ nights }) => nights), hosting: hostingDecided }, bedsNote: bedsNotGivenBackNote(requestBeds, current) };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => reviewClaimContended(err, bookingId));

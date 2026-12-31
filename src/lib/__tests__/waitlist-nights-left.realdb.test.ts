@@ -1336,7 +1336,7 @@ async function clean() {
       expect((await row(SAM)).adminReviewStatus).toBe("PENDING");
     });
 
-    // ALP-1324 (`INV-MOD-013`): held for review with no mark from the waitlist, so nothing is repriced.
+    // ALP-1324 (`INV-MOD-065`): held for review with no mark from the waitlist, so nothing is repriced.
     describe("a stay not held from the waitlist", () => {
       /** Parked with no mark, as a direct booking is; `free` sells its nights at $0. */
       async function parkUnmarked({ free = true } = {}) {

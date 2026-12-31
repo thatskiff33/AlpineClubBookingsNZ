@@ -683,10 +683,8 @@ byte-for-byte unchanged. The clamp is idempotent under transaction re-drive.
 
 A modification under review does NOT refund credit or auto-$0-pay before an admin
 approves it (F4, #1887); its credit is only read, to tell what it owes. The release lands
-PAYMENT_PENDING, where the clamp runs; a waitlist stay left with nothing to pay
-is booked (`INV-CAP-044`), and so is any other parked booking that owes nothing
-and has no payment row (`approveFreeStay`): whole, refused without beds for its
-nights left, never a booking request's. One exception: a booking parked as an
+PAYMENT_PENDING, where the clamp runs; a stay left with nothing to pay
+is booked (`INV-CAP-044`, `INV-MOD-065`). One exception: a booking parked as an
 unpaid approved request (`wasParkedAsUnpaidApprovedRequest`) is released to PENDING, keeping its beds
 and payment deadline, if under the lodge lock its party still fits its own
 nights, itself uncounted, or carries an overbooking stamp
@@ -710,6 +708,26 @@ payment already taken settles the parked booking to PAID, beds kept, review left
 for the officer. Once declined, the capture is refused and goes back when the
 cancel commits (`settleableStatusesFor`). One an edit's new price superseded goes back too
 (`INV-PAY-138`). Pin: `parked-review-edit.realdb.test.ts`.
+
+## INV-MOD-065
+
+Approving the review of a booking parked in AWAITING_REVIEW that owes nothing
+books it in the same transaction (ALP-1324): the $0 payment, PAID, its
+confirmation ledger lines. PAYMENT_PENDING at $0 is a dead end, because no pay
+door takes it.
+
+- **Owes nothing** is price less credit applied, read under the locks. Credit
+  above the price goes back.
+- **Beds.** The nights still to come must fit, the booking itself uncounted, or
+  carry an overbooking stamp; otherwise the approval is refused and nothing
+  changes. A finished stay needs none.
+- **Whole.** No night comes off and nothing is repriced. A stay held from the
+  waitlist is cut to its nights left first (`INV-CAP-044`).
+- **Left out:** a booking that belongs to a booking request, and one that has a
+  payment row.
+
+One writer, `approveParkedStay`. Pins: `waitlist-review-approval.test.ts`,
+`waitlist-nights-left.realdb.test.ts`, `children-need-an-adult.realdb.test.ts`.
 
 ## INV-MOD-014
 

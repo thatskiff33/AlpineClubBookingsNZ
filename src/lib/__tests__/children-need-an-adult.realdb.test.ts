@@ -917,7 +917,7 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
     });
   });
 
-  // ALP-1324 (`INV-MOD-013`): a direct booking under review skips the $0 settle at creation, so its approval owes it one.
+  // ALP-1324 (`INV-MOD-065`): a direct booking under review skips the $0 settle at creation, so its approval owes it one.
   describe("approving a free booking made with no adult", () => {
     const PROMO = `${PREFIX}promo`;
     const freeChildren = async () => {

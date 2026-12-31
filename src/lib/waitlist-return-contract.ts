@@ -100,7 +100,7 @@ type WaitlistStrandAuditReader = Prisma.TransactionClient | PrismaClient;
  *  4. `admin/bookings/[id]/review/route.ts` — an `AWAITING_REVIEW` approval of a
  *     free booking that belongs to a booking request. Before ALP-1324 any free
  *     booking parked for review came out this way, and rows left then remain;
- *     `approveFreeStay` now books those;
+ *     `approveParkedStay` now books those (`INV-MOD-065`);
  *  5. `cron-group-settlement-reaper.ts` — a price-blind `CONFIRMED ->
  *     PAYMENT_PENDING` revert of an `ORGANISER_PAYS` group child, which is
  *     never billed and never gets a payment row of its own;

@@ -33,8 +33,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: { booking: { findUnique: mock.findBooki
 
 import type { WaitlistApprovalBooking } from "@/lib/waitlist-accepted-price";
 import {
-  approveFreeStay,
-  approveWaitlistStay,
+  approveParkedStay,
   finishParkedApproval,
   parkedApprovalContext,
   waitlistApprovalRefused,
@@ -67,12 +66,13 @@ const lifecycle = (over: Record<string, unknown> = {}) => mock.lifecycle.mockRes
 /** 08:00 NZST on that day of September. */
 const at = (dayOfSeptember: number) => vi.setSystemTime(new Date(Date.UTC(2026, 7, 30 + dayOfSeptember, 20)));
 const approve = (over: Record<string, unknown> = {}, ctx = context) =>
-  approveWaitlistStay(tx, sam(over), "PAYMENT_PENDING", ctx, "officer");
+  approveParkedStay(tx, sam(over), "PAYMENT_PENDING", ctx, "officer");
 
 beforeEach(() => {
   vi.resetAllMocks();
   at(2);
   mock.charge.mockResolvedValue(10000);
+  mock.owed.mockResolvedValue({ dueCents: 15000 });
   lifecycle();
   mock.capacity.mockResolvedValue({ available: true });
   mock.queueInvoice.mockResolvedValue({ queueOperationId: "op" });
@@ -90,8 +90,8 @@ describe("parkedApprovalContext", () => {
   });
 });
 
-describe("approveWaitlistStay", () => {
-  it.each([{ waitlistRequestedCheckIn: null }, { status: "PENDING" }])("leaves a booking that is not from the waitlist alone (%o)", async (over) => {
+describe("approving a waitlist stay", () => {
+  it.each([{ waitlistRequestedCheckIn: null }, { status: "PENDING" }])("leaves a booking with something to pay alone when it is not from the waitlist (%o)", async (over) => {
     expect(await approve(over)).toBeNull();
     expect(mock.charge).not.toHaveBeenCalled();
     expect(mock.lifecycle).not.toHaveBeenCalled();
@@ -194,14 +194,14 @@ describe("approveWaitlistStay", () => {
   });
 
   it("refuses a booking that was held only after its context was read", async () => {
-    await expect(approveWaitlistStay(tx, sam(), "PAYMENT_PENDING", null, "officer")).rejects.toMatchObject({ status: 409 });
+    await expect(approveParkedStay(tx, sam(), "PAYMENT_PENDING", null, "officer")).rejects.toMatchObject({ status: 409 });
   });
 });
 
-// ALP-1324 (`INV-MOD-013`): what commits is proved in `waitlist-nights-left.realdb.test.ts`.
-describe("approveFreeStay", () => {
+// ALP-1324 (`INV-MOD-065`): what commits is proved in `waitlist-nights-left.realdb.test.ts`.
+describe("approving a stay not held from the waitlist", () => {
   const free = (over: Record<string, unknown> = {}, ctx: typeof context | null = context) =>
-    approveFreeStay(tx, sam({ waitlistRequestedCheckIn: null, finalPriceCents: 0, originBookingRequest: null, heldForBookingRequest: null, ...over }), "PAYMENT_PENDING", ctx, "officer");
+    approveParkedStay(tx, sam({ waitlistRequestedCheckIn: null, finalPriceCents: 0, originBookingRequest: null, heldForBookingRequest: null, ...over }), "PAYMENT_PENDING", ctx, "officer");
   beforeEach(() => {
     mock.owed.mockResolvedValue({ dueCents: 0 });
     lifecycle({ zeroDollarAutoPaid: true });
@@ -234,7 +234,6 @@ describe("approveFreeStay", () => {
 
   it.each([
     ["not parked", { status: "PAID" }],
-    ["from the waitlist", { waitlistRequestedCheckIn: day(1) }],
     ["with a payment row", { payment: { id: "payment" } }],
     ["made from a booking request", { originBookingRequest: { id: "request" } }],
     ["holding beds for a booking request", { heldForBookingRequest: { id: "request" } }],
@@ -265,7 +264,7 @@ describe("waitlistApprovalRefused", () => {
 
 describe("finishParkedApproval", () => {
   const release = (settled: boolean) =>
-    ({ settled, supersededPrimaryPaymentIntents: ["intent"] }) as unknown as Awaited<ReturnType<typeof approveWaitlistStay>>;
+    ({ settled, supersededPrimaryPaymentIntents: ["intent"] }) as unknown as Awaited<ReturnType<typeof approveParkedStay>>;
   const finish = (settled: boolean, notify = true) =>
     finishParkedApproval("sam", release(settled), CLUB_FORMAT_TEST, notify);
 

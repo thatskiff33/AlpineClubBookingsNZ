@@ -1819,7 +1819,7 @@ capacity or double-booking violation.
   Excess credit returns; $0 is booked, or refused without a bed. If the price
   would fall, an invoice, bank transfer or payment refuses it. A stay
   finished while waiting is refused; one finished at hand confirm is approved
-  whole, and booked if it owes nothing (`INV-MOD-013`).
+  whole.
 - `waitlistRequestedCheckIn` keeps the arrival for promo eligibility.
 - **The minimum stay is each club's or lodge's setting** (`INV-CONFIG-001`):
   `WaitlistMinimumStayPolicy`, lodge over club over the default, which counts

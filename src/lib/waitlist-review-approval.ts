@@ -49,23 +49,35 @@ type ParkedApprovalContext = NonNullable<Awaited<ReturnType<typeof parkedApprova
 
 const CHANGED = "The booking changed. Reload it before approving.";
 
+type ParkedApproval = [
+  tx: Prisma.TransactionClient,
+  /** The row as it was before the claim. */
+  current: WaitlistApprovalBooking,
+  /** The status the claim gave it. */
+  releasedTo: BookingStatus,
+  context: ParkedApprovalContext | null,
+  officerId: string,
+];
+
+/**
+ * What approving a parked booking's review does beyond releasing it: a waitlist
+ * stay is cut to its nights left, and one with nothing to pay is booked. Null for
+ * any other booking. The caller holds `lock(1)` and the lodge key, and reconciles
+ * the beds next.
+ */
+export async function approveParkedStay(...approval: ParkedApproval) {
+  return (await approveWaitlistStay(...approval)) ?? (await approveFreeStay(...approval));
+}
+
 /**
  * Approve a waitlist stay that was held for review for its nights left, at the
  * price the member accepted for them (`INV-CAP-044`): nights go on passing while
  * it waits, and a past night is never charged. Credit above the new price goes
  * back, and a stay with nothing left to pay is booked here. Null, and nothing
  * touched, for any other booking.
- *
- * `current` is the row as it was before the claim, `releasedTo` the status the
- * claim gave it. The caller holds `lock(1)` and the lodge key, and reconciles
- * the beds next.
  */
-export async function approveWaitlistStay(
-  tx: Prisma.TransactionClient,
-  current: WaitlistApprovalBooking,
-  releasedTo: BookingStatus,
-  context: ParkedApprovalContext | null,
-  officerId: string,
+async function approveWaitlistStay(
+  ...[tx, current, releasedTo, context, officerId]: ParkedApproval
 ) {
   if (!heldFromWaitlist(current)) return null;
   if (!context) throw refusal(CHANGED);
@@ -115,20 +127,14 @@ export async function approveWaitlistStay(
 /**
  * Book a parked stay that did not come from the waitlist once its review is
  * approved, when it owes nothing and has no payment row (ALP-1324,
- * `INV-MOD-013`): a free direct booking, which skipped its $0 settle to wait, or
+ * `INV-MOD-065`): a free direct booking, which skipped its $0 settle to wait, or
  * a finished free waitlist stay confirmed by hand. Without this it is left
  * waiting for a payment no door can take. The stay keeps every night and its
  * price. Null, and nothing touched, for any other booking, and for one that
  * belongs to a booking request, which is settled on the request's own terms.
- *
- * Arguments, locks and what follows are as for `approveWaitlistStay`.
  */
-export async function approveFreeStay(
-  tx: Prisma.TransactionClient,
-  current: WaitlistApprovalBooking,
-  releasedTo: BookingStatus,
-  context: ParkedApprovalContext | null,
-  officerId: string,
+async function approveFreeStay(
+  ...[tx, current, releasedTo, context, officerId]: ParkedApproval
 ) {
   if (current.status !== BookingStatus.AWAITING_REVIEW || heldFromWaitlist(current)) return null;
   if (current.payment || current.originBookingRequest || current.heldForBookingRequest) return null;
@@ -232,7 +238,7 @@ async function refuseWithoutBeds(
 /** What a stay released above sends once it has committed, as an accept does. Nothing for any other approval. */
 export async function finishParkedApproval(
   bookingId: string,
-  release: Awaited<ReturnType<typeof approveWaitlistStay> | ReturnType<typeof approveFreeStay>>,
+  release: Awaited<ReturnType<typeof approveParkedStay>>,
   format: ClubFormat,
   notifyMember: boolean,
 ): Promise<void> {
