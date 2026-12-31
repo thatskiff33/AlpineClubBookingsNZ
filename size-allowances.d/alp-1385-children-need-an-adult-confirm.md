@@ -31,7 +31,7 @@ reason: the claim is a closure over the request's own caller and booking, so the
   check cannot leave it without taking the whole claim along.
 
 function: src/components/stripe/BookingPaymentWrapper.tsx#BookingPaymentWrapper
-lines: 451
+lines: 442
 reason: one more coded refusal in the pay step's list of them, which is read in order
   and shares the component's state setters.
 
