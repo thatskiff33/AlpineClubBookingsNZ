@@ -51,6 +51,7 @@ import { createAuditLog } from "@/lib/audit";
 import { cancelPaymentIntentIfCancellable } from "@/lib/stripe";
 import { DEPOSIT_SETTLE_RECEIPT_REASON, MANUAL_MARK_PAID_REASON, writeManualSettlementReversalEvent } from "@/lib/manual-settlement-reversal-event";
 import { closeCapacityRaceRefundRecordingEvent, recordBookingEvent, recordDuplicateCaptureRefundEvent, type CancellationEventSnapshot } from "@/lib/booking-events";
+import { alertRefundFailure } from "@/lib/capacity-race-refund-failure-alert";
 import { alertCapacityRaceRefundShortfall, raiseCapacityRaceRefundShortfallTask } from "@/lib/capacity-race-refund-shortfall";
 import { sendAdminDuplicateCaptureRefundAlert, sendAdminPaymentFailureAlert } from "@/lib/email";
 import logger from "@/lib/logger";
@@ -115,6 +116,7 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { readClearedCreditElectionCents, readSettledAdditionalPayment } from "@/lib/manual-mark-paid-metadata";
 import { owePaidConfirmationAfterFreshClaim } from "@/lib/paid-booking-confirmation-owed";
+import { deliverLodgeFullNotices, recordLodgeFullNoticesOwed } from "@/lib/lodge-full-cancellation-notices";
 import { PAYABLE_SUCCESS_STATUS_LIST, settleableStatusesFor } from "@/lib/payment-settleable-statuses";
 import { consumeCaptureAwaitingSettle } from "@/lib/unsettled-capture-marker";
 
@@ -124,37 +126,6 @@ import { consumeCaptureAwaitingSettle } from "@/lib/unsettled-capture-marker";
 // advisory state all consume ONE list. The fence alone used to leave the read
 // path offering an action that was certain to 409, with a message ("changed
 // while you were recording it") that was simply untrue — nothing had changed.
-
-async function alertRefundFailure({
-  booking,
-  paymentIntentId,
-  amountCents,
-  error,
-  format,
-}: {
-  booking: ReconciliationBooking;
-  paymentIntentId: string;
-  amountCents: number;
-  error: unknown;
-  /** The club's format (#3565), resolved before any transaction by the caller. */
-  format: ClubFormat;
-}) {
-  const errorMessage = error instanceof Error ? error.message : String(error);
-
-  sendAdminPaymentFailureAlert({
-    memberName: `${bookingOwner(booking).member.firstName} ${bookingOwner(booking).member.lastName}`,
-    checkIn: booking.checkIn,
-    checkOut: booking.checkOut,
-    amountCents,
-    errorMessage: `Payment succeeded but final capacity claim failed and automatic refund failed: ${errorMessage}`,
-    paymentIntentId,
-  }, format).catch((alertErr) =>
-    logger.error(
-      { err: alertErr, bookingId: booking.id, paymentIntentId },
-      "Failed to alert admins about capacity refund failure"
-    )
-  );
-}
 
 const MANUAL_GROUP_SETTLEMENT_REFUSAL =
   "This booking was settled as part of a group booking — record the payment against the group settlement instead.";
@@ -955,9 +926,9 @@ async function settleBookingPaymentInTransaction(
       // either throw inside the helper or degenerate to a shared advisory key,
       // which is an `INV-LOCK` hazard that shows up only under concurrency.
       // #3792: the same id the member key above was taken on, never a re-read.
-      if (settleCreditLedgerMemberId) {
-        await restoreCreditFromBooking(settleCreditLedgerMemberId, booking.id, tx, undefined, undefined, journal);
-      }
+      const creditRestoredCents = settleCreditLedgerMemberId
+        ? await restoreCreditFromBooking(settleCreditLedgerMemberId, booking.id, tx, undefined, undefined, journal)
+        : 0;
       // #3611: the whole charge goes back, so nothing is kept; a booking already
       // confirmed on the ledger (a mark-paid since reversed) has its stay taken
       // back, under the lock(1) this settle took first.
@@ -1013,7 +984,7 @@ async function settleBookingPaymentInTransaction(
         paymentId: payment.id,
         bumpedBookingIds: [] as string[],
         refundPlan,
-        plannedRefundCents, shortfallTaskRaised,
+        plannedRefundCents, shortfallTaskRaised, chargedCents: amountCents, creditRestoredCents,
       };
     }
 
@@ -1449,6 +1420,14 @@ async function settleAndPostBookingReceipts(tx: Prisma.TransactionClient, bookin
     await postRefundObligation(tx, journal, { bookingId, scope: "capture-return", id: settlement.paymentIntentId, amountCents: result.plannedRefundCents,
       origin: "APP", debtorRead: "plain" });
   }
+  // ALP-1376 (`INV-PAY-193`): the cancel owes its member's and officers' notices, recorded as this transaction's last write.
+  if (result.outcome === "capacity_failed") {
+    const { chargedCents, plannedRefundCents, creditRestoredCents } = result;
+    return { ...result, lodgeFullNotices: await recordLodgeFullNoticesOwed(tx, {
+      bookingId,
+      figures: { method: "card_pending", refundCents: chargedCents, checkCents: Math.max(0, chargedCents - plannedRefundCents), creditRestoredCents },
+    }) };
+  }
   // #5433 (D1): a fresh card PAID claim owes its caller's confirmation, recorded as this transaction's last write.
   return owePaidConfirmationAfterFreshClaim(tx, bookingId, settlement, result);
 }
@@ -1799,11 +1778,11 @@ export async function markBookingPaymentSucceeded({
     });
     const refundError = inlineCardRefundFailure(attempt, settled);
     if (refundError === null) {
+      await deliverLodgeFullNotices(reconciliation.lodgeFullNotices, format); // ALP-1376: for every card door, once the refund is asked for.
       return {
         outcome: "cancelled_refunded",
         capacityRefund: { chargedAmountCents: amountCents, plannedRefundCents },
-        bookingId,
-        bumpedBookingIds: [],
+        bookingId, bumpedBookingIds: [],
       };
     } else {
       // The cancel claim already committed together with the recovery
@@ -1825,12 +1804,11 @@ export async function markBookingPaymentSucceeded({
           error: refundErrorMessage,
         });
       }
-
+      await deliverLodgeFullNotices(reconciliation.lodgeFullNotices, format); // After that alert: no sweep would recover one lost here.
       return {
         outcome: "cancelled_refund_failed",
         capacityRefund: { chargedAmountCents: amountCents, plannedRefundCents },
-        bookingId,
-        bumpedBookingIds: [],
+        bookingId, bumpedBookingIds: [],
         refundError: refundErrorMessage,
       };
     }

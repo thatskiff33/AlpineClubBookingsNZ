@@ -7,7 +7,8 @@
  * about has moved on (a waitlist offer that was confirmed, declined, cancelled
  * or lapsed states a deadline that no longer exists; an officers' complaint
  * alert reports a block that has since been lifted, #5568; a payment request
- * states an amount the booking may no longer owe). Those templates register
+ * states an amount the booking may no longer owe; a lodge-full cancellation says
+ * where a refund and the member's own place stood, ALP-1376). Those templates register
  * a check here, keyed by template name, and the job retires an unwanted row
  * instead of sending it. Every other template has no entry and is untouched.
  *
@@ -17,6 +18,7 @@
 
 import { BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME } from "@/lib/email/booking-change-payment-request-template";
 import { EMAIL_COMPLAINT_TEMPLATE_NAME } from "@/lib/email/complaint-alert-template";
+import { BOOKING_LODGE_FULL_CANCELLED_TEMPLATE } from "@/lib/email/owed-notice-templates";
 import { retireReplayableEmailRow } from "@/lib/email/retire-replayable";
 import { WAITLIST_OFFER_TEMPLATE_NAME } from "@/lib/email/waitlist-offer-template";
 import logger from "@/lib/logger";
@@ -38,6 +40,7 @@ const STILL_WANTED_CHECKS: ReadonlyMap<string, () => Promise<EmailStillWantedChe
   [WAITLIST_OFFER_TEMPLATE_NAME, async () => (await import("@/lib/waitlist-offer-email-state")).waitlistOfferEmailStillWanted],
   [EMAIL_COMPLAINT_TEMPLATE_NAME, async () => (await import("@/lib/email/complaint-alert-wanted")).complaintAlertStillWanted],
   [BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME, async () => (await import("@/lib/silent-edit-payment-request")).silentEditPaymentRequestStillWanted],
+  [BOOKING_LODGE_FULL_CANCELLED_TEMPLATE, async () => (await import("@/lib/lodge-full-cancellation-notices")).lodgeFullCancelledEmailStillWanted],
 ]);
 
 /** The templates that register a check. */

@@ -7939,6 +7939,19 @@ the sweep are the bump's, above, with the member's event key
 (`queueInvoiceAndDeliverPaidConfirmation`), which runs after the settle has
 returned and takes no lock or transaction of its own.
 
+A payment that finds the lodge full records its cancellation's two notices the
+same way (ALP-1376, `INV-PAY-193`, `recordLodgeFullNoticesOwed`): one
+`OwedNotice` insert of two rows on primary keys derived from the kind, the
+booking and the cancel time. For a card it is the last write of
+`settleAndPostBookingReceipts`, after the guarded void, the credit restore, the
+refund's recovery row and the refund obligation; for a bank transfer, the last
+write of the inbound settle's late-capacity arm, after the credit or hand-back
+task and the queued note. Both run under the `lock(1)`, lodge and member credit
+keys already held. No key, order, read or provider call is added, and no other
+write moves. A payment that finds the booking already `CANCELLED` never reaches
+either. Everything after the commit, the reads of the booking and of the card
+refund's row included, runs on the base client with no lock.
+
 The officer's confirm-pending-guests charge asks for it too, unless its own
 "do not notify" governs the charge it settles (#5470,
 `officerWithholdsConfirmation`, decided after Stripe answers, with no lock: a
