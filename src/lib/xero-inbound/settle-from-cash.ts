@@ -202,7 +202,7 @@ async function keptRefundedTotal(
     payment: { ...payment, source: PaymentSource.INTERNET_BANKING, status: PaymentStatus.SUCCEEDED, booking: { organiserSettled: false } },
     decidedCents: linked.get(payment.id)?.cents ?? 0,
     // #5289 D: the corrections it counts are added to the floor's detail.
-    correctionCents: linked.get(payment.id)?.correctionCents ?? 0,
+    correctionCents: linked.get(payment.id)?.correctionCents ?? 0, failedCardRefundCents: linked.get(payment.id)?.failedCardRefundCents ?? 0,
     creditNoteId: null,
   });
   // A keep that leaves the stored total where it was alerts nothing (as before #4449): a refund on

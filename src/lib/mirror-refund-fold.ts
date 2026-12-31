@@ -32,8 +32,10 @@ export async function foldMirrorRefundIntoLedger<R extends { id: string; amountC
   /**
    * ALP-1068 (`INV-PAY-126`): also fold a fully REFUNDED payment. Off by
    * default, and the group cancel relies on that: its REFUNDED child has
-   * nothing left to give back and keeps its rows. Only the cancel of a bank
-   * transfer already refunded in full passes it.
+   * nothing left to give back and keeps its rows. The cancel of a bank
+   * transfer already refunded in full passes it, and so (ALP-1230) does the
+   * paid cancel, whose claim refuses a REFUNDED payment: it can only be one its
+   * own count of a credit note completed a moment before.
    */
   { acceptFullyRefunded = false }: { acceptFullyRefunded?: boolean } = {},
 ): Promise<void> {

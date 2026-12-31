@@ -139,7 +139,7 @@ import { appendReturnedCreditSentence } from "@/lib/booking-cancel-credit-senten
 import type { CancelBookingResponse } from "@/lib/booking-cancel-result";
 import { bookingNoCardRefundAtRaiseContext } from "@/lib/hand-back-no-card-refund-at-raise";
 import { keptAfterCreditRestore } from "@/lib/cancellation-kept-after-restore";
-import { recordCancelKeptNoteExcess } from "@/lib/xero-inbound/uncounted-note-cancel";
+import { countNotesBeforeCancel, recordCancelKeptNoteExcess } from "@/lib/xero-inbound/uncounted-note-cancel";
 import { fileHeldBankRefund, type HeldBankRefund, type HeldTaskCheck, heldTaskCheck, readHeldBankRefund, recordHeldCheckOnTask, sendOwedBankRefundHeldAlerts } from "@/lib/xero-inbound/unproved-note-refund";
 import { reasonWithHeldCheck } from "@/lib/bank-refund-held-note";
 import { heldRefundSentence } from "@/lib/booking-modified-email-copy";
@@ -1723,7 +1723,7 @@ async function claimPaidCancellation(
       if (partPayment) throw new PartPaymentChangedError();
       return { claimed: false as const };
     }
-    const payment = lockedPayment;
+    const payment = await countNotesBeforeCancel(tx, lockedPayment); // ALP-1230: before the fold, which carries it onto the rows
     const { organiserCard, disputeHold, disputed, disposition, organiserByHand, organisationByHand, refundMethod } =
       await readPaidCancellationDisposition({ tx, fresh, payment, requestedRefundMethod: ctx.refundMethod });
 
@@ -1746,7 +1746,7 @@ async function claimPaidCancellation(
     // ALP-1230 (`INV-PAY-195`): before the fold, which puts what only a credit note records onto the rows, where a clear
     // refund would then look like one the note may repeat.
     const heldRefund = await readHeldBankRefund(tx, payment, { officerPays: disposition.manualDisposition });
-    await writeMirrorRefundIntoLedger(tx, payment, supersededHeldBack.byTransaction);
+    await writeMirrorRefundIntoLedger(tx, payment, supersededHeldBack.byTransaction, { acceptFullyRefunded: true });
     const { days, policy, restoreMemberId, appliedCreditCents, organiserExtraState, tieredPayment, money, cardPlanHeldBack, newlyHeldCents, owedIfSecondCents } =
       await freezePaidCancellationMoney({ tx, bookingId, todayAtClub, fresh, payment, organiserCard, organiserByHand, refundMethod, supersededHeldBack, heldRefund });
     const { paidAmountCents, refundableBaseCents } = money;

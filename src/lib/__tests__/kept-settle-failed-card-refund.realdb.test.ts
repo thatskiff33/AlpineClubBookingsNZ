@@ -84,6 +84,9 @@ let refundCreatedSeconds = 0;
       await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: [PAYMENT_ID, BOOKING_ID] } } });
       await prisma.xeroObjectLink.deleteMany({ where: { OR: [{ localId: { in: [PAYMENT_ID, BOOKING_ID] } }, { xeroObjectId: INVOICE_ID }] } });
       await releaseBookingJournalForTeardown(prisma, [BOOKING_ID]);
+      await prisma.refundRequest.deleteMany({ where: { bookingId: BOOKING_ID } });
+      await prisma.memberCredit.deleteMany({ where: { memberId: MEMBER_ID } });
+      await prisma.booking.updateMany({ where: { id: BOOKING_ID }, data: { status: "CONFIRMED" } });
       await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.manualRefundTask.deleteMany({ where: { bookingId: BOOKING_ID } });
       await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId: BOOKING_ID } });
@@ -228,6 +231,35 @@ let refundCreatedSeconds = 0;
       } as unknown as Invoice;
       return paidEffects.syncInternetBankingPaymentsForPaidInvoice(invoice, [PAYMENT_ID], CLUB_FORMAT_TEST);
     }
+
+    /** $300 by bank and $100 by card, an $80 card refund Stripe failed and a $30 one that stood, both noted, then the settle. */
+    async function settledAfterAFailedRefund() {
+      await seedPayment();
+      const made = await stripeRefund(FAILED_REFUND, FAILED_CENTS, "succeeded");
+      await syncCharge([made]);
+      await refundNote(FAILED_NOTE, FAILED_CENTS);
+      expect(await recordRefusedCardRefund({ ...made, status: "failed" } as Stripe.Refund)).toBe("recorded");
+      await syncCharge([await stripeRefund(FAILED_REFUND, FAILED_CENTS, "failed"), await stripeRefund(LATER_REFUND, LATER_CENTS, "succeeded", null)]);
+      await refundNote(LATER_NOTE, LATER_CENTS);
+      await settleKept();
+    }
+
+    it("MUTATION (ALP-1230): nor does a recount or a cancel count the failed $80, whose note names no refund: $30 stays, and the cancel answers for the whole $300 left", async () => {
+      await settledAfterAFailedRefund();
+      const { reconcilePaymentAggregates } = await import("@/lib/payment-transactions");
+      await reconcilePaymentAggregates({ paymentId: PAYMENT_ID });
+      expect((await refunded()).refundedAmountCents).toBe(LATER_CENTS);
+
+      const cancellation = await import("@/lib/cancellation");
+      vi.spyOn(cancellation, "loadCancellationPolicy").mockResolvedValue([{ daysBeforeStay: 0, refundPercentage: 100, creditRefundPercentage: 100 }]);
+      const { cancelBooking } = await import("@/lib/booking-cancel");
+      expect((await cancelBooking(BOOKING_ID, MEMBER_ID, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card")).status).toBe(200);
+      const credits = await prisma.memberCredit.findMany({ where: { sourceBookingId: BOOKING_ID }, select: { amountCents: true } });
+      // $400 taken, less the $30 that went back and the $70 the failed refund's new request still has to take from the card.
+      // $30 of it waits for an officer: these notes name no refund, so one may be a second $30 rather than the card's own.
+      expect(credits).toEqual([{ amountCents: 27_000 }]);
+      expect(await prisma.refundRequest.findMany({ where: { bookingId: BOOKING_ID }, select: { requestedAmountCents: true, status: true } })).toEqual([{ requestedAmountCents: LATER_CENTS, status: "PENDING" }]);
+    });
 
     it("MUTATION (#4449 item 1): the keep subtracts the $80 failure from the $80 and $30 notes, leaving the $30 that went back", async () => {
       await seedPayment();

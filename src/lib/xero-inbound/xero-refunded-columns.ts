@@ -16,7 +16,8 @@
  *   links count (`bankTransferFloorCents`, `INV-ADDPAY-021`), and (ALP-1230,
  *   `INV-PAY-195`) raised to that plus the refunds only their notes record, so
  *   an edit's refund and an older one are added, never the larger taken. A note
- *   that may repeat a refund on the rows is left out until an officer answers;
+ *   that may repeat a refund on the rows is left out until an officer answers,
+ *   and one that may be a card refund Stripe failed later is not added at all;
  * - the status, from the status the writer leaves the payment in, by the one
  *   refunded-total status rule (`refundedTotalStatus`: a total falling to
  *   nothing on a payment never captured returns it to its uncaptured state,
@@ -79,6 +80,8 @@ export async function decideXeroRefundedColumns(
     decidedCents: number;
     /** #5289 D: the invoice corrections in `decidedCents` (`LinkedRefundedTotal.correctionCents`), which the bank-transfer floor adds to the detail. */
     correctionCents?: number;
+    /** ALP-1230: what `decidedCents` is already less by for card refunds Stripe failed later (`LinkedRefundedTotal`). Required, so no writer adds such a refund's note back beside the rows. */
+    failedCardRefundCents: number;
     creditNoteId: string | null;
     creditNoteNumber?: string | null;
     /** ALP-1068: decide the bank-transfer floor without logging it (`bankTransferFloorCents`). */
@@ -86,7 +89,9 @@ export async function decideXeroRefundedColumns(
   },
 ): Promise<XeroRefundedColumns> {
   const { payment } = input;
-  const beside = payment.source === PaymentSource.INTERNET_BANKING ? await readNoteOnlyBesideRows(store, payment.id) : null;
+  const read = payment.source === PaymentSource.INTERNET_BANKING ? await readNoteOnlyBesideRows(store, payment.id) : null;
+  // A failed card refund's note stays in Xero, and one that names no refund reads as money only a note records.
+  const beside = read && { ...read, provedCents: read.provedCents - Math.min(input.failedCardRefundCents, read.failedCardNoteCents) };
   const clamped = Math.min(Math.max(input.decidedCents - (beside?.unclearCents ?? 0), 0), payment.amountCents);
   let cents = clamped;
   let cardFloorAlert: CardLedgerFloorAlert | null = null;

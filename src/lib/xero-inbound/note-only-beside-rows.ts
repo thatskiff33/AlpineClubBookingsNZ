@@ -44,7 +44,8 @@ import { isEditRefundHandBackTask, isRefundRequestHandBackTask } from "@/lib/man
 import { openNonCancellationHandBackCents } from "@/lib/open-non-cancellation-hand-backs";
 import { ACCOUNT_CREDIT_DISPOSITION_WHERE } from "@/lib/stripe-cash-refund-evidence";
 import { type HeldRefundAnswer, readHeldRefundAnswers } from "@/lib/xero-inbound/held-refund-answers";
-import { readUnnamedRefundNotes } from "@/lib/xero-inbound/note-only-refunds";
+import { type NoteOnlyReading, readUnnamedRefundNotes } from "@/lib/xero-inbound/note-only-refunds";
+import { EXCLUDED_LEDGER_REFUND_STATUSES } from "@/lib/payment-transaction-status";
 
 type Tx = Prisma.TransactionClient;
 
@@ -64,6 +65,8 @@ export type NoteOnlyBesideRows = {
   rowsCents: number;
   /** Refunds no row holds, to add to the rows. */
   provedCents: number;
+  /** The most of `provedCents` that may be notes of card refunds Stripe failed later, whose money is back with the club (`failedCardNoteCents`). */
+  failedCardNoteCents: number;
   /** Every note that is not added to the rows, answered as the same refund or not answered yet. */
   unclear: UnclearRefundNote[];
   /** What those notes come to: taken off what the links count, so no refund counts twice. */
@@ -74,7 +77,7 @@ export type NoteOnlyBesideRows = {
   refundRaisedAt: Date | null;
 };
 
-const nothingBeside = (rowsCents: number): NoteOnlyBesideRows => ({ rowsCents, provedCents: 0, unclear: [], unclearCents: 0, heldCents: 0, refundRaisedAt: null });
+const nothingBeside = (rowsCents: number): NoteOnlyBesideRows => ({ rowsCents, provedCents: 0, failedCardNoteCents: 0, unclear: [], unclearCents: 0, heldCents: 0, refundRaisedAt: null });
 
 export async function readNoteOnlyBesideRows(tx: Tx, paymentId: string): Promise<NoteOnlyBesideRows> {
   const rows = await tx.paymentTransaction.aggregate({ where: { paymentId }, _sum: { refundedAmountCents: true } });
@@ -83,7 +86,7 @@ export async function readNoteOnlyBesideRows(tx: Tx, paymentId: string): Promise
   const onRecordCents = rowsCents + openCents;
   // With no refund made or promised there is nothing a note could repeat: what the links count is the total.
   if (onRecordCents === 0) return nothingBeside(rowsCents);
-  const { unnamed, aboutEveryNote } = await readUnnamedRefundNotes(tx, paymentId);
+  const { unnamed, aboutEveryNote, cardNotes } = await readUnnamedRefundNotes(tx, paymentId);
   const notes = unnamed.flatMap((note) => (note.linkedNoteId === null ? [] : [{ ...note, creditNoteId: note.linkedNoteId }]));
   if (notes.length === 0) return nothingBeside(rowsCents);
 
@@ -98,13 +101,13 @@ export async function readNoteOnlyBesideRows(tx: Tx, paymentId: string): Promise
       if (!known || known.answer === "second") return [];
       return [unclearNote(note, Math.min(note.cents ?? known.cents, known.cents), known.answer)];
     });
-    return { rowsCents, ...summed(asked), provedCents: 0, refundRaisedAt };
+    return { rowsCents, ...summed(asked), provedCents: 0, failedCardNoteCents: 0, refundRaisedAt };
   }
 
   const explainedCents = refunds.reduce((sum, refund) => sum + refund.cents, 0);
   const everyNoteInDoubt = aboutEveryNote !== null || onRecordCents > explainedCents;
   const unclear: UnclearRefundNote[] = [];
-  let provedCents = 0;
+  const proved: Array<{ cents: number; since: Date | null }> = [];
   let takenCents = 0;
   // In the order they were recorded, so each is set against the refunds that came before it, once.
   for (const note of [...notes].sort((a, b) => (a.since?.getTime() ?? 0) - (b.since?.getTime() ?? 0))) {
@@ -115,12 +118,34 @@ export async function readNoteOnlyBesideRows(tx: Tx, paymentId: string): Promise
     const noteCents = note.cents ?? (known?.answer === "second" ? known.cents : Math.min(repeatableCents, known?.answer === "same" ? known.cents : Infinity));
     // "The same refund" was said of the cents asked about, so it never stretches to more of the note.
     const unclearCents = known?.answer === "second" ? 0 : Math.min(noteCents, repeatableCents, known?.answer === "same" ? known.cents : Infinity);
-    provedCents += Math.max(0, noteCents - unclearCents);
+    if (noteCents > unclearCents) proved.push({ cents: noteCents - unclearCents, since: note.since });
     if (unclearCents === 0) continue;
     takenCents += unclearCents;
     unclear.push(unclearNote(note, unclearCents, known?.answer === "second" ? null : (known?.answer ?? null)));
   }
-  return { rowsCents, ...summed(unclear), provedCents, refundRaisedAt };
+  const provedCents = proved.reduce((sum, { cents }) => sum + cents, 0);
+  return { rowsCents, ...summed(unclear), provedCents, failedCardNoteCents: await failedCardNoteCents(tx, paymentId, proved, cardNotes), refundRaisedAt };
+}
+
+/**
+ * How much of the proved notes may be the paperwork of a card refund Stripe failed later. Its note stays in Xero, and
+ * several writers raise one that names no refund, so it reads as a refund only a note records. Nothing went back for it.
+ * Only a failed refund no card note answers, and only a note recorded since it was made: an older bank refund's note can
+ * never be a card refund that did not exist yet. The writer takes off no more than its own reading of the failures
+ * (`LinkedRefundedTotal.failedCardRefundCents`).
+ */
+async function failedCardNoteCents(tx: Tx, paymentId: string, proved: ReadonlyArray<{ cents: number; since: Date | null }>, cardNotes: NoteOnlyReading["cardNotes"]): Promise<number> {
+  if (proved.length === 0) return 0;
+  const failed = await tx.paymentRefund.findMany({
+    where: { paymentId, status: { in: [...EXCLUDED_LEDGER_REFUND_STATUSES] }, stripeRefundId: { notIn: cardNotes.flatMap(({ cardRefundId }) => cardRefundId ?? []) } },
+    select: { amountCents: true, createdAt: true, stripeCreatedAt: true },
+  });
+  if (failed.length === 0) return 0;
+  const firstMadeAt = Math.min(...failed.map(({ createdAt, stripeCreatedAt }) => Math.min(createdAt.getTime(), stripeCreatedAt?.getTime() ?? Infinity)));
+  const answeredCents = cardNotes.reduce((sum, note) => (note.cardRefundId === null ? sum + note.cents : sum), 0);
+  const unansweredCents = Math.max(0, failed.reduce((sum, { amountCents }) => sum + Math.max(0, amountCents), 0) - answeredCents);
+  const sinceCents = proved.reduce((sum, { cents, since }) => (since === null || since.getTime() >= firstMadeAt ? sum + cents : sum), 0);
+  return Math.min(unansweredCents, sinceCents);
 }
 
 const unclearNote = (note: { creditNoteId: string; number: string | null; since: Date | null }, cents: number, answer: UnclearRefundNote["answer"]): UnclearRefundNote => ({

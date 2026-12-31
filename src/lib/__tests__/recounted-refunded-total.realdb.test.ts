@@ -672,16 +672,50 @@ const chargeRefundedCents = async (id: string) => (await prisma.paymentTransacti
       expect(await audited()).toEqual([]);
     });
 
+    // ALP-1230 (`INV-PAY-195`): $300 paid less the $100 correction leaves $200, whatever the price. Before, the cancel
+    // credited the whole price here ($250, $280 and $300, or $125 at 50%): $50, $80, $100 and $25 too much.
     it.each([
-      { policy: "100%", price: 25_000, credited: 25_000, cancel: expectCancelCredits },
-      { policy: "100%", price: 28_000, credited: 28_000, cancel: expectCancelCredits },
-      { policy: "100%", price: 30_000, credited: 30_000, cancel: expectCancelCredits },
-      { policy: "50%", price: 25_000, credited: 12_500, cancel: expectHalfPolicyCancelCredits },
-    ])("MUTATION AUDIT, CANCELLED: a $policy cancel over a dropped correction, crediting $credited cents, is listed short by the correction, still after a recount and once the credit's own note is in Xero", async ({ price, credited, cancel }) => {
+      { policy: "100%", price: 25_000, credited: 20_000, cancel: expectCancelCredits },
+      { policy: "100%", price: 28_000, credited: 20_000, cancel: expectCancelCredits },
+      { policy: "100%", price: 30_000, credited: 20_000, cancel: expectCancelCredits },
+      { policy: "50%", price: 25_000, credited: 10_000, cancel: expectHalfPolicyCancelCredits },
+    ])("MUTATION CANCEL, DROPPED: a $policy cancel of a $price cent booking counts a correction an older recount dropped: $credited cents credited, and the total whole at once", async ({ price, credited, cancel }) => {
       await keptThenRaised();
       await priceNow(price);
       await droppedByAnOldRecount();
       await cancel(credited);
+      const whole = 10_000 + credited;
+      expect(await paymentFigures()).toMatchObject({ refundedAmountCents: whole });
+      expect(await rowsRefundedCents()).toBe(whole);
+      expect(await appealCeilingCents()).toBe(30_000 - whole);
+      expect(await audited()).toEqual([]);
+      await accountCreditNoteLands(credited);
+      await recount();
+      expect(await paymentFigures()).toMatchObject({ refundedAmountCents: whole });
+      expect(await audited()).toEqual([]);
+      expect(await audited("aboveRecount")).toEqual([]);
+    });
+
+    /** A cancel as a release before ALP-1230 left it: the price credited though the correction had been dropped, and only that on the rows. */
+    async function cancelledByAnOldRelease(credited: number): Promise<void> {
+      await prisma.booking.update({ where: { id: BOOKING_ID }, data: { status: "CANCELLED" } });
+      await prisma.$transaction((tx) => payments.applyLocalRefundAllocation({ paymentId: PAYMENT_ID, amountCents: credited, store: tx }));
+      await prisma.memberCredit.create({ data: { memberId: MEMBER_ID, amountCents: credited, type: "CANCELLATION_REFUND", description: "race-1068 cancelled", sourceBookingId: BOOKING_ID } });
+      const { enqueueXeroAccountCreditNoteOperation } = await import("@/lib/xero-operation-outbox");
+      await enqueueXeroAccountCreditNoteOperation(PAYMENT_ID, credited);
+      expect(await paymentFigures()).toMatchObject({ refundedAmountCents: credited });
+    }
+
+    it.each([
+      { price: 25_000, credited: 25_000 },
+      { price: 28_000, credited: 28_000 },
+      { price: 30_000, credited: 30_000 },
+      { price: 25_000, credited: 12_500 },
+    ])("MUTATION AUDIT, CANCELLED: an older release's cancel over a dropped correction, crediting $credited cents of a $price cent price, is listed short by the correction, still after a recount and once the credit's own note is in Xero", async ({ price, credited }) => {
+      await keptThenRaised();
+      await priceNow(price);
+      await droppedByAnOldRecount();
+      await cancelledByAnOldRelease(credited);
       const listed = [{
         invoiceCorrectionCents: 10_000, recountedCents: 0, cancelledRowsCents: credited, accountCreditCents: credited, expectedFloorCents: credited + 10_000,
         shortfallCents: 10_000, attributableCents: 0, unattributedCents: 10_000,

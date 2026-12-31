@@ -152,7 +152,7 @@ describe("an approved appeal's bank part (#4516 review A)", () => {
   const balance = (t: Awaited<ReturnType<typeof setup>>, account: string) => t.db.rows("memberMoneyLine", { bookingId: t.id, account })
     .reduce((sum, l) => sum + (l.side === "DEBIT" ? 1 : -1) * Number(l.amountCents), 0);
   const appeal = (t: Awaited<ReturnType<typeof setup>>, taskId: string, concession: boolean) =>
-    postHandBackObligation(t.db.tx, context, { bookingId: t.id, taskId, amountCents: 10_000, origin: "OFFICER", actorMemberId: OFFICER, debtorRead: "booking-row", concession });
+    postHandBackObligation(t.db.tx, context, { bookingId: t.id, taskId, amountCents: 10_000, origin: "OFFICER", actorMemberId: OFFICER, debtorRead: "booking-row", concessionCents: concession ? 10_000 : 0 });
 
   it("MUTATION: posts the concession against goodwill, so once paid the member owes nothing and refund payable is clear", async () => {
     const t = await setup();

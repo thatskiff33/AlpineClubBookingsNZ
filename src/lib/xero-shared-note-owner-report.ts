@@ -252,7 +252,7 @@ export async function findSharedNoteOwnerChanges(): Promise<SharedNoteOwnerRepor
   for (const payment of payments) {
     const decide = async (rule: SharedNoteRule) => {
       const linked = (await decideLinkedRefundedTotalCents(prisma, [payment], { rule })).get(payment.id);
-      const decided = await decideXeroRefundedColumns(prisma, { payment, decidedCents: linked?.cents ?? 0, correctionCents: linked?.correctionCents ?? 0, creditNoteId: null });
+      const decided = await decideXeroRefundedColumns(prisma, { payment, decidedCents: linked?.cents ?? 0, correctionCents: linked?.correctionCents ?? 0, failedCardRefundCents: linked?.failedCardRefundCents ?? 0, creditNoteId: null });
       return { cents: decided.refundedAmountCents, status: decided.status ?? payment.status };
     };
     const before = await decide("before-5466");

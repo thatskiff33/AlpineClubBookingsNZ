@@ -6,7 +6,6 @@
  */
 import type { PrismaClient } from "@prisma/client";
 import { vi } from "vitest";
-import { noReductionAgainstUnpaidAsk } from "@/lib/additional-ask-reduction";
 import { createHistoryBooking, historyNames } from "./booking-ledger-history";
 import { CLUB_FORMAT_TEST } from "./club-format-fixture";
 import { syncFakeXeroCreditNote } from "./fake-xero-credit-note-sync";
@@ -64,7 +63,7 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
           data: {
             localModel: "Payment", localId: paymentId, xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId, xeroObjectNumber: `CN-${noteId}`, role: "REFUND_CREDIT_NOTE", active: true,
             // The clock is frozen, so the order is given.
-            createdAt: new Date(new Date().getTime() + (when === "before" ? -60_000 : 60_000 * nth)), metadata: { amountCents: cents, status: "AUTHORISED" },
+            createdAt: new Date(new Date().getTime() + (when === "before" ? -60_000 : 60_000 * nth)), metadata: { amountCents: cents, status: "AUTHORISED", total: cents / 100 },
           },
         });
         if (read) await syncNote(noteId, cents, { applied });
@@ -94,6 +93,18 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
             today: dateOnlyInstantOf(requireCalendarDate("2026-07-01")), format: CLUB_FORMAT_TEST, journal, yearEndMonth: 3,
           });
         }, { maxWait: 10_000, timeout: 20_000 });
+      },
+
+      /** $100 of the $400 was paid from account credit, and only $300 by bank transfer. */
+      async partPaidByCredit() {
+        await db.memberCredit.createMany({
+          data: [
+            { memberId: names.memberId, amountCents: 10_000, type: "ADMIN_ADJUSTMENT", description: "opening credit" },
+            { memberId: names.memberId, amountCents: -10_000, type: "BOOKING_APPLIED", description: "applied", appliedToBookingId: id },
+          ],
+        });
+        await db.payment.update({ where: { id: paymentId }, data: { amountCents: 30_000, creditAppliedCents: 10_000 } });
+        await db.paymentTransaction.update({ where: { id: `${id}-txn` }, data: { amountCents: 30_000 } });
       },
 
       /** The booking is an organisation's: it has no member account, so its refunds are paid by an officer's task. */
@@ -198,6 +209,8 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
       /** What the app shows refunded, and what an edit, a cancel and an appeal could still size on. */
       async shown() {
         const payment = await db.payment.findUniqueOrThrow({ where: { id: paymentId }, include: { transactions: true } });
+        // Never at the top of this file: it loads the Prisma client, before the suite has named its database.
+        const { noReductionAgainstUnpaidAsk } = await import("@/lib/additional-ask-reduction");
         const { refundableCashForModification } = await import("@/lib/booking-modify-settlement-options");
         return {
           refunded: payment.refundedAmountCents, status: payment.status, onRows: payment.transactions.reduce((sum, row) => sum + row.refundedAmountCents, 0),

@@ -272,7 +272,7 @@ async function repairRefundedPaymentsDeciding(input: RefundedPaymentRepairInput,
     const decided = await decideXeroRefundedColumns(prisma, {
       payment,
       decidedCents: rawRefundedTotalCents,
-      correctionCents,
+      correctionCents, failedCardRefundCents: linked?.failedCardRefundCents ?? 0,
       creditNoteId: input.creditNoteId,
       creditNoteNumber: input.creditNote.creditNoteNumber ?? null,
     });

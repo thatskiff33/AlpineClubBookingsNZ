@@ -62,8 +62,11 @@ type Store = Prisma.TransactionClient;
  * one cannot keep them, whatever this payment counts of them now (a note it
  * counts at $0 may have spilled before), so a recount of this payment
  * recounts those payments after it; absent when none.
+ * `failedCardRefundCents` (ALP-1230): what `cents` is already less by for the
+ * card refunds Stripe failed later, for the step that adds notes to the rows
+ * (`decideXeroRefundedColumns`), off this one reading; absent when none.
  */
-export type LinkedRefundedTotal = { cents: number; correctionCents: number; spillNoteIds?: string[] };
+export type LinkedRefundedTotal = { cents: number; correctionCents: number; spillNoteIds?: string[]; failedCardRefundCents?: number };
 
 type DecidedPayment = { id: string; bookingId: string; refundedAmountCents: number; source: PaymentSource; xeroInvoiceId: string | null };
 
@@ -100,7 +103,7 @@ type Spillable = { creditNoteId: string; cents: number; correction: boolean; els
 /** A note its anchor counts that pays any other payment's invoice, an older one included, which no spill reaches: for the report. */
 type UsedElsewhere = Pick<Spillable, "creditNoteId" | "cents" | "elsewhere">;
 
-type Decided = { cents: number; correctionCents: number; spillable: Spillable[]; usedElsewhere: UsedElsewhere[]; followNoteIds: string[] };
+type Decided = { cents: number; correctionCents: number; failedCardRefundCents: number; spillable: Spillable[]; usedElsewhere: UsedElsewhere[]; followNoteIds: string[] };
 
 /**
  * Each payment's refunded total as its links record it, before any clamp or
@@ -149,9 +152,9 @@ export async function decideLinkedRefundedTotalsOfSync(
 ): Promise<{ totals: Map<string, LinkedRefundedTotal>; syncedNoteOwner: NoteOwner | undefined }> {
   const { decided, owners } = await decideLinked(store, payments, options, true);
   const totals = new Map(
-    [...decided].map(([paymentId, { cents, correctionCents, followNoteIds }]) => [
+    [...decided].map(([paymentId, { cents, correctionCents, followNoteIds, failedCardRefundCents }]) => [
       paymentId,
-      followNoteIds.length === 0 ? { cents, correctionCents } : { cents, correctionCents, spillNoteIds: followNoteIds },
+      { cents, correctionCents, ...(followNoteIds.length === 0 ? {} : { spillNoteIds: followNoteIds }), ...(failedCardRefundCents > 0 ? { failedCardRefundCents } : {}) },
     ]),
   );
   return { totals, syncedNoteOwner: options.syncedCreditNoteId ? owners.get(options.syncedCreditNoteId) : undefined };
@@ -465,6 +468,7 @@ async function decideLinked(
       {
         cents: linkedCents.get(paymentId) ?? 0,
         correctionCents: correctionCents.get(paymentId) ?? 0,
+        failedCardRefundCents: failedCardRefundCentsByPaymentId.get(paymentId) ?? 0,
         spillable: spillableByPayment.get(paymentId) ?? [],
         usedElsewhere: usedElsewhereByPayment.get(paymentId) ?? [],
         followNoteIds: followNoteIdsByPayment.get(paymentId) ?? [],
@@ -524,7 +528,7 @@ export async function readAnchorSharedNotes(store: Store, anchorPaymentId: strin
     const sharedCents = decided.spillable.reduce((sum, note) => sum + note.cents, 0);
     return { ...read, overflowCents: cardAnchorOverflowCents({ sharedCents, heldCents: await readCardAnchorHeldCents(store, anchor) }) };
   }
-  const kept = await decideXeroRefundedColumns(store, { payment: anchor, decidedCents: decided.cents, correctionCents: decided.correctionCents, creditNoteId: null });
+  const kept = await decideXeroRefundedColumns(store, { payment: anchor, decidedCents: decided.cents, correctionCents: decided.correctionCents, failedCardRefundCents: decided.failedCardRefundCents, creditNoteId: null });
   return { ...read, overflowCents: Math.max(0, decided.cents - kept.refundedAmountCents) };
 }
 

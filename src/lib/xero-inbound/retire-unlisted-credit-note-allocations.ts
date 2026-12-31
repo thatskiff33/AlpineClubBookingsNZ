@@ -212,7 +212,7 @@ export async function decideBankTransferRefundedTotal(
   const decided = await decideXeroRefundedColumns(tx, {
     payment,
     decidedCents: linked.get(payment.id)?.cents ?? 0,
-    correctionCents: linked.get(payment.id)?.correctionCents ?? 0,
+    correctionCents: linked.get(payment.id)?.correctionCents ?? 0, failedCardRefundCents: linked.get(payment.id)?.failedCardRefundCents ?? 0,
     creditNoteId: target.creditNoteId,
   });
   const result = { floorAlert: decided.floorAlert, leftUnproven: decided.unprovenUnrefund !== null };

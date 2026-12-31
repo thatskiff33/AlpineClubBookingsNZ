@@ -278,6 +278,27 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
       expect(await refundAppealApprovalCeiling(prisma, { id: b.paymentId, bookingId: b.id })).toMatchObject({ ceilingCents: 0 });
     });
 
+    it("MUTATION: a note linked but not yet counted is on the total once the cancel is done, so no appeal can be paid it", async () => {
+      await b.typedNote(30_000, { read: false });
+      expect(await b.shown()).toMatchObject({ refunded: 0, onRows: 0 });
+      await b.cancel();
+      expect((await b.given()).credit).toEqual([10_000]);
+      // $300 by its note and the $100 credited: all of it, though Xero has not been read since.
+      expect(await b.shown()).toMatchObject({ refunded: 40_000, status: "REFUNDED", onRows: 40_000 });
+      const { refundAppealApprovalCeiling } = await import("@/lib/edit-refund-hand-back");
+      expect(await refundAppealApprovalCeiling(prisma, { id: b.paymentId, bookingId: b.id })).toMatchObject({ ceilingCents: 0 });
+      await b.syncNote(b.noteIdOf(1), 30_000);
+      expect(await b.shown()).toMatchObject({ refunded: 40_000, onRows: 40_000 });
+    });
+
+    it("MUTATION: one that shows everything already gone back leaves nothing to pay and the total whole", async () => {
+      await b.typedNote(40_000, { read: false });
+      expect((await b.cancel()).status).toBe(200);
+      expect(await b.given()).toEqual({ paid: [], toPay: [], credit: [] });
+      expect(await b.requests()).toEqual([]);
+      expect(await b.shown()).toMatchObject({ refunded: 40_000, status: "REFUNDED", onRows: 40_000 });
+    });
+
     describe("two at once, in both orders", () => {
       const HELD_WHOLE = async () => {
         expect(await b.requests()).toEqual([HELD(20_000)]);
@@ -573,6 +594,15 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
         expect(await b.markers()).toMatchObject([{ alertSentAt: before!.alertSentAt, cents: 20_000, fromEditCents: 10_000 }]);
         expect(send).toHaveBeenCalledTimes(1);
         send.mockRestore();
+      });
+
+      it("MUTATION: on a booking part paid by credit, what is held comes back by bank or not at all, never as the credit too", async () => {
+        await b.partPaidByCredit();
+        await unclear();
+        // $300 paid by bank, $200 of it refunded: the $100 left is held, and the $100 of credit stays on the $200 booking.
+        expect(await b.removeGuestByBatch(undefined)).toMatchObject({ refundAmountCents: 0, accountCreditAmountCents: 0, appliedCreditGivenBackCents: 0, heldForCheckCents: 10_000 });
+        expect(await b.requests()).toEqual([HELD(10_000)]);
+        expect((await b.given()).credit).toEqual([]);
       });
 
       it("MUTATION: the guest door holds it as well", async () => {
