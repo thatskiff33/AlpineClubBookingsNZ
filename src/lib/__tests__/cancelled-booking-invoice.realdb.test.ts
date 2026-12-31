@@ -670,7 +670,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       { name: "the shortfall has its task", gapCents: 5_000, reviewOperationId: "task", told: 0 },
       { name: "the booking is not cancelled", gapCents: 5_000, bookingStatus: "PAID" as const, told: 0 },
       { name: "the invoice did not fall short", gapCents: 0, told: 0 },
-    ])("MUTATION: what the treasurer is told of a shortfall never billed: $name", async ({ gapCents, partCents, late, bookingStatus = "CANCELLED", queueOperationId = null, reviewOperationId = null, told }) => {
+    ])("MUTATION: what the treasurer is told of a shortfall never billed: $name", async ({ gapCents, partCents, late, bookingStatus = "CANCELLED" as const, queueOperationId = null, reviewOperationId = null, told }) => {
       const { persistPrimaryInvoiceLink } = await import("@/lib/xero-primary-invoice-fee-gap");
       await paidByCard(50);
       const { queueOperationId: operationId } = await queueInvoice();
