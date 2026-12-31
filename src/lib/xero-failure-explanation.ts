@@ -4,6 +4,7 @@ import { REDACTED_SECRET, redactSensitiveText } from "@/lib/redact-sensitive-jso
 import { xeroConnectionNeverOpened } from "@/lib/xero-json";
 import {
   PRIMARY_INVOICE_REVIEW_CODES,
+  SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE,
   XERO_ORPHANED_STALE_RUNNING_ERROR_CODE,
   XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE,
   XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE,
@@ -77,6 +78,7 @@ export type XeroFailureKind =
   | "REVERSAL_NOT_RECORDED"
   | "INVOICE_STOPPED"
   | "INVOICE_WORTH_GAP"
+  | "SECOND_LIVE_INVOICE"
   | "PERIOD_LOCKED"
   | "ACCOUNT_CODE"
   | "CONTACT_ARCHIVED"
@@ -399,6 +401,8 @@ function explainUnrecordedReversal(message: string): Template {
   return link ? { ...template, xeroLink: { label: anotherRefunds ? "Open the other refund's invoice in Xero" : "Open the invoice in Xero", url: link } } : template;
 }
 
+/** The next step where the stored message is the app's own instructions. */
+const FOLLOW_OWN_MESSAGE = "Follow the steps in that message, and look in Xero first. There is nothing to retry on this row itself.";
 /** A message the app wrote for the officer: redacted again and shown whole. */
 const ownMessage = (message: string) => (!message || message === REDACTED_SECRET ? "The reason was not recorded." : redactSensitiveText(message));
 
@@ -447,9 +451,13 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
           "INVOICE_WORTH_GAP",
           code === PRIMARY_INVOICE_REVIEW_CODES.UNMATCHED_CASH ? "A payment on this booking's first Xero invoice needs checking." : `This booking's first Xero invoice bills ${compared} than the booking is worth.`,
           ownMessage(message),
-          "Follow the steps in that message, and look in Xero first. There is nothing to retry on this row itself.",
+          FOLLOW_OWN_MESSAGE,
         ),
       );
+    }
+    // ALP-1343: likewise.
+    if (code === SECOND_LIVE_SUBSCRIPTION_INVOICE_CODE) {
+      return done(known("SECOND_LIVE_INVOICE", "This member has two live subscription invoices in Xero for one season.", ownMessage(message), FOLLOW_OWN_MESSAGE));
     }
     if (code === CREDIT_NOTE_SPENT_OUTSIDE_APP_CODE) {
       return done(

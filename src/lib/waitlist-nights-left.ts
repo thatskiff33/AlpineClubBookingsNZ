@@ -1,16 +1,15 @@
-import type { AdminReviewStatus, AgeTier, Booking, BookingGuest, BookingGuestNight, Prisma } from "@prisma/client";
+import type { AgeTier, Booking, BookingGuest, BookingGuestNight, Prisma } from "@prisma/client";
 import { bookingDiscountCents, bookingFinalPriceCents } from "@/lib/booking-final-price";
 import {
   loadSeasonRateData,
   recalculateBookingPromo,
 } from "@/lib/booking-guest-removal-service";
 import { bookingOwner } from "@/lib/booking-owner";
-import {
-  PENDING_ADULT_SUPERVISION_REVIEW,
-  requiresAdultSupervisionReview,
-} from "@/lib/booking-review";
+import { assessAdultSupervision, isSupervisedChild } from "@/lib/adult-supervision";
+import { loadAdultSupervisionMode } from "@/lib/adult-supervision-party";
+import { pendingSupervisionReview } from "@/lib/booking-review";
 import type { ClubFormat } from "@/lib/club-format";
-import type { CalendarDate } from "@/lib/club-time";
+import type { CalendarDate, ClubDateFormat } from "@/lib/club-time";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import logger from "@/lib/logger";
 import type { SubscriptionLockoutMode } from "@/lib/membership-lockout-settings";
@@ -154,26 +153,35 @@ type ShorteningGuest = Pick<BookingGuest, "id" | "ageTier" | "isMember" | "conse
   nights: ReadonlyArray<Pick<BookingGuestNight, "stayDate" | "priceCents">>;
 };
 
+/** What shortening an entry reads and writes of its no-adult review. */
+type ShortenedEntry = Pick<Booking, "id" | "lodgeId" | "requiresAdminReview" | "adminReviewStatus">;
+
 /**
  * The entry's own columns once a night has passed, beside whatever price its
- * writer sets. Nothing for a stay that is up to date. A party left without an
- * adult is flagged for review exactly as a removal flags it (#1100); a review
- * already recorded stands.
+ * writer sets. Nothing for a stay that is up to date. A child left on a night with
+ * no adult is flagged for review as a removal flags it (#1100, `INV-HOST-054`),
+ * under the choice at the entry's own lodge; a review already recorded stands.
  */
-function shortenedStayColumns(
-  entry: { requiresAdminReview: boolean; adminReviewStatus: AdminReviewStatus | null },
+async function shortenedStayColumns(
+  tx: Prisma.TransactionClient,
+  entry: ShortenedEntry,
   stay: WaitlistStayLeft<ShorteningGuest>,
-): Prisma.BookingUncheckedUpdateInput {
+  format: ClubDateFormat,
+): Promise<Prisma.BookingUncheckedUpdateInput> {
   if (!stay.nightsGone) return {};
   const reviewRecorded = entry.requiresAdminReview && entry.adminReviewStatus !== null;
+  const uncovered =
+    reviewRecorded || !stay.guests.some(isSupervisedChild)
+      ? []
+      : assessAdultSupervision(stay.guests, stay, await loadAdultSupervisionMode(entry.lodgeId, tx)).children;
   return {
     checkIn: stay.checkIn,
     waitlistRequestedCheckIn: stay.requestedCheckIn,
     hasNonMembers: stay.guests.some((guest) => !guest.isMember),
-    ...(requiresAdultSupervisionReview(stay.guests) && !reviewRecorded
+    ...(uncovered.length > 0
       ? {
-          ...PENDING_ADULT_SUPERVISION_REVIEW,
-          memberReviewJustification: "Automatic: the nights that have passed left no adult on this booking.",
+          ...pendingSupervisionReview(uncovered, [], format),
+          memberReviewJustification: "Automatic: on the nights left, a child is staying with no adult.",
         }
       : {}),
   };
@@ -204,9 +212,10 @@ export async function dropPastNightsAtStoredPrices(
   tx: Prisma.TransactionClient,
   entry: Pick<
     WaitlistCandidateForReprice,
-    "id" | "requiresAdminReview" | "adminReviewStatus" | "promoAdjustmentCents"
+    "id" | "lodgeId" | "requiresAdminReview" | "adminReviewStatus" | "promoAdjustmentCents"
   >,
   stay: WaitlistStayLeft<ShorteningGuest>,
+  format: ClubDateFormat,
 ): Promise<boolean> {
   if (!stay.nightsGone) return true;
   const guestCents = new Map<string, number>();
@@ -222,7 +231,7 @@ export async function dropPastNightsAtStoredPrices(
   }
   const totalPriceCents = [...guestCents.values()].reduce((sum, cents) => sum + cents, 0);
   const promoAdjustmentCents = Math.max(entry.promoAdjustmentCents, -totalPriceCents);
-  await writeNightsLeft(tx, entry, stay, { guestCents, totalPriceCents, promoAdjustmentCents });
+  await writeNightsLeft(tx, entry, stay, { guestCents, totalPriceCents, promoAdjustmentCents }, format);
   return true;
 }
 
@@ -233,9 +242,10 @@ export async function dropPastNightsAtStoredPrices(
  */
 export async function writeNightsLeft(
   tx: Prisma.TransactionClient,
-  entry: Pick<Booking, "id" | "requiresAdminReview" | "adminReviewStatus">,
+  entry: ShortenedEntry,
   stay: WaitlistStayLeft<ShorteningGuest>,
   price: { guestCents: ReadonlyMap<string, number>; totalPriceCents: number; promoAdjustmentCents: number },
+  format: ClubDateFormat,
 ): Promise<void> {
   const { totalPriceCents, promoAdjustmentCents } = price;
   await removeDepartedGuests(tx, stay);
@@ -251,7 +261,7 @@ export async function writeNightsLeft(
   await tx.booking.update({
     where: { id: entry.id },
     data: {
-      ...shortenedStayColumns(entry, stay),
+      ...(await shortenedStayColumns(tx, entry, stay, format)),
       totalPriceCents,
       discountCents: bookingDiscountCents({ promoAdjustmentCents }),
       promoAdjustmentCents,
@@ -495,7 +505,7 @@ export async function repriceWaitlistCandidate(
     await tx.booking.update({
       where: { id: candidate.id },
       data: {
-        ...shortenedStayColumns(candidate, stay),
+        ...(await shortenedStayColumns(tx, candidate, stay, format)),
         totalPriceCents: newTotalPriceCents,
         discountCents: promoResult.newDiscountCents,
         promoAdjustmentCents: promoResult.newPromoAdjustmentCents,

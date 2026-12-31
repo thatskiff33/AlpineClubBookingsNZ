@@ -68,8 +68,8 @@ export async function sendAdminNewBookingAlert(data: {
   });
 }
 
-// F27 / #1372: Admin alert - paid booking edited into a minors-only (no-adult)
-// composition. The booking KEEPS its PAID status (Option A) but is blocked from
+// F27 / #1372: Admin alert - a paid booking changed so that a child has a
+// night with no adult (`INV-HOST-054`). The booking KEEPS its PAID status (Option A) but is blocked from
 // lodge check-in until an admin clears the review, so admins need a nudge that a
 // silent flag was set. #1422: this fires on its own "Booking review required"
 // preference category so muting routine new-booking alerts does not silence a
@@ -82,7 +82,7 @@ export async function sendAdminMinorsOnlyReviewAlert(data: {
   reviewReason: string;
 }) {
   await sendToAdmins({
-    subject: `Review required: booking has only under-18 guests (${data.memberName})`,
+    subject: `Review required: a child has a night with no adult (${data.memberName})`,
     html: await renderEmailHtml(() => adminMinorsReviewRequiredTemplate(data)),
     templateName: "admin-minors-review",
     templateData: {

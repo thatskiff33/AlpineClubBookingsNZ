@@ -148,8 +148,9 @@ File: [`invariants/money.md`](invariants/money.md). Prefix `INV-MONEY`.
 | `INV-MONEY-056` | Stripe fees and payouts post once, by balance transaction id |
 | `INV-MONEY-057` | Organiser cash is one receipt, never another payment by each child |
 | `INV-MONEY-058` | Organiser refunds are each joiner's own debt, funded from its share |
-| `INV-MONEY-059` | Subscription charges and joining fees post once; a void posts nothing |
-| `INV-MONEY-060` | Subscription payments, closes and reductions: what each may post |
+| `INV-MONEY-059` | Two live invoices on one season stay known; an officer is told |
+| `INV-MONEY-060` | Subscription charges and joining fees post once; a void posts nothing |
+| `INV-MONEY-061` | Subscription payments, closes and reductions: what each may post |
 
 ## Booking Dates And Capacity
 
@@ -380,7 +381,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-136` | An edit racing the primary invoice create is refused or measured |
 | `INV-PAY-137` | An IB organiser-paid joiner's refund goes to the organiser, on its mirror |
 | `INV-PAY-139` | A change capture nothing else records is recorded once, against its invoice |
-| `INV-PAY-191` | The gap's money reaches the gap's invoice, whichever request collected it |
+| `INV-PAY-191` | Carried money reaches the first invoice or its gap, whoever collected it |
 | `INV-PAY-183` | A supplementary invoice's retry bills what it was queued to bill |
 | `INV-PAY-140` | A superseded card change's waiting invoice follows the carrying request |
 | `INV-PAY-141` | A card refund's reversal keeps its bank-paid closes and shortfalls |
@@ -430,6 +431,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-189` | Finance undoes a mistaken refund-note retirement without another payout or note |
 | `INV-PAY-190` | An officer's answer sends only what a hand-made refund left owed |
 | `INV-PAY-192` | A refund only its Xero note records counts once |
+| `INV-PAY-193` | A payment that finds the lodge full tells member and officers once |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |
@@ -618,6 +620,10 @@ Prefix `INV-HOST`.
 | `INV-HOST-051` | Linked move is atomic, settles once; both change fees unless disabled |
 | `INV-HOST-052` | Declined linked moves record their own cause, registered a release early |
 | `INV-HOST-053` | Re-evaluation explanations belong to their booking; explained causes never overwritten |
+| `INV-HOST-054` | Children need an adult every night: a club choice, lodge override |
+| `INV-HOST-055` | Children's rule: any agreed adult on the party, night by night |
+| `INV-HOST-056` | Only new gaps open a review; approvals cover the nights shown |
+| `INV-HOST-057` | Whose edit a leaver or linked move is; the officer's card |
 
 ### Booking requests
 

@@ -984,7 +984,7 @@ then, so work written would go out unchecked the day Xero comes back.
   retry answer 409. A switch-off racing a confirm made with Xero on leaves its
   charges committed; the confirm answers 200 and says they wait for Xero.
 - **Approval still succeeds.** It makes the app-only charge and records the
-  joining fee as owed (`INV-MONEY-059`), writes no invoice row, and warns the
+  joining fee as owed (`INV-MONEY-060`), writes no invoice row, and warns the
   officer.
 - **Age-group adjustments wait.** None is raised while Xero is off.
 - **Work already waiting is shown, not changed.** The screen counts the season's

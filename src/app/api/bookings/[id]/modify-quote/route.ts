@@ -121,13 +121,9 @@ import {
   buildPaidUpAdultRefusalBody,
   evaluateNonMemberPricingRequirements,
 } from "@/lib/subscription-lockout-enforcement";
-import { BookingGuestStayRangeValidationError, guestRequestSchemaError } from "@/lib/booking-guest-stay-range-input";
-import {
-  resolveModificationStayRanges,
-  type LiveGuestStayRow,
-  type ResolvedModificationStayRanges,
-  type StayRangeDeltaInput,
-} from "@/lib/booking-modification-stay-ranges";
+import { guestRequestSchemaError } from "@/lib/booking-guest-stay-range-input";
+import type { StayRangeDeltaInput } from "@/lib/booking-modification-stay-ranges";
+import { resolveStayRangesForPreview } from "@/lib/modify-quote-stay-ranges";
 import {
   canModifyBookingStatusForRole,
   getBookingEditPolicy,
@@ -166,6 +162,7 @@ import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import { bookingManagementAuthorizationRole } from "@/lib/admin-permissions";
+import { loadSupervisionPreview } from "@/lib/booking-supervision-preview";
 import { BOOKING_CHANGE_QUOTE_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
 import { memberOnlySessionUser } from "@/lib/mcp-connection-request";
 import { findBookingMemberNightConflicts, getBookingMemberNightConflictResponse } from "@/lib/booking-member-night-conflicts";
@@ -260,40 +257,6 @@ import { lodgeGuestLimitMessage } from "@/lib/lodge-booking-readiness";
   wording (with its member-facing "Guest N" number) and the cents; its
   source-shape suite is what keeps a second copy from growing back here.
 */
-
-type PreviewStayRangeResolution<Guest extends LiveGuestStayRow> =
-  | { ok: true; ranges: ResolvedModificationStayRanges<Guest> }
-  | { ok: false; response: NextResponse };
-
-/**
- * The route boundary for the shared resolver (#2563).
- *
- * The resolver raises a STRUCTURED `BookingGuestStayRangeValidationError` — the
- * same error the apply path maps to `ApiError(message, 400)` in
- * `resolveStayRangesOrApiError` — and this adapter maps that one error type onto
- * this route's 400 body. The message is the resolver's, verbatim, so the member
- * reads the same refusal (including the same "Guest N: ..." index) from the
- * preview and from the save; the presentation lives here and the business rule
- * lives in the resolver, in one place.
- */
-function resolveStayRangesForPreview<Guest extends LiveGuestStayRow>(args: {
-  booking: { checkIn: Date; checkOut: Date };
-  guests: ReadonlyArray<Guest>;
-  input: StayRangeDeltaInput;
-  requested: { checkIn: Date; checkOut: Date };
-}): PreviewStayRangeResolution<Guest> {
-  try {
-    return { ok: true, ranges: resolveModificationStayRanges(args) };
-  } catch (error) {
-    if (error instanceof BookingGuestStayRangeValidationError) {
-      return {
-        ok: false,
-        response: NextResponse.json({ error: error.message }, { status: 400 }),
-      };
-    }
-    throw error;
-  }
-}
 
 export async function POST(
   request: NextRequest,
@@ -802,6 +765,8 @@ export async function POST(
     if (refused) return refused;
     const unchangedFigures = unchangedPriceQuotedFigures(booking.finalPriceCents);
     return connectionJson(request, {
+      // `INV-HOST-056`: this save too settles a review nobody was asked for.
+      adultSupervision: await loadSupervisionPreview(prisma, booking, booking, { id: session.user.id, role: actorRole }),
       availableCreditCents,
       newTotalPriceCents: booking.totalPriceCents,
       newDiscountCents: booking.discountCents,
@@ -2251,8 +2216,37 @@ export async function POST(
   // split, and (#3809) what saving would give back of the applied credit.
   const quotedFigures = await readEditQuotedFigures(prisma, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub });
 
+  // A child's nights with no adult that this edit would open (`INV-HOST-056`): the
+  // member gives a reason before saving, and an officer sees what they approve.
+  const addedNames = normalizedAddGuestsWithRanges ?? [];
+  const adultSupervision = await loadSupervisionPreview(
+    prisma,
+    booking,
+    {
+      checkIn: newCheckIn,
+      checkOut: newCheckOut,
+      guests: guestsForPricing.map((guest, index) => {
+        const named =
+          booking.guests.find((held) => held.id === guest.bookingGuestId) ??
+          addedNames[index - (guestsForPricing.length - addedNames.length)];
+        return {
+          id: guest.bookingGuestId,
+          firstName: named?.firstName,
+          lastName: named?.lastName,
+          ageTier: guest.ageTier,
+          consentStatus: previewConsentStatus(guest),
+          stayStart: guest.stayStart,
+          stayEnd: guest.stayEnd,
+          nights: guest.nights,
+        };
+      }),
+    },
+    { id: session.user.id, role: actorRole, takesOff: removedGuests },
+  );
+
   return connectionJson(request, {
     quotedFigures,
+    adultSupervision,
     newTotalPriceCents,
     newDiscountCents,
     newPromoAdjustmentCents,

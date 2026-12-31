@@ -46,7 +46,7 @@ decision can be made on it (`INV-MOD-057`). Approval keeps the status too; the n
 as it does for any booking without beds. An owner's or officer's own edit is
 refused instead, an officer's edit of a `DRAFT` included (ALP-1283).
 
-A member's new draft with no adult does the same (ALP-1283). `createDraftBooking`
+A member's new draft with a child's night no adult covers does the same (ALP-1283). `createDraftBooking`
 checks the party's own nights under the lodge lock. With room the draft is parked
 in `AWAITING_REVIEW` with its beds and no expiry. With none it is saved as
 `DRAFT`, its review `PENDING`, with no beds and the ordinary 72-hour expiry, so
@@ -543,7 +543,7 @@ Lodge check-in gate (F27 / #1372 + #1422) — status-preserving. A booking that
 carries a pending admin review (`requiresAdminReview` true and
 `adminReviewStatus = PENDING`) is BLOCKED from lodge check-in, but the block
 never changes the booking's status. The canonical case is a paid booking edited
-down to only under-18 guests (no adult): it stays PAID (captured-money
+so that a child has a night with no adult (`INV-HOST-054`): it stays PAID (captured-money
 invariant, #1100) yet cannot arrive until an admin clears the review. The block
 is reason-agnostic (#1422): any pending admin review gates check-in — today
 adult-supervision is the only such reason, but a future review type inherits the
@@ -2283,7 +2283,10 @@ which never reads "no refund was due"), the rest is neither refunded nor
 retained, and the narrative says the club will be in touch about it. That
 promise is backed by a once-ever officers' alert on the booking naming the
 rest (`alertCapacityRaceRefundShortfall`) and (#4154, `INV-PAY-135`) by a
-hand-back task to check for it, raised OPEN in the void's claim. The
+hand-back task to check for it, raised OPEN in the void's claim. The void also
+records, as its last write, the member's email and the officers' notice of the
+cancellation (ALP-1376, `INV-PAY-193`; "Email Retry Lifecycle" below), so
+they are told once whichever card door lands first. The
 narrative counts every settlement event of a capacity race, so the task
 marked paid back (its REFUNDED event) removes the follow-up line; dismissed,
 the line says the club checked the rest and closed it.
@@ -3615,10 +3618,23 @@ either of them while Xero is off -> QUEUED with appOnly set: billed in the app o
   (a covered row that read NOT_REQUIRED becomes NOT_INVOICED, so it can be marked paid or let off)
   then or later (INV-INT-040, #4519); shown as owed, part marked or paid from the members it covers, not from its status
 appOnly charge of the current season -> the last member it covers is cancelled, with none of them marked paid -> VOIDED in the approval, its
-  claims released and each voidGeneration bumped (INV-MONEY-060); with one marked paid it stays owed for an officer
+  claims released and each voidGeneration bumped (INV-MONEY-061); with one marked paid it stays owed for an officer
 new-member approval -> incomplete plan -> OPEN billing exception (approval stays APPROVED)
 QUEUED -> outbox claim -> invoice create OR exact existing-invoice adoption
 invoice identity persisted locally -> INVOICE_CREATED -> Xero email -> EMAILED
+  a covered season row already on ANOTHER live invoice -> row moves to this one (a PAID row stays); the other is
+  kept as an active OTHER_SUBSCRIPTION_INVOICE link on the row, and a REVIEW operation
+  SECOND_LIVE_SUBSCRIPTION_INVOICE is written FAILED, replayable false, once ever for that row and pair
+  (INV-MONEY-059, ALP-1343); the charge, its operation and its email go on unchanged
+    -> officer settles it in Xero, then Resolve (fixed in Xero); terminal, never raised again
+    -> own invoice voided -> active other link still stops a replacement bill for the member
+    -> other invoice voided, deleted or excluded by Finance -> link inactive, no longer holds billing; a season row
+       still naming that invoice -> NOT_INVOICED
+    -> member linked to a different Xero contact, or merged -> no change; it holds until voided or excluded
+  a webhook before the worker saves the invoice id -> the active charge's reference identifies it for the same check
+  an invoice recorded for another purpose, such as a joining fee -> no other link or task
+  a membership check that began before that save and links the other invoice after it -> the next check follows the
+  charge's invoice, and records the same link and task
 INVOICE_CREATED -> email fails -> EMAIL_FAILED -> retry -> same invoice -> EMAILED
 outbox claim -> charge already invoiced AND emailed -> operation SUCCEEDED (skipped ALREADY_EMAILED; no provider call) (#3971)
 FAILED operation -> Xero Operations Retry -> same row PENDING, same correlation key (charge from localId, INV-INT-026)
@@ -3912,8 +3928,8 @@ receipt, a booking that used the credit remains short by that amount in Xero.
 capacity unavailable -> WAITLISTED
 capacity opens/admin offers -> WAITLIST_OFFERED
 offer accepted -> confirmed or paid booking
-offer accepted with a price to pay, or force-confirmed, for a party with no adult and no approval, or at its own lodge with its review still open -> AWAITING_REVIEW
-offer accepted at another lodge for a party with no agreed adult there (an invited member is asked again), approved before or not -> AWAITING_REVIEW
+offer accepted with a price to pay, or force-confirmed, for a party with a child's night no adult covers and no approval for it, or at its own lodge with its review still open -> AWAITING_REVIEW
+offer accepted at another lodge for a party with a child's night no agreed adult covers there (an invited member is asked again), approved before or not -> AWAITING_REVIEW
 offer expires/declined -> WAITLISTED or CANCELLED
 stranded free confirm, admin repair -> WAITLISTED
 ```
@@ -5794,6 +5810,34 @@ returns before any marker is written. Owner decisions D9, D10 and D11 (27 Nov
   sends lost both for good: with the card cleared, the next run takes the
   missing-payment-method path, which only logs.
 
+A payment that arrives for a booking holding no beds, on a lodge that has since
+filled, adds two kinds (ALP-1376, `INV-PAY-193`,
+`lodge-full-cancellation-notices.ts`): `lodge-full-cancelled-member` (the
+member's `booking-lodge-full-cancelled`) and `lodge-full-cancelled-officers`
+(`admin-lodge-full-booking-cancelled`). The transaction that cancels records
+both as its last write: the card settle every card door shares, or the inbound
+Xero settle for a bank transfer. A door that lands later finds the booking
+`CANCELLED` and records none. The payload is where the money goes
+(`card_pending`, `credit`, `manual` or `club_to_check`) and three figures in
+cents: what goes back, the part of it to check, and account credit restored; one
+that cannot be read names no figure. The member's event key is
+`<bookingId>:<cancelledAtMs>`. Cleared when the booking is gone, deleted or no
+longer `CANCELLED`; the waits and cut-offs are the hold-ended cancellations'. A
+card door delivers after its refund attempt, whichever way that went, and after
+the alert that the attempt failed, which no sweep would recover. As each
+notice is sent it reads the card refund's row (`readCancelledCardRefund`): on its
+way while Stripe has it or the retry job still owes it; paid back another way, or
+checked and closed, where an officer has closed it so since; otherwise to check.
+It also reads whose place was cancelled: the guests' half of a split booking
+(`isSameOwnerSplitHalf`, never a group joiner) leaves the member's own half, and
+the wording says that half is confirmed, or unchanged, only while it stands. Before
+the email retry job replays a failed copy of the member's email, it compares what
+the copy says of the refund and of their place with what would be said now, and
+retires one that differs (`email/retry-still-wanted.ts`); the next sweep then
+alerts the officers. The officers' own failed copy is replayed as written: their
+marker clears once the retry job holds that copy, so retiring it could leave them
+told nothing.
+
 After a send, the member kinds other than the payment link's first attempt
 read their email's row by the told rule, through one helper the paid
 confirmation shares (`owed-notice/member-email.ts`): told (sent, or withheld by
@@ -6445,8 +6489,11 @@ change's card capture kept, nothing parked on its intent, primary invoice
   booking is cancelled or paid by internet banking, or another writer records
   the capture (the primary's payment, the change's own supplementary invoice,
   or one naming or covering it, or a kept-capture invoice). A paying invoice
-  that bills less than a capture carrying the shortfall's money leaves the rest
-  to the receipt, queued when that invoice is released (INV-PAY-191). A replay,
+  that bills less than a capture carrying the first invoice's or the shortfall's
+  money leaves the rest to the receipt, queued when that invoice is released: the
+  first invoice, then the shortfall's, for at most what was carried (INV-PAY-191,
+  ALP-1370). Where the first invoice has money due but none of the payment can be
+  shown to be for it -> FAILED share-withheld, an officer told. A replay,
   or the webhook and the confirm route at once, find it (already-released). One
   found SUCCEEDED as recorded-by-supplementary-invoice with no payment linked is
   queued afresh where the recorder now says a receipt is owed (ALP-1328)

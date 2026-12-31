@@ -294,7 +294,7 @@ import {
   enqueueXeroBookingInvoiceOperation,
   kickQueuedXeroOutboxOperationsIfConnected,
 } from "@/lib/xero-operation-outbox";
-import { requiresAdultSupervisionReview } from "@/lib/booking-review";
+import { assessAdultSupervision } from "@/lib/adult-supervision";
 import { BookingRequestError } from "@/lib/booking-request";
 import {
   assertNoBookingMemberNightConflicts,
@@ -579,12 +579,19 @@ describe("generateSchoolGuests", () => {
 });
 
 describe("adult supervision rule with a teacher (issue #709 requirement 7)", () => {
+  const uncoveredNights = (guests: ReturnType<typeof generateSchoolGuests>) =>
+    assessAdultSupervision(
+      guests.map((g) => ({ ageTier: g.ageTier, consentStatus: null, stayStart: null, stayEnd: null, nights: null })),
+      { checkIn: new Date("2026-08-01T00:00:00.000Z"), checkOut: new Date("2026-08-02T00:00:00.000Z") },
+      "ADMIN_REVIEW_REQUIRED",
+    ).nights.length;
+
   it("accepts a school booking when a teacher (ADULT) is present", () => {
     const guests = generateSchoolGuests({
       teachers: [{ firstName: "Tana", lastName: "Teacher" }],
       childCounts: { CHILD: 5 },
     });
-    expect(requiresAdultSupervisionReview(guests.map((g) => ({ ...g, consentStatus: null })))).toBe(false);
+    expect(uncoveredNights(guests)).toBe(0);
   });
 
   it("still flags a children-only group with no adult", () => {
@@ -592,7 +599,7 @@ describe("adult supervision rule with a teacher (issue #709 requirement 7)", () 
       teachers: [],
       childCounts: { CHILD: 5 },
     });
-    expect(requiresAdultSupervisionReview(guests.map((g) => ({ ...g, consentStatus: null })))).toBe(true);
+    expect(uncoveredNights(guests)).toBe(1);
   });
 });
 

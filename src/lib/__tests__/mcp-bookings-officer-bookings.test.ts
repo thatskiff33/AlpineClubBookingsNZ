@@ -72,6 +72,9 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("@/lib/session-guards", () => ({ requireAdmin: h.requireAdmin }));
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("./support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
 vi.mock("@/lib/audit", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/audit")),

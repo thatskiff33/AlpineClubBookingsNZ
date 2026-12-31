@@ -79,45 +79,83 @@ export function sameOwnerSplitSiblingWhere({
   return { OR: relatedIds, memberId, id: { not: id } };
 }
 
+type SplitHalfRow = {
+  id: string;
+  parentBookingId: string | null;
+  memberId: string | null;
+  lodgeId: string;
+  groupBookingJoin: { id: string } | null;
+};
+
+/**
+ * Which bookings are one split booking (`INV-CAP-009`, ALP-1354): each id with its
+ * party's, the member half's. Halves at two lodges are two parties, since nobody
+ * sleeps at both. A booking with a Group Trip join row is always its own party, so
+ * a joiner whose account was later merged into the organiser's still is not
+ * covered by the organiser's adults. THE ONE TEST, for bed placement and for the
+ * children's rule (`INV-HOST-055`).
+ */
+function splitPartyIds(bookings: readonly SplitHalfRow[]): Map<string, string> {
+  const bookingById = new Map(bookings.map((booking) => [booking.id, booking]));
+  return new Map(
+    bookings.map((booking) => {
+      const parent = booking.parentBookingId ? bookingById.get(booking.parentBookingId) : undefined;
+      const isHalf =
+        parent &&
+        !booking.groupBookingJoin &&
+        booking.lodgeId === parent.lodgeId &&
+        isSameOwnerSplitHalf(booking, parent);
+      return [booking.id, isHalf ? parent.id : booking.id];
+    }),
+  );
+}
+
+/**
+ * The rows {@link otherSplitHalves} needs to answer for one booking: itself, its
+ * parent, and the children of either. `stillReal` is the caller's rule for a row
+ * that counts; the booking itself is always read, whatever its state.
+ */
+export function splitPartyCandidatesWhere(
+  { id, parentBookingId }: { id: string; parentBookingId: string | null },
+  stillReal: Prisma.BookingWhereInput,
+): Prisma.BookingWhereInput {
+  const related: Prisma.BookingWhereInput[] = [{ parentBookingId: id }];
+  if (parentBookingId) related.push({ id: parentBookingId }, { parentBookingId });
+  return { OR: [{ id }, { AND: [{ OR: related }, stillReal] }] };
+}
+
+/** Of rows read with {@link splitPartyCandidatesWhere}, the other halves of one booking. */
+export function otherSplitHalves<Row extends SplitHalfRow>(bookingId: string, rows: readonly Row[]): Row[] {
+  const parties = splitPartyIds(rows);
+  const party = parties.get(bookingId);
+  return party ? rows.filter((row) => row.id !== bookingId && parties.get(row.id) === party) : [];
+}
+
 /**
  * The party each booking belongs to for bed placement (`INV-CAP-009`, ALP-1354):
- * the halves of one split booking are one party, every other booking is its own.
+ * the halves of one split booking are one party ({@link splitPartyIds}), every
+ * other booking is its own.
  *
  * It knows only the bookings it is given, so the caller's query decides who
- * counts: leave out a cancelled half and its adult covers nobody. Halves at two
- * lodges are two parties, since nobody sleeps at both. A booking with a
- * Group Trip join row is always its own party, so a joiner whose account was later
- * merged into the organiser's still is not covered by the organiser's adults.
+ * counts: leave out a cancelled half and its adult covers nobody.
  */
 export function splitBookingParties(
-  bookings: ReadonlyArray<{
-    id: string;
-    parentBookingId: string | null;
-    memberId: string | null;
-    lodgeId: string;
-    groupBookingJoin: { id: string } | null;
-    guests: ReadonlyArray<{
-      ageTier: AgeTier;
-      stayStart: Date;
-      stayEnd: Date;
-      nights: { stayDate: Date }[];
-    }>;
-  }>,
+  bookings: ReadonlyArray<
+    SplitHalfRow & {
+      guests: ReadonlyArray<{
+        ageTier: AgeTier;
+        stayStart: Date;
+        stayEnd: Date;
+        nights: { stayDate: Date }[];
+      }>;
+    }
+  >,
 ): Map<string, SplitBookingParty> {
-  const bookingById = new Map(bookings.map((booking) => [booking.id, booking]));
+  const partyIds = splitPartyIds(bookings);
   const adultNightsByParty = new Map<string, Set<string>>();
   const parties = new Map<string, SplitBookingParty>();
   for (const booking of bookings) {
-    const parent = booking.parentBookingId
-      ? bookingById.get(booking.parentBookingId)
-      : undefined;
-    const partyId =
-      parent &&
-      !booking.groupBookingJoin &&
-      booking.lodgeId === parent.lodgeId &&
-      isSameOwnerSplitHalf(booking, parent)
-        ? parent.id
-        : booking.id;
+    const partyId = partyIds.get(booking.id) ?? booking.id;
     const adultNights = adultNightsByParty.get(partyId) ?? new Set<string>();
     adultNightsByParty.set(partyId, adultNights);
     for (const guest of booking.guests) {

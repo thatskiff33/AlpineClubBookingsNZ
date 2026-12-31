@@ -11,7 +11,7 @@ import { prisma } from "@/lib/prisma";
 import { isChargeClosedAsAlreadyPaid } from "@/lib/subscription-charge-already-paid";
 
 /*
- * #4519 (Ledger M7; `INV-MONEY-059`, `INV-MONEY-060`): what each subscription
+ * #4519 (Ledger M7; `INV-MONEY-060`, `INV-MONEY-061`): what each subscription
  * writer posts to the money journal, kept beside each other and out of those
  * already-large writers. Each writer resolves its posting context before the
  * transaction it posts in opens (`INV-LOCK-004`). The rows here are the legacy

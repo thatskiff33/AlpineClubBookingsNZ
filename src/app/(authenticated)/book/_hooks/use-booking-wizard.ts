@@ -66,10 +66,7 @@ import {
   useDependantIdentityAnswers,
 } from "@/lib/use-dependant-identity-answers";
 import type { MemberGuestCandidate } from "@/lib/member-guest-find";
-import {
-  partyNeedsSupervisionJustification,
-  predictMemberGuestConsent,
-} from "@/components/book/member-guest-preview";
+import { predictMemberGuestConsent } from "@/components/book/member-guest-preview";
 import {
   readExceptionOffer,
   type ExceptionOffer,
@@ -595,10 +592,8 @@ export function useBookingWizard() {
     useState<MemberGuestConfig>(MEMBER_GUEST_CONFIG_OFF);
   const [memberGuestAddError, setMemberGuestAddError] = useState<string | null>(null);
   const [memberReviewJustification, setMemberReviewJustification] = useState("");
-  // The server's adult-supervision rule, asked of the rows as added: an outsider
-  // still waiting to agree is not the adult (#3770), so children plus one need
-  // the written reason the create route will otherwise refuse without.
-  const requiresAdminReviewLocal = partyNeedsSupervisionJustification(guests);
+  // The server's answer for this party (`INV-HOST-054`): whether the create route will refuse without a reason.
+  const requiresAdminReviewLocal = priceQuote?.adultSupervision?.needsReason ?? false;
 
   // Display label for capacity copy: the lodge's name once a second lodge
   // exists, the generic phrase otherwise (ADR-002 presentation rule).
@@ -1453,6 +1448,8 @@ export function useBookingWizard() {
       return false;
     }
     handleBookingApiError(data, fallback, serverFault);
+    // The club's choice for children changed since the quote: price again, so the box and its nights show.
+    if (data.code === "REVIEW_JUSTIFICATION_REQUIRED") void priceParty(bookingRefusalMessage(data, fallback));
     takeErrorAttention();
     return true;
   }
@@ -1625,7 +1622,8 @@ export function useBookingWizard() {
     }
   }
 
-  async function priceParty() {
+  /** `refusal` is what a press was just refused for, when that is why it is priced again: it stays on screen. */
+  async function priceParty(refusal = "") {
     if (!scopedLodgeId) {
       returnToUnresolvedLodge();
       return;
@@ -1672,7 +1670,7 @@ export function useBookingWizard() {
     // per-night shortfall is surfaced as advisory copy on the guests and review
     // steps instead (`capacityShortNights` below).
 
-    setError("");
+    setError(refusal);
     setMemberNightConflicts([]);
 
     const quote = startQuote();
@@ -1708,6 +1706,7 @@ export function useBookingWizard() {
 
       if (res.ok) {
         setPriceQuote(data);
+        if (refusal) setRaisedWaitlistPrompt((raised) => (raised?.quote === priceQuote ? { ...raised, quote: data } : raised));
         setStep("review");
 
         // Fetch available promo codes for the member
@@ -1751,10 +1750,11 @@ export function useBookingWizard() {
         });
       } else {
         handleBookingApiError(data, "Failed to calculate price");
+        if (refusal) setError(refusal);
       }
     } catch {
       // #4942: a quote is a read, so "try again" is the whole truth here.
-      if (!lostQuote()) setError(QUOTE_UNREADABLE_MESSAGE);
+      if (!lostQuote()) setError(refusal || QUOTE_UNREADABLE_MESSAGE);
     } finally {
       quote.finish();
     }

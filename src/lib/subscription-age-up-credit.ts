@@ -209,7 +209,7 @@ export async function creditAgeUpAdjustmentToAccount(adjustmentId: string): Prom
  * the member's credit-ledger lock. A lost claim writes nothing and returns
  * false. Exported for the realdb test.
  *
- * #4519 (`INV-MONEY-060`): the part the invoice took also comes off the season
+ * #4519 (`INV-MONEY-061`): the part the invoice took also comes off the season
  * charge in the money journal, once, named by this adjustment. The remainder is
  * the lot's own grant (R11), so the two together are the credit and neither is
  * given twice. Letting revenue go needs `lock(1)`, taken before the member's

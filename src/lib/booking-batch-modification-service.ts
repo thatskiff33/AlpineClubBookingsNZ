@@ -63,14 +63,11 @@ import {
   drainSupersededPrimaryIntents,
   executeBookingModificationRefund,
 } from "@/lib/booking-modification-settlement";
-import {
-  sendAdminMinorsOnlyReviewAlert,
-  sendBookingModifiedEmail,
-} from "@/lib/email";
-import {
-  ADULT_SUPERVISION_REVIEW_REASON,
-  minorsReviewAlertShouldFire,
-} from "@/lib/booking-review";
+import { sendBookingModifiedEmail } from "@/lib/email";
+import { alertBlockedForReview } from "@/lib/blocked-for-review-alert";
+import { minorsReviewAlertShouldFire } from "@/lib/booking-review";
+import { settledSupervisionReviewData, writeOtherHalfReviews, type OpenedOtherHalf } from "@/lib/adult-supervision-party";
+import { supervisionPreview } from "@/lib/booking-modify-review";
 import {
   hostingCoverageActorOptions,
   reconcileAdultMemberHostingReviewWithSiblings,
@@ -258,6 +255,11 @@ export type BatchModificationResponse = BatchModificationSettlementFacts & {
    * same reason as `policyRetainedAmountCents` above.
    */
   capacityOverridden: boolean;
+  /** A child's nights this edit left with no adult on the other half of a split booking, in words (`INV-HOST-055`). */
+  otherHalfNotice: string | null;
+  /** This booking's own such nights, new and undecided: what a linked move's offer names (`INV-HOST-050`). */
+  openedNights: string[];
+  otherHalvesOpened: OpenedOtherHalf[]; // the same on the other halves of a split one
   /**
    * Present ONLY in tx-mode (#2525): the post-commit provider work (Stripe
    * refund, additional PaymentIntent, member/notification emails, Xero
@@ -487,6 +489,7 @@ export async function modifyBookingBatch({
   tx: callerTx,
   hostingReconcile,
   waiveChangeFee,
+  linkedMoveDependent,
   preTransaction,
   finishedStayCorrection,
   officerWorkPartyCorrection,
@@ -622,6 +625,13 @@ export async function modifyBookingBatch({
    * second fee told the member it was waived and charged it anyway.
    */
   waiveChangeFee?: boolean;
+  /**
+   * This booking is dragged along by a linked move (`INV-HOST-050`), so a child's
+   * night it leaves with no adult asks nobody for a reason and is never approved by
+   * whoever is acting: its review opens for an officer. A SERVICE argument, like
+   * `waiveChangeFee`, because a request must not be able to skip its own reason.
+   */
+  linkedMoveDependent?: boolean;
   /** Fork triyder/AlpineClubBookingsNZ#119: a SERVICE argument, like `waiveChangeFee`; see its type. */
   officerWorkPartyCorrection?: OfficerWorkPartyCorrection;
   /**
@@ -1054,6 +1064,7 @@ export async function modifyBookingBatch({
     const guestPlan = await prepareGuestPlan(tx, {
       booking,
       role: actor.role,
+      linkedMoveDependent,
       actorId: actor.id,
       input,
       isInProgressEdit: dates.isInProgressEdit,
@@ -1553,6 +1564,8 @@ export async function modifyBookingBatch({
       creditElectionCentsUpdate !== undefined &&
       creditElectionCentsUpdate !== booking.creditElectionCents;
 
+    // The added guests' rows are written by now, so the evidence names them by id.
+    const reviewColumns = await settledSupervisionReviewData(tx, { id: bookingId, checkIn: dates.newCheckIn, checkOut: dates.newCheckOut }, guestPlan.reviewUpdate, booking.guests);
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
       data: {
@@ -1569,13 +1582,7 @@ export async function modifyBookingBatch({
         // 72-hour draft expiry while an admin is deciding — create parity
         // (booking-create nulls draftExpiresAt for review-parked drafts).
         ...(lifecycle.clearDraftExpiresAt ? { draftExpiresAt: null } : {}),
-        requiresAdminReview: guestPlan.reviewUpdate.requiresAdminReview,
-        adminReviewReason: guestPlan.reviewUpdate.adminReviewReason,
-        memberReviewJustification: guestPlan.reviewUpdate.memberReviewJustification,
-        adminReviewStatus: guestPlan.reviewUpdate.adminReviewStatus,
-        adminReviewNotes: guestPlan.reviewUpdate.adminReviewNotes,
-        adminReviewedById: guestPlan.reviewUpdate.adminReviewedById,
-        adminReviewedAt: guestPlan.reviewUpdate.adminReviewedAt,
+        ...reviewColumns,
         // Persisted capacity override (#1771): calculateModifiedPricing checked
         // capacity against the new nights/guests, so RECONCILE the marker —
         // stamp when admitted over capacity behind a confirm, CLEAR a prior
@@ -1919,6 +1926,7 @@ export async function modifyBookingBatch({
     // where one of two linked bookings has moved would be refused by this very
     // rule, over a state that was never going to be committed. The obligation
     // travels back to the caller as `pendingHostingReconcile`.
+    const otherHalves = await writeOtherHalfReviews(tx, guestPlan.supervision, { actorId: actor.id, format });
     const reconcileHosting = async () => {
       await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth: preparation.yearEndMonth,
       ...(approvedExceptionAdultMemberHostingDecision
@@ -2034,6 +2042,8 @@ export async function modifyBookingBatch({
         previous: booking,
         updated: updatedBooking,
       }),
+      ...otherHalves,
+      openedNights: supervisionPreview(booking, guestPlan.supervision).nights,
       paymentId: booking.payment?.id ?? null,
       paymentCustomerId: booking.payment?.stripeCustomerId ?? null,
       memberEmail: bookingOwner(booking).member.email,
@@ -2363,20 +2373,7 @@ async function dispatchBatchPostTransactionSideEffects({
   // #1372: an edit that dropped the last adult from a paid booking blocks its
   // lodge check-in (the booking KEEPS its PAID status). Nudge admins to review
   // it, best-effort — an email failure must never affect the completed edit.
-  if (result.minorsOnlyReviewNewlyFlagged) {
-    sendAdminMinorsOnlyReviewAlert({
-      memberName: result.memberName,
-      checkIn: result.booking.checkIn,
-      checkOut: result.booking.checkOut,
-      guestCount: result.booking.guests.length,
-      reviewReason: ADULT_SUPERVISION_REVIEW_REASON,
-    }).catch((err) =>
-      logger.error(
-        { err, bookingId },
-        "Failed to send minors-only review admin alert",
-      ),
-    );
-  }
+  alertBlockedForReview(bookingId, result);
 
   // #2266: a credit-election-only edit changes nothing about the stay, so no
   // change-notification email — same silence as an identity-only name fix.

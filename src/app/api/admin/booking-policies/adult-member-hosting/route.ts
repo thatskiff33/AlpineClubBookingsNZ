@@ -83,7 +83,12 @@ export async function GET(request: NextRequest) {
 
   return connectionJson(request, {
     ...(policy
-      ? { ...policy, hostScopes: storedHostScopes(policy), configured: true }
+      ? {
+          ...policy,
+          hostScopes: storedHostScopes(policy),
+          supervisionMode: storedSupervisionMode(policy.supervisionMode, lodgeId),
+          configured: true,
+        }
       : {
           scopeKey: scopeKeyFor(lodgeId),
           lodgeId: lodgeId ?? null,
@@ -97,6 +102,7 @@ export async function GET(request: NextRequest) {
           capacityMode: null,
           // Nothing decided on this row, which is the inherit option.
           hostScopes: null,
+          supervisionMode: storedSupervisionMode(null, lodgeId),
           version: 0,
           configured: false,
         }),
@@ -133,6 +139,18 @@ function storedHostScopes(policy: {
 }
 
 /**
+ * This scope's own choice for children with no adult (`INV-HOST-054`). A lodge
+ * that stored nothing follows the club, so it reads INHERIT; a club that stored
+ * nothing never chose, so it reads null and `effective` gives the built-in answer.
+ */
+function storedSupervisionMode(
+  stored: AdultMemberHostingPolicy["supervisionMode"],
+  lodgeId: string | null,
+): AdultMemberHostingPolicy["supervisionMode"] {
+  return stored ?? (lodgeId ? "INHERIT" : null);
+}
+
+/**
  * What is actually in force at this scope, and where each dimension came from
  * (#2569 §16), plus the plain-English preview.
  *
@@ -158,6 +176,8 @@ function effectiveView(
     hostScopes: resolved.hostScopes,
     hostScopeSource: resolved.hostScopeSource,
     preview: describeAdultMemberHostingPolicy(resolved.mode, resolved.hostScopes),
+    supervisionMode: resolved.supervisionMode,
+    supervisionModeSource: resolved.supervisionModeSource,
   };
 }
 
@@ -172,8 +192,9 @@ export async function PUT(request: NextRequest) {
   if (!jsonBody.ok) return jsonBody.response;
   const parsedBody = adultMemberHostingBodySchema.safeParse(jsonBody.body);
   if (!parsedBody.success) {
+    const refusedChoice = parsedBody.error.issues.find((issue) => issue.path[0] === "supervisionMode");
     return NextResponse.json(
-      { error: "Validation failed", details: parsedBody.error.issues },
+      { error: refusedChoice?.message ?? "Validation failed", details: parsedBody.error.issues },
       { status: 400 },
     );
   }
@@ -191,6 +212,18 @@ export async function PUT(request: NextRequest) {
       { status: 400 },
     );
   }
+
+  if (lodgeId === null && data.supervisionMode === "INHERIT") {
+    return NextResponse.json(
+      {
+        error:
+          "The club-wide choice for children without an adult cannot inherit: there is nothing above it. Choose Allowed or Send to a Booking Officer.",
+      },
+      { status: 400 },
+    );
+  }
+  /** What to store for the children's rule: null where a lodge follows the club, undefined to leave it alone. */
+  const supervisionChoice = data.supervisionMode === "INHERIT" ? null : data.supervisionMode;
 
   const hostScopes = data.hostScopes ?? null;
   if (hostScopes) {
@@ -233,6 +266,7 @@ export async function PUT(request: NextRequest) {
     hostScopes === null ? null : hostScopes.sameGroupTrip;
 
   const scopeColumns = {
+    ...(supervisionChoice === undefined ? {} : { supervisionMode: supervisionChoice }),
     hostScopeSameBooking: hostScopes ? hostScopes.sameBooking : null,
     hostScopeSameBookingOwner: hostScopes ? hostScopes.sameBookingOwner : null,
     // OMITTED ENTIRELY when the writer expressed no view (#3037). Prisma then
@@ -332,7 +366,8 @@ export async function PUT(request: NextRequest) {
         // expressed no view writes nothing here, so it cannot make an otherwise
         // no-op save material either.
         (groupTripDecision === undefined ||
-          existing.hostScopeSameGroupTrip === groupTripDecision)
+          existing.hostScopeSameGroupTrip === groupTripDecision) &&
+        (supervisionChoice === undefined || existing.supervisionMode === supervisionChoice)
       ) {
         // Nothing material changed. Return the row untouched rather than write
         // it: the revision trigger would hold the token anyway, but a no-op
@@ -399,6 +434,7 @@ export async function PUT(request: NextRequest) {
         mode: policy.mode,
         capacityMode: policy.capacityMode,
         hostScopes: storedHostScopes(policy),
+        supervisionMode: storedSupervisionMode(policy.supervisionMode, lodgeId),
         version: policy.version,
       }),
     });
@@ -458,6 +494,7 @@ async function savedPolicyBody(
   return {
     ...policy,
     hostScopes: storedHostScopes(policy),
+    supervisionMode: storedSupervisionMode(policy.supervisionMode, lodgeId),
     configured: true,
     effective: effectiveView(rows, lodgeId),
   };

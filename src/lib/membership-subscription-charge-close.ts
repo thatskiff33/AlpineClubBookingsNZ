@@ -35,7 +35,7 @@ import { findLiveSubscriptionInvoiceOperation } from "@/lib/xero-subscription-in
  *  3. The charge's ACTIVE coverage claims are released (`releasedAt` set, rows
  *     kept), as the void path does (#2147), each recording the status its
  *     subscription was settled with (`subscriptionStatusAtClose`, #4110 review).
- *  4. The money journal (#4519, `INV-MONEY-060`): nothing is owed on the charge,
+ *  4. The money journal (#4519, `INV-MONEY-061`): nothing is owed on the charge,
  *     so its entry is reversed exactly. Cash an officer recorded on it stays,
  *     held for the member until someone works out what it was for (owner decision,
  *     31 Dec 2026): not refunded, not credit, not put to a later bill. Marking

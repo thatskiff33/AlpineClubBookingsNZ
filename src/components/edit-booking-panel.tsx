@@ -13,7 +13,6 @@ import { useAgeTierOptions } from "@/lib/use-age-tier-options";
 // both and the two immediately disagreed about an admin add — see
 // `predictMemberGuestConsent`'s note on `actorKind`.
 import {
-  partyNeedsSupervisionJustification,
   predictMemberGuestConsent,
 } from "@/components/book/member-guest-preview";
 import type { MemberGuestCandidate } from "@/lib/member-guest-find";
@@ -66,7 +65,7 @@ import {
   FinishedStayPromoCorrectionCard,
   promoActionAsCorrection,
 } from "@/components/edit-booking/finished-stay-promo-correction-card";
-import { ReviewJustificationField } from "@/components/edit-booking/review-justification-field";
+import { OfficerUncoveredNightsNotice, OtherHalfNotice, ReviewJustificationField } from "@/components/edit-booking/review-justification-field";
 import {
   exceptionProposalSignature,
   exceptionRequestPayloadFromModification,
@@ -363,9 +362,8 @@ export function EditBookingPanel({
    * that it is impossible to miss. So it replaces Save with an acknowledgement
    * rather than closing the panel out from under them.
    */
-  const [savedPromoChangeNotApplied, setSavedPromoChangeNotApplied] = useState<
-    string | null
-  >(null);
+  const [savedPromoChangeNotApplied, setSavedPromoChangeNotApplied] = useState<string | null>(null);
+  const [savedOtherHalf, setSavedOtherHalf] = useState<string | null>(null);
   const refusalAudience = booking.refusalAudience ?? "member";
   const changeRequest = useChangeRequestSubmission(booking.id, refusalAudience);
 
@@ -1117,17 +1115,10 @@ export function EditBookingPanel({
   // their own booking never renders anything derived from the switch.
   const noEmailsOn = actingAsAdmin && booking.noEmails === true;
 
-  // #2104: does the post-edit guest set (remaining + added) leave minors with no
-  // adult? The server (resolveModifyReviewUpdate) only demands a written reason
-  // on the FIRST trip, so an already-flagged/reviewed booking never re-prompts.
-  // The server's own rule (#3770): a kept row states its stored consent, an
-  // added row the consent its add will produce.
-  const postEditTripsReview = partyNeedsSupervisionJustification([
-    ...remainingGuests,
-    ...addedGuests,
-  ]);
-  const bookingAlreadyUnderReview =
-    Boolean(booking.requiresAdminReview) && (booking.adminReviewStatus ?? null) !== null;
+  // #2104, `INV-HOST-056`: the child's nights this edit would leave with no adult,
+  // as the server's preview found them. It asks only for nights that are new and
+  // that no officer has decided, so a reviewed booking is not asked again.
+  const openedNights = quote?.adultSupervision ?? null;
 
   const {
     memberReviewJustification,
@@ -1140,12 +1131,11 @@ export function EditBookingPanel({
     scrollToError,
   } = useReviewJustificationLatch({ remainingGuests, addedGuests });
 
-  // An admin acts through the notify dialog and auto-approves the review, so the
-  // field is member-only. serverRequiresJustification covers client/server drift
-  // (the reactive REVIEW_JUSTIFICATION_REQUIRED path).
+  // An officer's save is the approval, so they are not asked, unless they are taking
+  // themselves off. serverRequiresJustification covers client/server drift.
+  const savingApproves = actingAsAdmin && openedNights?.savingApproves !== false;
   const showReviewJustification =
-    (postEditTripsReview && !actingAsAdmin && !bookingAlreadyUnderReview) ||
-    serverRequiresJustification;
+    (Boolean(openedNights?.needsReason) && !savingApproves) || serverRequiresJustification;
 
   function buildSavePayload(notifyMemberChoice?: boolean) {
     const body = buildModificationPayload();
@@ -1504,7 +1494,11 @@ export function EditBookingPanel({
       if (savedPromoChangeMessage) {
         setSavedPromoChangeNotApplied(savedPromoChangeMessage);
       }
-      if (holdForCoverage || savedPromoChangeMessage) {
+      // The other half of a split booking, only when it is not what they already read.
+      const savedOtherHalfMessage = typeof data?.otherHalfNotice === "string" ? data.otherHalfNotice : null;
+      const holdForOtherHalf = savedOtherHalfMessage !== null && savedOtherHalfMessage !== openedNights?.otherHalfNotice;
+      if (holdForOtherHalf) setSavedOtherHalf(savedOtherHalfMessage);
+      if (holdForCoverage || savedPromoChangeMessage || holdForOtherHalf) {
         router.refresh();
         return;
       }
@@ -1833,15 +1827,21 @@ export function EditBookingPanel({
           fieldRef={reviewJustificationRef}
           onChange={setMemberReviewJustification}
           onClearError={() => setReviewJustificationError("")}
+          childNights={openedNights?.children ?? []}
         />
       )}
+      {actingAsAdmin && openedNights?.needsReason && !showReviewJustification && (
+        <OfficerUncoveredNightsNotice childNights={openedNights.children} />
+      )}
+      {(savedOtherHalf ?? openedNights?.otherHalfNotice) && (
+        <OtherHalfNotice message={savedOtherHalf ?? openedNights?.otherHalfNotice ?? ""} saved={savedOtherHalf !== null} />)}
 
       {/* #2390: the save came back saying the promotion reaches fewer people
           than the preview did — another booking took the last slot between the
           two reads. The change IS saved, so Save is replaced by an
           acknowledgement rather than offered again; the member reads why their
           total differs here, at the edit, instead of on the invoice. */}
-      {savedPromoCoverage || savedPromoChangeNotApplied ? (
+      {savedPromoCoverage || savedPromoChangeNotApplied || savedOtherHalf ? (
         <div className="space-y-3">
           {savedPromoCoverage ? (
             <div

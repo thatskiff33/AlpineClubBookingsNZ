@@ -47,6 +47,7 @@ vi.mock("@/lib/prisma", () => {
     membershipSubscriptionCharge: { findMany: mocks.chargeFindMany, findUnique: mocks.chargeFindUnique, count: mocks.chargeCount, upsert: mocks.chargeUpsert },
     familyGroupMember: { findMany: mocks.familyGroupMemberFindMany, groupBy: mocks.familyGroupMemberGroupBy },
     familyGroupSeasonInvoiceMarker: { findMany: mocks.familyMarkerFindMany },
+    xeroObjectLink: { findMany: vi.fn(async () => []) },
     membershipBillingException: { updateMany: mocks.exceptionUpdateMany, upsert: mocks.exceptionUpsert },
     member: { findMany: mocks.memberFindMany },
     membershipType: { findMany: mocks.typeFindMany },

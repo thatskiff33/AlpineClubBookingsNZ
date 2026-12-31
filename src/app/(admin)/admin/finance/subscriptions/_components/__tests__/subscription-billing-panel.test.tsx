@@ -548,6 +548,30 @@ describe("subscription billing panel", () => {
     });
   });
 
+  it.each([true, false])("offers the other invoice correction only to finance editors: %s", async (canEdit) => {
+    mocks.canEdit.mockReturnValue(canEdit);
+    mocks.confirm.mockResolvedValue(true);
+    const member = { memberId: "tom", memberName: "Tom", status: "UNPAID", xeroInvoiceNumber: "INV-1", otherInvoices: [{ id: "other", number: "INV-2" }] };
+    const data = { ...payload(), preview: { ...payload().preview, alreadyInvoiced: [member] } };
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValue({ ok: true, json: async () => data } as Response);
+    render(<SubscriptionBillingPanel seasonYear={2026} />);
+    await screen.findByText("Tom");
+    const button = screen.getByRole("button", { name: "Not a subscription for this season" });
+    fireEvent.click(button);
+    if (!canEdit) {
+      expect(mocks.confirm).not.toHaveBeenCalled();
+      return;
+    }
+    // A wrong press has no undo, and the family marker does not cover the member.
+    expect(mocks.confirm).toHaveBeenCalledWith(expect.objectContaining({
+      description: expect.stringContaining("This cannot be undone. Mark family as already invoiced can hold the family again, but not a member billed on their own: if that invoice is voided later, they are billed again."),
+    }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/admin/subscription-billing", expect.objectContaining({
+      method: "POST", body: JSON.stringify({ action: "EXCLUDE_OTHER_INVOICE", seasonYear: 2026, memberId: "tom", invoiceId: "other" }),
+    })));
+  });
+
   // #2161 (D2): an operator-marked family shows the indicator and an Unmark control.
   it("unmarks an operator-marked family after confirming", async () => {
     mocks.canEdit.mockReturnValue(true);

@@ -26,7 +26,6 @@ const mocks = vi.hoisted(() => {
     transaction: vi.fn(),
     requireAdmin: vi.fn(),
     checkCapacityForGuestRanges: vi.fn(),
-    requiresAdultSupervisionReview: vi.fn(),
     reconcileBedAllocationsForBooking: vi.fn(),
     sendBookingConfirmedEmail: vi.fn(),
     // #2576 §9: a waitlist force-confirm IS a confirmation, so it records the
@@ -84,9 +83,9 @@ vi.mock("@/lib/member-subscription-eligibility", () => ({
   resolveSubscriptionLockoutMode: vi.fn().mockResolvedValue("OFF"),
 }));
 
-vi.mock("@/lib/adult-supervision", () => ({
-  requiresAdultSupervisionReview: mocks.requiresAdultSupervisionReview,
-}));
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 
 vi.mock("@/lib/bed-allocation-lifecycle", () => ({
   reconcileBedAllocationsForBookingWithGlobalLockHeld:
@@ -238,7 +237,6 @@ describe("POST /api/admin/bookings/[id]/force-confirm", () => {
     mocks.tx.booking.update.mockResolvedValue({});
     mocks.tx.auditLog.create.mockResolvedValue({});
     mocks.checkCapacityForGuestRanges.mockResolvedValue(overbookedCapacity());
-    mocks.requiresAdultSupervisionReview.mockReturnValue(false);
     mocks.reconcileBedAllocationsForBooking.mockResolvedValue(undefined);
     persistClubZone(CLUB_ZONE);
   });
@@ -595,7 +593,6 @@ describe("POST /api/admin/bookings/[id]/force-confirm", () => {
           { adminReviewStatus: "PENDING" },
         ),
       );
-      mocks.requiresAdultSupervisionReview.mockReturnValue(true);
 
       const response = await POST(forceConfirmRequest({}), routeParams());
       const body = await response.json();

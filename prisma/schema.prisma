@@ -2208,6 +2208,10 @@ model Booking {
   adminReviewNotes          String?            @db.VarChar(2000)
   adminReviewedById         String?
   adminReviewedAt           DateTime?
+  // Which children and nights the no-adult review above is about, and which an
+  // officer has decided (`INV-HOST-056`, `adult-supervision-evidence.ts`). NULL
+  // on a review from before the nightly rule, which covers the nights held then.
+  adultSupervisionEvidence  Json?
   // Adult-member hosting review (#2364, epic decisions D-R3/D-R4).
   //
   // DELIBERATELY ITS OWN SET OF COLUMNS rather than more meanings loaded onto
@@ -4764,6 +4768,13 @@ model AdultMemberHostingPolicy {
   // cross-booking Group Trip cover. A club opts in by ticking the box, which
   // writes `false` -> `true` explicitly.
   hostScopeSameGroupTrip    Boolean?
+
+  // Children need an adult every night (`INV-HOST-054`), a third dimension
+  // resolved on its own, whatever `mode` says. NULL means nobody chose: an
+  // officer approves for the club, the club's answer for a lodge. A CHECK keeps
+  // INHERIT off the club row, and ENFORCED reads as officer approval until a
+  // refusal exists. No default, so the old code's writes assert nothing.
+  supervisionMode AdultMemberHostingMode?
 
   // Stable policy revision and compare-and-swap token, managed by the
   // AdultMemberHostingPolicy_version trigger. Same contract as

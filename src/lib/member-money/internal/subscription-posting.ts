@@ -25,8 +25,8 @@ import {
 import { receiptsOfCharges, type ChargeReceipt } from "./subscription-receipt-read";
 
 /**
- * THE SUBSCRIPTION DOORS' WAY INTO THE JOURNAL (#4519, Ledger M7; `INV-MONEY-059`
- * and `INV-MONEY-060`). Each writer of subscription money calls one of these in its own transaction,
+ * THE SUBSCRIPTION DOORS' WAY INTO THE JOURNAL (#4519, Ledger M7; `INV-MONEY-060`
+ * and `INV-MONEY-061`). Each writer of subscription money calls one of these in its own transaction,
  * with a context resolved before that transaction opened
  * (`resolveSubscriptionMoneyPostingContext`). Nothing here catches a refusal: a
  * refused batch rolls the business write back with it.

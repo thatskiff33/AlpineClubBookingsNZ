@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { MEMBERSHIP_CHARGE_NO_INVOICE_STATUSES } from "@/lib/subscription-charge-already-paid";
 
 /*
- * R20 (#4519, Ledger M7; `INV-MONEY-060`): what an approved membership
+ * R20 (#4519, Ledger M7; `INV-MONEY-061`): what an approved membership
  * cancellation lets off an unpaid subscription, in the money journal. A bill in
  * Xero is let off by its credit note; one billed in the app only, by the approval.
  */

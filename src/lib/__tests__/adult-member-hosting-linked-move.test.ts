@@ -249,6 +249,7 @@ describe("what binds the member's answer (#3232, INV-HOST-050)", () => {
       { bookingId: "b-source", checkIn: "2026-08-20", checkOut: "2026-08-22" },
       { bookingId: "b-main", checkIn: "2026-08-20", checkOut: "2026-08-22" },
     ],
+    reviews: [],
     combinedAmountDueCents: 6500,
     combinedRefundCents: 0,
     combinedChangeFeeCents: 5000,
@@ -256,6 +257,16 @@ describe("what binds the member's answer (#3232, INV-HOST-050)", () => {
     combinedOrganiserRefundCents: 0,
     combinedOrganiserBankTransferRefundCents: 0,
   };
+
+  it("changes when the nights an officer must approve change, or what waits for them (INV-HOST-057)", () => {
+    const named = { bookingId: "b-main", reviewNights: ["2026-08-20"], cannotCheckIn: true };
+    const key = linkedMoveStateKey({ ...base, reviews: [named] });
+    expect(key).not.toBe(linkedMoveStateKey(base));
+    expect(key).not.toBe(linkedMoveStateKey({ ...base, reviews: [{ ...named, reviewNights: ["2026-08-21"] }] }));
+    expect(key).not.toBe(linkedMoveStateKey({ ...base, reviews: [{ ...named, cannotCheckIn: false }] }));
+    // A booking with no such night is not part of it.
+    expect(linkedMoveStateKey({ ...base, reviews: [{ ...named, reviewNights: [] }] })).toBe(linkedMoveStateKey(base));
+  });
 
   it("represents a SET of moves, not the order they came back in", () => {
     expect(

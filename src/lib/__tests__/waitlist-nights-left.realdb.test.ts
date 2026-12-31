@@ -17,6 +17,7 @@ import type { Prisma, PrismaClient, WaitlistMinimumStayBasis } from "@prisma/cli
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { reviewCardKey } from "./support/review-card-key";
 import { releaseBookingFinancialHistoryForTeardown, releaseMemberJournalsForTeardown } from "./support/booking-financial-history-teardown";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
@@ -818,7 +819,7 @@ async function clean() {
     async function review(body: object, id = SAM) {
       const { PATCH } = await import("@/app/api/admin/bookings/[id]/review/route");
       const response = await PATCH(new NextRequest(`http://localhost/api/admin/bookings/${id}/review`, {
-        method: "PATCH", body: JSON.stringify(body),
+        method: "PATCH", body: JSON.stringify({ reviewKey: await reviewCardKey(id), ...body }),
       }), { params: Promise.resolve({ id }) });
       return { status: response.status, body: await response.json() };
     }

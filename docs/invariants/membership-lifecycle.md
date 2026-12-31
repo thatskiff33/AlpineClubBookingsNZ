@@ -65,7 +65,7 @@ member leaves it when `cancelledAt` is set and nothing in the app writes
 decided on "the leaver is last" cannot be falsified before the outbox drains.
 
 A charge billed in the app only has no invoice to credit. The approval lets it off
-itself, under the same last-member rule (`INV-MONEY-060`).
+itself, under the same last-member rule (`INV-MONEY-061`).
 
 ## INV-LIFE-003
 

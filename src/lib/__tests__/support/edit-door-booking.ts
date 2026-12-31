@@ -207,6 +207,7 @@ export function editDoorBooking(overrides: EditDoorBookingOverrides = {}): Loade
     adminReviewNotes: null,
     adminReviewedById: null,
     adminReviewedAt: null,
+    adultSupervisionEvidence: null,
     adultMemberHostingReview: null,
     adultMemberHostingReviewStatus: null,
     adultMemberHostingReviewReason: null,

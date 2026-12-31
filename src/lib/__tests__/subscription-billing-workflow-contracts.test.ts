@@ -26,7 +26,7 @@ vi.mock("@/lib/prisma", () => ({
     environmentSafetySettings: { findUnique: vi.fn().mockResolvedValue(null) },
     // #4098: the already-paid conflict write is a status-guarded updateMany.
     membershipSubscriptionCharge: { findUnique: mocks.chargeFind, update: mocks.chargeUpdate, updateMany: mocks.chargeUpdate },
-    memberSubscription: { updateMany: mocks.memberSubscriptionUpdateMany },
+    memberSubscription: { findMany: vi.fn(async () => []), updateMany: mocks.memberSubscriptionUpdateMany },
     xeroObjectLink: { upsert: mocks.linkUpsert },
     $transaction: mocks.transaction,
   },
@@ -130,7 +130,8 @@ describe("subscription invoice delivery behavior", () => {
       mocks.events.push("persist");
       return callback({
         membershipSubscriptionCharge: { updateMany: mocks.txChargeUpdateMany, findUnique: mocks.txChargeFindUnique },
-        memberSubscription: { updateMany: mocks.memberSubscriptionUpdateMany },
+        $executeRaw: vi.fn(),
+        memberSubscription: { findMany: vi.fn(async () => []), updateMany: mocks.memberSubscriptionUpdateMany },
         memberSubscriptionAgeUpAdjustment: { updateMany: mocks.ageUpAdjustmentUpdateMany },
         xeroObjectLink: { upsert: mocks.linkUpsert },
       });

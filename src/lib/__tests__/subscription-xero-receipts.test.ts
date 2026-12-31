@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Invoice, Payment } from "xero-node";
 
-/** #4519 (Ledger M7, `INV-MONEY-060`): which doors one read of a charge's invoice reaches, and in what order. */
+/** #4519 (Ledger M7, `INV-MONEY-061`): which doors one read of a charge's invoice reaches, and in what order. */
 const mocks = vi.hoisted(() => ({ charge: vi.fn(), links: vi.fn(), tx: { tx: true } }));
 vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
 vi.mock("@/lib/prisma", () => ({ prisma: {

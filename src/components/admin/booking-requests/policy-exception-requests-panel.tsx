@@ -524,8 +524,8 @@ export function PolicyExceptionRequestsPanel({
           privacy rules all still apply, and a booking that is waiting on any
           admin review still cannot check in until that review is cleared. Open
           the guest list before you decide: a member guest from outside the
-          requester&apos;s family still has to be asked, and a party of minors with
-          no adult still goes to a child-safety review.
+          requester&apos;s family still has to be asked, and a child with a night no
+          adult covers still goes to a child-safety review.
         </p>
 
         <div

@@ -7,7 +7,7 @@ import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
 import { clampAppliedCreditOutsideReview } from "@/lib/booking-modify-settlement";
 import { bookingAmountOwedCents, bookingWorthCents, feeOwedAfterEditCents } from "@/lib/booking-payment-state";
-import { type AgeTier, type BookingStatus, PaymentStatus, type Role } from "@prisma/client";
+import { type AgeTier, PaymentStatus, type Role } from "@prisma/client";
 
 import { bookingPromoCodeLabel, bookingPromoRedemptions } from "@/lib/booking-promo-redemptions";
 import { promoArrivalDate, repriceBookingPromotions, requestedCheckInAfterEdit } from "@/lib/booking-promotions";
@@ -29,6 +29,9 @@ import { clubTime, clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import { dateOnlyInstantOf } from "@/lib/club-time";
 import { linkModificationToOutstandingChangeRequest } from "@/lib/booking-change-request-linkage";
 import { assertBookingEnvelopeInvariants } from "@/lib/booking-envelope-invariants";
+import { resolveDateChangeReviewFields, supervisionReviewData } from "@/lib/booking-modify-review";
+import { alertBlockedForReview } from "@/lib/blocked-for-review-alert";
+import { loadSupervisionChange, writeOtherHalfReviews, writeSupervisionReview } from "@/lib/adult-supervision-party";
 import {
   hostingCoverageActorOptions,
   reconcileAdultMemberHostingReviewWithSiblings,
@@ -90,8 +93,7 @@ import {
   lockBookingOwnerCreditLedger, requireMemberCreditRecipient,
 } from "@/lib/member-credit";
 import { clearStaleCreditElection } from "@/lib/booking-credit-election";
-import { getNonMemberHoldPolicy } from "@/lib/cancellation";
-import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
+import { recalculateNonMemberHold } from "@/lib/booking-date-change-hold";
 import { lateNoticeChangeFee } from "@/lib/late-notice-change-fee";
 import {
   cleanupChoreAssignmentsForDateChange,
@@ -124,7 +126,6 @@ import {
   priceBookingGuestsWithMembershipTypePolicy,
 } from "@/lib/membership-type-policy";
 import {
-  calculateBookingHoldDecision,
   toEditTimeGroupDiscountConfig,
   toSeasonRateData,
 } from "@/lib/policies/booking-route-decisions";
@@ -179,48 +180,6 @@ export type ModifyBookingDatesInput = {
   // the member receives the change-notification email. Absent = notify.
   notifyMember?: boolean;
 };
-
-/**
- * The non-member hold after a date change (#5398), shared by the member edit
- * and the admin date shift: the hold window, and whether a PENDING booking is
- * released to PAYMENT_PENDING, both key off the new check-in. A booking with no
- * non-member guests holds nothing. The status itself is written by each caller,
- * as a literal the sale-status census can read.
- */
-async function recalculateNonMemberHold(
-  booking: {
-    guests: ReadonlyArray<{ isMember: boolean }>;
-    nonMemberHoldUntil: Date | null;
-    status: BookingStatus;
-    lodgeId: string | null;
-  },
-  newCheckIn: Date,
-  // Required: the policy read runs on the caller's transaction, never the
-  // module client while the global and lodge keys are held (INV-LOCK-004).
-  tx: NonNullable<Parameters<typeof getNonMemberHoldPolicy>[2]>,
-): Promise<{ nonMemberHoldUntil: Date | null; releasesToPaymentPending: boolean }> {
-  const hasNonMembers = booking.guests.some((guest) => !guest.isMember);
-  let newNonMemberHoldUntil = booking.nonMemberHoldUntil;
-  let releasesToPaymentPending = false;
-  if (hasNonMembers) {
-    const holdPolicy = await getNonMemberHoldPolicy(newCheckIn, booking.lodgeId, tx);
-    const holdDecision = calculateBookingHoldDecision({
-      hasNonMembers,
-      checkIn: newCheckIn,
-      holdDays: holdPolicy.holdDays,
-      holdEnabled: holdPolicy.enabled,
-    });
-    if (holdDecision.shouldBePending) {
-      newNonMemberHoldUntil = nonMemberHoldEnd(newCheckIn, holdPolicy.holdDays);
-    } else {
-      newNonMemberHoldUntil = null;
-      releasesToPaymentPending = booking.status === "PENDING";
-    }
-  } else {
-    newNonMemberHoldUntil = null;
-  }
-  return { nonMemberHoldUntil: newNonMemberHoldUntil, releasesToPaymentPending };
-}
 
 export async function modifyBookingDates({
   bookingId,
@@ -585,6 +544,21 @@ export async function modifyBookingDates({
     refuseNegativeStoredGuestTotals(logger, { bookingId, site: "booking-date-modification" }, booking.guests);
     // #4317: a strand holding no night keeps its stored total on itself.
     priceBreakdown = withUnattachedStrandMoney(priceBreakdown, guestsForPricing);
+
+    // Children need an adult every night (`INV-HOST-055`), judged on the nights this
+    // change is about to write, before anything is written.
+    const supervision = await loadSupervisionChange(tx, { ...booking, lodgeId: bookingLodgeId }, {
+      checkIn: newCheckIn,
+      checkOut: newCheckOut,
+      guests: booking.guests.map((guest) => ({ ...guest, stayStart: newCheckIn, stayEnd: newCheckOut, nights: null })),
+    });
+    const reviewUpdate = resolveDateChangeReviewFields({
+      booking,
+      role: actor.role,
+      actorId: actor.id,
+      change: supervision,
+      format,
+    });
 
     // One-live-booking-per-member-per-night guard (#1157, #1127 F1). A date
     // change resets every guest to the new envelope (see the write loop below),
@@ -1051,6 +1025,7 @@ export async function modifyBookingDates({
         finalPriceCents: newFinalPriceCents,
         nonMemberHoldUntil: newNonMemberHoldUntil,
         status: newStatus,
+        ...supervisionReviewData(reviewUpdate),
         // Persisted capacity override (#1771): this date change re-evaluates
         // capacity against the *new* nights (capacityOverridden above), so the
         // marker must be RECONCILED, not just set. Stamp the acting admin when
@@ -1225,6 +1200,7 @@ export async function modifyBookingDates({
     // #2576 §6: arrival and departure changes are a named change class, and moving
     // the nights can take exact-night cover away from another booking on this
     // account. The disposition travels with the actor.
+    const otherHalves = await writeOtherHalfReviews(tx, supervision, { actorId: actor.id, format });
     await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
       ...hostingCoverageActorOptions({
         // #3232: THE window this booking has just vacated. This seam runs AFTER
@@ -1298,6 +1274,7 @@ export async function modifyBookingDates({
       memberId: bookingOwner(booking).memberId,
       bookingModificationId: bookingModification.id,
       priceLines,
+      ...otherHalves,
       freedNights: await readNightsFreedByEdit(tx, booking, clubTodayDateOnly),
     } satisfies DateModificationTransactionResult;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
@@ -1352,6 +1329,7 @@ async function runDateChangeAfterCommitSteps({
   // cron sweep is the authority on completion.
   await settleHostingCoverageAfterCommit({ bookingId, yearEndMonth });
 
+  alertBlockedForReview(bookingId, result);
   await dispatchDatePostTransactionSideEffects({
     bookingId,
     actorMemberId,
@@ -1380,6 +1358,7 @@ async function runDateChangeAfterCommitSteps({
     promoCoverage: result.promoCoverage,
     choreWarnings: result.choreWarnings,
     capacityOverridden: result.capacityOverridden,
+    otherHalfNotice: result.otherHalfNotice,
   };
 }
 
@@ -1764,6 +1743,21 @@ export async function adminShiftBookingDates({
       })),
     }));
 
+    // The same rule on the moved nights. A shift is an officer's, so a new gap is
+    // recorded approved; the preview showed them the nights.
+    const supervision = await loadSupervisionChange(tx, { ...booking, lodgeId: bookingLodgeId }, {
+      checkIn: newCheckIn,
+      checkOut: newCheckOut,
+      guests: translatedGuests.map(({ guest, ...stay }) => ({ ...guest, ...stay })),
+    });
+    const reviewUpdate = resolveDateChangeReviewFields({
+      booking,
+      role: actor.role,
+      actorId: actor.id,
+      change: supervision,
+      format,
+    });
+
     const capacityRanges = translatedGuests.map((entry) => ({
       memberId: entry.guest.memberId ?? null,
       stayStart: entry.stayStart,
@@ -1871,6 +1865,7 @@ export async function adminShiftBookingDates({
     const newNonMemberHoldUntil = recalculatedHold.nonMemberHoldUntil;
     const newStatus = recalculatedHold.releasesToPaymentPending ? "PAYMENT_PENDING" : booking.status;
 
+    await writeSupervisionReview(tx, bookingId, reviewUpdate);
     // Update the booking envelope ONLY — every price field is left as booked.
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
@@ -1974,6 +1969,7 @@ export async function adminShiftBookingDates({
     // every other coverage-breaking edit. The real officer id and the exact-state
     // token both travel into the under-lock comparison; dropping either makes the
     // 409 retry impossible or turns an attributable override into a system change.
+    const otherHalves = await writeOtherHalfReviews(tx, supervision, { actorId: actor.id, format });
     await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
       ...hostingCoverageActorOptions({
         // #3232: THE window this booking has just vacated. This seam runs AFTER
@@ -2001,6 +1997,8 @@ export async function adminShiftBookingDates({
       memberId: bookingOwner(booking).memberId,
       memberEmail: bookingOwner(booking).member.email,
       memberFirstName: bookingOwner(booking).member.firstName,
+      memberName: `${bookingOwner(booking).member.firstName} ${bookingOwner(booking).member.lastName}`,
+      ...otherHalves,
       guestCount: booking.guests.length,
       finalPriceCents: booking.finalPriceCents,
       paymentReference: booking.payment?.reference ?? null,
@@ -2083,6 +2081,7 @@ export async function adminShiftBookingDates({
   }
 
   startWaitlistPassForFreedNights(bookingId, result.freedNights, format);
+  alertBlockedForReview(bookingId, result);
 
   // #2576 §7/§8. An officer's date shift is never refused, so this is the path on
   // which the escalation actually happens: the shift committed a bounded
@@ -2108,5 +2107,6 @@ export async function adminShiftBookingDates({
     promoCoverage: null,
     choreWarnings: result.choreWarnings,
     capacityOverridden: result.capacityOverridden,
+    otherHalfNotice: result.otherHalfNotice,
   };
 }

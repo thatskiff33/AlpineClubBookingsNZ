@@ -21,7 +21,8 @@ import {
   SUBSCRIPTION_CHARGE_JOURNAL_SELECT,
 } from "@/lib/subscription-journal-postings";
 import { postSubscriptionExemption, resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
-import { claimBilledSeasonRows, ensureMemberSeasonSubscription, isPaidOrInvoicedSeasonRow, PAID_OR_INVOICED_SEASON_ROW, type BilledSeasonRow } from "@/lib/member-season-subscription";
+import { claimBilledSeasonRows, ensureMemberSeasonSubscription, isPaidOrInvoicedSeasonRow, findPaidOrInvoicedSeasonRows, type BilledSeasonRow } from "@/lib/member-season-subscription";
+import { findOtherLiveInvoices } from "@/lib/subscription-other-live-invoice";
 import { createAuditLog } from "@/lib/audit";
 import { getEffectiveMembershipAnnualFee, getEffectiveSubscriptionCategoryFee, getFamilyBillingMode } from "@/lib/authoritative-fees";
 import { calendarDateOfDateOnlyInstant, clubToday, dateOnlyInstantOf } from "@/lib/club-time";
@@ -289,6 +290,7 @@ export async function buildSubscriptionBillingPreview(input: {
   if (decisionDate < bounds.start || decisionDate > bounds.end) {
     throw new SubscriptionBillingError(`Decision date must fall within membership year ${input.seasonYear}.`);
   }
+  const otherInvoices = await findOtherLiveInvoices(db);
   const [dueDays, familyBillingMode, lockoutSettings, alreadyCovered, alreadyPaid, existingFamilyCharges, familyInvoiceBlockers, activeFamilyMarkers, members] = await Promise.all([
     getSubscriptionBillingDueDays(db),
     getFamilyBillingMode(db),
@@ -318,20 +320,7 @@ export async function buildSubscriptionBillingPreview(input: {
     // predicate is ADDITIVE, not a replacement: it never re-bills a manual-PAID
     // member. The invoiced subset (with its invoice number) is surfaced to the
     // admin in the collapsed "Already invoiced" section (D3).
-    db.memberSubscription.findMany({
-      where: {
-        seasonYear: input.seasonYear,
-        ...PAID_OR_INVOICED_SEASON_ROW,
-        ...(input.memberIds?.length ? { memberId: { in: input.memberIds } } : {}),
-      },
-      select: {
-        memberId: true,
-        status: true,
-        xeroInvoiceId: true,
-        xeroInvoiceNumber: true,
-        member: { select: { firstName: true, lastName: true } },
-      },
-    }),
+    findPaidOrInvoicedSeasonRows(db, input, otherInvoices),
     db.membershipSubscriptionCharge.findMany({
       where: {
         seasonYear: input.seasonYear,
@@ -393,7 +382,7 @@ export async function buildSubscriptionBillingPreview(input: {
     // a family's PER_FAMILY charge back. Deliberately UNSCOPED by input.memberIds.
     // Both use `db` (the store), so the in-transaction confirm re-preview sees
     // rows committed since the admin previewed, keeping preview/confirm parity.
-    findFamilyInvoiceHolders(db, { seasonYear: input.seasonYear }),
+    findFamilyInvoiceHolders(db, { seasonYear: input.seasonYear }, otherInvoices),
     findActiveFamilyInvoiceMarkers(db, { seasonYear: input.seasonYear }),
     db.member.findMany({
       where: {
@@ -533,8 +522,9 @@ export async function buildSubscriptionBillingPreview(input: {
   // invoiced" section. Names come from the joined member row so an already-
   // invoiced member who has since gone inactive still renders correctly.
   const alreadyInvoiced = alreadyPaid
-    .filter((row) => row.xeroInvoiceId != null)
+    .filter((row) => row.xeroInvoiceId != null || otherInvoices.has(row.id))
     .map((row) => ({
+      ...(otherInvoices.has(row.id) ? { otherInvoices: otherInvoices.get(row.id) } : {}),
       memberId: row.memberId,
       memberName: row.member
         ? `${row.member.firstName} ${row.member.lastName}`.trim()
@@ -849,16 +839,15 @@ export async function buildSubscriptionBillingPreview(input: {
   });
   input.onFamilyHoldRule?.(familyHoldRule);
   for (const row of familyInvoiceBlockers) {
-    const sub = row.member.subscriptions[0];
     const verdict = await familyHoldRule.judgeForPreview(row);
     if (!verdict.holds) {
-      if (verdict.differenceInvoiceFor && sub?.xeroInvoiceId != null) {
+      if (verdict.differenceInvoiceFor && verdict.invoice) {
         // It would have held the family: if the family is billed again,
         // the officer is told this member already holds it.
         const holderKey = verdict.differenceInvoiceFor;
         invoiceHoldersByFamilyKey.set(holderKey, [...(invoiceHoldersByFamilyKey.get(holderKey) ?? []), {
           memberName: `${row.member.firstName} ${row.member.lastName}`.trim(),
-          invoice: sub.xeroInvoiceNumber ?? sub.xeroInvoiceId,
+          invoice: verdict.invoice.number ?? verdict.invoice.id,
         }].sort((left, right) => compareOrdinal(left.memberName, right.memberName) || compareOrdinal(left.invoice, right.invoice)));
       }
       continue;
@@ -867,9 +856,9 @@ export async function buildSubscriptionBillingPreview(input: {
     const candidate = {
       holderMemberId: row.memberId,
       holderName: `${row.member.firstName} ${row.member.lastName}`.trim(),
-      xeroInvoiceNumber: sub?.xeroInvoiceNumber ?? null,
-      status: sub?.status ?? null,
-      hasLiveInvoice: sub?.xeroInvoiceId != null,
+      xeroInvoiceNumber: verdict.invoice?.number ?? null,
+      status: verdict.rowStatus,
+      hasLiveInvoice: verdict.invoice != null,
       basisUnresolvable: verdict.basisUnresolvable,
     };
     const existing = familySuppressionInfo.get(row.familyGroupId);
@@ -1929,7 +1918,7 @@ const previewChangedError = () => new SubscriptionBillingError("Billing preview 
  * Confirms a preview: freezes its charges and, with Xero on, queues their
  * invoices, in one transaction.
  *
- * #4519 (Ledger M7; `INV-MONEY-059`): the same transaction posts each new charge
+ * #4519 (Ledger M7; `INV-MONEY-060`): the same transaction posts each new charge
  * to the money journal, whether or not anything is ever sent to Xero. A preview
  * made with the Xero module off confirms app-only charges with no outbox row
  * (`INV-INT-040`). Billing a voided season again takes `lock(1)` first, before
@@ -2034,7 +2023,7 @@ export async function confirmSubscriptionBillingPreview(input: {
         });
         if (coveredAlready) continue;
         // ALP-1263: paid or invoiced since the preview above read it, by a writer without the season key.
-        if (isPaidOrInvoicedSeasonRow(subscription)) throw previewChangedError();
+        if (isPaidOrInvoicedSeasonRow(subscription) || (await findOtherLiveInvoices(tx, subscription.id)).has(subscription.id)) throw previewChangedError();
         subscriptions.push({ ...subscription, memberName: covered.name });
       }
       if (subscriptions.length === 0) continue;

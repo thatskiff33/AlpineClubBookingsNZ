@@ -76,6 +76,9 @@ const h = vi.hoisted(() => ({
   assertLinkedBookingMembersCanBeBooked: vi.fn(),
 }));
 
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 vi.mock("@/lib/auth", () => ({ auth: h.auth }));
 vi.mock("@/lib/session-guards", () => ({
   requireActiveSessionUser: h.requireActiveSessionUser,
@@ -209,7 +212,7 @@ import { editQuotedRefundRoute } from "@/lib/edit-quoted-figures";
 import { prepareGuestPlan } from "@/lib/booking-modify-plan";
 import { resolveTargetDates } from "@/lib/booking-modify-validation";
 import { buildModificationProposalParties } from "@/lib/booking-exception-request-service";
-import { requiresAdultSupervisionReview } from "@/lib/booking-review";
+import { assessAdultSupervision, type SupervisionGuest } from "@/lib/adult-supervision";
 import {
   eachDateOnlyInRange,
   formatDateOnly,
@@ -781,6 +784,7 @@ const MATRIX: Array<[string, Record<string, unknown>]> = [
         { ...ADD_ADULT, stayStart: "2026-09-01", stayEnd: "2026-09-02" },
         { ...ADD_CHILD, stayStart: "2026-09-02", stayEnd: "2026-09-06" },
       ],
+      memberReviewJustification: "Their aunt is staying the last two nights.",
     },
   ],
   [
@@ -1139,15 +1143,23 @@ describe("#2563 the preview, the save and the freeze resolve one party", () => {
         priceParty(planner.pricedParty).totalPriceCents,
       );
 
-      // 6. The adult-supervision (child-safety) rule judges the same party. The
-      //    preview does not run the rule — the save does — so what has to match
-      //    is its INPUT, checked by evaluating the pure predicate on both.
+      // 6. The adult-supervision (child-safety) rule judges the same party: the
+      //    preview and the save each run it on their own resolved rows, so what has
+      //    to match is that INPUT, checked by assessing both night by night.
       //    Nobody here needed consent, which the rule now requires to be stated.
-      const noConsent = (rows: Array<{ ageTier: string }>) =>
-        rows.map((row) => ({ ...row, consentStatus: null }));
-      expect(requiresAdultSupervisionReview(noConsent(route.party!))).toBe(
-        requiresAdultSupervisionReview(noConsent(planner.party)),
-      );
+      const uncovered = (rows: ReturnType<typeof partyShape>) =>
+        assessAdultSupervision(
+          rows.map((row): SupervisionGuest => ({
+            ageTier: row.ageTier,
+            consentStatus: null,
+            stayStart: parseDateOnly(row.stayStart),
+            stayEnd: parseDateOnly(row.stayEnd),
+            nights: row.nights?.map(parseDateOnly) ?? null,
+          })),
+          { checkIn: parseDateOnly(planner.envelope[0]), checkOut: parseDateOnly(planner.envelope[1]) },
+          "ADMIN_REVIEW_REQUIRED",
+        ).children;
+      expect(uncovered(route.party!)).toEqual(uncovered(planner.party));
 
       // 7. Minimum stay is judged over the resolved envelope, or not at all when
       //    the envelope did not move (#2363 — the apply path exempts it too).
@@ -1961,14 +1973,16 @@ describe("#2563 exactly one stay-range resolution exists, and the route calls it
 
   it("the quote route resolves ranges by calling the shared resolver, twice", () => {
     const source = readRepoFile(ROUTE_FILE);
-    expect(source).toContain(
+    const adapter = readRepoFile("src/lib/modify-quote-stay-ranges.ts");
+    expect(adapter).toContain(
       `from "@/lib/booking-modification-stay-ranges"`,
     );
     // The two passes the apply path makes: the envelope pass (mirroring
     // `resolveTargetDates`) and the per-guest pass (mirroring `prepareGuestPlan`).
     expect(source.match(/resolveStayRangesForPreview\(\{/g)).toHaveLength(2);
     // Reached through the route's single error-mapping adapter, nowhere else.
-    expect(source.match(/resolveModificationStayRanges\(/g)).toHaveLength(1);
+    expect(source).not.toMatch(/resolveModificationStayRanges\(/);
+    expect(adapter.match(/resolveModificationStayRanges\(/g)).toHaveLength(1);
   });
 
   // #5407 item 42: walks src/ for every caller; timed out at 5,000ms on a busy host.
@@ -1985,7 +1999,6 @@ describe("#2563 exactly one stay-range resolution exists, and the route calls it
     // deliberately absent: its declaration reads
     // `resolveModificationStayRanges<Guest ...`, so only callers match.
     expect(sourceFilesNaming("resolveModificationStayRanges(")).toEqual([
-      ROUTE_FILE,
       // #4203: the change-request card's estimate counts the party on the
       // nights the whole proposal gives each guest, as approval's planner would.
       "src/lib/booking-change-request-estimate.ts",
@@ -1995,6 +2008,8 @@ describe("#2563 exactly one stay-range resolution exists, and the route calls it
       "src/lib/booking-change-request-guests.ts",
       "src/lib/booking-exception-request-service.ts",
       "src/lib/booking-modify-validation.ts",
+      // The preview route's error-mapping adapter (`ROUTE_FILE` calls it twice).
+      "src/lib/modify-quote-stay-ranges.ts",
       // #4199: the edit's promo preview prices each guest on the nights the save
       // will, by handing its party to this resolution as the delta it is.
       "src/lib/promo-preview-stay-ranges.ts",
@@ -2014,9 +2029,9 @@ describe("#2563 exactly one stay-range resolution exists, and the route calls it
   }, CENSUS_TIMEOUT_MS);
 
   it("the route boundary maps the resolver's error without restating the rule", () => {
-    const source = readRepoFile(ROUTE_FILE);
+    const source = readRepoFile("src/lib/modify-quote-stay-ranges.ts");
     // The adapter catches exactly the resolver's structured error type and turns
-    // it into this route's presentation (a 400 JSON body), carrying the resolver's
+    // it into the preview route's presentation (a 400 JSON body), carrying the resolver's
     // own message so preview and save refuse in the same words.
     expect(source).toContain("error instanceof BookingGuestStayRangeValidationError");
     expect(source).toContain("{ error: error.message }");

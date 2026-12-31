@@ -321,7 +321,8 @@ builds the calendar links.
 
 When a booking whose confirmation offered those calendar links is later
 cancelled or bumped, the download link stops working, but an entry the member
-already saved stays in their calendar (#5249). So the **Booking Cancelled** and
+already saved stays in their calendar (#5249). So the **Booking Cancelled**,
+**Booking Lodge Full Cancelled** and
 **Booking Update** (bumped) messages carry a calendar file that cancels the same
 entry, and **`{{calendarRemovalNote}}`** renders one sentence: "If you added
 this stay to your calendar, open the attached calendar file to remove it, and
@@ -870,6 +871,32 @@ ask for a payment that would be refused.
 > During the switch to this version, a server still running the version
 > before it sends these emails as it always did, with nothing kept for a
 > later run.
+
+> **Upgrade note (ALP-1376).** A booking that holds no beds can be paid after the
+> lodge has filled. The booking is then cancelled and the money goes back. A
+> member who paid by card was told only if they were still on the payment page,
+> and one who paid by bank transfer was not told why. Both now get one email,
+> **Booking Lodge Full Cancelled**, however the payment was reported. It says the
+> lodge filled first, and what goes back: a card refund that is on its way, an
+> account credit, any account credit restored, an amount already paid back another
+> way, or an amount the club will be in touch about. `{{refundMessage}}` and `{{creditRestoredMessage}}` carry those
+> sentences and `{{rebookLabel}}` and `{{rebookPath}}` the button.
+> `{{cancelledPlaceNote}}` says whose place was cancelled, and
+> `{{cancelledHeading}}` is the heading and subject that go with it: when a member
+> paid for their guests' part of a booking and only that part was cancelled, they
+> say so, and whether the member's own place still stands. Keep
+> `{{cancelledPlaceNote}}` and the two money sentences if you edit the wording,
+> and do not add that the member has no place: it is not always so. Your own
+> subject, here and in the officers' notice, needs `{{cancelledHeading}}`; the page
+> does not save one without it. It replaces **Booking Cancelled** for these bank
+> transfers, so wording you saved for that message does not apply here.
+>
+> Officers get one new notice too, **Admin Lodge Full Booking Cancelled**, which
+> each club can switch off under [Delivery Rules](notification-rules.md). A
+> booking's **No emails** switch holds back the member's email, not the officers'.
+> An email the app was stopped from sending goes on a later run, until the end of
+> the check-out day or for seven days, whichever comes first; after that, or if it
+> did not reach the member, officers get **Booking email not sent**.
 
 > **Upgrade note (#5433, the card recovery doors).** Three ways a card payment
 > confirms a booking sent the member no **Booking Confirmed** email at all, and

@@ -52,6 +52,7 @@ function offeredRemoval(attachment: EmailAttachment | null): BookingCalendarRemo
 /** The templates that carry the cancellation file, here and on a retry. */
 const CALENDAR_REMOVAL_TEMPLATE_NAMES: ReadonlySet<string> = new Set([
   "booking-cancelled",
+  "booking-lodge-full-cancelled",
   "booking-bumped",
 ]);
 

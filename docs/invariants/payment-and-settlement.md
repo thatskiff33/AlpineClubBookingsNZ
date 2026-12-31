@@ -1909,7 +1909,7 @@ refunded total it corrects).
   internet-banking or cancelled booking, save a kept capture (`INV-PAY-144`).
 - **Where.** Each dollar once (#4434): unpaid invoices naming it, oldest
   first, then the change's gap, its own unpaid invoice, the primary less
-  unallocated credit, then the gap of another change (`INV-PAY-191`), each to
+  unallocated credit, then the gap of another change, each to
   its room; the rest to an officer, never overpaying. A paying namer's billed
   cents count as recorded.
 - **Never twice.** One receipt plans per booking at once, never during a
@@ -1919,7 +1919,7 @@ refunded total it corrects).
   else sends on its key; a retry sends unlinked legs.
 - **Refused, never guessed.** Xero unreadable, nothing due, uncertain
   recorder, changed figures: FAILED `ADDITIONAL_CAPTURE_RECEIPT_REFUSED`,
-  an officer told. What waits whole for the gap's invoice: `INV-PAY-191`.
+  an officer told. Carried money: `INV-PAY-191`.
 - **Refunds and repair.** A Stripe refund names leg 0's invoice. Repair
   queues missing receipts and flags unlinked legs; a missing or revived
   invoice a receipt records goes unpaid.
@@ -1931,32 +1931,31 @@ refunded total it corrects).
 **`INV-PAY-140`** (invoices follow the money), **`INV-PAY-098`** (carried
 balance).
 
-- **The gap's money reaches the gap's invoice, whichever request collected it**
-  (ALP-1328; `gapShareOfCapture`, asked by `readCaptureRecorder`).
-- **Share.** On a live booking the gap may take all of a capture for its own
-  changes. After the primary it may take, of another change's, at most
+- **Carried money reaches the first invoice or its gap, whichever request
+  collected it** (ALP-1328, ALP-1370; `gapShareOfCapture`).
+- **Share.** On a live booking the gap may take all of its own changes'
+  captures. After the primary it may take, of another change's, at most
   `carriedAskCents`; of an unnamed one, all. Never over its room.
 - **Never another's money.** What other changes' invoices bill (naming the
-  capture, or unpaid and linked to no payment that pays them) and the
-  credit-release sweep's part come out of the share. One still to follow the
-  money (`INV-PAY-140`) is waited for or moved first. One unlinked leaves an
-  unnamed payment none; one unreadable leaves none. An officer is told.
+  capture, taken back from it, or unpaid and linked to no payment that pays
+  them) and the credit-release sweep's part come out first. One still to follow
+  the money (`INV-PAY-140`) is waited for or moved first. One unlinked leaves
+  an unnamed payment none; one unreadable leaves none. An officer is told.
 - **Cancelled:** nothing of another change's.
-- **Beside a paying invoice** billing less than a capture carrying gap money, a
-  receipt records the rest. Its plan names that invoice
-  (`payingOperationIds`), whose Retry still pays it. A row finished as
-  `recorded-by-supplementary-invoice`, no payment linked, is no receipt
-  to the enqueue or repair.
-- **Held whole** (a gap change's, or one carrying) where gap money would be
-  left over while the app may still bill the gap or send its missing invoice,
-  whichever comes first. One voided or answered by hand holds nothing: a Retry
-  records what fits, or is refused, as where it comes first, unlinked.
+- **Beside a paying invoice** billing less than a carrying capture, a receipt
+  records the rest: the primary, for at most the carry, then the gap, both out
+  of one share. With no gap, invoices still waiting (not retired) that bill the
+  whole carry keep it. The plan names the paying invoice (`payingOperationIds`), whose
+  Retry still pays. A row finished as `recorded-by-supplementary-invoice`,
+  unlinked, is no receipt.
+- **Held whole** where gap money would be left over while the app may still
+  bill the gap or send its missing invoice. One voided or answered by hand
+  holds nothing: a Retry records what fits, or is refused.
 - **Back to PENDING**, under the gap changes' keys: when the app queues that
   invoice, or a send or Retry puts it in Xero. Never with a stored plan or
   officer's mark, nor for an invoice an officer answered.
-- **Limits.** A crash between send and return leaves the alerted refusal for
-  Retry; between release and receipt, a repair finding. A part-finished
-  receipt is not reopened.
+- **Limits.** A crash between send and return leaves the refusal for Retry;
+  between release and receipt, a repair finding.
 - Pinned by `additional-capture-*` and `primary-invoice-edit-race.realdb`.
 
 ## INV-PAY-183
@@ -5765,3 +5764,37 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   reason.
 - Pinned by `later-cash-note-only-refund.realdb.test.ts`,
   `note-only-refunds.test.ts`, `later-cash-hand-back.test.ts`.
+
+## INV-PAY-193
+
+**Related: `INV-PAY-135`**, **`INV-PAY-117`**, **`INV-INT-004`**, **`INV-LOCKOUT-042`**.
+
+- **A payment that arrives when the lodge is full, for a booking holding no
+  beds, cancels it and owes two notices** (ALP-1376): one email to its owner
+  (`booking-lodge-full-cancelled`) and one notice to the officers
+  (`admin-lodge-full-booking-cancelled`).
+- **Recorded in the cancelling transaction**, as its last write
+  (`recordLodgeFullNoticesOwed`): the shared card settle, or the inbound bank
+  settle. The first door to land records them; no later door can.
+- **Once.** The owner's email is keyed `<bookingId>:<cancelledAtMs>`. "No emails"
+  withholds it, never the officers' notice.
+- **The figures are what the cancel decided**, in cents: the card charge, the
+  part no refund carries, the credit or hand-back, credit restored. The bank's
+  face amount is never named for money not credited.
+- **A card refund is never called made.** It is "on its way" only while Stripe
+  has it or the retry job still owes it, read as each notice is sent. What an
+  officer has since paid back another way says so; the rest is to check.
+- **Never told they have no place when they do.** The guests' half of a split
+  booking (never a group joiner's) says only that half went, and that the
+  member's own stands only while it does (`lodgeFullCancelledPlace`).
+- **A failed copy of the member's email** is retired, not replayed, once it no
+  longer says what is so of the refund or their place; officers are alerted.
+  Theirs is replayed: retiring it could leave them told nothing.
+- **A door that refuses before money moves** owes nothing.
+- The officers' "Payment Failed" alert goes for a bank transfer only when there
+  is something to check.
+- One insert under the locks held (`INV-LOCK-001` to `INV-LOCK-003`).
+- **Limit:** an officers' notice can repeat after a stop between its send and
+  its clear.
+- Pinned by `lodge-full-cancellation-notices.realdb.test.ts`,
+  `lodge-full-cancellation-notices.test.ts`.

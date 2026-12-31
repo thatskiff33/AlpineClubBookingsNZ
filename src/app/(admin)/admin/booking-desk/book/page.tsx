@@ -6,14 +6,12 @@ import { BookingCalendar } from "@/components/booking-calendar";
 import { DiscardedChoicesNotice } from "@/components/booking/discarded-choices-notice";
 import { useLodgeCapacitySettingsHref } from "@/components/admin/lodge-capacity-settings-link";
 import { GuestForm, type GuestData } from "@/components/guest-form";
-import { partyNeedsSupervisionJustification } from "@/components/book/member-guest-preview";
 import { Button } from "@/components/ui/button";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { NotifyChoiceDialog } from "@/components/admin/notify-choice-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { useClubIdentity } from "@/components/club-identity-provider";
 import { LodgeSelect, useLodgeOptions } from "@/components/lodge-select";
 import { LodgeOptionsUnavailableNotice } from "@/components/admin/lodge-options-status";
@@ -146,7 +144,6 @@ export default function AdminBookPage() {
    */
   const [ownDependants, setOwnDependants] = useState<BookerDependant[]>([]);
   const [notes, setNotes] = useState("");
-  const [memberReviewJustification, setMemberReviewJustification] = useState("");
   const {
     priceQuote,
     setPriceQuote,
@@ -346,7 +343,6 @@ export default function AdminBookPage() {
     setCheckOut(null);
     setGuests([]);
     setNotes("");
-    setMemberReviewJustification("");
     setPaymentMethod("stripe");
     resetPrice();
     setExpectedArrivalTime(null);
@@ -572,11 +568,6 @@ export default function AdminBookPage() {
     }
   }
 
-  // The server's adult-supervision rule (#3770). An officer's add is written
-  // consent-free and CONFIRMED, so every adult on this page counts — the same
-  // answer the server gives an on-behalf create.
-  const requiresAdminReviewLocal = partyNeedsSupervisionJustification(guests);
-
   // Internet Banking is an optional module; only offer it when it's on.
   useEffect(() => {
     fetch("/api/payments/options")
@@ -619,9 +610,6 @@ export default function AdminBookPage() {
       // `declarationsPayload`. A draft is a create door like any other: the guard
       // runs before the draft/confirmed fork, exactly as the hosting check does.
       dependantIdentityDeclarations: dependantIdentity.declarationsPayload,
-      memberReviewJustification: requiresAdminReviewLocal
-        ? memberReviewJustification.trim() || undefined
-        : undefined,
       ...(press.action === "draft"
         ? { draft: true }
         : {
@@ -1184,26 +1172,6 @@ export default function AdminBookPage() {
                   placeholder="Any special requirements..."
                 />
               </div>
-              {requiresAdminReviewLocal && (
-                <div className="space-y-2 rounded-md border border-warning-6 bg-warning-3 p-4">
-                  <Label htmlFor="review-justification" className="text-warning-11">
-                    Reason for booking without an adult (optional, stored with the booking)
-                  </Label>
-                  <p className="text-sm text-warning-11">
-                    This booking has minors but no adult. Because you are an admin it
-                    will be auto-approved, but capturing the reason here documents the
-                    decision in the audit trail.
-                  </p>
-                  <Textarea
-                    id="review-justification"
-                    value={memberReviewJustification}
-                    onChange={(e) => setMemberReviewJustification(e.target.value)}
-                    rows={3}
-                    maxLength={1000}
-                    placeholder="Why is an adult not on this booking?"
-                  />
-                </div>
-              )}
               <div className="space-y-2">
                 <Label htmlFor="arrival-time">Expected Arrival Time (optional)</Label>
                 {/* #2621: `id` matches the `htmlFor` above, which pointed at

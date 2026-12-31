@@ -55,6 +55,9 @@ vi.mock("@/lib/email", () => ({
   sendBookingConfirmedEmail: vi.fn(),
 }));
 
+// ALP-1376: the late-capacity cancel's notices, an arm this suite never reaches.
+vi.mock("@/lib/lodge-full-cancellation-notices", () => ({ recordLodgeFullNoticesOwed: vi.fn(), deliverLodgeFullNotices: vi.fn() }));
+
 vi.mock("@/lib/alert-cooldown", () => ({
   claimAlertCooldown: (...a: unknown[]) => mocks.claimAlertCooldown(...a),
 }));

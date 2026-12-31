@@ -34,7 +34,7 @@ export const REBOOK_NEXT_STEP =
   "If you'd like to stay another time, you can book again from the bookings page whenever you're ready.";
 
 /** #4097, #4154: a part to check that the club checked and dismissed (`INV-SSOT`). */
-const checkedAndClosed = (amount: string) => `the club checked the ${amount} and closed it`;
+export const checkedAndClosed = (amount: string) => `the club checked the ${amount} and closed it`;
 
 /**
  * #4166 (`INV-PAY-134`): a card refund a cancel's event recorded that Stripe

@@ -76,6 +76,7 @@ export const OPTIONAL_TEMPLATE_TOKENS: Record<string, readonly string[]> = {
   // when no applied credit was restored (#1164 D7) — declared for the same
   // reason as booking-confirmed's doorCodeNote above.
   "booking-cancelled": ["creditRestoredMessage", "calendarRemovalNote"],
+  "booking-lodge-full-cancelled": ["creditRestoredMessage", "calendarRemovalNote"], // ALP-1376
   // #5249: the calendar sentences, EMPTY unless an entry was offered.
   "booking-bumped": ["calendarRemovalNote"],
   "booking-modified": ["paymentNote", "calendarUpdateNote"],

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AdminReviewStatus } from "@prisma/client";
 
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { resolveAdminReviewFields } from "@/lib/booking-create-guests";
 
 /**
@@ -26,9 +27,19 @@ const CHILD = {
   isMember: false,
 };
 
+/** A club that has chosen nothing: officer approval, the built-in answer. */
+const STAY = {
+  db: { adultMemberHostingPolicy: { findMany: async () => [] } } as never,
+  lodgeId: "lodge-1",
+  checkIn: new Date("2026-08-01T00:00:00.000Z"),
+  checkOut: new Date("2026-08-03T00:00:00.000Z"),
+  format: CLUB_FORMAT_TEST,
+};
+
 describe("resolveAdminReviewFields — the create path", () => {
-  it("still auto-approves an ORDINARY admin on-behalf create", () => {
-    const review = resolveAdminReviewFields({
+  it("still auto-approves an ORDINARY admin on-behalf create", async () => {
+    const review = await resolveAdminReviewFields({
+      ...STAY,
       guests: [CHILD],
       isOnBehalf: true,
       sessionUserId: "officer-1",
@@ -39,8 +50,9 @@ describe("resolveAdminReviewFields — the create path", () => {
     expect(review.blockForReview).toBe(false);
   });
 
-  it("opens the review PENDING and BLOCKED when executing a reviewed member proposal", () => {
-    const review = resolveAdminReviewFields({
+  it("opens the review PENDING and BLOCKED when executing a reviewed member proposal", async () => {
+    const review = await resolveAdminReviewFields({
+      ...STAY,
       guests: [CHILD],
       isOnBehalf: true,
       sessionUserId: "officer-1",
@@ -59,8 +71,9 @@ describe("resolveAdminReviewFields — the create path", () => {
     );
   });
 
-  it("changes nothing when the rule does not trip at all", () => {
-    const review = resolveAdminReviewFields({
+  it("changes nothing when the rule does not trip at all", async () => {
+    const review = await resolveAdminReviewFields({
+      ...STAY,
       guests: [{ ...CHILD, ageTier: "ADULT" as never }],
       isOnBehalf: true,
       sessionUserId: "officer-1",
@@ -72,17 +85,19 @@ describe("resolveAdminReviewFields — the create path", () => {
     expect(review.blockForReview).toBe(false);
   });
 
-  it("MUTATION GUARD: dropping the flag re-opens the auto-approval", () => {
+  it("MUTATION GUARD: dropping the flag re-opens the auto-approval", async () => {
     // If `reviewedMemberProposal` stops being honoured, this is the assertion that
     // changes — the same input starts coming back APPROVED.
-    const withFlag = resolveAdminReviewFields({
+    const withFlag = await resolveAdminReviewFields({
+      ...STAY,
       guests: [CHILD],
       isOnBehalf: true,
       sessionUserId: "officer-1",
       memberReviewJustification: "reason",
       reviewedMemberProposal: true,
     });
-    const withoutFlag = resolveAdminReviewFields({
+    const withoutFlag = await resolveAdminReviewFields({
+      ...STAY,
       guests: [CHILD],
       isOnBehalf: true,
       sessionUserId: "officer-1",
@@ -129,7 +144,8 @@ describe("no guest-authorisation gate keys on the raw role any more", () => {
     // answer: the planner calls `resolveModifyReviewUpdate` deep inside its plan,
     // so the wiring is pinned here rather than behaviourally.
     expect(source).toMatch(
-      /resolveModifyReviewUpdate\(\{[\s\S]{0,600}?role: guestAuthorizationRole,/,
+      // ALP-1353: a dragged booking, or an officer taking themselves off, is judged as a member; else the derived role.
+      /resolveModifyReviewUpdate\(\{[\s\S]{0,600}?role: linkedMoveDependent \? "USER" : supervisionReviewRole\(guestAuthorizationRole, actorId, removedGuests\),/,
     );
 
     // And no `skipAuthorization: role === "ADMIN"` survives anywhere.

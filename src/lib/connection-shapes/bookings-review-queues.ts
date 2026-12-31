@@ -43,6 +43,7 @@ import type {
 } from "@/lib/booking-change-request-stored";
 import type { UnifiedExceptionQueueItem } from "@/lib/booking-exception-request-service";
 import type { ExceptionProposalSnapshot, FrozenPolicyExceptionEvidence } from "@/lib/booking-exception-requests";
+import type { SupervisionReviewCard } from "@/lib/adult-supervision-card";
 import type { BookingReviewReasonCode } from "@/lib/booking-review";
 import { connectionShapeFor, type ConnectionShapeFor } from "@/lib/connection-projection";
 import type { WaitlistOfferEmailDelivery } from "@/lib/waitlist-offer-email-visibility";
@@ -326,6 +327,8 @@ export type AdminBookingReviewRow = Booking & {
   holdsBeds: boolean;
   reviewReasonCodes: BookingReviewReasonCode[];
   reviewReasons: string[];
+  /** The nights an open review is about (`INV-HOST-057`); null once decided. */
+  reviewCard: SupervisionReviewCard | null;
 };
 
 export type AdminBookingReviewQueueAnswer = AdminListPage & { data: AdminBookingReviewRow[] };
@@ -355,6 +358,11 @@ export const ADMIN_BOOKING_REVIEW_QUEUE_CONNECTION_SHAPE = connectionShapeFor<Ad
     draftExpiresAt: true,
     reviewReasonCodes: true,
     reviewReasons: true,
+    reviewCard: {
+      uncoveredNights: { name: true, nights: true },
+      hostingNights: { name: true, nights: true },
+      hostingPending: true,
+    },
   },
 });
 

@@ -24,6 +24,9 @@ const h = vi.hoisted(() => ({
   memberFindMany: vi.fn(),
 }));
 
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 vi.mock("@/lib/booking-guests", async (importOriginal) => {
   const actual = (await importOriginal()) as typeof import("@/lib/booking-guests");
   return {
@@ -416,9 +419,9 @@ describe("#3451: the modify save refuses an added guest named as the owner's dep
 
 /*
   #3770 — owner decision "only agreed adults count", on the modify plan. A
-  booking whose only adult is a member guest from beyond the family who has NOT
-  agreed yet is minors-only for the adult-supervision rule, as children alone
-  would be; the same plan with that adult agreed is not. Read through the plan's
+  edit that leaves only a member guest from beyond the family who has NOT agreed
+  yet leaves the child with no adult, as removing everybody else would; the same
+  plan with that adult agreed does not. Read through the plan's
   own stored/planned consent facts, the ones its paid-up-adult check uses.
 */
 describe("#3770: the modify plan does not count a pending outsider adult", () => {
@@ -434,24 +437,25 @@ describe("#3770: the modify plan does not count a pending outsider adult", () =>
     return booking([
       { ...existingGuest("g1", "Kid", "Owner"), ageTier: "CHILD", consentStatus: null },
       outsiderAdult(consentStatus),
+      existingGuest("g3", "Leaving", "Adult"),
     ] as never);
   }
 
-  it("flags the booking for review when the only adult has not agreed yet", async () => {
+  it("flags the booking for review when the only adult left has not agreed yet", async () => {
     const result = await plan(
-      { memberReviewJustification: "Grandad is coming" },
+      { removeGuestIds: ["g3"], memberReviewJustification: "Grandad is coming" },
       { role: "MEMBER", id: OWNER },
       minorsPlusOutsider("PENDING"),
     );
-    expect((result as { requiresAdminReview: boolean }).requiresAdminReview).toBe(true);
+    expect((result as { reviewUpdate: { requiresAdminReview: boolean } }).reviewUpdate.requiresAdminReview).toBe(true);
   });
 
   it("CONTROL: an outsider adult who has agreed still counts", async () => {
     const result = await plan(
-      { memberReviewJustification: "Grandad is coming" },
+      { removeGuestIds: ["g3"], memberReviewJustification: "Grandad is coming" },
       { role: "MEMBER", id: OWNER },
       minorsPlusOutsider("CONFIRMED"),
     );
-    expect((result as { requiresAdminReview: boolean }).requiresAdminReview).toBe(false);
+    expect((result as { reviewUpdate: { requiresAdminReview: boolean } }).reviewUpdate.requiresAdminReview).toBe(false);
   });
 });

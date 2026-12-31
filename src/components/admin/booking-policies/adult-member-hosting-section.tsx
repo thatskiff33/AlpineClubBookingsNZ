@@ -22,6 +22,12 @@ import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action"
+import {
+  ChildrenWithoutAdultField,
+  changedChildrenChoice, childrenChoiceFrom,
+  describeChildrenRule,
+  type ChildrenWithoutAdultChoice,
+} from "./children-without-adult-field"
 import { PolicyFeedback } from "./policy-feedback"
 import {
   isPolicyScopeReady,
@@ -104,6 +110,9 @@ interface HostingDraft {
    * may override the consequence while inheriting the scopes, or the reverse.
    */
   hostScopes: AdultMemberHostScopeSetValue | null
+  /** Children without an adult (`INV-HOST-054`); null when the server sent nothing about it. */
+  supervisionMode: ChildrenWithoutAdultChoice | null
+  readSupervisionMode: ChildrenWithoutAdultChoice | null // as it was read, for `changedChildrenChoice`
   /** CAS token; absent (null) means "no row is stored for this scope yet". */
   version: number | null
   /** Whether a row is actually persisted, as reported by the GET (#2142). */
@@ -144,12 +153,15 @@ function customScopeStartingPoint(
 }
 
 function toDraft(policy: AdultMemberHostingPolicy): HostingDraft {
+  const supervisionMode = childrenChoiceFrom(policy.supervisionMode, policy.effective.supervisionMode)
   return {
     mode: policy.mode,
     capacityMode: policy.capacityMode ?? "",
     hostScopes: policy.hostScopes
       ? normaliseScopeSet(policy.hostScopes)
       : null,
+    supervisionMode,
+    readSupervisionMode: supervisionMode,
     version: policy.configured ? policy.version : null,
     configured: policy.configured,
   }
@@ -283,6 +295,7 @@ export function AdultMemberHostingSection() {
           // it would make "inherit the club's scopes" indistinguishable from "do
           // not mention the scopes", and the route would have to guess.
           hostScopes: draft.hostScopes,
+          ...changedChildrenChoice(draft.supervisionMode, draft.readSupervisionMode),
           // Only sent when a row is stored: absent means "I believe there is
           // nothing here yet", which the route checks rather than assumes.
           ...(draft.version !== null ? { version: draft.version } : {}),
@@ -317,6 +330,7 @@ export function AdultMemberHostingSection() {
       !draft.configured ||
       draft.mode !== saved.mode ||
       draft.capacityMode !== saved.capacityMode ||
+      draft.supervisionMode !== saved.supervisionMode ||
       !scopeSetsEqual(draft.hostScopes, saved.hostScopes),
     // Capacity mode is required on every write, so a first save cannot happen
     // until the admin has actually chosen one (D-R6). #2569 adds the second
@@ -421,9 +435,9 @@ export function AdultMemberHostingSection() {
                 </CardTitle>
                 <CardDescription>
                   Ask that every night a non-member guest stays is covered by an
-                  adult member. Two separate settings: what happens when it is
-                  not, and which adult members count. A recorded review clears
-                  itself if cover is added later.
+                  adult member, and that no child stays a night without an adult.
+                  Each rule has its own setting. A recorded review clears itself if
+                  cover is added later.
                   {scopeLodgeName ? (
                     <>
                       {" "}
@@ -487,6 +501,15 @@ export function AdultMemberHostingSection() {
                   does not hold any beds.
                 </FieldHint>
               </div>
+
+              {draft.supervisionMode !== null ? (
+                <ChildrenWithoutAdultField
+                  value={draft.supervisionMode}
+                  forLodge={scopeLodgeId !== null}
+                  disabled={!editing}
+                  onChange={(supervisionMode) => section.setDraft({ supervisionMode })}
+                />
+              ) : null}
 
               <div className="space-y-3 max-w-md">
                 <Label htmlFor="hostingScopeSource">
@@ -631,6 +654,15 @@ export function AdultMemberHostingSection() {
                       .join("; ") || "nobody counts"}
                     .
                   </p>
+                  {effective.supervisionMode ? (
+                    <>
+                      <p>{describeChildrenRule(effective.supervisionMode)}</p>
+                      <p className="text-muted-foreground">
+                        Children without an adult:{" "}
+                        {SOURCE_LABELS[effective.supervisionModeSource ?? ""] ?? effective.supervisionModeSource}.
+                      </p>
+                    </>
+                  ) : null}
                 </div>
               ) : null}
 

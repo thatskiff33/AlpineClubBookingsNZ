@@ -114,6 +114,7 @@ function makeResult(overrides: Record<string, unknown> = {}) {
       guests: [{ id: "g2" }],
     },
     removedGuest: { id: "g1", firstName: "Sam", lastName: "Lee" },
+    otherHalvesBlocked: [],
     priceDiffCents: -2000,
     refundAmountCents: 2000,
     accountCreditAmountCents: 0,

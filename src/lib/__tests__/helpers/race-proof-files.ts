@@ -141,6 +141,7 @@ export const protocolProofs = [
   "subscription-age-up",
   "subscription-billing-role-default-and-refresh",
   "subscription-liability-opt-in",
+  "subscription-second-live-invoice",
   "superseded-ask-invoice-carry",
   "superseded-intent-card-doors",
   "superseded-refund-4872-hold-back",

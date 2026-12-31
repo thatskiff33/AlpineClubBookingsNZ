@@ -229,9 +229,9 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     reason: "#5433 PR 5 (XP): the bank-transfer booking confirmation, which a replayed event never sends again.",
   },
   "src/lib/xero-inbound/invoice-paid-effects.ts#syncInternetBankingPaymentsForPaidInvoice#sendBookingCancelledEmail": {
-    calls: 2,
+    calls: 1,
     after: ["$transaction"],
-    reason: "#5433 PR 5 (XC, XA): the member's cancellation-with-credit emails.",
+    reason: "#5433 PR 5 (XA): the member's cancellation-with-credit email for a booking already cancelled. The lodge-full cancel's (XC) is owed since ALP-1376.",
   },
   "src/lib/xero-inbound/invoice-paid-effects.ts#syncInternetBankingPaymentsForPaidInvoice#sendAdminPaymentFailureAlert": {
     calls: 6,

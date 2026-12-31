@@ -5,9 +5,33 @@ import type { Prisma, SubscriptionStatus } from "@prisma/client";
  * invoice whatever its status (#1944, #2147). {@link isPaidOrInvoicedSeasonRow}
  * is the same test over a row already read.
  */
-export const PAID_OR_INVOICED_SEASON_ROW = {
+const PAID_OR_INVOICED_SEASON_ROW = {
   OR: [{ status: "PAID" }, { xeroInvoiceId: { not: null } }] as [{ status: "PAID" }, { xeroInvoiceId: { not: null } }],
 } satisfies Prisma.MemberSubscriptionWhereInput;
+
+/** What a season row holds once the invoice it named no longer counts: voided in Xero, or excluded by an officer. */
+export const UNINVOICED_SEASON_ROW = {
+  status: "NOT_INVOICED", xeroInvoiceId: null, xeroInvoiceNumber: null, xeroOnlineInvoiceUrl: null, paidAt: null,
+} satisfies Prisma.MemberSubscriptionUpdateManyMutationInput;
+
+/** The season's rows billing skips: those above, and any with another live invoice recorded (`INV-MONEY-059`). */
+export function findPaidOrInvoicedSeasonRows(
+  db: Pick<Prisma.TransactionClient, "memberSubscription">,
+  { seasonYear, memberIds }: { seasonYear: number; memberIds?: string[] },
+  otherInvoices: ReadonlyMap<string, unknown>,
+) {
+  return db.memberSubscription.findMany({
+    where: {
+      seasonYear,
+      OR: [...PAID_OR_INVOICED_SEASON_ROW.OR, ...(otherInvoices.size ? [{ id: { in: [...otherInvoices.keys()] } }] : [])],
+      ...(memberIds?.length ? { memberId: { in: memberIds } } : {}),
+    },
+    select: {
+      id: true, memberId: true, status: true, xeroInvoiceId: true, xeroInvoiceNumber: true,
+      member: { select: { firstName: true, lastName: true } },
+    },
+  });
+}
 
 /** {@link PAID_OR_INVOICED_SEASON_ROW} over a row already read. */
 export function isPaidOrInvoicedSeasonRow(row: { status: SubscriptionStatus; xeroInvoiceId: string | null }): boolean {

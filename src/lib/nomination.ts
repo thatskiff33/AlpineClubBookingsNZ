@@ -1863,7 +1863,7 @@ export async function approveMemberApplication(
       message: string;
     } | null = null;
     let entranceFeeQueueFailed = false;
-    // R19 (#4519, `INV-MONEY-059`): the fee this approval charges, resolved once
+    // R19 (#4519, `INV-MONEY-060`): the fee this approval charges, resolved once
     // and posted here, outside the catch below: the debt is the approval's, not
     // the invoice's, so it is recorded with Xero off and when the invoice cannot
     // be queued. An officer's own SKIP charges nothing.

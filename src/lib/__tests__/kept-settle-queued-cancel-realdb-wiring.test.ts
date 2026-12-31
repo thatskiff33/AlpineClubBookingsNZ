@@ -60,7 +60,7 @@ describe("the kept settle's queued-cancel real-database proof stays wired into C
       expect(suite).toContain(`MUTATION ${name}`);
     }
     expect(suite).toContain("DELIVERED AGAIN:");
-    expect(suite).toContain("A MEMBER'S BOOKING is unchanged:");
+    expect(suite).toContain("A MEMBER'S BOOKING IS STILL CREDITED:");
     const support = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/support/organisation-late-cash.ts"), "utf8");
     expect(support).toContain("syncInternetBankingPaymentsForPaidInvoice(");
     expect(support).toContain("resolveManualRefundTask(");

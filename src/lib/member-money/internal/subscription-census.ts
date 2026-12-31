@@ -6,7 +6,7 @@ import { subscriptionComponentPrefix } from "./subscription-charges";
 import { receiptsOfCharges, type ChargeReceipt } from "./subscription-receipt-read";
 
 /**
- * THE SUBSCRIPTION CENSUS (#4519, Ledger M7; `INV-MONEY-060`). Each subscription
+ * THE SUBSCRIPTION CENSUS (#4519, Ledger M7; `INV-MONEY-061`). Each subscription
  * charge against its journal, and each journal charge against its row, in the
  * caller's one read-only snapshot. It posts nothing and asks no provider.
  *

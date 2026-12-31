@@ -1829,7 +1829,7 @@ Owner decisions on #4519: a new bill for a season whose unpaid invoice was voide
 replaces the old debt (10 Nov 2026); M7 ships whole (18 Nov 2026); and, on
 31 Dec 2026, subscriptions bill in the app only while Xero is off, cash on a
 charge closed as already paid stays held for the member, and a part reduction is
-split in proportion. The rules are `INV-MONEY-059` and `INV-MONEY-060`.
+split in proportion. The rules are `INV-MONEY-060` and `INV-MONEY-061`.
 
 - **Keys.** R18 is named by the charge, R19 by the member, R07 by Xero's payment
   id. R08 uses a reversal chain, so no key holds a clock, and a charge has one live

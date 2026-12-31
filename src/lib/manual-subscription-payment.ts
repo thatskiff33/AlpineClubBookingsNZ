@@ -44,7 +44,7 @@ import { clubFormatValues } from "@/lib/club-format-server";
  * matches) so two admins clicking concurrently — or a Xero sync landing between
  * read and write — can never double-apply or clobber each other.
  *
- * #4519 (Ledger M7, `INV-MONEY-060`): both directions also post to the money
+ * #4519 (Ledger M7, `INV-MONEY-061`): both directions also post to the money
  * journal in the same transaction. Marking paid records the charge's cash once
  * every member it covers is settled; marking unpaid takes that cash back, on a
  * charge closed since too. Each holds the charge's row before the subscription's

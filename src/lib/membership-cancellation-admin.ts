@@ -822,7 +822,7 @@ export async function reviewMembershipCancellationParticipant({
   // under the lock.
   const clubTodayForFanout = await clubTodayDateOnlyInstant();
 
-  // #4519 (`INV-MONEY-060`): a subscription billed in the app only is let off here,
+  // #4519 (`INV-MONEY-061`): a subscription billed in the app only is let off here,
   // in the approval, because no Xero credit note will do it. Resolved first, like
   // the club's day; the season is the one the Xero credit reads.
   const seasonYear = await clubCurrentSeasonYear(await readClubTimeZoneOutsideRequest());
