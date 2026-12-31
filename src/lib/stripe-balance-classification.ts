@@ -7,7 +7,7 @@
  * Pure but for `readStripeClassificationIds`, its one read, and by Stripe id only: a transaction is matched to the journal through
  * the event key its own ids name (`capture:<intent>` for an R06 capture,
  * `refund:<refund>` for an R12 refund, from `memberMoneyEventKeys`), or through
- * a group settlement's current intent to its group receipt, to a
+ * the group receipt whose own cash leg names its intent, to a
  * payment the app did not create through an `UnrecognisedStripePayment` row's
  * intent or charge id, and to a dispute through Stripe's reporting category or
  * a `StripeDispute` row's id. Never by amount or time: two transactions of the
@@ -63,7 +63,7 @@ export interface StripeBalanceClassificationContext {
   unrecognisedPaymentIds: ReadonlySet<string>;
   /** `StripeDispute.stripeDisputeId`s. */
   disputeIds: ReadonlySet<string>;
-  /** Group receipt event keys by the settlement's current Stripe PaymentIntent. */
+  /** Each group receipt's event key, by the Stripe PaymentIntent its own cash leg names (a settlement paid twice has two). */
   groupReceiptKeys: ReadonlyMap<string, string>;
 }
 
@@ -105,7 +105,7 @@ export const STRIPE_DISPUTE_REPORTING_CATEGORIES: readonly string[] = [...DISPUT
  * classification context holds them: the one read the clearing report and the fee and payout postings share.
  */
 export async function readStripeClassificationIds(
-  db: Pick<Prisma.TransactionClient, "unrecognisedStripePayment" | "stripeDispute" | "groupBookingSettlement">,
+  db: Pick<Prisma.TransactionClient, "unrecognisedStripePayment" | "stripeDispute" | "memberMoneyLine">,
   ids: readonly string[],
 ): Promise<Pick<StripeBalanceClassificationContext, "unrecognisedPaymentIds" | "disputeIds" | "groupReceiptKeys">> {
   const wanted = [...new Set(ids)];

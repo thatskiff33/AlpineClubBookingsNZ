@@ -51,7 +51,7 @@ describe("readStripeProviderFactCandidates payout start", () => {
     const db = {
       $queryRaw: async () => [{ id: "txn-1", kind: "FEE" }],
       stripeBalanceTransactionEvidence: { findMany: async () => [row] },
-      groupBookingSettlement: { findMany: async () => [] },
+      memberMoneyLine: { findMany: async () => [] },
       memberMoneyEvent: { findMany: async ({ where }: { where: { eventKey: { in: string[] } } }) => {
         expect(where.eventKey.in).toContain(capture);
         return [{ eventKey: capture, journal: { reversedBy: { id: "rev" } } }];
@@ -63,20 +63,22 @@ describe("readStripeProviderFactCandidates payout start", () => {
   });
 
   it("selects a group receipt fee and includes its journal key without a per-child capture", async () => {
-    const group = memberMoneyEventKeys.groupReceipt("settlement-1");
+    const group = memberMoneyEventKeys.groupCardReceipt("settlement-1", "pi-group");
     const row = { id: "txn-group", paymentIntentId: "pi-group", stripeRefundId: null };
     const db = {
       $queryRaw: vi.fn().mockResolvedValue([{ id: row.id, kind: "FEE" }]),
       stripeBalanceTransactionEvidence: { findMany: vi.fn().mockResolvedValue([row]) },
-      groupBookingSettlement: { findMany: vi.fn().mockResolvedValue([{ id: "settlement-1", stripePaymentIntentId: "pi-group" }]) },
+      memberMoneyLine: { findMany: vi.fn().mockResolvedValue([{ evidence: { stripePaymentIntentId: "pi-group" }, journal: { event: { eventKey: group, sourceIdentity: "settlement-1" } } }]) },
       memberMoneyEvent: { findMany: vi.fn().mockResolvedValue([{ eventKey: group, journal: { reversedBy: null } }]) },
     };
     const result = await readStripeProviderFactCandidates(db as never, { limit: 10, currency: "NZD", payoutsFrom: null });
     const [strings, ...values] = db.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
-    const sql = strings.join("") + values.map(sqlText).join("");
-    expect(sql).toContain('FROM "GroupBookingSettlement" s');
-    expect(sql).toContain('s."stripePaymentIntentId" = e."paymentIntentId"');
-    expect(sql).toContain("group-receipt:");
+    const sql = sqlText({ strings: [...strings], values }).replace(/\s+/g, " ");
+    // The one SQL spelling of `readStripeGroupReceiptKeys`: the receipt's own cash leg, under exactly its two keys.
+    expect(sql).toContain(`OR e."paymentIntentId" IN (SELECT l.evidence ->> stripePaymentIntentId::text FROM "MemberMoneyLine" l`);
+    expect(sql).toContain(`WHERE l.account = 'STRIPE_CLEARING' AND l.side = 'DEBIT' AND l.evidence ->> stripePaymentIntentId::text IS NOT NULL`);
+    expect(sql).toContain(`m."eventKey" IN (group-receipt:::text || m."sourceIdentity", group-receipt:::text || m."sourceIdentity" || :stripe:::text || (l.evidence ->> stripePaymentIntentId::text))`);
+    expect(sql).not.toContain("GroupBookingSettlement");
     expect(db.memberMoneyEvent.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { eventKey: { in: expect.arrayContaining([group]) } },
     }));

@@ -49,14 +49,17 @@ function tick(): void {
   vi.setSystemTime(new Date(Date.now() + 60_000));
 }
 
-/** An organiser-pays group: its children committed (CONFIRMED), one guest and two nights each, and an open settlement. */
-export async function createGroupHistory(prisma: PrismaClient, names: HistoryNames, g: GroupHistory): Promise<void> {
+/**
+ * An organiser-pays group: its children committed (CONFIRMED), one guest and two nights each, and an open settlement.
+ * `joinCode` is one the app's own join can look up (`normaliseJoinCode`'s spelling); the group's id, which it cannot, by default.
+ */
+export async function createGroupHistory(prisma: PrismaClient, names: HistoryNames, g: GroupHistory, joinCode = g.group): Promise<void> {
   // The organiser's own booking holds no money here: only the children are under test.
   await prisma.booking.create({
     data: { id: g.organiser, memberId: names.memberId, lodgeId: names.lodgeId, checkIn: D1, checkOut: CHECK_OUT, status: "CONFIRMED", totalPriceCents: 0, finalPriceCents: 0 },
   });
   await prisma.groupBooking.create({
-    data: { id: g.group, organiserBookingId: g.organiser, organiserMemberId: names.memberId, joinCode: g.group, paymentMode: "ORGANISER_PAYS" },
+    data: { id: g.group, organiserBookingId: g.organiser, organiserMemberId: names.memberId, joinCode, paymentMode: "ORGANISER_PAYS" },
   });
   await prisma.groupBookingSettlement.create({
     data: {

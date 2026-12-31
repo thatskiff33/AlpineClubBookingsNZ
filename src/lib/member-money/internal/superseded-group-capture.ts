@@ -4,7 +4,7 @@ import { assertGlobalLockHeld } from "../../global-lock-held";
 import logger from "../../logger";
 import { isStripeKeyOfSenderPrefix } from "../../payment-recovery-keys";
 import { isRecordedRefundStatus } from "../../payment-transaction-status";
-import { CAPTURE_EVIDENCE_KEYS, evidenceIntent, lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
+import { CAPTURE_EVIDENCE_KEYS, lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyApplicationTotals } from "./application-state";
 import { eventPosted } from "./booking-journal-read";
 import { moveMergedDebtorResidue, receiptFactContext } from "./booking-receipts";
@@ -16,6 +16,7 @@ import { answeringReservation, journalOf, postRefundCash, REFUSED_RELEASE_VERSIO
 import { refundFamily, refundObligationChain, stripeKeyOfReservation } from "./refund-family";
 import { lockedRefundBooking, reverseRefundObligation } from "./refund-obligations";
 import { claimCardRefundSlice, type CardRefundSliceReservation } from "./refund-reservations";
+import { readSettlementGroupReceipts } from "./stripe-clearing-read";
 
 /**
  * A GROUP CARD PAYMENT THAT SETTLED NOTHING (#4518, Ledger M6b; design R05/R06/R12 for a superseded intent). Stripe
@@ -65,14 +66,14 @@ export async function postSupersededGroupCapture(tx: Db, context: BookingJournal
 }
 
 /**
- * Whether this group's posted receipt names the payment as the one that paid it. It did even when the settlement has moved
- * on since: one refunded in full can be paid again by another card payment, and what went back out of the first is then
- * recorded against that receipt, so nothing of it is owed back here.
+ * Whether one of this group's posted receipts names the payment as one that paid it. It did even when the settlement has
+ * moved on since: one refunded in full can be paid again by another card payment, each with its own receipt (ALP-1367),
+ * and what went back out of a payment is recorded against that receipt, so nothing of it is owed back here.
  */
-export async function groupReceiptNamesPayment(tx: Pick<Db, "groupBookingSettlement" | "memberMoneyLine">, groupBookingId: string, paymentIntentId: string): Promise<boolean> {
+export async function groupReceiptNamesPayment(tx: Pick<Db, "groupBookingSettlement" | "memberMoneyEvent">, groupBookingId: string, paymentIntentId: string): Promise<boolean> {
   const settlement = await tx.groupBookingSettlement.findUnique({ where: { groupBookingId }, select: { id: true } });
-  const cash = settlement && await tx.memberMoneyLine.findFirst({ where: { account: "STRIPE_CLEARING", side: "DEBIT", journal: { event: { eventKey: memberMoneyEventKeys.groupReceipt(settlement.id) } } }, select: { evidence: true } });
-  return !!cash && evidenceIntent(cash.evidence, CAPTURE_EVIDENCE_KEYS.receipt) === paymentIntentId;
+  if (!settlement) return false;
+  return (await readSettlementGroupReceipts(tx, settlement.id)).some(({ payment }) => payment.kind === "CARD" && payment.intent === paymentIntentId);
 }
 
 /**

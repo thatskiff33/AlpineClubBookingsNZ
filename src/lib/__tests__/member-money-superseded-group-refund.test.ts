@@ -29,6 +29,7 @@ vi.mock("@/lib/member-money/doors", async (original) => ({ ...(await original() 
   resolveBookingMoneyPostingContext: async () => mocks.journal }));
 
 import { memberMoneyEventKeys as keys, postMemberMoneyEvent, readBookingReceiptCensus, readBookingRefundCensus } from "@/lib/member-money";
+import { groupReceiptNamesPayment } from "@/lib/member-money/doors";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
 import { catchUpSupersededGroupRefund, recordHandMadeSupersededGroupRefunds, recordRefusedSupersededGroupRefund, recordSupersededGroupRefund, reserveSupersededGroupRefund, supersededGroupRefundKey } from "@/lib/superseded-group-refund-journal";
 import { GROUP_TEST_CONTEXT, GROUP_TEST_LODGE, groupJournal } from "./support/member-money-group-fixture";
@@ -436,6 +437,22 @@ describe("M6b: the payment settles its group after a delivery recorded it as owe
     expect([g.collected("a"), g.collected("b")]).toEqual([6_000, 4_000]);
     expect(await g.named()).toEqual([]);
     expect(g.problems()).toEqual([]);
+  });
+
+  it("MUTATION: recognises each payment the group's receipts name, once the settlement has moved on, and no other", async () => {
+    const g = await unsettledGroup();
+    await g.settleAfterAll();
+    await g.payAgain({ c: { cents: 4_500 } });
+    // The settlement now points at a third payment, so only the receipts can answer.
+    g.db.rows("groupBookingSettlement")[0]!.stripePaymentIntentId = "pi_third";
+    g.db.seed("groupBooking", { id: "other-group", organiserBookingId: "organiser" });
+    g.db.seed("groupBookingSettlement", { id: "other-settlement", groupBookingId: "other-group", source: "STRIPE", status: "PENDING", amountCents: 1_000, stripePaymentIntentId: null });
+    const names = (group: string, intent: string) => groupReceiptNamesPayment(g.db.tx, group, intent);
+    expect([await names("group", "pi_group"), await names("group", "pi_second")]).toEqual([true, true]);
+    expect([await names("group", "pi_third"), await names("other-group", "pi_group"), await names("other-group", "pi_second"), await names("no-group", "pi_group")]).toEqual([false, false, false, false]);
+    const writes = g.db.writes.length;
+    for (const id of ["pi_group", "pi_second"]) expect(await reserveSupersededGroupRefund({ ...INTENT, id } as Stripe.PaymentIntent, supersededGroupRefundKey(id), [])).toBe("group-paid");
+    expect(g.db.writes.length).toBe(writes);
   });
 
   it("leaves a refund already made where it is, and the group census names the payment", async () => {

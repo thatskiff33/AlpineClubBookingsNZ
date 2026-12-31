@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { memberMoneyEventKeys } from "@/lib/member-money";
+import { memberMoneyEventKeys, readStripeGroupReceiptKeys } from "@/lib/member-money";
 import {
   classifyStripeBalanceTransaction,
   readStripeClassificationIds,
@@ -80,26 +80,40 @@ describe("classifyStripeBalanceTransaction (#5069)", () => {
 
 
 describe("group Stripe receipts (#4518 finding 8)", () => {
-  it("maps only the settlement's current intent, then requires its receipt to be journalled", async () => {
-    const groupKey = memberMoneyEventKeys.groupReceipt("settlement-1");
-    const settlements = vi.fn().mockResolvedValue([{ id: "settlement-1", stripePaymentIntentId: "pi-group" }]);
+  it("maps each payment a posted receipt's own cash names, then requires that receipt to be journalled", async () => {
+    const first = memberMoneyEventKeys.groupReceipt("settlement-1");
+    const later = memberMoneyEventKeys.groupCardReceipt("settlement-1", "pi-later");
+    const leg = (eventKey: string, intent: string | null, sourceIdentity = "settlement-1") =>
+      ({ evidence: { stripePaymentIntentId: intent }, journal: { event: { eventKey, sourceIdentity } } });
+    // Evidence that names no payment, or one its receipt's key does not, matches nothing.
+    const legs = vi.fn().mockResolvedValue([leg(first, "pi-group"), leg(later, "pi-later"), leg(memberMoneyEventKeys.groupReceipt("settlement-2"), null, "settlement-2"),
+      leg(memberMoneyEventKeys.groupCardReceipt("settlement-1", "pi-key"), "pi-other")]);
     const ids = await readStripeClassificationIds({
-      groupBookingSettlement: { findMany: settlements },
+      memberMoneyLine: { findMany: legs },
       unrecognisedStripePayment: { findMany: vi.fn().mockResolvedValue([]) },
       stripeDispute: { findMany: vi.fn().mockResolvedValue([]) },
-    } as never, ["pi-group", "pi-group", "pi-old"]);
-    expect(settlements).toHaveBeenCalledWith({
-      where: { stripePaymentIntentId: { in: ["pi-group", "pi-old"] }, source: "STRIPE" },
-      select: { id: true, stripePaymentIntentId: true },
-    });
-    expect(ids.groupReceiptKeys).toEqual(new Map([["pi-group", groupKey]]));
-    const groupContext = { ...context, ...ids, journalledEventKeys: new Set([groupKey]), unrecognisedPaymentIds: new Set(["pi-group"]) };
-    expect(classifyStripeBalanceTransaction(facts({ paymentIntentId: "pi-group" }), groupContext))
-      .toEqual({ class: "MEMBER_CAPTURE_JOURNALLED", journal: { eventKey: groupKey, reversal: false }, fee: null });
-    expect(classifyStripeBalanceTransaction(facts({ paymentIntentId: "pi-old" }), groupContext).journal).toBeNull();
+    } as never, ["pi-group", "pi-group", "pi-later", "pi-unposted"]);
+    expect(legs).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      where: { account: "STRIPE_CLEARING", side: "DEBIT", journal: { event: { eventKey: { startsWith: "group-receipt:" } } },
+        OR: ["pi-group", "pi-later", "pi-unposted"].map((equals) => ({ evidence: { path: ["stripePaymentIntentId"], equals } })) },
+    }));
+    expect(ids.groupReceiptKeys).toEqual(new Map([["pi-group", first], ["pi-later", later]]));
+    const groupContext = { ...context, ...ids, journalledEventKeys: new Set([first, later]), unrecognisedPaymentIds: new Set(["pi-group"]) };
+    for (const [paymentIntentId, eventKey] of [["pi-group", first], ["pi-later", later]] as const) {
+      expect(classifyStripeBalanceTransaction(facts({ paymentIntentId }), groupContext)).toEqual({ class: "MEMBER_CAPTURE_JOURNALLED", journal: { eventKey, reversal: false }, fee: null });
+    }
+    expect(classifyStripeBalanceTransaction(facts({ paymentIntentId: "pi-unposted" }), groupContext).journal).toBeNull();
     expect(classifyStripeBalanceTransaction(facts({ paymentIntentId: "pi-group" }), { ...groupContext,
       journalledEventKeys: new Set(), unrecognisedPaymentIds: new Set() }).class).toBe("MEMBER_CAPTURE_NOT_JOURNALLED");
     expect(classifyStripeBalanceTransaction(facts({ type: "refund", paymentIntentId: "pi-group", stripeRefundId: "re-group" }),
       { ...groupContext, unrecognisedPaymentIds: new Set() }).class).toBe("MEMBER_REFUND_NOT_JOURNALLED");
+  });
+
+  it("asks nothing for no ids, and splits a long list below the database's parameter limit", async () => {
+    const findMany = vi.fn().mockResolvedValue([]);
+    await readStripeGroupReceiptKeys({ memberMoneyLine: { findMany } } as never, []);
+    expect(findMany).not.toHaveBeenCalled();
+    await readStripeGroupReceiptKeys({ memberMoneyLine: { findMany } } as never, Array.from({ length: 2_001 }, (_, n) => `pi-${n}`));
+    expect(findMany.mock.calls.map(([args]) => args.where.OR.length)).toEqual([1_000, 1_000, 1]);
   });
 });
