@@ -13,6 +13,8 @@ export class PaymentIntentCapacityError extends Error {
   }
 }
 
+const NO_LONGER_PAYABLE_MESSAGE = "This booking is no longer payable. Reload the booking and try again.";
+
 /**
  * The booking moved out of the status this request read before the pay
  * transaction could claim it — a concurrent cancel, admin action or a second
@@ -21,7 +23,7 @@ export class PaymentIntentCapacityError extends Error {
  */
 export class PaymentIntentConflictError extends Error {
   constructor() {
-    super("This booking is no longer payable. Reload the booking and try again.");
+    super(NO_LONGER_PAYABLE_MESSAGE);
     this.name = "PaymentIntentConflictError";
   }
 }
@@ -51,4 +53,9 @@ export class PaymentIntentReviewPendingError extends Error {
  */
 export function switchedToInternetBankingResponse() {
   return NextResponse.json(SWITCHED_TO_INTERNET_BANKING_BODY, { status: 409 });
+}
+
+/** The same answer as `PaymentIntentConflictError`, for a refusal found after the pay transaction. */
+export function noLongerPayableResponse() {
+  return NextResponse.json({ error: NO_LONGER_PAYABLE_MESSAGE }, { status: 409 });
 }

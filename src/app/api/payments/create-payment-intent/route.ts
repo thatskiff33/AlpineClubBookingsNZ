@@ -75,8 +75,22 @@ import {
   PaymentIntentCapacityError,
   PaymentIntentConflictError,
   PaymentIntentReviewPendingError,
+  noLongerPayableResponse,
   switchedToInternetBankingResponse,
 } from "@/lib/payment-intent-route-errors";
+
+/**
+ * ALP-1378: asked before a card payment is offered, new or already started,
+ * unless the pay transaction has just counted this booking's beds itself.
+ */
+async function refuseUnlessMayPay(bookingId: string): Promise<void> {
+  const offer = await prisma.$transaction((tx) =>
+    checkCardPaymentOffer(tx, bookingId, IMMEDIATE_PAYMENT_BOOKING_STATUSES, (freshBooking) => {
+      if (openReviewBlocksNewPayment(freshBooking)) throw new PaymentIntentReviewPendingError();
+    }));
+  if (offer === "notPayable") throw new PaymentIntentConflictError();
+  if (offer === "noBeds") throw new PaymentIntentCapacityError();
+}
 
 export async function POST(request: NextRequest) {
   // Arm after Stripe authoritatively reports a succeeded intent, while its
@@ -549,18 +563,6 @@ export async function POST(request: NextRequest) {
       deferredGuestAmountCents: provisionalChild?.deferredAmountCents ?? null,
     };
 
-    // ALP-1378: asked before a card payment is offered, new or already started.
-    // The pay transaction above has counted this booking's beds when it ran.
-    const refuseUnlessMayPay = async () => {
-      if (draftTransition) return;
-      const offer = await prisma.$transaction((tx) =>
-        checkCardPaymentOffer(tx, booking.id, IMMEDIATE_PAYMENT_BOOKING_STATUSES, (freshBooking) => {
-          if (openReviewBlocksNewPayment(freshBooking)) throw new PaymentIntentReviewPendingError();
-        }));
-      if (offer === "notPayable") throw new PaymentIntentConflictError();
-      if (offer === "noBeds") throw new PaymentIntentCapacityError();
-    };
-
     // Reuse or reconcile an existing PaymentIntent before creating a new one.
     // #1765 — set to the refunded intent's id when the pointed-to intent turns
     // out to be refund history; the block then falls through to mint a fresh
@@ -693,7 +695,7 @@ export async function POST(request: NextRequest) {
       } else if (existingIntent.client_secret && existingIntent.status !== "canceled") {
         // #5470 case (b): the member completes this intent themselves, so an officer's "do not notify" no longer holds for it.
         if (intentAwaitsMember(existingIntent)) {
-          await refuseUnlessMayPay(); // One being paid is never refused here.
+          if (!draftTransition) await refuseUnlessMayPay(booking.id); // One being paid is never refused here.
           await handPaidConfirmationToMember(prisma, { stripePaymentIntentId: existingIntent.id });
         }
         return NextResponse.json({
@@ -715,7 +717,7 @@ export async function POST(request: NextRequest) {
     if (reviewBlocksPayment) return NextResponse.json({ ...openReviewPaymentRefusal(null, supersededCapture), creditElection }, { status: 409 });
     // #99: below the card minimum, refused before the customer lookup or any mint.
     if (localChargeRefusal(format, effectivePriceCents) instanceof BelowStripeMinimumError) return NextResponse.json({ ...BELOW_STRIPE_MINIMUM_MEMBER_BODY, creditElection }, { status: 409 });
-    await refuseUnlessMayPay();
+    if (!draftTransition) await refuseUnlessMayPay(booking.id);
     // Find or create Stripe customer
     // #3369: the Stripe customer is keyed on WHO OWNS the booking. A school's
     // is keyed on its organisation, which is what stops a second customer being
@@ -795,13 +797,7 @@ export async function POST(request: NextRequest) {
       return switchedToInternetBankingResponse();
     }
     if (attached === "notPayable") {
-      return NextResponse.json(
-        {
-          error:
-            "This booking is no longer payable. Reload the booking and try again.",
-        },
-        { status: 409 }
-      );
+      return noLongerPayableResponse();
     }
 
     return NextResponse.json({
@@ -885,13 +881,7 @@ export async function POST(request: NextRequest) {
     // #3567 (currency) and #99 (minimum): refused locally; nothing was charged.
     if (isLocalChargeRefusal(error)) return NextResponse.json(error instanceof BelowStripeMinimumError ? BELOW_STRIPE_MINIMUM_MEMBER_BODY : { error: CURRENCY_REFUSED }, { status: 409 });
     if (error instanceof CreditCoveredSettlementConflictError) {
-      return NextResponse.json(
-        {
-          error:
-            "This booking is no longer payable. Reload the booking and try again.",
-        },
-        { status: 409 }
-      );
+      return noLongerPayableResponse();
     }
     return NextResponse.json(
       { error: "Failed to create payment intent" },
