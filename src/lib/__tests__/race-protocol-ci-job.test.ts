@@ -9,9 +9,9 @@ describe("former named and imported race proofs (#5679)", () => {
 
   it("keeps every proof on the shard list, even if deleted or quarantined by mistake", () => {
     const listed = new Set(realdbFilesToRun());
-    expect(protocolProofs).toHaveLength(193);
+    expect(protocolProofs).toHaveLength(194);
     expect(driftProofs).toHaveLength(18);
-    expect(files.size).toBe(210);
+    expect(files.size).toBe(211);
     expect([...files].filter((file) => !listed.has(file))).toEqual([]);
   });
 

@@ -3616,6 +3616,19 @@ new-member approval -> configured plan -> QUEUED
 new-member approval -> incomplete plan -> OPEN billing exception (approval stays APPROVED)
 QUEUED -> outbox claim -> invoice create OR exact existing-invoice adoption
 invoice identity persisted locally -> INVOICE_CREATED -> Xero email -> EMAILED
+  a covered season row already on ANOTHER live invoice -> row moves to this one (a PAID row stays); the other is
+  kept as an active OTHER_SUBSCRIPTION_INVOICE link on the row, and a REVIEW operation
+  SECOND_LIVE_SUBSCRIPTION_INVOICE is written FAILED, replayable false, once ever for that row and pair
+  (INV-MONEY-059, ALP-1343); the charge, its operation and its email go on unchanged
+    -> officer settles it in Xero, then Resolve (fixed in Xero); terminal, never raised again
+    -> own invoice voided -> active other link still stops a replacement bill for the member
+    -> other invoice voided, deleted or excluded by Finance -> link inactive, no longer holds billing; a season row
+       still naming that invoice -> NOT_INVOICED
+    -> member linked to a different Xero contact, or merged -> no change; it holds until voided or excluded
+  a webhook before the worker saves the invoice id -> the active charge's reference identifies it for the same check
+  an invoice recorded for another purpose, such as a joining fee -> no other link or task
+  a membership check that began before that save and links the other invoice after it -> the next check follows the
+  charge's invoice, and records the same link and task
 INVOICE_CREATED -> email fails -> EMAIL_FAILED -> retry -> same invoice -> EMAILED
 outbox claim -> charge already invoiced AND emailed -> operation SUCCEEDED (skipped ALREADY_EMAILED; no provider call) (#3971)
 FAILED operation -> Xero Operations Retry -> same row PENDING, same correlation key (charge from localId, INV-INT-026)
@@ -6470,8 +6483,11 @@ change's card capture kept, nothing parked on its intent, primary invoice
   booking is cancelled or paid by internet banking, or another writer records
   the capture (the primary's payment, the change's own supplementary invoice,
   or one naming or covering it, or a kept-capture invoice). A paying invoice
-  that bills less than a capture carrying the shortfall's money leaves the rest
-  to the receipt, queued when that invoice is released (INV-PAY-191). A replay,
+  that bills less than a capture carrying the first invoice's or the shortfall's
+  money leaves the rest to the receipt, queued when that invoice is released: the
+  first invoice, then the shortfall's, for at most what was carried (INV-PAY-191,
+  ALP-1370). Where the first invoice has money due but none of the payment can be
+  shown to be for it -> FAILED share-withheld, an officer told. A replay,
   or the webhook and the confirm route at once, find it (already-released). One
   found SUCCEEDED as recorded-by-supplementary-invoice with no payment linked is
   queued afresh where the recorder now says a receipt is owed (ALP-1328)

@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   familyGroupMembers: { findMany: vi.fn(), groupBy: vi.fn() },
   // #2161 (D2): active operator family markers read by the billing builder.
   familyMarkers: { findMany: vi.fn() },
+  // ALP-1343: the other live invoices recorded beside a season row's own.
+  otherInvoiceLinks: { findMany: vi.fn() },
   // #2109 FIX-4d: the closed-loop test runs the REAL getSubscriptionItemCodes
   // resolver over these fee-component rows. getSubscriptionItemCodes folds in the
   // flat subscriptionIncome item code via the module-INTERNAL
@@ -70,6 +72,7 @@ vi.mock("@/lib/prisma", () => ({
     membershipSubscriptionCharge: mocks.charges,
     familyGroupMember: mocks.familyGroupMembers,
     familyGroupSeasonInvoiceMarker: mocks.familyMarkers,
+    xeroObjectLink: mocks.otherInvoiceLinks,
     membershipAnnualFeeComponent: mocks.feeComponents,
     xeroAccountMapping: mocks.accountMapping,
     clubTimeSettings: mocks.clubTimeSettings,
@@ -102,6 +105,7 @@ function billingTransactionClient() {
     membershipType: mocks.membershipTypes,
     familyGroupMember: mocks.familyGroupMembers,
     familyGroupSeasonInvoiceMarker: mocks.familyMarkers,
+    xeroObjectLink: mocks.otherInvoiceLinks,
     membershipAnnualFeeComponent: mocks.feeComponents,
     membershipSubscriptionBillingSettings: mocks.settings,
     membershipLockoutSettings: mocks.lockoutSettings,
@@ -242,6 +246,7 @@ describe("membership subscription billing", () => {
     mocks.familyGroupMembers.findMany.mockResolvedValue([]);
     mocks.familyGroupMembers.groupBy.mockResolvedValue([]);
     mocks.familyMarkers.findMany.mockResolvedValue([]);
+    mocks.otherInvoiceLinks.findMany.mockResolvedValue([]);
     mocks.feeComponents.findMany.mockResolvedValue([]);
     mocks.effectiveFee.mockResolvedValue(fee());
     // Subscription-category decoupling: no category fee by default — every
@@ -1576,6 +1581,20 @@ describe("membership subscription billing", () => {
           message: expect.stringContaining("already holds a Xero invoice for this season: Cub One (INV-DIFF)"),
           context: { invoiceHolders: [{ memberName: "Cub One", invoice: "INV-DIFF" }] },
         }),
+      ]);
+    });
+
+    it("the warning names the difference invoice where it is only recorded beside the member's season row (ALP-1343)", async () => {
+      mocks.familyGroupMembers.findMany.mockResolvedValue([blocker("cub-1", {}, {
+        firstName: "Cub", lastName: "One",
+        subscriptions: [{ id: "season-cub-1", xeroInvoiceId: null, xeroInvoiceNumber: null, status: "NOT_INVOICED", chargeCoverage: [] }],
+      })]);
+      mocks.otherInvoiceLinks.findMany.mockResolvedValue([{ localId: "season-cub-1", xeroObjectId: "xi-difference", xeroObjectNumber: "INV-DIFF" }]);
+      const charge = familyCharge("NOT_REQUIRED", [["Bill Member", "NOT_INVOICED", "PAID"], ["cub-1", "UNPAID", "NOT_REQUIRED"]]);
+      const preview = await previewFamily([charge]);
+      expect(preview.entries).toHaveLength(1);
+      expect(preview.exceptions).toEqual([
+        expect.objectContaining({ code: "CLOSED_FAMILY_REBILL_BESIDE_INVOICE", context: { invoiceHolders: [{ memberName: "Cub One", invoice: "INV-DIFF" }] } }),
       ]);
     });
 
@@ -3251,6 +3270,7 @@ describe("subscription liability rule on billing (#5190)", () => {
     mocks.familyGroupMembers.findMany.mockResolvedValue([]);
     mocks.familyGroupMembers.groupBy.mockResolvedValue([]);
     mocks.familyMarkers.findMany.mockResolvedValue([]);
+    mocks.otherInvoiceLinks.findMany.mockResolvedValue([]);
     mocks.feeComponents.findMany.mockResolvedValue([]);
     mocks.effectiveFee.mockResolvedValue(fee());
     mocks.effectiveCategoryFee.mockResolvedValue(null);

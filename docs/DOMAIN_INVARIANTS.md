@@ -148,6 +148,7 @@ File: [`invariants/money.md`](invariants/money.md). Prefix `INV-MONEY`.
 | `INV-MONEY-056` | Stripe fees and payouts post once, by balance transaction id |
 | `INV-MONEY-057` | Organiser cash is one receipt, never another payment by each child |
 | `INV-MONEY-058` | Organiser refunds are each joiner's own debt, funded from its share |
+| `INV-MONEY-059` | Two live invoices on one season stay known; an officer is told |
 
 ## Booking Dates And Capacity
 
@@ -378,7 +379,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-136` | An edit racing the primary invoice create is refused or measured |
 | `INV-PAY-137` | An IB organiser-paid joiner's refund goes to the organiser, on its mirror |
 | `INV-PAY-139` | A change capture nothing else records is recorded once, against its invoice |
-| `INV-PAY-191` | The gap's money reaches the gap's invoice, whichever request collected it |
+| `INV-PAY-191` | Carried money reaches the first invoice or its gap, whoever collected it |
 | `INV-PAY-183` | A supplementary invoice's retry bills what it was queued to bill |
 | `INV-PAY-140` | A superseded card change's waiting invoice follows the carrying request |
 | `INV-PAY-141` | A card refund's reversal keeps its bank-paid closes and shortfalls |

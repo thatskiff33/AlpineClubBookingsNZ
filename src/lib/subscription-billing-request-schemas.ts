@@ -73,6 +73,7 @@ export const unmarkFamilyInvoicedFields = {
 };
 
 export const subscriptionBillingMutationSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("EXCLUDE_OTHER_INVOICE"), seasonYear: seasonYearSchema, memberId: z.string().min(1), invoiceId: z.string().min(1) }).strict(),
   z.object({ action: z.literal("CONFIRM_ANNUAL_BATCH"), ...confirmAnnualBatchFields }).strict(),
   z.object({ action: z.literal("RETRY_CHARGE"), ...retryChargeFields }).strict(),
   z.object({ action: z.literal("CLOSE_ALREADY_PAID"), ...closeAlreadyPaidFields }).strict(),

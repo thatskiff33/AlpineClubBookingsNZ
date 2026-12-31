@@ -1769,6 +1769,12 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // holds; a held row refuses it (409). See
   // docs/CONCURRENCY_AND_LOCKING.md -> "A booking writer takes the booking row before a Member key share".
   "src/lib/member-delete-booking-rows.ts": 2,
+  // ALP-1343: the season rows a charge's invoice covers, in id order, before
+  // another live invoice on one is recorded and its officer told. No advisory
+  // key. Taken by the invoice worker's save (after its charge claim) and the
+  // membership check's link. See docs/CONCURRENCY_AND_LOCKING.md -> "A member's
+  // second live subscription invoice".
+  "src/lib/subscription-other-live-invoice.ts": 1,
   // #3635 (review outbox F1/F4): the kept-late-capture enqueue and the
   // worker's send-time decision lock the #3639 approval task's row
   // (`SELECT 1 … FOR UPDATE`), the row the dismissal, reopen and approval
