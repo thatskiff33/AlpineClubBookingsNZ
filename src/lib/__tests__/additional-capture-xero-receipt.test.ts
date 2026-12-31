@@ -1022,6 +1022,17 @@ describe("recordAdditionalCaptureReceipt", () => {
       if (!sent) expectRefused("recorded-elsewhere");
     });
 
+    it("a stored plan is refused where paying invoices now record the whole payment and one of them is new to it, whichever the recorder names", async () => {
+      const plan = { target: "PRIMARY_INVOICE", invoiceId: PRIMARY, amountCents: 5000, capturedCents: 5000, date: "2026-06-30", payingOperationIds: ["op_own"] };
+      mocks.findUniqueOperation.mockResolvedValue({ requestPayload: { ...PAYLOAD, plan } });
+      invoices = { [PRIMARY]: { amountDue: 5000 } };
+      mocks.readCaptureRecorder.mockResolvedValue({ kind: "supplementary-invoice", operationId: "op_own", payingOperationIds: ["op_new", "op_own"] });
+      const seam = providers();
+      await run(seam);
+      expectRefused("recorded-elsewhere");
+      expect(seam.createXeroPaymentForInvoice).not.toHaveBeenCalled();
+    });
+
     it("MUTATION: another invoice came to claim part of its share while it was being decided: decided again, nothing sent", async () => {
       const { gap, target } = gapAs("SUCCEEDED");
       invoices = { [PRIMARY]: { amountDue: 0 }, [GAP]: { amountDue: 9000 } };

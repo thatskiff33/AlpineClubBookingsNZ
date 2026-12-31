@@ -90,6 +90,12 @@ export async function recordedElsewhereNote(input: CountedElsewhere): Promise<{ 
   return { recordedNote: notes.join(" ") };
 }
 
+/** ALP-1370: the payment's own figures, for a refusal that could not read what another invoice records of it. */
+export async function captureFiguresNote(capture: { amountCents: number; carriedAskCents: number }): Promise<{ recordedNote: string }> {
+  const format = await clubFormatValues();
+  return { recordedNote: `The card payment was ${formatCents(capture.amountCents, format)}, including ${formatCents(capture.carriedAskCents, format)} carried from earlier requests.` };
+}
+
 /** ALP-1328: a stored plan refused with "record it by hand" also says how much of the capture it left to other writers. */
 export async function withStoredPlanNote(paymentTransactionId: string, plan: AdditionalCaptureReceiptPlan, details: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   const capture = await prisma.paymentTransaction.findUnique({ where: { id: paymentTransactionId }, select: { amountCents: true } });

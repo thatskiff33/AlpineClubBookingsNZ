@@ -1923,7 +1923,10 @@ before that existed, or whose receipt never queued, raises
 `ADDITIONAL_CAPTURE_NOT_RECORDED_IN_XERO`. It never fires on a cancelled
 booking, on a booking with no Xero invoice, or where another document records
 the payment: the invoice's own payment, the change's own supplementary invoice
-where it records a payment, or one naming or paying it. Its `QUEUE_ADDITIONAL_CAPTURE_RECEIPT` action
+where it records a payment, or one naming or paying it. Where such an invoice
+bills less than a payment that also carried unpaid money for the booking's first
+invoice, the finding is raised for the rest, with what is already recorded
+(`alreadyRecordedCents`, ALP-1370). Its `QUEUE_ADDITIONAL_CAPTURE_RECEIPT` action
 queues the receipt, which reads the invoice in Xero first and records the
 payment only against money still due, or refuses and emails the treasurer; it
 is auto-applied only where the invoice's stored figures say its own payment did

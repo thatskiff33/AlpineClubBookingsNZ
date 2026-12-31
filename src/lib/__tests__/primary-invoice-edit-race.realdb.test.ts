@@ -1412,8 +1412,7 @@ async function reviewTasks() {
         const middle = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { status: "WAITING_PAYMENT" } });
         if (unnamed) await prisma.xeroSyncOperation.update({ where: { id: middle.id }, data: { lastErrorCode: "STUCK" } });
         else {
-          const { paymentIntentId: _intent, ...payload } = middle.requestPayload as Prisma.JsonObject;
-          await prisma.xeroSyncOperation.update({ where: { id: middle.id }, data: { status: "SUCCEEDED", requestPayload: { ...payload, recordPayment: false, priceDiffCents: 30_000 } } });
+          await prisma.xeroSyncOperation.update({ where: { id: middle.id }, data: { status: "SUCCEEDED", requestPayload: { ...(middle.requestPayload as Prisma.JsonObject), paymentIntentId: null, recordPayment: false, priceDiffCents: 30_000 } } });
         }
         const own = await increase(3);
         if (unnamed) await prisma.paymentTransaction.updateMany({ where: { paymentId: PAYMENT_ID, status: "PENDING" }, data: { bookingModificationId: null } });
@@ -1469,9 +1468,8 @@ async function reviewTasks() {
         await firstInvoice();
         await increase();
         const row = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { status: "WAITING_PAYMENT" } });
-        const { priceDiffCents: _price, ...rest } = row.requestPayload as Prisma.JsonObject;
         await memberPays();
-        await prisma.xeroSyncOperation.update({ where: { id: row.id }, data: { requestPayload: rest } });
+        await prisma.xeroSyncOperation.update({ where: { id: row.id }, data: { requestPayload: { ...(row.requestPayload as Prisma.JsonObject), priceDiffCents: null } } });
         await runOutbox();
         expect(xero.paidOn(INVOICE_ID)).toEqual([]);
         expect(xero.alerts).toEqual([expect.stringMatching(/\$300\.00.*\$100\.00/)]);

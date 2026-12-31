@@ -514,6 +514,15 @@ describe("readCaptureRecorder (B, C)", () => {
       await expect(read()).resolves.toMatchObject({ kind: "receipt", gapMayTakeCents: 0, disputed: { how: "carried" } });
     });
 
+    it("keeps the first invoice's limit, and the dispute, once a waiting invoice has followed late and unpaid", async () => {
+      mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null });
+      found.own = billing(3_000);
+      const followed = billing(3_000, { paymentIntentId: "pi_change", recordPayment: false }, "mod_moved");
+      found.namingRows = [followed];
+      found.bookingRows = [followed, billing(2_000, { recordPayment: false }, "mod_sent")];
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", primaryMayTakeCents: 0, alreadyRecordedCents: 3_000, disputed: { how: "carried" }, targets: [{ kind: "CHANGE_INVOICE" }, PRIMARY] });
+    });
+
     describe("a capture naming no change, with no raced change", () => {
       beforeEach(() => {
         mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null });

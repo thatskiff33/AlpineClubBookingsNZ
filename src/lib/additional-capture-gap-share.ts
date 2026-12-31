@@ -18,7 +18,7 @@
 import type { Prisma } from "@prisma/client";
 import { isCreditReleaseAskReason } from "@/lib/additional-ask-cause";
 import { captureChangeId } from "@/lib/additional-capture-receipt-link";
-import { isPrimaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
+import { isPrimaryInvoiceGapPayload, type AdditionalCaptureReceiptTarget } from "@/lib/additional-capture-receipt-payload";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { SUPPLEMENTARY_INVOICE_TAKEN_BACK_FROM_KEY } from "@/lib/supplementary-invoice-parked-from";
@@ -237,6 +237,47 @@ export async function readGapForCapture(input: RecorderInput, capture: GapShareC
 export const leavesCarriedMoney = (read: Awaited<ReturnType<typeof readGapForCapture>>): boolean =>
   read.share.gapMayTakeCents > 0 || (read.disputed !== null && (read.hasGapChanges || read.unreadable || read.unexplainedCents > 0));
 
+/**
+ * The share as a receipt carries it. With no paying invoice and no raced change
+ * there is nothing to share: the first invoice takes what it has due, as ever.
+ */
+export function shareForReceipt(read: Awaited<ReturnType<typeof readGapForCapture>>, besidePaying: boolean): GapShare & { disputed?: DisputedMoney } {
+  const { share, hasGapChanges, primaryMayTakeCents, disputed } = read;
+  const applies = besidePaying || hasGapChanges;
+  return {
+    gapMayTakeCents: applies ? share.gapMayTakeCents : 0,
+    heldForGap: share.heldForGap && hasGapChanges,
+    ...(besidePaying ? { primaryMayTakeCents } : {}),
+    ...(disputed && applies ? { disputed } : {}),
+  };
+}
+
+/** The most of the share an invoice may take, or null where it does not draw on it. */
+const shareLimitCents = (target: AdditionalCaptureReceiptTarget, share: GapShare): number | null =>
+  target === "GAP_INVOICE" ? share.gapMayTakeCents : target === "PRIMARY_INVOICE" ? (share.primaryMayTakeCents ?? null) : null;
+
+/** The share as a receipt spends it, invoice by invoice in the order asked. */
+export function drawFromShare(share: GapShare) {
+  let leftCents = share.gapMayTakeCents;
+  return {
+    /** What of `dueCents` this invoice may take, spent from the share where it draws on it. */
+    roomFor(target: AdditionalCaptureReceiptTarget, dueCents: number): number {
+      const limitCents = shareLimitCents(target, share);
+      if (limitCents === null) return dueCents;
+      const roomCents = Math.max(0, Math.min(dueCents, limitCents, leftCents));
+      leftCents -= roomCents;
+      return roomCents;
+    },
+    leftCents: () => leftCents,
+  };
+}
+
+/** Whether decided legs still fit the share: each would be given its whole amount again. Pure. */
+export function legsFitShare(legs: ReadonlyArray<{ target: AdditionalCaptureReceiptTarget; amountCents: number }>, share: GapShare): boolean {
+  const draw = drawFromShare(share);
+  return legs.every((leg) => draw.roomFor(leg.target, leg.amountCents) === leg.amountCents);
+}
+
 /** The paying invoices read so far, each one's billed cents counted once. */
 export function payingInvoiceCount() {
   const operationIds: string[] = [];
@@ -246,6 +287,8 @@ export function payingInvoiceCount() {
     operationIds,
     cents: () => cents,
     unreadable: () => unreadable,
+    /** Named on the recorder's answer only where there is more than one to tell apart. */
+    several: () => (operationIds.length > 1 ? { payingOperationIds: operationIds } : {}),
     count: (row: { id: string; requestPayload: Prisma.JsonValue | null }) => {
       if (operationIds.includes(row.id)) return;
       operationIds.push(row.id);
