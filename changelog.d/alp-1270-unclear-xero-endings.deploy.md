@@ -6,9 +6,9 @@ officer
 
 Before anyone presses **Retry** or **Retry Active Failed** on the Xero operations screen, check every invoice and credit note that failed under the old version with an error on Xero's side or a dropped connection. Xero may have made it all the same, and a retry would make a second one. The new version holds such a document when it fails, but one that failed before the deploy keeps its old label. **Retry Active Failed** leaves out the ones the app can recognise, which is not all of them. **Retry** on a single row does not check.
 
-**Find the rows.** Open **Admin → Xero operations**. Choose **Failed** as the status, then **All** under Failure. Do not use **Active only** here: a Retry that failed for another reason hides the row before it. Look at rows for an invoice or a credit note that failed before the deploy.
+**Find the rows.** Open **Admin → Xero operations**. Choose **Failed** as the status, then **All failures** under Failure. Do not use **Active only** here: a Retry that failed for another reason hides the row before it. Look at rows for an invoice or a credit note that failed before the deploy.
 
-**Was it retried before the deploy?** Then look in Xero first, whatever error it shows now. The Retry's error can replace the one that mattered. To see what was retried, choose **All** as the status and type `REQUEUE` in the Operation box.
+**Was it retried before the deploy?** Then look in Xero first, whatever error it shows now. The Retry's error can replace the one that mattered. To see what was retried, choose **All statuses** and type `REQUEUE` in the Operation box.
 
 **It was not retried.** Open the technical details of each. Check the row if they show any of these:
 
@@ -33,4 +33,4 @@ A credit note can have several rows, because each Retry sends it on a new one. I
 
 ## How to check it worked
 
-With **All** under Failure, every invoice and credit note that failed before the deploy, and either was retried or shows one of those errors, has been looked for in Xero and settled. Rows you have settled can stay in that list. For each one, Xero holds one document, not two.
+With **All failures** under Failure, every invoice and credit note that failed before the deploy, and either was retried or shows one of those errors, has been looked for in Xero and settled. Rows you have settled can stay in that list. For each one, Xero holds one document, not two.

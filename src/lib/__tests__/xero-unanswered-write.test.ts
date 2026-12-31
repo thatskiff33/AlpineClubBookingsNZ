@@ -178,6 +178,10 @@ describe("a create Xero never answered (ALP-1198)", () => {
         const other = unanswered("other", { ...NOTE, ...inDoubt, correlationKey: "queued:1", requestPayload: { ...task("b"), creditNotes: [{}] } });
         expect(await retryAll(NOTE, task("a"), { lastErrorCode: "400", responsePayload: { response: { statusCode: 400, body: {} } } }, other)).toBeNull();
       });
+      it("MUTATION: nor does one that a send since has settled", async () => {
+        const settling = unanswered("between", { ...ACCOUNT, requestPayload: { retryOfOperationId: "original" }, correlationKey: null, createdAt: at(5), manuallyResolvedAt: at(10) });
+        expect(await retryAll(ACCOUNT, {}, {}, settling)).toBeNull();
+      });
       it("MUTATION: once the officer has resolved that send, only a note sized from the payment goes on, and counts it", async () => {
         const { original, last } = sent(NOTE, { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5000 }, "503");
         const refused = { ...last, lastErrorCode: "429" };
