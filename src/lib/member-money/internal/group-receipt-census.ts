@@ -85,12 +85,11 @@ async function paidByAnEarlierPayment(tx: Db, settlement: Settlement, uncovered:
 }
 
 /**
- * The settlement's payments (ALP-1367). A receipt is of the payment its own cash leg names, never of the one the
+ * The settlement's payments (ALP-1367, ALP-1418). A receipt is of the payment its own cash leg names, never of the one the
  * settlement points at now, a bank one by its invoice as a card one by its intent; one that names none is held to the
- * settlement's total only while it stands alone. A share
- * belongs to the receipt it is bridged to, or that credits its joiner. What no receipt covers is the current payment's
- * where that was captured and has no receipt, unless the record shows an earlier one paid for it
- * (`paidByAnEarlierPayment`); the rest is an earlier payment's, known only by its shares.
+ * settlement's total only while it stands alone. A share belongs to the receipt it is bridged to, or that credits its
+ * joiner. What no receipt covers is the current payment's where that was captured and has no receipt, unless the record
+ * shows an earlier one paid for it (`paidByAnEarlierPayment`); the rest is an earlier payment's, known only by its shares.
  */
 async function settlementPayments(tx: Db, settlement: Settlement, shares: readonly Share[]): Promise<GroupPayment[]> {
   const proven = await readSettlementGroupReceipts(tx, settlement.id);

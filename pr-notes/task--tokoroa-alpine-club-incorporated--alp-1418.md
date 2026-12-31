@@ -18,6 +18,6 @@ None
   `stripe-clearing-read.ts`: #6244, #5855, #5834, #5792, #5777, #5767.
   `keys.ts`: #6244, #6232, #6208, #5829, #5855, #5788, #5777, #5766, #5767, #5653.
   `application-read.ts`: #6208, #6103, #5801, #4776.
-  Open pull requests could not be listed from the build sandbox, so the lane checks them before merge.
+  No other open pull request touches these five files (all open ones checked on 1 Jan 2027, New Zealand time).
   Compatibility: no migration, and no stored key or posted row changes. During the switch, the old version does not know a later bank payment's receipt, so a hand-back it completes for that joiner posts its cash without that funding, as today.
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None
