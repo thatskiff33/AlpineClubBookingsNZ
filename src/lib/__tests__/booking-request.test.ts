@@ -2101,13 +2101,14 @@ describe("approveBookingRequest", () => {
         ranges: Array<{ memberId?: string | null }>,
       ) => {
         const tickWaived = ranges.some((range) => range.memberId === "custodian-1");
-        const availableBeds = 10 - (9 + (tickWaived ? 0 : 1) + ranges.length);
+        const occupiedBeds = 9 + (tickWaived ? 0 : 1) + ranges.length;
+        const availableBeds = 10 - occupiedBeds;
         return {
           available: availableBeds >= 0,
           minAvailable: availableBeds,
           nightDetails: [
-            { date: new Date("2026-08-01T00:00:00.000Z"), availableBeds },
-            { date: new Date("2026-08-02T00:00:00.000Z"), availableBeds },
+            { date: new Date("2026-08-01T00:00:00.000Z"), occupiedBeds, availableBeds, wholeLodgeHeld: false },
+            { date: new Date("2026-08-02T00:00:00.000Z"), occupiedBeds, availableBeds, wholeLodgeHeld: false },
           ],
         };
       }) as never);
@@ -2182,6 +2183,41 @@ describe("approveBookingRequest", () => {
       expect(prisma.bookingGuest.update).not.toHaveBeenCalled();
       expect(prisma.booking.updateMany).not.toHaveBeenCalled();
       expect(mockedSendApproved).not.toHaveBeenCalled();
+    });
+
+    // The engine's two answers on a four-bed lodge: this party in the hold's
+    // place, then the lodge as it stands with the hold counted (ALP-1374).
+    function stubHeldParty(input: { others: number; held: number }) {
+      mockedCheckCapacity.mockImplementation((async (
+        _lodgeId: string, _checkIn: Date, _checkOut: Date, ranges: unknown[], excludeBookingId?: string,
+      ) => {
+        const occupiedBeds = input.others + (excludeBookingId ? ranges.length : input.held);
+        const availableBeds = 4 - occupiedBeds;
+        return {
+          available: availableBeds >= 0,
+          minAvailable: availableBeds,
+          nightDetails: [{ date: new Date("2026-08-01T00:00:00.000Z"), occupiedBeds, availableBeds, wholeLodgeHeld: false }],
+        };
+      }) as never);
+    }
+
+    it("converts on a lodge others were overbooked onto, when the party takes no more beds than are held (ALP-1374)", async () => {
+      arrangeHeld("member-other");
+      stubHeldParty({ others: 4, held: 1 });
+
+      const result = await approveBookingRequest({ requestId: "req-1", adminMemberId: "admin-1" });
+
+      expect(result).toMatchObject({ type: "approved", bookingId: "held-1" });
+    });
+
+    it("refuses on that lodge when the party takes a bed more than is held (ALP-1374)", async () => {
+      arrangeHeld("member-other");
+      stubHeldParty({ others: 4, held: 0 });
+
+      const result = await approveBookingRequest({ requestId: "req-1", adminMemberId: "admin-1" });
+
+      expect(result).toEqual({ type: "capacityExceeded", fullNights: ["2026-08-01"] });
+      expect(prisma.booking.updateMany).not.toHaveBeenCalled();
     });
 
     it("converts when the guest is still the custodian (one person, one space)", async () => {
