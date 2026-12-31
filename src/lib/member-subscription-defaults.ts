@@ -14,6 +14,7 @@ import {
   loadRoleDefaultSubscriptionBehaviors,
 } from "@/lib/membership-types";
 import { ensureMemberSeasonSubscription } from "@/lib/member-season-subscription";
+import type { BookingJournalContext } from "@/lib/member-money/doors";
 import { memberDisplayName } from "@/lib/member-serialization";
 import {
   hasChosenLiabilityRule,
@@ -23,6 +24,7 @@ import {
 } from "@/lib/policies/subscription";
 import { isInSubscriptionBillingPopulation } from "@/lib/subscription-billing-population";
 import { lockSubscriptionBillingSeason } from "@/lib/subscription-billing-season-lock";
+import { lockSeasonChargesOfNotRequiredRows, reverseUnsettledSubscriptionReceipts } from "@/lib/subscription-journal-postings";
 import {
   lockSubscriptionLiabilityRuleExclusive,
   lockSubscriptionLiabilityRuleShared,
@@ -184,7 +186,8 @@ async function owesOnBillingSide(
  * cancel, capture, refund and bed-allocation writer behind that confirm. The
  * clear-up takes the season key BEFORE the rule key, so the rule key is never
  * held by anyone waiting on a confirm. Order: global `1` -> lodge -> member ->
- * rule key (shared), last (docs/CONCURRENCY_AND_LOCKING.md, writer index). It
+ * the charges covering the member (#4519, taken by the caller) -> rule key
+ * (shared), last (docs/CONCURRENCY_AND_LOCKING.md, writer index). It
  * performs NO provider calls, so it is safe to run inside the caller's
  * assignment transaction.
  */
@@ -453,8 +456,13 @@ export async function findStaleNotRequiredRows(
  * row left saying "Not required" for a member who now owes would contradict the
  * gate on every display surface and in the Xero sync.
  *
+ * A row it flips may be the exemption a family's marked cash was settling on, so
+ * it takes that receipt back in the same transaction (`INV-MONEY-061`). `journal`
+ * is required so that no caller can clear rows and leave the cash standing.
+ *
  * Runs in the CALLER'S transaction and first takes the billing season key, so it
- * serialises with billing confirm, then the liability-rule key exclusive, so it
+ * serialises with billing confirm, then the charges covering the season's
+ * `NOT_REQUIRED` rows, then the liability-rule key exclusive, so it
  * serialises with the seasonal-assignment reconcile (`INV-LOCK-003`; writer
  * index in docs/CONCURRENCY_AND_LOCKING.md). The write is one status-guarded `updateMany`
  * over {@link UNTOUCHED_NOT_REQUIRED_ROW}, so a paid, invoiced, covered
@@ -464,16 +472,26 @@ export async function findStaleNotRequiredRows(
  */
 export async function clearStaleNotRequiredRows(
   tx: Prisma.TransactionClient,
-  seasonYear: number,
-  /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
-  yearEndMonth: number,
-  /** The club's today, resolved before the transaction (`INV-LOCK-004`). */
-  today: CalendarDate,
+  /** The money journal's posting context, resolved before the transaction (`INV-LOCK-004`). */
+  journal: BookingJournalContext,
+  input: {
+    seasonYear: number;
+    /** The club's resolved year-end month, which dates `seasonYear` (#5604). */
+    yearEndMonth: number;
+    /** The club's today, resolved before the transaction (`INV-LOCK-004`). */
+    today: CalendarDate;
+    /** Who chose the rule: the actor of any receipt taken back. */
+    actorMemberId: string | null;
+  },
 ): Promise<StaleNotRequiredClearUp> {
+  const { seasonYear, yearEndMonth, today, actorMemberId } = input;
   const nothingCleared: StaleNotRequiredClearUp = { clearedCount: 0, clearedMemberIds: [] };
   await lockSubscriptionBillingSeason(tx, seasonYear);
-  // Season key first, then the rule key: a reconcile holding `lock(1)` waits on
-  // the rule key only for this clear-up's own writes, never for a confirm.
+  // #4519: the charge rows after the season key, as a confirm takes them, and
+  // before the rule key and any season row (`INV-LOCK-002`).
+  const heldChargeIds = await lockSeasonChargesOfNotRequiredRows(tx, seasonYear);
+  // The rule key last: a reconcile holding `lock(1)` waits on it only for this
+  // clear-up's own writes, never for a confirm.
   await lockSubscriptionLiabilityRuleExclusive(tx);
   const settings = await loadMembershipLockoutSettingsStrict(tx);
   const owingMemberIds = (
@@ -496,10 +514,14 @@ export async function clearStaleNotRequiredRows(
       seasonYear,
       memberId: { in: owingMemberIds },
       ...UNTOUCHED_NOT_REQUIRED_ROW,
+      // A row that became `NOT_REQUIRED` after the charges were chosen may be on
+      // a bill this does not hold. It stays, as if written after the clear-up.
+      AND: { chargeCoverage: { none: { chargeId: { notIn: heldChargeIds } } } },
     },
     data: { status: "NOT_INVOICED" },
     select: { memberId: true },
   });
+  if (flipped.length > 0) await reverseUnsettledSubscriptionReceipts(tx, journal, { heldChargeIds, actorMemberId });
   return {
     clearedCount: flipped.length,
     clearedMemberIds: flipped.map((row) => row.memberId).sort(),

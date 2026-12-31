@@ -80,6 +80,10 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     reason: "a webhook's late-capture refund holds the capture when its reservation was refused (a pure error test)",
     importOnly: true,
   },
+  "scripts/member-money-subscription-census.ts": {
+    reason: "the owner-run subscription census command (#4519, M7; `readSubscriptionCensus` in a READ ONLY snapshot)",
+    importOnly: false,
+  },
   "scripts/booking-ledger-census.ts": {
     reason: "the census command asks whether the club's journal is inactive, and prints the two member-credit reports (read-only)",
     importOnly: false,
@@ -147,6 +151,15 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
     importOnly: true,
   },
   // #4520: the switch refuses a payout start before the journal's first capture. It reads that event and posts nothing.
+  // #4519 (M7): cash a subscription charge received that pays nothing, for the finance screen and the retention check.
+  "src/app/api/admin/subscription-billing/route.ts": {
+    reason: "the Subscriptions screen shows the cash held on each charge (`readSubscriptionHeldCents`, read-only)",
+    importOnly: true,
+  },
+  "src/lib/privacy-retention-selection.ts": {
+    reason: "a former member whose subscription cash is still held is not anonymised (`readSubscriptionHeldCents`, read-only)",
+    importOnly: true,
+  },
   "src/lib/stripe-provider-posting-settings.ts": {
     reason: "the posting switch reads the journal's earliest capture so a payout start cannot precede it (read-only)",
     importOnly: false,
@@ -236,6 +249,14 @@ const DOORS: Record<string, string> = {
   "src/lib/xero-applied-credit-spent-outside-app.ts": "M5c: the converge's R10 release and its R22 write-down of the note's lot",
   "src/lib/xero-credit-note-mirror.ts": "M5c: the mirror's R22 write-down, and its undo as the exact reversal of whole write-downs",
   "src/lib/xero-inbound/credit-note-repairs.ts": "M5c: a Xero-mirrored applied-credit row, as an R10 application or give-back",
+  // #4519 (M7): subscriptions and joining fees. Each posts in its writer's own transaction, or a short one after a Xero read or call.
+  "src/lib/subscription-journal-postings.ts": "R18 with a re-bill's replacement, and R08 with its reversal, for the billing confirm and a payment marked by hand",
+  "src/lib/membership-subscription-billing.ts": "ZERO for a member the billing run exempts; its charges post through subscription-journal-postings.ts",
+  "src/lib/joining-fee-charge.ts": "R19: the joining fee an approval charges, or ZERO for an exempt member",
+  "src/lib/subscription-xero-receipts.ts": "R07: a Xero payment on a subscription charge's invoice, and its reversal once Xero deletes it",
+  "src/lib/membership-subscription-charge-close.ts": "a charge closed as already paid: its collections let go and R18 reversed exactly",
+  "src/lib/membership-cancellation-journal.ts": "R20: what a cancellation lets off, by its Xero credit note or, for an app-only bill, by the approval",
+  "src/lib/subscription-age-up-credit.ts": "the part of an age-up credit its season invoice took, off that charge; the rest is R11 in member-credit-age-up.ts",
   "src/lib/member-credit-age-up.ts": "R11 goodwill for an age-up credit, tagged age-up, with no person's approval",
 };
 /**
@@ -245,6 +266,13 @@ const DOORS: Record<string, string> = {
  * context type.
  */
 const CONTEXT_RESOLVERS: readonly string[] = [
+  // #4519: a membership change that makes an exempt member owe; `subscription-journal-postings.ts` takes the family's receipt back.
+  "src/lib/seasonal-membership-assignments.ts",
+  // #4519: the club choosing its liability rule, by a settings save or a configuration import, does the same: each
+  // resolves the context, and the clear-up in `member-subscription-defaults.ts` names its type and passes it on.
+  "src/lib/subscription-liability-settings-write.ts",
+  "src/lib/config-transfer/apply.ts",
+  "src/lib/member-subscription-defaults.ts",
   // #4516: the disputed hand-back's reduction resolves the journal; its part withdrawal posts through the hand-back journal door.
   "src/lib/manual-refund-task-dispute-reduction.ts",
   // #5197: a dispute-loss hand-back's reopen (an officer's, or a late win's) resolves the journal; its restored R05
@@ -304,21 +332,27 @@ const CONTEXT_RESOLVERS: readonly string[] = [
   "src/lib/booking-import/write.ts",
   // #5005 child D: an imported refund given as credit resolves the journal; its withdrawal posts through the hand-back journal door.
   "src/lib/booking-import/refund-credit.ts",
-  // #4517 (M5b): opening credit and an age-up's lot resolve the journal before the transaction that posts the grant.
+  // #4517 (M5b): opening credit resolves the journal before the transaction that posts the grant.
   "src/lib/opening-credit-batch.ts",
-  "src/lib/subscription-age-up-credit.ts",
+  // #4519 (M7): these resolve the journal before their transaction; what they post goes through the subscription doors above.
+  "src/lib/manual-subscription-payment.ts",
+  "src/lib/xero-membership-sync.ts",
+  "src/lib/membership-cancellation-admin.ts",
+  "src/lib/nomination.ts",
+  "src/lib/subscription-other-live-invoice.ts",
+  "src/lib/subscription-age-up-billing.ts",
   // #4517 (M5b): the one-off heal of a cancelled booking's unreversed applied credit resolves the journal before each restore.
   "src/lib/orphaned-applied-credit-backfill.ts",
 ];
 /** Anything a context resolver may say about the journal: the `./doors` entry, the resolvers and the context type. */
-const RESOLVER_VOCABULARY = /["']@\/lib\/member-money\/doors["']|\bresolveBookingMoneyPostingContext\b|\bresolveBookingDoorClock\b|\bMemberMoneyPostingContext\b|\bBookingJournalContext\b/g;
+const RESOLVER_VOCABULARY = /["']@\/lib\/member-money\/doors["']|\bresolveBookingMoneyPostingContext\b|\bresolveSubscriptionMoneyPostingContext\b|\bresolveBookingDoorClock\b|\bMemberMoneyPostingContext\b|\bBookingJournalContext\b/g;
 const BOUNDARY = "src/lib/member-money/";
 /** M3a (#4626): the one file that creates journal rows. */
 const WRITER = "src/lib/member-money/internal/store.ts";
 /** The command's entry points: nothing outside the boundary calls them; M3b's doors go through `./doors`. */
 const POSTING_COMMAND = /\b(postMemberMoneyEvent|reverseMemberMoneyJournal|writeMemberMoneyBatch)\b/;
-/** M3b's door entry points (#4627), M3c's pending charge (#4628), M4's hand-back and kept capture (#4516), M13's invoice manifests (#4525), M8's Stripe fees and payouts (#4520), M5b's and M5c's credit doors (#4517), and M6b's superseded group payment (#4518). */
-const DOOR_COMMAND = /\b(postBookingLedgerJournal|postMemberMergeTransfer|postPendingBookingJournal|postBookingReceipts|postGroupSettlementReceipt|postOrganiserExtraReceipts|postRefundObligation|withdrawRefundObligation|reserveCardRefundSlice|postCardRefundCash|postPaidAnotherWayClose|planDeadCardRefundDebtLowering|reconcileMadeRefundReservations|releaseReservationByOperator|postSupersededGroupCapture|postSupersededGroupRefund|postHandMadeSupersededGroupRefund|reverseSupersededGroupRefund|repairBookingRefundFamilies|closeKeptCaptureReturn|postHandBackObligation|postHandBackPayment|postKeptCapture|reverseKeptCapture|planPrimaryInvoiceManifest|recordPrimaryInvoiceManifest|recordPrimaryInvoiceUpdateManifest|recordSupplementaryInvoiceManifest|recordModificationCreditNoteManifest|recordRefundNoteManifest|recordRefundNotePaymentManifest|recordCaptureReceiptManifest|recordFailedLaterRefundReversalManifest|recordCombinedGroupInvoiceManifest|releaseCombinedGroupInvoiceManifest|sweepVoidedCombinedGroupInvoiceCover|postStripeProviderFact|postMemberCreditGrant|postMemberCreditApplication|postMemberCreditGiveBack|postMemberCreditRestore|postMemberCreditGrantReversal|postUnjournaledBookingCreditApplications|postMemberCreditDeduction|postMemberCreditWriteDownReversal|postMemberCreditOutsideSpend|postMemberCreditOutsideSpendUndo|postMemberCreditMergeTransfer)\b/;
+/** M3b's door entry points (#4627), M3c's pending charge (#4628), M4's hand-back and kept capture (#4516), M13's invoice manifests (#4525), M8's Stripe fees and payouts (#4520), M5b's and M5c's credit doors (#4517), M6b's superseded group payment (#4518), and M7's subscription doors (#4519). */
+const DOOR_COMMAND = /\b(postBookingLedgerJournal|postMemberMergeTransfer|postPendingBookingJournal|postBookingReceipts|postGroupSettlementReceipt|postOrganiserExtraReceipts|postRefundObligation|withdrawRefundObligation|reserveCardRefundSlice|postCardRefundCash|postPaidAnotherWayClose|planDeadCardRefundDebtLowering|reconcileMadeRefundReservations|releaseReservationByOperator|postSupersededGroupCapture|postSupersededGroupRefund|postHandMadeSupersededGroupRefund|reverseSupersededGroupRefund|repairBookingRefundFamilies|closeKeptCaptureReturn|postHandBackObligation|postHandBackPayment|postKeptCapture|reverseKeptCapture|planPrimaryInvoiceManifest|recordPrimaryInvoiceManifest|recordPrimaryInvoiceUpdateManifest|recordSupplementaryInvoiceManifest|recordModificationCreditNoteManifest|recordRefundNoteManifest|recordRefundNotePaymentManifest|recordCaptureReceiptManifest|recordFailedLaterRefundReversalManifest|recordCombinedGroupInvoiceManifest|releaseCombinedGroupInvoiceManifest|sweepVoidedCombinedGroupInvoiceCover|postStripeProviderFact|postMemberCreditGrant|postMemberCreditApplication|postMemberCreditGiveBack|postMemberCreditRestore|postMemberCreditGrantReversal|postUnjournaledBookingCreditApplications|postMemberCreditDeduction|postMemberCreditWriteDownReversal|postMemberCreditOutsideSpend|postMemberCreditOutsideSpendUndo|postMemberCreditMergeTransfer|postSubscriptionCharge|postSubscriptionExemption|postJoiningFee|postSubscriptionManualReceipt|reverseSubscriptionManualReceipt|postSubscriptionXeroReceipt|reverseSubscriptionXeroReceipt|closeSubscriptionCharge|waiveSubscriptionCharge)\b/;
 const DELEGATE_WRITE = /\.memberMoney\w*\s*\.\s*(create|update|upsert|delete)/;
 /**
  * Every name that reaches a journal row through Prisma: each relation's

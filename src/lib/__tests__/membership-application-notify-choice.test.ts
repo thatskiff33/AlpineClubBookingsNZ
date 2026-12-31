@@ -75,6 +75,12 @@ vi.mock("@/lib/email", () => emailMock);
 vi.mock("@/lib/xero-token-store", () => ({ isXeroConnected: xeroMock.isXeroConnected }));
 vi.mock("@/lib/xero-contacts", () => ({ findOrCreateXeroContact: xeroMock.findOrCreateXeroContact }));
 vi.mock("@/lib/xero-operation-outbox", () => xeroOutboxMock);
+// #4519: what the fee comes to and what it posts are proved in `subscription-journal-writers.realdb.test.ts`.
+const joiningFeeMock = vi.hoisted(() => ({
+  resolveJoiningFeeCharge: vi.fn(async (_memberId: string, _options: unknown) => ({ kind: "owed", feeAmountCents: 2_300, category: "ADULT" })),
+  postJoiningFeeCharge: vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => undefined),
+}));
+vi.mock("@/lib/joining-fee-charge", () => joiningFeeMock);
 vi.mock("@/lib/membership-subscription-billing", () => subscriptionBillingMock);
 // #4986: approval reads the Xero module; Xero on, so these pin the usual path.
 vi.mock("@/lib/xero-invoicing-guard", () =>

@@ -77,6 +77,11 @@ row is now written in the claim's own transaction (`PUT#1`), so an unwritable
 row rolls the claim back and there is nothing to release. The list below has
 155 openers.
 
+Re-cut on 31 Dec 2026 for #4519 (Sekreton ALP-762, Ledger M7): five openers join.
+The close as already paid, the cancellation approval, the waiver after a
+cancellation's credit note and the age-up credit's settle run on the budget. The
+billing confirm is the sixth exception (below).
+
 The summary table below is as of 18 Nov (157 openers) and is not re-cut: the
 four removed rows were defaults before the follow-up, and the two new
 writers came after it.
@@ -96,7 +101,7 @@ writers came after it.
 on the list: no transaction it governs waits for lock(1), so it stays a separate
 budget for row-lock waits.
 
-## The five exceptions
+## The six exceptions
 
 - `src/lib/deleted-booking-modification-payment.ts` (5 s / 10 s). A Stripe
   webhook handler. Stripe's delivery timeout caps it; 30 s here would trade a lost
@@ -122,6 +127,11 @@ budget for row-lock waits.
   later. A tighter budget therefore delays the hand-back and never loses it,
   and no caller turns its contention into a "try again" answer after the card
   was tried.
+- `src/lib/membership-subscription-billing.ts` (2 s / 60 s,
+  `SUBSCRIPTION_BILLING_CONFIRM_TIMEOUT_MS`). `confirmSubscriptionBillingPreview`
+  takes lock(1) only when it bills a voided season again (#4519). A whole-club
+  confirm touches every member in turn and needs its longer budget with or without
+  the key. The route answers a lost wait with a 503.
 
 ## How contention is answered
 
@@ -282,6 +292,10 @@ the opener's callback.
 | `lib/member-guest-consent-service.ts` | \$transaction | `removeBookingGuestInTransaction#1` | `removeBookingGuestInTransaction` → `removeClaimedConsentGuest` | defaults | budget |
 | `lib/member-partner-link.ts` | \$transaction | `acquireFuturePartnerSharedAllocationLocks#1` | `acquireFuturePartnerSharedAllocationLocks` | defaults | budget |
 | `lib/member-partner-link.ts` | \$transaction | `acquireFuturePartnerSharedAllocationLocks#1` | `acquireFuturePartnerSharedAllocationLocks` | defaults | budget |
+| `lib/membership-cancellation-admin.ts` | \$transaction | `reviewMembershipCancellationParticipant#1` | direct | defaults (#4519) | budget |
+| `lib/membership-cancellation-journal.ts` | \$transaction | `postCancellationCreditNoteWaiver#1` | direct | new (#4519) | budget |
+| `lib/membership-subscription-billing.ts` | \$transaction | `confirmSubscriptionBillingPreview#1` | direct | timeout 60 s only (#4519) | exception |
+| `lib/membership-subscription-charge-close.ts` | \$transaction | `closeAlreadyPaidSubscriptionCharge#1` | direct | defaults (#4519) | budget |
 | `lib/organiser-child-refund-executor.ts` | \$transaction | `processOrganiserChildRefundOperation#1` | direct | defaults | budget |
 | `lib/organiser-child-refund-executor.ts` | \$transaction | `recordOrganiserChildRefundStatus#1` | direct | defaults | budget |
 | `lib/organiser-child-refund.ts` | \$transaction | `planOrganiserCancelChildRefunds#1` | direct | defaults | budget |
@@ -299,6 +313,7 @@ the opener's callback.
 | `lib/school-pending-adult-resolution.ts` | \$transaction | `resolveAcceptedSchoolPendingAdults#1` | direct | defaults | budget |
 | `lib/seasonal-membership-assignments.ts` | \$transaction | `acquireFuturePartnerSharedAllocationLocks#1` | `acquireFuturePartnerSharedAllocationLocks` | defaults | budget |
 | `lib/seasonal-membership-assignments.ts` | \$transaction | `acquireFuturePartnerSharedAllocationLocks#1` | `acquireFuturePartnerSharedAllocationLocks` | defaults | budget |
+| `lib/subscription-age-up-credit.ts` | \$transaction | `settleAgeUpCreditOnInvoice#1` | direct | defaults (#4519) | budget |
 | `lib/waitlist-cross-lodge.ts` | \$transaction | `confirmCrossLodgeWaitlistOffer#1` | direct | defaults | budget |
 | `lib/waitlist-cross-lodge.ts` | \$transaction | `confirmCrossLodgeWaitlistOffer#2` | direct | defaults | budget |
 | `lib/waitlist-cross-lodge.ts` | \$transaction | `confirmCrossLodgeWaitlistOffer#3` | direct | defaults | budget |

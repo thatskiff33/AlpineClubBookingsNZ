@@ -45,7 +45,7 @@ export function spareForFailedRefund(debts: DebtsTakenTogether, failedRefundId: 
     idempotencyKey: buildCardRefundFailedLaterRecoveryKey(failedRefundId), paymentTransactionId: null, paymentTransaction: null, amountCents: refundSliceCents(slices), allocationPlan: slices as unknown as Prisma.JsonValue,
   };
   const payment = { ...debts.payment, recoveryOperations: [...debts.payment.recoveryOperations, raised] };
-  const falls = refundsBeyondDebtsOn({ ...debts, payment, operationId: failedRefundId, plan: slices, listed });
+  const falls = refundsBeyondDebtsOn({ ...debts, payment, operationId: failedRefundId, plan: slices, listed }).cents;
   return [...debts.payment.refunds].sort(compareRecordedCardRefunds).flatMap((refund) => {
     const cents = falls.get(refund.stripeRefundId) ?? 0;
     return cents > 0 && refund.paymentTransactionId ? [{ stripeRefundId: refund.stripeRefundId, paymentTransactionId: refund.paymentTransactionId, cents, recordedAt: refund.createdAt }] : [];

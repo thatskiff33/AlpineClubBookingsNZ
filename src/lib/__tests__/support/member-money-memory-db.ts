@@ -39,6 +39,9 @@ const COLUMNS: Record<string, readonly string[]> = {
   // #5535: which dashboard refund paid which debt, that the refund's journal answer follows.
   cardRefundDashboardAnswer: ["id", "paymentId", "paymentTransactionId", "stripeRefundId", "amountCents", "paymentRecoveryOperationId", "sliceIndex", "answered", "source",
     "answeredByMemberId", "undoneAt", "createdAt"],
+  // #4519 (M7): the subscription charge a door reads its recipient and components from.
+  membershipSubscriptionCharge: ["id", "recipientMemberId"],
+  membershipSubscriptionChargeComponent: ["id", "chargeId", "sortOrder"],
   // #5185: and the columns the hand-back census reads of a booking's tasks.
   manualRefundTask: ["id", "bookingId", "paymentId", "occurrenceKey", "kind", "status", "amountCents", "raisedAmountCents", "partPaymentReviewPaymentId", "reason",
     "lateCaptureApprovalIntentId", "createdAt", "completedAt", "settledAsCreditId", "reviewContext"],
@@ -56,12 +59,14 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   memberMoneyEvent: { journal: { model: "memberMoneyJournal", many: false, local: "id", foreign: "eventId" } },
   memberMoneyJournal: { event: one("memberMoneyEvent", "eventId"), reversedBy: { model: "memberMoneyJournal", many: false, local: "id", foreign: "reversesJournalId" },
     sources: many("memberMoneySourceLink", "journalId"), lines: many("memberMoneyLine", "journalId"), applications: many("memberMoneyApplication", "journalId") },
-  memberMoneySourceLink: { bookingLedgerLine: one("bookingLedgerLine", "bookingLedgerLineId"), postings: many("memberMoneySourcePosting", "sourceLinkId") },
+  membershipSubscriptionCharge: { components: many("membershipSubscriptionChargeComponent", "chargeId") },
+  memberMoneySourceLink: { journal: one("memberMoneyJournal", "journalId"), bookingLedgerLine: one("bookingLedgerLine", "bookingLedgerLineId"), postings: many("memberMoneySourcePosting", "sourceLinkId") },
   bookingLedgerLine: { booking: one("booking", "bookingId"), reversedBy: { model: "bookingLedgerLine", many: false, local: "id", foreign: "reversesLineId" } },
   groupBooking: { joins: many("groupBookingJoin", "groupBookingId"), organiserBooking: one("booking", "organiserBookingId") },
   groupBookingSettlement: { groupBooking: one("groupBooking", "groupBookingId") },
   memberMoneyObligation: { journal: one("memberMoneyJournal", "journalId"), lines: many("memberMoneyLine", "obligationId") },
-  memberMoneyLine: { journal: one("memberMoneyJournal", "journalId"), source: one("memberMoneySourceLink", "sourceLinkId"), obligation: one("memberMoneyObligation", "obligationId") },
+  memberMoneyLine: { reversedBy: { model: "memberMoneyLine", many: false, local: "id", foreign: "originalLineId" }, applications: many("memberMoneyApplication", "sourceLineId"),
+    journal: one("memberMoneyJournal", "journalId"), source: one("memberMoneySourceLink", "sourceLinkId"), obligation: one("memberMoneyObligation", "obligationId") },
   memberMoneyApplication: { journal: one("memberMoneyJournal", "journalId"), obligation: one("memberMoneyObligation", "obligationId"),
     reversedBy: { model: "memberMoneyApplication", many: false, local: "id", foreign: "reversesApplicationId" } },
   payment: { booking: one("booking", "bookingId"), transactions: many("paymentTransaction", "paymentId") },
@@ -108,7 +113,7 @@ export class MemberMoneyMemoryDb {
         const savepoint = /^(ROLLBACK TO SAVEPOINT|RELEASE SAVEPOINT|SAVEPOINT) (\w+)$/.exec(text);
         if (savepoint) { this.savepoint(savepoint[1]!, savepoint[2]!); return 0; }
         // #4516: a door's debtor read locks its booking row; one lock call names a row, so it answers 1.
-        if (!text.includes(`FROM "Payment"`) && !text.includes(`FROM "Booking"`)) throw new Error(`memory db: unmodelled $executeRaw ${text}`);
+        if (!text.includes(`FROM "Payment"`) && !text.includes(`FROM "Booking"`) && !text.includes(`FROM "MembershipSubscriptionCharge"`)) throw new Error(`memory db: unmodelled $executeRaw ${text}`);
         return 1;
       },
       $queryRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => {
@@ -164,27 +169,34 @@ export class MemberMoneyMemoryDb {
       const nested = spec === true ? {} : spec as { where?: WhereInput; select?: Row; include?: Row; orderBy?: unknown };
       const related = this.related(row, relation);
       if (relation.many) {
-        const list = this.sorted(this.rows(relation.model, nested.where).filter((r) => (related as Row[]).includes(r)), nested.orderBy);
+        const list = this.sorted(relation.model, this.rows(relation.model, nested.where).filter((r) => (related as Row[]).includes(r)), nested.orderBy);
         out[key] = list.map((r) => this.project(relation.model, r, nested));
       } else out[key] = related ? this.project(relation.model, related as Row, nested) : null;
     }
     return out;
   }
 
-  private sorted(rows: Row[], orderBy: unknown): Row[] {
-    const order = (Array.isArray(orderBy) ? orderBy : orderBy ? [orderBy] : []) as Record<string, "asc" | "desc">[];
-    const value = (v: unknown) => (v instanceof Date ? v.getTime() : v) as string | number;
+  private sorted(model: string, rows: Row[], orderBy: unknown): Row[] {
+    type Order = { [key: string]: "asc" | "desc" | Order };
+    const order = (Array.isArray(orderBy) ? orderBy : orderBy ? [orderBy] : []) as Order[];
+    /** The column an order names, through its to-one relations, and its direction. */
+    const read = (from: string, row: Row | null, o: Order): [string | number, "asc" | "desc"] => {
+      const [k, dir] = Object.entries(o)[0]!;
+      if (typeof dir === "object") { const relation = RELATIONS[from]![k]!; return read(relation.model, row && this.related(row, relation) as Row | null, dir); }
+      const v = row?.[k];
+      return [(v instanceof Date ? v.getTime() : v) as string | number, dir];
+    };
     return [...rows].sort((a, b) => {
-      for (const o of order) for (const [k, dir] of Object.entries(o)) {
-        if (value(a[k]) === value(b[k])) continue;
-        return (value(a[k]) < value(b[k]) ? -1 : 1) * (dir === "desc" ? -1 : 1);
+      for (const o of order.flatMap((entry) => Object.entries(entry).map(([k, dir]) => ({ [k]: dir })))) {
+        const [[left, dir], [right]] = [read(model, a, o), read(model, b, o)];
+        if (left !== right) return (left < right ? -1 : 1) * (dir === "desc" ? -1 : 1);
       }
       return 0;
     });
   }
 
   private find(model: string, args: { where?: WhereInput; orderBy?: unknown; take?: number; skip?: number; cursor?: { id: string } }): Row[] {
-    let rows = this.sorted(this.rows(model, args.where), args.orderBy);
+    let rows = this.sorted(model, this.rows(model, args.where), args.orderBy);
     if (args.cursor) rows = rows.slice(rows.findIndex((r) => r.id === args.cursor!.id));
     rows = rows.slice(args.skip ?? 0);
     return args.take === undefined ? rows : rows.slice(0, args.take);
@@ -220,7 +232,7 @@ export class MemberMoneyMemoryDb {
         const each = (keys: Record<string, true> | undefined, of: (present: Row[], key: string) => unknown) =>
           Object.fromEntries(Object.keys(keys ?? {}).map((key) => [key, of(rows.filter((r) => r[key] !== null), key) ?? null]));
         return {
-          _min: each(args._min, (present, key) => this.sorted(present, { [key]: "asc" })[0]?.[key]),
+          _min: each(args._min, (present, key) => this.sorted(model, present, { [key]: "asc" })[0]?.[key]),
           _sum: each(args._sum, (present, key) => (present.length === 0 ? null : present.reduce((sum, r) => sum + Number(r[key]), 0))),
         };
       },

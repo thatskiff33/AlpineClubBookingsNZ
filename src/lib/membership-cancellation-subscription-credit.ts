@@ -107,6 +107,7 @@
  * authenticates.
  */
 
+import type { Prisma } from "@prisma/client";
 import { memberName } from "@/lib/member-serialization";
 import type {
   MembershipCancellationBlocker,
@@ -310,6 +311,20 @@ export async function loadLiveMembersCoveredBySubscriptionInvoices(
   }
 
   return coveredByInvoiceId;
+}
+
+/**
+ * The same question of a charge billed in the app only (#4519), which no invoice
+ * names: how many other members it actively covers whose membership has not been
+ * cancelled. Coverage is written with the charge, so it is the whole record.
+ */
+export function countOtherLiveMembersCoveredByCharge(
+  db: Pick<Prisma.TransactionClient, "membershipSubscriptionChargeCoverage">,
+  params: { chargeId: string; leavingMemberId: string },
+): Promise<number> {
+  return db.membershipSubscriptionChargeCoverage.count({
+    where: { chargeId: params.chargeId, releasedAt: null, subscription: { memberId: { not: params.leavingMemberId }, member: { cancelledAt: null } } },
+  });
 }
 
 /**

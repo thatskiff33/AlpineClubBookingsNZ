@@ -1207,7 +1207,10 @@ function MembershipCancellationRequests() {
                                 cleared with an allocated Xero credit note —
                                 unless the invoice also covers other members who
                                 are staying, in which case nothing is credited
-                                automatically and it is said above.
+                                automatically and it is said above. An unpaid
+                                subscription billed in the app only is let off
+                                when the last member it covers leaves, unless
+                                one of them is marked paid.
                               </div>
                               <div className="flex flex-wrap gap-2">
                                 <ViewOnlyActionButton

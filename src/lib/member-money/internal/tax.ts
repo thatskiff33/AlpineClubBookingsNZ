@@ -1,4 +1,4 @@
-import type { ClubTaxTreatment } from "../../club-tax-settings";
+import { clubTaxRateOfCode, type ClubTaxTreatment } from "../../club-tax-settings";
 import { MAX_INTEGER_CENTS } from "../../money-input";
 
 /** A charge's frozen split: integer cents, gross = net + tax, and the code it was taxed under. */
@@ -28,6 +28,51 @@ export function splitTaxInclusiveGross(grossCents: number, treatment: ClubTaxTre
   return { grossCents, netCents: grossCents - taxCents, taxCents, taxCode: treatment.taxCode };
 }
 
+/**
+ * What is left of a posted component, split again under the code it was posted
+ * with, never today's (`INV-MONEY-041`): the remainder a partial reduction
+ * charges back. `null` (posted untaxed) stays untaxed.
+ */
+export function splitUnderPostedCode(grossCents: number, taxCode: string | null): MemberMoneyTaxSplit | "untaxed" {
+  if (taxCode === null) return "untaxed";
+  const rateBasisPoints = clubTaxRateOfCode(taxCode);
+  if (rateBasisPoints === null) throw new Error(`The posted tax code ${taxCode} names no rate.`);
+  return splitTaxInclusiveGross(grossCents, { registered: true, rateBasisPoints, taxCode, xeroTaxType: "" })!;
+}
+
+/**
+ * Share integer cents over integer weights, in weight order: each exact share is
+ * total × weight / weights' sum, signed, floored, and the cents left over go one
+ * each to the largest remainders, the earliest first on a tie. The shares sum to
+ * the total exactly. Weights that sum to zero share nothing. BigInt throughout
+ * (`INV-MONEY-003`). For a total from 0 to the weights' sum, over weights that
+ * are not negative, no share exceeds its weight: a leftover cent only goes to a
+ * share that was rounded down.
+ */
+export function allocateByLargestRemainder(totalCents: number, weights: readonly number[]): number[] {
+  if (![totalCents, ...weights].every(Number.isSafeInteger)) throw new Error("A shared total and its weights must be integers.");
+  const total = BigInt(totalCents);
+  const sum = weights.reduce((running, weight) => running + BigInt(weight), 0n);
+  if (sum === 0n) return weights.map(() => 0);
+  if (sum < 0n) throw new Error("Weights must not sum to less than zero.");
+  const shares = weights.map((weight, index) => {
+    const scaled = total * BigInt(weight);
+    // Floor division for a signed numerator over a positive sum.
+    let floor = scaled / sum;
+    if (scaled % sum < 0n) floor -= 1n;
+    return { index, floor, remainder: scaled - floor * sum };
+  });
+  let left = total - shares.reduce((running, share) => running + share.floor, 0n);
+  const byRemainder = [...shares].sort((a, b) =>
+    a.remainder === b.remainder ? a.index - b.index : a.remainder > b.remainder ? -1 : 1);
+  for (const share of byRemainder) {
+    if (left === 0n) break;
+    share.floor += 1n;
+    left -= 1n;
+  }
+  return shares.map((share) => Number(share.floor));
+}
+
 /** Each line's share of a component's tax, in line order, or why there is none. */
 export type MemberMoneyLineTaxAllocation = { lineTaxCents: number[] } | { problem: string };
 
@@ -35,10 +80,9 @@ export type MemberMoneyLineTaxAllocation = { lineTaxCents: number[] } | { proble
  * Share one component's journal tax across the invoice lines that bill it
  * (#5208, owner decision 18 Nov 2026, Option A: the journal's GST is the figure
  * of record). Each line's exact share is tax × line gross / component gross,
- * signed, so a promo line takes negative tax. Every share is floored and the
- * cents left over go one each to the largest remainders, the earliest line
- * first on a tie, so the shares sum to the component's tax exactly and each is
- * within a cent of its exact share. BigInt throughout (`INV-MONEY-003`).
+ * signed, so a promo line takes negative tax, and the shares sum to the
+ * component's tax exactly, each within a cent of its exact share
+ * (`allocateByLargestRemainder`).
  *
  * A problem, never a throw, when the inputs cannot be shared: tax below zero or
  * above the lines' gross, or a value that is not integer cents.
@@ -51,23 +95,7 @@ export function allocateTaxAcrossLines(componentTaxCents: number, lineGrossCents
   const gross = lineGrossCents.reduce((sum, cents) => sum + BigInt(cents), 0n);
   if (tax < 0n) return { problem: "the component's tax is below zero" };
   if (tax > gross) return { problem: "the component's tax is more than its lines' gross" };
-  if (gross === 0n) return { lineTaxCents: lineGrossCents.map(() => 0) };
-  const shares = lineGrossCents.map((cents, index) => {
-    const scaled = tax * BigInt(cents);
-    // Floor division for a signed numerator over a positive gross.
-    let floor = scaled / gross;
-    if (scaled % gross < 0n) floor -= 1n;
-    return { index, floor, remainder: scaled - floor * gross };
-  });
-  let left = tax - shares.reduce((sum, share) => sum + share.floor, 0n);
-  const byRemainder = [...shares].sort((a, b) =>
-    a.remainder === b.remainder ? a.index - b.index : a.remainder > b.remainder ? -1 : 1);
-  for (const share of byRemainder) {
-    if (left === 0n) break;
-    share.floor += 1n;
-    left -= 1n;
-  }
-  return { lineTaxCents: shares.map((share) => Number(share.floor)) };
+  return { lineTaxCents: allocateByLargestRemainder(componentTaxCents, lineGrossCents) };
 }
 
 /**

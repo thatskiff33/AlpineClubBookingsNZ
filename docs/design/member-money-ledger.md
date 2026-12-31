@@ -1823,6 +1823,36 @@ events disagree), `JOURNAL_LOT_WITHOUT_ROW` and `LOT_ON_ANOTHER_MEMBER`. None
 holds the gate before M9. A spend row does not store which lot it drew on, so
 what `MemberCredit` has left on one lot cannot be compared: a stated limit.
 
+### M7 subscriptions and joining fees
+
+Owner decisions on #4519: a new bill for a season whose unpaid invoice was voided
+replaces the old debt (10 Nov 2026); M7 ships whole (18 Nov 2026); and, on
+31 Dec 2026, subscriptions bill in the app only while Xero is off, cash on a
+charge closed as already paid stays held for the member, and a part reduction is
+split in proportion. The rules are `INV-MONEY-060` and `INV-MONEY-061`.
+
+- **Keys.** R18 is named by the charge, R19 by the member, R07 by Xero's payment
+  id. R08 uses a reversal chain, so no key holds a clock, and a charge has one live
+  hand payment, plus its top-up where a payment beside it was deleted. R20 is named by the cancellation participant or the age-up
+  adjustment.
+- **Receipt and collection are separate events.** A close can then let go of the
+  cash without reversing it, and an unmark can still reverse it later.
+- **Reductions.** R20 takes whole components out and charges what is left back
+  under the tax code first posted, so net and GST stay exact for each component.
+- **Member merge.** D4 moves the balance. A later collection opens a successor
+  obligation for the new recipient. An exact reversal repeats the old name and has
+  its balance carried over in the same transaction.
+- **Held cash.** It is a credit on the member's receivable that no application
+  uses. Nothing puts it to a later bill. When a payment is reversed, the same open
+  charge's held cash takes its place, so a payment deleted and entered again in
+  Xero settles whichever is read first.
+- **The census** (`member-money:subscription-census`) takes the deploy time from
+  the operator and never guesses it.
+
+Not in M7: withdrawing an app-only bill confirmed by mistake, taking payment for a
+joining fee in the app, recording a joining fee an officer invoices later, and
+history from before the deploy (M9, #4521).
+
 ## 11. Proposed children, in shipping order
 
 The owner approves this design before these issues are filed or built. Labels
@@ -1842,7 +1872,7 @@ than opening a competing implementation lane.
 | M5b — Post the app's credit writers | R09/R10 from `member-credit` give-backs, applications, elections and restores, slices from `CREDIT_LOT_USE_ORDER`; opening and age-up lots classified; a row the door cannot take whole stays unjournaled and the census names why. No back-post: older credit is M9's (owner, 30 Dec 2026, [record](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8204358528)). | M5a; #3879/#4347 | High: credit/money |
 | M5c — Post approvals, outside spend, repairs and merge | R11 grants and debits (own money and officer deductions), overpayment slices, R22 outside spend, Xero-origin R10 repairs and D4's member-merge transfer of credit lots. | M5b | High: credit/money |
 | M6 — Post organiser receipts and child obligations | R15 with combined invoice/source coverage, one cash receipt and frozen child applications/refunds; prove group sums and avoid child double counting. In two parts: M6a the receipts, [M6b](#m6b-group-refunds-and-hand-backs) the refunds and hand-backs. | M3–M5 | High: group settlement |
-| M7 — Post subscriptions and joining/member fees | R18–R20 from immutable snapshots, family recipient/coverage, manual-paid/cancellation behaviour; local charge evidence works without Xero delivery. | M1; M4 for settlement adapters; D3 before tax activation | High: membership/money |
+| M7 — Post subscriptions and joining/member fees | Built as [M7](#m7-subscriptions-and-joining-fees). R18–R20 from immutable snapshots, family recipient/coverage, manual-paid/cancellation behaviour; local charge evidence works without Xero delivery. | M1; M4 for settlement adapters; D3 before tax activation | High: membership/money |
 | M8 — Record provider fees and clearing transfers | R16/R17, source-identity fee/payout evidence and reversal, settings/account coding; clearing report without bank-reconciliation UI. | M1, M4; #4908: the provider transports and owner-captured `recorded-sandbox` fixtures before provider activation (#4460's fakes alone do not meet it) | High: provider/accounting |
 | M9 — Prove and back-post the complete journal | R26 dry-run/apply tool, exact adopted provider coverage, missing-source report and structural/legacy parity census, owner-run command card and tested rollback reconstruction. Includes the credit rows written before M5, moved here from #4517 (owner, 30 Dec 2026, [record](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8204358528)). No read switch. | M2–M8; D3; discharge original #3584 history blockers | High: historical money |
 | M10 — Route every Xero member-money change through one door | Versioned inbox/object heads, ownership registry, echo/stale/void handling, outside-spend/reversal and tasks; cohort activation plus old-worker drain and journal-derived compatibility. Remove replaced recount mutations. | M4–M9, D2/D3, per-pair proofs run through the #4908 transports (the #4460 fakes behind the app's real clients) | Critical: inbound authority/concurrency |

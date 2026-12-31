@@ -2542,6 +2542,66 @@ A drift finding needs investigation; the command never rewrites an existing
 journal or silently resizes cash. Failure rolls back the current payment's
 transaction; earlier committed payments remain safe to replay.
 
+### Census the subscription charges (Ledger M7)
+
+Run after the release that carries Ledger M7 (#4519) is live and the old one has
+stopped, and again after the next annual batch. The owner runs it, under a
+SELECT-only role against production.
+
+```bash
+pnpm run member-money:subscription-census --since 2027-01-20T21:00:00+13:00
+```
+
+`--since` is when the old release stopped serving. The command cannot know it, so
+it has no default. A charge created before it was never posted and is not a fault;
+M9 (#4521) back-posts it. The command reads one snapshot. It writes nothing,
+repairs nothing and asks no provider. Exit status: 0 no fault, 1 the command
+failed, 2 at least one fault. A club whose money journal is paused for its
+currency is told so.
+
+`faults` should be empty:
+
+- `CHARGE_WITHOUT_EVENT`: a charge made since the deploy is not in the journal.
+- `CHARGE_AMOUNT_DRIFT`, `CHARGE_POSTED_TWICE`, `EVENT_WITHOUT_CHARGE`: the charge
+  and its journal entry disagree, or one has no other half.
+- `PAID_WITHOUT_PROOF`: the members read as paid and the journal holds no payment.
+  Usual causes: a Xero payment the app has not read yet, or an invoice settled by a
+  credit someone made in Xero. For a charge with a Xero invoice, run **Incremental
+  Sync** first. For one billed in the app only, or paid by hand, a sync changes
+  nothing: use **Mark as unpaid** on the member's row, then **Mark as paid
+  (manual)** again, which records the payment.
+- `PAYMENT_ON_UNSETTLED_CHARGE`: a payment marked by hand stands while a member it
+  covers is unpaid.
+- `PAID_CHARGE_BILLED_AGAIN`: a voided charge that had been paid was billed again.
+  The new bill is not in the journal. Decide which one the member owes.
+- `REPLACED_CHARGE_STILL_OWED`: a season is owed twice, on a voided charge and on
+  the bill that replaced it.
+- `MARK_WITHOUT_RECEIPT_AFTER_REBILL`: a family bill was voided, one member is marked
+  paid by hand, and the rest were then billed again without them. The new bill took
+  what was left of the old one out of the journal, so nothing records what that member paid. The cents
+  shown are the old bill's, not the payment: the mark holds no amount. Find out what
+  they paid. If it was only their own share, use **Mark as unpaid** on their row and bill
+  them. With Xero off, then use **Mark as paid (manual)**. With Xero on, billing them
+  sends an invoice, and **Mark as paid (manual)** is refused once it exists: record the
+  payment against that invoice in Xero instead.
+  If they paid for the whole family, ask a developer.
+- `REVERSAL_DRIFT`: a closed charge is still owed, or a live one is reversed.
+- `DELETED_PAYMENT_STANDS`: Xero deleted a payment the journal still counts.
+- `APP_ONLY_CHARGE_IN_XERO`: a charge billed in the app only has a Xero link or a Xero
+  operation. If Xero holds an invoice for it, void it there.
+
+`information` is expected, and lists what an officer may want to act on:
+
+- `CASH_HELD`: money received on a charge that pays nothing now, such as after a
+  close, a mark made again after one, or an overpayment.
+- `PART_MARKED_FAMILY`: only some of a family are marked paid, so no payment is
+  recorded yet.
+- `NOBODY_LEFT_TO_PAY`: a bill made in the app only is still owed after everyone it
+  covers has left.
+- `VOIDED_DEBT_STANDS`: a voided, unpaid charge nobody has billed again.
+
+Give any fault you cannot explain to a developer. Nothing here is repaired by hand.
+
 ### Reconcile and census card refund reservations (M4c)
 
 Before a card refund slice is sent, the journal reserves its debt (#4516). A

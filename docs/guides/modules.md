@@ -91,12 +91,13 @@ uses the manual alternative:
 | Feature | Without Xero |
 | --- | --- |
 | Internet Banking payments (bank transfer against a Xero invoice) | Take card payments, or record a bank transfer by hand on the booking |
-| Annual subscription invoicing (the annual batch and its retries) | Bill members outside the app; record a listed member's payment with **Mark as paid (manual)** in [Subscriptions](subscriptions.md#if-the-club-does-not-use-xero) |
-| Subscription and joining-fee invoices on application approval | Approval still succeeds without them and warns you; invoice the new member outside the app |
+| Subscription invoices in Xero, and emailing them | Confirming the annual batch bills members in the app only. Tell them what they owe, and record each payment with **Mark as paid (manual)** in [Subscriptions](subscriptions.md#if-the-club-does-not-use-xero) |
+| Subscription and joining-fee invoices on application approval | Approval bills the new member's subscription in the app only and records the joining fee as owed. It warns you, so you can tell them. The app cannot take a joining fee's payment yet |
 | The Finance dashboard's Xero data (monthly accounts figures from the finance sync) | Use [Reports](reports.md), which read the app's own bookings and payments |
 
 While Xero is off, the app writes no subscription or joining-fee invoice work,
-so nothing waits to go out late the day Xero is switched back on.
+so nothing waits to go out late the day Xero is switched back on. A subscription
+billed in the app only is never invoiced in Xero later either.
 
 Each card's **readiness** badge reads Enabled, Disabled, or **Needs setup** (the
 module is on but a dependency — credentials, an API key, inventory — is missing).
@@ -109,7 +110,7 @@ module is on but a dependency — credentials, an API key, inventory — is miss
 | A module shows "Needs setup" | It's on but a dependency isn't configured | Add the named credential/API key/inventory; see [`CONFIGURATION.md`](../../CONFIGURATION.md) |
 | A page still 404s after enabling | The change was not saved, or the target page is open in another tab | Check that Save succeeded; use **Refresh** to reload settings and menus here, and reload the target tab if it was already open |
 | Enabling Internet Banking payments does nothing | It depends on Xero integration | Enable Xero integration first |
-| Subscriptions can't confirm the annual batch, or an approval says subscription invoicing is off | Subscription and joining-fee invoicing depend on Xero integration | Bill outside the app and record listed members' payments with **Mark as paid (manual)**, or enable Xero integration ([What needs Xero](#what-needs-xero)) |
+| Subscriptions says charges are billed in the app only, or an approval says so | Xero integration is off, so there is no Xero invoice to raise | Tell members what they owe and record payments with **Mark as paid (manual)**. To send Xero invoices, enable Xero integration before you confirm ([What needs Xero](#what-needs-xero)) |
 
 ## Related links
 

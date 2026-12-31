@@ -10,6 +10,7 @@ import {
   clearStaleNotRequiredRows,
   type StaleNotRequiredClearUp,
 } from "@/lib/member-subscription-defaults";
+import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
 import { MEMBERSHIP_LOCKOUT_SETTINGS_ID } from "@/lib/membership-lockout-settings";
 import {
   hasChosenLiabilityRule,
@@ -134,7 +135,7 @@ export function liabilityChoiceToWrite(
  * Upsert the lockout settings row. A save that leaves the club on a chosen
  * liability rule also clears the season's stale `NOT_REQUIRED` rows, in ONE
  * transaction under the billing season key (season lock -> settings ->
- * clear-up, which takes the liability-rule key itself), so a billing confirm
+ * clear-up, which takes the charge rows and the liability-rule key itself), so a billing confirm
  * sees the rule and the rows from before the save or after it, never half of
  * each, and a seasonal-assignment reconcile runs wholly before or after the
  * clear-up. The caller resolves the club's
@@ -169,6 +170,7 @@ export async function saveLockoutSettings(
     };
   }
   const { seasonYear, yearEndMonth, today } = input;
+  const journal = await resolveSubscriptionMoneyPostingContext();
   return db.$transaction(async (tx) => {
     await lockSubscriptionBillingSeason(tx, seasonYear);
     // No liability-rule key here (#5190 review): the upsert may wait on the
@@ -178,7 +180,9 @@ export async function saveLockoutSettings(
     // reads the rule this upsert wrote.
     const record = await tx.membershipLockoutSettings.upsert(upsert);
     const clearedStaleRows: StaleNotRequiredClearUp | null =
-      await clearStaleNotRequiredRows(tx, seasonYear, yearEndMonth, today);
+      await clearStaleNotRequiredRows(tx, journal, {
+        seasonYear, yearEndMonth, today, actorMemberId: input.data.updatedByMemberId ?? null,
+      });
     return { record, clearedStaleRows };
   }, {
     // The season key may be held by a billing confirm for its whole budget.

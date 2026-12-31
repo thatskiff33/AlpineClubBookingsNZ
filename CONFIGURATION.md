@@ -1690,7 +1690,9 @@ The preview resolves the selected membership year's effective annual fee,
 explicit family recipient, billing basis, and proration rule without writing or
 calling Xero. The preview also requires an explicitly configured
 `subscriptionIncome` account mapping and freezes its account/item identifiers;
-the legacy account-code fallback is not sufficient for a billing run. `NONE`
+the legacy account-code fallback is not sufficient for a billing run. While the
+Xero module is off no mapping is needed, and confirming bills in the app only with
+no outbox rows (`INV-INT-040`). `NONE`
 charges the full GST-inclusive integer-cent annual amount;
 `REMAINING_MONTHS_INCLUSIVE` charges annual cents multiplied by the decision
 month through membership-year end, divided by 12 and rounded to cents. The

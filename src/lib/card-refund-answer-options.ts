@@ -1,7 +1,7 @@
 /**
  * ALP-1203 (`INV-PAY-176`, `INV-PAY-190`): WHAT AN OFFICER CAN SAY A HAND-MADE STRIPE REFUND WAS FOR, AND WHAT EACH ANSWER WOULD DO, for the
  * dialog on Stuck States. A held card refund is asked about every refund it names that the app did not make, whether or not a question was
- * stored for it: one that fits no debt by its amount and time was never asked about, and holds the row all the same. Where nothing waits any
+ * stored for it: an older release stored none for one that fits no debt by its amount and time, which holds the row all the same. Where nothing waits any
  * more, as after a refund it waited for failed, a refund answered for another card refund that has money left is offered too, if that answer
  * given again settles this one.
  *
@@ -11,11 +11,12 @@
 import { answeredRowDueAt, debtsRefundCouldRepay, heldOnNamedRefunds, type AnsweredRow, type GivenAnswer } from "@/lib/card-refund-answer-plan";
 import { answerCannotStand, answerRefusedBecause, answeredRowHeldOn, planCheckedAnswer, recordedAnsweredRefunds, type SettledRow } from "@/lib/card-refund-answer-settlement";
 import { liveAnswersOnPayments, type DashboardRefundChoice, type DashboardRefundRowFacts, type StoredAnswer } from "@/lib/card-refund-dashboard-answer-store";
+import { heldSendCents } from "@/lib/card-refund-charge-left";
 import { DEAD_CARD_REFUND_PAYMENT_SELECT, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { handMadeRefundsToCheckIn, refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { refundWithMoneyLeft } from "@/lib/card-refund-spare-on-debt";
-import { isCountedCardRefund, isOpenCardRefundOperationStatus } from "@/lib/open-card-refund-owed";
+import { isCountedCardRefund, isOpenCardRefundOperationStatus, stripeMadeAt } from "@/lib/open-card-refund-owed";
 import { prisma } from "@/lib/prisma";
 import { parseRefundAllocationPlan } from "@/lib/refund-allocation-plan";
 
@@ -55,6 +56,8 @@ export interface AnswerableDashboardRefund extends Omit<DashboardRefundChoice, "
   state: DashboardRefundChoice["state"] | "paid-another";
   /** The answers to choose from; on a refund already answered, that answer again, where giving it once more settles a held row. */
   options?: AnswerOption[];
+  /** When Stripe made it, as an ISO instant; absent where the app has no record of it. */
+  madeAt?: string;
 }
 
 export type AnswerableRowFacts = Omit<DashboardRefundRowFacts, "dashboardRefunds"> & {
@@ -70,16 +73,16 @@ export const sendAtForScreen = (sendAt: Date | null, now: Date): string | null =
 export const answerOutcomes = (rows: readonly SettledRow[], now: Date): AnswerOutcome[] =>
   rows.map((row) => ({ ...row, sendAt: sendAtForScreen(row.sendAt, now) }));
 
-const debtOf = (row: DebtsTakenTogether["payment"]["recoveryOperations"][number]): AnswerDebt => ({
+const debtOf = (payment: DebtsTakenTogether["payment"], row: DebtsTakenTogether["payment"]["recoveryOperations"][number]): AnswerDebt => ({
   operationId: row.id,
-  amountCents: row.amountCents,
+  amountCents: heldSendCents(payment, row) ?? row.amountCents,
   raisedAt: row.createdAt.toISOString(),
   closed: !isOpenCardRefundOperationStatus(row.status),
 });
 
 function optionFor(debts: DebtsTakenTogether, payment: DeadCardRefundPayment, given: GivenAnswer, { owedCents, again, now }: { owedCents: number; again: boolean; now: Date }): AnswerOption {
   const named = debts.payment.recoveryOperations.find((row) => row.id === given.debtId);
-  const debt = named ? debtOf(named) : null;
+  const debt = named ? debtOf(debts.payment, named) : null;
   const cannot = again ? null : answerCannotStand(payment, given.stripeRefundId, given.debtId);
   if (cannot !== null) return { debt, refusal: cannot, rows: [] };
   const plan = planCheckedAnswer(debts, payment, given, recordedAnsweredRefunds(debts, given.stripeRefundId));
@@ -125,7 +128,7 @@ export async function withAnswerOptions<T extends { operationId: string; owedCen
     const answers = live.filter((answer) => answer.paymentId === operation.paymentId);
     const dashboardRefunds = answerable(row, operation, { payment, debts, answers, now });
     if (dashboardRefunds.length === 0) return row;
-    return { ...row, dashboardRefunds, answerDebts: debts.payment.recoveryOperations.map(debtOf) };
+    return { ...row, dashboardRefunds, answerDebts: debts.payment.recoveryOperations.map((each) => debtOf(debts.payment, each)) };
   }));
 }
 
@@ -151,9 +154,11 @@ function answerable(
     if (!recorded) continue;
     shown.push({ answerId, stripeRefundId, amountCents: recorded.amountCents, state: "paid-another" });
   }
-  return shown.flatMap((choice): AnswerableDashboardRefund[] => {
-    const { stripeRefundId, amountCents } = choice;
-    const paymentTransactionId = debts.payment.refunds.find((refund) => refund.stripeRefundId === stripeRefundId)?.paymentTransactionId ?? answers.find((each) => each.stripeRefundId === stripeRefundId)?.paymentTransactionId ?? "";
+  return shown.flatMap((each): AnswerableDashboardRefund[] => {
+    const { stripeRefundId, amountCents } = each;
+    const recorded = debts.payment.refunds.find((refund) => refund.stripeRefundId === stripeRefundId);
+    const choice = recorded ? { ...each, madeAt: stripeMadeAt(recorded).toISOString() } : each;
+    const paymentTransactionId = recorded?.paymentTransactionId ?? answers.find((each) => each.stripeRefundId === stripeRefundId)?.paymentTransactionId ?? "";
     const option = (debtId: string | null, again: boolean) => optionFor(debts, payment, { stripeRefundId, amountCents, paymentTransactionId, debtId }, { owedCents: row.owedCents, again, now });
     if (choice.state === "ask") return [{ ...choice, options: [...debtsRefundCouldRepay(debts, stripeRefundId).map(({ id }) => option(id, false)), option(null, false)] }];
     // Held on a refund an officer had answered already, or whose other question went away since: the same answer settles it.
