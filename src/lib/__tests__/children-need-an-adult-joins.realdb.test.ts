@@ -92,6 +92,7 @@ async function clean(): Promise<void> {
   const payments = (await prisma.payment.findMany({ where: { bookingId }, select: { id: true } })).map(({ id }) => id);
   await prisma.auditLog.deleteMany({ where: { OR: [{ targetId: bookingId }, { memberId }, { actorMemberId: memberId }, { subjectMemberId: memberId }] } });
   await prisma.owedNotice.deleteMany({ where: { subjectId: bookingId } });
+  await prisma.processedWebhookEvent.deleteMany({ where: { eventId: { startsWith: `evt_${PREFIX}` } } });
   await prisma.emailLog.deleteMany({ where: { OR: [{ bookingId }, { to: { startsWith: PREFIX } }] } });
   await prisma.paymentLink.deleteMany({ where: { bookingId } });
   await releaseBookingFinancialHistoryForTeardown(prisma, ids);

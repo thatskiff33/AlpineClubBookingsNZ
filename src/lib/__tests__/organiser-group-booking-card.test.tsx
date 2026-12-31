@@ -388,13 +388,38 @@ describe("OrganiserGroupBookingCard settlement", () => {
     );
 
     expect(
-      await screen.findByText(/Paying for themselves: Cam Late\. They joined after your payment, so they pay for their own places/)
+      await screen.findByText(/Paying for themselves: Cam Late\. They were not in your payment, so they pay for their own places/)
     ).toBeDefined();
     expect(screen.getByText(/Everyone you paid for is confirmed/)).toBeDefined();
     expect(screen.queryByText(/Not paid for yet/)).toBeNull();
     expect(screen.queryByText(/Contact the club/)).toBeNull();
     expect(screen.queryByText(/Everyone in your group is confirmed/)).toBeNull();
   });
+
+  // `INV-HOST-060`: a joiner an officer has yet to approve.
+  it.each([[false, /They are not in this payment/], [true, /They were not in your payment\. If they are approved, they pay for their own places/]] as const)(
+    "names a joiner waiting for an officer, and never says everyone is in or confirmed (organiser paid: %s)", async (paid, says) => {
+      stubFetch({ internetBankingEnabled: false });
+      const base = group();
+      render(
+        <OrganiserGroupBookingCard
+          bookingId="booking-1"
+          canOpenGroup={false}
+          group={{
+            ...base,
+            joiners: [
+              { ...base.joiners[0]!, status: paid ? "PAID" : "PAYMENT_PENDING" },
+              { ...base.joiners[0]!, id: "j2", name: "Mia Waiting", status: "AWAITING_REVIEW", priceCents: 9900, paysOwn: paid },
+            ],
+            settlement: paid ? { status: "SUCCEEDED", amountCents: 4500, paidAt: null, internetBankingReference: null, invoiceDisplay: null } : null,
+          }}
+        />,
+      );
+      const notice = await screen.findByText(/Waiting for a Booking Officer: Mia Waiting/);
+      expect(notice.textContent).toMatch(says);
+      expect(screen.queryByText(/every joiner's beds|Everyone in your group|Paying for themselves/)).toBeNull();
+      if (!paid) expect(screen.getByText(/Estimated total: \$45\.00/)).toBeDefined();
+    });
 
   // #3672 review (correctness F3): the card reads "the organiser has paid"
   // from the one shared definition, so a partly refunded settlement is paid
