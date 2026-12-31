@@ -8,26 +8,28 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
+import { refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { REFUND_CREDIT_NOTE_LINK_WHERE } from "@/lib/xero-refund-note-status";
 import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import { namesNoHandBack, readNoteOnlyRefunds } from "@/lib/xero-inbound/note-only-refunds";
 
-type Link = { xeroObjectId: string; metadata: Record<string, unknown>; active: boolean };
+type Link = { xeroObjectId: string; metadata: Record<string, unknown>; active: boolean; createdAt: Date };
 type Row = { id: string; xeroObjectId: string | null; requestPayload: Record<string, unknown>; responsePayload: unknown; correlationKey: string | null; idempotencyKey: string | null; manuallyResolvedAt: Date | null; xeroObjectNumber: string | null; localModel: string; localId: string; queueType: string; status: string };
 
 let links: Link[];
 let editLinks: Link[];
 let rows: Row[];
 let payment: { bookingId: string; internetBankingHoldReleasedAt: Date | null };
-let tasks: Array<{ id: string; kind: string; status: string; occurrenceKey: string | null; amountCents: number }>;
+let tasks: Array<{ id: string; kind: string; status: string; occurrenceKey: string | null; amountCents: number; createdAt: Date }>;
 let cardRefunds: number;
 
-const link = (id: string, metadata: Record<string, unknown> = {}, active = true): Link => ({ xeroObjectId: id, metadata: { amountCents: 12_000, status: "AUTHORISED", ...metadata }, active });
+const NOTED_AT = new Date("2026-05-01T00:00:00.000Z");
+const link = (id: string, metadata: Record<string, unknown> = {}, active = true): Link => ({ xeroObjectId: id, metadata: { amountCents: 12_000, status: "AUTHORISED", ...metadata }, active, createdAt: NOTED_AT });
 const row = (id: string, noteId: string | null, requestPayload: Record<string, unknown> = {}, rest: Partial<Row> = {}): Row => ({
   id, xeroObjectId: noteId, requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundMethod: "internet-banking", refundAmountCents: 12_000, ...requestPayload }, responsePayload: null, correlationKey: null, idempotencyKey: null,
   manuallyResolvedAt: null, xeroObjectNumber: null, localModel: "Payment", localId: "payment-1", queueType: "REFUND_CREDIT_NOTE", status: "SUCCEEDED", ...rest,
 });
-const handBack = (id: string) => ({ id, kind: "CANCELLED_BOOKING_HAND_BACK", status: "COMPLETED", occurrenceKey: null, amountCents: 8_000 });
+const handBack = (id: string, status = "COMPLETED", createdAt = new Date("2026-04-01T00:00:00.000Z")) => ({ id, kind: "CANCELLED_BOOKING_HAND_BACK", status, occurrenceKey: null as string | null, amountCents: 8_000, createdAt });
 
 const tx = {
   payment: { findUniqueOrThrow: async () => payment },
@@ -38,7 +40,7 @@ const tx = {
     findMany: async ({ where }: { where: { manuallyResolvedAt?: unknown; xeroObjectId?: { in: string[] } } }) => rows.filter((one) => (where.manuallyResolvedAt ? one.manuallyResolvedAt !== null : true) && (where.xeroObjectId?.in ? where.xeroObjectId.in.includes(one.xeroObjectId ?? "") : true)),
     findFirst: async ({ where }: { where: { xeroObjectId: string } }) => rows.find((one) => one.xeroObjectId === where.xeroObjectId) ?? null,
   },
-  manualRefundTask: { findMany: async ({ where }: { where: { paymentId?: string } }) => (where.paymentId ? tasks : []) },
+  manualRefundTask: { findMany: async ({ where }: { where: { paymentId?: string; status?: string } }) => (where.paymentId ? tasks.filter((task) => task.status === where.status) : []) },
   bookingModification: { findMany: async () => [{ id: "edit-1" }] },
   paymentTransaction: { count: async () => cardRefunds },
 } as never;
@@ -131,6 +133,34 @@ describe("the refunds nobody can prove", () => {
     // A row closed as covered by the note already there raised none.
     rows[1] = row("row-2", "note-1", { handBackTaskId: "task-1" }, { responsePayload: { coveredByExistingNote: true } });
     await expect(read()).resolves.toEqual({ cents: 0, doubt: "may-be-recorded" });
+  });
+
+  it("MUTATION may-be-recorded: a hand-back still open when the note was made may be what it is for, and one raised since may not", async () => {
+    links = [link("note-1", { amountCents: 8_000 })];
+    tasks = [handBack("task-1", "OPEN")];
+    await expect(read()).resolves.toEqual({ cents: 0, doubt: "may-be-recorded" });
+    // Only the notes made since: one that was there before the item was raised is not for it.
+    links.push({ ...link("note-2", { amountCents: 3_000 }), createdAt: new Date("2026-03-01T00:00:00.000Z") });
+    await expect(read()).resolves.toEqual({ cents: 3_000, doubt: "may-be-recorded" });
+    // An item with a note of its own is accounted for.
+    rows.push(row("row-2", null, { handBackTaskId: "task-1" }, { status: "PENDING" }));
+    await expect(read()).resolves.toEqual({ cents: 11_000, doubt: null });
+    rows.pop();
+    // The late transfer's own item, sized less the note already there.
+    tasks = [handBack("task-1", "OPEN", new Date("2026-06-01T00:00:00.000Z"))];
+    await expect(read()).resolves.toEqual({ cents: 11_000, doubt: null });
+    // An edit's or a refund request's open item has a note of another role.
+    tasks = [{ ...handBack("task-1", "OPEN"), occurrenceKey: refundRequestHandBackOccurrenceKey("request-1") }];
+    await expect(read()).resolves.toEqual({ cents: 11_000, doubt: null });
+  });
+
+  it("MUTATION may-be-recorded: a note recorded by hand is dated by that record", async () => {
+    links = [];
+    rows = [row("row-1", "note-1", {}, { manuallyResolvedAt: new Date("2026-06-01T00:00:00.000Z") })];
+    tasks = [handBack("task-1", "OPEN")];
+    await expect(read()).resolves.toEqual({ cents: 0, doubt: "may-be-recorded" });
+    tasks = [handBack("task-1", "OPEN", new Date("2026-06-02T00:00:00.000Z"))];
+    await expect(read()).resolves.toEqual({ cents: 12_000, doubt: null });
   });
 
   it("MUTATION may-be-recorded: a note that names nothing, beside a card refund, whatever its row says of how it was paid", async () => {

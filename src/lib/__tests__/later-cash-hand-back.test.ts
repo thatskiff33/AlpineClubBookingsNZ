@@ -594,7 +594,7 @@ describe("owing a later transfer back (ALP-1117)", () => {
       noted(0, "voided");
       const owed = await owe(25_000);
       expect(owed).toMatchObject({ cents: 5_000, leftOutCents: 12_000 });
-      expect(told()).toEqual([{ asked: 12_000, reason: "voided", cents: 12_000, askedCents: 0, raisedCents: 5_000 }]);
+      expect(told()).toEqual([{ asked: 12_000, reason: "voided", cents: 12_000, askedCents: 0, raisedCents: 5_000, tasks: { openCents: 8_000, paidCents: 0, closedUnpaidCents: 0 } }]);
       const { reason } = (taskCreate.mock.calls[0]![0] as { data: { reason: string } }).data;
       expect(reason).toContain("this task is for part of it, and an email to finance covers the rest.");
       expect(reason).toMatch(/as "The money never arrived"\.$/);
@@ -730,6 +730,30 @@ describe("owing a later transfer back (ALP-1117)", () => {
       noted(30_000);
       await expect(owe(25_000)).resolves.toBeNull();
       expect(noticeCreate.mock.calls[0]![0].data).toMatchObject({ amountCents: 5_000, snapshot: { refundedByNoteCents: 30_000 } });
+    });
+
+    it("MUTATION: a doubt known where the receipts answer is carried into the alert, not dropped", async () => {
+      // $200 came beside a $200 note, so nothing was owed; the note was then voided.
+      taskFindMany.mockResolvedValue([]);
+      receiptFindMany.mockResolvedValue([receipt(20_000)]);
+      noted(0, "voided");
+      const owed = await owe(25_000);
+      expect(owed).toMatchObject({ cents: 5_000, alreadyHandledCents: 20_000, doubt: "voided" });
+      expect(laterCashAlert(owed!, CLUB_FORMAT_TEST).errorMessage).toContain("the app counts $200.00 of it as dealt with before, but can't prove all of that");
+      expect(told()).toEqual([]);
+    });
+
+    it("MUTATION: a notice names the refund tasks beside the note, by what became of them, but not one that never arrived", async () => {
+      taskFindMany.mockResolvedValue([
+        task(8_000),
+        task(5_000, { id: "task-2", status: "COMPLETED" }),
+        task(3_000, { id: "task-3", status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR" }),
+        task(1_000, { id: "task-4", status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR", neverArrivedReceiptCents: 1_000 }),
+      ]);
+      receiptFindMany.mockResolvedValue([receipt(20_000)]);
+      noted(12_000);
+      await expect(owe(23_000)).resolves.toBeNull();
+      expect(told().filter((one) => one.reason)).toMatchObject([{ reason: "above-cash", tasks: { openCents: 8_000, paidCents: 5_000, closedUnpaidCents: 3_000 } }]);
     });
 
     it("MUTATION: such a notice does not mark the payment as one whose receipts prove nothing (`INV-PAY-184`)", async () => {

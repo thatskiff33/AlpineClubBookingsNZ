@@ -65,10 +65,16 @@ async function noticesNow() {
     .map(({ asked, reason }) => ({ asked, reason }));
 }
 
-type NoteOptions = { noteId?: string; handBackTaskId?: string; refundMethod?: string; amount?: number | null; synced?: boolean };
+type NoteOptions = { noteId?: string; handBackTaskId?: string; refundMethod?: string; amount?: number | null; synced?: boolean; afterItems?: boolean };
+
+/**
+ * The clock is frozen, so a note's date is given: before every refund item, or after them (`afterItems`), since a note
+ * made while an item was open may be that item's.
+ */
+const notedAt = (afterItems: boolean) => new Date(Date.now() + (afterItems ? 60_000 : -60_000));
 
 /** A refund note on the payment as the app records one it raised, naming no hand-back unless told, then synced from Xero. */
-async function refundNote(cents: number, { noteId = NOTE_ID, handBackTaskId, refundMethod = "internet-banking", amount = cents, synced = true }: NoteOptions = {}): Promise<void> {
+async function refundNote(cents: number, { noteId = NOTE_ID, handBackTaskId, refundMethod = "internet-banking", amount = cents, synced = true, afterItems = false }: NoteOptions = {}): Promise<void> {
   const key = `${PREFIX}:${noteId}`;
   await prisma.xeroSyncOperation.create({ data: {
     direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: PAYMENT_ID, status: "SUCCEEDED", queueType: "REFUND_CREDIT_NOTE",
@@ -76,7 +82,7 @@ async function refundNote(cents: number, { noteId = NOTE_ID, handBackTaskId, ref
     requestPayload: { refundMethod, ...(amount === null ? {} : { refundAmountCents: amount }), ...(handBackTaskId ? { handBackTaskId } : {}) },
   } });
   await prisma.xeroObjectLink.create({ data: {
-    localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId, role: "REFUND_CREDIT_NOTE", active: true,
+    localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId, role: "REFUND_CREDIT_NOTE", active: true, createdAt: notedAt(afterItems),
     metadata: { ...(amount === null ? {} : { amountCents: amount }), status: "AUTHORISED" },
   } });
   if (synced) await syncNote(cents, "AUTHORISED", noteId);
@@ -283,11 +289,35 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
       expect(await noticesNow()).toEqual([{ asked: REFUND, reason: "voided" }]);
     });
 
+    it.each(["read", "not read"] as const)("MUTATION VOIDED AFTER A TRANSFER THAT LEFT NOTHING, first amount %s: the next transfer's 50 dollars are right, and the officers are told the first 200 may be owed", async (first) => {
+      await booked();
+      await cancelled(owner);
+      await refundNote(PAID, { synced: false });
+      if (first === "read") await arrive(PAID);
+      else await arriveUnreadable();
+      expect(await givenBack()).toEqual([]);
+      await syncNote(PAID, "VOIDED");
+      await arrive(PAID, 5_000);
+      await arrive(PAID, 5_000);
+      if (first === "read") {
+        expect(await givenBack()).toEqual([5_000]);
+        expect(await noticesNow()).toEqual([]);
+        expect(lastAlert()).toMatchObject({ amountCents: 5_000 });
+        expect(lastAlert().errorMessage).toContain("the app counts $200.00 of it as dealt with before, but can't prove all of that");
+        expect(lastAlert().errorMessage).toContain("a Xero credit note for a refund on this payment has been voided. The app can't tell whether that refund should come off this money, so the amount here may be too high or too low.");
+      } else {
+        // The receipt is the stored figure, so nothing is proved: no task, and the notice carries the same doubt.
+        expect(await givenBack()).toEqual([]);
+        expect(await noticesNow()).toEqual([{ asked: 5_000, reason: "not-this-one" }]);
+        expect(notice.mock.calls[0]![0]).toMatchObject({ noteRefundDoubt: "voided" });
+      }
+    });
+
     it("MUTATION SET ASIDE: a second note the sync switches off is never dropped unsaid", async () => {
       await refundedThenCancelled(owner);
       await arriveUnreadable();
       expect(await givenBack()).toEqual([8_000]);
-      await refundNote(7_000, { noteId: `${NOTE_ID}-second` });
+      await refundNote(7_000, { noteId: `${NOTE_ID}-second`, afterItems: true });
       expect(await prisma.xeroObjectLink.count({ where: { localId: PAYMENT_ID, role: "REFUND_CREDIT_NOTE", active: false } })).toBe(1);
       await arrive(PAID, 10_000);
       expect(await givenBack()).toEqual([8_000, 10_000]);
@@ -336,16 +366,24 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
         expect((await noticesNow()).map((one) => one.asked)).toEqual([5_000, 10_000]);
       });
 
-      it("MUTATION A REFUND NOTED AFTER THE FIRST TRANSFER WAS DEALT WITH takes from the next one", async () => {
+      it("MUTATION A REFUND NOTED AFTER THE FIRST TRANSFER WAS DEALT WITH takes from the next one, or is doubted while an item is still to be paid", async () => {
         await refundedThenCancelled(owner);
         await arriveUnreadable();
-        await refundNote(7_000, { noteId: `${NOTE_ID}-second`, synced: false });
+        await refundNote(7_000, { noteId: `${NOTE_ID}-second`, synced: false, afterItems: true });
         await arrive(PAID, 5_000);
-        expect(await givenBack()).toEqual([8_000]);
-        await arrive(PAID, 5_000, 5_000);
-        // $300 in: $190 refunded, $80 and $30 owed.
-        expect(await givenBack()).toEqual([3_000, 8_000]);
-        expect(await noticesNow()).toEqual([{ asked: 5_000, reason: "above-cash" }, { asked: 2_000, reason: "above-cash" }]);
+        if (owner === "member") {
+          // The $80 went back as account credit, so the note is a refund of its own.
+          expect(await givenBack()).toEqual([8_000]);
+          await arrive(PAID, 5_000, 5_000);
+          // $300 in: $190 refunded, $80 and $30 owed.
+          expect(await givenBack()).toEqual([3_000, 8_000]);
+          expect(await noticesNow()).toEqual([{ asked: 5_000, reason: "above-cash" }, { asked: 2_000, reason: "above-cash" }]);
+        } else {
+          // The $80 item is still open, so the note may be part of it: the $120 from before the item still counts.
+          expect(await givenBack()).toEqual([5_000, 8_000]);
+          expect(lastAlert().errorMessage).toContain("doesn't say which refund it is for");
+          expect(await noticesNow()).toEqual([]);
+        }
       });
     });
 
@@ -417,6 +455,50 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
     await arrive(PAID, 5_000);
     expect(await givenBack()).toEqual([5_000, PAID]);
     expect(await noticesNow()).toEqual([]);
+  });
+
+  it("MUTATION AN OPEN ITEM AND ITS OWN HAND-MADE NOTE: $80 on the list, returned by hand with a note that names no task, is not counted twice", async () => {
+    await booked();
+    await cancelled("organisation");
+    await arrive(8_000);
+    expect(await givenBack()).toEqual([8_000]);
+    await refundNote(8_000, { synced: false, afterItems: true });
+    await arrive(8_000, 5_000);
+    await arrive(8_000, 5_000);
+    expect(await givenBack()).toEqual([5_000, 8_000]);
+    expect(lastAlert().errorMessage).toContain("doesn't say which refund it is for, and it may be one the app has counted already");
+    expect(await noticesNow()).toEqual([]);
+  });
+
+  describe("a $170 item from before this fix, beside $120 refunded by note and $80 of account credit, on $250", () => {
+    const oldItem = async () => {
+      await refundedThenCancelled("member");
+      await arriveUnreadable();
+      expect(await creditsNow()).toEqual([8_000]);
+      const { laterCashHandBackOccurrenceKey } = await import("@/lib/late-cash-task-marks");
+      await prisma.paymentTransaction.create({ data: { paymentId: PAYMENT_ID, kind: "PRIMARY", source: "INTERNET_BANKING", xeroInvoiceId: INVOICE_ID, amountCents: 5_000, status: "SUCCEEDED", reason: "xero_invoice_later_cash" } });
+      return prisma.manualRefundTask.create({ data: { bookingId: BOOKING_ID, paymentId: PAYMENT_ID, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: laterCashHandBackOccurrenceKey(PAYMENT_ID, 25_000, null), amountCents: 17_000, raisedAmountCents: 17_000, reason: "Raised by the release before", lateCashXeroPaymentIds: [`${PREFIX}-transfer-0`, `${PREFIX}-transfer-1`] } });
+    };
+
+    it("CLOSED AS RAISED IN ERROR: later transfers of $30 and $40 are listed for their own money, with a warning about the closed item", async () => {
+      const { id } = await oldItem();
+      await prisma.manualRefundTask.update({ where: { id }, data: { status: "DISMISSED", completedAt: new Date(), dismissalOutcome: "RAISED_IN_ERROR" } });
+      await arrive(PAID, 5_000, 3_000);
+      await arrive(PAID, 5_000, 3_000, 4_000);
+      expect(await givenBack()).toEqual([3_000, 4_000, 8_000, 17_000]);
+      expect(lastAlert().errorMessage).toContain("a refund task on this booking was closed without being paid here");
+    });
+
+    it("MUTATION PAID AS IT STOOD: later transfers of $30 and $40 come by email only, and it names the paid item", async () => {
+      const { id } = await oldItem();
+      await prisma.manualRefundTask.update({ where: { id }, data: { status: "COMPLETED", completedAt: new Date() } });
+      await prisma.xeroSyncOperation.create({ data: { direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: PAYMENT_ID, status: "PENDING", queueType: "REFUND_CREDIT_NOTE", correlationKey: `${PREFIX}:paid`, idempotencyKey: `${PREFIX}:paid`, requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundMethod: "internet-banking", refundAmountCents: 17_000, handBackTaskId: id } } });
+      await arrive(PAID, 5_000, 3_000);
+      await arrive(PAID, 5_000, 3_000, 4_000);
+      expect(await givenBack()).toEqual([8_000, 17_000]);
+      expect(await noticesNow()).toEqual([{ asked: 3_000, reason: "above-cash" }, { asked: 4_000, reason: "above-cash" }]);
+      expect(notice.mock.calls.at(-1)![0]).toMatchObject({ noteRefund: { tasks: { openCents: 0, paidCents: 17_000, closedUnpaidCents: 0 } } });
+    });
   });
 
   it("MUTATION RESOLVED BY HAND: a note an officer made in Xero and recorded on its failed row counts like a linked one", async () => {

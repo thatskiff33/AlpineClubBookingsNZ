@@ -11271,7 +11271,7 @@ against the matrix. No advisory key is added, and no order changes
 - **The same settle, beside a refund only its Xero note records** (ALP-1245,
   `INV-PAY-192`). No key, order or row lock is added. Under the locks above
   `readNoteOnlyRefunds` reads the payment's refund-note links and create rows, its
-  completed tasks, its card refunds and its edits' notes, all plainly. An undo of
+  completed and open tasks, its card refunds and its edits' notes, all plainly. An undo of
   a retirement, a hand-back's close, an answer recorded by hand and a cancel hold
   `lock(1)`; a void of the payment's refund note, and the record of a note the app
   has just made, take the `Payment` row. Each is seen whole or not at all. Other

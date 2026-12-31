@@ -25,6 +25,8 @@ type LateCashAfterCancelWords = {
   closedTask: LateCashClosedTaskWords | null;
   /** What a refund the app knows only from its Xero credit note already gave back on this payment, or null (ALP-1245). */
   refundedByNote?: string | null;
+  /** Why such a refund is not proved, where the app raised nothing and credited nothing either (ALP-1245), or null. */
+  noteRefundDoubt?: LateCashNoteRefundDoubt | null;
   /** The money was left off the refund list beside a refund only its Xero credit note records (ALP-1245), or null. */
   noteRefund?: LateCashNoteRefundWords | null;
 };
@@ -32,8 +34,8 @@ type LateCashAfterCancelWords = {
 /**
  * Why a refund only its Xero credit note records is not proved, in the order asked; the one list of them.
  * - `hold-released`: before #3535 releasing a hold raised its clearing note in the refund note's role, and that moved no money.
- * - `may-be-recorded`: a completed hand-back has no note naming it, or a card refund is on the payment, so the note may be
- *   that refund's.
+ * - `may-be-recorded`: a completed hand-back, or one still open when the note was made, has no note naming it, or a card
+ *   refund is on the payment, so the note may be that refund's.
  * - `retired`, `voided`: the note no longer stands, which does not say whether its money went.
  * - `set-aside`: the note's link is off, though Xero may still hold the note, so nothing says whether its refund was another one.
  * - `no-amount`: the note's amount cannot be read.
@@ -52,7 +54,12 @@ type LateCashNoteRefundWords = {
   raisedNow: string | null;
   /** An earlier notice may have asked about some of this money. */
   mayOverlapEarlier: boolean;
+  /** The booking's own refund tasks, each a clause, so the notes are not taken for all that went back. */
+  tasks: readonly string[];
 };
+
+/** The cents of a cancelled booking's refund tasks beside such a refund, by what became of them. */
+export type LateCashTaskCents = { openCents: number; paidCents: number; closedUnpaidCents: number };
 
 type LateCashClosedTaskWords = {
   several: boolean;
@@ -105,16 +112,17 @@ export function noteRefundDoubtSentence(doubt: LateCashNoteRefundDoubt | null): 
 }
 
 /** ALP-1245: some of the money was left off the refund list, because a refund only its credit note records may have given it back. */
-function noteRefundParagraph(input: LateCashAfterCancelWords, { reason, raisedNow, mayOverlapEarlier }: LateCashNoteRefundWords): string {
+function noteRefundParagraph(input: LateCashAfterCancelWords, { reason, raisedNow, mayOverlapEarlier, tasks }: LateCashNoteRefundWords): string {
   return joined([
     `The invoice of a cancelled booking now shows ${input.invoiceCash} of bank transfer money.`,
     reason === "above-cash"
       ? `The app left ${input.newMoney} of it off the refund list, because refunds it knows only from their Xero credit notes already gave back at least that much.`
       : `The app left ${input.newMoney} of it off the refund list, because ${UNPROVED_NOTE_REFUND[reason]}. The app can't tell whether that money already went back.`,
     raisedNow ? `A new refund task covers another ${raisedNow} on this invoice.` : "The same report raised no refund task.",
+    tasks.length > 0 ? `This booking also has refund tasks: ${tasks.join(", ")}. Check what each one really sent back.` : null,
     input.sharedInvoice ? SHARED_INVOICE : null,
     mayOverlapEarlier ? "An earlier email about this booking may have asked about some of the same money. Take off anything already returned because of it." : null,
-    `Check the credit notes in Xero and the bank statement. If ${input.newMoney} was not sent back, return it by hand and raise its Xero credit note by hand. If it was, do nothing. This is sent once for this amount.`,
+    `Check the credit notes in Xero, any account credit given for this booking and the bank statement. If ${input.newMoney} has not gone back, return it by hand and raise its Xero credit note by hand. If it has, do nothing. This is sent once for this amount.`,
   ]);
 }
 
@@ -138,6 +146,7 @@ export function lateCashAfterCancelParagraph(input: LateCashAfterCancelWords & {
     input.refundedByNote
       ? `${input.refundedByNote} has already been refunded on this payment, which the app knows only from its Xero credit notes. Take that into account before you return anything, so the same money does not go back twice.`
       : null,
+    noteRefundDoubtSentence(input.noteRefundDoubt ?? null).trim() || null,
     "The app can't tell how much was paid before the cancellation, so it has raised no refund task and credited nothing. Check the invoice in Xero and the bank statement. If money arrived after the cancellation, return it by hand. This is sent once for this amount.",
   ]);
 }
@@ -162,9 +171,17 @@ export type LateCashAfterCancelAmounts = {
   closedTask: { count: number; cents: number; raisedCents: number; toldPaymentGone: boolean } | null;
   /** ALP-1245: what refunds only their Xero credit notes record already gave back on the payment, for ALP-1131's notice; absent when none. */
   refundedByNoteCents?: number;
+  /** ALP-1245: why such a refund is not proved, for ALP-1131's notice; absent when all are. */
+  noteRefundDoubt?: LateCashNoteRefundDoubt;
   /** ALP-1245: why a refund only its Xero credit note records left the money off the refund list, and what the same report raised a task for; null for the other two. */
-  noteRefund?: { reason: LateCashNoteRefundReason; raisedCents: number; mayOverlapEarlier?: boolean } | null;
+  noteRefund?: { reason: LateCashNoteRefundReason; raisedCents: number; mayOverlapEarlier?: boolean; tasks?: LateCashTaskCents } | null;
 };
+
+function taskClauses(tasks: LateCashTaskCents | undefined, money: (cents: number) => string): string[] {
+  if (!tasks) return [];
+  const clause = (cents: number, what: string) => (cents > 0 ? [`${money(cents)} ${what}`] : []);
+  return [...clause(tasks.openCents, "still to be paid"), ...clause(tasks.paidCents, "paid back"), ...clause(tasks.closedUnpaidCents, "closed without being paid here")];
+}
 
 /** The one sentence set the HTML and the {{lateCashNote}} token render (#2268); `money` formats an amount for the club. */
 export function lateCashAfterCancelNote(amounts: LateCashAfterCancelAmounts, money: (cents: number) => string): string {
@@ -179,7 +196,8 @@ export function lateCashAfterCancelNote(amounts: LateCashAfterCancelAmounts, mon
     otherInvoice: amounts.otherInvoice,
     sharedInvoice: amounts.sharedInvoice,
     refundedByNote: amounts.refundedByNoteCents ? money(amounts.refundedByNoteCents) : null,
-    noteRefund: noteRefund && { reason: noteRefund.reason, raisedNow: noteRefund.raisedCents > 0 ? money(noteRefund.raisedCents) : null, mayOverlapEarlier: noteRefund.mayOverlapEarlier ?? false },
+    noteRefundDoubt: amounts.noteRefundDoubt ?? null,
+    noteRefund: noteRefund && { reason: noteRefund.reason, raisedNow: noteRefund.raisedCents > 0 ? money(noteRefund.raisedCents) : null, mayOverlapEarlier: noteRefund.mayOverlapEarlier ?? false, tasks: taskClauses(noteRefund.tasks, money) },
     closedTask: closedTask && {
       several: closedTask.count > 1,
       taskAmount: money(closedTask.cents),

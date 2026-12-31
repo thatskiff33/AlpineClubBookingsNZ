@@ -300,7 +300,10 @@ member is told the club will arrange their refund.
    task is for the new transfer's own money at most, and an email, *Money on a
    cancelled booking's invoice*, asks you to check the rest. Tasks raised before
    that change keep their old amount: before paying one for a later transfer,
-   compare it with the payment's refund credit notes in Xero.
+   start with the bank transfer money received and take off the refunds already
+   sent, the account credit already given and anything the club kept under its
+   policy, counting each once. If the task is for more than what is left, return
+   only what is left.
    The reasons above apply to every hand-back the club pays by bank transfer or in cash:
    a cash cancellation's, a booking change's, an approved appeal's, and the
    bank-transfer part of a card refund shortfall. A card refund

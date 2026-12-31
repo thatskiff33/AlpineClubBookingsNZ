@@ -27,7 +27,7 @@
  * imports.
  */
 import { BookingEventType, type Prisma } from "@prisma/client";
-import type { LateCashNoteRefundReason } from "@/lib/late-cash-after-cancel-note";
+import type { LateCashNoteRefundDoubt, LateCashNoteRefundReason, LateCashTaskCents } from "@/lib/late-cash-after-cancel-note";
 
 /** Snapshot discriminator marking a CANCELLED event as a #2262 manual reversal. */
 export const MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND =
@@ -356,6 +356,8 @@ export type LateCashNoteRefundNotice = {
   raisedCents: number;
   /** An earlier notice may have asked about some of these cents too. Absent when none could have. */
   mayOverlapEarlier?: boolean;
+  /** The cancellation's own refund tasks beside it. Absent when there is none. */
+  tasks?: LateCashTaskCents;
 };
 
 /** What a notice about a task closed as "Raised in error" keeps, in integer cents (`late-cash-closed-tasks.ts`). */
@@ -391,6 +393,8 @@ export interface IbLateCashUnprovedEventSnapshot {
   noteRefund?: LateCashNoteRefundNotice | null;
   /** ALP-1245: on ALP-1131's notice, what refunds only their Xero notes record gave back on this payment. Absent when none. */
   refundedByNoteCents?: number;
+  /** ALP-1245: and why one of those is not proved. Absent when all are. */
+  noteRefundDoubt?: LateCashNoteRefundDoubt;
   /** As the floor alert's. */
   alertClaimedAt: string | null;
   alertSentAt: string | null;

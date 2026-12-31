@@ -18,7 +18,7 @@
  * Reads only, on the caller's transaction, under the locks the caller holds.
  */
 import type { Prisma } from "@prisma/client";
-import { noteHandBackTaskId, refundNoteHandBackTasks } from "@/lib/bank-refund-void-scan";
+import { noteHandBackTaskId, openRefundNoteHandBacks, refundNoteHandBackTasks } from "@/lib/bank-refund-void-scan";
 import { cardRefundIdOfNoteRow } from "@/lib/card-refund-own-note-share";
 import { LATE_CASH_NOTE_REFUND_DOUBTS, type LateCashNoteRefundDoubt } from "@/lib/late-cash-after-cancel-note";
 import { handBackNamedInPayload } from "@/lib/refund-note-hand-back-keys";
@@ -80,6 +80,16 @@ async function mayBeRecordedAlready(tx: Tx, paymentId: string, namedTaskIds: Rea
   return (await tx.paymentTransaction.count({ where: { paymentId, source: "STRIPE", refundedAmountCents: { gt: 0 } } })) > 0;
 }
 
+/**
+ * When the first hand-back still open, that no note names, was raised, or null. A note made since may be that refund, sent
+ * by hand before anyone marked it paid. One already there when it was raised is not: a late transfer's item is sized less
+ * the notes it finds.
+ */
+async function firstOpenHandBackAt(tx: Tx, paymentId: string, namedTaskIds: ReadonlySet<string>): Promise<Date | null> {
+  const raised = [...(await openRefundNoteHandBacks(tx, paymentId))].flatMap(([taskId, at]) => (namedTaskIds.has(taskId) ? [] : [at]));
+  return raised.reduce<Date | null>((first, at) => (first === null || at < first ? at : first), null);
+}
+
 /** What the payment gave back that only its refund notes record, and the first reason any of it is not proved. */
 export async function readNoteOnlyRefunds(tx: Tx, paymentId: string): Promise<NoteOnlyRefunds> {
   const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { bookingId: true, internetBankingHoldReleasedAt: true } });
@@ -87,7 +97,7 @@ export async function readNoteOnlyRefunds(tx: Tx, paymentId: string): Promise<No
   const { live } = refundNoteIdSetsOf(links);
   const rows = await tx.xeroSyncOperation.findMany({
     where: paymentRefundNoteCreateRowsWhere(paymentId),
-    select: { id: true, xeroObjectId: true, requestPayload: true, responsePayload: true, correlationKey: true, status: true },
+    select: { id: true, xeroObjectId: true, requestPayload: true, responsePayload: true, correlationKey: true, status: true, manuallyResolvedAt: true },
   });
   const { countedRows } = await readResolvedRefundCreditNoteCoverage(paymentId, tx);
   const countedByHand = new Map(countedRows.map((counted) => [counted.operationId, counted]));
@@ -99,8 +109,8 @@ export async function readNoteOnlyRefunds(tx: Tx, paymentId: string): Promise<No
   const named = new Set(rows.flatMap((row) => (hasNote(row) ? (handBackNamedInPayload(row.requestPayload) ?? []) : [])));
   const notesCountedByHand = new Set(rows.flatMap((row) => (countedByHand.has(row.id) && row.xeroObjectId ? [row.xeroObjectId] : [])));
 
-  /** The cents of each standing note that names no hand-back; null where they cannot be read. */
-  const unnamed: Array<number | null> = [];
+  /** Each standing note that names no hand-back: its cents, null where they cannot be read, and since when it is on record. */
+  let unnamed: Array<{ cents: number | null; since: Date | null }> = [];
   for (const link of links) {
     const taskId = await noteHandBackTaskId(tx, paymentId, link);
     if (taskId !== null) {
@@ -108,7 +118,7 @@ export async function readNoteOnlyRefunds(tx: Tx, paymentId: string): Promise<No
       continue;
     }
     if (isCardRefundRow(await readRefundNoteRaisingRow(paymentId, link.xeroObjectId, tx))) continue;
-    if (live.has(link.xeroObjectId)) unnamed.push(await recordedRefundNoteAmountCents(paymentId, link, tx));
+    if (live.has(link.xeroObjectId)) unnamed.push({ cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt });
     else if (isStandingRetirement(link)) doubts.add("retired");
     else if (isRefundCreditNoteLinkCancelledInXero(link.metadata)) doubts.add("voided");
     // Another note took its place as the payment's one note: its own refund, or a second note for the same one.
@@ -119,17 +129,24 @@ export async function readNoteOnlyRefunds(tx: Tx, paymentId: string): Promise<No
     // Counted above: a link switched off between the two reads would count it twice.
     if (row?.xeroObjectId && live.has(row.xeroObjectId)) continue;
     if (isCardRefundRow(row) || counted.refundRequestId !== null || handBackNamedInPayload(row?.requestPayload) !== null) continue;
-    unnamed.push(counted.amountCents);
+    unnamed.push({ cents: counted.amountCents, since: row?.manuallyResolvedAt ?? null });
   }
 
-  if (unnamed.includes(null)) doubts.add("no-amount");
+  const openSince = unnamed.length > 0 ? await firstOpenHandBackAt(tx, paymentId, named) : null;
+  if (openSince !== null) {
+    const before = unnamed.filter(({ since }) => since !== null && since < openSince);
+    if (before.length < unnamed.length) doubts.add("may-be-recorded");
+    unnamed = before;
+  }
+  if (unnamed.some(({ cents }) => cents === null)) doubts.add("no-amount");
   if (await hasPaidEditRefundNote(tx, payment.bookingId)) doubts.add("edit-refund");
-  let cents = unnamed.reduce<number>((sum, one) => sum + Math.max(0, one ?? 0), 0);
+  let cents = unnamed.reduce((sum, one) => sum + Math.max(0, one.cents ?? 0), 0);
   // These two put every unnamed note in doubt, since nothing says which one it is about.
   if (unnamed.length > 0) {
     if (payment.internetBankingHoldReleasedAt) doubts.add("hold-released");
-    if (await mayBeRecordedAlready(tx, paymentId, named)) doubts.add("may-be-recorded");
-    if (doubts.has("hold-released") || doubts.has("may-be-recorded")) cents = 0;
+    const mayBeRecorded = await mayBeRecordedAlready(tx, paymentId, named);
+    if (mayBeRecorded) doubts.add("may-be-recorded");
+    if (mayBeRecorded || doubts.has("hold-released")) cents = 0;
   }
   return { cents, doubt: LATE_CASH_NOTE_REFUND_DOUBTS.find((doubt) => doubts.has(doubt)) ?? null };
 }

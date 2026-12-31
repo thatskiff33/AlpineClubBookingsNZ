@@ -5748,20 +5748,20 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - **A later one** adds them to what was dealt with. With no late credit or task
   on record the receipts hold them, so only cents above come off.
 - **Not proved, never guessed** (`doubt`): a released hold's old clearing note, a
-  completed hand-back no note names, a card refund beside it, a retired, voided or
-  set-aside note, no readable amount, an edit's own refund note, a dismissed task
-  that with the note exceeds the receipts (counted once). A later transfer
+  hand-back no note names (completed, or open when the note was made), a card
+  refund beside it, a retired, voided or set-aside note, no readable amount, an
+  edit's own refund note, a dismissed task that with the note exceeds the
+  receipts (counted once). A later transfer
   then raises at most unreceipted cash.
 - **Officers are told of what is left out**, once per payment, reason and cents,
   by `ib_late_cash_unproved`'s third reason (`noteRefund`), never
-  [INV-PAY-184]'s; else, beside recorded late cash, the alert names it. No task is zero or
-  negative.
+  [INV-PAY-184]'s; else the alert, or [INV-PAY-184]'s notice, names the doubt. No
+  task is zero or negative.
 - **No re-sizing:** raised tasks stand; the next transfer raises what they leave.
 - Reads only, under the settle's locks (`INV-LOCK-001` to `INV-LOCK-003`).
 - **Limits.** With no amount read, a first transfer beside an old clearing note
   still loses its cents. A doubted note beside a readable first transfer takes
-  nothing off; another booking's is ignored. A first transfer that left nothing is
-  not told of again if its note is voided. Where receipts prove nothing,
-  [INV-PAY-184]'s notice gives the refund. An older server misreads the third reason.
+  nothing off; another booking's is ignored. An older server misreads the third
+  reason.
 - Pinned by `later-cash-note-only-refund.realdb.test.ts`,
   `note-only-refunds.test.ts`, `later-cash-hand-back.test.ts`.

@@ -255,9 +255,18 @@ async function completedRefundTasks(db: Reader, paymentId: string): Promise<Comp
   return tasks.flatMap((task): CompletedRefundTask[] => {
     const review = task.kind === "EDIT_FINANCIAL_REVIEW";
     if (!review && task.kind !== "CANCELLED_BOOKING_HAND_BACK") return [];
-    const refundNote = review ? notedReviewIds.has(task.id) : !isEditRefundHandBackTask(task) && !isRefundRequestHandBackTask(task);
+    const refundNote = review ? notedReviewIds.has(task.id) : isRefundNotedHandBack(task);
     return [{ id: task.id, amountCents: task.amountCents, notedAs: refundNote ? "refund-note" : "another-role", review, cardRecord: isCardRefundBankRecordTask(task) }];
   });
+}
+
+/** Whether a hand-back's refund is recorded by a `REFUND_CREDIT_NOTE`: an edit's and a refund request's have a note of another role. */
+const isRefundNotedHandBack = (task: Parameters<typeof isEditRefundHandBackTask>[0] & Parameters<typeof isRefundRequestHandBackTask>[0]) => !isEditRefundHandBackTask(task) && !isRefundRequestHandBackTask(task);
+
+/** The hand-backs still to be paid whose refund a `REFUND_CREDIT_NOTE` will record, by id, and when each was raised (ALP-1245). */
+export async function openRefundNoteHandBacks(db: Reader, paymentId: string): Promise<Map<string, Date>> {
+  const tasks = (await db.manualRefundTask.findMany({ where: { paymentId, status: "OPEN", kind: "CANCELLED_BOOKING_HAND_BACK" }, select: { id: true, kind: true, occurrenceKey: true, createdAt: true } })) ?? [];
+  return new Map(tasks.filter(isRefundNotedHandBack).map((task) => [task.id, task.createdAt]));
 }
 
 /** The completed tasks whose refunds a `REFUND_CREDIT_NOTE` records (`completedRefundTasks`), by id. */
