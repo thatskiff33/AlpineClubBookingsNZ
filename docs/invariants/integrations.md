@@ -1598,8 +1598,8 @@ raises it again: either answer leaves one document.
   PARTIAL row whose later payment or allocation went unanswered. A later run or
   officer settles it. A late answer replaces a stale reset's.
 - **A note's Retry has its own row.** Only the last unanswered send is retried,
-  and none while one runs; settling it settles the rest.
-- **It starts** the 5xx pause.
+  none while one runs; settling it settles all.
+- **It pauses** like a 5xx.
 - **Officers are told once** per money document (`INV-INT-042`).
 - **There: Resolve asks which.** A booking's invoice is named by number; its
   Retry links it. An extra invoice takes its number or
@@ -1613,7 +1613,7 @@ raises it again: either answer leaves one document.
 - **An allocation sent again looks first.**
 - **Card payments.** The credit-release sweep repeats none. A booking invoice's
   Retry looks first.
-- **Not held:** updates, voids and removals; creates that look in Xero first
+- **Not held:** updates, voids, removals; creates that look in Xero first
   (`LOOKS_IN_XERO_FIRST`); extra invoices (`INV-PAY-183`).
 - **Limits.** A worker dead before sending holds too, as does a failed contact.
 

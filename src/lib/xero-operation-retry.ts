@@ -75,7 +75,7 @@ import {
   readCashRefundMethod,
 } from "@/lib/xero-payment-credit-note-payload";
 import { partialInvoiceNotRepairableReason, partialInvoiceOperationHasPaymentFault } from "@/lib/xero-partial-invoice-retry";
-import { otherSendRetryRefusal } from "@/lib/xero-unanswered-write";
+import { settledNoteRetryRefusal } from "@/lib/xero-unanswered-write";
 import { abandonedInvoiceRetryMessage, bookingInvoiceRetryMessage, cardPaymentMayBeInXero, findRepairPayment, repairFailureFields, resumeUnfinishedCardInvoice } from "@/lib/xero-unfinished-card-invoice";
 import { readAdditionalCaptureReceiptPayload } from "@/lib/additional-capture-receipt-payload";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
@@ -109,7 +109,6 @@ export const PARTIAL_REPAIR_CLAIM_LOST_MESSAGE =
 // allocations were all already linked) - or, below, a credit note allocation.
 export const REPAIR_RESET_NOT_CLOSED_MESSAGE = "This operation was reset while the repair ran, so it was not closed. Retry it once to close it.";
 export const MODIFICATION_NOTE_REPAIR_CLAIM_LOST_MESSAGE = "The credit note allocation was sent to Xero, but this operation was reset while it ran. Retry it once to close it.";
-import { isRetryOfVoidedRefundRequestNote, VOIDED_REQUEST_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-status";
 import { NOTE_ALLOCATION_ROLE, readBookingClearingNoteRetryInput, recordedClearingTargets, RedactedClearingPlanError, unallocatedClearingTargets, type ClearingAllocationTarget } from "@/lib/xero-clearing-allocations";
 import {
   recordedRefundNoteOutcome,
@@ -1366,11 +1365,8 @@ export async function retryXeroSyncOperation(
   if (!retryMeta.supported) {
     throw unsupportedRetryError(operation, retryMeta.reason);
   }
-  if (await isRetryOfVoidedRefundRequestNote(operation, prisma)) throw new XeroOperationRetryError(VOIDED_REQUEST_NOTE_RETRY_REASON, 409);
-  // ALP-1270 (`INV-INT-058`): asked again as it runs. Another send of this document may have gone unanswered, or been resolved, since the Retry was queued.
-  const otherSend = await otherSendRetryRefusal(operation);
-  if (otherSend) throw new XeroOperationRetryError(otherSend, 409);
-
+  const settledRefusal = await settledNoteRetryRefusal(operation); // Asked again as it runs.
+  if (settledRefusal) throw new XeroOperationRetryError(settledRefusal, 409);
   const organiserExtra = readOrganiserExtraAdjustmentPayload(operation.requestPayload);
   if (organiserExtra) {
     await requeueOutboxRowForRetry(operation, { ...organiserExtra }, ["FAILED", "PARTIAL"], "organiser invoice adjustment");

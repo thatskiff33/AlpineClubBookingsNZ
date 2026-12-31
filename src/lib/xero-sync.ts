@@ -26,11 +26,10 @@ import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import type { XeroInvoiceEmailInstruction } from "@/lib/xero-invoice-email-instruction";
 import { unansweredStepErrorFields, xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
-import { ENDED_WITHOUT_AN_ANSWER_CODES } from "@/lib/xero-operation-error-codes";
 import { REFUND_REQUEST_CREDIT_NOTE_ROLE } from "@/lib/refund-request-credit-note";
 import { keepRetiredModificationNote } from "@/lib/xero-missing-refund-note";
 import { isClosedByCreditSpentOutsideApp } from "@/lib/xero-operation-resolution";
-import { keepIfReplacedByHand, outcomeWriteGuard, refusedOutcomeWrite, type KeepResolvedByHand, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { clearNoAnswerFromOwnRow, keepIfReplacedByHand, outcomeWriteGuard, refusedOutcomeWrite, type KeepResolvedByHand, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { successAfterResolutionAlert } from "@/lib/xero-success-after-resolution-alert";
 
 export interface XeroSyncOperationInput {
@@ -977,12 +976,11 @@ export async function completeXeroSyncOperation(
   let linksRecorded = false; // #5289 B: whether this transaction wrote the completion's links.
   const completeWithClient = async (tx: Prisma.TransactionClient) => {
     const status = completion.status ?? "SUCCEEDED";
-    const unansweredStep = status === "SUCCEEDED" ? null : unansweredStepErrorFields(completion.responsePayload);
     const data = {
       status,
       ...(status !== "SUCCEEDED" && options?.retryClaim ? { lastErrorCode: null } : {}),
       // #4049: no earlier wait's or failure's error stays on a SUCCEEDED row (PARTIAL keeps it, or names its own step Xero never answered, ALP-1198).
-      ...(status === "SUCCEEDED" ? { lastErrorCode: null, lastErrorMessage: null } : unansweredStep),
+      ...(status === "SUCCEEDED" ? { lastErrorCode: null, lastErrorMessage: null } : unansweredStepErrorFields(completion.responsePayload)),
       ...(status !== "SUCCEEDED" && completion.lastErrorMessage ? { lastErrorMessage: completion.lastErrorMessage } : {}),
       responsePayload: sanitizeForJson(completion.responsePayload),
       xeroObjectType: completion.xeroObjectType ?? null,
@@ -994,15 +992,7 @@ export async function completeXeroSyncOperation(
     const replacedByHand = options?.replacedByHand && (() => options.replacedByHand!(tx));
     const keepResolvedByHand = options?.keepResolvedByHand ?? (await keepIfReplacedByHand(tx, claim, replacedByHand));
     const guard = outcomeWriteGuard(claim, status, { retryClaim: options?.retryClaim, keepResolvedByHand });
-    // ALP-1270 (`INV-INT-058`): this run heard from Xero, so its answer replaces "no answer", which a stale reset or an
-    // earlier run left on its row. Only that: a PARTIAL keeps every other code, some of which fence the row, and one another
-    // caller sharing this claim has already recorded as PARTIAL (#1354) speaks for that caller's own step.
-    if (status === "PARTIAL" && !unansweredStep && !options?.retryClaim) {
-      await tx.xeroSyncOperation.updateMany({
-        where: { AND: [{ id: operationId, ...guard }, { status: { in: ["RUNNING", "FAILED"] }, lastErrorCode: { in: [...ENDED_WITHOUT_AN_ANSWER_CODES] } }] },
-        data: { lastErrorCode: null, lastErrorMessage: null },
-      });
-    }
+    if (status === "PARTIAL" && !("lastErrorCode" in data)) await clearNoAnswerFromOwnRow(tx, operationId, guard); // ALP-1270
     const claimed = await tx.xeroSyncOperation.updateMany({ where: { id: operationId, ...guard }, data });
     if (claimed.count === 0) {
       // #4373 review F1: a success refused on a later claim still records its links.
@@ -1020,9 +1010,7 @@ export async function completeXeroSyncOperation(
     // #4279: on the won claim, under the Payment row taken first, before the links normalise against it.
     if (completion.canonicalRefundNote) await adoptCanonicalRefundNote(completion.canonicalRefundNote, tx);
 
-    for (const link of completion.extraLinks ?? []) {
-      await upsertXeroObjectLinkWithClient(tx, link);
-    }
+    for (const link of completion.extraLinks ?? []) await upsertXeroObjectLinkWithClient(tx, link);
     linksRecorded = true;
 
     return operation;

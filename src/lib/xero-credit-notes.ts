@@ -1002,12 +1002,7 @@ export async function createUnappliedXeroCreditNote(
     refundAmountCents,
     // ALP-1270: on a Retry's own row too. Without its kind, that row's own Retry and Resolve took an edit's note for one against the invoice.
     ...(bookingModificationId
-      ? {
-          queueType: XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE,
-          bookingId: payment.booking.id,
-          paymentId,
-          bookingModificationId,
-        }
+      ? { queueType: XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE, bookingId: payment.booking.id, paymentId, bookingModificationId }
       : { queueType: XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE }),
     ...(reviewTaskId ? { reviewTaskId } : {}),
     // #4685: kept on the executed shape too, so a retry stamps the same credit.

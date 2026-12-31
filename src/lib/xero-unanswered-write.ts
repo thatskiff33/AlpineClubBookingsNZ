@@ -14,7 +14,7 @@ import { endedWithoutAnAnswer, ENDED_WITHOUT_AN_ANSWER_CODES } from "@/lib/xero-
 import { holdsRecordedXeroSuccess } from "@/lib/xero-operation-outcome-guard";
 import { XERO_OUTBOX_BOOKING_INVOICE_TYPE, XERO_OUTBOX_ENTRANCE_FEE_TYPE, XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_TYPE, XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { buildXeroOperationRequeueCorrelationKey, parseXeroOperationRequeueOriginalId } from "@/lib/xero-requeue-key";
-import { isRefundCreditNoteLinkCancelledInXero } from "@/lib/xero-refund-note-status";
+import { isRefundCreditNoteLinkCancelledInXero, isRetryOfVoidedRefundRequestNote, VOIDED_REQUEST_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-status";
 import { isPaymentRefundNoteCreateRow } from "@/lib/xero-refund-note-in-flight";
 import { paymentRefundNoteCreateRowsWhere, type resolvedSiblingCopySkippedPayload } from "@/lib/xero-resolved-in-xero-fences";
 import { isStaleRunningXeroOperation, STALE_RUNNING_XERO_OPERATION_MINUTES } from "@/lib/xero-stale-operations";
@@ -307,6 +307,11 @@ export async function otherSendRetryRefusal(operation: HeldOperation & Parameter
   if (holding) return holding.sameDocument && holding.id !== operation.id ? anotherSendUnanswered(holding.id) : null;
   const settled = await findSettledSend(operation, others);
   return settled && `${settled.manuallyResolvedAt ? "An officer has resolved the last send of this same document" : "This document is already in Xero, made by a later send"}, operation ${settled.id}, so there is nothing to retry here.`;
+}
+
+/** Asked as a Retry runs: what happened to its document since it was queued may leave nothing to send again. */
+export async function settledNoteRetryRefusal(operation: Parameters<typeof otherSendRetryRefusal>[0] & Parameters<typeof isRetryOfVoidedRefundRequestNote>[0]): Promise<string | null> {
+  return (await isRetryOfVoidedRefundRequestNote(operation, prisma)) ? VOIDED_REQUEST_NOTE_RETRY_REASON : otherSendRetryRefusal(operation);
 }
 
 const anotherSendUnanswered = (id: string) =>

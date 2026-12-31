@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { XeroClient } from "xero-node";
 
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
-import { markXeroWriteUnanswered, xeroAnsweredWithRefusal, xeroConnectionNeverOpened } from "@/lib/xero-json";
+import { markXeroWriteUnanswered, xeroAnsweredWithRefusal, xeroConnectionNeverOpened, xeroWriteWentUnanswered } from "@/lib/xero-json";
 import { XERO_WRITE_UNANSWERED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 
 /**
@@ -73,6 +73,11 @@ export class XeroRequestTimedOutError extends Error {
     this.name = "XeroRequestTimedOutError";
     this.code = wrote ? XERO_WRITE_UNANSWERED_ERROR_CODE : undefined;
   }
+}
+
+/** ALP-1270: a write that ended with no answer at all: its connection dropped, or its time limit passed. */
+export function xeroWriteGotNoAnswer(error: unknown): boolean {
+  return !getXeroErrorStatusCode(error) && (xeroWriteWentUnanswered(error) || (error instanceof XeroRequestTimedOutError && error.code !== undefined));
 }
 
 /**

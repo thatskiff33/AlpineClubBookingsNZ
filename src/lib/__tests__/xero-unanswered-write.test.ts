@@ -23,7 +23,7 @@ import { XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE, XERO_OUTBOX_SUPPLEMENTARY_INVOIC
 import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-requeue-key";
 import { assertNoUnansweredRefundNote, otherSendRetryRefusal, findResolvedUnansweredCreate, findUnansweredCreateHolding, findUnansweredRefundNote, isUnansweredXeroCreate, unansweredCreateRetryRefusal, unansweredInvoiceResolveRefusal } from "@/lib/xero-unanswered-write";
 
-type Row = Parameters<typeof findUnansweredCreateHolding>[0] & Parameters<typeof isUnansweredXeroCreate>[0];
+type Row = Parameters<typeof otherSendRetryRefusal>[0] & Parameters<typeof isUnansweredXeroCreate>[0];
 
 /** ALP-1198 (`INV-INT-058`): what holds a document back after a create Xero never answered, and what lets it go. */
 describe("a create Xero never answered (ALP-1198)", () => {

@@ -37,10 +37,10 @@ import {
   getXeroErrorHeader,
   getXeroErrorStatusCode,
 } from "@/lib/xero-error-shape";
-import { earlierXeroTries, xeroWriteWentUnanswered } from "@/lib/xero-json";
+import { earlierXeroTries } from "@/lib/xero-json";
 import { getOperationalXeroConfig } from "@/lib/xero-config";
 import { assertXeroProviderWriteAllowed } from "@/lib/xero-environment-write-gate";
-import { DEFAULT_XERO_MAX_RETRIES, DEFAULT_XERO_MAX_WAIT_SEC, installXeroRequestTimeLimit, withXeroRequestTimeLimit, XERO_REQUEST_TIME_LIMIT_MS, XeroRequestTimedOutError } from "@/lib/xero-request-time-limit";
+import { DEFAULT_XERO_MAX_RETRIES, DEFAULT_XERO_MAX_WAIT_SEC, installXeroRequestTimeLimit, withXeroRequestTimeLimit, XERO_REQUEST_TIME_LIMIT_MS, xeroWriteGotNoAnswer } from "@/lib/xero-request-time-limit";
 import { createXeroClient } from "./xero-oauth";
 import {
   XERO_TOKEN_REFRESH_LEASE_MS,
@@ -676,8 +676,7 @@ export async function withXeroRetry<T>(
   const maxAttempts = Math.max(maxRateLimitRetries, maxTransientRetries);
 
   let lastError: unknown;
-  // #5473 review, ALP-1270: the error thrown says what an earlier try left in doubt.
-  const tries = earlierXeroTries();
+  const tries = earlierXeroTries(); // #5473 review, ALP-1270: the error thrown says what an earlier try left in doubt.
   for (let attempt = 0; attempt <= maxAttempts; attempt++) {
     try {
       return await withXeroRequestTimeLimit(XERO_REQUEST_TIME_LIMIT_MS, fn);
@@ -740,16 +739,12 @@ export async function withXeroRetry<T>(
           continue;
         }
 
-        if (armTransientBreaker) {
-          rememberXeroTransientOutage(getXeroTransientCooldownSeconds(err));
-        }
+        if (armTransientBreaker) rememberXeroTransientOutage(getXeroTransientCooldownSeconds(err));
         throw err;
       }
 
-      // ALP-1270: a write with no answer at all counts like a 5xx, or every queued document would go out into the same outage and be held.
-      if (armTransientBreaker && !statusCode && (xeroWriteWentUnanswered(err) || (err instanceof XeroRequestTimedOutError && err.code))) {
-        rememberXeroTransientOutage(XERO_TRANSIENT_FAILURE_COOLDOWN_SEC);
-      }
+      // ALP-1270: counts like a 5xx, or every queued document would go out into the same outage and be held.
+      if (armTransientBreaker && xeroWriteGotNoAnswer(err)) rememberXeroTransientOutage(XERO_TRANSIENT_FAILURE_COOLDOWN_SEC);
       throw tries.mark(err);
     }
   }
