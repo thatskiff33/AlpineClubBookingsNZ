@@ -236,9 +236,9 @@ export async function settleAgeUpCreditOnInvoice(adjustmentId: string, creditNot
   const remainderCents = adjustment.amountCents - onInvoiceCents;
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-    await lockMemberCreditLedger(memberId, tx);
-    // Before the adjustment's row: a member merge takes them in that order too.
+    // The charge, then the credit key, then the adjustment: a member merge's order.
     await lockSubscriptionCharges(tx, [adjustment.seasonChargeId]);
+    await lockMemberCreditLedger(memberId, tx);
     const claimed = await tx.memberSubscriptionAgeUpAdjustment.updateMany({
       where: { id: adjustmentId, kind: "CREDIT", status: "PENDING", creditInvoiceId: { not: null }, memberCreditId: null },
       data: { status: "CREDITED_ON_INVOICE", xeroCreditNoteId: creditNoteId },

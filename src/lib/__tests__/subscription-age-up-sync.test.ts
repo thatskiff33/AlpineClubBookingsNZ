@@ -19,7 +19,7 @@ type AdjustmentRow = {
   chargeId: string | null;
   xeroInvoiceStatus: SubscriptionStatus | null;
 };
-type ChargeRow = { id: string; status: string; xeroInvoiceId: string | null };
+type ChargeRow = { id: string; status: string; appOnly: boolean; xeroInvoiceId: string | null };
 
 const store = vi.hoisted(() => ({
   adjustments: [] as AdjustmentRow[],
@@ -121,7 +121,7 @@ describe("syncAgeUpTopUpInvoices (#5190 PR 3)", () => {
 
   it("reads only top-ups whose charge carries one of the changed invoices", async () => {
     store.adjustments.push({ id: "top-up-2", kind: "TOP_UP", status: "PENDING", chargeId: "charge-2", xeroInvoiceStatus: "UNPAID" });
-    store.charges.push({ id: "charge-2", status: "EMAILED", xeroInvoiceId: "inv-2" });
+    store.charges.push({ id: "charge-2", status: "EMAILED", appOnly: false, xeroInvoiceId: "inv-2" });
 
     expect(await syncAgeUpTopUpInvoices([invoice("inv-2", Invoice.StatusEnum.PAID), invoice("inv-season")], TODAY)).toBe(1);
 

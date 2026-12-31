@@ -184,6 +184,8 @@ const censusOf = async (chargeIds: string[]) => {
       // The merge can still take both rows: the mark holds neither.
       await tx.$executeRaw`SELECT 1 FROM "MemberSubscription" WHERE "id" = ${subscriptionId} FOR UPDATE NOWAIT`;
       await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${sam} FOR UPDATE NOWAIT`;
+      // And nothing that only names the charge waits for it, such as a top-up a billing confirm adds.
+      await db.$executeRaw`SELECT 1 FROM "MembershipSubscriptionCharge" WHERE "id" = ${chargeId} FOR KEY SHARE NOWAIT`;
     });
     await marked;
     expect(await collected(chargeId)).toBe(11_500);
@@ -271,6 +273,26 @@ const censusOf = async (chargeIds: string[]) => {
     const done = await db.membershipSubscriptionCharge.findUniqueOrThrow({ where: { id: chargeId }, select: { status: true, coverage: { select: { releasedAt: true, subscription: { select: { voidGeneration: true } } } } } });
     expect([done.status, done.coverage.every((row) => row.releasedAt !== null && row.subscription.voidGeneration === 1)]).toEqual(["VOIDED", true]);
     expect(await censusOf([chargeId])).toEqual({ faults: [], information: [] });
+  });
+
+  it("an app-only family bill already part marked paid is not let off, and stays listed until the rest are marked", async () => {
+    const [parent, partner] = [await fixture.member(), await fixture.member()];
+    const family = await fixture.charge(parent, [34_500], { appOnly: true }, [parent, partner]);
+    const { chargeId } = family.facts;
+    const journal = await doors.resolveSubscriptionMoneyPostingContext();
+    await db.$transaction((tx) => doors.postSubscriptionCharge(tx, journal, { facts: family.facts, createdAt: family.row.createdAt }));
+    await mark(family.subscriptionIds[0]!, "paid");
+    for (const memberId of [parent, partner]) {
+      await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        await tx.member.update({ where: { id: memberId }, data: { cancelledAt: new Date(), active: false } });
+        await cancellation.letOffAppOnlyChargesOnCancellation(tx, journal, { memberId, seasonYear: SEASON, participantId: `${PREFIX}q-${memberId}`, actorMemberId: officer });
+      });
+    }
+    expect(await live(chargeId)).toBe(34_500);
+    expect(await censusOf([chargeId])).toEqual({ faults: [], information: [["PART_MARKED_FAMILY", 34_500], ["NOBODY_LEFT_TO_PAY", 34_500]] });
+    await mark(family.subscriptionIds[1]!, "paid");
+    expect([await collected(chargeId), await balance(parent)]).toEqual([34_500, 0]);
   });
 
   it("a credit note's waiver posts once and never touches a bill from before M7", async () => {

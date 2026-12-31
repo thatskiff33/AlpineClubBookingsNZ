@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => {
       deleteMany: vi.fn(async () => ({ count: 1 })),
     },
     // The family billing locks and pointer are raw SQL (ALP-1253).
-    $executeRaw: vi.fn(async () => 0),
+    $executeRaw: vi.fn(async (_sql: unknown) => 0),
     membershipCancellationRequestParticipant: {
       update: vi.fn(),
       findMany: vi.fn(),
@@ -24,7 +24,6 @@ const mocks = vi.hoisted(() => {
     membershipCancellationRequest: {
       update: vi.fn(),
     },
-    $executeRaw: vi.fn(),
   };
 
   return {
@@ -331,7 +330,7 @@ describe("membership cancellation admin review", () => {
   it("lets an unpaid app-only subscription off inside the approval, under lock(1) taken first (#4519)", async () => {
     mocks.mayLetOff.mockResolvedValueOnce(true);
     await reviewMembershipCancellationParticipant({ requestId: "request-1", participantId: "participant-1", action: "approve", adminMemberId: "admin-1" });
-    expect(mocks.tx.$executeRaw.mock.calls.map((call) => (call[0] as string[]).join("?"))[0]).toBe("SELECT pg_advisory_xact_lock(1)");
+    expect(mocks.tx.$executeRaw.mock.calls.map((call) => (call[0] as unknown as string[]).join("?"))[0]).toBe("SELECT pg_advisory_xact_lock(1)");
     expect(mocks.letOff).toHaveBeenCalledExactlyOnceWith(mocks.tx, expect.anything(), { memberId: "member-1", seasonYear: 2026, participantId: "participant-1", actorMemberId: "admin-1" });
     // The charge before the member's row, as a payment marked by hand and a merge take them.
     expect(mocks.lockCharges.mock.invocationCallOrder[0]).toBeLessThan(mocks.tx.member.update.mock.invocationCallOrder[0]!);
@@ -341,7 +340,7 @@ describe("membership cancellation admin review", () => {
 
   it("takes no global lock and lets nothing off for a leaver without one (#4519)", async () => {
     await reviewMembershipCancellationParticipant({ requestId: "request-1", participantId: "participant-1", action: "approve", adminMemberId: "admin-1" });
-    expect(mocks.tx.$executeRaw.mock.calls.some((call) => (call[0] as string[]).join("?").includes("pg_advisory_xact_lock(1)"))).toBe(false);
+    expect(mocks.tx.$executeRaw.mock.calls.some((call) => (call[0] as unknown as string[]).join("?").includes("pg_advisory_xact_lock(1)"))).toBe(false);
     expect(mocks.letOff).not.toHaveBeenCalled();
   });
 

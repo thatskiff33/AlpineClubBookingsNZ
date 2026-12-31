@@ -673,6 +673,7 @@ describe("membership subscription confirmation", () => {
         seasonYear: 2026,
         decisionDate: new Date("2026-07-13T00:00:00.000Z"),
         yearEndMonth: 3,
+        xeroInvoicingOff: false,
       });
       expect(result).toEqual({ resolvedCount: 4 });
       expect(mocks.exceptionUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -703,6 +704,7 @@ describe("membership subscription confirmation", () => {
         seasonYear: 2026,
         decisionDate: new Date("2026-07-13T00:00:00.000Z"),
         yearEndMonth: 3,
+        xeroInvoicingOff: false,
       });
       const where = (mocks.exceptionUpdateMany.mock.calls[0][0] as { where: { fingerprint?: { notIn: string[] } } }).where;
       expect(where.fingerprint?.notIn).toHaveLength(1);
@@ -717,6 +719,7 @@ describe("membership subscription confirmation", () => {
         seasonYear: 2026,
         decisionDate: new Date("2026-07-13T00:00:00.000Z"),
         yearEndMonth: 3,
+        xeroInvoicingOff: false,
       });
       const options = mocks.transaction.mock.calls[0]![1] as { timeout?: number } | undefined;
       expect(options?.timeout).toBe(SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS);
@@ -729,6 +732,7 @@ describe("membership subscription confirmation", () => {
         seasonYear: 2026,
         decisionDate: new Date("2026-07-13T00:00:00.000Z"),
         yearEndMonth: 3,
+        xeroInvoicingOff: false,
       });
       const execRaw = (mocks.client as { $executeRaw: ReturnType<typeof vi.fn> }).$executeRaw;
       expect(execRaw).toHaveBeenCalledTimes(1);

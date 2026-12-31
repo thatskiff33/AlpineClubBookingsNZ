@@ -57,7 +57,9 @@ export async function lockAppOnlyChargesForCancellation(tx: Tx, memberId: string
  * transaction: there is no Xero credit note to wait for. The rule is the one a
  * Xero bill follows (#2400): only the last member it covers who is still with the
  * club lets it off, the leaver must not have paid, and what was paid is kept. The
- * caller holds `lock(1)` and the charge, so two of a family leaving at once are
+ * A family part marked paid keeps its bill: cash has been taken that no receipt
+ * records yet, so an officer settles it by marking the rest, and the subscription
+ * census goes on listing it. The caller holds `lock(1)` and the charge, so two of a family leaving at once are
  * judged in turn.
  *
  * The charge itself is then done: it reads VOIDED, as a charge whose Xero invoice
@@ -68,6 +70,8 @@ export async function letOffAppOnlyChargesOnCancellation(tx: Tx, journal: Bookin
   input: { memberId: string; seasonYear: number; participantId: string; actorMemberId: string }): Promise<void> {
   const [charge] = await appOnlyChargesOf(tx, input.memberId, input.seasonYear);
   if (!charge || (await countOtherLiveMembersCoveredByCharge(tx, { chargeId: charge.id, leavingMemberId: input.memberId })) > 0) return;
+  const markedPaid = await tx.membershipSubscriptionChargeCoverage.count({ where: { chargeId: charge.id, releasedAt: null, subscription: { status: "PAID" } } });
+  if (markedPaid > 0) return;
   await waiveSubscriptionCharge(tx, journal, { chargeId: charge.id, waiver: { kind: "cancellation", participantId: input.participantId },
     cents: "unpaid", actorMemberId: input.actorMemberId });
   const retired = await tx.membershipSubscriptionCharge.updateMany({

@@ -29,13 +29,15 @@ import { receiptsOfCharges, type ChargeReceipt } from "./subscription-receipt-re
  * INFORMATION. True and expected, listed so an officer can act.
  * - `CASH_HELD`: money received on a charge that pays nothing now.
  * - `PART_MARKED_FAMILY`: some of a family are marked paid by hand, so no receipt is posted yet.
+ * - `NOBODY_LEFT_TO_PAY`: a bill made in the app only still owed after every member it covers left. An older release
+ *   approved the cancellation, or the family was part marked paid.
  * - `VOIDED_DEBT_STANDS`: a voided, unpaid charge nobody has billed again.
  */
 export type SubscriptionCensusFault =
   | "CHARGE_WITHOUT_EVENT" | "CHARGE_AMOUNT_DRIFT" | "CHARGE_POSTED_TWICE" | "EVENT_WITHOUT_CHARGE" | "PAID_WITHOUT_PROOF"
   | "PAYMENT_ON_UNSETTLED_CHARGE" | "PAID_CHARGE_BILLED_AGAIN" | "REPLACED_CHARGE_STILL_OWED" | "REVERSAL_DRIFT"
   | "DELETED_PAYMENT_STANDS" | "APP_ONLY_CHARGE_IN_XERO";
-export type SubscriptionCensusNote = "CASH_HELD" | "PART_MARKED_FAMILY" | "VOIDED_DEBT_STANDS";
+export type SubscriptionCensusNote = "CASH_HELD" | "PART_MARKED_FAMILY" | "NOBODY_LEFT_TO_PAY" | "VOIDED_DEBT_STANDS";
 export interface SubscriptionCensusFinding<Kind extends string> { kind: Kind; chargeId: string; seasonYear: number | null; cents: number }
 export interface SubscriptionCensus {
   charges: number;
@@ -46,7 +48,7 @@ export interface SubscriptionCensus {
 const PAGE = 200;
 const CHARGE_SELECT = {
   id: true, seasonYear: true, status: true, billingBasis: true, appOnly: true, xeroInvoiceId: true, chargedAmountCents: true, createdAt: true,
-  coverage: { select: { subscriptionId: true, releasedAt: true, subscription: { select: { status: true, manuallyMarkedPaidAt: true } } } },
+  coverage: { select: { subscriptionId: true, releasedAt: true, subscription: { select: { status: true, manuallyMarkedPaidAt: true, member: { select: { cancelledAt: true } } } } } },
   ageUpAdjustment: { select: { xeroInvoiceStatus: true } },
 } as const satisfies Prisma.MembershipSubscriptionChargeSelect;
 type Charge = Prisma.MembershipSubscriptionChargeGetPayload<{ select: typeof CHARGE_SELECT }>;
@@ -175,6 +177,7 @@ function compareCharge(
   if (unpaid > 0 && readsAsPaid(charge)) fault("PAID_WITHOUT_PROOF", unpaid);
   if (!settled && books.receipts.some((receipt) => receipt.kind === "manual")) fault("PAYMENT_ON_UNSETTLED_CHARGE", collected);
   if (!settled && unpaid > 0 && active.some((row) => row.subscription.manuallyMarkedPaidAt !== null)) note("PART_MARKED_FAMILY", unpaid);
+  if (charge.appOnly && unpaid > 0 && active.every((row) => row.subscription.member.cancelledAt !== null)) note("NOBODY_LEFT_TO_PAY", unpaid);
 }
 
 /** Xero payment ids this app has retired as deleted, on these charges' invoices. */

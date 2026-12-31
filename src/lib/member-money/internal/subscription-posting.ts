@@ -54,10 +54,15 @@ import { receiptsOfCharges, type ChargeReceipt } from "./subscription-receipt-re
 type Db = Prisma.TransactionClient;
 type Actor = { actorMemberId?: string | null };
 
-/** Take the charges' rows, in id order: every event after R18 is written holding its charge's. */
+/**
+ * Take the charges' rows, in id order: every event after R18 is written holding
+ * its charge's. `NO KEY`, so the holders exclude each other and every status write
+ * but not a foreign-key check: a billing confirm that adds a top-up holds the
+ * member's row and needs the season charge's key while a merge holds the charge.
+ */
 export async function lockSubscriptionCharges(tx: Db, chargeIds: readonly string[]): Promise<void> {
   for (const chargeId of [...new Set(chargeIds)].sort()) {
-    await tx.$executeRaw`SELECT 1 FROM "MembershipSubscriptionCharge" WHERE "id" = ${chargeId} FOR UPDATE`;
+    await tx.$executeRaw`SELECT 1 FROM "MembershipSubscriptionCharge" WHERE "id" = ${chargeId} FOR NO KEY UPDATE`;
   }
 }
 
