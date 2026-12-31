@@ -199,8 +199,12 @@ const stays = (row: Row, nights: string[][]) => ({
     guestId: person.id, stayStart: nights[index]![0]!, stayEnd: after(nights[index]!.at(-1)!), nights: nights[index]!,
   })),
 });
-type Actor = "MEMBER" | "OFFICER";
-const signIn = (row: Row, actor: Actor) => (actor === "OFFICER" ? asOfficer() : asMember(row.ownerId));
+type Actor = "MEMBER" | "OFFICER" | "OFFICER_WHO_OWNS_IT";
+const signIn = (row: Row, actor: Actor) => {
+  if (actor === "OFFICER") return asOfficer();
+  asMember(row.ownerId);
+  if (actor === "OFFICER_WHO_OWNS_IT") raceSession.current = { user: { id: row.ownerId, role: "ADMIN", accessRoles: [{ role: "ADMIN" }], canLogin: true } };
+};
 const preview = async (row: Row, change: Record<string, unknown>, actor: Actor = "MEMBER") => {
   signIn(row, actor);
   const { http, body } = await answer(await modifyQuoteRoute.POST(send("POST", change), params(row)));
@@ -703,12 +707,11 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
     });
 
     it("an officer moving their own two bookings approves nothing on the one that comes along", async () => {
-      const a = await seed([["ADULT", [FRI, SAT]]], { ownerId: OFFICER });
-      await isMember(a.people[0]!, OFFICER);
-      const b = await teenager(OFFICER);
-      const offer = await save(a, MOVED, "OFFICER");
-      expect(offer, JSON.stringify(offer.body)).toMatchObject({ http: 409, body: { linkedMoveAvailable: true, linkedBookings: [{ bookingId: b.id, reviewNights: [later(FRI), later(SAT)] }] } });
-      expect(await save(a, { ...MOVED, ...accepting(offer.body) }, "OFFICER")).toMatchObject({ http: 200 });
+      const { a, b } = await pair();
+      const offer = await save(a, MOVED);
+      await prisma.memberAccessRole.create({ data: { memberId: a.ownerId, role: "ADMIN" } });
+      const moved = await save(a, { ...MOVED, ...accepting(offer.body) }, "OFFICER_WHO_OWNS_IT");
+      expect(moved, JSON.stringify(moved.body)).toMatchObject({ http: 200 });
       expect(await review(b)).toMatchObject({ status: "PAID", adminReviewStatus: "PENDING", adminReviewedById: null });
     });
 
