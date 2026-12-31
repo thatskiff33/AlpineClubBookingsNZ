@@ -30,13 +30,15 @@ export interface HeldRefundCardRequest extends RefundAppealHeaderInput {
   booking: RefundAppealHeaderInput["booking"] & { checkOut: string; status: string }
 }
 
-export function HeldRefundCard({ req, format, canEdit, processing, onAnswer }: {
+export function HeldRefundCard({ req, format, canEdit, processing, onAnswer, ancestorRendersViewOnlyBanner = false }: {
   req: HeldRefundCardRequest
   format: ClubFormat
   /** Undefined while the officer's access is still being read. */
   canEdit: boolean | undefined
   processing: boolean
   onAnswer: (status: "APPROVED" | "REJECTED") => void
+  /** The page heads itself with the view-only banner and vouches for this card (#2168). */
+  ancestorRendersViewOnlyBanner?: boolean
 }) {
   const clubTime = useClubTime()
   const day = (value: string | null | undefined) => (value ? clubTime.instantDate(new Date(value)) : null)
@@ -78,10 +80,10 @@ export function HeldRefundCard({ req, format, canEdit, processing, onAnswer }: {
               <li>The bank shows a second refund: choose {HELD_REFUND_SECOND_LABEL}.</li>
             </ul>
             <div className="flex flex-wrap gap-2 pt-2">
-              <ViewOnlyActionButton canEdit={canEdit} describeReason={false} size="sm" disabled={processing} onClick={() => onAnswer("APPROVED")}>
+              <ViewOnlyActionButton canEdit={canEdit} describeReason={!ancestorRendersViewOnlyBanner} size="sm" disabled={processing} onClick={() => onAnswer("APPROVED")}>
                 {heldRefundSameLabel(amount)}
               </ViewOnlyActionButton>
-              <ViewOnlyActionButton canEdit={canEdit} describeReason={false} size="sm" variant="outline" disabled={processing} onClick={() => onAnswer("REJECTED")}>
+              <ViewOnlyActionButton canEdit={canEdit} describeReason={!ancestorRendersViewOnlyBanner} size="sm" variant="outline" disabled={processing} onClick={() => onAnswer("REJECTED")}>
                 {HELD_REFUND_SECOND_LABEL}
               </ViewOnlyActionButton>
             </div>

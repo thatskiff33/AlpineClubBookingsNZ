@@ -23,6 +23,7 @@
  * the commit (`sendOwedBankRefundHeldAlerts`), or from the inbound cron.
  */
 import { BookingEventType, PaymentSource, type Prisma } from "@prisma/client";
+import { bookingOwner } from "@/lib/booking-owner";
 import { BOOKING_OWNER_NAME_SELECT, bookingOwnerName } from "@/lib/booking-owner-name";
 import type { ClubFormat } from "@/lib/club-format";
 import { sendAdminBankRefundHeldAlert } from "@/lib/email";
@@ -94,7 +95,7 @@ export async function readHeldBankRefund(db: Tx, seen: { id: string; source: Pay
   const leftAloneIfSecondCents = Math.min(leftCents, uncountedCents + doubtedCents);
   if (leftAloneIfSecondCents === 0) return null;
   const booking = await db.booking.findUniqueOrThrow({ where: { id: payment.bookingId }, select: { memberId: true, organiserSettled: true } });
-  const memberId = officerPays || booking.organiserSettled ? null : booking.memberId;
+  const memberId = officerPays || booking.organiserSettled ? null : bookingOwner(booking).memberId;
   return { bookingId: payment.bookingId, paymentId, memberId, waiting, spokenForCents, heldCents: memberId === null ? spokenForCents : leftAloneIfSecondCents, leftAloneIfSecondCents, notes, refundRaisedAt, uncountedCents, asRead: { storedCents: uncounted.storedCents, rowsCents: uncounted.rowsCents } };
 }
 
