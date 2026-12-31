@@ -6,6 +6,7 @@ import { sendMembershipPaymentRecordedEmail } from "@/lib/email/membership";
 import logger from "@/lib/logger";
 import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
 import {
+  coveredByAnotherCharge,
   lockChargesCovering,
   postManualSubscriptionReceiptWhenSettled,
   reverseManualSubscriptionReceipts,
@@ -286,7 +287,7 @@ export async function applyManualSubscriptionPayment(
         );
       }
       const now = new Date();
-      await lockChargesCovering(tx, subscription.id);
+      const heldChargeIds = await lockChargesCovering(tx, subscription.id);
       // Status-fenced write: re-assert every guard inside the WHERE so a
       // concurrent second click, manual mark-paid, or Xero sync between the
       // read above and this write cannot double-apply or clobber (F4).
@@ -311,7 +312,15 @@ export async function applyManualSubscriptionPayment(
           409,
         );
       }
-      await postManualSubscriptionReceiptWhenSettled(tx, journal, { subscriptionId: subscription.id, paidAt: now, actorMemberId: input.actingMemberId });
+      // #4519: the write above waited for a billing confirm that billed this
+      // member meanwhile. Its charge is not held here, so nothing is recorded.
+      if (await coveredByAnotherCharge(tx, subscription.id, heldChargeIds)) {
+        throw new ManualSubscriptionPaymentError(
+          "This subscription changed while you were marking it paid — refresh and try again.",
+          409,
+        );
+      }
+      await postManualSubscriptionReceiptWhenSettled(tx, journal, { subscriptionId: subscription.id, heldChargeIds, marking: true });
       const updated = await tx.memberSubscription.findUniqueOrThrow({
         where: { id: subscription.id },
         select: { id: true, memberId: true, seasonYear: true, status: true },

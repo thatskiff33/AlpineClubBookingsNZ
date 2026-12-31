@@ -1,4 +1,4 @@
-import type { Invoice } from "xero-node";
+import { Invoice } from "xero-node";
 import type { CalendarDate } from "@/lib/club-time";
 import {
   isBookingJournalInactive,
@@ -6,6 +6,8 @@ import {
   postSubscriptionXeroReceipt,
   resolveSubscriptionMoneyPostingContext,
   reverseSubscriptionXeroReceipt,
+  reverseSubscriptionXeroReceiptsOfVoid,
+  topUpSubscriptionManualReceipt,
 } from "@/lib/member-money/doors";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { prisma } from "@/lib/prisma";
@@ -19,14 +21,20 @@ import { xeroCalendarDate } from "@/lib/xero-provider-dates";
  * whole-cent amount and the invoice's currency, is cash received: an invoice
  * reading PAID, a credit note or a balance of zero never is. A payment Xero
  * reports deleted, in the read or by the deleted-payment check
- * (`deletedPaymentIds`, or a payment link it has retired), is reversed once.
+ * (`deletedPaymentIds`, or a payment link it has retired), is reversed once. So is
+ * every payment recorded on an invoice that now reads VOIDED or DELETED: Xero
+ * refuses to void an invoice that still has a payment on it.
+ *
+ * Cash the charge already holds, such as the same payment entered again and read
+ * first, takes a deleted one's place; then a payment marked by hand is topped up
+ * to the whole bill it says was paid.
  *
  * Its own short transaction after the provider call, holding the charge row and
  * no advisory key: it moves no revenue (`INV-LOCK-001`).
  */
 export async function recordSubscriptionInvoicePayments(input: {
   tenantId: string;
-  invoice: Pick<Invoice, "invoiceID" | "payments"> & { currencyCode?: unknown };
+  invoice: Pick<Invoice, "invoiceID" | "payments" | "status"> & { currencyCode?: unknown };
   deletedPaymentIds?: readonly string[];
 }): Promise<void> {
   const { tenantId, invoice } = input;
@@ -43,7 +51,8 @@ export async function recordSubscriptionInvoicePayments(input: {
     select: { xeroObjectId: true },
   });
   for (const link of retired) deleted.add(link.xeroObjectId);
-  if (listed.length === 0 && deleted.size === 0) return;
+  const voided = isVoidedXeroInvoice(invoice);
+  if (listed.length === 0 && deleted.size === 0 && !voided) return;
   const received = listed.flatMap((payment) => {
     const amountCents = providerAmountToCents(payment.amount);
     // Exact cents only: an amount that had to be rounded is not a figure to post.
@@ -56,8 +65,15 @@ export async function recordSubscriptionInvoicePayments(input: {
   await prisma.$transaction(async (tx) => {
     await lockSubscriptionCharges(tx, [charge.id]);
     for (const paymentId of [...deleted].sort()) await reverseSubscriptionXeroReceipt(tx, journal, { tenantId, paymentId, chargeId: charge.id });
-    for (const payment of received) {
+    if (voided) await reverseSubscriptionXeroReceiptsOfVoid(tx, journal, { chargeId: charge.id });
+    for (const payment of voided ? [] : received) {
       await postSubscriptionXeroReceipt(tx, journal, { ...payment, tenantId, invoiceId, chargeId: charge.id, currency: String(invoice.currencyCode ?? "") });
     }
+    await topUpSubscriptionManualReceipt(tx, journal, { chargeId: charge.id });
   });
+}
+
+/** Whether Xero has voided or deleted the invoice, which it does only once every payment on it is gone. */
+export function isVoidedXeroInvoice(invoice: Pick<Invoice, "status">): boolean {
+  return invoice.status === Invoice.StatusEnum.VOIDED || invoice.status === Invoice.StatusEnum.DELETED;
 }

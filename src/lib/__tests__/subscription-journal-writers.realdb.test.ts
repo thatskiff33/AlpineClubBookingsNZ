@@ -295,6 +295,212 @@ const censusOf = async (chargeIds: string[]) => {
     expect([await collected(chargeId), await balance(parent)]).toEqual([34_500, 0]);
   });
 
+  /** The invoice Xero voided, as the sync releases it. */
+  const voidInvoice = (charge: { subscriptionId: string }, memberId: string, voidedInvoiceId: string) =>
+    sync.releaseVoidedSubscriptionInvoice({ subscriptionId: charge.subscriptionId, memberId, seasonYear: SEASON, voidedInvoiceId });
+  /** A charge the fixture made, posted to the journal as its confirm would. */
+  async function posted(made: Awaited<ReturnType<typeof fixture.charge>>) {
+    await db.$transaction(async (tx) => doors.postSubscriptionCharge(tx, await doors.resolveSubscriptionMoneyPostingContext(), { facts: made.facts, createdAt: made.row.createdAt }));
+    return made.facts.chargeId;
+  }
+  /** Approve a cancellation's let-off as the approval transaction does. */
+  const leave = async (memberId: string) => {
+    const journal = await doors.resolveSubscriptionMoneyPostingContext();
+    expect(await cancellation.cancellationMayLetOffAppOnlyCharge(memberId, SEASON)).toBe(true);
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+      await tx.member.update({ where: { id: memberId }, data: { cancelledAt: new Date(), active: false } });
+      await cancellation.letOffAppOnlyChargesOnCancellation(tx, journal, { memberId, seasonYear: SEASON, participantId: `${PREFIX}l-${memberId}`, actorMemberId: officer });
+    });
+  };
+  const clean = { faults: [], information: [] };
+  const id = (name: string) => `${PREFIX}${name}`;
+
+  it("a payment deleted and entered again in Xero settles, whichever read comes first (lane point 1)", async () => {
+    const sam = await payingMember();
+    await (await bill([sam]))();
+    const { chargeId } = await chargeOf(sam);
+    const invoiceId = await invoice(chargeId);
+    await recordPayments(invoiceId, [payment(id("entered"), 115)]);
+    // The membership refresh reads the new payment alone; the invoice read then confirms the old one deleted.
+    await recordPayments(invoiceId, [payment(id("re-entered"), 115)]);
+    await recordPayments(invoiceId, [payment(id("re-entered"), 115), payment(id("entered"), 115, Payment.StatusEnum.DELETED)]);
+    await db.memberSubscription.updateMany({ where: { memberId: sam }, data: { status: "PAID" } });
+    expect([await collected(chargeId), await balance(sam)]).toEqual([11_500, 0]);
+    expect(await censusOf([chargeId])).toEqual(clean);
+  });
+
+  it("cash marked while a deleted payment still stood is topped up to the whole bill once it is read, and an unmark takes all of it back (lane point 1)", async () => {
+    const sam = await payingMember();
+    await (await bill([sam]))();
+    const charge = await chargeOf(sam);
+    const { chargeId } = charge;
+    const invoiceId = await invoice(chargeId);
+    await recordPayments(invoiceId, [payment(id("unnoticed"), 50)]);
+    await voidInvoice(charge, sam, invoiceId);
+    await mark(charge.subscriptionId, "paid");
+    expect(await collected(chargeId)).toBe(11_500);
+    await recordPayments(invoiceId, [payment(id("unnoticed"), 50, Payment.StatusEnum.DELETED)]);
+    expect([await collected(chargeId), await balance(sam)]).toEqual([11_500, 0]);
+    expect(await censusOf([chargeId])).toEqual(clean);
+    await mark(charge.subscriptionId, "unpaid");
+    expect([await collected(chargeId), await balance(sam)]).toEqual([0, 11_500]);
+    await mark(charge.subscriptionId, "paid");
+    expect([await collected(chargeId), await balance(sam)]).toEqual([11_500, 0]);
+  });
+
+  it("billing with Xero off makes an exempt-looking season row payable, and a cancellation can let it off (lane point 2)", async () => {
+    const [sam, ella] = [await payingMember(), await payingMember()];
+    await db.memberSubscription.createMany({ data: [sam, ella].map((memberId) => ({ memberId, seasonYear: SEASON, status: "NOT_REQUIRED" as const })) });
+    await setXero(false);
+    try { await (await bill([sam, ella], true))(); } finally { await setXero(true); }
+    const [hers, his] = [await chargeOf(ella), await chargeOf(sam)];
+    await mark(his.subscriptionId, "paid");
+    expect([await collected(his.chargeId), await balance(sam)]).toEqual([11_500, 0]);
+    await leave(ella);
+    expect([await live(hers.chargeId), await balance(ella)]).toEqual([0, 0]);
+  });
+
+  it("the last of an app-only family to leave lets the bill off even when they became exempt after it (lane point 2)", async () => {
+    const [parent, partner] = [await fixture.member(), await fixture.member()];
+    const family = await fixture.charge(parent, [30_000], { appOnly: true }, [parent, partner]);
+    const chargeId = await posted(family);
+    await leave(parent);
+    await db.memberSubscription.update({ where: { id: family.subscriptionIds[1] }, data: { status: "NOT_REQUIRED" } });
+    await leave(partner);
+    expect([await live(chargeId), await balance(parent)]).toEqual([0, 0]);
+  });
+
+  it("a void proves its invoice's payments deleted, so the bill after it is posted (lane point 3)", async () => {
+    const sam = await payingMember();
+    await (await bill([sam]))();
+    const old = await chargeOf(sam);
+    const invoiceId = await invoice(old.chargeId);
+    await recordPayments(invoiceId, [payment(id("then-voided"), 50)]);
+    // The refresh's read of the voided invoice: Xero lists no payment and says nothing of a deletion.
+    await recordPayments(invoiceId, [], { status: Invoice.StatusEnum.VOIDED });
+    await voidInvoice(old, sam, invoiceId);
+    await setFee(9_200);
+    try { await (await bill([sam]))(); } finally { await setFee(11_500); }
+    const rebill = await chargeOf(sam);
+    expect([await balance(sam), await live(old.chargeId), await live(rebill.chargeId)]).toEqual([9_200, 0, 9_200]);
+    expect(await censusOf([old.chargeId, rebill.chargeId])).toEqual(clean);
+  });
+
+  /** A family of two, the first marked paid by hand, and what the app then learns of the second. */
+  async function partPaidFamily(overrides = {}) {
+    const [a, b] = [await payingMember(), await payingMember()];
+    const family = await fixture.charge(a, [30_000], overrides, [a, b]);
+    const chargeId = await posted(family);
+    const [aRow, bRow] = family.subscriptionIds as [string, string];
+    await mark(aRow, "paid");
+    expect(await collected(chargeId)).toBe(0);
+    return { a, b, aRow, bRow, chargeId };
+  }
+  const settleRest = async (chargeId: string, subscriptionId: string) => {
+    const journal = await doors.resolveSubscriptionMoneyPostingContext();
+    const postings = await import("@/lib/subscription-journal-postings");
+    await db.$transaction(async (tx) => postings.postManualSubscriptionReceiptWhenSettled(tx, journal, { subscriptionId, heldChargeIds: await postings.lockChargesCovering(tx, subscriptionId), marking: false }));
+    return collected(chargeId);
+  };
+
+  it("a family's marked cash posts when the rest become exempt or pay on their own invoice, never on this bill's own invoice or with nobody marked (lane points 4 and 9)", async () => {
+    const exempt = await partPaidFamily({ appOnly: true });
+    await db.memberSubscription.update({ where: { id: exempt.bRow }, data: { status: "NOT_REQUIRED" } });
+    expect(await settleRest(exempt.chargeId, exempt.bRow)).toBe(30_000);
+    expect([await balance(exempt.a), await censusOf([exempt.chargeId])]).toEqual([0, clean]);
+
+    const elsewhere = await partPaidFamily({ appOnly: true });
+    await db.memberSubscription.update({ where: { id: elsewhere.bRow }, data: { status: "PAID", xeroInvoiceId: randomUUID() } });
+    expect(await settleRest(elsewhere.chargeId, elsewhere.bRow)).toBe(30_000);
+    expect(await censusOf([elsewhere.chargeId])).toEqual(clean);
+    await mark(elsewhere.aRow, "unpaid");
+    expect(await collected(elsewhere.chargeId)).toBe(0);
+    // Nobody marked by hand: B's Xero payment of her own invoice is not this bill's cash.
+    expect(await settleRest(elsewhere.chargeId, elsewhere.bRow)).toBe(0);
+
+    const xeroInvoiceId = randomUUID();
+    const onThisBill = await partPaidFamily({ xeroInvoiceId });
+    await db.memberSubscription.update({ where: { id: onThisBill.bRow }, data: { status: "PAID", xeroInvoiceId } });
+    expect(await settleRest(onThisBill.chargeId, onThisBill.bRow)).toBe(0);
+  });
+
+  it("a member marked paid again after a close has the cash recorded as held (lane point 5)", async () => {
+    const sam = await payingMember();
+    await (await bill([sam]))();
+    const { chargeId, subscriptionId } = await chargeOf(sam);
+    await mark(subscriptionId, "paid");
+    await db.xeroSyncOperation.updateMany({ where: { localId: chargeId }, data: { status: "SUCCEEDED" } });
+    await db.membershipSubscriptionCharge.update({ where: { id: chargeId }, data: { status: "CONFLICT", lastErrorCode: "SUBSCRIPTION_ALREADY_PAID" } });
+    await close.closeAlreadyPaidSubscriptionCharge({ chargeId, reason: "cash", actorMemberId: officer });
+    await mark(subscriptionId, "unpaid");
+    expect(await balance(sam)).toBe(0);
+    await mark(subscriptionId, "paid");
+    expect([await live(chargeId), await collected(chargeId), await balance(sam)]).toEqual([0, 0, -11_500]);
+    expect(await censusOf([chargeId])).toEqual({ faults: [], information: [["CASH_HELD", 11_500]] });
+    await mark(subscriptionId, "unpaid");
+    expect([await balance(sam), await censusOf([chargeId])]).toEqual([0, clean]);
+    // Billed again, the new bill is what the next mark pays.
+    await (await bill([sam]))();
+    await mark(subscriptionId, "paid");
+    expect([await balance(sam), await collected((await chargeOf(sam)).chargeId)]).toEqual([0, 11_500]);
+  });
+
+  it("a confirm refuses when a member was marked paid while it ran (lane point 6)", async () => {
+    const sam = await payingMember();
+    await db.memberSubscription.create({ data: { memberId: sam, seasonYear: SEASON, status: "NOT_INVOICED" } });
+    const confirm = await bill([sam]);
+    let confirmed: Promise<unknown> | undefined;
+    await db.$transaction(async (tx) => {
+      // The confirm has read Sam's row and waits here to insert his charge, which names him.
+      await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${sam} FOR UPDATE`;
+      confirmed = confirm().catch((error: unknown) => error);
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await db.memberSubscription.updateMany({ where: { memberId: sam }, data: { status: "PAID", manuallyMarkedPaidAt: new Date(), manuallyMarkedPaidByMemberId: officer } });
+    });
+    expect(String(await confirmed)).toContain("Billing preview changed");
+    expect(await balance(sam)).toBe(0);
+  });
+
+  it("a mark that waited behind a confirm is refused, so the bill it missed is paid by the next one (lane point 6)", async () => {
+    const sam = await payingMember();
+    const { id: subscriptionId } = await db.memberSubscription.create({ data: { memberId: sam, seasonYear: SEASON, status: "NOT_INVOICED" } });
+    const made = await fixture.charge(sam, [11_500]);
+    await db.membershipSubscriptionChargeCoverage.deleteMany({ where: { chargeId: made.facts.chargeId } });
+    const journal = await doors.resolveSubscriptionMoneyPostingContext();
+    let marked: Promise<unknown> | undefined;
+    await db.$transaction(async (tx) => {
+      await tx.memberSubscription.update({ where: { id: subscriptionId }, data: { status: "NOT_INVOICED" } });
+      await tx.membershipSubscriptionChargeCoverage.create({ data: { chargeId: made.facts.chargeId, subscriptionId, memberId: sam, memberName: "Sam" } });
+      await doors.postSubscriptionCharge(tx, journal, { facts: made.facts, createdAt: made.row.createdAt });
+      marked = mark(subscriptionId, "paid").catch((error: unknown) => error);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+    expect(String(await marked)).toContain("changed while you were marking it paid");
+    await mark(subscriptionId, "paid");
+    expect([await balance(sam), await collected(made.facts.chargeId)]).toEqual([0, 11_500]);
+  });
+
+  it("a re-bill takes the voided charges before anything a merge waits for, so the two never deadlock (lane point 9)", async () => {
+    const sam = await payingMember();
+    await (await bill([sam]))();
+    const old = await chargeOf(sam);
+    await voidInvoice(old, sam, await invoice(old.chargeId));
+    const confirm = await bill([sam]);
+    let confirmed: Promise<unknown> | undefined;
+    await db.$transaction(async (tx) => {
+      // A merge: the charges first, then the member's own rows.
+      await doors.lockSubscriptionChargesOfMembers(tx, [sam]);
+      confirmed = confirm();
+      confirmed.catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await tx.$executeRaw`SELECT 1 FROM "Member" WHERE "id" = ${sam} FOR UPDATE NOWAIT`;
+      await tx.$executeRaw`SELECT 1 FROM "MemberSubscription" WHERE "id" = ${old.subscriptionId} FOR UPDATE NOWAIT`;
+    });
+    await confirmed;
+    expect([await balance(sam), await live(old.chargeId)]).toEqual([11_500, 0]);
+  });
+
   it("a credit note's waiver posts once and never touches a bill from before M7", async () => {
     const sam = await payingMember();
     await (await bill([sam]))();

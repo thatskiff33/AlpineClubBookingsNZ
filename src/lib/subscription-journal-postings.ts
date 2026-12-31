@@ -1,12 +1,14 @@
 import type { Prisma } from "@prisma/client";
 import {
   lockSubscriptionCharges,
+  postHeldSubscriptionManualReceipt,
   postSubscriptionCharge,
   postSubscriptionManualReceipt,
   reverseSubscriptionManualReceipt,
   type BookingJournalContext,
 } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
+import { isChargeClosedAsAlreadyPaid } from "@/lib/subscription-charge-already-paid";
 
 /*
  * #4519 (Ledger M7; `INV-MONEY-059`, `INV-MONEY-060`): what each subscription
@@ -67,35 +69,62 @@ export async function postConfirmedSubscriptionCharge(tx: Tx, journal: BookingJo
 }
 
 /**
- * R08 after an officer marked a member paid by hand, holding the charge rows
- * taken before the subscription's own write. The charge's whole amount posts
- * once, on the mark that leaves every subscription it covers either marked paid
- * by hand or not required. A family with a member still to pay posts nothing,
- * and the subscription census lists it.
+ * R08, whenever a subscription reads as settled: an officer marked it, or Xero
+ * now says it is exempt or paid. The charge's whole amount posts once, at the
+ * moment every subscription it covers is settled with at least one marked paid
+ * by hand (`marksThatSettle`), as cash taken on the last mark's day. A family
+ * with a member still to pay posts nothing, and the subscription census lists it.
  *
  * The charge is the one billing the member now. With none, it is a voided one
  * nobody has billed again: a void leaves the debt standing, so the cash pays it.
  * A void releases its members, so all it ever covered are asked about. A voided
  * charge already replaced, let off or paid asks for nothing, and nothing posts.
+ * Where the last bill was closed as already paid, a new mark's cash is recorded
+ * and held; what Xero says later of a closed bill records nothing.
+ *
+ * `heldChargeIds` are the charge rows the caller took before it wrote the
+ * subscription (`lockChargesCovering`); no other charge is touched.
  */
 export async function postManualSubscriptionReceiptWhenSettled(tx: Tx, journal: BookingJournalContext,
-  input: { subscriptionId: string; paidAt: Date; actorMemberId: string }): Promise<void> {
+  input: { subscriptionId: string; heldChargeIds: readonly string[]; marking: boolean }): Promise<void> {
+  if (input.heldChargeIds.length === 0) return;
   const covering = await tx.membershipSubscriptionCharge.findMany({
-    where: { coverage: { some: { subscriptionId: input.subscriptionId } }, OR: [{ status: "VOIDED" }, { coverage: { some: { subscriptionId: input.subscriptionId, releasedAt: null } } }] },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: { id: true, status: true, coverage: { select: { subscriptionId: true, releasedAt: true } } },
+    where: { id: { in: [...input.heldChargeIds] }, coverage: { some: { subscriptionId: input.subscriptionId } } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: SETTLING_CHARGE_SELECT,
   });
   const active = covering.filter((charge) => charge.coverage.some((row) => row.subscriptionId === input.subscriptionId && row.releasedAt === null));
-  for (const charge of active.length > 0 ? active : covering) {
-    const covered = charge.coverage.filter((row) => charge.status === "VOIDED" || row.releasedAt === null).map((row) => row.subscriptionId);
-    const unsettled = await tx.memberSubscription.count({ where: { id: { in: covered }, NOT: SETTLED_BY_HAND } });
-    if (unsettled === 0 && await postSubscriptionManualReceipt(tx, journal, { chargeId: charge.id, paidAt: input.paidAt, actorMemberId: input.actorMemberId })) return;
+  if (active.length === 0 && covering[0] && isChargeClosedAsAlreadyPaid(covering[0])) {
+    const mark = input.marking ? marksThatSettle(covering[0]) : null;
+    if (mark) await postHeldSubscriptionManualReceipt(tx, journal, { chargeId: covering[0].id, ...mark });
+    return;
+  }
+  for (const charge of active.length > 0 ? active : covering.filter((row) => row.status === "VOIDED")) {
+    const mark = marksThatSettle(charge);
+    if (mark && await postSubscriptionManualReceipt(tx, journal, { chargeId: charge.id, ...mark })) return;
   }
 }
 
-const SETTLED_BY_HAND = {
-  OR: [{ status: "NOT_REQUIRED" }, { status: "PAID", manuallyMarkedPaidAt: { not: null }, xeroInvoiceId: null }],
-} satisfies Prisma.MemberSubscriptionWhereInput;
+const SETTLING_CHARGE_SELECT = {
+  id: true, status: true, billingBasis: true, xeroInvoiceId: true,
+  coverage: { select: { subscriptionId: true, releasedAt: true, subscription: { select: { status: true, xeroInvoiceId: true, manuallyMarkedPaidAt: true, manuallyMarkedPaidByMemberId: true } } } },
+} as const satisfies Prisma.MembershipSubscriptionChargeSelect;
+
+/**
+ * The last hand mark, once a charge's members are all settled; null while one
+ * still has to pay, or when nobody was marked by hand. A member who is exempt, or
+ * paid on an invoice of their own, asks nothing more of this bill. One paid on
+ * THIS bill's invoice was paid through Xero: that cash is R07's, never the mark's.
+ */
+function marksThatSettle(charge: Prisma.MembershipSubscriptionChargeGetPayload<{ select: typeof SETTLING_CHARGE_SELECT }>): { paidAt: Date; actorMemberId: string | null } | null {
+  // A live charge asks about those it covers now; one voided or closed, which releases its members, about all it covered.
+  const released = charge.status === "VOIDED" || isChargeClosedAsAlreadyPaid(charge);
+  const covered = charge.coverage.filter((row) => released || row.releasedAt === null).map((row) => row.subscription);
+  const paidByThisBill = (row: (typeof covered)[number]) => row.xeroInvoiceId !== null && row.xeroInvoiceId === charge.xeroInvoiceId;
+  if (!covered.every((row) => row.status === "NOT_REQUIRED" || (row.status === "PAID" && !paidByThisBill(row)))) return null;
+  const marks = covered.flatMap((row) => (row.status === "PAID" && row.manuallyMarkedPaidAt && row.xeroInvoiceId === null
+    ? [{ paidAt: row.manuallyMarkedPaidAt, actorMemberId: row.manuallyMarkedPaidByMemberId }] : []));
+  return marks.reduce<(typeof marks)[number] | null>((last, mark) => (last && last.paidAt >= mark.paidAt ? last : mark), null);
+}
 
 /** Every charge that ever covered a subscription, its rows held: a mark can pay a voided one, and an unmark takes back the cash on a closed one too. */
 export async function lockChargesCovering(tx: Tx, subscriptionId: string): Promise<string[]> {
@@ -105,6 +134,11 @@ export async function lockChargesCovering(tx: Tx, subscriptionId: string): Promi
   const chargeIds = covering.map((row) => row.chargeId);
   await lockSubscriptionCharges(tx, chargeIds);
   return chargeIds;
+}
+
+/** Whether a charge now covers the subscription that `lockChargesCovering` did not hold: a billing confirm committed in between. */
+export async function coveredByAnotherCharge(tx: Tx, subscriptionId: string, heldChargeIds: readonly string[]): Promise<boolean> {
+  return (await tx.membershipSubscriptionChargeCoverage.count({ where: { subscriptionId, chargeId: { notIn: [...heldChargeIds] } } })) > 0;
 }
 
 /** A payment recorded by hand no longer stands, taken back by an officer or replaced by what Xero says: reverse its receipt wherever it is. The caller holds the rows (`lockChargesCovering`). */

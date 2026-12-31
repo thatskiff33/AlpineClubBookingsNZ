@@ -97,6 +97,7 @@ export {
   closeSubscriptionCharge,
   lockSubscriptionCharges,
   lockSubscriptionChargesOfMembers,
+  postHeldSubscriptionManualReceipt,
   postJoiningFee,
   postSubscriptionCharge,
   postSubscriptionExemption,
@@ -104,5 +105,7 @@ export {
   postSubscriptionXeroReceipt,
   reverseSubscriptionManualReceipt,
   reverseSubscriptionXeroReceipt,
+  reverseSubscriptionXeroReceiptsOfVoid,
+  topUpSubscriptionManualReceipt,
   waiveSubscriptionCharge,
 } from "./internal/subscription-posting";

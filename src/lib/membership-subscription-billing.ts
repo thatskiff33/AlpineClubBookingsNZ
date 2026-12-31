@@ -2018,6 +2018,7 @@ export async function confirmSubscriptionBillingPreview(input: {
       scopedMemberIds: input.source === "NEW_MEMBER_APPROVAL" ? scopedMemberIds : null,
     });
     await persistOpenExceptions(tx, input.source, preview.exceptions);
+    const billed: BilledSeasonRow[] = [];
     for (const entry of confirmedEntries) {
       const subscriptions = [];
       for (const covered of entry.coveredMembers) {
@@ -2147,6 +2148,7 @@ export async function confirmSubscriptionBillingPreview(input: {
         select: SUBSCRIPTION_CHARGE_JOURNAL_SELECT,
       });
       chargeIds.push(charge.id);
+      if (entry.billingBasis !== "NO_INVOICE") billed.push(...subscriptions);
       if (!repeated) {
         await postConfirmedSubscriptionCharge(tx, journal, { charge, coveredSubscriptionIds: subscriptions.map((row) => row.id), actorMemberId });
       }
@@ -2187,6 +2189,7 @@ export async function confirmSubscriptionBillingPreview(input: {
       const exempt = await ensureMemberSeasonSubscription(tx, { memberId: exemptMemberId, seasonYear: preview.seasonYear, status: "NOT_REQUIRED" });
       if (exempt.status === "NOT_REQUIRED") await postSubscriptionExemption(tx, journal, { subscriptionId: exempt.id, actorMemberId });
     }
+    if (!(await claimBilledSeasonRows(tx, billed, { appOnly }))) throw previewChangedError();
     if (input.confirmedByMemberId) {
       await createAuditLog({
         action: "membership-subscription-billing.confirm",
@@ -2224,6 +2227,31 @@ export async function confirmSubscriptionBillingPreview(input: {
     chargeIds: [...new Set(chargeIds)],
     exceptionCount: countWithheldExceptions(input.preview.exceptions, input.source),
   };
+}
+
+type BilledSeasonRow = { id: string; status: SubscriptionStatus };
+
+/**
+ * #4519: the last write of a confirm says again, in its `WHERE`, that every row it
+ * billed is as it read it and still neither paid nor on an invoice. A payment
+ * marked while the confirm ran saw no charge to pay, so the bill would stay owed
+ * by a member who reads as paid: false refuses the whole confirm. A mark that
+ * comes after waits here for the commit, finds the new charge and asks for a retry.
+ *
+ * Billed in the app only, a row that read NOT_REQUIRED becomes NOT_INVOICED. The
+ * invoice worker would make it UNPAID; with no invoice nothing else ever would,
+ * and a row that is not required can be neither marked paid nor let off.
+ */
+async function claimBilledSeasonRows(tx: Prisma.TransactionClient, billed: readonly BilledSeasonRow[], { appOnly }: { appOnly: boolean }): Promise<boolean> {
+  let claimed = 0;
+  for (const status of [...new Set(billed.map((row) => row.status))].sort()) {
+    const { count } = await tx.memberSubscription.updateMany({
+      where: { id: { in: billed.filter((row) => row.status === status).map((row) => row.id) }, status, xeroInvoiceId: null },
+      data: { status: appOnly && status === "NOT_REQUIRED" ? "NOT_INVOICED" : status },
+    });
+    claimed += count;
+  }
+  return claimed === billed.length;
 }
 
 /**

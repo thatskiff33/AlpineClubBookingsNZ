@@ -240,6 +240,86 @@ async function merge(from: string, to: string) {
     expect([await balance(from), await balance(to), await collected(chargeId)]).toEqual([0, 0, 10_000]);
   });
 
+  const xeroRemoved = (chargeId: string, paymentId: string) => door(chargeId, (tx) => reverseSubscriptionXeroReceipt(tx, context, { chargeId, tenantId: "tenant", paymentId: `${PREFIX}${paymentId}` }));
+
+  it("a payment entered again before its deletion is read pays the charge once the first is reversed", async () => {
+    const { memberId, chargeId } = await billed([11_500]);
+    await xeroPaid(chargeId, "first", 11_500);
+    await xeroPaid(chargeId, "again", 11_500);
+    expect([await collected(chargeId), await held(chargeId), await balance(memberId)]).toEqual([11_500, 11_500, -11_500]);
+    expect(await xeroRemoved(chargeId, "first")).toBe(true);
+    expect([await collected(chargeId), await held(chargeId), await balance(memberId)]).toEqual([11_500, 0, 0]);
+  });
+
+  it("a payment that paid part of a charge pays more of it when another is deleted, and a close lets all of it go", async () => {
+    const { memberId, chargeId } = await billed([11_500]);
+    await xeroPaid(chargeId, "most", 10_000);
+    await xeroPaid(chargeId, "rest", 6_000);
+    await xeroPaid(chargeId, "spare", 2_000);
+    expect([await collected(chargeId), await held(chargeId)]).toEqual([11_500, 6_500]);
+    await xeroRemoved(chargeId, "most");
+    expect([await collected(chargeId), await held(chargeId), await balance(memberId)]).toEqual([8_000, 0, 3_500]);
+    expect(await close(chargeId)).toEqual({ heldCents: 8_000 });
+    expect([await collected(chargeId), await held(chargeId), await balance(memberId)]).toEqual([0, 8_000, -8_000]);
+  });
+
+  it("a payment deleted after a close applies nothing: the closed charge's cash stays held", async () => {
+    const { memberId, chargeId } = await billed([11_500]);
+    await xeroPaid(chargeId, "closed-a", 5_000);
+    await xeroPaid(chargeId, "closed-b", 6_500);
+    await close(chargeId);
+    await xeroRemoved(chargeId, "closed-a");
+    expect([await collected(chargeId), await held(chargeId), await balance(memberId)]).toEqual([0, 6_500, -6_500]);
+  });
+
+  it("one charge's held cash never pays another charge of the same member", async () => {
+    const { memberId, chargeId } = await billed([11_500]);
+    await xeroPaid(chargeId, "over-one", 16_500);
+    const other = await charge(memberId, [9_200]);
+    await confirm(other);
+    await xeroPaid(other.facts.chargeId, "other-one", 9_200);
+    await xeroRemoved(other.facts.chargeId, "other-one");
+    expect([await collected(other.facts.chargeId), await held(chargeId), await balance(memberId)]).toEqual([0, 5_000, 4_200]);
+  });
+
+  it("cash held from before a member merge still pays the charge when the payment before it is deleted", async () => {
+    const { memberId: from, chargeId } = await billed([11_500]);
+    await xeroPaid(chargeId, "merged-first", 11_500);
+    await xeroPaid(chargeId, "merged-again", 11_500);
+    const to = await member();
+    await merge(from, to);
+    await xeroRemoved(chargeId, "merged-first");
+    expect([await collected(chargeId), await held(chargeId), await balance(from), await balance(to)]).toEqual([11_500, 0, 0, 0]);
+  });
+
+  it("cash held by a member who never owed the charge themselves, merged away since, still pays it", async () => {
+    const { memberId: first, chargeId } = await billed([11_500]);
+    await xeroPaid(chargeId, "chain-first", 11_500);
+    const second = await member();
+    await merge(first, second);
+    await xeroPaid(chargeId, "chain-again", 11_500);
+    const third = await member();
+    await merge(second, third);
+    await xeroRemoved(chargeId, "chain-first");
+    expect([await collected(chargeId), await held(chargeId)]).toEqual([11_500, 0]);
+    expect([await balance(first), await balance(second), await balance(third)]).toEqual([0, 0, 0]);
+    // And what the charge does next lands on the survivor.
+    await xeroRemoved(chargeId, "chain-again");
+    await xeroPaid(chargeId, "chain-last", 11_500);
+    expect([await collected(chargeId), await balance(first), await balance(second), await balance(third)]).toEqual([11_500, 0, 0, 0]);
+  });
+
+  it("an untaxed charge, part let off, is left untaxed: no GST appears", async () => {
+    const untaxed = memberMoneyTestContext({ taxSettings: { gstRegistered: false } });
+    const memberId = await member();
+    const { facts, row } = await charge(memberId, [10_000]);
+    const { chargeId } = facts;
+    await door(chargeId, (tx) => postSubscriptionCharge(tx, untaxed, { facts, createdAt: row.createdAt }));
+    await waive(chargeId, "untaxed", 4_000);
+    expect(await live(chargeId)).toBe(6_000);
+    expect(await db.memberMoneyLine.count({ where: { account: "GST_PAYABLE", journal: { sources: { some: { sourceId: chargeId } } } } })).toBe(0);
+  });
+
   it("a charge paid before a merge and closed after it holds the cash for the survivor", async () => {
     const { memberId: from, chargeId } = await billed([11_500]);
     await markPaid(chargeId);

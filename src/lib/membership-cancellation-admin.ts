@@ -971,6 +971,12 @@ export async function reviewMembershipCancellationParticipant({
         await letOffAppOnlyChargesOnCancellation(tx, journal, {
           memberId: participant.memberId, seasonYear, participantId: participant.id, actorMemberId: adminMemberId,
         });
+      } else if (await cancellationMayLetOffAppOnlyCharge(participant.memberId, seasonYear, tx)) {
+        // Billed in the app only since the read above, so `lock(1)` is not held.
+        throw new MembershipCancellationAdminError(
+          "This member's subscription was billed while you were approving. Nothing was saved. Refresh and approve again.",
+          409,
+        );
       }
 
       // #2576 §8. A CANCELLED MEMBERSHIP CAN LEAVE A CONFIRMED BOOKING UNCOVERED,

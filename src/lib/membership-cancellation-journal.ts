@@ -3,7 +3,7 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { lockSubscriptionCharges, resolveSubscriptionMoneyPostingContext, waiveSubscriptionCharge, type BookingJournalContext } from "@/lib/member-money/doors";
 import { countOtherLiveMembersCoveredByCharge } from "@/lib/membership-cancellation-subscription-credit";
 import { prisma } from "@/lib/prisma";
-import { MEMBERSHIP_CHARGE_NO_INVOICE_STATUSES, SETTLED_SUBSCRIPTION_STATUSES } from "@/lib/subscription-charge-already-paid";
+import { MEMBERSHIP_CHARGE_NO_INVOICE_STATUSES } from "@/lib/subscription-charge-already-paid";
 
 /*
  * R20 (#4519, Ledger M7; `INV-MONEY-060`): what an approved membership
@@ -31,16 +31,24 @@ export async function postCancellationCreditNoteWaiver(input: { invoiceId: strin
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
-/** The charges billed in the app only that a leaving member's cancellation may let off: unpaid, covering them now. */
+/**
+ * The charges billed in the app only that a leaving member's cancellation may let
+ * off: covering them now, and not paid by them. An exempt leaver counts: when they
+ * are the last to go, nobody is left to pay the bill they are on.
+ */
 const appOnlyChargesOf = (db: Pick<Tx, "membershipSubscriptionCharge">, memberId: string, seasonYear: number) =>
   db.membershipSubscriptionCharge.findMany({
-    where: { appOnly: true, coverage: { some: { releasedAt: null, subscription: { memberId, seasonYear, status: { notIn: [...SETTLED_SUBSCRIPTION_STATUSES] } } } } },
+    where: { appOnly: true, coverage: { some: { releasedAt: null, subscription: { memberId, seasonYear, status: { not: "PAID" } } } } },
     orderBy: { id: "asc" }, select: { id: true },
   });
 
-/** Whether approving this member's cancellation may let a charge off here, so its transaction takes `lock(1)` first. Read before that transaction. */
-export async function cancellationMayLetOffAppOnlyCharge(memberId: string, seasonYear: number): Promise<boolean> {
-  return (await appOnlyChargesOf(prisma, memberId, seasonYear)).length > 0;
+/**
+ * Whether approving this member's cancellation may let a charge off here, so its
+ * transaction takes `lock(1)` first. Read before that transaction, and again
+ * inside it: a member billed in the app only in between is asked to be retried.
+ */
+export async function cancellationMayLetOffAppOnlyCharge(memberId: string, seasonYear: number, db: Pick<Tx, "membershipSubscriptionCharge"> = prisma): Promise<boolean> {
+  return (await appOnlyChargesOf(db, memberId, seasonYear)).length > 0;
 }
 
 /**

@@ -5,7 +5,7 @@ import { exactPrefix } from "../../prisma-exact-prefix";
 import { receiptFactContext } from "./booking-receipts";
 import { eventPosted, receivableBalances } from "./booking-journal-read";
 import { liveComponentSplit } from "./components";
-import { memberMoneyApplicationKeys, memberMoneyEventKeys, walkMemberMoneyChain, type MemberMoneyEventKey } from "./keys";
+import { memberMoneyApplicationKeys, memberMoneyChainKey, memberMoneyEventKeys, walkMemberMoneyChain, type MemberMoneyEventKey } from "./keys";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { buildMemberMoneyBatch, MemberMoneyPlanError, type MemberMoneyDebtor, type MemberMoneyPostingContext } from "./plan";
 import { postMemberMoneyEvent, reverseMemberMoneyJournal } from "./post";
@@ -86,6 +86,8 @@ interface ChargeBooks {
   journalId: string;
   /** The obligation no successor superseded. */
   tip: { key: string; memberId: string | null };
+  /** Every member the charge has been owed by, with their obligation: R18's own, then one for each merge that moved it. */
+  owedBy: Map<string, string>;
   /** What the charge still asks for, component by component, in the order they were posted. */
   live: LiveSubscriptionComponent[];
   liveCents: number;
@@ -127,6 +129,7 @@ async function openBooks(tx: Db, chargeId: string): Promise<ChargeBooks | null> 
   return {
     chargeId, recipient: { kind: "MEMBER", memberId: recipientMemberId }, journalId: event.journal.id,
     tip: { key: tip.obligationKey, memberId: tip.memberId },
+    owedBy: new Map(obligations.flatMap((o) => (o.memberId ? [[o.memberId, o.obligationKey] as const] : []))),
     live, liveCents: live.reduce((sum, component) => sum + component.grossCents, 0),
     untouched: legs.every((leg) => leg.journalId === event.journal!.id),
     receipts, collectedCents: receipts.reduce((sum, receipt) => sum + receipt.appliedCents, 0),
@@ -165,7 +168,7 @@ async function reverseForCharge(tx: Db, context: MemberMoneyPostingContext, char
 
 /** Take back what a receipt pays, leaving the receipt itself as money held for the member. */
 async function uncollect(tx: Db, context: MemberMoneyPostingContext, chargeId: string, receipt: ChargeReceipt, input: Parameters<typeof reverseForCharge>[4]): Promise<void> {
-  if (receipt.collectionJournalId) await reverseForCharge(tx, context, chargeId, receipt.collectionJournalId, input);
+  for (const journalId of receipt.collectionJournalIds) await reverseForCharge(tx, context, chargeId, journalId, input);
 }
 
 /** Reverse a receipt: first what it pays, then the money itself. */
@@ -175,39 +178,71 @@ async function reverseReceipt(tx: Db, context: MemberMoneyPostingContext, charge
 }
 
 /**
- * The obligation the charge's recipient owes: R18's own, or, after a merge moved
- * the charge, a successor for what is still uncollected, posted as a zero-net
- * pair because the merge already moved the balance.
+ * What this member owes the charge under: the obligation that names them, or, for
+ * one a merge moved the charge to, a successor for what is still uncollected,
+ * posted as a zero-net pair because the merge already moved the balance.
  */
-async function recipientObligationKey(tx: Db, context: MemberMoneyPostingContext, books: ChargeBooks): Promise<string> {
-  const { chargeId, recipient, tip } = books;
-  if (tip.memberId === recipient.memberId) return tip.key;
-  const eventKey = memberMoneyEventKeys.successor(tip.key, tip.memberId!, recipient.memberId);
-  const key = memberMoneyApplicationKeys.successor(tip.key, "MEMBER", recipient.memberId);
+async function obligationKeyOf(tx: Db, context: MemberMoneyPostingContext, books: ChargeBooks, memberId: string): Promise<string> {
+  const { chargeId, tip } = books;
+  const owed = books.owedBy.get(memberId);
+  if (owed) return owed;
+  const debtor = { kind: "MEMBER" as const, memberId };
+  const eventKey = memberMoneyEventKeys.successor(tip.key, tip.memberId!, memberId);
+  const key = memberMoneyApplicationKeys.successor(tip.key, "MEMBER", memberId);
   const faceCents = books.liveCents - books.collectedCents;
-  const leg = { type: "amount" as const, account: "MEMBER_RECEIVABLE" as const, amountCents: faceCents, debtor: recipient, evidence: { chargeId, predecessor: tip.key } };
+  const leg = { type: "amount" as const, account: "MEMBER_RECEIVABLE" as const, amountCents: faceCents, debtor, evidence: { chargeId, predecessor: tip.key } };
   await postMemberMoneyEvent(tx, context, {
     kind: "TRANSFER", eventKey, origin: "APP", source: subscriptionChargeSource(chargeId, eventKey), reason: "Member merge charge successor",
-    obligations: [{ key, kind: "CHARGE", debtor: recipient, faceCents, evidence: { chargeId, predecessor: tip.key } }],
+    obligations: [{ key, kind: "CHARGE", debtor, faceCents, evidence: { chargeId, predecessor: tip.key } }],
     legs: [{ ...leg, side: "DEBIT", obligationKey: key }, { ...leg, side: "CREDIT" }],
   });
   return key;
 }
 
+/** `base`, or, where it is posted, the first free key after it, each naming the journal before it. */
+async function nextFreeKey(tx: Db, base: MemberMoneyEventKey): Promise<MemberMoneyEventKey> {
+  for (let key = base; ;) {
+    const posted = await tx.memberMoneyEvent.findUnique({ where: { eventKey: key }, select: { journal: { select: { id: true } } } });
+    if (!posted?.journal) return key;
+    key = memberMoneyChainKey(base, posted.journal.id);
+  }
+}
+
+/** Collect what the charge still asks for from one of its own receipts. The cash and the debt it pays name the same member. */
+async function collectFrom(tx: Db, context: MemberMoneyPostingContext, books: ChargeBooks, receipt: { eventKey: string; creditLineId: string; memberId: string; spareCents: number }): Promise<void> {
+  const { chargeId } = books;
+  const amountCents = Math.min(receipt.spareCents, books.liveCents - books.collectedCents);
+  if (amountCents <= 0) return;
+  const obligationKey = await obligationKeyOf(tx, context, books, receipt.memberId);
+  const collectKey = await nextFreeKey(tx, memberMoneyEventKeys.collect(receipt.eventKey as MemberMoneyEventKey));
+  await writeMemberMoneyBatch(tx, buildMemberMoneyBatch(context, {
+    kind: "ZERO", eventKey: collectKey, origin: "APP", source: subscriptionChargeSource(chargeId, collectKey), reason: "Pay the subscription charge",
+    applications: [{ key: memberMoneyApplicationKeys.application(collectKey, chargeId, obligationKey), source: { lineId: receipt.creditLineId }, obligationKey, amountCents }],
+  }), undefined, { liveChargeCents: books.liveCents });
+}
+
 /** Post a receipt whole, then collect what the charge still asks for; anything over stays held for the member. */
 async function postReceipt(tx: Db, context: MemberMoneyPostingContext, books: ChargeBooks,
   input: Omit<Parameters<typeof planSubscriptionReceipt>[0], "chargeId" | "debtor">): Promise<void> {
-  const { chargeId } = books;
-  const { journalId } = await postMemberMoneyEvent(tx, context, planSubscriptionReceipt({ ...input, chargeId, debtor: books.recipient }));
-  const amountCents = Math.min(input.amountCents, books.liveCents - books.collectedCents);
-  if (amountCents <= 0) return;
+  const { chargeId, recipient } = books;
+  const { journalId } = await postMemberMoneyEvent(tx, context, planSubscriptionReceipt({ ...input, chargeId, debtor: recipient }));
   const credit = await tx.memberMoneyLine.findFirstOrThrow({ where: { journalId, account: "MEMBER_RECEIVABLE", side: "CREDIT" }, select: { id: true } });
-  const obligationKey = await recipientObligationKey(tx, context, books);
-  const collectKey = memberMoneyEventKeys.collect(input.eventKey);
-  await writeMemberMoneyBatch(tx, buildMemberMoneyBatch(context, {
-    kind: "ZERO", eventKey: collectKey, origin: "APP", source: subscriptionChargeSource(chargeId, collectKey), reason: "Pay the subscription charge",
-    applications: [{ key: memberMoneyApplicationKeys.application(collectKey, chargeId, obligationKey), source: { lineId: credit.id }, obligationKey, amountCents }],
-  }), undefined, { liveChargeCents: books.liveCents });
+  await collectFrom(tx, context, books, { eventKey: input.eventKey, creditLineId: credit.id, memberId: recipient.memberId, spareCents: input.amountCents });
+}
+
+/**
+ * A payment was taken back, so the charge asks for its money again: the cash its
+ * OTHER receipts still hold pays it, oldest first. Only an open charge has books,
+ * so a closed one's cash stays held, and only its own receipts are read, so no
+ * charge is ever paid with another's (owner decision, 31 Dec 2026).
+ */
+async function applyHeldReceipts(tx: Db, context: MemberMoneyPostingContext, chargeId: string): Promise<void> {
+  for (const receipt of await receiptsOfCharges(tx, [chargeId])) {
+    const spareCents = receipt.amountCents - receipt.appliedCents;
+    if (spareCents <= 0) continue;
+    const books = await openBooks(tx, chargeId);
+    if (books) await collectFrom(tx, context, books, { ...receipt, spareCents });
+  }
 }
 
 /**
@@ -221,10 +256,10 @@ async function withdrawCharge(tx: Db, context: MemberMoneyPostingContext, books:
   }
   if (books.liveCents === 0) return;
   await postMemberMoneyEvent(tx, context, planSubscriptionReduction({ ...input, eventKey: memberMoneyEventKeys.subscriptionWithdrawn(books.chargeId),
-    chargeId: books.chargeId, components: books.live, reduceCents: books.liveCents, debtor: books.recipient, obligationKey: ownedTip(books) }));
+    chargeId: books.chargeId, components: books.live, reduceCents: books.liveCents, debtor: books.recipient, obligationKey: recipientsOwn(books) }));
 }
 
-const ownedTip = (books: ChargeBooks) => (books.tip.memberId === books.recipient.memberId ? books.tip.key : undefined);
+const recipientsOwn = (books: ChargeBooks) => books.owedBy.get(books.recipient.memberId);
 
 /**
  * R18 for a charge this transaction created, dated by the charge's own creation,
@@ -279,33 +314,87 @@ export async function postJoiningFee(tx: Db, context: BookingJournalContext, inp
 const manualReceiptTip = (tx: Db, chargeId: string) => walkMemberMoneyChain(memberMoneyEventKeys.subscriptionManualReceipt(chargeId),
   async (eventKey) => (await tx.memberMoneyEvent.findUnique({ where: { eventKey }, select: { journal: { select: { reversedBy: { select: { id: true } } } } } }))?.journal ?? null);
 
+type ManualReceipt = Actor & { chargeId: string; paidAt: Date };
+
+/** What a hand mark records on this charge: the plan's fields but its key and amount. */
+const manualReceiptOf = (input: ManualReceipt, eventKey: MemberMoneyEventKey) => ({
+  eventKey, account: "CASH" as const, origin: "OFFICER" as const, source: subscriptionChargeSource(input.chargeId, eventKey),
+  reason: "Subscription marked paid by hand", actorMemberId: input.actorMemberId,
+});
+
 /**
  * R08: the cash an officer recorded, for all the charge still asks for. One per
  * charge at a time; the caller holds the charge row and decides that every
  * member it covers is settled. Nothing posts where a payment already collected
  * the charge or its R18 is not in the books.
  */
-export async function postSubscriptionManualReceipt(tx: Db, context: BookingJournalContext, input: Actor & { chargeId: string; paidAt: Date }): Promise<boolean> {
+export async function postSubscriptionManualReceipt(tx: Db, context: BookingJournalContext, input: ManualReceipt): Promise<boolean> {
   if (isBookingJournalInactive(context)) return false;
   const books = await openBooks(tx, input.chargeId);
   const owedCents = books ? books.liveCents - books.collectedCents : 0;
   if (!books || owedCents <= 0) return false;
   const eventKey = await manualReceiptTip(tx, input.chargeId);
   if (await eventPosted(tx, eventKey)) return false;
-  await postReceipt(tx, receiptFactContext(context, input.paidAt), books, {
-    eventKey, account: "CASH", origin: "OFFICER", source: subscriptionChargeSource(input.chargeId, eventKey), amountCents: owedCents,
-    reason: "Subscription marked paid by hand", actorMemberId: input.actorMemberId,
-  });
+  await postReceipt(tx, receiptFactContext(context, input.paidAt), books, { ...manualReceiptOf(input, eventKey), amountCents: owedCents });
   return true;
 }
 
-/** A hand-recorded payment was taken back, by an officer or because Xero now decides the subscription: the receipt and what it paid are reversed, on a closed charge too. Caller holds the charge row. */
+/**
+ * A member marked paid on a charge an officer closed as already paid, with no
+ * bill since: the cash is recorded for what the close took out, and held, as a
+ * mark made before the close leaves it. It pays nothing, here or on a later bill
+ * (owner decision, 31 Dec 2026). The caller decides the charge is a closed one.
+ */
+export async function postHeldSubscriptionManualReceipt(tx: Db, context: BookingJournalContext, input: ManualReceipt): Promise<boolean> {
+  if (isBookingJournalInactive(context)) return false;
+  const heldCents = (await receiptsOfCharges(tx, [input.chargeId])).reduce((sum, receipt) => sum + receipt.amountCents, 0);
+  const amountCents = await closedCents(tx, input.chargeId) - heldCents;
+  if (amountCents <= 0) return false;
+  const eventKey = await manualReceiptTip(tx, input.chargeId);
+  if (await eventPosted(tx, eventKey)) return false;
+  const { recipientMemberId } = await tx.membershipSubscriptionCharge.findUniqueOrThrow({ where: { id: input.chargeId }, select: { recipientMemberId: true } });
+  await postMemberMoneyEvent(tx, receiptFactContext(context, input.paidAt), planSubscriptionReceipt({
+    ...manualReceiptOf(input, eventKey), chargeId: input.chargeId, amountCents, debtor: { kind: "MEMBER", memberId: recipientMemberId } }));
+  return true;
+}
+
+/** What taking a charge out whole took off it (`withdrawCharge`): R18's own amount, or what was left of one partly let off. 0 where it still stands. */
+async function closedCents(tx: Db, chargeId: string): Promise<number> {
+  const select = { journal: { select: { reversedBy: { select: { id: true } }, lines: { where: { account: "MEMBER_RECEIVABLE" }, select: { amountCents: true } } } } } as const;
+  const charge = await tx.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.subscriptionCharge(chargeId) }, select });
+  const taken = charge?.journal?.reversedBy ? charge : await tx.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.subscriptionWithdrawn(chargeId) }, select });
+  return taken?.journal?.lines.reduce((sum, line) => sum + line.amountCents, 0) ?? 0;
+}
+
+/**
+ * A payment that a standing hand mark was counted beside turned out to be
+ * deleted: the mark says the whole bill was paid, so the rest is recorded as cash
+ * received with it, on the same day. Called once every payment of a read is
+ * posted, so a payment entered again is used first. An unmark reverses both.
+ */
+export async function topUpSubscriptionManualReceipt(tx: Db, context: BookingJournalContext, input: { chargeId: string }): Promise<boolean> {
+  if (isBookingJournalInactive(context)) return false;
+  const books = await openBooks(tx, input.chargeId);
+  const standing = books?.receipts.find((receipt) => receipt.kind === "manual");
+  if (!books || !standing) return false;
+  const owedCents = books.liveCents - books.collectedCents;
+  if (owedCents <= 0) return false;
+  const marked = await tx.memberMoneyEvent.findUniqueOrThrow({ where: { eventKey: standing.eventKey }, select: { effectiveAt: true, actorMemberId: true } });
+  const eventKey = await nextFreeKey(tx, memberMoneyEventKeys.subscriptionManualReceipt(input.chargeId));
+  await postReceipt(tx, receiptFactContext(context, marked.effectiveAt), books, {
+    ...manualReceiptOf({ chargeId: input.chargeId, paidAt: marked.effectiveAt, actorMemberId: marked.actorMemberId }, eventKey), amountCents: owedCents,
+    reason: "The rest of a subscription marked paid by hand, after a payment beside it was deleted in Xero" });
+  return true;
+}
+
+/** A hand-recorded payment was taken back, by an officer or because Xero now decides the subscription: its receipts and what they paid are reversed, on a closed charge too. Caller holds the charge row. */
 export async function reverseSubscriptionManualReceipt(tx: Db, context: BookingJournalContext, input: Actor & { chargeId: string }): Promise<boolean> {
   if (isBookingJournalInactive(context)) return false;
-  const receipt = (await receiptsOfCharges(tx, [input.chargeId])).find((row) => row.kind === "manual");
-  if (!receipt) return false;
-  await reverseReceipt(tx, context, input.chargeId, receipt, { origin: input.actorMemberId ? "OFFICER" : "XERO", reason: input.actorMemberId ? "Subscription marked unpaid" : "Xero replaced the payment recorded by hand", actorMemberId: input.actorMemberId });
-  return true;
+  const receipts = (await receiptsOfCharges(tx, [input.chargeId])).filter((row) => row.kind === "manual");
+  const why = { origin: input.actorMemberId ? "OFFICER" as const : "XERO" as const, reason: input.actorMemberId ? "Subscription marked unpaid" : "Xero replaced the payment recorded by hand", actorMemberId: input.actorMemberId };
+  for (const receipt of receipts) await reverseReceipt(tx, context, input.chargeId, receipt, why);
+  if (receipts.length > 0) await applyHeldReceipts(tx, context, input.chargeId);
+  return receipts.length > 0;
 }
 
 export interface SubscriptionXeroPayment { tenantId: string; paymentId: string; invoiceId: string }
@@ -330,14 +419,23 @@ export async function postSubscriptionXeroReceipt(tx: Db, context: BookingJourna
   return true;
 }
 
-/** Xero says a payment was deleted: its receipt is reversed, once. Caller holds the charge row. */
+/** Xero says a payment was deleted: its receipt is reversed, once, and any cash the charge holds takes its place. Caller holds the charge row. */
 export async function reverseSubscriptionXeroReceipt(tx: Db, context: BookingJournalContext, input: { tenantId: string; paymentId: string; chargeId: string }): Promise<boolean> {
-  if (isBookingJournalInactive(context)) return false;
   const eventKey = memberMoneyEventKeys.subscriptionXeroReceipt(input.tenantId, input.paymentId);
-  const receipt = (await receiptsOfCharges(tx, [input.chargeId])).find((row) => row.eventKey === eventKey);
-  if (!receipt) return false;
-  await reverseReceipt(tx, context, input.chargeId, receipt, { origin: "XERO", reason: "The payment was deleted in Xero" });
-  return true;
+  return reverseXeroReceipts(tx, context, input.chargeId, "The payment was deleted in Xero", (receipt) => receipt.eventKey === eventKey);
+}
+
+/** Xero voided the invoice, which it refuses while a payment stands on it: every payment recorded on it has been deleted. Caller holds the charge row. */
+export async function reverseSubscriptionXeroReceiptsOfVoid(tx: Db, context: BookingJournalContext, input: { chargeId: string }): Promise<boolean> {
+  return reverseXeroReceipts(tx, context, input.chargeId, "The payment was deleted in Xero before its invoice was voided", (receipt) => receipt.kind === "xero");
+}
+
+async function reverseXeroReceipts(tx: Db, context: BookingJournalContext, chargeId: string, reason: string, gone: (receipt: ChargeReceipt) => boolean): Promise<boolean> {
+  if (isBookingJournalInactive(context)) return false;
+  const receipts = (await receiptsOfCharges(tx, [chargeId])).filter(gone);
+  for (const receipt of receipts) await reverseReceipt(tx, context, chargeId, receipt, { origin: "XERO", reason });
+  if (receipts.length > 0) await applyHeldReceipts(tx, context, chargeId);
+  return receipts.length > 0;
 }
 
 /**
@@ -386,6 +484,6 @@ export async function waiveSubscriptionCharge(tx: Db, context: BookingJournalCon
   }
   if (reduceCents <= 0) return 0;
   await postMemberMoneyEvent(tx, context, planSubscriptionReduction({ eventKey, chargeId: input.chargeId, components: books.live, reduceCents,
-    debtor: books.recipient, obligationKey: ownedTip(books), reason, actorMemberId: input.actorMemberId }));
+    debtor: books.recipient, obligationKey: recipientsOwn(books), reason, actorMemberId: input.actorMemberId }));
   return reduceCents;
 }

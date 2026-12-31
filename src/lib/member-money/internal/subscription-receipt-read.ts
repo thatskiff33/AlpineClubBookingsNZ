@@ -14,8 +14,11 @@ export interface ChargeReceipt {
   journalId: string;
   amountCents: number;
   appliedCents: number;
-  /** The live event that applies it, if any: reversing that lets the cash go. */
-  collectionJournalId: string | null;
+  /** The live events that apply it: reversing them lets the cash go. More than one where it paid more once another payment was deleted. */
+  collectionJournalIds: string[];
+  /** The leg that carries the cash, and the member it names: whoever owed the charge when the money came in. */
+  creditLineId: string;
+  memberId: string;
 }
 
 const MANUAL_PREFIX = eventKeyPrefixOf(memberMoneyEventKeys.subscriptionManualReceipt);
@@ -24,10 +27,10 @@ export async function receiptsOfCharges(db: Pick<Prisma.TransactionClient, "memb
   if (chargeIds.length === 0) return [];
   const links = await db.memberMoneySourceLink.findMany({
     where: { sourceKind: "SUBSCRIPTION", sourceId: { in: [...chargeIds] }, journal: { event: { kind: "RECEIPT" }, reversedBy: null } },
-    orderBy: { id: "asc" },
+    orderBy: [{ journal: { event: { recordedAt: "asc" } } }, { id: "asc" }],
     select: { sourceId: true, journal: { select: { id: true, event: { select: { eventKey: true } }, lines: {
       where: { account: "MEMBER_RECEIVABLE", side: "CREDIT" },
-      select: { amountCents: true, applications: { where: { reversesApplicationId: null, reversedBy: null }, select: { amountCents: true, journalId: true } } },
+      select: { id: true, memberId: true, amountCents: true, applications: { where: { reversesApplicationId: null, reversedBy: null }, select: { amountCents: true, journalId: true } } },
     } } } },
   });
   return links.map(({ sourceId, journal }) => {
@@ -37,7 +40,8 @@ export async function receiptsOfCharges(db: Pick<Prisma.TransactionClient, "memb
       journalId: journal.id,
       amountCents: journal.lines.reduce((sum, line) => sum + line.amountCents, 0),
       appliedCents: applications.reduce((sum, application) => sum + application.amountCents, 0),
-      collectionJournalId: applications[0]?.journalId ?? null,
+      collectionJournalIds: applications.map((application) => application.journalId),
+      creditLineId: journal.lines[0]!.id, memberId: journal.lines[0]!.memberId!,
     };
   });
 }
