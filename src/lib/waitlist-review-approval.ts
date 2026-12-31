@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { enqueueOwnHostingCoverageReevaluation } from "@/lib/adult-member-hosting-review";
 import { ApiError } from "@/lib/api-error";
+import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
 import { drainSupersededPrimaryIntents } from "@/lib/booking-modification-settlement";
 import { applyLifecycleTransitions } from "@/lib/booking-modify-settlement";
@@ -39,12 +40,34 @@ function heldFromWaitlist(booking: Pick<Booking, "status" | "waitlistRequestedCh
   return booking.status === BookingStatus.AWAITING_REVIEW && Boolean(booking.waitlistRequestedCheckIn);
 }
 
-/** What the approval needs, read before its transaction opens (`INV-LOCK-004`). Null when no waitlist stay is held. */
-export async function waitlistApprovalContext(booking: Parameters<typeof heldFromWaitlist>[0], format: ClubFormat) {
-  if (!heldFromWaitlist(booking)) return null;
+/** What the approval needs, read before its transaction opens (`INV-LOCK-004`). Null when the booking is not parked for review. */
+export async function parkedApprovalContext(booking: Pick<Booking, "status">, format: ClubFormat) {
+  if (booking.status !== BookingStatus.AWAITING_REVIEW) return null;
   return { format, zone: await clubTimeZone(), journal: await resolveBookingMoneyPostingContext() };
 }
-type WaitlistApprovalContext = NonNullable<Awaited<ReturnType<typeof waitlistApprovalContext>>>;
+type ParkedApprovalContext = NonNullable<Awaited<ReturnType<typeof parkedApprovalContext>>>;
+
+const CHANGED = "The booking changed. Reload it before approving.";
+
+type ParkedApproval = [
+  tx: Prisma.TransactionClient,
+  /** The row as it was before the claim. */
+  current: WaitlistApprovalBooking,
+  /** The status the claim gave it. */
+  releasedTo: BookingStatus,
+  context: ParkedApprovalContext | null,
+  officerId: string,
+];
+
+/**
+ * What approving a parked booking's review does beyond releasing it: a waitlist
+ * stay is cut to its nights left, and one with nothing to pay is booked. Null for
+ * any other booking. The caller holds `lock(1)` and the lodge key, and reconciles
+ * the beds next.
+ */
+export async function approveParkedStay(...approval: ParkedApproval) {
+  return (await approveWaitlistStay(...approval)) ?? (await approveFreeStay(...approval));
+}
 
 /**
  * Approve a waitlist stay that was held for review for its nights left, at the
@@ -52,21 +75,13 @@ type WaitlistApprovalContext = NonNullable<Awaited<ReturnType<typeof waitlistApp
  * it waits, and a past night is never charged. Credit above the new price goes
  * back, and a stay with nothing left to pay is booked here. Null, and nothing
  * touched, for any other booking.
- *
- * `current` is the row as it was before the claim, `releasedTo` the status the
- * claim gave it. The caller holds `lock(1)` and the lodge key, and reconciles
- * the beds next.
  */
-export async function approveWaitlistStay(
-  tx: Prisma.TransactionClient,
-  current: WaitlistApprovalBooking,
-  releasedTo: BookingStatus,
-  context: WaitlistApprovalContext | null,
-  officerId: string,
+async function approveWaitlistStay(
+  ...[tx, current, releasedTo, context, officerId]: ParkedApproval
 ) {
   if (!heldFromWaitlist(current)) return null;
-  if (!context) throw refusal("The booking changed. Reload it before approving.");
-  const { format, journal } = context;
+  if (!context) throw refusal(CHANGED);
+  const { format } = context;
   const today = clubToday(context.zone);
   const stay = waitlistStayLeft(current, dateOnlyInstantOf(today));
   if (!stay) throw refusal("Every night of this stay has passed. Decline the booking instead.");
@@ -79,29 +94,7 @@ export async function approveWaitlistStay(
     );
   }
 
-  const lifecycle = await applyLifecycleTransitions(tx, {
-    // As the claim left it: an open review would keep a stay with nothing to pay from being booked (`INV-MOD-013`).
-    booking: { ...current, status: releasedTo, adminReviewStatus: AdminReviewStatus.APPROVED },
-    bookingId: current.id,
-    newCheckIn: stay.checkIn,
-    newFinalPriceCents: priceCents,
-    feeRecordedByThisEditCents: 0,
-    format,
-    journal,
-    guestsForPricing: stay.guests,
-    skipBookingLifecycleRules: false,
-  });
-  // Nothing left to pay, so the stay is booked now, as an accept and a hand confirm book one.
-  if (lifecycle.zeroDollarAutoPaid) {
-    await refuseWithoutBeds(tx, current, stay);
-    const claimed = await tx.booking.updateMany({
-      where: { id: current.id, status: releasedTo },
-      data: { status: BookingStatus.PAID },
-    });
-    if (claimed.count !== 1) throw refusal("The booking changed. Reload it before approving.");
-    await postStoredBookingConfirmationLedgerLines(tx, current.id, journal);
-    await enqueueOwnHostingCoverageReevaluation(current.id, tx, { cause: "SYSTEM_CHANGE", actorMemberId: officerId });
-  }
+  const lifecycle = await settleReleasedStay(tx, { current, releasedTo, stay, beds: stay, priceCents, context, officerId });
 
   const checkOut = formatDateOnly(stay.checkOut);
   const after = { checkIn: formatDateOnly(stay.checkIn), checkOut, priceCents };
@@ -131,6 +124,94 @@ export async function approveWaitlistStay(
   };
 }
 
+/**
+ * Book a parked stay that did not come from the waitlist once its review is
+ * approved, when it owes nothing and has no payment row (ALP-1324,
+ * `INV-MOD-065`): a free direct booking, which skipped its $0 settle to wait, or
+ * a finished free waitlist stay confirmed by hand. Without this it is left
+ * waiting for a payment no door can take. The stay keeps every night and its
+ * price. Null, and nothing touched, for any other booking, and for one that
+ * belongs to a booking request, which is settled on the request's own terms.
+ */
+async function approveFreeStay(
+  ...[tx, current, releasedTo, context, officerId]: ParkedApproval
+) {
+  if (current.status !== BookingStatus.AWAITING_REVIEW || heldFromWaitlist(current)) return null;
+  if (current.payment || current.originBookingRequest || current.heldForBookingRequest) return null;
+  if ((await readBookingAmountOwed(current, tx)).dueCents > 0) return null;
+  if (!context) throw refusal(CHANGED);
+
+  const priceCents = current.finalPriceCents;
+  // Beds are asked for on the nights still to come, so a finished stay needs none.
+  const beds = waitlistStayLeft(current, dateOnlyInstantOf(clubToday(context.zone)));
+  const lifecycle = await settleReleasedStay(tx, { current, releasedTo, stay: current, beds, priceCents, context, officerId });
+
+  const { refundedExcessCreditCents } = lifecycle;
+  return {
+    booking: { checkIn: current.checkIn, finalPriceCents: priceCents },
+    settled: lifecycle.zeroDollarAutoPaid,
+    supersededPrimaryPaymentIntents: lifecycle.supersededPrimaryPaymentIntents,
+    answer: {
+      checkIn: formatDateOnly(current.checkIn),
+      checkOut: formatDateOnly(current.checkOut),
+      priceCents,
+      removedGuestCount: 0,
+      booked: lifecycle.zeroDollarAutoPaid,
+      creditReturnedCents: refundedExcessCreditCents,
+    },
+    memberNote: null,
+    audit: {
+      booked: lifecycle.zeroDollarAutoPaid,
+      ...(refundedExcessCreditCents > 0 && { refundedExcessCreditCents }),
+    },
+  };
+}
+
+type StayNights = Pick<WaitlistApprovalBooking, "checkIn" | "checkOut" | "guests">;
+
+/**
+ * Settle a stay the review claim has just released, at `priceCents`: credit above
+ * it goes back, and with nothing left to pay the stay is booked here, as an
+ * accept and a hand confirm book one. `beds` is what booking it asks the lodge
+ * for, or null for none.
+ */
+async function settleReleasedStay(
+  tx: Prisma.TransactionClient,
+  { current, releasedTo, stay, beds, priceCents, context: { format, journal }, officerId }: {
+    current: WaitlistApprovalBooking;
+    releasedTo: BookingStatus;
+    stay: StayNights;
+    beds: StayNights | null;
+    priceCents: number;
+    context: ParkedApprovalContext;
+    officerId: string;
+  },
+) {
+  const lifecycle = await applyLifecycleTransitions(tx, {
+    // As the claim left it: an open review would keep a stay with nothing to pay from being booked (`INV-MOD-013`).
+    booking: { ...current, status: releasedTo, adminReviewStatus: AdminReviewStatus.APPROVED },
+    bookingId: current.id,
+    newCheckIn: stay.checkIn,
+    newFinalPriceCents: priceCents,
+    feeRecordedByThisEditCents: 0,
+    format,
+    journal,
+    guestsForPricing: stay.guests,
+    skipBookingLifecycleRules: false,
+  });
+  if (lifecycle.zeroDollarAutoPaid) {
+    if (beds) await refuseWithoutBeds(tx, current, beds);
+    const claimed = await tx.booking.updateMany({
+      where: { id: current.id, status: releasedTo },
+      data: { status: BookingStatus.PAID },
+    });
+    if (claimed.count !== 1) throw refusal(CHANGED);
+    await postStoredBookingConfirmationLedgerLines(tx, current.id, journal);
+    await enqueueOwnHostingCoverageReevaluation(current.id, tx, { cause: "SYSTEM_CHANGE", actorMemberId: officerId });
+  }
+  return lifecycle;
+}
+
 /** Whether the accepted price has left the booking: on an invoice, on a bank transfer, or paid. */
 function isInvoicedOrPaid(payment: WaitlistApprovalBooking["payment"]): boolean {
   return Boolean(payment) &&
@@ -141,23 +222,27 @@ function isInvoicedOrPaid(payment: WaitlistApprovalBooking["payment"]): boolean 
 async function refuseWithoutBeds(
   tx: Prisma.TransactionClient,
   current: WaitlistApprovalBooking,
-  stay: Pick<WaitlistApprovalBooking, "checkIn" | "checkOut" | "guests">,
+  stay: StayNights,
 ): Promise<void> {
   if (bookingHasCapacityOverride(current)) return;
-  const { available } = await checkCapacityForGuestRanges(
+  const { available, nightDetails } = await checkCapacityForGuestRanges(
     current.lodgeId, stay.checkIn, stay.checkOut, stay.guests, current.id, tx,
   );
   if (!available) {
+    // Freeing a bed cannot help on a night another booking holds the whole lodge.
+    const [cause, remedy] = nightDetails.some((night) => night.wholeLodgeHeld)
+      ? ["another booking holds the whole lodge on at least one of its nights", "Clear that hold"]
+      : ["the lodge has no bed for it", "Free a bed"];
     throw refusal(
-      "There is nothing left to pay, so approving books this stay now, and the lodge has no bed for it. Nothing was changed. Free a bed and approve again, or decline the booking.",
+      `There is nothing left to pay, so approving books this stay now, and ${cause}. Nothing was changed. ${remedy} and approve again, or decline the booking.`,
     );
   }
 }
 
-/** What an approved waitlist stay sends once it has committed, as an accept does. Nothing for any other approval. */
-export async function finishWaitlistApproval(
+/** What a stay released above sends once it has committed, as an accept does. Nothing for any other approval. */
+export async function finishParkedApproval(
   bookingId: string,
-  release: Awaited<ReturnType<typeof approveWaitlistStay>>,
+  release: Awaited<ReturnType<typeof approveParkedStay>>,
   format: ClubFormat,
   notifyMember: boolean,
 ): Promise<void> {
@@ -169,12 +254,12 @@ export async function finishWaitlistApproval(
     .then(async ({ queueOperationId }) => {
       if (queueOperationId) await kickQueuedXeroOutboxOperationsIfConnected({ limit: 1 });
     })
-    .catch((err) => logger.error({ err, bookingId }, "Failed to queue Xero invoice after a waitlist approval"));
+    .catch((err) => logger.error({ err, bookingId }, "Failed to queue Xero invoice after a review approval"));
   if (!notifyMember) return;
   try {
     const booked = await prisma.booking.findUnique({ where: { id: bookingId }, include: FORCE_CONFIRM_INCLUDE });
     if (booked?.status === BookingStatus.PAID) await sendForceConfirmedEmail(booked, format);
   } catch (err) {
-    logger.error({ err, bookingId }, "Failed to send confirmation after a waitlist approval");
+    logger.error({ err, bookingId }, "Failed to send confirmation after a review approval");
   }
 }
