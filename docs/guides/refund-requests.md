@@ -221,6 +221,11 @@ the club will let them know. They asked for nothing, so it is not an appeal.
    - **Yes: Second refund: pay nothing.** The credit note is counted as a refund the
      member already has, so it can't be asked for again.
 
+If the request names several credit notes, one answer covers them all. Where one
+is only paperwork and another is a real second refund, neither button is right:
+void the paperwork note in Xero, choose **Second refund**, then approve a refund
+appeal for what is still owed.
+
 If the booking is cancelled while a refund from an earlier change is on hold, the
 cancellation's part is added to the same request. If that happens while you have
 the page open, the app refuses the old amount: reload and answer again. If the
