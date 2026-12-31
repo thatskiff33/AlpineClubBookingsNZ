@@ -78,7 +78,7 @@ function bank(cents: number, refunded = 0, day = 20): Txn {
 /**
  * One payment and its ledger, read the way the planner (`payment.findUnique`
  * with its transactions) and the non-card headroom (`paymentTransaction.findMany`
- * over captured rows) read them; a backfill `create` appends a row and counts.
+ * over captured rows) read them; a backfill's `createMany` appends a row and counts.
  * The transactions come back oldest first, ties in insertion order
  * (`LEDGER_ROWS_OLDEST_FIRST`, #4132): each row is numbered in the order given.
  */
@@ -125,10 +125,11 @@ function store(
     },
     paymentTransaction: {
       findMany: vi.fn(async ({ where }: { where: { status?: { in: string[] } } }) => ordered().filter((txn) => !where.status || where.status.in.includes(txn.status)).map((txn) => ({ ...txn }))),
-      create: vi.fn(async ({ data }: { data: Omit<Txn, "id" | "createdAt"> }) => {
-        const created = { ...data, id: `txn-backfilled-${rows.length}`, createdAt: new Date(Date.UTC(2026, 6, 1)), insertionSeq: rows.length + 1 } as Txn & { insertionSeq: number };
-        rows.push(created);
-        return created;
+      createMany: vi.fn(async ({ data }: { data: Omit<Txn, "id" | "createdAt">[] }) => {
+        for (const row of data) {
+          rows.push({ ...row, id: `txn-backfilled-${rows.length}`, createdAt: new Date(Date.UTC(2026, 6, 1)), insertionSeq: rows.length + 1 } as Txn & { insertionSeq: number });
+        }
+        return { count: data.length };
       }),
     },
     // ALP-1054: no card refund is reserved and unrecorded on these charges.
@@ -189,7 +190,7 @@ describe("the cancel preview sizes the card line as the cancel does (#4119)", ()
     const previewDb = store(ledger);
     const preview = await previewCancelCardRefundSplit(previewDb as never, { paymentId: "payment-1", refundAmountCents: due });
     expect(preview).toEqual(expected);
-    expect(previewDb.paymentTransaction.create).not.toHaveBeenCalled();
+    expect(previewDb.paymentTransaction.createMany).not.toHaveBeenCalled();
     expect(previewDb.manualRefundTask.createMany).not.toHaveBeenCalled();
     expect(await cancelSide(store(ledger), due)).toEqual(preview);
   });
@@ -284,10 +285,10 @@ describe("the cancel preview sizes the card line as the cancel does (#4119)", ()
     const db = store([], legacy);
     const preview = await previewCancelCardRefundSplit(db as never, { paymentId: "payment-1", refundAmountCents: 15_000 });
     expect(preview).toEqual({ cardCents: 12_000, bankCents: 0, checkCents: 3_000 });
-    expect(db.paymentTransaction.create).not.toHaveBeenCalled();
+    expect(db.paymentTransaction.createMany).not.toHaveBeenCalled();
     // The cancel backfills the same row, then plans the same card part.
     expect(await cancelSide(db, 15_000)).toEqual(preview);
-    expect(db.paymentTransaction.create).toHaveBeenCalledTimes(1);
+    expect(db.paymentTransaction.createMany).toHaveBeenCalledTimes(1);
   });
 
   it("a partly refunded mirror: its unattributed refund is folded onto the oldest captured rows first, as the cancel's claim folds it", async () => {
