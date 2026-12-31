@@ -43,6 +43,12 @@ const cancellationLedger = vi.hoisted(() => ({
 // a case says so (`supersededDoor.owned`, no refund started).
 const supersededDoor = vi.hoisted(() => ({ owned: new Set<string>(), handOff: vi.fn() }));
 
+// The children's rule (`INV-HOST-058`): the real one, with the club's built-in choice and no split half.
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("./support/adult-supervision-double")).builtInSupervision(await importOriginal()));
+// Whether officers are told a booking waits for them.
+const officersAsked = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/lib/booking-create-notices", () => ({ alertAdminsOfBookingToReview: officersAsked }));
 vi.mock("@/lib/superseded-capture-ownership", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/superseded-capture-ownership")),
   readSupersededOwnership: async () => ({
@@ -895,6 +901,43 @@ describe("Cron: Confirm Pending Bookings", () => {
     expect(mockCheckCapacityForGuestRanges).not.toHaveBeenCalled();
     expect(mockBookingUpdateMany).not.toHaveBeenCalled();
     expect(mockChargePaymentMethod).not.toHaveBeenCalled();
+  });
+
+  // `INV-HOST-058`.
+  describe("a child's night with no adult", () => {
+    const childAlone = (review = {}) => {
+      mockCheckCapacityForGuestRanges.mockResolvedValue({ available: true, minAvailable: 10, nightDetails: [] });
+      mockBookingUpdateMany.mockClear();
+      const booking = makePendingBooking("b1");
+      return { ...booking, ...review, guests: booking.guests.slice(0, 1).map((guest) => ({ ...guest, ageTier: "CHILD" })) };
+    };
+
+    it("is not charged: it opens a review, asks officers once and counts nothing as failed", async () => {
+      mockPendingBookings([childAlone()]);
+
+      const result = await confirmPendingBookings();
+
+      expect(mockChargePaymentMethod).not.toHaveBeenCalled();
+      expect(mockPaymentUpsert).not.toHaveBeenCalled();
+      expect(mockBookingUpdateMany).toHaveBeenCalledTimes(1);
+      expect(mockBookingUpdateMany).toHaveBeenCalledWith({
+        where: { id: "b1", deletedAt: null },
+        data: expect.objectContaining({ requiresAdminReview: true, adminReviewStatus: "PENDING" }),
+      });
+      expect(officersAsked).toHaveBeenCalledTimes(1);
+      expect(result).toMatchObject({ confirmedBookingIds: [], cancelledBookingIds: [], bumpedBookingIds: [], failedBookingIds: [] });
+    });
+
+    it("is charged once an officer has approved it", async () => {
+      mockPendingBookings([childAlone({ requiresAdminReview: true, adminReviewStatus: "APPROVED" })]);
+      mockChargePaymentMethod.mockResolvedValue({ id: "pi_b1", status: "succeeded", amount: 10000, payment_method: "pm_b1" });
+
+      const result = await confirmPendingBookings();
+
+      expect(mockChargePaymentMethod).toHaveBeenCalledTimes(1);
+      expect(officersAsked).not.toHaveBeenCalled();
+      expect(result.confirmedBookingIds).toEqual(["b1"]);
+    });
   });
 
   /*

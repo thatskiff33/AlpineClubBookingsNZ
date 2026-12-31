@@ -99,6 +99,9 @@ vi.mock("@/lib/superseded-paid-intent", async (importOriginal) => ({
   handOffSupersededCaptureAfterRefusal: supersededDoor.handOff,
 }));
 
+// The children's rule (`INV-HOST-058`): the real one, with the club's built-in choice and no split half.
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("./support/adult-supervision-double")).builtInSupervision(await importOriginal()));
 vi.mock("@/lib/auth", () => ({
   auth: mockAuth,
 }));
@@ -645,6 +648,48 @@ describe("POST /api/payments/charge-saved-method", () => {
       await expect(response.json()).resolves.toEqual(BELOW_STRIPE_MINIMUM_ADMIN_BODY);
       expect(releaseCall()).toBeDefined();
       expect(mockSendAdminPaymentFailureAlert).not.toHaveBeenCalled();
+    });
+  });
+
+  // `INV-HOST-058`.
+  describe("a child's night with no adult", () => {
+    const childAlone = (over = {}) => makeBooking({ guests: [{ ...makeBooking().guests[0]!, firstName: "Kid", lastName: "Example", ageTier: "CHILD" }], ...over });
+    const request = (body: Record<string, unknown>) =>
+      new NextRequest("http://localhost/api/payments/charge-saved-method", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ bookingId: "booking-1", ...body }),
+      });
+
+    it("asks an officer for a reason, then records it with the claim and charges", async () => {
+      primeBooking(childAlone());
+      const asked = await POST(request({}));
+      expect(asked.status).toBe(409);
+      expect(await asked.json()).toMatchObject({ code: "ADULT_SUPERVISION_CONFIRM_REQUIRED", adultSupervision: { nights: ["2026-07-10"] } });
+      expect(mockBookingUpdateMany).not.toHaveBeenCalled();
+
+      mockChargePaymentMethod.mockResolvedValue({ id: "pi_1", status: "succeeded", amount: 12500, payment_method: "pm_123" });
+      expect((await POST(request({ adultSupervisionReason: "Their aunt is next door." }))).status).toBe(200);
+      expect(mockBookingUpdateMany).toHaveBeenCalledWith({
+        where: { id: "booking-1", deletedAt: null },
+        data: expect.objectContaining({ adminReviewStatus: "APPROVED", adminReviewNotes: "Their aunt is next door.", adminReviewedById: "admin-1" }),
+      });
+      expect(mockChargePaymentMethod).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["a new gap", {}],
+      ["a review already open", { requiresAdminReview: true, adminReviewStatus: "PENDING" }],
+    ])("tells an outside job it waits, for %s: nothing written, charged or alerted", async (_, review) => {
+      mockIsValidCronSecret.mockReturnValue(true);
+      primeBooking(childAlone(review));
+
+      const response = await POST(request({ adultSupervisionReason: "A job cannot approve this." }));
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "WAITS_FOR_OFFICER" });
+      expect(mockBookingUpdateMany).not.toHaveBeenCalled();
+      expect(mockChargePaymentMethod).not.toHaveBeenCalled();
+      expect(mockSendAdminPaymentFailureAlert).not.toHaveBeenCalled();
+      expect(mockLogAudit).not.toHaveBeenCalled();
     });
   });
 

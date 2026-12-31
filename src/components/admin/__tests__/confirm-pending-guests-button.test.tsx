@@ -107,6 +107,29 @@ describe("ConfirmPendingGuestsButton", () => {
     expect(refresh).toHaveBeenCalled();
   });
 
+  it("shows the nights a child has no adult, and confirms again with the officer's reason (INV-HOST-058)", async () => {
+    const replies = [
+      Response.json({ code: "ADULT_SUPERVISION_CONFIRM_REQUIRED", error: "Asked.", adultSupervision: { nights: ["2026-09-05"], children: [{ name: "Kid Example", nights: ["2026-09-05"] }] } }, { status: 409 }),
+      Response.json({ success: true }),
+    ];
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => replies.shift()!);
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ConfirmPendingGuestsButton bookingId="b1" hasSavedPaymentMethod={false} savedCardChargeCents={10000} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm pending guests" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await screen.findByText(/^Kid Example:/);
+    expect(toastError).not.toHaveBeenCalled();
+    const again = screen.getByRole("button", { name: "Record the reason and confirm" });
+    expect((again as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByRole("textbox", { name: "Reason" }), { target: { value: "Their aunt is staying." } });
+    fireEvent.click(again);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalled());
+    expect(JSON.parse(fetchMock.mock.calls[1]![1].body as string)).toEqual({ adultSupervisionReason: "Their aunt is staying." });
+  });
+
   it("POSTs notifyMember:false and reflects the choice in the toast when the admin declines the email (#1769b)", async () => {
     const fetchMock = stubFetch({ ok: true, body: { success: true } });
     render(

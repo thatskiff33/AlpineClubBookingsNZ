@@ -817,6 +817,8 @@ export async function POST(request: NextRequest) {
         : undefined,
     );
     if (hostingRetry) return hostingRetry;
+    // An expected answer, before any intent exists; not logged, as its body names children.
+    if (error instanceof PaymentIntentReviewPendingError) return NextResponse.json(error.body, { status: 409 });
     logger.error({ err: error }, "Error creating payment intent");
     if (receivedPaymentIntentId) {
       // Stripe is authoritative for capture. Any non-participant error after
@@ -857,7 +859,6 @@ export async function POST(request: NextRequest) {
     ) {
       return NextResponse.json({ error: error.message }, { status: 409 });
     }
-    if (error instanceof PaymentIntentReviewPendingError) return NextResponse.json(error.body, { status: 409 });
     // The $0 settlement lost its status-guarded claim: a concurrent cancel got
     // there first and the whole transaction rolled back (including the credit
     // application), so nothing was settled and nothing was spent.

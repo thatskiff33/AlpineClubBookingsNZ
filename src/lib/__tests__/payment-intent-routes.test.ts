@@ -72,6 +72,9 @@ vi.mock("@/lib/bed-allocation-lifecycle", () => ({
     mocks.reconcileBedAllocationsForBooking,
 }));
 
+// The children's rule (`INV-HOST-058`): the real one, with the club's built-in choice and no split half.
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("./support/adult-supervision-double")).builtInSupervision(await importOriginal()));
 vi.mock("@/lib/auth", () => ({
   auth: vi.fn(),
 }));
@@ -2654,6 +2657,37 @@ describe("generic-catch error-message leak (F31 #1888)", () => {
       error:
         "Not enough beds available for your dates. Please choose different dates.",
     });
+  });
+
+  // `INV-HOST-058`: the beds are free here, so the children's nights alone refuse it.
+  it("create-payment-intent: a draft with a child's night and no adult is refused with the nights, before credit or Stripe", async () => {
+    const draft = {
+      id: "booking-1", memberId: "member-1", status: "DRAFT", hasNonMembers: false, organiserSettled: false, finalPriceCents: 12500,
+      creditElectionCents: 1000, lodgeId: "lodge-1", parentBookingId: null, requiresAdminReview: false, adminReviewStatus: null,
+      checkIn: new Date("2026-08-15"), checkOut: new Date("2026-08-17"), payment: null,
+      member: { id: "member-1", email: "member@example.com", firstName: "Test", lastName: "Member" },
+      guests: [
+        { id: "adult", firstName: "Dad", lastName: "Test", ageTier: "ADULT", consentStatus: null, stayStart: new Date("2026-08-15"), stayEnd: new Date("2026-08-16"), nights: [] },
+        { id: "child", firstName: "Kid", lastName: "Test", ageTier: "CHILD", consentStatus: null, stayStart: new Date("2026-08-15"), stayEnd: new Date("2026-08-17"), nights: [] },
+      ],
+    };
+    mockPrisma.booking.findUnique.mockResolvedValue(draft);
+    mockPrisma.$transaction.mockImplementation(async (fn: (tx: typeof mockPrisma) => Promise<unknown>) => fn(mockPrisma));
+    mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: true });
+    mockPrisma.booking.updateMany.mockClear();
+
+    const res = await createPaymentIntentRoute(new NextRequest("http://localhost/api/payments/create-payment-intent", {
+      method: "POST", body: JSON.stringify({ bookingId: "booking-1" }), headers: { "Content-Type": "application/json" },
+    }));
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({
+      code: "ADULT_SUPERVISION_CONFIRM_REQUIRED",
+      adultSupervision: { nights: ["2026-08-16"], children: [{ name: "Kid Test", nights: ["2026-08-16"] }] },
+    });
+    expect(mockPrisma.booking.updateMany).not.toHaveBeenCalled();
+    expect(mockFindOrCreateCustomer).not.toHaveBeenCalled();
+    expect(mockStripeCreatePaymentIntent).not.toHaveBeenCalled();
   });
 
   // ALP-1276 (`INV-MOD-013`): a booking whose review is still open takes no new money.
