@@ -42,8 +42,8 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - It is a SIBLING ENTRY POINT into the one settlement body in
   `payment-reconciliation.ts`, not a second settlement path: it executes the
   same lock ordering, the same post-lock re-read, the same
-  `checkCapacityForGuestRanges` with its #1771 persisted-override carve-out,
-  the same status-fenced PAID claim, the same bed reconciliation and the same
+  bed check (`checkBedsForPayment`, `INV-LOCKOUT-042`), the same status-fenced
+  PAID claim, the same bed reconciliation and the same
   durable `MEMBER_PAID` / `NON_MEMBER_CONFIRMED` event. It composes a THIRD
   lock tier (global → per-lodge → MEMBER-CREDIT) and derives the settlement
   amount itself: no client-supplied amount is ever accepted, and the mirror

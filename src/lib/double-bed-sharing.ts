@@ -327,3 +327,18 @@ export async function mayShareDoubleBedWith(
   }
   return linked;
 }
+
+/**
+ * The couples with a CONFIRMED partner link among these members. For reading
+ * people already booked in, who may be sharing a double; it never decides
+ * whether two members MAY share one (`mayShareDoubleBed` does).
+ */
+export async function listConfirmedPartnerPairs(
+  memberIds: string[],
+  db: Pick<typeof prisma, "memberPartnerLink">,
+): Promise<{ memberAId: string; memberBId: string }[]> {
+  return db.memberPartnerLink.findMany({
+    where: { status: PARTNER_LINK_CONFIRMED, memberAId: { in: memberIds }, memberBId: { in: memberIds } },
+    select: { memberAId: true, memberBId: true },
+  });
+}

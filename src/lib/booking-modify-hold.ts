@@ -6,7 +6,7 @@ import { BookingStatus, type Prisma } from "@prisma/client";
 
 import type { LoadedBookingForLifecycle } from "@/lib/booking-modify-validation";
 import { UNPAID_REVIEWABLE_STATUSES } from "@/lib/booking-review";
-import { bookingHasCapacityOverride, bookingHoldsCapacity, isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
+import { bookingHasCapacityOverride, bookingKeepsItsBeds, isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
 import { checkCapacityForGuestRanges, type CapacityProposedGuest } from "@/lib/capacity";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
@@ -109,12 +109,7 @@ export async function reviewParkLacksBeds(
   if (
     !parkForReview ||
     !UNPAID_REVIEWABLE_STATUSES.includes(booking.status) ||
-    bookingHasCapacityOverride(booking) ||
-    bookingHoldsCapacity({
-      status: booking.status,
-      isRequestConverted: Boolean(booking.originBookingRequest),
-      hasAdminCapacityHold: Boolean(booking.adminCapacityHoldAt),
-    })
+    bookingKeepsItsBeds(booking)
   ) {
     return false;
   }

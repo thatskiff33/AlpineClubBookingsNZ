@@ -4,10 +4,8 @@ import { bookingOwner } from "@/lib/booking-owner";
 import { requireAdmin } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
 import { BookingStatus } from "@prisma/client";
-import {
-  acquireLodgeCapacityLock,
-  checkCapacityForGuestRanges,
-} from "@/lib/capacity";
+import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "@/lib/capacity";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 // #2930: the confirmable over-capacity set comes from its ONE definition. This
 // route carried a private `getOverbookedNights` that spelled the same rule
 // inline (`INV-SSOT-001`); `overCapacityNights` also excludes whole-lodge-held
@@ -15,15 +13,9 @@ import {
 // night's available beds being pinned to 0 rather than negative (`INV-CAP-021`,
 // ADR-001 decision 5). The hold itself is still reported separately and refused
 // before the overbook gate, below.
-import {
-  overCapacityNights,
-  wholeLodgeBlockedNights,
-} from "@/lib/over-capacity-confirmation";
+import { overCapacityNights, wholeLodgeBlockedNights } from "@/lib/over-capacity-confirmation";
 import { getDefaultLodgeId } from "@/lib/lodges";
-import {
-  bookingHoldsCapacity,
-  RELEASE_ADMIN_CAPACITY_HOLD_UPDATE,
-} from "@/lib/booking-status";
+import { bookingHoldsCapacity, RELEASE_ADMIN_CAPACITY_HOLD_UPDATE } from "@/lib/booking-status";
 import { createAuditLog, getAuditRequestContext } from "@/lib/audit";
 import logger from "@/lib/logger";
 import { adminCapacityHoldBodySchema } from "@/lib/admin-bookings-schemas/bookings";
@@ -34,6 +26,7 @@ import {
   type AdminCapacityHoldReleaseAnswer,
 } from "@/lib/connection-shapes/bookings-bookings";
 import { connectionJson } from "@/lib/mcp-connection-request";
+import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 
 const HOLD_NOT_PLACED = {
   error: "This booking changed while its beds were being held, so the hold was not placed. Refresh the page to see where it stands.",
@@ -244,19 +237,8 @@ export async function POST(
     });
 
     if ("error" in result) {
-      return NextResponse.json(
-        {
-          error: result.error,
-          ...("code" in result ? { code: result.code } : {}),
-          ...("overbookDates" in result
-            ? { overbookDates: result.overbookDates }
-            : {}),
-          ...("blockedNights" in result
-            ? { blockedNights: result.blockedNights }
-            : {}),
-        },
-        { status: result.status },
-      );
+      const { status, ...refusal } = result;
+      return NextResponse.json(refusal, { status });
     }
 
     const answer: AdminCapacityHoldAnswer = {
@@ -282,7 +264,10 @@ export async function POST(
  * holds capacity naturally (paid/confirmed/etc.): releasing a paid booking's
  * capacity stays impossible — the hold record is then inert and the normal
  * cancel paths clear it. Double-unhold answers a clear 409 without changing
- * state. Releasing capacity cannot overbook, so no capacity lock is needed.
+ * state. Releasing capacity cannot overbook, but it takes the lodge's capacity
+ * lock all the same (ALP-1288): a payment door reads this hold under that lock
+ * and lets the booking pay on a full lodge because of it, so a release must come
+ * wholly before that read or wholly after the payment.
  *
  * Also the AI app action `release_admin_capacity_hold` (ALP-719).
  */
@@ -300,6 +285,15 @@ export async function DELETE(
 
   try {
     const result = await prisma.$transaction(async (tx) => {
+      // A booking never changes lodge, so its key can be read before the lock.
+      // Everything decided below is read after it (`INV-LOCK-001`).
+      const lockTarget = await tx.booking.findUnique({
+        where: { id: bookingId },
+        select: { lodgeId: true },
+      });
+      if (!lockTarget) return { error: "Booking not found", status: 404 as const };
+      await acquireLodgeCapacityLock(tx, lockTarget.lodgeId);
+
       const booking = await tx.booking.findUnique({
         where: { id: bookingId },
         include: { originBookingRequest: { select: { id: true } } },
@@ -330,9 +324,9 @@ export async function DELETE(
         };
       }
 
-      // Claimed on what was read above (ALP-1195): with no lock, a payment or a
-      // group settle can confirm the booking after that read. A lost claim
-      // leaves the hold in place and is not audited.
+      // Claimed on what was read above (ALP-1195): the group clean-up cancels
+      // under lock(1), not this lodge's key, so it can cancel the booking after
+      // that read. A lost claim leaves the hold in place and is not audited.
       const released = await tx.booking.updateMany({
         where: {
           id: booking.id,
@@ -373,7 +367,7 @@ export async function DELETE(
       );
 
       return { success: true as const };
-    });
+    }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 
     if ("error" in result) {
       return NextResponse.json(
@@ -385,6 +379,8 @@ export async function DELETE(
     const answer: AdminCapacityHoldReleaseAnswer = { success: true };
     return connectionJson(request, answer, ADMIN_CAPACITY_HOLD_RELEASE_CONNECTION_SHAPE);
   } catch (err) {
+    const contended = transactionContendedResponse(err, "Admin capacity hold release ran out of time", { context: { bookingId } });
+    if (contended) return contended;
     logger.error({ err, bookingId }, "Failed to release admin capacity hold");
     return NextResponse.json(
       { error: "Failed to release admin capacity hold" },

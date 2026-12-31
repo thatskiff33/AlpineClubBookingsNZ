@@ -338,7 +338,13 @@ still-unpaid hold is bumped/cancelled (no charge, bumped email sent) exactly as
 any other over-capacity PENDING request booking would be. The capacity-priority
 rule above [INV-CAP-004] ("a later *member* booking can no longer bump an accepted-but-unpaid
 quote") is unchanged — only an admin lowering the nightly capacity can reclaim an
-unpaid hold. Paying the hold moves it to a fully capacity-holding status and ends
+unpaid hold. A booking let in over capacity onto the same nights is not a
+reduction and never cancels it, and nor is a hut leader's bed: the job cancels
+only if the lodge is too small for this booking and the others let in within
+capacity (`bedsLostToCapacityCut`, ALP-1288). A booking stamped as over capacity
+(`INV-LOCKOUT-042`) is set aside whole, so where one shares the nights a small cut
+may keep the hold; a couple staying the night may count as one shared double bed.
+Paying the hold moves it to a fully capacity-holding status and ends
 this exposure.
 
 ### INV-ADDPAY-008
