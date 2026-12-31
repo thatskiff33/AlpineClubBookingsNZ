@@ -271,6 +271,11 @@ describe("what the failed-later writer reads for it", () => {
       expect((await reads({ rows: [closedRow({ status: "FAILED" })], answers: [] })).owed).toBeNull();
     });
 
+    it("MUTATION: once, where the part it was counted on is marked with it too", async () => {
+      const read = await reads({ rows: [closedRow({ allocationPlan: [{ paymentTransactionId: "charge-1", amountCents: 7_000, countedAtClose: X, madeRefundId: X }, { paymentTransactionId: "charge-1", amountCents: 2_000 }] })], answers: answer({ sliceIndex: 0 }), refunds: [recorded(X, 9_000, "failed")], fails: failed(9_000) });
+      expect(((read.owed as { slices?: { amountCents: number }[] } | null)?.slices ?? []).map((slice) => slice.amountCents)).toEqual([7_000]);
+    });
+
     it("MUTATION: never for the app's own, which the row that sent it answers for", async () => {
       expect((await reads({ rows: [names()], answers: [], isAppsOwn: true })).owed).toBeNull();
     });

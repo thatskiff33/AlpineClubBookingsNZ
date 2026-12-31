@@ -19,6 +19,7 @@ import {
   postRefundObligation,
   reserveCardRefundSlice,
   resolveCardRefundObligation,
+  resolveCardRefundSliceObligations,
   restoreHandBackObligation,
   withdrawRefundObligation,
   type CardRefundObligationRef,
@@ -994,6 +995,19 @@ describe("which debt a recovery row pays", () => {
     // A record of another kind is no close, so it names nothing.
     t.db.seed("manualRefundTask", { id: "record-3", occurrenceKey: "card-refund-paid-another-way:op-cancel", kind: "EDIT_FINANCIAL_REVIEW", status: "COMPLETED" });
     expect(await resolveCardRefundObligation(t.db.tx, row("card_refund_still_owed_record-3"))).toBeNull();
+  });
+
+  it("MUTATION: a hand-made refund nobody answered for has no debt, but its row's slice names the card refund a bank close left short of it (ALP-1286)", async () => {
+    const t = await cancelled();
+    await t.refund(t.row, "re_hand", 5_000);
+    const paymentId = `${t.id}-payment`;
+    const seed = (id: string, idempotencyKey: string, allocationPlan: object[]) => t.db.seed("paymentRecoveryOperation", { id, type: "REFUND_BOOKING_MODIFICATION", idempotencyKey, bookingId: t.id, paymentId, paymentIntentId: "pi", amountCents: 5_000, succeededAt: null, allocationPlan })[0]!;
+    const part = { paymentTransactionId: t.row.id, amountCents: 5_000 };
+    seed("op-cancel", `booking_cancel_refund_recovery_${t.id}`, [{ ...part, countedAtClose: "re_hand" }]);
+    const raised = seed("op-raised", "card_refund_failed_later_re_hand", [{ ...part, madeByOperationId: "op-cancel" }, { ...part, madeByOperationId: null }]);
+    expect(await resolveCardRefundObligation(t.db.tx, raised as never)).toBeNull();
+    expect(await resolveCardRefundSliceObligations(t.db.tx, raised as never)).toEqual([{ scope: "cancellation", id: t.id }, null]);
+    expect(await resolveCardRefundSliceObligations(t.db.tx, { ...raised, allocationPlan: null } as never)).toEqual([null]);
   });
 
   it("MUTATION (review L4): a failed refund's row resolves through the answer that applied an unapplied R12", async () => {

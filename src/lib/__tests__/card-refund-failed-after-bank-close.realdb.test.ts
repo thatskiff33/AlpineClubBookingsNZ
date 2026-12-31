@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import { buildBookingModificationRefundRecoveryIdempotencyKey, buildCardRefundFailedLaterRecoveryKey, buildSupersededPaymentRefundRecoveryIdempotencyKey, cardRefundOperationRefundMetadata, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
+import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { onOwnKeys } from "@/lib/refund-slice-retry-key";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { refundProvider } from "./support/part-repaid-provider";
@@ -226,6 +227,50 @@ async function stalledWorkerEndsAfterClose(beforeClose?: (r: Row) => Promise<voi
   return { paid, provider, r, f, x, l: late[0]!, late, more };
 }
 
+/**
+ * F owes these parts and $20.00. That many hand-made refunds of $70.00, or of `each`, count on it, and the bank pays all they leave. The app's own refunds of
+ * the parts in `late`, whose replies were lost, are recorded after: marked on F (`isMarked`), or known by nothing but their keys. `R`: another
+ * card refund of $70.00 the runner could have sent them for, which no hand-made one counts on; `Q`: that, and the first counts on it; `G`: as
+ * `Q`, with $15.00 beside it, and the bank closes it too.
+ */
+async function lateParts({ parts, each = [LEFT], late, isMarked = false, beside }: { parts: number[]; each?: number[]; late: number[]; isMarked?: boolean; beside?: "R" | "Q" | "G" }) {
+  const { paid, provider } = await paidByCard();
+  const other = beside && await (beside === "G" ? owes(paid, "G", 1, [LEFT, 1_500]) : owes(paid, beside, beside === "R" ? 0 : 1, [LEFT]));
+  const f = await owes(paid, "F", 1, [...parts, BANK]);
+  const row = await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: f.id } });
+  const plan = row.allocationPlan as unknown as RefundAllocationSlice[];
+  const own = late.map((part) => {
+    const made = provider.app(`L${part}`, 1, parts[part]!, refundSliceStripeIdempotencyKey(row.stripeKeyPrefix!, plan[part]!));
+    Object.assign(made.metadata!, cardRefundOperationRefundMetadata(row));
+    return made;
+  });
+  // The app is working on F, so it does not match a hand-made refund to it by itself.
+  await db.paymentRecoveryOperation.update({ where: { id: f.id }, data: { status: "PROCESSING", processingStartedAt: dateAt(2) } });
+  const hand = each.map((cents, index) => provider.dashboard(`X${index}`, 2 + index, cents));
+  clock(8);
+  await webhook(paid, hand);
+  clock(10);
+  for (const row of [f, ...(other && beside === "G" ? [other] : [])]) {
+    await db.paymentRecoveryOperation.update({ where: { id: row.id }, data: { status: "FAILED", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null, processingStartedAt: null } });
+    await paidByBank(paid, row, await stillOwed(paid, row.id));
+  }
+  const refunds = new Map([...hand, ...own].map((made) => [made.id.split("_").at(-1)!, made]));
+  let minute = 20;
+  const fails = async (...names: string[]) => {
+    minute += 1;
+    for (const name of names) provider.becomes(refunds.get(name)!.id, "failed");
+    clock(minute);
+    await webhook(paid, provider.kept.filter((made) => minute > 30 || hand.some(({ id }) => id === made.id)));
+  };
+  const recordLate = async () => {
+    minute = 30;
+    clock(minute);
+    await transactions.recordStripeRefundsAgainstTransaction({ paymentId: paid.paymentId, paymentTransactionId: paid.charge.id, refunds: provider.kept });
+    if (isMarked) await db.paymentRecoveryOperation.update({ where: { id: f.id }, data: { allocationPlan: (await planOf(f.id)).map((slice, part) => (late.includes(part) ? { ...slice, madeRefundId: refunds.get(`L${part}`)!.id } : slice)) as unknown as Prisma.InputJsonValue } });
+  };
+  return { paid, provider, f, other, fails, recordLate };
+}
+
 (RUN ? describe : describe.skip)("a hand-made refund a bank close counted on fails, on PostgreSQL (ALP-1286)", { timeout: 60_000 }, () => {
   let found: Date;
   let restoreBudget: () => void = () => {};
@@ -293,6 +338,24 @@ async function stalledWorkerEndsAfterClose(beforeClose?: (r: Row) => Promise<voi
       await expectSum(paid, provider, { owed: 16_000, stripe: 7_000, bank: 2_000, listed: 7_000 });
       await paidByBank(paid, held, LEFT);
       await expectSum(paid, provider, { owed: 16_000, stripe: 7_000, bank: 9_000, listed: 0 });
+    });
+
+    it("MUTATION: another declined $70.00 on the payment keeps both its buttons, before and after the new row is paid", async () => {
+      const { paid, provider, f, x } = await closedOnX();
+      const { id } = await owes(paid, "D", 3, [LEFT]);
+      await db.paymentRecoveryOperation.update({ where: { id }, data: { attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null, lastError: "Your card was declined." } });
+      const refusals = async () => {
+        const listed = (await anotherWay.listDeadCardRefunds()).find((row) => row.operationId === id)!;
+        return [listed.tryCardAgainRefusal, listed.paidAnotherWayRefusal];
+      };
+      await fail(paid, provider, [x]);
+      expect(await refusals()).toEqual([null, null]);
+      const held = await raisedFor(x);
+      await paidByBank(paid, held, LEFT);
+      expect(await refusals()).toEqual([null, null]);
+      // One that does not say which debt it owes may be the same money.
+      await db.paymentRecoveryOperation.update({ where: { id: held.id }, data: { allocationPlan: [{ paymentTransactionId: paid.charge.id, amountCents: LEFT, madeByOperationId: f.id }] } });
+      expect(await refusals()).toEqual([expect.stringContaining("may be the same money"), expect.stringContaining("may be the same money")]);
     });
 
     it("MUTATION: with no other card refund, it having landed while the app was working on that one", async () => {
@@ -568,6 +631,41 @@ async function stalledWorkerEndsAfterClose(beforeClose?: (r: Row) => Promise<voi
         expect(await raised(paid)).toHaveLength(1);
         resetStripeRaceHooks();
       }
+    });
+  });
+
+  /**
+   * Which of two equal parts a refund paid cannot be told, so what a late one's failure owes is worked out in cents: what F is short of after
+   * the bank, the refunds that still count there and the rows raised for it. `LATE`: the app records its own refunds.
+   */
+  describe("equal parts, and the app's own late refunds of them", () => {
+    const LATE = "LATE";
+    type Case = { of: Parameters<typeof lateParts>[0]; owed: number; bank: number; then: Array<[string | string[], number]> };
+    // INV-PAY-142: a late one that fails while nothing is short is still listed once, for a check: a bank payment closed the card refund that made it.
+    const cases: Array<[string, Case]> = [
+      ["two, one counted: hand-made first, before the late one is recorded", { of: { parts: [7_000, 7_000], late: [0] }, owed: 16_000, bank: 9_000, then: [["X0", 7_000], [LATE, 7_000], ["L0", 7_000]] }],
+      ["two, one counted: and the late one of the other part", { of: { parts: [7_000, 7_000], late: [1] }, owed: 16_000, bank: 9_000, then: [["X0", 7_000], [LATE, 7_000], ["L1", 7_000]] }],
+      ["two, one counted, both late ones", { of: { parts: [7_000, 7_000], late: [0, 1] }, owed: 16_000, bank: 9_000, then: [["X0", 7_000], [LATE, 7_000], ["L0", 7_000], ["L1", 7_000]] }],
+      ["two, both counted: both hand-made ones, then both late ones", { of: { parts: [7_000, 7_000], each: [7_000, 7_000], late: [0, 1] }, owed: 16_000, bank: 2_000, then: [["X0", 7_000], ["X1", 14_000], [LATE, 14_000], ["L0", 14_000], ["L1", 14_000]] }],
+      ["three, one counted: hand-made first", { of: { parts: [7_000, 7_000, 7_000], late: [0, 1, 2] }, owed: 23_000, bank: 16_000, then: [["X0", 7_000], [LATE, 7_000], ["L2", 7_000], [["L0", "L1"], 7_000]] }],
+      ["three, two counted: a late one of either lands between", { of: { parts: [7_000, 7_000, 7_000], each: [7_000, 7_000], late: [0, 2] }, owed: 23_000, bank: 9_000, then: [["X0", 7_000], [LATE, 7_000], ["X1", 7_000], ["L2", 7_000], ["L0", 14_000]] }],
+      ["three, all counted: all hand-made ones, then all late ones", { of: { parts: [7_000, 7_000, 7_000], each: [7_000, 7_000, 7_000], late: [0, 1, 2] }, owed: 23_000, bank: 2_000, then: [["X0", 7_000], ["X1", 14_000], ["X2", 21_000], [LATE, 21_000], ["L0", 21_000], [["L1", "L2"], 21_000]] }],
+      ["both counted, each part marked with its late one since: a hand-made one the amounts no longer place is still what the close counted", { of: { parts: [7_000, 7_000], each: [7_000, 7_000], late: [0, 1], isMarked: true }, owed: 16_000, bank: 2_000, then: [[LATE, 0], [["L0", "L1"], 7_000], ["X0", 7_000], ["X1", 14_000]] }],
+      ["one of them named by its key though another card refund could have sent it", { of: { parts: [7_000, 7_000], late: [0], beside: "R" }, owed: 23_000, bank: 9_000, then: [["X0", 14_000], [LATE, 14_000], ["L0", 14_000]] }],
+      ["two, one counted, the late one having taken an open card refund's place by its amount", { of: { parts: [7_000, 7_000], each: [7_000, 7_000], late: [1], beside: "Q" }, owed: 23_000, bank: 9_000, then: [[LATE, 0], ["X1", 0], [["X0", "L1"], 14_000]] }],
+      ["three, two counted, the same", { of: { parts: [7_000, 7_000, 7_000], each: [7_000, 7_000, 7_000], late: [0, 1, 2], beside: "Q" }, owed: 30_000, bank: 9_000, then: [[LATE, 0], ["X0", 0], ["L2", 7_000], ["X2", 7_000], ["X1", 7_000], ["L0", 14_000], ["L1", 21_000]] }],
+      ["two bank-closed card refunds, each owing one, a late one of the first standing in for the second's", { of: { parts: [7_000, 7_000], each: [7_000, 7_000], late: [0, 1], beside: "G" }, owed: 24_500, bank: 10_500, then: [["X1", 7_000], [LATE, 7_000], ["L1", 7_000], ["X0", 7_000], ["L0", 14_000]] }],
+      ["two bank-closed card refunds, each owing one, a late one and a hand-made one failing together", { of: { parts: [7_000, 7_000], each: [7_000, 7_000], late: [1], beside: "G" }, owed: 24_500, bank: 10_500, then: [[LATE, 0], ["X1", 0], [["L1", "X0"], 14_000]] }],
+    ];
+    it.each(cases)("MUTATION: %s", async (_shape, { of, owed, bank, then }) => {
+      const { paid, provider, fails, recordLate } = await lateParts(of);
+      for (const [step, listed] of then) {
+        if (step === LATE) await recordLate();
+        else await fails(...[step].flat());
+        const listedNow = figures.refundsOwedOfCashParts(figures.getNetCollectedCashParts(await paymentOf(paid)));
+        expect([step, listedNow]).toEqual([step, listed]);
+      }
+      await expectSum(paid, provider, { owed, stripe: 0, bank, listed: then.at(-1)![1] });
     });
   });
 });

@@ -28,6 +28,7 @@ import { debtsNamedByAnswers, type CardRefundLiveAnswerRow } from "@/lib/card-re
 import { centsLeftFor, slicesCountedAtClose } from "@/lib/card-refund-marks";
 import { planPaidBy, slicesPaidBy, type RepaidCents } from "@/lib/card-refund-part-repaid";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
+import { shortSinceBankClose } from "@/lib/card-refund-short-since-close";
 import { cardRefundCarriedTo, readCardRefundBankCloses } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
 import { debtsUnpaidSinceClose } from "@/lib/card-refund-told-since-close";
@@ -246,8 +247,9 @@ export async function readFailedAfterAnswer(
   if (closed.length === 0) return failedAfterAnswer(recoveryOperations, answersBefore, refund);
   const closes = { carriedTo: await cardRefundCarriedTo(tx, recoveryOperations), ...(await readCardRefundBankCloses(tx, closed.map(({ id }) => id))) };
   const closedShort = closed.map((row) => {
-    // Another refund named for the same row still pays there first, so only what it leaves is owed again.
-    const cents = othersNamedFor(since, row).reduce((left, other) => left - other.cents, centsClosedUnexplained(since, row, closes, { countsLateOnCounted: true }));
+    // Another refund named for the same row still pays there first, so only what it leaves is owed again. A close that named what it counted says it all in cents.
+    const short = (parseRefundAllocationPlan(row.allocationPlan) ?? []).some((slice) => slice.countedAtClose) ? shortSinceBankClose(since, row, closes, refund.stripeRefundId) : null;
+    const cents = short?.cents ?? othersNamedFor(since, row).reduce((left, other) => left - other.cents, centsClosedUnexplained(since, row, closes));
     return { rowId: row.id, cents: Math.max(0, cents), debts: debtsUnpaidSinceClose(since, row, refund.stripeRefundId, before) };
   });
   return failedAfterAnswer(recoveryOperations, answersBefore, refund, closedShort);

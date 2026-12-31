@@ -4,9 +4,7 @@ import { madeOutsideApp } from "@/lib/card-refund-earlier-key-refund";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { answeredPaidNone, debtsNamedByAnswers, refundsPlacedByMarkOnly, stillPaysWhereCounted } from "@/lib/card-refund-live-answers";
 import { centsLeftFor, refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
-import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
 import { centsOwedAgainFor, slicesOwingAgain } from "@/lib/card-refund-raised-debts";
-import { slicesOwedAgainOf } from "@/lib/card-refund-slices-known";
 import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import { madeSinceUnexplainedCutoff } from "@/lib/card-refund-unexplained-cutoff";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
@@ -68,7 +66,7 @@ const planSlices = (row: Row) => (parseRefundAllocationPlan(row.allocationPlan) 
  * Every slice a refund could have been made for, on the rows whose runner metadata it carries: the one its slice key names,
  * else each of its charge and amount. Two edits' refunds can carry the same metadata, so without that key it can be several.
  */
-function slicesMadeFor(payment: Payment, senderIds: readonly string[], refund: Debt & { id: string; sliceKey: string | undefined }): FitSlice[] {
+export function slicesMadeFor(payment: Payment, senderIds: readonly string[], refund: Debt & { id: string; sliceKey: string | undefined }): FitSlice[] {
   const made = payment.refunds.find((each) => each.stripeRefundId === refund.id);
   const fits = payment.recoveryOperations
     // A row raised after Stripe made it did not send it.
@@ -118,38 +116,15 @@ export function openSliceMadeFor(
 }
 
 /**
- * ALP-1286: the open row that already owes what this refund of the app's own was made for, raised when the refund a bank close had counted
- * on that slice failed first (`readFailedAfterAnswer`). The app can record its own only after that: the slice is then marked with it, or
- * with nothing, and its failure owes nothing more. A row that does not say which debt it owes (`carriedDebt`) is only believed where its maker
- * has one slice of that charge and amount: of several, it may owe another. Null where any slice it could have been made for is not owed so. `filled`: the slice it
- * reads as paying, which says which it was made for where its sender has several alike.
- */
-export function rowOwingSliceCountedAtClose(payment: Payment, senderIds: readonly string[], refund: Debt & { id: string; sliceKey: string | undefined }, filled: { operationId: string; sliceIndex: number } | null): Row | null {
-  const fits = slicesMadeFor(payment, senderIds, refund);
-  const paid = fits.filter(({ row, sliceIndex }) => row.id === filled?.operationId && sliceIndex === filled.sliceIndex);
-  const owing = (paid.length > 0 ? paid : fits).map(({ row, slice }) => {
-    if (isOpen(row) || (slice?.madeRefundId ?? refund.id) !== refund.id) return undefined;
-    const isOnlyOne = slice !== null && planSlices(row).filter((each) => sameCardDebt(each.slice, slice)).length === 1;
-    const isOwedBy = (owed: RefundAllocationSlice) => slice === null || (owed.carriedDebt === undefined ? isOnlyOne && sameCardDebt(owed, slice) : owed.carriedDebt === raisedDebtKey(row.idempotencyKey, slice));
-    return payment.recoveryOperations.find((raised) => isOpen(raised) && slicesOwedAgainOf([raised], row.id).some((each) => isOwedBy(each.slice)));
-  });
-  return owing.every((row) => row !== undefined) ? (owing[0] ?? null) : null;
-}
-
-/**
  * What a closed row took from a refund that nothing on it names: its amount, less each slice that says what became of it, what other refunds
  * fill, what the bank paid and the club kept, and what is owed on a row of its own. A close names the refunds it counts (`planAtBankClose`), so
  * this is nothing but where the row keeps no plan, an earlier release closed it, or a refund it names has since failed or been said to pay another debt, or none, and no row owes it. A
  * refund an officer named the row for is one of those it is shared between (`centsLeftFor`), so it explains nothing here.
- * `countsLateOnCounted` (ALP-1286): a refund recorded since a bank close, the app's own that landed late, still pays a slice that close
- * counted another refund on. Only for what a failure leaves owing. An officer's answer asks without it: the refund the close counted paid
- * that slice, whatever landed there since, so it can be named for no other debt.
  */
 export function centsClosedUnexplained(
   payment: Payment,
   row: Row,
   { carriedTo, bankCloses, keptAtClose }: { carriedTo: ReadonlyMap<string, readonly Row[]>; bankCloses: BankCloses; keptAtClose: ReadonlyMap<string, number> },
-  { countsLateOnCounted = false }: { countsLateOnCounted?: boolean } = {},
 ): number {
   const plan = parseRefundAllocationPlan(row.allocationPlan);
   const recordedAt = new Map(payment.refunds.map((refund) => [refund.stripeRefundId, refund.createdAt]));
@@ -169,8 +144,7 @@ export function centsClosedUnexplained(
   const namedDebts = debtsNamedByAnswers(answers);
   attributeRecordedRefunds(payment, (refund, operation, sliceIndex, cents) => {
     if (operation.id !== row.id || explained(plan?.[sliceIndex])) return;
-    const paysHereNow = !paidSince(refund.stripeRefundId) || (countsLateOnCounted && plan?.[sliceIndex]?.countedAtClose !== undefined);
-    if (namedDebts.get(refund.stripeRefundId) !== row.id && paysHereNow) left -= cents;
+    if (namedDebts.get(refund.stripeRefundId) !== row.id && !paidSince(refund.stripeRefundId)) left -= cents;
   });
   return Math.max(0, left);
 }
