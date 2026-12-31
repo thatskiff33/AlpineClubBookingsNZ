@@ -259,6 +259,24 @@ async function nightlyCheck() {
       expect(h.noteCents()).toEqual([note.cents]);
     });
 
+    it("MUTATION: a Retry that made the note but not its allocation can still be finished once the first row is resolved", async () => {
+      const note = NOTES.find(({ name }) => name === "a change's credit note")!;
+      await note.seed();
+      h.xero.loseNext("createCreditNotes", "never-arrived", 0, "503");
+      await note.queue();
+      await h.runInto("503");
+      const [original] = await noteRows();
+      h.xero.loseNext("createCreditNoteAllocation", "never-arrived", 0, "400");
+      await h.queueRetry(original!.id);
+      await h.runInto("400");
+      const last = (await noteRows()).at(-1)!;
+      expect(last).toMatchObject({ status: "PARTIAL", xeroObjectId: expect.any(String) });
+      expect(await h.resolve(original!.id)).toMatchObject({ status: 200 });
+      await h.retry(last.id);
+      expect(h.noteCents()).toEqual([note.cents]);
+      expect(h.allocationCents()).toEqual([note.cents]);
+    });
+
     it.each(["429", "400", "503"] as const)("a booking's invoice and a joining fee, first %s, use their own row again: the Retry of it is never refused", async (first) => {
       const fee = () => h.outbox.enqueueXeroEntranceFeeInvoiceOperation(h.MEMBER, { amountCents: 5_000, description: "Joining fee" });
       await h.internetBankingBooking(20_000);

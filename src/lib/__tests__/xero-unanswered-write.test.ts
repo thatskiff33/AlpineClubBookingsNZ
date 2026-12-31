@@ -97,6 +97,13 @@ describe("a create Xero never answered (ALP-1198)", () => {
       expect(await otherSendRetryRefusal(original)).toBeNull();
     });
 
+    it("MUTATION: a later send that made the note but not its allocation may be retried, once the first is resolved", async () => {
+      const { original, last } = sent(ACCOUNT, {}, XERO_WRITE_UNANSWERED_ERROR_CODE);
+      const made = { ...last, status: "PARTIAL" as const, lastErrorCode: null, xeroObjectId: "note-1" };
+      db.rows = [{ ...original, manuallyResolvedAt: at(30) }, made];
+      expect(await otherSendRetryRefusal(made)).toBeNull();
+    });
+
     it("another change's note, and an invoice that is retried on its own row, are not refused", async () => {
       const { last } = sent(ACCOUNT, {}, "400");
       expect(await otherSendRetryRefusal(row("other", { ...ACCOUNT, correlationKey: "queued:2" }))).toBeNull();

@@ -294,10 +294,11 @@ export function isClosedCopyOfHeldDocument(row: { responsePayload: unknown }): b
  * unanswered, only the last one may be retried, once somebody has looked for what
  * it made; while one is still running, or stuck so, none may; and once an officer has resolved it, no other row is retried at all.
  * Asked as the Retry is queued and again as it runs, since the send can happen
- * between the two. An allocation's Retry looks in Xero first, so none is refused.
+ * between the two. An allocation's Retry looks in Xero first, so none is refused;
+ * nor is that of a PARTIAL row, whose note is made: it only finishes the steps after it.
  */
 export async function otherSendRetryRefusal(operation: HeldOperation & Parameters<typeof nextRunLinksItsInvoice>[0]): Promise<string | null> {
-  if (operation.operationType !== "CREATE" || nextRunLinksItsInvoice(operation)) return null;
+  if (operation.operationType !== "CREATE" || operation.status === "PARTIAL" || nextRunLinksItsInvoice(operation)) return null;
   const others = await otherCreditNoteSends(operation);
   // First: its worker may have died with the note made, and until its row is marked failed nothing else says so.
   // A refund note's Retry already waits, unrefused, for a live one (`xero-refund-note-in-flight.ts`).
