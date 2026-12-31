@@ -86,6 +86,8 @@ let confirmRoute: typeof import("@/app/api/admin/bookings/[id]/confirm-pending-g
 let chargeRoute: typeof import("@/app/api/payments/charge-saved-method/route");
 let reviewRoute: typeof import("@/app/api/admin/bookings/[id]/review/route");
 let queueRoute: typeof import("@/app/api/admin/booking-reviews/route");
+let paidRoute: typeof import("@/app/api/bookings/[id]/confirm-payment/route");
+let capacity: typeof import("@/lib/capacity");
 let removeRoute: typeof import("@/app/api/bookings/[id]/guests/[guestId]/route");
 let role: SuiteEnvironmentRoleDeclaration | undefined;
 const stripe = inMemoryStripe(PREFIX);
@@ -291,6 +293,8 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
     chargeRoute = await import("@/app/api/payments/charge-saved-method/route");
     reviewRoute = await import("@/app/api/admin/bookings/[id]/review/route");
     queueRoute = await import("@/app/api/admin/booking-reviews/route");
+    paidRoute = await import("@/app/api/bookings/[id]/confirm-payment/route");
+    capacity = await import("@/lib/capacity");
     removeRoute = await import("@/app/api/bookings/[id]/guests/[guestId]/route");
     const [{ PrismaClient: SeparateClient }, { createPrismaPgAdapter }] = await Promise.all([import("@prisma/client"), import("@/lib/prisma-adapter")]);
     const separate = (name: string) => {
@@ -462,6 +466,51 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       expect(await pay(row)).toMatchObject({ http: 200, body: { clientSecret: expect.any(String) } });
     });
 
+    /** A hold for two members and one non-member, whose owner then takes the non-member off through the real route. */
+    async function lastNonMemberLeaves(party: Party): Promise<Row> {
+      const row = await seed([...party, ["ADULT", [FRI]]], { status: "PENDING", nonMemberHoldUntil: day("2026-08-28") });
+      const memberId = await newMember("Anna");
+      await prisma.bookingGuest.updateMany({ where: { id: { in: row.guests.slice(0, 2) } }, data: { isMember: true } });
+      await prisma.bookingGuest.update({ where: { id: row.guests[0]! }, data: { memberId } });
+      asMember(row.ownerId);
+      const left = await answer(await removeRoute.DELETE(send("DELETE", {}), { params: Promise.resolve({ id: row.id, guestId: row.guests[2]! }) }));
+      expect(left.http, JSON.stringify(left.body)).toBe(200);
+      return row;
+    }
+    const paidFor = async (row: Row) => {
+      const [intent, ...others] = [...stripe.intents.values()];
+      expect(others).toEqual([]);
+      stripe.capture(intent!.id);
+      asMember(row.ownerId);
+      return answer(await paidRoute.POST(send("POST", { paymentIntentId: intent!.id }), params(row)));
+    };
+    const bedsTaken = async () =>
+      (await capacity.checkCapacityForGuestRanges(LODGE, day(FRI), day(after(SAT)), [], undefined, prisma)).nightDetails.map(({ occupiedBeds }) => occupiedBeds);
+
+    it("from the last non-member leaving to paid: asked, sent, approved, then charged once with its beds", async () => {
+      const row = await lastNonMemberLeaves(GAP);
+      const { finalPriceCents, ...held } = await read(row);
+      expect(held).toMatchObject({ status: "PENDING", hasNonMembers: false, nonMemberHoldUntil: null, ...NO_REVIEW });
+      expect(finalPriceCents).toBe(3 * NIGHT_CENTS);
+      expect(await pay(row)).toMatchObject(ASKED);
+      expect(await confirmDraft(row, { adultSupervisionReason: REASON })).toMatchObject({ http: 200, body: { status: "PENDING", sentForReview: true } });
+      expect(await approve(row)).toMatchObject({ http: 200 });
+      expect(await bedsTaken()).toEqual([0, 0]);
+      expect(await pay(row)).toMatchObject({ http: 200, body: { chargedAmountCents: finalPriceCents } });
+      expect(await paidFor(row)).toMatchObject({ http: 200 });
+      expect(await read(row)).toMatchObject({ status: "PAID", adminReviewStatus: "APPROVED", payment: { status: "SUCCEEDED", amountCents: finalPriceCents } });
+      expect(await bedsTaken()).toEqual([2, 1]);
+      expect(await prisma.paymentTransaction.count({ where: { payment: { bookingId: row.id }, status: "SUCCEEDED" } })).toBe(1);
+      expect([stripe.intents.size, stripe.charges, stripe.refunds.length]).toEqual([1, 0, 0]);
+    });
+
+    it("with every night covered once the last non-member leaves, goes straight to payment", async () => {
+      const row = await lastNonMemberLeaves(COVERED);
+      expect(await pay(row)).toMatchObject({ http: 200, body: { chargedAmountCents: 4 * NIGHT_CENTS } });
+      expect(await paidFor(row)).toMatchObject({ http: 200 });
+      expect(await read(row)).toMatchObject({ status: "PAID", ...NO_REVIEW });
+    });
+
     it("is not handed back a card payment it started before the lodge asked", async () => {
       await choose("DISABLED");
       const row = await payable(GAP);
@@ -511,6 +560,17 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       vi.setSystemTime(new Date(NOW.getTime() + 31 * 60_000));
       await drain.drainOwedNotices();
       expect([await officerEmails(), await left(row)]).toEqual([0, 0]);
+    });
+
+    it("nobody is told nothing was charged about a booking paid in the meantime, which still waits in Approvals", async () => {
+      const row = await held(GAP);
+      const owed = await owe(row);
+      await prisma.booking.update({ where: { id: row.id }, data: { status: "PAID" } });
+      await owedReview.deliverReviewWaitingNotice(owed);
+      vi.setSystemTime(new Date(NOW.getTime() + 31 * 60_000));
+      await drain.drainOwedNotices();
+      expect([await officerEmails(), await left(row)]).toEqual([0, 0]);
+      expect((await card(row)).uncoveredNights).toEqual([{ name: "Young Guest1", nights: [SAT] }]);
     });
 
     it("says the hold was stopped and nothing charged, names the nights and links to Approvals, to an officer who muted new bookings", async () => {

@@ -7,10 +7,13 @@ import BookingPaymentWrapper from "@/components/stripe/BookingPaymentWrapper";
 import { DraftReviewRequest, NightsNowCovered } from "@/components/draft-review-request";
 import { Button } from "@/components/ui/button";
 import type { UncoveredChildNights } from "@/lib/adult-supervision-question";
+import { EARLIER_PAYMENT_GOING_BACK } from "@/lib/payment-recovery-contract";
 import { hasStripeReturn } from "@/lib/stripe-return";
 
 interface BookingPaymentSectionProps {
   bookingId: string;
+  /** Who has agreed to come. A question asked before it changed goes; an open payment form stays (`INV-HOST-059`). */
+  consentKey?: string;
   amountCents: number;
   paymentMode: BookingPaymentMode;
   showOnMount?: boolean;
@@ -21,6 +24,7 @@ interface BookingPaymentSectionProps {
 /** Keyed by its page on the party, dates and price, so a question asked before an edit goes. */
 export function BookingPaymentSection({
   bookingId,
+  consentKey,
   amountCents,
   paymentMode,
   showOnMount = true,
@@ -31,7 +35,10 @@ export function BookingPaymentSection({
   const [isOpen, setIsOpen] = useState(showOnMount);
   /** The nights with no adult the pay step asked about (`INV-HOST-058`). */
   const [uncovered, setUncovered] = useState<UncoveredChildNights[] | null>(null);
+  /** #4300: an earlier payment is going back to the card, said above the question. */
+  const [goingBack, setGoingBack] = useState(false);
   const [covered, setCovered] = useState("");
+  useEffect(() => setUncovered(null), [consentKey]);
   /** The payer pressed Continue; a section that opens with the page never takes focus. */
   const [pressed, setPressed] = useState(false);
   // ALP-569: a payer back from a redirect method is not asked to continue
@@ -57,13 +64,16 @@ export function BookingPaymentSection({
   // Only the booking's owner is shown the payment step.
   if (uncovered) {
     return (
-      <DraftReviewRequest
-        bookingId={bookingId}
-        audience="member"
-        childNights={uncovered}
-        takesFocus={pressed}
-        onNightsCovered={(message) => { setUncovered(null); setCovered(message); }}
-      />
+      <div className="space-y-4">
+        {goingBack && <p className="rounded-md bg-muted px-3 py-2 text-sm text-foreground">{EARLIER_PAYMENT_GOING_BACK}</p>}
+        <DraftReviewRequest
+          bookingId={bookingId}
+          audience="member"
+          childNights={uncovered}
+          takesFocus={pressed}
+          onNightsCovered={(message) => { setUncovered(null); setCovered(message); }}
+        />
+      </div>
     );
   }
 
@@ -75,7 +85,7 @@ export function BookingPaymentSection({
         amountCents={amountCents}
         paymentMode={paymentMode}
         onPaymentComplete={() => router.refresh()}
-        onUncoveredNights={(childNights) => { setCovered(""); setUncovered(childNights); }}
+        onUncoveredNights={(childNights, earlierPaymentGoingBack) => { setCovered(""); setGoingBack(earlierPaymentGoingBack); setUncovered(childNights); }}
       />
     </div>
   );

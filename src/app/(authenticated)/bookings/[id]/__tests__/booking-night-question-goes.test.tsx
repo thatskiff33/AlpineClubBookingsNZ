@@ -33,6 +33,7 @@ const base = {
 const EDITS: Array<[string, object]> = [
   ["an adult now stays the night", { guests: [guest("Ada", ["2026-09-04", "2026-09-05"]), base.guests[1]] }],
   ["the child was taken off", { guests: [base.guests[0]] }],
+  ["an invited adult agreed to come", { guests: [{ ...base.guests[0], consentStatus: "CONFIRMED" }, base.guests[1]] }],
   ["the dates moved", { checkIn: day("2026-09-11"), checkOut: day("2026-09-13") }],
 ];
 

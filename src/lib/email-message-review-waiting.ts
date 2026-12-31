@@ -7,6 +7,7 @@
  * booking changed. A leaf.
  */
 import type { BookingStatus } from "@prisma/client";
+import { DRAFT_LIFETIME_HOURS } from "@/lib/draft-lifetime";
 import type { EmailAuditTemplateName } from "@/lib/email-message-audit-defaults";
 
 /** Who stopped the booking: the hold job when it fell due, or its member by sending it in. */
@@ -14,11 +15,12 @@ export type ReviewWaitingCause = "hold-stopped" | "member-sent";
 
 /** What happens to the beds meanwhile, by where the booking waits. */
 function bedsNote(cause: ReviewWaitingCause, status: BookingStatus): string {
+  // Before the cause: an edit can park a stopped hold, which then keeps its beds.
+  if (status === "AWAITING_REVIEW") return "It keeps its beds while it waits.";
   if (cause === "hold-stopped") {
     return "A booking on hold usually keeps no beds while it waits, so please decide soon. Once you approve it, open the booking and press Confirm pending guests now, or leave it for the next hold run, which confirms it if the lodge still has room.";
   }
-  if (status === "AWAITING_REVIEW") return "It keeps its beds while it waits.";
-  if (status === "DRAFT") return "The lodge was full, so it keeps no beds, and a draft is removed 72 hours after it was saved. Please decide soon.";
+  if (status === "DRAFT") return `The lodge was full, so it keeps no beds, and a draft is removed ${DRAFT_LIFETIME_HOURS} hours after it was saved. Please decide soon.`;
   return "It usually keeps no beds while it waits, so please decide soon.";
 }
 

@@ -277,8 +277,11 @@ full. With every night covered by then, a member's reason is refused and nothing
 changes: sending never confirms. A Full Admin acting for the member approves with a
 reason instead: a free draft goes on to `PAID` in the same transaction. The route also
 takes one for a priced draft, which stays `DRAFT` for the member to pay, but no screen
-offers that. A `PENDING` booking with no non-members left is asked the same at the pay
-step, and its owner's reason leaves it `PENDING` with the review open.
+offers that. A `PENDING` booking whose last non-member has gone has no hold date, so
+the hold job never picks it up: its owner pays for it on its booking page
+(`isHoldPaidNow`). It is asked the same at that pay step, and its owner's reason leaves
+it `PENDING` with the review open. Once an officer approves, the payment moves it to
+`PAID`.
 
 Switching to Internet
 Banking consumes the election too, so the Xero invoice is raised for what the
@@ -5870,8 +5873,9 @@ An unconfirmed booking that starts to wait for an officer (`INV-HOST-058`) adds 
 (`admin-booking-review-waiting`, on the "Booking review required" preference). The
 hold job's resolver, or the confirm-draft route when a member sends the booking in,
 records it as its last write; the payload says which, for the wording. Cleared when the
-booking is gone, deleted or cancelled, or its review is no longer `PENDING`; seven days
-at most.
+booking is gone or deleted, is no longer `DRAFT`, `PENDING` or `AWAITING_REVIEW` (the
+email says nothing was charged; a paid one still waits in Approvals), or its review is no
+longer `PENDING`; seven days at most.
 
 After a send, the member kinds other than the payment link's first attempt
 read their email's row by the told rule, through one helper the paid

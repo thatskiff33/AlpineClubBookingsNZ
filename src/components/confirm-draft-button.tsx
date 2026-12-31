@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { bookingWrite } from "@/components/booking-control-refusals";
 import { Button } from "@/components/ui/button";
@@ -12,12 +12,14 @@ import { uncoveredChildrenAsked, type UncoveredChildNights } from "@/lib/adult-s
 
 interface ConfirmDraftButtonProps {
   bookingId: string;
+  /** Who has agreed to come. A question asked before it changed goes (`INV-HOST-059`). */
+  consentKey?: string;
   /** Who reads a refusal here (#5347): the member, or a Full Admin acting for them. */
   audience: RefusalAudience;
 }
 
 /** Keyed by its page on the party, dates and price, so a question asked before an edit goes. */
-export function ConfirmDraftButton({ bookingId, audience }: ConfirmDraftButtonProps) {
+export function ConfirmDraftButton({ bookingId, consentKey, audience }: ConfirmDraftButtonProps) {
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
@@ -25,6 +27,7 @@ export function ConfirmDraftButton({ bookingId, audience }: ConfirmDraftButtonPr
   /** The nights with no adult the route asked about (`INV-HOST-058`). */
   const [uncovered, setUncovered] = useState<UncoveredChildNights[] | null>(null);
   const [covered, setCovered] = useState("");
+  useEffect(() => setUncovered(null), [consentKey]);
 
   async function handleConfirm() {
     setConfirming(true);

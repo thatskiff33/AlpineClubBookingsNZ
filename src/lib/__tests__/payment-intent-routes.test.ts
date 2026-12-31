@@ -198,6 +198,7 @@ import {
   HostingCoverageParticipantRetryError,
 } from "@/lib/adult-member-hosting-queue-participants";
 import {
+  EARLIER_PAYMENT_GOING_BACK,
   EXISTING_CARD_TRANSACTION_STATUS_UNCONFIRMED_BODY,
   PAYMENT_RECEIVED_STATUS_UNCONFIRMED_BODY,
   REFUNDED_CARD_TRANSACTION_REPAYMENT_REQUIRED_BODY,
@@ -205,6 +206,7 @@ import {
   PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY,
   PAYMENT_PROCESSING_BODY,
   SUPERSEDED_CARD_PAYMENT_REFUNDING_BODY,
+  SUPERSEDED_PAYMENT_PROCESSING_BODY,
   SUPERSEDED_PAYMENT_PROCESSING_MESSAGE,
 } from "@/lib/payment-recovery-contract";
 
@@ -2889,6 +2891,42 @@ describe("generic-catch error-message leak (F31 #1888)", () => {
       } finally {
         mockPrisma.paymentRecoveryOperation.findFirst.mockReset().mockResolvedValue(null);
       }
+    });
+
+    describe("a hold with no non-members left, whose earlier payment a later change replaced (`INV-HOST-058`)", () => {
+      const kid = { id: "child", firstName: "Kid", lastName: "Test", ageTier: "CHILD", consentStatus: null, stayStart: new Date("2026-08-15"), stayEnd: new Date("2026-08-17"), nights: [] };
+      const hold = (overrides: Record<string, unknown> = {}) =>
+        unpaid({ status: "PENDING", hasNonMembers: false, parentBookingId: null, requiresAdminReview: false, adminReviewStatus: null, guests: [kid], ...overrides });
+      const pressHold = async (underTheLock: ReturnType<typeof unpaid>, goingBack: boolean) => {
+        mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: true, nightDetails: [] });
+        if (goingBack) {
+          withPayment("succeeded");
+          mockPrisma.paymentRecoveryOperation.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "op-superseded-refund" });
+        }
+        mockPrisma.booking.findUnique.mockResolvedValue(hold(goingBack ? { payment: { id: "pay-1", stripePaymentIntentId: "pi_old", status: "PENDING" } } : {}));
+        underLock.mockResolvedValue(underTheLock);
+        try {
+          return await press();
+        } finally {
+          mockPrisma.paymentRecoveryOperation.findFirst.mockReset().mockResolvedValue(null);
+        }
+      };
+
+      it("is asked about the nights, and told the payment is going back", async () => {
+        const plain = await pressHold(hold(), false);
+        expect(plain).toMatchObject({ status: 409, body: { code: "ADULT_SUPERVISION_CONFIRM_REQUIRED" } });
+        expect(plain.body).not.toHaveProperty("previousPaymentRefunding");
+        const told = await pressHold(hold(), true);
+        expect(told).toEqual({ status: 409, body: { ...plain.body, error: `${plain.body.error} ${EARLIER_PAYMENT_GOING_BACK}`, previousPaymentRefunding: true } });
+        nothingOffered();
+      });
+
+      it.each(["PENDING", "PAYMENT_PENDING"])("with a review opened just before, says the payment is going back and never that no money was taken (%s)", async (status) => {
+        const reviewed = hold({ status, requiresAdminReview: true, adminReviewStatus: "PENDING" });
+        expect(await pressHold(reviewed, false)).toMatchObject({ status: 409, body: { code: "OPEN_REVIEW_BLOCKS_PAYMENT" } });
+        expect(await pressHold(reviewed, true)).toEqual({ status: 409, body: SUPERSEDED_PAYMENT_PROCESSING_BODY });
+        nothingOffered();
+      });
     });
 
     it("tells a draft there are no beds without saying it is saved", async () => {

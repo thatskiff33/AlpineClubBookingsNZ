@@ -257,6 +257,11 @@ non-member guests. A lodge may override one and inherit the others.
    waits. The member gets no email when their hold is stopped, only the notice on
    their booking page, so tell them if the decision will take a while.
 
+   If the last non-member is taken off a booking on hold, it is no longer charged later.
+   The member pays for it on their booking page, and is shown the nights there first.
+   **Confirm pending guests now** does not apply to it, so approve it in **Approvals**
+   and the member then pays.
+
    Only a Full Admin can confirm another member's free draft, and they are asked for
    a reason too. No screen confirms a priced draft for a member: they send it to you
    or pay for it themselves.

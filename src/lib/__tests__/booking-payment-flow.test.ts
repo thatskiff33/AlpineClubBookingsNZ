@@ -2,20 +2,32 @@ import { describe, expect, it } from "vitest";
 import {
   canCreateImmediatePaymentIntent,
   getBookingPaymentMode,
+  isHoldPaidNow,
   isUnpaidConfirmedWholeLodge,
   buildUnpaidConfirmedWholeLodgeWhere,
 } from "@/lib/booking-payment-flow";
 
 describe("getBookingPaymentMode", () => {
-  it("uses setup mode only for pending bookings", () => {
-    expect(getBookingPaymentMode("PENDING")).toBe("setup");
+  it("saves a card only for a hold that still has a non-member", () => {
+    expect(getBookingPaymentMode({ status: "PENDING", hasNonMembers: true })).toBe("setup");
+    expect(getBookingPaymentMode({ status: "PENDING", hasNonMembers: false })).toBe("payment");
   });
 
-  it("uses payment mode for payment-pending bookings with lifecycle already decided", () => {
-    expect(getBookingPaymentMode("PAYMENT_PENDING")).toBe("payment");
-    expect(getBookingPaymentMode("CONFIRMED")).toBe("payment");
-    expect(getBookingPaymentMode("DRAFT")).toBe("payment");
-    expect(getBookingPaymentMode("PAID")).toBe("payment");
+  it.each(["PAYMENT_PENDING", "CONFIRMED", "DRAFT", "PAID"])("takes a payment for a %s booking, whoever is on it", (status) => {
+    expect(getBookingPaymentMode({ status, hasNonMembers: true })).toBe("payment");
+    expect(getBookingPaymentMode({ status, hasNonMembers: false })).toBe("payment");
+  });
+});
+
+describe("isHoldPaidNow (INV-HOST-058)", () => {
+  it.each([
+    [{ status: "PENDING", hasNonMembers: false }, true],
+    [{ status: "PENDING", hasNonMembers: true }, false],
+    [{ status: "PENDING" }, false],
+    [{ status: "PENDING", hasNonMembers: false, organiserSettled: true }, false],
+    [{ status: "PAYMENT_PENDING", hasNonMembers: false }, false],
+  ])("%o: %s", (booking, paidNow) => {
+    expect(isHoldPaidNow(booking)).toBe(paidNow);
   });
 });
 

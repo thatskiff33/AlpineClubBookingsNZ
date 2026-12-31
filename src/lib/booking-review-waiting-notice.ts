@@ -57,10 +57,14 @@ type WaitingBooking = Prisma.BookingGetPayload<{ select: typeof SELECT }>;
 
 const readBooking = (id: string) => prisma.booking.findUnique({ where: { id }, select: SELECT });
 
+/** Where a booking this email is about waits: a draft, a hold, or parked for review. */
+const NOT_YET_CONFIRMED: readonly BookingStatus[] = [BookingStatus.DRAFT, BookingStatus.PENDING, BookingStatus.AWAITING_REVIEW];
+
 /** Null while the booking still waits; otherwise why nobody needs the email. */
 function noLongerWaits(booking: WaitingBooking): string | null {
   if (booking.deletedAt) return "the booking was deleted";
-  if (booking.status === BookingStatus.CANCELLED) return "the booking was cancelled";
+  // A paid booking with its review open still waits in Approvals, but this email says nothing was charged.
+  if (!NOT_YET_CONFIRMED.includes(booking.status)) return "the booking was confirmed, paid or cancelled";
   return booking.adminReviewStatus === AdminReviewStatus.PENDING ? null : "its review was decided or cleared";
 }
 

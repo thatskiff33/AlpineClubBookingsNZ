@@ -48,10 +48,23 @@ export function canCreateImmediatePaymentIntent(
   return (IMMEDIATE_PAYMENT_BOOKING_STATUSES as readonly string[]).includes(state.status);
 }
 
+/**
+ * Which card form a booking's page shows. It takes the booking, never the status
+ * alone: a PENDING one saves a card only while it still has a non-member.
+ */
 export function getBookingPaymentMode(
-  booking: string | BookingPaymentFlowState
+  booking: BookingPaymentFlowState & { hasNonMembers: boolean }
 ): BookingPaymentMode {
   return requiresSavedPaymentMethod(booking) ? "setup" : "payment";
+}
+
+/**
+ * ALP-1385 (`INV-HOST-058`): a hold whose last non-member has gone. No hold job picks
+ * it up (its hold date is cleared), so its owner pays for it now, on the terms
+ * `create-payment-intent` takes the payment on. Never an organiser-settled place.
+ */
+export function isHoldPaidNow(booking: BookingPaymentFlowState): boolean {
+  return booking.status === "PENDING" && canCreateImmediatePaymentIntent(booking);
 }
 
 /**

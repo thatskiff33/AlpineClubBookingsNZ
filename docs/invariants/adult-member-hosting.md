@@ -1328,10 +1328,14 @@ compliant indefinitely.
   and edits the booking or sends it with a reason. A draft parks with its beds, or stays
   a draft when the lodge is full (`INV-MOD-013`); a hold stays PENDING. Sending never
   confirms: with every night covered it is 409 `ADULT_SUPERVISION_NIGHTS_COVERED`.
+- **A hold whose last non-member has gone** is paid by its owner now, on the page's
+  payment card, not the save-card one (`isHoldPaidNow`). Never an organiser-settled
+  place, nor one with nothing to pay.
 - **The hold job** opens the review and leaves the booking PENDING, its hold unchanged.
   A gap never cancels it, but an ordinary hold keeps no beds meanwhile, so the lodge can
   fill. The run that ends an unpaid stay after its check-in day does not ask.
-- **Officers get one email**, owed until sent. The member gets none for a stopped hold
+- **Officers get one email**, owed until sent, and dropped once the booking is
+  confirmed, paid or cancelled. The member gets none for a stopped hold
   (no existing email fits); their booking page says it.
 - **An officer's confirm** asks for the reason, given for the nights shown
   (`INV-HOST-057`), and records the approval with an audit entry once its claim is won.

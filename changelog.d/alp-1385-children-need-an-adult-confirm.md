@@ -14,6 +14,10 @@
   a member, sees the nights and gives a reason first; if those nights change before
   the reason arrives, they are shown again.
 
+  A booking on hold whose last non-member was taken off could not be paid at all: its
+  page kept asking for a card to save, and that failed. The page now takes the payment,
+  after asking about any night with no adult.
+
   When an adult who was invited agrees to come, the nights they cover come off a
   waiting review, on both halves of a split booking, so a paid booking can check in.
 

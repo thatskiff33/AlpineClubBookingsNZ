@@ -81,7 +81,7 @@ interface BookingPaymentWrapperProps {
   paymentMode: BookingPaymentMode;
   onPaymentComplete: () => void;
   /** Shows the nights a child has no adult, with a way to ask an officer (`INV-HOST-058`). */
-  onUncoveredNights?: (childNights: UncoveredChildNights[]) => void;
+  onUncoveredNights?: (childNights: UncoveredChildNights[], earlierPaymentGoingBack: boolean) => void;
 }
 
 /**
@@ -249,7 +249,7 @@ export default function BookingPaymentWrapper({
   }
 
   const handleAlreadyComplete = useEffectEvent(() => onPaymentComplete());
-  const showUncoveredNights = useEffectEvent((childNights: UncoveredChildNights[]) => onUncoveredNights?.(childNights));
+  const showUncoveredNights = useEffectEvent((childNights: UncoveredChildNights[], goingBack: boolean) => onUncoveredNights?.(childNights, goingBack));
   const confirmReturnedPayment = useEffectEvent((paymentIntentId: string) => handleReturnedPayment(paymentIntentId));
 
   useEffect(() => {
@@ -354,7 +354,7 @@ export default function BookingPaymentWrapper({
           if (childNights) {
             setRecoveryHeading("A child needs an adult every night");
             setInitRecoveryError(MEMBER_CONFIRM_QUESTION);
-            showUncoveredNights(childNights);
+            showUncoveredNights(childNights, data.previousPaymentRefunding === true);
             return;
           }
           // #3567: an earlier payment is still processing. The server's own copy,
