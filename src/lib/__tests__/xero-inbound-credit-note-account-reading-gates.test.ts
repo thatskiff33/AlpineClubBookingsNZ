@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   allocationRepair: vi.fn(),
   recount: vi.fn(),
   getCreditNote: vi.fn(),
+  putBack: vi.fn(),
   findActiveLinks: vi.fn(),
 }));
 
@@ -79,6 +80,7 @@ vi.mock("@/lib/xero-inbound/modification-note-status-write", () => ({
     for (const link of links) await mocks.upsertXeroObjectLink(link);
   },
 }));
+vi.mock("@/lib/xero-inbound/cancelled-booking-credit", () => ({ allocationsPutBackInXero: mocks.putBack }));
 vi.mock("@/lib/xero-inbound/credit-note-repairs", () => ({
   repairAccountCreditAllocationBusinessState: mocks.allocationRepair,
   repairRefundedPaymentBusinessState: mocks.recount,
@@ -129,6 +131,25 @@ describe("the inbound reconcile's credit stamp and outside-spend mirror act only
     mocks.getCreditNote.mockResolvedValue({ body: { creditNotes: [{ ...OLDER_AUTHORISED, status }] } });
     await reconcileXeroCreditNote(NOTE);
     expect(mocks.findActiveLinks).toHaveBeenCalledExactlyOnceWith("CREDIT_NOTE", NOTE, included);
+  });
+
+  it("MUTATION: only a note matched to no payment is looked for by its ended allocations, and is then repaired for cancelled bookings alone (ALP-1408)", async () => {
+    storedAccountRow = { status: "AUTHORISED", total: 100, providerUpdatedAt: EARLY };
+    const putBack = [{ invoiceId: "inv_1", amountCents: 5_000 }];
+    mocks.putBack.mockResolvedValue(putBack);
+    await reconcileXeroCreditNote(NOTE);
+    expect(mocks.putBack).not.toHaveBeenCalled();
+    expect(mocks.allocationRepair.mock.calls).toEqual([[NOTE, [], expect.anything()]]);
+
+    mocks.allocationRepair.mockClear();
+    mocks.paymentFindMany.mockResolvedValue([]);
+    await reconcileXeroCreditNote(NOTE);
+    expect(mocks.allocationRepair.mock.calls).toEqual([[NOTE, putBack, expect.anything(), { cancelledBookingsOnly: true }]]);
+
+    mocks.allocationRepair.mockClear();
+    mocks.putBack.mockResolvedValue([]);
+    await reconcileXeroCreditNote(NOTE);
+    expect(mocks.allocationRepair).not.toHaveBeenCalled();
   });
 
   it("a current reading stamps the credit and mirrors the note, as before #4347", async () => {
