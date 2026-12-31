@@ -100,5 +100,5 @@ lines: 739
 reason: the one line that shows that list beside the task's reason.
 
 file: src/lib/payment-transactions.ts
-lines: 1967
+lines: 1979
 reason: one call and its comment. The recount has to run where the failure of a card refund has just been put on record, inside this transaction and under its Payment row.
