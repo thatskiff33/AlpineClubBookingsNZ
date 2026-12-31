@@ -64,6 +64,8 @@ export interface RefundNoteEligibleCash {
   evidence: StripeCashRefundEvidence;
   /** Cash refunds of late captures the app never recorded in Xero, or above what it recorded: no note answers them. */
   lateCaptureExcludedCents: number;
+  /** ALP-1294: the rest of their refunds, which notes on those captures' own receipts answer: part of `eligibleCashCents`, never of the booking invoice's money. */
+  lateCaptureEligibleCents: number;
   /** #4322: cash refunds of card captures the booking's invoice never received: no note answers them. */
   neverReceivedExcludedCents: number;
   /** The captures those refunds were of (`findCapturesXeroNeverReceived`), for a reader that must name them. */
@@ -90,6 +92,7 @@ export async function resolveRefundNoteEligibleCash(
     return {
       evidence,
       lateCaptureExcludedCents: 0,
+      lateCaptureEligibleCents: 0,
       neverReceivedExcludedCents: 0,
       neverReceivedPaymentIntentIds: [],
       eligibleCashCents: evidence.cashRefundCents,
@@ -97,18 +100,15 @@ export async function resolveRefundNoteEligibleCash(
   }
   const centsByIntent = await readRecordedRefundCentsByIntent(payment.id, db);
   const intents = [...centsByIntent.keys()];
-  const lateIntents = await findLateCapturePaymentIntents(intents, db);
-  // #4170: on a cancelled booking, a capture that landed after the cancel is a
-  // late capture before its record row exists too (lost, or refunded outside
-  // the app) - `readCaptureLandedAfterCancellation`'s rule, for many at once.
-  for (const intent of await findUnrecordedLateCaptureIntents(payment.id, intents.filter((i) => !lateIntents.has(i)), db)) {
-    lateIntents.add(intent);
-  }
+  const lateIntents = await findLateCaptureIntentsOnPayment(payment.id, intents, db);
   let lateCaptureExcludedCents = 0;
+  let lateCaptureEligibleCents = 0;
   for (const intent of lateIntents) {
     const refundedCents = centsByIntent.get(intent) ?? 0;
     const receipt = await readLateCaptureXeroReceipt(intent, db);
-    lateCaptureExcludedCents += refundedCents - lateCaptureNotableRefundCents(receipt, refundedCents);
+    const notableCents = lateCaptureNotableRefundCents(receipt, refundedCents);
+    lateCaptureEligibleCents += notableCents;
+    lateCaptureExcludedCents += refundedCents - notableCents;
   }
   // #4322: of the rest, the captures the booking's invoice never received. A
   // late capture is never asked about, so each refund is left out once.
@@ -118,6 +118,7 @@ export async function resolveRefundNoteEligibleCash(
   return {
     evidence,
     lateCaptureExcludedCents,
+    lateCaptureEligibleCents,
     neverReceivedExcludedCents,
     neverReceivedPaymentIntentIds,
     eligibleCashCents: Math.max(0, evidence.cashRefundCents - lateCaptureExcludedCents - neverReceivedExcludedCents),
@@ -146,6 +147,23 @@ export async function readRecordedRefundCentsByIntent(
     );
   }
   return centsByIntent;
+}
+
+/**
+ * The late captures among these intents of one payment: recorded as such, or
+ * (#4170), on a cancelled booking, landed after the cancel with no record row
+ * yet (lost, or refunded outside the app) - `readCaptureLandedAfterCancellation`'s
+ * rule, for many at once. ALP-1294: a cancelled booking's own invoice asks too,
+ * since a late capture's money is on a receipt of its own.
+ */
+export async function findLateCaptureIntentsOnPayment(
+  paymentId: string,
+  paymentIntentIds: readonly string[],
+  db: Prisma.TransactionClient = prisma,
+): Promise<Set<string>> {
+  const late = await findLateCapturePaymentIntents([...paymentIntentIds], db);
+  for (const intent of await findUnrecordedLateCaptureIntents(paymentId, paymentIntentIds.filter((id) => !late.has(id)), db)) late.add(intent);
+  return late;
 }
 
 /**

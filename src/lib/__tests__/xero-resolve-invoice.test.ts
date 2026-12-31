@@ -58,7 +58,7 @@ vi.mock("@/lib/xero-sync", async (importOriginal) => ({ ...((await importOrigina
 vi.mock("@/lib/xero-inbound/invoice", () => ({ reconcileXeroInvoice: m.reconcile }));
 
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
-import { namesItsInvoice, requestPayloadNamingInvoice } from "@/lib/xero-named-invoice";
+import { namesItsInvoice, requestNamingInvoice } from "@/lib/xero-booking-invoice-mark";
 import { answerInvoiceResolve, resolveInvoicePrompt } from "@/lib/xero-resolve-invoice";
 import {
   RESOLVE_BOOKING_INVOICE_NOT_OWED_MESSAGE, RESOLVE_BOOKING_INVOICE_NUMBER_REQUIRED_MESSAGE, RESOLVE_EXTRA_INVOICE_ANSWER_REQUIRED_MESSAGE,
@@ -66,6 +66,9 @@ import {
   RESOLVE_INVOICE_NOT_ASKED_MESSAGE, RESOLVE_INVOICE_NO_REQUEST_MESSAGE, bookingInvoiceAlreadyLinkedMessage, bookingInvoiceAlreadyNamedMessage,
   bookingInvoiceBeingLinkedMessage, bookingInvoiceLinkWaitsMessage, extraInvoiceLinkedMessage, extraInvoiceLinkedUnreadMessage, invoiceUsedElsewhereMessage,
 } from "@/lib/xero-resolve-invoice-copy";
+
+/** The stored request of a row an officer named an invoice on. */
+const requestPayloadNamingInvoice = (request: unknown) => requestNamingInvoice(request, "officer");
 
 const READ_AT = new Date("2026-07-01T00:00:00.000Z");
 /** A request for $200.00, in two lines, to the member's contact. */

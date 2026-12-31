@@ -1,5 +1,6 @@
 import { Prisma, PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { isTransactionContention } from "@/lib/prisma-errors";
 
 /**
  * The Prisma interactive-transaction client — the module client minus the
@@ -131,4 +132,28 @@ export async function withStoreTransaction<T>(
     return options ? store.$transaction((tx) => fn(tx), options) : store.$transaction((tx) => fn(tx));
   }
   return fn(store);
+}
+
+/** How often {@link retryOnContention} runs a transaction before its last error stands. */
+const CONTENTION_ATTEMPTS = 3;
+
+/**
+ * Runs a transaction again where it lost its wait for a lock, which wrote
+ * nothing (`isTransactionContention`). Only for one that is safe to run whole
+ * again and whose loss would strand work already done at a provider; where a
+ * person can simply ask again, answer "busy, try again" instead. PostgreSQL does
+ * not give up a wait for an advisory key when the budget ends, so a try is told
+ * it lost once the key is free, and the next then finds it free: what a caller
+ * waits is the holder's time, not the budgets added up. `lost` is told of each
+ * lost try but the last.
+ */
+export async function retryOnContention<T>(run: () => Promise<T>, lost: (error: unknown, attempt: number) => void): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      if (attempt >= CONTENTION_ATTEMPTS || !isTransactionContention(error)) throw error;
+      lost(error, attempt);
+    }
+  }
 }

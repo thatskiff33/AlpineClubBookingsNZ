@@ -413,7 +413,7 @@ describe("reconcileCreditBalances", () => {
       });
       mocks.enqueueXeroRefundCreditNoteOperation.mockImplementation(async (paymentId: string) => {
         order.push(`enqueue:${paymentId}`);
-        return { queueOperationId: null, message: "covered" };
+        return { queueOperationId: "op_late", message: "queued" };
       });
 
       await reconcileCreditBalances();
