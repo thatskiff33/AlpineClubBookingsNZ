@@ -59,14 +59,14 @@ async function retryAll() {
   return body;
 }
 
-/** A paid 200 dollar card booking with its invoice in Xero, and 50 dollars of it refunded. */
-async function refundedCardBooking() {
+/** A paid 200 dollar card booking with its invoice in Xero, and 50 dollars of it refunded, or as much as is said. */
+async function refundedCardBooking(refundedAmountCents = 5_000) {
   const invoiceId = h.fake.createInvoice("booking", await linkedContact(), 20_000).invoiceID;
   await h.bookingOfTwoNights(h.BOOKING, 20_000, { status: "PAID" });
   await h.prisma.payment.create({
     data: {
-      id: h.PAYMENT, bookingId: h.BOOKING, amountCents: 20_000, refundedAmountCents: 5_000, source: "STRIPE", status: "PARTIALLY_REFUNDED", xeroInvoiceId: invoiceId, stripePaymentIntentId: INTENT,
-      transactions: { create: { kind: "PRIMARY", source: "STRIPE", status: "PARTIALLY_REFUNDED", amountCents: 20_000, refundedAmountCents: 5_000, stripePaymentIntentId: INTENT } },
+      id: h.PAYMENT, bookingId: h.BOOKING, amountCents: 20_000, refundedAmountCents, source: "STRIPE", status: "PARTIALLY_REFUNDED", xeroInvoiceId: invoiceId, stripePaymentIntentId: INTENT,
+      transactions: { create: { kind: "PRIMARY", source: "STRIPE", status: "PARTIALLY_REFUNDED", amountCents: 20_000, refundedAmountCents, stripePaymentIntentId: INTENT } },
     },
   });
 }
@@ -185,7 +185,7 @@ async function nightlyCheck() {
   describe("a credit note sent again by an officer's Retry, on a row of its own", () => {
     /** Each note the app sends on a new row when it is retried, and what it needs first. */
     const NOTES: Array<{ name: string; cents: number; backsCredit: boolean; seed(): Promise<void>; queue(): Promise<unknown> }> = [
-      { name: "a card refund's note", cents: 5_000, backsCredit: false, seed: refundedCardBooking, queue: () => h.outbox.enqueueXeroRefundCreditNoteOperation(h.PAYMENT, 5_000, {}) },
+      { name: "a card refund's note", cents: 5_000, backsCredit: false, seed: () => refundedCardBooking(), queue: () => h.outbox.enqueueXeroRefundCreditNoteOperation(h.PAYMENT, 5_000, {}) },
       { name: "a cancelled booking's account credit note", cents: 5_000, backsCredit: true, seed: () => invoicedBooking(5_000, "CANCELLATION_REFUND"), queue: () => h.outbox.enqueueXeroAccountCreditNoteOperation(h.PAYMENT, 5_000, { memberCreditId: `${P}-credit` }) },
       { name: "a change's credit note", cents: 3_000, backsCredit: false, seed: () => invoicedBooking(3_000, null), queue: () => h.outbox.enqueueXeroModificationCreditNoteOperation({ bookingId: h.BOOKING, refundAmountCents: 3_000, bookingModificationId: `${P}-edit` }) },
       { name: "a change's account credit note", cents: 3_000, backsCredit: true, seed: () => invoicedBooking(3_000, "BOOKING_MODIFICATION_REFUND"), queue: () => h.outbox.enqueueXeroModificationAccountCreditNoteOperation({ bookingId: h.BOOKING, refundAmountCents: 3_000, bookingModificationId: `${P}-edit` }) },
@@ -214,6 +214,12 @@ async function nightlyCheck() {
       expect(h.noteCents()).toEqual(answer === "made" ? [note.cents] : []);
       return { original: original!, last };
     }
+
+    it.each([["a cancelled booking's account credit note", "ACCOUNT_CREDIT_NOTE"], ["a change's account credit note", "MODIFICATION_ACCOUNT_CREDIT_NOTE"]])("MUTATION: %s: the Retry's own row says which kind of note it is, as the first row does", async (name, queueType) => {
+      const { original, last } = await retryCutOff(NOTES.find((note) => note.name === name)!, "400", "made");
+      expect(original.requestPayload).toMatchObject({ queueType });
+      expect(last.requestPayload).toMatchObject({ queueType, retryOfOperationId: original.id });
+    });
 
     it.each(cases)("MUTATION: $name, first $first, then made and cut off: only the last row may be acted on, and its Resolve settles the first", async ({ note, first }) => {
       const { original, last } = await retryCutOff(note, first, "made");
@@ -277,6 +283,97 @@ async function nightlyCheck() {
       expect(h.allocationCents()).toEqual([note.cents]);
     });
 
+    /** The row as the version before this one left it: no code, and Xero's answer beside it. */
+    const asFailedBefore = (id: string) => h.prisma.xeroSyncOperation.update({ where: { id }, data: { lastErrorCode: "503", responsePayload: { response: { statusCode: 503, body: {} } } } });
+    const fails = async (send: () => Promise<unknown>, ending: Ending, answer: "made" | "never-arrived" = "never-arrived") => {
+      h.xero.loseNext("createCreditNotes", answer, 0, ending);
+      await send();
+      await h.runInto(ending);
+      return (await noteRows()).at(-1)!;
+    };
+
+    describe("two $50 refunds of one payment, both refused, then the second's Retry cut off with its note made", () => {
+      async function secondsRetryResolved(namesOfA: object, namesOfB: object) {
+        await refundedCardBooking(10_000);
+        const queue = (names: object) => h.outbox.enqueueXeroRefundCreditNoteOperation(h.PAYMENT, 5_000, { refundMethod: "card", ...names });
+        const a = await fails(() => queue(namesOfA), "400");
+        const b = await fails(() => queue(namesOfB), "400");
+        const retryOfA = await fails(() => h.queueRetry(a.id), "400");
+        const retryOfB = await fails(() => h.queueRetry(b.id), "dropped", "made");
+        expect(new Set([a.id, b.id, retryOfA.id, retryOfB.id]).size).toBe(4);
+        expect(retryOfA.correlationKey).toBe(retryOfB.correlationKey); // The mix-up's cause: the running total was the same.
+        expect(h.noteCents()).toEqual([5_000]);
+        // While B's is unanswered, nothing of the payment's goes.
+        await expect(h.queueRetry(a.id)).rejects.toThrow(retryOfB.id);
+        expect(await h.resolve(retryOfB.id, await h.noteNumber())).toMatchObject({ status: 200 });
+        return { a, b, retryOfA, retryOfB };
+      }
+
+      it.each(["its first row", "its Retry's row"] as const)("MUTATION: hand-backs of two review tasks: the first's note is still raised, from %s, and the second's stays settled", async (from) => {
+        const { a, b, retryOfA } = await secondsRetryResolved({ reviewTaskId: `${P}-task-a` }, { reviewTaskId: `${P}-task-b` });
+        expect(await stillToDo()).toEqual([retryOfA.id]);
+        await expect(h.queueRetry(b.id)).rejects.toThrow(/An officer has resolved the last send/);
+        await h.retry(from === "its first row" ? a.id : retryOfA.id);
+        expect(h.noteCents()).toEqual([5_000, 5_000]);
+        expect(await stillToDo()).toEqual([]);
+        for (const { id } of [a, b, retryOfA]) await h.queueRetry(id).catch(() => undefined);
+        await h.runWorkers();
+        expect(h.noteCents()).toEqual([5_000, 5_000]);
+      });
+
+      it("card refunds with no refund of their own are one row to the app: the Retry is refused, says so, and the nightly check raises the other's", async () => {
+        const { a } = await secondsRetryResolved({}, {});
+        await expect(h.queueRetry(a.id)).rejects.toThrow("the nightly check raises it");
+        await nightlyCheck();
+        expect(h.noteCents()).toEqual([5_000, 5_000]);
+      });
+    });
+
+    describe("an officer resolves the last send, whose row says nothing of the missing answer", () => {
+      const refundRequest = { name: "an approved refund request's own note", cents: 5_000, backsCredit: false, seed: () => refundedCardBooking(), queue: async () => (await import("@/lib/xero-refund-request-credit-note-outbox")).enqueueXeroRefundRequestCreditNoteOperation({ paymentId: h.PAYMENT, refundRequestId: `${P}-request`, amountCents: 5_000 }) };
+      const NOT_SIZED = [...NOTES.filter(({ name }) => name !== "a card refund's note"), refundRequest];
+      const settle = async (note: (typeof NOTES)[number], id: string) => expect(await h.resolve(id, note.backsCredit ? await h.noteNumber() : undefined)).toMatchObject({ status: 200 });
+
+      it.each(NOT_SIZED)("MUTATION: $name: the Retry failed with a 503 before the deploy, and made it: neither Retry nor Retry all makes a second", async (note) => {
+        await note.seed();
+        const original = await fails(note.queue, "400");
+        const last = await fails(() => h.queueRetry(original.id), "503", "made");
+        await asFailedBefore(last.id);
+        await settle(note, last.id);
+        expect(await stillToDo()).toEqual([]);
+        await expect(h.queueRetry(original.id)).rejects.toThrow(/An officer has resolved the last send/);
+        expect(await retryAll()).toMatchObject({ queued: 0 });
+        expect(h.noteCents()).toEqual([note.cents]);
+      });
+
+      it.each(NOT_SIZED)("MUTATION: $name: an unanswered Retry that made it, then a refused one, which is resolved: neither row before it makes a second", async (note) => {
+        await note.seed();
+        const original = await fails(note.queue, "400");
+        const unanswered = await fails(() => h.queueRetry(original.id), "dropped", "made");
+        const last = await fails(() => h.queueRetry(unanswered.id), "400");
+        await settle(note, last.id);
+        for (const { id } of [original, unanswered]) await expect(h.queueRetry(id)).rejects.toThrow(/An officer has resolved the last send/);
+        expect(await stillToDo()).toEqual([]);
+        expect(await retryAll()).toMatchObject({ queued: 0 });
+        expect(h.noteCents()).toEqual([note.cents]);
+      });
+
+      it("MUTATION: a change's credit note refused twice, then made by hand and resolved: the first row makes no second, and another change's still goes", async () => {
+        const note = NOTES.find(({ name }) => name === "a change's credit note")!;
+        await note.seed();
+        const original = await fails(note.queue, "400");
+        const last = await fails(() => h.queueRetry(original.id), "400");
+        await h.prisma.bookingModification.create({ data: { id: `${P}-other`, bookingId: h.BOOKING, memberId: h.MEMBER, modificationType: "GUEST_REMOVE", previousData: {}, newData: {}, priceDiffCents: -2_000 } });
+        const other = await fails(() => h.outbox.enqueueXeroModificationCreditNoteOperation({ bookingId: h.BOOKING, refundAmountCents: 2_000, bookingModificationId: `${P}-other` }), "400");
+        h.fake.createCreditNote("by-hand", h.contact(), note.cents);
+        await settle(note, last.id);
+        await expect(h.queueRetry(original.id)).rejects.toThrow(/An officer has resolved the last send/);
+        expect(await stillToDo()).toEqual([other.id]);
+        expect(await retryAll()).toMatchObject({ queued: 1 });
+        expect(h.noteCents()).toEqual([note.cents, 2_000]);
+      });
+    });
+
     it.each(["429", "400", "503"] as const)("a booking's invoice and a joining fee, first %s, use their own row again: the Retry of it is never refused", async (first) => {
       const fee = () => h.outbox.enqueueXeroEntranceFeeInvoiceOperation(h.MEMBER, { amountCents: 5_000, description: "Joining fee" });
       await h.internetBankingBooking(20_000);
@@ -302,6 +399,40 @@ async function nightlyCheck() {
     await h.prisma.xeroSyncOperation.update({ where: { id: held!.id }, data: { lastErrorCode: "503", responsePayload: { response: { statusCode: 503, body: {} }, earlierTryUnanswered: true } } });
     expect(await retryAll()).toMatchObject({ queued: 0, skippedOperations: [{ reason: expect.stringContaining("may already be in Xero") }] });
     expect(h.invoiceCents()).toEqual([20_000]);
+  });
+
+  describe("an invoice whose Retry settles it, failed with a 503 before this release though Xero made it", () => {
+    const failedBefore = async () => {
+      const row = (await invoiceRows()).at(-1)!;
+      await h.prisma.xeroSyncOperation.update({ where: { id: row.id }, data: { lastErrorCode: "503", responsePayload: { response: { statusCode: 503, body: {} } } } });
+      return row.id;
+    };
+
+    it("MUTATION: a joining fee: Resolve is refused, and Retry links the one that is there", async () => {
+      h.xero.loseNext("createInvoices", "made", 0, "503");
+      await h.outbox.enqueueXeroEntranceFeeInvoiceOperation(h.MEMBER, { amountCents: 5_000, description: "Joining fee" });
+      await h.runInto("503");
+      const id = await failedBefore();
+      expect(await h.resolve(id)).toMatchObject({ status: 409, said: expect.stringContaining("Press Retry in background instead") });
+      await h.retry(id);
+      expect(h.invoiceCents()).toEqual([5_000]);
+      expect((await invoiceRows()).at(-1)).toMatchObject({ id, status: "SUCCEEDED", xeroObjectId: h.fake.snapshot().invoices[0]!.invoiceID });
+    });
+
+    it("MUTATION: a group's invoice: Resolve is refused, and once it is voided Retry makes the one the settlement names", async () => {
+      const group = await h.groupSettlement(12_000);
+      h.xero.loseNext("createInvoices", "made", 0, "503");
+      await group.queue({ newAttempt: false });
+      await h.runInto("503");
+      const id = await failedBefore();
+      expect(await h.resolve(id)).toMatchObject({ status: 409, said: expect.stringContaining("void it") });
+      expect(await group.invoiceId()).toBeNull();
+      h.fake.voidInvoice(h.fake.snapshot().invoices[0]!.invoiceID);
+      h.later(10);
+      await h.retry(id);
+      expect(h.invoiceCents()).toEqual([12_000]);
+      expect(await group.invoiceId()).toBe(h.fake.snapshot().invoices.at(-1)!.invoiceID);
+    });
   });
 
   describe("an hour's outage of Xero, with 40 invoices queued", () => {

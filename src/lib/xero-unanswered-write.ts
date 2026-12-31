@@ -3,7 +3,8 @@ import { XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE } from "@/lib/additional-ca
 import { XERO_OUTBOX_AGE_UP_CREDIT_TYPE } from "@/lib/age-up-credit-payload";
 import { XERO_OUTBOX_OWN_MONEY_OVERPAYMENT_TYPE } from "@/lib/own-money-overpayment-payload";
 import { prisma } from "@/lib/prisma";
-import { refundNoteRetryGroups } from "@/lib/refund-note-retry-group";
+import { namesWhatItWasRaisedFor, refundNoteRetryGroups } from "@/lib/refund-note-retry-group";
+import { isRefundRequestNoteOperation } from "@/lib/refund-request-credit-note";
 import { STRIPE_XERO_QUEUE_TYPES } from "@/lib/stripe-xero-posting-payload";
 import { XeroRefundCreditNoteUnansweredError } from "@/lib/xero-applied-credit-operation-serialization";
 import { groupSettlementInvoiceCreateRowsWhere } from "@/lib/xero-group-settlement-invoice-outbox";
@@ -80,15 +81,27 @@ export function mayRepeatAnUnansweredWrite(row: WriteOutcome): boolean {
 }
 
 /**
+ * ALP-1270: a create that was sent and failed with no clear answer BEFORE this
+ * release gave such an ending a code: its request is the executed one, and its
+ * stored response leaves it open. It can also be a row whose latest run failed on
+ * a look in Xero after an earlier send: that one too is worth a look.
+ */
+export function endedInDoubtBeforeCodes(row: Omit<WriteOutcome, "queueType"> & { xeroObjectId: string | null; requestPayload?: unknown; responsePayload?: unknown }): boolean {
+  if (row.status !== "FAILED" || row.operationType !== "CREATE" || row.xeroObjectId !== null || row.manuallyResolvedAt !== null) return false;
+  const request = asRecord(row.requestPayload);
+  return (Array.isArray(request?.invoices) || Array.isArray(request?.creditNotes)) && storedResponseLeavesDoubt(row.responsePayload);
+}
+
+/**
  * Why a group's combined invoice Xero never answered for cannot be resolved by
  * hand, or null. The settlement would point at no invoice, so the organiser's
  * payment to a kept one is never matched; and one a later attempt replaced would
  * let the replacement go while it is still owed.
  */
 function unansweredGroupInvoiceResolveRefusal(
-  row: WriteOutcome & { entityType: string; localModel: string | null; xeroObjectId: string | null; replayable?: boolean },
+  row: WriteOutcome & { entityType: string; localModel: string | null; xeroObjectId: string | null; replayable?: boolean; requestPayload?: unknown; responsePayload?: unknown },
 ): string | null {
-  return row.xeroObjectId === null && isUnansweredXeroCreate(row) && isGroupInvoiceCreate(row) ? GROUP_INVOICE_RESOLVE_REFUSAL : null;
+  return isGroupInvoiceCreate(row) && ((row.xeroObjectId === null && isUnansweredXeroCreate(row)) || endedInDoubtBeforeCodes(row)) ? GROUP_INVOICE_RESOLVE_REFUSAL : null;
 }
 
 /**
@@ -96,10 +109,11 @@ function unansweredGroupInvoiceResolveRefusal(
  * group's, as above, or an entrance fee's or subscription's, whose member's
  * payment the app would then never match. Their Retry finds the one Xero made, paid or not.
  * Not one marked non-replayable: it has no Retry, so Resolve is its only way out (ALP-1270).
+ * One that failed so before the ending had a code is refused the same.
  */
 export function unansweredInvoiceResolveRefusal(row: Parameters<typeof unansweredGroupInvoiceResolveRefusal>[0]): string | null {
   if (row.replayable === false) return null;
-  if (row.status === "FAILED" && row.xeroObjectId === null && isUnansweredCreatingRow(row) && isMemberInvoiceCreate(row)) return MEMBER_INVOICE_RESOLVE_REFUSAL;
+  if (isMemberInvoiceCreate(row) && ((row.status === "FAILED" && row.xeroObjectId === null && isUnansweredCreatingRow(row)) || endedInDoubtBeforeCodes(row))) return MEMBER_INVOICE_RESOLVE_REFUSAL;
   return unansweredGroupInvoiceResolveRefusal(row);
 }
 
@@ -169,7 +183,9 @@ export async function firstUnsettledUnansweredCreate(
 /** The rows among `rows` that are sends of the same document as `operation`, itself included where it is one of them. */
 function sameDocument(rows: readonly XeroSyncOperation[], operation: { id: string; correlationKey: string | null }): ReadonlySet<string> {
   const groupOf = refundNoteRetryGroups(rows);
-  const groups = new Set(rows.filter((row) => row.id === operation.id || (operation.correlationKey !== null && row.correlationKey === operation.correlationKey)).map((row) => groupOf.get(row.id)));
+  // Its key says which only where it is not among them: a retry can share a key with another document (ALP-1270).
+  const own = groupOf.get(operation.id);
+  const groups = new Set(own ? [own] : rows.filter((row) => operation.correlationKey !== null && row.correlationKey === operation.correlationKey).map((row) => groupOf.get(row.id)));
   return new Set(rows.filter((row) => groups.has(groupOf.get(row.id))).map((row) => row.id));
 }
 
@@ -307,8 +323,17 @@ export async function otherSendRetryRefusal(operation: HeldOperation & Parameter
   const holding = await findUnansweredCreateHolding(operation);
   if (holding) return holding.sameDocument && holding.id !== operation.id ? anotherSendUnanswered(holding.id) : null;
   const settled = await findSettledSend(operation, others);
-  return settled && `${settled.manuallyResolvedAt ? "An officer has resolved the last send of this same document" : "This document is already in Xero, made by a later send"}, operation ${settled.id}, so there is nothing to retry here.`;
+  return settled && `${settled.manuallyResolvedAt ? "An officer has resolved the last send of this same document" : "This document is already in Xero, made by a later send"}, operation ${settled.id}, so there is nothing to retry here.${sharesItsKeyWithAnyRefund(operation) ? ANOTHER_REFUND_IS_RAISED : ""}`;
 }
+
+/**
+ * Two card refunds of one payment queued with no refund of their own, at the same
+ * running total, are alike in every field a repeat of one note is, so settling
+ * either settles both. The nightly check goes by the money no note covers, and
+ * raises the other's.
+ */
+const sharesItsKeyWithAnyRefund = (operation: Parameters<typeof isSizedFromWhatIsUncovered>[0]) => isSizedFromWhatIsUncovered(operation) && !namesWhatItWasRaisedFor(operation.requestPayload);
+const ANOTHER_REFUND_IS_RAISED = " If this payment had another refund that still has no credit note, the nightly check raises it.";
 
 /** Asked as a Retry runs: what happened to its document since it was queued may leave nothing to send again. */
 export async function settledNoteRetryRefusal(operation: Parameters<typeof otherSendRetryRefusal>[0] & Parameters<typeof isRetryOfVoidedRefundRequestNote>[0]): Promise<string | null> {
@@ -333,39 +358,40 @@ async function otherCreditNoteSends(operation: HeldOperation): Promise<XeroSyncO
 
 /**
  * Another send of the same credit note that settled it after `operation` was
- * made: Xero never answered it and an officer resolved it, or it made the note
- * and that note still stands. A refund note is not asked the second: it is sized
- * from what the payment's notes leave uncovered, so a note already there leaves
- * it nothing to raise.
+ * made (`readNoteSettlement`). A refund note is not asked whether one of them
+ * made it: it is sized from what the payment's notes leave uncovered, so a note
+ * already there leaves it nothing to raise.
  */
 async function findSettledSend(operation: HeldOperation, others: readonly XeroSyncOperation[]): Promise<Pick<XeroSyncOperation, "id" | "manuallyResolvedAt"> | null> {
-  const resolved = others.find((row) => settlesOtherSends(row, operation));
-  if (resolved || isPaymentRefundNoteCreateRow(operation)) return resolved ?? null;
-  const made = others.filter((row) => row.status === "SUCCEEDED" && row.xeroObjectId !== null && row.createdAt >= operation.createdAt);
-  if (made.length === 0) return null;
-  const links = await prisma.xeroObjectLink.findMany({
-    where: { xeroObjectType: "CREDIT_NOTE", xeroObjectId: { in: made.map((row) => row.xeroObjectId!) }, active: true },
-    select: { xeroObjectId: true, metadata: true },
-  });
-  return made.find((row) => links.some((link) => link.xeroObjectId === row.xeroObjectId && !isRefundCreditNoteLinkCancelledInXero(link.metadata))) ?? null;
+  const sends = isPaymentRefundNoteCreateRow(operation) ? others.filter((row) => row.manuallyResolvedAt !== null) : others;
+  const { settles } = await readNoteSettlement(sends);
+  return sends.find((send) => settles(send, operation)) ?? null;
 }
 
-/** Whether an officer's mark on `row`, which Xero never answered for, also settles `other`, another send of the same document made before the mark. */
-export function settlesOtherSends(row: Pick<XeroSyncOperation, "lastErrorCode" | "manuallyResolvedAt">, other: Pick<XeroSyncOperation, "createdAt">): boolean {
-  return row.manuallyResolvedAt !== null && endedWithoutAnAnswer(row.lastErrorCode) && row.manuallyResolvedAt >= other.createdAt;
-}
+/** A refund note sized, as it runs, from what the payment's or its own refund's notes leave uncovered: one an officer resolved, with its number, is counted there. A refund request's own note is not (`INV-PAY-118`). */
+const isSizedFromWhatIsUncovered = (row: Parameters<typeof isPaymentRefundNoteCreateRow>[0] & Parameters<typeof isRefundRequestNoteOperation>[0]): boolean =>
+  isPaymentRefundNoteCreateRow(row) && !isRefundRequestNoteOperation(row);
 
 /**
- * ALP-1270: a create that was sent and failed with no clear answer BEFORE this
- * release gave such an ending a code: its request is the executed one, and its
- * stored response leaves it open. Only Retry all asks, so nobody's unattended
- * press sends it again. It can also stop a row whose latest run failed on a look
- * in Xero after an earlier send: that one too is worth a look.
+ * THE rule for when one of `sends` settled another send of the same credit note
+ * (`INV-SSOT-001`): the Retry's refusal and the failure list both ask it.
+ * - `noteStands`: it made the note, and Xero has not voided or deleted it since.
+ * - `settles`: made since the other, its note stands; or an officer resolved it
+ *   after the other was made. A note sized from what is uncovered counts that
+ *   second only where Xero never answered: sized again, it finds the resolved one.
  */
-function mayBeInXeroFromBefore(operation: WriteOutcome & Pick<XeroSyncOperation, "xeroObjectId" | "requestPayload" | "responsePayload">): boolean {
-  if (operation.status !== "FAILED" || operation.operationType !== "CREATE" || operation.xeroObjectId !== null || LOOKS_IN_XERO_FIRST.includes(operation.queueType)) return false;
-  const request = asRecord(operation.requestPayload);
-  return (Array.isArray(request?.invoices) || Array.isArray(request?.creditNotes)) && storedResponseLeavesDoubt(operation.responsePayload);
+export async function readNoteSettlement(sends: readonly XeroSyncOperation[]) {
+  const noteIds = sends.flatMap((send) => (send.status === "SUCCEEDED" && send.xeroObjectId !== null ? [send.xeroObjectId] : []));
+  const links = noteIds.length === 0 ? [] : await prisma.xeroObjectLink.findMany({
+    where: { xeroObjectType: "CREDIT_NOTE", xeroObjectId: { in: noteIds }, active: true },
+    select: { xeroObjectId: true, metadata: true },
+  });
+  const standing = new Set(links.filter((link) => !isRefundCreditNoteLinkCancelledInXero(link.metadata)).map((link) => link.xeroObjectId));
+  const noteStands = (send: Pick<XeroSyncOperation, "status" | "xeroObjectId">) => send.status === "SUCCEEDED" && send.xeroObjectId !== null && standing.has(send.xeroObjectId);
+  const settles = (send: XeroSyncOperation, other: Pick<XeroSyncOperation, "createdAt">): boolean =>
+    (send.manuallyResolvedAt !== null && (endedWithoutAnAnswer(send.lastErrorCode) || !isSizedFromWhatIsUncovered(send))) ||
+    (noteStands(send) && send.createdAt >= other.createdAt);
+  return { noteStands, settles };
 }
 
 /**
@@ -387,11 +413,11 @@ export async function unansweredCreateRetryRefusal(
   }
   const otherSend = await otherSendRetryRefusal(operation);
   if (otherSend) return otherSend;
-  if (!holding && options.unattended && mayBeInXeroFromBefore(operation)) {
+  if (!holding && options.unattended && !LOOKS_IN_XERO_FIRST.includes(operation.queueType) && endedInDoubtBeforeCodes(operation)) {
     return "This was sent, and failed with an error of Xero's own or a dropped connection, so it may already be in Xero. Look there first, then resolve it or retry it on its own: Retry all does not send it again.";
   }
-  if (!holding && (!mayRepeatAnUnansweredWrite(operation) || nextRunLinksItsInvoice(operation))) return null;
-  if (options.unattended) return "Xero did not answer this operation, so what it sent may already be there. Follow the steps on this operation: Retry all never sends it again.";
+  const mayRepeat = holding !== null || (mayRepeatAnUnansweredWrite(operation) && !nextRunLinksItsInvoice(operation));
+  if (options.unattended && mayRepeat) return "Xero did not answer this operation, so what it sent may already be there. Follow the steps on this operation: Retry all never sends it again.";
   // An officer voids this one before the retry, and Xero would answer a repeat too soon with the voided invoice.
   const tooSoon = unansweredGroupInvoiceResolveRefusal(operation) && Date.now() < endedAt(operation) + GROUP_INVOICE_RETRY_AFTER_MINUTES * 60_000;
   return tooSoon ? `It is too soon to retry this group invoice: Xero could hand back the one it already made, even a voided one. ${GROUP_INVOICE_EXIT}` : null;

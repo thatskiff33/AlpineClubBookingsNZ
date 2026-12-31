@@ -4,9 +4,8 @@ import { readRetryOfOperationId } from "@/lib/refund-note-retry-group";
 import { isRefundRequestNoteOperation } from "@/lib/refund-request-credit-note";
 import { readUnstatedReversalRowIds } from "@/lib/xero-card-refund-reversal-outbox";
 import { asRecord, readString } from "@/lib/xero-json";
-import { ENDED_WITHOUT_AN_ANSWER_CODES } from "@/lib/xero-operation-error-codes";
 import { parseXeroOperationRequeueOriginalId } from "@/lib/xero-operation-queue";
-import { settlesOtherSends } from "@/lib/xero-unanswered-write";
+import { readNoteSettlement } from "@/lib/xero-unanswered-write";
 
 const REDACTED_SECRET = "[REDACTED]";
 
@@ -117,55 +116,37 @@ export async function resolveFailedXeroOperationStates(
     return new Map();
   }
 
+  const unread = new Set<string>();
   const failedOperationIndex = new Map<string, FailedOperation>(
     failedOperations.map((operation) => [operation.id, operation])
   );
 
-  const originalOperationIds = [...new Set(
-    failedOperations
-      .map((operation) => readOriginalOperationId(operation))
-      .filter((operationId): operationId is string => Boolean(operationId))
-  )];
-
-  if (originalOperationIds.length > 0) {
-    const originalOperations = await prisma.xeroSyncOperation.findMany({
-      where: {
-        id: {
-          in: originalOperationIds,
-        },
-      },
-      select: {
-        id: true,
-        status: true,
-        entityType: true,
-        operationType: true,
-        localModel: true,
-        localId: true,
-        correlationKey: true,
-        requestPayload: true,
-        createdAt: true,
-      },
-    });
-
-    for (const operation of originalOperations) {
-      failedOperationIndex.set(operation.id, operation);
-    }
-  }
-
-  // ALP-1270: a credit note's later sends that settled it, on rows of their own: one that made the note, or one Xero never
-  // answered that an officer has resolved. Neither is a failure in this list, and each settles the rows before it.
+  // ALP-1270: a credit note's sends that may have settled it, on rows of their own: one that made the note, or one an
+  // officer has resolved. Neither is a failure in this list; `readNoteSettlement` says what each settles.
   const anchorIds = [...new Set(failedOperations.flatMap((operation) => (operation.entityType === "CREDIT_NOTE" && operation.localId ? [operation.localId] : [])))];
   const settlingSends = anchorIds.length === 0 ? [] : await prisma.xeroSyncOperation.findMany({
     where: {
       entityType: "CREDIT_NOTE", operationType: "CREATE", localId: { in: anchorIds },
-      OR: [{ status: "SUCCEEDED" }, { lastErrorCode: { in: [...ENDED_WITHOUT_AN_ANSWER_CODES] }, manuallyResolvedAt: { not: null } }],
+      OR: [{ status: "SUCCEEDED" }, { manuallyResolvedAt: { not: null } }],
     },
   });
   for (const send of settlingSends) {
     if (!failedOperationIndex.has(send.id)) failedOperationIndex.set(send.id, send);
   }
-  const settles = (send: XeroSyncOperation, operation: XeroSyncOperation) =>
-    settlesOtherSends(send, operation) || (send.status === "SUCCEEDED" && send.xeroObjectId !== null && send.createdAt >= operation.createdAt);
+
+  // Every retry's original, and that one's: a retry whose original is not read would pass for another document under its own key.
+  for (;;) {
+    const missing = [...new Set([...failedOperationIndex.values()].map(readOriginalOperationId))].filter((id): id is string => id !== null && !failedOperationIndex.has(id) && !unread.has(id));
+    if (missing.length === 0) break;
+    const originals = await prisma.xeroSyncOperation.findMany({
+      where: { id: { in: missing } },
+      select: { id: true, status: true, entityType: true, operationType: true, localModel: true, localId: true, correlationKey: true, requestPayload: true, createdAt: true },
+    });
+    for (const id of missing) unread.add(id);
+    for (const operation of originals) failedOperationIndex.set(operation.id, operation);
+  }
+
+  const { settles, noteStands } = await readNoteSettlement(settlingSends);
   const settledBy = (rootKey: string, operations: XeroSyncOperation[]) =>
     settlingSends.find((send) => buildRootKey(send, failedOperationIndex) === rootKey && operations.every((operation) => settles(send, operation)));
 
@@ -195,6 +176,9 @@ export async function resolveFailedXeroOperationStates(
               id: true,
               correlationKey: true,
               createdAt: true,
+              entityType: true,
+              status: true,
+              xeroObjectId: true,
             },
           }),
       prisma.member.findMany({
@@ -292,8 +276,14 @@ export async function resolveFailedXeroOperationStates(
       }),
     ]);
 
+  // ALP-1270: a credit note's run speaks for its key only while the note it made stands, and never where it is another document's retry.
+  const speaksForItsKey = (run: (typeof succeededOperations)[number]): boolean => {
+    const send = run.entityType === "CREDIT_NOTE" ? failedOperationIndex.get(run.id) : undefined;
+    return !send || ((run.xeroObjectId === null || noteStands(run)) && buildRootKey(send, failedOperationIndex) === `correlation:${run.correlationKey}`);
+  };
   const succeededByCorrelation = new Set(
     succeededOperations
+      .filter(speaksForItsKey)
       .map((operation) => operation.correlationKey)
       .filter((correlationKey): correlationKey is string => Boolean(correlationKey))
   );

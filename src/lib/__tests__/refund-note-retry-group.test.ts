@@ -25,6 +25,22 @@ describe("refundNoteRetryGroups", () => {
     expect(groups.get("x")).toBe("x");
   });
 
+  const named = (id: string, correlationKey: string, names: object, retryOf?: string) => ({ ...row(id, correlationKey, retryOf), requestPayload: { ...row(id, correlationKey, retryOf).requestPayload, ...names } });
+
+  it("MUTATION (ALP-1270): two retries under one key stay with the originals they name, and so does one under another original's key", () => {
+    const groups = refundNoteRetryGroups([row("a", "k1"), row("b", "k2"), row("retry-a", "total", "a"), row("retry-b", "total", "b"), row("late-b", "k1", "b")]);
+    expect(groups.get("retry-a")).toBe(groups.get("a"));
+    expect([groups.get("retry-b"), groups.get("late-b")]).toEqual([groups.get("b"), groups.get("b")]);
+    expect(groups.get("a")).not.toBe(groups.get("b"));
+  });
+
+  it.each(["reviewTaskId", "handBackTaskId", "paidAnotherWayTaskId", "cardRefundId", "refundRequestId"])("MUTATION (ALP-1270): two rows under one key that name a different %s are two notes; the same one, or none, is one", (key) => {
+    const groups = refundNoteRetryGroups([named("a", "k", { [key]: "1" }), named("b", "k", { [key]: "2" }), named("a2", "k", { [key]: "1" }), row("none", "k")]);
+    expect(groups.get("a")).not.toBe(groups.get("b"));
+    expect(groups.get("a2")).toBe(groups.get("a"));
+    expect(groups.get("none")).toBe(groups.get("a"));
+  });
+
   it("a retry whose original is not among the rows stands alone; a row with no key and no original is its own group", () => {
     const groups = refundNoteRetryGroups([row("r", "k2", "elsewhere"), row("a", null), row("b", null)]);
     expect([groups.get("r"), groups.get("a"), groups.get("b")]).toEqual(["r", "a", "b"]);

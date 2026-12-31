@@ -7,9 +7,10 @@
  * note, once as resolved by hand.
  *
  * A retry group is an original and its retries, linked two ways:
- * - the same correlation key: a run of the same note keys its Xero call the
- *   same way, which is how `findSupersedingRefundNoteRun` (#4424) knows a row
- *   was superseded;
+ * - the same correlation key, between rows that name no original among those
+ *   read: a run of the same note keys its Xero call the same way, which is how
+ *   `findSupersedingRefundNoteRun` (#4424) knows a row was superseded. Never where
+ *   the two name different hand-backs or refunds;
  * - the retry's recorded original (`retryOfOperationId`), stamped by the
  *   officer's retry (`retryXeroSyncOperation`) where the keys can differ. It
  *   names the original directly (#4051 section 8, option A). The retry runs
@@ -19,11 +20,18 @@
  *   the note row; placing it from the REQUEUE row would need that id recorded
  *   and a read of the REQUEUE row's key.
  *
+ * ALP-1270: a retry belongs to the original it names and to nothing else. Its
+ * own key is the payment's running total as it ran, so two refunds of one
+ * payment can retry under one key, and either retry can take the key another
+ * refund was queued under. Joined by it, one refund's settled retry spoke for
+ * the other, whose note was then never raised.
+ *
  * The coverage readers (`readLateCaptureCardNotesInXero`,
  * `readResolvedRefundCreditNoteCoverage`) count a group once: by its credit
  * note where a row of it holds one, else by one row resolved by hand.
  */
 import { REDACTED_SECRET } from "@/lib/redact-sensitive-json";
+import { NOTE_TASK_KEYS } from "@/lib/refund-note-hand-back-keys";
 import { asRecord, readString } from "@/lib/xero-json";
 
 /** The payload key a retry's row records its original under. */
@@ -39,6 +47,21 @@ export function readRetryOfOperationId(requestPayload: unknown): string | null {
   const value = readString(asRecord(requestPayload)?.[RETRY_OF_OPERATION_ID_KEY]);
   return value && value !== REDACTED_SECRET ? value : null;
 }
+
+/** What a note's row can name it was raised for. */
+const RAISED_FOR_KEYS = [...NOTE_TASK_KEYS, "cardRefundId", "refundRequestId"] as const;
+
+/** What this row names it was raised for, by key: nothing for a card refund queued with no refund of its own. */
+const readRaisedFor = (requestPayload: unknown): Map<string, string> => {
+  const payload = asRecord(requestPayload);
+  return new Map(RAISED_FOR_KEYS.flatMap((key) => {
+    const id = readString(payload?.[key]);
+    return id ? [[key, id] as const] : [];
+  }));
+};
+
+/** Whether the row says which refund or hand-back its note is for. */
+export const namesWhatItWasRaisedFor = (requestPayload: unknown): boolean => readRaisedFor(requestPayload).size > 0;
 
 type RetryGroupRow = { id: string; correlationKey: string | null; requestPayload: unknown };
 
@@ -59,15 +82,24 @@ export function refundNoteRetryGroups(rows: ReadonlyArray<RetryGroupRow>): Map<s
     const [rootA, rootB] = [find(a), find(b)];
     if (rootA !== rootB) parent.set(rootB < rootA ? rootA : rootB, rootB < rootA ? rootB : rootA);
   };
-  const byKey = new Map<string, string>();
+  /** By key, the notes sent under it: one row of each, and what its rows name. */
+  const byKey = new Map<string, Array<{ id: string; raisedFor: Map<string, string> }>>();
   for (const row of rows) {
-    if (row.correlationKey) {
-      const first = byKey.get(row.correlationKey);
-      if (first === undefined) byKey.set(row.correlationKey, row.id);
-      else join(first, row.id);
-    }
     const original = readRetryOfOperationId(row.requestPayload);
-    if (original !== null && parent.has(original)) join(original, row.id);
+    if (original !== null && parent.has(original)) {
+      join(original, row.id);
+      continue;
+    }
+    if (!row.correlationKey) continue;
+    const raisedFor = readRaisedFor(row.requestPayload);
+    const notes = byKey.get(row.correlationKey) ?? [];
+    byKey.set(row.correlationKey, notes);
+    const same = notes.find((note) => [...raisedFor].every(([key, id]) => (note.raisedFor.get(key) ?? id) === id));
+    if (!same) notes.push({ id: row.id, raisedFor });
+    else {
+      join(same.id, row.id);
+      for (const [key, id] of raisedFor) same.raisedFor.set(key, id);
+    }
   }
   return new Map(rows.map((row) => [row.id, find(row.id)]));
 }

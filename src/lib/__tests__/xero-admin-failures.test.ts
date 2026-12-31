@@ -80,6 +80,7 @@ describe("getFailedXeroOperationOverview", () => {
       makeOperation({ id, entityType: "CREDIT_NOTE", localModel: "Payment", localId: "payment_1", correlationKey: `note:${id}`, manuallyResolvedAt: null, createdAt: at(day), ...over });
     const first = note("first", 1, { lastErrorCode: "429" });
     const last = (over: Record<string, unknown> = {}) => note("last", 2, { lastErrorCode: "XERO_WRITE_UNANSWERED", requestPayload: { retryOfOperationId: "first" }, ...over });
+    const linked = (metadata: object | null = null) => mocks.prisma.xeroObjectLink.findMany.mockImplementation(async ({ where }: { where: { xeroObjectType?: string } }) => (where.xeroObjectType === "CREDIT_NOTE" ? [{ xeroObjectId: "note-1", metadata }] : []));
     const active = async (...rows: Array<ReturnType<typeof makeOperation>>) => {
       const { matchesWhere } = await import("@/lib/__tests__/support/prisma-where");
       mocks.prisma.xeroSyncOperation.findMany.mockImplementation(async ({ where }: { where: { queueType?: string } }) => (where.queueType ? [] : rows.filter((row) => matchesWhere(row, where))));
@@ -91,9 +92,23 @@ describe("getFailedXeroOperationOverview", () => {
     });
     it("MUTATION: once that is resolved, or a later one made the note, nothing is", async () => {
       expect(await active(last({ manuallyResolvedAt: at(3) }), first)).toEqual([]);
+      linked();
       expect(await active(last({ status: "SUCCEEDED", lastErrorCode: null, xeroObjectId: "note-1" }), first)).toEqual([]);
       const third = note("third", 3, { status: "SUCCEEDED", xeroObjectId: "note-1", requestPayload: { retryOfOperationId: "last" } });
       expect(await active(third, last(), first)).toEqual([]);
+    });
+    it.each([["on a row of its own", {}], ["queued again under the same key", { correlationKey: "note:first", requestPayload: null }]])("MUTATION: a note a later send made %s settles the first only until Xero voids it", async (_which, over) => {
+      const made = last({ status: "SUCCEEDED", lastErrorCode: null, xeroObjectId: "note-1", ...over });
+      linked();
+      expect(await active(made, first)).toEqual([]);
+      linked({ status: "VOIDED" });
+      expect(await active(made, first)).toEqual(["first"]);
+    });
+    it("MUTATION: another refund's Retry that made its note under this one's key settles nothing here, though its own original is not in the list", async () => {
+      const other = note("other", 1, { lastErrorCode: "400", manuallyResolvedAt: at(4) });
+      const othersRetry = note("others-retry", 2, { status: "SUCCEEDED", xeroObjectId: "note-1", correlationKey: "note:first", requestPayload: { retryOfOperationId: "other" } });
+      linked();
+      expect(await active(othersRetry, other, first)).toEqual(["first"]);
     });
     it("another refund's note on the same payment is still to be dealt with", async () => {
       expect(await active(note("other", 1, { lastErrorCode: "400" }), last({ manuallyResolvedAt: at(3) }), first)).toEqual(["other"]);

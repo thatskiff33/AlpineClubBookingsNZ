@@ -75,6 +75,30 @@ describe("a create Xero never answered (ALP-1198)", () => {
       expect(await otherSendRetryRefusal(original)).toBeNull();
     });
 
+    it("MUTATION: a resolved row that carries no such code settles a note of a fixed size, a refund request's own among them, and not one sized from what is uncovered", async () => {
+      const resolvedOf = (kind: Record<string, unknown>, fields: object) => {
+        const { original, last } = sent(kind, fields, "400");
+        db.rows = [{ ...original, requestPayload: { ...(original.requestPayload as object | null), ...fields } }, { ...last, lastErrorCode: "400", manuallyResolvedAt: at(30) }];
+        return otherSendRetryRefusal(db.rows[0] as never);
+      };
+      const refund = { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5000 };
+      expect(await resolvedOf(ACCOUNT, {})).toContain("An officer has resolved the last send");
+      expect(await resolvedOf(NOTE, { ...refund, refundRequestId: "request_1" })).toContain("An officer has resolved the last send");
+      expect(await resolvedOf(NOTE, refund)).toBeNull();
+    });
+
+    it.each([["unanswered", { status: "FAILED", lastErrorCode: XERO_WRITE_UNANSWERED_ERROR_CODE }], ["stuck running", { status: "RUNNING", lastErrorCode: null, completedAt: null, startedAt: new Date(0) }]])(
+      "MUTATION: another hand-back's Retry under the same running total, %s, is never taken for a send of this one's note", async (_which, over) => {
+        const task = (id: string, extra: object = {}) => ({ requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5000, reviewTaskId: id, ...extra } });
+        const failed = (id: string, more: object) => unanswered(id, { ...NOTE, lastErrorCode: "400", ...more });
+        const first = failed("first", { ...task("a"), correlationKey: "total:5000" });
+        db.rows = [first, failed("other", { ...task("b"), correlationKey: "queued:b" }), failed("others-retry", { ...task("b", { retryOfOperationId: "other" }), correlationKey: "total:5000", createdAt: at(20), completedAt: at(21), ...over })];
+        expect(await otherSendRetryRefusal(first)).toBeNull();
+        if (over.status === "FAILED") expect(await findUnansweredCreateHolding(first)).toMatchObject({ id: "others-retry", sameDocument: false });
+        // It is still one of the other's.
+        expect(await otherSendRetryRefusal(db.rows[1] as never)).toContain("others-retry");
+      });
+
     it.each(KINDS)("MUTATION: %s: while a later send is stuck running, no other row is retried; a refund note's live one is waited for instead", async (_name, kind, fields) => {
       for (const code of ["400", XERO_WRITE_UNANSWERED_ERROR_CODE]) {
         const { original, last } = sent(kind, fields, code);
@@ -182,6 +206,10 @@ describe("a create Xero never answered (ALP-1198)", () => {
     const held = { ...unanswered("first", { localModel, queueType: null, lastErrorCode: "ORPHANED_STALE_RUNNING" }), localModel, entityType: "INVOICE", xeroObjectId: null };
     expect(unansweredInvoiceResolveRefusal({ ...held, replayable: true })).toContain("cannot be marked resolved");
     expect(unansweredInvoiceResolveRefusal({ ...held, replayable: false })).toBeNull();
+    // One that failed before the ending had a code: Xero's stored answer says the same, and a refusal does not.
+    const before = (statusCode: number) => ({ ...held, lastErrorCode: String(statusCode), requestPayload: { invoices: [{}] }, responsePayload: { response: { statusCode, body: {} } }, replayable: true });
+    expect(unansweredInvoiceResolveRefusal(before(503))).toContain("cannot be marked resolved");
+    expect(unansweredInvoiceResolveRefusal(before(400))).toBeNull();
   });
 
   it("MUTATION: a booking invoice whose row names what Xero made holds no copy and may go with Retry all, once the document itself is what failed (ALP-1270)", async () => {
