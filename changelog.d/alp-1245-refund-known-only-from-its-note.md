@@ -4,4 +4,4 @@
 
   Where the app can't tell whether such a refund was really paid (its credit note was voided or retired, say, or has no readable amount, or a refund item closed unpaid may have been for the same money), a later transfer goes on the refund list for its own money at most. An email then says what was left off, if anything, and what to check.
 
-  Refunds already on your list are not changed. Before paying an open one for a transfer that came after a cancellation, treasurers should take off everything already given back, counting account credit and refunds already paid as well as refund credit notes in Xero. Members already credited too much beside such a refund are not corrected either. The after-deploy step has the sum and two worked examples.
+  Refunds already on your list are not changed. Before paying an open one for a transfer that came after a cancellation, treasurers should take off everything already given back, counting account credit and refunds already paid as well as refund credit notes in Xero. Members already credited too much beside such a refund are not corrected either. The after-deploy step has the sum and worked examples.
