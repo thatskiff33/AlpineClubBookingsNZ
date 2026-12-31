@@ -887,7 +887,7 @@ describe("settleGroupBookingOnOrganiserCancel", () => {
       }),
     ]);
 
-    noteHeld.mockResolvedValueOnce({ paymentId: "pay-ib", uncountedCents: 0, leftAloneIfSecondCents: 1500 });
+    noteHeld.mockResolvedValueOnce({ paymentId: "pay-ib", uncountedCents: 0, leftAloneIfSecondCents: 1500, asRead: { storedCents: 0, rowsCents: 0 } });
 
     await settleGroupBookingOnOrganiserCancel(ORG_BOOKING, ORGANISER, "1.2.3.4", CLUB_FORMAT_TEST);
 
