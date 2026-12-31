@@ -18,6 +18,7 @@ import {
   EXISTING_CARD_TRANSACTION_STATUS_UNCONFIRMED_MESSAGE,
   isCreditElectionNotApplied,
   isExistingCardTransactionStatusUnconfirmed,
+  paymentNoBedsMessage,
   isPaymentReceivedFinalisationPending,
   isPaymentProcessing,
   isPaymentReceivedStatusUnconfirmed,
@@ -55,6 +56,22 @@ function reportPaymentInitError(bookingId: string, detail: unknown) {
     { tags: { area: "booking-payment-init" }, extra: { bookingId, detail } }
   );
   console.error("Booking payment initialization failed", { bookingId });
+}
+
+/**
+ * A refusal that is an answer about the booking: not a fault to report, and not
+ * "pay later" either. Each says a fixed message from its shared contract, never
+ * `data.error`.
+ */
+function expectedRefusal(data: unknown): { heading: string; message: string } | null {
+  // #3638: switched before or during this request; a card retry would be refused again.
+  if (isSwitchedToInternetBanking(data)) return { heading: "Paying by Internet Banking", message: SWITCHED_TO_INTERNET_BANKING_MESSAGE };
+  // ALP-1276: a review opened while this page was.
+  if (isOpenReviewPaymentRefusal(data)) return { heading: "Waiting for an officer", message: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE };
+  // ALP-1378: the lodge filled before this booking was paid.
+  const noBeds = paymentNoBedsMessage(data);
+  if (noBeds) return { heading: "Not enough beds", message: noBeds };
+  return null;
 }
 
 interface BookingPaymentWrapperProps {
@@ -321,19 +338,10 @@ export default function BookingPaymentWrapper({
             );
             return;
           }
-          // #3638: the booking is being paid by Internet Banking (switched
-          // before or during this request). Not a fault to report, and not
-          // "pay later" either — a card retry would be refused again. The
-          // fixed message from the shared contract, never data.error.
-          if (response.status === 409 && isSwitchedToInternetBanking(data)) {
-            setRecoveryHeading("Paying by Internet Banking");
-            setInitRecoveryError(SWITCHED_TO_INTERNET_BANKING_MESSAGE);
-            return;
-          }
-          // ALP-1276: a review opened while this page was. Not a fault to report.
-          if (response.status === 409 && isOpenReviewPaymentRefusal(data)) {
-            setRecoveryHeading("Waiting for an officer");
-            setInitRecoveryError(OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE);
+          const refusal = response.status === 409 ? expectedRefusal(data) : null;
+          if (refusal) {
+            setRecoveryHeading(refusal.heading);
+            setInitRecoveryError(refusal.message);
             return;
           }
           // #3567: an earlier payment is still processing. The server's own copy,

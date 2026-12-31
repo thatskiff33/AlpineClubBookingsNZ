@@ -22,6 +22,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
+import { PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY } from "@/lib/payment-recovery-contract";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { inMemoryStripe } from "./support/in-memory-stripe";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -500,6 +501,141 @@ async function writeInOrder<First, Second>(booking: Seeded, first: () => Promise
         expect((await read(joiner)).status).toBe(keeps ? "CONFIRMED" : "PAYMENT_PENDING");
       });
     }
+  });
+
+  /**
+   * ALP-1378. A card payment is only offered to a booking the lodge still has
+   * beds for: the first time, when one already started is opened again, and when
+   * an earlier one was refunded.
+   */
+  describe("offering a card payment once the last beds have gone", () => {
+    type Open = () => Promise<Answer>;
+    /** The member's own pay step. */
+    const payStep = async (booking: Seeded): Promise<Open> => async () => {
+      asOwner(booking);
+      return answer(await payRoute.POST(send("POST", { bookingId: booking.id })));
+    };
+    const DOORS: Record<string, { openedBy: (booking: Seeded) => Promise<Open>; refusal: RegExp; beds: Beds[] }> = {
+      "the payment link": { openedBy: sendLink, refusal: /^Not enough beds remain available/, beds: ["an officer's hold", "an approved request", "an over-capacity stamp"] },
+      // An approved request is paid by link, never here.
+      "the pay step": { openedBy: payStep, refusal: /^There aren't enough beds for your dates/, beds: ["an officer's hold", "an over-capacity stamp"] },
+    };
+    const only = (intentId: string) => {
+      expect([...stripe.intents.keys()]).toEqual([intentId]);
+      return stripe.intents.get(intentId)!;
+    };
+    /** Started, and not finished. */
+    async function started(open: Open): Promise<string> {
+      const first = await open();
+      expect(first.http, JSON.stringify(first.body)).toBe(200);
+      return first.body.paymentIntentId as string;
+    }
+    /** The payment went through, and was then given back while the booking stayed unpaid. */
+    async function refunded(booking: Seeded, open: Open): Promise<string> {
+      const intent = await started(open);
+      stripe.capture(intent);
+      await prisma.paymentTransaction.update({ where: { stripePaymentIntentId: intent }, data: { status: "REFUNDED" } });
+      await paymentRow(booking, { status: "REFUNDED", stripePaymentIntentId: intent });
+      return intent;
+    }
+
+    describe.each(Object.keys(DOORS))("%s", (name) => {
+      const { openedBy, refusal, beds } = DOORS[name]!;
+      const refuses = (given: Answer) => {
+        expect(given).toMatchObject({ http: 409, body: { error: expect.stringMatching(refusal) } });
+        expect(given.body).not.toHaveProperty("clientSecret");
+        expect(given.body).not.toHaveProperty("paymentIntentId");
+      };
+
+      it("a first payment is refused, and offered once beds are free", async () => {
+        const booking = await party("none");
+        const open = await openedBy(booking);
+        const other = await overbook();
+        refuses(await open());
+        expect(stripe.intents.size).toBe(0);
+        expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING", payment: null });
+        expect((await releaseHold(other)).http).toBe(200);
+        only(await started(open));
+      });
+
+      it("one already started is refused and left as it is, and the same one is offered once beds are free", async () => {
+        const booking = await party("none");
+        const open = await openedBy(booking);
+        const intent = await started(open);
+        const before = await read(booking);
+        const other = await overbook();
+        refuses(await open());
+        expect(only(intent).status).toBe("requires_payment_method");
+        expect(await read(booking)).toEqual(before);
+        expect((await releaseHold(other)).http).toBe(200);
+        expect(await started(open)).toBe(intent);
+        only(intent);
+      });
+
+      it("a page left open can still pay after the refusal, and the money goes back as before", async () => {
+        const booking = await party("none");
+        const open = await openedBy(booking);
+        const intent = await started(open);
+        await overbook();
+        refuses(await open());
+        stripe.capture(intent);
+        await cardPaymentArrives(booking, intent);
+        expect(await ends(booking)).toEqual(CARD_REFUNDED);
+      });
+
+      it("a started payment at an old price is retired by the refusal, and once paid is said to be going back", async () => {
+        const booking = await party("none");
+        const open = await openedBy(booking);
+        const intent = await started(open);
+        await prisma.booking.update({ where: { id: booking.id }, data: { finalPriceCents: PARTY_CENTS - 10_000 } });
+        await overbook();
+        const first = await open();
+        refuses(first);
+        expect(first.body.error).not.toMatch(/returned to your card/);
+        const retired = { where: { paymentIntentId: intent, type: "CANCEL_PAYMENT_INTENT" } } as const;
+        expect(await prisma.paymentRecoveryOperation.count(retired)).toBe(1);
+        // Paid from a page still open, before that cancellation ran.
+        stripe.capture(intent);
+        const second = await open();
+        expect(second).toMatchObject({ http: 409, body: PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY });
+        expect(second.body).not.toHaveProperty("clientSecret");
+        only(intent);
+        expect((await read(booking)).status).toBe("PAYMENT_PENDING");
+      });
+
+      it("paying again after a refund is refused without a second payment", async () => {
+        const booking = await party("none");
+        const open = await openedBy(booking);
+        const intent = await refunded(booking, open);
+        await overbook();
+        refuses(await open());
+        only(intent);
+      });
+
+      it("one the bank is still processing is handed back, not refused", async () => {
+        const booking = await party("none");
+        const open = await openedBy(booking);
+        const intent = await started(open);
+        stripe.intents.get(intent)!.status = "processing";
+        await overbook();
+        expect(await started(open)).toBe(intent);
+      });
+
+      it.each(beds)("a booking with a right to its beds still pays: %s", async (right) => {
+        const booking = await party(right);
+        const open = await openedBy(booking);
+        await overbook();
+        const intent = await started(open);
+        expect(await started(open)).toBe(intent);
+        only(intent);
+        await refunded(booking, open);
+        const again = await started(open);
+        expect(again).not.toBe(intent);
+        stripe.capture(again);
+        await cardPaymentArrives(booking, again);
+        expect((await read(booking)).status).toBe("PAID");
+      });
+    });
   });
 
   describe("an approved request on a lodge overbooked since", () => {

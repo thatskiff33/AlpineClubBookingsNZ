@@ -879,8 +879,9 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       await expectParked(booking);
     });
 
-    // As for any unpaid booking that holds no beds: the room is checked when the payment lands.
-    it.each([["the lodge still full: a payment goes back whole and it is cancelled", true], ["room again: it is paid", false]])("a payment pending booking, approved, %s", async (_name, full) => {
+    // As for any unpaid booking that holds no beds: the room is checked before a
+    // card payment is offered (ALP-1378), and again when the payment lands.
+    it.each([["room, then full before the payment lands: it goes back whole and the booking is cancelled", true], ["room again: it is paid", false]])("a payment pending booking, approved, %s", async (_name, full) => {
       const booking = await seed(SEPTEMBER, { status: "PAYMENT_PENDING" });
       const leaving = await adultHasAgreed(booking);
       const others = await fill();
@@ -889,8 +890,11 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       expect((await decide(booking, "APPROVED")).http).toBe(200);
       expect(await read(booking)).toMatchObject({ status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED" });
       expect(await holdsBeds(booking)).toBe(false);
-      if (!full) await free(others);
+      expect(await pay(booking)).toMatchObject({ http: 409, body: { code: "PAYMENT_NO_BEDS" } });
+      expect(stripe.intents.size).toBe(0);
+      await free(others);
       const intent = await mintAndCapture(booking);
+      if (full) await fill();
       stripe.capture(intent);
       await deliverSucceeded(intent);
       await drainRecovery(booking);

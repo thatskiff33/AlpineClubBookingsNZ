@@ -1297,7 +1297,13 @@ invoice-paid reconcile, and group settlement — **must** consult
 to its correct terminal state instead of cancelling+refunding, 409ing, or
 bumping it. They ask through `checkBedsForPayment`, which lets a booking that
 holds its beds (`bookingHoldsCapacity`) pay too, whoever was overbooked onto its
-nights later (ALP-1288). The DRAFT-scoped re-checks (`create-payment-intent`,
+nights later (ALP-1288). Both card doors, the payment link and
+`create-payment-intent`, ask it **before offering a card payment**: a first one,
+one started and not finished, or a new one after a refund
+(`checkCardPaymentOffer`, ALP-1378). It only reads, so a refused payment stays
+open, though one at a wrong amount or currency is still retired. It never stops
+one processing or paid, and the check when the money arrives decides. The
+DRAFT-scoped re-checks (`create-payment-intent`,
 `confirm-draft`) are exempt because #1767 prevents a DRAFT from ever carrying an
 override. Members can never overbook, so this marker only ever appears behind an
 explicit, audited admin act.
