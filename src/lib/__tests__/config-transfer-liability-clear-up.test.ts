@@ -11,6 +11,8 @@ vi.mock("@/lib/member-subscription-defaults", async (importOriginal) => ({
   ).clearedRowsAuditMetadata,
   clearStaleNotRequiredRows: (...a: unknown[]) => clearUp.clearStaleNotRequiredRows(...a),
 }));
+// #4519: resolved before the clear-up's transaction and handed to it.
+vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
 vi.mock("@/lib/club-time-zone-runtime", () => ({
   readClubTimeZoneOutsideRequest: async () => "Pacific/Auckland",
 }));
@@ -31,6 +33,8 @@ import {
   SUBSCRIPTION_BILLING_CONFIRM_TIMEOUT_MS,
   SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS,
 } from "@/lib/subscription-billing-season-lock";
+import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
+import { TEST_JOURNAL } from "./support/subscription-doors-double";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 /**
@@ -134,7 +138,12 @@ describe("config-transfer import of the subscription-liability rule (#5190)", ()
     // The frozen test clock is 1 July 2026: season 2026, and the club's today
     // that "Age today" reads ages on (#5190 PR 3).
     // The clear-up dates that season under the month the import resolved (#5604).
-    expect(clearUp.clearStaleNotRequiredRows).toHaveBeenCalledWith(db.tx, 2026, 6, "2026-07-01");
+    expect(clearUp.clearStaleNotRequiredRows).toHaveBeenCalledWith(db.tx, TEST_JOURNAL, {
+      seasonYear: 2026, yearEndMonth: 6, today: "2026-07-01", actorMemberId: "admin-1",
+    });
+    expect(vi.mocked(resolveSubscriptionMoneyPostingContext).mock.invocationCallOrder[0]).toBeLessThan(
+      db.$transaction.mock.invocationCallOrder[1]!,
+    );
     // The clear-up waits on the billing season key, which a confirm may hold
     // for its whole budget, so its transaction outlasts confirm's.
     expect(db.$transaction.mock.calls[1]![1]).toEqual({

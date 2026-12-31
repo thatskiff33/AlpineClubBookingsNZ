@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { Invoice, Payment } from "xero-node";
-import type { PrismaClient } from "@prisma/client";
+import type { MembershipLockoutSettings, PrismaClient } from "@prisma/client";
+import { strToU8 } from "fflate";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { XeroFake } from "@/test/providers/xero-fake";
+import { requireCalendarDate } from "@/lib/club-time";
 import { memberMoneyEventKeys, readSubscriptionCensus, readSubscriptionHeldCents } from "@/lib/member-money";
 import { isTransactionContention } from "@/lib/prisma-errors";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -44,6 +46,8 @@ let ageUp: typeof import("@/lib/subscription-age-up-credit");
 let joining: typeof import("@/lib/joining-fee-charge");
 let doors: typeof import("@/lib/member-money/doors");
 let assignments: typeof import("@/lib/seasonal-membership-assignments");
+let settingsWrite: typeof import("@/lib/subscription-liability-settings-write");
+let priorSettings: MembershipLockoutSettings | null = null;
 let priorModule: { xeroIntegration: boolean } | null = null;
 let officer: string;
 const fixture = subscriptionJournalFixture(PREFIX, () => db);
@@ -101,6 +105,8 @@ const censusOf = async (chargeIds: string[]) => {
     joining = await import("@/lib/joining-fee-charge");
     doors = await import("@/lib/member-money/doors");
     assignments = await import("@/lib/seasonal-membership-assignments");
+    settingsWrite = await import("@/lib/subscription-liability-settings-write");
+    priorSettings = await db.membershipLockoutSettings.findUnique({ where: { id: "default" } });
     priorModule = await db.clubModuleSettings.findUnique({ where: { id: "default" }, select: { xeroIntegration: true } });
     await setXero(true);
     await db.xeroAccountMapping.upsert({ where: { key: "subscriptionIncome" }, create: { key: "subscriptionIncome", code: "203" }, update: {} });
@@ -114,6 +120,8 @@ const censusOf = async (chargeIds: string[]) => {
     if (!db) return;
     expect(await fixture.faults()).toEqual([]);
     await fixture.cleanUp();
+    await db.membershipLockoutSettings.deleteMany({ where: { id: "default" } });
+    if (priorSettings) await db.membershipLockoutSettings.create({ data: priorSettings });
     if (priorModule) await setXero(priorModule.xeroIntegration);
     else await db.clubModuleSettings.deleteMany({ where: { id: "default" } });
   });
@@ -486,6 +494,70 @@ const censusOf = async (chargeIds: string[]) => {
     // Saved again, there is nothing left to take back.
     await save("2026-05-02");
     expect(await handEvents(chargeId)).toEqual([1, 1]);
+  });
+
+  /** A voided family bill whose marked cash stands only because the other member is exempt. */
+  async function voidedFamilyWithExempt() {
+    const family = await partPaidFamily();
+    await db.membershipSubscriptionChargeCoverage.updateMany({ where: { chargeId: family.chargeId }, data: { releasedAt: DECISION } });
+    await db.membershipSubscriptionCharge.update({ where: { id: family.chargeId }, data: { status: "VOIDED" } });
+    await db.memberSubscription.update({ where: { id: family.bRow }, data: { status: "NOT_REQUIRED" } });
+    expect([await settleRest(family.chargeId, family.bRow), await balance(family.a)]).toEqual([30_000, 0]);
+    return family;
+  }
+  const RULE = { requiredTypeAgeRule: "ALWAYS_OWES", liabilityAgeSource: "SEASON_START" } as const;
+  /** The clear-up scans the whole season, so refuse rather than move another suite's row. */
+  const noForeignExemptRows = async () => {
+    await db.membershipLockoutSettings.deleteMany({ where: { id: "default" } });
+    expect(await db.memberSubscription.count({ where: { seasonYear: SEASON, status: "NOT_REQUIRED", NOT: { memberId: { startsWith: PREFIX } } } })).toBe(0);
+  };
+  const saveRule = () => settingsWrite.saveLockoutSettings(db, {
+    data: { ...RULE, updatedByMemberId: officer }, liabilityAfterSave: RULE, seasonYear: SEASON, yearEndMonth: 3, today: requireCalendarDate("2026-07-01"),
+  });
+  /** A real import of the lockout settings; `mode` differs so that each run changes them, and so clears up. */
+  async function importRule(mode: "HARD_BLOCK" | "NO_BLOCK") {
+    const [{ applyConfigImport }, { buildBundle }, { buildImportPlan }, { getClubFormat }] = await Promise.all([
+      import("@/lib/config-transfer/apply"), import("@/lib/config-transfer/bundle"), import("@/lib/config-transfer/import"), import("@/lib/club-format-settings")]);
+    const settings = { mode, financialYearEndMonthOverride: null, textFallbackEnabled: true, useFeeScheduleItemCodes: false, ...RULE };
+    const bundleBytes = buildBundle({ entries: [{ path: "club-settings/membership-lockout-settings.json", category: "club-settings", rowCount: 1, bytes: strToU8(JSON.stringify(settings)) }],
+      appVersion: "0.14.0", prismaMigration: null, includedCategories: ["club-settings"], doorCodesIncluded: false, generatedAt: "2026-07-01T00:00:00.000Z" });
+    const format = await getClubFormat();
+    const plan = await buildImportPlan(db as never, bundleBytes, { format, mode: "merge" });
+    expect(plan.errors).toEqual([]);
+    const result = await applyConfigImport({ format, prisma: db, bundleBytes, actorMemberId: officer, expectedFingerprint: plan.fingerprint, mode: "merge", resolutions: [] });
+    expect(result).toMatchObject({ backup: { skipped: true }, liabilityClearUp: "done" });
+  }
+
+  it.each([
+    ["a settings save", async () => { await saveRule(); }, async () => { expect((await saveRule()).clearedStaleRows).toEqual({ clearedCount: 0, clearedMemberIds: [] }); }],
+    ["a configuration import", () => importRule("HARD_BLOCK"), () => importRule("NO_BLOCK")],
+  ])("the club choosing a rule that makes the exempt member owe takes the family's cash back out, once: %s", async (_name, choose, chooseAgain) => {
+    await noForeignExemptRows();
+    const { a, bRow, chargeId } = await voidedFamilyWithExempt();
+    await choose();
+    expect((await db.memberSubscription.findUniqueOrThrow({ where: { id: bRow } })).status).toBe("NOT_INVOICED");
+    expect([await collected(chargeId), await balance(a), await handEvents(chargeId)]).toEqual([0, 30_000, [1, 1]]);
+    await chooseAgain();
+    expect([await collected(chargeId), await balance(a), await handEvents(chargeId)]).toEqual([0, 30_000, [1, 1]]);
+  });
+
+  it("the clear-up waits for a bill holding neither the rule key nor a season row, so a membership change or a mark finishes first", async () => {
+    await noForeignExemptRows();
+    const { aRow, bRow, chargeId } = await voidedFamilyWithExempt();
+    const { lockSubscriptionLiabilityRuleShared } = await import("@/lib/subscription-liability-rule-lock");
+    let saved: ReturnType<typeof saveRule> | undefined;
+    await db.$transaction(async (tx) => {
+      await doors.lockSubscriptionCharges(tx, [chargeId]);
+      saved = saveRule();
+      saved.catch(() => {});
+      await untilBlockedBy(db, [await backendPid(tx)]);
+      // What the membership change takes next, and the rows a mark writes: refused at once if the clear-up had them.
+      await tx.$executeRaw`SET LOCAL lock_timeout = '2s'`;
+      await lockSubscriptionLiabilityRuleShared(tx);
+      await tx.$executeRaw`SELECT 1 FROM "MemberSubscription" WHERE "id" IN (${aRow}, ${bRow}) FOR UPDATE NOWAIT`;
+    }, { timeout: 20_000 });
+    expect((await saved)?.clearedStaleRows?.clearedMemberIds).toHaveLength(1);
+    expect([await collected(chargeId), await handEvents(chargeId)]).toEqual([0, [1, 1]]);
   });
 
   it.each(["void", "exclude"])("a family receipt comes back when the other payment goes away: %s", async (action) => {

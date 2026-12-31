@@ -107,7 +107,7 @@ export async function postManualSubscriptionReceiptWhenSettled(tx: Tx, journal: 
 /**
  * R08 taken back when the reason for it goes. A family's marked cash posts once
  * the rest are exempt or have paid elsewhere; when Xero or an officer then says one
- * of them has not, or a membership change makes one owe, the receipt is reversed and the bill is part marked again. Called
+ * of them has not, or a membership change or the club's liability rule makes one owe, the receipt is reversed and the bill is part marked again. Called
  * after the season row is written, with the charges `lockChargesCovering` holds.
  * What a closed charge holds stays held.
  */
@@ -154,6 +154,14 @@ export const lockChargesCovering = (tx: Tx, subscriptionId: string): Promise<str
  */
 export const lockSeasonChargesOfMembers = (tx: Tx, seasonYear: number, memberIds: readonly string[]): Promise<string[]> =>
   lockChargesOfCoverage(tx, { subscription: { seasonYear, memberId: { in: [...memberIds] } } });
+
+/**
+ * The same, for every charge covering a season row that reads as not required. The liability
+ * clear-up makes some of those members owe, and learns which only under a key it takes nothing
+ * after, so it holds all of these first.
+ */
+export const lockSeasonChargesOfNotRequiredRows = (tx: Tx, seasonYear: number): Promise<string[]> =>
+  lockChargesOfCoverage(tx, { subscription: { seasonYear, status: "NOT_REQUIRED" } });
 
 async function lockChargesOfCoverage(tx: Tx, where: Prisma.MembershipSubscriptionChargeCoverageWhereInput): Promise<string[]> {
   const covering = await tx.membershipSubscriptionChargeCoverage.findMany({

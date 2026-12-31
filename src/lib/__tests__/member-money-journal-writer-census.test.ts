@@ -267,6 +267,11 @@ const DOORS: Record<string, string> = {
 const CONTEXT_RESOLVERS: readonly string[] = [
   // #4519: a membership change that makes an exempt member owe; `subscription-journal-postings.ts` takes the family's receipt back.
   "src/lib/seasonal-membership-assignments.ts",
+  // #4519: the club choosing its liability rule, by a settings save or a configuration import, does the same: each
+  // resolves the context, and the clear-up in `member-subscription-defaults.ts` names its type and passes it on.
+  "src/lib/subscription-liability-settings-write.ts",
+  "src/lib/config-transfer/apply.ts",
+  "src/lib/member-subscription-defaults.ts",
   // #4516: the disputed hand-back's reduction resolves the journal; its part withdrawal posts through the hand-back journal door.
   "src/lib/manual-refund-task-dispute-reduction.ts",
   // #5197: a dispute-loss hand-back's reopen (an officer's, or a late win's) resolves the journal; its restored R05
