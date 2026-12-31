@@ -214,3 +214,26 @@ describe.each(CONTROLS)("the booking page's $name control", ({ draw, act, admin,
     expect(screen.queryByText(notShown)).not.toBeInTheDocument();
   });
 });
+
+describe("a draft an officer still has to decide (ALP-1283)", () => {
+  const drawn = (finalPriceCents: number, adminReviewStatus: string) =>
+    render(
+      <BookingPaymentCards
+        booking={{ ...(booking as object), finalPriceCents, draftExpiresAt: null, requiresAdminReview: true, adminReviewStatus } as never}
+        waitlistPlace={{ position: null, pausedReason: null }}
+        club={{} as never}
+        money={bindClubFormat(CLUB_FORMAT_TEST)}
+        viewer={viewerFor(OWNER_ID, "USER")}
+        access={{ isDraft: true } as never}
+        party={{} as never}
+        payment={{} as never}
+        messages={{} as never}
+      />,
+    ).container.textContent;
+
+  it.each([["a free one", 0, "Confirm Booking"], ["a priced one", 30_000, "Complete Booking"]])(
+    "offers its owner no way to finish %s until it is approved", (_name, cents, card) => {
+      expect(drawn(cents, "PENDING")).toBe("");
+      expect(drawn(cents, "APPROVED")).toContain(card);
+    });
+});

@@ -93,6 +93,19 @@ it.each([
   expect(mocks.update).not.toHaveBeenCalled();
 });
 
+it("tells the owner of an approved draft that no beds are held and when it is removed (ALP-1283)", async () => {
+  mocks.member.mockResolvedValue({ ...member, canLogin: true });
+  mocks.read.mockResolvedValue({ ...booking, status: "DRAFT", originBookingRequest: null, draftExpiresAt: new Date("2026-07-04T00:00:00.000Z") });
+  expect(await notify()).toBe("sent");
+  const { html, templateData } = mocks.send.mock.calls[0][0];
+  expect(templateData.approvalNote).toBe(
+    "an admin has approved your booking. It is still a draft and no beds are held for it. Open it to complete the booking, which needs room in the lodge. It is removed after 4 Jul 2026, 12:00 pm if it has not been completed by then.",
+  );
+  expect(html).toContain(templateData.approvalNote);
+  expect(html).toContain("/bookings/stay");
+  expect(mocks.update).not.toHaveBeenCalled();
+});
+
 it.each([
   "credit", "expired stay", "failed authority", "no beds", "no emails", "nothing owed", "organiser pays", "saved card", "parent's saved card",
 ])("keeps existing links: %s", async (reason) => {

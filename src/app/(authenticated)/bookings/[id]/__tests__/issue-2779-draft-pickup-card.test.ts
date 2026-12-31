@@ -53,11 +53,15 @@ describe("#2779 draft pick-up-and-pay card (INV-LOCKOUT-069/070)", () => {
     // is nothing to pay, so an unpaid member cannot pick that one up at all and
     // an admin confirms it (INV-LOCKOUT-070).
     expect(source).toContain(
-      "{isBookingOwner && !isDeleted && isDraft && booking.finalPriceCents > 0 && (",
+      "{isBookingOwner && !isDeleted && isPayableDraft && booking.finalPriceCents > 0 && (",
     );
     expect(source).toContain(
-      "{canManageBooking && !isDeleted && isDraft && booking.finalPriceCents === 0 && (",
+      "{canManageBooking && !isDeleted && isPayableDraft && booking.finalPriceCents === 0 && (",
     );
+  });
+
+  it("shows neither draft card while an officer still has to decide (ALP-1283)", () => {
+    expect(source).toContain("const isPayableDraft = access.isDraft && !openReviewBlocksNewPayment(booking);");
   });
 
   it("says the club saved it when an admin created it on the member's behalf", () => {

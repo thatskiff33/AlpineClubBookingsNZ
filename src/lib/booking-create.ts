@@ -118,6 +118,7 @@ import {
   resolveAdultMemberHostingDecision,
   resolveBookingDateEnvelope,
 } from "./booking-create-guests";
+import { placeNewDraft } from "@/lib/booking-draft-placement";
 import { recordAttempt, stopRepeatPress } from "@/lib/booking-create-replay";
 import { recordAdultMemberHostingReviewForNewBooking } from "@/lib/adult-member-hosting-review";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
@@ -243,10 +244,11 @@ export async function resolveWaitlistAlternateLodgeIds(
 }
 
 /**
- * Create a DRAFT booking. Skips capacity locking, payment, Xero, and
- * email side effects — drafts only persist the booking + pricing + an
- * audit entry. Throws BookingPromoError if the promo code fails
- * validation.
+ * Create a DRAFT booking. Skips payment, Xero, and email side effects: drafts
+ * only persist the booking + pricing + an audit entry. Beds are checked, under
+ * the lodge lock, only for a draft an officer must review, which takes them when
+ * there is room (`INV-MOD-013`). Throws BookingPromoError if the promo code
+ * fails validation.
  */
 export async function createDraftBooking(input: DraftBookingInput): Promise<BookingWithGuests> {
   const lodgeId = requireBookingLodgeId(input.lodgeId);
@@ -287,12 +289,6 @@ export async function createDraftBooking(input: DraftBookingInput): Promise<Book
     sessionUserId,
     memberReviewJustification,
   });
-
-  // Member-created drafts that trip the no-adult rule land directly in
-  // AWAITING_REVIEW: they hold capacity while the admin is deciding and
-  // bypass the 72-hour draft expiry (which would otherwise delete them
-  // mid-review). Admin-created drafts (auto-approved) stay as DRAFT.
-  const draftStatus = review.blockForReview ? BookingStatus.AWAITING_REVIEW : BookingStatus.DRAFT;
 
   // #3123 — the CLUB's day, from its persisted `ClubTimeSettings.timeZone`
   // (`INV-CONFIG-002`), read BEFORE the transaction opens. The promotion's
@@ -338,9 +334,7 @@ export async function createDraftBooking(input: DraftBookingInput): Promise<Book
       // and the promo window below reads the same one — one day per create.
       today: dateOnlyInstantOf(todayAtClub),
     }, input.format);
-    const draftExpiresAt = review.blockForReview
-      ? null
-      : new Date(Date.now() + 72 * 60 * 60 * 1000);
+    const placement = await placeNewDraft(tx, { blockForReview: review.blockForReview, lodgeId: bookingLodgeId, checkIn, checkOut, guests });
 
     const seasons = await tx.season.findMany({
       where: {
@@ -417,14 +411,14 @@ export async function createDraftBooking(input: DraftBookingInput): Promise<Book
         lodgeId: bookingLodgeId,
         checkIn,
         checkOut,
-        status: draftStatus,
+        status: placement.status,
         totalPriceCents: price.totalPriceCents,
         discountCents,
         promoAdjustmentCents,
         finalPriceCents,
         hasNonMembers,
         nonMemberHoldUntil: null,
-        draftExpiresAt,
+        draftExpiresAt: placement.draftExpiresAt,
         notes: notes || null,
         expectedArrivalTime: expectedArrivalTime || null,
         requestedRoomId: requestedRoomId || null,
@@ -565,8 +559,8 @@ export async function createDraftBooking(input: DraftBookingInput): Promise<Book
     amountCents: newBooking.finalPriceCents,
   });
 
-  // Drafts that land directly in AWAITING_REVIEW skip the usual draft
-  // flow — alert admins immediately so they can decide.
+  // A draft an officer must review, parked or left a DRAFT for want of beds,
+  // skips the usual draft flow: alert admins immediately so they can decide.
   if (review.blockForReview) {
     const draftMember = await noticeMemberAfterCommit(effectiveMemberId, newBooking.id);
     if (draftMember) alertAdminsOfNewBooking(draftMember, newBooking, input.format);
