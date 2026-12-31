@@ -360,6 +360,11 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
       expect(await b.shown()).toMatchObject({ refunded: 40_000 });
     });
 
+    it.each([["the member", () => names.memberId, "to you. The club will let you know."], ["an officer", () => names.officerId, "to the member. The club will let the member know."]] as const)("MUTATION: says whose refund is on hold to %s who cancels", async (_name, by, says) => {
+      await unclear();
+      expect(JSON.stringify(await b.cancel(100, 0, by()))).toContain(says);
+    });
+
     it("holds only the note's part of what is left", async () => {
       await b.cutNight();
       await b.payOpenTask();

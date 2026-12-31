@@ -205,12 +205,12 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
       /** The edit's own note will never be raised. */
       failQueuedNotes: async () => db.xeroSyncOperation.updateMany({ where: { status: "PENDING", localModel: "BookingModification", localId: { in: await editIds() } }, data: { status: "FAILED", replayable: false } }),
 
-      async cancel(percent = 100, fixedFeeCents = 0) {
+      async cancel(percent = 100, fixedFeeCents = 0, by = names.memberId) {
         const cancellation = await import("@/lib/cancellation");
         const policy = vi.spyOn(cancellation, "loadCancellationPolicy").mockResolvedValue([{ daysBeforeStay: 0, refundPercentage: percent, creditRefundPercentage: percent, fixedFeeCents, creditFixedFeeCents: fixedFeeCents }] as never);
         try {
           const { cancelBooking } = await import("@/lib/booking-cancel");
-          return await cancelBooking(id, names.memberId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card");
+          return await cancelBooking(id, by, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card");
         } finally {
           policy.mockRestore();
         }

@@ -11,7 +11,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 import { cancellationHandBackReason, disputedCancellationHandBackReason, disputedEditRefundHandBackReason } from "@/lib/manual-refund-task-copy";
 import { heldRefundNote, reasonWithHeldCheck } from "@/lib/bank-refund-held-note";
 import { beforeSecondRefundQuestion, FIND_OUT_HOW_PAID, HOW_TO_COMPARE, LEAVE_IT_ON_HOLD, MARK_PAID_FIRST, MATCH_HOW_IT_WENT, refundsOnRecordParagraph, SECOND_REFUND_QUESTION } from "@/lib/refunds-on-record-words";
-import { bookingCancelledRefundSentence, type HeldRefundAnswered, heldRefundSentence } from "@/lib/booking-modified-email-copy";
+import { bookingCancelledRefundSentence, type HeldRefundAnswered, heldRefundEditNote, heldRefundRecipientOf, heldRefundSentence } from "@/lib/booking-modified-email-copy";
 import { resolveBookingNarrative, type NarrativeEvent } from "@/lib/booking-narrative";
 import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
 import { bookingCancelledTemplate } from "@/lib/email-templates/booking";
@@ -84,6 +84,8 @@ describe("the booking page", () => {
 
   it("MUTATION: names the person who booked to a linked guest, and the member to an officer", () => {
     expect(told({ guest: true })).toContain("already been refunded to the person who booked. The club will let the person who booked know.");
+    expect((["your", "the member's", "the organisation's"] as const).map(heldRefundRecipientOf)).toEqual(["you", "the member", "the organisation"]);
+    expect([heldRefundEditNote(), heldRefundEditNote("the member")].map((note) => note.split(". ")[1])).toEqual(["The club will let you know.", "The club will let the member know."]);
     expect(heldRefundSentence("$200.00", "the member")).toBe("$200.00 is on hold while the club checks whether it has already been refunded to the member. The club will let the member know.");
   });
 });
