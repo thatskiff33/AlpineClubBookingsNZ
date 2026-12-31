@@ -1059,6 +1059,26 @@ on the hold it lost
 A joiner whose officer's hold is still set when they are put back does hold
 their beds, and may pay.
 
+### May this request be approved on the beds it holds? (ALP-1374)
+
+A quoted request can hold its beds while the requester decides. When it is
+approved its guest list may have changed, so holding beds is not enough of an
+answer: `checkBedsForHeldParty` (`src/lib/held-party-bed-check.ts`) compares, for
+each night, the beds the lodge counts now, the hold's own included, with the count
+if this party takes the hold's place.
+
+- **The count does not rise:** the night goes through, even if others were
+  overbooked, another booking was given the whole lodge, or capacity was cut.
+- **The count rises:** the night is refused if the extra beds do not fit, or if
+  another booking holds the whole lodge. Only the nights that fail are named.
+
+Example: a lodge of four holds two beds for Ana's quote. An officer then
+overbooks a party of four onto the same nights. Ana's two are approved; if Ana's
+party had grown to three, it would be refused.
+
+Public and school approvals both ask it. A request that holds no beds needs room
+for its whole party, as before. The rule is `INV-ADDPAY-008`.
+
 ## Behaviour change (introduced with #1653)
 
 Previously, when Bed Allocation was on with beds configured, an

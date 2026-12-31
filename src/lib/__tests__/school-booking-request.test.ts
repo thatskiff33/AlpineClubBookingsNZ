@@ -2513,6 +2513,21 @@ describe("approveSchoolBookingRequest", () => {
     );
   });
 
+  /**
+   * The engine's two answers, for 1 and 2 August: this party in the hold's place,
+   * then the lodge as it stands with the hold counted (ALP-1374).
+   */
+  function stubHeldParty(input: { capacity: number; others: [number, number]; held: number }) {
+    mockedCheckCapacity.mockImplementation(async (_lodgeId, _checkIn, _checkOut, guests, excludeBookingId) => {
+      const nightDetails = input.others.map((others, index) => {
+        const occupiedBeds = others + (excludeBookingId ? guests.length : input.held);
+        return { date: new Date(`2026-08-0${index + 1}T00:00:00.000Z`), occupiedBeds, availableBeds: input.capacity - occupiedBeds, wholeLodgeHeld: false };
+      });
+      const minAvailable = Math.min(...nightDetails.map((night) => night.availableBeds));
+      return { available: minAvailable >= 0, minAvailable, nightDetails };
+    });
+  }
+
   it("re-checks per-night capacity on the held-reuse branch and rejects with capacityExceeded (#1352)", async () => {
     // F6: PRICED request -> admin held slots for 3 guests -> approve with a
     // larger override. The hold reserved only the ORIGINAL guest count, so
@@ -2539,14 +2554,7 @@ describe("approveSchoolBookingRequest", () => {
       archivedAt: null,
       active: true,
     } as never);
-    mockedCheckCapacity.mockResolvedValue({
-      available: false,
-      minAvailable: -3,
-      nightDetails: [
-        { date: new Date("2026-08-01T00:00:00.000Z"), availableBeds: -3 },
-        { date: new Date("2026-08-02T00:00:00.000Z"), availableBeds: 2 },
-      ],
-    } as never);
+    stubHeldParty({ capacity: 10, others: [6, 1], held: 3 });
 
     const result = await approveSchoolBookingRequest({
       requestId: "req-school",
@@ -2620,6 +2628,45 @@ describe("approveSchoolBookingRequest", () => {
       "held-1",
       prisma
     );
+  });
+
+  it("approves the held-reuse branch on a lodge others were overbooked onto, when the party takes no more beds than are held (ALP-1374)", async () => {
+    mockedFindUnique.mockResolvedValue(
+      schoolRequest({
+        status: BookingRequestStatus.PRICED,
+        heldBookingId: "held-1",
+      }) as never
+    );
+    serveBooking({
+      id: "held-1",
+      lodgeId: "lodge-1",
+      memberId: "held-school-owner",
+      status: BookingStatus.AWAITING_REVIEW,
+    });
+    vi.mocked(prisma.member.findUnique).mockResolvedValue({
+      id: "held-school-owner",
+      canLogin: false,
+      role: "SCHOOL",
+      archivedAt: null,
+      active: true,
+    } as never);
+    vi.mocked(prisma.bookingGuest.findMany).mockResolvedValue([] as never);
+    vi.mocked(prisma.bookingGuest.deleteMany).mockResolvedValue({ count: 0 } as never);
+    vi.mocked(prisma.bookingGuest.create).mockResolvedValue({
+      id: "recreated-guest",
+      memberId: null,
+    } as never);
+    vi.mocked(prisma.booking.update).mockResolvedValue({ id: "held-1" } as never);
+
+    stubHeldParty({ capacity: 4, others: [4, 4], held: 5 });
+
+    const result = await approveSchoolBookingRequest({
+      requestId: "req-school",
+      adminMemberId: "admin-1",
+      guestOverride: { childCounts: { CHILD: 4 } },
+    });
+
+    expect(result).toMatchObject({ type: "approved", bookingId: "held-1" });
   });
 
   it("keeps a null-lodge request on the held booking's concrete lodge after the default changes (#1881)", async () => {

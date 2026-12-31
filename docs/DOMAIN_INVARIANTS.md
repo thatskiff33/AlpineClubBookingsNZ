@@ -800,7 +800,7 @@ Prefix `INV-ADDPAY`.
 | `INV-ADDPAY-005` | The member edit panel collects that justification proactively; the server stays enforcer |
 | `INV-ADDPAY-006` | A quote hold spans the whole quote lifecycle, send through release |
 | `INV-ADDPAY-007` | An accepted-but-unpaid quote hold is not protected against a later capacity reduction |
-| `INV-ADDPAY-008` | School approval re-checks per-night capacity for the final guest list, both branches |
+| `INV-ADDPAY-008` | Request approval re-checks each night: held beds stay, extra beds must fit |
 | `INV-ADDPAY-009` | A converted booking keeps the held lodge, negotiated price and owning contact |
 | `INV-ADDPAY-010` | An admin decline releases the capacity hold from any declinable state |
 | `INV-ADDPAY-011` | DECLINED requests are untouchable, quotes retired; standard edits refuse quoted bookings |
