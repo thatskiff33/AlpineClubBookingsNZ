@@ -21,6 +21,10 @@ export function debtName(debt: AnswerDebt, debts: readonly AnswerDebt[], words: 
   return `card refund of ${words.money(debt.amountCents)} raised on ${alike ? words.dateTime(debt.raisedAt) : on}`;
 }
 
+/** `INV-SSOT`: one answer the officer can give, as the dialog offers it and the held row lists it. */
+export const answerTitle = ({ debt }: AnswerOption, { rowId, debts }: { rowId: string; debts: readonly AnswerDebt[] }, words: AnswerWords): string =>
+  debt === null ? PAID_NONE_OPTION : `It repaid ${debt.operationId === rowId ? "this" : "the"} ${debtName(debt, debts, words)}`;
+
 const stripeRefunds = (ids: readonly string[]) => `Stripe ${ids.length === 1 ? "refund" : "refunds"} ${ids.join(", ")}`;
 
 /** `INV-SSOT`: what an answer sends, and when. No time given: `atOnce` says when. */

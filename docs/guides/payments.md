@@ -697,7 +697,10 @@ through.** While Stripe is still making it, the app says to mark the part once
 it settles. If the card refund failed and is waiting to retry, wait for the
 retry. If its retries have run out, close it as **Paid another way** on
 [Stuck States](stuck-states.md#close-a-card-refund-stripe-gave-up-on) once the
-member has had that money back, then mark the part.
+member has had that money back, then mark the part. If the card refund is on hold
+because someone made a refund by hand in Stripe that the app can't match, say what
+that one was for before you pay anything
+([A card refund on hold for a refund made by hand](stuck-states.md#a-card-refund-on-hold-for-a-refund-made-by-hand)).
 
 **Neither part is paid out of money another card refund on the payment still
 owes.** While such a refund has not finished (a duplicate charge being

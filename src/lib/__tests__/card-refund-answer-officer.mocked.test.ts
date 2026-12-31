@@ -76,6 +76,8 @@ function payment(rows: Rec[], refunds: Rec[], answers: Rec[] = []) {
     payment: { findUnique: vi.fn(read), findUniqueOrThrow: vi.fn(read) },
     manualRefundTask: { findMany: vi.fn(async () => []) },
     bookingEvent: { findFirst: vi.fn(async () => null) },
+    // No migration history: every refund counts as new.
+    $queryRaw: vi.fn(async () => [{ present: false }]),
     memberMoneyEvent: { findUnique: vi.fn(async () => null) },
     paymentRefund: { findUnique: vi.fn(async ({ where }: { where: Rec }) => refunds.find((each) => each.stripeRefundId === where.stripeRefundId) ?? null), findMany: vi.fn(async () => []) },
     paymentTransaction: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },

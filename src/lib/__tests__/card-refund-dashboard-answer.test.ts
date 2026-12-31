@@ -258,6 +258,13 @@ describe("a debt an Undo owes again", () => {
     expect(dashboardRefundCandidates(refund(), [later(afterRefund), later()], CHARGE)).toEqual([]);
   });
 
+  it("MUTATION: can be answered again with the refund whose match was undone, whatever its amount or time, but is never matched to it (ALP-1242)", () => {
+    const owedAgain = { ...later((SECOND + 60) * 1000), undoneRefundId: "re_dash" };
+    expect(debtCouldBePaidBy(owedAgain, refund({ amountCents: 10_000 }))).toBe(true);
+    expect(debtCouldBePaidBy(owedAgain, refund({ id: "re_other" }))).toBe(false);
+    expect(dashboardRefundCandidates(refund(), [owedAgain], CHARGE)).toEqual([]);
+  });
+
   it("MUTATION: another refund of that amount is asked about while the undone one's question is open, never matched by itself", () => {
     const question = [{ stripeRefundId: "re_dash", answered: false, operationId: null, sliceIndex: null }] as unknown as LiveDashboardAnswer[];
     expect(decide([refund(), refund({ id: "re_other" })], [later(RAISED)], question).get("re_other")).toEqual({ kind: "ask" });
