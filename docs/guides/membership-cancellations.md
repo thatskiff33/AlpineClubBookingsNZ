@@ -84,7 +84,11 @@ allocated Xero credit note.
    still checked and still listed for you, so only the money side is missing.
 2. Add an optional **Admin note** (sent to the member and the audit log). The blue
    notice reminds you: paid subscriptions are not refunded; unpaid/overdue
-   subscription invoices are cleared with an allocated Xero credit note.
+   subscription invoices are cleared with an allocated Xero credit note; and an
+   unpaid subscription billed in the app only is let off when the last member it
+   covers leaves, unless one of them is marked paid. If the member was billed in the
+   app only while you were approving, nothing is saved and you are asked to refresh
+   and approve again.
    A second blue notice appears beside a participant whose membership was billed
    on a **shared family invoice** that other members are still covered by. It
    says plainly that approving will raise **no** credit note, names who is

@@ -3616,6 +3616,12 @@ Neither outcome is eligible to grant another credit.
 ```text
 annual preview (read-only) -> explicit unchanged-token confirmation -> QUEUED
 new-member approval -> configured plan -> QUEUED
+either of them, a member it billed paid or invoiced while it ran -> refused as a changed preview, nothing saved (#4519)
+either of them while Xero is off -> QUEUED with appOnly set: billed in the app only, no outbox row, never invoiced
+  (a covered row that read NOT_REQUIRED becomes NOT_INVOICED, so it can be marked paid or let off)
+  then or later (INV-INT-040, #4519); shown as owed, part marked or paid from the members it covers, not from its status
+appOnly charge of the current season -> the last member it covers is cancelled, with none of them marked paid -> VOIDED in the approval, its
+  claims released and each voidGeneration bumped (INV-MONEY-061); with one marked paid it stays owed for an officer
 new-member approval -> incomplete plan -> OPEN billing exception (approval stays APPROVED)
 QUEUED -> outbox claim -> invoice create OR exact existing-invoice adoption
 invoice identity persisted locally -> INVOICE_CREATED -> Xero email -> EMAILED
@@ -3719,7 +3725,7 @@ as its family's charge while every subscription it covered is settled, so a new
 joiner still meets `FAMILY_ALREADY_BILLED`; a reversal stops it counting, and
 the family/type/season partial unique index (live charges only, #4110) lets the
 re-bill's new family charge sit beside the retained row. A VOIDED family charge
-never counts. It takes no advisory lock — the charge claim and
+never counts. It takes `lock(1)` first (#4519), then the charge claim and
 the PAID check are each a guarded write, so two closes close once and a
 reversal that commits first rolls the close back. Every charge-status write the
 invoice pipeline makes is guarded to live charges, so none can reopen a closed
@@ -3767,7 +3773,10 @@ type is `REQUIRED`; it is a status-guarded, idempotent `updateMany` (no advisory
 lock, no provider call) that runs inside the assignment transaction, so it can
 never downgrade a paid/invoiced/covered/manual row and never fires for a
 `BASED_ON_AGE_TIER` type (whose `NOT_REQUIRED` row is the authoritative #2041
-season-start exemption). Every manual transition is audited with the acting admin.
+season-start exemption). When it flips a row, a family payment that stood only
+because this member owed nothing is reversed in the same transaction
+(`INV-MONEY-061`). So it is when the club's choice of liability rule flips the
+row (`clearStaleNotRequiredRows`, #5190). Every manual transition is audited with the acting admin.
 
 The annual sweep (#2147) skips a member who is already `PAID` **OR** holds a LIVE
 Xero invoice link (any of UNPAID/OVERDUE/PAID) — an additive dedup guard so an

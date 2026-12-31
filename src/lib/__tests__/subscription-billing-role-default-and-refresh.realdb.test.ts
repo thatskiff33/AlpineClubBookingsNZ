@@ -334,7 +334,7 @@ const priorBuiltIns = new Map<string, MembershipTypeSubscriptionBehavior | null>
           .reconcileSubscriptionBillingExceptions({
             seasonYear: SEASON_YEAR,
             decisionDate: DECISION_DATE,
-            yearEndMonth: YEAR_END_MONTH,
+            yearEndMonth: YEAR_END_MONTH, xeroInvoicingOff: false,
           })
           .finally(() => {
             settled = true;

@@ -52,7 +52,12 @@ import {
   serializeDate,
   serializeMember,
 } from "@/lib/member-serialization";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { prisma } from "@/lib/prisma";
+import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
+import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
+import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
+import { cancellationMayLetOffAppOnlyCharge, letOffAppOnlyChargesOnCancellation, lockAppOnlyChargesForCancellation } from "@/lib/membership-cancellation-journal";
 import { adminListPage, adminQueueCreatedOrder } from "@/lib/admin-list-page";
 import { queueApprovedMembershipCancellationXeroOperations } from "@/lib/xero-operation-outbox";
 
@@ -817,8 +822,20 @@ export async function reviewMembershipCancellationParticipant({
   // under the lock.
   const clubTodayForFanout = await clubTodayDateOnlyInstant();
 
+  // #4519 (`INV-MONEY-061`): a subscription billed in the app only is let off here,
+  // in the approval, because no Xero credit note will do it. Resolved first, like
+  // the club's day; the season is the one the Xero credit reads.
+  const seasonYear = await clubCurrentSeasonYear(await readClubTimeZoneOutsideRequest());
+  const letsOffAppOnlyCharge = action === "approve" && await cancellationMayLetOffAppOnlyCharge(participant.memberId, seasonYear);
+  const journal = letsOffAppOnlyCharge ? await resolveSubscriptionMoneyPostingContext() : null;
+
   const now = new Date();
   await prisma.$transaction(async (tx) => {
+    // Before every other lock, and only then (`INV-LOCK-002`): it takes revenue back.
+    if (journal) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+      await lockAppOnlyChargesForCancellation(tx, participant.memberId, seasonYear);
+    }
     if (action === "approve") {
       // Admin-account guards (issue #1604/#1622). Approving a cancellation
       // clears active/canLogin on the target, a de-login of the same class the
@@ -950,6 +967,18 @@ export async function reviewMembershipCancellationParticipant({
         },
       });
 
+      if (journal) {
+        await letOffAppOnlyChargesOnCancellation(tx, journal, {
+          memberId: participant.memberId, seasonYear, participantId: participant.id, actorMemberId: adminMemberId,
+        });
+      } else if (await cancellationMayLetOffAppOnlyCharge(participant.memberId, seasonYear, tx)) {
+        // Billed in the app only since the read above, so `lock(1)` is not held.
+        throw new MembershipCancellationAdminError(
+          "This member's subscription changed while you were approving. Nothing was saved. Refresh and approve again.",
+          409,
+        );
+      }
+
       // #2576 §8. A CANCELLED MEMBERSHIP CAN LEAVE A CONFIRMED BOOKING UNCOVERED,
       // and "membership becoming inactive, lapsed, cancelled or archived" is the
       // first change class the owner's decision names. The evaluator half already
@@ -1066,7 +1095,7 @@ export async function reviewMembershipCancellationParticipant({
       now,
       note,
     );
-  });
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 
   if (action === "approve") {
     // #2576 §8: settle the re-evaluation the cancellation recorded, now it has

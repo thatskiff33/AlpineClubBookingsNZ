@@ -20,7 +20,7 @@ import {
 import { OPEN_DELETION_REQUEST_STATUSES } from "@/lib/deletion-request-decision";
 import { deleteOwnedMemberPhotoBlobs } from "@/lib/member-photo";
 import { memberDisplayName } from "@/lib/member-serialization";
-import { isBookingJournalInactive, postMemberCreditMergeTransfer, postMemberMergeTransfer, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
+import { isBookingJournalInactive, lockSubscriptionChargesOfMembers, postMemberCreditMergeTransfer, postMemberMergeTransfer, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { MemberCreditLedgerBusyError, tryLockMemberCreditLedgers } from "@/lib/member-credit-ledger-lock";
 import { lockFamilyGroupsOf } from "@/lib/family-group-membership";
 import { prisma } from "@/lib/prisma";
@@ -63,7 +63,7 @@ import {
 } from "@/lib/member-merge-field-rules";
 import { attachMergeDietaryRequirements, isDietaryFieldEnabled } from "@/lib/member-dietary";
 import { redactDietaryMergeRow } from "@/lib/member-dietary-field";
-import { bookingOwnershipDrift, lateKeyCollisionRefusal, MemberMergeError, partnerShareLodgeDrift } from "@/lib/member-merge-refusals";
+import { bookingOwnershipDrift, familyLinkDriftError, lateKeyCollisionRefusal, MemberMergeError, partnerShareLodgeDrift, type FamilyLinkDrift } from "@/lib/member-merge-refusals";
 
 /**
  * E11 (#1937) — additive, master-wins member profile merge.
@@ -141,17 +141,6 @@ export { MemberMergeError };
 export const MEMBER_SELF_RELATION_COLUMNS: readonly string[] =
   MEMBER_MERGE_RELATION_SPECS.filter((s) => s.selfRelation).map((s) => s.column);
 
-export type FamilyLinkDrift = {
-  /** The self-relation column that moved. */
-  column: string;
-  /**
-   * Which side moved: the master's own outgoing link, the duplicate's own
-   * outgoing link, or another member's row that still points AT the duplicate
-   * after the moves (an inbound link written mid-merge).
-   */
-  where: "master" | "duplicate" | "inbound";
-};
-
 /**
  * #2437 — the family links on which the under-lock state disagrees with the
  * transaction-opening snapshot the merge plan was built from.
@@ -228,59 +217,6 @@ export function diffSelfRelationLinkState(params: {
     }
   }
   return drifts;
-}
-
-/**
- * Club-admin vocabulary for the four self-relation columns, matching the
- * changelog's register ("who a member's parent or second parent is, whose
- * email address they share, and who confirmed their details"). The 409 message
- * is the WHOLE admin-facing contract — the merge page renders `data.error`
- * verbatim and never reads `details` — so it must not name raw database
- * columns; the raw column stays in `details.driftFamilyLinks` for machine
- * consumers and the audit trail. Unknown columns (a future fifth
- * self-relation) fall back to the column name rather than hiding.
- */
-const FAMILY_LINK_LABELS: Record<string, string> = {
-  parentMemberId: "parent",
-  secondaryParentId: "second parent",
-  inheritEmailFromId: "shared email address",
-  // #2716: the CHOICE behind the shared address, which the merge moves in step
-  // with the pointer. Two labels rather than one because a drift on either is a
-  // real, separately-recoverable state, and collapsing them would tell an admin
-  // the addresses conflict when what conflicts is who was chosen.
-  inheritEmailChoiceId: "who the shared email address was inherited from",
-  detailsConfirmedByMemberId: "details confirmed by",
-};
-
-/** Plain-English rendering of one family-link drift entry for the 409 message. */
-export function describeFamilyLinkDrift(drift: FamilyLinkDrift): string {
-  const label = FAMILY_LINK_LABELS[drift.column] ?? drift.column;
-  switch (drift.where) {
-    case "master":
-      return `${label} (on the surviving member)`;
-    case "duplicate":
-      return `${label} (on the duplicate)`;
-    case "inbound":
-      return `${label} (another member now links to the duplicate)`;
-  }
-}
-
-/**
- * The one 409 every family-link drift arm throws (#2437): step 1's
- * value-conditional nulling when the master's pointer moved under it, and the
- * step-5 under-lock differ. Same code and message register as the #2243 field
- * drift so the route and the merge page need no new handling.
- */
-function familyLinkDriftError(drifts: readonly FamilyLinkDrift[]): MemberMergeError {
-  return new MemberMergeError(
-    `These family links changed while the merge was running: ${drifts
-      .map(describeFamilyLinkDrift)
-      .join(", ")}. ` +
-      "Nothing was saved. Re-run the preview and try again.",
-    409,
-    "merge_drift_in_transaction",
-    { driftFamilyLinks: [...drifts] },
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1740,6 +1676,12 @@ export async function executeMemberMerge(params: {
         },
       );
     }
+
+    // #4519: the first rows merge takes. Marking a subscription paid or unpaid,
+    // and a cancellation, hold the charge and then wait for the `Member` row;
+    // merge re-points charges after it holds those rows, so without this the two
+    // would wait for each other.
+    await lockSubscriptionChargesOfMembers(tx, [masterId, loserId]);
 
     const [masterFull, loserFull] = await Promise.all([
       tx.member.findUnique({ where: { id: masterId } }),

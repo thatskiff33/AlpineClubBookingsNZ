@@ -5,6 +5,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // the single-member preview and save (same token, no-op suppression and
 // per-member critical audit), keep each member's own membership type, skip the
 // members it cannot change with a reason, and write one summary audit.
+// #4519: the charge rows and the journal are proved on PostgreSQL (`subscription-journal-writers.realdb.test.ts`).
+vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
+vi.mock("@/lib/subscription-journal-postings", () => ({
+  lockSeasonChargesOfMembers: vi.fn(async () => []),
+  reverseUnsettledSubscriptionReceipts: vi.fn(async () => undefined),
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {},
 }));

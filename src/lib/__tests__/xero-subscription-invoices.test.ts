@@ -182,7 +182,7 @@ describe("enqueueMembershipSubscriptionChargeOperation ignores VOIDED charges (#
     });
     await enqueueMembershipSubscriptionChargeOperation("charge-conflict");
     expect(enqueueMocks.chargeUpdate).toHaveBeenCalledWith({
-      where: { id: "charge-conflict", status: { notIn: ["NOT_REQUIRED", "VOIDED"] } },
+      where: { id: "charge-conflict", appOnly: false, status: { notIn: ["NOT_REQUIRED", "VOIDED"] } },
       data: { status: "QUEUED", lastErrorCode: null, lastErrorMessage: null },
     });
   });

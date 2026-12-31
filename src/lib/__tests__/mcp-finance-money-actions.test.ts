@@ -58,6 +58,9 @@ const h = vi.hoisted(() => ({
     membershipType: { findMany: async () => [] },
     membershipSubscriptionCharge: { findMany: vi.fn(), count: vi.fn() },
     membershipBillingException: { findMany: vi.fn() },
+    // #4519: the money held on a closed charge; none here.
+    memberMoneyEvent: { findMany: async () => [] },
+    memberMoneySourceLink: { findMany: async () => [] },
     membershipSubscriptionBillingSettings: { findUnique: vi.fn() },
     familyGroup: { findUnique: vi.fn() },
     familyGroupSeasonInvoiceMarker: { findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
@@ -1002,6 +1005,7 @@ describe("subscription billing actions", () => {
     seasonYear: 2026,
     source: "ANNUAL_BATCH",
     status: "INVOICE_FAILED",
+    appOnly: false,
     membershipTypeName: "Full member",
     subscriptionCategoryName: null,
     billingBasis: "PER_MEMBER",
@@ -1151,6 +1155,7 @@ describe("subscription billing actions", () => {
       seasonYear: 2026,
       decisionDate: new Date("2026-07-01T00:00:00.000Z"),
       yearEndMonth: 3,
+      xeroInvoicingOff: false,
     });
   });
 

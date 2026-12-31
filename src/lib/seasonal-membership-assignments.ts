@@ -35,6 +35,8 @@ import {
 import { membershipTypeAgeExemption } from "@/lib/membership-types";
 import { reconcileEmailInheritanceForMemberChange } from "@/lib/member-email-inheritance";
 import { reconcileSeasonSubscriptionForAssignment } from "@/lib/member-subscription-defaults";
+import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
+import { lockSeasonChargesOfMembers, reverseUnsettledSubscriptionReceipts } from "@/lib/subscription-journal-postings";
 import { resolveEnforcedAgeTier } from "@/lib/age-tier-enforcement";
 import {
   describePartnerSharedSweepReason,
@@ -1049,6 +1051,7 @@ export async function saveSeasonalMembershipAssignment(params: {
     preview.currentAgeTier === "ADULT" &&
     preview.resultingAgeTier !== "ADULT";
   let sweptShares: SweptPartnerSharedAllocation[] = [];
+  const journal = await resolveSubscriptionMoneyPostingContext({ zone: clubZone });
 
   const assignment = await db.$transaction(async (tx) => {
     if (tierLeavesAdult) {
@@ -1059,6 +1062,8 @@ export async function saveSeasonalMembershipAssignment(params: {
       );
       await acquireMemberLifecycleLocks(tx, [params.memberId]);
     }
+    // #4519: charge rows after the advisory keys and before any row (`INV-LOCK-002`).
+    const heldChargeIds = await lockSeasonChargesOfMembers(tx, params.seasonYear, [params.memberId]);
     let saved: SeasonalAssignmentWithType;
     if (assignmentUnchanged && preview.previousAssignment) {
       // Tier-only repair: the assignment itself is unchanged, so re-read it for
@@ -1141,12 +1146,14 @@ export async function saveSeasonalMembershipAssignment(params: {
     // makes no provider calls. #5190: the liability rule decides (REQUIRED only
     // while NOT_CHOSEN); it takes the rule key shared, last, never the billing
     // season key, so this transaction never waits on a billing confirm.
-    await reconcileSeasonSubscriptionForAssignment(tx, {
+    const { reconciled } = await reconcileSeasonSubscriptionForAssignment(tx, {
       memberId: params.memberId,
       seasonYear: params.seasonYear, yearEndMonth,
       subscriptionBehavior: saved.membershipType.subscriptionBehavior,
       today: calendarDateOfDateOnlyInstant(clubTodayDateOnly),
     });
+    // A family's marked cash may have stood only because this member owed nothing.
+    if (reconciled) await reverseUnsettledSubscriptionReceipts(tx, journal, { heldChargeIds, actorMemberId: params.adminMemberId });
 
     await tx.auditLog.create(
       buildStructuredAuditLogCreateArgs({
@@ -1612,6 +1619,7 @@ export async function rollForwardSeasonalMembershipAssignments(params: {
     // skipped — it never rolls back the committed copy or the other chunks; the
     // enforcement sites self-heal any member the failed chunk left unreconciled.
     if (targetIsCurrentSeason && copiedCount > 0) {
+      const journal = await resolveSubscriptionMoneyPostingContext({ zone: clubZone });
       const candidateMemberIds = copyCandidates.map(
         (candidate) => candidate.memberId,
       );
@@ -1632,6 +1640,7 @@ export async function rollForwardSeasonalMembershipAssignments(params: {
               clubTodayDateOnly,
             );
             await acquireMemberLifecycleLocks(tx, chunkMemberIds);
+            const heldChargeIds = await lockSeasonChargesOfMembers(tx, params.toSeasonYear, chunkMemberIds);
             // Fresh reads on the tx client — never trust the pre-copy snapshot.
             const [freshMembers, freshAssignments] = await Promise.all([
               tx.member.findMany({
@@ -1760,14 +1769,17 @@ export async function rollForwardSeasonalMembershipAssignments(params: {
             // save path does. Idempotent + status-guarded; keyed off the copied
             // type's behaviour and the liability rule (#5190); rule key shared,
             // last, never the season key, so no wait on a billing confirm.
+            let anyReconciled = false;
             for (const [memberId, subscriptionBehavior] of behaviorByMemberId) {
-              await reconcileSeasonSubscriptionForAssignment(tx, {
+              const { reconciled } = await reconcileSeasonSubscriptionForAssignment(tx, {
                 memberId,
                 seasonYear: params.toSeasonYear, yearEndMonth,
                 subscriptionBehavior,
                 today: calendarDateOfDateOnlyInstant(clubTodayDateOnly),
               });
+              anyReconciled ||= reconciled;
             }
+            if (anyReconciled) await reverseUnsettledSubscriptionReceipts(tx, journal, { heldChargeIds, actorMemberId: params.adminMemberId });
             return { chunkReconciled, chunkSwept };
           }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 

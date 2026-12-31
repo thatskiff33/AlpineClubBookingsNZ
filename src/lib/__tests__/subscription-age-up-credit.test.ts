@@ -39,6 +39,7 @@ const db = vi.hoisted(() => ({
   memberSubscriptionAgeUpAdjustment: { findUnique: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
   xeroObjectLink: { findFirst: vi.fn() },
   xeroSyncOperation: { update: vi.fn() },
+  $executeRaw: vi.fn(),
   $transaction: vi.fn(),
 }));
 
@@ -65,9 +66,7 @@ vi.mock("@/lib/logger", () => ({
   default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 vi.mock("@/lib/club-format-server", () => ({ clubFormatValues: vi.fn(async () => ({ currency: "NZD" })) }));
-vi.mock("@/lib/member-money/doors", () => ({
-  resolveBookingMoneyPostingContext: vi.fn(async () => ({ inactive: "unusable-currency" })),
-}));
+vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
 vi.mock("@/lib/club-time-zone-runtime", () => ({
   readClubTimeZoneOutsideRequest: vi.fn(async () => "Pacific/Auckland"),
 }));
