@@ -128,6 +128,13 @@ export const adminMemberGuestNameQuerySchema = z.object({
 /** `POST /api/admin/bookings/[id]/copy`. */
 export const adminBookingCopyBodySchema = z.object({
   checkIn: z.string().min(1).describe("The copy's check-in date, `YYYY-MM-DD`; the stay keeps its length."),
+  adultSupervisionReason: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .optional()
+    .describe("Why a child may stay a night with no adult. Send it only after a 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` named the nights; the member can read it."),
 });
 
 /**

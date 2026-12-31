@@ -188,7 +188,7 @@ export default function BookPage() {
   );
 
   /** A press is unanswered, so no other can be made. */
-  const held = submitting || savingDraft || joiningWaitlist;
+  const held = submitting || savingDraft || joiningWaitlist || priceLoading;
   const exceptionOffered = exceptionOffer !== null;
   const hasErrorActions = hasWizardErrorActions({
     lodgeUnresolved,

@@ -155,6 +155,9 @@ vi.mock("@/lib/booking-ledger-credit-sync", () => ({
   syncBookingLedgerCredits: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("./support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     refundRequest: { findFirst: async () => null, aggregate: async () => ({ _sum: { requestedAmountCents: null } }) }, // ALP-1230: no refund on hold

@@ -21,6 +21,7 @@ import {
   formatLinkedMoveMoneySentence,
   linkedMoveAllBookingsPhrase,
   linkedMoveCombinedMoney,
+  linkedMoveReviewSentences, linkedMoveReviews, type LinkedMoveReview,
   type HostingCoverageLinkedMoveBooking,
 } from "@/lib/hosting-coverage-linked-move-client";
 import type { ClubFormat } from "@/lib/club-format";
@@ -205,6 +206,7 @@ export function linkedMoveStateKey(input: {
   stranded: readonly StrandedCoverageBooking[];
   sourceBookingId: string;
   proposals: ReadonlyArray<{ bookingId: string; checkIn: string; checkOut: string }>;
+  reviews: ReadonlyArray<LinkedMoveReview & { bookingId: string }>; // what an officer must approve on each booking
   combinedAmountDueCents: number;
   combinedRefundCents: number;
   combinedChangeFeeCents: number;
@@ -220,7 +222,7 @@ export function linkedMoveStateKey(input: {
       JSON.stringify({
         sourceBookingId: input.sourceBookingId,
         stranded: canonicalStrandedRows(input.stranded),
-        proposals,
+        proposals, reviews: linkedMoveReviews(input.reviews),
         money: {
           due: input.combinedAmountDueCents,
           refund: input.combinedRefundCents,
@@ -368,7 +370,7 @@ export function formatLinkedMoveOfferMessage(quote: LinkedMoveQuote, format: Clu
 
   return (
     `${opening} Move ${linkedMoveAllBookingsPhrase(count)} together? ` +
-    `${moves}. ${moneySentence} If you would rather move only this booking, ` +
+    `${[`${moves}.`, ...quote.linked.flatMap((row) => linkedMoveReviewSentences(row, format)), moneySentence].join(" ")} If you would rather move only this booking, ` +
     `you can — ${count === 1 ? "the other" : `the other ${count}`} will be ` +
     `left without adult supervision and a Booking Officer will be told.`
   );
@@ -534,6 +536,7 @@ export type LinkedMoveCandidate<
   };
   target: { checkIn: string; checkOut: string };
   money: { priceDiffCents: number; changeFeeCents: number } | null;
+  review?: LinkedMoveReview; // absent when nothing moves
   /**
    * The full modification result, kept by the CALLER because it also owes the
    * deferred provider work and the deferred supervision check. This module reads
@@ -565,6 +568,7 @@ export function combineLinkedMoveQuote(input: {
       proposedCheckOut: entry.target.checkOut,
       priceDiffCents: entry.money?.priceDiffCents ?? 0,
       changeFeeCents: entry.money?.changeFeeCents ?? 0,
+      ...entry.review,
     }))
     .sort(byBookingId);
 

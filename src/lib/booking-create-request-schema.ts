@@ -71,6 +71,8 @@ export const createBookingSchema = z.object({
   // A dual-hat admin booking for themselves is a member here, exactly as #1442
   // decided for minimum stay, and this field does nothing for them.
   adultMemberHostingReason: z.string().trim().min(1).max(500).optional(),
+  // The same for a child's nights with no adult (`INV-HOST-054`), on the same terms.
+  adultSupervisionReason: z.string().trim().min(1).max(500).optional(),
   paymentMethod: z
     .enum(BOOKING_PAYMENT_METHOD_VALUES)
     .optional()

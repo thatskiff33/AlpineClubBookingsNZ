@@ -866,10 +866,11 @@ describe("source contract: no booking path may skip the hosting review (#2364)",
     // a club turned the policy on, admin on-behalf booking was permanently
     // blocked for exactly the parties the feature targets. A warn-and-confirm
     // is only half a feature until something can do the confirming.
-    const route = readFileSync(
-      join(process.cwd(), "src", "app", "api", "bookings", "route.ts"),
-      "utf8",
-    );
+    // The hosting question is built beside the route, so both files are read.
+    const route = [
+      join("src", "app", "api", "bookings", "route.ts"),
+      join("src", "lib", "booking-create-officer-question.ts"),
+    ].map((file) => readFileSync(join(process.cwd(), file), "utf8")).join("\n");
     const codes = [
       ...new Set(
         [...route.matchAll(/code:\s*"([A-Z_]+_CONFIRM_REQUIRED)"/g)].map(
@@ -1032,7 +1033,7 @@ describe("structured review reason codes (#2364)", () => {
       "ADULT_SUPERVISION",
       "ADULT_MEMBER_HOSTING_REQUIRED",
     ]);
-    expect(sentences[0]).toMatch(/does not include an adult guest/);
+    expect(sentences[0]).toMatch(/a child staying a night with no adult/);
     expect(sentences[1]).toMatch(/no adult member is staying/);
     expect(sentences[0]).not.toBe(sentences[1]);
   });

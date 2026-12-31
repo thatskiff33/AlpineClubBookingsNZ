@@ -35,10 +35,11 @@ vi.mock("@/lib/rate-limit", () => ({ applyRateLimit: vi.fn().mockResolvedValue(n
 
 import { GET } from "@/app/api/pay/[token]/route";
 import { issueActionToken } from "@/lib/action-tokens";
+import { ADULT_SUPERVISION_REVIEW_REASON } from "@/lib/booking-review";
 
 const TOKEN = issueActionToken().token;
 const NOTE = "Words the officer wrote";
-const REVIEW_REASON = "No adult guest on the booking";
+const REVIEW_REASON = "A child has no adult who has agreed to come on 1 Aug 2026.";
 const OWNER_EMAIL = "tara@example.com";
 
 type Contact = { contactEmail: string | null } | null;
@@ -48,11 +49,12 @@ interface LinkFacts {
   join?: Contact;
   parentBookingId?: string;
   owner?: object;
+  note?: string | null;
   adminReviewStatus?: "APPROVED" | "REJECTED";
 }
 
 /** The JSON the payment-link page is sent for a reviewed booking, and what its narrative says. */
-async function pageFor({ request = null, join = null, parentBookingId, owner, adminReviewStatus = "REJECTED" }: LinkFacts) {
+async function pageFor({ request = null, join = null, parentBookingId, owner, note = NOTE, adminReviewStatus = "REJECTED" }: LinkFacts) {
   const booking = {
     id: "booking-1",
     memberId: "member-1",
@@ -72,7 +74,7 @@ async function pageFor({ request = null, join = null, parentBookingId, owner, ad
     lodge: { name: "Default Lodge" },
     adminReviewStatus,
     adminReviewReason: REVIEW_REASON,
-    adminReviewNotes: NOTE,
+    adminReviewNotes: note,
     ...owner,
   };
   mocks.booking.mockResolvedValue(booking);
@@ -107,6 +109,11 @@ describe("the payment-link page's review note (ALP-1318)", () => {
     expect(narrative).toMatchObject({ state: "declined", message: `This booking request was declined: ${NOTE}` });
   });
 
+  it("still names the nights to the booking's owner, where the officer wrote no note", async () => {
+    const { narrative } = await pageFor({ request: { contactEmail: OWNER_EMAIL }, note: null });
+    expect(narrative.message).toBe(`This booking request was declined: ${REVIEW_REASON}`);
+  });
+
   it.each<[string, LinkFacts]>([
     ["a guest's own share of a split payment", { parentBookingId: "parent-1" }],
     ["a requester the booking does not belong to", { request: { contactEmail: "requester@example.com" } }],
@@ -122,8 +129,10 @@ describe("the payment-link page's review note (ALP-1318)", () => {
     ],
   ])("is left out for %s, which still reads the decision", async (_label, facts) => {
     const { body, narrative } = await pageFor(facts);
-    expect(narrative).toMatchObject({ state: "declined", message: `This booking request was declined: ${REVIEW_REASON}` });
+    expect(narrative).toMatchObject({ state: "declined", message: `This booking request was declined: ${ADULT_SUPERVISION_REVIEW_REASON}` });
     expect(body).not.toContain(NOTE);
+    // Nor the nights the stored reason names: a child stays alone on them.
+    expect(body).not.toContain(REVIEW_REASON);
   });
 
   it.each<[string, LinkFacts]>([

@@ -464,12 +464,27 @@ describe("the adult-supervision reason follows the server's rule (#3770)", () =>
         approvalRequired,
         pendingHoldExpiryDays: 7,
       },
+      // The server's answer for this party (`INV-HOST-054`): an outsider still to be
+      // asked is not the adult.
+      quote: () =>
+        jsonResponse({
+          totalPriceCents: 1000,
+          guests: [],
+          nights: 1,
+          groupDiscountApplied: false,
+          adultSupervision: approvalRequired
+            ? { needsReason: true, nights: ["2026-08-10"], children: [{ guestIndex: 0, nights: ["2026-08-10"] }] }
+            : { needsReason: false, nights: [], children: [] },
+        }),
     });
     act(() => {
       result.current.handleGuestsChange([KID_ROW] as never);
     });
     act(() => {
       result.current.addMemberGuest(STRANGER);
+    });
+    await act(async () => {
+      await result.current.handleGuestsDone();
     });
     return result;
   }

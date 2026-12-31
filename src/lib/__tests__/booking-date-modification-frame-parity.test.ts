@@ -82,7 +82,7 @@ const tx = {
   // #1881 — the date service takes the global lock(1) via $executeRaw, and the
   // roster-date locks go through the same channel.
   $executeRaw: h.executeRaw,
-  booking: { findUnique: h.txBookingFindUnique, update: h.txBookingUpdate },
+  booking: { findUnique: h.txBookingFindUnique, update: h.txBookingUpdate, updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
   bookingGuest: { update: h.txGuestUpdate },
   // #3276: the night adjustment build-up writer reads and rewrites these.
   bookingGuestNightAdjustment: {
@@ -118,6 +118,9 @@ const tx = {
   `payments/options`, `lodge/instructions/preview` and the joining-fee preview's
   `club-time-authority` suites.
 */
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/adult-supervision-double")).builtInSupervision(await importOriginal()),
+);
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     manualRefundTask: { findMany: vi.fn().mockResolvedValue([]) },

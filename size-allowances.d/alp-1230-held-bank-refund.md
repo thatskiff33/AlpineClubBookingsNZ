@@ -3,9 +3,9 @@
 The new rules live in their own modules (`note-only-beside-rows.ts`,
 `held-refund-answers.ts`, `unproved-note-refund.ts`, `held-edit-refund.ts`,
 `held-refund-review.ts`, `held-refund-request.ts`, `bank-refund-held-note.ts`,
-`_held-refund-card.tsx`), and five parts of files already past their ceiling were
+`_held-refund-card.tsx`), and four parts of files already past their ceiling were
 split out to make room (`cancellation-kept-after-restore.ts`,
-`recalculated-non-member-hold.ts`, `linked-move-change-fee-waived-reason.ts`,
+`linked-move-change-fee-waived-reason.ts`,
 `cancelled-refund-states.ts`, `email-message-refund-answers.ts`). What is left below is the call or the words each
 existing step needs at the point where it already decides, settles or tells
 somebody about the refund.

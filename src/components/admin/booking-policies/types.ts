@@ -53,6 +53,9 @@ export interface AdultMemberHostingEffective {
   hostScopes: AdultMemberHostScopeSetValue
   hostScopeSource: "LODGE" | "CLUB_WIDE" | "BUILT_IN_DEFAULT"
   preview: string
+  /** Children without an adult (`INV-HOST-054`); absent from an older server during a deploy. */
+  supervisionMode?: "DISABLED" | "ADMIN_REVIEW_REQUIRED"
+  supervisionModeSource?: "LODGE" | "CLUB_WIDE" | "BUILT_IN_DEFAULT"
 }
 
 export interface AdultMemberHostingPolicy {
@@ -62,6 +65,8 @@ export interface AdultMemberHostingPolicy {
   capacityMode: "HOLD" | "NO_HOLD" | null
   /** null means this scope inherits the club's host scopes (#2569 §2). */
   hostScopes: AdultMemberHostScopeSetValue | null
+  /** null on a club-wide row where nobody has chosen. */
+  supervisionMode?: AdultMemberHostingModeValue | null
   version: number
   configured: boolean
   effective: AdultMemberHostingEffective

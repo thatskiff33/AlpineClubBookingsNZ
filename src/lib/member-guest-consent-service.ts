@@ -1,4 +1,4 @@
-import { type HeldRefundToTell, tellOfficersOfHeldEditRefund } from "@/lib/held-edit-refund";
+import { tellOfficersOfHeldEditRefund } from "@/lib/held-edit-refund";
 import type { Prisma } from "@prisma/client";
 import { bookingOwner, bookingOwnerEmail } from "@/lib/booking-owner";
 import { bookingOwnerEmailContext } from "@/lib/booking-email-contract";
@@ -18,6 +18,7 @@ import {
   type RemoveBookingGuestResult,
 } from "@/lib/booking-guest-removal-service";
 import type { FreedBookingNights } from "@/lib/booking-edit-freed-nights";
+import { alertBlockedForReview } from "@/lib/blocked-for-review-alert";
 import { startWaitlistPassForFreedNights } from "@/lib/booking-edit-waitlist-pass";
 import { resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
 import { createModificationAdditionalPaymentIntent } from "@/lib/booking-modification-settlement";
@@ -129,8 +130,8 @@ export type MemberGuestConsentOutcome =
    * email quotes it to the booking owner, so a second calculation here would be a
    * second chance to tell them the wrong number.
    */
-  | { outcome: "DECLINED"; removed: true; creditCents: number; freedNights?: FreedBookingNights | null; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit; heldRefund?: HeldRefundToTell }
-  | { outcome: "EXPIRED"; removed: true; creditCents: number; freedNights?: FreedBookingNights | null; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit; heldRefund?: HeldRefundToTell }
+  | { outcome: "DECLINED"; removed: true; creditCents: number; freedNights?: FreedBookingNights | null; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; removal?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit }
+  | { outcome: "EXPIRED"; removed: true; creditCents: number; freedNights?: FreedBookingNights | null; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; removal?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit }
   /** Claimed, but the guest is still on the booking and an admin must act. */
   | {
       outcome: "BLOCKED";
@@ -378,8 +379,7 @@ async function removeClaimedConsentGuest(
   xeroSettlement: GuestRemovalXeroSettlement;
   askRetirement: RemoveBookingGuestResult | undefined;
   paymentRequest: SilentEditPaymentRequestEdit;
-  /** ALP-1230 (`INV-PAY-194`): a refund this removal put on hold, for the officers' notice after commit. */
-  heldRefund: HeldRefundToTell;
+  result: RemoveBookingGuestResult;
 }> {
   try {
     const result = await removeBookingGuestInTransaction({
@@ -415,7 +415,7 @@ async function removeClaimedConsentGuest(
           ? result
           : undefined,
       paymentRequest: guestRemovalPaymentRequestEdit(result),
-      heldRefund: { paymentId: result.paymentId, heldForCheckCents: result.heldForCheckCents, refundCheckRaised: result.refundCheckRaised },
+      result,
     };
   } catch (err) {
     const refusal = consentRemovalRefusalMessage(err);
@@ -699,8 +699,8 @@ export async function respondToMemberGuestConsent(params: {
         freedNights: removal.freedNights,
         xeroSettlement: removal.xeroSettlement,
         askRetirement: removal.askRetirement,
+        removal: removal.result,
         paymentRequest: removal.paymentRequest,
-        heldRefund: removal.heldRefund,
       } as const;
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   } catch (err) {
@@ -843,8 +843,8 @@ export async function expireMemberGuestConsent(params: {
         freedNights: removal.freedNights,
         xeroSettlement: removal.xeroSettlement,
         askRetirement: removal.askRetirement,
+        removal: removal.result,
         paymentRequest: removal.paymentRequest,
-        heldRefund: removal.heldRefund,
       } as const;
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   } catch (err) {
@@ -1026,6 +1026,11 @@ async function runConsentAfterCommitSteps(
     });
   }
 
+  // A no, or a lapse, can take away a child's only adult, as any removal can.
+  if ((outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") && outcome.removal) {
+    alertBlockedForReview(bookingId, outcome.removal);
+  }
+
   // `INV-LOCKOUT-073`: the owner's email about this names a credit, never an
   // amount to pay, so an Internet Banking increase (a promotion the guest held)
   // is asked for on its own, as an officer's silent removal is. Before the Xero
@@ -1049,7 +1054,7 @@ async function runConsentAfterCommitSteps(
   }
 
   // ALP-1230: after the Xero step, and not awaited, for the same reason. Never throws.
-  if ((outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") && outcome.heldRefund) void tellOfficersOfHeldEditRefund(outcome.heldRefund, format);
+  if ((outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") && outcome.removal) void tellOfficersOfHeldEditRefund(outcome.removal, format);
 
   await notifyMemberGuestConsentOutcome({
     format,

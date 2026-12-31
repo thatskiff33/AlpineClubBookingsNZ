@@ -8,6 +8,7 @@
 import { latestHeldRefundStatus } from "@/lib/xero-inbound/held-refund-answers";
 import { BookingStatus, PaymentSource } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
+import { reviewReasonFor } from "@/lib/booking-review";
 import { buildInternetBankingPaymentReference } from "@/lib/booking-payment-methods";
 import {
   narrativePaymentTaken,
@@ -162,7 +163,7 @@ export async function getPaymentLinkContext(
       adminReviewStatus: facts.booking.adminReviewStatus,
       // ALP-1318: the officer's note is for the booking's owner.
       adminReviewNotes: isPaymentLinkIssuedToOwner(link) ? facts.booking.adminReviewNotes : null,
-      adminReviewReason: facts.booking.adminReviewReason,
+      adminReviewReason: reviewReasonFor(facts.booking, { readsNights: isPaymentLinkIssuedToOwner(link) }),
     },
     events: facts.events.map(
       (event): NarrativeEvent => ({

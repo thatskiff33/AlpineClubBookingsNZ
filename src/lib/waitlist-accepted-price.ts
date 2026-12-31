@@ -311,7 +311,7 @@ export async function chargeNightsLeftAtAcceptedPrice(
 
   if (promoAdjustmentCents === decidedCents) {
     const promo = promotions && await persistRepricedPromotions(tx, promotions);
-    await writeNightsLeft(tx, booking, stay, { guestCents, totalPriceCents, promoAdjustmentCents });
+    await writeNightsLeft(tx, booking, stay, { guestCents, totalPriceCents, promoAdjustmentCents }, format);
     await recordBookingNightAdjustments(tx, {
       format, bookingId, writer: WRITER,
       guestIds: strands.map((strand) => strand.bookingGuestId),
@@ -327,7 +327,7 @@ export async function chargeNightsLeftAtAcceptedPrice(
   const scaled = await capCarriedPromotionRecords(tx, {
     bookingId, storedPromoAdjustmentCents: booking.promoAdjustmentCents, cappedPromoAdjustmentCents: promoAdjustmentCents,
   });
-  await writeNightsLeft(tx, booking, stay, { guestCents, totalPriceCents, promoAdjustmentCents });
+  await writeNightsLeft(tx, booking, stay, { guestCents, totalPriceCents, promoAdjustmentCents }, format);
   await restoreBookingNightAdjustments(tx, { snapshot, writer: WRITER, scaleSurvivors: carriedCapRowScaler(scaled) });
   return finalPriceCents;
 }

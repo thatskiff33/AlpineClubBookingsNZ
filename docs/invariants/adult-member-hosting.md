@@ -69,8 +69,8 @@ linked to a guest row on that exact night. Each consequence is deliberate:
   than provides it.
 - **Child, youth, infant and NOT_APPLICABLE (organisation) members cannot
   host.** They are still members in good standing, so their OWN nights never
-  need covering: the minors rule (`requiresAdminReview`) owns children, and this
-  rule is about non-member guest-nights only.
+  need covering by this rule, which is about non-member guest-nights only. A
+  child's own nights, member or not, are the children's rule's (`INV-HOST-054`).
 - **A lapsed membership is not a membership.** An inactive, cancelled or
   archived member cannot host AND their own nights need hosting: for this rule
   they are functionally a non-member (D-R3). The standing test is the single
@@ -1064,8 +1064,8 @@ compliant indefinitely.
 
   **State keys:** declining binds the stranded set alone
   (`strandedCoverageStateKey`, the officer override's); accepting binds
-  `linkedMoveStateKey` (stranded set, proposed windows, combined money including
-  the price delta). A stale key gets a fresh prompt: a stale answer is a fresh
+  `linkedMoveStateKey` (stranded set, windows, review nights, money with the
+  price delta). A stale key gets a fresh prompt: a stale answer is a fresh
   first submission, judged by the same delivery test at both throw sites, and
   cannot claim an arm the shift cannot deliver.
 
@@ -1222,3 +1222,94 @@ compliant indefinitely.
   Enforced by `adult-member-hosting-coverage-drain-claims.test.ts`,
   `adult-member-hosting-coverage-incidents.test.ts` and
   `adult-member-hosting-same-owner.test.ts`. History: #3241.
+
+### INV-HOST-054
+
+- **Children need an adult every night, under a club choice with a lodge
+  override** (owner decision, 30 Dec 2026,
+  [recorded on #4480](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8217557491)).
+  `supervisionMode` on the hosting policy row, resolved apart from the hosting
+  mode and scopes: the lodge's, else the club's, else officer approval.
+- **DISABLED** opens nothing. **ADMIN_REVIEW_REQUIRED**, the built-in answer, asks
+  a member for a reason and sends the booking to an officer. A stored `ENFORCED`
+  reads as officer approval, never as off; the route and the import refuse it.
+- **An officer is shown the nights before they approve them.** A booking made for
+  a member, and a copy, answer 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` until a
+  reason is sent; an edit shows them in its preview. An approval on a source
+  booking is never copied.
+- **One implementation:** `src/lib/adult-supervision.ts`, client-safe. A page never
+  decides the rule from its own copy of the party: the quote and the edit preview
+  answer it.
+- A paid import refuses a row with such a night, because nobody can be asked.
+
+  Pin: `children-need-an-adult.realdb.test.ts`.
+
+### INV-HOST-055
+
+- **Who counts, and which nights.** A child is CHILD, YOUTH or INFANT whatever
+  their consent. An adult is any ADULT guest who has agreed to come (D-12, #3770),
+  member or not. Nights are read as `INV-HOST-005` reads them, never the departure
+  day.
+- **The party is the booking and the other half of a split one**, by bed
+  placement's test (`otherSplitHalves`, `INV-CAP-009`): same owner, same lodge, never
+  a Group Trip joiner, even once merged into the organiser's account. An adult on any other booking does not count for
+  children yet, whatever the lodge's host scopes say.
+- **A change to one half is judged on both.** The other half's review opens, or
+  clears, in the same transaction, on its review columns only: its status, beds and
+  price stay. It opens for a decision even when an officer made the change, because
+  nobody was shown those nights, and a paid half emails officers
+  (`INV-ADDPAY-004`). The preview and the save's reply name the nights
+  (`otherHalfReviewNotice`), never a guest: that half may not be the reader's to see.
+- **Two limits.** Cancelling one half does not judge the other (ALP-1391). A linked
+  move judges each half as it moves, those with an agreed adult first
+  (`coverMovesFirst`). It opens no review the finished move does not need on an unpaid
+  half, but can email officers about one on a paid half. It never misses one.
+- **A waitlist offer is judged at the lodge making it**, under that lodge's choice,
+  on the nights left, with a member asked again there not yet an adult
+  (`INV-GUEST-021`).
+
+  Pins: `children-need-an-adult.realdb.test.ts`, `adult-supervision.test.ts`.
+
+### INV-HOST-056
+
+- **Only a new gap opens a review.** Every edit door compares the children's
+  uncovered nights before and after. A gap that was already there, on a booking
+  from before the rule or made while it was off, is left alone. The one exception is
+  a review marked as needed that nobody was asked for (`adminReviewStatus` null):
+  the next edit settles it, or the booking could never be paid.
+- **An approval covers the nights it was shown.** `Booking.adultSupervisionEvidence`
+  holds the open child-nights and the decided ones, by guest id. An approval with
+  none is older than the rule and covers the nights the children held then; the
+  first edit that changes those nights writes them down.
+- **The status is read with the evidence.** The release before the rule wrote one
+  without the other: its approval covers the nights that were open, and a cleared
+  review has decided nothing.
+- **An invited adult who goes was cover.** One who says no, never answers or is
+  taken off opens the nights they were to stay, though they never counted as agreed.
+- **An open review stays open while any gap is left**, and clears in place when none
+  is (`INV-MOD-013`). Switching the rule off never clears one.
+
+  One home for the edit decision: `resolveModifyReviewUpdate`
+  (`src/lib/booking-modify-review.ts`). Pins:
+  `children-need-an-adult.realdb.test.ts`, `booking-modify-review.test.ts`.
+
+### INV-HOST-057
+
+- **Leaving is not approving.** An officer who takes themselves off as a guest, at
+  either door, is judged as a member for the whole edit (`supervisionReviewRole`).
+- **A booking a linked move drags along** (`INV-HOST-050`) asks nobody for a reason
+  and is judged as a member's edit, whoever acts, so its review opens for an officer.
+  The offer names what the finished move leaves for an officer, on it and on another
+  half of it that stays, and the accept key binds that. The booking asked to move
+  still needs its own typed reason, which only Edit Booking takes.
+- **Who reads the nights.** The booking's owner and officers (`reviewReasonFor`). A
+  guest on the booking, or whoever holds a payment link, reads the general sentence.
+- **One card, one decision.** It lists every gap there is now that is recorded or
+  undecided, so also an old one, and one the release before this rule left while both
+  ran. An approval covers what was listed. The queue sends a key of those nights; an
+  approval with another key is a 409 that changes nothing. When the hosting review is open
+  too, the same approval decides it, in the same transaction, and needs a written
+  reason.
+
+  Pins: `children-need-an-adult.realdb.test.ts`,
+  `adult-member-hosting-call-sites.test.ts`.

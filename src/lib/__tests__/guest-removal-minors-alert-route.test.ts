@@ -691,7 +691,7 @@ describe("DELETE guest removal — minors-only admin alert wiring (#1372)", () =
         checkIn: CHECK_IN,
         checkOut: CHECK_OUT,
         guestCount: 1,
-        reviewReason: ADULT_SUPERVISION_REVIEW_REASON,
+        reviewReason: expect.stringContaining("on 15 Jul 2027 and 16 Jul 2027"),
       }),
     );
   });

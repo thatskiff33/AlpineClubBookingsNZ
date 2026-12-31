@@ -2,7 +2,6 @@ import { queueOrganiserExtraForChange } from "@/lib/organiser-extra-invoice-queu
 import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
 import {
-  AdminReviewStatus,
   type AgeTier,
   type MemberGuestConsentStatus,
   type Prisma,
@@ -29,10 +28,7 @@ import {
   toSeasonRateData,
 } from "@/lib/policies/booking-route-decisions";
 import {
-  ADULT_SUPERVISION_REVIEW_REASON,
-  PENDING_ADULT_SUPERVISION_REVIEW,
   minorsReviewAlertShouldFire,
-  requiresAdultSupervisionReview,
 } from "@/lib/booking-review";
 import { bookingOwner } from "@/lib/booking-owner";
 import type { AdditionalAsk } from "@/lib/additional-payment-ask";
@@ -44,6 +40,10 @@ import {
 import { unpaidAskOffsetHistory } from "@/lib/unpaid-ask-offset-marker";
 import { primaryInvoiceSettlementHistory } from "@/lib/booking-primary-invoice-claim";
 import type { HostingCoverageOverrideInput } from "@/lib/adult-member-hosting-same-owner";
+import {
+  resolveModifyReviewUpdate, supervisionReviewData, supervisionReviewRole, takesThemselvesOff,
+} from "@/lib/booking-modify-review";
+import { loadSupervisionChange, writeOtherHalfReviews, type NewlyBlockedBooking } from "@/lib/adult-supervision-party";
 import {
   hostingCoverageActorOptions,
   reconcileAdultMemberHostingReviewWithSiblings,
@@ -177,108 +177,38 @@ export type RemoveBookingGuestResult = {
   // #1372: this removal newly dropped a paid (capacity-holding) booking into the
   // blocked minors-only review state, so the route should alert admins.
   minorsOnlyReviewNewlyFlagged: boolean;
+  /** The same for the other half of a split booking (`INV-HOST-055`). */
+  otherHalvesBlocked: NewlyBlockedBooking[];
+  /** What the reply says of it; null when that half has no new gap. */
+  otherHalfNotice: string | null;
   /** ALP-1219: the nights a bed came free, for the waitlist pass after commit. */
   freedNights: FreedBookingNights | null;
 };
 
-type RemovalReviewUpdate = {
-  requiresAdminReview: boolean;
-  adminReviewReason: string | null;
-  memberReviewJustification: string | null;
-  adminReviewStatus: AdminReviewStatus | null;
-  adminReviewNotes: string | null;
-  adminReviewedById: string | null;
-  adminReviewedAt: Date | null;
-  parkForReview: boolean;
-};
-
 /**
- * Review fields to write after a guest removal (#1100). Mirrors the batch
- * path's resolveModifyReviewUpdate scenarios, with one deliberate difference:
- * a member (or self-removing linked guest) who trips the no-adult rule is
- * never blocked for a written justification — the removal proceeds and the
- * booking is flagged with an automatic note so it lands in the admin review
- * queue, even when the booking is already paid.
+ * Review fields to write after a guest removal (#1100): the one edit decision
+ * (`resolveModifyReviewUpdate`), with two differences. Somebody leaving is never
+ * asked for a written reason, so the removal goes ahead and the reason is written
+ * for them, even when the booking is already paid. And a self-removal can reach a
+ * parked booking (`SELF_REMOVABLE_GUEST_BOOKING_STATUSES`), which keeps its open
+ * review: only the officer's route releases AWAITING_REVIEW (#3500,
+ * `INV-MOD-013`), and a declined one stays declined while its cancel finishes.
  */
 function resolveRemovalReviewUpdate({
-  booking,
-  actorRole,
-  actorMemberId,
-  nowFlagged,
   removedGuestName,
-}: {
-  booking: {
-    status: string;
-    requiresAdminReview: boolean;
-    adminReviewStatus: AdminReviewStatus | null;
-    memberReviewJustification: string | null;
-    adminReviewNotes: string | null;
-    adminReviewedById: string | null;
-    adminReviewedAt: Date | null;
-  };
-  actorRole: string;
-  actorMemberId: string;
-  nowFlagged: boolean;
+  ...input
+}: Omit<Parameters<typeof resolveModifyReviewUpdate>[0], "door" | "memberReviewJustification"> & {
   removedGuestName: string;
-}): RemovalReviewUpdate {
-  // A self-removal can reach a parked booking (`SELF_REMOVABLE_GUEST_BOOKING_STATUSES`),
-  // and an invited adult may have agreed since it parked. Only the officer's route
-  // releases AWAITING_REVIEW (#3500, `INV-MOD-013`), and it needs the open review. A
-  // declined one stays declined while its cancel is still to finish.
-  const parkedWithReview = booking.status === "AWAITING_REVIEW" && booking.adminReviewStatus !== null;
-  if (!nowFlagged && !parkedWithReview) {
-    // Rule cleared (or never tripped): wipe review state so the booking
-    // returns to the normal lifecycle, in place — the status is untouched.
-    return {
-      requiresAdminReview: false,
-      adminReviewReason: null,
-      memberReviewJustification: null,
-      adminReviewStatus: null,
-      adminReviewNotes: null,
-      adminReviewedById: null,
-      adminReviewedAt: null,
-      parkForReview: false,
-    };
-  }
-
-  // Still flagged, or parked, with a recorded review: preserve it — admins
-  // are not re-prompted just because the guest list shuffled.
-  if (booking.requiresAdminReview && booking.adminReviewStatus !== null) {
-    return {
-      requiresAdminReview: true,
-      adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
-      memberReviewJustification: booking.memberReviewJustification,
-      adminReviewStatus: booking.adminReviewStatus,
-      adminReviewNotes: booking.adminReviewNotes,
-      adminReviewedById: booking.adminReviewedById,
-      adminReviewedAt: booking.adminReviewedAt,
-      parkForReview: booking.adminReviewStatus === AdminReviewStatus.PENDING,
-    };
-  }
-
-  // First trip. An admin performing the removal is the approval (batch
-  // parity); anyone else flags the booking for admin review.
-  if (actorRole === "ADMIN") {
-    return {
-      requiresAdminReview: true,
-      adminReviewReason: ADULT_SUPERVISION_REVIEW_REASON,
-      memberReviewJustification: null,
-      adminReviewStatus: AdminReviewStatus.APPROVED,
-      adminReviewNotes: "Approved at guest removal by admin.",
-      adminReviewedById: actorMemberId,
-      adminReviewedAt: new Date(),
-      parkForReview: false,
-    };
-  }
-
-  return {
-    ...PENDING_ADULT_SUPERVISION_REVIEW,
-    memberReviewJustification: `Automatic: removing ${removedGuestName} left no adult on this booking.`,
-    adminReviewNotes: null,
-    adminReviewedById: null,
-    adminReviewedAt: null,
-    parkForReview: true,
-  };
+}) {
+  return resolveModifyReviewUpdate({
+    ...input,
+    door: {
+      approvedNote: "Approved at guest removal by admin.",
+      automaticReason: (nights) =>
+        `Automatic: removing ${removedGuestName} left a child on this booking with no adult on ${nights}.`,
+      parkedKeepsReview: true,
+    },
+  });
 }
 
 export async function removeBookingGuestInTransaction({
@@ -738,22 +668,30 @@ export async function removeBookingGuestInTransaction({
   await lockBookingOwnerCreditLedger(bookingOwner(booking).memberId, tx); // before applyPaymentAdjustments or any Payment write
   await tx.bookingGuest.delete({ where: { id: guestId } });
   const priceDiffCents = d3CompatibleBookingMoneyBuildUpCents(moneyBuildUpSelection);
-  // Owner rule (#1100): a booking left with only non-adults must go through
-  // admin approval, even if it was previously paid and approved for a
-  // different composition. The self-removing guest is never asked for a
+  // Owner rule (#1100, `INV-HOST-054`): a child left a night with no adult must go
+  // through admin approval, even on a booking already paid, or approved for other
+  // nights. The self-removing guest is never asked for a
   // written reason — the removal proceeds and the booking is flagged with an
   // automatic justification (nothing can be demanded of someone leaving).
+  const supervision = await loadSupervisionChange(
+    tx,
+    { ...booking, lodgeId: bookingLodgeId },
+    { checkIn: booking.checkIn, checkOut: booking.checkOut, guests: remainingGuests },
+  );
+  const takesSelfOff = takesThemselvesOff(actorMemberId, [guestToRemove]);
   const reviewUpdate = resolveRemovalReviewUpdate({
     booking,
-    actorRole,
-    actorMemberId,
-    nowFlagged: requiresAdultSupervisionReview(remainingGuests),
+    role: supervisionReviewRole(actorRole, actorMemberId, [guestToRemove]),
+    actorId: actorMemberId,
+    change: supervision,
+    format,
     removedGuestName: `${guestToRemove.firstName} ${guestToRemove.lastName}`,
   });
   // ALP-1276: a full lodge refuses an owner's or officer's park, but never keeps
   // someone who is leaving: their review opens with the status left as it is.
   const park = { booking, lodgeId: bookingLodgeId, guests: remainingGuests, parkForReview: reviewUpdate.parkForReview };
-  if (!isSelfRemoval) await assertBedsForReviewPark(tx, park);
+  const leavesAnotherBooking = isSelfRemoval || (takesSelfOff && bookingOwner(booking).memberId !== actorMemberId);
+  if (!leavesAnotherBooking) await assertBedsForReviewPark(tx, park);
   else if (await reviewParkLacksBeds(tx, park)) reviewUpdate.parkForReview = false;
 
   // Settle the reduction through the same policy-based machinery the batch
@@ -857,13 +795,7 @@ export async function removeBookingGuestInTransaction({
       hasNonMembers: lifecycle.hasNonMembers,
       nonMemberHoldUntil: lifecycle.newNonMemberHoldUntil,
       status: lifecycle.newStatus,
-      requiresAdminReview: reviewUpdate.requiresAdminReview,
-      adminReviewReason: reviewUpdate.adminReviewReason,
-      memberReviewJustification: reviewUpdate.memberReviewJustification,
-      adminReviewStatus: reviewUpdate.adminReviewStatus,
-      adminReviewNotes: reviewUpdate.adminReviewNotes,
-      adminReviewedById: reviewUpdate.adminReviewedById,
-      adminReviewedAt: reviewUpdate.adminReviewedAt,
+      ...supervisionReviewData(reviewUpdate),
     },
     include: { guests: true, payment: true },
   });
@@ -1030,6 +962,7 @@ export async function removeBookingGuestInTransaction({
   // names first, and it can strand ANOTHER booking on this account. The
   // disposition travels with the actor — a member is refused and rolled back, an
   // officer is allowed and escalated.
+  const otherHalves = await writeOtherHalfReviews(tx, supervision, { actorId: actorMemberId, format });
   await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
     ...hostingCoverageActorOptions({
       // #3232: removing a guest moves no dates, so there is no vacated window.
@@ -1079,6 +1012,7 @@ export async function removeBookingGuestInTransaction({
     zeroDollarAutoPaid: lifecycle.zeroDollarAutoPaid,
     supersededPrimaryPaymentIntents: lifecycle.supersededPrimaryPaymentIntents,
     minorsOnlyReviewNewlyFlagged,
+    ...otherHalves,
     freedNights: await readNightsFreedByEdit(tx, booking, today),
   };
 }

@@ -1,3 +1,4 @@
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import fs from "node:fs";
 import path from "node:path";
 import { AdminReviewStatus, BookingStatus, type Role } from "@prisma/client";
@@ -141,7 +142,10 @@ describe("#3500: AWAITING_REVIEW -> PAYMENT_PENDING has one writer (INV-MOD-013)
     // edit (ALP-1276): an add that clears the rule wipes every review column.
     type ReviewedBooking = Parameters<typeof resolveGuestAddReviewFields>[0]["booking"];
     const flagged: ReviewedBooking = {
+      status: BookingStatus.PAID,
       requiresAdminReview: true,
+      adminReviewReason: "A child has a night with no adult.",
+      adultSupervisionEvidence: null,
       memberReviewJustification: "Their parent joins on Saturday.",
       adminReviewStatus: AdminReviewStatus.PENDING,
       adminReviewNotes: "Asked the member",
@@ -149,7 +153,11 @@ describe("#3500: AWAITING_REVIEW -> PAYMENT_PENDING has one writer (INV-MOD-013)
       adminReviewedAt: new Date("2026-06-30T00:00:00.000Z"),
     };
     const fields = (role: Role, booking: ReviewedBooking, nowFlagged: boolean) =>
-      resolveGuestAddReviewFields({ booking, role, actorId: "actor-1", nowFlagged });
+      resolveGuestAddReviewFields({
+        booking, role, actorId: "actor-1", format: CLUB_FORMAT_TEST,
+        change: { mode: "ADMIN_REVIEW_REQUIRED", before: [], after: nowFlagged ? GAP : [], heldBefore: [], heldAfter: GAP, coveredByOtherHalf: false },
+      });
+    const GAP = [{ guestId: "child-1", name: "Mia", index: 0, nights: ["2026-08-01"] }];
     const cleared = {
       requiresAdminReview: false,
       adminReviewReason: null,
@@ -158,6 +166,8 @@ describe("#3500: AWAITING_REVIEW -> PAYMENT_PENDING has one writer (INV-MOD-013)
       adminReviewNotes: null,
       adminReviewedById: null,
       adminReviewedAt: null,
+      adultSupervisionEvidence: null,
+      parkForReview: false,
     };
     expect(fields("USER", flagged, false), "in-place review clearing survives (INV-ADDPAY-003)").toEqual(cleared);
 
@@ -170,11 +180,11 @@ describe("#3500: AWAITING_REVIEW -> PAYMENT_PENDING has one writer (INV-MOD-013)
     // The route writes that answer, and the status it writes last is the
     // hold-adjusted one, never a review release.
     const source = stripComments(read(GUEST_ADD_ROUTE));
-    expect(source).toMatch(/const reviewFields = resolveGuestAddReviewFields\(\{[^}]*nowFlagged: requiresAdminReview,\s*\}\);/);
+    expect(source).toMatch(/const reviewFields = resolveGuestAddReviewFields\(\{[^}]*change: supervision,[^}]*\}\);/);
     const start = source.indexOf("const updatedBooking = await tx.booking.update({");
     expect(start, "the route's booking write").toBeGreaterThan(-1);
     const write = source.slice(start, source.indexOf("include:", start));
-    expect(write).toMatch(/\.\.\.reviewFields,\s*status: holdAdjustedStatus,\s*\}/);
+    expect(write).toMatch(/\.\.\.\(await settledSupervisionReviewData\(tx, booking, reviewFields, booking\.guests\)\),\s*status: holdAdjustedStatus,\s*\}/);
     expect(source).not.toMatch(/AWAITING_REVIEW/);
   });
 

@@ -163,7 +163,7 @@ export const BOOKING_BLOCKER_DESCRIPTIONS: Record<
   whole_lodge_held:
     "Another booking holds SOLE OCCUPANCY of the lodge on at least one of these nights. That is a hard block on any other admission and an admin over-capacity override cannot punch through it.",
   admin_review_pending:
-    "A Booking Officer review of this booking is still PENDING, and while it is the party is BLOCKED from checking in. Today the only reason is a party of under-18s with no adult. An officer has to decide before they arrive.",
+    "A Booking Officer review of this booking is still PENDING, and while it is the party is BLOCKED from checking in. Today the only reason is that a child on it has a night with no adult who has agreed to come. An officer has to decide before they arrive.",
   hosting_review_pending:
     "An adult-member hosting review of this booking is still PENDING: it has non-member guests on nights when no adult member is staying. This does NOT block arrival — it is a club membership rule an administrator may accept, and it clears itself the moment an adult member covers the nights.",
   policy_minimum_stay:

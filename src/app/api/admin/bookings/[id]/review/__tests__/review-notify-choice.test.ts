@@ -23,6 +23,14 @@ const h = vi.hoisted(() => ({
   logAudit: vi.fn(),
 }));
 
+// The nights on the card and its key have their own suites
+// (`children-need-an-adult.realdb.test.ts`); here nothing is left uncovered.
+vi.mock("@/lib/adult-supervision-card", () => ({
+  loadSupervisionDecision: async () => ({
+    card: { key: "nothing-shown", uncoveredNights: [], hostingNights: [], hostingPending: false },
+    evidence: { version: 1, uncovered: [], decided: [] },
+  }),
+}));
 vi.mock("@/lib/require-recent-auth", () => ({
   requireRecentAuth: async () => ({ ok: true }),
 }));
@@ -119,7 +127,7 @@ describe("PATCH /api/admin/bookings/[id]/review notify choice (#1790) — approv
     const response = await PATCH(req({ status: "APPROVED" }), { params });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ success: true, decision: "APPROVED", approvalEmail: "not_sent" });
-    expect(auditFor("booking.review.approve").metadata).toEqual({ decision: "APPROVED" });
+    expect(auditFor("booking.review.approve").metadata).toEqual({ decision: "APPROVED", decidedNights: { supervision: [], hosting: false } });
     expect(auditFor("booking.review.approval_email")).toMatchObject({
       targetId: "b1", memberDisclosure: { visibility: "internal" }, metadata: { approvalEmail: "not_sent" },
     });

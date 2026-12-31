@@ -67,6 +67,8 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/adult-supervision-double")).builtInSupervision(await importOriginal()));
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 
 // The money projection the loader adds to a FOUND booking is beside the point

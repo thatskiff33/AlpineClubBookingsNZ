@@ -188,7 +188,7 @@ const ONE_BOOKING_TOOLS: readonly McpAction[] = [
     id: "copy_booking_to_draft",
     title: "Copy a booking to a new draft",
     summary:
-      "Officer: copy a booking's party to a new draft booking starting on `checkIn` (`YYYY-MM-DD`), keeping the length of stay. Answers with the new draft's id, dates and status. Member guests from another family are emailed that they were added. Cannot be undone from the app.",
+      "Officer: copy a booking's party to a new draft booking starting on `checkIn` (`YYYY-MM-DD`), keeping the length of stay. Answers with the new draft's id, dates and status. Member guests from another family are emailed that they were added. When a child would stay a night with no adult, answers 409 with the nights until `adultSupervisionReason` is sent. Cannot be undone from the app.",
     method: "POST",
     path: "/api/admin/bookings/[id]/copy",
     params: bookingIdParamsSchema,

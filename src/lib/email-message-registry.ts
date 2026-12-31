@@ -857,8 +857,8 @@ const TEMPLATE_TRIGGER_METADATA: Partial<
   },
   "admin-minors-review": {
     triggerSummary:
-      "Paid booking edited into a minors-only (no-adult) composition",
-    frequency: "Once when a guest removal or batch edit newly trips the flag",
+      "A paid booking changed so that a child has a night with no adult who has agreed to come",
+    frequency: "Once when a change newly trips the flag, on the booking changed or the other half of a split one",
   },
   "admin-owner-substitution": {
     triggerSummary:

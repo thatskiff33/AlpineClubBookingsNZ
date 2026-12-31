@@ -272,7 +272,7 @@ describe("sendAdminMinorsOnlyReviewAlert (#1372 / #1422)", () => {
 
     expect(sharedMocks.sendToAdmins).toHaveBeenCalledWith(
       expect.objectContaining({
-        subject: expect.stringContaining("only under-18 guests"),
+        subject: expect.stringContaining("a child has a night with no adult"),
         templateName: "admin-minors-review",
         // #1422: fires on its own "Booking review required" preference so
         // muting routine new-booking alerts does not silence this review alert.

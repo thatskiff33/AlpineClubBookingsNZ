@@ -520,6 +520,7 @@ describe("the hosting-coverage state-key format (#3232, INV-SSOT-001)", () => {
       proposals: [
         { bookingId: "b-main", checkIn: "2026-08-20", checkOut: "2026-08-22" },
       ],
+      reviews: [],
       combinedAmountDueCents: 100,
       combinedRefundCents: 0,
       combinedChangeFeeCents: 50,

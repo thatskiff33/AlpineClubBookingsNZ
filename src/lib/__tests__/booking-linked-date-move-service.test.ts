@@ -258,6 +258,8 @@ function batchResult(
       quotedRefundRoute: "NONE" as const,
     },
     booking: { id: bookingId, checkIn: range.checkIn, checkOut: range.checkOut },
+    openedNights: [],
+    otherHalvesOpened: [],
     priceDiffCents: money.priceDiffCents,
     changeFeeCents,
     additionalAmountCents: Math.max(0, money.additionalAmountCents - waived),
@@ -343,6 +345,8 @@ function installTransaction() {
       return 1;
     }),
     booking: { findUnique: h.bookingFindUnique },
+    // None of these bookings has a child, so the order is the one they were read in.
+    bookingGuest: { findMany: async () => [] },
   };
   h.txClient = tx as unknown as Record<string, unknown>;
   h.transaction.mockImplementation(
@@ -916,6 +920,7 @@ describe("what the member is charged, once, for both (#3232 D2)", () => {
             checkOut: "2026-08-22",
           },
         ],
+        reviews: [],
         combinedAmountDueCents: 3_500,
         combinedRefundCents: 200,
         combinedChangeFeeCents: 2_000,

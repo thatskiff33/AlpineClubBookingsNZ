@@ -93,6 +93,14 @@ the preview says so. When it is there it replaces the club's and every lodge's
 answer, like the two files above. Leave `basis` blank for a lodge that follows
 the club.
 
+The last column of `booking-policies/adult-member-hosting.csv`,
+`childrenWithoutAdult`, carries **Children without an adult**: `DISABLED` (allowed)
+or `ADMIN_REVIEW_REQUIRED` (sent to a Booking Officer). Leave it **blank** where
+nobody has chosen, which is a lodge following the club. `ENFORCED` is refused in the
+preview, because refusing the booking is not available yet. A file from before the
+column still imports and leaves that choice alone: a lodge or club the old file
+leaves out keeps its children's choice, and only its hosting settings are cleared.
+
 `booking-policies/adult-member-hosting.csv` gained a fourth column,
 `hostScopes` (#2569). Leave the cell **blank** to inherit — a lodge following the
 club, or a club that has not chosen — or name the scopes that count, separated by

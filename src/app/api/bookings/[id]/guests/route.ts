@@ -48,7 +48,7 @@ import {
   type PromoAdjustmentTarget,
 } from "@/lib/night-adjustment-write";
 import type { PromoCoverageNotice } from "@/lib/promo-cap-coverage";
-import { ApiError as SharedApiError } from "@/lib/api-error";
+import { ApiError } from "@/lib/api-error";
 import { ORGANISER_CHILD_CHARGE_REFUSAL, paidByOrganiserCard, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { refuseOrganiserBankChildPriceChangeInGroupCancel } from "@/lib/group-cancel-in-progress";
 import { logAudit } from "@/lib/audit";
@@ -115,8 +115,8 @@ import {
   PaidUpAdultMemberRequiredError,
   toSubscriptionLockoutParticipants,
 } from "@/lib/subscription-lockout-enforcement";
-import { requiresAdultSupervisionReview } from "@/lib/booking-review";
 // Imported directly, not through the barrel: route tests mock the barrel whole.
+import { loadSupervisionChange, settledSupervisionReviewData, writeOtherHalfReviews } from "@/lib/adult-supervision-party";
 import { resolveGuestAddReviewFields } from "@/lib/booking-modify-review";
 import {
   activeLifecycleEditRefusal,
@@ -592,19 +592,28 @@ export async function POST(
       // The rows themselves, not the pricing view: they carry each guest's
       // consent (stored, or planned for an added row), and only an agreed adult
       // counts (#3770, owner decision).
-      const requiresAdminReview = requiresAdultSupervisionReview([
-        ...booking.guests,
-        ...normalizedNewGuests.map((guest) => ({
-          ageTier: guest.ageTier,
-          consentStatus: guestConsentStatus(guest),
-        })),
-      ]);
+      const supervision = await loadSupervisionChange(tx, { ...booking, lodgeId: bookingLodgeId }, {
+        checkIn: booking.checkIn,
+        checkOut: booking.checkOut,
+        guests: [
+          ...booking.guests,
+          ...normalizedNewGuests.map((guest) => ({
+            ageTier: guest.ageTier,
+            consentStatus: guestConsentStatus(guest),
+            // An added guest stays the whole booking.
+            stayStart: null,
+            stayEnd: null,
+            nights: null,
+          })),
+        ],
+      });
       // The full edit's own answer (`INV-MOD-013`), decided before anything is written.
       const reviewFields = resolveGuestAddReviewFields({
         booking,
         role: actorRole,
         actorId: session.user.id,
-        nowFlagged: requiresAdminReview,
+        change: supervision,
+        format,
       });
 
       const groupDiscountSetting = await tx.groupDiscountSetting.findUnique({
@@ -964,7 +973,7 @@ export async function POST(
           finalPriceCents: newFinalPriceCents,
           hasNonMembers,
           nonMemberHoldUntil,
-          ...reviewFields,
+          ...(await settledSupervisionReviewData(tx, booking, reviewFields, booking.guests)),
           status: holdAdjustedStatus,
         },
         include: { guests: true, payment: true },
@@ -989,6 +998,7 @@ export async function POST(
       // take exact-night cover away from another booking on this account (a night
       // range that shifts, an adult member whose row is replaced). The disposition
       // travels with the actor.
+      await writeOtherHalfReviews(tx, supervision, { actorId: session.user.id, format });
       await reconcileAdultMemberHostingReviewWithSiblings(bookingId, tx, { yearEndMonth,
           ...hostingCoverageActorOptions({
             // #3232: a guest change moves nobody's dates, so no vacated window.
@@ -1367,10 +1377,7 @@ export async function POST(
         { status: 409 },
       );
     }
-    if (err instanceof ApiError) {
-      return NextResponse.json({ error: err.message }, { status: err.status });
-    }
-    // #2543 — must be tested BEFORE the shared-ApiError branch below (it is a
+    // #2543 — must be tested BEFORE the generic ApiError branch below (it is a
     // subclass): the refusal carries the frozen exception evidence that tells
     // the member they may ask a Booking Officer, and the generic branch would
     // flatten it to a bare sentence and close that door.
@@ -1389,7 +1396,7 @@ export async function POST(
         { status: err.status },
       );
     }
-    // #2576 §6, ABOVE the shared-ApiError branch below: this refusal is a
+    // #2576 §6, ABOVE the generic ApiError branch below: this refusal is a
     // subclass, and answered generically the member loses the list of their own
     // bookings, lodges and nights that tells them what to fix.
     if (err instanceof SameOwnerCoverageWouldBreakError) {
@@ -1405,10 +1412,9 @@ export async function POST(
         { status: err.status },
       );
     }
-    // Shared-lib domain errors (e.g. the #1032 quote-priced edit block from
-    // assertBookingNotQuotePriced) are the shared ApiError class, distinct
-    // from this route's local ApiError above.
-    if (err instanceof SharedApiError) {
+    // This route's own refusals and the shared modules' (e.g. the #1032
+    // quote-priced edit block from assertBookingNotQuotePriced).
+    if (err instanceof ApiError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
     // #1888 — unexpected (non-typed) errors must not leak their message to
@@ -1418,14 +1424,5 @@ export async function POST(
       { error: "Failed to add guests" },
       { status: 400 }
     );
-  }
-}
-
-class ApiError extends Error {
-  constructor(
-    message: string,
-    public status: number
-  ) {
-    super(message);
   }
 }

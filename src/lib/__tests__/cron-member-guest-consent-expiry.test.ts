@@ -305,6 +305,7 @@ beforeEach(() => {
       bookingModificationId: `mod-${guestId}`,
       hasIssuedXeroInvoice: false,
       paymentStatus: null,
+      otherHalvesBlocked: [],
       priceDiffCents: -4500,
       xeroRefundAmountCents: 0,
       settlementMethod: "credit",

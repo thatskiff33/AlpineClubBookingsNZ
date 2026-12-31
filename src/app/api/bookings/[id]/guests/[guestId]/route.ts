@@ -19,11 +19,8 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
 import { getClientIp } from "@/lib/rate-limit-http";
-import {
-  sendAdminMinorsOnlyReviewAlert,
-  sendBookingModifiedEmail,
-} from "@/lib/email";
-import { ADULT_SUPERVISION_REVIEW_REASON } from "@/lib/booking-review";
+import { sendBookingModifiedEmail } from "@/lib/email";
+import { alertBlockedForReview } from "@/lib/blocked-for-review-alert";
 import type { FreedBookingNights } from "@/lib/booking-edit-freed-nights";
 import { startWaitlistPassForFreedNights } from "@/lib/booking-edit-waitlist-pass";
 import { noticeMemberGuestsWithdrawn } from "@/lib/booking-guest-notices";
@@ -382,25 +379,13 @@ export async function DELETE(
     // #1372: removing the last adult from a paid booking blocks its lodge
     // check-in (the booking KEEPS its PAID status). Nudge admins to review it,
     // best-effort — an email failure must never block the removal.
-    if (result.minorsOnlyReviewNewlyFlagged) {
-      sendAdminMinorsOnlyReviewAlert({
-        memberName: result.memberName,
-        checkIn: result.booking.checkIn,
-        checkOut: result.booking.checkOut,
-        guestCount: result.booking.guests.length,
-        reviewReason: ADULT_SUPERVISION_REVIEW_REASON,
-      }).catch((err) =>
-        logger.error(
-          { err, bookingId },
-          "Failed to send minors-only review admin alert",
-        ),
-      );
-    }
+    alertBlockedForReview(bookingId, result);
 
     const booking = memberBookingReply(result.booking);
     // The booking's owner, or a Full Admin acting for them: the payer's figures and client secret are theirs.
     const actsForOwner = session.user.id === result.memberId || authorizationRoleFromAccessRoles(session.user) === "ADMIN";
-    if (!actsForOwner) return NextResponse.json({ booking });
+    // A Booking Officer reads what the removal did to the other half, as on the other doors; a guest leaving does not.
+    if (!actsForOwner) return NextResponse.json({ booking, ...(managementRole === "ADMIN" ? { otherHalfNotice: result.otherHalfNotice } : {}) });
     return NextResponse.json({
       booking,
       priceDiffCents: result.priceDiffCents,
@@ -418,6 +403,7 @@ export async function DELETE(
       // not. Null unless a usage cap left somebody out.
       promoCoverage: result.promoCoverage,
       choreWarnings: result.choreWarnings,
+      otherHalfNotice: result.otherHalfNotice,
     });
   } catch (err) {
     // The removal commits before its refund and additional-ask steps, so a
