@@ -69,11 +69,16 @@ export function isSupervisedChild(guest: { ageTier: string }): boolean {
   return CHILD_TIERS.has(guest.ageTier);
 }
 
+/** An adult who has agreed to come: the only guest who covers a child's night. */
+export function isSupervisingAdult(guest: GuestWithConsent & { ageTier: string }): boolean {
+  return guest.ageTier === "ADULT" && isGuestOperationallyPresent(guest);
+}
+
 /** The nights an adult who has agreed is staying. */
 export function supervisedNights(guests: readonly SupervisionGuest[], booking: BookingStayRange): Set<string> {
   return new Set(
     guests
-      .filter((guest) => guest.ageTier === "ADULT" && isGuestOperationallyPresent(guest))
+      .filter(isSupervisingAdult)
       .flatMap((guest) => getGuestBedNightKeys(guest, booking)),
   );
 }

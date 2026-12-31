@@ -31,7 +31,7 @@ import { linkModificationToOutstandingChangeRequest } from "@/lib/booking-change
 import { assertBookingEnvelopeInvariants } from "@/lib/booking-envelope-invariants";
 import { resolveDateChangeReviewFields, supervisionReviewData } from "@/lib/booking-modify-review";
 import { alertBlockedForReview } from "@/lib/blocked-for-review-alert";
-import { loadSupervisionChange, writeOtherHalfReviews } from "@/lib/adult-supervision-party";
+import { loadSupervisionChange, writeOtherHalfReviews, writeSupervisionReview } from "@/lib/adult-supervision-party";
 import {
   hostingCoverageActorOptions,
   reconcileAdultMemberHostingReviewWithSiblings,
@@ -1865,6 +1865,7 @@ export async function adminShiftBookingDates({
     const newNonMemberHoldUntil = recalculatedHold.nonMemberHoldUntil;
     const newStatus = recalculatedHold.releasesToPaymentPending ? "PAYMENT_PENDING" : booking.status;
 
+    await writeSupervisionReview(tx, bookingId, reviewUpdate);
     // Update the booking envelope ONLY — every price field is left as booked.
     const updatedBooking = await tx.booking.update({
       where: { id: bookingId },
@@ -1873,7 +1874,6 @@ export async function adminShiftBookingDates({
         checkOut: newCheckOut,
         nonMemberHoldUntil: newNonMemberHoldUntil,
         status: newStatus,
-        ...supervisionReviewData(reviewUpdate),
         // Persisted capacity override (#1771): this shift re-evaluates capacity
         // against the *new* nights, so RECONCILE the marker — stamp when the
         // shift was admitted over capacity behind a confirm, and CLEAR any

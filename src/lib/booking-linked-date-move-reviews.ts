@@ -1,15 +1,17 @@
 import type { Prisma } from "@prisma/client";
 
-import { isSupervisedChild, nightsOf } from "@/lib/adult-supervision";
+import { isSupervisingAdult, nightsOf } from "@/lib/adult-supervision";
 import { parseSupervisionEvidence } from "@/lib/adult-supervision-evidence";
+import { reviewStopsCheckIn } from "@/lib/adult-supervision-party";
 import type { BatchModificationResponse } from "@/lib/booking-batch-modification-service";
 import type { LinkedMoveReview } from "@/lib/hosting-coverage-linked-move-client";
 
 /**
- * The bookings a linked move drags along, in the order it moves them: those with no
- * child first. Of two halves of a split booking, the one whose adult covers the
- * other's child is then already there when the child's is judged, so an unpaid one is
- * never parked for a gap the finished move does not have.
+ * The bookings a linked move drags along, in the order it moves them: those with an
+ * adult who has agreed to come first. A dates-only move puts every guest on every
+ * night, so such a half covers its own children, and is there already when the half
+ * that relies on it is judged. An unpaid one is then never parked for a gap the
+ * finished move does not have.
  */
 export async function coverMovesFirst<Row extends { bookingId: string }>(
   tx: Pick<Prisma.TransactionClient, "bookingGuest">,
@@ -18,10 +20,10 @@ export async function coverMovesFirst<Row extends { bookingId: string }>(
   if (rows.length < 2) return [...rows];
   const guests = await tx.bookingGuest.findMany({
     where: { bookingId: { in: rows.map(({ bookingId }) => bookingId) } },
-    select: { bookingId: true, ageTier: true },
+    select: { bookingId: true, ageTier: true, consentStatus: true },
   });
-  const withChild = new Set(guests.filter(isSupervisedChild).map(({ bookingId }) => bookingId));
-  return [...rows.filter((row) => !withChild.has(row.bookingId)), ...rows.filter((row) => withChild.has(row.bookingId))];
+  const covers = new Set(guests.filter(isSupervisingAdult).map(({ bookingId }) => bookingId));
+  return [...rows.filter((row) => covers.has(row.bookingId)), ...rows.filter((row) => !covers.has(row.bookingId))];
 }
 
 /**
@@ -29,9 +31,8 @@ export async function coverMovesFirst<Row extends { bookingId: string }>(
  * for the offer and its accept key: on each booking, and on the other half of a split
  * one that stays where it is.
  *
- * Read once every booking has moved. Two halves moving together are judged one after
- * the other, so the first can open a review that the second one's move closes or
- * narrows: only nights a review still records are named, and a half that moved too is
+ * Read once every booking has moved. A half's review can be opened by the other half's
+ * move and closed or narrowed by its own: only nights a review still records are named, and a half that moved too is
  * named as itself.
  */
 export async function linkedMoveReviewsLeft(
@@ -73,7 +74,7 @@ export async function linkedMoveReviewsLeft(
               cannotCheckIn: halves.some((half) => half.cannotCheckIn),
             }
           : null;
-      return [[bookingId, { reviewNights, cannotCheckIn: result.booking.status !== "AWAITING_REVIEW", otherPart }]];
+      return [[bookingId, { reviewNights, cannotCheckIn: reviewStopsCheckIn(result.booking.status), otherPart }]];
     }),
   );
 }

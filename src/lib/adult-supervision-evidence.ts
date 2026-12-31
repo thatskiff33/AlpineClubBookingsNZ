@@ -7,6 +7,7 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 import type { ChildNights } from "@/lib/adult-supervision";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 const childNightsSchema = z.object({ guestId: z.string(), nights: z.array(z.string()) });
 const evidenceSchema = z.object({
@@ -46,7 +47,7 @@ export function joinChildNights(...lists: ReadonlyArray<readonly ChildNights[]>)
   return [...byChild]
     .filter(([, nights]) => nights.size > 0)
     .map(([guestId, nights]) => ({ guestId, nights: [...nights].sort() }))
-    .sort((a, b) => (a.guestId < b.guestId ? -1 : a.guestId > b.guestId ? 1 : 0));
+    .sort((a, b) => compareOrdinal(a.guestId, b.guestId));
 }
 
 function filterChildNights(from: readonly ChildNights[], other: readonly ChildNights[], keepShared: boolean): ChildNights[] {

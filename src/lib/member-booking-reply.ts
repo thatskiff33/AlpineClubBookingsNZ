@@ -75,6 +75,7 @@ export type OfficerOnlyBookingField =
         | (typeof MEMBER_BOOKING_CHANGE_REQUEST_EXCLUDED_COLUMNS)[number]
         | `noEmails${string}`
         | `adultMemberHostingReview${string}`
+        | "adultSupervisionEvidence"
         | `adminCapacityHold${string}`
         | `capacityOverridden${string}`
         | `wholeLodgeHold${string}`

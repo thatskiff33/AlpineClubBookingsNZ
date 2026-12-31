@@ -34,6 +34,7 @@ import { HOSTING_COVERAGE_STATE_KEY_PATTERN } from "@/lib/hosting-coverage-overr
 import { describeSupervisionNights } from "@/lib/adult-supervision";
 import { isCalendarDate } from "@/lib/club-time";
 import type { ClubFormat } from "@/lib/club-format";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
  * One booking the offer would move alongside the one the member asked about.
@@ -99,7 +100,7 @@ export function linkedMoveReviews(
     .flatMap(({ bookingId, reviewNights = [], cannotCheckIn = false, otherPart = null }) =>
       reviewNights.length > 0 || otherPart ? [{ bookingId, reviewNights, cannotCheckIn, otherPart }] : [],
     )
-    .sort((a, b) => (a.bookingId < b.bookingId ? -1 : a.bookingId > b.bookingId ? 1 : 0));
+    .sort((a, b) => compareOrdinal(a.bookingId, b.bookingId));
 }
 
 /** What the offer tells the member of that before they accept. */

@@ -1261,9 +1261,9 @@ compliant indefinitely.
   (`INV-ADDPAY-004`). The preview and the save's reply name the nights
   (`otherHalfReviewNotice`), never a guest: that half may not be the reader's to see.
 - **Two limits.** Cancelling one half does not judge the other (ALP-1391). A linked
-  move of both halves judges each as it moves, one with no child first. It can email
-  officers about a review the finished move does not need or, where both halves have
-  a child, hold an unpaid one for it. It never misses one.
+  move judges each half as it moves, those with an agreed adult first
+  (`coverMovesFirst`). It opens no review the finished move does not need on an unpaid
+  half, but can email officers about one on a paid half. It never misses one.
 - **A waitlist offer is judged at the lodge making it**, under that lodge's choice,
   on the nights left, with a member asked again there not yet an adult
   (`INV-GUEST-021`).

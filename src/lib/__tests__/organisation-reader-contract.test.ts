@@ -76,10 +76,14 @@ const LATER_REQUEST_COLUMNS = ["applyAccountCredit", "pendingAdultCount"];
 // is when a group joiner came to stand where they do (ALP-1164, `INV-PAY-033`),
 // on the same terms: nullable, no default. The two waitlist columns are the
 // check-in first asked for and the minimum stay rule an offer was made under
-// (ALP-1269, `INV-CAP-044`), on the same terms again.
+// (ALP-1269, `INV-CAP-044`), on the same terms again. `adultSupervisionEvidence`
+// (ALP-1353, `INV-HOST-056`) holds guest ids and nights, no names: only the officers'
+// two booking lists send it on, whose readers see those nights already, and
+// `OfficerOnlyBookingField` stops a booking or group route naming it.
 const LATER_BOOKING_COLUMNS = [
   "savedCardClaimAt",
   "groupPlaceSince",
+  "adultSupervisionEvidence",
   "waitlistRequestedCheckIn",
   "waitlistOfferMinimumStayBasis",
 ];

@@ -33,7 +33,7 @@ const h = vi.hoisted(() => ({
 const tx = {
   // #1881 — the date service takes the global lock(1) via $executeRaw.
   $executeRaw: vi.fn().mockResolvedValue(undefined),
-  booking: { findUnique: h.txBookingFindUnique, update: h.txBookingUpdate },
+  booking: { findUnique: h.txBookingFindUnique, update: h.txBookingUpdate, updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
   bookingGuest: { update: h.txGuestUpdate },
   // #3276: the night adjustment build-up writer reads and rewrites these.
   bookingGuestNightAdjustment: {

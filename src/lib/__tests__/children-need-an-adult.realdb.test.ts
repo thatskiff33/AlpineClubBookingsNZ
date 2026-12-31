@@ -781,6 +781,15 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
         expect(await review(teen)).toMatchObject({ status: "PAYMENT_PENDING", requiresAdminReview: false });
       });
 
+      it.each(["teenager", "visitor"])("opens nothing on an unpaid half the other half's adult still covers, with a child of their own, the %s's first in order", async (first) => {
+        const { a, teen } = await split(false, { first, alsoVisiting: [["CHILD", [FRI, SAT]]], teen: { status: "PAYMENT_PENDING", paid: false } });
+        const offer = await save(a, MOVED);
+        expect(offer, JSON.stringify(offer.body)).toMatchObject({ http: 409, body: { linkedMoveAvailable: true } });
+        expect(offer.body.error).not.toMatch(/officer must approve/i);
+        expect(await save(a, { ...MOVED, ...accepting(offer.body) })).toMatchObject({ http: 200 });
+        expect(await review(teen)).toMatchObject({ status: "PAYMENT_PENDING", requiresAdminReview: false, adultSupervisionEvidence: null });
+      });
+
       it.each(["teenager", "visitor"])("names a half that came along once, as itself, when it is still left short, the %s's moved first", async (first) => {
         const { a, teen } = await split(false, { first, visits: [FRI], alsoVisiting: [["YOUTH", [FRI]]] });
         const offer = await save(a, MOVED);

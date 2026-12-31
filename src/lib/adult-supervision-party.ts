@@ -5,7 +5,7 @@
  * takes a second connection (`INV-LOCK-004`). No lock is taken here: the other
  * half is at the same lodge, under the keys the caller already holds.
  */
-import type { Prisma } from "@prisma/client";
+import type { BookingStatus, Prisma } from "@prisma/client";
 
 import {
   loadAdultMemberHostingPolicy,
@@ -251,11 +251,16 @@ export interface NewlyBlockedBooking {
   adminReviewReason: string | null;
 }
 
+/** Whether an open review stops the booking's check-in; on one still to be paid it stops the payment. */
+export function reviewStopsCheckIn(status: BookingStatus): boolean {
+  return status !== "AWAITING_REVIEW" && !UNPAID_REVIEWABLE_STATUSES.includes(status);
+}
+
 /** The nights a change opens on one other half, which an officer must approve. */
 export interface OpenedOtherHalf {
   bookingId: string;
   nights: string[];
-  /** It is not waiting to be paid, so what the review stops is its check-in; else it stops the payment. */
+  /** `reviewStopsCheckIn`. */
   cannotCheckIn: boolean;
 }
 
@@ -263,8 +268,7 @@ function openedOtherHalves({ otherHalves }: Pick<SupervisionChange, "otherHalves
   return otherHalves.flatMap(({ booking, change }) => {
     if (sameChildNights(change.before, change.after)) return [];
     const { nights } = supervisionPreview(booking, change);
-    const cannotCheckIn = booking.status !== "AWAITING_REVIEW" && !UNPAID_REVIEWABLE_STATUSES.includes(booking.status);
-    return nights.length > 0 ? [{ bookingId: booking.id, nights, cannotCheckIn }] : [];
+    return nights.length > 0 ? [{ bookingId: booking.id, nights, cannotCheckIn: reviewStopsCheckIn(booking.status) }] : [];
   });
 }
 
@@ -296,6 +300,31 @@ export interface OtherHalfReviews {
 }
 
 /**
+ * Write a decided review on its own: its columns and nothing else. They are named one
+ * by one, so the money census (`INV-MONEY-031`) reads that no price is among them.
+ */
+export async function writeSupervisionReview(
+  tx: Pick<Prisma.TransactionClient, "booking">,
+  bookingId: string,
+  update: SupervisionReviewUpdate,
+): Promise<void> {
+  const review = supervisionReviewData(update);
+  await tx.booking.updateMany({
+    where: { id: bookingId, deletedAt: null },
+    data: {
+      requiresAdminReview: review.requiresAdminReview,
+      adminReviewReason: review.adminReviewReason,
+      memberReviewJustification: review.memberReviewJustification,
+      adminReviewStatus: review.adminReviewStatus,
+      adminReviewNotes: review.adminReviewNotes,
+      adminReviewedById: review.adminReviewedById,
+      adminReviewedAt: review.adminReviewedAt,
+      adultSupervisionEvidence: review.adultSupervisionEvidence,
+    },
+  });
+}
+
+/**
  * Write what the change did to the other half's review, in the caller's
  * transaction. Only its review columns: its status, its beds and its price stay.
  * Returns each paid half this newly keeps from check-in, to tell officers about
@@ -312,10 +341,7 @@ export async function writeOtherHalfReviews(
     // Whoever makes the change was not shown this half's nights, so an officer's
     // change never approves them: it is always judged as a member's.
     const update = resolveModifyReviewUpdate({ booking, role: "USER", actorId, change, format, door: OTHER_HALF_DOOR });
-    await tx.booking.updateMany({
-      where: { id: booking.id, deletedAt: null },
-      data: supervisionReviewData(update),
-    });
+    await writeSupervisionReview(tx, booking.id, update);
     if (minorsReviewAlertShouldFire({ previous: booking, updated: { ...update, status: booking.status } })) {
       blocked.push({ ...booking, adminReviewReason: update.adminReviewReason });
     }
