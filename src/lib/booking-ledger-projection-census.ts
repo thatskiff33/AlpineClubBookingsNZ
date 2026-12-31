@@ -114,7 +114,7 @@ export const BOOKING_LEDGER_IDENTITIES = [
 ] as const;
 export type BookingLedgerIdentity = (typeof BOOKING_LEDGER_IDENTITIES)[number];
 /** The identities the journal comparison adds to every evaluation, never the seven's own judgement. */
-const JOURNAL_IDENTITIES: ReadonlySet<BookingLedgerIdentity> = new Set(["JOURNAL", "JOURNAL_PENDING", "JOURNAL_REFUND_PAYABLE"]);
+export const JOURNAL_IDENTITIES: ReadonlySet<BookingLedgerIdentity> = new Set(["JOURNAL", "JOURNAL_PENDING", "JOURNAL_REFUND_PAYABLE"]);
 
 export type BookingLedgerIdentityStatus = "NOT_APPLICABLE" | "AGREE" | "DISAGREE" | "CLASSIFIED" | "COVERAGE";
 

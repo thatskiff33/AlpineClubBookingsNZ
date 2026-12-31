@@ -242,6 +242,37 @@ async function postedEdit(
   });
 }
 
+/** Stripe's stored balance transactions of refunds on a booking's card charge, as `member-money:stripe-evidence` keeps them. */
+export async function storeRefundEvidence(prisma: PrismaClient, bookingId: string, refundCents: readonly number[]): Promise<string[]> {
+  const refundIds = refundCents.map((_, index) => `re_${bookingId}-${index + 1}`);
+  await prisma.stripeBalanceTransactionEvidence.createMany({
+    data: refundCents.map((cents, index) => ({
+      id: `txn_${bookingId}-${index + 1}`, type: "refund", reportingCategory: "refund", amountCents: -cents, feeCents: 0, netCents: -cents, currency: "nzd",
+      feeDetails: [], sourceId: refundIds[index]!, paymentIntentId: `pi_${bookingId}`, stripeRefundId: refundIds[index]!, stripeCreatedAt: new Date("2026-05-01T00:00:00.000Z"),
+    })),
+  });
+  return refundIds;
+}
+
+/**
+ * #4521: a card booking cancelled at the lodge's 50% tier before payments had
+ * rows of their own. The real settle and cancel make it (the cancel's inline
+ * Stripe call has no key here, and fails as an outage would); then what a
+ * pre-ledger payment never had goes - its transaction row, its refund row, its
+ * recovery row - and only the running total says $100.00 went back.
+ */
+export async function createLegacyRefundedCancellation(prisma: PrismaClient, names: HistoryNames, bookingId: string): Promise<void> {
+  await createBooking(prisma, names, bookingId, { payment: { amountCents: 20_000, source: "STRIPE", intent: `pi_${bookingId}` } });
+  await settleByCard(bookingId, 20_000);
+  tick();
+  const { cancelBooking } = await import("@/lib/booking-cancel");
+  expect((await cancelBooking(bookingId, names.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card")).status).toBe(200);
+  await stripAllLines(prisma, bookingId);
+  await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId } });
+  await prisma.paymentTransaction.deleteMany({ where: { payment: { bookingId } } });
+  await prisma.payment.update({ where: { bookingId }, data: { status: "PARTIALLY_REFUNDED", refundedAmountCents: 10_000, stripePaymentIntentId: `pi_${bookingId}` } });
+}
+
 /** A parked edit's review, raised as every edit door raises it: under lock(1). */
 async function raiseReview(prisma: PrismaClient, names: HistoryNames, bookingId: string, guestId: string, modificationId: string): Promise<string> {
   tick();
@@ -288,6 +319,7 @@ export const HISTORIES = [
   "review-closure",
   "change-fee",
   "two-edits",
+  "legacy-card-refunds",
 ] as const;
 export type HistoryName = (typeof HISTORIES)[number];
 
@@ -420,6 +452,11 @@ export async function buildBookingLedgerHistories(prisma: PrismaClient, prefix: 
   await stripModificationLines(prisma, two, `${two}-e2`);
   await stripModificationLines(prisma, two, `${two}-e1`);
 
+  // #4521: a cancellation whose two card refunds have no rows, both held in Stripe's stored records.
+  const legacy = id("legacy-card-refunds");
+  await createLegacyRefundedCancellation(prisma, names, legacy);
+  await storeRefundEvidence(prisma, legacy, [6_000, 4_000]);
+
   return Object.fromEntries(HISTORIES.map((name) => [name, id(name)])) as Record<HistoryName, string>;
 }
 
@@ -498,6 +535,7 @@ export async function cleanHistories(prisma: PrismaClient, prefix: string): Prom
   await prisma.auditLog.deleteMany({ where: { targetId: { in: ids } } });
   await prisma.bookingModification.deleteMany({ where });
   await prisma.paymentRefund.deleteMany({ where: { paymentId: { in: paymentIds } } });
+  await prisma.stripeBalanceTransactionEvidence.deleteMany({ where: { paymentIntentId: { startsWith: `pi_${prefix}` } } });
   await prisma.paymentTransaction.deleteMany({ where: { paymentId: { in: paymentIds } } });
   await prisma.payment.deleteMany({ where });
   await prisma.bookingGuest.deleteMany({ where });
