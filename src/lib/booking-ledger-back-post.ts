@@ -69,6 +69,7 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { planGroupChildBackPost } from "@/lib/booking-ledger-back-post-group";
+import { BackPostRollback, cannotPost, errorMessage, isLockTimeout, namedClasses, type CannotPost } from "@/lib/booking-ledger-back-post-outcome";
 import { completedReviewsWithoutRebase, judgeBackPost, readLegacyCardRefundPlan, recordLegacyCardRefunds, seedLegacyPaymentRows } from "@/lib/booking-ledger-back-post-legacy";
 import { handBackHasNoCardRefund, postHandBackLedgerLine } from "@/lib/booking-ledger-hand-back";
 import { postCancellationLedgerLines } from "@/lib/booking-ledger-cancellation-sync";
@@ -83,10 +84,7 @@ import {
   type ModificationPostingPlan,
 } from "@/lib/booking-ledger-modification-posting";
 import { handBackKey, modificationChangeFeeKey } from "@/lib/booking-ledger-posting-keys";
-import {
-  postConfirmationEditsWithoutLines,
-  type BookingLedgerEvaluation,
-} from "@/lib/booking-ledger-projection-census";
+import { postConfirmationEditsWithoutLines } from "@/lib/booking-ledger-projection-census";
 import { legacySeedCents } from "@/lib/booking-ledger-projection-census-classes";
 import type { BookingLedgerAcknowledgement } from "@/lib/booking-ledger-projection-census-report";
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
@@ -113,7 +111,6 @@ import {
   type BackPostExtras,
   type BackPostLegacyRefund,
   type BackPostRefusal,
-  type BackPostStaleAcknowledgement,
   type BookingBackPostOutcome,
   type BookingLedgerBackPostRun,
 } from "@/lib/booking-ledger-back-post-report";
@@ -127,31 +124,6 @@ import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
 import { lockMemberCreditLedgers } from "@/lib/member-credit-ledger-lock";
 import { cancellationKeptCents } from "@/lib/cancellation-kept";
 import { bookingsCreditRowsWhere, cancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
-
-type CannotPost = Extract<BookingBackPostOutcome, { kind: "CANNOT_POST" }>;
-
-function cannotPost(bookingId: string, reason: BackPostRefusal, detail: string, evaluation?: BookingLedgerEvaluation, stale: BackPostStaleAcknowledgement[] = []): CannotPost {
-  return {
-    bookingId,
-    kind: "CANNOT_POST",
-    reason,
-    detail,
-    disagreements: (evaluation?.identities ?? [])
-      .filter((identity) => identity.status === "DISAGREE")
-      .map(({ identity, columnCents, ledgerCents, deltaCents }) => ({ identity, columnCents, ledgerCents, deltaCents })),
-    coverage: evaluation?.coverage ?? [],
-    integrity: (evaluation?.integrity ?? []).map((finding) => `${finding.kind} on line ${finding.lineId}: ${finding.detail}`),
-    staleAcknowledgements: stale,
-  };
-}
-
-/** Thrown to end a booking's transaction without committing it: a refusal, or any dry run. */
-class BackPostRollback extends Error {
-  constructor(readonly outcome: BookingBackPostOutcome) {
-    super("booking ledger back-post: rolled back");
-    this.name = "BackPostRollback";
-  }
-}
 
 type Tx = Prisma.TransactionClient;
 
@@ -496,15 +468,6 @@ async function planHistoricChargeLines(
 // One booking
 // ---------------------------------------------------------------------------
 
-function namedClasses(evaluation: BookingLedgerEvaluation): string[] {
-  const names = new Set<string>();
-  for (const identity of evaluation.identities) {
-    if (identity.status === "CLASSIFIED") for (const component of identity.explainedBy) names.add(component.name);
-  }
-  for (const instance of evaluation.bookingInstances) names.add(instance.name);
-  return [...names].sort();
-}
-
 /**
  * Post one booking's history inside the caller's transaction, under its locks,
  * and judge the result. Throws `BackPostRollback` for a refusal; returns the
@@ -641,22 +604,6 @@ async function bookingIdPage(client: Pick<PrismaClient, "booking">, after: strin
     select: { id: true },
   });
   return rows.map((row) => row.id);
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-/**
- * PostgreSQL's `lock_not_available` (SQLSTATE 55P03), read from the error's code
- * fields — through the driver adapter, Prisma reports it as P2010 with
- * `meta.driverAdapterError.cause.originalCode` — never from its message text.
- */
-function isLockTimeout(error: unknown, depth = 0): boolean {
-  if (typeof error !== "object" || error === null || depth > 4) return false;
-  const fields = error as { code?: unknown; originalCode?: unknown; meta?: unknown; driverAdapterError?: unknown; cause?: unknown };
-  if (fields.code === "55P03" || fields.originalCode === "55P03") return true;
-  return [fields.meta, fields.driverAdapterError, fields.cause].some((inner) => isLockTimeout(inner, depth + 1));
 }
 
 /**

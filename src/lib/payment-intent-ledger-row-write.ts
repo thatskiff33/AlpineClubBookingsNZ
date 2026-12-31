@@ -57,6 +57,23 @@ export class IntentLedgerRowOnAnotherPaymentError extends Error {
 }
 
 /**
+ * #4521: refuse where an insert that skips an existing row (`skipDuplicates`)
+ * skipped one on another payment. Skipped on this payment, the row is another
+ * writer's of the same intent, and stands.
+ */
+export async function refuseIntentRowsOnAnotherPayment(
+  store: PaymentStore,
+  paymentId: string,
+  rows: ReadonlyArray<{ stripePaymentIntentId?: string | null }>,
+): Promise<void> {
+  const elsewhere = await store.paymentTransaction.findFirst({
+    where: { stripePaymentIntentId: { in: rows.flatMap((row) => row.stripePaymentIntentId ?? []) }, paymentId: { not: paymentId } },
+    select: { stripePaymentIntentId: true, paymentId: true },
+  });
+  if (elsewhere?.stripePaymentIntentId) throw new IntentLedgerRowOnAnotherPaymentError(elsewhere.stripePaymentIntentId, paymentId, elsewhere.paymentId);
+}
+
+/**
  * Update the intent's row where the write may land (any row, or for an edit's
  * write one naming that edit or none); else insert it; else update once more;
  * else refuse. Each step is one statement, so under READ COMMITTED a concurrent

@@ -21,7 +21,7 @@ import { markOwnRefundsOnMovedDebts } from "@/lib/card-refund-moved-debt";
 import { readMigrationFinishedAt } from "@/lib/migration-finished-at";
 import { alertCardRefundCapOverflow, readCardRefundCapOverflow, type CardRefundCapOverflow } from "@/lib/card-refund-cap-overflow";
 import logger from "@/lib/logger";
-import { IntentLedgerRowOnAnotherPaymentError, writePaymentIntentTransaction } from "@/lib/payment-intent-ledger-row-write";
+import { IntentLedgerRowOnAnotherPaymentError, refuseIntentRowsOnAnotherPayment, writePaymentIntentTransaction } from "@/lib/payment-intent-ledger-row-write";
 import { accountCreditDispositionCents } from "@/lib/stripe-cash-refund-evidence";
 import { readPaymentRefundedFloorInputs } from "@/lib/payment-refunded-floor-inputs";
 import type { ClubFormat } from "@/lib/club-format";
@@ -340,22 +340,8 @@ export async function ensurePaymentTransactionsBackfilled(
   const rows = legacyBackfillRows(payment);
   if (rows.length === 0) return payment;
   const { count } = await store.paymentTransaction.createMany({ data: rows, skipDuplicates: true });
-  const seeded = await loadPaymentWithTransactions(store, paymentId);
-  if (count < rows.length && seeded) await refuseIntentsOfAnotherPayment(store, seeded, rows);
-  return seeded;
-}
-
-async function refuseIntentsOfAnotherPayment(
-  store: PaymentStore,
-  payment: NonNullable<Awaited<ReturnType<typeof loadPaymentWithTransactions>>>,
-  rows: ReturnType<typeof legacyBackfillRows>,
-): Promise<void> {
-  const held = new Set(payment.transactions.map((transaction) => transaction.stripePaymentIntentId));
-  for (const { stripePaymentIntentId } of rows) {
-    if (!stripePaymentIntentId || held.has(stripePaymentIntentId)) continue;
-    const row = await store.paymentTransaction.findUnique({ where: { stripePaymentIntentId }, select: { paymentId: true } });
-    if (row) throw new IntentLedgerRowOnAnotherPaymentError(stripePaymentIntentId, payment.id, row.paymentId);
-  }
+  if (count < rows.length) await refuseIntentRowsOnAnotherPayment(store, paymentId, rows);
+  return loadPaymentWithTransactions(store, paymentId);
 }
 
 /**
