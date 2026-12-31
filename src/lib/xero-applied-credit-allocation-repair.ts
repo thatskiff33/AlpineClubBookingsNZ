@@ -4,7 +4,8 @@ import type { ClubFormat } from "@/lib/club-format";
 import { formatCents } from "@/lib/utils";
 import { loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
 import { writtenDownCentsByCreditNote } from "@/lib/xero-credit-note-write-down";
-import { ensureNoteAllocationProvenance, metadataRecord } from "@/lib/xero-applied-credit-allocation-provenance";
+import { getJsonRecord } from "@/lib/xero-inbound/amounts";
+import { ensureNoteAllocationProvenance, type NoteAllocationRecord } from "@/lib/xero-applied-credit-allocation-provenance";
 import { type CreditNoteSlice, findUniqueFundingLot, shareNoteTarget } from "@/lib/xero-applied-credit-note-share";
 import { bookingOfMembersRemainderNote } from "@/lib/xero-remainder-note";
 
@@ -14,7 +15,7 @@ export interface ProviderAppliedCreditTarget {
   xeroCreditNoteId: string;
   amountCents: number;
   /** Other invoices of the same payment whose cents of this note `amountCents` already counts. */
-  otherInvoiceIds?: readonly string[];
+  otherInvoices?: NoteAllocationRecord["otherInvoices"];
 }
 
 interface AppliedCreditRepairOptions {
@@ -100,7 +101,7 @@ async function recordProviderTarget(
     written.push({ id: current.id, amountCents, changed });
   }
   await ensureNoteAllocationProvenance(db, {
-    xeroCreditNoteId, invoiceId, otherInvoiceIds: target.otherInvoiceIds, slices: written,
+    xeroCreditNoteId, invoiceId, otherInvoices: target.otherInvoices, slices: written,
     // The app writes a minted note's slices before it allocates the note. With no record yet, that
     // allocation is still running and writes its own: one made here would stand beside it.
     allowMissing: mintedForBookingId !== bookingId || shares.every((share) => share.current === null),
@@ -239,7 +240,7 @@ export async function repairLegacyAppliedCreditNoteAllocationsForBooking(
     select: { id: true, active: true, metadata: true },
   });
   const matchingHistory = historicalLinks.filter((link) => {
-    const metadata = metadataRecord(link.metadata);
+    const metadata = getJsonRecord(link.metadata);
     return metadata?.creditNoteId === xeroCreditNoteId;
   });
   if (matchingHistory.length > 0) {

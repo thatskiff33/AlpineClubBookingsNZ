@@ -14,7 +14,7 @@
  * history stays; at nothing it only ends it. The caller holds the member's credit key.
  */
 import type { Prisma } from "@prisma/client";
-import { buildSyntheticAllocationLinkId } from "@/lib/xero-inbound/amounts";
+import { buildSyntheticAllocationLinkId, getJsonRecord } from "@/lib/xero-inbound/amounts";
 import { APPLIED_CREDIT_ALLOCATION_ROLE, APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE } from "@/lib/xero-applied-credit-link-roles";
 
 type ProvenanceDb = Pick<Prisma.TransactionClient, "xeroObjectLink">;
@@ -32,21 +32,33 @@ type ActiveLink = { id: string; localId: string; metadata: Prisma.JsonValue };
 export interface NoteAllocationRecord {
   xeroCreditNoteId: string;
   invoiceId: string;
-  /** Other invoices of the same payment this reading totals into `invoiceId`; a record on one of them moves here. */
-  otherInvoiceIds?: readonly string[];
+  /**
+   * Other invoices of the same payment that Xero's reading totals into `invoiceId`,
+   * with its cents on each: a record on one of them moves here. Left out by a caller
+   * with no reading, which only checks.
+   */
+  otherInvoices?: ReadonlyArray<{ invoiceId: string; amountCents: number }>;
   /** The note's slices on the booking, a deleted one at 0, and whether this call's caller has just changed each. */
   slices: ReadonlyArray<{ id: string; amountCents: number; changed: boolean }>;
   /** Whether a slice Xero has never been recorded as holding may be recorded now. */
   allowMissing: boolean;
 }
 
-export function metadataRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+/** The cents a link records: its row's whole amount where one Xero allocation is only part of it. */
+export function recordedAllocationCents(metadata: Record<string, unknown> | null): number | null {
+  if (typeof metadata?.rowTargetCents === "number") return metadata.rowTargetCents;
+  return typeof metadata?.amountCents === "number" ? metadata.amountCents : null;
+}
+
+/** The other invoices of the payment some of the recorded cents are on. */
+function alsoOnInvoiceIds(metadata: Record<string, unknown> | null): string[] {
+  const ids = metadata?.alsoOnInvoiceIds;
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
 }
 
 /** Check, or bring up to date, the record that Xero holds this note's slices on this invoice. */
 export async function ensureNoteAllocationProvenance(db: ProvenanceDb, record: NoteAllocationRecord): Promise<void> {
-  const { xeroCreditNoteId, invoiceId, otherInvoiceIds = [], slices, allowMissing } = record;
+  const { xeroCreditNoteId, invoiceId, otherInvoices = [], slices, allowMissing } = record;
   const activeAnchors = (
     await db.xeroObjectLink.findMany({
       where: {
@@ -59,8 +71,8 @@ export async function ensureNoteAllocationProvenance(db: ProvenanceDb, record: N
       select: { id: true, localId: true, metadata: true },
     })
   ).filter((link) => {
-    const linkedInvoiceId = metadataRecord(link.metadata)?.invoiceId;
-    return linkedInvoiceId === invoiceId || otherInvoiceIds.some((other) => other === linkedInvoiceId);
+    const linkedInvoiceId = getJsonRecord(link.metadata)?.invoiceId;
+    return linkedInvoiceId === invoiceId || otherInvoices.some((other) => other.invoiceId === linkedInvoiceId);
   });
   const [anchor, ...moreAnchors] = activeAnchors;
   if (anchor !== undefined) {
@@ -99,19 +111,24 @@ export async function ensureNoteAllocationProvenance(db: ProvenanceDb, record: N
 /** One anchor's active links agree with `amountCents`, or are ended and followed by one that does. */
 async function settleAnchor(
   db: ProvenanceDb,
-  { xeroCreditNoteId, invoiceId, otherInvoiceIds = [] }: NoteAllocationRecord,
+  { xeroCreditNoteId, invoiceId, otherInvoices }: NoteAllocationRecord,
   state: { anchor: Anchor; activeLinks: readonly ActiveLink[]; amountCents: number; changed: boolean; subject: string },
 ): Promise<void> {
   const { anchor, activeLinks, amountCents } = state;
   const recorded = activeLinks.map((link) => {
-    const metadata = metadataRecord(link.metadata);
-    return {
-      creditNoteId: metadata?.creditNoteId,
-      invoiceId: metadata?.invoiceId,
-      cents: typeof metadata?.rowTargetCents === "number" ? metadata.rowTargetCents : metadata?.amountCents,
-    };
+    const metadata = getJsonRecord(link.metadata);
+    return { creditNoteId: metadata?.creditNoteId, invoiceId: metadata?.invoiceId, cents: recordedAllocationCents(metadata), alsoOn: alsoOnInvoiceIds(metadata) };
   });
-  const changed = state.changed || recorded.some((link) => otherInvoiceIds.some((other) => other === link.invoiceId));
+  // The app's own give-back takes a note off one invoice only, so it is refused here, before any credit moves.
+  if (otherInvoices === undefined && recorded.some((link) => link.alsoOn.length > 0)) {
+    throw new Error(
+      `Credit note ${xeroCreditNoteId} pays more than one invoice of this booking. In Xero, leave it on the booking's own invoice only, then sync the note and try again`,
+    );
+  }
+  const alsoOn = (otherInvoices ?? []).filter((other) => other.amountCents > 0).map((other) => other.invoiceId).sort();
+  const changed =
+    state.changed ||
+    recorded.some((link) => otherInvoices?.some((other) => other.invoiceId === link.invoiceId) || link.alsoOn.join() !== alsoOn.join());
   if (!changed && activeLinks.length > 0) {
     if (recorded.some((link) => link.creditNoteId !== xeroCreditNoteId || link.invoiceId !== invoiceId || link.cents !== amountCents)) {
       throw new Error(`Applied-credit ${state.subject} has mismatched active Xero provenance`);
@@ -136,6 +153,7 @@ async function settleAnchor(
     rowTargetCents: amountCents,
     repairedFromStampedMemberCredit: true,
     providerTargetReconciled: changed,
+    ...(alsoOn.length > 0 ? { alsoOnInvoiceIds: alsoOn } : {}),
   };
   await db.xeroObjectLink.upsert({
     where: { localModel_localId_xeroObjectType_xeroObjectId_role: { ...anchor, xeroObjectType: "ALLOCATION", xeroObjectId } },

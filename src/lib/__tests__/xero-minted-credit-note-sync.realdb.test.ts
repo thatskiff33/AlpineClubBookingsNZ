@@ -403,6 +403,30 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
     expect({ balance: await balance(), applied: await applied(), slices: await slicesOf(note) }).toEqual({ balance: 2_000, applied: 6_000, slices: [5_000, 1_000] });
   });
 
+  it("synced after the app allocated its note and before it stamped the credit as allocated: waits, and takes nothing twice", async () => {
+    const { note, invoice } = await paidWithCredit([{ noted: 2_000 }, 8_000, 9_000], 10_000);
+    // As a stop at that moment leaves it: everything but the stamp, which is the last write.
+    await h.prisma.memberCredit.updateMany({ where: { appliedToBookingId: h.BOOKING, type: "BOOKING_APPLIED" }, data: { xeroCreditNoteId: null } });
+    const rows = await creditRows();
+    await expect(sync(note)).rejects.toThrow("still being allocated in Xero");
+    reallocate(note, invoice, 6_000);
+    await expect(sync(note)).rejects.toThrow("still being allocated in Xero");
+    expect({ balance: await balance(), rows: await creditRows(), slices: await slicesOf(note) }).toEqual({ balance: 9_000, rows, slices: [8_000] });
+    // The allocation's own retry finishes it, and the cut is then followed.
+    await h.outbox.enqueueXeroAppliedCreditAllocationOperation(h.BOOKING);
+    await h.runWorkers();
+    await syncTwice(note);
+    expect({ balance: await balance(), applied: await applied(), slices: await slicesOf(note) }).toEqual({ balance: 11_000, applied: 8_000, slices: [6_000] });
+  });
+
+  it("an answer Xero gave before the app allocated its note is not read as a removal", async () => {
+    const { note } = await paidWithCredit([5_000, 3_000]);
+    const { repairAccountCreditAllocationBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs");
+    const link = await h.prisma.xeroObjectLink.findFirstOrThrow({ where: { role: "APPLIED_CREDIT_REMAINDER_ALLOCATION", localId: h.PAYMENT } });
+    await repairAccountCreditAllocationBusinessState(note, [], undefined, { askedAt: new Date(link.createdAt.getTime() - 1_000) });
+    expect({ balance: await balance(), slices: await slicesOf(note) }).toEqual({ balance: 0, slices: [5_000, 3_000] });
+  });
+
   // ALP-1409, case 2: a card refund's reversal has an invoice of its own on the same payment.
   it("one note on two invoices of one payment counts both, whichever changes", async () => {
     const { note, invoice } = await paidWithCredit([{ noted: 15_000 }], 5_000);
@@ -416,7 +440,18 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
     reallocate(note, invoice, 0);
     await syncTwice(note);
     expect({ balance: await balance(), applied: await applied() }).toEqual({ balance: 12_000, applied: 3_000 });
+    // On both again, the app's own price cut is refused whole; on one, it goes through.
+    reallocate(note, invoice, 5_000);
+    await syncTwice(note);
+    await xeroRemovesAllocations();
+    await expect(priceCut(1_000)).rejects.toThrow("pays more than one invoice of this booking");
+    expect(await balance()).toBe(7_000);
     reallocate(note, reversal, 0);
+    await syncTwice(note);
+    await priceCut(1_000);
+    expect(await failures()).toEqual([]);
+    expect({ balance: await balance(), applied: await applied() }).toEqual({ balance: 11_000, applied: 4_000 });
+    reallocate(note, invoice, 0);
     await syncTwice(note);
     expect({ balance: await balance(), applied: await applied(), provenance: await provenance(note) }).toEqual({ balance: 15_000, applied: 0, provenance: [] });
   });

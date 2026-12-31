@@ -60,15 +60,16 @@ async function readXeroCreditNote(creditNoteId: string) {
 }
 
 /** The applied-credit repair of what the reading allocates; `readingMetadata` is refused when the account-credit row has moved past it (#4347). */
-async function repairAllocationsOfReading({ creditNoteId, noteIsMatched, allocationTargets, readingMetadata }: { creditNoteId: string; noteIsMatched: boolean; allocationTargets: AccountCreditAllocationTarget[]; readingMetadata: unknown }): Promise<AccountCreditAllocationRepairResult> {
-  if (noteIsMatched) return repairAccountCreditAllocationBusinessState(creditNoteId, allocationTargets, readingMetadata);
+async function repairAllocationsOfReading({ creditNoteId, noteIsMatched, allocationTargets, readingMetadata, askedAt }: { creditNoteId: string; noteIsMatched: boolean; allocationTargets: AccountCreditAllocationTarget[]; readingMetadata: unknown; askedAt: Date }): Promise<AccountCreditAllocationRepairResult> {
+  if (noteIsMatched) return repairAccountCreditAllocationBusinessState(creditNoteId, allocationTargets, readingMetadata, { askedAt });
   // ALP-1408: a cancelled booking's allocation, ended and then put back in Xero, is found by its ended link.
   const putBack = await allocationsPutBackInXero(creditNoteId, allocationTargets);
-  if (putBack.length > 0) return repairAccountCreditAllocationBusinessState(creditNoteId, putBack, readingMetadata, { cancelledBookingsOnly: true });
+  if (putBack.length > 0) return repairAccountCreditAllocationBusinessState(creditNoteId, putBack, readingMetadata, { cancelledBookingsOnly: true, askedAt });
   return { matchedPayments: 0, createdAppliedCredits: 0, updatedAppliedCredits: 0, updatedAppliedPayments: 0, skippedAllocations: 0 };
 }
 
 export async function reconcileXeroCreditNote(creditNoteId: string) {
+  const askedAt = new Date();
   const { xero, tenantId, creditNote } = await readXeroCreditNote(creditNoteId);
 
   // #5233: the one rule shared with the operator's retirement of a note Xero cannot find.
@@ -299,7 +300,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
     }));
 
   const accountCreditAllocationRepair = await repairAllocationsOfReading({
-    creditNoteId: creditNote.creditNoteID, allocationTargets, readingMetadata,
+    creditNoteId: creditNote.creditNoteID, allocationTargets, readingMetadata, askedAt,
     noteIsMatched: accountCreditPayments.length > 0 || appliedCreditPayments.length > 0,
   });
 

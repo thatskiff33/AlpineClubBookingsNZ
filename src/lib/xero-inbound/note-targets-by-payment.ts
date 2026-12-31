@@ -17,14 +17,15 @@ export interface NotePaymentTarget {
   payment: { id: string; bookingId: string; xeroInvoiceId: string | null; booking: { memberId: string | null } };
   /** The invoice the total is recorded against: the payment's own, where the note is on it. */
   invoiceId: string;
-  /** The payment's other invoices the note is on, their cents counted in `amountCents`. */
-  otherInvoiceIds: string[];
+  /** The payment's other invoices the note is or was on, their cents counted in `amountCents`. */
+  otherInvoices: AccountCreditAllocationTarget[];
   amountCents: number;
 }
 
 async function includeDeletedAppliedCreditAllocationTargets(
   creditNoteId: string,
   allocationTargets: AccountCreditAllocationTarget[],
+  askedAt: Date | undefined,
 ): Promise<AccountCreditAllocationTarget[]> {
   const activeHistoricalLinks = await prisma.xeroObjectLink.findMany({
     where: {
@@ -32,6 +33,8 @@ async function includeDeletedAppliedCreditAllocationTargets(
       role: { in: [...APPLIED_CREDIT_ALLOCATION_ROLES] },
       active: true,
       metadata: { path: ["creditNoteId"], equals: creditNoteId },
+      // An allocation the app recorded after it asked Xero is not in the answer because it is newer, not because it was removed.
+      ...(askedAt === undefined ? {} : { createdAt: { lt: askedAt } }),
     },
     select: { metadata: true },
   });
@@ -80,10 +83,12 @@ async function paymentOfInvoice(invoiceId: string) {
 export async function noteTargetsByPayment(
   creditNoteId: string,
   allocationTargets: AccountCreditAllocationTarget[],
+  /** When the app asked Xero for the reading. */
+  askedAt?: Date,
 ): Promise<{ targets: NotePaymentTarget[]; skippedAllocations: number }> {
   const byPayment = new Map<string, { payment: NotePaymentTarget["payment"]; invoices: AccountCreditAllocationTarget[] }>();
   let skippedAllocations = 0;
-  for (const target of await includeDeletedAppliedCreditAllocationTargets(creditNoteId, allocationTargets)) {
+  for (const target of await includeDeletedAppliedCreditAllocationTargets(creditNoteId, allocationTargets, askedAt)) {
     const { payment, matchedPayments } = await paymentOfInvoice(target.invoiceId);
     if (payment === undefined) {
       skippedAllocations += 1;
@@ -104,7 +109,7 @@ export async function noteTargetsByPayment(
     return [{
       payment,
       invoiceId: own.invoiceId,
-      otherInvoiceIds: invoices.filter((invoice) => invoice !== own).map((invoice) => invoice.invoiceId),
+      otherInvoices: invoices.filter((invoice) => invoice !== own),
       amountCents: invoices.reduce((sum, invoice) => sum + invoice.amountCents, 0),
     }];
   });

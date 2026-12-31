@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/xero-inbound/amounts", () => ({
+vi.mock("@/lib/xero-inbound/amounts", async (actual) => ({
+  ...((await actual()) as object),
   buildSyntheticAllocationLinkId: (
     creditNoteId: string,
     invoiceId: string,
@@ -280,8 +281,8 @@ describe("repairLegacyAppliedCreditNoteAllocationsForBooking", () => {
     function links(onPayment: unknown[], onSlices: unknown[] = []) {
       db.xeroObjectLink.findMany.mockImplementation(async ({ where }) => (where.localModel === "Payment" ? onPayment : onSlices));
     }
-    const sync = (amountCents: number, otherInvoiceIds?: string[]) =>
-      repairLegacyAppliedCreditNoteAllocationsForBooking("booking-1", "invoice-1", db as never, CLUB_FORMAT_TEST, { providerTarget: { xeroCreditNoteId: "cn-1", amountCents, otherInvoiceIds } });
+    const sync = (amountCents: number, otherInvoices: Array<{ invoiceId: string; amountCents: number }> = []) =>
+      repairLegacyAppliedCreditNoteAllocationsForBooking("booking-1", "invoice-1", db as never, CLUB_FORMAT_TEST, { providerTarget: { xeroCreditNoteId: "cn-1", amountCents, otherInvoices } });
     const giveBack = () => repairLegacyAppliedCreditNoteAllocationsForBooking("booking-1", "invoice-1", db as never, CLUB_FORMAT_TEST);
     const madeForBooking = (bookingId: string) => {
       db.xeroObjectLink.findFirst.mockResolvedValue({ localId: "payment-1" });
@@ -361,9 +362,23 @@ describe("repairLegacyAppliedCreditNoteAllocationsForBooking", () => {
 
     it("the same payment's other invoice: its record moves to the one the total is kept on, at the same cents", async () => {
       links([anchor(8000, { invoiceId: "invoice-2" })]);
-      await sync(8000, ["invoice-2"]);
+      await sync(8000, [{ invoiceId: "invoice-2", amountCents: 0 }]);
       expect(db.xeroObjectLink.updateMany).toHaveBeenCalledTimes(1);
       expect(db.xeroObjectLink.upsert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ create: expect.objectContaining({ metadata: expect.objectContaining({ invoiceId: "invoice-1", rowTargetCents: 8000 }) }) }));
+    });
+
+    it("MUTATION: part of it on the payment's other invoice: recorded as such, and the app's own give-back is refused before any credit moves, until it is not", async () => {
+      await sync(8000, [{ invoiceId: "reversal", amountCents: 3000 }]);
+      const { metadata } = db.xeroObjectLink.upsert.mock.calls[0]![0].create;
+      expect(metadata).toMatchObject({ invoiceId: "invoice-1", rowTargetCents: 8000, alsoOnInvoiceIds: ["reversal"] });
+      links([{ id: "both", localId: "payment-1", metadata }]);
+      await expect(giveBack()).rejects.toThrow("Credit note cn-1 pays more than one invoice of this booking");
+      // Synced again: nothing to write. Then the same total on one invoice alone.
+      db.xeroObjectLink.upsert.mockClear();
+      await sync(8000, [{ invoiceId: "reversal", amountCents: 3000 }]);
+      expect(db.xeroObjectLink.upsert).not.toHaveBeenCalled();
+      await sync(8000);
+      expect(db.xeroObjectLink.upsert.mock.calls[0]![0].create.metadata).not.toHaveProperty("alsoOnInvoiceIds");
     });
   });
 

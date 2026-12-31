@@ -7,7 +7,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { loadBookingClearingCoverage } from "@/lib/invoice-clearing-amount";
 import { CANCELLED_BOOKING_STATUS, cancellationCreditRestoreWhere, keptAppliedCreditCents } from "@/lib/member-credit-booking-rows";
-import { APPLIED_CREDIT_ALLOCATION_ROLE, APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE } from "@/lib/xero-applied-credit-link-roles";
+import { APPLIED_CREDIT_ALLOCATION_ROLES } from "@/lib/xero-applied-credit-link-roles";
 import { getJsonRecord } from "./amounts";
 import type { AccountCreditAllocationTarget } from "./types";
 
@@ -45,7 +45,7 @@ export async function allocationsPutBackInXero(creditNoteId: string, targets: Ac
   const ended = await prisma.xeroObjectLink.findMany({
     where: {
       xeroObjectType: "ALLOCATION",
-      role: { in: [APPLIED_CREDIT_ALLOCATION_ROLE, APPLIED_CREDIT_REMAINDER_ALLOCATION_ROLE] },
+      role: { in: [...APPLIED_CREDIT_ALLOCATION_ROLES] },
       active: false,
       metadata: { path: ["creditNoteId"], equals: creditNoteId },
     },

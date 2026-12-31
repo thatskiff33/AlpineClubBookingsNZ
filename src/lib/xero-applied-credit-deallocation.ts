@@ -19,6 +19,7 @@ import {
   XeroAppliedCreditDeallocationEventualConsistencyError,
   XeroAppliedCreditOperationBusyError,
 } from "./xero-applied-credit-operation-serialization";
+import { recordedAllocationCents } from "./xero-applied-credit-allocation-provenance";
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "./xero-applied-credit-allocation-repair";
 import { exactProviderAmountToCents } from "@/lib/money-provider-amount";
 import { getClubFormat } from "@/lib/club-format-settings";
@@ -168,12 +169,7 @@ function linkedCurrentCents(links: AllocationLinkSnapshot[]): number | null {
   const byAnchor = new Map<string, number>();
   for (const link of links) {
     const metadata = metadataRecord(link.metadata);
-    const value =
-      typeof metadata?.rowTargetCents === "number"
-        ? metadata.rowTargetCents
-        : typeof metadata?.amountCents === "number"
-          ? metadata.amountCents
-          : null;
+    const value = recordedAllocationCents(metadata);
     if (value === null || !Number.isInteger(value) || value < 0) return null;
     const anchor = `${link.localModel}:${link.localId}:${link.role}`;
     const existing = byAnchor.get(anchor);
