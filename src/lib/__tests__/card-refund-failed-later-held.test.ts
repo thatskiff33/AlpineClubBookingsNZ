@@ -11,7 +11,7 @@ vi.mock("server-only", () => ({}));
 import type { FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
 import { failedLaterAlertMessage, failedLaterLastError, heldRowRefundFailedLastError, stillHeldLastError } from "@/lib/card-refund-failed-later-copy";
 import { type FailureDecided, paymentBeforeFailures, tellOfHeldRows, whyNoRowIsRaised } from "@/lib/card-refund-failed-later-held";
-import { APP_REFUND_HOLD_REASON, heldOnAppRefund, heldOnRefundsBeyondDebts, heldOnUnexplainedRefund, madeOutsideAppSentence, PAID_ANOTHER_WAY_AFTER_ASKING, TOLD_TO_PAY_BY_BANK, toldToPayByBank, UNEXPLAINED_REFUND_HOLD_REASON, unexplainedRefundsIn, REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn, refundsToCheckSentence, saysWaitingWillNotHelp, STILL_SENT_AFTER_ASKING, stoppedOnlyToAsk, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, heldOnAppRefund, heldOnRefundsBeyondDebts, heldOnUnexplainedRefund, madeOutsideAppSentence, PAID_ANOTHER_WAY_AFTER_ASKING, TOLD_TO_PAY_BY_BANK, toldToPayByBank, UNEXPLAINED_REFUND_HOLD_REASON, unexplainedRefundsIn, REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn, refundsToCheckSentence, saysPayByBank, saysWaitingWillNotHelp, STILL_SENT_AFTER_ASKING, stoppedOnlyToAsk, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
 import { lastErrorSuggestsStripeMayHaveRefunded } from "@/lib/card-refund-paid-another-way";
 import { tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
@@ -130,6 +130,18 @@ describe("the refund a held row was held for fails too", () => {
     expect([open.told?.onlyAsked, stoppedOnlyToAsk(open.row)]).toEqual(["payment-short", true]);
     const done = await short(two, counts, [{ stripeRefundId: "re_hand", answered: true, source: "officer", paymentRecoveryOperationId: null, sliceIndex: null }]);
     expect(done.told?.onlyAsked).toBe("pay-by-bank");
+  });
+
+  it("MUTATION: an officer told to pay $30.00 of $80.00 by bank stays told beside another hold, however the row's words are rewritten, so the card is never tried for the $80.00 (ALP-1242)", () => {
+    const before = `${refundsToCheckSentence(["re_own"])} ${UNEXPLAINED_REFUND_HOLD_REASON} ${TOLD_TO_PAY_BY_BANK} Why it was held before: ${REFUNDS_BEYOND_DEBTS_HOLD_REASON}`;
+    const failed = heldRowRefundFailedLastError({ toCheck: ["re_own"], failed: ["re_own"], before, sizedOnLedger: false });
+    const moved = stillHeldLastError("Its debt moved.", before, ["re_other"]);
+    const payment = { recoveryOperations: [], refunds: [], dashboardRefundAnswers: [] } as never;
+    const row = { id: "op-1", type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", paymentId: "p-1", amountCents: 8_000, idempotencyKey: "booking_modification_refund_m1", allocationPlan: [slice({ amountCents: 8_000 })], paymentTransactionId: null, paymentIntentId: null };
+    for (const lastError of [failed, moved, stillHeldLastError("Its debt moved.", failed, [])]) {
+      expect([heldOnRefundsBeyondDebts(lastError), saysPayByBank(lastError), lastError.split(TOLD_TO_PAY_BY_BANK).length]).toEqual([true, true, 2]);
+      expect(tryCardAgainRefusal(payment, { ...row, lastError } as never, { unsent: [], ownCents: 8_000, owedCents: 8_000 } as never)).toContain("An officer was told to pay this another way, so the card cannot be tried again.");
+    }
   });
 
   it("MUTATION: finds the row that owes the debt, where its hold names another refund or none", async () => {

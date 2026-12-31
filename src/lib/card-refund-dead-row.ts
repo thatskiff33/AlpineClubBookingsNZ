@@ -407,7 +407,7 @@ function paidBackToTheCard(row: { status: string; lastError: string | null }): b
  */
 export function paidAnotherWayRefusal(
   payment: AnsweredPayment,
-  operation: Pick<DeadCardRefundOperation, "id" | "type" | "status" | "idempotencyKey" | "allocationPlan" | "paymentTransactionId" | "paymentIntentId" | "lastError">,
+  operation: Pick<DeadCardRefundOperation, "id" | "type" | "status" | "idempotencyKey" | "allocationPlan" | "paymentTransactionId" | "paymentIntentId" | "lastError"> & Pick<ReArmedRow, "paymentId" | "paymentTransaction">,
   owed: DeadCardRefundStillOwed,
   charges: ReadonlyArray<DeadCardRefundCharge>,
   spare: SpareOnDebt | null = null,
@@ -459,7 +459,8 @@ export function failedLaterRefusal(
   // bank is the only way left, once no failed refund is still to go back.
   if (stoppedOnlyToAsk(operation) || toldToPayByBank(operation)) {
     if (owed.owedCents === owed.ownCents && !toldToPayByBank(operation)) return STILL_SENT_AFTER_ASKING;
-    if (!closesByBankForLess(operation)) return `This payment holds less than this card refund, which closes only whole, so do not pay it by bank. ${SUPERSEDED_PAYMENT_SHORT_HINT}`;
+    const hint = supersededShortfallHint(operation, owed);
+    if (hint) return `This card refund's payment, or its own charge, holds less than it, and it closes only whole, so do not pay it by bank. ${hint}`;
     return failedLater.some(({ status }) => isOpenCardRefundOperationStatus(status)) ? FAILED_REFUND_GOES_FIRST : null;
   }
   // #5535: nothing sends a row held on the app's own refund, or on one that has failed since, so its officer is told what to do instead of waiting.
@@ -545,9 +546,17 @@ export function deadRowSettleHint(
   bankCloseRefusal: string | null = null,
 ): string {
   if (bankCloseRefusal) return "Paid another way cannot close it either.";
-  if (operation.type !== "REFUND_SUPERSEDED_PAYMENT") return "Settle it with Paid another way.";
+  return supersededShortfallHint(operation, owed) ?? "Settle it with Paid another way.";
+}
+
+/** The developer's procedure a superseded row's shortfall goes to, in words; null where Paid another way can close the row. */
+function supersededShortfallHint(
+  operation: Pick<ReArmedRow, "type" | "paymentId" | "paymentTransaction">,
+  owed: Pick<DeadCardRefundStillOwed, "ownCents" | "owedCents">,
+): string | null {
+  if (closesByBankForLess(operation)) return null;
   const procedure = supersededShortfallProcedure(supersededCloseShortfall(operation.paymentTransaction, operation.paymentId, owed));
-  if (procedure === null) return "Settle it with Paid another way.";
+  if (procedure === null) return null;
   return procedure === "C" ? SUPERSEDED_PAYMENT_SHORT_HINT : SUPERSEDED_CHARGE_GAP_HINT;
 }
 

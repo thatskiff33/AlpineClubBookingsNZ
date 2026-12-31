@@ -89,6 +89,7 @@ import {
   releasedByAnswerAbout,
   tryDeadCardRefundAgain,
 } from "@/lib/card-refund-dead-row-actions";
+import { SUPERSEDED_CHARGE_GAP_HINT, SUPERSEDED_PAYMENT_SHORT_HINT } from "@/lib/card-refund-repair-copy";
 import { deadCardRefundStillOwed, deadCardRefundOperationWhere, failedLaterRefusal, paidAnotherWayRefusal, laterStripeRefundsCovering, supersededCloseFillsItsCharge, tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
 import { buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 import { alsoHeldOn, APP_REFUND_HOLD_REASON, handMadeRefundsToCheckIn, heldAgainAfterUndo, heldAgainWords, madeOutsideAppSentence, OFFICER_MAY_HAVE_PAID, TOLD_TO_PAY_BY_BANK, toldToPayByBank, REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn, refundsToCheckSentence, releasedByAnswersAbout, STRIPE_MAY_HAVE_REFUNDED_BEFORE, STILL_SENT_AFTER_ASKING, stoppedOnlyToAsk, UNEXPLAINED_REFUND_HOLD_REASON, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
@@ -589,12 +590,23 @@ describe("the words a card refund held on a hand-made refund keeps when they are
     for (const status of ["PENDING", "FAILED", "PROCESSING"]) expect(refusal(status, 6_000)).toContain("Settle that one first. Then close this row with Paid another way");
   });
 
-  it("MUTATION: nobody is sent to pay a replaced payment's refund by bank for less than the whole of it, which that close refuses", () => {
-    const row = { id: "op-1", type: "REFUND_SUPERSEDED_PAYMENT", status: "FAILED", idempotencyKey: "refund_superseded_payment_pi_old", allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 55_000 }], paymentTransactionId: "txn-old", paymentIntentId: null, lastError: asks };
+  it("MUTATION: nobody is sent to pay a replaced payment's refund by bank for less than the whole of it, which that close refuses: it names the procedure for what is short", () => {
+    const row = { id: "op-1", type: "REFUND_SUPERSEDED_PAYMENT", status: "FAILED", paymentId: "p-1", idempotencyKey: "refund_superseded_payment_pi_old", allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 55_000 }], paymentTransactionId: "txn-old", paymentIntentId: null };
     for (const status of ["PENDING", "SUCCEEDED"]) {
-      const refusal = (owedCents: number) => failedLaterRefusal({ recoveryOperations: [{ id: "op-y", idempotencyKey: "card_refund_failed_later_re_x", status }] } as never, row as never, { unsent: [], ownCents: 55_000, owedCents } as never, []);
-      expect(refusal(35_000)).toMatch(/closes only whole, so do not pay it by bank\..*procedure C/);
-      expect(refusal(55_000)).toBe(STILL_SENT_AFTER_ASKING);
+      const refusal = (chargeHolds: number, owedCents: number, lastError = asks) => failedLaterRefusal(
+        { recoveryOperations: [{ id: "op-y", idempotencyKey: "card_refund_failed_later_re_x", status }] } as never,
+        { ...row, lastError, paymentTransaction: { paymentId: "p-1", amountCents: 60_000, refundedAmountCents: 60_000 - chargeHolds } } as never,
+        { unsent: [], ownCents: 55_000, owedCents } as never, []);
+      const noBank = "it closes only whole, so do not pay it by bank.";
+      // $350.00 in the payment, under both the refund's $550.00 and what its charge holds: lowering the refund to the charge would not settle it.
+      for (const short of [refusal(55_000, 35_000), refusal(40_000, 35_000), refusal(40_000, 39_999)]) {
+        expect(short).toContain(`${noBank} ${SUPERSEDED_PAYMENT_SHORT_HINT}`);
+      }
+      // The charge is short, by $200.00 or more, and the payment holds no less than it: lowering the refund to the charge settles both.
+      for (const short of [refusal(35_000, 35_000), refusal(30_000, 35_000), refusal(35_000, 55_000, `${asks} ${TOLD_TO_PAY_BY_BANK}`)]) {
+        expect(short).toContain(`${noBank} ${SUPERSEDED_CHARGE_GAP_HINT}`);
+      }
+      expect(refusal(55_000, 55_000)).toBe(STILL_SENT_AFTER_ASKING);
     }
   });
 

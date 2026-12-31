@@ -98,3 +98,9 @@ Added for the lane's review of `f301a92e8f`. Each was removed once and its unit 
 - answered refund listed to check: "MUTATION: with one of two hand-made refunds answered, asks about the other and does not say to check the answe"
 - short replaced payment marked as paid by an officer: "MUTATION: where the payment holds too little to send it, the row says an officer was told to pay it: the app n"
 - replaced payment sent to a bank close that refuses: "MUTATION: nobody is sent to pay a replaced payment's refund by bank for less than the whole of it, which that "
+
+Added for the lane's last two items. Each was removed once and the unit test named was seen red.
+
+- told-to-pay words dropped when a failure or a moved debt rewrites a held row: "MUTATION: an officer told to pay $30.00 of $80.00 by bank stays told beside another hold, however the row's wo"
+- replaced payment always sent to procedure C: "MUTATION: nobody is sent to pay a replaced payment's refund by bank for less than the whole of it, which that "
+- replaced payment always sent to procedure A: "MUTATION: nobody is sent to pay a replaced payment's refund by bank for less than the whole of it, which that "
