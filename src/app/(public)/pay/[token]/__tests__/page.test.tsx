@@ -9,6 +9,7 @@ import PayByLinkPage from "../page";
 import {
   BOOKING_ALREADY_PAID_CODE,
   EXISTING_CARD_TRANSACTION_STATUS_UNCONFIRMED_BODY,
+  PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY,
   PAYMENT_PROCESSING_BODY,
   PAYMENT_RECEIVED_STATUS_UNCONFIRMED_BODY,
   PREVIOUS_PAYMENT_REFUNDING_NOTICE,
@@ -205,6 +206,21 @@ describe("#4300 (INV-PAY-138): a superseded earlier payment on the /pay link", (
     await waitFor(() => expect(screen.getByTestId("stripe-provider")).toHaveAttribute("data-client-secret", "secret_repay"));
     expect(document.body.textContent).not.toMatch(/is confirmed|payment is complete/i);
     expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/payment-intent"))).toHaveLength(2);
+  });
+
+  it("a card success on a payment going back, for a booking with no beds now, says both and offers no payment (ALP-1378)", async () => {
+    installIntentSequence([
+      { status: 200, body: { clientSecret: "secret_stale", paymentIntentId: "pi_stale" } },
+      { status: 409, body: { ...PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY, error: "raw server text" } },
+    ]);
+    render(<PayByLinkPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Pay by card" }));
+    fireEvent.click(await screen.findByRole("button", { name: "trigger-card-success" }));
+
+    expect(await screen.findByText(PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY.error)).toBeInTheDocument();
+    expect(screen.queryByText("Payment received - check booking status")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pay by card" })).toBeNull();
+    expect(screen.queryByTestId("stripe-provider")).toBeNull();
   });
 
   it("a card success the server settled reads as complete", async () => {

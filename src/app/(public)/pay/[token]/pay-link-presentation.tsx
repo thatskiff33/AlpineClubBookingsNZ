@@ -40,6 +40,7 @@ import {
   isPaymentReceivedFinalisationPending,
   isPaymentReceivedStatusUnconfirmed,
   isSupersededCardPaymentRefunding,
+  PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY,
   PAYMENT_PROCESSING_HEADING,
   PAYMENT_RECEIVED_STATUS_UNCONFIRMED_MESSAGE,
   SUPERSEDED_CARD_PAYMENT_REFUNDING_LINK_MESSAGE,
@@ -272,6 +273,10 @@ export function paymentRecoveryForRefusal(data: Record<string, unknown>): Paymen
   if (isPaymentProcessing(data)) return { heading: PAYMENT_PROCESSING_HEADING, message: data.error };
   if (isSupersededCardPaymentRefunding(data)) {
     return { heading: "Card payment being returned", message: SUPERSEDED_CARD_PAYMENT_REFUNDING_LINK_MESSAGE };
+  }
+  // ALP-1378: the lodge filled, and the payment just made is going back.
+  if (data.code === PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY.code) {
+    return { heading: "Not enough beds", message: PAYMENT_NO_BEDS_EARLIER_GOING_BACK_BODY.error };
   }
   return null;
 }
