@@ -10019,8 +10019,8 @@ against PostgreSQL in `ib-capacity-cancel-credit-restore.realdb.test.ts`. The Xe
 (`xero-inbound/credit-note-repairs.ts`) takes the **per-member credit ledger
 lock** (not `lock(1)`) so its `BOOKING_APPLIED` writes mutually exclude the
 credit spend engine, which takes the same key. Under that lock it also reads the
-booking's restore rows. Without one, `appliedCreditSettledByCancel` under the
-same lock distinguishes zero returned from a live ledger. Settled credit takes
+booking's restore rows. Without one, the booking's status, read under the same
+lock, distinguishes zero returned from a live ledger. Settled credit takes
 no new `BOOKING_APPLIED` row. For it alone the repair totals the booking's note
 allocations twice under that lock, before and after it records Xero's, and only
 the difference is told (`INV-PAY-194`): a drop whole, a rise above the amount

@@ -21,7 +21,7 @@ import { postMemberCreditApplication, postMemberCreditGiveBack, resolveBookingMo
 import { buildBookingAppliedCreditDescription, CANCELLED_BOOKING_STATUS, cancellationCreditRestoreWhere, isBookingAppliedCreditDescription, keptAppliedCreditCents } from "@/lib/member-credit-booking-rows";
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
 import { bookingNoteAllocatedCents, loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
-import { appliedCreditSettledByCancel, UNSTAMPED_APPLIED_CREDIT } from "@/lib/xero-applied-credit-ledger-state";
+import { UNSTAMPED_APPLIED_CREDIT } from "@/lib/xero-applied-credit-ledger-state";
 import { assertNoAppliedCreditDeallocationFence } from "@/lib/xero-applied-credit-operation-serialization";
 import type { ClubFormat } from "@/lib/club-format";
 import { getClubFormat } from "@/lib/club-format-settings";
@@ -667,10 +667,18 @@ async function postRepairedAppliedCredit(
   });
 }
 
+/**
+ * What the booking's cancellation gave back of its applied credit, or null where it is not cancelled and its
+ * credit still follows Xero. Every cancel settles that credit as it commits, whatever else paid for the booking,
+ * so the status answers (as `keptAppliedCreditCents`), never the money: `appliedCreditSettledByCancel` says no
+ * beside captured money because the allocation engine still has the credit to allocate, and the recorded refund
+ * decision is about captured money, which a group organiser's cancel does not record (ALP-1408, `INV-PAY-194`).
+ */
 async function restoredCreditAtCancel(tx: Prisma.TransactionClient, bookingId: string): Promise<number | null> {
   const rows = await tx.memberCredit.findMany({ where: cancellationCreditRestoreWhere(bookingId), select: { amountCents: true } });
   if (rows.length) return rows.reduce((sum, row) => sum + row.amountCents, 0);
-  return (await appliedCreditSettledByCancel(bookingId, tx)) ? 0 : null;
+  const booking = await tx.booking.findUnique({ where: { id: bookingId }, select: { status: true } });
+  return booking?.status === CANCELLED_BOOKING_STATUS ? 0 : null;
 }
 
 /** Records the refusal and alerts officers. Called after the target's own commit: the alert reads EmailLog and sends mail. */

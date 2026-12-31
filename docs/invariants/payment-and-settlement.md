@@ -5813,9 +5813,10 @@ A booking cancelled before invoicing (ALP-1294):
   organiser's cancel records none, so a joiner's captured payment counts.
 - **Credit only:** all returned, no invoice. Otherwise the treasurer allocates
   kept credit from the member's notes, raising only the missing amount
-  (`INV-PAY-024`). Sync never respends settled credit, restored or not, and
-  alerts only on changes since the last sync: a cut, or a rise above the kept
-  total.
+  (`INV-PAY-024`).
+- **Inbound sync** moves no credit of a cancelled booking, whatever paid for it
+  or came back (ALP-1408). It alerts only on changes since the last sync: a
+  cut, or a rise above the kept total.
 - **Otherwise it is raised, and never emailed.** Its card payment is the net
   capture plus each refund a note of its own takes back out
   (`cardMoneyForCancelledBooking`). A refund no note will answer and a late

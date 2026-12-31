@@ -494,6 +494,22 @@ describe("provider-aware inbound applied-credit repair", () => {
       expect(h.createAuditLog).toHaveBeenCalledTimes(1);
     });
 
+    // ALP-1408: captured money, which leaves the credit to the allocation engine (`appliedCreditSettledByCancel`), does not leave it to Xero.
+    it.each([
+      { name: "unchanged", to: 5_000, told: [] },
+      { name: "cut", to: 3_000, told: ["reduced $20.00"] },
+      { name: "removed", to: 0, told: ["reduced $50.00"] },
+      { name: "raised", to: 8_000, told: ["increased $30.00"] },
+    ])("captured money also paid for it and none of the credit came back: the allocation $name in Xero moves no credit and is told once", async ({ to, told }) => {
+      cancelled({ appliedCents: 5_000, restoredCents: 0, allocated: { "cn-1": 5_000 } });
+      h.tx.booking.findUnique.mockResolvedValue({
+        status: "CANCELLED",
+        payment: { id: "payment-1", bookingId: "booking-1", source: "STRIPE", status: "SUCCEEDED", amountCents: 15_000, refundedAmountCents: 0, transactions: [{ status: "SUCCEEDED" }], booking: { organiserSettled: false, parentBookingId: null } },
+      });
+      expect(await sync("cn-1", to)).toEqual(told);
+      expect(await sync("cn-1", to)).toEqual([]);
+    });
+
     it("reads the total before the slice repair, under the member's lock", async () => {
       cancelled({ appliedCents: 20_000, restoredCents: 0, allocated: { "cn-1": 20_000 } });
       await sync("cn-1", 15_000);
