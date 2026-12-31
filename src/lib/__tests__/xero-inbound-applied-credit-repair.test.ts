@@ -454,12 +454,44 @@ describe("provider-aware inbound applied-credit repair", () => {
     it("says the cancellation gave none of the credit back, never that it was restored or would be paid twice", async () => {
       cancelled({ appliedCents: 20_000, restoredCents: 0, allocated: { "cn-1": 20_000 } });
       await sync("cn-1", 15_000);
-      expect(message()).toContain("is cancelled and the cancellation gave none of its applied credit back to the member. The member's balance was left as it is: crediting it would give back credit the cancellation kept.");
+      expect(message()).toContain("is cancelled and the cancellation gave none of its applied credit back to the member. The member's balance was left as it is: crediting it would give the member credit the cancellation did not give back.");
       expect(message()).toContain("$50.00 of this is beyond what was restored (the cancellation fee); grant it by hand if the waiver was intended.");
       expect(message()).not.toMatch(/already restored|pay the member twice/);
       await sync("cn-2", 5_100);
       expect(message()).toContain("the cancellation gave none of its applied credit back to the member");
       expect(message()).not.toMatch(/already restored|pay the member twice/);
+    });
+
+    // The grant advice is about what the cancel KEPT, however many syncs the cuts came in.
+    it.each([
+      { name: "all of it given back already", restoredCents: 10_000, from: 20_000, to: 15_000, beyond: null, why: "pay the member twice" },
+      { name: "part of it reaches the kept credit", restoredCents: 10_000, from: 20_000, to: 5_000, beyond: "$50.00", why: "pay the member twice" },
+      { name: "a later cut, all of it from the kept credit", restoredCents: 10_000, from: 10_000, to: 5_000, beyond: "$50.00", why: "credit the cancellation did not give back" },
+      { name: "an allocation above the kept credit put right", restoredCents: 0, from: 25_000, to: 20_000, beyond: null, why: "credit the cancellation did not give back" },
+    ])("advises granting only what a cut took from the kept credit: $name", async ({ restoredCents, from, to, beyond, why }) => {
+      cancelled({ appliedCents: 20_000, restoredCents, allocated: { "cn-1": from } });
+      expect(await sync("cn-1", to)).toHaveLength(1);
+      expect(/(\$[\d.]+) of this is beyond what was restored/.exec(message())?.[1] ?? null).toBe(beyond);
+      expect(message()).toContain(why);
+    });
+
+    it("says what a rise is measured above, as it can be less than the note's own rise", async () => {
+      cancelled({ appliedCents: 20_000, restoredCents: 10_000, marked: false });
+      await sync("cn-1", 8_000);
+      await sync("cn-2", 2_100);
+      expect(message()).toContain("was increased in Xero by $1.00 above the $100.00 the cancellation kept, but");
+    });
+
+    it("tells of one booking's change before the note's next booking can fail: the retry finds nothing changed", async () => {
+      cancelled({ appliedCents: 20_000, restoredCents: 10_000, allocated: { "cn-1": 20_000 } });
+      const move = h.repairPrecise.getMockImplementation()!;
+      h.repairPrecise.mockImplementation(async (...args) => {
+        if (args[1] === "invoice-2") throw new Error("a later booking is busy");
+        return move(...args);
+      });
+      await expect(repairAccountCreditAllocationBusinessState("cn-1", [{ invoiceId: "invoice-1", amountCents: 15_000 }, { invoiceId: "invoice-2", amountCents: 100 }])).rejects.toThrow("a later booking is busy");
+      expect(message()).toContain("was reduced in Xero by $50.00");
+      expect(h.createAuditLog).toHaveBeenCalledTimes(1);
     });
 
     it("reads the total before the slice repair, under the member's lock", async () => {
