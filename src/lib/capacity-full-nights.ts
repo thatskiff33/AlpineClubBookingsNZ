@@ -87,7 +87,13 @@ export function getCapacityFullNights(
     wholeLodgeHeld: boolean;
   }>,
 ): string[] {
-  return nightDetails
-    .filter((night) => night.availableBeds < 0 || night.wholeLodgeHeld === true)
-    .map((night) => formatDateOnly(night.date));
+  return nightDetails.filter(isCapacityFullNight).map((night) => formatDateOnly(night.date));
+}
+
+/**
+ * Is this one a full night, as defined above? For a caller that must combine the
+ * answer with a rule of its own (`checkBedsForHeldParty`, ALP-1374).
+ */
+export function isCapacityFullNight(night: { availableBeds: number; wholeLodgeHeld: boolean }): boolean {
+  return night.availableBeds < 0 || night.wholeLodgeHeld === true;
 }
