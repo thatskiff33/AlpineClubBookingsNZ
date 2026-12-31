@@ -59,7 +59,7 @@ it("MUTATION: never adds a card refund Stripe failed later beside the rows, and 
   await expect(decide({ stored: 36_000, links: 28_000, rows: 4_000, failed: 8_000 })).resolves.toMatchObject({ refunded: 40_000 });
   // Nor is more taken off than the links were less by.
   beside({ rowsCents: 4_000, provedCents: 20_000, failedCardNoteCents: 8_000 });
-  await expect(decide({ stored: 0, links: 20_000, rows: 4_000, failed: 5_000 })).resolves.toMatchObject({ refunded: 19_000 });
+  await expect(decide({ stored: 0, links: 12_000, rows: 4_000, failed: 5_000 })).resolves.toMatchObject({ refunded: 19_000 });
 });
 
 describe("a note that may repeat a refund on the rows", () => {
