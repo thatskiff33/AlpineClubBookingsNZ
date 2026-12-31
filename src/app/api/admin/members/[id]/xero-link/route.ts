@@ -124,7 +124,7 @@ export async function POST(
     memberLinkCommitted = true;
     subscriptionRefreshPending = true;
 
-    const flushedSubscriptionHistory = await flushMemberSubscriptionHistory(id);
+    const flushedSubscriptionHistory = await flushMemberSubscriptionHistory(id, { contactChanged: member.xeroContactId !== parsed.data.xeroContactId });
     let warning: string | undefined;
     try {
       const seasonYearsToRefresh =

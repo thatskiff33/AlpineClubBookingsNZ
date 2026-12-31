@@ -37,7 +37,7 @@ import { determineSubscriptionStatus } from "@/lib/xero-subscription-invoice-sta
 import { loadMembershipLockoutSettings } from "@/lib/membership-lockout-settings";
 import { owesSubscriptionForAccess } from "@/lib/subscription-lockout-facts";
 import { syncAgeUpTopUpInvoices, withoutAgeUpTopUpInvoices } from "@/lib/subscription-age-up-sync";
-import { OTHER_SUBSCRIPTION_INVOICE_ROLE, readVoidedOtherInvoices, recordOtherLiveInvoices, retireVoidedOtherInvoices } from "@/lib/subscription-other-live-invoice";
+import { OTHER_SUBSCRIPTION_INVOICE_ROLE, readVoidedOtherInvoices, recordOtherLiveInvoices, retireVoidedOtherInvoices, withoutRetiredOtherInvoices } from "@/lib/subscription-other-live-invoice";
 import {
   lockSubscriptionBillingSeason,
   SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS,
@@ -233,7 +233,7 @@ export function shouldBackfillMembershipStatus(input: {
   return input.memberUpdatedAt.getTime() > input.subscription.updatedAt.getTime();
 }
 
-export async function flushMemberSubscriptionHistory(memberId: string): Promise<{
+export async function flushMemberSubscriptionHistory(memberId: string, { contactChanged = false } = {}): Promise<{
   seasonYears: number[];
   deletedCount: number;
   deactivatedLinkCount: number;
@@ -313,6 +313,13 @@ export async function flushMemberSubscriptionHistory(memberId: string): Promise<
       data: { active: false },
     }) : { count: 0 };
 
+    if (contactChanged) {
+      const retired = await tx.xeroObjectLink.updateMany({
+        where: { localModel: "MemberSubscription", localId: { in: subscriptions.map(({ id }) => id) }, role: OTHER_SUBSCRIPTION_INVOICE_ROLE, active: true },
+        data: { active: false },
+      });
+      deactivatedLinks.count += retired.count;
+    }
     if (deletedSubscriptions.count > 0) {
       await enqueueHostingCoverageReevaluationForMember(
         memberId,
@@ -629,6 +636,7 @@ export async function checkMembershipStatus(
           charge: {
             select: {
               xeroInvoiceId: true,
+              invoiceReference: true,
             },
           },
         },
@@ -733,7 +741,8 @@ export async function checkMembershipStatus(
       );
     } else {
       // #5190 PR 3: an age-up top-up is never the member's season invoice.
-      subscriptionInvoice = findSubscriptionInvoice(await withoutAgeUpTopUpInvoices(invoices), year, matchOptions);
+      const candidates = await withoutRetiredOtherInvoices(invoices, existingSubscription?.id);
+      subscriptionInvoice = findSubscriptionInvoice(await withoutAgeUpTopUpInvoices(candidates), year, matchOptions);
     }
 
     if (!subscriptionInvoice) {
@@ -869,7 +878,8 @@ export async function checkMembershipStatus(
         xeroInvoiceId: matchedInvoiceId, xeroInvoiceNumber: matchedInvoiceNumber, xeroOnlineInvoiceUrl: onlineInvoiceUrl,
       };
       // ALP-1343 (`INV-MONEY-059`): a check that began before the invoice worker can save another invoice over the charge's own.
-      const rowIds = immutableChargeInvoiceId && existingSubscription ? [existingSubscription.id] : [];
+      const reference = existingSubscription?.chargeCoverage?.[0]?.charge.invoiceReference;
+      const rowIds = existingSubscription && (immutableChargeInvoiceId || (reference && reference === subscriptionInvoice.reference)) ? [existingSubscription.id] : [];
       const voidedInvoiceIds = await readVoidedOtherInvoices({ xero, tenantId }, { rowIds, invoiceId: matchedInvoiceId });
       const subscriptionRecord = await prisma.$transaction(async (tx) => {
         await recordOtherLiveInvoices(tx, { rowIds, invoice: { id: matchedInvoiceId, number: matchedInvoiceNumber }, seasonYear: year, voidedInvoiceIds });

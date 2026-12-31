@@ -157,6 +157,7 @@ export type SubscriptionBillingPreview = {
   // already reflected by the absence of an entry, which the in-transaction
   // re-preview reproduces under the per-season advisory lock.
   alreadyInvoiced: Array<{
+    otherInvoices?: Array<{ id: string; number: string | null }>;
     memberId: string;
     memberName: string;
     xeroInvoiceNumber: string | null;

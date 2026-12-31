@@ -15,7 +15,7 @@ import {
   checkMembershipStatus,
   hasStrongSubscriptionInvoiceMatch,
 } from "@/lib/xero-membership-sync";
-import { retireVoidedOtherInvoices } from "@/lib/subscription-other-live-invoice";
+import { OTHER_SUBSCRIPTION_INVOICE_ROLE, retireVoidedOtherInvoices } from "@/lib/subscription-other-live-invoice";
 import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { retiredCardRefundReversalLink } from "@/lib/xero-card-refund-reversal-outbox";
 import { cancelledSupplementaryInvoiceStamp } from "@/lib/xero-cancelled-invoice-status";
@@ -139,6 +139,7 @@ export async function reconcileXeroInvoice(
   const cashAllocationCount =
     (invoice.overpayments?.length ?? 0) + (invoice.prepayments?.length ?? 0);
   for (const link of relatedLinks) {
+    if (link.role === OTHER_SUBSCRIPTION_INVOICE_ROLE) continue;
     // A voided reversal stops counting as coverage and is not raised again (`INV-PAY-151`).
     const retired = retiredCardRefundReversalLink(link.role, invoice.status);
     await upsertXeroObjectLink({
@@ -157,7 +158,6 @@ export async function reconcileXeroInvoice(
       role: link.role,
     });
   }
-  // ALP-1343: after the loop, which writes every linked row active.
   await retireVoidedOtherInvoices([invoice]);
 
   const paymentLinks = dedupeXeroObjectLinks(

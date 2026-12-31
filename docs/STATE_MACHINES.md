@@ -3609,7 +3609,10 @@ invoice identity persisted locally -> INVOICE_CREATED -> Xero email -> EMAILED
   SECOND_LIVE_SUBSCRIPTION_INVOICE is written FAILED, replayable false, once ever for that row and pair
   (INV-MONEY-059, ALP-1343); the charge, its operation and its email go on unchanged
     -> officer settles it in Xero, then Resolve (fixed in Xero); terminal, never raised again
-    -> other invoice voided or deleted in Xero -> link inactive -> no longer holds the family
+    -> own invoice voided -> active other link still stops a replacement bill for the member
+    -> other invoice voided, deleted, excluded by Finance or contact changed -> link inactive, no longer holds billing
+  a webhook before the worker saves the invoice id -> the active charge's reference identifies it for the same check
+  an invoice recorded for another purpose, such as a joining fee -> no other link or task
   a membership check that began before that save and links the other invoice after it -> the next check follows the
   charge's invoice, and records the same link and task
 INVOICE_CREATED -> email fails -> EMAIL_FAILED -> retry -> same invoice -> EMAILED

@@ -13899,7 +13899,7 @@ runs inside two existing transactions, before each moves a season row onto a
 charge's own invoice: the invoice worker's save
 (`createXeroMembershipSubscriptionInvoice`), after its status-guarded charge
 claim, and the membership check's link (`checkMembershipStatus`), only when it
-follows a charge's invoice.
+follows a charge's invoice by id or by its immutable reference before the worker saves the id.
 
 It adds no advisory key (`INV-LOCK-001`); neither transaction takes one. The
 order is charge, `MemberSubscription` rows, `XeroObjectLink` rows, then the new
@@ -13911,7 +13911,8 @@ row between that read and the move, and the two writers cannot both look for the
 task and find none.
 
 Xero is asked whether the other invoice is still live BEFORE the transaction
-opens, once per invoice. Only an invoice read as voided or deleted is skipped.
+opens, once per invoice, before creation on a new issue. The recorder skips
+voids, deletions and invoices the app recorded for a different purpose.
 One linked after that read was not asked about, so it counts as live. A worker
 whose charge claim is lost records nothing: the claim comes first.
 
@@ -13923,7 +13924,13 @@ A worker that read an invoice as live just before it was voided can record it
 after the webhook retired nothing; the next scheduled refresh lists that invoice
 as changed and retires it. An officer's paid mark and the season-key holders
 write these rows as before. The family hold reads the links with no lock, under
-the confirm's season key, as it reads the rows.
+the confirm's season key, as it reads the rows. Confirm also checks each covered
+row for an active other link just before adding it. A contact change retires
+other links in the existing season-locked flush, including links on kept rows.
+An officer exclusion claims one active link by row and invoice, then writes its
+audit entry in that transaction only if it won. No advisory key. The recorder
+uses create-only links and the webhook skips rewriting them, so a stale read
+cannot reactivate a retired link.
 
 `subscription-second-live-invoice.realdb.test.ts` proves the worker, a check that
 straddles it, a row paid while the worker is in Xero, and an invoice replaced

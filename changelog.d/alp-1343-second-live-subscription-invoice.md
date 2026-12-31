@@ -10,5 +10,11 @@
   away. At a club with a per-member fee for the age group the child started the
   season in, the family is not held back, as before: the notice asks an officer
   to check, and **Mark family as already invoiced** stops a second family
-  invoice. Families billed twice before this release are not found by it. Nothing
+  invoice. The protection also works if Xero notifies the club before the app
+  saves the new invoice. Voiding the child's invoice does not cause a replacement
+  while the other link is active. Correcting a contact releases the old link.
+  Known joining fees do not hold the family. For another mistaken match, a
+  finance editor can choose **Not a subscription for this season** under
+  **Already invoiced**. The correction is logged and changes nothing in Xero.
+  Families billed twice before this release are not found by it. Nothing
   to do after upgrading.

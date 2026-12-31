@@ -38,8 +38,8 @@ type Store = Prisma.TransactionClient | PrismaClient;
  * group. The subset is bounded by the number of invoiced/covered members, so
  * this stays cheap.
  */
-export async function findFamilyInvoiceHolders(db: Store, { seasonYear, familyGroupId }: { seasonYear: number; familyGroupId?: string }) {
-  const otherInvoices = await findOtherLiveInvoices(db);
+export async function findFamilyInvoiceHolders(db: Store, { seasonYear, familyGroupId }: { seasonYear: number; familyGroupId?: string }, knownInvoices?: Awaited<ReturnType<typeof findOtherLiveInvoices>>) {
+  const otherInvoices = knownInvoices ?? await findOtherLiveInvoices(db);
   const holders = await db.familyGroupMember.findMany({
     where: {
       ...(familyGroupId ? { familyGroupId } : {}),

@@ -249,7 +249,7 @@ describe("Xero Member Management", () => {
         where: { id: "m1" },
         data: { xeroContactId: null },
       });
-      expect(mockFlushMemberSubscriptionHistory).toHaveBeenCalledWith("m1");
+      expect(mockFlushMemberSubscriptionHistory).toHaveBeenCalledWith("m1", { contactChanged: true });
       expect(logAudit).toHaveBeenCalledWith(
         expect.objectContaining({
           action: "XERO_UNLINK",
@@ -636,10 +636,10 @@ describe("Xero Member Management", () => {
   // ── Xero Link (change contact) ──
 
   describe("POST /api/admin/members/[id]/xero-link - change contact", () => {
-    it("allows relinking to a different Xero contact", async () => {
+    it.each(["old-xero-id", "new-xero-id"])("reports whether relinking from %s changed the contact", async (previousId) => {
       mockedAuth.mockResolvedValue(adminSession);
       vi.mocked(prisma.member.findUnique).mockResolvedValue({
-        id: "m1", firstName: "John", lastName: "Doe", xeroContactId: "old-xero-id",
+        id: "m1", firstName: "John", lastName: "Doe", xeroContactId: previousId,
       } as any);
 
       // No other member has this contact
@@ -679,7 +679,7 @@ describe("Xero Member Management", () => {
       expect(
         vi.mocked(prisma.member.update).mock.invocationCallOrder[0],
       ).toBeLessThan(mockUpsertXeroObjectLink.mock.invocationCallOrder[0]);
-      expect(mockFlushMemberSubscriptionHistory).toHaveBeenCalledWith("m1");
+      expect(mockFlushMemberSubscriptionHistory).toHaveBeenCalledWith("m1", { contactChanged: previousId !== "new-xero-id" });
       expect(
         mockSyncMemberSubscriptionHistoryForLinkedContact
       ).toHaveBeenCalledWith(

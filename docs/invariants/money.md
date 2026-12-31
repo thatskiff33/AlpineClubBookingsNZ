@@ -1470,18 +1470,23 @@ charge's invoice, which a cancellation credits.
 
 Both writers that move a row onto a charge's invoice do this through
 `subscription-other-live-invoice.ts`: the invoice worker, and a membership check
-that follows the charge. The same invoice, no other invoice, or one Xero reads
-as voided or deleted records nothing. An invoice Xero cannot be asked about
-counts as live, and never stops the member's own being saved.
+that follows the charge by invoice id or, before it is saved, by its immutable
+reference. Skip the same invoice, a voided or deleted one and one recorded for
+another purpose, such as a joining fee. A failed Xero read counts as live.
 
 The new invoice is emailed straight away, as any is (owner decision,
 31 Dec 2026, ALP-1343). One task exists for each row and pair of invoices, ever:
 a resolved one is not raised again.
 
-The family hold (`INV-MONEY-011`, `INV-MONEY-051`) judges each other invoice as
-it judges one on the row. So a club with a `PER_MEMBER` fee at the member's
-season-start tier is told, and its family is not held. The link goes inactive
-once Xero shows that invoice voided or deleted.
+Preview and confirm skip the member while another link is active, even just
+after the charge's invoice is voided. The family hold (`INV-MONEY-011`,
+`INV-MONEY-051`) judges each invoice separately. A `PER_MEMBER` fee at the
+season-start tier still lets the family through.
+
+A void, deletion or changed Xero contact retires the other link. A finance
+editor can exclude it for that member and season, with a payment audit entry.
+Neither a repeated webhook nor a later membership check revives it. Resolving
+the task alone never releases it.
 
 Pins: `subscription-second-live-invoice.realdb.test.ts`,
 `subscription-other-live-invoice.test.ts`.

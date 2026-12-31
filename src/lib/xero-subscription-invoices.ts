@@ -422,6 +422,8 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
   const taxRendering = await resolveXeroTaxRendering({ kind: "subscription-charge", chargeId: charge.id });
 
   let invoiceId = charge.xeroInvoiceId;
+  const rowIds = charge.coverage.map((row) => row.subscription.id);
+  let voidedInvoiceIds: ReadonlySet<string> | undefined;
   let invoiceNumber = charge.xeroInvoiceNumber;
   let adopted = charge.xeroInvoiceAdopted;
   let providerInvoice: Invoice | null = null;
@@ -486,6 +488,7 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
         lineAmountTypes: taxRendering.lineAmountTypes,
       };
       const idempotencyKey = buildXeroIdempotencyKey("membership-charge", charge.id, "invoice", "v1");
+      voidedInvoiceIds = await readVoidedOtherInvoices({ xero, tenantId }, { rowIds, invoiceId });
       const response = await callXeroApi(
         () => xero.accountingApi.createInvoices(tenantId, { invoices: [built] }, undefined, undefined, idempotencyKey),
         {
@@ -503,8 +506,7 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
 
   // ALP-1343 (`INV-MONEY-059`): a covered row already on another live invoice keeps that one known too.
   const ownInvoice = { id: invoiceId, number: invoiceNumber };
-  const rowIds = charge.coverage.map((row) => row.subscription.id);
-  const voidedInvoiceIds = await readVoidedOtherInvoices({ xero, tenantId }, { rowIds, invoiceId });
+  voidedInvoiceIds ??= await readVoidedOtherInvoices({ xero, tenantId }, { rowIds, invoiceId });
 
   // Durably record creation/adoption before attempting Xero email. A crash or
   // email failure now resumes from this identifier and cannot mint a duplicate.

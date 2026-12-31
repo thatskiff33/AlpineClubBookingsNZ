@@ -41,7 +41,7 @@ vi.mock("@/lib/prisma", () => ({
       createMany: mocks.subscriptionCreateMany,
       deleteMany: mocks.subscriptionDeleteMany,
     },
-    xeroObjectLink: { updateMany: mocks.objectLinkUpdateMany },
+    xeroObjectLink: { updateMany: mocks.objectLinkUpdateMany, findMany: vi.fn(async () => []) },
     membershipSubscriptionChargeCoverage: {
       findMany: mocks.coverageFindMany,
       findFirst: mocks.coverageFindFirst,

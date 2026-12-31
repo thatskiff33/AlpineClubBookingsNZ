@@ -15,7 +15,8 @@ import {
   type AgeTierSettingData,
 } from "@/lib/age-tier";
 import { DEFAULT_MEMBERSHIP_SUBSCRIPTION_BILLING_SETTINGS } from "@/config/club-settings-defaults";
-import { ensureMemberSeasonSubscription, isPaidOrInvoicedSeasonRow, PAID_OR_INVOICED_SEASON_ROW } from "@/lib/member-season-subscription";
+import { ensureMemberSeasonSubscription, findPaidOrInvoicedSeasonRows, isPaidOrInvoicedSeasonRow } from "@/lib/member-season-subscription";
+import { findOtherLiveInvoices } from "@/lib/subscription-other-live-invoice";
 import { createAuditLog } from "@/lib/audit";
 import { getEffectiveMembershipAnnualFee, getEffectiveSubscriptionCategoryFee, getFamilyBillingMode } from "@/lib/authoritative-fees";
 import { calendarDateOfDateOnlyInstant, clubToday, dateOnlyInstantOf } from "@/lib/club-time";
@@ -283,6 +284,7 @@ export async function buildSubscriptionBillingPreview(input: {
   if (decisionDate < bounds.start || decisionDate > bounds.end) {
     throw new SubscriptionBillingError(`Decision date must fall within membership year ${input.seasonYear}.`);
   }
+  const otherInvoices = await findOtherLiveInvoices(db);
   const [dueDays, familyBillingMode, lockoutSettings, alreadyCovered, alreadyPaid, existingFamilyCharges, familyInvoiceBlockers, activeFamilyMarkers, members] = await Promise.all([
     getSubscriptionBillingDueDays(db),
     getFamilyBillingMode(db),
@@ -312,20 +314,7 @@ export async function buildSubscriptionBillingPreview(input: {
     // predicate is ADDITIVE, not a replacement: it never re-bills a manual-PAID
     // member. The invoiced subset (with its invoice number) is surfaced to the
     // admin in the collapsed "Already invoiced" section (D3).
-    db.memberSubscription.findMany({
-      where: {
-        seasonYear: input.seasonYear,
-        ...PAID_OR_INVOICED_SEASON_ROW,
-        ...(input.memberIds?.length ? { memberId: { in: input.memberIds } } : {}),
-      },
-      select: {
-        memberId: true,
-        status: true,
-        xeroInvoiceId: true,
-        xeroInvoiceNumber: true,
-        member: { select: { firstName: true, lastName: true } },
-      },
-    }),
+    findPaidOrInvoicedSeasonRows(db, input, otherInvoices),
     db.membershipSubscriptionCharge.findMany({
       where: {
         seasonYear: input.seasonYear,
@@ -387,7 +376,7 @@ export async function buildSubscriptionBillingPreview(input: {
     // a family's PER_FAMILY charge back. Deliberately UNSCOPED by input.memberIds.
     // Both use `db` (the store), so the in-transaction confirm re-preview sees
     // rows committed since the admin previewed, keeping preview/confirm parity.
-    findFamilyInvoiceHolders(db, { seasonYear: input.seasonYear }),
+    findFamilyInvoiceHolders(db, { seasonYear: input.seasonYear }, otherInvoices),
     findActiveFamilyInvoiceMarkers(db, { seasonYear: input.seasonYear }),
     db.member.findMany({
       where: {
@@ -527,8 +516,9 @@ export async function buildSubscriptionBillingPreview(input: {
   // invoiced" section. Names come from the joined member row so an already-
   // invoiced member who has since gone inactive still renders correctly.
   const alreadyInvoiced = alreadyPaid
-    .filter((row) => row.xeroInvoiceId != null)
+    .filter((row) => row.xeroInvoiceId != null || otherInvoices.has(row.id))
     .map((row) => ({
+      ...(otherInvoices.has(row.id) ? { otherInvoices: otherInvoices.get(row.id) } : {}),
       memberId: row.memberId,
       memberName: row.member
         ? `${row.member.firstName} ${row.member.lastName}`.trim()
@@ -2066,7 +2056,7 @@ export async function confirmSubscriptionBillingPreview(input: {
         });
         if (coveredAlready) continue;
         // ALP-1263: paid or invoiced since the preview above read it, by a writer without the season key.
-        if (isPaidOrInvoicedSeasonRow(subscription)) throw previewChangedError();
+        if (isPaidOrInvoicedSeasonRow(subscription) || (await findOtherLiveInvoices(tx, subscription.id)).has(subscription.id)) throw previewChangedError();
         subscriptions.push({ ...subscription, memberName: covered.name });
       }
       if (subscriptions.length === 0) continue;
