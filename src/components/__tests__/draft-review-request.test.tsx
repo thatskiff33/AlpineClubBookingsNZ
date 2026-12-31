@@ -18,7 +18,7 @@ const QUESTION = {
   adultSupervision: { nights: ["2026-09-05"], children: [{ name: "Kid Example", nights: ["2026-09-05"] }] },
 };
 const fetchMock = vi.fn();
-const show = (ui: React.ReactNode) => render(<ClubFormatProvider format={CLUB_FORMAT_TEST}>{ui}</ClubFormatProvider>);
+const show = (ui: React.ReactNode) => render(<ClubFormatProvider {...CLUB_FORMAT_TEST}>{ui}</ClubFormatProvider>);
 const sent = (call: number) => [fetchMock.mock.calls[call]![0], JSON.parse(fetchMock.mock.calls[call]![1].body)];
 
 describe("a draft with a child's night and no adult (INV-HOST-058)", () => {
