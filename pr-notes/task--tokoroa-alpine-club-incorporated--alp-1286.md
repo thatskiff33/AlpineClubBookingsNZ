@@ -29,10 +29,10 @@ Each guard was removed once in a scratch copy, the test named was seen to fail, 
 - that row found whatever an officer has answered since: "MUTATION: that it paid none of them, closed by an earlier release, which named no refund on its parts" (PostgreSQL)
 - the close's part beside an officer's answer: "MUTATION: that it repaid one the app had paid already: what the close left out is owed all the same" (PostgreSQL)
 - never more than the refund: "MUTATION: owes it beside what the officer's answer names, on one row, and together never more than the refund was"
-- the order one delivery is decided in: "MUTATION: both in one delivery, whichever Stripe lists first, list the $70.00 once: with no answer given" (PostgreSQL)
+- the order one delivery is decided in: "MUTATION: one a bank close counted on fails, alone or with the app's own that landed late: the 40.00 is owed once, whichever Stripe lists first"
 - nothing owed is decided as before: "is decided as before where nobody answered"
 
-Added after the money and locks review of `b9ca34c3ba`, each run once on this code:
+The guards above were run again after the money and locks review of `b9ca34c3ba`. These were added for it, each run once:
 
 - what a refund's failure owes is the closed row's cents, less all that still pays them: "MUTATION: hand-made first: nothing is owed while the late one stands, and the $70.00 once when it fails too" (PostgreSQL)
 - so is what the app's own late refund owes when it fails: "MUTATION: the hand-made one fails before the late one is even recorded, nobody having said what it was for: it is on one row, still, once both have failed" (PostgreSQL)
