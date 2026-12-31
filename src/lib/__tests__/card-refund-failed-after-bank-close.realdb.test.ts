@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
@@ -89,7 +89,7 @@ async function owes(paid: Paid, edit: string, minute: number, parts: Array<numbe
   const allocationPlan = onOwnKeys(parts.map((part) => (typeof part === "number" ? { paymentTransactionId: paid.charge.id, amountCents: part } : { paymentTransactionId: part.charge.id, amountCents: part.amountCents })));
   await db.paymentRecoveryOperation.create({ data: {
     id, type: "REFUND_BOOKING_MODIFICATION", bookingId: paid.id, paymentId: paid.paymentId, paymentIntentId: paid.charge.intentId, amountCents: allocationPlan.reduce((cents, each) => cents + each.amountCents, 0),
-    allocationPlan, idempotencyKey: buildBookingModificationRefundRecoveryIdempotencyKey(id), stripeKeyPrefix: `modify_dates_refund_${id}`, status: "FAILED", attempts: 1, nextRetryAt: dateAt(6_000), createdAt: dateAt(minute),
+    allocationPlan: allocationPlan as unknown as Prisma.InputJsonValue, idempotencyKey: buildBookingModificationRefundRecoveryIdempotencyKey(id), stripeKeyPrefix: `modify_dates_refund_${id}`, status: "FAILED", attempts: 1, nextRetryAt: dateAt(6_000), createdAt: dateAt(minute),
   } });
   return { id };
 }
