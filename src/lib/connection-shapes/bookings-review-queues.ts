@@ -362,6 +362,7 @@ export const ADMIN_BOOKING_REVIEW_QUEUE_CONNECTION_SHAPE = connectionShapeFor<Ad
       uncoveredNights: { name: true, nights: true },
       hostingNights: { name: true, nights: true },
       hostingPending: true,
+      reasonRequired: true,
     },
   },
 });

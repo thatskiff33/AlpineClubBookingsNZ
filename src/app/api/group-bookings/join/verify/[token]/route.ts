@@ -77,8 +77,14 @@ export async function POST(
         );
       case "already_done":
         return NextResponse.json(
-          { outcome: "already_done", bookingId: result.bookingId },
+          { outcome: "already_done", bookingId: result.bookingId, standing: result.standing },
           { status: 200 }
+        );
+      // `INV-HOST-060`: booked and held, and nothing to pay until an officer approves.
+      case "waiting":
+        return NextResponse.json(
+          { outcome: "waiting", bookingId: result.bookingId },
+          { status: 201 }
         );
       case "created":
         return NextResponse.json(

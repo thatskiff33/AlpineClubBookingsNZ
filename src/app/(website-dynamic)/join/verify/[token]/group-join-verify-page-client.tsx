@@ -10,12 +10,18 @@ import {
 } from "@/lib/club-time";
 import { formatCents } from "@/lib/utils";
 import { useClubFormat } from "@/components/club-format-provider";
+import { NoAdultDates } from "@/components/group-booking/no-adult-dates";
+import { groupJoinStandingOf } from "@/lib/group-join-standing";
 
 type Outcome =
   | "idle"
   | "submitting"
   | "created"
   | "already_done"
+  // `INV-HOST-060`: a child has a night with no adult, so an officer decides first.
+  | "waiting"
+  | "paid"
+  | "ended"
   | "invalid"
   | "expired"
   | "not_joinable"
@@ -39,6 +45,7 @@ export function GroupJoinVerifyPageClient({
   club,
   token,
   lodgeName = null,
+  noAdultNights = [],
 }: {
   club: ClubIdentity;
   token: string;
@@ -49,6 +56,8 @@ export function GroupJoinVerifyPageClient({
    * the copy never becomes a "does this token exist?" oracle.
    */
   lodgeName?: string | null;
+  /** Dates a child has no adult, for a live unused link only (`INV-HOST-060`). */
+  noAdultNights?: readonly string[];
 }) {
   const format = useClubFormat();
   const [outcome, setOutcome] = useState<Outcome>("idle");
@@ -110,8 +119,10 @@ export function GroupJoinVerifyPageClient({
       if (!res.ok) return setOutcome("error");
 
       if (data.outcome === "already_done") {
-        return setOutcome("already_done");
+        const standing = groupJoinStandingOf(data.standing);
+        return setOutcome(standing === "payable" ? "already_done" : standing);
       }
+      if (data.outcome === "waiting") return setOutcome("waiting");
       if (data.outcome === "created") {
         setDetails({
           payToken: data.payToken,
@@ -152,11 +163,23 @@ export function GroupJoinVerifyPageClient({
             <>
               <p className="text-sm text-muted-foreground">
                 Confirm your email to finalise your spot at{" "}
-                {lodgeName ?? club.lodgeName}. We&apos;ll
-                then take you to a secure page to pay for your stay.
+                {lodgeName ?? club.lodgeName}.
+                {noAdultNights.length > 0
+                  ? null
+                  : " We'll then take you to a secure page to pay for your stay."}
               </p>
+              {noAdultNights.length > 0 ? (
+                <NoAdultDates nights={noAdultNights}>
+                  You can still confirm. A Booking Officer will then decide, and there is nothing
+                  to pay until they approve it.
+                </NoAdultDates>
+              ) : null}
               <Button onClick={confirm} disabled={outcome === "submitting"}>
-                {outcome === "submitting" ? "Confirming..." : "Confirm and continue to payment"}
+                {outcome === "submitting"
+                  ? "Confirming..."
+                  : noAdultNights.length > 0
+                    ? "Confirm"
+                    : "Confirm and continue to payment"}
               </Button>
             </>
           ) : null}
@@ -215,7 +238,42 @@ export function GroupJoinVerifyPageClient({
               <CheckCircle2 className="h-6 w-6 shrink-0" />
               <p className="font-medium">
                 You&apos;re already confirmed for this group booking. Check your email for the
-                payment link.
+                payment link. If you can&apos;t find it, contact {club.name}.
+              </p>
+            </div>
+          ) : null}
+
+          {outcome === "waiting" ? (
+            <div className="space-y-2">
+              <div className="flex items-start gap-2 text-info-11">
+                <Clock className="h-6 w-6 shrink-0" />
+                <p className="font-medium">
+                  You&apos;re confirmed, and waiting for a Booking Officer.
+                </p>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                A child in your party has no adult staying on some nights, so an officer needs to
+                look at your booking. There is nothing to pay yet. We&apos;ll email you when they
+                decide. You can open this link again to see where it has got to.
+              </p>
+            </div>
+          ) : null}
+
+          {outcome === "paid" ? (
+            <div className="flex items-start gap-2 text-success-11">
+              <CheckCircle2 className="h-6 w-6 shrink-0" />
+              <p className="font-medium">You&apos;re confirmed for this group booking and it is paid.</p>
+            </div>
+          ) : null}
+
+          {outcome === "ended" ? (
+            <div className="space-y-2">
+              <div className="flex items-start gap-2 text-warning-11">
+                <AlertTriangle className="h-6 w-6 shrink-0" />
+                <p className="font-medium">This booking is no longer going ahead.</p>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                If you think this is a mistake, contact {club.name} or your group&apos;s organiser.
               </p>
             </div>
           ) : null}

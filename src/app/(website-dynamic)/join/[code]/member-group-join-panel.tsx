@@ -3,7 +3,7 @@
 import type { AgeTier } from "@prisma/client";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, CreditCard, Info, Landmark } from "lucide-react";
+import { CheckCircle2, Clock, CreditCard, Info, Landmark } from "lucide-react";
 import { OptionCard, OptionCardGroup } from "@/components/ui/option-card";
 import { Button } from "@/components/ui/button";
 import {
@@ -27,6 +27,9 @@ import {
   formatStayDateOrNull,
 } from "@/lib/club-time";
 import { useClubFormat } from "@/components/club-format-provider";
+import { NightsNowCovered } from "@/components/draft-review-request";
+import { UncoveredNightsQuestion } from "@/components/uncovered-nights-question";
+import { supervisionNightsCovered, uncoveredChildrenAsked, type UncoveredChildNights } from "@/lib/adult-supervision-question";
 import type { GroupBookingSummaryResponse } from "@/lib/group-booking-summary-response";
 
 type PaymentMethod = "stripe" | "internet_banking";
@@ -73,6 +76,12 @@ export function MemberGroupJoinPanel({
   // #3672: whether the organiser pays for the place just created — the
   // server's answer, decided under its lock, not the summary read earlier.
   const [joinedOrganiserSettled, setJoinedOrganiserSettled] = useState(false);
+  // `INV-HOST-060`: a child's nights with no adult, until the party changes, and the
+  // joiner's reason; then whether an officer has the booking to decide.
+  const [uncovered, setUncovered] = useState<UncoveredChildNights[] | null>(null);
+  const [reason, setReason] = useState("");
+  const [nowCovered, setNowCovered] = useState("");
+  const [waitsForOfficer, setWaitsForOfficer] = useState(false);
   const [error, setError] = useState("");
   const [internetBankingEnabled, setInternetBankingEnabled] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("stripe");
@@ -151,6 +160,8 @@ export function MemberGroupJoinPanel({
 
   function toggle(id: string) {
     setError("");
+    setUncovered(null);
+    setNowCovered("");
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) {
@@ -163,7 +174,7 @@ export function MemberGroupJoinPanel({
   }
 
   const selectedMembers = familyMembers.filter((fm) => selectedIds.has(fm.id));
-  const canSubmit = selectedMembers.length > 0 && !submitting;
+  const canSubmit = selectedMembers.length > 0 && !submitting && (!uncovered || reason.trim() !== "");
   // The payment-method choice only applies when the joiner pays for their own
   // beds (EACH_PAYS_OWN) and the Internet Banking module is on.
   const showPaymentMethodChoice =
@@ -172,6 +183,7 @@ export function MemberGroupJoinPanel({
   async function submit() {
     setSubmitting(true);
     setError("");
+    setNowCovered("");
     const usingInternetBanking =
       showPaymentMethodChoice && paymentMethod === "internet_banking";
     try {
@@ -189,12 +201,30 @@ export function MemberGroupJoinPanel({
               memberId: fm.id,
             })),
             paymentMethod: usingInternetBanking ? "internet_banking" : "stripe",
+            ...(uncovered ? { adultSupervisionReason: reason.trim() } : {}),
           }),
         }
       );
       const data = await res.json().catch(() => ({}));
+      const nights = uncoveredChildrenAsked(res.status, data);
+      if (nights) {
+        setUncovered(nights);
+        return;
+      }
+      if (supervisionNightsCovered(res.status, data)) {
+        setUncovered(null);
+        setNowCovered(data.error);
+        return;
+      }
       if (!res.ok) {
         throw new Error(data.error || "Unable to join right now.");
+      }
+      // Before the payment answers below: nothing is paid or invoiced until an
+      // officer approves it, whoever pays and however.
+      if (data.status === "AWAITING_REVIEW") {
+        setWaitsForOfficer(true);
+        setSubmitted(true);
+        return;
       }
       // Internet Banking: the Xero invoice is emailed; confirm in place with the
       // payment reference instead of opening the card flow.
@@ -275,6 +305,20 @@ export function MemberGroupJoinPanel({
                   : ""}
                 . Please contact the organiser if you think this is a mistake.
               </p>
+            </div>
+          ) : submitted && waitsForOfficer ? (
+            <div className="space-y-3">
+              <div className="flex items-center gap-2 text-info-11">
+                <Clock className="h-6 w-6 shrink-0" />
+                <p className="font-medium">Sent to an officer</p>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                Your beds are held while a Booking Officer looks at the nights with no adult.
+                There is nothing to pay yet. We&apos;ll email you when they decide.
+              </p>
+              <Button variant="outline" onClick={() => router.push("/bookings")}>
+                View my bookings
+              </Button>
             </div>
           ) : submitted ? (
             <div className="space-y-3">
@@ -404,6 +448,19 @@ export function MemberGroupJoinPanel({
                 </OptionCardGroup>
               ) : null}
 
+              {uncovered ? (
+                <UncoveredNightsQuestion
+                  id="group-join-review"
+                  childNights={uncovered}
+                  explanation="You can add an adult who is coming too. Or say why, and a Booking Officer will decide. Your beds are held meanwhile and nothing is paid until they approve it."
+                  reasonLabel="How will the child be looked after on those nights?"
+                  reason={reason}
+                  onReasonChange={setReason}
+                  disabled={submitting}
+                />
+              ) : null}
+              {nowCovered ? <NightsNowCovered message={nowCovered} /> : null}
+
               {error ? (
                 <div className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
                   {error}
@@ -412,7 +469,9 @@ export function MemberGroupJoinPanel({
 
               <Button onClick={submit} disabled={!canSubmit} className="w-full">
                 {submitting
-                  ? "Joining..."
+                  ? uncovered ? "Sending..." : "Joining..."
+                  : uncovered
+                    ? "Send to an officer"
                   : summary.joinerPaymentMode === "ORGANISER_PAYS"
                     ? "Join group"
                     : showPaymentMethodChoice && paymentMethod === "internet_banking"
