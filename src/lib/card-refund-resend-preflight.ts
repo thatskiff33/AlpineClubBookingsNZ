@@ -4,9 +4,9 @@ import type Stripe from "stripe";
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { foreignRefundsSizingSupersededRow, isSizedOnLedger } from "@/lib/card-refund-dead-row";
 import { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
-import { readDebtsTakenTogether } from "@/lib/card-refund-debts-read";
+import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { earlierKeyRefundsToHold, madeOutsideApp, refundSpentOnAnotherRow } from "@/lib/card-refund-earlier-key-refund";
-import { APP_REFUND_HOLD_REASON, COUNT_EVERYTHING_BEFORE_PAYING, HELD_ROW_NO_BANK_CLOSE_ADVICE, madeOutsideAppSentence, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, COUNT_EVERYTHING_BEFORE_PAYING, HELD_ROW_NO_BANK_CLOSE_ADVICE, madeOutsideAppSentence, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckSentence, unexplainedRefundHoldMessage, unexplainedRefundsToo, type HoldWords } from "@/lib/card-refund-hold-refunds";
 import { HELD_ROW_ALREADY_PAID_ADVICE } from "@/lib/card-refund-repair-copy";
 import { OtherCardChargeUnreadError } from "@/lib/card-refund-other-charge-unread";
 import { readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
@@ -24,11 +24,13 @@ import logger from "@/lib/logger";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
 import { queueRecordedCardRefundNotes } from "@/lib/recorded-card-refund-notes";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
-import { liveAnsweredRefundIds, settleListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
+import { askAboutHandMadeRefunds, liveAnsweredRefundIds, settleListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
 import { prisma } from "@/lib/prisma";
 import { onPlanWhere } from "@/lib/card-refund-plan-write";
-import { parseRefundAllocationPlan, stripeSecondOf } from "@/lib/open-card-refund-owed";
+import { parseRefundAllocationPlan, stripeMadeAt, stripeSecondOf } from "@/lib/open-card-refund-owed";
 import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
+import { readHoldWords } from "@/lib/card-refund-hold-words";
+import { isUnmadeSlice, refundSliceCents } from "@/lib/refund-allocation-plan";
 import { madeRefundIdsOfPlan, refundOfRequest } from "@/lib/refund-slice-evidence";
 
 /**
@@ -48,8 +50,8 @@ export class UnattributedCardRefundBeforeResendError extends Error {
 }
 
 /** What both holds below say after the refunds to check: why, what to count, how to settle it, and which refunds the app did not make. */
-const countEverythingHoldMessage = (reason: string, outsideAppRefundIds: readonly string[]) =>
-  `${reason} ${COUNT_EVERYTHING_BEFORE_PAYING} ${HELD_ROW_ALREADY_PAID_ADVICE}. ${HELD_ROW_NO_BANK_CLOSE_ADVICE}${madeOutsideAppSentence(outsideAppRefundIds)}`;
+const countEverythingHoldMessage = (reason: string, outsideAppRefundIds: readonly string[], also = "") =>
+  `${reason} ${COUNT_EVERYTHING_BEFORE_PAYING} ${HELD_ROW_ALREADY_PAID_ADVICE}. ${HELD_ROW_NO_BANK_CLOSE_ADVICE}${also}${madeOutsideAppSentence(outsideAppRefundIds)}`;
 
 /** #4858: the hold for another refund on a plan-less superseded row's charge (`holdSupersededRowSizedOnAnotherRefund`). */
 export class AnotherRefundSizesSupersededRowError extends UnattributedCardRefundBeforeResendError {
@@ -79,18 +81,41 @@ export class AppRefundBeforeResendError extends UnattributedCardRefundBeforeRese
 
 /**
  * ALP-1129 (`INV-PAY-186`): the hold for refunds that come to more than the debts they were for, where what is left over falls on this
- * row (`refundsBeyondDebtsOn`). It names no figure: which debt the money was for is what the officer settles. Thrown only once the row
- * has been held with these words, so the runner writes nothing more for it.
+ * row (`refundsBeyondDebtsOn`), and (ALP-1242) for one made by hand that nobody can explain. Thrown only once the row has been held with
+ * these words, so the runner writes nothing more for it.
  */
-export class RefundsBeyondDebtsBeforeResendError extends UnattributedCardRefundBeforeResendError {
-  constructor(stripeRefundIds: string[], outsideAppRefundIds: readonly string[]) {
-    super(stripeRefundIds, countEverythingHoldMessage(REFUNDS_BEYOND_DEBTS_HOLD_REASON, outsideAppRefundIds));
-  }
+export class RefundsBeyondDebtsBeforeResendError extends UnattributedCardRefundBeforeResendError {}
+
+/** The refunds a row is held on by its payment's debts taken together. */
+export interface HeldOn {
+  on: readonly string[];
+  /** Those nobody can explain: an officer says what each was for. */
+  unexplained: readonly string[];
+  /** Whether others hold it for coming to more than their debts, which no answer about the unexplained ones settles. */
+  beyondDebts: boolean;
+  /** What the app would send had they repaid none of it. */
+  owedCents: number;
 }
 
-/** `INV-SSOT`: that hold on these refunds, saying which of them Stripe lists as made outside the app. */
-export const holdOnRefundsBeyondDebts = (stripeRefundIds: readonly string[], listed: readonly Pick<Stripe.Refund, "id" | "metadata">[]) =>
-  new RefundsBeyondDebtsBeforeResendError([...stripeRefundIds], listed.filter((refund) => stripeRefundIds.includes(refund.id) && madeOutsideApp(refund)).map((refund) => refund.id));
+/**
+ * `INV-SSOT`: that hold, for the runner and for an officer's answer that leaves the row held, on a hold's own transaction: its words, and an
+ * open question about each refund made by hand that nobody was asked about, so none is held on without one. A hold for refunds that came to
+ * more than their debts names no figure: which debt the money was for is what the officer settles. The caller holds the Payment row and
+ * writes the words.
+ */
+export async function holdOnRefundsBeyondDebts(
+  tx: Prisma.TransactionClient,
+  { on, unexplained, beyondDebts, owedCents }: HeldOn,
+  { payment, listed, words }: { payment: Pick<DebtsTakenTogether["payment"], "id" | "refunds">; listed: readonly Pick<Stripe.Refund, "id" | "metadata">[]; words: HoldWords },
+): Promise<RefundsBeyondDebtsBeforeResendError> {
+  const byHand = listed.filter((refund) => on.includes(refund.id) && madeOutsideApp(refund)).map((refund) => refund.id);
+  await askAboutHandMadeRefunds(tx, payment, byHand);
+  const asked = payment.refunds.filter((refund) => unexplained.includes(refund.stripeRefundId)).map((refund) => ({ stripeRefundId: refund.stripeRefundId, amountCents: refund.amountCents, madeAt: stripeMadeAt(refund) }));
+  const message = asked.length > 0 && !beyondDebts
+    ? unexplainedRefundHoldMessage(asked, owedCents, words)
+    : countEverythingHoldMessage(REFUNDS_BEYOND_DEBTS_HOLD_REASON, byHand, asked.length > 0 ? unexplainedRefundsToo(asked, words) : "");
+  return new RefundsBeyondDebtsBeforeResendError([...on], message);
+}
 
 /**
  * The slice's captured charge, read straight from its ledger row. The row
@@ -271,8 +296,8 @@ const CLAIM_CHANGED = "Refund preflight plan or claim changed (INV-PAY-147)";
  * the caller has listed and recorded every one.
  *
  * ONE SHORT TRANSACTION UNDER THE PAYMENT ROW, after every provider read. The refund recorder, an officer's answer, Undo, "Paid another
- * way", a cancellation and the failed-later writer all hold that row, so each has committed and is read here, or waits. It writes one
- * thing, on this run's claim: the row is held, for this reason (`holdRow`). So another worker's reading under the same lock finds the
+ * way", a cancellation and the failed-later writer all hold that row, so each has committed and is read here, or waits. It writes on
+ * this run's claim alone: the row is held, for this reason (`holdRow`), with an open question about each hand-made refund it is held on. So another worker's reading under the same lock finds the
  * refund already used and does not hold its own row on it too, and a refund that fails next finds a held row to tell of. The email and
  * the audit entry follow the commit. STATED LIMITS: a process that stops between that commit and the email, or loses the commit's reply,
  * leaves the row on Stuck States with nobody emailed and no audit entry, as after any failure. What commits between this and Stripe's reply is not seen, as for every reading above, nor
@@ -280,13 +305,15 @@ const CLAIM_CHANGED = "Refund preflight plan or claim changed (INV-PAY-147)";
  */
 async function holdRowCoveredByRefundsOfOtherDebts(operation: PreflightInput["operation"], plan: RefundAllocationSlice[] | null, listed: readonly Stripe.Refund[], holdRow: PreflightInput["holdRow"]): Promise<void> {
   if (!listed.some((refund) => isRecordedRefundStatus(refund.status ?? "unknown"))) return;
+  const words = await readHoldWords(); // before the transaction (INV-LOCK-004)
   const held = await prisma.$transaction(async (tx) => {
     await lockPaymentForRefundedTotal(tx, operation.paymentId);
     const debts = await readDebtsTakenTogether(tx, operation);
     if (!debts) throw new Error("Refund preflight could not read the payment (INV-PAY-186)");
-    const holding = [...refundsBeyondDebtsOn({ ...debts, operationId: operation.id, plan, listed: new Map(listed.map((refund) => [refund.id, refund])) }).keys()];
-    if (holding.length === 0) return null;
-    const hold = holdOnRefundsBeyondDebts(holding, listed);
+    const { cents, unexplained } = refundsBeyondDebtsOn({ ...debts, operationId: operation.id, plan, listed: new Map(listed.map((refund) => [refund.id, refund])) });
+    if (cents.size === 0) return null;
+    const owedCents = plan ? refundSliceCents(plan.filter(isUnmadeSlice)) : (debts.unsentOnLedger.get(operation.id) ?? 0);
+    const hold = await holdOnRefundsBeyondDebts(tx, { on: [...cents.keys()], unexplained: [...unexplained], beyondDebts: unexplained.size < cents.size, owedCents }, { payment: debts.payment, listed, words });
     if (!(await holdRow(tx, hold.message))) throw new Error(CLAIM_CHANGED);
     return hold;
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);

@@ -10,6 +10,7 @@ import type { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import { LIVE_DASHBOARD_ANSWERS_READ } from "@/lib/card-refund-live-answers";
 import { cardRefundCarriedTo, readCardRefundBankCloses } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
+import { cardRefundUnexplainedCutoffSeconds } from "@/lib/card-refund-unexplained-cutoff";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { CARD_REFUND_OPERATION_WHERE } from "@/lib/open-card-refund-owed";
 
@@ -40,5 +41,7 @@ export async function readDebtsTakenTogether(tx: Prisma.TransactionClient, { pay
     ...(await readCardRefundBankCloses(tx, payment.recoveryOperations.map((row) => row.id))),
     unsentOnLedger: new Map(payment.recoveryOperations.filter(isSizedOnLedger).map((row) => [row.id, reArmWouldSendCents(row) ?? row.amountCents])),
     keptNothingAt: cancelled && parseCancelledEventSnapshot(cancelled.snapshot)?.policyKeptCents === 0 ? cancelled.occurredAt : null,
+    cancelledAt: cancelled?.occurredAt ?? null,
+    unexplainedSinceSeconds: await cardRefundUnexplainedCutoffSeconds(tx),
   };
 }

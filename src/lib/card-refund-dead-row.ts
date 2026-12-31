@@ -28,7 +28,7 @@ import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { raisedDebtKey } from "@/lib/card-refund-part-repaid";
-import { lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysWaitingWillNotHelp } from "@/lib/card-refund-hold-refunds";
+import { lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysWaitingWillNotHelp, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
 import { spareRefundRefusal, type AnsweredPayment, type SpareOnDebt } from "@/lib/card-refund-spare-refusal";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
@@ -189,10 +189,12 @@ export interface CardRefundLastFailure {
   stripeMayHaveRefunded: boolean;
   /** #5535: the Stripe refunds the app held the row on, for the officer to check; empty when nothing held it. */
   refundsToCheck: string[];
+  /** ALP-1242: of those, the ones made by hand that it waits for an officer to explain. */
+  refundsToExplain: string[];
 }
 
 export function cardRefundLastFailure(lastError: string | null): CardRefundLastFailure {
-  return { stripeMayHaveRefunded: lastErrorSuggestsStripeMayHaveRefunded(lastError), refundsToCheck: refundsToCheckIn(lastError) };
+  return { stripeMayHaveRefunded: lastErrorSuggestsStripeMayHaveRefunded(lastError), refundsToCheck: refundsToCheckIn(lastError), refundsToExplain: unexplainedRefundsIn(lastError) };
 }
 
 /**

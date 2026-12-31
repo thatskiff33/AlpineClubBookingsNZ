@@ -15,7 +15,7 @@ import { DEAD_CARD_REFUND_PAYMENT_SELECT, type DeadCardRefundPayment } from "@/l
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { handMadeRefundsToCheckIn, refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { refundWithMoneyLeft } from "@/lib/card-refund-spare-on-debt";
-import { isCountedCardRefund, isOpenCardRefundOperationStatus } from "@/lib/open-card-refund-owed";
+import { isCountedCardRefund, isOpenCardRefundOperationStatus, stripeMadeAt } from "@/lib/open-card-refund-owed";
 import { prisma } from "@/lib/prisma";
 import { parseRefundAllocationPlan } from "@/lib/refund-allocation-plan";
 
@@ -55,6 +55,8 @@ export interface AnswerableDashboardRefund extends Omit<DashboardRefundChoice, "
   state: DashboardRefundChoice["state"] | "paid-another";
   /** The answers to choose from; on a refund already answered, that answer again, where giving it once more settles a held row. */
   options?: AnswerOption[];
+  /** When Stripe made it, as an ISO instant; absent where the app has no record of it. */
+  madeAt?: string;
 }
 
 export type AnswerableRowFacts = Omit<DashboardRefundRowFacts, "dashboardRefunds"> & {
@@ -151,9 +153,11 @@ function answerable(
     if (!recorded) continue;
     shown.push({ answerId, stripeRefundId, amountCents: recorded.amountCents, state: "paid-another" });
   }
-  return shown.flatMap((choice): AnswerableDashboardRefund[] => {
-    const { stripeRefundId, amountCents } = choice;
-    const paymentTransactionId = debts.payment.refunds.find((refund) => refund.stripeRefundId === stripeRefundId)?.paymentTransactionId ?? answers.find((each) => each.stripeRefundId === stripeRefundId)?.paymentTransactionId ?? "";
+  return shown.flatMap((each): AnswerableDashboardRefund[] => {
+    const { stripeRefundId, amountCents } = each;
+    const recorded = debts.payment.refunds.find((refund) => refund.stripeRefundId === stripeRefundId);
+    const choice = recorded ? { ...each, madeAt: stripeMadeAt(recorded).toISOString() } : each;
+    const paymentTransactionId = recorded?.paymentTransactionId ?? answers.find((each) => each.stripeRefundId === stripeRefundId)?.paymentTransactionId ?? "";
     const option = (debtId: string | null, again: boolean) => optionFor(debts, payment, { stripeRefundId, amountCents, paymentTransactionId, debtId }, { owedCents: row.owedCents, again, now });
     if (choice.state === "ask") return [{ ...choice, options: [...debtsRefundCouldRepay(debts, stripeRefundId).map(({ id }) => option(id, false)), option(null, false)] }];
     // Held on a refund an officer had answered already, or whose other question went away since: the same answer settles it.

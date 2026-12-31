@@ -6,6 +6,7 @@ import { answeredPaidNone, debtsNamedByAnswers, refundsPlacedByMarkOnly, stillPa
 import { centsLeftFor, refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { centsOwedAgainFor, slicesOwingAgain } from "@/lib/card-refund-raised-debts";
 import { compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
+import { madeSinceUnexplainedCutoff } from "@/lib/card-refund-unexplained-cutoff";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
 import {
   attributeRecordedRefunds,
@@ -24,7 +25,7 @@ import {
   unsentSliceCents,
 } from "@/lib/open-card-refund-owed";
 import { isRowBeingWorked } from "@/lib/payment-recovery-constants";
-import { buildCardRefundFailedLaterRecoveryKey, cardRefundFailedLaterRefundId, cardRefundStillOwedSource, isRefundSliceKeyOfAnyGeneration } from "@/lib/payment-recovery-keys";
+import { buildCardRefundFailedLaterRecoveryKey, cardRefundFailedLaterRefundId, cardRefundStillOwedSource, isBookingCancelCardRefundRecoveryKey, isRefundSliceKeyOfAnyGeneration } from "@/lib/payment-recovery-keys";
 import { isUnmadeSlice, refundSliceCents, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA, sameCardDebt } from "@/lib/refund-slice-evidence";
 
@@ -382,6 +383,12 @@ export function rowsRaisedFor(rows: ReadonlyArray<Row>, makerIds: ReadonlyArray<
   return [...raised];
 }
 
+/** The refunds that fall on a row, and the cents of each it could take. `unexplained`: those of them made by hand that nobody can match to a debt. */
+export interface RefundsBeyondDebts {
+  cents: ReadonlyMap<string, number>;
+  unexplained: ReadonlySet<string>;
+}
+
 /**
  * ALP-1129 (`INV-PAY-186`): A PAYMENT'S CARD REFUND DEBTS TAKEN TOGETHER. The refunds that hold this row before the app sends it by
  * itself: they have really gone out, they come to more than the debts they were for still needed, and the money left over falls on
@@ -394,16 +401,21 @@ export function rowsRaisedFor(rows: ReadonlyArray<Row>, makerIds: ReadonlyArray<
  *
  * WHAT IS LEFT OVER. Each was made for the debt that names it (`ownRefundIds`), or the slices the app's own could have been made for,
  * or, from the Stripe dashboard, every debt of its charge and amount raised by then. Where one of those is unpaid it takes its own
- * cents first, once between all the refunds. One that fits no debt, by charge and exact amount, is goodwill, unless an officer said which debt it
- * repaid: it was made for that one, whatever its charge and amount, less what its marks have used (ALP-1203). One a full cancellation had already counted is
+ * cents first, once between all the refunds. One an officer said repaid a debt was made for that one, whatever its charge and amount, less
+ * what its marks have used (ALP-1203). One of the app's own that fits no debt, by charge and exact amount, is some other door's. One a full cancellation had already counted is
  * in that cancellation's figures (`keptNothingAt`).
+ *
+ * WHAT NOBODY CAN EXPLAIN (ALP-1242; owner, 27 and 28 Dec 2026, #5535). One made by hand in Stripe that fits no debt, that the owed figure
+ * counts toward nothing and that no officer has answered for is left over in full, until an officer says what it was for. Not one Stripe
+ * made before the release that asks (`unexplainedSinceSeconds`), nor, for a cancellation's own refund, or a row raised because Stripe failed
+ * that refund, one recorded before the booking was cancelled (`cancelledAt`).
  *
  * WHOSE IT IS, so that this rule puts no cent of a refund on two rows (the #5535 hold can name it as well). First a row already held on it (`refundsToCheckIn`): what that row still owes, or,
  * once an officer closed it as paid by bank, what the club kept or the close left out, which the refund paid. Then this row's, the first to ask since. It is
  * never left for another row: that one may be sent by a door, or be given up on, without asking. A debt part covered is held whole.
  *
- * Returns the cents of each such refund this row could take: the runner holds on any, and an officer's answer settles the row by them
- * (`card-refund-answer-settlement.ts`).
+ * Returns the cents of each such refund this row could take, and which of them nobody can explain: the runner holds on any, and an officer's
+ * answer settles the row by them (`card-refund-answer-settlement.ts`).
  */
 export function refundsBeyondDebtsOn({
   payment,
@@ -415,6 +427,8 @@ export function refundsBeyondDebtsOn({
   keptAtClose,
   unsentOnLedger,
   keptNothingAt,
+  cancelledAt,
+  unexplainedSinceSeconds,
 }: {
   payment: Payment;
   operationId: string;
@@ -430,9 +444,13 @@ export function refundsBeyondDebtsOn({
   unsentOnLedger: ReadonlyMap<string, number>;
   /** When the booking was cancelled with its policy keeping nothing; null for any other cancellation, or none. */
   keptNothingAt: Date | null;
-}): ReadonlyMap<string, number> {
+  /** When the booking was last cancelled, whatever its policy kept; null where it was not. */
+  cancelledAt: Date | null;
+  /** The first second a refund nobody can explain counts from (`cardRefundUnexplainedCutoffSeconds`). */
+  unexplainedSinceSeconds: number;
+}): RefundsBeyondDebts {
   // Every slice is made, or its charge has nothing left to refund: nothing is sent, so there is nothing to hold.
-  if (plan ? !plan.some(isUnmadeSlice) : unsentOnLedger.get(operationId) === 0) return new Map();
+  if (plan ? !plan.some(isUnmadeSlice) : unsentOnLedger.get(operationId) === 0) return { cents: new Map(), unexplained: new Set() };
   const rows = payment.recoveryOperations.map((row) => (row.id === operationId && plan ? { ...row, allocationPlan: plan as unknown as Row["allocationPlan"] } : row));
   const now = { ...payment, recoveryOperations: rows };
   const counted = new Map(payment.refunds.filter(isCountedCardRefund).map((refund) => [refund.stripeRefundId, refund]));
@@ -476,9 +494,17 @@ export function refundsBeyondDebtsOn({
     return by === undefined || by === refundId ? null : (counted.get(by)?.createdAt ?? "unknown");
   };
 
+  // A cancellation's own refund was decided with every refund recorded by then in view: its row, or one owing it again since Stripe failed it.
+  const cancelRows = rows.filter((row) => isBookingCancelCardRefundRecoveryKey(row.bookingId, row.idempotencyKey)).map((row) => row.id);
+  const decidedBy = cancelledAt !== null && [...cancelRows, ...rowsRaisedFor(rows, cancelRows)].includes(operationId) ? cancelledAt : null;
+  const nobodyCanExplain = (refund: Payment["refunds"][number]) =>
+    madeOutsideApp({ metadata: listed.get(refund.stripeRefundId)?.metadata ?? null }) && !namedDebts.has(refund.stripeRefundId) &&
+    madeSinceUnexplainedCutoff(refund, unexplainedSinceSeconds) && !(decidedBy !== null && refund.createdAt < decidedBy);
+
   /** What each unpaid slice still has room for, shared by every refund that could have been made for it. */
   const room = new Map<string, number>();
   const spare = new Map<string, number>();
+  const withNoReason = new Set<string>();
   const kept = new Map(keptAtClose);
   const unexplained = new Map<string, number>();
   const unexplainedOn = (row: Row) => unexplained.get(row.id) ?? centsClosedUnexplained(now, row, { carriedTo, bankCloses, keptAtClose });
@@ -494,7 +520,11 @@ export function refundsBeyondDebtsOn({
     const paidLate = on && bankCloses.has(on.id) && (links.setAside.has(id) || recordedAfterClose(on, refund.createdAt));
     if (!named && on && on.id !== operationId && !paidLate && !isRowBeingWorked(on)) continue;
     const ends = (named ? planSlices(named) : madeFor(refund)).flatMap((fit) => debtEnds(fit, links)).map((end) => ({ end, paid: paidAt(end, id) }));
-    if (!named && ends.length === 0) continue;
+    if (!named && ends.length === 0) {
+      // Counted toward a row by its charge alone, it is that row's progress.
+      if ((on && !paidLate) || !nobodyCanExplain(refund)) continue;
+      withNoReason.add(id);
+    }
     // What a bank close counted it as paying it did pay there, and the bank did not.
     let left = named ? centsLeftFor(rows, named, refund) : refund.amountCents;
     if (named && (bankCloses.has(named.id) || (!isOpen(named) && parseRefundAllocationPlan(named.allocationPlan) === null))) {
@@ -540,5 +570,5 @@ export function refundsBeyondDebtsOn({
   }
   const falls = new Map(onThisRow);
   for (const [id, cents] of spare) if (cents > 0) falls.set(id, (falls.get(id) ?? 0) + cents);
-  return falls;
+  return { cents: falls, unexplained: new Set([...falls.keys()].filter((id) => withNoReason.has(id))) };
 }

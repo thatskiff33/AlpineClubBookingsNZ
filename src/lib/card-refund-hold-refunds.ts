@@ -21,6 +21,46 @@ export const APP_REFUND_HOLD_REASON =
 export const REFUNDS_BEYOND_DEBTS_HOLD_REASON =
   "Refunds already made on this payment come to more than the other debts they were for, so some or all of this debt may already be paid (INV-PAY-186).";
 
+/**
+ * ALP-1242: what only the hold for a hand-made refund nobody can explain says (`RefundsBeyondDebts.unexplained`): an officer says what it
+ * was for, and that answer settles the row. `heldOnUnexplainedRefund` reads it back.
+ */
+export const UNEXPLAINED_REFUND_HOLD_REASON =
+  "The app can't match a refund someone made by hand in Stripe to any card refund it owed, so this one waits for an officer to say what it was for (INV-PAY-186).";
+
+/** How money and a refund's date read in a hold's words: the club's own, settled before the transaction that writes them. */
+export interface HoldWords {
+  money: (cents: number) => string;
+  date: (at: Date) => string;
+}
+
+export interface UnexplainedRefund {
+  stripeRefundId: string;
+  amountCents: number;
+  madeAt: Date;
+}
+
+/** Which refunds an officer is asked about, each with its amount and date. */
+const askedAbout = (refunds: readonly UnexplainedRefund[], { money, date }: HoldWords): string =>
+  refunds.map(({ stripeRefundId, amountCents, madeAt }) => `Stripe refund ${stripeRefundId} is ${money(amountCents)}, made on ${date(madeAt)}.`).join(" ");
+
+const ANSWER_FIRST = "Do not pay the member another way before you answer. The app does not send a reminder.";
+
+/**
+ * What that hold says after the refunds to check: which refund, what is waiting, and what each answer sends. `owedCents`: what the app would
+ * send if nothing had been repaid. One refund answered already can be named beside those asked about.
+ */
+export function unexplainedRefundHoldMessage(refunds: readonly UnexplainedRefund[], owedCents: number, words: HoldWords): string {
+  const left = Math.max(0, owedCents - refunds.reduce((sum, { amountCents }) => sum + amountCents, 0));
+  const [goodwill, repaid, wait] = refunds.length === 1 ? ["If it was goodwill", "If it repaid this card refund", ""]
+    : ["If they were all goodwill", "If they all repaid this card refund", " Nothing is sent until every one has an answer."];
+  return `${UNEXPLAINED_REFUND_HOLD_REASON} ${askedAbout(refunds, words)} The app has sent nothing, and the member may still be owed ${words.money(owedCents)}. On Stuck States, use Record the Stripe refund to say what ${refunds.length === 1 ? "it was" : "each was"} for. ${goodwill}, the app then sends ${words.money(owedCents)}. ${repaid}, the app ${left > 0 ? `sends only the ${words.money(left)} left` : "sends nothing and closes it"}.${wait} ${ANSWER_FIRST}`;
+}
+
+/** What it adds to a hold for the payment's debts taken together, whose own advice stands: an answer alone may not settle that row. */
+export const unexplainedRefundsToo = (refunds: readonly UnexplainedRefund[], words: HoldWords): string =>
+  ` ${UNEXPLAINED_REFUND_HOLD_REASON} ${askedAbout(refunds, words)} The member may still be owed this money. Say what ${refunds.length === 1 ? "it was" : "each was"} for on Stuck States first, with Record the Stripe refund.`;
+
 /** What both of those holds tell an officer to count before paying, and to do if money is still owed. */
 export const COUNT_EVERYTHING_BEFORE_PAYING =
   "The app sent nothing and stopped automatic retries. Check the Stripe refunds named here and the booking before paying anything else. Count everything the member has had back, in Stripe and by bank transfer, including a transfer made for another refund on Stuck States. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund.";
@@ -95,9 +135,17 @@ export function heldOnRefundsBeyondDebts(lastError: string | null): boolean {
   return lastError?.includes(REFUNDS_BEYOND_DEBTS_HOLD_REASON) ?? false;
 }
 
+/** Whether it waits for an officer to say what a hand-made refund was for (ALP-1242). */
+export function heldOnUnexplainedRefund(lastError: string | null): boolean {
+  return lastError?.includes(UNEXPLAINED_REFUND_HOLD_REASON) ?? false;
+}
+
+/** The refunds such a row asks about, as its words name them; an answer or a failure since is the caller's to read. */
+export const unexplainedRefundsIn = (lastError: string | null): string[] => (heldOnUnexplainedRefund(lastError) ? handMadeRefundsToCheckIn(lastError) : []);
+
 /** Whether its own words tell an officer not to wait for the card: one of those holds, or one whose refund has failed since (#5535). */
 export function saysWaitingWillNotHelp(lastError: string | null): boolean {
-  return heldOnAppRefund(lastError) || heldOnRefundsBeyondDebts(lastError) || (lastError?.includes(HELD_ROW_NO_BANK_CLOSE_ADVICE) ?? false);
+  return heldOnAppRefund(lastError) || heldOnRefundsBeyondDebts(lastError) || heldOnUnexplainedRefund(lastError) || (lastError?.includes(HELD_ROW_NO_BANK_CLOSE_ADVICE) ?? false);
 }
 
 /**

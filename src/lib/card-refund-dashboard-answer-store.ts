@@ -408,6 +408,25 @@ async function writeDecisions(
 }
 
 /**
+ * ALP-1242 (`INV-PAY-176`): an open question about each of these refunds that nobody has answered or been asked about, in the transaction
+ * that holds a card refund on them. Every one was made by hand. The caller holds the Payment row, as every writer of this payment's answers
+ * does, so no second live record can come between the read and the write. One the app never tied to a card payment cannot be asked about.
+ */
+export async function askAboutHandMadeRefunds(
+  tx: Prisma.TransactionClient,
+  payment: { id: string; refunds: readonly { stripeRefundId: string; paymentTransactionId: string | null; amountCents: number }[] },
+  stripeRefundIds: readonly string[],
+): Promise<void> {
+  const table = dashboardAnswerDelegate(tx);
+  if (!table || stripeRefundIds.length === 0) return;
+  const live = new Set((await loadAnswers(tx, payment.id)).map((answer) => answer.stripeRefundId));
+  for (const { stripeRefundId, paymentTransactionId, amountCents } of payment.refunds) {
+    if (!stripeRefundIds.includes(stripeRefundId) || live.has(stripeRefundId) || paymentTransactionId === null) continue;
+    await table.create({ data: { paymentId: payment.id, paymentTransactionId, stripeRefundId, amountCents, answered: false, source: "automatic" } });
+  }
+}
+
+/**
  * An officer's answer (`INV-PAY-190`): the refund paid the debt named, or, with none, none of them. It answers the open question, or
  * makes the record where a hold named a refund nobody had asked about. A debt is recorded with no slice until the refund's cents have
  * fallen on one (`recordAnswersOnTheirSlices`); the audit entry keeps the debt the officer picked.

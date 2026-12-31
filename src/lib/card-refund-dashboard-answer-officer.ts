@@ -24,6 +24,7 @@ import {
 } from "@/lib/card-refund-dashboard-answer-store";
 import { releasedByAnswerAbout } from "@/lib/card-refund-dead-row-actions";
 import { alsoHeldOn, lastErrorSuggestsStripeMayHaveRefunded, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
+import { readHoldWords } from "@/lib/card-refund-hold-words";
 import { otherPiecesOfCut, planWithoutRefund, slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import {
@@ -118,6 +119,7 @@ export async function answerDashboardRefund(input: {
   if (!viewed) throw new DeadCardRefundActionError(NOT_WAITING, 409);
   const listed = await listPaymentRefunds(viewed.paymentId); // no provider call runs under the locks
   const format = await getClubFormat();
+  const words = await readHoldWords();
   const settled = await prisma.$transaction(async (tx) => {
     if (!dashboardAnswerDelegate(tx)) throw new DeadCardRefundActionError(NOT_WAITING, 409);
     // lock(1) first, then the Payment row (INV-LOCK-001/002), as every dead-row
@@ -152,7 +154,7 @@ export async function answerDashboardRefund(input: {
     if (!again) {
       await recordOfficerAnswer(tx, { ...given, questionId: prior?.id ?? null, memberId: input.actingMemberId });
     }
-    const rows = await settleAnsweredRows(tx, { ...planned, listed, stripeRefundId: input.stripeRefundId, actingMemberId: input.actingMemberId });
+    const rows = await settleAnsweredRows(tx, { ...planned, listed, stripeRefundId: input.stripeRefundId, actingMemberId: input.actingMemberId, words });
     const moved = await recordAnswersOnTheirSlices(tx, given);
     await followDashboardAnswersInJournal(tx, journal, { paymentId: viewed.paymentId, justAnswered: new Set([input.stripeRefundId, ...moved]) });
     return rows;

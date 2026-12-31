@@ -3,7 +3,7 @@
  * on the row that owes it again, and in the officers' alert. Pure.
  */
 import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
-import { APP_REFUND_HOLD_REASON, HELD_ROW_NO_BANK_CLOSE_ADVICE, heldOnAppRefund, heldOnRefundsBeyondDebts, lastErrorSuggestsStripeMayHaveRefunded, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckIn, refundsToCheckSentence, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, HELD_ROW_NO_BANK_CLOSE_ADVICE, handMadeRefundsToCheckIn, heldOnAppRefund, heldOnRefundsBeyondDebts, heldOnUnexplainedRefund, lastErrorSuggestsStripeMayHaveRefunded, madeOutsideAppSentence, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckIn, refundsToCheckSentence, STRIPE_MAY_HAVE_REFUNDED_BEFORE, UNEXPLAINED_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
 import { HELD_ROW_ALREADY_PAID_ADVICE, HELD_ROW_NOTHING_LEFT_OWED_ADVICE } from "@/lib/card-refund-repair-copy";
 
 /** A decision about one failed-later refund, for the alert after commit. */
@@ -132,13 +132,17 @@ export function heldRowRefundFailedLastError({ toCheck, failed, before, sizedOnL
   return `${refundsToCheckSentence(toCheck)} Stripe has since reported ${failed.join(" and ")} failed, so no money went back by ${failed.length === 1 ? "it" : "them"}.${rest} This card refund still reads as owed. An officer may have paid it already, so it is not asked for again automatically. ${ADD_UP_BEFORE_PAYING}${partClose} If they are still short, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${notOffered} ${IF_ALREADY_PAID} (#5535).${whyHeldBefore(before)}`;
 }
 
+/** ALP-1242: it still waits for an officer's answer, about the refunds its words said were made by hand: beside another hold, only that sentence tells which. */
+const whyUnexplained = (before: string | null) =>
+  ` Why it was held before: ${UNEXPLAINED_REFUND_HOLD_REASON}${heldOnAppRefund(before) || heldOnRefundsBeyondDebts(before) ? madeOutsideAppSentence(handMadeRefundsToCheckIn(before)) : ""}`;
+
 /**
  * What a rewrite keeps of the words before it: the hold on the app's own refund, or on the payment's debts taken together, by which `paidAnotherWayRefusal` tells an
  * officer that nothing sends the row; and that Stripe may have made the refund after all, by which `tryCardAgainRefusal` keeps
  * the card from being tried again. Each is a constant its own reader recognises, so a second rewrite keeps one of each.
  */
 const whyHeldBefore = (before: string | null) =>
-  `${heldOnAppRefund(before) ? ` Why it was held before: ${APP_REFUND_HOLD_REASON}` : ""}${heldOnRefundsBeyondDebts(before) ? ` Why it was held before: ${REFUNDS_BEYOND_DEBTS_HOLD_REASON}` : ""}${lastErrorSuggestsStripeMayHaveRefunded(before) ? ` ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : ""}`;
+  `${heldOnAppRefund(before) ? ` Why it was held before: ${APP_REFUND_HOLD_REASON}` : ""}${heldOnRefundsBeyondDebts(before) ? ` Why it was held before: ${REFUNDS_BEYOND_DEBTS_HOLD_REASON}` : ""}${heldOnUnexplainedRefund(before) ? whyUnexplained(before) : ""}${lastErrorSuggestsStripeMayHaveRefunded(before) ? ` ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : ""}`;
 
 /** #5535: `text` on a row held on refunds whose slice moved and which other refunds (`paidBy`) may now pay: all are named first, as every hold does. */
 export function stillHeldLastError(text: string, before: string | null, paidBy: readonly string[]): string {
