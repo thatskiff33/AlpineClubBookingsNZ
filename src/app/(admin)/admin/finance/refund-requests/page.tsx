@@ -578,7 +578,9 @@ export default function RefundRequestsPage() {
                 const maxRefundable = appealCeiling(req)
                 const isReviewing = reviewingRefundId === req.id
                 if (isHeldRefundRequestId(req.id)) {
-                  return <HeldRefundCard ancestorRendersViewOnlyBanner key={req.id} req={req} format={format} canEdit={canEditFinance} processing={processingRefund} onAnswer={(status) => startRefundNotifyChoice(req.id, status, req.requestedAmountCents ?? 0)} />
+                  return <HeldRefundCard key={req.id} req={req} format={format} answerButton={(status, label, variant) => (
+                    <ViewOnlyActionButton canEdit={canEditFinance} describeReason={false} size="sm" variant={variant} disabled={processingRefund} onClick={() => startRefundNotifyChoice(req.id, status, req.requestedAmountCents ?? 0)}>{label}</ViewOnlyActionButton>
+                  )} />
                 }
 
                 return (

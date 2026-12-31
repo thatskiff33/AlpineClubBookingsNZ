@@ -4,9 +4,9 @@
  * appeal, so it never uses that word. The page's own dialog confirms the answer
  * and sends it. Beside the page so the page shell stays under its size ceiling.
  */
+import type { ReactNode } from "react"
 import Link from "next/link"
 import { useClubTime } from "@/components/club-time-provider"
-import { ViewOnlyActionButton } from "@/components/admin/view-only-action"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { heldRefundCheckSentence, heldRefundNotePhrase } from "@/lib/bank-refund-held-note"
 import type { ClubFormat } from "@/lib/club-format"
@@ -30,15 +30,11 @@ export interface HeldRefundCardRequest extends RefundAppealHeaderInput {
   booking: RefundAppealHeaderInput["booking"] & { checkOut: string; status: string }
 }
 
-export function HeldRefundCard({ req, format, canEdit, processing, onAnswer, ancestorRendersViewOnlyBanner = false }: {
+export function HeldRefundCard({ req, format, answerButton }: {
   req: HeldRefundCardRequest
   format: ClubFormat
-  /** Undefined while the officer's access is still being read. */
-  canEdit: boolean | undefined
-  processing: boolean
-  onAnswer: (status: "APPROVED" | "REJECTED") => void
-  /** The page heads itself with the view-only banner and vouches for this card (#2168). */
-  ancestorRendersViewOnlyBanner?: boolean
+  /** The page's own button for one answer, beside the view-only banner that explains a disabled one. */
+  answerButton: (status: "APPROVED" | "REJECTED", label: string, variant: "default" | "outline") => ReactNode
 }) {
   const clubTime = useClubTime()
   const day = (value: string | null | undefined) => (value ? clubTime.instantDate(new Date(value)) : null)
@@ -80,12 +76,8 @@ export function HeldRefundCard({ req, format, canEdit, processing, onAnswer, anc
               <li>The bank shows a second refund: choose {HELD_REFUND_SECOND_LABEL}.</li>
             </ul>
             <div className="flex flex-wrap gap-2 pt-2">
-              <ViewOnlyActionButton canEdit={canEdit} describeReason={!ancestorRendersViewOnlyBanner} size="sm" disabled={processing} onClick={() => onAnswer("APPROVED")}>
-                {heldRefundSameLabel(amount)}
-              </ViewOnlyActionButton>
-              <ViewOnlyActionButton canEdit={canEdit} describeReason={!ancestorRendersViewOnlyBanner} size="sm" variant="outline" disabled={processing} onClick={() => onAnswer("REJECTED")}>
-                {HELD_REFUND_SECOND_LABEL}
-              </ViewOnlyActionButton>
+              {answerButton("APPROVED", heldRefundSameLabel(amount), "default")}
+              {answerButton("REJECTED", HELD_REFUND_SECOND_LABEL, "outline")}
             </div>
           </>
         ) : (
