@@ -42,7 +42,7 @@ function answer(rows: PaymentRecoveryOperation[], refunds: Refund[], debt: strin
   const given: GivenAnswer = { stripeRefundId: x.stripeRefundId, amountCents: x.amountCents, paymentTransactionId: x.paymentTransactionId!, debtId: debt };
   const debts = {
     payment: { status: "PARTIALLY_REFUNDED", amountCents: 60_000, refundedAmountCents: 0, recoveryOperations: rows, refunds, dashboardRefundAnswers: over.answers ?? [] },
-    carriedTo: over.carriedTo ?? new Map(), bankCloses: over.bankCloses ?? new Map(), keptAtClose: over.keptAtClose ?? new Map(), unsentOnLedger: new Map(rows.filter((each) => each.allocationPlan === null).map((each) => [each.id, leftOnItsCharge({ recoveryOperations: [], refunds: [] }, each) ?? each.amountCents])), keptNothingAt: null, cancelledAt: null, unexplainedSinceSeconds: over.sinceSeconds ?? Number.NEGATIVE_INFINITY,
+    carriedTo: over.carriedTo ?? new Map(), bankCloses: over.bankCloses ?? new Map(), keptAtClose: over.keptAtClose ?? new Map(), unsentOnLedger: new Map(rows.filter((each) => each.allocationPlan === null).map((each) => [each.id, leftOnItsCharge({ recoveryOperations: rows, refunds, dashboardRefundAnswers: [] }, each) ?? each.amountCents])), keptNothingAt: null, cancelledAt: null, unexplainedSinceSeconds: over.sinceSeconds ?? Number.NEGATIVE_INFINITY,
   } as unknown as DebtsTakenTogether;
   const listed: ListedRefund[] = refunds.map((each) => ({ id: each.stripeRefundId, amount: each.amountCents, status: each.status, metadata: {}, paymentTransactionId: each.paymentTransactionId! }));
   return planAnswer(debts, given, [...listed, ...(over.stripe ?? [])]);

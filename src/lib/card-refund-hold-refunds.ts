@@ -50,19 +50,32 @@ export const DO_NOT_PAY_RESENT_AGAIN = "do not pay that amount again: tell whoev
 const ANSWER_FIRST = "Do not pay the member another way before you answer. The app does not send a reminder.";
 
 /**
+ * Why the app cannot send all a held row would: `heldCents` is all its payment still holds, and it sends nothing that comes to more; `see-row`,
+ * its own card payment has less left than it owes, or cannot be closed by bank, so what the row says after the answer is the way on.
+ */
+export type HoldShort = { heldCents: number } | "see-row";
+
+/**
  * What that hold says after the refunds to check: which refund, what is waiting, and what each answer sends. `owedCents`: what the app would
- * send if nothing had been repaid. `heldCents`: what the payment still holds where that is less than the row would send, as the app then sends nothing that comes to more; null where it holds enough. One refund answered already can be named beside those asked about. `resendsFailure`: the app cannot record
+ * send if nothing had been repaid. `short`: why the app may send less than that (`HoldShort`), or null. One refund answered already can be named beside those asked about. `resendsFailure`: the app cannot record
  * that they repaid a card refund that re-sends one Stripe failed, so it says who to ask, not what would be sent.
  */
-export function unexplainedRefundHoldMessage(refunds: readonly UnexplainedRefund[], { owedCents, heldCents, resendsFailure }: { owedCents: number; heldCents: number | null; resendsFailure: boolean }, words: HoldWords): string {
+export function unexplainedRefundHoldMessage(refunds: readonly UnexplainedRefund[], { owedCents, short, resendsFailure }: { owedCents: number; short: HoldShort | null; resendsFailure: boolean }, words: HoldWords): string {
+  const held = short === null || short === "see-row" ? null : short.heldCents;
+  const which = `${UNEXPLAINED_REFUND_HOLD_REASON} ${askedAbout(refunds, words)} The app has sent nothing of the ${words.money(owedCents)} this card refund is for`;
+  // Stuck States lists no row that nothing can be sent or paid for.
+  if (held === 0) return `${which}, and can't: this payment has nothing left to refund for it. So Stuck States does not list this card refund, and you can't answer for it there. Count what the member has had back, in Stripe and by bank transfer, then tell whoever looks after the site, who can close it. The app does not send a reminder.`;
   const left = Math.max(0, owedCents - refunds.reduce((sum, { amountCents }) => sum + amountCents, 0));
   const [goodwill, repaid, wait] = refunds.length === 1 ? ["If it was goodwill", "If it repaid this card refund", ""]
     : ["If they were all goodwill", "If they all repaid this card refund", " Nothing is sent until every one has an answer."];
-  const sends = (cents: number, said: string) => (heldCents === null || cents <= heldCents ? said
-    : `the app can't send the ${words.money(cents)}, because this payment has only ${words.money(heldCents)} left to refund: after you answer, use Paid another way on Stuck States for what it still shows as owed`);
+  const sends = (cents: number, said: string) => {
+    if (cents > 0 && short === "see-row") return "the app may not be able to send it: once you answer, do what this card refund says on Stuck States";
+    if (held === null || cents <= held) return said;
+    return `the app can't send the ${words.money(cents)}, because this payment has only ${words.money(held)} left to refund: after you answer, use Paid another way on Stuck States for what it still shows as owed`;
+  };
   const outcome = resendsFailure ? `the app can't record that here, because this one re-sends a refund Stripe failed. If so, ${DO_NOT_PAY_RESENT_AGAIN}`
     : sends(left, `the app ${left > 0 ? `sends only the ${words.money(left)} left` : "sends nothing and closes it"}`);
-  return `${UNEXPLAINED_REFUND_HOLD_REASON} ${askedAbout(refunds, words)} The app has sent nothing of the ${words.money(owedCents)} this card refund is for, and the member may still be owed it. On Stuck States, use Record the Stripe refund to say what ${refunds.length === 1 ? "it was" : "each was"} for. ${goodwill}, ${sends(owedCents, `the app then sends ${words.money(owedCents)}`)}. ${repaid}, ${outcome}.${wait} ${ANSWER_FIRST}`;
+  return `${which}, and the member may still be owed it. On Stuck States, use Record the Stripe refund to say what ${refunds.length === 1 ? "it was" : "each was"} for. ${goodwill}, ${sends(owedCents, `the app then sends ${words.money(owedCents)}`)}. ${repaid}, ${outcome}.${wait} ${ANSWER_FIRST}`;
 }
 
 /** What it adds to a hold for the payment's debts taken together, whose own advice stands: an answer alone may not settle that row. */
@@ -160,7 +173,17 @@ export const STILL_SENT_AFTER_ASKING =
 
 /** The same, where the payment now holds less than the row would send, so the app cannot send it: the bank is the way left (`failedLaterRefusal`). */
 export const PAID_ANOTHER_WAY_AFTER_ASKING =
-  "The app can't send this card refund, because its payment now holds less than that. In Stuck States, first use Record the Stripe refund if there is one left to record. Then use Paid another way for what the row still shows as owed. If you have already paid the member, record that payment there and do not pay again.";
+  "The app can't send this card refund, because its payment now holds less than that. In Stuck States, first use Record the Stripe refund if there is one left to record. Then use Paid another way for what the row still shows as owed. If you have already paid the member, record that payment there and do not pay again. If the row says anything else, do what it says.";
+
+/** What such a row says once nothing is left to ask: an officer may be paying it by bank from here, so the app never sends it, even where the payment has room again. */
+export const TOLD_TO_PAY_BY_BANK = "An officer was told to pay what is owed on this another way, so the app does not send it.";
+
+/** Whether they were: Paid another way then closes it (`failedLaterRefusal`). Not where another hold, or a request Stripe may have answered, says more. */
+export const toldToPayByBank = (row: { status: string; lastError: string | null }): boolean =>
+  row.lastError !== null && row.lastError.includes(TOLD_TO_PAY_BY_BANK) && isUnsentHold(row);
+
+const isUnsentHold = ({ status, lastError }: { status: string; lastError: string | null }): boolean =>
+  status === "FAILED" && heldOnUnexplainedRefund(lastError) && !heldOnAppRefund(lastError) && !heldOnRefundsBeyondDebts(lastError) && !lastErrorSuggestsStripeMayHaveRefunded(lastError);
 
 /**
  * Whether the app stopped only to ask about a hand-made refund: every other check had passed and it was about to send (`FAILED`: the runner
@@ -168,8 +191,7 @@ export const PAID_ANOTHER_WAY_AFTER_ASKING =
  * words have sent an officer to pay it another way, as both other holds do, or say Stripe may have made it: nothing sends that one again. Read from those words, so whoever rewrites them keeps these (`heldAgainWords`, `whyHeldBefore`, `stillHeldLastError`); the audit entry of a release keeps the answer for an Undo.
  */
 export const stoppedOnlyToAsk = (row: { status: string; lastError: string | null }): boolean =>
-  row.status === "FAILED" && heldOnUnexplainedRefund(row.lastError) && !heldOnAppRefund(row.lastError) && !heldOnRefundsBeyondDebts(row.lastError) && !row.lastError!.includes(OFFICER_MAY_HAVE_PAID) &&
-  !lastErrorSuggestsStripeMayHaveRefunded(row.lastError);
+  isUnsentHold(row) && !row.lastError!.includes(OFFICER_MAY_HAVE_PAID) && !row.lastError!.includes(TOLD_TO_PAY_BY_BANK);
 
 /**
  * A hold's words where an officer's answer leaves the row held, with what the words before them said that still bears on sending it: a hold for
@@ -178,7 +200,7 @@ export const stoppedOnlyToAsk = (row: { status: string; lastError: string | null
 export function heldAgainWords(message: string, before: string | null, byHand: readonly string[]): string {
   const reasons = [APP_REFUND_HOLD_REASON, REFUNDS_BEYOND_DEBTS_HOLD_REASON].filter((reason) => before?.includes(reason) && !message.includes(reason));
   const heldBefore = reasons.length === 0 ? "" : `${reasons.map((reason) => ` Why it was held before: ${reason}`).join("")}${message.includes(MADE_OUTSIDE_APP) ? "" : madeOutsideAppSentence(byHand)}`;
-  const paid = before?.includes(OFFICER_MAY_HAVE_PAID) ? ` ${OFFICER_MAY_HAVE_PAID}` : "";
+  const paid = [OFFICER_MAY_HAVE_PAID, TOLD_TO_PAY_BY_BANK].filter((words) => before?.includes(words) && !message.includes(words)).map((words) => ` ${words}`).join("");
   return `${message}${heldBefore}${paid}${lastErrorSuggestsStripeMayHaveRefunded(before) ? ` ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : ""}`;
 }
 

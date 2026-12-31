@@ -3,12 +3,12 @@
  * on the row that owes it again, and in the officers' alert. Pure.
  */
 import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
-import { APP_REFUND_HOLD_REASON, HELD_ROW_NO_BANK_CLOSE_ADVICE, handMadeRefundsToCheckIn, heldOnAppRefund, heldOnRefundsBeyondDebts, heldOnUnexplainedRefund, lastErrorSuggestsStripeMayHaveRefunded, madeOutsideAppSentence, OFFICER_MAY_HAVE_PAID, PAID_ANOTHER_WAY_AFTER_ASKING, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckIn, refundsToCheckSentence, STILL_SENT_AFTER_ASKING, STRIPE_MAY_HAVE_REFUNDED_BEFORE, UNEXPLAINED_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, HELD_ROW_NO_BANK_CLOSE_ADVICE, handMadeRefundsToCheckIn, heldOnAppRefund, heldOnRefundsBeyondDebts, heldOnUnexplainedRefund, lastErrorSuggestsStripeMayHaveRefunded, madeOutsideAppSentence, OFFICER_MAY_HAVE_PAID, PAID_ANOTHER_WAY_AFTER_ASKING, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckIn, refundsToCheckSentence, STILL_SENT_AFTER_ASKING, STRIPE_MAY_HAVE_REFUNDED_BEFORE, TOLD_TO_PAY_BY_BANK, UNEXPLAINED_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
 import { HELD_ROW_ALREADY_PAID_ADVICE, HELD_ROW_NOTHING_LEFT_OWED_ADVICE } from "@/lib/card-refund-repair-copy";
 
 /** What a row the app stopped only to ask about can still do once a refund has failed. */
-export type OnlyAsked = "still-sent" | "payment-short";
-const ONLY_ASKED_ADVICE: Record<OnlyAsked, string> = { "still-sent": STILL_SENT_AFTER_ASKING, "payment-short": PAID_ANOTHER_WAY_AFTER_ASKING };
+export type OnlyAsked = "still-sent" | "payment-short" | "pay-by-bank";
+const ONLY_ASKED_ADVICE: Record<OnlyAsked, string> = { "still-sent": STILL_SENT_AFTER_ASKING, "payment-short": PAID_ANOTHER_WAY_AFTER_ASKING, "pay-by-bank": `${PAID_ANOTHER_WAY_AFTER_ASKING} ${TOLD_TO_PAY_BY_BANK}` };
 
 /** A decision about one failed-later refund, for the alert after commit. */
 export type FailedLaterCardRefundDebt = {
@@ -129,7 +129,7 @@ const SIZED_ROW_NOT_OFFERED_ADVICE = `If Stuck States does not offer Paid anothe
 /**
  * #5535: what a held row says once a refund it was held for has failed too. It starts as every hold does, so Stuck States goes
  * on naming the refunds to check, and keeps the reason of a hold on the app's own refund, which `heldOnAppRefund` reads back.
- * `onlyAsked` (`stoppedOnlyToAsk`): the app still sends it, so nobody is sent to pay it another way, unless its payment holds too little. `sizedOnLedger`: a plan-less superseded refund, whose bank close comes back once the failed refund does (`paidAnotherWayRefusal`).
+ * `onlyAsked` (`stoppedOnlyToAsk`): the app still sends it, so nobody is sent to pay it another way, unless its payment holds too little; `pay-by-bank`, and nothing is left to ask, or an officer was told to already. `sizedOnLedger`: a plan-less superseded refund, whose bank close comes back once the failed refund does (`paidAnotherWayRefusal`).
  */
 export function heldRowRefundFailedLastError({ toCheck, failed, before, sizedOnLedger, onlyAsked }: { toCheck: readonly string[]; failed: readonly string[]; before: string | null; sizedOnLedger: boolean; onlyAsked?: OnlyAsked }): string {
   const rest = failed.length < toCheck.length ? " Check each of the others in Stripe: one that shows failed there paid nothing either." : "";
@@ -150,7 +150,7 @@ const whyUnexplained = (before: string | null) =>
  * the card from being tried again. Each is a constant its own reader recognises, so a second rewrite keeps one of each.
  */
 const whyHeldBefore = (before: string | null) =>
-  `${heldOnAppRefund(before) ? ` Why it was held before: ${APP_REFUND_HOLD_REASON}` : ""}${heldOnRefundsBeyondDebts(before) ? ` Why it was held before: ${REFUNDS_BEYOND_DEBTS_HOLD_REASON}` : ""}${heldOnUnexplainedRefund(before) ? whyUnexplained(before) : ""}${lastErrorSuggestsStripeMayHaveRefunded(before) ? ` ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : ""}`;
+  `${heldOnAppRefund(before) ? ` Why it was held before: ${APP_REFUND_HOLD_REASON}` : ""}${heldOnRefundsBeyondDebts(before) ? ` Why it was held before: ${REFUNDS_BEYOND_DEBTS_HOLD_REASON}` : ""}${heldOnUnexplainedRefund(before) ? whyUnexplained(before) : ""}${before?.includes(TOLD_TO_PAY_BY_BANK) ? ` ${TOLD_TO_PAY_BY_BANK}` : ""}${lastErrorSuggestsStripeMayHaveRefunded(before) ? ` ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : ""}`;
 
 /** #5535: `text` on a row held on refunds whose slice moved and which other refunds (`paidBy`) may now pay: all are named first, as every hold does. Its words send an officer to pay it, so they say one may have. */
 export function stillHeldLastError(text: string, before: string | null, paidBy: readonly string[]): string {

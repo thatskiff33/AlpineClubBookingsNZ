@@ -2,13 +2,13 @@
 import { Prisma, type PaymentRecoveryOperation, type PaymentTransaction } from "@prisma/client";
 import type Stripe from "stripe";
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
-import { DEAD_CARD_REFUND_PAYMENT_SELECT, deadCardRefundStillOwed, foreignRefundsSizingSupersededRow, isSizedOnLedger } from "@/lib/card-refund-dead-row";
+import { DEAD_CARD_REFUND_PAYMENT_SELECT, deadCardRefundStillOwed, foreignRefundsSizingSupersededRow, isSizedOnLedger, leftOnItsCharge } from "@/lib/card-refund-dead-row";
 import { refundsBeyondDebtsOn } from "@/lib/card-refund-debt-still-paid";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { earlierKeyRefundsToHold, madeOutsideApp, refundSpentOnAnotherRow } from "@/lib/card-refund-earlier-key-refund";
 import { resendsAnyFailure, rowSendsCents } from "@/lib/card-refund-answer-plan";
 import { heldOnBy, type HeldOn } from "@/lib/card-refund-held-on";
-import { APP_REFUND_HOLD_REASON, COUNT_EVERYTHING_BEFORE_PAYING, HELD_ROW_NO_BANK_CLOSE_ADVICE, madeOutsideAppSentence, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckSentence, unexplainedRefundHoldMessage, unexplainedRefundsToo, type HoldWords } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, COUNT_EVERYTHING_BEFORE_PAYING, HELD_ROW_NO_BANK_CLOSE_ADVICE, madeOutsideAppSentence, REFUNDS_BEYOND_DEBTS_HOLD_REASON, REFUSED_UNTIL_FAILED_REFUND_IS_BACK, refundsToCheckSentence, unexplainedRefundHoldMessage, unexplainedRefundsToo, type HoldShort, type HoldWords } from "@/lib/card-refund-hold-refunds";
 import { HELD_ROW_ALREADY_PAID_ADVICE } from "@/lib/card-refund-repair-copy";
 import { OtherCardChargeUnreadError } from "@/lib/card-refund-other-charge-unread";
 import { readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
@@ -103,17 +103,23 @@ export async function holdOnRefundsBeyondDebts(
   await askAboutHandMadeRefunds(tx, payment, byHand);
   const asked = payment.refunds.filter((refund) => unexplained.includes(refund.stripeRefundId)).map((refund) => ({ stripeRefundId: refund.stripeRefundId, amountCents: refund.amountCents, madeAt: stripeMadeAt(refund) }));
   const message = asked.length > 0 && !beyondDebts
-    ? unexplainedRefundHoldMessage(asked, { owedCents, heldCents: await heldTooLittleFor(tx, payment.id, operationId), resendsFailure }, words)
+    ? unexplainedRefundHoldMessage(asked, { owedCents, short: await heldTooLittleFor(tx, payment.id, operationId), resendsFailure }, words)
     : countEverythingHoldMessage(REFUNDS_BEYOND_DEBTS_HOLD_REASON, byHand, asked.length > 0 ? unexplainedRefundsToo(asked, owedCents, words) : "");
   return new RefundsBeyondDebtsBeforeResendError([...on], message);
 }
 
-/** ALP-1242: what the payment still holds for a row, where that is less than the row would send; the same figures refuse the send (`tryCardAgainRefusal`). */
-async function heldTooLittleFor(tx: Prisma.TransactionClient, paymentId: string, operationId: string): Promise<number | null> {
+/** ALP-1242: whether the payment, or the row's own charge, has less left than the row owes; the same figures refuse the send (`tryCardAgainRefusal`). */
+async function heldTooLittleFor(tx: Prisma.TransactionClient, paymentId: string, operationId: string): Promise<HoldShort | null> {
   const payment = await tx.payment.findUnique({ where: { id: paymentId }, select: DEAD_CARD_REFUND_PAYMENT_SELECT });
   if (!payment) return null;
   const { ownCents, owedCents } = deadCardRefundStillOwed(payment, operationId);
-  return owedCents < ownCents ? owedCents : null;
+  const row = payment.recoveryOperations.find(({ id }) => id === operationId);
+  if (row && isSizedOnLedger(row) && owedCents > 0) {
+    // A replaced payment's refund closes by bank only for what its charge still holds.
+    const left = leftOnItsCharge(payment, row);
+    return left !== null && owedCents >= left ? null : "see-row";
+  }
+  return owedCents < ownCents ? { heldCents: owedCents } : null;
 }
 
 /**

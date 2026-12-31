@@ -91,7 +91,7 @@ import {
 } from "@/lib/card-refund-dead-row-actions";
 import { deadCardRefundStillOwed, deadCardRefundOperationWhere, failedLaterRefusal, paidAnotherWayRefusal, laterStripeRefundsCovering, supersededCloseFillsItsCharge, tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
 import { buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
-import { alsoHeldOn, APP_REFUND_HOLD_REASON, handMadeRefundsToCheckIn, heldAgainAfterUndo, heldAgainWords, madeOutsideAppSentence, OFFICER_MAY_HAVE_PAID, REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn, refundsToCheckSentence, releasedByAnswersAbout, STRIPE_MAY_HAVE_REFUNDED_BEFORE, STILL_SENT_AFTER_ASKING, stoppedOnlyToAsk, UNEXPLAINED_REFUND_HOLD_REASON, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
+import { alsoHeldOn, APP_REFUND_HOLD_REASON, handMadeRefundsToCheckIn, heldAgainAfterUndo, heldAgainWords, madeOutsideAppSentence, OFFICER_MAY_HAVE_PAID, TOLD_TO_PAY_BY_BANK, toldToPayByBank, REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn, refundsToCheckSentence, releasedByAnswersAbout, STRIPE_MAY_HAVE_REFUNDED_BEFORE, STILL_SENT_AFTER_ASKING, stoppedOnlyToAsk, UNEXPLAINED_REFUND_HOLD_REASON, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
 import { isOwnUnstampedCardRefund } from "@/lib/open-card-refund-owed";
 import { rearmedPaymentRecoveryOperationData } from "@/lib/payment-recovery-constants";
 
@@ -589,22 +589,42 @@ describe("the words a card refund held on a hand-made refund keeps when they are
     for (const status of ["PENDING", "FAILED", "PROCESSING"]) expect(refusal(status, 6_000)).toContain("Settle that one first. Then close this row with Paid another way");
   });
 
+  it("MUTATION: once an officer was told to pay one by bank, that is how it closes, and the card is never tried again, however much room comes back", () => {
+    const row = { id: "op-1", type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", paymentId: "p-1", amountCents: 8_000, idempotencyKey: "booking_modification_refund_m1", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 }], paymentTransactionId: null, paymentIntentId: null };
+    const said = `${asks} ${TOLD_TO_PAY_BY_BANK}`;
+    const owed = { unsent: [], ownCents: 8_000, owedCents: 8_000 } as never;
+    const beside = (...others: object[]) => ({ recoveryOperations: others, refunds: [], dashboardRefundAnswers: [] }) as never;
+    const back = { id: "op-y", idempotencyKey: "card_refund_failed_later_re_x", status: "SUCCEEDED" };
+    expect(tryCardAgainRefusal(beside(), { ...row, lastError: asks }, owed)).toBeNull();
+    expect(tryCardAgainRefusal(beside(), { ...row, lastError: said }, owed)).toBe("An officer was told to pay this another way, so the card cannot be tried again. Settle it with Paid another way.");
+    expect(failedLaterRefusal(beside(back), { ...row, lastError: said } as never, owed, [])).toBeNull();
+    expect(failedLaterRefusal(beside({ ...back, status: "PENDING" }), { ...row, lastError: said } as never, owed, [])).toContain("Settle that one first");
+    // Another hold on top of it says more, and keeps that it was said.
+    const again = heldAgainWords(`${asks} Another reason.`, said, ["re_2"]);
+    expect([again.split(TOLD_TO_PAY_BY_BANK).length, toldToPayByBank({ status: "FAILED", lastError: again }), only(again)]).toEqual([2, true, false]);
+    expect(toldToPayByBank({ status: "FAILED", lastError: `${said} ${APP_REFUND_HOLD_REASON}` })).toBe(false);
+  });
+
   it("MUTATION: a replaced payment's refund held on one nobody can explain owes what its charge has left, unless that charge paid another debt; no other hold changes the figure", () => {
     const S = { id: "op-s", type: "REFUND_SUPERSEDED_PAYMENT", status: "FAILED", attempts: 5, idempotencyKey: "refund_superseded_payment_pi_old", stripeKeyPrefix: null, bookingId: "b-1", paymentId: "p-1", paymentIntentId: "pi_old",
       paymentTransactionId: "txn-old", amountCents: 60_000, allocationPlan: null, createdAt: new Date(9_000), succeededAt: null, lastError: asks, paymentTransaction: { paymentId: "p-1", amountCents: 60_000, refundedAmountCents: 10_000 } };
     const early = { stripeRefundId: "re_early", paymentTransactionId: "txn-old", amountCents: 10_000, status: "succeeded", createdAt: new Date(0), stripeCreatedAt: new Date(0) };
     const paidByIt = { ...S, id: "op-a", type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", idempotencyKey: "booking_modification_refund_m2", paymentTransactionId: null, paymentTransaction: null, amountCents: 10_000, lastError: null,
       createdAt: new Date(0), succeededAt: new Date(1_000), allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 10_000, madeRefundId: "re_early" }] };
-    const owes = (over: object = {}, others: object[] = []) => {
+    const owes = (over: object = {}, others: object[] = [], refunds: object[] = [early]) => {
       const { ownCents, owedCents, unsent } = deadCardRefundStillOwed({
         id: "p-1", bookingId: "b-1", xeroInvoiceId: null, source: "STRIPE", status: "PARTIALLY_REFUNDED", amountCents: 120_000, refundedAmountCents: 15_000, additionalAmountCents: 0, additionalPaymentStatus: null, _count: { transactions: 2 }, transactions: [],
-        recoveryOperations: [{ ...S, ...over }, ...others], refunds: [early], dashboardRefundAnswers: [],
+        recoveryOperations: [{ ...S, ...over }, ...others], refunds, dashboardRefundAnswers: [],
         booking: { deletedAt: null, status: "PAID", organiserSettled: false, parentBookingId: null, creditsApplied: [], creditsFromCancellation: [], manualRefundTasks: [] },
       } as never, "op-s");
       return [ownCents, owedCents, unsent[0]!.amountCents];
     };
     expect(owes()).toEqual([50_000, 50_000, 50_000]);
     expect(owes({}, [paidByIt])).toEqual([60_000, 60_000, 60_000]);
+    // Counted toward another row by its amount, though no slice is marked with it; or gone back another way than by card, as a bank close records.
+    const byAmount = { ...paidByIt, idempotencyKey: "booking_modification_refund_m3", createdAt: new Date(-1_000), succeededAt: new Date(1_000), allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 10_000 }] };
+    expect(owes({}, [byAmount])).toEqual([60_000, 60_000, 60_000]);
+    expect(owes({}, [], [])).toEqual([60_000, 60_000, 60_000]);
     expect(owes({ lastError: "Stripe: card_declined" })).toEqual([60_000, 60_000, 60_000]);
     expect(owes({ paymentTransaction: { ...S.paymentTransaction, paymentId: "another" } })).toEqual([60_000, 60_000, 60_000]);
   });

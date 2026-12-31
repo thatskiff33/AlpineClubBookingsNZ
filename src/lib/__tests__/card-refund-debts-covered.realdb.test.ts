@@ -170,7 +170,7 @@ const answer = async (paid: Paid, debt: Owed, refund: Stripe.Refund, paysNone = 
   await dead(debt.id);
   await officer.answerDashboardRefund({ operationId: debt.id, stripeRefundId: refund.id, actingMemberId: names.officerId, expectedOwedCents: await stillOwed(paid, debt.id), paysNone });
 };
-const undo = async (debt: Owed, refund: Stripe.Refund) => {
+const undo = async (debt: { id: string }, refund: Stripe.Refund) => {
   const live = await db.cardRefundDashboardAnswer.findFirstOrThrow({ where: { stripeRefundId: refund.id, answered: true, undoneAt: null }, select: { id: true } });
   await officer.undoDashboardRefundAnswer({ operationId: debt.id, stripeRefundId: refund.id, answerId: live.id, actingMemberId: names.officerId });
 };
@@ -1410,7 +1410,7 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
         const { listed, b } = await replaced();
         const row = await listed();
         expect([row.owedCents, row.tryCardAgainRefusal, row.paidAnotherWayRefusal]).toEqual([LEFT, null, null]);
-        expect(row.dashboardRefunds![0]!.options!.map(({ debt, rows }) => [debt?.operationId ?? null, rows[0]!.kind, rows[0]!.sendCents, rows[0]!.reason])).toEqual([[b.id, "part", 45_000, null], [null, "release", LEFT, null]]);
+        expect(row.dashboardRefunds![0]!.options!.map(({ debt, rows }) => [debt?.operationId ?? null, debt?.amountCents, rows[0]!.kind, rows[0]!.sendCents, rows[0]!.reason])).toEqual([[b.id, LEFT, "part", 45_000, null], [null, undefined, "release", LEFT, null]]);
       });
 
       it("MUTATION: goodwill sends $500.00, once", async () => {
@@ -1450,11 +1450,70 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
         expect([provider.asked.length, provider.out()]).toEqual([1, CHARGED + 5_000]);
       });
 
+      it("MUTATION: where the $100.00 off its charge was another debt's, paid by bank: $600.00 stays owed, and neither answer sends $500.00 and forgets the rest", async () => {
+        const paid = await paidByCard();
+        const provider = stripe(paid);
+        const { id: chargeId, intentId } = paid.other;
+        const a = await owes(paid, "A", 0, 10_000, paid.other);
+        clock(1);
+        await paidByBank(paid, a, 10_000);
+        const hand = provider.dashboard("hand", 5);
+        const b = await db.paymentRecoveryOperation.create({ data: {
+          type: "REFUND_SUPERSEDED_PAYMENT", bookingId: paid.id, paymentId: paid.paymentId, paymentTransactionId: chargeId, paymentIntentId: intentId, amountCents: CHARGED,
+          idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey(chargeId, intentId), nextRetryAt: null, createdAt: new Date(seconds(9) * 1000),
+        } });
+        // The two charges together took $1,200.00.
+        await db.payment.update({ where: { id: paid.paymentId }, data: { amountCents: 2 * CHARGED } });
+        clock(10);
+        await expectWaiting(provider, b, [hand]);
+        expect((await rowOf(b.id)).lastError).toContain("the app may not be able to send it: once you answer, do what this card refund says on Stuck States");
+        expect(await stillOwed(paid, b.id)).toBe(CHARGED);
+        expect(await said(paid, b, hand, { paysNone: true, told: 0 })).toMatchObject([{ kind: "release", sendCents: 0, reason: expect.stringMatching(/holds less than what is still owed on it.*ask a developer/) }]);
+        expect(provider.asked).toEqual([]);
+      });
+
       it("paid by bank instead: $500.00 closes it", async () => {
         const { paid, provider, b } = await replaced();
         await paidByBank(paid, b, LEFT);
         expect([(await rowOf(b.id)).status, provider.out() + LEFT, provider.asked]).toEqual(["SUCCEEDED", CHARGED + 5_000, []]);
       });
+    });
+
+    it("MUTATION: told to pay $30.00 by bank, and Stripe then fails A's $80.00: B is never tried on the card again, and closes by bank once A is back", async () => {
+      const paid = await paidOnOneCharge(4_000, 16_000);
+      const provider = stripe(paid);
+      const a = await owes(paid, "A", 0);
+      clock(1);
+      expect(await run(a)).toBe("succeeded");
+      const sent = provider.kept[0]!;
+      const hand = provider.dashboard("hand", 5, 5_000);
+      const b = await owes(paid, "B", 9);
+      clock(10);
+      await expectWaiting(provider, b, [hand]);
+      await said(paid, b, hand, { paysNone: true, told: 0 });
+      const listed = async () => (await anotherWay.listDeadCardRefunds()).find(({ operationId }) => operationId === b.id)!;
+      expect(await listed()).toMatchObject({ owedCents: 3_000, paidAnotherWayRefusal: null });
+      clock(20);
+      await fails(paid, provider, sent.id);
+      expect(await listed()).toMatchObject({ owedCents: OWED, tryCardAgainRefusal: expect.stringContaining("An officer was told to pay this another way"), paidAnotherWayRefusal: expect.stringContaining("Settle that one first") });
+      await expect(tryAgain(paid, b)).rejects.toMatchObject({ status: 409 });
+      clock(30);
+      expect(await run((await owedAgain(sent))[0]!)).toBe("succeeded");
+      expect(await listed()).toMatchObject({ owedCents: 3_000, paidAnotherWayRefusal: null });
+      await paidByBank(paid, b, 3_000);
+      expect([(await rowOf(b.id)).status, provider.out() + 3_000]).toEqual(["SUCCEEDED", 16_000]);
+    });
+
+    it("the payment was refunded in full by hand: the words name who can close the card refund, which Stuck States does not list", async () => {
+      const paid = await paidOnOneCharge(2_500, 10_000);
+      const provider = stripe(paid);
+      provider.dashboard("hand", 5, 10_000);
+      const b = await owes(paid, "B", 9, 5_000);
+      clock(10);
+      expect(await run(b)).toBe("failed");
+      expect((await rowOf(b.id)).lastError).toContain("this payment has nothing left to refund for it. So Stuck States does not list this card refund");
+      expect((await anotherWay.listDeadCardRefunds()).filter(({ operationId }) => operationId === b.id)).toEqual([]);
+      expect(provider.out()).toBe(10_000);
     });
 
     it("MUTATION: $200.00 paid, $80.00 sent and $50.00 by hand leave $70.00: the words promise no $80.00, and Paid another way closes it for $70.00", async () => {

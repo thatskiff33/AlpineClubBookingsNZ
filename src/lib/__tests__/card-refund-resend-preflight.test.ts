@@ -649,6 +649,28 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
       expect(await short(6_000)).toContain("If it was goodwill, the app then sends $40.00.");
     });
 
+    it("MUTATION: where the payment has nothing left for it, Stuck States does not list it, so it says who can close it and asks for no answer there", async () => {
+      evidence([ownRow()], [byHand("re_hand")], 10_000);
+      const { message } = await failure();
+      expect(message).toContain("The app has sent nothing of the $40.00 this card refund is for, and can't: this payment has nothing left to refund for it. So Stuck States does not list this card refund, and you can't answer for it there.");
+      expect(message).toContain("then tell whoever looks after the site, who can close it.");
+      expect(message).not.toMatch(/goodwill|Paid another way/);
+    });
+
+    it("MUTATION: a replaced payment's refund whose charge paid another debt is promised no money: the row says what to do", async () => {
+      const superseded = ownRow({ type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentId: "payment-test", paymentTransactionId: "transaction-test", paymentTransaction: { id: "transaction-test", paymentId: "payment-test", amountCents: 4_000, refundedAmountCents: 1_000 } });
+      const checking = { ...both, operation: { ...args.operation, allocationPlan: null as never } };
+      const hand = { ...byHand("re_hand"), paymentTransactionId: "transaction-other" };
+      lists({ pi_other: [onOther("re_hand", { amount: 2_500, created: made })] });
+      evidence([superseded], [hand, ledgerRow("re_early", { amountCents: 1_000, stripeCreatedAt: new Date(made * 1000 - 5_000) })]);
+      expect((await failure(checking)).message).toContain("the app then sends $30.00");
+      // Nobody can tell from the card refunds recorded where that $10.00 went.
+      evidence([superseded], [hand]);
+      const { message } = await failure(checking);
+      expect(message).toContain("If it was goodwill, the app may not be able to send it: once you answer, do what this card refund says on Stuck States.");
+      expect(message).not.toContain("then sends");
+    });
+
     it("says nothing is sent where it repaid all of this one", async () => {
       evidence([ownRow()], [byHand("re_hand", 4_000)]);
       expect((await failure()).message).toContain("If it repaid this card refund, the app sends nothing and closes it.");

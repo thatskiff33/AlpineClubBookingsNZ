@@ -17,7 +17,7 @@ import { listPaymentRefunds, planAnswerUnderLock, recordAnswersOnTheirSlices, se
 import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING } from "@/lib/card-refund-dead-row";
 import { rearmDeadCardRefundRow } from "@/lib/card-refund-dead-row-actions";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
-import { APP_REFUND_HOLD_REASON, OFFICER_MAY_HAVE_PAID, refundsToCheckIn, refundsToCheckSentence, stoppedOnlyToAsk, STRIPE_MAY_HAVE_REFUNDED_BEFORE, UNEXPLAINED_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, OFFICER_MAY_HAVE_PAID, refundsToCheckIn, refundsToCheckSentence, stoppedOnlyToAsk, STRIPE_MAY_HAVE_REFUNDED_BEFORE, TOLD_TO_PAY_BY_BANK, toldToPayByBank, UNEXPLAINED_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
 import { NOTHING_LEFT_OWED_MARKER } from "@/lib/card-refund-repair-copy";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
 import { runPaymentRecoveryOperationNow } from "@/lib/payment-recovery";
@@ -157,12 +157,14 @@ describe("answer settlement writes (INV-PAY-190)", () => {
     await expect(settle()).rejects.toMatchObject({ status: 409 });
   });
 
-  it("MUTATION: where the payment holds too little to send it, the row keeps its words: Paid another way closes it (ALP-1242)", async () => {
+  it("MUTATION: where the payment holds too little to send it, the row says an officer was told to pay it: the app never sends it after that (ALP-1242)", async () => {
     const asks = `${refundsToCheckSentence(["re_x"])} ${UNEXPLAINED_REFUND_HOLD_REASON}`;
     const plan: CheckedAnswerPlan = { rows: [{ operationId: "A", kind: "release", plan: null, sendCents: 0, owedCents: 7_000, paymentShort: true, reason: "The payment holds less." }] };
     const { db, tx } = transaction();
     await expect(settleAnsweredRows(tx, { plan, debts: debtsOf([operation("A", { lastError: asks })]), listed: [], stripeRefundId: "re_x", actingMemberId: "officer", words: clubWords })).resolves.toMatchObject([{ operationId: "A", sendCents: 0, sendAt: null }]);
-    expect(db.paymentRecoveryOperation.updateMany).not.toHaveBeenCalled();
+    const lastError = `${asks} ${TOLD_TO_PAY_BY_BANK}`;
+    expect(db.paymentRecoveryOperation.updateMany).toHaveBeenCalledExactlyOnceWith({ where: { id: "A", status: "FAILED", attempts: 5, lastError: asks }, data: { lastError, updatedAt: raised } });
+    expect([asks, lastError].map((words) => [stoppedOnlyToAsk({ status: "FAILED", lastError: words }), toldToPayByBank({ status: "FAILED", lastError: words })])).toEqual([[true, false], [false, true]]);
     expect(rearmDeadCardRefundRow).not.toHaveBeenCalled();
   });
 

@@ -3,7 +3,7 @@ import type { PaymentRecoveryOperation, Prisma } from "@prisma/client";
 import { DEAD_CARD_REFUND_PAYMENT_SELECT, deadCardRefundStillOwed, isSizedOnLedger } from "@/lib/card-refund-dead-row";
 import type { DebtStanding } from "@/lib/card-refund-debt-still-paid";
 import { failedLaterLastError, heldRowRefundFailedLastError, stillHeldLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
-import { heldOnRefundsBeyondDebts, refundsToCheckIn, stoppedOnlyToAsk } from "@/lib/card-refund-hold-refunds";
+import { heldOnRefundsBeyondDebts, refundsToCheckIn, stoppedOnlyToAsk, toldToPayByBank, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
 import type { MovedDebt } from "@/lib/card-refund-moved-debt";
 import { onPlanWhere } from "@/lib/card-refund-plan-write";
 import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
@@ -104,6 +104,7 @@ export async function tellOfHeldRows(
     notResent.has(stripeRefundId) && decided.some((debt) => debt.stripeRefundId === stripeRefundId && (debt.outcome === "not-resent-answered" || debt.operationId === operationId));
 
   const counted = new Set(payment.refunds.filter(isCountedCardRefund).map(({ stripeRefundId }) => stripeRefundId));
+  const answered = new Set(payment.dashboardRefundAnswers.filter((answer) => answer.answered).map(({ stripeRefundId }) => stripeRefundId));
   const recorded = new Set(payment.refunds.map(({ stripeRefundId }) => stripeRefundId));
   const told: FailedLaterCardRefundDebt[] = [];
   // Compare-and-set on what was read: a claim, a re-arm or a close in between means these words may be wrong.
@@ -124,7 +125,8 @@ export async function tellOfHeldRows(
     const owes = owing.find((each) => each.row.id === row.id);
     if (owes === undefined) continue;
     const { owedCents } = owes;
-    const onlyAsked = !stoppedOnlyToAsk(row) ? undefined : owedCents === owes.ownCents ? "still-sent" : "payment-short";
+    const onlyAsked = toldToPayByBank(row) ? "pay-by-bank" : !stoppedOnlyToAsk(row) ? undefined
+      : owedCents === owes.ownCents ? "still-sent" : unexplainedRefundsIn(row.lastError).some((id) => counted.has(id) && !answered.has(id)) ? "payment-short" : "pay-by-bank";
     const toCheck = [...new Set([...refundsToCheckIn(row.lastError), ...failed])];
     const text = heldRowRefundFailedLastError({ toCheck, failed: toCheck.filter((id) => recorded.has(id) && !counted.has(id)), before: row.lastError, sizedOnLedger: isSizedOnLedger(row), onlyAsked });
     if (!(await rewrite(row, text))) return { lost: { stripeRefundId: failed[0]!, operationId: row.id } };

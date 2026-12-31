@@ -915,10 +915,14 @@ site.
 even as goodwill. The email and the row say so. Give your answer first. If money is still
 owed, pay what the row shows and close it with **Paid another way**. If another refund on
 that payment failed and has not gone back yet, the row tells you to settle that one first.
+From then on the app never sends that card refund itself, even if the payment has room
+again. If the payment has nothing left at all, the card refund is not on this list: the
+email says so, and whoever looks after the site can close it.
 
 **If the held card refund gives back a card payment the app had replaced,** the row shows
 what that card payment has left. Someone may have refunded part of it already, and that
-part is not owed twice.
+part is not owed twice. If that part may have paid a different refund, the row keeps the
+whole amount and the app does not send it: do what the row says after your answer.
 
 **A row that says the app sent nothing and to check a refund** is a different hold, on a
 refund made by hand after the club owed the money. If Stripe has also failed a refund on

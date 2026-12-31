@@ -11,7 +11,7 @@
 import { answeredRowDueAt, debtsRefundCouldRepay, heldOnNamedRefunds, type AnsweredRow, type GivenAnswer } from "@/lib/card-refund-answer-plan";
 import { answerCannotStand, answerRefusedBecause, answeredRowHeldOn, planCheckedAnswer, recordedAnsweredRefunds, type SettledRow } from "@/lib/card-refund-answer-settlement";
 import { liveAnswersOnPayments, type DashboardRefundChoice, type DashboardRefundRowFacts, type StoredAnswer } from "@/lib/card-refund-dashboard-answer-store";
-import { DEAD_CARD_REFUND_PAYMENT_SELECT, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
+import { DEAD_CARD_REFUND_PAYMENT_SELECT, heldSendCents, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
 import { handMadeRefundsToCheckIn, refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { refundWithMoneyLeft } from "@/lib/card-refund-spare-on-debt";
@@ -72,16 +72,16 @@ export const sendAtForScreen = (sendAt: Date | null, now: Date): string | null =
 export const answerOutcomes = (rows: readonly SettledRow[], now: Date): AnswerOutcome[] =>
   rows.map((row) => ({ ...row, sendAt: sendAtForScreen(row.sendAt, now) }));
 
-const debtOf = (row: DebtsTakenTogether["payment"]["recoveryOperations"][number]): AnswerDebt => ({
+const debtOf = (payment: DebtsTakenTogether["payment"], row: DebtsTakenTogether["payment"]["recoveryOperations"][number]): AnswerDebt => ({
   operationId: row.id,
-  amountCents: row.amountCents,
+  amountCents: heldSendCents(payment, row) ?? row.amountCents,
   raisedAt: row.createdAt.toISOString(),
   closed: !isOpenCardRefundOperationStatus(row.status),
 });
 
 function optionFor(debts: DebtsTakenTogether, payment: DeadCardRefundPayment, given: GivenAnswer, { owedCents, again, now }: { owedCents: number; again: boolean; now: Date }): AnswerOption {
   const named = debts.payment.recoveryOperations.find((row) => row.id === given.debtId);
-  const debt = named ? debtOf(named) : null;
+  const debt = named ? debtOf(debts.payment, named) : null;
   const cannot = again ? null : answerCannotStand(payment, given.stripeRefundId, given.debtId);
   if (cannot !== null) return { debt, refusal: cannot, rows: [] };
   const plan = planCheckedAnswer(debts, payment, given, recordedAnsweredRefunds(debts, given.stripeRefundId));
@@ -127,7 +127,7 @@ export async function withAnswerOptions<T extends { operationId: string; owedCen
     const answers = live.filter((answer) => answer.paymentId === operation.paymentId);
     const dashboardRefunds = answerable(row, operation, { payment, debts, answers, now });
     if (dashboardRefunds.length === 0) return row;
-    return { ...row, dashboardRefunds, answerDebts: debts.payment.recoveryOperations.map(debtOf) };
+    return { ...row, dashboardRefunds, answerDebts: debts.payment.recoveryOperations.map((each) => debtOf(debts.payment, each)) };
   }));
 }
 

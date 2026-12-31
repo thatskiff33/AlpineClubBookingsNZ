@@ -19,7 +19,7 @@ import { paysNoneRefusal } from "@/lib/card-refund-closed-match-undo";
 import { claimed, DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DEAD_CARD_REFUND_PAYMENT_SELECT, DeadCardRefundActionError, deadCardRefundStillOwed, rearmRefusal, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { rearmDeadCardRefundRow } from "@/lib/card-refund-dead-row-actions";
 import { readDebtsTakenTogether, type DebtsTakenTogether } from "@/lib/card-refund-debts-read";
-import { closedAfterHold, DO_NOT_PAY_RESENT_AGAIN, heldAgainWords, OFFICER_MAY_HAVE_PAID, refundsToCheckIn, stoppedOnlyToAsk, type HoldWords } from "@/lib/card-refund-hold-refunds";
+import { closedAfterHold, DO_NOT_PAY_RESENT_AGAIN, heldAgainWords, OFFICER_MAY_HAVE_PAID, refundsToCheckIn, stoppedOnlyToAsk, TOLD_TO_PAY_BY_BANK, type HoldWords } from "@/lib/card-refund-hold-refunds";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { auditNothingLeftOwed, nothingLeftOwedData } from "@/lib/card-refund-nothing-left-owed";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
@@ -215,11 +215,11 @@ export async function settleAnsweredRows(
     const kept = { operationId: row.id, kind: outcome.kind, sendCents: 0, sendAt: null, on: answeredRowHeldOn(outcome), reason: outcome.reason };
     if ((outcome.kind !== "release" && outcome.kind !== "part") || outcome.reason !== null) {
       // Nothing is left to ask and the app cannot send it: from here an officer pays it, so its words stop saying the app still will. Where
-      // the payment holds too little, the row says already how it closes.
-      if (outcome.reason !== null && !outcome.paymentShort && stoppedOnlyToAsk(row)) {
+      // the payment holds too little, Paid another way is how it closes (`toldToPayByBank`).
+      if (outcome.reason !== null && stoppedOnlyToAsk(row)) {
         const written = await tx.paymentRecoveryOperation.updateMany({
           where: { id: row.id, status: row.status, attempts: row.attempts, lastError: row.lastError },
-          data: { lastError: `${row.lastError} ${OFFICER_MAY_HAVE_PAID}`, updatedAt: row.updatedAt },
+          data: { lastError: `${row.lastError} ${outcome.paymentShort ? TOLD_TO_PAY_BY_BANK : OFFICER_MAY_HAVE_PAID}`, updatedAt: row.updatedAt },
         });
         claimed(written.count === 1);
       }

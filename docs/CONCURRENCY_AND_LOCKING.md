@@ -10788,9 +10788,10 @@ send, so the answer sends it even beside a refund Stripe failed. That is read fr
 row's words, which each rewrite under the Payment row keeps; the re-arm's audit entry
 keeps it for an Undo, because a try replaces the words. It ends where those words have
 sent an officer to pay the member: another hold says so, or an answer found that the app
-cannot send the row, which adds that to its words by the same compare-and-set. Not where
-the payment only holds too little: those words stay, and "Paid another way" closes the row
-under its own locks (`failedLaterRefusal`).
+cannot send the row, which adds that to its words by the same compare-and-set. Where the
+payment only holds too little, or a failure leaves that and nothing to ask, what is added
+is that an officer was told to pay it (`toldToPayByBank`): "Paid another way" closes the
+row under its own locks, and no re-arm sends it, whatever comes back to the payment.
 The club's money and date format and the marker migration's finish are plain reads: the
 first before the transaction opens (`INV-LOCK-004`), the second inside it, of
 `_prisma_migrations`, taking no lock another writer waits on.
