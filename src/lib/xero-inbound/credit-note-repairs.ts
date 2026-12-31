@@ -18,13 +18,14 @@ import { lowersBankTransferRefundedTotal, recordUncountedNoteExcess } from "./un
 import { createAuditLog } from "@/lib/audit";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { postMemberCreditApplication, postMemberCreditGiveBack, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
-import { buildBookingAppliedCreditDescription, cancellationCreditRestoreWhere, isBookingAppliedCreditDescription } from "@/lib/member-credit-booking-rows";
+import { buildBookingAppliedCreditDescription, CANCELLED_BOOKING_STATUS, cancellationCreditRestoreWhere, isBookingAppliedCreditDescription, keptAppliedCreditCents } from "@/lib/member-credit-booking-rows";
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
-import { loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
-import { UNSTAMPED_APPLIED_CREDIT } from "@/lib/xero-applied-credit-ledger-state";
+import { bookingNoteAllocatedCents, loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
+import { appliedCreditSettledByCancel, UNSTAMPED_APPLIED_CREDIT } from "@/lib/xero-applied-credit-ledger-state";
 import { assertNoAppliedCreditDeallocationFence } from "@/lib/xero-applied-credit-operation-serialization";
+import type { ClubFormat } from "@/lib/club-format";
 import { getClubFormat } from "@/lib/club-format-settings";
-import { formatCents } from "@/lib/utils";
+import { refusedAllocationChangeMessage, settledAllocationChange, type RefusedAllocationChange } from "./settled-allocation-change";
 import { decideLinkedRefundedTotalsOfSync, type LinkedRefundedTotal } from "./linked-refunded-total";
 import { invoiceCorrectionNoteIds } from "./account-credit-modification-notes";
 import { anchorDecisionOfSync, countedNoteRowsCents, countsByAllocation, countsSyncedNoteDirectly, readEditNoteIdsOfBookings, readNoteOwners, readPaymentsReachedByNotes } from "./shared-note-owner";
@@ -40,30 +41,17 @@ const RESTORED_BOOKING_ALLOCATION_CHANGE_AUDIT_ACTION =
  * to one per hour across every Xero error type (`notifyXeroSyncError`), so it
  * can be suppressed by an unrelated alert; this critical `xero` audit row, the
  * category the inbound reconcile already writes, is what an officer can always
- * find (the audit log, filtered to `xero`). One row per booking, note,
- * direction and amount, so a replayed sync
- * adds none. Best-effort, as the inbound audit writes are: a failed write is
- * logged and never undoes the refusal.
+ * find (the audit log, filtered to `xero`). One row per change: the sync that
+ * records it is the only one to see it, so a replay adds none and a second cut
+ * of the same amount has its own (ALP-1294). Best-effort, as the inbound audit
+ * writes are: a failed write is logged and never undoes the refusal.
  */
 async function recordRestoredBookingAllocationRefusal(
   creditNoteId: string,
-  refused: { bookingId: string; memberId: string; invoiceId: string; direction: "reduced" | "increased"; refusedCents: number; restoredCents: number },
+  refused: RefusedAllocationChange,
   errorMessage: string,
 ): Promise<void> {
   try {
-    const recorded = await prisma.auditLog.findFirst({
-      where: {
-        action: RESTORED_BOOKING_ALLOCATION_CHANGE_AUDIT_ACTION,
-        entityId: refused.bookingId,
-        AND: [
-          { metadata: { path: ["xeroCreditNoteId"], equals: creditNoteId } },
-          { metadata: { path: ["direction"], equals: refused.direction } },
-          { metadata: { path: ["refusedCents"], equals: refused.refusedCents } },
-        ],
-      },
-      select: { id: true },
-    });
-    if (recorded) return;
     await createAuditLog({
       action: RESTORED_BOOKING_ALLOCATION_CHANGE_AUDIT_ACTION,
       targetId: refused.bookingId,
@@ -74,7 +62,7 @@ async function recordRestoredBookingAllocationRefusal(
       category: "xero",
       severity: "critical",
       outcome: "failure",
-      summary: "Xero allocation change refused on a cancelled booking whose credit was already restored",
+      summary: "Xero allocation change refused on a cancelled booking whose applied credit was already settled",
       details: errorMessage,
       metadata: {
         source: "xero-inbound-credit-note",
@@ -679,6 +667,27 @@ async function postRepairedAppliedCredit(
   });
 }
 
+async function restoredCreditAtCancel(tx: Prisma.TransactionClient, bookingId: string): Promise<number | null> {
+  const rows = await tx.memberCredit.findMany({ where: cancellationCreditRestoreWhere(bookingId), select: { amountCents: true } });
+  if (rows.length) return rows.reduce((sum, row) => sum + row.amountCents, 0);
+  return (await appliedCreditSettledByCancel(bookingId, tx)) ? 0 : null;
+}
+
+/** Records the refusal and alerts officers. Called after the target's own commit: the alert reads EmailLog and sends mail. */
+async function tellOfRefusedAllocationChange(creditNoteId: string, refused: RefusedAllocationChange, format: ClubFormat): Promise<void> {
+  const errorMessage = refusedAllocationChangeMessage(creditNoteId, refused, format);
+  logger.warn(
+    { creditNoteId, ...refused },
+    "Refused to post a Xero applied-credit allocation change to a cancelled booking whose applied credit was already settled (#3792)",
+  );
+  await recordRestoredBookingAllocationRefusal(creditNoteId, refused, errorMessage);
+  await notifyXeroSyncError({
+    errorType: RESTORED_BOOKING_ALLOCATION_CHANGE_ERROR_TYPE,
+    operation: `inbound-applied-credit-repair:${creditNoteId}`,
+    errorMessage,
+  });
+}
+
 export async function repairAccountCreditAllocationBusinessState(
   creditNoteId: string,
   allocationTargets: AccountCreditAllocationTarget[],
@@ -708,18 +717,6 @@ export async function repairAccountCreditAllocationBusinessState(
   let updatedAppliedCredits = 0;
   let updatedAppliedPayments = 0;
   let skippedAllocations = 0;
-
-  // #3792: provider allocation changes the guard below refused to post to a
-  // restored booking's member ledger, recorded and alerted after their
-  // transaction commits (the alert reads EmailLog and sends mail).
-  const restoredBookingAllocationChanges: {
-    bookingId: string;
-    memberId: string;
-    invoiceId: string;
-    direction: "reduced" | "increased";
-    refusedCents: number;
-    restoredCents: number;
-  }[] = [];
 
   for (const target of providerTargets) {
     const linkedPaymentIds = (
@@ -778,26 +775,14 @@ export async function repairAccountCreditAllocationBusinessState(
     matchedPayments += 1;
     const expectedAmountCents = -target.amountCents;
     const expectedDescription = buildBookingAppliedCreditDescription(payment.bookingId);
-    // Serialize each payment's applied-credit repair on the PER-MEMBER credit
-    // ledger lock (#1881) so the existing-credit read, the create/link, the
-    // aggregate, and the creditAppliedCents write commit atomically AND mutually
-    // exclude the credit spend engine (applyCreditToBooking / restore, which take
-    // the same lockMemberCreditLedger key). The previous global lock(1) did NOT
-    // exclude those per-member writers, so a BOOKING_APPLIED repair could
-    // interleave with a concurrent spend/restore of the same member's ledger.
-    // Without serialization two concurrent credit-note events for one payment can
-    // also interleave and transiently under-set creditAppliedCents; the write
-    // is the ledger's applied total, read under the lock (invariant (b),(d),
-    // #1234; #3836). DB-only work: no external Xero call runs inside this transaction.
+    // Told once this target has committed, before the next can fail: a retry finds nothing changed (ALP-1294).
+    const refusedChanges: RefusedAllocationChange[] = [];
+    // The member's ledger lock, not lock(1), excludes spends, restores and other
+    // notes until creditAppliedCents mirrors the ledger (#1881, #1234, #3836).
+    // Read the settled amount and all note slices under it, never Xero itself.
     await prisma.$transaction(async (tx) => {
       const creditLedgerMemberId = bookingOwner(payment.booking).memberId;
-      // #3369: this whole repair is about a MEMBER's applied credit — the
-      // ledger rows, the per-member lock that serialises them against the
-      // spend engine, and the `creditAppliedCents` they sum to. An
-      // organisation-owned booking has no member ledger, so there is nothing
-      // here to repair and no key to take. Skipping is the answer, not a
-      // branch inside one: a null advisory key would degenerate to a shared
-      // key, which is an `INV-LOCK` hazard visible only under concurrency.
+      // #3369: organisations have no member ledger. Never lock a null key.
       if (!creditLedgerMemberId) return;
       await lockMemberCreditLedger(creditLedgerMemberId, tx);
       // #4347: judged on the account-credit row as stored under the lock (a plain read; no new lock).
@@ -806,15 +791,7 @@ export async function repairAccountCreditAllocationBusinessState(
         return logger.warn({ creditNoteId, invoiceId: target.invoiceId }, "Skipping account-credit allocation repair: the note's stored snapshot refuses this reading (#4347)");
       }
       await assertNoAppliedCreditDeallocationFence(payment.id, tx);
-      // #3792 (INV-PAY-019): a cancelled booking whose applied credit was given
-      // back has a restore row, marked or written before the 8 Jul 2026 marker
-      // (`cancellationCreditRestoreWhere`, ALP-916; two need a second cancel, not
-      // possible while CANCELLED is terminal, and would be summed). Its ledger is
-      // settled: a provider allocation change must neither credit nor debit the
-      // member. Every BOOKING_APPLIED amount write below is refused for it and an
-      // operator alerted. A live booking has none: a real Xero change applies.
-      const restoreRows = await tx.memberCredit.findMany({ where: cancellationCreditRestoreWhere(payment.bookingId), select: { amountCents: true } });
-      const restoredFromThisBooking = restoreRows.length === 0 ? null : { amountCents: restoreRows.reduce((sum, row) => sum + row.amountCents, 0) };
+      const restoredCents = await restoredCreditAtCancel(tx, payment.bookingId);
 
       const existingAppliedCredits = await tx.memberCredit.findMany({
         where: {
@@ -910,7 +887,7 @@ export async function repairAccountCreditAllocationBusinessState(
             },
             "Skipping account-credit allocation repair because multiple matching unlinked applied-credit rows exist locally"
           );
-        } else if (restoredFromThisBooking === null) {
+        } else if (restoredCents === null) {
           const created = await tx.memberCredit.create({
             data: {
               memberId: creditLedgerMemberId,
@@ -927,6 +904,7 @@ export async function repairAccountCreditAllocationBusinessState(
         }
       }
 
+      const allocatedBeforeCents = restoredCents === null ? 0 : await bookingNoteAllocatedCents(tx, payment.bookingId);
       await repairLegacyAppliedCreditNoteAllocationsForBooking(
         payment.bookingId,
         target.invoiceId,
@@ -946,11 +924,8 @@ export async function repairAccountCreditAllocationBusinessState(
       // negative applications and positive clamp offsets instead of rewriting
       // history when a Xero user manually increases/decreases an allocation.
       // #5204: overpayment-covered cents are applied credit no note slice holds, never credit Xero released.
-      const [precise, unstamped, currentLedger, cashCoveredCents] = await Promise.all([
-        tx.memberCreditNoteAllocation.aggregate({
-          where: { appliedToBookingId: payment.bookingId },
-          _sum: { amountCents: true },
-        }),
+      const [preciseCents, unstamped, currentLedger, cashCoveredCents] = await Promise.all([
+        bookingNoteAllocatedCents(tx, payment.bookingId),
         tx.memberCredit.aggregate({
           where: {
             memberId: creditLedgerMemberId,
@@ -970,7 +945,6 @@ export async function repairAccountCreditAllocationBusinessState(
         }),
         loadCashCoveredAppliedCents(tx, payment.bookingId),
       ]);
-      const preciseCents = precise._sum.amountCents ?? 0;
       const unallocatedCents = Math.max(0, -(unstamped._sum.amountCents ?? 0));
       const currentAppliedCents = Math.max(
         0,
@@ -978,17 +952,23 @@ export async function repairAccountCreditAllocationBusinessState(
       );
       const providerAwareAppliedCents = preciseCents + unallocatedCents + cashCoveredCents;
       const ledgerDeltaCents = providerAwareAppliedCents - currentAppliedCents;
-      // #3792: the restored booking's ledger takes neither direction (above).
-      if (restoredFromThisBooking && ledgerDeltaCents !== 0) {
-        skippedAllocations += 1;
-        restoredBookingAllocationChanges.push({
-          bookingId: payment.bookingId,
-          memberId: creditLedgerMemberId,
-          invoiceId: target.invoiceId,
-          direction: ledgerDeltaCents < 0 ? "reduced" : "increased",
-          refusedCents: Math.abs(ledgerDeltaCents),
-          restoredCents: restoredFromThisBooking.amountCents,
+      if (restoredCents !== null) {
+        const { changeCents, ...detail } = settledAllocationChange({
+          beforeCents: allocatedBeforeCents, allocatedCents: preciseCents,
+          keptCents: keptAppliedCreditCents({ bookingStatus: CANCELLED_BOOKING_STATUS, appliedCreditCents: currentAppliedCents, restoredCreditCents: restoredCents }),
         });
+        if (changeCents !== 0) {
+          skippedAllocations += 1;
+          refusedChanges.push({
+            bookingId: payment.bookingId,
+            memberId: creditLedgerMemberId,
+            invoiceId: target.invoiceId,
+            direction: changeCents < 0 ? "reduced" : "increased",
+            refusedCents: Math.abs(changeCents),
+            restoredCents,
+            ...detail,
+          });
+        }
       } else if (ledgerDeltaCents !== 0) {
         const reconciled = await tx.memberCredit.create({
           data: {
@@ -1051,22 +1031,7 @@ export async function repairAccountCreditAllocationBusinessState(
         updatedAppliedPayments += 1;
       }
     });
-  }
-
-  for (const refused of restoredBookingAllocationChanges) {
-    // A tiered restore gave back less than was applied: say what WAS restored.
-    const tieredRestore = refused.direction === "reduced" && refused.refusedCents > refused.restoredCents;
-    const errorMessage = `Credit note ${creditNoteId}'s allocation to invoice ${refused.invoiceId} was ${refused.direction} in Xero by ${formatCents(refused.refusedCents, format)}, but booking ${refused.bookingId} is cancelled and ${tieredRestore ? `the credit restored to the member was ${formatCents(refused.restoredCents, format)}` : `its applied credit (${formatCents(refused.restoredCents, format)}) was already restored to the member`}. The member's balance was left as it is: ${refused.direction === "reduced" ? "crediting it would pay the member twice" : "debiting it would charge the member for a cancelled booking"}.${tieredRestore ? ` ${formatCents(refused.refusedCents - refused.restoredCents, format)} of this is beyond what was restored (the cancellation fee); grant it by hand if the waiver was intended.` : ""} Check the credit note and the member's balance in Xero; adjust by hand only if they disagree.`;
-    logger.warn(
-      { creditNoteId, ...refused },
-      "Refused to post a Xero applied-credit allocation change to a cancelled booking whose applied credit was already restored (#3792)",
-    );
-    await recordRestoredBookingAllocationRefusal(creditNoteId, refused, errorMessage);
-    await notifyXeroSyncError({
-      errorType: RESTORED_BOOKING_ALLOCATION_CHANGE_ERROR_TYPE,
-      operation: `inbound-applied-credit-repair:${creditNoteId}`,
-      errorMessage,
-    });
+    for (const refused of refusedChanges) await tellOfRefusedAllocationChange(creditNoteId, refused, format);
   }
 
   return {

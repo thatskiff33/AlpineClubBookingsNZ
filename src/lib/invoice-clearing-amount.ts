@@ -88,6 +88,12 @@ export async function loadInvoiceClearingCoverage(
   return coverage;
 }
 
+/** The cents of a booking's applied credit that credit-note slices hold, over every note. */
+export async function bookingNoteAllocatedCents(db: Pick<Prisma.TransactionClient, "memberCreditNoteAllocation">, bookingId: string): Promise<number> {
+  const total = await db.memberCreditNoteAllocation.aggregate({ where: { appliedToBookingId: bookingId }, _sum: { amountCents: true } });
+  return Math.max(0, total._sum.amountCents ?? 0);
+}
+
 /**
  * {@link loadInvoiceClearingCoverage} for one booking, as the cancel and the
  * hold-expiry release read it under their locks: the same two sums, over the
@@ -97,12 +103,12 @@ export async function loadBookingClearingCoverage(
   db: Pick<Prisma.TransactionClient, "memberCreditNoteAllocation" | "memberCreditCashAllocation">,
   bookingId: string,
 ): Promise<InvoiceClearingCoverage> {
-  const [notes, cash] = await Promise.all([
-    db.memberCreditNoteAllocation.aggregate({ where: { appliedToBookingId: bookingId }, _sum: { amountCents: true } }),
+  const [xeroAllocatedAppliedCreditCents, cash] = await Promise.all([
+    bookingNoteAllocatedCents(db, bookingId),
     db.memberCreditCashAllocation.aggregate({ where: { appliedToBookingId: bookingId }, _sum: { heldCents: true } }),
   ]);
   return {
-    xeroAllocatedAppliedCreditCents: Math.max(0, notes._sum.amountCents ?? 0),
+    xeroAllocatedAppliedCreditCents,
     xeroAllocatedCashCreditCents: Math.max(0, cash._sum.heldCents ?? 0),
   };
 }

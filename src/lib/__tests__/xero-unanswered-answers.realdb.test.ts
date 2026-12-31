@@ -255,9 +255,9 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       await queueBookingInvoice();
       await h.runWorkers();
       const unanswered = await h.unansweredRow();
-      const { requestPayloadNamingInvoice } = await import("@/lib/xero-named-invoice");
+      const { nameInvoiceOnRowWhere } = await import("@/lib/xero-booking-invoice-mark");
       const [made] = h.fake.snapshot().invoices;
-      await h.prisma.xeroSyncOperation.update({ where: { id: unanswered.id }, data: { xeroObjectType: "INVOICE", xeroObjectId: made!.invoiceID, requestPayload: requestPayloadNamingInvoice(unanswered.requestPayload) as never } });
+      expect(await nameInvoiceOnRowWhere(h.prisma, { id: unanswered.id }, { requestPayload: unanswered.requestPayload, invoice: { invoiceId: made!.invoiceID, invoiceNumber: null }, by: "officer" })).toBe(true);
       expect(await h.resolve(unanswered.id, undefined, { invoiceNumber: "INV-1" })).toMatchObject({ status: 409, said: expect.stringMatching(/already has the number/) });
       h.fake.voidInvoice(made!.invoiceID);
 

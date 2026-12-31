@@ -9,16 +9,12 @@ import {
   REFUND_CREDIT_NOTE_GRACE_HOURS,
   getRefundsMissingXeroCreditNotes,
 } from "@/lib/xero-admin-health";
-import { readRefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
 import { readCardRefundVoidsToAnswer, markSpareCardRefundVoids } from "@/lib/card-refund-void-scan";
 import { findOrphanedAppliedCredits } from "@/lib/orphaned-applied-credit-backfill";
-import { queueWaitingPaidAnotherWayNotesForPayment } from "@/lib/paid-another-way-receipt-note";
 import { recoverLostLateCaptureRecordsForPayment } from "@/lib/late-capture-record-recovery";
+import { queueMissingRefundNotes } from "@/lib/missing-refund-notes";
 import { findPaymentsWithUnrecordedLateCaptures } from "@/lib/late-capture-unrecorded-refunds";
-import { findUnrecordedRefundNoteOperation } from "@/lib/xero-refund-note-in-flight";
-import { findUnansweredRefundNote } from "@/lib/xero-unanswered-write";
 import {
-  enqueueXeroRefundCreditNoteOperation,
   kickQueuedXeroOutboxOperationsIfConnected,
 } from "@/lib/xero-operation-outbox";
 
@@ -122,56 +118,8 @@ export async function reconcileCreditBalances(): Promise<{
     // officer answers for it on Stuck States.
     let reEnqueued = 0;
     for (const missing of refundsMissingCreditNotes.payments) {
-      const lostRecords =
-        lateCaptureLostRecordChecks.get(missing.paymentId) ??
-        (await recoverLostLateCaptureRecordsForPayment(missing.paymentId));
-      const unrecordedNote = await findUnrecordedRefundNoteOperation(missing.paymentId);
-      if (unrecordedNote) {
-        logger.warn(
-          { paymentId: missing.paymentId, unrecordedOperationId: unrecordedNote.id },
-          "Self-heal queued no refund credit note: Xero holds a note on this payment the app could not record; resolve its operation by hand first (#4688)"
-        );
-        continue;
-      }
-      const unansweredNote = await findUnansweredRefundNote(missing.paymentId);
-      if (unansweredNote) {
-        logger.warn(
-          { paymentId: missing.paymentId, unansweredOperationId: unansweredNote.id },
-          "Self-heal queued no refund credit note: Xero never answered for a note on this payment, which may be there; check Xero, then retry or resolve its operation first (ALP-1198)"
-        );
-        continue;
-      }
-      if (missing.paidAnotherWayUncoveredCents > 0) {
-        try {
-          reEnqueued += await queueWaitingPaidAnotherWayNotesForPayment(missing.paymentId);
-        } catch (err) {
-          logger.error(
-            { err, paymentId: missing.paymentId },
-            "Failed to queue the refund note a paid-another-way close waits for"
-          );
-        }
-      }
-      if (lostRecords.unresolved) continue;
       try {
-        // A recovered record took its refund out of the gap read above, so the
-        // card ask is sized from the gap as it stands now (#4149).
-        const gap =
-          lostRecords.recovered.length > 0
-            ? await readRefundCreditNoteGap({
-                id: missing.paymentId,
-                bookingId: missing.bookingId,
-                refundedAmountCents: missing.refundedAmountCents,
-              })
-            : missing;
-        const cardAskCents = gap.cardNoteRaisableCents;
-        if (cardAskCents <= 0) continue;
-        const queued = await enqueueXeroRefundCreditNoteOperation(
-          missing.paymentId,
-          cardAskCents
-        );
-        if (queued.queueOperationId) {
-          reEnqueued += 1;
-        }
+        reEnqueued += (await queueMissingRefundNotes(missing, { lostRecords: lateCaptureLostRecordChecks.get(missing.paymentId) })).queued;
       } catch (err) {
         logger.error(
           { err, paymentId: missing.paymentId },

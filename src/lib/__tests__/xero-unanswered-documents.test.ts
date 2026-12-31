@@ -16,6 +16,7 @@ const m = vi.hoisted(() => ({
   upsertLink: vi.fn(),
   reconcile: vi.fn(),
   review: vi.fn(),
+  keptCredit: vi.fn(),
   unsettled: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: { xeroSyncOperation: m.operation, xeroObjectLink: m.link } }));
@@ -31,15 +32,18 @@ vi.mock("@/lib/xero-api-client", async (importOriginal) => ({
 vi.mock("@/lib/xero-sync", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/xero-sync")), upsertXeroObjectLink: m.upsertLink }));
 vi.mock("@/lib/xero-inbound/invoice", () => ({ reconcileXeroInvoice: m.reconcile }));
 vi.mock("@/lib/xero-primary-invoice-review-task", () => ({ raisePrimaryInvoiceReviewTask: m.review }));
+vi.mock("@/lib/xero-cancelled-booking-credit", () => ({ keptCreditLeftToAllocateCents: m.keptCredit }));
 vi.mock("@/lib/xero-unanswered-write", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/xero-unanswered-write")), firstUnsettledUnansweredCreate: m.unsettled }));
 
 import type { Prisma } from "@prisma/client";
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import {
-  finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, namedInvoiceAtLink, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines,
-  requestPayloadNamingInvoice, type CashOnNamedInvoice, type NamedBookingInvoice,
+  finishNamedInvoice, foundAfterCancel, foundInvoiceNeedsNoEmail, liveInvoiceFrom, readNamedBookingInvoice, readNamedInvoiceFromXero, readStoredPrimaryInvoiceLines,
+  savedWithInvoiceLink, type CashOnLinkedInvoice, type NamedBookingInvoice,
 } from "@/lib/xero-named-invoice";
+import { nameMadeInvoiceOnRow, requestNamingInvoice, type InvoiceNamedBy } from "@/lib/xero-booking-invoice-mark";
+import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 import { MARKED_EDITS_AT_BUILD_KEY, PRIMARY_INVOICE_FEE_AT_LINK_KEY } from "@/lib/xero-primary-invoice-fee-at-link";
 import { checkRefundNoteAgainstPayment, type CheckableRefundNote } from "@/lib/xero-refund-note-check";
 import { assertNoUnansweredRemainderNote, existingRemainderNoteId, isRemainderNoteCreate, releaseRemainderNote, remainderNoteAllocated, remainderNoteCents, remainderNoteKey } from "@/lib/xero-remainder-note";
@@ -47,10 +51,55 @@ import { takeUpPaymentsOnAdopted, takeUpPaymentsOnInvoice } from "@/lib/xero-tak
 import { allocationWasSentBefore, creditNoteAllocationAlreadyInXero, findUnrecordedAllocation } from "@/lib/xero-unrecorded-allocation";
 
 const REQUEST = { invoices: [{ lineItems: [{ quantity: 2, unitAmount: 100 }], lineAmountTypes: "Inclusive" }] };
-const NAMED: NamedBookingInvoice = { operationId: "op_1", invoiceId: "inv-1", invoiceNumber: "INV-0042", askedCents: 20_000, markedModificationIdsAtBuild: [] };
+const requestPayloadNamingInvoice = (request: object, by: InvoiceNamedBy = "officer") => requestNamingInvoice(request, by);
+const NAMED: NamedBookingInvoice = { namedBy: "officer", operationId: "op_1", invoiceId: "inv-1", invoiceNumber: "INV-0042", askedCents: 20_000, markedModificationIdsAtBuild: [] };
 const xero = { accountingApi: { getInvoice: m.getInvoice } } as unknown as XeroClient;
 
 beforeEach(() => vi.resetAllMocks());
+
+describe("ALP-1294: the invoice Xero has just made", () => {
+  const made = { invoiceID: "inv-1", invoiceNumber: "INV-0042" };
+  const updatedAt = new Date("2026-07-01T00:00:00Z");
+
+  it("is written on its row, never over another invoice or a finished outcome, and is then the booking's named one", async () => {
+    m.operation.findUnique.mockResolvedValue({ requestPayload: REQUEST, updatedAt });
+    m.operation.updateMany.mockResolvedValue({ count: 1 });
+    await nameMadeInvoiceOnRow("op_1", made);
+    const [{ where, data }] = m.operation.updateMany.mock.calls[0]!;
+    expect(where).toEqual({ id: "op_1", updatedAt, status: { notIn: ["SUCCEEDED", "CANCELLED"] }, manuallyResolvedAt: null, OR: [{ xeroObjectId: null }, { xeroObjectId: "inv-1" }] });
+    m.operation.findMany.mockResolvedValue([{ id: "op_1", status: "FAILED", ...data }]);
+    expect(await readNamedBookingInvoice("booking_1")).toEqual({ ...NAMED, namedBy: "app" });
+  });
+
+  it("MUTATION: is tried three times, then stops the run under the code of a create Xero never answered, naming the invoice", async () => {
+    m.operation.findUnique.mockResolvedValue({ requestPayload: REQUEST, updatedAt });
+    m.operation.updateMany.mockResolvedValueOnce({ count: 0 }).mockRejectedValueOnce(new Error("database gone")).mockResolvedValueOnce({ count: 1 });
+    await nameMadeInvoiceOnRow("op_1", made);
+    m.operation.updateMany.mockReset().mockResolvedValue({ count: 0 });
+    const error = await nameMadeInvoiceOnRow("op_1", made).catch((thrown: unknown) => thrown);
+    expect(m.operation.updateMany).toHaveBeenCalledTimes(3);
+    expect(xeroSyncErrorFields(error)).toEqual({ lastErrorCode: "XERO_WRITE_UNANSWERED", lastErrorMessage: expect.stringContaining("INV-0042") });
+    // A long number is one the redactor blanks the whole text over: the link names the invoice alone.
+    const long = await nameMadeInvoiceOnRow("op_1", { invoiceID: "inv-1", invoiceNumber: "INV-20260001" }).catch((thrown: unknown) => thrown);
+    expect(xeroSyncErrorFields(long).lastErrorMessage).toMatch(/^The invoice at http.*inv-1 is in Xero for this booking/);
+  });
+
+  it("MUTATION: a finished row that already records this very invoice is no failure: another run of it got there", async () => {
+    m.operation.findUnique.mockResolvedValue({ status: "SUCCEEDED", xeroObjectId: "inv-1", requestPayload: REQUEST, updatedAt });
+    await nameMadeInvoiceOnRow("op_1", made);
+    expect(m.operation.updateMany).not.toHaveBeenCalled();
+    m.operation.findUnique.mockResolvedValue({ status: "SUCCEEDED", xeroObjectId: "inv-2", requestPayload: REQUEST, updatedAt });
+    m.operation.updateMany.mockResolvedValue({ count: 0 });
+    await expect(nameMadeInvoiceOnRow("op_1", made)).rejects.toThrow("the app could not record it");
+  });
+
+  it("voided before it was linked is forgotten, and the message says the app made it", async () => {
+    m.getInvoice.mockResolvedValue({ body: { invoices: [{ invoiceID: "inv-1", status: "VOIDED" }] } });
+    m.operation.findUnique.mockResolvedValue({ requestPayload: requestPayloadNamingInvoice(REQUEST, "app") });
+    await expect(readNamedInvoiceFromXero({ ...NAMED, namedBy: "app" }, "booking_1", { xero, tenantId: "tenant" })).rejects.toThrow(/voided in Xero after the app made it/);
+    expect(m.operation.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ xeroObjectId: null, requestPayload: REQUEST }) }));
+  });
+});
 
 describe("the invoice an officer named for a booking", () => {
   const row = (over: object = {}) => ({ id: "op_1", status: "RUNNING", xeroObjectId: "inv-1", xeroObjectNumber: "INV-0042", requestPayload: requestPayloadNamingInvoice(REQUEST), ...over });
@@ -124,11 +173,12 @@ describe("the invoice an officer named for a booking", () => {
     const tx = { xeroSyncOperation: m.operation } as unknown as Prisma.TransactionClient;
     const AT_LINK = { xeroInvoiceId: "inv-1", billedChangeFeeCents: 0, billedTotalCents: 20_000, recordedChangeFeeCentsAtLink: 0, primaryInvoiceCashCents: 0 };
     const within = { tx, format: CLUB_FORMAT_TEST };
+    const stillDueCents = vi.fn(async () => 0);
     /** A card booking's invoice as Xero has it, with `amountPaid` dollars on it. */
-    const onInvoice = (amountPaid: number, payments: CashOnNamedInvoice["invoice"]["payments"] = []): CashOnNamedInvoice => ({ invoice: { amountPaid, payments }, paidByCard: true, countedAsCardMoney: true, cardPaymentReference: "Stripe pi_1" });
+    const onInvoice = (amountPaid: number, payments: CashOnLinkedInvoice["invoice"]["payments"] = []): CashOnLinkedInvoice => ({ invoice: { amountPaid, payments }, paidByCard: true, countedAsCardMoney: true, cardPaymentReference: "Stripe pi_1", cardMoneyLeftOffCents: async () => 0, stillDueCents });
 
     it("raises the cancelled booking's task in the link's own transaction, and that task's failure is the link's", async () => {
-      const saved = await namedInvoiceAtLink(NAMED, BOOKING, onInvoice(0), "officer");
+      const saved = await savedWithInvoiceLink(NAMED, BOOKING, onInvoice(0), "officer");
       await saved.raiseTasks(tx, AT_LINK);
       expect(saved).toMatchObject({ stored: {}, foundCancelled: false });
       expect(m.review).not.toHaveBeenCalled();
@@ -139,21 +189,38 @@ describe("the invoice an officer named for a booking", () => {
       await expect(saved.raiseTasks(tx, { ...AT_LINK, bookingCancelledAtLink: true })).rejects.toThrow("database gone");
     });
 
+    it("MUTATION (ALP-1294): one the app raised itself is the treasurer's only for what is still due, asked in the link's transaction", async () => {
+      const raised = { ...NAMED, namedBy: null };
+      const saved = await savedWithInvoiceLink(raised, BOOKING, onInvoice(0));
+      expect(saved.namingOperationId).toBe("op_1");
+      stillDueCents.mockResolvedValueOnce(0);
+      await saved.raiseTasks(tx, { ...AT_LINK, bookingCancelledAtLink: true });
+      expect(saved.foundCancelled).toBe(true);
+      expect(m.review).not.toHaveBeenCalled();
+      stillDueCents.mockResolvedValueOnce(3_750);
+      m.keptCredit.mockResolvedValueOnce(1_250);
+      await saved.raiseTasks(tx, { ...AT_LINK, bookingCancelledAtLink: true });
+      expect(stillDueCents).toHaveBeenLastCalledWith(tx);
+      expect(m.keptCredit).toHaveBeenLastCalledWith("booking_1", tx);
+      expect(m.review.mock.calls).toEqual([[expect.objectContaining({ kind: "OVERBILLED", gapCents: -3_750, cancelledWhileRaised: true, keptCreditCents: 1_250 }), within]]);
+      expect(m.review.mock.calls[0]![0]).not.toHaveProperty("cancelledBeforeFound");
+    });
+
     it("where another run linked it already, the record of that link answers, else the booking", async () => {
       m.operation.findFirst.mockResolvedValue(null);
-      const saved = await namedInvoiceAtLink(NAMED, { ...BOOKING, status: "CANCELLED" }, onInvoice(0));
+      const saved = await savedWithInvoiceLink(NAMED, { ...BOOKING, status: "CANCELLED" }, onInvoice(0));
       await saved.raiseTasks(tx, null);
       expect(saved.foundCancelled).toBe(true);
     });
 
     it("asks finance to check what is on it beyond the card payment, to the cent, and nothing where the card payment is all of it", async () => {
       const byCard = { paymentID: "p-card", amount: 60, reference: "Stripe pi_1" };
-      const some = await namedInvoiceAtLink(NAMED, BOOKING, onInvoice(100.01, [byCard, { paymentID: "p-bank", amount: 40.01 }]), "officer");
+      const some = await savedWithInvoiceLink(NAMED, BOOKING, onInvoice(100.01, [byCard, { paymentID: "p-bank", amount: 40.01 }]), "officer");
       expect(some.stored).toEqual({ unmatchedCashOnNamedInvoiceCents: 4_001 });
       await some.raiseTasks(tx, AT_LINK);
       expect(m.review.mock.calls).toEqual([[expect.objectContaining({ kind: "UNMATCHED_CASH", bookingId: "booking_1", xeroInvoiceId: "inv-1", gapCents: 4_001, notCountedAsCardMoney: false, createdByMemberId: "officer" }), within]]);
       m.review.mockClear();
-      const none = await namedInvoiceAtLink(NAMED, BOOKING, onInvoice(60, [byCard]));
+      const none = await savedWithInvoiceLink(NAMED, BOOKING, onInvoice(60, [byCard]));
       expect(none.stored).toEqual({});
       await none.raiseTasks(tx, AT_LINK);
       expect(m.review).not.toHaveBeenCalled();
@@ -161,12 +228,12 @@ describe("the invoice an officer named for a booking", () => {
 
     it("MUTATION: keeps which payments were on it, and asks finance of money there is no card payment to count as", async () => {
       const bank = [{ paymentID: "p-bank", amount: 40 }];
-      expect((await namedInvoiceAtLink(NAMED, BOOKING, onInvoice(40, bank))).stored).toEqual({ unmatchedCashOnNamedInvoiceCents: 4_000, paymentIdsOnNamedInvoice: ["p-bank"] });
-      const refunded = await namedInvoiceAtLink(NAMED, BOOKING, { ...onInvoice(40, bank), countedAsCardMoney: false });
+      expect((await savedWithInvoiceLink(NAMED, BOOKING, onInvoice(40, bank))).stored).toEqual({ unmatchedCashOnNamedInvoiceCents: 4_000, paymentIdsOnNamedInvoice: ["p-bank"] });
+      const refunded = await savedWithInvoiceLink(NAMED, BOOKING, { ...onInvoice(40, bank), countedAsCardMoney: false });
       await refunded.raiseTasks(tx, AT_LINK);
       expect(m.review.mock.calls).toEqual([[expect.objectContaining({ kind: "UNMATCHED_CASH", gapCents: 4_000, notCountedAsCardMoney: true }), within]]);
       // A booking not paid by card: that money is its own, and Xero's notices take it up.
-      expect((await namedInvoiceAtLink(NAMED, BOOKING, { ...onInvoice(40, bank), paidByCard: false })).stored).toEqual({});
+      expect((await savedWithInvoiceLink(NAMED, BOOKING, { ...onInvoice(40, bank), paidByCard: false })).stored).toEqual({});
     });
   });
 

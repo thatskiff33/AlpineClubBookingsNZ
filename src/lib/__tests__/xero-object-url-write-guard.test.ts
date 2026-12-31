@@ -86,8 +86,9 @@ const STRIP = "stripXeroOrgShortCode(";
  * defeat both, so this writer strips the short code itself.
  *
  * ALP-1198 (`INV-INT-058`), three more of that shape.
- * `xero-resolve-booking-invoice.ts` names an invoice on a row that stays FAILED
- * until its own Retry links it, by a guarded claim, and strips the short code.
+ * `xero-booking-invoice-mark.ts` names an invoice on a row whose run has still to
+ * link it, for an officer's Resolve and for the app itself (ALP-1294), by a
+ * guarded claim, and strips the short code.
  * `xero-named-invoice.ts` clears the four object fields (the URL to null) where
  * that invoice was voided first. `xero-resolve-extra-invoice.ts` puts the invoice
  * on a row its transaction has just marked resolved, which a completion would
@@ -95,11 +96,11 @@ const STRIP = "stripXeroOrgShortCode(";
  */
 const KNOWN_URL_WRITER_FILES = [
   "src/lib/membership-cancellation-xero.ts",
+  "src/lib/xero-booking-invoice-mark.ts",
   "src/lib/xero-contact-create-recovery.ts",
   "src/lib/xero-hardening-backfill.ts",
   "src/lib/xero-named-invoice.ts",
   "src/lib/xero-object-link-create-only.ts",
-  "src/lib/xero-resolve-booking-invoice.ts",
   "src/lib/xero-resolve-extra-invoice.ts",
   "src/lib/xero-resolve-reversal-invoice.ts",
   "src/lib/xero-subscription-invoices.ts",

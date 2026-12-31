@@ -85,7 +85,7 @@ export async function readBookingForPrimaryInvoice(bookingId: string) {
         markedModificationIdsAtBuild: marked.map((row) => row.id),
         capturesAtBuild: captured.flatMap((row) =>
           row.stripePaymentIntentId
-            ? [{ paymentIntentId: row.stripePaymentIntentId, netCents: Math.max(0, row.amountCents - row.refundedAmountCents) }]
+            ? [{ paymentIntentId: row.stripePaymentIntentId, netCents: Math.max(0, row.amountCents - row.refundedAmountCents), refundedCents: row.refundedAmountCents }]
             : [],
         ),
       };

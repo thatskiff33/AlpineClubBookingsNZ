@@ -447,6 +447,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
         expect(await eligibleCash()).toEqual({
           cashRefundCents: PRICE_CENTS,
           lateCaptureExcludedCents: 0,
+          lateCaptureEligibleCents: 0,
           neverReceivedExcludedCents: PRICE_CENTS,
           neverReceivedPaymentIntentIds: [OTHER],
           eligibleCashCents: 0,
@@ -544,6 +545,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
         expect(await eligibleCash()).toEqual({
           cashRefundCents: PRICE_CENTS,
           lateCaptureExcludedCents: 0,
+          lateCaptureEligibleCents: 0,
           neverReceivedExcludedCents: PRICE_CENTS,
           neverReceivedPaymentIntentIds: [OTHER],
           eligibleCashCents: 0,
@@ -669,6 +671,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
         expect(await eligibleCash()).toEqual({
           cashRefundCents: 2 * PRICE_CENTS,
           lateCaptureExcludedCents: 0,
+          lateCaptureEligibleCents: 0,
           neverReceivedExcludedCents: PRICE_CENTS,
           neverReceivedPaymentIntentIds: [OTHER],
           eligibleCashCents: PRICE_CENTS,
