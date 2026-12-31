@@ -90,3 +90,11 @@ reason: a declined or expired guest is removed through the guest door's own step
 function: src/components/edit-booking/price-summary-card.tsx#PriceSummaryCard
 lines: 465
 reason: one line of the summary, beside the refund choice it qualifies.
+
+file: src/components/admin/manual-refund-task-queue.tsx
+lines: 1137
+reason: the refunds an officer compares with the bank are their own component (`refunds-on-record.tsx`). What is left is its field on the row's type, its import, and one line where the row already shows its reason.
+
+function: src/components/admin/manual-refund-task-queue.tsx#ManualRefundTaskQueue
+lines: 739
+reason: the one line that shows that list beside the task's reason.

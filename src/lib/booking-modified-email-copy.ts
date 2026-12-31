@@ -54,18 +54,21 @@ export type HeldRefundRecipient = "you" | "the member" | "the organisation" | "t
 /** What became of it once an officer answered: still owed, then paid, declined by the member or closed; or already refunded. */
 export type HeldRefundAnswered = "still_owed" | "paid" | "declined" | "closed" | "already_refunded";
 
-export function heldRefundAnsweredSentence(amount: string, answer: HeldRefundAnswered, to: HeldRefundRecipient = "you"): string {
+/** For a linked guest, once answered: what became of the money is the owner's to read. */
+export const heldRefundAnsweredForGuest = (amount: string): string => `The club has finished checking the ${amount} that was on hold.`;
+
+export function heldRefundAnsweredSentence(amount: string, answer: HeldRefundAnswered): string {
   switch (answer) {
     case "still_owed":
-      return `The club has checked, and ${amount} is still owed to ${to}. The club will refund ${amount} to ${to} by bank transfer.`;
+      return `The club has checked, and ${amount} is still owed to you. The club will refund ${amount} to you by bank transfer.`;
     case "paid":
-      return `The club checked the ${amount} that was on hold, and refunded it to ${to} by bank transfer.`;
+      return `The club checked the ${amount} that was on hold, and it has been refunded to you.`;
     case "declined":
-      return `The club checked the ${amount} that was on hold, and it was still owed to ${to}. ${capitalise(to)} declined it, so the club has kept it.`;
+      return `The club checked the ${amount} that was on hold, and it was still owed to you. You declined it, so the club has kept it.`;
     case "closed":
       return `The club checked the ${amount} that was on hold and closed it, so nothing more is being refunded.`;
     case "already_refunded":
-      return `The club has checked, and the ${amount} that was on hold had already been refunded to ${to}, so there is nothing more to pay.`;
+      return `The club has checked, and the ${amount} that was on hold had already been refunded to you, so there is nothing more to pay.`;
   }
 }
 

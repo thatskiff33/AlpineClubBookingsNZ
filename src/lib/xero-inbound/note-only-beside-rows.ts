@@ -183,14 +183,17 @@ async function readFailedCardRefundNotes(
   };
 }
 
-/** The live notes that may record a refund of their own: not a failed card refund's, nor one an officer has called the same refund. */
-export async function readRefundNotesBesideFailures(tx: Tx, { bookingId, paymentId }: { bookingId: string; paymentId: string }): Promise<NoteOnlyReading["unnamed"]> {
+/** The live notes that may record a refund of their own, each with the officer's answer about it: not a failed card refund's, nor one an officer has called the same refund. */
+export async function readRefundNotesBesideFailures(tx: Tx, { bookingId, paymentId }: { bookingId: string; paymentId: string }): Promise<Array<NoteOnlyReading["unnamed"][number] & { answer: HeldRefundAnswer["answer"] | null }>> {
   const reading = await readUnnamedRefundNotes(tx, paymentId);
   if (reading.unnamed.length === 0) return [];
   const answers = await readHeldRefundAnswers(tx, bookingId);
   const linked = reading.unnamed.flatMap((note) => (note.linkedNoteId === null ? [] : [{ ...note, creditNoteId: note.linkedNoteId }]));
   const failedCard = await readFailedCardRefundNotes(tx, paymentId, linked, reading, answers);
-  return reading.unnamed.filter(({ linkedNoteId }) => linkedNoteId === null || (!failedCard.isItsNote(linkedNoteId) && answers.get(linkedNoteId)?.answer !== "same"));
+  return reading.unnamed.flatMap((note) => {
+    const answer = note.linkedNoteId === null ? null : (answers.get(note.linkedNoteId)?.answer ?? null);
+    return answer === "same" || (note.linkedNoteId !== null && failedCard.isItsNote(note.linkedNoteId)) ? [] : [{ ...note, answer }];
+  });
 }
 
 const unclearNote = (note: { creditNoteId: string; number: string | null; since: Date | null }, cents: number, answer: UnclearRefundNote["answer"]): UnclearRefundNote => ({

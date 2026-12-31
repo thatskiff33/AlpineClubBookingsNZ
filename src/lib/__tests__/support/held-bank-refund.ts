@@ -147,6 +147,12 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
         await resolveManualRefundTask({ taskId: task.id, resolution: "completed", note: null, actingMemberId: names.officerId, confirmedAmountCents: null, direction: null, recordedNightPrices: null }, CLUB_FORMAT_TEST);
       },
 
+      /** The officer closes the oldest open refund as already paid another way: in cash, or by a bank transfer. */
+      async paidAnotherWay(handedBackInCash: boolean) {
+        const { dismissHandBackWithReason } = await import("@/lib/manual-refund-task-dismiss-reason");
+        await dismissHandBackWithReason({ taskId: (await oldestOpenTask()).id, reason: "paid-another-way", note: "Paid already", handedBackInCash, actingMemberId: names.officerId }, CLUB_FORMAT_TEST);
+      },
+
       /** The officer closes the oldest open refund, or the oldest an edit or a cancel raised, with one of the four reasons, and what they are told. */
       async dismissOpenTask(reason: "raised-in-error" | "club-keeps", raisedBy?: "edit" | "cancel") {
         const { dismissHandBackWithReason } = await import("@/lib/manual-refund-task-dismiss-reason");

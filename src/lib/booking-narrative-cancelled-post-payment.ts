@@ -16,7 +16,7 @@
  * let the remainder be worked out by subtraction; it withholds the statement,
  * not the arithmetic.
  */
-import { heldRefundAnsweredSentence, type HeldRefundRecipient, heldRefundSentence } from "@/lib/booking-modified-email-copy";
+import { heldRefundAnsweredForGuest, heldRefundAnsweredSentence, heldRefundSentence } from "@/lib/booking-modified-email-copy";
 import { BookingEventType } from "@prisma/client";
 import type { BoundClubTime } from "@/lib/club-time";
 import type { ClubFormat } from "@/lib/club-format";
@@ -302,8 +302,9 @@ export function capacityRacePaidEvent(cancelEvent: NarrativeEvent | undefined): 
 }
 
 /** ALP-1230: where the refund on hold stands, in the sentences the emails use. */
-function heldRefundNarrative(amount: string, answer: CardShortfallTaskStatuses["heldRefund"], to: HeldRefundRecipient): string {
-  return answer === undefined || answer === "waiting" ? heldRefundSentence(amount, to) : heldRefundAnsweredSentence(amount, answer, to);
+function heldRefundNarrative(amount: string, answer: CardShortfallTaskStatuses["heldRefund"], guest: boolean): string {
+  if (answer === undefined || answer === "waiting") return heldRefundSentence(amount, guest ? "the person who booked" : "you");
+  return guest ? heldRefundAnsweredForGuest(amount) : heldRefundAnsweredSentence(amount, answer);
 }
 
 function asCancellationSnapshot(
@@ -475,7 +476,7 @@ export function buildCancelledPostPaymentNarrative(
   else if (unaccountedCents > 0) followUps.push(`the ${rest}`);
   settlementClause = withClubFollowUp(settlementClause, followUps);
   const underPolicy = settlementClause || !heldRefund ? `Under the cancellation policy in effect at the time, ${settlementClause}. ` : "";
-  const heldSentence = heldRefund ? `${heldRefundNarrative(formatCents(heldRefund.cents, format), cardShortfallStatuses.heldRefund, ownerCreditHidden ? "the person who booked" : "you")} ` : "";
+  const heldSentence = heldRefund ? `${heldRefundNarrative(formatCents(heldRefund.cents, format), cardShortfallStatuses.heldRefund, ownerCreditHidden)} ` : "";
 
   return {
     state: "cancelled_post_payment",

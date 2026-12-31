@@ -4,7 +4,6 @@ import { MANUAL_REFUND_TASKS_CONNECTION_SHAPE } from "@/lib/connection-shapes/fi
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { requireAdmin } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
-import { readCheckedTasksOnRecord } from "@/lib/xero-inbound/unproved-note-refund";
 import {
   AUTOMATIC_REFUND_NOTICE_WINDOW_DAYS,
   automaticallyRefundedManualRefundTaskFilter,
@@ -222,7 +221,7 @@ export async function GET(request: NextRequest) {
     ),
   ]);
 
-  const { shown, disputes } = await readOpenTasksAsTheyStand(prisma, tasks);
+  const { shown, disputes, onRecord } = await readOpenTasksAsTheyStand(prisma, tasks);
 
   return connectionJson(request, {
     // #3033: whether the "open the booking's payment and rate history" link is
@@ -233,7 +232,7 @@ export async function GET(request: NextRequest) {
       Shaped by `manual-refund-task-queue-payload.ts`, which is also where the
       redaction lives: the raw context column never crosses the wire.
     */
-    tasks: toOpenManualRefundTaskPayloads(shown, guard.session.user.id, disputes, await readCheckedTasksOnRecord(prisma, shown)),
+    tasks: toOpenManualRefundTaskPayloads(shown, guard.session.user.id, disputes, onRecord),
     // True only when the notices read itself failed. The surface says so in a
     // line of its own rather than showing an empty card, because "no automatic
     // refunds in the last 30 days" is a claim about money and a failed query is

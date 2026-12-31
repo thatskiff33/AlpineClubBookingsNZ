@@ -696,6 +696,17 @@ const chargeRefundedCents = async (id: string) => (await prisma.paymentTransacti
       expect(await audited("aboveRecount")).toEqual([]);
     });
 
+    it("MUTATION (ALP-1230): an invoice correction counts on the total but gave no money back, so an officer never sees it as a refund", async () => {
+      await keptThenRaised();
+      const { readRefundsOnRecord } = await import("@/lib/xero-inbound/refunds-on-record");
+      const listed = () => readRefundsOnRecord(prisma, { bookingId: BOOKING_ID, paymentId: PAYMENT_ID, aboutNoteIds: [] });
+      expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 10_000 });
+      expect(await listed()).toEqual([]);
+      // What the payment counts beyond it still shows.
+      await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { refundedAmountCents: 15_000 } });
+      expect(await listed()).toEqual([{ how: "unknown", cents: 5_000, at: null, creditNoteNumber: null }]);
+    });
+
     it("MUTATION CANCEL, DROPPED BESIDE A REFUND: the cancel puts the correction beside the $50 the rows hold, so nothing is left to appeal for", async () => {
       await keptThenRaised();
       await droppedByAnOldRecount();

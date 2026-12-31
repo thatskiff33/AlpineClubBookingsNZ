@@ -67,10 +67,18 @@ describe("the booking page", () => {
   it("MUTATION: says the answer once there is one, and what became of a refund still owed", () => {
     expect(told({ answer: "still_owed" })).toContain("The club has checked, and $200.00 is still owed to you. The club will refund $200.00 to you by bank transfer.");
     expect(told({ answer: "already_refunded" })).toContain("The club has checked, and the $200.00 that was on hold had already been refunded to you");
-    expect(told({ answer: "paid" })).toContain("The club checked the $200.00 that was on hold, and refunded it to you by bank transfer.");
+    expect(told({ answer: "paid" })).toContain("The club checked the $200.00 that was on hold, and it has been refunded to you.");
     expect(told({ answer: "declined" })).toContain("You declined it, so the club has kept it.");
     expect(told({ answer: "closed" })).toContain("closed it, so nothing more is being refunded.");
     for (const answer of ["paid", "declined", "closed"] as const) expect(told({ answer })).not.toMatch(/still owed to you\. The club will/);
+  });
+
+  it("MUTATION: a linked guest never reads what became of it", () => {
+    for (const answer of ["still_owed", "paid", "declined", "closed", "already_refunded"] as const) {
+      const message = told({ answer, guest: true });
+      expect(message).toContain("The club has finished checking the $200.00 that was on hold.");
+      expect(message).not.toMatch(/declined|owed|refunded/);
+    }
   });
 
   it("MUTATION: names the person who booked to a linked guest, and the member to an officer", () => {
@@ -102,7 +110,7 @@ describe("the officers' words", () => {
   it("MUTATION: say to mark an unpaid one paid first, and that credit is no bank transfer, only where one is listed", () => {
     expect(beforeSecondRefundQuestion([{ how: "bank" }, { how: "note" }, { how: "unknown" }])).toEqual([]);
     expect(beforeSecondRefundQuestion([{ how: "to-pay" }])).toEqual([MARK_PAID_FIRST]);
-    expect(beforeSecondRefundQuestion([{ how: "credit" }])).toEqual([NOT_BY_BANK_TRANSFER]);
+    for (const how of ["credit", "cash", "card", "by-hand"] as const) expect(beforeSecondRefundQuestion([{ how }])).toEqual([NOT_BY_BANK_TRANSFER]);
     expect(beforeSecondRefundQuestion([{ how: "card" }, { how: "to-pay" }])).toEqual([MARK_PAID_FIRST, NOT_BY_BANK_TRANSFER]);
   });
 

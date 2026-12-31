@@ -170,6 +170,7 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
       expect(await b.given()).toEqual({ paid: [20_000, 20_000], toPay: [], credit: [] });
     });
 
+    // These bookings are older than the member money journal, so nothing says how the club paid (`refunds-on-record.test.ts` has the rest).
     describe("the refunds the officer compares with the bank", () => {
       it("MUTATION: two edits' bank refunds and a note for the second one: both are listed, the bank shows no other, and the member ends with the $400 paid", async () => {
         await b.cutNight();
@@ -181,7 +182,7 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
         await b.cancel();
         expect(await b.requests()).toEqual([HELD(10_000)]);
         // At the bank: $200 and $100. Both are here, so it is the same refund.
-        expect(await b.onRecord()).toEqual([["bank", 20_000], ["bank", 10_000]]);
+        expect(await b.onRecord()).toEqual([["by-hand", 20_000], ["by-hand", 10_000]]);
         await b.answer({ status: "APPROVED", approvedAmountCents: 10_000 });
         await b.payOpenTask();
         expect(await b.given()).toEqual({ paid: [20_000, 10_000, 10_000], toPay: [], credit: [] });
@@ -209,7 +210,7 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
         expect(await b.requests()).toEqual([HELD(20_000)]);
         expect(await b.onRecord()).toEqual([["to-pay", 20_000]]);
         await b.payOpenTask("edit");
-        expect(await b.onRecord()).toEqual([["bank", 20_000]]);
+        expect(await b.onRecord()).toEqual([["by-hand", 20_000]]);
         // The bank's one $200 is in the list now, so the $200 on hold is still owed: $400 in all.
         await b.answer({ status: "APPROVED", approvedAmountCents: 20_000 });
         await b.payOpenTask();
@@ -226,8 +227,24 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
         await b.typedNote(10_000, { nth: 2, read: false });
         await b.cancel();
         expect(await b.requests()).toEqual([HELD(10_000)]);
-        expect(await b.onRecord()).toEqual(expect.arrayContaining([["note", 5_000], ["bank", 20_000]]));
+        expect(await b.onRecord()).toEqual(expect.arrayContaining([["note", 5_000], ["by-hand", 20_000]]));
         expect(await b.onRecord()).not.toContainEqual(["note", 10_000]);
+      });
+
+      it("MUTATION: one paid in cash, on a booking with no member money journal, is never listed as a bank transfer for certain", async () => {
+        await b.cutNight();
+        await b.paidAnotherWay(true);
+        await b.failQueuedNotes();
+        await b.typedNote(20_000);
+        await b.cancel();
+        expect(await b.onRecord()).toEqual([["by-hand", 20_000]]);
+      });
+
+      it("MUTATION: a note typed after the question, which nobody has asked about, is not listed as a refund of its own", async () => {
+        await unclear();
+        await b.cancel();
+        await b.typedNote(20_000, { nth: 2, read: false });
+        expect(await b.onRecord()).toEqual([["by-hand", 20_000]]);
       });
 
       it("MUTATION: a refund task that carries the check shows the same list, without itself", async () => {
@@ -235,7 +252,7 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
         await b.ownedByOrganisation();
         await b.cancel();
         expect((await b.given()).toPay).toEqual([20_000]);
-        expect(await b.onRecord("task")).toEqual([["bank", 20_000]]);
+        expect(await b.onRecord("task")).toEqual([["by-hand", 20_000]]);
       });
     });
 
