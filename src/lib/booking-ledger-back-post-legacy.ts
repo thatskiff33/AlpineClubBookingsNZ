@@ -126,6 +126,8 @@ export function planLegacyCardRefunds(input: {
     refunds.push({ stripeRefundId: row.stripeRefundId, amountCents, charge, currency: row.currency, stripeCreatedAt: row.stripeCreatedAt });
   }
 
+  // Stored records are only ever added to, so one already in the way stays in the way however many more are fetched.
+  const moreCouldHelp = problems.length === 0;
   const provenCents = refunds.reduce((sum, refund) => sum + refund.amountCents, 0);
   for (const charge of input.charges) {
     const onCharge = refunds.filter((refund) => refund.charge === charge).reduce((sum, refund) => sum + refund.amountCents, 0);
@@ -138,9 +140,8 @@ export function planLegacyCardRefunds(input: {
     kind: "unproven",
     unexplainedCents,
     provenCents,
-    // More records can only help where too little is proved; anything else is for a person to look at.
     detail: `a card refund has no refund row: ${problems.join("; ")}. ${
-      provenCents < unexplainedCents
+      moreCouldHelp && provenCents < unexplainedCents
         ? "Fetch Stripe's records with `pnpm run member-money:stripe-evidence --since`, then re-run"
         : "Fetching more of Stripe's records will not settle it: an officer compares the payment with Stripe"
     }`,
@@ -202,8 +203,9 @@ export async function recordLegacyCardRefunds(tx: Tx, paymentId: string, refunds
   return refunds.map(({ stripeRefundId, amountCents }) => ({ stripeRefundId, amountCents }));
 }
 
-type NoteAsk = Pick<RefundCreditNoteGap, "cardNoteRaisableCents" | "paidAnotherWayUncoveredCents">;
-const askedCents = (gap: NoteAsk) => gap.cardNoteRaisableCents + gap.paidAnotherWayUncoveredCents;
+type NoteAsk = Pick<RefundCreditNoteGap, "uncoveredCents" | "noneNeededCents">;
+/** What a note is still owed for: raised by the nightly job, or (a voided note's share) asked of an officer who could have it raised. */
+const askedCents = (gap: NoteAsk) => gap.uncoveredCents - gap.noneNeededCents;
 
 /**
  * Would recording these refunds start work elsewhere? Pure. A payment's first
@@ -211,13 +213,14 @@ const askedCents = (gap: NoteAsk) => gap.cardNoteRaisableCents + gap.paidAnother
  * booking's account credit to the rows alone
  * (`resolveStripeCashRefundEvidence`), so an old payment the nightly job asks
  * nothing for could be asked for a Xero refund note, paid from the Stripe
- * account. Whether history should be is the owner's (#3879), never this run's.
+ * account. Refused without a Xero invoice too: one linked later is asked for the
+ * same note (`queueNotesOfCancelledBooking`). Whether history should be is the owner's (#3879), never this run's.
  * Nor is a late capture's refund recorded here: it needs a record of its own
  * (#4149), which the nightly check would write, and email officers about.
  */
 export function legacyRefundFollowOn(input: { before: NoteAsk; after: NoteAsk; lateCaptureIntents: readonly string[] }): string | null {
   const problems = [
-    ...(askedCents(input.after) > askedCents(input.before) ? ["the nightly job would then ask Xero for a refund note it does not ask for today"] : []),
+    ...(askedCents(input.after) > askedCents(input.before) ? ["the app would then ask for a Xero refund note it does not ask for today, now or once the booking has a Xero invoice"] : []),
     ...(input.lateCaptureIntents.length > 0 ? [`${input.lateCaptureIntents.join(", ")} was captured after the booking was cancelled, which has its own record`] : []),
   ];
   return problems.length === 0 ? null : `Stripe's records prove the card refund, but recording it would start other work: ${problems.join("; ")}`;
@@ -227,7 +230,8 @@ type LegacyRefundRefusal = {
   kind: "refused";
   reason: Extract<BackPostRefusal, "LEGACY_REFUND_UNPROVEN" | "LEGACY_REFUND_STARTS_WORK">;
   detail: string;
-  figures: BackPostDisagreement;
+  /** Both figures, where the refusal is about an amount. */
+  figures: BackPostDisagreement | null;
 };
 
 /**
@@ -252,7 +256,13 @@ export async function settleLegacyCardRefunds(
   const after = await readRefundCreditNoteGap(payment, tx);
   const intents = [...new Set(plan.refunds.map((refund) => refund.charge.paymentIntentId))];
   const detail = legacyRefundFollowOn({ before, after, lateCaptureIntents: [...(await findLateCaptureIntentsOnPayment(payment.id, intents, tx))] });
-  if (detail) return { kind: "refused", reason: "LEGACY_REFUND_STARTS_WORK", detail, figures: figures("Refund note asked for, after and before", askedCents(after), askedCents(before)) };
+  if (detail) {
+    const noteRises = askedCents(after) > askedCents(before);
+    return {
+      kind: "refused", reason: "LEGACY_REFUND_STARTS_WORK", detail,
+      figures: noteRises ? figures("Refund note asked for (column is with the refund recorded, ledger is today)", askedCents(after), askedCents(before)) : null,
+    };
+  }
   return { kind: "recorded", refunds };
 }
 
@@ -294,9 +304,9 @@ export function judgeBackPost(evaluation: BookingLedgerEvaluation, acknowledgeme
 }
 
 /**
- * The booking's completed edit reviews that left no re-price row, for a
- * refusal's detail: one that declined to re-price before the night-price
- * backfill is the owner's to decide (#4521 Q4), never re-priced here.
+ * The booking's completed edit reviews with no re-price row that can be read,
+ * for a refusal's detail. Most needed none; one that declined to re-price before
+ * the night-price backfill is the owner's to decide (#4521 Q4), never re-priced here.
  */
 export function completedReviewsWithoutRebase(row: BookingLedgerCensusRow): string[] {
   const rebased = new Set(row.modifications.flatMap((modification) => (modification.reviewRebase ? [modification.reviewRebase.taskId] : [])));

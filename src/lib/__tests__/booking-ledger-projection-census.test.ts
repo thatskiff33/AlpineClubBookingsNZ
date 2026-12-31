@@ -1924,7 +1924,7 @@ describe("the owner's acknowledgements", () => {
     expect(stale.gateClosedBecause).toContain("1 stale acknowledgement(s): the figure moved since it was signed off");
     const nothing = report([cardPaid()], [{ bookingId: "no-such-booking", identity: "CAPTURED", cents: 1, reference: "x" }]);
     expect(nothing.acknowledged.unmatched).toHaveLength(1);
-    expect(nothing.gateClosedBecause).toEqual(["1 acknowledgement(s) that match no finding: remove each from the file"]);
+    expect(nothing.gateClosedBecause).toEqual(["1 acknowledgement(s) that match no finding"]);
     expect(nothing.verdict).toBe("GATE_CLOSED");
   });
 

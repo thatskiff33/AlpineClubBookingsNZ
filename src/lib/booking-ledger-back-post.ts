@@ -490,10 +490,10 @@ async function backPostBooking(tx: Tx, bookingId: string, { journal, currency, a
   // A group child with no lines that cannot be posted is refused like any
   // other booking: the census plans the same lines and holds the gate on it
   // (#3854 F1), so it is never left in `GROUP_SETTLEMENT_OFF_LEDGER`.
-  // Every refusal names the reviews that closed without re-pricing (#4521 Q4): the owner's to decide.
+  // Every refusal names the reviews that closed with no re-price on record (#4521 Q4).
   const unrebased = completedReviewsWithoutRebase(first);
   const refuse = (outcome: CannotPost) =>
-    new BackPostRollback(unrebased.length === 0 ? outcome : { ...outcome, detail: `${outcome.detail}; completed review(s) ${unrebased.join(", ")} recorded no re-price` });
+    new BackPostRollback(unrebased.length === 0 ? outcome : { ...outcome, detail: `${outcome.detail}; completed review(s) ${unrebased.join(", ")} have no re-price on record (they may have needed none)` });
 
   const steps: string[] = [];
   const group = await planGroupChildBackPost(tx, {
@@ -537,7 +537,7 @@ async function backPostBooking(tx: Tx, bookingId: string, { journal, currency, a
   let recordedRefunds: BackPostLegacyRefund[] = [];
   if (booking.payment && legacySeedCents(first) > 0) {
     const legacy = await settleLegacyCardRefunds(tx, (await readBookingLedgerCensusRow(tx, bookingId))!, currency);
-    if (legacy?.kind === "refused") throw refuse({ ...cannotPost(bookingId, legacy.reason, legacy.detail), disagreements: [legacy.figures] });
+    if (legacy?.kind === "refused") throw refuse({ ...cannotPost(bookingId, legacy.reason, legacy.detail), disagreements: legacy.figures ? [legacy.figures] : [] });
     if (legacy) {
       recordedRefunds = legacy.refunds;
       await syncBookingLedgerSettlements({ paymentId: booking.payment.id, store: tx });

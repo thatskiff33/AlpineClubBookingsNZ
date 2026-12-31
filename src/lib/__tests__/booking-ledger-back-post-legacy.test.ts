@@ -116,15 +116,19 @@ describe("a card refund with no refund row", () => {
     // The seeding put the whole refund on the first charge; Stripe took it off the second.
     const charges = [charge, { paymentTransactionId: "tx_2", paymentIntentId: "pi_2", unexplainedCents: 0 }];
     expect(detail(plan([took("a", 10_000, { paymentIntentId: "pi_2" })], { charges }))).toContain("an officer compares the payment with Stripe");
+    for (const stuck of [took("a", 6_000, { currency: "aud" }), { ...took("a", 0), amountCents: 6_000 }]) {
+      expect(detail(plan([stuck]))).toContain("an officer compares the payment with Stripe");
+    }
   });
 
   it("is not recorded where that would raise a refund note nobody asks for today, or on a late capture", () => {
-    const ask = (cardNoteRaisableCents: number, paidAnotherWayUncoveredCents = 0) => ({ cardNoteRaisableCents, paidAnotherWayUncoveredCents });
+    const ask = (uncoveredCents: number, noneNeededCents = 0) => ({ uncoveredCents, noneNeededCents });
     const follow = (before: ReturnType<typeof ask>, after: ReturnType<typeof ask>, lateCaptureIntents: string[] = []) => legacyRefundFollowOn({ before, after, lateCaptureIntents });
     expect(follow(ask(4_000), ask(4_000))).toBeNull();
     expect(follow(ask(4_000), ask(0))).toBeNull();
     expect(follow(ask(4_000), ask(4_001))).toContain("refund note");
-    expect(follow(ask(0), ask(0, 1))).toContain("refund note");
+    // An officer already answered "none needed" for all of it.
+    expect(follow(ask(0), ask(4_000, 4_000))).toBeNull();
     expect(follow(ask(0), ask(0), ["pi_1"])).toContain("pi_1 was captured after the booking was cancelled");
   });
 

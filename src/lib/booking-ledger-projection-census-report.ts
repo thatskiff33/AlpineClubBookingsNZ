@@ -259,7 +259,7 @@ export function summarizeBookingLedgerCensus(
     );
   }
   if (acknowledged.stale.length > 0) gateClosedBecause.push(`${acknowledged.stale.length} stale acknowledgement(s): the figure moved since it was signed off`);
-  if (acknowledged.unmatched.length > 0) gateClosedBecause.push(`${acknowledged.unmatched.length} acknowledgement(s) that match no finding: remove each from the file`);
+  if (acknowledged.unmatched.length > 0) gateClosedBecause.push(`${acknowledged.unmatched.length} acknowledgement(s) that match no finding`);
 
   return {
     population: { bookings: evaluations.length, bookingsWithLines, lines },

@@ -3069,7 +3069,9 @@ booking and identity or class match but whose cents do not is **stale**: the
 figure moved after it was signed off, so it is listed, the finding still holds,
 and the gate stays closed until somebody looks again. An entry matching nothing
 is listed as unmatched and holds the gate too (#4521): what was signed off is no
-longer there, so take that line out of the file. If the database predates the ledger table, the command
+longer there, so take that line out of the file — unless the booking has no
+lines yet (`NO_LINES`), whose entry only the back-post can use: run that first,
+with the same file. If the database predates the ledger table, the command
 says so and stops.
 
 **Before the back-post (#3583's second pull request) expect `GATE_CLOSED` on
@@ -3308,13 +3310,17 @@ it cannot post — then one line per booking that posts or cannot:
   from before the refund, and re-run; if it is still listed, an officer looks at
   the payment in Stripe. `LEGACY_REFUND_STARTS_WORK`
   (#4521) — Stripe's records prove the refund, but recording it would have a
-  nightly job raise something new: a Xero refund note paid from the Stripe
-  account, or a late capture's record. Nothing is posted. Whether Xero should
+  app raise something new: a Xero refund note paid from the Stripe account
+  (tonight, on an officer's answer about a voided note, or once the booking has a
+  Xero invoice), or a late capture's record. For a note, "column" is what would
+  be asked for with the refund recorded and "ledger" is today's. Nothing is
+  posted. Whether Xero should
   hold that note is the owner's to decide (#3879); do not raise it by hand to
   clear the list. `ACKNOWLEDGEMENT_STALE` (#4521) — a figure the
   acknowledgement file signed off has moved; look at it again before correcting
-  the file. Any refusal may also name completed reviews that recorded no
-  re-price: those are the owner's to decide, and nothing re-prices them.
+  the file. Any refusal may also name completed reviews with no re-price
+  on record. Most needed none; look at them only where the price is what
+  disagrees, and take those to the owner. Nothing re-prices them.
 - `payment row seeded`, `card refund recorded` and `acknowledged` under a booking
   (#4521) are what it did beside the lines, in dollars. `payment row(s) only`
   means a row was seeded and there was no line to fill. A seeded row for a card
@@ -3346,6 +3352,9 @@ rehearsal on a restored backup, then for real.
 
    pnpm run booking-ledger:census                         # expect GATE_CLOSED, on coverage
    pnpm run booking-ledger:back-post                      # dry run: read every CANNOT POST
+   #   LEGACY_REFUND_UNPROVEN: on the live installation, run member-money:stripe-evidence --since <date>
+   #   (above), take a new backup and rehearse again; the rehearsal copy never calls Stripe
+   #   a disagreement the owner signs off: add --acknowledged <file> to every back-post command here
    pnpm run booking-ledger:back-post --apply --confirm-database postgres --json > ~/ledger-backpost-rehearsal.txt
    pnpm run booking-ledger:back-post --apply --confirm-database postgres   # must say "posted: 0 (0 line(s))"
    pnpm run booking-ledger:census
@@ -3388,6 +3397,7 @@ rehearsal on a restored backup, then for real.
 
    DATABASE_URL="$CENSUS_URL" pnpm run booking-ledger:census
    DATABASE_URL="$APP_URL"    pnpm run booking-ledger:back-post             # dry run; compare with the rehearsal
+   #   where the owner signed off a disagreement: --acknowledged <file> on every back-post command here
    #   take the backup now
    DATABASE_URL="$APP_URL"    pnpm run booking-ledger:back-post --apply --confirm-database <database> --json > ~/ledger-backpost-run.txt
    DATABASE_URL="$APP_URL"    pnpm run booking-ledger:back-post --apply --confirm-database <database>   # must post nothing

@@ -495,18 +495,23 @@ async function lines(bookingId: string) {
       expect(await paymentOf(id)).toMatchObject({ transactions: [], refunds: [] });
     }, 120_000);
 
+    /** Applied credit restored before 8 Jul 2026, so with no marker: the legacy rule takes it off the refunded cash (#3879). */
+    const restoreWithoutMarker = (id: string, cents: number) =>
+      prisma.memberCredit.createMany({
+        data: [
+          { memberId: NAMES.memberId, amountCents: -cents, type: "BOOKING_APPLIED", appliedToBookingId: id, description: "Applied" },
+          { memberId: NAMES.memberId, amountCents: cents, type: "CANCELLATION_REFUND", sourceBookingId: id, description: `${RESTORED_CREDIT_PREFIX} ${id}` },
+        ],
+      });
+
     it("a proven refund whose record would have the nightly job ask Xero for a note is listed, and commits nothing", async () => {
       const id = `${PREFIX}legacy-note`;
       await createLegacyRefundedCancellation(prisma, NAMES, id);
       await storeRefundEvidence(prisma, id, [6_000, 4_000]);
-      // Applied credit restored before 8 Jul 2026, so with no marker: the legacy rule takes it off the refunded cash (#3879).
-      await prisma.memberCredit.createMany({
-        data: [
-          { memberId: NAMES.memberId, amountCents: -3_000, type: "BOOKING_APPLIED", appliedToBookingId: id, description: "Applied" },
-          { memberId: NAMES.memberId, amountCents: 3_000, type: "CANCELLATION_REFUND", sourceBookingId: id, description: `${RESTORED_CREDIT_PREFIX} ${id}` },
-        ],
-      });
+      await restoreWithoutMarker(id, 3_000);
       const { readRefundCreditNoteGap } = await import("@/lib/xero-refund-credit-note-gap");
+      // As the nightly job lists it: a Stripe payment with a Xero invoice.
+      await prisma.payment.update({ where: { bookingId: id }, data: { xeroInvoiceId: `${id}-invoice` } });
       const asked = async () => (await readRefundCreditNoteGap({ id: `${id}-payment`, bookingId: id, refundedAmountCents: 10_000 })).cardNoteRaisableCents;
       expect(await asked()).toBe(7_000);
       for (const apply of [false, true]) {
@@ -520,6 +525,27 @@ async function lines(bookingId: string) {
       expect(await paymentOf(id)).toMatchObject({ transactions: [], refunds: [] });
     }, 120_000);
 
+    it("nor is one recorded where a voided note would then wait on an officer, though the nightly job would ask for nothing", async () => {
+      const id = `${PREFIX}legacy-voided-note`;
+      await createLegacyRefundedCancellation(prisma, NAMES, id);
+      await storeRefundEvidence(prisma, id, [10_000]);
+      await restoreWithoutMarker(id, 10_000);
+      const link = await prisma.xeroObjectLink.create({
+        data: {
+          localModel: "Payment", localId: `${id}-payment`, xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${id}-note`, xeroObjectNumber: `CN-${id}`,
+          role: "REFUND_CREDIT_NOTE", active: false, metadata: { amountCents: 10_000, status: "VOIDED" },
+        },
+      });
+      try {
+        expect(await runOne(id, true)).toMatchObject({
+          kind: "CANNOT_POST", reason: "LEGACY_REFUND_STARTS_WORK", disagreements: [expect.objectContaining({ columnCents: 10_000, ledgerCents: 0 })],
+        });
+        expect(await paymentOf(id)).toMatchObject({ transactions: [], refunds: [] });
+      } finally {
+        await prisma.xeroObjectLink.delete({ where: { id: link.id } });
+      }
+    }, 120_000);
+
     it("a proven refund of a charge captured after the cancellation is listed, and commits nothing", async () => {
       const id = `${PREFIX}legacy-late-capture`;
       await createLegacyRefundedCancellation(prisma, NAMES, id);
@@ -527,7 +553,7 @@ async function lines(bookingId: string) {
       await prisma.paymentRecoveryOperation.create({
         data: { type: "CANCEL_PAYMENT_INTENT", status: "SUCCEEDED", bookingId: id, paymentId: `${id}-payment`, paymentIntentId: `pi_${id}`, amountCents: 20_000, idempotencyKey: `cancel_${id}` },
       });
-      expect(await runOne(id, true)).toMatchObject({ kind: "CANNOT_POST", reason: "LEGACY_REFUND_STARTS_WORK", detail: expect.stringContaining(`pi_${id} was captured after`) });
+      expect(await runOne(id, true)).toMatchObject({ kind: "CANNOT_POST", reason: "LEGACY_REFUND_STARTS_WORK", detail: expect.stringContaining(`pi_${id} was captured after`), disagreements: [] });
       expect(await paymentOf(id)).toMatchObject({ transactions: [], refunds: [] });
     }, 120_000);
 
@@ -628,7 +654,7 @@ async function lines(bookingId: string) {
       await prisma.bookingGuestNight.updateMany({ where: { bookingGuestId: `${id}-g2` }, data: { priceCents: 4_000, priceSource: "RATE_DERIVED" } });
       const before = await prisma.booking.findUniqueOrThrow({ where: { id }, select: { finalPriceCents: true } });
       expect(await runOne(id, true)).toMatchObject({
-        kind: "CANNOT_POST", reason: "CONFIRMATION_DOES_NOT_RECONCILE", detail: expect.stringContaining(`completed review(s) ${taskId} recorded no re-price`),
+        kind: "CANNOT_POST", reason: "CONFIRMATION_DOES_NOT_RECONCILE", detail: expect.stringContaining(`completed review(s) ${taskId} have no re-price on record`),
       });
       expect(await lines(id)).toEqual([]);
       expect(await prisma.booking.findUniqueOrThrow({ where: { id }, select: { finalPriceCents: true } })).toEqual(before);

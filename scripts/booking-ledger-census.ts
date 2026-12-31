@@ -152,7 +152,12 @@ function summary(report: BookingLedgerCensusReport, format: ClubFormat): string 
   for (const entry of acknowledged.stale) {
     out.push(`  STALE: ${entry.bookingId}  ${entry.identity ?? entry.class}  signed off at ${money(entry.cents)}, now ${entry.foundCents.map(money).join(" / ")} — still holds the gate`);
   }
-  for (const entry of acknowledged.unmatched) out.push(`  UNMATCHED: ${entry.bookingId}  ${entry.identity ?? entry.class}  ${money(entry.cents)} matches no finding — holds the gate; remove it from the file`);
+  // A booking with no lines yet has no finding to match: its entry waits for the back-post (#4521).
+  const noLines = new Set(report.coverage.NO_LINES);
+  for (const entry of acknowledged.unmatched) {
+    const next = noLines.has(entry.bookingId) ? "the booking has no lines yet; run the back-post with this file first" : "remove it from the file";
+    out.push(`  UNMATCHED: ${entry.bookingId}  ${entry.identity ?? entry.class}  ${money(entry.cents)} matches no finding — holds the gate; ${next}`);
+  }
   out.push("");
   out.push(`Unclassified disagreements: ${report.disagreements.length}`);
   for (const row of report.disagreements.slice(0, EXAMPLES * 2)) {

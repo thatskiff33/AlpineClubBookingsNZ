@@ -28,7 +28,7 @@
  *   refunds (#1162/#1354) sum naturally.
  * - When the payment has NO ledger rows at all (refunds that predate the
  *   2026-05-09 `PaymentRefund` model — the owner-run
- *   back-post records one only where that moves no refund note, #4521), the legacy
+ *   back-post records one only where that raises no refund note, #4521), the legacy
  *   fallback is `refundedAmountCents` minus the account-credit disposition
  *   evidence: positive CANCELLATION_REFUND / BOOKING_MODIFICATION_REFUND
  *   `MemberCredit` rows sourced from the payment's booking, excluding
