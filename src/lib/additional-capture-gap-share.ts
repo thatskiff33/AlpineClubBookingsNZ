@@ -1,6 +1,7 @@
 /**
- * ALP-1328 (`INV-PAY-191`): HOW MUCH OF A CARD CAPTURE THE SHORTFALL'S ("GAP")
- * INVOICE MAY TAKE, whichever request collected it.
+ * `INV-PAY-191`: how much of a card capture the shortfall's ("gap") invoice
+ * may take. Beside a paying change invoice, the first invoice draws on that
+ * same share first, even where no change raced its creation.
  *
  * The gap invoice bills the changes that raced the booking's first invoice
  * (`INV-PAY-136`). Their money may arrive on a payment for another change: a
@@ -10,7 +11,7 @@
  *
  * `carriedAskCents` proves the money was CARRIED, not which change it was first
  * asked for. So what other changes' own invoices bill comes out of it first
- * ({@link readOtherInvoicesClaim}), and only the rest can be the gap's. Where a
+ * ({@link readOtherInvoicesClaim}), leaving only the rest to share. Where a
  * payment names no change and an invoice not linked to it is still unpaid, whose
  * money it is cannot be told: none goes to the gap, and an officer is told.
  */
@@ -20,6 +21,7 @@ import { captureChangeId } from "@/lib/additional-capture-receipt-link";
 import { isPrimaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
+import { SUPPLEMENTARY_INVOICE_TAKEN_BACK_FROM_KEY } from "@/lib/supplementary-invoice-parked-from";
 import { asRecord } from "@/lib/xero-json";
 import { supplementaryInvoiceBilledCents, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { isPrimaryInvoiceGapChange, readPrimaryInvoiceFeeAtLink, readPrimaryInvoiceGapBilling, type GapAnchorStore } from "@/lib/xero-primary-invoice-gap-anchors";
@@ -53,10 +55,12 @@ export type OtherInvoicesClaim = { namedCents: number; unlinkedCents: number; /*
 export type DisputedMoney = { how: "carried" | "unnamed"; waitingOnIntentIds: string[] };
 
 export type GapShare = {
-  /** The most of the capture the gap's invoice may take. */
+  /** The most the gap and, when marked, the first invoice may take together. */
   gapMayTakeCents: number;
   /** Refused whole, rather than recorded in part, while the gap's invoice may still come. */
   heldForGap: boolean;
+  /** ALP-1370: beside a paying invoice, the first invoice takes only carried money too, out of the same share. */
+  primaryTakesShare?: true;
 };
 
 const NO_SHARE: GapShare = { gapMayTakeCents: 0, heldForGap: false };
@@ -156,11 +160,11 @@ export async function readOtherInvoicesClaim(
     return at > captureAt || (isCapturedTransactionStatus(requests[at]!.status) && row.status !== "WAITING_PAYMENT");
   };
   for (const row of others) {
-    const named = row.payload?.paymentIntentId === input.paymentIntentId;
-    if (!named && paidByAnother(row)) continue;
+    const claimed = row.payload?.paymentIntentId === input.paymentIntentId || row.payload?.[SUPPLEMENTARY_INVOICE_TAKEN_BACK_FROM_KEY] === input.paymentIntentId;
+    if (!claimed && paidByAnother(row)) continue;
     const billed = billedCentsOf(row.requestPayload);
     if (billed === null) return null;
-    if (named) {
+    if (claimed) {
       claim.namedCents += billed;
       continue;
     }
@@ -176,19 +180,20 @@ export async function readGapForCapture(input: RecorderInput, capture: GapShareC
   const figures = await readPrimaryInvoiceFeeAtLink(bookingId, input.primaryInvoiceId, store);
   const { gap, anchorIds } = figures ? await readPrimaryInvoiceGapBilling(bookingId, figures, store) : { gap: null, anchorIds: [] };
   const gapBillsChange = isPrimaryInvoiceGapChange({ anchorIds }, changeId);
-  if (!capture) return { figures, gap, gapBillsChange, share: { gapMayTakeCents: 0, heldForGap: gapBillsChange }, disputed: null };
+  const billing = { figures, gap, gapBillsChange, hasGapChanges: anchorIds.length > 0 };
+  if (!capture) return { ...billing, share: { gapMayTakeCents: 0, heldForGap: gapBillsChange }, disputed: null, unreadable: false };
   // Other invoices are read only where the answer turns on them.
-  const asksOthers = !gapBillsChange && anchorIds.length > 0 && !capture.bookingCancelled;
+  const asksOthers = !gapBillsChange && (billing.hasGapChanges || capture.carriedAskCents > 0) && !capture.bookingCancelled;
   const claim = asksOthers ? await readOtherInvoicesClaim({ bookingId, paymentIntentId, changeId }, store) : null;
   const how = capture.carriedAskCents > 0 ? "carried" : changeId === null ? "unnamed" : null;
   const disputed: DisputedMoney | null =
     asksOthers && how && (claim === null || claim.unlinkedCents > 0) ? { how, waitingOnIntentIds: claim?.waitingOnIntentIds ?? [] } : null;
-  return { figures, gap, gapBillsChange, share: gapShareOfCapture({ capture, changeId, gapBillsChange, claim }), disputed };
+  return { ...billing, share: gapShareOfCapture({ capture, changeId, gapBillsChange, claim }), disputed, unreadable: asksOthers && claim === null };
 }
 
-/** Whether money the capture carried may be the gap's, or nobody can say whose it is: its receipt then records it, or tells an officer. */
+/** Without a gap, a known claim on the whole carry stays with the invoice following the money. */
 export const leavesCarriedMoney = (read: Awaited<ReturnType<typeof readGapForCapture>>): boolean =>
-  read.share.gapMayTakeCents > 0 || read.disputed !== null;
+  read.share.gapMayTakeCents > 0 || (read.disputed !== null && (read.hasGapChanges || read.unreadable));
 
 /** The paying invoices read so far, each one's billed cents counted once. */
 export function payingInvoiceCount() {

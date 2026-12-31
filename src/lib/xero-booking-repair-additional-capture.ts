@@ -3,15 +3,16 @@
  * THAT XERO NEVER RECORDED - "card payment not recorded in Xero".
  *
  * A change's capture is recorded in Xero by the supplementary invoice that
- * waited on it, or, where none did, by its own receipt
- * (`additional-capture-xero-receipt.ts`), queued as the capture lands. A
+ * waited on it, by its own receipt, or by both when the payment carried an
+ * earlier balance. Repair shows what the paying invoice already records
+ * and offers a receipt for the rest (`additional-capture-xero-receipt.ts`). A
  * booking captured before that existed, or whose release never ran, has
  * neither: its primary invoice stays part-unpaid in Xero though Stripe holds
  * the money. This names it and offers the receipt; the worker then reads Xero
  * and records it, or refuses and tells an officer, so applying it never
  * guesses.
  *
- * Never where another writer records the capture (`readCaptureRecorder`: the
+ * Never where another writer records the whole capture (`readCaptureRecorder`: the
  * primary's own payment, or a supplementary invoice for the change or naming
  * it). Auto-applied only where the primary invoice's stored figures say which
  * captures its cash covered (`paymentIntentIdsRecordedAtLink`). Without them

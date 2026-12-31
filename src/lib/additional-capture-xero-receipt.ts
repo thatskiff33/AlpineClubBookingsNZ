@@ -24,7 +24,7 @@
  * writer took, are recorded against each invoice in turn, capped at that
  * invoice's room. What none of them can take is told to an officer.
  *
- * ONE RECORDER PER CAPTURE (`additional-capture-recorder.ts`). The worker
+ * ONE RECORDER PER CENT (`additional-capture-recorder.ts`). The worker
  * stands down for the primary's own payment or a paying supplementary or gap
  * invoice that records this capture. One receipt plans per booking at a time,
  * waiting back to PENDING during a running invoice create. A gap invoice never
@@ -109,7 +109,10 @@ import {
   RECORDED_BY_ANOTHER_WRITER_PREFIX,
   readAdditionalCaptureReceiptPayload,
   type AdditionalCaptureReceiptPlan,
+  type AdditionalCaptureReceiptTarget,
 } from "@/lib/additional-capture-receipt-payload";
+import { clubFormatValues } from "@/lib/club-format-server";
+import { formatCents } from "@/lib/utils";
 import type { cardSettleAppliedCreditCents } from "@/lib/xero-primary-invoice-fee-gap";
 import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 
@@ -154,6 +157,9 @@ const PROVIDERS: AdditionalCaptureReceiptProviders = {
 
 const OUTSTANDING_STATUSES = new Set<string>(XERO_ACTIVE_OPERATION_STATUSES);
 
+const drawsOnShare = (target: AdditionalCaptureReceiptTarget, primaryTakesShare?: true) =>
+  target === "GAP_INVOICE" || (target === "PRIMARY_INVOICE" && primaryTakesShare === true);
+
 /**
  * WHY A ROW IS REFUSED, in the officer's words. Each names what to check; none
  * is retried automatically.
@@ -177,7 +183,7 @@ const REFUSAL_TEXT = {
   "figures-changed":
     "the invoice no longer has the amount this payment was sized at, and Xero shows no payment of this amount that is not already the credit-release payment. Record it by hand in Xero, then mark this operation resolved",
   "naming-unreadable":
-    "a Xero invoice that names this card payment is set to record part of it, but what that invoice bills could not be read, so nothing was guessed. Check that invoice, record the payment by hand, then mark this operation resolved",
+    "a Xero invoice that names this card payment is set to record part of it, but what that invoice bills could not be read, so nothing was guessed. Check that invoice, record only what is missing by hand, then mark this operation resolved",
 } as const;
 
 export type AdditionalCaptureReceiptRefusal = keyof typeof REFUSAL_TEXT;
@@ -398,6 +404,7 @@ export async function recordAdditionalCaptureReceipt(
         source: true,
         status: true,
         amountCents: true,
+        carriedAskCents: true,
         stripePaymentIntentId: true,
         bookingModificationId: true,
         reason: true,
@@ -458,8 +465,13 @@ export async function recordAdditionalCaptureReceipt(
       return standDown("SUCCEEDED", `${RECORDED_BY_ANOTHER_WRITER_PREFIX}${recorder.kind}`, { operationId: recorder.operationId });
     }
     if (recorder.kind === "credit-release-sweep") return standDown("SUCCEEDED", `${RECORDED_BY_ANOTHER_WRITER_PREFIX}credit-release-sweep`);
-    if (recorder.namingUnreadable) return closeRefused("naming-unreadable");
-    const { gap, gapMayTakeCents, heldForGap, targets, alreadyRecordedCents, creditReleaseCents = 0, payingOperationIds, disputed } = recorder;
+    const refuseUnreadable = async () => {
+      const format = await clubFormatValues();
+      const recordedNote = `The card payment was ${formatCents(transaction.amountCents, format)}, including ${formatCents(transaction.carriedAskCents, format)} carried from earlier requests.`;
+      return closeRefused("naming-unreadable", { recordedNote });
+    };
+    if (recorder.namingUnreadable) return refuseUnreadable();
+    const { gap, gapMayTakeCents, heldForGap, targets, alreadyRecordedCents, creditReleaseCents = 0, payingOperationIds, disputed, primaryTakesShare } = recorder;
     // Only the part no other writer recorded. #4434: what is left is split
     // across the target invoices, each capped at its own room.
     const capturedCents = transaction.amountCents - alreadyRecordedCents;
@@ -522,12 +534,15 @@ export async function recordAdditionalCaptureReceipt(
     }
 
     const withRoom = [];
+    let shareLeft = gapMayTakeCents;
     for (const candidate of candidates) {
       const read = reads.get(candidate.invoiceId);
       if (!read) return closeRefused("xero-unreadable", { invoiceId: candidate.invoiceId });
       const dueCents =
         candidate.target === "PRIMARY_INVOICE" ? await primaryInvoiceRoom(bookingId, read, payment, capturedCents) : amountDueOn(read);
-      const roomCents = candidate.target === "GAP_INVOICE" ? Math.min(dueCents, gapMayTakeCents) : dueCents;
+      const fromShare = drawsOnShare(candidate.target, primaryTakesShare);
+      const roomCents = fromShare ? Math.max(0, Math.min(dueCents, shareLeft)) : dueCents;
+      if (fromShare) shareLeft -= roomCents;
       withRoom.push({ ...candidate, roomCents });
     }
     const legs = fillAdditionalCaptureReceiptLegs(capturedCents, withRoom);
@@ -606,14 +621,16 @@ export async function recordAdditionalCaptureReceipt(
       if (!plan.targetInvoiceIds || !sameInvoiceIds(nowIds, plan.targetInvoiceIds)) return "target-moved" as const;
       // ALP-1328: what others record has changed, or another invoice has come to claim part of what the gap was given.
       if (now.alreadyRecordedCents !== alreadyRecordedCents) return "target-moved" as const;
-      if (plan.legs.some((leg) => leg.target === "GAP_INVOICE" && leg.amountCents > now.gapMayTakeCents)) return "target-moved" as const;
+      const shareCents = plan.legs.reduce((sum, leg) => sum + (drawsOnShare(leg.target, now.primaryTakesShare) ? leg.amountCents : 0), 0);
+      if (shareCents > now.gapMayTakeCents) return "target-moved" as const;
       const written = await tx.xeroSyncOperation.updateMany({
         where: { id: operationId, ...ownRunningClaim(params.syncOperation), lastErrorCode: ADDITIONAL_CAPTURE_RECEIPT_PLANNING_CODE },
         data: { requestPayload: sanitizeForJson({ ...(asRecord(row?.requestPayload) ?? {}), plan }) },
       });
       return written.count === 1 ? ("stored" as const) : ("lost-claim" as const);
     });
-    if (stored === "change-unknown" || stored === "naming-unreadable") return closeRefused(stored);
+    if (stored === "naming-unreadable") return refuseUnreadable();
+    if (stored === "change-unknown") return closeRefused(stored);
     if (stored === "not-kept") return null;
     if (stored === "target-moved") {
       throw waitFor("The invoice this card payment belongs to changed while it was being decided; it is decided again on the next run");
