@@ -32,8 +32,8 @@ export async function coverMovesFirst<Row extends { bookingId: string }>(
  * one that stays where it is.
  *
  * Read once every booking has moved. A half's review can be opened by the other half's
- * move and closed or narrowed by its own: only nights a review still records are named, and a half that moved too is
- * named as itself.
+ * move and closed or narrowed by its own: only nights a review still records are named,
+ * and a half that moved too is named as itself.
  */
 export async function linkedMoveReviewsLeft(
   tx: Pick<Prisma.TransactionClient, "booking">,
