@@ -757,6 +757,22 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
         expect(await review(teen)).toMatchObject({ requiresAdminReview: false });
       });
 
+      it("names a night another half's move opened, where the stays overlap", async () => {
+        const a = await seed([["ADULT", [SAT, SUN, MON]]]);
+        await isMember(a.people[0]!, a.ownerId);
+        const teen = await seed([["YOUTH", [SAT, SUN, MON]]], { ownerId: a.ownerId });
+        await seed([["ADULT", [SAT, SUN]]], { ownerId: a.ownerId, parentId: teen.id });
+        // Shares no night with A once it moves, which is what makes the offer.
+        await seed([["ADULT", [MON]]], { ownerId: a.ownerId });
+        const change = { checkIn: "2026-09-03", checkOut: SUN };
+        const offer = await save(a, change);
+        expect(offer, JSON.stringify(offer.body)).toMatchObject({ http: 409, body: { linkedMoveAvailable: true } });
+        expect(await save(a, { ...change, ...accepting(offer.body) })).toMatchObject({ http: 200 });
+        // The adult is there on the first two nights now, so Saturday is lost: opened when their half moved.
+        expect(await review(teen)).toMatchObject({ adminReviewStatus: "PENDING", adultSupervisionEvidence: { uncovered: [{ nights: [SAT] }] } });
+        expect(offer.body.linkedBookings.find((row: Record<string, unknown>) => row.bookingId === teen.id)).toMatchObject({ reviewNights: [SAT] });
+      });
+
       it.each(["teenager", "visitor"])("never parks an unpaid half the finished move still covers, the %s's first in order", async (first) => {
         const { a, teen } = await split(false, { first, teen: { status: "PAYMENT_PENDING", paid: false } });
         const offer = await save(a, MOVED);

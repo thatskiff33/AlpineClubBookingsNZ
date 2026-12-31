@@ -42,11 +42,11 @@ export async function linkedMoveReviewsLeft(
   }>,
 ): Promise<Map<string, LinkedMoveReview>> {
   const movedIds = new Set(moved.map(({ bookingId }) => bookingId));
-  const named = moved.filter(({ result }) => result.openedNights.length + result.otherHalvesOpened.length > 0);
-  if (named.length === 0) return new Map();
+  const openedByOthers = moved.flatMap(({ result }) => result.otherHalvesOpened);
+  if (openedByOthers.length === 0 && moved.every(({ result }) => result.openedNights.length === 0)) return new Map();
   const rows = await tx.booking.findMany({
     where: {
-      id: { in: named.flatMap(({ bookingId, result }) => [bookingId, ...result.otherHalvesOpened.map((half) => half.bookingId)]) },
+      id: { in: [...movedIds, ...openedByOthers.map((half) => half.bookingId)] },
       requiresAdminReview: true,
     },
     select: { id: true, adultSupervisionEvidence: true },
@@ -57,8 +57,10 @@ export async function linkedMoveReviewsLeft(
   const stillOpen = (bookingId: string, nights: readonly string[]) =>
     nights.filter((night) => recorded.get(bookingId)?.has(night));
   return new Map(
-    named.flatMap(({ bookingId, result }): Array<[string, LinkedMoveReview]> => {
-      const reviewNights = stillOpen(bookingId, result.openedNights);
+    moved.flatMap(({ bookingId, result }): Array<[string, LinkedMoveReview]> => {
+      // Nights this move opened on it, or that another half's move did before it followed.
+      const opened = [...result.openedNights, ...openedByOthers.filter((half) => half.bookingId === bookingId).flatMap((half) => half.nights)];
+      const reviewNights = stillOpen(bookingId, [...new Set(opened)].sort());
       const halves = result.otherHalvesOpened
         .filter((half) => !movedIds.has(half.bookingId))
         .map((half) => ({ ...half, nights: stillOpen(half.bookingId, half.nights) }))
