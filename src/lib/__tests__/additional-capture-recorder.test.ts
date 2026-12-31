@@ -524,10 +524,11 @@ describe("readCaptureRecorder (B, C)", () => {
     });
 
     describe("a capture naming no change, with no raced change", () => {
+      const naming = billing(2_000, { paymentIntentId: "pi_change" });
       beforeEach(() => {
         mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null });
-        found.namingRows = [billing(2_000, { paymentIntentId: "pi_change" })];
-        found.bookingRows = found.namingRows;
+        found.namingRows = [naming];
+        found.bookingRows = [naming];
       });
       const readUnnamed = () => readCaptureRecorder({ ...input, bookingModificationId: null }, store as never);
 
@@ -537,9 +538,9 @@ describe("readCaptureRecorder (B, C)", () => {
 
       it("is told to an officer where a waiting invoice explains only part of the carry", async () => {
         const waiting = (cents: number) => ({ ...billing(cents, { paymentIntentId: "pi_old" }, "mod_other"), status: "WAITING_PAYMENT" });
-        found.bookingRows = [...found.namingRows, waiting(2_000)];
+        found.bookingRows = [naming, waiting(2_000)];
         await expect(readUnnamed()).resolves.toMatchObject({ kind: "receipt", primaryMayTakeCents: 0, disputed: { how: "carried" } });
-        found.bookingRows = [...found.namingRows, waiting(6_000)];
+        found.bookingRows = [naming, waiting(6_000)];
         await expect(readUnnamed()).resolves.toMatchObject({ kind: "supplementary-invoice" });
       });
     });
