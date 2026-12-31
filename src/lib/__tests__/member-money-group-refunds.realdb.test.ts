@@ -325,8 +325,7 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
     async function withBankTransfer(run: (bank: BankSteps) => Promise<void>) {
       const { declareEnvironmentRoleForSuite } = await import("./helpers/environment-role");
       const switches = { xeroIntegration: true, internetBankingPayments: true } as const;
-      const select = { xeroIntegration: true, internetBankingPayments: true } as const;
-      const saved = await db.clubModuleSettings.findUnique({ where: { id: "default" }, select });
+      const saved = await db.clubModuleSettings.findUnique({ where: { id: "default" }, select: { xeroIntegration: true, internetBankingPayments: true } });
       const role = declareEnvironmentRoleForSuite("non-production");
       const restoreXero = await fakeXero(PREFIX, [], new Map());
       const allow = { kind: "allow", clearance: {} } as never;
