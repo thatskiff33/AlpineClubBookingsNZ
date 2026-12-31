@@ -11401,7 +11401,10 @@ against the matrix. No advisory key is added, and no order changes
   order they are answered in changes nothing (`notOwedIfSecondCents`).
   A note's link commits before the recount that adds it, so a cancel, a group
   cancel, an edit and both ceilings leave alone what a recount would add to the
-  stored total (`readUncountedNoteRefundCents`). A dismissal decides a live
+  stored total (`readUncountedNoteRefundCents`). The paid cancel then recounts the
+  payment under the `Payment` row it already holds, before its fold
+  (`countNotesBeforeCancel`), so those cents end on the rows and no appeal can be
+  approved for them. A group cancel does not. A dismissal decides a live
   booking's total again in its own transaction, under its `lock(1)` and the
   `Payment` row (`countNotesOfDismissedHandBack`), and a reopen does after its
   claim and before its audit row, under its `lock(1)`, booking row where it takes
