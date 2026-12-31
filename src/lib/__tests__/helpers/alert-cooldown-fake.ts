@@ -17,7 +17,7 @@ type Row = {
   awaitingSendSince: Date | null;
   replayAlert: unknown;
 };
-type Op = "create" | "updateMany" | "deleteMany" | "findMany" | "findUnique";
+type Op = "create" | "createMany" | "updateMany" | "deleteMany" | "findMany" | "findUnique";
 type Interceptor = (run: () => Promise<unknown>) => Promise<unknown>;
 type Where = Record<string, unknown>;
 
@@ -91,6 +91,14 @@ export function createAlertCooldownFake() {
         const row: Row = { awaitingSendSince: null, replayAlert: null, ...data };
         rows.set(data.key, row);
         return { ...row };
+      });
+    },
+    /** `ON CONFLICT DO NOTHING`, as `writeAlertMarker` asks: a key that stands is left as it is. */
+    async createMany({ data }: { data: Array<Partial<Row> & { key: string; lastAlertedAt: Date }>; skipDuplicates: true }) {
+      return call("createMany", async () => {
+        const fresh = data.filter((row) => !rows.has(row.key));
+        for (const row of fresh) rows.set(row.key, { awaitingSendSince: null, replayAlert: null, ...row });
+        return { count: fresh.length };
       });
     },
     async updateMany({ where, data }: { where: Where; data: Partial<Row> }) {
