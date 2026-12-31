@@ -267,6 +267,15 @@ non-member guests. A lodge may override one and inherit the others.
    a reason too. No screen confirms a priced draft for a member: they send it to you
    or pay for it themselves.
 
+   **People joining a group are asked too.** Only their own party counts, not the
+   organiser's adults. A member who joins from their account sees the nights and says
+   why. Someone joining without signing in sees the dates, and can still go on. Either
+   way the booking waits in **Approvals** with its beds held and nothing to pay, and
+   officers get one email. To approve it you write your own reason in **Admin notes**.
+   Approving someone who joined without signing in emails them their payment link; no
+   link is sent before that. If the organiser pays for the group, anyone still waiting is
+   not in the organiser's payment.
+
    When an invited adult agrees to come, nights they cover come off the review by
    themselves, except on a booking still waiting for you before payment.
 

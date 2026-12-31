@@ -1252,7 +1252,7 @@ compliant indefinitely.
   day.
 - **The party is the booking and the other half of a split one**, by bed
   placement's test (`otherSplitHalves`, `INV-CAP-009`): same owner, same lodge, never
-  a Group Trip joiner, even once merged into the organiser's account. An adult on any other booking does not count for
+  a Group Trip joiner (`INV-HOST-060`), even once merged into the organiser's account. An adult on any other booking does not count for
   children yet, whatever the lodge's host scopes say.
 - **A change to one half is judged on both.** The other half's review opens, or
   clears, in the same transaction, on its review columns only: its status, beds and
@@ -1312,7 +1312,7 @@ compliant indefinitely.
   ran. An approval covers what was listed. The queue sends a key of those nights; an
   approval with another key is a 409 that changes nothing. When the hosting review is open
   too, the same approval decides it, in the same transaction, and needs a written
-  reason.
+  reason, as a group join's always does (`INV-HOST-060`).
 
   Pins: `children-need-an-adult.realdb.test.ts`,
   `adult-member-hosting-call-sites.test.ts`.
@@ -1339,8 +1339,8 @@ compliant indefinitely.
   A caller with the job's secret gets 409 `WAITS_FOR_OFFICER`; nothing is written.
 - **What an officer approved is never asked again** (`INV-HOST-056`). A booking already
   awaiting payment, or paid, is not judged here.
-- **Not covered yet** (ALP-1415): a hold paid by a guest payment link before it is due,
-  and one an officer records as paid.
+- **Not covered yet** (ALP-1415): a hold paid by a split guest payment link
+  before it is due, or recorded as paid.
 
   One helper: `judgeAtConfirm` (`src/lib/adult-supervision-confirm.ts`). Pin:
   `children-need-an-adult-confirm.realdb.test.ts`.
@@ -1361,3 +1361,29 @@ compliant indefinitely.
 
   One home: `settleReviewsAfterAgreement` (`src/lib/adult-supervision-consent.ts`).
   Pin: `children-need-an-adult-confirm.realdb.test.ts`.
+
+### INV-HOST-060
+
+- **Joining a group asks the children's rule of the joiner's own party.** The
+  organiser's adults do not count. A gap never refuses the family: the join waits in
+  AWAITING_REVIEW with its beds, unpaid, and officers get one email.
+- **A signed-in member** is asked last, after every refusal that says nothing about
+  another member: 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` with names and nights. Their
+  reason sends the join. With every night covered by then it is 409
+  `ADULT_SUPERVISION_NIGHTS_COVERED` and nothing is booked.
+- **Someone with no login** is shown dates only, never a name, at sign-up and again on the
+  confirm page while the link is live and unused. Sign-up asks before the member lookup,
+  so a known and an unknown address get the same answer. The same dates sent back go on.
+- **The confirm judges the saved rows**, after the join row is written, so the
+  organiser's booking is never read as the other half. A gap makes no payment link; the
+  approval sends it. The used link says waiting, payable, paid or ended.
+- **An officer's own written reason approves it** while the card lists nights
+  (`reasonRequired`). The joiner's reason, or the automatic one, never stands in.
+- **A joiner on hold from before this rule** is judged when their payment link is used,
+  after the arms for a payment taken or going through. A gap opens the review and
+  refuses the payment. A payment already made is recorded, never refunded for it.
+- **A waiting joiner is on no organiser bill**, and once the organiser has paid they pay
+  for themselves (`INV-PAY-109`).
+
+  Homes: `src/lib/group-join-supervision.ts`, `joinGroupBookingAsMember`. Pin:
+  `children-need-an-adult-joins.realdb.test.ts`.

@@ -193,6 +193,13 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-002",
   },
   {
+    site: "openJoinerReviewAtLink#1",
+    tier: "GLOBAL",
+    reason:
+      "ALP-1405: a group joiner's payment link judges the children's rule on a PENDING booking and may open its review in place of a payment, so it excludes the hold job, an edit, an officer's review and a cancel of the same booking; then the lodge key, in the hold job's order.",
+    invariant: "INV-LOCK-002",
+  },
+  {
     site: "POST /api/admin/bookings/[id]/exclusive-hold#1",
     tier: "GLOBAL",
     reason:

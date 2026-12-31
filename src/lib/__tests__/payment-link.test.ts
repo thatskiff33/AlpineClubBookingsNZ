@@ -1327,6 +1327,12 @@ describe("createPaymentIntentForPaymentLink", () => {
       expect(reviewsOpened).not.toHaveBeenCalled();
     });
 
+    it("whose review the hold job opened between the link and the locks gets no second one, and no second email", async () => {
+      await expect(open(joiner(["CHILD"]), "ADMIN_REVIEW_REQUIRED", joiner(["CHILD"], { requiresAdminReview: true, adminReviewStatus: "PENDING" }))).rejects.toMatchObject(REFUSED);
+      expect(reviewsOpened).not.toHaveBeenCalled();
+      expect(owed).not.toHaveBeenCalled();
+    });
+
     it("cancelled between the link and the locks is told so, and no review opens", async () => {
       await expect(open(joiner(["CHILD"]), "ADMIN_REVIEW_REQUIRED", joiner(["CHILD"], { status: BookingStatus.CANCELLED }))).rejects.toMatchObject({ status: 410 });
       expect(reviewsOpened).not.toHaveBeenCalled();

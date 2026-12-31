@@ -102,8 +102,10 @@ then Save or Cancel.
    member's reason for booking (for example "Club committee trip, approved
    verbally by President"). Use **view booking** to open the full booking.
 3. In **Admin notes**, explain your decision. A note is required to reject. It is
-   optional to approve, unless the card also says that non-member guests have
-   nights with no adult member: approving then decides both, and needs a note.
+   optional to approve, with two exceptions. If the card also says that non-member
+   guests have nights with no adult member, approving decides both and needs a note. If
+   someone joined a group and the card lists a child's nights with no adult, approving
+   needs your own note: the reason they gave is not enough.
    The booking's owner reads this note on the booking's page, and in
    the decision email if you send one. A member who is only a guest on the
    booking sees on its page that it was approved or declined, not the note. A
@@ -126,7 +128,8 @@ then Save or Cancel.
      adult took themselves off, or declined, while the lodge was full, or when a member saved a
      draft with a child's night no adult covers while the lodge was full. A `PENDING`
      one can also be a hold that was due and was stopped before it was confirmed,
-     because a child has a night with no adult, and a `DRAFT` or `PENDING` one can be
+     because a child has a night with no adult, or a place in a group stopped when the
+     joiner went to pay, and a `DRAFT` or `PENDING` one can be
      a booking its member sent to you for that reason. The card says
      **No beds are held for this booking.** when that is so. It cannot
      be paid by the member until you decide; an officer can still record a
@@ -848,7 +851,8 @@ Two things worth knowing:
   who has agreed to come, and beside them any nights a non-member guest has no
   adult member hosting. Approving covers the nights shown and no others: if the
   booking later changes so that another night is uncovered, it comes back. When the
-  hosting nights are there too, one approval decides both and needs admin notes. If
+  hosting nights are there too, one approval decides both and needs admin notes. A group
+  join with nights listed needs them as well. If
   the booking changed since you opened the page, the approval is refused and you
   are asked to reload.
 - **An approved new booking emails the member** what was approved and what is
