@@ -26,6 +26,10 @@ import { eventPosted } from "./booking-journal-read";
  * - `ANSWERABLE_RESERVATION`: an open reservation a recovery row's plan marks made (`madeRefundId`) by a refund
  *   on record: `--reconcile` answers it (or releases it, REFUSED, when that refund failed) through the cash writer.
  * - `CARD_REFUND_WITHOUT_EVENT`: a card refund row with no R12; the next cash-writer run on the payment posts it.
+ * - `CARD_REFUND_AMOUNT_DRIFT` (ALP-1367): a succeeded card refund whose cents are not what its R12 took out of Stripe,
+ *   whether or not that R12 is applied or since reversed. Stripe's record of a refund can be refreshed after its R12
+ *   posted, and a posted journal never changes. Gives the row's cents and the journal's; its `cents` is the first less
+ *   the second. Listed only: which is right is a person's to say.
  * - `RESERVATION_SKIPPED_NO_RECEIPT` / `UNAPPLIED_CARD_REFUND`: a live R12 answered to no debt, without or with
  *   an R06 receipt for its capture. A dashboard refund no debt is recorded for (never answered, answered as paying
  *   none, or its answer undone, #5535), a capture with no receipt, a debt not in the journal, a cap the
@@ -67,7 +71,7 @@ export const HAND_BACK_CENSUS_CLASSES = [
   "KEEP_WITHOUT_EVENT",
 ] as const;
 export type HandBackCensusClass = (typeof HAND_BACK_CENSUS_CLASSES)[number];
-export type RefundCensusClass = "STRANDED_RESERVATION" | "ANSWERABLE_RESERVATION" | "CARD_REFUND_WITHOUT_EVENT"
+export type RefundCensusClass = "STRANDED_RESERVATION" | "ANSWERABLE_RESERVATION" | "CARD_REFUND_WITHOUT_EVENT" | "CARD_REFUND_AMOUNT_DRIFT"
   | "RESERVATION_SKIPPED_NO_RECEIPT" | "UNAPPLIED_CARD_REFUND" | "DASHBOARD_ANSWER_DISAGREES" | "PAID_ANOTHER_WAY_WITHOUT_EVENT" | "KEPT_REST_WITHOUT_CLOSE_OUT"
   | "REFUND_PAYABLE_UNBALANCED" | HandBackCensusClass;
 /** One member of a refund family and its net refund-payable (credits less debits). Ids only, never a name. */
@@ -76,6 +80,8 @@ export interface RefundCensusFinding {
   bookingId: string; identity: string; kind: RefundCensusClass; cents: number;
   /** `REFUND_PAYABLE_UNBALANCED` only: whether the repair closes this family, and each member's net, root first. */
   repairable?: boolean; nets?: RefundFamilyNet[];
+  /** `CARD_REFUND_AMOUNT_DRIFT` only: the refund row's cents, and what its R12 took out of Stripe clearing. */
+  rowCents?: number; journalCents?: number;
 }
 /** One `REFUND_PAYABLE_UNBALANCED` finding, the same for the owner's report and the nightly check (#5668). */
 export type UnbalancedRefundFinding = RefundCensusFinding & Required<Pick<RefundCensusFinding, "repairable" | "nets">> & { kind: "REFUND_PAYABLE_UNBALANCED" };
@@ -109,10 +115,17 @@ export async function readBookingRefundCensus(tx: Db, paymentId: string): Promis
   const dashboard = await dashboardAnswers(tx, paymentId);
   for (const refund of refunds) {
     const event = await tx.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.refund(refund.stripeRefundId) },
-      select: { journal: { select: { reversedBy: { select: { id: true } }, applications: { select: { id: true } } } } } });
+      select: { journal: { select: { reversedBy: { select: { id: true } }, applications: { select: { id: true } },
+        lines: { where: { account: "STRIPE_CLEARING", side: "CREDIT" }, select: { amountCents: true } } } } } });
     if (!event?.journal) {
       if (isRecordedRefundStatus(refund.status)) add("CARD_REFUND_WITHOUT_EVENT", refund.stripeRefundId, refund.amountCents);
       continue;
+    }
+    // Before the exits below: what an answered or reversed R12 took out is compared the same.
+    const journalCents = event.journal.lines.reduce((sum, line) => sum + line.amountCents, 0);
+    if (refund.status === "succeeded" && refund.amountCents !== journalCents) {
+      findings.push({ bookingId: payment.bookingId, identity: refund.stripeRefundId, kind: "CARD_REFUND_AMOUNT_DRIFT",
+        cents: refund.amountCents - journalCents, rowCents: refund.amountCents, journalCents });
     }
     const { live } = await refundAnswerChain(tx, refund.stripeRefundId);
     if (event.journal.reversedBy) {

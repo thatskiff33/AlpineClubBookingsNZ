@@ -1535,7 +1535,8 @@ the balance-transaction component and R17 to the evidenced transfer, and the
 clearing report reads a payout's composition from Stripe live.
 `classifyStripeBalanceTransaction` is the one classification R16/R17 are to
 read: a capture with or without its R06 (`capture:<intent>`) or group receipt
-(`group-receipt:<settlement>`, matched by the settlement's current Stripe intent), a refund with or
+(`group-receipt:<settlement>`, or `group-receipt:<settlement>:stripe:<intent>` for a later card payment on the
+same settlement, matched by the intent the receipt's own cash line names), a refund with or
 without its R12 (`refund:<refund>`, or the reversal of it for a refund Stripe
 failed later), a payment the app did not create, a dispute, a payout, a payout
 returned, an adjustment, other; by Stripe id, never amount or time. The
@@ -1616,9 +1617,20 @@ back: the settle first takes those three off, then posts the group's receipt. If
 refund had already answered them, both facts stand and the census names the
 payment. A payment the group's receipt already names is not recorded this way
 either, even after it was refunded in full and the settlement moved to another card
-payment. A settlement has one receipt, for the first payment the journal recorded for
-it, so any other that was refunded and replaced is still recorded as owed back when
-Stripe delivers it late.
+payment.
+
+**A settlement paid more than once (ALP-1367).** When every joiner's money has gone
+back, the group stays open, so a new joiner can be paid for by a second card payment
+on the same settlement. Each payment has its own receipt, once. The first keeps
+`group-receipt:<settlement>`; a later card payment posts
+`group-receipt:<settlement>:stripe:<intent>`. No stored key changes. A payment counts
+as recorded when any of the settlement's receipts names it, reversed or not. A later
+payment posts only when every earlier receipt proves it was for another one. Refunds,
+hand-backs, fees and the group census all use the receipt of the payment that paid
+for that joiner. A bank payment after a card one has no key of its own yet, so it posts
+no receipt and the group census lists it (ALP-1418). A second bank payment after a first
+would post none either, but no way to reach one was found: after both hand-backs the app
+answers `already_settled`.
 
 Until Stripe answers, and again if the refund later fails, report v3 rightly lists
 the organiser's booking under `JOURNAL_REFUND_PAYABLE`: the club owes that money and
@@ -1874,7 +1886,7 @@ than opening a competing implementation lane.
 | M6 — Post organiser receipts and child obligations | R15 with combined invoice/source coverage, one cash receipt and frozen child applications/refunds; prove group sums and avoid child double counting. In two parts: M6a the receipts, [M6b](#m6b-group-refunds-and-hand-backs) the refunds and hand-backs. | M3–M5 | High: group settlement |
 | M7 — Post subscriptions and joining/member fees | Built as [M7](#m7-subscriptions-and-joining-fees). R18–R20 from immutable snapshots, family recipient/coverage, manual-paid/cancellation behaviour; local charge evidence works without Xero delivery. | M1; M4 for settlement adapters; D3 before tax activation | High: membership/money |
 | M8 — Record provider fees and clearing transfers | R16/R17, source-identity fee/payout evidence and reversal, settings/account coding; clearing report without bank-reconciliation UI. | M1, M4; #4908: the provider transports and owner-captured `recorded-sandbox` fixtures before provider activation (#4460's fakes alone do not meet it) | High: provider/accounting |
-| M9 — Prove and back-post the complete journal | R26 dry-run/apply tool, exact adopted provider coverage, missing-source report and structural/legacy parity census, owner-run command card and tested rollback reconstruction. Includes the credit rows written before M5, moved here from #4517 (owner, 30 Dec 2026, [record](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8204358528)). No read switch. | M2–M8; D3; discharge original #3584 history blockers | High: historical money |
+| M9 — Prove and back-post the complete journal | R26 dry-run/apply tool, exact adopted provider coverage, missing-source report and structural/legacy parity census, owner-run command card and tested rollback reconstruction. Includes the credit rows written before M5, moved here from #4517 (owner, 30 Dec 2026, [record](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8204358528)). No read switch. For group payments (ALP-1367) the dry run reads both receipt keys against each receipt's own payment evidence and the frozen shares, skips a payment already covered, lists what is missing, ambiguous or different, and posts only a proven gap under the same rule. It never places old cash by the settlement's latest payment. | M2–M8; D3; discharge original #3584 history blockers | High: historical money |
 | M10 — Route every Xero member-money change through one door | Versioned inbox/object heads, ownership registry, echo/stale/void handling, outside-spend/reversal and tasks; cohort activation plus old-worker drain and journal-derived compatibility. Remove replaced recount mutations. | M4–M9, D2/D3, per-pair proofs run through the #4908 transports (the #4460 fakes behind the app's real clients) | Critical: inbound authority/concurrency |
 | M11 — Establish #3584 reader projections and parity | Shared pure statement/balance/store and golden corpus, extend existing parity census to journal accounts without moving a surface. | M9; existing whole-history `GATE_OPEN` | High: reader correctness |
 | M12 — Move #3584 surfaces in their approved order | Separate reader PRs: officer panel, member panel, history, confirmation, finance, modification email and data export. Preserve blueprint pins, instrument reads and approval rules; each surface reverts alone. | M11; each surface's parity/decision gates; M10 before exposing newly accepted inbound facts | High: member-visible money |

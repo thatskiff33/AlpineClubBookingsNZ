@@ -1,9 +1,9 @@
-import { PaymentSource, Prisma, type PrismaClient, type StripeBalanceTransactionEvidence } from "@prisma/client";
+import { Prisma, type PrismaClient, type StripeBalanceTransactionEvidence } from "@prisma/client";
 import { z } from "zod";
 import { decodeRawRows } from "../../raw-sql-rows";
 import { STRIPE_TRANSACTION_TYPES } from "../../stripe-balance-classification";
-import { eventKeyPrefixOf, memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
-import { journalKeysOfStripeClearingLegs, readStripeGroupReceiptKeys } from "./stripe-clearing-read";
+import { eventKeyPrefixOf, GROUP_CARD_RECEIPT_KEY_PART, memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
+import { GROUP_RECEIPT_CASH_INTENT_SQL, GROUP_RECEIPT_CASH_LEGS_SQL, journalKeysOfStripeClearingLegs, readStripeGroupReceiptKeys } from "./stripe-clearing-read";
 import { MemberMoneyPlanError, type MemberMoneyAmountLeg, type MemberMoneyPostingContext, type MemberMoneySource } from "./plan";
 import { readStripeFeeComponents, stripeFeeComponentAccount, type StripeFeeComponent } from "../../stripe-fee-tax-treatment";
 import { postMemberMoneyEvent } from "./post";
@@ -44,13 +44,12 @@ export interface StripeProviderFactCandidates {
   reversedEventKeys: ReadonlySet<string>;
 }
 
-type Db = Pick<PrismaClient, "$queryRaw" | "memberMoneyEvent" | "stripeBalanceTransactionEvidence" | "groupBookingSettlement">;
+type Db = Pick<PrismaClient, "$queryRaw" | "memberMoneyEvent" | "stripeBalanceTransactionEvidence">;
 
 const CANDIDATE_ROW = z.object({ id: z.string(), kind: z.enum(["FEE", "PAYOUT", "PAYOUT_RETURN"]) });
 
 const prefix = {
   capture: eventKeyPrefixOf(memberMoneyEventKeys.capture),
-  groupReceipt: eventKeyPrefixOf(memberMoneyEventKeys.groupReceipt),
   refund: eventKeyPrefixOf(memberMoneyEventKeys.refund),
   fee: eventKeyPrefixOf(memberMoneyEventKeys.stripeFee),
   payout: eventKeyPrefixOf(memberMoneyEventKeys.stripePayout),
@@ -61,7 +60,7 @@ const prefix = {
  * The stored balance transactions in the journal's currency that still need a posting, oldest first, by anti-join on
  * the event key each would post:
  *
- * - a member item's fee, only once its R06 (`capture:<intent>`), group receipt, or R12 (`refund:<refund>`) is in the journal, so a
+ * - a member item's fee, only once its R06 (`capture:<intent>`), the group receipt that names its payment, or its R12 (`refund:<refund>`) is in the journal, so a
  *   fee that arrives before its capture waits for it;
  * - a payout's own transaction, only once its stored head is PAID (a manual payout included), and only when it was
  *   created on or after `payoutsFrom`, the instant frozen the first time the postings were turned on. That instant
@@ -77,6 +76,14 @@ export async function readStripeProviderFactCandidates(
 ): Promise<StripeProviderFactCandidates> {
   const eventExists = (keyPrefix: string, id: Prisma.Sql) =>
     Prisma.sql`EXISTS (SELECT 1 FROM "MemberMoneyEvent" m WHERE m."eventKey" = ${keyPrefix}::text || ${id})`;
+  /**
+   * The card payments a group receipt is of, by the cash legs `readStripeGroupReceiptKeys` reads. Its key check is spelt
+   * again because SQL cannot call it: the event's key is the settlement's or that payment's own (ALP-1367).
+   */
+  const receiptIntent = GROUP_RECEIPT_CASH_INTENT_SQL;
+  const firstReceiptKey = Prisma.sql`${eventKeyPrefixOf(memberMoneyEventKeys.groupReceipt)}::text || m."sourceIdentity"`;
+  const groupPaidIntents = Prisma.sql`SELECT ${receiptIntent} FROM ${GROUP_RECEIPT_CASH_LEGS_SQL} AND ${receiptIntent} IS NOT NULL
+              AND m."eventKey" IN (${firstReceiptKey}, ${firstReceiptKey} || ${GROUP_CARD_RECEIPT_KEY_PART}::text || (${receiptIntent}))`;
   const captureTypes = Prisma.join(STRIPE_TRANSACTION_TYPES.capture);
   const refundTypes = Prisma.join(STRIPE_TRANSACTION_TYPES.refund);
   const failureTypes = Prisma.join(STRIPE_TRANSACTION_TYPES.payoutFailure);
@@ -92,9 +99,7 @@ export async function readStripeProviderFactCandidates(
     WHERE lower(e.currency) = lower(${currency}::text) ${notThese} AND (
       (e."feeCents" <> 0 AND NOT ${eventExists(prefix.fee, Prisma.sql`e.id`)} AND (
         (e.type IN (${captureTypes}) AND (${eventExists(prefix.capture, Prisma.sql`e."paymentIntentId"`)}
-          OR EXISTS (SELECT 1 FROM "GroupBookingSettlement" s
-            WHERE s."stripePaymentIntentId" = e."paymentIntentId" AND s.source = ${PaymentSource.STRIPE}::"PaymentSource"
-              AND ${eventExists(prefix.groupReceipt, Prisma.sql`s.id`)})))
+          OR e."paymentIntentId" IN (${groupPaidIntents})))
         OR (e.type IN (${refundTypes}) AND ${eventExists(prefix.refund, Prisma.sql`e."stripeRefundId"`)})))
       OR (e.type IN (${payoutTypes})
         AND EXISTS (SELECT 1 FROM "StripePayout" p WHERE p.id = e."payoutId" AND p.status = 'PAID')
