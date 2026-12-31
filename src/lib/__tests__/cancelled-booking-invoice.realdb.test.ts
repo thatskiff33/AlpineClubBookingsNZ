@@ -812,7 +812,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
           { change: "removed", cents: 0, told: ["reduced $50.00"] },
           { change: "raised to 80 dollars", cents: 8_000, told: ["increased $30.00"] },
         ];
-        it.each(([0, 50, 100] as const).flatMap((back) => changes.map((one) => ({ back, ...one }))))("MUTATION: $back percent back, the allocation $change in Xero: officers are told once, and no balance moves", async ({ back, cents, told }) => {
+        it.each(([0, 50, 100] as const).flatMap((back) => changes.map((one) => ({ back, ...one }))))("$back percent back, the allocation $change in Xero: no balance moves, and only a change is told, once", async ({ back, cents, told }) => {
           const note = await partCreditAllocated(how, back);
           await cancelledAndSettled();
           const restored = await h.prisma.memberCredit.aggregate({ where: { restoredFromBookingId: h.BOOKING }, _sum: { amountCents: true } });

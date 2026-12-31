@@ -40,7 +40,7 @@ const h = vi.hoisted(() => {
       aggregate: memberCreditAggregate,
     },
     memberCreditNoteAllocation: { aggregate: allocationAggregate },
-    memberCreditCashAllocation: { findMany: cashSliceFindMany },
+    memberCreditCashAllocation: { findMany: cashSliceFindMany, aggregate: async () => ({ _sum: { heldCents: ((await cashSliceFindMany()) as Array<{ heldCents: number }>).reduce((sum, slice) => sum + slice.heldCents, 0) } }) },
     memberCreditCashReturn: { aggregate: cashReturnAggregate },
     payment: { findUnique: paymentFindUnique, update: paymentUpdate },
     xeroSyncOperation: { findMany: operationFindMany },
@@ -500,12 +500,23 @@ describe("provider-aware inbound applied-credit repair", () => {
       { name: "cut", to: 3_000, told: ["reduced $20.00"] },
       { name: "removed", to: 0, told: ["reduced $50.00"] },
       { name: "raised", to: 8_000, told: ["increased $30.00"] },
-    ])("captured money also paid for it and none of the credit came back: the allocation $name in Xero moves no credit and is told once", async ({ to, told }) => {
+    ])("captured money also paid for it and none of the credit came back: the allocation $name in Xero moves no credit, and only a change is told, once", async ({ to, told }) => {
       cancelled({ appliedCents: 5_000, restoredCents: 0, allocated: { "cn-1": 5_000 } });
       h.tx.booking.findUnique.mockResolvedValue({
         status: "CANCELLED",
         payment: { id: "payment-1", bookingId: "booking-1", source: "STRIPE", status: "SUCCEEDED", amountCents: 15_000, refundedAmountCents: 0, transactions: [{ status: "SUCCEEDED" }], booking: { organiserSettled: false, parentBookingId: null } },
       });
+      expect(await sync("cn-1", to)).toEqual(told);
+      expect(await sync("cn-1", to)).toEqual([]);
+    });
+
+    // 50 dollars kept: 20 of it an overpayment holds, so a credit note may hold 30.
+    it.each([
+      { name: "the 30 dollars the notes may hold", before: 0, to: 3_000, told: [] },
+      { name: "15 dollars above them", before: 3_000, to: 4_500, told: ["increased $15.00"] },
+    ])("part of the kept credit came from an overpayment: a note raised to $name", async ({ before, to, told }) => {
+      cancelled({ appliedCents: 5_000, restoredCents: 0, allocated: { "cn-1": before } });
+      h.cashSliceFindMany.mockResolvedValue([{ id: "slice-1", heldCents: 2_000 }]);
       expect(await sync("cn-1", to)).toEqual(told);
       expect(await sync("cn-1", to)).toEqual([]);
     });

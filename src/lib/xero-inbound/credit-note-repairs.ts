@@ -20,7 +20,7 @@ import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { postMemberCreditApplication, postMemberCreditGiveBack, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
 import { buildBookingAppliedCreditDescription, CANCELLED_BOOKING_STATUS, cancellationCreditRestoreWhere, isBookingAppliedCreditDescription, keptAppliedCreditCents } from "@/lib/member-credit-booking-rows";
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
-import { bookingNoteAllocatedCents, loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
+import { bookingNoteAllocatedCents, loadBookingClearingCoverage, loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
 import { UNSTAMPED_APPLIED_CREDIT } from "@/lib/xero-applied-credit-ledger-state";
 import { assertNoAppliedCreditDeallocationFence } from "@/lib/xero-applied-credit-operation-serialization";
 import type { ClubFormat } from "@/lib/club-format";
@@ -961,9 +961,12 @@ export async function repairAccountCreditAllocationBusinessState(
       const providerAwareAppliedCents = preciseCents + unallocatedCents + cashCoveredCents;
       const ledgerDeltaCents = providerAwareAppliedCents - currentAppliedCents;
       if (restoredCents !== null) {
+        const keptCents = keptAppliedCreditCents({ bookingStatus: CANCELLED_BOOKING_STATUS, appliedCreditCents: currentAppliedCents, restoredCreditCents: restoredCents });
+        // Kept credit an overpayment still holds is no note's to allocate, so a note's rise is measured without it.
+        const { xeroAllocatedCashCreditCents } = await loadBookingClearingCoverage(tx, payment.bookingId);
         const { changeCents, ...detail } = settledAllocationChange({
           beforeCents: allocatedBeforeCents, allocatedCents: preciseCents,
-          keptCents: keptAppliedCreditCents({ bookingStatus: CANCELLED_BOOKING_STATUS, appliedCreditCents: currentAppliedCents, restoredCreditCents: restoredCents }),
+          keptCents: Math.max(0, keptCents - xeroAllocatedCashCreditCents),
         });
         if (changeCents !== 0) {
           skippedAllocations += 1;

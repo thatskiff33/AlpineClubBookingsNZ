@@ -10024,10 +10024,11 @@ lock, distinguishes zero returned from a live ledger. Settled credit takes
 no new `BOOKING_APPLIED` row. For it alone the repair totals the booking's note
 allocations twice under that lock, before and after it records Xero's, and only
 the difference is told (`INV-PAY-194`): a drop whole, a rise above the amount
-kept or the total before, whichever is larger. So a replay tells nobody, and an
+kept (less what an overpayment holds) or the total before, whichever is larger. So a replay tells nobody, and an
 alert lost to a stop between the commit and the send is not sent again. A
 booking allocated before note slices were kept has no total before, so its first
-sync after the cancel can tell of a change that is not one.
+sync after the cancel can tell of a change that is not one, or miss a cut that
+is.
 The change is alerted after its own booking's commit, before the note's next
 booking is read (`notifyXeroSyncError`,
 `applied-credit-restored-booking-allocation-change`) and recorded as a critical
