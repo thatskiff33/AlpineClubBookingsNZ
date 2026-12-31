@@ -108,7 +108,7 @@ export async function readRecountedRefundedTotal(
 ): Promise<{ refundedAmountCents: number; correctionCents: number; rowsCarryTheCorrection: boolean }> {
   const booking = await store.booking.findUniqueOrThrow({ where: { id: payment.bookingId }, select: { status: true, organiserSettled: true } });
   const links = await decideLinkedRefundedTotalCents(store, [{ ...payment, refundedAmountCents: rowsRefundedCents }]);
-  const { cents, correctionCents, failedCardRefundCents = 0 } = links.get(payment.id) ?? { cents: 0, correctionCents: 0 };
+  const { cents, correctionCents } = links.get(payment.id) ?? { cents: 0, correctionCents: 0 };
   const rowsCarryTheCorrection = ROWS_CARRY_THE_CORRECTION[booking.status];
   const besideRowsCents = rowsCarryTheCorrection ? 0 : correctionCents;
   const storedCents = Math.max(rowsRefundedCents, Math.min(payment.amountCents, rowsRefundedCents + besideRowsCents));
@@ -116,7 +116,6 @@ export async function readRecountedRefundedTotal(
     payment: { ...payment, refundedAmountCents: storedCents, booking },
     decidedCents: cents,
     correctionCents,
-    failedCardRefundCents,
     creditNoteId: null,
     quiet: true,
   });

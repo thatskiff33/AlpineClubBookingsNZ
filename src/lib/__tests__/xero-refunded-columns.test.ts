@@ -34,7 +34,6 @@ function decide(decidedCents: number, overrides: Record<string, unknown> = {}, o
   return decideXeroRefundedColumns(store, {
     payment: { ...payment(overrides), booking: { organiserSettled } } as never,
     decidedCents,
-    failedCardRefundCents: 0,
     creditNoteId: "cn-1",
   });
 }
@@ -63,7 +62,7 @@ describe("decideXeroRefundedColumns (#4449)", () => {
   });
 
   it("ALP-1068: a recount's silent decision asks the floor to log nothing", async () => {
-    await decideXeroRefundedColumns(store, { payment: payment() as never, decidedCents: 1_000, failedCardRefundCents: 0, creditNoteId: null, quiet: true });
+    await decideXeroRefundedColumns(store, { payment: payment() as never, decidedCents: 1_000, creditNoteId: null, quiet: true });
     expect(mocks.floor).toHaveBeenLastCalledWith(store, expect.objectContaining({ quiet: true }));
   });
 

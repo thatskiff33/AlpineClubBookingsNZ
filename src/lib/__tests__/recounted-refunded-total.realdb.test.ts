@@ -696,6 +696,18 @@ const chargeRefundedCents = async (id: string) => (await prisma.paymentTransacti
       expect(await audited("aboveRecount")).toEqual([]);
     });
 
+    it("MUTATION CANCEL, DROPPED BESIDE A REFUND: the cancel puts the correction beside the $50 the rows hold, so nothing is left to appeal for", async () => {
+      await keptThenRaised();
+      await droppedByAnOldRecount();
+      await prisma.$transaction((tx) => payments.applyLocalRefundAllocation({ paymentId: PAYMENT_ID, amountCents: 5_000, store: tx }));
+      await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { refundedAmountCents: 5_000 } });
+      // $300 paid, less the $100 correction and the $50 refund.
+      await expectCancelCredits(15_000);
+      expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 30_000, status: "REFUNDED" });
+      expect(await rowsRefundedCents()).toBe(30_000);
+      expect(await appealCeilingCents()).toBe(0);
+    });
+
     /** A cancel as a release before ALP-1230 left it: the price credited though the correction had been dropped, and only that on the rows. */
     async function cancelledByAnOldRelease(credited: number): Promise<void> {
       await prisma.booking.update({ where: { id: BOOKING_ID }, data: { status: "CANCELLED" } });

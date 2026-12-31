@@ -6,7 +6,7 @@
 import { vi } from "vitest";
 import type { NoteOnlyBesideRows } from "@/lib/xero-inbound/note-only-beside-rows";
 
-const NO_NOTE: NoteOnlyBesideRows = { rowsCents: 0, provedCents: 0, failedCardNoteCents: 0, unclear: [], unclearCents: 0, heldCents: 0, refundRaisedAt: null };
+const NO_NOTE: NoteOnlyBesideRows = { rowsCents: 0, provedCents: 0, unclear: [], unclearCents: 0, heldCents: 0, refundRaisedAt: null };
 
 export const noNoteBesideRows = () => ({ readNoteOnlyBesideRows: async () => NO_NOTE });
 

@@ -112,8 +112,8 @@ export type NoteOnlyReading = NoteOnlyRefunds & {
   unnamed: UnnamedRefundNote[];
   /** The doubt that is about every unnamed note, since nothing says which one it is about. */
   aboutEveryNote: Extract<LateCashNoteRefundDoubt, "may-be-recorded" | "hold-released"> | null;
-  /** The live notes whose raising row says they were a card refund's, with the refund it names, if any. */
-  cardNotes: Array<{ cardRefundId: string | null; cents: number }>;
+  /** The notes whose raising row says they were a card refund's, voided ones too, with the refund it names, if any. */
+  cardNotes: Array<{ cardRefundId: string | null; cents: number | null }>;
 };
 
 /** What the payment gave back that only its refund notes record, and the first reason any of it is not proved. */
@@ -151,7 +151,7 @@ export async function readUnnamedRefundNotes(tx: Tx, paymentId: string): Promise
     }
     const raisedBy = await readRefundNoteRaisingRow(paymentId, link.xeroObjectId, tx);
     if (isCardRefundRow(raisedBy)) {
-      if (live.has(link.xeroObjectId)) cardNotes.push({ cardRefundId: cardRefundIdOfNoteRow(raisedBy!), cents: Math.max(0, (await recordedRefundNoteAmountCents(paymentId, link, tx)) ?? 0) });
+      cardNotes.push({ cardRefundId: cardRefundIdOfNoteRow(raisedBy!), cents: await recordedRefundNoteAmountCents(paymentId, link, tx) });
       continue;
     }
     if (live.has(link.xeroObjectId)) everyUnnamed.push({ linkedNoteId: link.xeroObjectId, number: link.xeroObjectNumber ?? null, cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt });

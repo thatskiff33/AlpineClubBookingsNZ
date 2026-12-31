@@ -10,6 +10,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 const notes = vi.hoisted(() => ({ readUnnamedRefundNotes: vi.fn() }));
 vi.mock("@/lib/xero-inbound/note-only-refunds", () => notes);
+const failed = vi.hoisted(() => ({ readFailedLaterCardRefunds: vi.fn() }));
+vi.mock("@/lib/xero-inbound/failed-card-refund-recount", () => failed);
 
 import { editRefundHandBackOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { readNoteOnlyBesideRows } from "@/lib/xero-inbound/note-only-beside-rows";
@@ -30,9 +32,7 @@ const editRefund = (cents: number, at: Date) => ({ kind: "CANCELLED_BOOKING_HAND
 const unnamed = (list: ReturnType<typeof note>[], aboutEveryNote: string | null = null) => notes.readUnnamedRefundNotes.mockResolvedValue({ unnamed: list, aboutEveryNote, cardNotes });
 
 let cardNotes: Array<{ cardRefundId: string | null; cents: number }>;
-let failedRefunds: Array<{ stripeRefundId: string; amountCents: number; createdAt: Date; stripeCreatedAt: Date | null }>;
 const tx = {
-  paymentRefund: { findMany: async ({ where }: { where: { stripeRefundId: { notIn: string[] } } }) => failedRefunds.filter(({ stripeRefundId }) => !where.stripeRefundId.notIn.includes(stripeRefundId)) },
   paymentTransaction: { aggregate: async () => ({ _sum: { refundedAmountCents: rowsCents } }) },
   payment: { findUniqueOrThrow: async () => ({ bookingId: "booking-1", booking: { status } }) },
   bookingEvent: { findMany: async () => asked.map((one) => ({ snapshot: { kind: "bank_refund_held", ...one } })) },
@@ -59,7 +59,7 @@ beforeEach(() => {
   requests = [];
   checkTasks = [];
   cardNotes = [];
-  failedRefunds = [];
+  failed.readFailedLaterCardRefunds.mockResolvedValue([]);
   unnamed([]);
 });
 
@@ -117,31 +117,50 @@ describe("beside a $200 refund on the rows", () => {
 });
 
 describe("beside a card refund Stripe failed later", () => {
-  const failed = (cents: number, at: Date) => { failedRefunds = [{ stripeRefundId: "re_1", amountCents: cents, createdAt: at, stripeCreatedAt: null }]; };
-  const mayBe = async () => (await readNoteOnlyBesideRows(tx, "payment-1")).failedCardNoteCents;
+  // $50 by card on day 1, failed since; a $130 bank refund typed in on day 2; the edit's own refund on day 10.
+  const failedRefund = (cents = 5_000, madeAt = day(1)) => failed.readFailedLaterCardRefunds.mockResolvedValue([{ paymentId: "payment-1", stripeRefundId: "re_1", amountCents: cents, madeAt }]);
+  const typed = note("typed", 13_000, day(2));
 
-  it("MUTATION: a proved note recorded since it was made may be its paperwork, up to what failed", async () => {
-    failed(8_000, day(5));
-    unnamed([note("a", 15_000, day(9))]);
-    await expect(mayBe()).resolves.toBe(8_000);
-    unnamed([note("a", 5_000, day(9))]);
-    await expect(mayBe()).resolves.toBe(5_000);
+  it("MUTATION: a note of exactly its cents is its paperwork, whichever side of the edit's refund it is on: neither counted nor asked about", async () => {
+    failedRefund();
+    for (const its of [note("its", 5_000, day(3)), note("its", 5_000, day(11))]) {
+      unnamed([typed, its]);
+      await expect(read()).resolves.toEqual({ provedCents: 13_000, unclearCents: 0, heldCents: 0 });
+    }
   });
 
-  it("MUTATION: an older note never is", async () => {
-    failed(8_000, day(5));
-    unnamed([note("a", 15_000, day(4))]);
-    await expect(mayBe()).resolves.toBe(0);
+  it("MUTATION: only one note is, and never one from before it was made", async () => {
+    failedRefund(5_000, day(5));
+    unnamed([note("older", 5_000, day(4)), note("its", 5_000, day(6)), note("another", 5_000, day(7))]);
+    await expect(read()).resolves.toEqual({ provedCents: 10_000, unclearCents: 0, heldCents: 0 });
   });
 
-  it("MUTATION: nor is any other note, where a card note already answers it", async () => {
-    failed(8_000, day(5));
-    cardNotes = [{ cardRefundId: "re_1", cents: 8_000 }];
-    unnamed([note("a", 15_000, day(9))]);
-    await expect(mayBe()).resolves.toBe(0);
-    cardNotes = [{ cardRefundId: null, cents: 6_000 }];
-    unnamed([note("a", 15_000, day(9))]);
-    await expect(mayBe()).resolves.toBe(2_000);
+  it("MUTATION: nor one an officer has called a second refund", async () => {
+    failedRefund();
+    unnamed([note("a", 5_000, day(11))]);
+    askedAbout("a", 5_000, "REJECTED");
+    await expect(read()).resolves.toMatchObject({ provedCents: 5_000 });
+  });
+
+  it("MUTATION: with no note of its own, as much of a later note as it came to is held, once; an older note is counted whole", async () => {
+    failedRefund(5_000, day(1));
+    unnamed([typed, note("b", 9_000, day(3))]);
+    await expect(read()).resolves.toEqual({ provedCents: 17_000, unclearCents: 5_000, heldCents: 5_000 });
+    failedRefund(5_000, day(5));
+    unnamed([typed]);
+    await expect(read()).resolves.toEqual({ provedCents: 13_000, unclearCents: 0, heldCents: 0 });
+  });
+
+  it("MUTATION: a card note that names it answers it, voided or not, and so does one of its cents that names no refund", async () => {
+    failedRefund();
+    for (const one of [{ cardRefundId: "re_1", cents: 0 }, { cardRefundId: null, cents: 5_000 }]) {
+      cardNotes = [one];
+      unnamed([typed, note("bank", 5_000, day(3))]);
+      await expect(read()).resolves.toEqual({ provedCents: 18_000, unclearCents: 0, heldCents: 0 });
+    }
+    cardNotes = [{ cardRefundId: null, cents: 4_000 }, { cardRefundId: "re_other", cents: 5_000 }];
+    unnamed([typed]);
+    await expect(read()).resolves.toEqual({ provedCents: 8_000, unclearCents: 5_000, heldCents: 5_000 });
   });
 });
 

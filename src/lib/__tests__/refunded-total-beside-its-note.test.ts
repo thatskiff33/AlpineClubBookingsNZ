@@ -14,12 +14,12 @@ vi.mock("@/lib/bank-refund-void-scan", () => ({ hasVoidAwaitingFollowUp: m.voidW
 
 import { decideXeroRefundedColumns } from "@/lib/xero-inbound/xero-refunded-columns";
 
-const beside = (over: Record<string, number>) => m.beside.mockResolvedValue({ rowsCents: 0, provedCents: 0, failedCardNoteCents: 0, unclearCents: 0, heldCents: 0, unclear: [], refundRaisedAt: null, ...over });
+const beside = (over: Record<string, number>) => m.beside.mockResolvedValue({ rowsCents: 0, provedCents: 0, unclearCents: 0, heldCents: 0, unclear: [], refundRaisedAt: null, ...over });
 /** $400 paid. `stored` is the total now, `links` what the live notes count. */
-async function decide({ stored, links, rows, corrections = 0, failed = 0, source = "INTERNET_BANKING" }: { failed?: number; stored: number; links: number; rows: number; corrections?: number; source?: string }) {
+async function decide({ stored, links, rows, corrections = 0, source = "INTERNET_BANKING" }: { stored: number; links: number; rows: number; corrections?: number; source?: string }) {
   const store = { paymentTransaction: { aggregate: async () => ({ _sum: { refundedAmountCents: rows } }) }, paymentRefund: { findMany: async () => [] } } as never;
   const payment = { id: "payment-1", bookingId: "booking-1", source, amountCents: 40_000, refundedAmountCents: stored, status: PaymentStatus.PARTIALLY_REFUNDED, booking: { organiserSettled: false } } as never;
-  const { refundedAmountCents, floorAlert } = await decideXeroRefundedColumns(store, { payment, decidedCents: links, correctionCents: corrections, failedCardRefundCents: failed, creditNoteId: null });
+  const { refundedAmountCents, floorAlert } = await decideXeroRefundedColumns(store, { payment, decidedCents: links, correctionCents: corrections, creditNoteId: null });
   return { refunded: refundedAmountCents, alerted: floorAlert !== null };
 }
 
@@ -48,18 +48,6 @@ describe("a refund only its note records, beside one on the rows", () => {
     beside({ rowsCents: 30_000, provedCents: 36_000 });
     await expect(decide({ stored: 36_000, links: 36_000, rows: 30_000 })).resolves.toMatchObject({ refunded: 40_000 });
   });
-});
-
-it("MUTATION: never adds a card refund Stripe failed later beside the rows, and takes off no more than the failure or the notes it may be", async () => {
-  // $30 stood on the rows; the failed $80 left its note in Xero.
-  beside({ rowsCents: 3_000, provedCents: 8_000, failedCardNoteCents: 8_000 });
-  await expect(decide({ stored: 0, links: 3_000, rows: 3_000, failed: 8_000 })).resolves.toMatchObject({ refunded: 3_000 });
-  // An older $360 bank refund's note is not the failed refund's, whatever failed since.
-  beside({ rowsCents: 4_000, provedCents: 36_000 });
-  await expect(decide({ stored: 36_000, links: 28_000, rows: 4_000, failed: 8_000 })).resolves.toMatchObject({ refunded: 40_000 });
-  // Nor is more taken off than the links were less by.
-  beside({ rowsCents: 4_000, provedCents: 20_000, failedCardNoteCents: 8_000 });
-  await expect(decide({ stored: 0, links: 12_000, rows: 4_000, failed: 5_000 })).resolves.toMatchObject({ refunded: 19_000 });
 });
 
 describe("a note that may repeat a refund on the rows", () => {
