@@ -9999,10 +9999,11 @@ against PostgreSQL in `ib-capacity-cancel-credit-restore.realdb.test.ts`. The Xe
 (`xero-inbound/credit-note-repairs.ts`) takes the **per-member credit ledger
 lock** (not `lock(1)`) so its `BOOKING_APPLIED` writes mutually exclude the
 credit spend engine, which takes the same key. Under that lock it also reads the
-booking's restore row: for a booking whose applied credit was already restored,
-a provider allocation change in either direction (a de-allocation that would
-credit the member, or a raise that would debit them) writes no `BOOKING_APPLIED`
-row. After commit it is alerted (`notifyXeroSyncError`,
+booking's restore rows. Without one, `appliedCreditSettledByCancel` under the
+same lock distinguishes zero returned from a live ledger. Settled credit takes
+no new `BOOKING_APPLIED` row. The booking's note allocations, including the
+one just recorded, need no alert up to the amount kept (`INV-PAY-194`).
+An excess or a refused removal is alerted after commit (`notifyXeroSyncError`,
 `applied-credit-restored-booking-allocation-change`) and recorded as a critical
 `xero` audit row (`xero.allocation.restored-booking-change-refused`, one per
 booking, note, direction and amount), because the email alert is throttled to

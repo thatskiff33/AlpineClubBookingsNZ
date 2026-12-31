@@ -8,7 +8,9 @@
   the refunded part back out: for $200 paid and $150 refunded, Xero shows the $50
   kept. A booking paid wholly with account credit gets no invoice where the member
   got all of it back. Where the club kept some, the invoice is raised and the
-  treasurer is told how much to allocate to it. If a refund's note is missing,
+  treasurer can use several of the member's credit notes. Sync no longer spends
+  that credit twice or alerts officers for allocating what was kept.
+  If a refund's note is missing,
   the app now queues it. Where a booking is cancelled in the moments its invoice is being raised, nobody is emailed and the
   treasurer gets a task on **Xero Operations** for anything still due, and one for
   any card money the invoice was too small to hold. Pressing Retry after a cancel

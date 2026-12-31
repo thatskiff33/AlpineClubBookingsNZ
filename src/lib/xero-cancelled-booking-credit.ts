@@ -9,7 +9,7 @@ import type { Prisma } from "@prisma/client";
 
 import { cardSettleAllocatesAppliedCredit } from "@/lib/xero-primary-invoice-fee-gap";
 import {
-  bookingAppliedCreditWhere, bookingNetAppliedCreditCents, CANCELLED_BOOKING_STATUS, cancellationCreditRestoreWhere, isCancellationCreditRestoreRow, keptAppliedCreditCents,
+  bookingAppliedCreditWhere, bookingNetAppliedCreditCents, CANCELLED_BOOKING_STATUS, cancellationCreditRestoreWhere, cancelledBookingKeptCreditCents,
 } from "@/lib/member-credit-booking-rows";
 import { prisma } from "@/lib/prisma";
 import { appliedCreditSettledByCancel } from "@/lib/xero-applied-credit-ledger-state";
@@ -22,9 +22,10 @@ async function readCreditOfCancelledBooking(bookingId: string, db: Db): Promise<
     where: { OR: [bookingAppliedCreditWhere(bookingId), cancellationCreditRestoreWhere(bookingId)] },
     select: { type: true, amountCents: true, description: true, restoredFromBookingId: true },
   });
-  const appliedCents = bookingNetAppliedCreditCents(rows);
-  const restoredCreditCents = rows.filter(isCancellationCreditRestoreRow).reduce((sum, row) => sum + row.amountCents, 0);
-  return { appliedCents, keptCents: keptAppliedCreditCents({ bookingStatus: CANCELLED_BOOKING_STATUS, appliedCreditCents: appliedCents, restoredCreditCents }) };
+  return {
+    appliedCents: bookingNetAppliedCreditCents(rows),
+    keptCents: cancelledBookingKeptCreditCents({ status: CANCELLED_BOOKING_STATUS, creditsApplied: rows, creditsFromCancellation: rows }),
+  };
 }
 
 /** Whether credit was all that paid for the booking, and its cancellation gave every cent of it back. */

@@ -1075,8 +1075,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   (`restoreCreditFromBooking`, `createCancellationCredit`'s held-as-credit
   refund, and the Xero inbound late-cash credit) all write that shape for one
   booking. Each branch's atomic status flip remains the primary single-flight (never-captured and `PENDING` claim first under the booking advisory lock), but the key means moving a credit-restoring path off the shared `lock(1)` cannot double a restore. The inbound
-  credit-note sync leaves a restored booking's ledger alone, alerting instead
-  (#3792).
+  credit-note sync leaves settled credit alone (#3792; alerts: `INV-PAY-194`).
   A CANCELLED booking may legitimately hold consumed credit with NO restore row
   only when its payment captured money (0%-tier paid cancels write no restore
   row; held-as-credit refunds keep the applied rows) or settled without cash
@@ -5804,7 +5803,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 **Related: `INV-PAY-018`** (what a cancel owes), **`INV-PAY-106`**,
 **`INV-PAY-110`** (late captures) **and `INV-INT-058`** (one invoice).
 
-A booking cancelled before it had a Xero invoice (ALP-1294):
+A booking cancelled before invoicing (ALP-1294):
 
 - **The cancel settled no captured money: no invoice**, a change fee included.
   Asked before the contact is made and before the send, never of a row that
@@ -5812,15 +5811,15 @@ A booking cancelled before it had a Xero invoice (ALP-1294):
 - **"Settled" is the cancel's recorded decision** (`INV-PAY-106`), not "was
   money captured": a capture kept after the cancel has its own invoice. A group
   organiser's cancel records none, so a joiner's captured payment counts.
-- **Paid wholly by account credit, all given back: no invoice either.** Where
-  the club kept some, it is raised, and the treasurer's task says how much to
-  allocate: the engine plans none after such a cancel (`INV-PAY-024`).
+- **Credit only:** all returned, no invoice. Otherwise the treasurer allocates
+  kept credit from the member's notes, raising only the missing amount
+  (`INV-PAY-024`). Sync never spends settled credit again, even with no restore
+  row. Allocations alert only above the kept total across notes. Removals still alert.
 - **Otherwise it is raised, and never emailed.** Its card payment is the net
   capture plus each refund a note of its own takes back out
   (`cardMoneyForCancelledBooking`). A refund no note will answer and a late
   capture stay off.
-- **Its missing notes are queued once it is linked**, or by a Retry. One refused
-  is the treasurer's task.
+- **Link or Retry queues missing notes.** Refusals go to the treasurer.
 - **A cancel during the create is seen at the link**: both take `lock(1)`. No
   difference is billed. What is due is the treasurer's task, and so is card
   money the invoice was too small to hold.
@@ -5830,6 +5829,5 @@ A booking cancelled before it had a Xero invoice (ALP-1294):
   card refunded in full first gets no invoice, though credit may be kept
   (ALP-1380); a refused shortfall invoice retried stays unpaid (ALP-1392); an
   earlier price cut's refund is still noted (ALP-1379).
-- Pinned by `cancelled-booking-invoice.realdb.test.ts`,
-  `xero-cancelled-booking-credit.test.ts` and
-  `primary-invoice-edit-race.realdb.test.ts`.
+- Tests: `cancelled-booking-invoice.realdb.test.ts`, `xero-inbound-applied-credit-repair.test.ts`,
+  `xero-cancelled-booking-credit.test.ts`, `primary-invoice-edit-race.realdb.test.ts`.

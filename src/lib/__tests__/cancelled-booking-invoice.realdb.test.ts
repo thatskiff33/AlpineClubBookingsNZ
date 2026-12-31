@@ -20,6 +20,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { unansweredCreatesHarness } from "./support/unanswered-creates-harness";
 
+const syncAlert = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/xero-error-alert", async (actual) => ({ ...((await actual()) as object), notifyXeroSyncError: syncAlert }));
+
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 vi.mock("@/lib/schedule-after-response", async () => (await import("./support/after-response-double")).afterResponseDouble());
 /** The invoices Xero was asked to email, and what runs just before the app decides to ask. */
@@ -581,15 +584,16 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
   });
 
   describe("account credit paid for all of it: 200 dollars, and no card", () => {
-    /** The member's own credit note of 200 dollars, all of it put on the booking, whose policy gives back `refundPercentage`. */
-    async function paidByCredit(refundPercentage: number) {
+    async function paidByCredit(refundPercentage: number, lots = [20_000]) {
       await h.prisma.cancellationPolicy.create({ data: { lodgeId: h.LODGE, daysBeforeStay: 0, refundPercentage, creditRefundPercentage: refundPercentage } });
       await h.bookingOfTwoNights(h.BOOKING, 20_000, { status: "PAID" });
       await h.prisma.payment.create({ data: { id: h.PAYMENT, bookingId: h.BOOKING, amountCents: 0, creditAppliedCents: 20_000, source: "STRIPE", status: "SUCCEEDED" } });
       const contact = h.fake.createContact("race-1294-credit", "Una Swered").contactID;
       await h.prisma.member.update({ where: { id: h.MEMBER }, data: { xeroContactId: contact } });
-      const note = h.fake.createCreditNote("race-1294-lot", contact, 20_000).creditNoteID;
-      await h.prisma.memberCredit.create({ data: { memberId: h.MEMBER, amountCents: 20_000, type: "CANCELLATION_REFUND", description: "Refunded", xeroCreditNoteId: note, createdAt: new Date(Date.now() - 86_400_000) } });
+      for (const [index, amountCents] of lots.entries()) {
+        const note = h.fake.createCreditNote(`race-1294-lot-${index}`, contact, amountCents).creditNoteID;
+        await h.prisma.memberCredit.create({ data: { memberId: h.MEMBER, amountCents, type: "CANCELLATION_REFUND", description: "Refunded", xeroCreditNoteId: note, createdAt: new Date(Date.now() - 86_400_000) } });
+      }
       await h.prisma.memberCredit.create({ data: { memberId: h.MEMBER, amountCents: -20_000, type: "BOOKING_APPLIED", description: "Applied", appliedToBookingId: h.BOOKING } });
     }
     const balance = async () => (await h.prisma.memberCredit.aggregate({ where: { memberId: h.MEMBER }, _sum: { amountCents: true } }))._sum.amountCents;
@@ -599,8 +603,8 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
     const HALF = /\$200\.00 still due.*kept \$100\.00 of the account credit.*do not void it.*allocate \$100\.00.*own credit note.*credit the other \$100\.00/;
     const ALL = /\$200\.00 still due.*kept \$200\.00 of the account credit.*do not void it.*allocate \$200\.00.*own credit note/;
 
-    async function creditInvoiceFailedThenCancelled(refundPercentage: number) {
-      await paidByCredit(refundPercentage);
+    async function creditInvoiceFailedThenCancelled(refundPercentage: number, lots?: number[]) {
+      await paidByCredit(refundPercentage, lots);
       await xeroRefusesTheFirst();
       await queueInvoice();
       await h.runWorkers();
@@ -610,6 +614,46 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       expect(invoices()).toEqual([]);
       expect(await balance()).toBe(200 * refundPercentage);
     }
+
+    const openCredit = () => h.fake.snapshot().creditNotes.reduce((sum, note) => sum + note.remainingCreditCents, 0);
+
+    it.each([
+      { name: "$120 and $80", back: 0, lots: [12_000, 8_000], amounts: [12_000, 8_000], alerts: 0 },
+      { name: "one $200 note", back: 0, lots: [20_000], amounts: [20_000], alerts: 0 },
+      { name: "$100 kept", back: 50, lots: [20_000], amounts: [10_000], alerts: 0 },
+      { name: "$100 kept across two notes", back: 50, lots: [8_000, 12_000], amounts: [8_000, 2_000], alerts: 0 },
+      { name: "$1 over across two notes", back: 50, lots: [8_000, 12_000], amounts: [8_000, 2_100], alerts: 1 },
+    ])("treasurer allocates $name after Retry", async ({ back, lots, amounts, alerts }) => {
+      await creditInvoiceFailedThenCancelled(back, lots);
+      await retryInvoice();
+      const { repairAccountCreditAllocationBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs");
+      const { invoices: raised, creditNotes } = h.fake.snapshot();
+      const invoiceId = raised[0]!.invoiceID;
+      syncAlert.mockClear();
+      for (const [index, amountCents] of amounts.entries()) {
+        const note = creditNotes[index]!.creditNoteID;
+        h.fake.allocate(`manual-${index}`, note, invoiceId, amountCents);
+        await repairAccountCreditAllocationBusinessState(note, [{ invoiceId, amountCents }]);
+        expect(await balance()).toBe(back * 200);
+      }
+      expect(openCredit()).toBe(20_000 - amounts.reduce((sum, cents) => sum + cents, 0));
+      expect(await h.prisma.memberCredit.count({ where: { appliedToBookingId: h.BOOKING, type: "BOOKING_APPLIED" } })).toBe(1);
+      expect(syncAlert).toHaveBeenCalledTimes(alerts);
+    });
+
+    it("a live booking returns $200 in both places when Xero removes its allocation", async () => {
+      await paidByCredit(0);
+      await queueInvoice();
+      await h.runWorkers();
+      const allocation = h.fake.snapshot().allocations[0]!;
+      expect(openCredit()).toBe(0);
+      expect(await balance()).toBe(0);
+      h.fake.removeAllocation(allocation.allocationID);
+      const { repairAccountCreditAllocationBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs");
+      await repairAccountCreditAllocationBusinessState(allocation.creditNoteID, []);
+      expect(openCredit()).toBe(20_000);
+      expect(await balance()).toBe(20_000);
+    });
 
     it("MUTATION: its invoice failed, and the cancel gave all the credit back: Retry raises nothing, closes the operation and says why", async () => {
       await creditInvoiceFailedThenCancelled(100);

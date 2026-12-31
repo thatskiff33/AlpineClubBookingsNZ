@@ -149,7 +149,7 @@ function gapSentence(input: PrimaryInvoiceReviewWording, format: ClubFormat): st
       allocateCents > 0 ? `${formatCents(input.keptCreditCents!, format)} of the account credit that paid for it` : null,
     ].filter(Boolean).join(" and ");
     const allocated = formatCents(allocateCents, format);
-    const allocate = allocateCents > 0 ? ` In Xero, allocate ${allocated} to this invoice from the member's own credit note; if they have none with that much left, raise one for it first.` : "";
+    const allocate = allocateCents > 0 ? ` In Xero, allocate ${allocated} to this invoice from the member's own credit notes, more than one if needed; raise a new one only for what they do not hold.` : "";
     const restCents = dueCents - allocateCents;
     const credit = restCents === 0 ? "" : allocateCents > 0 ? ` Then credit the other ${formatCents(restCents, format)}, which the member does not owe.` : ` Credit the ${amount} in Xero.`;
     return `${cancelled} The club kept ${kept}, and that money belongs on this invoice, so do not void it.${payment}${allocate}${credit} Then choose Resolve (fixed in Xero).`;

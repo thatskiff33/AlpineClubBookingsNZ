@@ -2617,8 +2617,9 @@ overmint). An organisation's booking is credited by neither arm: both raise one
 hand-back task instead (ALP-1111, below). The late-capacity-failure cancel also restores the booking's applied
 account credit in full, under the per-member credit-ledger lock and only once
 no applied-credit deallocation is unconverged (#3792). The inbound credit-note
-sync then leaves that booking's member ledger alone: a later de-allocation or
-raise in Xero on a booking with a restore row writes nothing, raises
+sync leaves settled credit alone even when the cancellation gave back nothing.
+The treasurer can allocate the amount kept across several notes without an
+alert (`INV-PAY-194`). A refused removal or an excess across notes raises
 `applied-credit-restored-booking-allocation-change` through
 `notifyXeroSyncError`, and records a critical `xero` audit row, which survives
 that alert's one-an-hour throttle (`INV-PAY-019`).

@@ -31,7 +31,9 @@ const h = vi.hoisted(() => {
   const auditLogFindFirst = vi.fn();
   const createAuditLog = vi.fn();
   const tx = {
+    booking: { findUnique: vi.fn() },
     memberCredit: {
+      findFirst: vi.fn().mockResolvedValue(null),
       findMany: vi.fn((args) => (isRestoreRead(args) ? memberCreditFindRestores(args) : memberCreditFindMany(args))),
       create: memberCreditCreate,
       update: memberCreditUpdate,
@@ -113,6 +115,7 @@ import {
 describe("provider-aware inbound applied-credit repair", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    h.tx.booking.findUnique.mockResolvedValue({ status: "PAID" });
     h.operationFindMany.mockResolvedValue([]);
     h.linkFindMany.mockResolvedValue([]);
     h.prisma.payment.findMany.mockResolvedValue([{
@@ -361,6 +364,29 @@ describe("provider-aware inbound applied-credit repair", () => {
     expect(h.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({
       metadata: expect.objectContaining({ direction: "increased", refusedCents: 1000 }),
     }));
+  });
+
+  it.each([
+    { name: "nothing restored, the first of two notes", restored: 0, target: 1200, total: 1200, alerts: 0 },
+    { name: "nothing restored, a cent over", restored: 0, target: 1200, total: 3001, alerts: 1 },
+    { name: "exactly the kept half", restored: 1500, target: 300, total: 1500, alerts: 0 },
+    { name: "a cent over across two notes", restored: 1500, target: 301, total: 1501, alerts: 1 },
+    { name: "more than kept even with no ledger difference", restored: 1500, target: 3000, total: 3000, alerts: 1 },
+  ])("kept credit: $name", async ({ restored, target, total, alerts }) => {
+    h.tx.booking.findUnique.mockResolvedValue({ status: "CANCELLED" });
+    h.memberCreditFindRestores.mockResolvedValue(restored ? [{ amountCents: restored }] : []);
+    h.memberCreditFindMany.mockResolvedValue([]);
+    h.allocationAggregate.mockResolvedValue({ _sum: { amountCents: total } });
+    h.memberCreditAggregate.mockResolvedValue({ _sum: { amountCents: -3000 } })
+      .mockResolvedValueOnce({ _sum: { amountCents: target === 3000 ? 0 : -3000 } });
+    await repairAccountCreditAllocationBusinessState("cn-1", [{ invoiceId: "invoice-1", amountCents: target }]);
+    expect(h.memberCreditCreate).not.toHaveBeenCalled();
+    expect(h.notifyXeroSyncError).toHaveBeenCalledTimes(alerts);
+    expect(h.createAuditLog).toHaveBeenCalledTimes(alerts);
+    if (alerts) expect(h.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({ direction: "increased", refusedCents: total - (3000 - restored) }),
+    }));
+    if (!restored) expect(h.lockLedger).toHaveBeenCalledBefore(h.tx.booking.findUnique);
   });
 
   it("creates no fresh applied-credit row on a restored booking either: the create branch is refused too (#3792)", async () => {
