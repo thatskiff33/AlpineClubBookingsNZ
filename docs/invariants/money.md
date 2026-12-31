@@ -1572,25 +1572,24 @@ them has not (owner decision, 31 Dec 2026, ALP-1396).
 
 - **Cover is read in Xero, never assumed.** The app's records only name candidates
   (`readCoverCandidates`): the row's invoice and its active links, less any retired or
-  excluded, recorded for another purpose, or raised for an app charge.
-  Each must then read as a sales invoice, approved or paid, above zero after credit
+  excluded, recorded for another purpose, or raised for an app charge, known by its
+  id or reference (`membershipFeeInvoices`). Each must then read as a sales invoice, approved or paid, above zero after credit
   notes, a strong subscription match for the season, on the member's own contact.
   Amounts are never compared.
-- **Doubt changes nothing.** An unreadable invoice, or a member with no contact,
-  neither clears a debt nor brings one back. An invoice left on a contact the member
-  no longer has is a completed "no": the debt returns. A cleared debt never returns
-  because a member left.
+- **Doubt changes nothing:** an unreadable invoice, or a member with no contact. An
+  invoice on a contact the member no longer has is a "no": the debt returns. It never
+  returns because a member left.
 - **Never cleared:** a bill holding any payment, applied or held; one a covered
   member is marked paid by hand on; one billed in the app only; one with a claim not
   yet released; one a later charge replaced. A mark after a clear brings the debt
   back, then records its cash.
-- **A family partly covered stays owed in full.** An officer is told once
-  (`VOIDED_FAMILY_BILL_PART_COVERED`).
+- **A family partly covered stays owed in full.** The season's look tells an officer
+  once (`VOIDED_FAMILY_BILL_PART_COVERED`); the task closes with the debt.
 - **Exact entries.** A clear reverses R18, or withdraws what was left of a bill
   partly let off; a return reverses that journal. Whether a charge stands is read
   from the whole chain (`journalStandingOfCharges`).
 - **Order.** Xero is read with no transaction open, then `lock(1)`, the charge row
-  and every local fact again. After a clear commits, Xero is read once more.
+  and every local fact again. After a clear commits, Xero is read again.
 
 Pins: `subscription-void-cover-settle.test.ts`, `subscription-void-cover.realdb.test.ts`,
 `member-money-subscription-posting.test.ts`, `member-money-subscription-census.test.ts`.

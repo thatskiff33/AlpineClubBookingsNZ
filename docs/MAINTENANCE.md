@@ -2575,7 +2575,10 @@ currency is told so.
 - `PAID_CHARGE_BILLED_AGAIN`: a voided charge that had been paid was billed again.
   The new bill is not in the journal. Decide which one the member owes.
 - `REPLACED_CHARGE_STILL_OWED`: a season is owed twice, on a voided charge and on
-  the bill that replaced it.
+  the bill that replaced it. One known cause: while a release carrying ALP-1396 went
+  out, the old version billed again a voided charge whose debt had been cleared and had
+  come back. Collect only the newer bill, and give the charge to a developer: nothing
+  takes the old one out by itself.
 - `MARK_WITHOUT_RECEIPT_AFTER_REBILL`: a family bill was voided, one member is marked
   paid by hand, and the rest were then billed again without them. The new bill took
   what was left of the old one out of the journal, so nothing records what that member paid. The cents

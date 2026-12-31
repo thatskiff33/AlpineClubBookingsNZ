@@ -18,6 +18,9 @@ const database = vi.hoisted(() => {
   return { membershipSubscriptionCharge: delegate("charges"), memberSubscription: delegate("rows"), xeroObjectLink: delegate("links"), $transaction: vi.fn(), $executeRaw: vi.fn() };
 });
 const raiseTask = vi.hoisted(() => vi.fn(async (_tx: unknown, _task: { message: string }) => true));
+const closeTasks = vi.hoisted(() => vi.fn(async (_tx: unknown, _task: unknown) => undefined));
+const callOptions = vi.hoisted(() => vi.fn((_options: { maxRetries?: number }) => undefined));
+const paused = vi.hoisted(() => ({ now: false }));
 const settleReceipt = vi.hoisted(() => vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => undefined));
 const log = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: database }));
@@ -27,7 +30,7 @@ vi.mock("@/lib/financial-year-server", () => ({ refreshFinancialYearConfig: asyn
 vi.mock("@/lib/membership-lockout-settings", () => ({ loadMembershipLockoutSettings: async () => ({ useFeeScheduleItemCodes: true, textFallbackEnabled: true }) }));
 vi.mock("@/lib/xero-mappings", () => ({ getResolvedAccountMapping: async () => ({ code: "203", itemCode: null }), getSubscriptionItemCodes: async () => ["SHARED"] }));
 vi.mock("@/lib/subscription-journal-postings", () => ({ postManualSubscriptionReceiptWhenSettled: settleReceipt }));
-vi.mock("@/lib/xero-primary-invoice-review-task", async (importOriginal) => ({ ...(await importOriginal<object>()), raiseStandingReviewTask: raiseTask }));
+vi.mock("@/lib/xero-primary-invoice-review-task", async (importOriginal) => ({ ...(await importOriginal<object>()), raiseStandingReviewTask: raiseTask, closeStandingReviewTasks: closeTasks }));
 vi.mock("@/lib/xero-api-client", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   getAuthenticatedXeroClient: vi.fn(async () => {
@@ -41,14 +44,14 @@ vi.mock("@/lib/xero-api-client", async (importOriginal) => ({
       return { body: { invoices: answer ? [typeof answer === "function" ? answer() : answer] : [] } };
     } } } };
   }),
-  callXeroApi: async (call: () => Promise<unknown>) => call(),
+  callXeroApi: async (call: () => Promise<unknown>, options: { maxRetries?: number }) => { callOptions(options); return call(); },
+  xeroCallsArePaused: () => paused.now,
 }));
 
-import { explainXeroFailure } from "@/lib/xero-failure-explanation";
-import { redactSensitiveText } from "@/lib/redact-sensitive-json";
+import { getXeroSyncCursorMetadata, type VoidedBillsToAskAgain } from "@/lib/xero-sync-cursors";
 import { isReplacedByLaterCharge, readCoverCandidates } from "@/lib/subscription-cover-facts";
 import {
-  judgeChargeCover, judgeInvoiceCover, partCoveredMessage, settleVoidedChargesOfRow, settleVoidedChargesOfSeason, settleVoidedChargesOnInvoice,
+  judgeChargeCover, judgeInvoiceCover, settleVoidedChargesOfRow, settleVoidedChargesOfSeason, settleVoidedChargesOnInvoice,
 } from "@/lib/subscription-void-cover-settle";
 import { clearCoveredVoidedCharge, lockSubscriptionCharges, restoreClearedVoidedCharge, resolveSubscriptionMoneyPostingContext, voidedChargeBooks } from "./support/subscription-doors-double";
 
@@ -96,6 +99,10 @@ describe("whether one invoice covers one member for the season", () => {
     ["no contact", { contact: undefined }],
   ])("not known: %s", (_name, over) => expect(judge(over)).toBe("unknown"));
 
+  it("not covered: one the app raised itself, whoever's contact it is on, even with an amount nobody can read", () => {
+    const own = (over: Partial<Invoice> = {}) => judgeInvoiceCover(invoice(over), { seasonYear: SEASON, contactId: "sams", match, raisedByApp: true });
+    expect([own(), own({ total: undefined })]).toEqual(["not-covered", "not-covered"]);
+  });
   it("not known: never read, or for a member with no Xero contact", () => {
     expect([judge(null), judge({}, null), judge({}, "")]).toEqual(["unknown", "unknown", "unknown"]);
   });
@@ -104,7 +111,7 @@ describe("whether one invoice covers one member for the season", () => {
 describe("whether a whole bill is covered", () => {
   const on = (candidates: string[], contactId = "sams", markedByHand = false, left = false) => ({ rowId: "row", contactId, markedByHand, left, candidates });
   const books = { state: "owed" as const, holdsPayment: false };
-  const readings = { match, invoices: new Map<string, Invoice | null>([["family", invoice()], ["gone", invoice({ status: Invoice.StatusEnum.VOIDED })], ["unread", null], ["anns", invoice({ contact: { contactID: "anns" } })]]) };
+  const readings = { match, raisedByApp: new Set<string>(), invoices: new Map<string, Invoice | null>([["family", invoice()], ["gone", invoice({ status: Invoice.StatusEnum.VOIDED })], ["unread", null], ["anns", invoice({ contact: { contactID: "anns" } })]]) };
   const judge = (...members: ReturnType<typeof on>[]) => judgeChargeCover({ seasonYear: SEASON, books, members }, readings);
 
   it("needs every member covered, by any one invoice each", () => {
@@ -161,6 +168,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   Object.assign(world, { charges: [], rows: [], links: [], xero: new Map([["family", invoice()]]), connected: true, inTransaction: false, order: [], sql: [] });
   books = new Map();
+  paused.now = false;
   for (const delegate of [database.membershipSubscriptionCharge, database.memberSubscription, database.xeroObjectLink]) {
     delegate.findMany.mockImplementation(async ({ where, select }: { where?: object; select?: object } = {}) => {
       if (world.inTransaction && select && "coverage" in select) world.order.push("read facts");
@@ -177,6 +185,8 @@ beforeEach(() => {
   clearCoveredVoidedCharge.mockImplementation(async (_tx, _journal, input) => { books.set((input as { chargeId: string }).chargeId, { state: "cleared", holdsPayment: false }); return 11_500; });
   restoreClearedVoidedCharge.mockImplementation(async (_tx, _journal, input) => { books.set((input as { chargeId: string }).chargeId, { state: "owed", holdsPayment: false }); return 11_500; });
 });
+const seasonLook = (askAgain?: VoidedBillsToAskAgain, year = SEASON) => settleVoidedChargesOfSeason(year, { pause: async () => { world.order.push("pause"); }, askAgain });
+const readsOf = () => world.order.filter((step) => step.startsWith("read ") && step !== "read facts");
 const settleRow = (id = "sam") => settleVoidedChargesOfRow({ id });
 
 describe("settling a voided bill", () => {
@@ -189,13 +199,15 @@ describe("settling a voided bill", () => {
     await settleRow();
     expect(cleared()).toEqual(["c"]);
     expect(database.$transaction).toHaveBeenCalledTimes(1);
+    // The officer's task, if any, closes with the debt.
+    expect(closeTasks).toHaveBeenCalledExactlyOnceWith(database, expect.objectContaining({ correlationKeys: ["voided-family-bill-part-covered:c"] }));
   });
 
   it("a family's one invoice is read once, for all their bills", async () => {
     voidedBill("c", [{ row: "sam", onInvoice: "family" }, { row: "kid", onInvoice: "family" }], {}, "cleared");
     voidedBill("d", [{ row: "tom", onInvoice: "family" }], {}, "cleared");
-    expect(await settleVoidedChargesOfSeason(SEASON)).toBe(true);
-    expect(world.order).toEqual(["read family"]);
+    expect(await seasonLook()).toEqual({});
+    expect(world.order).toEqual(["pause", "read family"]);
   });
 
   it("brings the debt back when nothing covers it any more, asking Xero nothing where the app already knows", async () => {
@@ -210,16 +222,16 @@ describe("settling a voided bill", () => {
     expect(restored()).toEqual(["c", "d"]);
   });
 
-  it.each<[string, boolean, () => void]>([
-    ["the read fails", false, () => world.xero.set("family", "down")],
-    ["Xero is not connected", false, () => { world.connected = false; }],
-    ["Xero holds no such invoice", true, () => world.xero.delete("family")],
-    ["Xero answers 404", true, () => world.xero.set("family", "missing")],
-  ])("changes nothing when %s, owed or cleared, and says whether Xero answered: %s", async (_name, answered, fault) => {
+  it.each<[string, readonly string[], () => void]>([
+    ["the read fails", ["c", "d"], () => world.xero.set("family", "down")],
+    ["Xero is not connected", ["c", "d"], () => { world.connected = false; }],
+    ["Xero holds no such invoice", [], () => world.xero.delete("family")],
+    ["Xero answers 404", [], () => world.xero.set("family", "missing")],
+  ])("changes nothing when %s, owed or cleared, and says which to ask about again: %s", async (_name, again, fault) => {
     voidedBill("c", [{ row: "sam", onInvoice: "family" }]);
     voidedBill("d", [{ row: "sam2", onInvoice: "family" }], {}, "cleared");
     fault();
-    expect(await settleVoidedChargesOfSeason(SEASON)).toBe(answered);
+    expect(await seasonLook()).toEqual(Object.fromEntries(again.map((id) => [id, { asked: 1, invoiceIds: ["family"] }])));
     expect([cleared(), restored(), database.$transaction.mock.calls]).toEqual([[], [], []]);
     expect(log.error).not.toHaveBeenCalled();
   });
@@ -255,7 +267,7 @@ describe("settling a voided bill", () => {
     ["one a member is marked paid by hand on", () => voidedBill("c", [{ row: "sam", onInvoice: "family", marked: true }])],
   ])("never clears %s", async (_name, given) => {
     given();
-    await settleVoidedChargesOfSeason(SEASON);
+    await seasonLook();
     await settleRow();
     expect([cleared(), restored(), raiseTask.mock.calls]).toEqual([[], [], []]);
   });
@@ -275,14 +287,18 @@ describe("settling a voided bill", () => {
 
   it("a family only partly covered stays owed, and an officer is told, under the charge's row and without the global lock", async () => {
     voidedBill("c", [{ row: "sam", onInvoice: "family" }, { row: "ann", contact: "anns" }]);
+    // An event about Sam says nothing: his family's next member may be about to be checked.
     await settleRow();
+    expect([raiseTask.mock.calls, database.$transaction.mock.calls]).toEqual([[], []]);
+    world.order = [];
+    expect(await seasonLook()).toEqual({});
     expect([cleared(), restored()]).toEqual([[], []]);
     expect(raiseTask).toHaveBeenCalledExactlyOnceWith(database, expect.objectContaining({ code: "VOIDED_FAMILY_BILL_PART_COVERED", correlationKey: "voided-family-bill-part-covered:c", localId: "c" }));
-    expect(world.order).toEqual(["read family", "lock c", "read facts", "commit"]);
+    expect(world.order).toEqual(["pause", "read family", "lock c", "read facts", "commit"]);
     // Told already: the next look reports no change of its own.
     expect(log.info).toHaveBeenCalledOnce();
     raiseTask.mockResolvedValueOnce(false);
-    await settleRow();
+    await seasonLook();
     expect(log.info).toHaveBeenCalledOnce();
     // Cleared once, then part covered: the debt is brought back first.
     books.set("c", { state: "cleared", holdsPayment: false });
@@ -290,9 +306,42 @@ describe("settling a voided bill", () => {
     expect(restored()).toEqual(["c"]);
   });
 
+  it("counts only members still with the club, and tells nobody where only one who has left has no invoice", async () => {
+    const [covered, left] = [{ row: "sam", onInvoice: "family" }, { row: "tom", contact: "toms", left: true }];
+    voidedBill("c", [covered, left]);
+    await seasonLook();
+    expect([raiseTask.mock.calls, cleared()]).toEqual([[], []]);
+    voidedBill("d", [covered, left, { row: "ann", contact: "anns" }]);
+    await seasonLook();
+    expect(raiseTask).toHaveBeenCalledOnce();
+    expect(raiseTask.mock.calls[0]![1].message).toContain("found none for 1 member who is still with the club");
+  });
+
+  it("asks Xero nothing about a bill marked paid by hand or holding a payment, and still brings a cleared one back for the mark", async () => {
+    voidedBill("c", [{ row: "sam", onInvoice: "family", marked: true }]);
+    voidedBill("d", [{ row: "ann", onInvoice: "family", marked: true }], {}, "cleared");
+    voidedBill("e", [{ row: "tom", onInvoice: "family" }]);
+    books.set("e", { state: "owed", holdsPayment: true });
+    expect(await seasonLook()).toEqual({});
+    expect([readsOf(), cleared(), restored()]).toEqual([[], [], ["d"]]);
+  });
+
+  it("an invoice the app raised for a charge or a joining fee, its id never saved, is known by the reference Xero shows", async () => {
+    voidedBill("c", [{ row: "sam", onInvoice: "family" }]);
+    world.charges.push({ id: "anns", xeroInvoiceId: null, invoiceReference: "MEMSUB-anns", coverage: [] });
+    for (const reference of ["MEMSUB-anns", "Entrance fee (Adult) - ann"]) {
+      world.xero.set("family", invoice({ reference }));
+      await settleRow();
+      expect(cleared()).toEqual([]);
+    }
+    world.xero.set("family", invoice({ reference: "Family subscription" }));
+    await settleRow();
+    expect(cleared()).toEqual(["c"]);
+  });
+
   it("tells nobody where no member is covered", async () => {
     voidedBill("c", [{ row: "sam" }, { row: "ann", contact: "anns" }]);
-    await settleRow();
+    await seasonLook();
     expect([raiseTask.mock.calls, database.$transaction.mock.calls]).toEqual([[], []]);
   });
 
@@ -315,7 +364,7 @@ describe("settling a voided bill", () => {
     expect(cleared()).toEqual([]);
     await settleVoidedChargesOfRow({ memberId: "sam-member", seasonYear: SEASON });
     expect(cleared()).toEqual(["c"]);
-    await settleVoidedChargesOfSeason(2027);
+    await seasonLook(undefined, 2027);
     expect(cleared()).toEqual(["c"]);
   });
 
@@ -323,13 +372,13 @@ describe("settling a voided bill", () => {
     voidedBill("bad", [{ row: "a", onInvoice: "family" }]);
     voidedBill("good", [{ row: "b", onInvoice: "family" }]);
     clearCoveredVoidedCharge.mockRejectedValueOnce(new Error("deadlock"));
-    await expect(settleVoidedChargesOfSeason(SEASON)).resolves.toBe(false);
+    await expect(seasonLook()).resolves.toEqual({ bad: { asked: 1, invoiceIds: [] } });
     expect([cleared(), books.get("bad")?.state, books.get("good")?.state]).toEqual([["bad", "good"], "owed", "cleared"]);
     expect(log.error).toHaveBeenCalledTimes(1);
     database.membershipSubscriptionCharge.findMany.mockRejectedValue(new Error("away"));
     database.xeroObjectLink.findMany.mockRejectedValue(new Error("away"));
     await expect(settleRow()).resolves.toBeUndefined();
-    await expect(settleVoidedChargesOfSeason(SEASON)).resolves.toBe(false);
+    await expect(seasonLook()).resolves.toBeNull();
     await expect(settleVoidedChargesOnInvoice("family")).resolves.toBeUndefined();
     expect(log.error).toHaveBeenCalledTimes(4);
   });
@@ -341,6 +390,91 @@ describe("settling a voided bill", () => {
     try { await settleRow(); } finally { inactive.mockRestore(); }
     expect(resolveSubscriptionMoneyPostingContext).toHaveBeenCalled();
     expect(database.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("the season's look, through a day (ALP-1396)", () => {
+  /** What one refresh after another asks Xero, each given what the last returned. */
+  async function day(refreshes: number) {
+    let again: VoidedBillsToAskAgain | undefined;
+    const asked: string[][] = [];
+    for (let n = 0; n < refreshes; n += 1) {
+      world.order = [];
+      again = (await seasonLook(again))!;
+      asked.push(readsOf());
+    }
+    return { asked, again };
+  }
+
+  it("asks four times at most for an invoice that never answers, and never again for the others", async () => {
+    voidedBill("c", [{ row: "sam", onInvoice: "stuck" }], {}, "cleared");
+    voidedBill("d", [{ row: "tom", onInvoice: "family" }], {}, "cleared");
+    world.xero.set("stuck", "down");
+    const { asked, again } = await day(7);
+    expect(asked).toEqual([["read stuck", "read family"], ["read stuck"], ["read stuck"], ["read stuck"], [], [], []]);
+    expect(again).toEqual({});
+    expect(log.warn).toHaveBeenCalledWith({ chargeId: "c", invoiceIds: ["stuck"] }, expect.stringContaining("asked again tomorrow"));
+  });
+
+  it("leaves a bill's answered invoices alone until the missing answer comes, then reads what it needs and settles", async () => {
+    voidedBill("c", [{ row: "sam", onInvoice: "stuck" }, { row: "ann", onInvoice: "family" }]);
+    world.xero.set("stuck", "down");
+    const first = (await seasonLook())!;
+    expect([readsOf(), first]).toEqual([["read stuck", "read family"], { c: { asked: 1, invoiceIds: ["stuck"] } }]);
+    world.order = [];
+    const second = (await seasonLook(first))!;
+    expect([readsOf(), second]).toEqual([["read stuck"], { c: { asked: 2, invoiceIds: ["stuck"] } }]);
+    world.xero.set("stuck", invoice());
+    expect(await seasonLook(second)).toEqual({});
+    expect(cleared()).toEqual(["c"]);
+  });
+
+  it("is not left waiting for an answer that could change nothing", async () => {
+    voidedBill("c", [{ row: "sam", onInvoice: "family" }], {}, "cleared");
+    otherLink("sam", "stuck");
+    world.xero.set("stuck", "down");
+    expect(await seasonLook()).toEqual({});
+  });
+
+  it("asks again after a clear Xero did not answer the second look for, and brings the debt back then", async () => {
+    voidedBill("c", [{ row: "sam", onInvoice: "family" }]);
+    let reads = 0;
+    world.xero.set("family", () => { reads += 1; if (reads === 2) throw new Error("no answer"); return invoice(reads > 2 ? { amountCredited: 300 } : {}); });
+    const again = (await seasonLook())!;
+    expect([cleared(), restored(), again]).toEqual([["c"], [], { c: { asked: 1, invoiceIds: ["family"] } }]);
+    expect(await seasonLook(again)).toEqual({});
+    expect(restored()).toEqual(["c"]);
+  });
+
+  it("sends nothing, and waits for nothing, while the app is resting its calls to Xero; those looks are not counted", async () => {
+    voidedBill("c", [{ row: "sam", onInvoice: "family" }]);
+    paused.now = true;
+    let again = (await seasonLook())!;
+    for (let n = 0; n < 5; n += 1) again = (await seasonLook(again))!;
+    expect([world.order, again]).toEqual([[], { c: { asked: 0, invoiceIds: ["family"] } }]);
+    paused.now = false;
+    expect(await seasonLook(again)).toEqual({});
+    expect(cleared()).toEqual(["c"]);
+  });
+
+  it("each request is paced and sent once; an officer's own look waits for nothing", async () => {
+    voidedBill("c", [{ row: "sam", onInvoice: "family" }]);
+    await seasonLook();
+    expect(world.order.filter((step) => step === "pause" || step === "read family")).toEqual(["pause", "read family", "pause", "read family"]);
+    expect(callOptions.mock.calls.map(([options]) => options.maxRetries)).toEqual([0, 0]);
+    voidedBill("d", [{ row: "tom", onInvoice: "family" }]);
+    world.order = [];
+    callOptions.mockClear();
+    await settleRow("tom");
+    expect(world.order).not.toContain("pause");
+    expect(callOptions.mock.calls.map(([options]) => options.maxRetries)).toEqual([1, 1]);
+  });
+
+  it("what is left to ask is read back from the sync's cursor as it was saved, and anything else is dropped", () => {
+    const left = { c: { asked: 2, invoiceIds: ["stuck"] } };
+    expect(getXeroSyncCursorMetadata(JSON.parse(JSON.stringify({ voidedBillsToAskAgain: left }))).voidedBillsToAskAgain).toEqual(left);
+    expect(getXeroSyncCursorMetadata({ voidedBillsToAskAgain: { a: null, b: { asked: "2", invoiceIds: [] }, c: { asked: 1 }, d: { asked: 1, invoiceIds: ["x", 3] } } }).voidedBillsToAskAgain).toEqual({ d: { asked: 1, invoiceIds: ["x"] } });
+    expect(getXeroSyncCursorMetadata({}).voidedBillsToAskAgain).toEqual({});
   });
 });
 
@@ -381,16 +515,4 @@ describe("what the app's own records may name as cover", () => {
     const covering = (...newest: string[]) => ({ id: "c", coverage: newest.map((chargeId) => ({ subscription: { chargeCoverage: [{ chargeId }] } })) });
     expect([covering("c"), covering("c", "c"), covering("c", "later")].map(isReplacedByLaterCharge)).toEqual([false, false, true]);
   });
-});
-
-it("the officer reads what to do, whole, with no member named and nothing to retry", () => {
-  const members = [1, 2, 3].map((n) => ({ rowId: `r${n}`, contactId: null, markedByHand: false, left: false, candidates: [] }));
-  for (const [number, shown] of [["INV-0202", "INV-0202"], ["INV-021234567", "6d1f2a0e-3b7c-4f58-9a41-0c5e8b7d9f12"]] as const) {
-    const message = partCoveredMessage({ invoice: { id: "6d1f2a0e-3b7c-4f58-9a41-0c5e8b7d9f12", number }, members });
-    expect(redactSensitiveText(message)).toBe(message);
-    expect(message).toContain(`${shown} was for 3 members`);
-    const explained = explainXeroFailure({ code: "VOIDED_FAMILY_BILL_PART_COVERED", message, entityType: "REVIEW" });
-    expect(explained).toMatchObject({ kind: "VOIDED_BILL_PART_COVERED", whatItMeans: message });
-    expect(explained.nextStep).toContain("nothing to retry");
-  }
 });

@@ -35,6 +35,9 @@ vi.hoisted(() => {
     process.env.DATABASE_URL = process.env.CONCURRENCY_RACE_DATABASE_URL;
   }
 });
+/** The sync's own waits, passed on a clock of the suite's: a pause is what keeps it under Xero's calls a minute. */
+const paused = vi.hoisted(() => ({ ms: 0 }));
+vi.mock("@/lib/xero-sync-cursors", async (importOriginal) => ({ ...(await importOriginal<object>()), throttle: async (ms: number) => { paused.ms += ms; } }));
 vi.mock("@/lib/stripe", async (importOriginal) =>
   (await import("./support/stripe-race-double")).stripeRaceDouble(await importOriginal()),
 );
@@ -44,6 +47,8 @@ const PREFIX = `race-1396-${randomUUID().slice(0, 8)}-`;
 const SEASON = 2026;
 const DECISION = new Date("2026-07-01T00:00:00.000Z");
 const [TYPE, FEE] = [`${PREFIX}type`, `${PREFIX}fee`];
+/** One $300 fee for the whole family. */
+const [FAMILY_TYPE, FAMILY_FEE] = [`${PREFIX}family-type`, `${PREFIX}family-fee`];
 const CURSOR = { resourceType: "MEMBERSHIP_INVOICE_SYNC", scope: `season:${SEASON}` };
 
 let db: PrismaClient;
@@ -69,9 +74,9 @@ const { balance, live, collected } = fixture;
   let fake: XeroFake;
   let transport: ReturnType<typeof xeroTransport>;
 
-  async function payingMember() {
+  async function payingMember(membershipTypeId = TYPE) {
     const id = await fixture.member();
-    await db.seasonalMembershipAssignment.create({ data: { memberId: id, seasonYear: SEASON, membershipTypeId: TYPE } });
+    await db.seasonalMembershipAssignment.create({ data: { memberId: id, seasonYear: SEASON, membershipTypeId } });
     const { contactID } = fake.createContact(id, id);
     await db.member.update({ where: { id }, data: { xeroContactId: contactID } });
     return { id, contact: contactID };
@@ -87,9 +92,21 @@ const { balance, live, collected } = fixture;
     }] } as never, undefined, undefined, randomUUID());
     return body.invoices![0]!.invoiceID!;
   }
+  /** The first of them gets the family's bills. */
+  async function family(...members: Member[]) {
+    const { id } = await db.familyGroup.create({ data: { name: `${PREFIX}family` } });
+    for (const { id: memberId } of members) await db.familyGroupMember.create({ data: { familyGroupId: id, memberId } });
+    const billing = await db.familyGroupMember.findFirstOrThrow({ where: { familyGroupId: id, memberId: members[0]!.id } });
+    await db.familyGroup.update({ where: { id }, data: { billingMembershipId: billing.id } });
+  }
+  const creditInFull = (member: Member, invoiceId: string) => {
+    const note = fake.createCreditNote(`credit:${invoiceId}`, member.contact, 30_000);
+    fake.allocate(`allocate:${invoiceId}`, note.creditNoteID, invoiceId, 30_000);
+  };
   const webhook = (invoiceId: string) => inbound.reconcileXeroInvoice(invoiceId, CLUB_FORMAT_TEST, { yearEndMonth: 3 });
   const check = (member: Member) => sync.checkMembershipStatus(member.id, SEASON, { yearEndMonth: 3 });
   const refresh = () => sync.refreshAllMembershipStatuses(SEASON, { includeBackfillCandidates: false, yearEndMonth: 3 });
+  const seasonLook = () => settle.settleVoidedChargesOfSeason(SEASON, { pause: async () => undefined });
   const clearCursor = () => db.xeroSyncCursor.deleteMany({ where: CURSOR });
   const runWorker = () => outbox.processQueuedXeroOutboxOperations({ limit: 50 });
   async function bill(members: Member[]) {
@@ -105,7 +122,8 @@ const { balance, live, collected } = fixture;
   };
   const QUIET = { faults: [], information: [] };
   const stands = (cents: number) => ({ faults: [], information: [["VOIDED_DEBT_STANDS", cents]] });
-  const tasks = (chargeId: string) => db.xeroSyncOperation.findMany({ where: { localId: chargeId, entityType: "REVIEW" }, select: { status: true, replayable: true, lastErrorCode: true, lastErrorMessage: true } });
+  const tasks = (chargeId: string) => db.xeroSyncOperation.findMany({ where: { localId: chargeId, entityType: "REVIEW" }, select: { status: true, replayable: true, lastErrorCode: true, lastErrorMessage: true, manuallyResolvedAt: true, manuallyResolvedById: true, manuallyResolvedReason: true } });
+  const openTasks = async (chargeId: string) => (await tasks(chargeId)).filter((task) => task.manuallyResolvedAt === null);
   const mark = (rowId: string, direction: "paid" | "unpaid") => manual.applyManualSubscriptionPayment(direction === "paid"
     ? { subscriptionId: rowId, direction, actingMemberId: officer, notifyMember: false } : { subscriptionId: rowId, direction, actingMemberId: officer });
 
@@ -168,6 +186,9 @@ const { balance, live, collected } = fixture;
     await db.membershipType.create({ data: { id: TYPE, key: TYPE, name: "ALP-1396 Required", subscriptionBehavior: "REQUIRED" } });
     await db.membershipAnnualFee.create({ data: { id: FEE, membershipTypeId: TYPE, ageTier: null, amountCents: 11_500, billingBasis: "PER_MEMBER", prorationRule: "NONE",
       effectiveFrom: new Date("2026-04-01T00:00:00.000Z"), components: { create: [{ label: "Subscription", amountCents: 11_500, prorate: false }] } } });
+    await db.membershipType.create({ data: { id: FAMILY_TYPE, key: FAMILY_TYPE, name: "ALP-1396 Family", subscriptionBehavior: "REQUIRED" } });
+    await db.membershipAnnualFee.create({ data: { id: FAMILY_FEE, membershipTypeId: FAMILY_TYPE, ageTier: null, amountCents: 30_000, billingBasis: "PER_FAMILY", prorationRule: "NONE",
+      effectiveFrom: new Date("2026-04-01T00:00:00.000Z"), components: { create: [{ label: "Family subscription", amountCents: 30_000, prorate: false }] } } });
   }, 60_000);
 
   beforeEach(() => {
@@ -188,6 +209,7 @@ const { balance, live, collected } = fixture;
     await db.xeroSandboxContactContainment.deleteMany({ where: { xeroContactId: { startsWith: PREFIX } } });
     await db.xeroSyncOperation.deleteMany({ where: { OR: [{ localId: { in: rows } }, { localId: { startsWith: PREFIX } }] } });
     await db.membershipBillingException.deleteMany({ where: { memberId: { startsWith: PREFIX } } });
+    await db.familyGroup.deleteMany({ where: { name: { startsWith: PREFIX } } });
     await fixture.cleanUp();
     await clearCursor();
     await db.membershipLockoutSettings.deleteMany({ where: { id: "default" } });
@@ -227,7 +249,7 @@ const { balance, live, collected } = fixture;
   it("brings the debt back once when the $300 is voided too, and a new bill then replaces it", async () => {
     const { sam, family, chargeId } = await clearedSam();
     await voidIt(family);
-    await Promise.all([check(sam), settle.settleVoidedChargesOfSeason(SEASON)]);
+    await Promise.all([check(sam), seasonLook()]);
     expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([11_500, stands(11_500)]);
     await db.membershipAnnualFee.update({ where: { id: FEE }, data: { amountCents: 9_200 } });
     await db.membershipAnnualFeeComponent.updateMany({ where: { membershipAnnualFeeId: FEE }, data: { amountCents: 9_200 } });
@@ -260,7 +282,7 @@ const { balance, live, collected } = fixture;
     await refresh();
     expect(await balance(sam.id)).toBe(0);
     fake.allocate("allocates", note.creditNoteID, family, 30_000);
-    await settle.settleVoidedChargesOfSeason(SEASON);
+    await seasonLook();
     expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([11_500, stands(11_500)]);
 
     const looked = vi.spyOn(db.membershipSubscriptionCharge, "findMany");
@@ -281,10 +303,10 @@ const { balance, live, collected } = fixture;
     await webhook(own);
     expect(await balance(sam.id)).toBe(11_500);
     transport.xero.accountingApi.getInvoice = real;
-    await settle.settleVoidedChargesOfSeason(SEASON);
+    await seasonLook();
     expect(await balance(sam.id)).toBe(0);
     transport.xero.accountingApi.getInvoice = down as unknown as typeof real;
-    await settle.settleVoidedChargesOfSeason(SEASON);
+    await seasonLook();
     transport.xero.accountingApi.getInvoice = real;
     expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([0, QUIET]);
   });
@@ -299,7 +321,7 @@ const { balance, live, collected } = fixture;
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
       await doors.postSubscriptionCharge(tx, await doors.resolveSubscriptionMoneyPostingContext(), { facts, createdAt: row.createdAt, voidedChargeIds: [chargeId] });
     });
-    await settle.settleVoidedChargesOfSeason(SEASON);
+    await seasonLook();
     expect([await balance(sam.id), await balance(ann.id), await censusOf([chargeId, facts.chargeId])]).toEqual([0, 30_000, QUIET]);
     // One active claim on a season row: the voided bill's can never be made active beside it.
     await expect(db.membershipSubscriptionChargeCoverage.updateMany({ where: { chargeId }, data: { releasedAt: null } })).rejects.toThrow(/unique|Unique/);
@@ -325,7 +347,7 @@ const { balance, live, collected } = fixture;
     await db.$transaction(async (tx) => doors.postSubscriptionCharge(tx, await doors.resolveSubscriptionMoneyPostingContext(), { facts, createdAt: row.createdAt }));
     await db.memberSubscription.updateMany({ where: { memberId: ann.id }, data: { xeroInvoiceId: annsInvoice, status: "UNPAID" } });
     await webhook(annsInvoice);
-    await settle.settleVoidedChargesOfSeason(SEASON);
+    await seasonLook();
     expect([await live(chargeId), await censusOf([chargeId])]).toEqual([11_500, stands(11_500)]);
     expect((await rowOf(sam)).xeroInvoiceId).toBeNull();
     await bill([sam]);
@@ -342,7 +364,7 @@ const { balance, live, collected } = fixture;
     await db.xeroObjectLink.delete({ where: { id: link.id } });
     const note = fake.createCreditNote("note", sam.contact, 30_000);
     fake.allocate("all", note.creditNoteID, family, 30_000);
-    await settle.settleVoidedChargesOfSeason(SEASON);
+    await seasonLook();
     expect(await balance(sam.id)).toBe(11_500);
   });
 
@@ -352,10 +374,10 @@ const { balance, live, collected } = fixture;
     expect(await censusOf([chargeId])).toEqual(stands(30_000));
     await webhook(await byHand(sam.contact, 300));
     expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([30_000, stands(30_000)]);
-    await Promise.all([settle.settleVoidedChargesOfRow({ id: rowIds[0]! }), settle.settleVoidedChargesOfSeason(SEASON)]);
+    await Promise.all([settle.settleVoidedChargesOfRow({ id: rowIds[0]! }), seasonLook()]);
     const told = await tasks(chargeId);
     expect(told).toEqual([expect.objectContaining({ status: "FAILED", replayable: false, lastErrorCode: "VOIDED_FAMILY_BILL_PART_COVERED" })]);
-    expect(told[0]!.lastErrorMessage).toContain("INV-0900 was for 2 members");
+    expect(told[0]!.lastErrorMessage).toContain("found none for 1 member who is still with the club");
     const anns = await byHand(ann.contact, 115);
     await webhook(anns);
     expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([0, QUIET]);
@@ -376,10 +398,10 @@ const { balance, live, collected } = fixture;
     expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([0, QUIET]);
     const links = { where: { xeroObjectId: family, localModel: "MemberSubscription", role: "OTHER_SUBSCRIPTION_INVOICE" } };
     await db.xeroObjectLink.updateMany({ ...links, data: { active: false } });
-    await settle.settleVoidedChargesOfSeason(SEASON);
+    await seasonLook();
     expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([9_000, stands(9_000)]);
     await db.xeroObjectLink.updateMany({ ...links, data: { active: true } });
-    await settle.settleVoidedChargesOfSeason(SEASON);
+    await seasonLook();
     expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([0, QUIET]);
   });
 
@@ -437,12 +459,18 @@ const { balance, live, collected } = fixture;
   });
 
   it("a member marked paid by hand after the clear gets the debt back and the cash recorded on it, and an unmark clears it again", async () => {
-    const { sam, chargeId } = await clearedSam();
+    const { sam, own, chargeId } = await twoLiveInvoices();
     const { id } = await rowOf(sam);
+    // Xero drops out once the void is released, before the check can put his row on the $300: only then can he be marked.
+    fake.voidInvoice(own);
+    const listing = vi.spyOn(transport.xero.accountingApi, "getInvoices").mockRejectedValueOnce(new Error("Xero is down"));
+    await expect(webhook(own)).rejects.toThrow("Xero is down");
+    listing.mockRestore();
+    expect([(await rowOf(sam)).xeroInvoiceId, await balance(sam.id)]).toEqual([null, 0]);
     await mark(id, "paid");
     expect([await collected(chargeId), await balance(sam.id), await censusOf([chargeId])]).toEqual([11_500, 0, QUIET]);
     // Marked, or holding a payment, it is never cleared, whatever covers him.
-    await settle.settleVoidedChargesOfSeason(SEASON);
+    await seasonLook();
     expect(await live(chargeId)).toBe(11_500);
     await mark(id, "unpaid");
     expect([await collected(chargeId), await live(chargeId), await balance(sam.id), await censusOf([chargeId])]).toEqual([0, 0, 0, QUIET]);
@@ -469,7 +497,7 @@ const { balance, live, collected } = fixture;
     const note = fake.createCreditNote("leaves", sam.contact, 30_000);
     fake.allocate("leaves-allocation", note.creditNoteID, family, 30_000);
     await webhook(family);
-    await settle.settleVoidedChargesOfSeason(SEASON);
+    await seasonLook();
     expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([0, QUIET]);
   });
 
@@ -497,7 +525,186 @@ const { balance, live, collected } = fixture;
     await db.xeroObjectLink.updateMany({ where: { xeroObjectId: family, localModel: "MemberSubscription" }, data: { active: false } });
     await db.memberSubscription.updateMany({ where: { memberId: sam.id }, data: { xeroInvoiceId: null } });
     expect(await censusOf([chargeId])).toEqual({ faults: [["CLEARED_WITHOUT_COVER", 11_500]], information: [] });
-    await settle.settleVoidedChargesOfSeason(SEASON);
+    await seasonLook();
     expect(await censusOf([chargeId])).toEqual(stands(11_500));
+  });
+
+  // The review of PR #6245, by its own numbers.
+  it("1: a member is not paid by a hand-made invoice since credited in full: the $115 is owed again and he can be billed", async () => {
+    const { sam, raise } = await billedSam();
+    const { chargeId, own } = await raise();
+    await voidIt(own);
+    const hand = await byHand(sam.contact, 300);
+    await webhook(hand);
+    expect([(await rowOf(sam)).xeroInvoiceId, await balance(sam.id)]).toEqual([hand, 0]);
+    creditInFull(sam, hand);
+    // Xero shows an invoice credited in full as PAID.
+    expect(fake.snapshot().invoices.find(({ invoiceID }) => invoiceID === hand)!.status).toBe("PAID");
+    await webhook(hand);
+    expect(await check(sam)).toMatchObject({ status: "NOT_INVOICED" });
+    expect(await rowOf(sam)).toMatchObject({ status: "NOT_INVOICED", xeroInvoiceId: null });
+    expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([11_500, stands(11_500)]);
+    expect((await bill([sam])).chargeIds).toHaveLength(1);
+    expect([await balance(sam.id), await live(chargeId)]).toEqual([11_500, 0]);
+  });
+
+  it("1: with no voided invoice beside it, one credited in full still reads as it always did", async () => {
+    const sam = await payingMember();
+    const hand = await byHand(sam.contact, 300);
+    creditInFull(sam, hand);
+    await webhook(hand);
+    expect(await rowOf(sam)).toMatchObject({ status: "PAID", xeroInvoiceId: hand });
+  });
+
+  it("2: Ann's app invoice on Sam's contact, its id lost with Xero's reply, neither clears his $115 nor is taken for his own", async () => {
+    const { sam, raise } = await billedSam();
+    const { chargeId, own } = await raise();
+    await voidIt(own);
+    const ann = await payingMember(FAMILY_TYPE);
+    await family(sam, ann);
+    const { chargeIds: [annsCharge] } = await bill([ann]);
+    transport.failAfterApply("createInvoices", { transportError: "ECONNRESET" });
+    await runWorker();
+    expect(await db.membershipSubscriptionCharge.findUniqueOrThrow({ where: { id: annsCharge! } })).toMatchObject({ recipientMemberId: sam.id, xeroInvoiceId: null });
+    const anns = fake.snapshot().invoices.find(({ contactID, invoiceID }) => contactID === sam.contact && invoiceID !== own)!.invoiceID;
+    await webhook(anns);
+    expect([await live(chargeId), await censusOf([chargeId]), (await rowOf(sam)).xeroInvoiceId]).toEqual([11_500, stands(11_500), null]);
+    // A link holds no reference, so one saved for him before is found out from the invoice Xero shows.
+    await db.xeroObjectLink.create({ data: { localId: (await rowOf(sam)).id, localModel: "MemberSubscription", xeroObjectId: anns, xeroObjectType: "SUBSCRIPTION", role: "OTHER_SUBSCRIPTION_INVOICE" } });
+    await seasonLook();
+    expect([await live(chargeId), await censusOf([chargeId])]).toEqual([11_500, stands(11_500)]);
+  });
+
+  it("3: with a per-family fee, the task's own step clears the debt: Ann's invoice raised by hand on her contact", async () => {
+    const [sam, ann] = [await payingMember(FAMILY_TYPE), await payingMember(FAMILY_TYPE)];
+    await family(sam, ann);
+    const { chargeIds } = await bill([sam, ann]);
+    expect(chargeIds).toHaveLength(1);
+    await runWorker();
+    const { xeroInvoiceId } = await db.membershipSubscriptionCharge.findUniqueOrThrow({ where: { id: chargeIds[0]! } });
+    await voidIt(xeroInvoiceId!);
+    await webhook(await byHand(sam.contact, 150));
+    await seasonLook();
+    const [task] = await openTasks(chargeIds[0]!);
+    // Subscription billing has nothing to offer: Sam's live invoice holds the whole family.
+    expect((await bill([sam, ann])).chargeIds).toEqual([]);
+    expect(task!.lastErrorMessage).toContain("raise an invoice in Xero on that member's own Xero contact");
+    await webhook(await byHand(ann.contact, 150));
+    expect([await balance(sam.id), await censusOf(chargeIds)]).toEqual([0, QUIET]);
+    expect(await openTasks(chargeIds[0]!)).toEqual([]);
+  });
+
+  it("3: with a per-member fee, billing the one left out in Subscription billing replaces the whole debt and closes the task", async () => {
+    const [sam, ann] = [await payingMember(), await payingMember()];
+    const { chargeId } = await voidedFamilyBill([sam, ann]);
+    await webhook(await byHand(sam.contact, 300));
+    await seasonLook();
+    expect((await openTasks(chargeId))[0]!.lastErrorMessage).toContain("bill them in Subscription billing");
+    const { chargeIds } = await bill([sam, ann]);
+    expect(chargeIds).toHaveLength(1);
+    expect([await live(chargeId), await balance(sam.id), await balance(ann.id), await censusOf([chargeId, ...chargeIds])]).toEqual([0, 0, 11_500, QUIET]);
+    expect(await openTasks(chargeId)).toEqual([]);
+  });
+
+  it("4: one refresh that links both $150 invoices clears the family's $300 and leaves no task", async () => {
+    const [sam, ann] = [await payingMember(), await payingMember()];
+    const { chargeId } = await voidedFamilyBill([sam, ann]);
+    for (const { contact } of [sam, ann]) await byHand(contact, 150);
+    await clearCursor();
+    await refresh();
+    expect([await balance(sam.id), await censusOf([chargeId]), await openTasks(chargeId)]).toEqual([0, QUIET, []]);
+  });
+
+  it("4: the app closes its task when the debt clears and opens it again if it returns, but never touches one an officer resolved", async () => {
+    const [sam, ann] = [await payingMember(), await payingMember()];
+    const { chargeId } = await voidedFamilyBill([sam, ann]);
+    await webhook(await byHand(sam.contact, 150));
+    // Told by the season's look, not by the event.
+    expect(await tasks(chargeId)).toEqual([]);
+    await seasonLook();
+    expect(await openTasks(chargeId)).toHaveLength(1);
+    const anns = await byHand(ann.contact, 150);
+    await webhook(anns);
+    expect(await tasks(chargeId)).toEqual([expect.objectContaining({ manuallyResolvedAt: expect.any(Date), manuallyResolvedById: null })]);
+    await voidIt(anns);
+    await seasonLook();
+    expect([(await tasks(chargeId)).length, (await openTasks(chargeId)).length]).toEqual([1, 1]);
+    const answered = { manuallyResolvedAt: new Date("2026-07-01T00:00:00.000Z"), manuallyResolvedById: officer, manuallyResolvedReason: "Left as it is" };
+    await db.xeroSyncOperation.updateMany({ where: { localId: chargeId, entityType: "REVIEW" }, data: answered });
+    await webhook(await byHand(ann.contact, 150));
+    await seasonLook();
+    expect([await balance(sam.id), await tasks(chargeId)]).toEqual([0, [expect.objectContaining(answered)]]);
+  });
+
+  it("5: the refresh that releases the void finds the $300 raised before it, with no webhook", async () => {
+    const { sam, raise } = await billedSam();
+    const { chargeId, own } = await raise();
+    const hand = await byHand(sam.contact, 300);
+    await clearCursor();
+    await refresh();
+    expect((await rowOf(sam)).xeroInvoiceId).toBe(own);
+    fake.voidInvoice(own);
+    await refresh();
+    expect(await rowOf(sam)).toMatchObject({ status: "UNPAID", xeroInvoiceId: hand });
+    expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([0, QUIET]);
+    expect((await bill([sam])).chargeIds).toEqual([]);
+  });
+
+  it("6: 63 covered voided bills are read once a day within Xero's 60 calls a minute, and one that never answers is asked a few times, alone", async () => {
+    const invoices: string[] = [];
+    for (let n = 0; n < 63; n += 1) {
+      const member = await payingMember();
+      const { rowIds } = await voidedFamilyBill([member], 11_500);
+      invoices.push(await byHand(member.contact, 300));
+      await db.xeroObjectLink.create({ data: { localId: rowIds[0]!, localModel: "MemberSubscription", xeroObjectId: invoices[n]!, xeroObjectType: "SUBSCRIPTION", role: "OTHER_SUBSCRIPTION_INVOICE" } });
+    }
+    // Cleared already, as they are on any ordinary day.
+    await seasonLook();
+    const real = transport.xero.accountingApi.getInvoice;
+    let sent: { id: string; at: number }[] = [];
+    let silent: string | null = null;
+    let refused = 0;
+    transport.xero.accountingApi.getInvoice = (async (...args: Parameters<typeof real>) => {
+      const id = args[1]!;
+      if (sent.filter(({ at }) => at > paused.ms - 60_000).length >= 60) {
+        refused += 1;
+        throw JSON.stringify({ response: { statusCode: 429, headers: { "x-rate-limit-problem": "minute", "retry-after": "0" }, body: {} }, body: {} });
+      }
+      if (invoices.includes(id)) sent.push({ id, at: paused.ms });
+      if (id === silent) throw new Error("no answer");
+      return real(...args);
+    }) as typeof real;
+    const nobodyChanged = vi.spyOn(transport.xero.accountingApi, "getInvoices").mockResolvedValue({ body: { invoices: [] } } as never);
+    try {
+      await clearCursor();
+      await refresh();
+      await refresh();
+      expect([sent.length, new Set(sent.map(({ id }) => id)).size, refused]).toEqual([63, 63, 0]);
+      // The next day, one of them never answers.
+      silent = invoices[7]!;
+      sent = [];
+      paused.ms += 60_000;
+      await db.xeroSyncCursor.update({ where: { resourceType_scope: CURSOR }, data: { metadata: { voidedBillsSettledOn: "2026-06-30" } } });
+      for (let refreshes = 0; refreshes < 8; refreshes += 1) await refresh();
+      expect(sent.filter(({ id }) => id !== silent)).toHaveLength(62);
+      expect(sent.filter(({ id }) => id === silent).length).toBeGreaterThan(1);
+      expect(sent.filter(({ id }) => id === silent).length).toBeLessThanOrEqual(4);
+    } finally {
+      transport.xero.accountingApi.getInvoice = real;
+      nobodyChanged.mockRestore();
+    }
+  }, 120_000);
+
+  it("9: an invoice on Sam's row that is really Ann's, moved to her contact in Xero, stops covering him", async () => {
+    const { sam, raise } = await billedSam();
+    const { chargeId, own } = await raise();
+    await voidIt(own);
+    const hand = await byHand(sam.contact, 300);
+    await webhook(hand);
+    expect([await balance(sam.id), (await rowOf(sam)).xeroInvoiceId]).toEqual([0, hand]);
+    const ann = await payingMember();
+    (fake as unknown as { invoices: Map<string, { contactID: string }> }).invoices.get(hand)!.contactID = ann.contact;
+    await webhook(hand);
+    expect([await balance(sam.id), await censusOf([chargeId]), (await rowOf(sam)).xeroInvoiceId]).toEqual([11_500, stands(11_500), null]);
   });
 });

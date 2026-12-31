@@ -6,10 +6,13 @@
   season on Sam's own Xero contact. If that invoice is later voided, credited in full
   or marked as not a subscription, the $115 is owed again. With no other invoice, the
   debt stays, as before. A voided family bill clears only when everyone on it is
-  covered; if only some are, **Xero → Operations** tells an officer once.
+  covered. If only some are, **Xero → Operations** tells an officer once, and the task
+  closes itself when the debt clears or a new bill replaces it.
 
   The paid-status refresh also stops a voided invoice hiding a newer one raised by
   hand on the same Xero contact. The member now reads as unpaid on the newer
   invoice, where they used to read as not invoiced and were offered for billing
-  again. Xero invoices, amounts and emails do not change. Nothing to do after
+  again. A hand-made invoice also now comes before an invoice the app raised for
+  somebody else on the same contact, so a member can move from paid to unpaid. Beside a
+  voided invoice, one credited in full no longer makes the member read as paid. Xero invoices, amounts and emails do not change. Nothing to do after
   upgrading: see [Subscriptions](../docs/guides/subscriptions.md).

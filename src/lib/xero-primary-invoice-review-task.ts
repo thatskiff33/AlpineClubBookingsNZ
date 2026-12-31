@@ -54,7 +54,7 @@ import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { formatCents } from "@/lib/utils";
 import { asRecord } from "@/lib/xero-json";
 import { PRIMARY_INVOICE_REVIEW_CODES } from "@/lib/xero-operation-error-codes";
-import { APP_SENDS_INVOICE_REASON_PREFIX, isClosedByAppSendingInvoice, isResolvedInXero } from "@/lib/xero-operation-resolution";
+import { APP_CLOSED_TASK_REASON_PREFIX, APP_SENDS_INVOICE_REASON_PREFIX, isClosedByAppSendingInvoice, isResolvedInXero } from "@/lib/xero-operation-resolution";
 import { sanitizeForJson } from "@/lib/xero-sync";
 
 export const PRIMARY_INVOICE_REVIEW_ENTITY_TYPE = "REVIEW";
@@ -63,16 +63,25 @@ export const PRIMARY_INVOICE_REVIEW_OPERATION_TYPE = "PRIMARY_INVOICE_WORTH_GAP"
 /**
  * An officer's task about something that stands in Xero, not a send that failed:
  * a FAILED, non-replayable `REVIEW` operation in one insert, for the reasons
- * above. One for its key, ever: an officer who resolved it has answered. The
- * caller holds the row the key names, so two writers cannot both find none.
- * Returns whether it raised one now.
+ * above. One for its key, ever: an officer who resolved it has answered. One the
+ * app closed (`closeStandingReviewTasks`) opens again. The caller holds the row the
+ * key names, so two writers cannot both find none. Returns whether an officer is
+ * told now.
  */
 export async function raiseStandingReviewTask(tx: Prisma.TransactionClient, input: {
   code: string; correlationKey: string; localModel: string; localId: string; message: string; payload: Record<string, unknown>;
 }): Promise<boolean> {
   const task = { entityType: PRIMARY_INVOICE_REVIEW_ENTITY_TYPE, operationType: input.code, correlationKey: input.correlationKey };
-  if (await tx.xeroSyncOperation.findFirst({ where: task, select: { id: true } })) return false;
+  const told = await tx.xeroSyncOperation.findFirst({ where: task, select: { id: true, manuallyResolvedAt: true } });
   const now = new Date();
+  if (told) {
+    if (!told.manuallyResolvedAt) return false;
+    const { count } = await tx.xeroSyncOperation.updateMany({
+      where: { id: told.id, manuallyResolvedById: null, manuallyResolvedReason: { startsWith: APP_CLOSED_TASK_REASON_PREFIX } },
+      data: { manuallyResolvedAt: null, manuallyResolvedReason: null, lastErrorMessage: redactSensitiveText(input.message), completedAt: now },
+    });
+    return count > 0;
+  }
   await tx.xeroSyncOperation.create({
     data: {
       ...task, direction: "OUTBOUND", localModel: input.localModel, localId: input.localId, status: "FAILED", replayable: false,
@@ -82,6 +91,15 @@ export async function raiseStandingReviewTask(tx: Prisma.TransactionClient, inpu
     select: { id: true },
   });
   return true;
+}
+
+/** Closes such tasks where the app finds nothing left to do, in the transaction that settled it. One already closed, by an officer or the app, is left as it is. */
+export async function closeStandingReviewTasks(tx: Prisma.TransactionClient, { code, correlationKeys, why }: { code: string; correlationKeys: readonly string[]; why: string }): Promise<void> {
+  if (correlationKeys.length === 0) return;
+  await tx.xeroSyncOperation.updateMany({
+    where: { entityType: PRIMARY_INVOICE_REVIEW_ENTITY_TYPE, operationType: code, correlationKey: { in: [...correlationKeys] }, manuallyResolvedAt: null },
+    data: { manuallyResolvedAt: new Date(), manuallyResolvedById: null, manuallyResolvedReason: `${APP_CLOSED_TASK_REASON_PREFIX}: ${why}` },
+  });
 }
 
 /** An invoice as such a task names it. The redactor blanks a whole message over a number that reads like a phone or account number, so the Xero id stands in for one. */

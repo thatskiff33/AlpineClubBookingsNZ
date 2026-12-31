@@ -16,11 +16,12 @@
  * NEVER CLEARED: a bill holding any payment, one a covered member is marked paid by
  * hand on, one billed in the app only, one with a claim not yet released, one a
  * later bill replaced, and one from before Ledger M7. A family only partly covered
- * stays owed in full, and an officer is told once.
+ * stays owed in full, and an officer is told (`subscription-part-covered-task.ts`).
  *
  * WHEN AND HOW (`INV-LOCK-001`, `INV-LOCK-002`). Each writer that can change the
  * answer calls this after its own commit, and the daily membership refresh looks at
- * the whole season. Xero is read with no transaction and no lock open. Only a
+ * the whole season, after every member. Only that look tells an officer, so nobody is
+ * told of a family whose next member is about to be covered. Xero is read with no transaction and no lock open. Only a
  * change that is due opens one: `lock(1)`, because revenue is taken back, then the
  * charge's row, then every local fact again. Xero cannot be held still, so after a
  * clear commits it is read once more, and the debt comes back if the cover went
@@ -41,19 +42,20 @@ import {
   voidedChargeBooks,
   type VoidedChargeBooks,
 } from "@/lib/member-money/doors";
-import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { prisma } from "@/lib/prisma";
 import { isReplacedByLaterCharge, NEWEST_CLAIM, readCoverCandidates } from "@/lib/subscription-cover-facts";
 import { postManualSubscriptionReceiptWhenSettled } from "@/lib/subscription-journal-postings";
-import { getAuthenticatedXeroClient } from "@/lib/xero-api-client";
+import { closePartCoveredTasks, raisePartCoveredTask } from "@/lib/subscription-part-covered-task";
+import { getAuthenticatedXeroClient, xeroCallsArePaused } from "@/lib/xero-api-client";
+import { membershipFeeInvoices } from "@/lib/xero-booking-invoice-reference";
 import { LIVE_XERO_DOCUMENT_STATUSES, readInvoiceNow } from "@/lib/xero-hand-made-document";
-import { VOIDED_FAMILY_BILL_PART_COVERED_CODE } from "@/lib/xero-operation-error-codes";
-import { invoiceShownAs, raiseStandingReviewTask } from "@/lib/xero-primary-invoice-review-task";
 import {
   buildSubscriptionInvoiceMatchOptions,
   hasStrongSubscriptionInvoiceMatch,
+  isCreditedInFull,
   type SubscriptionInvoiceMatchOptions,
 } from "@/lib/xero-subscription-invoice-match";
+import type { VoidedBillsToAskAgain } from "@/lib/xero-sync-cursors";
 
 /** `unknown` is not "no": it changes nothing. */
 type Cover = "covered" | "not-covered" | "unknown";
@@ -62,29 +64,21 @@ type Cover = "covered" | "not-covered" | "unknown";
 // test seam
 export function judgeInvoiceCover(
   invoice: Invoice | null | undefined,
-  { seasonYear, contactId, match }: { seasonYear: number; contactId: string | null; match: SubscriptionInvoiceMatchOptions },
+  { seasonYear, contactId, match, raisedByApp = false }: { seasonYear: number; contactId: string | null; match: SubscriptionInvoiceMatchOptions; raisedByApp?: boolean },
 ): Cover {
   if (!invoice?.status || !invoice.type) return "unknown";
   if (invoice.type !== Invoice.TypeEnum.ACCREC || !LIVE_XERO_DOCUMENT_STATUSES.includes(String(invoice.status))) return "not-covered";
-  const totalCents = providerAmountToCents(invoice.total);
-  const creditedCents = creditNoteCents(invoice);
-  if (totalCents === null || creditedCents === null) return "unknown";
-  // Credited in full, or for nothing at all.
-  if (creditedCents >= totalCents) return "not-covered";
+  // Its reference says the app raised it for a charge, or a joining fee: whoever's contact it is on, it is not for this member (`readCoverCandidates`).
+  if (raisedByApp) return "not-covered";
+  const creditedInFull = isCreditedInFull(invoice);
+  if (creditedInFull === null) return "unknown";
+  if (creditedInFull) return "not-covered";
   // A fee code shared with hut or joining fees is not enough: the inbound reconciler's own test.
   if (!hasStrongSubscriptionInvoiceMatch([invoice], seasonYear, match)) return "not-covered";
   // Who a hand-made invoice is for is known only by its contact. One on a parent's says nothing of Sam.
   const onContact = invoice.contact?.contactID;
   if (!contactId || !onContact) return "unknown";
   return onContact === contactId ? "covered" : "not-covered";
-}
-
-/** What credit notes took off it. Xero counts applied overpayments and prepayments in `amountCredited` too, and those are money paid. */
-function creditNoteCents(invoice: Invoice): number | null {
-  const parts = [invoice.amountCredited, ...[...(invoice.overpayments ?? []), ...(invoice.prepayments ?? [])].map((applied) => applied.appliedAmount)].map(providerAmountToCents);
-  if (parts.some((cents) => cents === null)) return null;
-  const [credited, ...cash] = parts as number[];
-  return credited! - cash.reduce((sum, cents) => sum + cents, 0);
 }
 
 interface VoidedCharge {
@@ -96,33 +90,55 @@ interface VoidedCharge {
 }
 
 /** The Xero side of the answer, read before any transaction. */
-interface XeroReadings { match: SubscriptionInvoiceMatchOptions; invoices: ReadonlyMap<string, Invoice | null | undefined> }
+interface XeroReadings {
+  match: SubscriptionInvoiceMatchOptions;
+  /** Null where Xero did not answer, undefined where it holds none; an id never asked about has no entry. */
+  invoices: ReadonlyMap<string, Invoice | null | undefined>;
+  /** Those the app raised itself, by id. */
+  raisedByApp: ReadonlySet<string>;
+}
+type JudgedCharge = Pick<VoidedCharge, "seasonYear" | "books" | "members">;
 
-/** `kept`: whatever covers them, this bill's debt is not for this rule to clear. */
-// test seam
-export function judgeChargeCover(charge: Pick<VoidedCharge, "seasonYear" | "books" | "members">, readings: XeroReadings | null): Cover | "part-covered" | "kept" {
-  if (charge.books.holdsPayment || charge.members.some((member) => member.markedByHand)) return "kept";
-  const each = charge.members.map(({ candidates, contactId, left }): Cover => {
-    const judged = candidates.map((id) => (readings ? judgeInvoiceCover(readings.invoices.get(id), { seasonYear: charge.seasonYear, contactId, match: readings.match }) : "unknown"));
+/** Whatever covers them, this bill's debt is not for this rule to clear, so nothing Xero says matters. */
+const isKept = ({ books, members }: JudgedCharge): boolean => books.holdsPayment || members.some((member) => member.markedByHand);
+
+/** The answer for each member the bill covered, in their order. */
+function coverOfEach(charge: JudgedCharge, readings: XeroReadings | null): Cover[] {
+  return charge.members.map(({ candidates, contactId, left }): Cover => {
+    const judged = candidates.map((id) => (readings
+      ? judgeInvoiceCover(readings.invoices.get(id), { seasonYear: charge.seasonYear, contactId, match: readings.match, raisedByApp: readings.raisedByApp.has(id) }) : "unknown"));
     if (judged.includes("covered")) return "covered";
     // Leaving has the app credit the invoice that covered them. A duplicate already cleared does not come back for that.
     if (judged.includes("unknown") || (left && charge.books.state === "cleared")) return "unknown";
     return "not-covered";
   });
+}
+
+// test seam
+export function judgeChargeCover(charge: JudgedCharge, readings: XeroReadings | null): Cover | "part-covered" | "kept" {
+  if (isKept(charge)) return "kept";
+  const each = coverOfEach(charge, readings);
   if (each.includes("not-covered")) return each.includes("covered") ? "part-covered" : "not-covered";
   return each.includes("unknown") ? "unknown" : "covered";
 }
 
 type Change = "clear" | "restore" | "tell-officer";
 
+/** Members still with the club that no other invoice covers: those an officer can do something for. */
+const missingOf = (charge: VoidedCharge, readings: XeroReadings | null): number =>
+  coverOfEach(charge, readings).filter((cover, index) => cover === "not-covered" && !charge.members[index]!.left).length;
+
 function changeDue(charge: VoidedCharge, readings: XeroReadings | null): Change | null {
   const cover = judgeChargeCover(charge, readings);
   if (cover === "unknown") return null;
   if (charge.books.state === "cleared") return cover === "covered" ? null : "restore";
-  return cover === "covered" ? "clear" : cover === "part-covered" ? "tell-officer" : null;
+  if (cover === "covered") return "clear";
+  return cover === "part-covered" && missingOf(charge, readings) > 0 ? "tell-officer" : null;
 }
 
 type Db = Prisma.TransactionClient | PrismaClient;
+
+const candidatesOf = (charge: VoidedCharge): string[] => [...new Set(charge.members.flatMap((member) => member.candidates))];
 
 /** The voided charges this rule may act on, with what the app knows now. Asked again under the locks. */
 async function readVoidedCharges(db: Db, where: Prisma.MembershipSubscriptionChargeWhereInput): Promise<VoidedCharge[]> {
@@ -150,16 +166,23 @@ async function readVoidedCharges(db: Db, where: Prisma.MembershipSubscriptionCha
   }));
 }
 
+/** The season's look: `pause` runs before each request, which is sent once and not repeated. */
+interface SeasonLook { pause: () => Promise<void> }
+
 /** Reads each candidate once for as long as it is kept: a new one asks Xero again. */
-function xeroReader() {
+function xeroReader(season: SeasonLook | null) {
   const invoices = new Map<string, Invoice | null | undefined>();
+  const raisedByApp = new Set<string>();
   let match: SubscriptionInvoiceMatchOptions | undefined;
   let session: Awaited<ReturnType<typeof getAuthenticatedXeroClient>> | null | undefined;
-  return async (charge: VoidedCharge): Promise<XeroReadings | null> => {
-    const wanted = charge.members.flatMap((member) => member.candidates);
-    if (wanted.length === 0) return null;
+  /** With `askFirst`, those are asked before the rest, and if one is still not answered the rest are left alone. */
+  return async (charge: VoidedCharge, askFirst: readonly string[] = []): Promise<XeroReadings | null> => {
+    const all = candidatesOf(charge);
+    if (all.length === 0 || isKept(charge)) return null;
+    const first = all.filter((id) => askFirst.includes(id));
     match ??= await buildSubscriptionInvoiceMatchOptions(await refreshFinancialYearConfig());
-    for (const id of wanted) {
+    for (const id of [...first, ...all.filter((one) => !first.includes(one))]) {
+      if (!first.includes(id) && first.some((asked) => invoices.get(asked) === null)) break;
       if (invoices.has(id)) continue;
       if (session === undefined) {
         session = await getAuthenticatedXeroClient().catch((err: unknown) => {
@@ -167,9 +190,15 @@ function xeroReader() {
           return null;
         });
       }
-      invoices.set(id, session === null ? null : await readInvoiceNow(session, id, "settleVoidedSubscriptionCharges"));
+      // Nothing is sent while the app is resting its calls, so nothing is waited for.
+      const reachable = session !== null && !xeroCallsArePaused();
+      if (reachable) await season?.pause();
+      const invoice = reachable ? await readInvoiceNow(session!, id, "settleVoidedSubscriptionCharges", { once: season !== null }) : null;
+      invoices.set(id, invoice);
+      // A link holds no reference, so whose invoice it is can only be asked now.
+      if (invoice && (await membershipFeeInvoices([invoice])).size > 0) raisedByApp.add(id);
     }
-    return { match, invoices };
+    return { match, invoices, raisedByApp };
   };
 }
 
@@ -185,12 +214,11 @@ async function applyChange(charge: VoidedCharge, change: Change, readings: XeroR
     const [now] = await readVoidedCharges(tx, { id: chargeId });
     // An invoice linked since Xero was read is not among the readings, so it is not known.
     if (!now || changeDue(now, readings) !== change) return false;
-    if (change === "clear") return (await clearCoveredVoidedCharge(tx, journal, { chargeId })) > 0;
-    if (change === "tell-officer") {
-      return raiseStandingReviewTask(tx, {
-        code: VOIDED_FAMILY_BILL_PART_COVERED_CODE, correlationKey: `voided-family-bill-part-covered:${chargeId}`,
-        localModel: "MembershipSubscriptionCharge", localId: chargeId, message: partCoveredMessage(now), payload: { seasonYear: now.seasonYear, invoiceId: now.invoice.id },
-      });
+    if (change === "tell-officer") return raisePartCoveredTask(tx, { ...now, missing: missingOf(now, readings) });
+    if (change === "clear") {
+      if ((await clearCoveredVoidedCharge(tx, journal, { chargeId })) === 0) return false;
+      await closePartCoveredTasks(tx, [chargeId], "another invoice now covers everyone on this bill, so it is no longer owed.");
+      return true;
     }
     if ((await restoreClearedVoidedCharge(tx, journal, { chargeId })) === 0) return false;
     // Cash marked by hand while the bill was out of the books had nothing to pay until now.
@@ -200,44 +228,57 @@ async function applyChange(charge: VoidedCharge, change: Change, readings: XeroR
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
-// test seam
-export function partCoveredMessage({ invoice, members }: Pick<VoidedCharge, "invoice" | "members">): string {
-  return `Voided subscription invoice ${invoiceShownAs(invoice)} was for ${members.length} members. Another invoice covers only some of them for the season, so the app still records the whole bill as owed. `
-    + "Check in Xero who the other invoice is for. If it does not cover everyone, bill the members it leaves out in Subscription billing: the new bill replaces the whole of the old debt. "
-    + "If it does cover everyone, do not collect the old amount, and do not bill anyone again just to clear it. Then choose Resolve (fixed in Xero).";
+/** The invoices Xero gave no answer for where the answer could still change what is done. */
+function awaited(charge: VoidedCharge, readings: XeroReadings | null): string[] {
+  if (!readings || isKept(charge)) return [];
+  const each = coverOfEach(charge, readings);
+  return charge.members.flatMap(({ candidates }, index) => (each[index] === "unknown" ? candidates.filter((id) => readings.invoices.get(id) === null) : []));
 }
 
-/** Whether every bill was looked at and Xero answered about every invoice, if only that it holds none. */
-async function settleVoidedCharges(where: Prisma.MembershipSubscriptionChargeWhereInput): Promise<boolean> {
-  let answered = true;
+/** One bill, looked at and settled. Returns the invoices to ask Xero about again. */
+async function settleOne(charge: VoidedCharge, read: ReturnType<typeof xeroReader>, season: SeasonLook | null, askFirst: readonly string[]): Promise<string[]> {
+  const readings = await read(charge, askFirst);
+  const change = changeDue(charge, readings);
+  // Only the season's look tells an officer, once every member has been checked.
+  if (!change || (change === "tell-officer" && !season) || !(await applyChange(charge, change, readings))) return awaited(charge, readings);
+  logger.info({ chargeId: charge.chargeId, change }, "Settled a voided subscription bill against the member's other invoices (ALP-1396)");
+  if (change !== "clear") return awaited(charge, readings);
+  // The second look: the other invoice, voided, credited or excluded between the first and the clear's commit, found the debt still standing.
+  const [cleared] = await readVoidedCharges(prisma, { id: charge.chargeId });
+  if (!cleared) return [];
+  const now = await xeroReader(season)(cleared);
+  if (changeDue(cleared, now) === "restore") await applyChange(cleared, "restore", now);
+  return awaited(cleared, now);
+}
+
+/** How often a day one bill's unanswered invoices are asked for: the season's look, then the next refreshes. */
+const LOOKS_A_DAY = 4;
+
+/** Looks at each bill found. Null when the bills could not be read; else those to look at again, a bill whose own change failed included. */
+async function settleVoidedCharges(where: Prisma.MembershipSubscriptionChargeWhereInput, season: SeasonLook | null = null, askAgain: VoidedBillsToAskAgain = {}): Promise<VoidedBillsToAskAgain | null> {
   try {
-    const read = xeroReader();
+    const read = xeroReader(season);
+    const left: Record<string, VoidedBillsToAskAgain[string]> = {};
     for (const charge of await readVoidedCharges(prisma, where)) {
+      const { asked, invoiceIds } = askAgain[charge.chargeId] ?? { asked: 0, invoiceIds: [] };
+      let waitingFor: readonly string[] | null;
       try {
-        const readings = await read(charge);
-        if (readings && charge.members.some((member) => member.candidates.some((id) => readings.invoices.get(id) === null))) answered = false;
-        const change = changeDue(charge, readings);
-        if (!change || !(await applyChange(charge, change, readings))) continue;
-        logger.info({ chargeId: charge.chargeId, change }, "Settled a voided subscription bill against the member's other invoices (ALP-1396)");
-        if (change === "clear") await restoreIfCoverWent(charge.chargeId);
+        waitingFor = await settleOne(charge, read, season, invoiceIds);
+        if (waitingFor.length === 0) continue;
       } catch (err) {
-        answered = false;
+        waitingFor = [];
         logger.error({ err, chargeId: charge.chargeId }, "Could not settle a voided subscription bill against the member's other invoices; the next membership refresh asks again");
       }
+      // A look the app itself held back sent nothing, so it is not one of the day's.
+      const times = xeroCallsArePaused() ? asked : asked + 1;
+      if (times < LOOKS_A_DAY) left[charge.chargeId] = { asked: times, invoiceIds: waitingFor };
+      else logger.warn({ chargeId: charge.chargeId, invoiceIds: waitingFor }, "Xero has not answered about an invoice that may cover a voided subscription bill; it is asked again tomorrow");
     }
+    return left;
   } catch (err) {
-    answered = false;
     logger.error({ err }, "Could not look for voided subscription bills another invoice covers; the next membership refresh asks again");
+    return null;
   }
-  return answered;
-}
-
-/** The second look: the other invoice, voided, credited or excluded between the first and the clear's commit, found the debt still standing. */
-async function restoreIfCoverWent(chargeId: string): Promise<void> {
-  const [charge] = await readVoidedCharges(prisma, { id: chargeId });
-  if (!charge) return;
-  const readings = await xeroReader()(charge);
-  if (changeDue(charge, readings) === "restore") await applyChange(charge, "restore", readings);
 }
 
 /** After anything changed one member's season row, its links or its hand mark. */
@@ -255,5 +296,18 @@ export async function settleVoidedChargesOnInvoice(invoiceId: string): Promise<v
   }
 }
 
-/** Every voided bill of a season: the daily refresh's look, for a change nothing told the app about. False when Xero did not answer for all of them. */
-export const settleVoidedChargesOfSeason = (seasonYear: number): Promise<boolean> => settleVoidedCharges({ seasonYear });
+/**
+ * The daily refresh's look, for a change nothing told the app about: every voided bill
+ * of the season, or, given what an earlier look today returned, only those bills, each
+ * starting with the invoices Xero did not answer about. Null when the bills could not
+ * be read, so the look is still to be made.
+ *
+ * WHAT IT ASKS OF XERO. One request a day for each covering invoice, and one more when
+ * its bill is cleared. An invoice Xero does not answer about is asked for four times a
+ * day at most, however many refreshes there are, and the rest are left alone unless it
+ * answers and their own bill then needs them.
+ */
+export async function settleVoidedChargesOfSeason(seasonYear: number, look: SeasonLook & { askAgain?: VoidedBillsToAskAgain }): Promise<VoidedBillsToAskAgain | null> {
+  const { askAgain } = look;
+  return settleVoidedCharges({ seasonYear, ...(askAgain ? { id: { in: Object.keys(askAgain) } } : {}) }, look, askAgain);
+}

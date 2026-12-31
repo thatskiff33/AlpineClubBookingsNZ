@@ -59,7 +59,7 @@ export async function readCoverCandidates(db: Db, rowIds: readonly string[]): Pr
   const invoiceIds = [...new Set(named.map(({ invoiceId }) => invoiceId))];
   if (invoiceIds.length === 0) return candidates;
   const anotherPurpose = await invoicesOfAnotherPurpose(db, invoiceIds);
-  const ownCharges = await invoicesOfAppCharges(db, invoiceIds);
+  const ownCharges = new Set([...await invoicesOfAppCharges(db, invoiceIds.map((invoiceID) => ({ invoiceID })))].map(({ invoiceID }) => invoiceID));
   for (const { rowId, invoiceId } of named) {
     const mine = candidates.get(rowId)!;
     if (!anotherPurpose.has(invoiceId) && !ownCharges.has(invoiceId) && !mine.includes(invoiceId)) mine.push(invoiceId);
@@ -67,11 +67,24 @@ export async function readCoverCandidates(db: Db, rowIds: readonly string[]): Pr
   return candidates;
 }
 
-/** Which of these invoices the app raised, or adopted, for a subscription charge. */
-export async function invoicesOfAppCharges(db: Pick<Db, "membershipSubscriptionCharge">, invoiceIds: readonly string[]): Promise<ReadonlySet<string>> {
-  if (invoiceIds.length === 0) return new Set();
-  const charges = await db.membershipSubscriptionCharge.findMany({ where: { xeroInvoiceId: { in: [...invoiceIds] } }, select: { xeroInvoiceId: true } });
-  return new Set(charges.flatMap((charge) => charge.xeroInvoiceId ?? []));
+/** An invoice as far as saying whose it is: Xero's own, or an id or a reference alone. */
+export interface NamedInvoice { invoiceID?: string | null; reference?: string | null }
+
+/**
+ * Which of these invoices the app raised, or adopted, for a subscription charge: by
+ * the id saved on the charge, or by the reference only that charge gives. An id can be
+ * missing for good (the charge was closed while Xero was making the invoice) or for a
+ * while (Xero's reply was lost). A caller with an id alone asks again once it has read
+ * the invoice.
+ */
+export async function invoicesOfAppCharges<T extends NamedInvoice>(db: Pick<Db, "membershipSubscriptionCharge">, invoices: readonly T[]): Promise<ReadonlySet<T>> {
+  const [ids, references] = [invoices.flatMap(({ invoiceID }) => invoiceID || []), invoices.flatMap(({ reference }) => reference || [])];
+  if (ids.length + references.length === 0) return new Set();
+  const charges = await db.membershipSubscriptionCharge.findMany({
+    where: { OR: [{ xeroInvoiceId: { in: ids } }, { invoiceReference: { in: references } }] }, select: { xeroInvoiceId: true, invoiceReference: true },
+  });
+  const [savedIds, given] = [new Set(charges.map((charge) => charge.xeroInvoiceId)), new Set(charges.map((charge) => charge.invoiceReference))];
+  return new Set(invoices.filter(({ invoiceID, reference }) => (invoiceID && savedIds.has(invoiceID)) || (reference && given.has(reference))));
 }
 
 /**

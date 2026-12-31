@@ -8,6 +8,7 @@
 import { Invoice } from "xero-node";
 import { seasonYearOfCalendarDate } from "@/lib/financial-year";
 import { loadMembershipLockoutSettings } from "@/lib/membership-lockout-settings";
+import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { xeroCalendarDate } from "@/lib/xero-provider-dates";
 import { getResolvedAccountMapping, getSubscriptionItemCodes } from "./xero-mappings";
 
@@ -265,6 +266,21 @@ export function hasStrongSubscriptionInvoiceMatch(
   return collectSubscriptionInvoiceMatches(invoices, seasonYear, options).some(
     (match) => match.isStrong
   );
+}
+
+/**
+ * ALP-1396: whether credit notes took the whole of an invoice off, or it was for
+ * nothing at all; null when an amount cannot be read. Xero shows one credited in full
+ * as PAID, and counts applied overpayments and prepayments in `amountCredited` too:
+ * those are money paid. The membership check and the cover check on a voided bill
+ * share it.
+ */
+export function isCreditedInFull(invoice: Invoice): boolean | null {
+  const cash = [...(invoice.overpayments ?? []), ...(invoice.prepayments ?? [])].map((applied) => applied.appliedAmount);
+  const cents = [invoice.total, invoice.amountCredited, ...cash].map(providerAmountToCents);
+  if (cents.some((one) => one === null)) return null;
+  const [total, credited, ...paid] = cents as number[];
+  return credited! - paid.reduce((sum, one) => sum + one, 0) >= total!;
 }
 
 /**

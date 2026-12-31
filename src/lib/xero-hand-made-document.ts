@@ -49,12 +49,13 @@ export const HAND_MADE_DOCUMENT_READ = { maxRetries: 1, maxWaitSec: 5, armTransi
 /**
  * One invoice as Xero holds it now; undefined when Xero answers that it holds none
  * by that id; null, logged, when Xero did not answer. It never throws: each caller
- * has its own answer for "not known". Never in a transaction.
+ * has its own answer for "not known". Never in a transaction. `once` sends one
+ * request and no more, for a caller that asks again later.
  */
-export async function readInvoiceNow({ xero, tenantId }: { xero: XeroClient; tenantId: string }, invoiceId: string, workflow: string): Promise<Invoice | null | undefined> {
+export async function readInvoiceNow({ xero, tenantId }: { xero: XeroClient; tenantId: string }, invoiceId: string, workflow: string, { once = false } = {}): Promise<Invoice | null | undefined> {
   try {
     const response = await callXeroApi(() => xero.accountingApi.getInvoice(tenantId, invoiceId), {
-      operation: "getInvoice", resourceType: "INVOICE", workflow, context: `${workflow}(${invoiceId})`, ...HAND_MADE_DOCUMENT_READ,
+      operation: "getInvoice", resourceType: "INVOICE", workflow, context: `${workflow}(${invoiceId})`, ...HAND_MADE_DOCUMENT_READ, ...(once ? { maxRetries: 0 } : {}),
     });
     return response.body.invoices?.[0];
   } catch (err) {

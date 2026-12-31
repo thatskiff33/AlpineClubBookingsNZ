@@ -74,10 +74,13 @@ export const CREDIT_SPENT_OUTSIDE_APP_REASON_PREFIX = "CREDIT_SPENT_OUTSIDE_APP"
  */
 export const APP_SENDS_INVOICE_REASON_PREFIX = "The app sends this invoice itself";
 
+/** ALP-1396: the reason on an officer's standing task the app closed because nothing is left to do. One a person resolved is never touched. */
+export const APP_CLOSED_TASK_REASON_PREFIX = "The app closed this task itself";
+
 /** What the panel calls a closed row: an officer's mark says Xero, the app's own close says what happened. */
 export function resolutionLabel(reason: string | null | undefined): string {
   if (reason?.startsWith(CREDIT_SPENT_OUTSIDE_APP_REASON_PREFIX)) return "Closed: credit used outside the app";
-  return reason?.startsWith(APP_SENDS_INVOICE_REASON_PREFIX) ? "Closed by the app, not by a person" : "Resolved in Xero";
+  return [APP_SENDS_INVOICE_REASON_PREFIX, APP_CLOSED_TASK_REASON_PREFIX].some((prefix) => reason?.startsWith(prefix)) ? "Closed by the app, not by a person" : "Resolved in Xero";
 }
 
 /**

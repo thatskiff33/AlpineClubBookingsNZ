@@ -14186,7 +14186,10 @@ charge out of the money journal, or brings it back. Either moves revenue, so it 
 `lock(1)` first (`INV-LOCK-001`, registered under `INV-LOCK-003`), then the charge's
 row (`lockSubscriptionCharges`), and no other key or row lock (`INV-LOCK-002`): the
 season rows are read, not held. Raising the officer's task moves no money and takes
-only the charge row, which is what keeps it to one task.
+only the charge row, which is what keeps it to one task. The app closes that task in
+the transaction that clears the debt, or in the confirm that bills a voided season
+again (`postConfirmedSubscriptionCharge`), both under the same charge row. Its guarded
+`updateMany` touches only a task nobody has resolved.
 
 **It runs after its caller commits, never inside.** The membership check, the inbound
 invoice event, an officer's exclusion, a hand mark or unmark and the day's first
@@ -14202,7 +14205,7 @@ hand mark, a Xero payment and a merge hold the charge row. A writer that takes c
 away without either lock (a webhook retiring a link, a credit made in Xero) can commit
 between the read under the locks and the clear's commit. Its own look, or the second
 one here after the clear commits, then brings the debt back. If Xero cannot be read at
-that second look, the next daily refresh asks again.
+that second look, the season's next refresh asks again.
 
 `subscription-void-cover.realdb.test.ts` races three looks at once, a credit landing
 behind a held `lock(1)`, a re-bill, and a hand mark, on real PostgreSQL.
