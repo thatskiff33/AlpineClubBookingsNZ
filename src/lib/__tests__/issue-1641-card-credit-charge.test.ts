@@ -56,13 +56,19 @@ vi.mock("@/lib/prisma", () => {
           },
           // ...and the booking's status, which is still payable.
           booking: {
-            findUnique: vi.fn().mockResolvedValue({ status: "PAYMENT_PENDING" }),
+            findUnique: vi.fn().mockResolvedValue({ status: "PAYMENT_PENDING", lodgeId: "lodge-1" }),
           },
         })
       ),
     },
   };
 });
+
+// ALP-1378: the lodge has room; the bed check itself is not under test here.
+vi.mock("@/lib/capacity", () => ({
+  acquireLodgeCapacityLock: vi.fn(),
+  checkCapacityForGuestRanges: vi.fn().mockResolvedValue({ available: true, nightDetails: [] }),
+}));
 
 vi.mock("@/lib/auth", () => ({
   auth: vi.fn(),

@@ -1,4 +1,5 @@
-import { checkBedsForPayment, checkCardPaymentOffer } from "@/lib/payment-bed-check";
+import { checkBedsForPayment } from "@/lib/payment-bed-check";
+import { refuseUnlessMayPay } from "@/lib/pay-step-card-offer";
 import { receiptCaptureTime } from "@/lib/stripe-capture-date";
 import { NextRequest, NextResponse } from "next/server";
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
@@ -78,19 +79,6 @@ import {
   noLongerPayableResponse,
   switchedToInternetBankingResponse,
 } from "@/lib/payment-intent-route-errors";
-
-/**
- * ALP-1378: asked before a card payment is offered, new or already started,
- * unless the pay transaction has just counted this booking's beds itself.
- */
-async function refuseUnlessMayPay(bookingId: string): Promise<void> {
-  const offer = await prisma.$transaction((tx) =>
-    checkCardPaymentOffer(tx, bookingId, IMMEDIATE_PAYMENT_BOOKING_STATUSES, (freshBooking) => {
-      if (openReviewBlocksNewPayment(freshBooking)) throw new PaymentIntentReviewPendingError();
-    }));
-  if (offer === "notPayable") throw new PaymentIntentConflictError();
-  if (offer === "noBeds") throw new PaymentIntentCapacityError();
-}
 
 export async function POST(request: NextRequest) {
   // Arm after Stripe authoritatively reports a succeeded intent, while its
