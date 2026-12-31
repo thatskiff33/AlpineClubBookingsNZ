@@ -295,8 +295,7 @@ export function BookingPaymentCards({
         </Card>
       )}
 
-      {/* Show payment form if payment hasn't been completed: a hold with no
-          non-members left too, which is paid now, not saved for later. */}
+      {/* Show payment form if payment hasn't been completed (a hold with no non-members left too) */}
       {showCompletePaymentCard && (
         <Card id="payment" className="scroll-mt-20">
           <CardHeader>
