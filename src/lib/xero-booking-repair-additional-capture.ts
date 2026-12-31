@@ -221,6 +221,9 @@ const SUMMARY =
 const PART_SUMMARY =
   "Card payment only partly recorded in Xero: the member paid by card for more than one booking change at once, and Xero invoices are to record only part of that payment, so the rest still shows as unpaid though Stripe holds the money. Do not record the whole payment by hand: alreadyRecordedCents is the part already accounted for.";
 
+const NOT_BY_CARD_NOW_NOTE =
+  "The booking is now paid by internet banking, so the app records no card payment against its invoice. Check Xero, and record what is missing by hand. This tool cannot mark it done, so this finding is raised again on every run after you do.";
+
 const REFUSED_SUMMARY =
   "Card payment not recorded in Xero: the app checked the booking's Xero invoices and could not record this booking change's card payment against either. Its Xero operation says why; record it by hand in Xero and mark the operation resolved, or fix the cause and retry it.";
 
@@ -230,6 +233,7 @@ export function addUnrecordedAdditionalCaptureFindings({
   actionMap,
   booking,
   paymentId,
+  paymentSource,
   captures,
   evidence,
 }: {
@@ -237,6 +241,8 @@ export function addUnrecordedAdditionalCaptureFindings({
   actionMap: Map<string, BookingXeroRepairAction>;
   booking: { id: string; status: string };
   paymentId: string;
+  /** How the booking is paid now: only a card booking's receipt is ever queued (`enqueueAdditionalCaptureReceiptOperation`). */
+  paymentSource: string | null;
   /** A row with no id is a pre-ledger payment's synthesised one: never a change capture. */
   captures: ReadonlyArray<{ id: string | null; kind: string; stripePaymentIntentId: string | null; amountCents: number }>;
   evidence: AdditionalCaptureReceiptEvidence | undefined;
@@ -296,6 +302,20 @@ export function addUnrecordedAdditionalCaptureFindings({
     const countedKnown = evidence.primaryCoverageKnown;
     const alreadyRecordedCents = evidence.partlyRecordedCentsByIntentId.get(paymentIntentId) ?? 0;
     const summary = alreadyRecordedCents > 0 ? PART_SUMMARY : SUMMARY;
+    const findingDetails = alreadyRecordedCents > 0 ? { ...details, alreadyRecordedCents } : details;
+    if (paymentSource !== "STRIPE") {
+      const byHand = `${summary} ${NOT_BY_CARD_NOW_NOTE}`;
+      const action = addAction(actionMap, buildManualReviewAction(booking.id, byHand));
+      addFinding(findings, {
+        code: "ADDITIONAL_CAPTURE_NOT_RECORDED_IN_XERO",
+        severity: "manual_review",
+        summary: byHand,
+        safeToAutoApply: false,
+        details: findingDetails,
+        actionKeys: [action.key],
+      });
+      continue;
+    }
     const action = addAction(actionMap, {
       key: `queue:additional-capture-receipt:${paymentIntentId}`,
       bookingId: booking.id,
@@ -312,7 +332,7 @@ export function addUnrecordedAdditionalCaptureFindings({
         ? summary
         : `${summary} This invoice was raised before the app recorded which card payments it counted, so check Xero first: the payment may already be on it.`,
       safeToAutoApply: countedKnown,
-      details: alreadyRecordedCents > 0 ? { ...details, alreadyRecordedCents } : details,
+      details: findingDetails,
       actionKeys: [action.key],
     });
   }

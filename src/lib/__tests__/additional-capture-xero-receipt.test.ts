@@ -985,6 +985,67 @@ describe("recordAdditionalCaptureReceipt", () => {
       }
     });
 
+    it("MUTATION: another invoice's figure becomes unreadable while it was being decided: refused under the lock, both figures told, nothing stored or sent", async () => {
+      mocks.findUniqueTransaction.mockResolvedValue(capture({ carriedAskCents: 5000 }));
+      invoices = { [PRIMARY]: { amountDue: 9000 } };
+      const initial = carried(null, [PRIMARY_TARGET], { primaryMayTakeCents: 5000, alreadyRecordedCents: 3000 });
+      mocks.readCaptureRecorder.mockResolvedValueOnce(initial).mockResolvedValue({ ...initial, namingUnreadable: true });
+      const seam = providers();
+      await run(seam);
+      expectRefused("naming-unreadable");
+      expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringMatching(/\$80\.00, including \$50\.00 carried/) }));
+      expect(storedPlan()).toBeUndefined();
+      expect(seam.createXeroPaymentForInvoice).not.toHaveBeenCalled();
+    });
+
+    describe("a change paid twice, which has an email of its own", () => {
+      const SAME = "is the same money as in the separate email saying a booking change was paid twice by card";
+      const takenBack = (cents: number) => ({ id: "op_middle", requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", bookingId: "booking_1", bookingModificationId: "mod_middle", priceDiffCents: cents, changeFeeCents: 0, recordPayment: true, paymentIntentId: "pi_middle", takenBackFromPaymentIntentId: "pi_change" } });
+      const told = () => mocks.sendAdminXeroSyncErrorAlert.mock.calls.map((call) => call[0].errorMessage as string);
+      beforeEach(() => {
+        mocks.findUniqueTransaction.mockResolvedValue(capture({ carriedAskCents: 5000 }));
+        mocks.findManyOperation.mockImplementation(async ({ where }: { where: { requestPayload?: { path?: string[]; equals?: string } } }) =>
+          where.requestPayload?.path?.[0] === "takenBackFromPaymentIntentId" && where.requestPayload.equals === "pi_change" ? [takenBack(4000)] : []);
+        mocks.readCaptureRecorder.mockResolvedValue(carried(null, [PRIMARY_TARGET], { gapMayTakeCents: 1000, heldForGap: false, primaryMayTakeCents: 1000, alreadyRecordedCents: 3000 }));
+      });
+
+      it("MUTATION: the money left over is said to be that email's", async () => {
+        invoices = { [PRIMARY]: { amountDue: 9000 } };
+        await run();
+        expect(told()).toEqual([expect.stringContaining(`The remaining $40.00 is not on any Xero invoice. $40.00 of it ${SAME}`)]);
+      });
+
+      it("and where nothing fits, only that much of the rest is", async () => {
+        invoices = { [PRIMARY]: { amountDue: 0 } };
+        await run();
+        expectRefused("nothing-due");
+        expect(told()).toEqual([expect.stringMatching(/the other \$50\.00.*\$40\.00 of it is the same money/)]);
+      });
+
+      it("never more than is left over", async () => {
+        invoices = { [PRIMARY]: { amountDue: 9000 } };
+        mocks.readCaptureRecorder.mockResolvedValue(carried(null, [PRIMARY_TARGET], { gapMayTakeCents: 3000, heldForGap: false, primaryMayTakeCents: 3000, alreadyRecordedCents: 3000 }));
+        await run();
+        expect(told()).toEqual([expect.stringContaining(`$20.00 of it ${SAME}`)]);
+      });
+
+      it("a stored plan refused for the officer to record by hand says so too", async () => {
+        const plan = { target: "PRIMARY_INVOICE", invoiceId: PRIMARY, amountCents: 1000, capturedCents: 5000, date: "2026-06-30" };
+        mocks.findUniqueOperation.mockResolvedValue({ requestPayload: { ...PAYLOAD, plan } });
+        invoices = { [PRIMARY]: { amountDue: 0 } };
+        await run();
+        expectRefused("figures-changed");
+        expect(told()).toEqual([expect.stringContaining(`$40.00 of it ${SAME}`)]);
+      });
+
+      it("nothing is said of it where every cent was recorded, or no change was paid twice", async () => {
+        invoices = { [PRIMARY]: { amountDue: 9000 } };
+        mocks.findManyOperation.mockResolvedValue([]);
+        await run();
+        expect(told()).toEqual([expect.not.stringContaining("the same money")]);
+      });
+    });
+
     it("the first invoice stops at its own limit though the share has more left", async () => {
       invoices = { [PRIMARY]: { amountDue: 9000 } };
       mocks.readCaptureRecorder.mockResolvedValue(carried(null, [PRIMARY_TARGET], { gapMayTakeCents: 6000, heldForGap: false, primaryMayTakeCents: 4000 }));

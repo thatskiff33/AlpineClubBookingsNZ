@@ -1932,7 +1932,9 @@ payment only against money still due, or refuses and emails the treasurer; it
 is auto-applied only where the invoice's stored figures say its own payment did
 not cover the capture. Where the invoice predates those figures the finding is
 `manual_review`: check Xero for the payment first, then apply the action by key
-if it is missing. A receipt that failed is offered for retry
+if it is missing. If the booking is now paid by internet banking the finding is
+`manual_review` with nothing to apply: record the payment by hand, and expect the
+finding on every later run. A receipt that failed is offered for retry
 (`BLOCKED_BY_XERO_OPERATION`); one the worker refused (code
 `ADDITIONAL_CAPTURE_RECEIPT_REFUSED`) is reported for an officer - its
 operation says why; record the payment by hand and mark it resolved, or fix the

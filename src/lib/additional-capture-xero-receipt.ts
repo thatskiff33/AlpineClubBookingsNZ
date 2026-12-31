@@ -96,7 +96,7 @@ import {
   lateCaptureReceiptOwed,
 } from "@/lib/kept-late-capture-change-receipt";
 import { amountDueOn, ownPaymentPending, type InvoiceRead } from "@/lib/additional-capture-receipt-invoice-read";
-import { captureFiguresNote, recordedElsewhereNote, DISPUTED_MONEY_NOTE, gapInvoiceMayStillCome, GAP_TASK_HELD_TEXT, gapTaskRefusal, withStoredPlanNote } from "@/lib/additional-capture-receipt-gap-task";
+import { captureFiguresNote, recordedElsewhereNote, DISPUTED_MONEY_NOTE, gapInvoiceMayStillCome, GAP_TASK_HELD_TEXT, gapTaskRefusal, paidTwiceNote, withStoredPlanNote } from "@/lib/additional-capture-receipt-gap-task";
 import { completeRecordedReceipt, findReceiptLegPayment, sendAdditionalCaptureReceiptLegs, type OtherRecorder } from "@/lib/additional-capture-receipt-send";
 import {
   buildStoredReceiptPlan,
@@ -483,7 +483,7 @@ export async function recordAdditionalCaptureReceipt(
     const besideGap = { primaryInvoiceId, gap };
     /** What an officer must know before recording it by hand: the part others record, and whose money it may be. */
     const noteFor = async () => {
-      const recordedNote = [(await recordedElsewhereNote(counted)).recordedNote, disputed ? DISPUTED_MONEY_NOTE : null].filter(Boolean).join(" ");
+      const recordedNote = [(await recordedElsewhereNote(counted)).recordedNote, await paidTwiceNote(paymentIntentId, capturedCents), disputed ? DISPUTED_MONEY_NOTE : null].filter(Boolean).join(" ");
       return recordedNote ? { recordedNote } : {};
     };
     const refuseForMissing = async (missing: { operationId: string | null }, answered: keyof typeof MISSING_INVOICE_ANSWERED_TEXT) =>

@@ -151,6 +151,16 @@ describe("readOtherInvoicesClaim", () => {
     expect(await claim()).toMatchObject({ namedCents: 2_000, unlinkedCents: 0 });
   });
 
+  it("MUTATION: a retired invoice claims its cents, but is never still to come: only its own request's capture revives it", async () => {
+    for (const lastErrorCode of ["STALE_WAITING_PAYMENT", "STALE_WAITING_PAYMENT_CAPTURED"]) {
+      rows = [{ ...invoice({ status: "CANCELLED", payload: { paymentIntentId: "pi_earlier" } }), lastErrorCode }];
+      expect(await claim()).toEqual({ ...NONE, unlinkedCents: 2_000 });
+    }
+    // Naming this capture, it is the one this capture's release revives.
+    rows = [invoice({ status: "CANCELLED", payload: { paymentIntentId: "pi_capture" } })];
+    expect(await claim()).toEqual({ ...NONE, namedCents: 2_000 });
+  });
+
   it("MUTATION: answers null where an invoice it must count has no readable figure", async () => {
     rows = [{ ...invoice(), requestPayload: { bookingId: "booking_1", recordPayment: false } }];
     expect(await claim()).toBeNull();

@@ -14,8 +14,10 @@
  * other writers count for ({@link recordedElsewhereNote}).
  */
 import type { AdditionalCaptureReceiptPlan } from "@/lib/additional-capture-receipt-payload";
+import { billedCentsOf } from "@/lib/additional-capture-gap-share";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { prisma } from "@/lib/prisma";
+import { supplementaryInvoicesTakenBackFromWhere } from "@/lib/supplementary-invoice-parked-from";
 import { formatCents } from "@/lib/utils";
 import { readQueuedGapInvoiceCovering } from "@/lib/xero-primary-invoice-gap-anchors";
 import { appMayStillBillShortfall } from "@/lib/xero-primary-invoice-review-task";
@@ -35,7 +37,7 @@ const GAP_TASK_NOT_THIS_CHANGE_TEXT =
 
 /** ALP-1328 (`INV-PAY-191`): where whose money it is cannot be told. */
 export const DISPUTED_MONEY_NOTE =
-  "Another change's Xero invoice on this booking, not linked to this payment, is unpaid or still to be sent, and some of this payment may be for it. To avoid recording it twice, check the other invoice before you record anything by hand.";
+  "Another change's Xero invoice on this booking, not linked to this payment, is unpaid, still to be sent, or was withdrawn before it was sent, and some of this payment may be for it. To avoid recording it twice, check the other invoice before you record anything by hand.";
 
 /**
  * ALP-1328 (`INV-PAY-191`): MAY THE SHORTFALL'S MISSING INVOICE STILL REACH XERO
@@ -90,6 +92,19 @@ export async function recordedElsewhereNote(input: CountedElsewhere): Promise<{ 
   return { recordedNote: notes.join(" ") };
 }
 
+/**
+ * ALP-1370: of `restCents` an officer is asked to answer, what the separate
+ * "paid twice" email (`alertTakenBackInvoicesPaidAgain`) already asks about, so
+ * nobody refunds or records it a second time. Null where that email has none of it.
+ */
+export async function paidTwiceNote(paymentIntentId: string, restCents: number): Promise<string | null> {
+  const takenBack = await prisma.xeroSyncOperation.findMany({ where: supplementaryInvoicesTakenBackFromWhere(paymentIntentId), select: { requestPayload: true } });
+  const takenBackCents = takenBack.reduce((sum, row) => sum + (billedCentsOf(row.requestPayload) ?? 0), 0);
+  const sameCents = Math.min(takenBackCents, restCents);
+  if (sameCents <= 0) return null;
+  return `${formatCents(sameCents, await clubFormatValues())} of it is the same money as in the separate email saying a booking change was paid twice by card. Refund, credit or record it once, not once for each email.`;
+}
+
 /** ALP-1370: the payment's own figures, for a refusal that could not read what another invoice records of it. */
 export async function captureFiguresNote(capture: { amountCents: number; carriedAskCents: number }): Promise<{ recordedNote: string }> {
   const format = await clubFormatValues();
@@ -98,14 +113,16 @@ export async function captureFiguresNote(capture: { amountCents: number; carried
 
 /** ALP-1328: a stored plan refused with "record it by hand" also says how much of the capture it left to other writers. */
 export async function withStoredPlanNote(paymentTransactionId: string, plan: AdditionalCaptureReceiptPlan, details: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-  const capture = await prisma.paymentTransaction.findUnique({ where: { id: paymentTransactionId }, select: { amountCents: true } });
+  const capture = await prisma.paymentTransaction.findUnique({ where: { id: paymentTransactionId }, select: { amountCents: true, stripePaymentIntentId: true } });
   const recordedLegCents = typeof details.recordedLegCents === "number" ? details.recordedLegCents : 0;
+  const restCents = plan.capturedCents - recordedLegCents;
   const { recordedNote } = await recordedElsewhereNote({
     alreadyRecordedCents: (capture?.amountCents ?? plan.capturedCents) - plan.capturedCents,
     creditReleaseCents: plan.creditReleaseCents ?? 0,
-    restCents: plan.capturedCents - recordedLegCents,
+    restCents,
   });
-  return { ...details, recordedNote: [details.recordedNote, recordedNote].filter(Boolean).join(" ") };
+  const paidTwice = capture?.stripePaymentIntentId ? await paidTwiceNote(capture.stripePaymentIntentId, restCents) : null;
+  return { ...details, recordedNote: [details.recordedNote, recordedNote, paidTwice].filter(Boolean).join(" ") };
 }
 
 /** Why the receipt is refused beside the task, in the officer's words, or null where what fits is recorded. */

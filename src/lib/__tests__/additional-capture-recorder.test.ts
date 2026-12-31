@@ -507,6 +507,38 @@ describe("readCaptureRecorder (B, C)", () => {
       await expect(read()).resolves.toMatchObject({ kind: "receipt", primaryMayTakeCents: 0, gapMayTakeCents: 0, disputed: { how: "carried" } });
     });
 
+    it("MUTATION: is not hidden by an invoice retired while it waited, which nothing will send", async () => {
+      mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null });
+      found.own = billing(3_000);
+      found.bookingRows = [{ ...billing(9_000, { paymentIntentId: "pi_old" }, "mod_other"), status: "CANCELLED" }];
+      await expect(read()).resolves.toMatchObject({ kind: "receipt", alreadyRecordedCents: 3_000, primaryMayTakeCents: 0, gapMayTakeCents: 0, disputed: { how: "carried", waitingOnIntentIds: [] } });
+    });
+
+    describe("several paying invoices naming the capture", () => {
+      const two = (first: number, second: number | null) => {
+        found.namingRows = [billing(first, { paymentIntentId: "pi_change" }), billing(second ?? 0, { paymentIntentId: "pi_change", ...(second === null ? { priceDiffCents: null } : {}) }, "mod_second")];
+        found.bookingRows = found.namingRows;
+      };
+      beforeEach(() => mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null }));
+
+      it("MUTATION: counts each once and names them all, and the first invoice may take only what they leave of the carry", async () => {
+        two(3_000, 1_000);
+        // The change's own invoice is also the first row naming the capture.
+        found.own = found.namingRows![0];
+        await expect(read()).resolves.toMatchObject({ kind: "receipt", alreadyRecordedCents: 4_000, payingOperationIds: ["op_mod_change", "op_mod_second"], primaryMayTakeCents: 4_000 });
+      });
+
+      it("MUTATION: where together they record all of it, answers with every one of them", async () => {
+        two(5_000, 3_000);
+        await expect(read()).resolves.toEqual({ kind: "supplementary-invoice", operationId: "op_mod_second", payingOperationIds: ["op_mod_change", "op_mod_second"] });
+      });
+
+      it("MUTATION: one that cannot be read leaves the whole figure unread", async () => {
+        two(5_000, null);
+        await expect(read()).resolves.toMatchObject({ kind: "receipt", namingUnreadable: true });
+      });
+    });
+
     it("is not hidden by an invoice already sent unpaid, which can no longer follow the money", async () => {
       mocks.readPrimaryInvoiceGapBilling.mockResolvedValue({ anchorIds: [], gap: null });
       found.own = billing(3_000);

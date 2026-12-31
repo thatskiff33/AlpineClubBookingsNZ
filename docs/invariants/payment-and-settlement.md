@@ -1944,8 +1944,8 @@ balance).
 - **Cancelled:** nothing of another change's.
 - **Beside a paying invoice** billing less than a carrying capture, a receipt
   records the rest: the primary, for at most the carry, then the gap, both out
-  of one share. With no gap, invoices still to come that bill the whole carry
-  keep it. The plan names the paying invoice (`payingOperationIds`), whose
+  of one share. With no gap, invoices still waiting (not retired) that bill the
+  whole carry keep it. The plan names the paying invoice (`payingOperationIds`), whose
   Retry still pays. A row finished as `recorded-by-supplementary-invoice`,
   unlinked, is no receipt.
 - **Held whole** where gap money would be left over while the app may still

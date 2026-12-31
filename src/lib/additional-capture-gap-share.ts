@@ -48,7 +48,7 @@ export type GapShareCapture = {
 export type OtherInvoicesClaim = {
   namedCents: number;
   unlinkedCents: number;
-  /** Of `unlinkedCents`, invoices never sent: still waiting, or retired while they waited. */
+  /** Of `unlinkedCents`, invoices still waiting. Not a retired one: only a capture of its own request revives it, paid from that. */
   stillToComeCents: number;
   /** The earlier requests those unlinked ones still wait on. */
   waitingOnIntentIds: string[];
@@ -194,8 +194,9 @@ export async function readOtherInvoicesClaim(
       continue;
     }
     claim.unlinkedCents += billed;
-    if (row.status === "WAITING_PAYMENT" || row.status === "CANCELLED") claim.stillToComeCents += billed;
-    if (row.status === "WAITING_PAYMENT" && typeof row.payload?.paymentIntentId === "string") claim.waitingOnIntentIds.push(row.payload.paymentIntentId);
+    if (row.status !== "WAITING_PAYMENT") continue;
+    claim.stillToComeCents += billed;
+    if (typeof row.payload?.paymentIntentId === "string") claim.waitingOnIntentIds.push(row.payload.paymentIntentId);
   }
   return claim;
 }
@@ -231,8 +232,7 @@ export async function readGapForCapture(input: RecorderInput, capture: GapShareC
  * Whether a receipt must look at carried money beside a paying invoice: some
  * may be recorded, or an officer must be told. With no gap, a carry wholly
  * claimed by invoices still to come needs neither: each follows the money
- * (`INV-PAY-140`), or the repair report names it as missing. One already sent
- * unpaid does neither, so it hides nothing.
+ * (`INV-PAY-140`). One sent unpaid, or retired, does not, so it hides nothing.
  */
 export const leavesCarriedMoney = (read: Awaited<ReturnType<typeof readGapForCapture>>): boolean =>
   read.share.gapMayTakeCents > 0 || (read.disputed !== null && (read.hasGapChanges || read.unreadable || read.unexplainedCents > 0));
