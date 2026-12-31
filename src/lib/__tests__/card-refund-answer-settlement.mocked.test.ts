@@ -94,10 +94,10 @@ describe("answer settlement writes (INV-PAY-190)", () => {
   it("keeps an unchanged hold without refreshing its time, but guards a changed hold", async () => {
     const { db, tx } = transaction();
     const debts = debtsOf();
-    const plan: CheckedAnswerPlan = { rows: [{ operationId: "A", kind: "held", plan: null, sendCents: 0, on: ["re_x"], unexplained: [], beyondDebts: true, owedCents: 8_000, reason: null }] };
+    const plan: CheckedAnswerPlan = { rows: [{ operationId: "A", kind: "held", plan: null, sendCents: 0, on: ["re_x"], unexplained: [], beyondDebts: true, owedCents: 8_000, resendsFailure: false, reason: null }] };
     await settleAnsweredRows(tx, { plan, debts, listed: [], stripeRefundId: "re_x", actingMemberId: "officer", words: clubWords });
     expect(db.paymentRecoveryOperation.updateMany).not.toHaveBeenCalled();
-    plan.rows = [{ operationId: "A", kind: "held", plan: null, sendCents: 0, on: ["re_y"], unexplained: [], beyondDebts: true, owedCents: 8_000, reason: null }];
+    plan.rows = [{ operationId: "A", kind: "held", plan: null, sendCents: 0, on: ["re_y"], unexplained: [], beyondDebts: true, owedCents: 8_000, resendsFailure: false, reason: null }];
     await settleAnsweredRows(tx, { plan, debts, listed: [], stripeRefundId: "re_x", actingMemberId: "officer", words: clubWords });
     const write = db.paymentRecoveryOperation.updateMany.mock.calls[0][0];
     expect(write).toMatchObject({ where: { id: "A", status: "FAILED", attempts: 5, lastError: debts.payment.recoveryOperations[0].lastError }, data: { updatedAt: raised } });
@@ -112,7 +112,7 @@ describe("answer settlement writes (INV-PAY-190)", () => {
     const byHand = (stripeRefundId: string, amountCents: number) => ({ stripeRefundId, amountCents, paymentTransactionId: "txn-1", status: "succeeded", createdAt: raised, stripeCreatedAt: raised });
     Object.assign(debts.payment, { id: "pay-1", refunds: [byHand("re_x", 5_000), byHand("re_y", 1_000)] });
     const listed = ["re_x", "re_y"].map((id) => ({ id, amount: 1, status: "succeeded", metadata: {}, paymentTransactionId: "txn-1" }));
-    const plan: CheckedAnswerPlan = { rows: [{ operationId: "A", kind: "held", plan: null, sendCents: 0, on: ["re_x", "re_y"], unexplained: ["re_y"], beyondDebts: false, owedCents: 3_000, reason: null }] };
+    const plan: CheckedAnswerPlan = { rows: [{ operationId: "A", kind: "held", plan: null, sendCents: 0, on: ["re_x", "re_y"], unexplained: ["re_y"], beyondDebts: false, owedCents: 3_000, resendsFailure: false, reason: null }] };
     await expect(settleAnsweredRows(tx, { plan, debts, listed, stripeRefundId: "re_x", actingMemberId: "officer", words: clubWords })).resolves.toMatchObject([{ kind: "held", on: ["re_x", "re_y"], sendCents: 0 }]);
     expect(db.cardRefundDashboardAnswer.create).toHaveBeenCalledExactlyOnceWith({ data: { paymentId: "pay-1", paymentTransactionId: "txn-1", stripeRefundId: "re_y", amountCents: 1_000, answered: false, source: "automatic" } });
     const said = db.paymentRecoveryOperation.updateMany.mock.calls[0]![0].data.lastError as string;

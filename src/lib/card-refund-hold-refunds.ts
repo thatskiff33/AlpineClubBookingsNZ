@@ -156,10 +156,11 @@ export const STILL_SENT_AFTER_ASKING =
 /**
  * Whether the app stopped only to ask about a hand-made refund: every other check had passed and it was about to send (`FAILED`: the runner
  * had the row, unlike one born dead). Once nothing is left to ask, it sends as it would have (owner, 27 Dec 2026, #5535). Not once the row's
- * words have sent an officer to pay it another way. Read from those words, so whoever rewrites them keeps these (`heldAgainWords`, `whyHeldBefore`, `stillHeldLastError`); the audit entry of a release keeps the answer for an Undo.
+ * words have sent an officer to pay it another way, or say Stripe may have made it: nothing sends that one again. Read from those words, so whoever rewrites them keeps these (`heldAgainWords`, `whyHeldBefore`, `stillHeldLastError`); the audit entry of a release keeps the answer for an Undo.
  */
 export const stoppedOnlyToAsk = (row: { status: string; lastError: string | null }): boolean =>
-  row.status === "FAILED" && heldOnUnexplainedRefund(row.lastError) && !heldOnAppRefund(row.lastError) && !row.lastError!.includes(OFFICER_MAY_HAVE_PAID);
+  row.status === "FAILED" && heldOnUnexplainedRefund(row.lastError) && !heldOnAppRefund(row.lastError) && !row.lastError!.includes(OFFICER_MAY_HAVE_PAID) &&
+  !lastErrorSuggestsStripeMayHaveRefunded(row.lastError);
 
 /**
  * A hold's words where an officer's answer leaves the row held, with what the words before them said that still bears on sending it: a hold for

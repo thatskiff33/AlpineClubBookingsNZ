@@ -5,7 +5,7 @@
 import type { RefundsBeyondDebts } from "@/lib/card-refund-debt-still-paid";
 
 export interface HeldOn {
-  on: readonly string[];
+  on: string[];
   /** Those nobody can explain: an officer says what each was for. */
   unexplained: readonly string[];
   /** Whether others nobody has answered for hold it too, for coming to more than their debts: an answer about the unexplained ones alone does not settle it. */

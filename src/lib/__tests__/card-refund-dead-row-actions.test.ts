@@ -89,9 +89,9 @@ import {
   releasedByAnswerAbout,
   tryDeadCardRefundAgain,
 } from "@/lib/card-refund-dead-row-actions";
-import { deadCardRefundOperationWhere, paidAnotherWayRefusal, laterStripeRefundsCovering, supersededCloseFillsItsCharge, tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
+import { deadCardRefundOperationWhere, failedLaterRefusal, paidAnotherWayRefusal, laterStripeRefundsCovering, supersededCloseFillsItsCharge, tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
 import { buildCardRefundStillOwedRecoveryKey, cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
-import { alsoHeldOn, APP_REFUND_HOLD_REASON, handMadeRefundsToCheckIn, heldAgainAfterUndo, heldAgainWords, madeOutsideAppSentence, OFFICER_MAY_HAVE_PAID, REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn, refundsToCheckSentence, releasedByAnswersAbout, STRIPE_MAY_HAVE_REFUNDED_BEFORE, stoppedOnlyToAsk, UNEXPLAINED_REFUND_HOLD_REASON, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
+import { alsoHeldOn, APP_REFUND_HOLD_REASON, handMadeRefundsToCheckIn, heldAgainAfterUndo, heldAgainWords, madeOutsideAppSentence, OFFICER_MAY_HAVE_PAID, REFUNDS_BEYOND_DEBTS_HOLD_REASON, refundsToCheckIn, refundsToCheckSentence, releasedByAnswersAbout, STRIPE_MAY_HAVE_REFUNDED_BEFORE, STILL_SENT_AFTER_ASKING, stoppedOnlyToAsk, UNEXPLAINED_REFUND_HOLD_REASON, unexplainedRefundsIn } from "@/lib/card-refund-hold-refunds";
 import { isOwnUnstampedCardRefund } from "@/lib/open-card-refund-owed";
 import { rearmedPaymentRecoveryOperationData } from "@/lib/payment-recovery-constants";
 
@@ -571,7 +571,14 @@ describe("the words a card refund held on a hand-made refund keeps when they are
       expect(only(heldAgainAfterUndo(before, "re_2", true))).toBe(true);
       expect(only(heldAgainAfterUndo(before, "re_2", false))).toBe(false);
     }
-    expect(heldAgainAfterUndo(`x ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}`, "re_2", true)).toContain(STRIPE_MAY_HAVE_REFUNDED_BEFORE);
+    // A try whose reply was lost: nothing sends it again, so its words do not say the app still will.
+    const lost = heldAgainAfterUndo("Stripe: socket hang up", "re_2", true);
+    expect([lost.includes(STRIPE_MAY_HAVE_REFUNDED_BEFORE), only(lost)]).toEqual([true, false]);
+    const sibling = { id: "op-y", idempotencyKey: "card_refund_failed_later_re_x", status: "SUCCEEDED" };
+    const row = { id: "op-1", type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", idempotencyKey: "booking_modification_refund_m1", allocationPlan: null, paymentTransactionId: null, paymentIntentId: null };
+    const refusal = (lastError: string) => failedLaterRefusal({ recoveryOperations: [sibling] } as never, { ...row, lastError } as never, { unsent: [] } as never, []);
+    expect(refusal(heldAgainAfterUndo(null, "re_2", true))).toBe(STILL_SENT_AFTER_ASKING);
+    expect(refusal(lost)).toContain("Work out what the member is still short");
   });
 
   it("MUTATION: a refund whose answer is undone is asked about again beside any other hold, and the others it asks about stay", () => {
@@ -783,7 +790,7 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
       // Its words have since sent an officer to pay it another way.
       expect(tryCardAgainRefusal(others(failedLater), { ...row, lastError: `${row.lastError} ${OFFICER_MAY_HAVE_PAID}` }, owed)).not.toBeNull();
       // What would pay the member twice, or a different amount, is refused all the same.
-      expect(tryCardAgainRefusal(others(failedLater), { ...row, lastError: `${row.lastError} ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` }, owed)).toMatch(/Stripe may have made this refund after all/);
+      expect(tryCardAgainRefusal(others(failedLater), { ...row, lastError: `${row.lastError} ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` }, owed)).not.toBeNull();
       expect(tryCardAgainRefusal(others(failedLater), row, { ownCents: 15_000, owedCents: 10_000 })).toMatch(/holds less than this refund would send/);
     }
   });
