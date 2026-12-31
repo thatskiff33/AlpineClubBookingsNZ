@@ -4,7 +4,7 @@
  * would still say, the rollback that carries an outcome out of a transaction,
  * and how an error is read. Pure; the report's wording is `-report.ts`'s.
  */
-import type { BackPostRefusal, BackPostStaleAcknowledgement, BookingBackPostOutcome } from "@/lib/booking-ledger-back-post-report";
+import type { BackPostDisagreement, BackPostRefusal, BackPostStaleAcknowledgement, BookingBackPostOutcome } from "@/lib/booking-ledger-back-post-report";
 import type { BookingLedgerEvaluation } from "@/lib/booking-ledger-projection-census";
 
 export type CannotPost = Extract<BookingBackPostOutcome, { kind: "CANNOT_POST" }>;
@@ -24,9 +24,19 @@ export function cannotPost(bookingId: string, reason: BackPostRefusal, detail: s
   };
 }
 
-/** Thrown to end a booking's transaction without committing it: a refusal, or any dry run. */
+/** A refusal whose words name two amounts, with both kept as figures for the member-money trial's list (#4521). */
+export type CannotPostWithFigure = { kind: "WITH_FIGURE"; outcome: CannotPost; figure: BackPostDisagreement };
+
+export function withFigure(outcome: CannotPost, identity: string, columnCents: number, ledgerCents: number): CannotPostWithFigure {
+  return { kind: "WITH_FIGURE", outcome, figure: { identity, columnCents, ledgerCents, deltaCents: columnCents - ledgerCents } };
+}
+
+/**
+ * Thrown to end a booking's transaction without committing it: a refusal, or any dry run. `figure` is the gap a
+ * refusal's words name; the booking-ledger back-post's own report prints the words, as it always has.
+ */
 export class BackPostRollback extends Error {
-  constructor(readonly outcome: BookingBackPostOutcome) {
+  constructor(readonly outcome: BookingBackPostOutcome, readonly figure: BackPostDisagreement | null = null) {
     super("booking ledger back-post: rolled back");
     this.name = "BackPostRollback";
   }

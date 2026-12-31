@@ -35,6 +35,7 @@ import { summarizeBookingLedgerCensus, type BookingLedgerAcknowledgement } from 
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { IntentLedgerRowOnAnotherPaymentError, LegacyIntentNamedTwiceError } from "@/lib/payment-intent-ledger-row-write";
 import { grossCapturedCents, isCapturedTransactionStatus, isRecordedRefundStatus, LEGACY_BACKFILL_REASONS } from "@/lib/payment-transaction-status";
 import { ensurePaymentTransactionsBackfilled, loadPaymentWithTransactions, recordStripeRefundLedgerEntry } from "@/lib/payment-transactions";
 import { findLateCaptureIntentsOnPayment } from "@/lib/refund-note-eligible-cash";
@@ -47,7 +48,7 @@ type Tx = Prisma.TransactionClient;
 /** A booking refused for what its old payment lacks. A refusal may follow writes, so the caller rolls the booking back on one. */
 type LegacyRefusal = {
   kind: "refused";
-  reason: Extract<BackPostRefusal, "LEGACY_CAPTURE_UNPROVEN" | "LEGACY_REFUND_UNPROVEN" | "LEGACY_REFUND_STARTS_WORK">;
+  reason: Extract<BackPostRefusal, "LEGACY_CAPTURE_UNPROVEN" | "LEGACY_REFUND_UNPROVEN" | "LEGACY_REFUND_STARTS_WORK" | "ONE_CHARGE_NAMED_TWICE" | "CHARGE_ON_ANOTHER_PAYMENT">;
   detail: string;
   /** Both figures of each amount the refusal is about. */
   figures: BackPostDisagreement[];
@@ -66,7 +67,15 @@ const figure = (identity: string, columnCents: number, ledgerCents: number): Bac
  */
 export async function seedLegacyPaymentRows(tx: Tx, paymentId: string, currency: string): Promise<{ kind: "seeded"; rows: BackPostSeededRow[] } | LegacyRefusal> {
   const before = await loadPaymentWithTransactions(tx, paymentId);
-  const after = await ensurePaymentTransactionsBackfilled(tx, paymentId);
+  let after: Awaited<ReturnType<typeof ensurePaymentTransactionsBackfilled>>;
+  try {
+    after = await ensurePaymentTransactionsBackfilled(tx, paymentId);
+  } catch (error) {
+    // The live writer refuses these two before or after its insert, never by a failed statement, so the transaction can still be read.
+    const refusal = refuseUnwritableCharge(error);
+    if (refusal) return refusal;
+    throw error;
+  }
   const known = new Set(before?.transactions.map((row) => row.id));
   const seeded = (after?.transactions ?? []).filter((row) => !known.has(row.id));
   if (seeded.length > 0) {
@@ -83,6 +92,19 @@ export async function seedLegacyPaymentRows(tx: Tx, paymentId: string, currency:
     if (refusal) return refusal;
   }
   return { kind: "seeded", rows: seeded.map(({ kind, amountCents, refundedAmountCents }) => ({ kind, amountCents, refundedAmountCents })) };
+}
+
+/** The live seeding writer's own two refusals, each under a reason of its own; null for any other error. */
+function refuseUnwritableCharge(error: unknown): LegacyRefusal | null {
+  if (error instanceof LegacyIntentNamedTwiceError) {
+    return { kind: "refused", reason: "ONE_CHARGE_NAMED_TWICE", figures: [],
+      detail: `the payment names Stripe charge ${error.paymentIntentId} as both its first charge and its extra, and one charge cannot be both: compare the payment with Stripe` };
+  }
+  if (error instanceof IntentLedgerRowOnAnotherPaymentError) {
+    return { kind: "refused", reason: "CHARGE_ON_ANOTHER_PAYMENT", figures: [],
+      detail: `Stripe charge ${error.paymentIntentId} is already recorded on payment ${error.rowPaymentId}: find which booking it paid for` };
+  }
+  return null;
 }
 
 /** What Net Collected warns may be missing from the payment's total: a collected extra no captured row records. */
