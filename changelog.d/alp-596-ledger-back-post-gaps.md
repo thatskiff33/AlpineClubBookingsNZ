@@ -6,7 +6,8 @@
   where recording it would have the app ask for a new Xero refund note, now or
   once the booking has a Xero invoice, or make the refunded total read as short.
   A collected extra that may never have reached the payment's total is listed
-  unless Stripe's stored records match. An old payment's added row carries the
+  unless Stripe's stored records match. So is any old payment where a stored
+  Stripe charge differs from the row it would get. An old payment's added row carries the
   payment's own date, so it never starts a reminder email. `--acknowledged <file>` takes
   the same file as `booking-ledger:census`. In both commands, an entry that
   matches nothing any more now fails the check until it is removed. No money
