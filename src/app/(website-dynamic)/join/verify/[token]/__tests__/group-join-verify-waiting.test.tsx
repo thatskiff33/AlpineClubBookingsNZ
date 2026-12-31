@@ -32,7 +32,7 @@ describe("confirming a sign-up", () => {
   it.each([
     ["waiting", /waiting for a Booking Officer/],
     ["payable", /Check your email for the payment link/],
-    ["paid", /it is paid/],
+    ["paid", /nothing more to pay/],
     ["ended", /no longer going ahead/],
     [undefined, /Check your email for the payment link/],
   ])("opened again, says where it stands: %s", async (standing, says) => {
@@ -40,5 +40,15 @@ describe("confirming a sign-up", () => {
     fireEvent.click(screen.getByRole("button", { name: /Confirm/ }));
     expect(await screen.findByText(says)).toBeDefined();
     if (standing !== "payable" && standing !== undefined) expect(screen.queryByText(/payment link/)).toBeNull();
+    // It replaced the button just pressed.
+    expect(document.activeElement?.textContent).toMatch(says);
+  });
+
+  it("opened after the link was used, says where it stands at once and promises no payment", () => {
+    render(<GroupJoinVerifyPageClient club={club} token={"a".repeat(64)} standing="waiting" />);
+    expect(screen.getByText(/waiting for a Booking Officer/)).toBeDefined();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText(/secure page to pay/)).toBeNull();
+    expect(document.activeElement).toBe(document.body);
   });
 });

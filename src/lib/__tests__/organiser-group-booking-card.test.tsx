@@ -421,6 +421,14 @@ describe("OrganiserGroupBookingCard settlement", () => {
       if (!paid) expect(screen.getByText(/Estimated total: \$45\.00/)).toBeDefined();
     });
 
+  it("offers no payment when everyone who joined is waiting for an officer", async () => {
+    stubFetch({ internetBankingEnabled: false });
+    const base = group();
+    render(<OrganiserGroupBookingCard bookingId="booking-1" canOpenGroup={false} group={{ ...base, joiners: [{ ...base.joiners[0]!, status: "AWAITING_REVIEW" }] }} />);
+    expect(await screen.findByText(/Waiting for a Booking Officer: Jo Member/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: /Settle/ })).toBeNull();
+  });
+
   // #3672 review (correctness F3): the card reads "the organiser has paid"
   // from the one shared definition, so a partly refunded settlement is paid
   // here exactly as it is on the server, and a fully refunded one is not.

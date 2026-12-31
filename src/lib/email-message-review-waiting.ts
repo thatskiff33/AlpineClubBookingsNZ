@@ -45,7 +45,7 @@ const WAITING_NOTE: Record<ReviewWaitingCause, string> = {
   "group-join":
     "Someone joined a group booking, and a child on their own booking has a night with no adult who has agreed to come. It is not confirmed and nothing was charged. It waits for an officer to decide.",
   "group-join-link":
-    "Someone who joined a group booking went to pay for their place, but a child on their own booking has a night with no adult who has agreed to come. They were not asked for payment. It waits for an officer to decide.",
+    "Someone who joined a group booking went to pay for their place, but a child on their own booking has a night with no adult who has agreed to come. Their card payment did not go ahead. It waits for an officer to decide.",
 };
 
 /** The email's changing words. Unescaped: the HTML escapes at its own edge. */

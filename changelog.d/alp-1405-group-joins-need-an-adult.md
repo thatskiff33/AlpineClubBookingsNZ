@@ -9,8 +9,8 @@
   officers get one email. Opening the confirmation link again says where the booking has
   got to.
 
-  An officer approves with their own written reason. Someone with no login is then sent
-  their payment link; none is sent before. If the organiser pays for the group, anyone
+  An officer approves with their own written reason. The approval email then carries the
+  payment link for someone with no login; none is sent before. If the organiser pays for the group, anyone
   still waiting is left out of that payment, and the organiser's page names them.
 
   Only the joiner's own party counts, not the organiser's adults. Joins already paid or

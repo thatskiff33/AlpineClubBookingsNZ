@@ -353,7 +353,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       const { bookingId } = await waitingSignUp(group);
       const booking = await read(bookingId);
       expect(booking).toMatchObject({
-        status: "AWAITING_REVIEW", ...OPEN, paymentLinks: [], payment: { status: "PENDING" },
+        status: "AWAITING_REVIEW", ...OPEN, paymentLinks: [], payment: null,
         memberReviewJustification: expect.stringMatching(/^Automatic: /),
         adultSupervisionEvidence: { uncovered: [{ guestId: booking.guests[0]!.id, nights: [FRI, SAT] }] },
       });
@@ -391,18 +391,18 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       expect(await confirm(confirmToken())).toMatchObject({ body: { outcome: "waiting" } });
     });
 
-    it("the page before it is told the dates only while the link is live and unused", async () => {
-      const { resolveGroupJoinVerificationNights } = await import("@/lib/group-join-verification-nights");
+    it("the page is told the dates only while the link is live and unused, and then where the booking stands", async () => {
+      const { resolveGroupJoinLinkState } = await import("@/lib/group-join-link-state");
       const group = await newGroup();
       await signUp(group, [KID], { adultSupervisionNights: [FRI, SAT] });
       const token = confirmToken();
-      expect(await resolveGroupJoinVerificationNights(token)).toEqual([FRI, SAT]);
+      expect(await resolveGroupJoinLinkState(token)).toEqual({ standing: null, noAdultNights: [FRI, SAT] });
       vi.setSystemTime(day("2026-07-04"));
-      expect(await resolveGroupJoinVerificationNights(token)).toEqual([]);
+      expect(await resolveGroupJoinLinkState(token)).toEqual({ standing: null, noAdultNights: [] });
       vi.setSystemTime(NOW);
       await confirm(token);
-      expect(await resolveGroupJoinVerificationNights(token)).toEqual([]);
-      expect(await resolveGroupJoinVerificationNights("f".repeat(64))).toEqual([]);
+      expect(await resolveGroupJoinLinkState(token)).toEqual({ standing: "waiting", noAdultNights: [] });
+      expect(await resolveGroupJoinLinkState("f".repeat(64))).toEqual({ standing: null, noAdultNights: [] });
     });
 
     it("once approved, the approval emails the payment link, and the joiner pays by it", async () => {
@@ -419,6 +419,20 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       await webhook.processStripeWebhookEvent(stripe.succeededEvent(offered.body.paymentIntentId));
       expect(await read(bookingId)).toMatchObject({ status: "PAID", adminReviewStatus: "APPROVED", payment: { status: "SUCCEEDED", amountCents: 2 * NIGHT_CENTS } });
     });
+  });
+
+  it("a free place approved for someone with no login is booked, not left waiting to be paid", async () => {
+    const { id: membershipTypeId } = await prisma.membershipType.findUniqueOrThrow({ where: { key: "NON_MEMBER" } });
+    await prisma.membershipTypeSeasonRate.create({ data: { seasonId: SEASON, membershipTypeId, ageTier: "CHILD", pricePerNightCents: 0 } });
+    try {
+      const { token, bookingId } = await waitingSignUp(await newGroup());
+      expect(await read(bookingId)).toMatchObject({ finalPriceCents: 0, payment: null });
+      expect(await decide(bookingId)).toMatchObject({ http: 200, body: { booked: true } });
+      expect(await read(bookingId)).toMatchObject({ status: "PAID", payment: { amountCents: 0, status: "SUCCEEDED" }, paymentLinks: [] });
+      expect((await confirm(token)).body).toMatchObject({ standing: "paid" });
+    } finally {
+      await prisma.membershipTypeSeasonRate.deleteMany({ where: { seasonId: SEASON, ageTier: "CHILD" } });
+    }
   });
 
   describe("a payment link sent before approval", () => {

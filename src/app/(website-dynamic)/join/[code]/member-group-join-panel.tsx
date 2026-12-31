@@ -1,7 +1,7 @@
 "use client";
 
 import type { AgeTier } from "@prisma/client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Clock, CreditCard, Info, Landmark } from "lucide-react";
 import { OptionCard, OptionCardGroup } from "@/components/ui/option-card";
@@ -27,6 +27,7 @@ import {
   formatStayDateOrNull,
 } from "@/lib/club-time";
 import { useClubFormat } from "@/components/club-format-provider";
+import { scrollToError } from "@/hooks/use-scroll-to-feedback";
 import { NightsNowCovered } from "@/components/draft-review-request";
 import { UncoveredNightsQuestion } from "@/components/uncovered-nights-question";
 import { supervisionNightsCovered, uncoveredChildrenAsked, type UncoveredChildNights } from "@/lib/adult-supervision-question";
@@ -48,17 +49,31 @@ interface FamilyMember extends BookingFamilyMember {
   ageTier: AgeTier;
 }
 
+/** Who pays, and when. Not said while an officer has to decide first (`INV-HOST-060`). */
+function paymentPromise(summary: GroupSummary): string {
+  if (summary.joinerPaymentMode === "ORGANISER_PAYS") {
+    return ` ${summary.organiserFirstName} is paying for the group, so you won't be charged.`;
+  }
+  return summary.paymentMode === "ORGANISER_PAYS"
+    ? ` ${summary.organiserFirstName} has already paid for the group, so you'll pay for your own beds after joining.`
+    : " You'll be taken to pay for your beds after joining.";
+}
+
 /** The join waits: whoever pays, nothing is paid or invoiced until an officer approves it (`INV-HOST-060`). */
 function SentToOfficer({ onViewBookings }: { onViewBookings: () => void }) {
+  const sent = useRef<HTMLDivElement>(null);
+  // It replaces the button that was pressed, so it takes the focus that button had.
+  useEffect(() => scrollToError(sent, { block: "center" }), []);
   return (
-    <div className="space-y-3">
+    <div ref={sent} tabIndex={-1} className="space-y-3 outline-none">
       <div className="flex items-center gap-2 text-info-11">
         <Clock className="h-6 w-6 shrink-0" />
         <p className="font-medium">Sent to an officer</p>
       </div>
       <p className="text-sm text-muted-foreground">
         Your beds are held while a Booking Officer looks at the nights with no adult. There is
-        nothing to pay yet. We&apos;ll email you when they decide.
+        nothing to pay yet. We&apos;ll email you when they decide. If you pay for your own place,
+        you choose how to pay after that.
       </p>
       <Button variant="outline" onClick={onViewBookings}>
         View my bookings
@@ -100,6 +115,11 @@ export function MemberGroupJoinPanel({
   const [uncovered, setUncovered] = useState<UncoveredChildNights[] | null>(null);
   const [reason, setReason] = useState("");
   const [nowCovered, setNowCovered] = useState("");
+  // The question disables the button just pressed, so keyboard focus moves to it.
+  const question = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (uncovered) scrollToError(question, { block: "center" });
+  }, [uncovered]);
   const [waitsForOfficer, setWaitsForOfficer] = useState(false);
   const [error, setError] = useState("");
   const [internetBankingEnabled, setInternetBankingEnabled] = useState(false);
@@ -180,6 +200,7 @@ export function MemberGroupJoinPanel({
   function toggle(id: string) {
     setError("");
     setUncovered(null);
+    setReason("");
     setNowCovered("");
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -196,8 +217,9 @@ export function MemberGroupJoinPanel({
   const canSubmit = selectedMembers.length > 0 && !submitting && (!uncovered || reason.trim() !== "");
   // The payment-method choice only applies when the joiner pays for their own
   // beds (EACH_PAYS_OWN) and the Internet Banking module is on.
+  // Not while a child's nights are asked about: that join is paid only once approved.
   const showPaymentMethodChoice =
-    summary?.joinerPaymentMode === "EACH_PAYS_OWN" && internetBankingEnabled;
+    summary?.joinerPaymentMode === "EACH_PAYS_OWN" && internetBankingEnabled && !uncovered;
 
   async function submit() {
     setSubmitting(true);
@@ -368,11 +390,7 @@ export function MemberGroupJoinPanel({
             <>
               <p className="text-sm text-muted-foreground">
                 Add yourself and your family to {summary.organiserFirstName}&apos;s group.
-                {summary.joinerPaymentMode === "ORGANISER_PAYS"
-                  ? ` ${summary.organiserFirstName} is paying for the group, so you won't be charged.`
-                  : summary.paymentMode === "ORGANISER_PAYS"
-                    ? ` ${summary.organiserFirstName} has already paid for the group, so you'll pay for your own beds after joining.`
-                    : " You'll be taken to pay for your beds after joining."}
+                {uncovered ? null : paymentPromise(summary)}
               </p>
 
               <div className="space-y-2">
@@ -396,7 +414,7 @@ export function MemberGroupJoinPanel({
                           type="button"
                           variant={selected ? "default" : "outline"}
                           size="sm"
-                          disabled={blocked}
+                          disabled={blocked || submitting}
                           onClick={() => toggle(fm.id)}
                           className="w-full justify-start"
                         >
@@ -456,15 +474,17 @@ export function MemberGroupJoinPanel({
               ) : null}
 
               {uncovered ? (
-                <UncoveredNightsQuestion
-                  id="group-join-review"
-                  childNights={uncovered}
-                  explanation="You can add an adult who is coming too. Or say why, and a Booking Officer will decide. Your beds are held meanwhile and nothing is paid until they approve it."
-                  reasonLabel="How will the child be looked after on those nights?"
-                  reason={reason}
-                  onReasonChange={setReason}
-                  disabled={submitting}
-                />
+                <div ref={question} tabIndex={-1} role="group" aria-label="Nights with no adult" className="outline-none">
+                  <UncoveredNightsQuestion
+                    id="group-join-review"
+                    childNights={uncovered}
+                    explanation="You can add an adult who is coming too. Or say why, and a Booking Officer will decide. Your beds are held meanwhile and nothing is paid until they approve it."
+                    reasonLabel="How will the child be looked after on those nights?"
+                    reason={reason}
+                    onReasonChange={setReason}
+                    disabled={submitting}
+                  />
+                </div>
               ) : null}
               {nowCovered ? <NightsNowCovered message={nowCovered} /> : null}
 

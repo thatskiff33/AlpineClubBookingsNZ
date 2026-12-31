@@ -621,7 +621,7 @@ export function OrganiserGroupBookingCard({
               </div>
             ) : checkingPayment || settleProcessing ? (
               <SettlementPaymentStatus processingMessage={checkingPayment ? "" : settleProcessing} />
-            ) : (
+            ) : waitingJoiners.length > 0 && unsettledJoiners.length === 0 ? null : (
               <>
                 {redirectFailed ? <RedirectFailedNotice /> : null}
                 {group.settlement?.invoiceBlocked ? <InvoiceBlockedNotice /> : null}

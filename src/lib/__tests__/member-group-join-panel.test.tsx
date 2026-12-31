@@ -346,11 +346,14 @@ describe("MemberGroupJoinPanel, a child with no adult", () => {
     if ("summary" in options) fireEvent.click(await screen.findByText("Internet Banking"));
     fireEvent.click(await screen.findByRole("button", { name: label }));
     await screen.findByText(/Kid Member: /);
+    expect(document.activeElement).toBe(screen.getByRole("group", { name: "Nights with no adult" }));
+    expect(screen.queryByText(/taken to pay|won't be charged|How would you like to pay|Internet Banking/)).toBeNull();
     const button = screen.getByRole("button", { name: "Send to an officer" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText(/How will the child be looked after/), { target: { value: " Aunt " } });
     fireEvent.click(button);
-    expect(await screen.findByText("Sent to an officer")).toBeDefined();
+    const waits = await screen.findByText("Sent to an officer");
+    expect(document.activeElement).toBe(waits.closest("[tabindex]"));
     expect(sent.map((body) => body.adultSupervisionReason)).toEqual([undefined, "Aunt"]);
     expect(screen.queryByText(/You're in|Payment reference|nothing more to pay/)).toBeNull();
     expect(pushMock).not.toHaveBeenCalled();
@@ -359,11 +362,23 @@ describe("MemberGroupJoinPanel, a child with no adult", () => {
   it("drops the question when who is coming changes, and asks nothing of the new party", async () => {
     const sent = joinsAnswer([ASKED, { status: 201, body: { bookingId: "b1", status: "PAYMENT_PENDING", organiserSettled: true } }]);
     await askedOnce();
+    fireEvent.change(screen.getByLabelText(/How will the child be looked after/), { target: { value: "Aunt" } });
     fireEvent.click(screen.getByRole("button", { name: /Mel Member/ }));
     expect(screen.queryByText(/Kid Member: /)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Join group/ }));
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]).not.toHaveProperty("adultSupervisionReason");
+  });
+
+  it("asks a changed party for its own reason, never the one typed for the last", async () => {
+    joinsAnswer([ASKED, ASKED]);
+    await askedOnce();
+    const box = () => screen.getByLabelText(/How will the child be looked after/) as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: "Aunt" } });
+    fireEvent.click(screen.getByRole("button", { name: /Mel Member/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Join group/ }));
+    await screen.findByText(/Kid Member: /);
+    expect(box().value).toBe("");
   });
 
   it("goes back to an ordinary join when every night has an adult by then", async () => {

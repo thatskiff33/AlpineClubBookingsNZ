@@ -273,7 +273,7 @@ non-member guests. A lodge may override one and inherit the others.
    way the booking waits in **Approvals** with its beds held and nothing to pay, and
    officers get one email. To approve it you write your own reason in **Admin notes**.
    Approving someone who joined without signing in emails them their payment link; no
-   link is sent before that. If the organiser pays for the group, anyone still waiting is
+   link is sent before that. If you choose not to email them, no link is made. If the organiser pays for the group, anyone still waiting is
    not in the organiser's payment.
 
    When an invited adult agrees to come, nights they cover come off the review by

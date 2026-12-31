@@ -1367,19 +1367,19 @@ compliant indefinitely.
 - **Joining a group asks the children's rule of the joiner's own party.** The
   organiser's adults do not count. A gap never refuses the family: the join waits in
   AWAITING_REVIEW with its beds, unpaid, and officers get one email.
-- **A signed-in member** is asked last, after every refusal that says nothing about
-  another member: 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` with names and nights. Their
+- **A signed-in member** is asked after every other refusal but a full lodge, so the
+  question reveals nobody: 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` with names and nights. Their
   reason sends the join. With every night covered by then it is 409
   `ADULT_SUPERVISION_NIGHTS_COVERED` and nothing is booked.
 - **Someone with no login** is shown dates only, never a name, at sign-up and again on the
   confirm page while the link is live and unused. Sign-up asks before the member lookup,
   so a known and an unknown address get the same answer. The same dates sent back go on.
 - **The confirm judges the saved rows**, after the join row is written, so the
-  organiser's booking is never read as the other half. A gap makes no payment link; the
-  approval sends it. The used link says waiting, payable, paid or ended.
+  organiser's booking is never read as the other half. A gap makes no payment row or link;
+  the approval email carries the link. The used link says waiting, payable, paid or ended.
 - **An officer's own written reason approves it** while the card lists nights
   (`reasonRequired`). The joiner's reason, or the automatic one, never stands in.
-- **A joiner on hold from before this rule** is judged when their payment link is used,
+- **A joiner on hold from before this rule** is judged when their link asks for a card payment,
   after the arms for a payment taken or going through. A gap opens the review and
   refuses the payment. A payment already made is recorded, never refunded for it.
 - **A waiting joiner is on no organiser bill**, and once the organiser has paid they pay

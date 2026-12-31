@@ -1106,7 +1106,8 @@ export async function joinGroupBookingAsMember(
     memberId: g.memberId,
   }));
   // `INV-HOST-060`: a child's night with no adult needs a reason, and goes to an
-  // officer. Asked last, after every refusal that says nothing about another member.
+  // officer. Asked after every refusal above, so it says nothing about another member
+  // they would not; whether the lodge has room is the create's to answer, under its lock.
   const joiningParty = () => assessJoiningParty(groupLodgeId, joiningGuests, { checkIn, checkOut });
   const supervision = await joiningParty();
   if (supervision.nights.length > 0 && !input.adultSupervisionReason) {
@@ -1910,21 +1911,14 @@ export async function verifyAndCreateNonMemberJoin(
       // unauthenticated path answers with.
       await reconcileAdultMemberHostingReviewWithSiblings(booking.id, tx, { yearEndMonth });
 
-      await tx.payment.create({
-        data: {
-          bookingId: booking.id,
-          amountCents: priceCents,
-          status: PaymentStatus.PENDING,
-        },
-      });
-
+      // A waiting join has neither, as a member's has not: approval makes the link, and
+      // a free stay is booked by the approval only while it has no payment row.
       if (!waiting) {
+        await tx.payment.create({
+          data: { bookingId: booking.id, amountCents: priceCents, status: PaymentStatus.PENDING },
+        });
         await tx.paymentLink.create({
-          data: {
-            bookingId: booking.id,
-            tokenHash: payTokenHash,
-            expiresAt: paymentLinkExpiresAt,
-          },
+          data: { bookingId: booking.id, tokenHash: payTokenHash, expiresAt: paymentLinkExpiresAt },
         });
       }
 

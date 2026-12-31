@@ -255,7 +255,8 @@ export function GroupJoinPageClient({
                 </div>
               </div>
 
-              <div className="space-y-3">
+              <fieldset disabled={submitting} className="space-y-3">
+                <legend className="sr-only">Who is coming?</legend>
                 <Label>Who is coming?</Label>
                 {guests.map((guest, index) => (
                   <div key={index} className="flex items-end gap-2">
@@ -308,7 +309,7 @@ export function GroupJoinPageClient({
                 >
                   <Plus className="mr-1 h-4 w-4" /> Add another guest
                 </Button>
-              </div>
+              </fieldset>
 
               {noAdultNights ? (
                 <NoAdultDates nights={noAdultNights}>
