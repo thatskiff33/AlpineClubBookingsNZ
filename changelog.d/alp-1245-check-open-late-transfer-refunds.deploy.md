@@ -9,7 +9,7 @@ Check by hand every cancelled booking where a bank transfer arrived after the ca
 There are two places to look:
 
 1. **Refunds still to be paid.** Go to **Admin → Finance → Payments** and open the **Money to settle** card. Look at each refund for a transfer that arrived after its booking was cancelled.
-2. **Refunds and credit already given, with nothing left on the list.** Look for a credit called "Internet Banking payment credit for cancelled booking" on the member's **Finance** tab. For an organisation, look for a late transfer's refund already marked paid back. Check each one whose invoice in Xero also has a refund credit note.
+2. **Refunds and credit already given, with nothing left on the list.** Look for a credit called "Internet Banking payment credit for cancelled booking" in the **Account Credit** card on the member's page (**Admin → Membership → Members**). For an organisation, look for a late transfer's refund already marked paid back. Check each one whose invoice in Xero also has a refund credit note.
 
 For each booking, work out what is still owed. Start with the bank transfer money received on its invoice in Xero. Take off:
 

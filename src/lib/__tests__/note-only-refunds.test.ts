@@ -72,7 +72,7 @@ describe("the refunds counted", () => {
     rows = [row("row-1", "note-1", { [key]: "task-1" })];
     tasks = [handBack("task-1")];
     await expect(read()).resolves.toEqual({ cents: 0, doubt: null });
-    await expect(namesNoHandBack(tx, "payment-1", links[0]!)).resolves.toBe(false);
+    await expect(namesNoHandBack(tx, "payment-1", links[0] as never)).resolves.toBe(false);
   });
 
   it("leaves out one an officer recorded by hand against its hand-back", async () => {

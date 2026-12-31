@@ -393,7 +393,7 @@ export interface IbLateCashUnprovedEventSnapshot {
   noteRefund?: LateCashNoteRefundNotice | null;
   /** ALP-1245: on ALP-1131's notice, what refunds only their Xero notes record gave back on this payment. Absent when none. */
   refundedByNoteCents?: number;
-  /** ALP-1245: and why one of those is not proved. Absent when all are. */
+  /** ALP-1245: why one of those is not proved, where `noteRefund.reason` does not say so. Absent when all are. */
   noteRefundDoubt?: LateCashNoteRefundDoubt;
   /** As the floor alert's. */
   alertClaimedAt: string | null;

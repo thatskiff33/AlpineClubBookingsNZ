@@ -632,6 +632,7 @@ describe("owing a later transfer back (ALP-1117)", () => {
       const owed = await owe(30_000);
       expect(owed).toMatchObject({ doubt: "voided", leftOutCents: 15_000, cents: 3_000 });
       expect(told()).toMatchObject([{ asked: 15_000, reason: "above-cash" }]);
+      expect(noticeCreate.mock.calls[0]![0].data.snapshot).toMatchObject({ noteRefundDoubt: "voided" });
       expect(laterCashAlert(owed!, CLUB_FORMAT_TEST).errorMessage).toMatch(/\$150\.00 of the money on the invoice is not in that task.*has been voided/);
     });
 

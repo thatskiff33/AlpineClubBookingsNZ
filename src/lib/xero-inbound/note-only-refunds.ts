@@ -18,7 +18,7 @@
  * Reads only, on the caller's transaction, under the locks the caller holds.
  */
 import type { Prisma } from "@prisma/client";
-import { noteHandBackTaskId, openRefundNoteHandBacks, refundNoteHandBackTasks } from "@/lib/bank-refund-void-scan";
+import { isRefundNotedHandBack, noteHandBackTaskId, refundNoteHandBackTasks } from "@/lib/bank-refund-void-scan";
 import { cardRefundIdOfNoteRow } from "@/lib/card-refund-own-note-share";
 import { LATE_CASH_NOTE_REFUND_DOUBTS, type LateCashNoteRefundDoubt } from "@/lib/late-cash-after-cancel-note";
 import { handBackNamedInPayload } from "@/lib/refund-note-hand-back-keys";
@@ -86,7 +86,8 @@ async function mayBeRecordedAlready(tx: Tx, paymentId: string, namedTaskIds: Rea
  * the notes it finds.
  */
 async function firstOpenHandBackAt(tx: Tx, paymentId: string, namedTaskIds: ReadonlySet<string>): Promise<Date | null> {
-  const raised = [...(await openRefundNoteHandBacks(tx, paymentId))].flatMap(([taskId, at]) => (namedTaskIds.has(taskId) ? [] : [at]));
+  const open = await tx.manualRefundTask.findMany({ where: { paymentId, status: "OPEN", kind: "CANCELLED_BOOKING_HAND_BACK" }, select: { id: true, kind: true, occurrenceKey: true, createdAt: true } });
+  const raised = open.flatMap((task) => (isRefundNotedHandBack(task) && !namedTaskIds.has(task.id) ? [task.createdAt] : []));
   return raised.reduce<Date | null>((first, at) => (first === null || at < first ? at : first), null);
 }
 

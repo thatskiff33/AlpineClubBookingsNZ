@@ -430,6 +430,7 @@ export async function oweLaterCashAfterCancel(
         otherInvoice: false,
         sharedInvoice: sharesInvoice(delivery, payment.id),
         closedTask: null,
+        noteRefundDoubt: leftOut.reason === doubt ? null : doubt,
         noteRefund: { ...leftOut, askedCents, raisedCents: cents, ...(mayOverlapEarlier(leftOut.reason, notices) ? { mayOverlapEarlier: true } : {}), ...(taskCents ? { tasks: taskCents } : {}) },
       });
     }

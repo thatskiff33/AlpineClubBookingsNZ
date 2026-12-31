@@ -25,7 +25,7 @@ type LateCashAfterCancelWords = {
   closedTask: LateCashClosedTaskWords | null;
   /** What a refund the app knows only from its Xero credit note already gave back on this payment, or null (ALP-1245). */
   refundedByNote?: string | null;
-  /** Why such a refund is not proved, where the app raised nothing and credited nothing either (ALP-1245), or null. */
+  /** Why some such refund is not proved, where the notice's own reason does not say so (ALP-1245), or null. */
   noteRefundDoubt?: LateCashNoteRefundDoubt | null;
   /** The money was left off the refund list beside a refund only its Xero credit note records (ALP-1245), or null. */
   noteRefund?: LateCashNoteRefundWords | null;
@@ -116,8 +116,9 @@ function noteRefundParagraph(input: LateCashAfterCancelWords, { reason, raisedNo
   return joined([
     `The invoice of a cancelled booking now shows ${input.invoiceCash} of bank transfer money.`,
     reason === "above-cash"
-      ? `The app left ${input.newMoney} of it off the refund list, because refunds it knows only from their Xero credit notes already gave back at least that much.`
+      ? `The app left ${input.newMoney} of it off the refund list, because ${tasks.length > 0 ? "refunds it knows only from their Xero credit notes, added to this booking's refund tasks, already cover it" : "refunds it knows only from their Xero credit notes already gave back at least that much"}.`
       : `The app left ${input.newMoney} of it off the refund list, because ${UNPROVED_NOTE_REFUND[reason]}. The app can't tell whether that money already went back.`,
+    noteRefundDoubtSentence(input.noteRefundDoubt ?? null).trim() || null,
     raisedNow ? `A new refund task covers another ${raisedNow} on this invoice.` : "The same report raised no refund task.",
     tasks.length > 0 ? `This booking also has refund tasks: ${tasks.join(", ")}. Check what each one really sent back.` : null,
     input.sharedInvoice ? SHARED_INVOICE : null,
@@ -171,7 +172,7 @@ export type LateCashAfterCancelAmounts = {
   closedTask: { count: number; cents: number; raisedCents: number; toldPaymentGone: boolean } | null;
   /** ALP-1245: what refunds only their Xero credit notes record already gave back on the payment, for ALP-1131's notice; absent when none. */
   refundedByNoteCents?: number;
-  /** ALP-1245: why such a refund is not proved, for ALP-1131's notice; absent when all are. */
+  /** ALP-1245: why some such refund is not proved, where the notice's own reason does not say so; absent when all are. */
   noteRefundDoubt?: LateCashNoteRefundDoubt;
   /** ALP-1245: why a refund only its Xero credit note records left the money off the refund list, and what the same report raised a task for; null for the other two. */
   noteRefund?: { reason: LateCashNoteRefundReason; raisedCents: number; mayOverlapEarlier?: boolean; tasks?: LateCashTaskCents } | null;
