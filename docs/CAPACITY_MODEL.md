@@ -1009,10 +1009,18 @@ yet, and given its money back at the two that hear about it afterwards:
 
 | Door | No beds of its own, and no room |
 |---|---|
-| Payment link; pay step spending account credit; saved-card charge; switch to bank transfer (when the club holds beds for one); officer's "record as paid"; organiser paying for a group | refused, 409, nothing changed |
+| Payment link and pay step, before a card payment is offered: a first one, one started and not finished, or a new one after a refund | refused, 409, nothing changed; a payment already started stays as it is |
+| Pay step spending account credit; saved-card charge; switch to bank transfer (when the club holds beds for one); officer's "record as paid"; organiser paying for a group | refused, 409, nothing changed |
 | Card payment captured | cancelled, card refunded |
 | Bank transfer arriving | cancelled, the money added to account credit, or owed back by hand when an organisation owns the booking |
 | Hold deadline job, on an ordinary `PENDING` booking | cancelled |
+
+The two card doors ask through `checkCardPaymentOffer`, which takes the lodge
+lock, reads the booking again and then asks `checkBedsForPayment` (ALP-1378). It
+writes nothing, so if beds come back the member is offered the same payment
+again. A payment the bank is processing, or that has gone through, is never
+refused there. A payment page left open can still take the card after a refusal;
+the row for a captured card payment then applies.
 
 An approved, unpaid request is therefore not cancelled at its deadline because
 the lodge is overbooked. Its deadline is extended and the officers are told, as on

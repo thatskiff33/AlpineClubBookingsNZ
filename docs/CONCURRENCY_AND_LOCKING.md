@@ -3369,6 +3369,14 @@ below, and a settle without a capacity claim is exactly what the other settle
 paths refuse to do. On a capacity refusal it 409s; nothing was charged, so
 nothing is cancelled or refunded.
 
+When that transaction did not run (an ordinary `PAYMENT_PENDING`, `CONFIRMED` or
+`PENDING` booking), the route asks `checkCardPaymentOffer` before it hands back
+an unfinished intent or calls Stripe for a new one, as the payment link does
+(ALP-1378). It reads the immutable `lodgeId`, takes the lodge key alone through
+`acquireLodgeCapacityLock` and re-reads the booking. It writes nothing, so it
+needs no `lock(1)` (`INV-LOCK-001`), and it commits before any provider call.
+Beds taken after it are caught when the payment arrives.
+
 The election itself is taken with a guarded claim: `updateMany` matching the
 booking id, `PAYMENT_PENDING`, and the exact amount that was read under the
 ledger lock, in the same transaction as the ledger write. Two racing consumers
@@ -7982,8 +7990,10 @@ payment to the member: inside `settleSavedCardChargeAttempt`'s transaction,
 under the Payment row lock and, on a locked release, the caller's `lock(1)`
 and lodge key, when the answer recorded needs the member; or alone, by the
 unique intent id, at the member's pay door (`payment-link-intent`,
-`create-payment-intent`) as it hands that intent back, a door that takes no
-advisory lock and writes nothing else there. After a settle it did not win,
+`create-payment-intent`) as it hands that intent back, a write that takes no
+advisory lock and is the door's only one there. The bed check before it
+(`checkCardPaymentOffer`, ALP-1378) is a transaction of its own that has already
+committed. After a settle it did not win,
 the route reads the settled intent's flag once more, with no lock and outside
 any transaction, only to tell the officer whether the choice held. No advisory
 key, order, provider call or other write changes.
