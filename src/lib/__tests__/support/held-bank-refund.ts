@@ -10,6 +10,7 @@ import { noReductionAgainstUnpaidAsk } from "@/lib/additional-ask-reduction";
 import { createHistoryBooking, historyNames } from "./booking-ledger-history";
 import { CLUB_FORMAT_TEST } from "./club-format-fixture";
 import { syncFakeXeroCreditNote } from "./fake-xero-credit-note-sync";
+import { backendPid, untilBlockedBy } from "./race-lock-waits";
 import { raiseQueuedNote } from "./fake-xero-note-worker";
 
 const NIGHT = { priceCents: 10_000, priceSource: "SOLD" as const };
@@ -73,10 +74,51 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
         return modifyBookingBatch({ bookingId: id, actor: { id: names.officerId, role: "ADMIN" }, ipAddress: "127.0.0.1", format: CLUB_FORMAT_TEST, todayAtClub: "2026-07-01", input: { removeGuestIds: [`${id}-g2`], ...(method ? { settlementMethod: method } : {}) } } as never) as unknown as Promise<Record<string, unknown>>;
       },
 
-      /** The guest door: the same change through its own service. */
+      /** The guest door: the same change through its own service, in the transaction its route opens. */
       async removeGuestByItsOwnDoor(method: "card" | "credit" | undefined) {
-        const { removeBookingGuest } = await import("@/lib/booking-guest-removal-service");
-        return removeBookingGuest({ bookingId: id, guestId: `${id}-g2`, actor: { id: names.officerId, role: "ADMIN" }, ipAddress: "127.0.0.1", ...(method ? { settlementMethod: method } : {}) } as never) as unknown as Promise<Record<string, unknown>>;
+        const { removeBookingGuestInTransaction } = await import("@/lib/booking-guest-removal-service");
+        const { dateOnlyInstantOf, requireCalendarDate } = await import("@/lib/club-time");
+        const { resolveBookingMoneyPostingContext } = await import("@/lib/member-money/doors");
+        const journal = await resolveBookingMoneyPostingContext();
+        return db.$transaction(async (tx) => {
+          return removeBookingGuestInTransaction({
+            tx, bookingId: id, guestId: `${id}-g2`, actorMemberId: names.officerId, actorRole: "ADMIN", settlementMethod: method,
+            today: dateOnlyInstantOf(requireCalendarDate("2026-07-01")), format: CLUB_FORMAT_TEST, journal, yearEndMonth: 3,
+          });
+        }, { maxWait: 10_000, timeout: 20_000 });
+      },
+
+      /** The booking is an organisation's: it has no member account, so its refunds are paid by an officer's task. */
+      async ownedByOrganisation() {
+        const organisationId = `${prefix}school`;
+        await db.organisation.upsert({ where: { id: organisationId }, create: { id: organisationId, name: `${prefix} School`, email: `${organisationId}@example.invalid` }, update: {} });
+        await db.booking.update({ where: { id }, data: { memberId: null, organisationId } });
+      },
+
+      /** `first` stopped at the Payment row with `lock(1)` taken, and `second` seen queued behind it; then both let go. */
+      async overlapping<First, Second>(first: () => Promise<First>, second: () => Promise<Second>): Promise<[First, Second]> {
+        let letGo = () => {};
+        const released = new Promise<void>((resolve) => { letGo = resolve; });
+        let held: (pid: number) => void = () => {};
+        const holding = new Promise<number>((resolve) => { held = resolve; });
+        const holder = db.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${paymentId} FOR UPDATE`;
+          held(await backendPid(tx));
+          await released;
+        }, { maxWait: 10_000, timeout: 60_000 });
+        const firstRun = holding.then(first);
+        firstRun.catch(() => undefined);
+        let secondRun: Promise<Second> | undefined;
+        try {
+          const waiting = await untilBlockedBy(db, [await holding]);
+          secondRun = second();
+          secondRun.catch(() => undefined);
+          await untilBlockedBy(db, waiting);
+        } finally {
+          letGo();
+          await holder;
+        }
+        return [await firstRun, await secondRun!];
       },
 
       /** The treasurer marks the oldest open refund paid. */
@@ -105,9 +147,9 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
       /** The edit's own note will never be raised. */
       failQueuedNotes: () => db.xeroSyncOperation.updateMany({ where: { status: "PENDING", localModel: "BookingModification" }, data: { status: "FAILED", replayable: false } }),
 
-      async cancel(percent = 100) {
+      async cancel(percent = 100, fixedFeeCents = 0) {
         const cancellation = await import("@/lib/cancellation");
-        const policy = vi.spyOn(cancellation, "loadCancellationPolicy").mockResolvedValue([{ daysBeforeStay: 0, refundPercentage: percent, creditRefundPercentage: percent }] as never);
+        const policy = vi.spyOn(cancellation, "loadCancellationPolicy").mockResolvedValue([{ daysBeforeStay: 0, refundPercentage: percent, creditRefundPercentage: percent, fixedFeeCents, creditFixedFeeCents: fixedFeeCents }] as never);
         try {
           const { cancelBooking } = await import("@/lib/booking-cancel");
           return await cancelBooking(id, names.memberId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card");

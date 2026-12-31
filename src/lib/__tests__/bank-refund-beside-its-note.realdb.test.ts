@@ -72,6 +72,7 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
     await prisma.refundRequest.deleteMany({ where: { bookingId: ours } });
     await prisma.lodgeSettings.deleteMany({ where: { id: ours } });
     await cleanHistories(prisma, PREFIX);
+    await prisma.organisation.deleteMany({ where: { id: ours } });
   }
 
   describe("the brief's case: $360 only its note records, then an edit's last $40", () => {
@@ -214,7 +215,126 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
       expect(await b.shown()).toMatchObject({ refunded: 20_000 });
     });
 
+    it("holds the refund after its fixed fee, which is charged once", async () => {
+      await unclear();
+      await b.cancel(100, 3_000);
+      expect(await b.requests()).toEqual([HELD(17_000)]);
+      expect((await b.given()).credit).toEqual([]);
+    });
+
+    it("tells the officers once, after the commit, and the cron sends one that reached nobody", async () => {
+      const email = await import("@/lib/email");
+      const send = vi.spyOn(email, "sendAdminBankRefundHeldAlert").mockResolvedValueOnce("undelivered").mockResolvedValue("sent");
+      try {
+        await unclear();
+        await b.cancel();
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(send.mock.calls[0]![0]).toMatchObject({ held: true, cents: 20_000, notes: [{ creditNoteNumber: `CN-${b.noteIdOf(1)}`, cents: 20_000 }] });
+        expect(await b.markers()).toMatchObject([{ alertSentAt: null }]);
+        const { sendOwedBankRefundHeldAlerts } = await import("@/lib/xero-inbound/unproved-note-refund");
+        const { CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS } = await import("@/lib/xero-inbound/settle-from-cash-notice");
+        const { CLUB_FORMAT_TEST } = await import("./support/club-format-fixture");
+        const later = { writtenBefore: new Date(new Date().getTime() + 1) };
+        // Its first claim still stands, so nothing is sent until that ages out.
+        expect(await sendOwedBankRefundHeldAlerts(later, CLUB_FORMAT_TEST)).toBe(0);
+        const [marker] = await prisma.bookingEvent.findMany({ where: { bookingId: b.id, snapshot: { path: ["kind"], equals: "bank_refund_held" } } });
+        await prisma.bookingEvent.update({ where: { id: marker!.id }, data: { snapshot: { ...(marker!.snapshot as object), alertClaimedAt: new Date(new Date().getTime() - 2 * CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS).toISOString() } } });
+        const runs = await Promise.all([sendOwedBankRefundHeldAlerts(later, CLUB_FORMAT_TEST), sendOwedBankRefundHeldAlerts(later, CLUB_FORMAT_TEST)]);
+        expect(runs[0]! + runs[1]!).toBe(1);
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(await b.markers()).toMatchObject([{ alertSentAt: expect.any(String) }]);
+      } finally {
+        send.mockRestore();
+      }
+    });
+
+    describe("two at once, in both orders", () => {
+      const HELD_WHOLE = async () => {
+        expect(await b.requests()).toEqual([HELD(20_000)]);
+        expect(await b.given()).toEqual({ paid: [20_000], toPay: [], credit: [] });
+        expect(await b.shown()).toMatchObject({ refunded: 20_000, onRows: 20_000 });
+      };
+      it("the cancel, then the note's sync behind it", async () => {
+        await unclear("made");
+        await b.overlapping(() => b.cancel(), () => b.syncNote(b.noteIdOf(1), 20_000));
+        await HELD_WHOLE();
+      });
+      it("the note's sync, then the cancel behind it", async () => {
+        await unclear("made");
+        await b.overlapping(() => b.syncNote(b.noteIdOf(1), 20_000), () => b.cancel());
+        await HELD_WHOLE();
+      });
+      it("an officer pays the edit's refund, then the cancel behind it", async () => {
+        await b.typedNote(36_000, { when: "before" });
+        await b.cutNight();
+        await b.overlapping(() => b.payOpenTask(), () => b.cancel());
+        expect(await b.given()).toEqual({ paid: [4_000], toPay: [], credit: [] });
+        expect(await b.shown()).toMatchObject({ refunded: 40_000 });
+      });
+      it("the cancel, then an officer paying the edit's refund behind it", async () => {
+        await b.typedNote(36_000, { when: "before" });
+        await b.cutNight();
+        await b.overlapping(() => b.cancel(), () => b.payOpenTask());
+        expect(await b.given()).toEqual({ paid: [4_000], toPay: [], credit: [] });
+        expect(await b.shown()).toMatchObject({ refunded: 40_000 });
+      });
+      it("a decline, then the cancel behind it: nothing is left", async () => {
+        await unclear();
+        await b.removeGuestByBatch(undefined);
+        const [answered] = await b.overlapping(() => b.answer({ status: "REJECTED" }), () => b.cancel());
+        expect(answered.http).toBe(200);
+        expect(await b.given()).toEqual({ paid: [20_000], toPay: [], credit: [] });
+        expect(await b.requests()).toEqual([HELD(10_000, "REJECTED")]);
+      });
+      it("the cancel, then a decline behind it: the whole note counts", async () => {
+        await unclear();
+        await b.removeGuestByBatch(undefined);
+        await b.overlapping(() => b.cancel(), () => b.answer({ status: "REJECTED" }));
+        expect(await b.requests()).toEqual([HELD(20_000, "REJECTED")]);
+        expect(await b.shown()).toMatchObject({ refunded: 40_000, onRows: 40_000 });
+      });
+      it("the cancel, then an approval behind it: the old amount is refused", async () => {
+        await unclear();
+        await b.removeGuestByBatch(undefined);
+        const [, answered] = await b.overlapping(() => b.cancel(), () => b.answer({ status: "APPROVED", approvedAmountCents: 10_000 }));
+        expect(answered.http).toBe(409);
+        await HELD_WHOLE();
+      });
+    });
+
+    describe("an organisation's booking, whose refunds an officer pays", () => {
+      it("MUTATION: holds nothing: the cancel's task carries the check, and paying it answers it", async () => {
+        await b.ownedByOrganisation();
+        await unclear();
+        await b.cancel();
+        expect(await b.requests()).toEqual([]);
+        expect(await b.given()).toEqual({ paid: [20_000], toPay: [20_000], credit: [] });
+        const task = await prisma.manualRefundTask.findFirstOrThrow({ where: { bookingId: b.id, status: "OPEN" } });
+        expect(task.reason).toContain(`CHECK FIRST: Xero credit note CN-${b.noteIdOf(1)}`);
+        expect(await b.markers()).toMatchObject([{ refundRequestId: null, manualRefundTaskId: task.id }]);
+        await b.syncNote(b.noteIdOf(1), 20_000);
+        expect(await b.shown()).toMatchObject({ refunded: 20_000 });
+        await b.payOpenTask();
+        expect(await b.shown()).toMatchObject({ refunded: 40_000, onRows: 40_000 });
+      });
+
+      it("an edit's task carries it too", async () => {
+        await b.ownedByOrganisation();
+        await unclear();
+        await b.removeGuestByBatch("card");
+        const task = await prisma.manualRefundTask.findFirstOrThrow({ where: { bookingId: b.id, status: "OPEN" } });
+        expect(task).toMatchObject({ amountCents: 10_000, reason: expect.stringContaining("CHECK FIRST") });
+        expect(await b.requests()).toEqual([]);
+      });
+    });
+
     describe("on a live booking, at a second edit", () => {
+      it("MUTATION: the guest door holds it as well", async () => {
+        await unclear();
+        expect(await b.removeGuestByItsOwnDoor(undefined)).toMatchObject({ refundAmountCents: 0, accountCreditAmountCents: 0, heldForCheckCents: 10_000 });
+        expect(await b.requests()).toEqual([HELD(10_000)]);
+      });
+
       it("MUTATION: holds the edit's $100, a later cancel adds to that request, and one answer settles both", async () => {
         await unclear();
         expect(await b.removeGuestByBatch(undefined)).toMatchObject({ refundAmountCents: 0, accountCreditAmountCents: 0 });

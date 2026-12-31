@@ -1,0 +1,162 @@
+/**
+ * Which of a bank transfer's credit notes are refunds beside the ones its rows
+ * hold, which may be the paperwork for one of those, and what an officer's
+ * answer changes (ALP-1230, `INV-PAY-195`), on a fake store. The same decisions
+ * run on PostgreSQL in `bank-refund-beside-its-note.realdb.test.ts`, which the
+ * money coverage job skips.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+const notes = vi.hoisted(() => ({ readUnnamedRefundNotes: vi.fn() }));
+vi.mock("@/lib/xero-inbound/note-only-refunds", () => notes);
+
+import { editRefundHandBackOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { readNoteOnlyBesideRows } from "@/lib/xero-inbound/note-only-beside-rows";
+
+const day = (n: number) => new Date(`2026-05-${String(n).padStart(2, "0")}T00:00:00.000Z`);
+const note = (id: string, cents: number | null, since: Date | null) => ({ linkedNoteId: id as string | null, number: `CN-${id}`, cents, since });
+
+let rowsCents: number;
+let status: "PAID" | "CANCELLED";
+let tasks: Array<{ kind: string; occurrenceKey: string; amountCents: number; createdAt: Date }>;
+let credits: Array<{ amountCents: number; createdAt: Date }>;
+let asked: Array<{ refundRequestId: string | null; manualRefundTaskId: string | null; notes: Array<{ creditNoteId: string; cents: number }> }>;
+let requests: Array<{ id: string; status: string }>;
+let checkTasks: Array<{ id: string; status: string }>;
+
+const editRefund = (cents: number, at: Date) => ({ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: editRefundHandBackOccurrenceKey("edit-1"), amountCents: cents, createdAt: at });
+const unnamed = (list: ReturnType<typeof note>[], aboutEveryNote: string | null = null) => notes.readUnnamedRefundNotes.mockResolvedValue({ unnamed: list, aboutEveryNote });
+
+const tx = {
+  paymentTransaction: { aggregate: async () => ({ _sum: { refundedAmountCents: rowsCents } }) },
+  payment: { findUniqueOrThrow: async () => ({ bookingId: "booking-1", booking: { status } }) },
+  bookingEvent: { findMany: async () => asked.map((one) => ({ snapshot: { kind: "bank_refund_held", ...one } })) },
+  refundRequest: { findMany: async () => requests },
+  manualRefundTask: { findMany: async ({ where }: { where: { id?: unknown } }) => (where.id ? checkTasks : tasks) },
+  memberCredit: { findMany: async () => credits },
+} as never;
+const read = async () => {
+  const { provedCents, unclearCents, heldCents } = await readNoteOnlyBesideRows(tx, "payment-1");
+  return { provedCents, unclearCents, heldCents };
+};
+const askedAbout = (id: string, cents: number, answer: string) => {
+  asked = [{ refundRequestId: "held_booking-1_1", manualRefundTaskId: null, notes: [{ creditNoteId: id, cents }] }];
+  requests = [{ id: "held_booking-1_1", status: answer }];
+};
+
+beforeEach(() => {
+  rowsCents = 20_000;
+  status = "PAID";
+  tasks = [editRefund(20_000, day(10))];
+  credits = [];
+  asked = [];
+  requests = [];
+  checkTasks = [];
+  unnamed([]);
+});
+
+describe("beside a $200 refund on the rows", () => {
+  it("MUTATION: proves a note recorded before that refund was raised", async () => {
+    unnamed([note("a", 15_000, day(9))]);
+    await expect(read()).resolves.toEqual({ provedCents: 15_000, unclearCents: 0, heldCents: 0 });
+  });
+
+  it("MUTATION: cannot place one recorded since, whether the refund was sent or given as credit", async () => {
+    unnamed([note("a", 20_000, day(10))]);
+    await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 20_000, heldCents: 20_000 });
+    tasks = [];
+    credits = [{ amountCents: 20_000, createdAt: day(10) }];
+    await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 20_000, heldCents: 20_000 });
+  });
+
+  it("does the same after an approved request's refund", async () => {
+    tasks = [{ ...editRefund(20_000, day(10)), occurrenceKey: refundRequestHandBackOccurrenceKey("request-1") }];
+    unnamed([note("a", 20_000, day(11))]);
+    await expect(read()).resolves.toMatchObject({ heldCents: 20_000 });
+  });
+
+  it("MUTATION: proves what a note is over the refunds it could repeat", async () => {
+    unnamed([note("a", 30_000, day(11))]);
+    await expect(read()).resolves.toEqual({ provedCents: 10_000, unclearCents: 20_000, heldCents: 20_000 });
+  });
+
+  it("MUTATION: lets only one of two $200 notes be the same $200", async () => {
+    unnamed([note("a", 20_000, day(11)), note("b", 20_000, day(12))]);
+    await expect(read()).resolves.toEqual({ provedCents: 20_000, unclearCents: 20_000, heldCents: 20_000 });
+  });
+
+  it("sets a note only against the refunds raised before it", async () => {
+    rowsCents = 50_000;
+    tasks = [editRefund(20_000, day(10)), editRefund(30_000, day(20))];
+    unnamed([note("a", 40_000, day(15))]);
+    await expect(read()).resolves.toEqual({ provedCents: 20_000, unclearCents: 20_000, heldCents: 20_000 });
+  });
+
+  it.each([
+    ["a note with no date is not proved", () => unnamed([note("a", 5_000, null)]), 5_000],
+    ["a note with no amount is taken as the refunds it may repeat", () => unnamed([note("a", null, day(11))]), 20_000],
+    ["MUTATION: a doubt about every note covers one recorded before", () => unnamed([note("a", 5_000, day(1))], "hold-released"), 5_000],
+    ["MUTATION: so do rows no refund on record explains", () => { rowsCents = 25_000; unnamed([note("a", 5_000, day(1))]); }, 5_000],
+  ])("%s", async (_name, arrange, heldCents) => {
+    arrange();
+    await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: heldCents, heldCents });
+  });
+
+  it("counts nothing for a note resolved by hand with no link, as no writer of the total does", async () => {
+    unnamed([{ ...note("a", 20_000, day(1)), linkedNoteId: null }]);
+    await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 0, heldCents: 0 });
+  });
+});
+
+it("MUTATION: with nothing on the rows, no note can repeat anything", async () => {
+  rowsCents = 0;
+  unnamed([note("a", 20_000, day(11))]);
+  await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 0, heldCents: 0 });
+});
+
+describe("once an officer was asked", () => {
+  beforeEach(() => unnamed([note("a", 20_000, day(11))]));
+
+  it.each([
+    ["PENDING", { provedCents: 0, unclearCents: 20_000, heldCents: 20_000 }],
+    ["APPROVED", { provedCents: 0, unclearCents: 20_000, heldCents: 0 }],
+    ["REJECTED", { provedCents: 20_000, unclearCents: 0, heldCents: 0 }],
+  ])("MUTATION: on a live booking, %s", async (answer, expected) => {
+    askedAbout("a", 20_000, answer);
+    await expect(read()).resolves.toEqual(expected);
+  });
+
+  it("MUTATION: answers one note, not the next", async () => {
+    rowsCents = 40_000;
+    tasks = [editRefund(40_000, day(10))];
+    unnamed([note("a", 20_000, day(11)), note("b", 20_000, day(12))]);
+    askedAbout("a", 20_000, "APPROVED");
+    await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 40_000, heldCents: 20_000 });
+  });
+
+  it.each([
+    ["OPEN", 20_000, 20_000],
+    ["COMPLETED", 20_000, 0],
+    ["DISMISSED", 0, 0],
+  ])("reads a check carried by a refund task: %s", async (taskStatus, unclearCents, heldCents) => {
+    asked = [{ refundRequestId: null, manualRefundTaskId: "task-1", notes: [{ creditNoteId: "a", cents: 20_000 }] }];
+    checkTasks = [{ id: "task-1", status: taskStatus }];
+    await expect(read()).resolves.toMatchObject({ unclearCents, heldCents });
+  });
+
+  it.each([
+    ["PENDING", 20_000],
+    ["APPROVED", 20_000],
+    ["REJECTED", 0],
+  ])("MUTATION: on a cancelled booking adds nothing, and leaves the asked note out: %s", async (answer, unclearCents) => {
+    status = "CANCELLED";
+    askedAbout("a", 20_000, answer);
+    await expect(read()).resolves.toMatchObject({ provedCents: 0, unclearCents });
+  });
+
+  it("MUTATION: doubts no new note once the booking is cancelled", async () => {
+    status = "CANCELLED";
+    await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 0, heldCents: 0 });
+  });
+});
