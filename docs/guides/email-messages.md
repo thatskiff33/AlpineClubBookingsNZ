@@ -992,7 +992,9 @@ Two consequences worth knowing before you edit one:
   app recorded a receipt only now, whether the payment has been on another
   invoice, and whether another booking is on this one. When the money rests on a
   refund task closed as **Raised in error**, it names that task's amount instead
-  and says how to put the task back (ALP-1136). `{{amount}}` is the amount to check and `{{paidAmount}}` what the
+  and says how to put the task back (ALP-1136). When money was left off the refund
+  list beside a refund only its Xero credit note records, it says why and what to
+  check (ALP-1245). `{{amount}}` is the amount to check and `{{paidAmount}}` what the
   invoice shows. The message is locked to always send.
 - **One card payment dispute message serves all three of its alerts (#4911).**
   It goes once when a cardholder disputes a payment, once when the dispute
