@@ -5,9 +5,11 @@
  * (#5469, `email-message-complaint-alert.ts`), the nightly booking money
  * check's alert (#4910, `email-message-booking-money-census-alert.ts`), the
  * held-back email alert (`email-message-withheld-alert.ts`), the interrupted
- * email alert (`email-message-interrupted-alert.ts`) and the notice of a
+ * email alert (`email-message-interrupted-alert.ts`), the notice of a
  * dashboard refund matched by itself (#5535,
- * `email-message-dashboard-refund-matched-alert.ts`). Each alert's
+ * `email-message-dashboard-refund-matched-alert.ts`) and the member's and
+ * officers' notices of a booking cancelled because the lodge was full when its
+ * payment arrived (ALP-1376, `email-message-lodge-full-notices.ts`). Each one's
  * entries are defined once, in its own module; this one only combines them, so
  * `email-message-registry.ts` and `email-message-audit-defaults.ts`, both past
  * their size budgets, import one thing and spread each kind of entry once.
@@ -36,6 +38,12 @@ import {
   DASHBOARD_REFUND_MATCHED_ALERT_TRIGGER,
   dashboardRefundMatchedAlertSampleValue,
 } from "@/lib/email-message-dashboard-refund-matched-alert";
+import {
+  LODGE_FULL_NOTICE_DEFAULTS,
+  LODGE_FULL_NOTICE_REQUIRED_TOKENS,
+  LODGE_FULL_NOTICE_TOKENS,
+  LODGE_FULL_NOTICE_TRIGGERS,
+} from "@/lib/email-message-lodge-full-notices";
 import { owedNoticeAlertSampleValue } from "@/lib/email-message-owed-notice-samples";
 import {
   OWED_NOTICE_ALERT_DEFAULTS,
@@ -57,6 +65,7 @@ export const EXTERNAL_ALERT_DEFAULTS = {
   ...EMAIL_WITHHELD_ALERT_DEFAULTS,
   ...EMAIL_INTERRUPTED_ALERT_DEFAULTS,
   ...DASHBOARD_REFUND_MATCHED_ALERT_DEFAULTS,
+  ...LODGE_FULL_NOTICE_DEFAULTS,
 } as const;
 
 /** Tokens an edited body must keep, for the registry's `REQUIRED_TEMPLATE_TOKENS`. */
@@ -66,6 +75,7 @@ export const EXTERNAL_ALERT_REQUIRED_TOKENS = {
   ...EMAIL_WITHHELD_ALERT_REQUIRED_TOKENS,
   ...EMAIL_INTERRUPTED_ALERT_REQUIRED_TOKENS,
   ...DASHBOARD_REFUND_MATCHED_ALERT_REQUIRED_TOKENS,
+  ...LODGE_FULL_NOTICE_REQUIRED_TOKENS,
 };
 
 /** When each alert goes and how often, for the registry's `TEMPLATE_TRIGGER_METADATA`. */
@@ -76,6 +86,7 @@ export const EXTERNAL_ALERT_TRIGGERS = {
   ...EMAIL_WITHHELD_ALERT_TRIGGER,
   ...EMAIL_INTERRUPTED_ALERT_TRIGGER,
   ...DASHBOARD_REFUND_MATCHED_ALERT_TRIGGER,
+  ...LODGE_FULL_NOTICE_TRIGGERS,
 };
 
 /** Tokens these alerts add to the registry's approved list. */
@@ -84,6 +95,7 @@ export const EXTERNAL_ALERT_TOKENS = [
   ...EMAIL_WITHHELD_ALERT_TOKENS,
   ...EMAIL_INTERRUPTED_ALERT_TOKENS,
   ...DASHBOARD_REFUND_MATCHED_ALERT_TOKENS,
+  ...LODGE_FULL_NOTICE_TOKENS,
 ] as const;
 
 /** The preview sample for one of these alerts' tokens, or undefined for any other token. */

@@ -168,6 +168,10 @@ export const ADMIN_SYSTEM_TEMPLATE_NAMES = new Set<EmailAuditTemplateName>([
   // muting the recurring alert does not mute this one. Same admin-alert
   // plumbing: sendToAdmins, adminBookingRequest gating, NOT delivery-locked.
   "admin-booking-request-hold-cancelled",
+  // ALP-1376: a booking cancelled because the lodge was full when its payment
+  // arrived. sendToAdmins on the adminPaymentFailure preference; not
+  // delivery-locked: money an officer must deal with is raised in its own alert.
+  "admin-lodge-full-booking-cancelled",
   "admin-school-manual-invoice",
   // #2263: the same money-critical alert for an approved MEMBER whole-lodge
   // request converted while the Xero module is off or its setting could not be

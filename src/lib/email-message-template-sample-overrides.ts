@@ -9,6 +9,7 @@ import { reviewApprovedCopy } from "@/lib/review-approved-copy";
 import { EMAIL_INTERRUPTED_ALERT_SAMPLES } from "@/lib/email-message-interrupted-alert";
 import { EMAIL_WITHHELD_ALERT_SAMPLES } from "@/lib/email-message-withheld-alert";
 import { INVOICE_NOTICE_SAMPLES } from "@/lib/email-message-invoice-notices";
+import { LODGE_FULL_NOTICE_SAMPLES } from "@/lib/email-message-lodge-full-notices";
 import { organiserJoinerAppealRefundSentence } from "@/lib/booking-modified-email-copy";
 import {
   adminSplitSettlementCancelledLeadParagraph,
@@ -68,4 +69,5 @@ export const TEMPLATE_SAMPLE_VALUE_OVERRIDES: Partial<
   ...EMAIL_WITHHELD_ALERT_SAMPLES,
   ...EMAIL_INTERRUPTED_ALERT_SAMPLES,
   ...INVOICE_NOTICE_SAMPLES,
+  ...LODGE_FULL_NOTICE_SAMPLES,
 };

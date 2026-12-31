@@ -139,7 +139,7 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
   const DELIVERED = { deliveryAllowed: true, recipients: 1, sent: 1, queuedForRetry: 0, notDelivered: 0, failedBeforeLogged: 0 };
   let alert: ReturnType<typeof vi.spyOn>;
   let notice: ReturnType<typeof vi.spyOn>;
-  let cancelledEmail: ReturnType<typeof vi.spyOn>;
+  let cancelledNotice: ReturnType<typeof vi.spyOn>;
   const alertsNow = () => (alert.mock.calls as unknown[][]).map((call) => call[0] as { amountCents: number; errorMessage: string });
   const lastAlert = () => alertsNow().at(-1)!;
 
@@ -154,13 +154,14 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
     const email = await import("@/lib/email");
     alert = vi.spyOn(email, "sendAdminPaymentFailureAlert").mockResolvedValue(DELIVERED as never);
     notice = vi.spyOn(email, "sendAdminLateCashAfterCancelAlert").mockResolvedValue("sent");
-    cancelledEmail = vi.spyOn(email, "sendBookingCancelledEmail").mockResolvedValue(undefined as never);
+    vi.spyOn(email, "sendBookingCancelledEmail").mockResolvedValue(undefined as never);
+    cancelledNotice = vi.spyOn(await import("@/lib/lodge-full-cancellation-notices"), "deliverLodgeFullNotices").mockResolvedValue(undefined);
   });
 
   afterEach(() => {
     alert.mockRestore();
     notice.mockRestore();
-    cancelledEmail.mockRestore();
+    cancelledNotice.mockRestore();
   });
 
   afterAll(async () => {
@@ -414,7 +415,7 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
     it("NO BEDS LEFT: the transfer that finds none owes $80 beside the $120, and with $200 refunded nobody is told of a credit", async () => {
       for (const [cents, left] of [[REFUND, [8_000]], [PAID, []]] as const) {
         await clean();
-        cancelledEmail.mockClear();
+        cancelledNotice.mockClear();
         await booked();
         await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { internetBankingHoldSlots: false } });
         await refundNote(cents, { synced: false });
@@ -426,7 +427,7 @@ async function closeOne(taskId: string, dismissReason?: "raised-in-error" | "clu
         if (owner === "member") {
           expect(lastAlert().errorMessage).toContain(left.length ? "and member account credit was created" : "and no member account credit was created");
           // Never "no refund under the policy": the club cancelled, and the money went back before it arrived.
-          expect(cancelledEmail.mock.calls[0]).toMatchObject({ 5: left[0] ?? PAID, 7: left.length ? "credit" : "club_to_check" });
+          expect(cancelledNotice.mock.calls[0]![0]).toMatchObject({ figures: { method: left.length ? "credit" : "club_to_check", refundCents: left[0] ?? 0 } });
         }
       }
     });

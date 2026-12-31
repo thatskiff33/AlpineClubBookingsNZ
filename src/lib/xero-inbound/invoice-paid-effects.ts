@@ -65,6 +65,7 @@ import {
   organisationHandBackEmailRefund,
   partPaymentReviewAlertMessage,
 } from "@/lib/xero-inbound/organisation-hand-back";
+import { deliverLodgeFullNotices, recordLodgeFullNoticesOwed } from "@/lib/lodge-full-cancellation-notices";
 import { cashOfOtherBookings } from "@/lib/xero-inbound/other-bookings-cash";
 import { afterKeptSettleCommits, type KeptSettleFollowUp } from "@/lib/xero-inbound/kept-settle-correction-recount";
 import { recordKeptFloorAlertInTransaction } from "@/lib/xero-inbound/kept-settle-floor-alert";
@@ -1100,6 +1101,12 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
               mint,
               review: await routeLateCashToPartPaymentReview(tx, { paymentId: fresh.id, eventInvoiceId: invoiceId, cash: invoiceCash }),
             });
+            const { cents, method } = organisationHandBackEmailRefund(organisationHandBack, receiptFigure.mixedInvoiceExpectedCents ?? receiptFigure.receiptCents);
+            // ALP-1376 (`INV-PAY-193`): the cancel owes its owner's and officers' notices, recorded as this transaction's last write.
+            const lodgeFullNotices = await recordLodgeFullNoticesOwed(tx, {
+              bookingId: fresh.bookingId,
+              figures: { method, refundCents: cents, checkCents: 0, creditRestoredCents },
+            });
             return {
               type: "capacityFailed" as const,
               payment: fresh,
@@ -1113,6 +1120,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
               creditRestoredCents,
               organisationHandBack,
               due,
+              lodgeFullNotices,
             };
           }
           const existingCredit = await tx.memberCredit.findFirst({
@@ -1153,6 +1161,12 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
             store: tx, memberCreditId: (mintedCredit ?? existingCredit)?.id,
           });
 
+          // ALP-1376 (`INV-PAY-193`): as above. With nothing credited the club checks the transfer, and no figure is named.
+          const lodgeFullNotices = await recordLodgeFullNoticesOwed(tx, {
+            bookingId: fresh.bookingId,
+            figures: { method: mintableCents > 0 ? "credit" : "club_to_check", refundCents: mintableCents, checkCents: 0, creditRestoredCents },
+          });
+
           return {
             type: "capacityFailed" as const,
             payment: fresh,
@@ -1166,6 +1180,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
             creditRestoredCents,
             organisationHandBack: null,
             due,
+            lodgeFullNotices,
           };
         }
       }
@@ -1521,10 +1536,10 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
       const organisationAlert = organisationHandBack
         ? organisationHandBackAlert("noBedsLeft", organisationHandBack, outcome.payment.amountCents, format)
         : null;
-      const organisationRefund = organisationHandBack
-        ? organisationHandBackEmailRefund(organisationHandBack, outcome.invoiceExpectedCents)
-        : null;
-      sendAdminPaymentFailureAlert({
+      // ALP-1376: the officers' own notice says the booking was cancelled and what went back; this alert goes only when there is something to check.
+      const somethingToCheck = organisationHandBack !== null || nothingCredited || outcome.creditedPartial || outcome.aggregateCapped ||
+        outcome.cashUnverified || outcome.due.noteRefund !== null || outcome.due.doubt !== null;
+      if (somethingToCheck) sendAdminPaymentFailureAlert({
         memberName: `${bookingOwner(outcome.payment.booking).member.firstName} ${bookingOwner(outcome.payment.booking).member.lastName}`.trim(),
         checkIn: outcome.payment.booking.checkIn,
         checkOut: outcome.payment.booking.checkOut,
@@ -1539,29 +1554,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
           "Failed to alert admins about late Internet Banking capacity failure"
         )
       );
-      sendBookingCancelledEmail(
-        {
-          bookingId: outcome.payment.booking.id,
-          recipientMemberId: bookingOwner(outcome.payment.booking).memberId,
-        },
-        bookingOwner(outcome.payment.booking).member.email,
-        bookingOwner(outcome.payment.booking).member.firstName,
-        outcome.payment.booking.checkIn,
-        outcome.payment.booking.checkOut,
-        organisationRefund?.cents ?? (outcome.credited ? outcome.creditedCents : outcome.payment.amountCents),
-        format,
-        organisationRefund?.method ?? (nothingCredited ? "club_to_check" : "credit"),
-        // #3792: the applied credit the cancel restored, as the hold release passes it.
-        outcome.creditRestoredCents,
-        outcome.payment.booking.lodgeId,
-        // A capacity cancel is not the member's choice: restored in full, not by policy.
-        "in-full",
-      ).catch((err) =>
-        logger.error(
-          { err, bookingId: outcome.payment.bookingId, paymentId: outcome.payment.id },
-          "Failed to email member about late Internet Banking cancellation"
-        )
-      );
+      await deliverLodgeFullNotices(outcome.lodgeFullNotices, format);
       processWaitlistForDates({
         checkIn: outcome.payment.booking.checkIn,
         checkOut: outcome.payment.booking.checkOut,
