@@ -3333,7 +3333,8 @@ per booking that posts or cannot:
   deleted booking is not asked for here: no card refund was made. It is listed
   `CENSUS_WOULD_NOT_PASS`, a `PRICE` disagreement for the amount handed back,
   because no ledger line records that hand-back. Check it was paid, then
-  acknowledge the figure. `LEGACY_REFUND_STARTS_WORK`
+  acknowledge that figure and, for the census, its `V3_LEGACY_HAND_BACK` class.
+  `LEGACY_REFUND_STARTS_WORK`
   (#4521) — Stripe's records prove the refund, but recording it would have the
   app raise something new: a Xero refund note paid from the Stripe account
   (tonight, on an officer's answer about a voided note, or once the booking has a
