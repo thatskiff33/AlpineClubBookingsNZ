@@ -171,7 +171,8 @@ function compareCharge(
     return;
   }
   if (charge.status === "VOIDED") {
-    if (books.reversed && !books.receipts.some((receipt) => receipt.kind === "manual") &&
+    // Out of the books either way: reversed whole, or its remainder withdrawn after part was let off.
+    if (books.liveCents === 0 && !books.receipts.some((receipt) => receipt.kind === "manual") &&
       charge.coverage.some(({ subscription }) => subscription.manuallyMarkedPaidAt && subscription.chargeCoverage[0]?.chargeId === charge.id)) {
       fault("MARK_WITHOUT_RECEIPT_AFTER_REBILL", charge.chargedAmountCents);
     }

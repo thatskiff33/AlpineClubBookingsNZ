@@ -82,6 +82,7 @@ describe("the subscription census (#4519)", () => {
     ["a live charge that was reversed", { reversed: true, live: 0 }, [["REVERSAL_DRIFT", 11_500]]],
     ["a charge closed as paid and still owed", { charge: { status: "NOT_REQUIRED", covered: [{ status: "PAID", released: true }] } }, [["REVERSAL_DRIFT", 11_500]]],
     ["a mark no bill records, once the rest of its family was billed again", { charge: { status: "VOIDED", covered: [{ status: "PAID", released: true, hand: true }, { released: true, newestCharge: "later" }] }, reversed: true, live: 0 }, [["MARK_WITHOUT_RECEIPT_AFTER_REBILL", 11_500]]],
+    ["the same when part of that bill was let off first, so it was withdrawn and not reversed", { charge: { status: "VOIDED", covered: [{ status: "PAID", released: true, hand: true }, { released: true, newestCharge: "later" }] }, live: 0 }, [["MARK_WITHOUT_RECEIPT_AFTER_REBILL", 11_500]]],
     ["an app-only charge with an invoice", { charge: { appOnly: true, xeroInvoiceId: "x" } }, [["APP_ONLY_CHARGE_IN_XERO", 11_500]]],
   ])("names %s", async (_name, input, faults) => {
     expect((await census(input)).faults).toEqual(faults);

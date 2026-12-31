@@ -265,6 +265,8 @@ const DOORS: Record<string, string> = {
  * context type.
  */
 const CONTEXT_RESOLVERS: readonly string[] = [
+  // #4519: a membership change that makes an exempt member owe; `subscription-journal-postings.ts` takes the family's receipt back.
+  "src/lib/seasonal-membership-assignments.ts",
   // #4516: the disputed hand-back's reduction resolves the journal; its part withdrawal posts through the hand-back journal door.
   "src/lib/manual-refund-task-dispute-reduction.ts",
   // #5197: a dispute-loss hand-back's reopen (an officer's, or a late win's) resolves the journal; its restored R05

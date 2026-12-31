@@ -2578,10 +2578,12 @@ currency is told so.
   the bill that replaced it.
 - `MARK_WITHOUT_RECEIPT_AFTER_REBILL`: a family bill was voided, one member is marked
   paid by hand, and the rest were then billed again without them. The new bill took
-  the old one out of the journal, so nothing records what that member paid. The cents
+  what was left of the old one out of the journal, so nothing records what that member paid. The cents
   shown are the old bill's, not the payment: the mark holds no amount. Find out what
-  they paid. If it was only their own share, use **Mark as unpaid** on their row, bill
-  them, then **Mark as paid (manual)**. With Xero on, billing them sends an invoice.
+  they paid. If it was only their own share, use **Mark as unpaid** on their row and bill
+  them. With Xero off, then use **Mark as paid (manual)**. With Xero on, billing them
+  sends an invoice, and **Mark as paid (manual)** is refused once it exists: record the
+  payment against that invoice in Xero instead.
   If they paid for the whole family, ask a developer.
 - `REVERSAL_DRIFT`: a closed charge is still owed, or a live one is reversed.
 - `DELETED_PAYMENT_STANDS`: Xero deleted a payment the journal still counts.

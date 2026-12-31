@@ -107,7 +107,7 @@ export async function postManualSubscriptionReceiptWhenSettled(tx: Tx, journal: 
 /**
  * R08 taken back when the reason for it goes. A family's marked cash posts once
  * the rest are exempt or have paid elsewhere; when Xero or an officer then says one
- * of them has not, the receipt is reversed and the bill is part marked again. Called
+ * of them has not, or a membership change makes one owe, the receipt is reversed and the bill is part marked again. Called
  * after the season row is written, with the charges `lockChargesCovering` holds.
  * What a closed charge holds stays held.
  */
@@ -144,9 +144,20 @@ function marksThatSettle(charge: Prisma.MembershipSubscriptionChargeGetPayload<{
 }
 
 /** Every charge that ever covered a subscription, its rows held: a mark can pay a voided one, and an unmark takes back the cash on a closed one too. */
-export async function lockChargesCovering(tx: Tx, subscriptionId: string): Promise<string[]> {
+export const lockChargesCovering = (tx: Tx, subscriptionId: string): Promise<string[]> => lockChargesOfCoverage(tx, { subscriptionId });
+
+/**
+ * The same, for every charge covering any of these members' rows for a season. A membership
+ * change can make an exempt member owe, so it holds them before it writes any row of its own
+ * (`INV-LOCK-002`), then takes back a receipt that member was settling
+ * (`reverseUnsettledSubscriptionReceipts`).
+ */
+export const lockSeasonChargesOfMembers = (tx: Tx, seasonYear: number, memberIds: readonly string[]): Promise<string[]> =>
+  lockChargesOfCoverage(tx, { subscription: { seasonYear, memberId: { in: [...memberIds] } } });
+
+async function lockChargesOfCoverage(tx: Tx, where: Prisma.MembershipSubscriptionChargeCoverageWhereInput): Promise<string[]> {
   const covering = await tx.membershipSubscriptionChargeCoverage.findMany({
-    where: { subscriptionId }, distinct: ["chargeId"], orderBy: { chargeId: "asc" }, select: { chargeId: true },
+    where, distinct: ["chargeId"], orderBy: { chargeId: "asc" }, select: { chargeId: true },
   });
   const chargeIds = covering.map((row) => row.chargeId);
   await lockSubscriptionCharges(tx, chargeIds);

@@ -337,8 +337,13 @@ describe("admin subscription billing route", () => {
     expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
 
-  it("CONFIRM_ANNUAL_BATCH answers 503 when the confirm transaction loses the wait, and queues nothing (#5458)", async () => {
-    mocks.confirmPreview.mockRejectedValue(Object.assign(new Error("Transaction API error"), { code: "P2028" }));
+  // #4519: the last is a deadlock with a cancellation, lost by the raw `FOR SHARE` read of the billed members.
+  it.each([
+    ["the wait", { code: "P2028" }],
+    ["a deadlock", { code: "P2034" }],
+    ["a deadlock in a raw statement", { code: "P2010", meta: { driverAdapterError: { cause: { originalCode: "40P01", kind: "TransactionWriteConflict" } } } }],
+  ])("CONFIRM_ANNUAL_BATCH answers 503 when the confirm transaction loses %s, and queues nothing (#5458)", async (_name, lost) => {
+    mocks.confirmPreview.mockRejectedValue(Object.assign(new Error("Transaction API error"), lost));
     const response = await POST(request({ action: "CONFIRM_ANNUAL_BATCH", seasonYear: 2026, decisionDate: "2026-07-13", confirmationToken: preview.confirmationToken, confirmed: true }));
     expect(response.status).toBe(503);
     expect((await response.json()).error).toMatch(/Nothing was changed; try again/);

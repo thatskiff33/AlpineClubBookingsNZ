@@ -184,7 +184,8 @@ async function owesOnBillingSide(
  * cancel, capture, refund and bed-allocation writer behind that confirm. The
  * clear-up takes the season key BEFORE the rule key, so the rule key is never
  * held by anyone waiting on a confirm. Order: global `1` -> lodge -> member ->
- * rule key (shared), last (docs/CONCURRENCY_AND_LOCKING.md, writer index). It
+ * the charges covering the member (#4519, taken by the caller) -> rule key
+ * (shared), last (docs/CONCURRENCY_AND_LOCKING.md, writer index). It
  * performs NO provider calls, so it is safe to run inside the caller's
  * assignment transaction.
  */

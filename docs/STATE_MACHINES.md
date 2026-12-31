@@ -3770,7 +3770,9 @@ type is `REQUIRED`; it is a status-guarded, idempotent `updateMany` (no advisory
 lock, no provider call) that runs inside the assignment transaction, so it can
 never downgrade a paid/invoiced/covered/manual row and never fires for a
 `BASED_ON_AGE_TIER` type (whose `NOT_REQUIRED` row is the authoritative #2041
-season-start exemption). Every manual transition is audited with the acting admin.
+season-start exemption). When it flips a row, a family payment that stood only
+because this member owed nothing is reversed in the same transaction
+(`INV-MONEY-061`). Every manual transition is audited with the acting admin.
 
 The annual sweep (#2147) skips a member who is already `PAID` **OR** holds a LIVE
 Xero invoice link (any of UNPAID/OVERDUE/PAID) — an additive dedup guard so an

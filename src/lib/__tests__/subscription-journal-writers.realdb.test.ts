@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { Invoice, Payment } from "xero-node";
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { XeroFake } from "@/test/providers/xero-fake";
 import { memberMoneyEventKeys, readSubscriptionCensus, readSubscriptionHeldCents } from "@/lib/member-money";
+import { isTransactionContention } from "@/lib/prisma-errors";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { subscriptionJournalFixture } from "./support/subscription-journal-fixture";
 import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
@@ -41,6 +43,7 @@ let cancellation: typeof import("@/lib/membership-cancellation-journal");
 let ageUp: typeof import("@/lib/subscription-age-up-credit");
 let joining: typeof import("@/lib/joining-fee-charge");
 let doors: typeof import("@/lib/member-money/doors");
+let assignments: typeof import("@/lib/seasonal-membership-assignments");
 let priorModule: { xeroIntegration: boolean } | null = null;
 let officer: string;
 const fixture = subscriptionJournalFixture(PREFIX, () => db);
@@ -97,6 +100,7 @@ const censusOf = async (chargeIds: string[]) => {
     ageUp = await import("@/lib/subscription-age-up-credit");
     joining = await import("@/lib/joining-fee-charge");
     doors = await import("@/lib/member-money/doors");
+    assignments = await import("@/lib/seasonal-membership-assignments");
     priorModule = await db.clubModuleSettings.findUnique({ where: { id: "default" }, select: { xeroIntegration: true } });
     await setXero(true);
     await db.xeroAccountMapping.upsert({ where: { key: "subscriptionIncome" }, create: { key: "subscriptionIncome", code: "203" }, update: {} });
@@ -429,6 +433,61 @@ const censusOf = async (chargeIds: string[]) => {
     expect(await settleRest(onThisBill.chargeId, onThisBill.bRow)).toBe(0);
   });
 
+  /** How often the hand payment of this bill was recorded or taken back. */
+  const handEvents = async (chargeId: string) => {
+    const receipt = { event: { eventKey: { startsWith: memberMoneyEventKeys.subscriptionManualReceipt(chargeId) } } };
+    return [await db.memberMoneyJournal.count({ where: receipt }), await db.memberMoneyJournal.count({ where: { reverses: receipt } })];
+  };
+
+  it("a second read of the other member's paid invoice changes nothing: the family's cash is not taken back and put in again", async () => {
+    const { b, bRow, chargeId } = await partPaidFamily({ appOnly: true });
+    const [{ xeroTransport }, override, { declareEnvironmentRoleForSuite }] = await Promise.all([
+      import("@/test/providers/xero-transport"), import("@/lib/xero-test-client-override"), import("./helpers/environment-role")]);
+    const role = declareEnvironmentRoleForSuite("non-production");
+    const fake = new XeroFake(PREFIX);
+    const transport = xeroTransport(fake);
+    override.setXeroClientForTests(transport);
+    try {
+      const { contactID } = fake.createContact("ella", b);
+      await db.member.update({ where: { id: b }, data: { xeroContactId: contactID } });
+      const { body } = await transport.xero.accountingApi.createInvoices(transport.tenantId, { invoices: [{
+        type: "ACCREC", status: "AUTHORISED", contact: { contactID }, date: "2026-06-20", dueDate: "2026-07-20", reference: "Membership subscription", lineAmountTypes: "NoTax",
+        lineItems: [{ quantity: 1, unitAmount: 115, accountCode: "203", description: "Membership subscription" }],
+      }] } as never, undefined, undefined, id("own"));
+      const invoiceID = body.invoices![0]!.invoiceID!;
+      fake.payInvoice(id("own-paid"), invoiceID, 11_500);
+      const read = () => sync.checkMembershipStatus(b, SEASON, { yearEndMonth: 3 });
+      expect((await read()).status).toBe("PAID");
+      expect(await db.memberSubscription.findUniqueOrThrow({ where: { id: bRow }, select: { status: true, xeroInvoiceId: true } })).toEqual({ status: "PAID", xeroInvoiceId: invoiceID });
+      expect([await collected(chargeId), await handEvents(chargeId)]).toEqual([30_000, [1, 0]]);
+      await read();
+      expect([await collected(chargeId), await handEvents(chargeId)]).toEqual([30_000, [1, 0]]);
+    } finally {
+      override.resetXeroClientForTests();
+      role.restore();
+    }
+  });
+
+  it("a membership change that makes the exempt member owe takes the family's cash back out", async () => {
+    const { a, b, bRow, chargeId } = await partPaidFamily();
+    await db.membershipSubscriptionChargeCoverage.updateMany({ where: { chargeId }, data: { releasedAt: DECISION } });
+    await db.membershipSubscriptionCharge.update({ where: { id: chargeId }, data: { status: "VOIDED" } });
+    await db.memberSubscription.update({ where: { id: bRow }, data: { status: "NOT_REQUIRED" } });
+    expect([await settleRest(chargeId, bRow), await balance(a)]).toEqual([30_000, 0]);
+    const save = async (applyFrom: string) => {
+      const change = { memberId: b, seasonYear: SEASON, membershipTypeId: TYPE, applyFrom };
+      const { body } = await assignments.getSeasonalMembershipChangePreview({ ...change, yearEndMonth: 3, now: DECISION, clubCurrentSeasonYear: SEASON });
+      const { previewToken } = (body as { preview: { previewToken: string } }).preview;
+      expect((await assignments.saveSeasonalMembershipAssignment({ ...change, adminMemberId: officer, reason: "now a full member", previewToken, skipXeroContactGroupSync: true })).body).toMatchObject({ changed: true });
+    };
+    await save("2026-05-01");
+    expect((await db.memberSubscription.findUniqueOrThrow({ where: { id: bRow } })).status).toBe("NOT_INVOICED");
+    expect([await collected(chargeId), await balance(a), await handEvents(chargeId)]).toEqual([0, 30_000, [1, 1]]);
+    // Saved again, there is nothing left to take back.
+    await save("2026-05-02");
+    expect(await handEvents(chargeId)).toEqual([1, 1]);
+  });
+
   it.each(["void", "exclude"])("a family receipt comes back when the other payment goes away: %s", async (action) => {
     const { b, bRow, chargeId } = await partPaidFamily({ appOnly: true });
     const invoiceId = randomUUID();
@@ -475,6 +534,23 @@ const censusOf = async (chargeIds: string[]) => {
     await db.membershipSubscriptionCharge.update({ where: { id: chargeId }, data: { status: "VOIDED" } });
     await (await bill([b]))();
     expect(await live(chargeId)).toBe(0);
+    expect(await censusOf([chargeId])).toEqual({ faults: [["MARK_WITHOUT_RECEIPT_AFTER_REBILL", 30_000]], information: [] });
+  });
+
+  it("names the stranded mark too when part of the family bill was let off before it was voided", async () => {
+    const { b, chargeId } = await partPaidFamily();
+    const journal = await doors.resolveSubscriptionMoneyPostingContext();
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+      await doors.lockSubscriptionCharges(tx, [chargeId]);
+      await doors.waiveSubscriptionCharge(tx, journal, { chargeId, waiver: { kind: "cancellation", participantId: id("part") }, cents: 5_000 });
+    });
+    expect(await live(chargeId)).toBe(25_000);
+    await db.membershipSubscriptionChargeCoverage.updateMany({ where: { chargeId }, data: { releasedAt: new Date() } });
+    await db.membershipSubscriptionCharge.update({ where: { id: chargeId }, data: { status: "VOIDED" } });
+    await (await bill([b]))();
+    // Withdrawn, not reversed: the let-off already moved part of it.
+    expect([await live(chargeId), (await r18(chargeId))?.reversed]).toEqual([0, false]);
     expect(await censusOf([chargeId])).toEqual({ faults: [["MARK_WITHOUT_RECEIPT_AFTER_REBILL", 30_000]], information: [] });
   });
 
@@ -530,6 +606,24 @@ const censusOf = async (chargeIds: string[]) => {
     });
     expect(String(await confirmed)).toContain("Billing preview changed");
     expect(await balance(sam)).toBe(0);
+  });
+
+  it("a confirm that deadlocks with a cancellation loses, saves nothing, and is told to try again", async () => {
+    const [child, parent] = [await payingMember(), await payingMember()].sort() as [string, string];
+    await db.memberSubscription.createMany({ data: [child, parent].map((memberId) => ({ memberId, seasonYear: SEASON, status: "NOT_INVOICED" as const })) });
+    const confirm = await bill([child, parent]);
+    let confirmed: Promise<unknown> | undefined;
+    await db.$transaction(async (tx) => {
+      // The approval holds the parent. The confirm holds the child, waits for the parent, and the approval then wants the child.
+      await tx.member.update({ where: { id: parent }, data: { cancelledAt: DECISION } });
+      confirmed = confirm().catch((error: unknown) => error);
+      await untilBlockedBy(db, [await backendPid(tx)]);
+      await tx.member.update({ where: { id: child }, data: { inheritEmailFromId: null } });
+    }, { timeout: 20_000 });
+    expect(isTransactionContention(await confirmed)).toBe(true);
+    expect((await db.member.findUniqueOrThrow({ where: { id: parent } })).cancelledAt).toEqual(DECISION);
+    expect(await db.membershipSubscriptionCharge.count({ where: { recipientMemberId: { in: [child, parent] } } })).toBe(0);
+    expect([await balance(child), await balance(parent)]).toEqual([0, 0]);
   });
 
   it("a confirm refuses when a member was marked paid while it ran", async () => {

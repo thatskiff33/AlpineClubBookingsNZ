@@ -11,6 +11,10 @@ vi.mock("@/lib/financial-year-server", async (importOriginal) => {
       juneYearEnd.on ? { seasonYear: 2026, yearEndMonth: 6 } : actual.clubCurrentSeason(...args),
   };
 });
+// #4519: the charge rows a change holds, and the family cash it takes back out.
+const charges = vi.hoisted(() => ({ hold: vi.fn(async (..._args: unknown[]) => ["charge-1"]), takeBack: vi.fn(async (..._args: unknown[]) => undefined) }));
+vi.mock("@/lib/subscription-journal-postings", () => ({ lockSeasonChargesOfMembers: charges.hold, reverseUnsettledSubscriptionReceipts: charges.takeBack }));
+vi.mock("@/lib/member-money/doors", () => import("./support/subscription-doors-double"));
 vi.mock("@/lib/prisma", () => ({
   prisma: {},
 }));
@@ -1003,6 +1007,23 @@ describe("seasonal membership assignment preview and save", () => {
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])("holds the member's charges before any row, and takes a family's cash back only if they now owe: %s (#4519)", async (nowOwes) => {
+    const db = makePreviewDb();
+    if (nowOwes) {
+      db.memberSubscription.findUnique.mockResolvedValue({ status: "NOT_REQUIRED", xeroInvoiceId: null, manuallyMarkedPaidAt: null, chargeCoverage: [] });
+      db.memberSubscription.updateMany.mockResolvedValue({ count: 1 });
+    }
+    const change = { memberId: "member-1", seasonYear: 2026, membershipTypeId: "type-associate", db: db as never };
+    const { body } = await getSeasonalMembershipChangePreview({ ...change, yearEndMonth: 3, now: new Date("2026-07-01T00:00:00.000Z"), clubCurrentSeasonYear: 2026 });
+    const { previewToken } = (body as { preview: { previewToken: string } }).preview;
+    await saveSeasonalMembershipAssignment({ ...change, adminMemberId: "admin-1", reason: "member changed category", previewToken });
+    expect(charges.hold).toHaveBeenCalledExactlyOnceWith(db, 2026, ["member-1"]);
+    expect(charges.hold.mock.invocationCallOrder[0]).toBeLessThan(db.seasonalMembershipAssignment.upsert.mock.invocationCallOrder[0]);
+    if (!nowOwes) return expect(charges.takeBack).not.toHaveBeenCalled();
+    expect(charges.takeBack).toHaveBeenCalledExactlyOnceWith(db, expect.anything(), { heldChargeIds: ["charge-1"], actorMemberId: "admin-1" });
+    expect(db.memberSubscription.updateMany.mock.invocationCallOrder[0]).toBeLessThan(charges.takeBack.mock.invocationCallOrder[0]!);
+  });
+
   it("fires the Xero contact-group trigger only for current-season saves", async () => {
     const currentSeason = CLUB_CURRENT_SEASON_YEAR;
 
@@ -1349,8 +1370,9 @@ describe("seasonal membership assignment roll-forward", () => {
         update: vi.fn().mockResolvedValue({}),
       },
       memberSubscription: {
-        findUnique: vi.fn().mockResolvedValue(null),
-        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        findUnique: vi.fn(async ({ where }: any) => (where.memberId_seasonYear.memberId === "member-keep"
+          ? { status: "NOT_REQUIRED", xeroInvoiceId: null, manuallyMarkedPaidAt: null, chargeCoverage: [] } : null)),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       // #5190: the club's liability rule; a missing row is NOT_CHOSEN.
       membershipLockoutSettings: { findUnique: vi.fn().mockResolvedValue(null) },
@@ -1367,6 +1389,10 @@ describe("seasonal membership assignment roll-forward", () => {
     });
 
     expect(result.body).toMatchObject({ copiedCount: 2 });
+    // #4519: the copied members' charges are held before any row, and the exempt member who now owes takes a family's cash back.
+    expect(charges.hold).toHaveBeenCalledExactlyOnceWith(db, currentSeason, ["member-forced", "member-keep"]);
+    expect(charges.hold.mock.invocationCallOrder[0]).toBeLessThan(db.member.update.mock.invocationCallOrder[0]);
+    expect(charges.takeBack).toHaveBeenCalledExactlyOnceWith(db, expect.anything(), { heldChargeIds: ["charge-1"], actorMemberId: "admin-1" });
     // The FORCED-type member flips ADULT -> N/A; the person-tier member is left.
     expect(db.member.update).toHaveBeenCalledWith({
       where: { id: "member-forced" },
