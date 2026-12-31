@@ -11,7 +11,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/club-format-settings", () => ({ getClubFormat: vi.fn() }));
 
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
-import { closePartCoveredTasks, partCoveredMessage, raisePartCoveredTask } from "@/lib/subscription-part-covered-task";
+import { chargesWithOpenPartCoveredTask, closePartCoveredTasks, partCoveredMessage, raisePartCoveredTask } from "@/lib/subscription-part-covered-task";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
 import { resolutionLabel } from "@/lib/xero-operation-resolution";
 
@@ -19,6 +19,7 @@ type Row = Record<string, unknown>;
 let rows: Row[];
 const matching = (where: object) => rows.filter((row) => matchesWhere(row, where as WhereInput, { label: "review task", column: () => true }));
 const tx = { xeroSyncOperation: {
+  findMany: async ({ where }: { where: object }) => matching(where),
   findFirst: async ({ where }: { where: object }) => matching(where)[0] ?? null,
   create: async ({ data }: { data: Row }) => { rows.push({ id: `task-${rows.length + 1}`, manuallyResolvedAt: null, manuallyResolvedById: null, manuallyResolvedReason: null, ...data }); return rows.at(-1); },
   updateMany: async ({ where, data }: { where: object; data: Row }) => { const found = matching(where); for (const row of found) Object.assign(row, data); return { count: found.length }; },
@@ -58,7 +59,23 @@ describe("the task about a family bill covered only in part", () => {
     expect(rows[0]).toMatchObject({ ...answer, manuallyResolvedReason: "The app closed this task itself, I think" });
   });
 
-  it("closing for no bill asks nothing", async () => {
+  it("stays closed where it was not the app that closed it, though no officer is named on it", async () => {
+    await raisePartCoveredTask(tx, bill);
+    // As when that officer's record is gone.
+    const answer = { manuallyResolvedAt: new Date(0), manuallyResolvedById: null, manuallyResolvedReason: "Ann's invoice is on its way" };
+    Object.assign(rows[0]!, answer);
+    expect(await raisePartCoveredTask(tx, bill)).toBe(false);
+    expect(rows[0]).toMatchObject(answer);
+  });
+
+  it("says which bills have one open", async () => {
+    for (const chargeId of ["c", "d"]) await raisePartCoveredTask(tx, { ...bill, chargeId });
+    await closePartCoveredTasks(tx, ["c"], "it is no longer owed.");
+    expect([...await chargesWithOpenPartCoveredTask(tx, ["c", "d", "e"])]).toEqual(["d"]);
+  });
+
+  it("closing for no bill, or looking for none, asks nothing", async () => {
+    await expect(chargesWithOpenPartCoveredTask({} as never, [])).resolves.toEqual(new Set());
     await expect(closePartCoveredTasks({} as never, [], "nothing")).resolves.toBeUndefined();
   });
 
@@ -69,7 +86,7 @@ describe("the task about a family bill covered only in part", () => {
       expect(message).toContain(`${shown} was for a family`);
       expect(message).toContain("found none for 3 members who are still with the club");
       // Works for every kind of fee; Subscription billing only for a per-member one.
-      expect(message).toContain("raise an invoice in Xero on that member's own Xero contact");
+      expect(message).toContain("raise an invoice in Xero on that member's own Xero contact, which must be linked to them in the app,");
       expect(message).toContain("With a per-member fee you can bill them in Subscription billing instead");
       const explained = explainXeroFailure({ code: "VOIDED_FAMILY_BILL_PART_COVERED", message, entityType: "REVIEW" });
       expect(explained).toMatchObject({ kind: "VOIDED_BILL_PART_COVERED", whatItMeans: message });

@@ -93,11 +93,21 @@ export async function raiseStandingReviewTask(tx: Prisma.TransactionClient, inpu
   return true;
 }
 
+const openTasksOf = (code: string, correlationKeys: readonly string[]) =>
+  ({ entityType: PRIMARY_INVOICE_REVIEW_ENTITY_TYPE, operationType: code, correlationKey: { in: [...correlationKeys] }, manuallyResolvedAt: null }) satisfies Prisma.XeroSyncOperationWhereInput;
+
+/** Which of these keys have such a task that nobody has closed. */
+export async function openStandingReviewTasks(db: Pick<Prisma.TransactionClient, "xeroSyncOperation">, { code, correlationKeys }: { code: string; correlationKeys: readonly string[] }): Promise<ReadonlySet<string>> {
+  if (correlationKeys.length === 0) return new Set();
+  const open = await db.xeroSyncOperation.findMany({ where: openTasksOf(code, correlationKeys), select: { correlationKey: true } });
+  return new Set(open.flatMap(({ correlationKey }) => correlationKey ?? []));
+}
+
 /** Closes such tasks where the app finds nothing left to do, in the transaction that settled it. One already closed, by an officer or the app, is left as it is. */
 export async function closeStandingReviewTasks(tx: Prisma.TransactionClient, { code, correlationKeys, why }: { code: string; correlationKeys: readonly string[]; why: string }): Promise<void> {
   if (correlationKeys.length === 0) return;
   await tx.xeroSyncOperation.updateMany({
-    where: { entityType: PRIMARY_INVOICE_REVIEW_ENTITY_TYPE, operationType: code, correlationKey: { in: [...correlationKeys] }, manuallyResolvedAt: null },
+    where: openTasksOf(code, correlationKeys),
     data: { manuallyResolvedAt: new Date(), manuallyResolvedById: null, manuallyResolvedReason: `${APP_CLOSED_TASK_REASON_PREFIX}: ${why}` },
   });
 }

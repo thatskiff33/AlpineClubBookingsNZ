@@ -7,7 +7,8 @@
   or marked as not a subscription, the $115 is owed again. With no other invoice, the
   debt stays, as before. A voided family bill clears only when everyone on it is
   covered. If only some are, **Xero → Operations** tells an officer once, and the task
-  closes itself when the debt clears or a new bill replaces it.
+  closes itself when the debt clears, a new bill replaces it, or it no longer asks for
+  anything. The first **Incremental Sync** of the day can take a minute or two longer.
 
   The paid-status refresh also stops a voided invoice hiding a newer one raised by
   hand on the same Xero contact. The member now reads as unpaid on the newer

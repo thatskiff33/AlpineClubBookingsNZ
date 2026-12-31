@@ -11,7 +11,7 @@ import { matchesWhere, type WhereInput } from "./support/prisma-where";
 type Read = Invoice | "down" | "missing" | (() => Invoice);
 const world = vi.hoisted(() => ({
   charges: [] as Record<string, unknown>[], rows: [] as Record<string, unknown>[], links: [] as Record<string, unknown>[],
-  xero: new Map<string, unknown>(), connected: true, inTransaction: false, order: [] as string[], sql: [] as string[],
+  xero: new Map<string, unknown>(), connected: true, inTransaction: false, order: [] as string[], sql: [] as string[], openTasks: new Set<string>(),
 }));
 const database = vi.hoisted(() => {
   const delegate = (table: "charges" | "rows" | "links") => ({ findMany: vi.fn() as ReturnType<typeof vi.fn> & { table?: string }, table });
@@ -30,7 +30,8 @@ vi.mock("@/lib/financial-year-server", () => ({ refreshFinancialYearConfig: asyn
 vi.mock("@/lib/membership-lockout-settings", () => ({ loadMembershipLockoutSettings: async () => ({ useFeeScheduleItemCodes: true, textFallbackEnabled: true }) }));
 vi.mock("@/lib/xero-mappings", () => ({ getResolvedAccountMapping: async () => ({ code: "203", itemCode: null }), getSubscriptionItemCodes: async () => ["SHARED"] }));
 vi.mock("@/lib/subscription-journal-postings", () => ({ postManualSubscriptionReceiptWhenSettled: settleReceipt }));
-vi.mock("@/lib/xero-primary-invoice-review-task", async (importOriginal) => ({ ...(await importOriginal<object>()), raiseStandingReviewTask: raiseTask, closeStandingReviewTasks: closeTasks }));
+vi.mock("@/lib/xero-primary-invoice-review-task", async (importOriginal) => ({ ...(await importOriginal<object>()), raiseStandingReviewTask: raiseTask, closeStandingReviewTasks: closeTasks,
+  openStandingReviewTasks: async (_db: unknown, { correlationKeys }: { correlationKeys: string[] }) => new Set(correlationKeys.filter((key) => world.openTasks.has(key))) }));
 vi.mock("@/lib/xero-api-client", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   getAuthenticatedXeroClient: vi.fn(async () => {
@@ -166,7 +167,7 @@ const holds = (row: Record<string, unknown>, where: object | undefined): boolean
 
 beforeEach(() => {
   vi.clearAllMocks();
-  Object.assign(world, { charges: [], rows: [], links: [], xero: new Map([["family", invoice()]]), connected: true, inTransaction: false, order: [], sql: [] });
+  Object.assign(world, { charges: [], rows: [], links: [], xero: new Map([["family", invoice()]]), connected: true, inTransaction: false, order: [], sql: [], openTasks: new Set() });
   books = new Map();
   paused.now = false;
   for (const delegate of [database.membershipSubscriptionCharge, database.memberSubscription, database.xeroObjectLink]) {
@@ -185,7 +186,7 @@ beforeEach(() => {
   clearCoveredVoidedCharge.mockImplementation(async (_tx, _journal, input) => { books.set((input as { chargeId: string }).chargeId, { state: "cleared", holdsPayment: false }); return 11_500; });
   restoreClearedVoidedCharge.mockImplementation(async (_tx, _journal, input) => { books.set((input as { chargeId: string }).chargeId, { state: "owed", holdsPayment: false }); return 11_500; });
 });
-const seasonLook = (askAgain?: VoidedBillsToAskAgain, year = SEASON) => settleVoidedChargesOfSeason(year, { pause: async () => { world.order.push("pause"); }, askAgain });
+const seasonLook = (askAgain?: VoidedBillsToAskAgain, year = SEASON, uncheckedMemberIds: string[] = []) => settleVoidedChargesOfSeason(year, { pause: async () => { world.order.push("pause"); }, uncheckedMemberIds, askAgain });
 const readsOf = () => world.order.filter((step) => step.startsWith("read ") && step !== "read facts");
 const settleRow = (id = "sam") => settleVoidedChargesOfRow({ id });
 
@@ -315,6 +316,65 @@ describe("settling a voided bill", () => {
     await seasonLook();
     expect(raiseTask).toHaveBeenCalledOnce();
     expect(raiseTask.mock.calls[0]![1].message).toContain("found none for 1 member who is still with the club");
+  });
+
+  describe("closes the open task once it asks for nothing", () => {
+    const partCovered = (...ann: Covered[]) => { voidedBill("c", [{ row: "sam", onInvoice: "family" }, ...ann]); world.openTasks.add("voided-family-bill-part-covered:c"); };
+    const ann = { row: "ann", contact: "anns" };
+
+    it.each<[string, () => void]>([
+      ["the one left out is marked paid by hand", () => partCovered({ ...ann, marked: true })],
+      ["the one left out has left", () => partCovered({ ...ann, left: true })],
+      ["nobody is covered any more", () => { partCovered(ann); world.xero.set("family", invoice({ status: Invoice.StatusEnum.VOIDED })); }],
+    ])("%s: under the charge's row, only in the season's look, and the debt is not touched", async (_name, given) => {
+      given();
+      await settleRow();
+      expect([closeTasks.mock.calls, database.$transaction.mock.calls]).toEqual([[], []]);
+      world.order = [];
+      await seasonLook();
+      expect(closeTasks).toHaveBeenCalledExactlyOnceWith(database, expect.objectContaining({ correlationKeys: ["voided-family-bill-part-covered:c"] }));
+      expect(world.order.filter((step) => step !== "pause" && step !== "read family")).toEqual(["lock c", "read facts", "commit"]);
+      expect([cleared(), restored(), raiseTask.mock.calls]).toEqual([[], [], []]);
+      // Closed: a later look opens nothing for it.
+      world.openTasks.clear();
+      await seasonLook();
+      expect(database.$transaction).toHaveBeenCalledOnce();
+    });
+
+    it("but not while it still asks for something, or one of them is not known", async () => {
+      partCovered(ann);
+      await seasonLook();
+      world.xero.set("family", "down");
+      await seasonLook();
+      expect(closeTasks).not.toHaveBeenCalled();
+    });
+
+    it("nor when the one left out is unmarked before the charge is held", async () => {
+      partCovered({ ...ann, marked: true });
+      lockSubscriptionCharges.mockImplementationOnce(async () => { (world.charges[0]!.coverage as { subscription: Record<string, unknown> }[])[1]!.subscription.manuallyMarkedPaidAt = null; });
+      await seasonLook();
+      expect(closeTasks).not.toHaveBeenCalled();
+    });
+  });
+
+  it("neither raises nor closes a task about a member whose own check failed in this refresh, but still settles the debt", async () => {
+    voidedBill("c", [{ row: "sam", onInvoice: "family" }, { row: "ann", contact: "anns" }]);
+    voidedBill("d", [{ row: "tom", onInvoice: "family" }, { row: "kid", contact: "kids", left: true }]);
+    voidedBill("e", [{ row: "joe", onInvoice: "family" }]);
+    world.openTasks.add("voided-family-bill-part-covered:d");
+    await seasonLook(undefined, SEASON, ["ann-member", "tom-member", "joe-member"]);
+    expect([raiseTask.mock.calls, closeTasks.mock.calls.length, cleared()]).toEqual([[], 1, ["e"]]);
+    await seasonLook(undefined, SEASON, ["somebody-else"]);
+    expect([raiseTask.mock.calls.length, closeTasks.mock.calls.length]).toEqual([1, 2]);
+  });
+
+  it("says when each look that failed is made again: a member's at the day's look, the season's at the next refresh", async () => {
+    voidedBill("c", [{ row: "sam", onInvoice: "family" }]);
+    clearCoveredVoidedCharge.mockRejectedValue(new Error("deadlock"));
+    await settleRow();
+    expect(log.error.mock.lastCall![1]).toContain("the season's next daily look asks again");
+    await seasonLook();
+    expect(log.error.mock.lastCall![1]).toContain("the next membership refresh asks again");
   });
 
   it("asks Xero nothing about a bill marked paid by hand or holding a payment, and still brings a cleared one back for the mark", async () => {

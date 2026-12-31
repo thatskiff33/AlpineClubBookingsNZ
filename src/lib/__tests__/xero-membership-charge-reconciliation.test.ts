@@ -569,6 +569,20 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
     });
   });
 
+  it("does not prefer a hand-made one credited in full to a live one the app raised for somebody else: nobody paid it, so he does not read as paid", async () => {
+    ownCharges = ["anns"];
+    expect(await checked(listed("anns"), listed("family", CREDITED))).toMatchObject({ status: "UNPAID", xeroInvoiceId: "anns" });
+    // Paid by an overpayment it was, so it is his.
+    expect(await checked(listed("anns"), listed("family", { ...CREDITED, overpayments: [{ appliedAmount: 300 }] }))).toMatchObject({ status: "PAID", xeroInvoiceId: "family" });
+  });
+
+  it("takes a row off somebody else's app invoice once he has a hand-made one of his own", async () => {
+    ownCharges = ["anns"];
+    rowNames("anns");
+    expect(await checked(listed("anns"))).toMatchObject({ xeroInvoiceId: "anns" });
+    expect(await checked(listed("anns"), listed("family"))).toMatchObject({ status: "UNPAID", xeroInvoiceId: "family" });
+  });
+
   it("does not take an invoice the app raised for somebody else, its id never saved, for this member's own", async () => {
     ownCharges = [{ id: null, reference: "MEMSUB-anns" }];
     expect(await checked(listed("voided", VOIDED), listed("anns", { reference: "MEMSUB-anns" }))).toEqual({ status: "NOT_INVOICED" });
@@ -617,11 +631,13 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
       expect(mocks.getInvoices).not.toHaveBeenCalled();
     });
 
-    it("keeps the release when the listing fails, and fails the check, so the refresh asks again", async () => {
-      mocks.getInvoices.mockRejectedValue(new Error("Xero is down"));
+    it("releases nothing when the listing fails, so he cannot be billed beside an invoice nobody has seen, and fails the check, so the refresh asks again", async () => {
+      mocks.getInvoices.mockRejectedValueOnce(new Error("Xero is down"));
       await expect(checkMembershipStatus("sam", YEAR, { yearEndMonth: 3 })).rejects.toThrow("Xero is down");
-      expect(rowLeft()).toEqual([["own"]]);
+      expect([rowLeft(), receiptMocks.record.mock.calls, mocks.transaction.mock.calls]).toEqual([[], [], []]);
       expect(settleMocks.row).toHaveBeenCalledOnce();
+      expect(await checked(listed("own", VOIDED), listed("family"))).toMatchObject({ status: "UNPAID", xeroInvoiceId: "family" });
+      expect(rowLeft()).toEqual([["own"]]);
     });
   });
 
@@ -665,7 +681,7 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
     mocks.getInvoices.mockResolvedValue({ body: { invoices: [] } });
     cursorMocks.metadata.mockReturnValueOnce({ voidedBillsSettledOn: "2026-06-30" });
     await refreshAllMembershipStatuses(YEAR, { yearEndMonth: 3 });
-    expect(settleMocks.season).toHaveBeenCalledExactlyOnceWith(YEAR, { pause: expect.any(Function), askAgain: undefined });
+    expect(settleMocks.season).toHaveBeenCalledExactlyOnceWith(YEAR, { pause: expect.any(Function), uncheckedMemberIds: [], askAgain: undefined });
     // Its pause is the member loop's own, under Xero's 60 calls a minute.
     const { throttle } = await import("@/lib/xero-sync-cursors");
     vi.mocked(throttle).mockClear();
@@ -688,6 +704,18 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
     expect(cursorMocks.upsert.mock.calls[2]![0].metadata).toMatchObject(before);
   });
 
+  it("tells the season's look whose own check failed in this refresh", async () => {
+    const member = (id: string) => ({ id, email: `${id}@example.test`, firstName: id, lastName: "M", xeroContactId: "sams-contact", updatedAt: new Date(0) });
+    mocks.memberFindMany.mockResolvedValue([member("ann"), member("sam")]);
+    mocks.getInvoices.mockResolvedValue({ body: { invoices: [listed("family", { contact: { contactID: "sams-contact" } })] } });
+    mocks.memberFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => {
+      if (where.id === "ann") throw new Error("Xero is down");
+      return { id: "sam", role: "USER", ageTier: "ADULT", xeroContactId: "sams-contact" };
+    });
+    expect(await refreshAllMembershipStatuses(YEAR, { yearEndMonth: 3 })).toMatchObject({ checked: 1, errors: 1 });
+    expect(settleMocks.season).toHaveBeenCalledExactlyOnceWith(YEAR, expect.objectContaining({ uncheckedMemberIds: ["ann"] }));
+  });
+
   it("the day's next refreshes ask only about the bills Xero did not answer for, until none is left", async () => {
     mocks.memberFindMany.mockResolvedValue([]);
     mocks.getInvoices.mockResolvedValue({ body: { invoices: [] } });
@@ -695,7 +723,7 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
     cursorMocks.metadata.mockReturnValueOnce({ voidedBillsSettledOn: "2026-07-01", voidedBillsToAskAgain: left });
     settleMocks.season.mockResolvedValueOnce({ c: { asked: 2, invoiceIds: ["stuck"] } });
     await refreshAllMembershipStatuses(YEAR, { yearEndMonth: 3 });
-    expect(settleMocks.season).toHaveBeenCalledExactlyOnceWith(YEAR, { pause: expect.any(Function), askAgain: left });
+    expect(settleMocks.season).toHaveBeenCalledExactlyOnceWith(YEAR, { pause: expect.any(Function), uncheckedMemberIds: [], askAgain: left });
     expect(cursorMocks.upsert.mock.calls[0]![0].metadata).toMatchObject({ voidedBillsSettledOn: "2026-07-01", voidedBillsToAskAgain: { c: { asked: 2, invoiceIds: ["stuck"] } } });
     cursorMocks.metadata.mockReturnValueOnce({ voidedBillsSettledOn: "2026-07-01", voidedBillsToAskAgain: {} });
     await refreshAllMembershipStatuses(YEAR, { yearEndMonth: 3 });

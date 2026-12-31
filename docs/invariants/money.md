@@ -1586,7 +1586,7 @@ them has not (owner decision, 31 Dec 2026, ALP-1396).
   yet released; one a later charge replaced. A mark after a clear brings the debt
   back, then records its cash.
 - **A family partly covered stays owed in full.** The season's look tells an officer
-  once (`VOIDED_FAMILY_BILL_PART_COVERED`); the task closes with the debt.
+  once (`VOIDED_FAMILY_BILL_PART_COVERED`); the task closes once nothing remains.
 - **Exact entries.** A clear reverses R18, or withdraws what was left of a bill
   partly let off; a return reverses that journal. Whether a charge stands is read
   from the whole chain (`journalStandingOfCharges`).

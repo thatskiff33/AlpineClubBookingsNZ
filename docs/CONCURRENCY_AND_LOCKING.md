@@ -14197,8 +14197,9 @@ charge out of the money journal, or brings it back. Either moves revenue, so it 
 row (`lockSubscriptionCharges`), and no other key or row lock (`INV-LOCK-002`): the
 season rows are read, not held. Raising the officer's task moves no money and takes
 only the charge row, which is what keeps it to one task. The app closes that task in
-the transaction that clears the debt, or in the confirm that bills a voided season
-again (`postConfirmedSubscriptionCharge`), both under the same charge row. Its guarded
+the transaction that clears the debt, in the confirm that bills a voided season
+again (`postConfirmedSubscriptionCharge`), or in the season's look once it asks for
+nothing, each under the same charge row. Its guarded
 `updateMany` touches only a task nobody has resolved.
 
 **It runs after its caller commits, never inside.** The membership check, the inbound
@@ -14206,7 +14207,8 @@ invoice event, an officer's exclusion, a hand mark or unmark and the day's first
 refresh each finish their own transaction first. Xero is read with no transaction
 open. Under the locks every local fact is read again and judged against those
 readings; an invoice linked since is not among them, so it reads as not known and
-nothing changes.
+nothing changes. The check that releases a void lists the member's other invoices before
+it releases anything, so a listing that fails leaves the season held.
 
 Counterparts. A re-bill, a cancellation credit and an age-up credit of the same charge
 hold `lock(1)`, so one waits for the other: a clear that waited behind a re-bill finds
@@ -14215,7 +14217,8 @@ hand mark, a Xero payment and a merge hold the charge row. A writer that takes c
 away without either lock (a webhook retiring a link, a credit made in Xero) can commit
 between the read under the locks and the clear's commit. Its own look, or the second
 one here after the clear commits, then brings the debt back. If Xero cannot be read at
-that second look, the season's next refresh asks again.
+that second look, the season's look asks again: at the next refresh where that look made
+the clear, else (a member's check, an event, an officer's action) at the next daily look.
 
 `subscription-void-cover.realdb.test.ts` races three looks at once, a credit landing
 behind a held `lock(1)`, a re-bill, and a hand mark, on real PostgreSQL.

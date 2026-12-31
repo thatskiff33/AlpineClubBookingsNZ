@@ -558,13 +558,15 @@ interface SeasonSearch {
 /**
  * The live invoice raised by hand among these, where it is as clearly a subscription as
  * `beside` (a hut fee sharing a code is not). ALP-1396: neither voided, nor one the app
- * raised for somebody's charge or joining fee. `kept` stays in the running whatever it is.
+ * raised for somebody's charge or joining fee. `named`, the invoice the row is on, stays
+ * in the running while it is voided, so its void is still seen and released first.
  */
-async function findHandMadeInvoice(invoices: Invoice[], beside: Invoice, { year, matchOptions, ownReference }: SeasonSearch, kept: string | null = null): Promise<Invoice | null> {
+async function findHandMadeInvoice(invoices: Invoice[], beside: Invoice, { year, matchOptions, ownReference }: SeasonSearch, named: string | null = null): Promise<Invoice | null> {
   const raisedByApp = await membershipFeeInvoices(invoices);
   const live = findSubscriptionInvoice(
-    invoices.filter((invoice) => (kept !== null && invoice.invoiceID === kept)
-      || (!isVoidedXeroInvoice(invoice) && (!raisedByApp.has(invoice) || (ownReference !== null && invoice.reference === ownReference)))),
+    invoices.filter((invoice) => (isVoidedXeroInvoice(invoice)
+      ? named !== null && invoice.invoiceID === named
+      : !raisedByApp.has(invoice) || (ownReference !== null && invoice.reference === ownReference))),
     year, matchOptions,
   );
   const isStrong = (invoice: Invoice) => hasStrongSubscriptionInvoiceMatch([invoice], year, matchOptions);
@@ -576,16 +578,17 @@ const withoutCreditedInFull = (invoices: Invoice[]) => invoices.filter((invoice)
 
 /**
  * The season invoice among a contact's invoices, for a row no live charge bills.
- * ALP-1396: a voided invoice must not hide the live one raised by hand beside it. The
- * invoice the row already names stays in the running, so its void is still seen and
- * released first; beside a voided subscription, one credited in full does not. With
- * nothing to prefer, the pick is as it always was.
+ * ALP-1396: a voided invoice, or one the app raised for somebody else, must not hide the
+ * live one raised by hand beside it. One credited in full is never preferred, as Xero
+ * shows it PAID and nobody paid it; beside a voided subscription it is not considered at
+ * all. With nothing to prefer, the pick is as it always was.
  */
 async function findSeasonInvoice(candidates: Invoice[], currentInvoiceId: string | null, search: SeasonSearch): Promise<Invoice | null> {
   const besideVoid = hasStrongSubscriptionInvoiceMatch(candidates.filter(isVoidedXeroInvoice), search.year, search.matchOptions);
   const standing = besideVoid ? withoutCreditedInFull(candidates) : candidates;
   const pick = findSubscriptionInvoice(standing, search.year, search.matchOptions);
-  return pick && (await findHandMadeInvoice(standing, pick, search, currentInvoiceId) ?? pick);
+  const handMade = pick && await findHandMadeInvoice(standing, pick, search, currentInvoiceId);
+  return handMade && isCreditedInFull(handMade) !== true ? handMade : pick;
 }
 
 type XeroSession = { xero: XeroClient; tenantId: string };
@@ -757,12 +760,13 @@ async function releaseMatchedVoid({ tenantId, invoice, memberId, year, existing,
 }
 
 /**
- * Releases a matched void, then looks once for the live invoice raised by hand beside it.
+ * Looks once for the live invoice raised by hand beside a matched void, then releases the void.
  * ALP-1396: one raised before the void is on no later list of changes, so no refresh
  * would come back for it. A charge's own void was read alone (`candidates` null), so the
  * contact's invoices are listed for it: one more call to Xero, and none without a contact,
- * whose list would be the whole club's. If that fails the check fails, with the void
- * released, and the refresh tries this member again.
+ * whose list would be the whole club's. It is listed BEFORE anything is released. If that
+ * fails the check fails with the void still holding the season, so nobody can be billed
+ * beside an invoice the app has not seen, and the refresh tries this member again.
  */
 async function releaseVoidAndLookBeside(session: XeroSession, { voided, invoices, candidates, memberId, yearEndMonth, xeroContactId, existing, search }: {
   voided: Invoice; invoices: Invoice[]; candidates: Invoice[] | null; memberId: string; yearEndMonth: number; xeroContactId: string | null;
@@ -773,10 +777,11 @@ async function releaseVoidAndLookBeside(session: XeroSession, { voided, invoices
   const namedInvoiceId = existing?.xeroInvoiceId ?? null;
   const named = invoices.find(({ invoiceID }) => invoiceID === namedInvoiceId);
   const isLeft = candidates !== null && namedInvoiceId !== voided.invoiceID && (!named || isCreditedInFull(named) === true);
-  const released = await releaseMatchedVoid({ tenantId: session.tenantId, invoice: voided, memberId, year, existing, leftInvoiceId: isLeft ? namedInvoiceId : null });
   const listed = candidates ?? (xeroContactId
     ? await seasonCandidates(await fetchCandidateInvoices(session, { memberId, year, yearEndMonth, immutableChargeInvoiceId: null, xeroContactId }), existing?.id) : []);
-  return { released, standing: await findHandMadeInvoice(withoutCreditedInFull(listed), voided, search) };
+  const standing = await findHandMadeInvoice(withoutCreditedInFull(listed), voided, search);
+  const released = await releaseMatchedVoid({ tenantId: session.tenantId, invoice: voided, memberId, year, existing, leftInvoiceId: isLeft ? namedInvoiceId : null });
+  return { released, standing };
 }
 
 /** What a check answers when a mark by hand landed first and was left alone. */
@@ -1218,13 +1223,14 @@ export async function releaseVoidedSubscriptionInvoice(input: {
 /**
  * ALP-1396: the first refresh of the club's day looks at every voided bill of the
  * season, for a change in Xero no invoice event told the app about, and the next ones
- * only at those Xero did not answer for. It keeps to the member loop's pace.
+ * only at those Xero did not answer for. It keeps to the member loop's pace, and says
+ * nothing to an officer about a bill for a member whose own check failed in this refresh.
  */
-async function settleVoidedBillsOnceAClubDay(seasonYear: number, before: Pick<XeroSyncCursorMetadata, "voidedBillsSettledOn" | "voidedBillsToAskAgain">): Promise<Pick<XeroSyncCursorMetadata, "voidedBillsSettledOn" | "voidedBillsToAskAgain">> {
+async function settleVoidedBillsOnceAClubDay(seasonYear: number, uncheckedMemberIds: readonly string[], before: Pick<XeroSyncCursorMetadata, "voidedBillsSettledOn" | "voidedBillsToAskAgain">): Promise<Pick<XeroSyncCursorMetadata, "voidedBillsSettledOn" | "voidedBillsToAskAgain">> {
   const clubDay = clubToday(await readClubTimeZoneOutsideRequest());
   const askAgain = before.voidedBillsSettledOn === clubDay ? before.voidedBillsToAskAgain ?? {} : undefined;
   if (askAgain && Object.keys(askAgain).length === 0) return { voidedBillsSettledOn: clubDay };
-  const left = await settleVoidedChargesOfSeason(seasonYear, { pause: () => throttle(MEMBERSHIP_SYNC_THROTTLE_MS), askAgain });
+  const left = await settleVoidedChargesOfSeason(seasonYear, { pause: () => throttle(MEMBERSHIP_SYNC_THROTTLE_MS), uncheckedMemberIds, askAgain });
   return left === null ? before : { voidedBillsSettledOn: clubDay, voidedBillsToAskAgain: left };
 }
 
@@ -1510,7 +1516,7 @@ export async function refreshAllMembershipStatuses(
     await throttle(MEMBERSHIP_SYNC_THROTTLE_MS);
   }
 
-  const voidedBills = await settleVoidedBillsOnceAClubDay(year, { voidedBillsSettledOn: cursorMetadata.voidedBillsSettledOn, voidedBillsToAskAgain: cursorMetadata.voidedBillsToAskAgain });
+  const voidedBills = await settleVoidedBillsOnceAClubDay(year, nextRetryMemberIds, { voidedBillsSettledOn: cursorMetadata.voidedBillsSettledOn, voidedBillsToAskAgain: cursorMetadata.voidedBillsToAskAgain });
   const completedAt = new Date();
   await upsertXeroSyncCursor({
     resourceType: MEMBERSHIP_SYNC_CURSOR_RESOURCE,

@@ -461,11 +461,10 @@ const { balance, live, collected } = fixture;
   it("a member marked paid by hand after the clear gets the debt back and the cash recorded on it, and an unmark clears it again", async () => {
     const { sam, own, chargeId } = await twoLiveInvoices();
     const { id } = await rowOf(sam);
-    // Xero drops out once the void is released, before the check can put his row on the $300: only then can he be marked.
+    // The check stopped once the void was released, before it put his row on the $300: only then can he be marked.
     fake.voidInvoice(own);
-    const listing = vi.spyOn(transport.xero.accountingApi, "getInvoices").mockRejectedValueOnce(new Error("Xero is down"));
-    await expect(webhook(own)).rejects.toThrow("Xero is down");
-    listing.mockRestore();
+    await sync.releaseVoidedSubscriptionInvoice({ subscriptionId: id, memberId: sam.id, seasonYear: SEASON, voidedInvoiceId: own });
+    await settle.settleVoidedChargesOfRow({ id });
     expect([(await rowOf(sam)).xeroInvoiceId, await balance(sam.id)]).toEqual([null, 0]);
     await mark(id, "paid");
     expect([await collected(chargeId), await balance(sam.id), await censusOf([chargeId])]).toEqual([11_500, 0, QUIET]);
@@ -649,6 +648,101 @@ const { balance, live, collected } = fixture;
     expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([0, QUIET]);
     expect((await bill([sam])).chargeIds).toEqual([]);
   });
+
+  // Its second review, by its own numbers.
+  it("second review 1: while Xero will not list his invoices the void is not released, so no second bill is raised beside the live $300", async () => {
+    const { sam, raise } = await billedSam();
+    const { chargeId, own } = await raise();
+    await check(sam);
+    // Raised by hand and never seen by the app.
+    const hand = await byHand(sam.contact, 300);
+    fake.voidInvoice(own);
+    const listing = vi.spyOn(transport.xero.accountingApi, "getInvoices").mockRejectedValueOnce(new Error("Xero is down"));
+    await expect(webhook(own)).rejects.toThrow("Xero is down");
+    listing.mockRestore();
+    expect((await rowOf(sam)).xeroInvoiceId).toBe(own);
+    expect((await bill([sam])).chargeIds).toEqual([]);
+    // The retry sees both, and settles all of it.
+    await webhook(own);
+    expect(await rowOf(sam)).toMatchObject({ status: "UNPAID", xeroInvoiceId: hand });
+    expect((await bill([sam])).chargeIds).toEqual([]);
+    expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([0, QUIET]);
+  });
+
+  /** Ann's own $300, raised by the app and sent to Sam's contact as the family's billing member. */
+  async function annsAppInvoiceOnSams() {
+    const [sam, ann] = [await payingMember(), await payingMember(FAMILY_TYPE)];
+    await family(sam, ann);
+    const { chargeIds: [annsCharge] } = await bill([ann]);
+    await runWorker();
+    return { sam, anns: (await db.membershipSubscriptionCharge.findUniqueOrThrow({ where: { id: annsCharge! } })).xeroInvoiceId! };
+  }
+
+  it("second review 2: with no void, a hand-made invoice credited in full does not make Sam read as paid beside Ann's live one on his contact", async () => {
+    const { sam, anns } = await annsAppInvoiceOnSams();
+    creditInFull(sam, await byHand(sam.contact, 300));
+    expect(await check(sam)).toMatchObject({ status: "UNPAID", xeroInvoiceId: anns });
+    expect(await rowOf(sam)).toMatchObject({ status: "UNPAID", xeroInvoiceId: anns });
+  });
+
+  it("second review 3: a row on Ann's app invoice moves to Sam's own once one is raised by hand", async () => {
+    const { sam, anns } = await annsAppInvoiceOnSams();
+    await check(sam);
+    expect((await rowOf(sam)).xeroInvoiceId).toBe(anns);
+    const own = await byHand(sam.contact, 115);
+    await check(sam);
+    expect(await rowOf(sam)).toMatchObject({ status: "UNPAID", xeroInvoiceId: own });
+  });
+
+  it("second review 6: the task closes when Ann is marked paid by hand, leaves, or Sam's cover goes, and opens again when it is needed", async () => {
+    const [sam, ann] = [await payingMember(), await payingMember()];
+    const { chargeId } = await voidedFamilyBill([sam, ann]);
+    const annsRow = (await rowOf(ann)).id;
+    const first = await byHand(sam.contact, 300);
+    await webhook(first);
+    const look = async () => { await seasonLook(); return (await openTasks(chargeId)).length; };
+    expect(await look()).toBe(1);
+    await mark(annsRow, "paid");
+    expect(await look()).toBe(0);
+    expect((await tasks(chargeId))[0]).toMatchObject({ manuallyResolvedById: null, manuallyResolvedReason: expect.stringContaining("The app closed this task itself") });
+    await mark(annsRow, "unpaid");
+    expect(await look()).toBe(1);
+    await db.member.update({ where: { id: ann.id }, data: { cancelledAt: new Date() } });
+    expect(await look()).toBe(0);
+    await db.member.update({ where: { id: ann.id }, data: { cancelledAt: null } });
+    expect(await look()).toBe(1);
+    await voidIt(first);
+    expect(await look()).toBe(0);
+    await webhook(await byHand(sam.contact, 300));
+    expect(await look()).toBe(1);
+    // One task throughout, and the bill is owed in full throughout.
+    expect([(await tasks(chargeId)).length, await live(chargeId)]).toEqual([1, 30_000]);
+  });
+
+  it.each([["raised after the void", false], ["held beside the $115 before it", true]] as const)(
+    "second review 10: the $300 moved to Ann's contact with no Xero event, %s: the guide's steps let Sam be billed again", async (_name, both) => {
+      const { sam, chargeId, hand } = both ? await clearedSam().then((sams) => ({ ...sams, hand: sams.family })) : await (async () => {
+        const { sam, raise } = await billedSam();
+        const { chargeId, own } = await raise();
+        await voidIt(own);
+        const hand = await byHand(sam.contact, 300);
+        await webhook(hand);
+        return { sam, chargeId, hand };
+      })();
+      const ann = await payingMember();
+      (fake as unknown as { invoices: Map<string, { contactID: string }> }).invoices.get(hand)!.contactID = ann.contact;
+      await seasonLook();
+      // The debt is back, but his row still names it, so he is held as invoiced.
+      expect([await balance(sam.id), (await rowOf(sam)).xeroInvoiceId, (await bill([sam])).chargeIds]).toEqual([11_500, hand, []]);
+      // Xero Sync, Targeted force sync, Membership status.
+      await check(sam);
+      expect((await rowOf(sam)).xeroInvoiceId).toBeNull();
+      // Where the app had kept it as a second invoice, that hold is an officer's to lift.
+      expect(await other.excludeOtherSubscriptionInvoice({ memberId: sam.id, seasonYear: SEASON, invoiceId: hand }, officer)).toBe(both);
+      const { chargeIds } = await bill([sam]);
+      expect(chargeIds).toHaveLength(1);
+      expect([await balance(sam.id), await live(chargeId)]).toEqual([11_500, 0]);
+    });
 
   it("6: 63 covered voided bills are read once a day within Xero's 60 calls a minute, and one that never answers is asked a few times, alone", async () => {
     const invoices: string[] = [];
