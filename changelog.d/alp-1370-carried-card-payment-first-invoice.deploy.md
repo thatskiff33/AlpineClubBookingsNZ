@@ -4,6 +4,8 @@ operator
 
 ## What to do
 
+List the card payments the app recorded only in part, and record what is missing, one booking at a time.
+
 1. Once the new version is serving and the previous one has drained, run `pnpm run xero:booking-repair --dry-run` (`docs/MAINTENANCE.md`, "Card payment not recorded in Xero"). It changes nothing.
 2. Look for `ADDITIONAL_CAPTURE_NOT_RECORDED_IN_XERO` findings that show `alreadyRecordedCents`. Each is a card payment that also covered money still owing on the booking's first invoice.
 3. For each one, the treasurer checks that invoice in Xero. If the money is already there, leave the finding alone. The tool cannot mark it done, so it stays on the list.
