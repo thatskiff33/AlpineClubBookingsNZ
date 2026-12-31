@@ -1,7 +1,7 @@
 /**
  * The email-registry entries of the emails that tell a member what an officer
  * answered about a refund: an appeal approved or declined, and a bank transfer
- * refund the app had put on hold (ALP-1230, `INV-PAY-194`). Defined here so the
+ * refund the app had put on hold (ALP-1230, `INV-PAY-195`). Defined here so the
  * audit defaults and `email-message-registry.ts` spread each kind once (the
  * `email-message-bank-transfer-alerts.ts` pattern).
  */

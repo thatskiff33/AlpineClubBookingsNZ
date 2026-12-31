@@ -1,5 +1,5 @@
 /**
- * A REFUND REQUEST THE APP MADE ITSELF (ALP-1230, `INV-PAY-194`): money held
+ * A REFUND REQUEST THE APP MADE ITSELF (ALP-1230, `INV-PAY-195`): money held
  * back because a Xero credit note may be the paperwork for a refund already on
  * record, or a second one, until an officer says which. It is never the
  * member's appeal, so every page, timeline and email that words a refund
@@ -41,7 +41,7 @@ export const heldRefundSameLabel = (amount: string): string => `Same refund: pay
 export const HELD_REFUND_SECOND_LABEL = "Second refund: pay nothing";
 
 /**
- * A REFUND WITH PART OF IT ON HOLD (ALP-1230, `INV-PAY-194`), split one way for the cancel, its preview and an edit
+ * A REFUND WITH PART OF IT ON HOLD (ALP-1230, `INV-PAY-195`), split one way for the cancel, its preview and an edit
  * (`INV-SSOT-001`). `refundLeavingAlone` is the caller's own refund with that much of the cash left alone, asked once
  * with only what is already gone or promised and once with everything in doubt, so what is newly held is exactly what
  * the policy would have paid of the doubted cash. Where an officer's task pays, nothing is held.

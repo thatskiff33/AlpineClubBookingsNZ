@@ -236,7 +236,7 @@ export default function RefundRequestsPage() {
   const [notifyDialogOpen, setNotifyDialogOpen] = useState(false)
   const approvedAmountCents = parseDecimalDollarsToCents(approvedAmount)
   const rejectingAppeal = notifyChoice?.status === "REJECTED"
-  // ALP-1230 (`INV-PAY-194`): a refund the app held has its own answers and words, never an appeal's.
+  // ALP-1230 (`INV-PAY-195`): a refund the app held has its own answers and words, never an appeal's.
   const heldWords = notifyChoice && isHeldRefundRequestId(notifyChoice.id)
     ? heldRefundConfirmation(notifyChoice.status, formatCents(refundRequests.find((request) => request.id === notifyChoice.id)?.requestedAmountCents ?? 0, format))
     : null

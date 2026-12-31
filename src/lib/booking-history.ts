@@ -529,7 +529,7 @@ export function buildBookingHistoryItems({
   }
 
   for (const refundRequest of audience === "linked_guest" ? linkedGuestRefundRequests(refundRequests) : refundRequests) {
-    // ALP-1230 (`INV-PAY-194`): the app held it; the member appealed nothing.
+    // ALP-1230 (`INV-PAY-195`): the app held it; the member appealed nothing.
     const held = isHeldRefundRequestId(refundRequest.id);
     items.push({
       id: `refund-request-created-${refundRequest.id}`,

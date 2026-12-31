@@ -15,8 +15,10 @@
  * here keeps saying so: its row is one nothing but an officer sends again.
  */
 import type { XeroSyncOperation } from "@prisma/client";
+import { ORGANISER_COMBINED_INVOICE_PLACE_MESSAGE, ORGANISER_COMBINED_INVOICE_PLACE_REFUSAL } from "@/lib/organiser-billing";
 import { prisma } from "@/lib/prisma";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
+import { cancelledBookingNoInvoiceReason, isCancelledBookingNoInvoiceRefusal } from "@/lib/xero-cancelled-booking-invoice-copy";
 import { readXeroInvoice } from "@/lib/xero-invoice-balance";
 import { primaryInvoiceStripePaymentReference } from "@/lib/xero-primary-invoice-fee-gap";
 import { ADDITIONAL_CAPTURE_PAYMENT_ROLE } from "@/lib/additional-capture-receipt-link";
@@ -221,4 +223,22 @@ export async function bookingInvoiceRetryMessage(syncOperationId: string): Promi
   return row?.status === "PARTIAL" && asRecord(row.responsePayload)?.paymentError
     ? "The booking invoice is in Xero, but its card payment is still not recorded. The operation stays open until it is."
     : "Retried Xero booking invoice creation.";
+}
+
+/**
+ * What a Retry says of a booking invoice the create abandoned: it has already
+ * closed the operation CANCELLED, this Retry raised nothing, and none ever will.
+ * The refusal it recorded says which fence (`xero-booking-invoice-fences.ts`,
+ * #4299 B1, ALP-1294); with none, the payment was marked paid by hand (#2262).
+ */
+export async function abandonedInvoiceRetryMessage(syncOperationId: string, bookingId: string): Promise<string> {
+  const closed = await prisma.xeroSyncOperation.findUnique({ where: { id: syncOperationId }, select: { responsePayload: true } });
+  const refusal = asRecord(closed?.responsePayload)?.refusal;
+  const why =
+    refusal === ORGANISER_COMBINED_INVOICE_PLACE_REFUSAL ? ORGANISER_COMBINED_INVOICE_PLACE_MESSAGE
+    : isCancelledBookingNoInvoiceRefusal(refusal) ? cancelledBookingNoInvoiceReason(bookingId, refusal)
+    : null;
+  return why
+    ? `No invoice was created: ${why} The operation was closed.`
+    : "No invoice was created: this booking's payment was manually marked paid (cash / off-Xero), so no Xero invoice is expected. The operation was closed.";
 }

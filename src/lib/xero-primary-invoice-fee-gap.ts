@@ -30,13 +30,14 @@
  * soon as it can be while their task is open, and never once a person has
  * resolved it (ALP-1257; `xero-primary-invoice-shortfall-sweep.ts` asks again).
  */
-import { BookingStatus, PaymentSource } from "@prisma/client";
+import { BookingStatus, PaymentSource, type Prisma } from "@prisma/client";
 import type { Invoice, LineItem, Payment as XeroPayment } from "xero-node";
 
 import { bookingWorthCents, hasCapturedPayment, recordedChangeFeeCents } from "@/lib/booking-payment-state";
 import { getClubFormat } from "@/lib/club-format-settings";
-import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import type { NamedInvoiceAtLink } from "@/lib/xero-named-invoice";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET, retryOnContention } from "@/lib/db-transaction";
+import { clearAppInvoiceMark, requestWithoutInvoiceMark } from "@/lib/xero-booking-invoice-mark";
+import type { SavedWithInvoiceLink } from "@/lib/xero-named-invoice";
 import { closeShortfallTasksForInvoice, MEASURED_ON_WORTH_NOW, NO_CHANGE_CARRIES_SHORTFALL, raisePrimaryInvoiceReviewTask } from "@/lib/xero-primary-invoice-review-task";
 import {
   primaryInvoiceGapAnchors,
@@ -49,24 +50,16 @@ import {
 } from "@/lib/xero-primary-invoice-gap-anchors";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
-import { asRecord } from "@/lib/xero-json";
 import { isLiveXeroPaymentStatus } from "@/lib/xero-payment-status";
-import {
-  capturesRecordedAtLink,
-  PRIMARY_INVOICE_FEE_AT_LINK_KEY,
-  type PrimaryInvoiceBilledFee,
-  type PrimaryInvoiceFeeAtLink,
-} from "@/lib/xero-primary-invoice-fee-at-link";
-import {
-  CHANGE_FEE_LINE_DESCRIPTION,
-  invoiceLineItemsTotalCents,
-} from "@/lib/xero-modification-line-items";
-import { unallocatedAppliedCents } from "@/lib/xero-applied-credit-ledger-state";
+import { capturesRecordedAtLink, PRIMARY_INVOICE_FEE_AT_LINK_KEY, type PrimaryInvoiceBilledFee, type PrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-fee-at-link";
+import { CHANGE_FEE_LINE_DESCRIPTION, invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
+import { appliedCreditSettledByCancel, unallocatedAppliedCents } from "@/lib/xero-applied-credit-ledger-state";
 import { isCreditOnlyCardPayment } from "@/lib/credit-only-card-payment";
 import { enqueueXeroSupplementaryInvoiceOperation, lockSupplementaryInvoiceAnchors } from "@/lib/xero-supplementary-invoice-enqueue";
 import { readPrimaryInvoiceGapCash } from "@/lib/xero-primary-invoice-gap-cash";
 import { queueReceiptsForUnrecordedCaptures } from "@/lib/additional-capture-receipt-enqueue";
 import { sanitizeForJson } from "@/lib/xero-sync";
+import { linkSaveFailure } from "@/lib/xero-unrecorded-booking-invoice";
 
 /** The change fee an invoice's lines bill: its change-fee lines, as Xero adds them. */
 export function billedChangeFeeCents(lineItems: ReadonlyArray<LineItem>): number {
@@ -122,14 +115,17 @@ export function cardSettleAllocatesAppliedCredit(payment: CardSettlePayment): bo
  * the card settle will allocate against the primary invoice — the allocation
  * engine's OWN figure (`unallocatedAppliedCents`, from the ledger), behind the
  * settle's gate. The primary payment's cash cap reads this, so the cap and the
- * allocation read one source and the allocation always fits.
+ * allocation read one source and the allocation always fits. Zero once a cancel
+ * settled the credit (ALP-1294): the engine then plans none, so it stays due.
  */
 export async function cardSettleAppliedCreditCents(
   bookingId: string,
   payment: CardSettlePayment,
+  db: Prisma.TransactionClient | typeof prisma = prisma,
 ): Promise<number> {
   if (!cardSettleAllocatesAppliedCredit(payment)) return 0;
-  return unallocatedAppliedCents(bookingId, prisma);
+  const cents = await unallocatedAppliedCents(bookingId, db);
+  return cents > 0 && (await appliedCreditSettledByCancel(bookingId, db)) ? 0 : cents;
 }
 
 /**
@@ -201,30 +197,7 @@ export function unrecordedPrimaryInvoiceCash(input: {
   return { netCapturedCents, invoicePaymentCents: primaryInvoiceCashCents, gapInvoiceCashCents, unrecordedCashCents };
 }
 
-/**
- * Saves the payment's invoice link and, in the SAME transaction, records on
- * the create operation what the invoice billed, the fee the payment held at
- * that instant - read back from the link's own row update - and (#3980) what
- * the booking was then worth, read after that update. Either both commit or
- * neither does, so every saved link has its figures, and no later fee or edit
- * can be mistaken for one the invoice should have billed.
- *
- * The link's write takes the payment's row lock first. An edit that read no
- * invoice link claims that row too (`claimPrimaryInvoiceStillUnlinked`), so it
- * either committed before the write - and the worth read after it holds the
- * edit - or it claims after, finds the link and is refused. The worth is read
- * in a statement after the write, so it sees every edit that committed first.
- *
- * ONCE PER INVOICE (#3980 review C3). The write is guarded on the link being
- * unset. A second save of the SAME invoice - a run reset from stale RUNNING and
- * retried, or two runs at once - finds it set under the row lock and returns
- * null without measuring again: the figures the first save stored stand, and
- * the caller re-checks from them (`recheckPrimaryInvoiceWorthGap`). Measuring
- * again would read the worth after edits that were properly billed against the
- * linked invoice, and bill them a second time. A link to a DIFFERENT invoice is
- * overwritten and measured, as it always was.
- */
-export async function persistPrimaryInvoiceLink(input: {
+interface PrimaryInvoiceLinkInput {
   operationId: string;
   paymentId: string;
   xeroInvoiceNumber: string | null;
@@ -242,11 +215,45 @@ export async function persistPrimaryInvoiceLink(input: {
   primaryInvoiceAttemptedCashCents: number;
   /** ALP-1300: how that payment ended where it was not recorded. */
   cardPaymentAtLink?: PrimaryInvoiceFeeAtLink["cardPaymentAtLink"];
-  /** ALP-1198: an officer named this invoice, so a cancel may have been told there was none. `lock(1)` orders the two: whichever commits second sees the other. What it holds, and the tasks finance needs for it, commit with the link. */
-  namedByOfficer?: NamedInvoiceAtLink;
-}): Promise<PrimaryInvoiceFeeAtLink | null> {
+  /** ALP-1198, ALP-1294: what else commits with the link: cash found on the invoice, and the tasks finance needs for it. */
+  savedWithLink?: SavedWithInvoiceLink;
+}
+
+/**
+ * Saves the payment's invoice link and, in the SAME transaction, records on
+ * the create operation what the invoice billed, the fee the payment held at
+ * that instant - read back from the link's own row update - and (#3980) what
+ * the booking was then worth, read after that update. Either both commit or
+ * neither does, so every saved link has its figures, and no later fee or edit
+ * can be mistaken for one the invoice should have billed.
+ *
+ * The link's write takes the payment's row lock first. An edit that read no
+ * invoice link claims that row too (`claimPrimaryInvoiceStillUnlinked`), so it
+ * either committed first - and the worth, read after the write, holds the edit -
+ * or it claims after, finds the link and is refused.
+ *
+ * ONCE PER INVOICE (#3980 review C3): guarded on the link being unset. A second save of the SAME invoice - a run reset from stale RUNNING and
+ * retried, or two runs at once - finds it set under the row lock and returns
+ * null without measuring again: the figures the first save stored stand, and
+ * the caller re-checks from them (`recheckPrimaryInvoiceWorthGap`). Measuring
+ * again would read the worth after edits that were properly billed against the
+ * linked invoice, and bill them a second time. A link to a DIFFERENT invoice is
+ * overwritten and measured, as it always was.
+ *
+ * `lock(1)` FIRST, ON EVERY SAVE (ALP-1294, `INV-LOCK-001`, `INV-LOCK-002`). A
+ * cancel reads under that key whether there is an invoice to clear, so whichever
+ * commits second sees the other: the cancel finds the link, or this save records
+ * `bookingCancelledAtLink`. A lost wait wrote nothing and is tried again; after
+ * the last, a Retry finds the invoice on the row (`xero-booking-invoice-mark.ts`).
+ */
+export async function persistPrimaryInvoiceLink(input: PrimaryInvoiceLinkInput): Promise<PrimaryInvoiceFeeAtLink | null> {
+  return retryOnContention(() => savePrimaryInvoiceLink(input), (error, attempt) => logger.warn({ err: error, attempt, operationId: input.operationId, xeroInvoiceId: input.billed.xeroInvoiceId }, "The save of a booking invoice's link lost its wait for a lock and is tried again (ALP-1294)"))
+    .catch((error: unknown) => Promise.reject(linkSaveFailure(error, input.billed.xeroInvoiceId, input.xeroInvoiceNumber)));
+}
+
+function savePrimaryInvoiceLink(input: PrimaryInvoiceLinkInput): Promise<PrimaryInvoiceFeeAtLink | null> {
   return prisma.$transaction(async (tx) => {
-    if (input.namedByOfficer) await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const link = { xeroInvoiceId: input.billed.xeroInvoiceId, xeroInvoiceNumber: input.xeroInvoiceNumber };
     const fresh = await tx.payment.updateMany({ where: { id: input.paymentId, xeroInvoiceId: null }, data: link });
     if (fresh.count === 0) {
@@ -255,7 +262,8 @@ export async function persistPrimaryInvoiceLink(input: {
         select: { xeroInvoiceId: true },
       });
       if (current.xeroInvoiceId === input.billed.xeroInvoiceId) {
-        await input.namedByOfficer?.raiseTasks(tx, null);
+        await input.savedWithLink?.raiseTasks(tx, null);
+        await clearAppInvoiceMark(tx, input.savedWithLink?.namingOperationId);
         return null;
       }
       await tx.payment.update({ where: { id: input.paymentId }, data: link });
@@ -296,13 +304,14 @@ export async function persistPrimaryInvoiceLink(input: {
       where: { id: input.operationId },
       data: {
         requestPayload: sanitizeForJson({
-          ...(asRecord(operation?.requestPayload) ?? {}),
-          ...input.namedByOfficer?.stored,
+          ...requestWithoutInvoiceMark(operation?.requestPayload, ["app"]),
+          ...input.savedWithLink?.stored,
           [PRIMARY_INVOICE_FEE_AT_LINK_KEY]: atLink,
         }),
       },
     });
-    await input.namedByOfficer?.raiseTasks(tx, atLink);
+    if (input.savedWithLink?.namingOperationId !== input.operationId) await clearAppInvoiceMark(tx, input.savedWithLink?.namingOperationId);
+    await input.savedWithLink?.raiseTasks(tx, atLink);
     return atLink;
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }

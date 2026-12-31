@@ -1,6 +1,6 @@
 /**
  * WHAT THE OFFICERS WERE ASKED ABOUT AN UNCLEAR REFUND NOTE, AND WHAT THEY
- * ANSWERED (ALP-1230, `INV-PAY-194`), per note. The question is a durable
+ * ANSWERED (ALP-1230, `INV-PAY-195`), per note. The question is a durable
  * marker (`BANK_REFUND_HELD_EVENT_KIND`) naming the notes; the answer is the
  * state of what it raised, never copied, so the two cannot disagree:
  *

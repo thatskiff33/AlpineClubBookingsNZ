@@ -15,7 +15,7 @@ export interface CancelResult {
   creditRestoredCents?: number;
   organiserRefund?: { method: OrganiserRefundMethod; amountCents: number };
   ownCardRefund?: { method: OwnCardRefundMethod; amountCents: number; byHandCents?: number; toCheckCents?: number };
-  /** ALP-1230 (`INV-PAY-194`): the part on hold while the club checks whether it has already been refunded. */
+  /** ALP-1230 (`INV-PAY-195`): the part on hold while the club checks whether it has already been refunded. */
   heldForCheckCents?: number;
 }
 

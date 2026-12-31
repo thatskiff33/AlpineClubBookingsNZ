@@ -109,7 +109,7 @@ export async function PUT(
   const { status, adminNotes, approvedAmountCents, notifyMember } = parsed.data;
   const booking = refundRequest.booking;
   const payment = booking.payment;
-  const held = isHeldRefundRequestId(id); // ALP-1230 (`INV-PAY-194`): the app's own request, never the member's appeal
+  const held = isHeldRefundRequestId(id); // ALP-1230 (`INV-PAY-195`): the app's own request, never the member's appeal
 
   let cardRefund = NO_CARD_REFUND_OWED; // #4117: what its card refund left unmade, queued or not, and why
   let madeSlices: ReadonlyArray<{ madeRefundId?: string }> = []; // #4312: the refunds its inline attempt made
@@ -639,7 +639,7 @@ export async function PUT(
         reviewedAt: new Date(),
       },
     });
-    // ALP-1230 (`INV-PAY-194`): declining a held request says its credit note was a second refund, which goes onto the payment.
+    // ALP-1230 (`INV-PAY-195`): declining a held request says its credit note was a second refund, which goes onto the payment.
     const rejected = held && payment
       ? await declineHeldRefund({ refundRequestId: id, bookingId: booking.id, paymentId: payment.id }, declineClaim)
       : { ...(await declineClaim(prisma)), declinedCents: 0 };

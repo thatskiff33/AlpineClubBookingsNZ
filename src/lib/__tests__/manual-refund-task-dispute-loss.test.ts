@@ -109,7 +109,7 @@ describe("#5355: a four-way dismissal applied no lost cents", () => {
   });
 });
 
-describe("ALP-1230 (`INV-PAY-194`): a task that asks which refund a credit note was for, on a disputed payment", () => {
+describe("ALP-1230 (`INV-PAY-195`): a task that asks which refund a credit note was for, on a disputed payment", () => {
   const checked = (facts: Partial<PaymentHandBackTask> = {}) => task("cancel", { reason: reasonWithHeldCheck("Booking b cancelled", { notes: [{ creditNoteNumber: "CN-1" }] }, 500), amountCents: 30_000, raisedAmountCents: 30_000, ...facts });
   const answer = (one: PaymentHandBackTask, ctx: HandBackDisputeContext, reason: Parameters<typeof withDismissReason>[3]) =>
     withDismissReason({ ...one, booking: { status: "CANCELLED" } }, journalHandBackDismissal(one, ctx), "dismissed", reason);

@@ -16,7 +16,7 @@ const MANUAL_XERO_INVOICE_REFUSAL =
 const MANUAL_XERO_QUEUED_MINT_REFUSAL =
   "A Xero invoice for this booking is already queued — let it finish, then record the payment against the invoice in Xero.";
 const MANUAL_XERO_NAMED_INVOICE_REFUSAL =
-  "An officer has given the number of this booking’s Xero invoice, and the app has not linked it yet. Retry that operation on Xero Operations, then record the payment against the invoice in Xero.";
+  "This booking’s Xero invoice is already in Xero, and the app has not linked it yet. Retry its operation on Xero Operations, then record the payment against the invoice in Xero.";
 
 /**
  * B5 (#2262) guard 2, read side. Every piece of evidence that a Xero invoice
@@ -113,7 +113,7 @@ export async function assertNoXeroInvoiceEvidence(
     throw new ManualBookingPaymentError(MANUAL_XERO_QUEUED_MINT_REFUSAL, 409);
   }
 
-  // ALP-1198: a live invoice an officer has named, whose linking failed or could not be
+  // ALP-1198, ALP-1294: a live invoice an officer or the app has named, whose linking failed or could not be
   // queued. The payment does not show it yet, but it bills the member all the same.
   if (await readNamedBookingInvoice(payment.bookingId, tx)) {
     throw new ManualBookingPaymentError(MANUAL_XERO_NAMED_INVOICE_REFUSAL, 409);

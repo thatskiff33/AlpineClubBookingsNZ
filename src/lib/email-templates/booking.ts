@@ -380,7 +380,7 @@ export function bookingCancelledTemplate(
   // #4097: the parts of an own-card refund its card refund could not carry.
   shortfall: { bankCents: number; checkCents: number } = { bankCents: 0, checkCents: 0 },
   calendarNote = "", // #5249: as in bookingBumpedTemplate
-  heldForCheckCents: number = 0, // ALP-1230 (`INV-PAY-194`): the part on hold; 0 with none
+  heldForCheckCents: number = 0, // ALP-1230 (`INV-PAY-195`): the part on hold; 0 with none
 ): string {
   // #3973: the one wording `{{refundMessage}}` also reads, and its one tone.
   const refundInfo = alertBox(

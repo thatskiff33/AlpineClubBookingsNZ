@@ -227,7 +227,7 @@ export async function sendAdminLateCashAfterCancelAlert(data: LateCashAfterCance
 }
 
 /**
- * ALP-1230 (`INV-PAY-194`): a bank transfer refund is on hold, or on the refund
+ * ALP-1230 (`INV-PAY-195`): a bank transfer refund is on hold, or on the refund
  * list with a check to make first, because a credit note in Xero may be for a
  * refund already made. ITS OWN SUBJECT, NOT GATED ON A NOTIFICATION PREFERENCE
  * and delivery-locked in the registry, through `sendUnmuteableAdminAlert`, as

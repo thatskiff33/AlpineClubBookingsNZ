@@ -410,7 +410,7 @@ export function asIbLateCashUnprovedSnapshot(value: unknown): IbLateCashUnproved
 }
 
 /**
- * ALP-1230 (`INV-PAY-194`): a bank transfer refund the app cannot size, because
+ * ALP-1230 (`INV-PAY-195`): a bank transfer refund the app cannot size, because
  * a credit note typed into Xero may be the paperwork for a refund already on
  * record, or a second one. Written in the transaction that held the money, or
  * that raised the officer's task carrying the check; the officers are emailed

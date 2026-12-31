@@ -35,7 +35,7 @@ export async function loadSupersededHeldBack(booking: { payment: { id: string } 
   return readSupersededCaptureHeldBack(prisma, booking.payment.id);
 }
 
-/** ALP-1230 (`INV-PAY-194`): the same for refunds its credit notes show beyond the stored total. Only a cancelled booking offers an appeal. */
+/** ALP-1230 (`INV-PAY-195`): the same for refunds its credit notes show beyond the stored total. Only a cancelled booking offers an appeal. */
 export async function loadUncountedNoteCents(booking: { status: string; payment: { id: string } | null }): Promise<number> {
   return booking.payment && booking.status === "CANCELLED" ? readUncountedNoteRefundCents(prisma, booking.payment.id) : 0;
 }

@@ -29,7 +29,7 @@ export function unpaidCancelPreviewAnswer(input: { creditRestoredCents: number; 
 }
 
 /**
- * ALP-1230 (`INV-PAY-194`): the preview with part of its refund on hold, as the cancel sizes it (`moneyWithHeldRefund`):
+ * ALP-1230 (`INV-PAY-195`): the preview with part of its refund on hold, as the cancel sizes it (`moneyWithHeldRefund`):
  * the policy's own answer, less what the held cash would have paid. What is already on hold is said too.
  */
 export function previewWithHeldRefund(
@@ -59,7 +59,7 @@ export function paidCancelPreviewAnswer(input: {
   manualRefund: boolean;
   refundDisputed: boolean;
   refundMethodForced: ForcedCancelRefundMethod;
-  /** ALP-1230 (`INV-PAY-194`): what will be on hold while the club checks a credit note, in the cancel's own sentence; null with none. */
+  /** ALP-1230 (`INV-PAY-195`): what will be on hold while the club checks a credit note, in the cancel's own sentence; null with none. */
   heldForCheck: { cents: number; note: string } | null;
 }) {
   const { preview, groupCancellationRefund } = input;

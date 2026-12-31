@@ -873,7 +873,7 @@ export async function sendBookingCancelledEmail(
   refundSentenceCents: number = refundCents,
   // #4097: the parts of an own-card refund its card refund could not carry; the refund line names each.
   shortfall: { bankCents: number; checkCents: number } = { bankCents: 0, checkCents: 0 },
-  // ALP-1230 (`INV-PAY-194`): the part on hold while an officer checks a credit note; 0 with none.
+  // ALP-1230 (`INV-PAY-195`): the part on hold while an officer checks a credit note; 0 with none.
   heldForCheckCents: number = 0,
 ) {
   // #5249: a member offered a calendar entry gets its cancellation and a note.
@@ -1469,7 +1469,7 @@ export async function sendBookingModifiedEmail(params: {
    * every caller that has a figure. 0 where none was.
    */
   appliedCreditGivenBackCents: number;
-  /** ALP-1230 (`INV-PAY-194`): what is on hold while an officer checks a credit note, where this change added to it (`heldForCheckCents`). */
+  /** ALP-1230 (`INV-PAY-195`): what is on hold while an officer checks a credit note, where this change added to it (`heldForCheckCents`). */
   heldForCheckCents?: number;
   additionalAmountCents: number;
   /** #4299 (`INV-PAY-148`): the increase invoiced to the group organiser instead (`billedToOrganiserCents`); 0 or absent where none was. */

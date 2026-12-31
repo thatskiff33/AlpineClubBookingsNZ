@@ -495,7 +495,7 @@ async function performBookingCancellation(input: CancellationInput): Promise<Can
   }
 
   const answer = await settlePaidCancellation({ ctx, claim });
-  // ALP-1230 (`INV-PAY-194`): a refund held or to be checked is told to the officers now, after the refund's own steps, so
+  // ALP-1230 (`INV-PAY-195`): a refund held or to be checked is told to the officers now, after the refund's own steps, so
   // a slow mail server holds up none of them; the inbound cron sends one lost here.
   await sendOwedBankRefundHeldAlerts({ paymentId: claim.payment.id }, ctx.format).catch((err) => logger.error({ err, bookingId: ctx.bookingId }, "Failed to send the held refund's notice"));
   return answer;
@@ -1743,7 +1743,7 @@ async function claimPaidCancellation(
     // the walk is shared with the cancel preview, which folds in memory.
     // #4866 (`INV-PAY-150`): live superseded captures, read before the fold; no fold, tier, card slice or credit takes them.
     const supersededHeldBack = await readSupersededCaptureHeldBack(tx, payment.id);
-    // ALP-1230 (`INV-PAY-194`): before the fold, which puts what only a credit note records onto the rows, where a clear
+    // ALP-1230 (`INV-PAY-195`): before the fold, which puts what only a credit note records onto the rows, where a clear
     // refund would then look like one the note may repeat.
     const heldRefund = await readHeldBankRefund(tx, payment, { officerPays: disposition.manualDisposition });
     await writeMirrorRefundIntoLedger(tx, payment, supersededHeldBack.byTransaction);
@@ -2051,7 +2051,7 @@ async function freezePaidCancellationMoney(
   // such a task also holds, so none can appear before this cancel commits.
   const notOwnedCents = await cancelNotOwnedCents(tx, payment.id, cardPlanHeldBack, { organiserCard: organiserCard !== null }); // #4866, ALP-1048
   const capAppliedCredit = await bookingReducedThroughCreditGiveBack(bookingId, tx);
-  // ALP-1230 (`INV-PAY-194`): sized with the held money left alone, and again without, so the request is for the difference.
+  // ALP-1230 (`INV-PAY-195`): sized with the held money left alone, and again without, so the request is for the difference.
   const moneyLeavingAlone = (heldCents: number) => paidCancellationMoney({
     payment: organiserCard
       ? { ...tieredPayment, refundedAmountCents: organiserCard.committedRefundCents }

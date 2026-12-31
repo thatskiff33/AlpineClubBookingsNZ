@@ -1,7 +1,7 @@
 /**
  * The `vi.mock("@/lib/xero-inbound/note-only-beside-rows")` body for a mocked
  * suite about something else: no credit note stands beside the payment's rows
- * (ALP-1230, `INV-PAY-194`). `note-only-beside-rows.test.ts` proves the reading.
+ * (ALP-1230, `INV-PAY-195`). `note-only-beside-rows.test.ts` proves the reading.
  */
 import type { NoteOnlyBesideRows } from "@/lib/xero-inbound/note-only-beside-rows";
 

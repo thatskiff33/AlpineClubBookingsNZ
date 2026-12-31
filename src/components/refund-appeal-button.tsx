@@ -144,7 +144,7 @@ export function RefundAppealButton({
 
   const isPending = (request: { status: string }) => request.status === "PENDING"
   const hasPending = existingRequests.some(isPending) || (listFailed && Boolean(pageAppeals?.some(isPending)))
-  // ALP-1230 (`INV-PAY-194`): the app's own request, which the member never made, waits on the club.
+  // ALP-1230 (`INV-PAY-195`): the app's own request, which the member never made, waits on the club.
   const heldPending = existingRequests.find((request) => isPending(request) && isHeldRefundRequestId(request.id))
   const canAppeal = maxRefundableCents > 0
   // The maximum can reach zero while the form is open: the form and its error close, and stay closed if it rises again.

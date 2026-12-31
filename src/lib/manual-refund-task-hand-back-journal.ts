@@ -165,7 +165,7 @@ export type JournalHandBackDismissal = {
    */
   asksReason: boolean;
   /**
-   * ALP-1230 (`INV-PAY-194`): a disputed payment's hand-back that carries a check, with no lost cents of its own to
+   * ALP-1230 (`INV-PAY-195`): a disputed payment's hand-back that carries a check, with no lost cents of its own to
    * take: its Dismiss asks why, and "raised in error" (the note was a second refund) is the only answer. Every other
    * dismissal of it still waits on the dispute (`refusal` is what the officer is told for one).
    */
@@ -174,7 +174,7 @@ export type JournalHandBackDismissal = {
   outcome: ManualRefundTaskDismissalOutcome | null;
   /** #5740: an approved appeal's bank part the member declined, whose debt is withdrawn whole with its goodwill. Decided with `outcome`. */
   declinedAppeal: boolean;
-  /** ALP-1230 (`INV-PAY-194`): "raised in error" on a task to check first, which says its credit note was a second refund. Decided with `outcome`. */
+  /** ALP-1230 (`INV-PAY-195`): "raised in error" on a task to check first, which says its credit note was a second refund. Decided with `outcome`. */
   answersHeldCheck: boolean;
   reduction: { cents: number; lostDisputeIds: string[] } | null;
   /** Why the reduction is refused, in the officer's words, or null when `reduction` is offered. */
@@ -253,7 +253,7 @@ function disputedHandBackDismissal(task: PaymentHandBackTask, context: HandBackD
  *   #5740) except an edit's refund (owner decision, 14 Nov 2026, Q3): `clubKeepsExclusion`.
  * - "Raised in error": not on an edit's refund once its booking is cancelled, which the cancellation counted as going
  *   back (`INV-PAY-117`; the door's own after-cancel refusal says so), except one that carries a check (ALP-1230,
- *   `INV-PAY-194`): there it says the money had already gone back, and counts it.
+ *   `INV-PAY-195`): there it says the money had already gone back, and counts it.
  * - "The money never arrived": only on a late bank transfer's hand-back (`INV-PAY-188`), whose receipt it sets to 0.
  */
 export function handBackDismissReasons(task: PaymentHandBackTask, context: HandBackDisputeContext, bookingCancelled: boolean): HandBackDismissReason[] {
@@ -404,7 +404,7 @@ export async function lockCancellationHandBackBeforeClaim(tx: Prisma.Transaction
  * - #5740 the same answer on an approved appeal's bank part (`declinedAppeal`): its goodwill and its debt are
  *   reversed together, whole, so nothing reaches revenue and nothing is owed. No `part` is named, because a partial
  *   withdrawal can leave the goodwill standing; a debt already paid in part is refused (409) instead.
- * - ALP-1230 (`INV-PAY-194`) "raised in error" on a task to check first: the same withdrawal, then its credit note is
+ * - ALP-1230 (`INV-PAY-195`) "raised in error" on a task to check first: the same withdrawal, then its credit note is
  *   counted as a second refund and anything still owed goes back on the list, which is the answer returned.
  */
 export async function recordHandBackDismissal(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {
@@ -418,7 +418,7 @@ export async function recordHandBackDismissal(tx: Prisma.TransactionClient, jour
   await withdrawDismissedDebt(tx, journal, input);
   // ALP-1230: lost dispute cents this task already took off are not owed again by the task for the rest.
   if (input.dismissal.answersHeldCheck) return answerCheckedTaskAsSecondRefund(tx, journal, { ...input, lossTakenCents: Math.max(0, handBackRaisedCents(input.task) - (input.task.amountCents ?? 0)) });
-  // ALP-1230 (`INV-PAY-194`): a credit note set against this refund is now one of its own.
+  // ALP-1230 (`INV-PAY-195`): a credit note set against this refund is now one of its own.
   if (input.resolution === "dismissed" && input.task.paymentId !== null) await countNotesOfDismissedHandBack(tx, { bookingId: input.task.bookingId, paymentId: input.task.paymentId });
   return null;
 }

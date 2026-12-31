@@ -138,7 +138,7 @@ export async function raiseEditRefundHandBackIfOwed(
     bookingId: string;
     paymentId: string | null;
     bookingModificationId: string;
-    /** `refundCheck` (ALP-1230, `INV-PAY-194`): a credit note this task's payer has to check first. */
+    /** `refundCheck` (ALP-1230, `INV-PAY-195`): a credit note this task's payer has to check first. */
     adjusted: Parameters<typeof editRefundGoesBackByHand>[0] & { refundCheck?: HeldTaskCheck | null };
     /** What changed, for the task's reason line (e.g. "date change"). */
     editLabel: string;
@@ -333,7 +333,7 @@ export async function refundableCashNetOfOpenHandBacks(
  * `refundableCents` the figure before either part and `cardRefundOwedCents` the
  * card part itself, so a refusal can say which of the card refund still owed
  * and the open hand-backs it is up against. `noteToCheckCents` (ALP-1230,
- * `INV-PAY-194`) is what the bank transfer's notes take off it: a refund held for an officer's check, what a
+ * `INV-PAY-195`) is what the bank transfer's notes take off it: a refund held for an officer's check, what a
  * credit note nobody has been asked about may have given back, and what the notes
  * show beyond the stored total. Both
  * callers hold `lock(1)` and then the Payment row (`INV-LOCK-002`): the
@@ -534,7 +534,7 @@ export async function refundAppealApprovalCeiling(
   db: Prisma.TransactionClient,
   payment: { id: string; bookingId: string },
   /**
-   * ALP-1230 (`INV-PAY-194`): `answeringRequestId` is the held request being answered, which leaves itself out of what
+   * ALP-1230 (`INV-PAY-195`): `answeringRequestId` is the held request being answered, which leaves itself out of what
    * is promised. `countingNotes`: the caller is about to add the notes' own cents to the total, so they are still free.
    */
   { answeringRequestId, countingNotes = false }: { answeringRequestId?: string; countingNotes?: boolean } = {},

@@ -9999,14 +9999,20 @@ against PostgreSQL in `ib-capacity-cancel-credit-restore.realdb.test.ts`. The Xe
 (`xero-inbound/credit-note-repairs.ts`) takes the **per-member credit ledger
 lock** (not `lock(1)`) so its `BOOKING_APPLIED` writes mutually exclude the
 credit spend engine, which takes the same key. Under that lock it also reads the
-booking's restore row: for a booking whose applied credit was already restored,
-a provider allocation change in either direction (a de-allocation that would
-credit the member, or a raise that would debit them) writes no `BOOKING_APPLIED`
-row. After commit it is alerted (`notifyXeroSyncError`,
+booking's restore rows. Without one, `appliedCreditSettledByCancel` under the
+same lock distinguishes zero returned from a live ledger. Settled credit takes
+no new `BOOKING_APPLIED` row. For it alone the repair totals the booking's note
+allocations twice under that lock, before and after it records Xero's, and only
+the difference is told (`INV-PAY-194`): a drop whole, a rise above the amount
+kept or the total before, whichever is larger. So a replay tells nobody, and an
+alert lost to a stop between the commit and the send is not sent again. A
+booking allocated before note slices were kept has no total before, so its first
+sync after the cancel can tell of a change that is not one.
+The change is alerted after its own booking's commit, before the note's next
+booking is read (`notifyXeroSyncError`,
 `applied-credit-restored-booking-allocation-change`) and recorded as a critical
 `xero` audit row (`xero.allocation.restored-booking-change-refused`, one per
-booking, note, direction and amount), because the email alert is throttled to
-one an hour across every Xero error type. No cancel path's restore can be paid
+change), because the email alert is throttled to one an hour across every Xero error type. No cancel path's restore can be paid
 twice or charged back (#3792, `INV-PAY-019`). The orphan-heal repair
 (`orphaned-applied-credit-backfill.ts`) also takes the per-member credit ledger
 lock and re-derives an "already restored?" predicate.
@@ -11345,7 +11351,7 @@ against the matrix. No advisory key is added, and no order changes
   the new reason out until the new version answers. An old server's own later
   task, sized without the refund, stands and is not re-sized.
 - **A bank transfer refund held for an officer's check** (ALP-1230,
-  `INV-PAY-194`). No new key or order (`INV-LOCK-001` to `INV-LOCK-003`). Three
+  `INV-PAY-195`). No new key or order (`INV-LOCK-001` to `INV-LOCK-003`). Three
   places take locks they did not, all below: the decline of a held request, an
   acceptance's booking row, and the `Payment` row where a dismissal had not
   taken it. The paid cancel files or raises the held `RefundRequest` and its
@@ -11580,8 +11586,8 @@ every lock. The two are ordered on the **Payment row** alone (`INV-PAY-136`):
   reads the row: the same invoice is a second save (a stale-RUNNING reset
   retried, or two runs at once) and stores nothing, so the first save's figures
   stand and the create re-checks from them; a different invoice is overwritten
-  and measured, as before. Where an officer named the invoice (ALP-1198), the
-  save takes `lock(1)` first: see "The booking invoice an officer names".
+  and measured, as before. Every save takes `lock(1)` first (ALP-1198,
+  ALP-1294): see "The booking invoice an officer names".
 - **Why it holds.** Whichever writes the Payment row second waits for the
   other's commit and then sees it. A claim made first has committed every
   booking write with it, so the save's later read of the booking holds it; a
@@ -12624,13 +12630,23 @@ first is seen by the other. `nameInvoiceOnRow` refuses a booking paid another wa
 and `assertNoXeroInvoiceEvidence` refuses to mark a booking paid, or to reverse
 that, while an invoice is named and not linked. No new advisory key. Registered
 site `nameInvoiceOnRow#1`. The worker's save of that link
-(`persistPrimaryInvoiceLink`) takes `lock(1)` before the Payment row too, for a
-named invoice only. A cancel and the hold's expiry read "no invoice, so no
+(`persistPrimaryInvoiceLink`) takes `lock(1)` before the Payment row too, for
+every booking invoice since ALP-1294, as a create can still be running when its
+booking is cancelled. A cancel and the hold's expiry read "no invoice, so no
 clearing note" under that key, and could otherwise commit from that read after
 the link was saved, leaving a live invoice nobody was told of. Now the cancel
 commits first and the save records the booking as cancelled, which raises the
 treasurer's task, or it waits and clears the linked invoice. Registered site
-`persistPrimaryInvoiceLink#1`. The tasks that save owes finance (the booking was
+`savePrimaryInvoiceLink#1`. It costs an uncontended save about 0.3 ms (2.57 ms to
+2.86 ms at the median). A save that loses its wait has written nothing and is
+tried again, itself alone, up to three times. A paid booking's request can be
+waiting on that worker, for as long as the key's holder runs: a wait for the key
+ends when it is freed, not at the budget. The invoice's id is written on its
+operation before that wait, in one guarded update that takes no advisory key
+(`nameMadeInvoiceOnRow`), so a run whose tries are all lost fails with its
+invoice named, and its Retry links that one. Proven by
+`cancelled-booking-invoice.realdb.test.ts` and
+`primary-invoice-edit-race.realdb.test.ts`. The tasks that save owes finance (the booking was
 cancelled, or the invoice holds money beyond the card payment) are written in the
 same transaction, so a task that fails takes the link back with it and Retry does
 both again. A change's extra invoice takes its mark and its link in the transaction

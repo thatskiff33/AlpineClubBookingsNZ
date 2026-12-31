@@ -3850,7 +3850,7 @@ Known refund request statuses: `PENDING`, `APPROVED`, `REJECTED`.
 ```text
 refund requested -> approved/rejected -> Stripe refund or Xero credit/member credit
 approved, not by card -> OPEN officer refund task -> COMPLETED records the refund (#3827, D-3813-7)
-bank transfer refund a credit note may repeat -> held as one PENDING request the app files (ALP-1230, INV-PAY-194); a later cancel or edit adds to it
+bank transfer refund a credit note may repeat -> held as one PENDING request the app files (ALP-1230, INV-PAY-195); a later cancel or edit adds to it
 held request approved (the same refund; the held amount only) -> OPEN officer refund task, as above
 held request declined (a second refund) -> the note's cents counted on the payment, in the same transaction
 officer refund task that carries the check: COMPLETED (the same refund); DISMISSED as raised in error (a second refund) -> the note's cents counted, any rest a new OPEN task; DISMISSED otherwise -> the note stays unanswered
@@ -6232,6 +6232,16 @@ a booking's own invoice, unanswered -> an officer gives its number -> stays
   saved with the link; one that cannot be saved -> FAILED, not linked, and Retry
   runs the whole path again. The invoice voided in Xero
   before it is linked -> FAILED, naming none; the next Retry makes a new one
+a booking's own invoice, answered (ALP-1294) -> still RUNNING, the invoice named
+  on the row by the app -> its link saved, the mark cleared -> SUCCEEDED or
+  PARTIAL. A run that ends before the link -> FAILED (or PENDING, given back),
+  still naming it, and its next run links that invoice and sends none. The id not
+  written -> FAILED, XERO_WRITE_UNANSWERED, before any payment or email
+a booking's own invoice, the booking cancelled before it was sent and nothing
+  captured settled by the cancel (`INV-PAY-194`) -> CANCELLED
+  (`cancelled-booking-owes-no-invoice`), by the outbox or by Retry; paid wholly
+  with account credit, all of it given back -> CANCELLED
+  (`cancelled-booking-credit-given-back`)
 an applied credit's remainder note, unanswered -> CANCELLED
   (`made-by-the-allocation`) by an officer's Retry: nothing is sent, and the
   allocation makes the note once on its next run

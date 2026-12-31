@@ -457,7 +457,7 @@ export function refundAppealCeilingParts(
   creditsFromCancellation: readonly { amountCents: number; description: string | null; type?: string | null }[] | null | undefined,
   /** #4872 (`INV-PAY-150`): a live superseded capture's hold-back (`readSupersededCaptureHeldBack()`), which the approval nets too. */
   supersededHeldBack: SupersededCaptureHeldBackReading = NO_SUPERSEDED_HELD_BACK,
-  /** ALP-1230 (`INV-PAY-194`): what the payment's credit notes show beyond its stored total (`readUncountedNoteRefundCents`), which the approval nets too. */
+  /** ALP-1230 (`INV-PAY-195`): what the payment's credit notes show beyond its stored total (`readUncountedNoteRefundCents`), which the approval nets too. */
   uncountedNoteCents = 0,
 ): { ceilingCents: number; cardRefundOwedCents: number } {
   const handedBackCents = sumOpenNonCancellationHandBackCents(payment?.manualRefundTasks) + sumInternetBankingLateCashCreditCents(creditsFromCancellation);

@@ -1,6 +1,6 @@
 /**
  * A LIVE BANK TRANSFER'S UNNAMED REFUND NOTES, READ BESIDE THE REFUNDS ITS OWN
- * ROWS RECORD (ALP-1230, `INV-PAY-194`): the one answer (`INV-SSOT-001`) for the
+ * ROWS RECORD (ALP-1230, `INV-PAY-195`): the one answer (`INV-SSOT-001`) for the
  * refunded total and for the money held while an officer checks.
  *
  * A refund typed straight into Xero is known only from its credit note, and the

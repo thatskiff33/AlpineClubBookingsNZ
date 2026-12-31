@@ -1,7 +1,7 @@
 /**
  * What a bank transfer's Xero notes show refunded beyond its stored total, and
  * the total decided again when a refund task closes unpaid (ALP-1230,
- * `INV-PAY-194`), on a fake store. PostgreSQL:
+ * `INV-PAY-195`), on a fake store. PostgreSQL:
  * `bank-refund-beside-its-note.realdb.test.ts`.
  */
 import { beforeEach, expect, it, vi } from "vitest";

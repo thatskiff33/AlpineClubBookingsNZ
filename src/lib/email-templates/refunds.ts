@@ -116,7 +116,7 @@ export function refundRequestDeclinedTemplate(data: {
 }
 
 /**
- * ALP-1230 (`INV-PAY-194`): an officer has answered a refund the app put on hold.
+ * ALP-1230 (`INV-PAY-195`): an officer has answered a refund the app put on hold.
  * One template for both answers, unlike the appeal's two: its whole sentence is
  * composed (`heldRefundAnsweredSentence`), so no body can say the other one. It
  * is never called an appeal: the member asked for nothing.

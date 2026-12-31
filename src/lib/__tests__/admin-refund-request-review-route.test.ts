@@ -607,7 +607,7 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       });
     }
 
-    describe("a refund the app held (ALP-1230, INV-PAY-194)", () => {
+    describe("a refund the app held (ALP-1230, INV-PAY-195)", () => {
       const HELD_ID = "held_booking_1_1";
       const answer = (body: object) => PUT(
         new NextRequest(`http://localhost/api/admin/refund-requests/${HELD_ID}`, { method: "PUT", headers: { "Content-Type": "application/json", "x-forwarded-for": "127.0.0.1" }, body: JSON.stringify(body) }),

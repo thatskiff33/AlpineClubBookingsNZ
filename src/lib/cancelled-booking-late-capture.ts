@@ -16,12 +16,11 @@ import { sendAdminAlertOnceEver } from "@/lib/admin-alert-once";
 import { UNMUTEABLE_ALERT_SENT } from "@/lib/email/admin-alert-send-result";
 import { prisma } from "@/lib/prisma";
 import type { ClubFormat } from "@/lib/club-format";
+import { loadCancellationRefundDecisionEvidence } from "@/lib/cancellation-refund-decision-evidence";
 import {
   classifyCaptureOnCancelledBooking,
-  type CancellationRefundDecisionEvidence,
   type CancelledBookingCaptureVerdict,
 } from "@/lib/cancellation-settled-money";
-import { buildBookingCancellationRefundIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { findPaymentTransactionByIntentId } from "@/lib/payment-transactions";
 import { readCaptureLandedAfterCancellation } from "@/lib/late-capture-landed-after";
 import {
@@ -260,36 +259,6 @@ export async function acknowledgeSettledLateNotice(params: {
     heldCents: notice.heldCents,
   });
   return true;
-}
-
-async function loadCancellationRefundDecisionEvidence(
-  bookingId: string
-): Promise<CancellationRefundDecisionEvidence> {
-  const [cancelledEvents, creditsFromCancellation, recoveryOperation] =
-    await Promise.all([
-      prisma.bookingEvent.findMany({
-        where: { bookingId, type: "CANCELLED" },
-        select: { type: true, snapshot: true },
-      }),
-      prisma.memberCredit.findMany({
-        where: { sourceBookingId: bookingId },
-        select: { type: true, description: true, amountCents: true },
-      }),
-      prisma.paymentRecoveryOperation.findUnique({
-        where: {
-          idempotencyKey: buildBookingCancellationRefundIdempotencyKey(bookingId),
-        },
-        select: { status: true },
-      }),
-    ]);
-  return {
-    bookingId,
-    cancelledEvents,
-    creditsFromCancellation,
-    cancellationRefundRecoveryOperations: recoveryOperation
-      ? [recoveryOperation]
-      : [],
-  };
 }
 
 /**

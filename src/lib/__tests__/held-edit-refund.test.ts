@@ -1,6 +1,6 @@
 /**
  * An edit's one reading of the money held while an officer checks a credit note,
- * and the applied credit its preview quotes beside it (ALP-1230, `INV-PAY-194`),
+ * and the applied credit its preview quotes beside it (ALP-1230, `INV-PAY-195`),
  * on a fake transaction. The edits themselves run on PostgreSQL in
  * `bank-refund-beside-its-note.realdb.test.ts`.
  */

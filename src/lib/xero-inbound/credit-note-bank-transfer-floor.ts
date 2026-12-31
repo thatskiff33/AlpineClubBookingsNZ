@@ -80,7 +80,7 @@ export type BankTransferFloorAlert = {
  * no longer run (made non-replayable or resolved), the next writer raises
  * this one.
  *
- * ALP-1230 (`INV-PAY-194`): the detail also gains the refunds only their notes
+ * ALP-1230 (`INV-PAY-195`): the detail also gains the refunds only their notes
  * record, proved to be beside it, and no alert goes while an edit's own note is
  * still to be raised or a held refund waits for an officer's answer.
  */
@@ -91,7 +91,7 @@ export async function bankTransferFloorCents(
     xeroDerivedCents: number;
     /** #5289 D: the invoice corrections in `xeroDerivedCents`; 0 when none. */
     correctionCents?: number;
-    /** ALP-1230 (`INV-PAY-194`): what the payment's unnamed refund notes say beside its rows (`readNoteOnlyBesideRows`). */
+    /** ALP-1230 (`INV-PAY-195`): what the payment's unnamed refund notes say beside its rows (`readNoteOnlyBesideRows`). */
     beside?: Pick<NoteOnlyBesideRows, "provedCents" | "unclearCents" | "heldCents">;
     creditNoteId: string | null;
     creditNoteNumber?: string | null;

@@ -950,7 +950,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   policy snapshot, no cancellation credit, no LIVE booking-cancel refund recovery
   operation) and is never auto-applied: an operator executes it with
   `--apply --apply-action <key>` (#1491). Rows flattened by the old defect are
-  not backfilled.
+  not backfilled. Uninvoiced at cancel: `INV-PAY-194`.
 
 ## INV-PAY-106
 
@@ -992,7 +992,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 ## INV-PAY-110
 
 **Related: `INV-PAY-106`** (who decides), **`INV-PAY-104`**
-(the change's waiting invoice) **and `INV-PAY-179`**.
+(the change's waiting invoice), **`INV-PAY-179` and `INV-PAY-194`**.
 
 - **A kept late capture is recorded as a card receipt** (owner and
   orchestrator decisions 29 Sep 2026, [#3635](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/3635)):
@@ -1075,8 +1075,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   (`restoreCreditFromBooking`, `createCancellationCredit`'s held-as-credit
   refund, and the Xero inbound late-cash credit) all write that shape for one
   booking. Each branch's atomic status flip remains the primary single-flight (never-captured and `PENDING` claim first under the booking advisory lock), but the key means moving a credit-restoring path off the shared `lock(1)` cannot double a restore. The inbound
-  credit-note sync leaves a restored booking's ledger alone, alerting instead
-  (#3792).
+  credit-note sync leaves settled credit alone (#3792; alerts: `INV-PAY-194`).
   A CANCELLED booking may legitimately hold consumed credit with NO restore row
   only when its payment captured money (0%-tier paid cancels write no restore
   row; held-as-credit refunds keep the applied rows) or settled without cash
@@ -3053,7 +3052,7 @@ _Legacy: settles tasks raised before #4317._
     It queues NO Xero document: the edit's credit note stands.
   - **Promised cash is not refundable twice.** Until it closes, later edits,
     acceptances and paid cancels size refunds off captured cash less open
-    tasks, `INV-PAY-118`'s too (`refundableCashNetOfOpenHandBacks`), and `INV-PAY-194`'s hold; edits
+    tasks, `INV-PAY-118`'s too (`refundableCashNetOfOpenHandBacks`), and `INV-PAY-195`'s hold; edits
     (ALP-1035) and paid cancels (ALP-1048) less card refunds owed, or reserved
     without a row (`cardPlanHeldBackCents`, ALP-1054), an organiser-card joiner's
     only the superseded hold-back. By-hand reviews, reopened edits and
@@ -3101,7 +3100,7 @@ _Legacy: settles tasks raised before #4317._
     (`readMemberAppealOutcomes`). One shared cap per payment, newest first.
     Follow failures and carries. Exclude parts no record shows refunded,
     closed rows' too (limits: `backingOfCardRefundRows`).
-  - **A cash-settled payment is refused** (not `INV-PAY-194`'s): a dismissed
+  - **A cash-settled payment is refused** (not `INV-PAY-195`'s): a dismissed
     hand-back reads refundable, so appeals could re-promise it.
   - **Its card plan skips cash open card refunds owe, plan-less too**
     (ALP-1024; `INV-PAY-150`).
@@ -4361,7 +4360,7 @@ _Split from `INV-PAY-057` (#3220)._
 
 ## INV-PAY-126
 
-**Related: `INV-PAY-116`**, **`INV-PAY-125`**, **`INV-PAY-194`**.
+**Related: `INV-PAY-116`**, **`INV-PAY-125`**, **`INV-PAY-195`**.
 
 - **An invoice correction is not a refund** (#3979, owner decision 13 Oct
   2026). A modification note worded *Invoice correction* ([INV-PAY-116]) moved
@@ -5218,7 +5217,7 @@ edit's by-hand refund).
 
 **Related:** **`INV-ADDPAY-041`** (a void is terminal; `judgeRefundNoteWrite`),
 **`INV-LOCK-002`** (Payment, then the link), **`INV-INT-003`** (no provider
-call in a transaction), **`INV-PAY-194`**.
+call in a transaction), **`INV-PAY-195`**.
 
 - **Only an operator retires a refund-note link whose note Xero cannot find**
   (#5233, owner decision 18 Nov 2026), never a sync or report. **Sync from
@@ -5656,7 +5655,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 ## INV-PAY-189
 
-**Related:** **`INV-PAY-172`**, **`INV-ADDPAY-042`**, **`INV-PAY-192`**, **`INV-PAY-194`**.
+**Related:** **`INV-PAY-172`**, **`INV-ADDPAY-042`**, **`INV-PAY-192`**, **`INV-PAY-195`**.
 
 - **Finance can undo a mistaken retirement** (#5678, owner decision 26 Dec
   2026), without a second officer: Finance edit, fresh sign-in, a
@@ -5734,7 +5733,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 ## INV-PAY-192
 
-**Related: `INV-PAY-025`**, **`INV-PAY-184`**, **`INV-PAY-188`**, **`INV-PAY-189`**, **`INV-PAY-194`**.
+**Related: `INV-PAY-025`**, **`INV-PAY-184`**, **`INV-PAY-188`**, **`INV-PAY-189`**, **`INV-PAY-195`**.
 
 - **Count refunds recorded only by Xero notes once** when sizing late transfers
   on cancelled bookings (ALP-1245), by `readNoteOnlyRefunds` (`INV-SSOT-001`).
@@ -5800,6 +5799,41 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   `lodge-full-cancellation-notices.test.ts`.
 
 ## INV-PAY-194
+
+**Related: `INV-PAY-018`** (what a cancel owes), **`INV-PAY-106`**,
+**`INV-PAY-110`** (late captures) **and `INV-INT-058`** (one invoice).
+
+A booking cancelled before invoicing (ALP-1294):
+
+- **The cancel settled no captured money: no invoice**, a change fee included.
+  Asked before the contact is made and before the send, never of a row that
+  names its invoice.
+- **"Settled" is the cancel's recorded decision** (`INV-PAY-106`), not "was
+  money captured": a capture kept after the cancel has its own invoice. A group
+  organiser's cancel records none, so a joiner's captured payment counts.
+- **Credit only:** all returned, no invoice. Otherwise the treasurer allocates
+  kept credit from the member's notes, raising only the missing amount
+  (`INV-PAY-024`). Sync never respends settled credit, restored or not, and
+  alerts only on changes since the last sync: a cut, or a rise above the kept
+  total.
+- **Otherwise it is raised, and never emailed.** Its card payment is the net
+  capture plus each refund a note of its own takes back out
+  (`cardMoneyForCancelledBooking`). A refund no note will answer and a late
+  capture stay off.
+- **Link or Retry queues missing notes.** Refusals go to the treasurer.
+- **A cancel during the create is seen at the link**: both take `lock(1)`. No
+  difference is billed. What is due is the treasurer's task, and so is card
+  money the invoice was too small to hold.
+- **A cancel after the link**: a shortfall (`INV-PAY-136`) with no invoice yet
+  is not billed. Card money for it with no receipt is the treasurer's task.
+- **Limits:** an officer-named invoice keeps the net card figure (ALP-1375); a
+  card refunded in full first gets no invoice, though credit may be kept
+  (ALP-1380); a refused shortfall invoice retried stays unpaid (ALP-1392); an
+  earlier price cut's refund is still noted (ALP-1379).
+- Tests: `cancelled-booking-invoice.realdb.test.ts`, `xero-inbound-applied-credit-repair.test.ts`,
+  `xero-cancelled-booking-credit.test.ts`, `primary-invoice-edit-race.realdb.test.ts`.
+
+## INV-PAY-195
 
 **Related: `INV-PAY-117`**, **`INV-PAY-118`**, **`INV-PAY-126`**, **`INV-PAY-172`**, **`INV-PAY-189`**, **`INV-PAY-192`**.
 

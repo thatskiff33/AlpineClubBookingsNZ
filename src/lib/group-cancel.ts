@@ -162,7 +162,7 @@ async function planGroupCancelChildRefund(
   if (child.status !== BookingStatus.PAID || !child.payment) return null;
   const payment = extras ? await tx.payment.findUniqueOrThrow({ where: { id: child.payment.id } }) : child.payment;
   if (!hasCapturedPayment(payment)) return null;
-  // ALP-1230 (`INV-PAY-194`): what an unanswered credit note may have given back, or a recount has yet to count. No officer is asked here.
+  // ALP-1230 (`INV-PAY-195`): what an unanswered credit note may have given back, or a recount has yet to count. No officer is asked here.
   const noteHeld = await readHeldBankRefund(tx, payment, { officerPays: true });
   const heldBack = await readCardPlanHeldBack(tx, payment.id);
   const refundedAfterCents = await readRefundedAfterCardPlanHeldBack(tx, payment.id);

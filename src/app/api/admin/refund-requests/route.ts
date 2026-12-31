@@ -128,7 +128,7 @@ export async function GET(req: NextRequest) {
       const request = {
         ...listed,
         ...outcomes.get(listed.id),
-        // ALP-1230 (`INV-PAY-194`): the credit notes a held request asks about, and which Xero has voided since.
+        // ALP-1230 (`INV-PAY-195`): the credit notes a held request asks about, and which Xero has voided since.
         ...(isHeldRefundRequestId(listed.id) ? { heldRefund: await readHeldRequestNotes(prisma, { bookingId: listed.bookingId, refundRequestId: listed.id }) } : {}),
         booking: {
           ...bookingRest,

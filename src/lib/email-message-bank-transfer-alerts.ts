@@ -5,7 +5,7 @@
  * invoice holds money the app cannot place (`admin-late-cash-after-cancel`,
  * ALP-1131, ALP-1136, `INV-PAY-184`, `INV-PAY-188`); and a bank transfer refund
  * waits for an officer's check (`admin-bank-refund-held`, ALP-1230,
- * `INV-PAY-194`). Defined here, beside each other, so
+ * `INV-PAY-195`). Defined here, beside each other, so
  * `email-message-registry.ts`, past its size ceiling, spreads each kind once
  * (the `email-message-external-alerts.ts` pattern). Each sample is the sender's
  * own wording.
@@ -26,7 +26,7 @@ export const BANK_TRANSFER_ALERT_DEFAULTS = {
     "defaultSubject": "Money on a cancelled booking's invoice: {{memberName}}",
     "defaultBody": "Money on a Cancelled Booking's Invoice\n\nThis booking's invoice holds bank transfer money the app can't place. The app has not refunded or credited that money, so a person needs to check it.\n\n{{lateCashNote}}\n\nMember: {{memberName}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nBooking reference: {{bookingReference}}\nAmount to check: {{amount}}\nInvoice shows: {{paidAmount}}\nXero invoice: {{xeroInvoiceNumber}}\nOpen the invoice in Xero: {{xeroObjectUrl}}\n\nOpen Booking: {{bookingUrl}}\nView Payments: {{reviewUrl}}"
   },
-  // ALP-1230 (`INV-PAY-194`): a bank transfer refund waits for an officer's check.
+  // ALP-1230 (`INV-PAY-195`): a bank transfer refund waits for an officer's check.
   "admin-bank-refund-held": {
     "defaultSubject": "Bank transfer refund to check: {{memberName}}",
     "defaultBody": "Bank Transfer Refund to Check\n\nThis refund needs a person to check the club's bank account.\n\n{{heldRefundNote}}\n\nMember: {{memberName}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nBooking reference: {{bookingReference}}\nRefund to check: {{amount}}\n\nOpen the refund: {{reviewUrl}}\nOpen Booking: {{bookingUrl}}"

@@ -128,7 +128,7 @@ export async function getBookingManualPaymentState(
           select: { id: true },
         }),
       ]);
-      // ALP-1198: an invoice an officer has named, not linked yet, blocks it too.
+      // ALP-1198, ALP-1294: an invoice an officer or the app has named, not linked yet, blocks it too.
       xeroBlocked = Boolean(stampedTransaction || activeLink || mintOperation) || (await readNamedBookingInvoice(bookingId)) !== null;
     }
   }

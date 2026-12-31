@@ -1,7 +1,7 @@
 /**
  * Real-PostgreSQL proofs that a bank transfer gives back no more than was paid
  * where one refund is known only from its Xero credit note and another only from
- * the app (ALP-1230, `INV-PAY-194`), through the REAL edits, the REAL close of a
+ * the app (ALP-1230, `INV-PAY-195`), through the REAL edits, the REAL close of a
  * refund task, the REAL note worker and credit-note sync, the REAL cancel and
  * the REAL refund request route.
  *

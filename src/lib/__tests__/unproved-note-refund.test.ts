@@ -1,7 +1,7 @@
 /**
  * What is held while an officer says which refund a credit note is for, the
  * request that holds it, and what a decline puts on the payment (ALP-1230,
- * `INV-PAY-194`), on a fake transaction. PostgreSQL:
+ * `INV-PAY-195`), on a fake transaction. PostgreSQL:
  * `bank-refund-beside-its-note.realdb.test.ts`, which the money coverage job skips.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";

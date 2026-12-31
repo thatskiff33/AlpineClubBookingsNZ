@@ -1,6 +1,6 @@
 /**
  * THE MONEY HELD WHILE AN OFFICER SAYS WHICH REFUND A CREDIT NOTE IS FOR
- * (ALP-1230, `INV-PAY-194`; owner decision, 31 Dec 2026).
+ * (ALP-1230, `INV-PAY-195`; owner decision, 31 Dec 2026).
  *
  * A bank transfer's credit note typed into Xero may be the paperwork for a
  * refund already on its rows, or a second one (`note-only-beside-rows.ts`). A

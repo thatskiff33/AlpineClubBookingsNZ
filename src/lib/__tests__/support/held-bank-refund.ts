@@ -1,6 +1,6 @@
 /**
  * The bookings and the REAL doors of `bank-refund-beside-its-note.realdb.test.ts`
- * (ALP-1230, `INV-PAY-194`): a $400 bank transfer, its edits, the treasurer's
+ * (ALP-1230, `INV-PAY-195`): a $400 bank transfer, its edits, the treasurer's
  * close, a note typed into Xero, the note worker, the cancel and the officer's
  * answer. No provider is called: Xero and Stripe are the shared fakes.
  */

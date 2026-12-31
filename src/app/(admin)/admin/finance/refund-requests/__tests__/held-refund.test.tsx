@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * A refund the app put on hold, on Refunds & Credits (ALP-1230, `INV-PAY-194`):
+ * A refund the app put on hold, on Refunds & Credits (ALP-1230, `INV-PAY-195`):
  * the credit note and both dates, the two answers, each confirmed first, what
  * each sends, and never the member's "appeal".
  */

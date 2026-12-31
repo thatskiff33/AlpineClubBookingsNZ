@@ -1046,7 +1046,14 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-resolve-member-credit-note` | "Resolve by hand" on a credit note that backs a member's account credit: which rows ask for its number, the check, and the locked record of the note, its link and the credit's stamp (ALP-1198, `INV-INT-028`). |
 | `xero-resolve-invoice` | "Resolve by hand" on an invoice Xero never answered for (ALP-1198, `INV-INT-058`): which rows ask for a number and what the screen says. The answer is `xero-resolve-booking-invoice`'s or `xero-resolve-extra-invoice`'s; `xero-resolve-invoice-copy` holds the words. |
 | `xero-resolve-booking-invoice` | A booking's own invoice: the number is checked in Xero, named on the unanswered row under `lock(1)` and the Payment row, and that row's own Retry queued. |
-| `xero-named-invoice` | What the booking invoice worker does with an invoice an officer named: reads it instead of creating one, forgets one voided since, and takes up its payments. In the link's own transaction it raises the treasurer's review task where the booking was cancelled meanwhile (`INV-PAY-136`), and one where the invoice already held money that is not the booking's card payment. |
+| `xero-named-invoice` | What the booking invoice worker does with an invoice its operation names, by an officer (ALP-1198) or by the app itself (ALP-1294): reads it instead of creating another, forgets one voided since, and takes up its payments. In the link's own transaction it raises the treasurer's review task where the booking was cancelled meanwhile (`INV-PAY-136`, `INV-PAY-194`), and one where a named invoice already held money that is not the booking's card payment. |
+| `xero-booking-invoice-mark` | An operation row that names its booking invoice before the booking is linked to it: the officer's mark, the app's own, written as soon as Xero answers (ALP-1294), and its clearing at the link. |
+| `xero-booking-invoice-fences` | The bookings a create raises no invoice for, asked before Xero is asked for anything: settled another way, on the organiser's combined invoice, or cancelled owing nothing. |
+| `xero-cancelled-booking-invoice` | A booking cancelled before it had its invoice (ALP-1294, `INV-PAY-194`): whether one is owed, the card money it records, and the credit notes queued once it is linked. The refund gap and its capture evidence come from one read (`readRefundCreditNoteGapWithEvidence`). A refund of a late capture belongs to its own receipt. A duplicate Xero never received cannot take another capture's refund when the invoice is linked. |
+| `xero-cancelled-booking-credit` | The account credit a cancelled booking was paid with (`INV-PAY-194`): whether the member has all of it back, and how much of the kept part the allocation engine will not put on the invoice, so the treasurer does. |
+| `xero-cancelled-booking-invoice-copy` | Leaf, pure: what that booking's closed operation says, which Retry reads back. |
+| `xero-unrecorded-booking-invoice` | Leaf, pure: the errors of a booking invoice Xero made whose id could not be written on its operation, or whose link lost every wait for the database (ALP-1294). |
+| `missing-refund-notes` | Queues the refund credit notes one card payment still misses, for the nightly self-heal and once a cancelled booking's invoice is linked. |
 | `xero-resolve-extra-invoice` | A booking change's extra invoice: its number, checked and linked to the change under `lock(1)` and then the change's own keys, or "billed another way" under those keys alone. |
 | `xero-hand-made-invoice` | The one check of an invoice an officer gives by number, shared with a failed card refund's reversal, and the one read of whether anything here already records it. An invoice whose reference names another booking, or a joining fee or subscription, is refused. |
 | `xero-booking-invoice-reference` | Every reference the app writes on a booking's or a group's invoice, a joining fee's too, and the one reader of whether a reference names another booking or a membership fee (ALP-1198, `INV-SSOT-001`). |
@@ -2269,7 +2276,7 @@ was never raised, or a void already answered with its cash kept
 ([A later refund folded into the first note](#a-later-refund-folded-into-the-first-note-4230)).
 
 **A refund only its note records, beside one on the rows (ALP-1230,
-`INV-PAY-194`).** Every writer of a bank transfer's refunded total adds the two
+`INV-PAY-195`).** Every writer of a bank transfer's refunded total adds the two
 (`readNoteOnlyBesideRows`, in `decideXeroRefundedColumns`): $360 typed into Xero
 and an edit's $40 paid back are $400, whether or not the edit's own note is in
 Xero yet. It used to store the larger, and a cancel gave the $40 again. A note
@@ -2623,8 +2630,12 @@ overmint). An organisation's booking is credited by neither arm: both raise one
 hand-back task instead (ALP-1111, below). The late-capacity-failure cancel also restores the booking's applied
 account credit in full, under the per-member credit-ledger lock and only once
 no applied-credit deallocation is unconverged (#3792). The inbound credit-note
-sync then leaves that booking's member ledger alone: a later de-allocation or
-raise in Xero on a booking with a restore row writes nothing, raises
+sync leaves settled credit alone even when the cancellation gave back nothing
+(except beside captured card or bank-transfer money, where it still follows
+Xero: ALP-1408).
+The treasurer can allocate the amount kept across several notes without an
+alert, and a sync that finds nothing changed says nothing (`INV-PAY-194`). A cut
+or removal in Xero, at its own amount, or a rise above the amount kept raises
 `applied-credit-restored-booking-allocation-change` through
 `notifyXeroSyncError`, and records a critical `xero` audit row, which survives
 that alert's one-an-hour throttle (`INV-PAY-019`).
@@ -5197,7 +5208,12 @@ recorded fee), not its fee alone:
   document's operation. The same task carries two findings about an invoice an
   officer named (ALP-1198, `INV-INT-058`): one found after its booking was
   cancelled, and money already on it that the card payment's reference does not
-  match (`PRIMARY_INVOICE_UNMATCHED_CASH`). Both commit with the link. The booking-vs-Xero repair pass expects no invoice or
+  match (`PRIMARY_INVOICE_UNMATCHED_CASH`). Both commit with the link. It
+  carries three more about a cancelled booking's invoice (ALP-1294,
+  `INV-PAY-194`): what is still due on one the cancel overtook, committed with
+  the link, a refund whose credit note was refused
+  (`PRIMARY_INVOICE_REFUND_NOTE_REFUSED`) and card money the invoice was too
+  small to hold (`PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF`). The booking-vs-Xero repair pass expects no invoice or
   note of a marked edit's own (`xero-booking-repair-classify.ts`), so it never
   raises one beside the task, nor says the invoice "already bills" an edit that
   landed mid-create.
@@ -6031,7 +6047,8 @@ These are candidates for future issues, not commitments.
    / #1270):_ the file was split verbatim (behavior preserving, export-parity)
    into cohesive `src/lib/xero-inbound/<concern>.ts` sub-modules with an acyclic
    import graph — `types` (all interfaces + `XeroInboundReplayError`) and
-   `constants` are leaves; the shared helpers `amounts` (money/credit/allocation
+   `constants` are leaves, as is `settled-allocation-change` (what officers are told
+   of a change to settled credit, `INV-PAY-194`); the shared helpers `amounts` (money/credit/allocation
    math + metadata guards, including the still-local `getJsonRecord`),
    `object-links` (link dedupe/derive/find/recover) and `audit` sit above them;
    the per-concern reconcilers `contact`, `payment`, `invoice-paid-effects`

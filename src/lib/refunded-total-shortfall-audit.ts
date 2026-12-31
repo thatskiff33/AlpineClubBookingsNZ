@@ -38,7 +38,7 @@
  *   puts the payment right; a cancel that credited too much is a person's to
  *   decide. The live note links are read once for the whole audit
  *   (`loadLiveNoteLinkReach`), and a payment none can reach is not decided.
- * - ALP-1230 (`INV-PAY-194`): on a booking not cancelled, a refund only its Xero
+ * - ALP-1230 (`INV-PAY-195`): on a booking not cancelled, a refund only its Xero
  *   credit note records beside an edit's refund on the rows, by the same recount.
  *   Before ALP-1230 the larger of the two was stored, and a cancel gave the
  *   smaller one back again. The next recount puts such a payment right.
@@ -262,7 +262,7 @@ export async function auditRefundedTotalShortfallsInSnapshot(db: Prisma.Transact
     if (!isPaidByBankTransfer({ source: payment.source, transactions }) || !canCountCorrection(payment)) continue;
     const rowsRefundedCents = transactions.reduce((sum, row) => sum + row.refundedAmountCents, 0);
     const recount = await readRecountedRefundedTotal(db, payment, rowsRefundedCents);
-    // ALP-1230 (`INV-PAY-194`): a live payment stored below its recount is listed with no correction too: an edit's refund
+    // ALP-1230 (`INV-PAY-195`): a live payment stored below its recount is listed with no correction too: an edit's refund
     // was taken for one only a Xero note records.
     const storedTooLow = !recount.rowsCarryTheCorrection && payment.refundedAmountCents < recount.refundedAmountCents;
     if (recount.correctionCents <= 0 && !storedTooLow) continue;

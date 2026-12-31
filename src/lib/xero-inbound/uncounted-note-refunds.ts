@@ -1,6 +1,6 @@
 /**
  * WHAT A BANK TRANSFER'S XERO NOTES SHOW REFUNDED THAT ITS STORED TOTAL DOES
- * NOT HOLD YET (ALP-1230, `INV-PAY-194`). A note's link commits before the
+ * NOT HOLD YET (ALP-1230, `INV-PAY-195`). A note's link commits before the
  * recount that counts it, and closing the refund a note was set against makes
  * that note a refund of its own with no sync to say so. Until the total is
  * decided again, a refund sized on it would give that money back a second time.

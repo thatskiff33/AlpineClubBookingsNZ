@@ -1,5 +1,5 @@
 /**
- * What a member is told of a refund on hold (ALP-1230, `INV-PAY-194`): one
+ * What a member is told of a refund on hold (ALP-1230, `INV-PAY-195`): one
  * sentence on every surface, the club's answer once given, and never "retained",
  * "no refund" or an appeal the member did not make.
  */

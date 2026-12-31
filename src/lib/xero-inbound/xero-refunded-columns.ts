@@ -14,7 +14,7 @@
  *   so a card total stored above the payment's amount stays as stored;
  * - a bank transfer is held at its own refund detail plus the corrections the
  *   links count (`bankTransferFloorCents`, `INV-ADDPAY-021`), and (ALP-1230,
- *   `INV-PAY-194`) raised to that plus the refunds only their notes record, so
+ *   `INV-PAY-195`) raised to that plus the refunds only their notes record, so
  *   an edit's refund and an older one are added, never the larger taken. A note
  *   that may repeat a refund on the rows is left out until an officer answers;
  * - the status, from the status the writer leaves the payment in, by the one
