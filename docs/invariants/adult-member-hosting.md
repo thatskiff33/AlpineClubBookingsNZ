@@ -1328,14 +1328,14 @@ compliant indefinitely.
   member edits it or sends it with a reason, a priced one too; it parks with its beds,
   or stays a draft when the lodge is full (`INV-MOD-013`). An officer acting for the
   member gives a reason, and that is the approval; their own draft goes as a member's.
-- **The hold job** opens the review and leaves the booking PENDING, its hold as it was,
+- **The hold job** opens the review and leaves the booking PENDING, its hold unchanged,
   with one email to officers. A gap never cancels it: the open review holds every
-  later run. The run that ends an unpaid stay at the close of its check-in day does not
-  ask first.
+  later run. The run that ends an unpaid stay after its check-in day does not ask.
 - **An officer's confirm** asks for the reason, and records the approval only once its
-  claim is won, with an audit entry. The reason comes back with the nights it was given
-  for; if those have changed, the officer is asked again (`INV-HOST-057`). A caller with the job's secret gets 409 `WAITS_FOR_OFFICER`, for a new
-  gap or an open review: nothing is written and nobody alerted.
+  claim is won, with an audit entry. The reason comes back with the nights it was
+  given for; if they changed, the officer is asked again (`INV-HOST-057`). A caller
+  with the job's secret gets 409 `WAITS_FOR_OFFICER`, new gap or open review: nothing
+  is written, nobody alerted.
 - **What an officer approved is never asked again**, with or without stored nights
   (`INV-HOST-056`). A booking already awaiting payment, or paid, is not judged here.
 - **Two doors are not covered yet** (ALP-1415): a hold paid by a guest payment link
