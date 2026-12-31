@@ -21,7 +21,7 @@ import {
   formatLinkedMoveMoneySentence,
   linkedMoveAllBookingsPhrase,
   linkedMoveCombinedMoney,
-  linkedMoveReviewSentence, linkedMoveReviews, type LinkedMoveReview,
+  linkedMoveReviewSentences, linkedMoveReviews, type LinkedMoveReview,
   type HostingCoverageLinkedMoveBooking,
 } from "@/lib/hosting-coverage-linked-move-client";
 import type { ClubFormat } from "@/lib/club-format";
@@ -370,7 +370,7 @@ export function formatLinkedMoveOfferMessage(quote: LinkedMoveQuote, format: Clu
 
   return (
     `${opening} Move ${linkedMoveAllBookingsPhrase(count)} together? ` +
-    `${[`${moves}.`, ...quote.linked.flatMap((row) => linkedMoveReviewSentence(row, format) ?? []), moneySentence].join(" ")} If you would rather move only this booking, ` +
+    `${[`${moves}.`, ...quote.linked.flatMap((row) => linkedMoveReviewSentences(row, format)), moneySentence].join(" ")} If you would rather move only this booking, ` +
     `you can — ${count === 1 ? "the other" : `the other ${count}`} will be ` +
     `left without adult supervision and a Booking Officer will be told.`
   );

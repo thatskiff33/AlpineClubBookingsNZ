@@ -14,6 +14,11 @@
   shown the nights and asked for a reason instead of being approved silently. The
   older date change now checks too.
 
+  A change to one half of a split booking says so when it leaves a child on the
+  other half with no adult. A member offered to move two bookings together is told
+  which nights on the other one an officer must approve. An officer who takes
+  themselves off a booking is not counted as approving it.
+
   The officers' email about a paid booking kept from check-in now says a child has a
   night with no adult, not that the booking has only under-18 guests. A club that
   has rewritten that email keeps its own wording.

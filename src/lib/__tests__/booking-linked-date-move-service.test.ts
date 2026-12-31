@@ -258,6 +258,8 @@ function batchResult(
       quotedRefundRoute: "NONE" as const,
     },
     booking: { id: bookingId, checkIn: range.checkIn, checkOut: range.checkOut },
+    openedNights: [],
+    otherHalvesOpened: [],
     priceDiffCents: money.priceDiffCents,
     changeFeeCents,
     additionalAmountCents: Math.max(0, money.additionalAmountCents - waived),

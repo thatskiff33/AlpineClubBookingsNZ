@@ -4,6 +4,7 @@ import {
   reconcileAdultMemberHostingReviewWithSiblings,
 } from "@/lib/adult-member-hosting-review";
 import { bookingOwner } from "@/lib/booking-owner";
+import { linkedMoveReviewsLeft } from "@/lib/booking-linked-date-move-reviews";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { EditPriceChangedError } from "@/lib/edit-quoted-figures";
 import {
@@ -354,7 +355,6 @@ async function runLinkedDateMove(
             priceDiffCents: result.priceDiffCents,
             changeFeeCents: result.changeFeeCents,
           },
-          review: { reviewNights: result.openedNights, cannotCheckIn: result.booking.status !== "AWAITING_REVIEW" },
           result,
         });
       } catch (error) {
@@ -479,11 +479,12 @@ async function runLinkedDateMove(
     // #3949 review round 7: what those bookings refund to their organisers instead, told to the member apart.
     const moved = [{ bookingId: args.bookingId, result: primary }, ...linked.flatMap((e) => (e.result ? [{ bookingId: e.stranded.bookingId, result: e.result }] : []))];
     const organiserCents = (ids: Set<string>) => moved.reduce((cents, m) => cents + (ids.has(m.bookingId) ? m.result.refundAmountCents : 0), 0);
+    const reviews = await linkedMoveReviewsLeft(tx, linked.flatMap((e) => (e.result ? [{ bookingId: e.stranded.bookingId, result: e.result }] : [])));
     const quote = combineLinkedMoveQuote({
       primary: memberMoney(args.bookingId, primary),
       primaryId: args.bookingId,
       primaryRange,
-      linked: linked.map((entry) => (entry.result ? { ...entry, result: memberMoney(entry.stranded.bookingId, entry.result) } : entry)),
+      linked: linked.map((entry) => (entry.result ? { ...entry, review: reviews.get(entry.stranded.bookingId), result: memberMoney(entry.stranded.bookingId, entry.result) } : entry)),
       bothChangeFeesCharged,
       // Whether a card-or-credit choice ALREADY travelled with this request, which
       // decides whether the offer's money sentence promises a question. In

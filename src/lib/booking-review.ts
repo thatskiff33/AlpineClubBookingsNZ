@@ -25,6 +25,18 @@ export function adultSupervisionReviewReason(nights: readonly string[], format: 
 }
 
 /**
+ * The stored reason as one reader gets it. It names the nights a child is alone, so
+ * only the booking's owner and officers read it (ALP-1318's rule for the note beside
+ * it): a guest on the booking, or whoever holds a payment link, reads the sentence.
+ */
+export function reviewReasonFor(
+  { adminReviewReason }: { adminReviewReason: string | null },
+  { readsNights }: { readsNights: boolean },
+): string | null {
+  return readsNights || !adminReviewReason ? adminReviewReason : ADULT_SUPERVISION_REVIEW_REASON;
+}
+
+/**
  * The adult-member hosting sentence (#2364). Its own field, not appended to
  * `adminReviewReason` — see `Booking.adultMemberHostingReview` in the schema for
  * why the two hazards do not share storage.

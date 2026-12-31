@@ -39,7 +39,7 @@ import {
   type ReviewedBooking,
   type SupervisionReviewUpdate,
 } from "@/lib/booking-modify-review";
-import { minorsReviewAlertShouldFire } from "@/lib/booking-review";
+import { minorsReviewAlertShouldFire, UNPAID_REVIEWABLE_STATUSES } from "@/lib/booking-review";
 import type { ClubDateFormat } from "@/lib/club-time";
 import { HOSTING_SIBLING_LIFECYCLE_WHERE } from "@/lib/hosting-split-siblings";
 import { otherSplitHalves, splitPartyCandidatesWhere } from "@/lib/split-guest-children";
@@ -251,23 +251,39 @@ export interface NewlyBlockedBooking {
   adminReviewReason: string | null;
 }
 
+/** The nights a change opens on one other half, which an officer must approve. */
+export interface OpenedOtherHalf {
+  bookingId: string;
+  nights: string[];
+  /** It is not waiting to be paid, so what the review stops is its check-in; else it stops the payment. */
+  cannotCheckIn: boolean;
+}
+
+function openedOtherHalves({ otherHalves }: Pick<SupervisionChange, "otherHalves">): OpenedOtherHalf[] {
+  return otherHalves.flatMap(({ booking, change }) => {
+    if (sameChildNights(change.before, change.after)) return [];
+    const { nights } = supervisionPreview(booking, change);
+    const cannotCheckIn = booking.status !== "AWAITING_REVIEW" && !UNPAID_REVIEWABLE_STATUSES.includes(booking.status);
+    return nights.length > 0 ? [{ bookingId: booking.id, nights, cannotCheckIn }] : [];
+  });
+}
+
 /**
  * What whoever makes a change is told it does to the other half of a split
  * booking: the preview says it before the save and the save's reply after it. The
  * nights only, never a guest's name: that half may not be theirs to see.
  */
 export function otherHalfReviewNotice(
-  { otherHalves }: Pick<SupervisionChange, "otherHalves">,
+  change: Pick<SupervisionChange, "otherHalves">,
   format: ClubDateFormat,
 ): string | null {
-  const opened = otherHalves
-    .filter(({ change }) => !sameChildNights(change.before, change.after))
-    .flatMap(({ booking, change }) => supervisionPreview(booking, change).nights);
+  const opened = openedOtherHalves(change);
   if (opened.length === 0) return null;
-  const nights = describeSupervisionNights([...new Set(opened)].sort(), format);
+  const nights = describeSupervisionNights([...new Set(opened.flatMap((half) => half.nights))].sort(), format);
+  const waits = opened.some((half) => half.cannotCheckIn) ? "nobody on that part can check in" : "it cannot be paid";
   return (
     `This change leaves a child on the other part of this booking with no adult who has agreed to come on ${nights}. ` +
-    "An officer needs to approve that, and nobody on that part can check in until then."
+    `An officer needs to approve that, and ${waits} until then.`
   );
 }
 
@@ -275,6 +291,8 @@ export interface OtherHalfReviews {
   otherHalvesBlocked: NewlyBlockedBooking[];
   /** `otherHalfReviewNotice`, for the reply. */
   otherHalfNotice: string | null;
+  /** The same as facts, for a linked move's offer. */
+  otherHalvesOpened: OpenedOtherHalf[];
 }
 
 /**
@@ -302,7 +320,11 @@ export async function writeOtherHalfReviews(
       blocked.push({ ...booking, adminReviewReason: update.adminReviewReason });
     }
   }
-  return { otherHalvesBlocked: blocked, otherHalfNotice: otherHalfReviewNotice({ otherHalves }, format) };
+  return {
+    otherHalvesBlocked: blocked,
+    otherHalfNotice: otherHalfReviewNotice({ otherHalves }, format),
+    otherHalvesOpened: openedOtherHalves({ otherHalves }),
+  };
 }
 
 /**

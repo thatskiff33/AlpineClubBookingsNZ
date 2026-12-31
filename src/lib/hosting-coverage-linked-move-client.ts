@@ -80,13 +80,15 @@ export interface HostingCoverageLinkedMoveBooking extends LinkedMoveReview {
 
 /**
  * What moving a booking leaves for an officer (`INV-HOST-057`). The offer's message
- * says it (`linkedMoveReviewSentence`), so the browser does not read these fields.
+ * says it (`linkedMoveReviewSentences`), so the browser does not read these fields.
  */
 export interface LinkedMoveReview {
   /** A child's nights with no adult who has agreed to come, which an officer must approve. */
   reviewNights?: string[];
   /** Nobody on the booking can check in until then; false when it is unpaid and waits to be paid instead. */
   cannotCheckIn?: boolean;
+  /** The same on the other half of a split booking, when that half stays where it is. */
+  otherPart?: { nights: string[]; cannotCheckIn: boolean } | null;
 }
 
 /** Those that name a night, in one order, as the accept key binds them. */
@@ -94,23 +96,25 @@ export function linkedMoveReviews(
   bookings: ReadonlyArray<LinkedMoveReview & { bookingId: string }>,
 ): Array<Required<LinkedMoveReview> & { bookingId: string }> {
   return bookings
-    .flatMap(({ bookingId, reviewNights = [], cannotCheckIn = false }) =>
-      reviewNights.length > 0 ? [{ bookingId, reviewNights, cannotCheckIn }] : [],
+    .flatMap(({ bookingId, reviewNights = [], cannotCheckIn = false, otherPart = null }) =>
+      reviewNights.length > 0 || otherPart ? [{ bookingId, reviewNights, cannotCheckIn, otherPart }] : [],
     )
     .sort((a, b) => (a.bookingId < b.bookingId ? -1 : a.bookingId > b.bookingId ? 1 : 0));
 }
 
-/** What the offer tells the member of that before they accept; null when there is none. */
-export function linkedMoveReviewSentence(
-  { reference, reviewNights = [], cannotCheckIn }: Pick<HostingCoverageLinkedMoveBooking, "reference" | "reviewNights" | "cannotCheckIn">,
+/** What the offer tells the member of that before they accept. */
+export function linkedMoveReviewSentences(
+  { reference, reviewNights = [], cannotCheckIn = false, otherPart }: Pick<HostingCoverageLinkedMoveBooking, "reference"> & LinkedMoveReview,
   format: ClubFormat,
-): string | null {
-  if (reviewNights.length === 0) return null;
-  return (
-    `On booking ${reference}, a child would stay with no adult who has agreed to come on ` +
-    `${describeSupervisionNights(reviewNights, format)}. An officer must approve that, and ` +
-    `${cannotCheckIn ? "nobody on that booking can check in" : "it cannot be paid"} until then.`
-  );
+): string[] {
+  const say = (where: string, nights: readonly string[], blocksCheckIn: boolean) =>
+    `On ${where}, a child would stay with no adult who has agreed to come on ` +
+    `${describeSupervisionNights(nights, format)}. An officer must approve that, and ` +
+    `${blocksCheckIn ? "nobody on it can check in" : "it cannot be paid"} until then.`;
+  return [
+    ...(reviewNights.length > 0 ? [say(`booking ${reference}`, reviewNights, cannotCheckIn)] : []),
+    ...(otherPart ? [say(`the other part of booking ${reference}, which stays where it is`, otherPart.nights, otherPart.cannotCheckIn)] : []),
+  ];
 }
 
 export interface HostingCoverageLinkedMovePromptData {

@@ -1261,8 +1261,8 @@ compliant indefinitely.
   (`INV-ADDPAY-004`). The preview and the save's reply name the nights
   (`otherHalfReviewNotice`), never a guest: that half may not be the reader's to see.
 - **Two limits.** Cancelling one half does not judge the other (ALP-1391). A linked
-  move of both halves judges each as it moves, so it can ask for a review, and
-  email officers about one, that the finished move does not need, never miss one.
+  move of both halves judges each as it moves, so it can email officers about a
+  review the finished move does not need, and never misses one.
 - **A waitlist offer is judged at the lodge making it**, under that lodge's choice,
   on the nights left, with a member asked again there not yet an adult
   (`INV-GUEST-021`).
@@ -1298,9 +1298,11 @@ compliant indefinitely.
   either door, is judged as a member for the whole edit (`supervisionReviewRole`).
 - **A booking a linked move drags along** (`INV-HOST-050`) asks nobody for a reason
   and is judged as a member's edit, whoever acts, so its review opens for an officer.
-  The offer names its nights and what waits, and the accept key binds them. The
-  booking asked to move still needs its own typed reason, which only Edit Booking
-  takes.
+  The offer names what the finished move leaves for an officer, on it and on another
+  half of it that stays, and the accept key binds that. The booking asked to move
+  still needs its own typed reason, which only Edit Booking takes.
+- **Who reads the nights.** The booking's owner and officers (`reviewReasonFor`). A
+  guest on the booking, or whoever holds a payment link, reads the general sentence.
 - **One card, one decision.** It lists every gap there is now that is recorded or
   undecided, so also an old one, and one the release before this rule left while both
   ran. An approval covers what was listed. The queue sends a key of those nights; an

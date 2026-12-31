@@ -101,7 +101,7 @@ lines: 440
 reason: the lodge's choice, passed to the rule in the offer pass and the accept.
 
 function: src/app/(authenticated)/book/_hooks/use-booking-wizard.ts#useBookingWizard
-lines: 2308
+lines: 2310
 reason: a refusal that asks for a reason prices the stay again, inside the hook that owns both.
 
 function: src/components/edit-booking-panel.tsx#EditBookingPanel

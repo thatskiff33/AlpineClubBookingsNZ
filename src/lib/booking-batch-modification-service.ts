@@ -66,7 +66,7 @@ import {
 import { sendBookingModifiedEmail } from "@/lib/email";
 import { alertBlockedForReview } from "@/lib/blocked-for-review-alert";
 import { minorsReviewAlertShouldFire } from "@/lib/booking-review";
-import { settledSupervisionReviewData, writeOtherHalfReviews } from "@/lib/adult-supervision-party";
+import { settledSupervisionReviewData, writeOtherHalfReviews, type OpenedOtherHalf } from "@/lib/adult-supervision-party";
 import { supervisionPreview } from "@/lib/booking-modify-review";
 import {
   hostingCoverageActorOptions,
@@ -259,6 +259,7 @@ export type BatchModificationResponse = BatchModificationSettlementFacts & {
   otherHalfNotice: string | null;
   /** This booking's own such nights, new and undecided: what a linked move's offer names (`INV-HOST-050`). */
   openedNights: string[];
+  otherHalvesOpened: OpenedOtherHalf[]; // the same on the other halves of a split one
   /**
    * Present ONLY in tx-mode (#2525): the post-commit provider work (Stripe
    * refund, additional PaymentIntent, member/notification emails, Xero

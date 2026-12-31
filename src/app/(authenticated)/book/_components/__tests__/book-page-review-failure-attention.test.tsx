@@ -91,6 +91,9 @@ function jsonResponse(body: unknown, ok = true, status = ok ? 200 : 400) {
 type Refusal = { status: number; body: Record<string, unknown> } | "dropped";
 
 /** Stub every wizard fetch; `POST /api/bookings` answers with `refusal`. */
+let repricing: "answered" | "held" | "failed" = "answered";
+let answerQuote = () => {};
+
 function stubFetch(refusal: Refusal) {
   const posts: unknown[] = [];
   /** The club switched officer approval on after the first quote: only a later one says so. */
@@ -130,6 +133,8 @@ function stubFetch(refusal: Refusal) {
         return jsonResponse({ valid: true });
       }
       if (u.includes("/api/bookings/quote")) {
+        if (posts.length > 0 && repricing === "failed") throw new TypeError("Failed to fetch");
+        if (posts.length > 0 && repricing === "held") await new Promise<void>((done) => (answerQuote = done));
         return jsonResponse({
           totalPriceCents: 20000,
           availableCreditCents: 0,
@@ -464,6 +469,37 @@ describe("review-step failures land where the member is looking (#4945)", () => 
     fireEvent.click(screen.getByRole("button", { name: "Submit for Review" }));
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1]).toMatchObject({ memberReviewJustification: "Their aunt is there." });
+  });
+
+  it("keeps the refusal on screen and the buttons still while it prices again", async () => {
+    const asked = "Please say why no adult is staying with a child on 10 Aug 2026.";
+    repricing = "held";
+    try {
+      const posts = await renderOnReviewStep({ status: 400, body: { error: asked, code: "REVIEW_JUSTIFICATION_REQUIRED" } });
+      fireEvent.click(screen.getByRole("button", { name: "Continue to Payment" }));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      await waitFor(() => expect(errorBox()).toHaveTextContent(asked));
+      expect(screen.getByRole("button", { name: "Continue to Payment" })).toBeDisabled();
+      await act(async () => answerQuote());
+      expect(await screen.findByRole("button", { name: "Submit for Review" })).toBeEnabled();
+      expect(errorBox()).toHaveTextContent(asked);
+    } finally {
+      repricing = "answered";
+    }
+  });
+
+  it("still says what was asked when pricing again fails", async () => {
+    const asked = "Please say why no adult is staying with a child on 10 Aug 2026.";
+    repricing = "failed";
+    try {
+      await renderOnReviewStep({ status: 400, body: { error: asked, code: "REVIEW_JUSTIFICATION_REQUIRED" } });
+      const press = screen.getByRole("button", { name: "Continue to Payment" });
+      fireEvent.click(press);
+      await waitFor(() => expect(press).toBeEnabled());
+      await waitFor(() => expect(errorBox()).toHaveTextContent(asked));
+    } finally {
+      repricing = "answered";
+    }
   });
 
   it("stops pointing the reason field at the box once the box is about something else", async () => {

@@ -126,12 +126,14 @@ type Seed = {
   parentId?: string;
   review?: { status: "PENDING" | "APPROVED"; reason: string };
   paid?: boolean;
+  /** Sorts the booking among others on the same nights, which are moved in id order. */
+  order?: string;
 };
 
 /** A booking as v0.16.0 wrote it: plain SQL that names neither new column. */
-async function seed(party: Array<[tier: Tier, nights: string[]]>, { status = "PAID", ownerId, parentId, review, paid = true }: Seed = {}): Promise<Row> {
+async function seed(party: Array<[tier: Tier, nights: string[]]>, { status = "PAID", ownerId, parentId, review, paid = true, order = "" }: Seed = {}): Promise<Row> {
   const owner = ownerId ?? (await newMember());
-  const id = `${PREFIX}b${randomUUID()}`;
+  const id = `${PREFIX}b${order}${randomUUID()}`;
   const all = party.flatMap(([, nights]) => nights).sort();
   const total = all.length * NIGHT_CENTS;
   await prisma.$executeRaw`
@@ -631,13 +633,20 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
 
     it("is named in the reply of the older date change and of a guest removal", async () => {
       const { parent } = await halves("PENDING");
-      expect(await save(parent, { checkOut: SAT }, "MEMBER", "modify-dates")).toMatchObject({ http: 200, body: { otherHalfNotice: expect.stringMatching(SAYS) } });
+      const moved = await save(parent, { checkOut: SAT }, "MEMBER", "modify-dates");
+      expect(moved).toMatchObject({ http: 200, body: { otherHalfNotice: expect.stringMatching(SAYS) } });
+      // Not paid yet, so it is the payment that waits.
+      expect(moved.body.otherHalfNotice).toMatch(/it cannot be paid until then/);
 
-      const pair = await seed([["ADULT", [FRI]], ["ADULT", [FRI, SAT]]]);
-      await seed([["CHILD", [FRI, SAT]]], { ownerId: pair.ownerId, parentId: pair.id });
-      asMember(pair.ownerId);
-      const removed = await answer(await removeRoute.DELETE(send("DELETE", { settlementMethod: "credit" }), { params: Promise.resolve({ id: pair.id, guestId: pair.people[1]!.id }) }));
-      expect(removed).toMatchObject({ http: 200, body: { otherHalfNotice: expect.stringMatching(SAYS) } });
+      for (const actor of ["MEMBER", "BOOKING_OFFICER"]) {
+        const pair = await seed([["ADULT", [FRI]], ["ADULT", [FRI, SAT]]]);
+        await seed([["CHILD", [FRI, SAT]]], { ownerId: pair.ownerId, parentId: pair.id });
+        asMember(pair.ownerId);
+        if (actor === "BOOKING_OFFICER") raceSession.current = { user: { id: OFFICER, role: "USER", accessRoles: [{ role: "ADMIN_BOOKINGS" }], canLogin: true } };
+        const removed = await answer(await removeRoute.DELETE(send("DELETE", { settlementMethod: "credit" }), { params: Promise.resolve({ id: pair.id, guestId: pair.people[1]!.id }) }));
+        expect(removed, JSON.stringify(removed.body)).toMatchObject({ http: 200, body: { otherHalfNotice: expect.stringMatching(SAYS) } });
+        expect(removed.body.otherHalfNotice).toMatch(/nobody on that part can check in until then/);
+      }
     });
 
     it("a Group Trip joiner whose account was merged into the organiser's is a party of its own, as bed placement has it", async () => {
@@ -691,7 +700,7 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
         http: 409,
         body: { code: "SAME_OWNER_COVERAGE_LINKED_MOVE_REQUIRED", linkedMoveAvailable: true, linkedBookings: [{ bookingId: b.id, reviewNights: [later(FRI), later(SAT)], cannotCheckIn: true }] },
       });
-      expect(offer.body.error).toMatch(/no adult who has agreed to come on 18 Sept 2026 and 19 Sept 2026\. An officer must approve that, and nobody on that booking can check in until then/);
+      expect(offer.body.error).toMatch(/no adult who has agreed to come on 18 Sept 2026 and 19 Sept 2026\. An officer must approve that, and nobody on it can check in until then/);
       expect(await checkIns(a, b)).toEqual([FRI, FRI]);
 
       const before = await alerts();
@@ -704,6 +713,58 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
         adultSupervisionEvidence: { uncovered: [{ guestId: b.people[0]!.id, nights: [later(FRI), later(SAT)] }] },
       });
       await vi.waitFor(async () => expect(await alerts()).toBe(before + 1));
+    });
+
+    describe("where the booking that comes along is one half of a split booking", () => {
+      /** A visiting adult no member hosts but the owner, and the teenager they look after, on the two halves. */
+      async function split(teenagerIsMember: boolean, { first = "teenager", visits = [FRI, SAT] } = {}) {
+        const a = await seed([["ADULT", [FRI, SAT]]]);
+        await isMember(a.people[0]!, a.ownerId);
+        const teen = await seed([["YOUTH", [FRI, SAT]]], { ownerId: a.ownerId, order: first === "teenager" ? "1" : "2" });
+        const visitor = await seed([["ADULT", visits]], { ownerId: a.ownerId, parentId: teen.id, order: first === "teenager" ? "2" : "1" });
+        if (teenagerIsMember) {
+          const { id } = await prisma.member.create({ data: {
+            email: `${PREFIX}${randomUUID()}@example.invalid`, passwordHash: "not-a-password", firstName: "Young", lastName: "Guest0", ageTier: "YOUTH", role: Role.USER, dateOfBirth: day("2011-01-01"),
+          } });
+          await isMember(teen.people[0]!, id);
+        }
+        return { a, teen, visitor };
+      }
+
+      it("the offer names the nights on the half that stays, and that half waits for an officer", async () => {
+        const { a, teen, visitor } = await split(true);
+        const offer = await save(a, MOVED);
+        expect(offer, JSON.stringify(offer.body)).toMatchObject({
+          http: 409,
+          body: { linkedMoveAvailable: true, linkedBookings: [{ bookingId: visitor.id, reviewNights: [], otherPart: { nights: [FRI, SAT], cannotCheckIn: true } }] },
+        });
+        expect(offer.body.error).toMatch(/On the other part of booking \S+, which stays where it is, a child would stay with no adult who has agreed to come on 4 Sept 2026 and 5 Sept 2026\. An officer must approve that, and nobody on it can check in/);
+        const before = await alerts();
+        expect(await save(a, { ...MOVED, ...accepting(offer.body) })).toMatchObject({ http: 200 });
+        expect(await checkIns(teen, visitor)).toEqual([FRI, MOVED.checkIn]);
+        expect(await review(teen)).toMatchObject({ status: "PAID", adminReviewStatus: "PENDING" });
+        await vi.waitFor(async () => expect(await alerts()).toBe(before + 1));
+      });
+
+      it.each(["teenager", "visitor"])("names nothing when both halves come along and still cover each other, the %s's moved first", async (first) => {
+        const { a, teen, visitor } = await split(false, { first });
+        const offer = await save(a, MOVED);
+        expect(offer, JSON.stringify(offer.body)).toMatchObject({ http: 409, body: { linkedMoveAvailable: true } });
+        expect(offer.body.linkedBookings).toHaveLength(2);
+        expect(offer.body.error).not.toMatch(/officer must approve/i);
+        expect(await save(a, { ...MOVED, ...accepting(offer.body) })).toMatchObject({ http: 200 });
+        expect(await checkIns(teen, visitor)).toEqual([MOVED.checkIn, MOVED.checkIn]);
+        expect(await review(teen)).toMatchObject({ requiresAdminReview: false });
+      });
+
+      it.each(["teenager", "visitor"])("names a half that came along once, as itself, when it is still left short, the %s's moved first", async (first) => {
+        const { a, teen } = await split(false, { first, visits: [FRI] });
+        const offer = await save(a, MOVED);
+        expect(offer, JSON.stringify(offer.body)).toMatchObject({ http: 409, body: { linkedMoveAvailable: true } });
+        const named = offer.body.linkedBookings.filter((row: Record<string, unknown>) => row.reviewNights || row.otherPart);
+        expect(named).toMatchObject([{ bookingId: teen.id, reviewNights: expect.arrayContaining([later(SAT)]), otherPart: null }]);
+        expect(offer.body.error.match(/An officer must approve/g)).toHaveLength(1);
+      });
     });
 
     it("an officer moving their own two bookings approves nothing on the one that comes along", async () => {
@@ -719,7 +780,8 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
       const { a, b } = await pair();
       await prisma.adultMemberHostingPolicy.updateMany({ data: { supervisionMode: "DISABLED", version: { increment: 1 } } });
       const offer = await save(a, MOVED);
-      expect(offer).toMatchObject({ http: 409, body: { linkedMoveAvailable: true, linkedBookings: [{ reviewNights: [] }] } });
+      expect(offer).toMatchObject({ http: 409, body: { linkedMoveAvailable: true, linkedBookings: [{ bookingId: b.id }] } });
+      expect(offer.body.linkedBookings[0]).not.toHaveProperty("reviewNights");
       expect(offer.body.error).not.toMatch(/officer must approve/i);
 
       await prisma.adultMemberHostingPolicy.updateMany({ data: { supervisionMode: "ADMIN_REVIEW_REQUIRED", version: { increment: 1 } } });

@@ -381,7 +381,8 @@ export async function DELETE(
     const booking = memberBookingReply(result.booking);
     // The booking's owner, or a Full Admin acting for them: the payer's figures and client secret are theirs.
     const actsForOwner = session.user.id === result.memberId || authorizationRoleFromAccessRoles(session.user) === "ADMIN";
-    if (!actsForOwner) return NextResponse.json({ booking });
+    // A Booking Officer reads what the removal did to the other half, as on the other doors; a guest leaving does not.
+    if (!actsForOwner) return NextResponse.json({ booking, ...(managementRole === "ADMIN" ? { otherHalfNotice: result.otherHalfNotice } : {}) });
     return NextResponse.json({
       booking,
       priceDiffCents: result.priceDiffCents,

@@ -7,7 +7,7 @@
  */
 import { BookingStatus, PaymentSource } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
-import { ADULT_SUPERVISION_REVIEW_REASON } from "@/lib/booking-review";
+import { reviewReasonFor } from "@/lib/booking-review";
 import { buildInternetBankingPaymentReference } from "@/lib/booking-payment-methods";
 import {
   narrativePaymentTaken,
@@ -160,10 +160,7 @@ export async function getPaymentLinkContext(
       adminReviewStatus: facts.booking.adminReviewStatus,
       // ALP-1318: the officer's note is for the booking's owner.
       adminReviewNotes: isPaymentLinkIssuedToOwner(link) ? facts.booking.adminReviewNotes : null,
-      // ALP-1353: the stored reason names the nights, so it too is for the owner.
-      adminReviewReason: isPaymentLinkIssuedToOwner(link)
-        ? facts.booking.adminReviewReason
-        : facts.booking.adminReviewReason && ADULT_SUPERVISION_REVIEW_REASON,
+      adminReviewReason: reviewReasonFor(facts.booking, { readsNights: isPaymentLinkIssuedToOwner(link) }),
     },
     events: facts.events.map(
       (event): NarrativeEvent => ({
