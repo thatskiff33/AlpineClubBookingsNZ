@@ -241,14 +241,14 @@ let refundCreatedSeconds = 0;
     }
 
     /** $300 by bank and $100 by card, an $80 card refund Stripe failed and a $30 one that stood, both noted, then the settle. */
-    async function settledAfterAFailedRefund({ typed = false } = {}) {
+    async function settledAfterAFailedRefund({ typed = false, later = true } = {}) {
       await seedPayment();
       const made = await stripeRefund(FAILED_REFUND, FAILED_CENTS, "succeeded");
       await syncCharge([made]);
       await refundNote(FAILED_NOTE, FAILED_CENTS, { typed });
       expect(await recordRefusedCardRefund({ ...made, status: "failed" } as Stripe.Refund)).toBe("recorded");
-      await syncCharge([await stripeRefund(FAILED_REFUND, FAILED_CENTS, "failed"), await stripeRefund(LATER_REFUND, LATER_CENTS, "succeeded", null)]);
-      await refundNote(LATER_NOTE, LATER_CENTS);
+      await syncCharge([await stripeRefund(FAILED_REFUND, FAILED_CENTS, "failed"), ...(later ? [await stripeRefund(LATER_REFUND, LATER_CENTS, "succeeded", null)] : [])]);
+      if (later) await refundNote(LATER_NOTE, LATER_CENTS);
       await settleKept();
     }
 
@@ -287,6 +287,30 @@ let refundCreatedSeconds = 0;
       expect((await refunded()).refundedAmountCents).toBe(LATER_CENTS);
       const { credits, requests } = await cancelledInFull();
       expect(credits).toEqual([{ amountCents: 27_000 - FAILED_CENTS }]);
+      expect(requests).toEqual([{ requestedAmountCents: LATER_CENTS + FAILED_CENTS, status: "PENDING" }]);
+    });
+
+    it("MUTATION (ALP-1230): with no other refund on record, the typed $80 is held all the same", async () => {
+      await settledAfterAFailedRefund({ typed: true, later: false });
+      await recount();
+      expect((await refunded()).refundedAmountCents).toBe(0);
+      const { credits, requests } = await cancelledInFull();
+      // The failed $80 is queued for the card again. With the $240, and the $80 if it did go by bank, that is the $400 taken.
+      expect(credits).toEqual([{ amountCents: PAYMENT_CENTS + CARD_CENTS - 2 * FAILED_CENTS }]);
+      // If it never went by bank, the rest of the $300 price is still owed.
+      expect(requests).toEqual([{ requestedAmountCents: 6_000, status: "PENDING" }]);
+    });
+
+    it.each([
+      ["names no refund", {}],
+      ["names the card refund", { refundAmountCents: FAILED_CENTS, cardRefundId: FAILED_REFUND }],
+    ])("MUTATION (ALP-1230): nor does the app's own queued row make it the app's note by closing against it, where the row %s", async (_name, requestPayload) => {
+      await settledAfterAFailedRefund({ typed: true });
+      await prisma.xeroSyncOperation.create({
+        data: { direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", status: "SUCCEEDED", localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: FAILED_NOTE, correlationKey: "covered-4449f", idempotencyKey: "covered-4449f", requestPayload, responsePayload: { existingCreditNoteId: FAILED_NOTE, coveredByExistingNote: true } },
+      });
+      await recount();
+      const { requests } = await cancelledInFull();
       expect(requests).toEqual([{ requestedAmountCents: LATER_CENTS + FAILED_CENTS, status: "PENDING" }]);
     });
 

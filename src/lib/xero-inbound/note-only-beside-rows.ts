@@ -83,8 +83,9 @@ export async function readNoteOnlyBesideRows(tx: Tx, paymentId: string): Promise
   const rowsCents = Math.max(0, rows._sum.refundedAmountCents ?? 0);
   const openCents = await openNonCancellationHandBackCents(tx, paymentId);
   const onRecordCents = rowsCents + openCents;
-  // With no refund made or promised there is nothing a note could repeat: what the links count is the total.
-  if (onRecordCents === 0) return nothingBeside(rowsCents);
+  // With no refund made or promised there is nothing a note could repeat: what the links count is the total. A card refund
+  // Stripe failed is on no row, but comes off the links, so a note may be its cents sent by bank instead.
+  if (onRecordCents === 0 && (await readFailedLaterCardRefunds([paymentId], tx)).length === 0) return nothingBeside(rowsCents);
   const { unnamed, aboutEveryNote, cardNotes, fallenNotes } = await readUnnamedRefundNotes(tx, paymentId);
   const notes = unnamed.flatMap((note) => (note.linkedNoteId === null ? [] : [{ ...note, creditNoteId: note.linkedNoteId }]));
   if (notes.length === 0) return nothingBeside(rowsCents);

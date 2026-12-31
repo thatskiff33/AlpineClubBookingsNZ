@@ -30,12 +30,13 @@ import {
   isCoveredByExistingNoteRow,
   isRefundCreditNoteLinkCancelledInXero,
   readRefundNoteLinks,
-  readRefundNoteRaisingRow,
+  readRefundNoteRowAndRaiser,
   recordedRefundNoteAmountCents,
   refundNoteIdSetsOf,
 } from "@/lib/xero-refund-note-status";
 import { paymentRefundNoteCreateRowsWhere, readResolvedRefundCreditNoteCoverage } from "@/lib/xero-resolved-in-xero-fences";
 import { asRecord } from "@/lib/xero-json";
+import { readFailedLaterCardRefunds } from "@/lib/xero-inbound/failed-card-refund-recount";
 import { noCashModificationNoteIds, readModificationNoteCash } from "@/lib/xero-inbound/account-credit-modification-notes";
 
 export type NoteOnlyRefunds = {
@@ -56,6 +57,15 @@ export async function namesNoHandBack(tx: Tx, paymentId: string, note: NoteRef):
 /** Whether a note's raising row says it was for a card refund. */
 const isCardRefundRow = (row: { requestPayload: unknown; correlationKey?: string | null } | null): boolean =>
   row !== null && (cardRefundIdOfNoteRow(row) !== null || readCashRefundMethod(asRecord(row.requestPayload)) === "card");
+
+/**
+ * ALP-1230 (`INV-PAY-195`): whether the card refund whose row closed against this note is one Stripe failed later. The app
+ * raised no note for it, so this one was typed into Xero: maybe the same cents, sent by bank instead.
+ */
+async function answersFailedCardRefund(tx: Tx, paymentId: string, note: NoteOnlyReading["cardNotes"][number]): Promise<boolean> {
+  const failures = await readFailedLaterCardRefunds([paymentId], tx);
+  return failures.some(({ stripeRefundId, amountCents }) => (note.cardRefundId === null ? amountCents === note.cents : stripeRefundId === note.cardRefundId));
+}
 
 /** Whether a booking change's live note records a refund that was paid, rather than a correction, a credit or one still owed. */
 async function hasPaidEditRefundNote(tx: Tx, bookingId: string): Promise<boolean> {
@@ -105,7 +115,7 @@ export type UnnamedRefundNote = {
   number: string | null;
   cents: number | null;
   since: Date | null;
-  /** Whether a row of the app's raised it; false for one typed into Xero. */
+  /** Whether a row of the app's raised it; false for one typed into Xero, a row that only closed against it included. */
   raisedByApp: boolean;
 };
 
@@ -154,13 +164,16 @@ export async function readUnnamedRefundNotes(tx: Tx, paymentId: string): Promise
       named.add(taskId);
       continue;
     }
-    const raisedBy = await readRefundNoteRaisingRow(paymentId, link.xeroObjectId, tx);
-    if (isCardRefundRow(raisedBy)) {
-      cardNotes.push({ cardRefundId: cardRefundIdOfNoteRow(raisedBy!), cents: await recordedRefundNoteAmountCents(paymentId, link, tx) });
-      continue;
+    const { row, raisedByApp } = await readRefundNoteRowAndRaiser(paymentId, link.xeroObjectId, tx);
+    if (isCardRefundRow(row)) {
+      const cardNote = { cardRefundId: cardRefundIdOfNoteRow(row!), cents: await recordedRefundNoteAmountCents(paymentId, link, tx) };
+      if (raisedByApp || !(await answersFailedCardRefund(tx, paymentId, cardNote))) {
+        cardNotes.push(cardNote);
+        continue;
+      }
     }
     if (!live.has(link.xeroObjectId)) fallenNotes.push({ cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt });
-    if (live.has(link.xeroObjectId)) everyUnnamed.push({ linkedNoteId: link.xeroObjectId, number: link.xeroObjectNumber ?? null, cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt, raisedByApp: raisedBy !== null });
+    if (live.has(link.xeroObjectId)) everyUnnamed.push({ linkedNoteId: link.xeroObjectId, number: link.xeroObjectNumber ?? null, cents: await recordedRefundNoteAmountCents(paymentId, link, tx), since: link.createdAt, raisedByApp });
     else if (isStandingRetirement(link)) doubts.add("retired");
     else if (isRefundCreditNoteLinkCancelledInXero(link.metadata)) doubts.add("voided");
     // Another note took its place as the payment's one note: its own refund, or a second note for the same one.

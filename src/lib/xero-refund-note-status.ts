@@ -527,6 +527,21 @@ export function isCoveredByExistingNoteRow(row: { responsePayload: unknown }): b
 }
 
 /**
+ * ALP-1230 (`INV-PAY-195`): the row whose note this is, and whether the app raised it. A row that only closed as covered
+ * by the note carries its id too, so `readRefundNoteRaisingRow` can answer with one for a note typed into Xero. A row that
+ * raised it is taken first, however old the others are.
+ */
+export async function readRefundNoteRowAndRaiser(paymentId: string, creditNoteId: string, db: Pick<Prisma.TransactionClient, "xeroSyncOperation">) {
+  const rows = await db.xeroSyncOperation.findMany({
+    where: { entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: paymentId, xeroObjectId: creditNoteId },
+    orderBy: { createdAt: "asc" },
+    select: { id: true, requestPayload: true, responsePayload: true, correlationKey: true },
+  });
+  const raiser = rows.find((row) => !isCoveredByExistingNoteRow(row));
+  return { row: raiser ?? rows[0] ?? null, raisedByApp: raiser !== undefined };
+}
+
+/**
  * #4265 (owner decision 26 Oct 2026, `INV-INT-025`): THE ONE RULE for which
  * refund-note create rows count toward a payment's refund-note coverage. A
  * row covers only its OWN note - never one it closed as covered by

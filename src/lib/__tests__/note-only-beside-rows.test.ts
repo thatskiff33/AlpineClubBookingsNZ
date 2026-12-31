@@ -137,6 +137,15 @@ describe("beside a card refund Stripe failed later", () => {
     await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 5_000, heldCents: 5_000 });
   });
 
+  it("MUTATION: so it is with no other refund on record, where a note beside no failure is left to the links", async () => {
+    rowsCents = 0;
+    tasks = [];
+    unnamed([{ ...note("bank", 5_000, day(3)), raisedByApp: false }]);
+    await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 0, heldCents: 0 });
+    failedRefund();
+    await expect(read()).resolves.toEqual({ provedCents: 0, unclearCents: 5_000, heldCents: 5_000 });
+  });
+
   it("MUTATION: only one note is, and never one from before it was made", async () => {
     failedRefund(5_000, day(5));
     unnamed([note("older", 5_000, day(4)), note("its", 5_000, day(6)), note("another", 5_000, day(7))]);
