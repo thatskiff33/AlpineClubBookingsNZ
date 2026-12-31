@@ -4,7 +4,7 @@ The new logic has modules of its own. What is left here is the call at the point
 where the existing writer makes its change.
 
 file: src/app/api/admin/subscription-billing/route.ts
-lines: 418
+lines: 417
 reason: each action already lives in this one handler; the added lines pass the Xero mode, read the held cash and answer a lost lock wait.
 
 file: src/lib/membership-cancellation-admin.ts
@@ -16,7 +16,7 @@ lines: 1428
 reason: the let-off follows each allocation this function makes and reads the link it writes; the posting is in membership-cancellation-journal.ts.
 
 file: src/lib/xero-membership-sync.ts
-lines: 1716
+lines: 1719
 reason: the sync takes out the hand payment in the transaction that clears its mark; the reversal is in subscription-journal-postings.ts.
 
 function: src/lib/manual-subscription-payment.ts#applyManualSubscriptionPayment
@@ -36,7 +36,7 @@ lines: 612
 reason: the let-off follows each of its two allocations and its retry.
 
 function: src/lib/membership-subscription-billing.ts#buildSubscriptionBillingPreview
-lines: 1665
+lines: 1653
 reason: the Xero mode is part of the token this function builds.
 
 function: src/lib/nomination.ts#approveMemberApplication
@@ -44,7 +44,7 @@ lines: 1118
 reason: the joining fee posts inside the approval transaction, before the invoice step that may fail.
 
 function: src/lib/xero-membership-sync.ts#checkMembershipStatus
-lines: 470
+lines: 466
 reason: the reversal shares the transaction that clears the mark.
 
 file: src/app/(admin)/admin/membership/membership-cancellations/page.tsx
