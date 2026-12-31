@@ -161,6 +161,7 @@ import { primaryInvoiceSettlementHistory } from "@/lib/booking-primary-invoice-c
 import { changeFeeAddedToAmountOwedHistory } from "@/lib/change-fee-owed";
 import type { BookingModifiedRefundDestination } from "@/lib/booking-modified-email-copy";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { dateModificationResponse } from "@/lib/booking-date-modification-response";
 import type { DateModificationResponse, DateModificationTransactionResult } from "@/lib/booking-date-modification-transaction-result";
 
 export type ModifyBookingDatesInput = {
@@ -1343,26 +1344,7 @@ async function runDateChangeAfterCommitSteps({
     format,
   });
 
-  return {
-    booking: result.booking,
-    priceDiffCents: result.priceDiffCents,
-    changeFeeCents: result.changeFeeCents,
-    refundAmountCents: result.refundAmountCents,
-    accountCreditAmountCents: result.accountCreditAmountCents,
-    appliedCreditGivenBackCents: result.appliedCreditGivenBackCents,
-    heldForCheckCents: result.heldForCheckCents,
-    settlementMethod: result.settlementMethod,
-    policyRetainedAmountCents: result.policyRetainedAmountCents,
-    additionalAmountCents: result.additionalAmountCents,
-    billedToOrganiserCents: result.billedToOrganiserCents,
-    additionalPaymentClientSecret: additionalMint.additionalPaymentClientSecret ?? null,
-    stripeRefundId: refund.stripeRefundId ?? null,
-    promoRemoved: result.promoRemoved,
-    promoCoverage: result.promoCoverage,
-    choreWarnings: result.choreWarnings,
-    capacityOverridden: result.capacityOverridden,
-    otherHalfNotice: result.otherHalfNotice,
-  };
+  return dateModificationResponse(result, { additionalPaymentClientSecret: additionalMint.additionalPaymentClientSecret, stripeRefundId: refund.stripeRefundId });
 }
 
 async function dispatchDatePostTransactionSideEffects({

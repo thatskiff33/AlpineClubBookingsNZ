@@ -3,9 +3,9 @@
 The new rules live in their own modules (`note-only-beside-rows.ts`,
 `held-refund-answers.ts`, `unproved-note-refund.ts`, `held-edit-refund.ts`,
 `held-refund-review.ts`, `held-refund-request.ts`, `bank-refund-held-note.ts`,
-`_held-refund-card.tsx`), and four parts of files already past their ceiling were
+`_held-refund-card.tsx`), and five parts of files already past their ceiling were
 split out to make room (`cancellation-kept-after-restore.ts`,
-`linked-move-change-fee-waived-reason.ts`,
+`booking-date-modification-response.ts`, `linked-move-change-fee-waived-reason.ts`,
 `cancelled-refund-states.ts`, `email-message-refund-answers.ts`). What is left below is the call or the words each
 existing step needs at the point where it already decides, settles or tells
 somebody about the refund.
@@ -19,7 +19,7 @@ lines: 734
 reason: the decline and the email are in `held-refund-review.ts`. What is left is the test for a held request at each point the route already decides an answer: the amount under the approval's locks, the claim, the audit row and the email.
 
 file: src/app/api/bookings/[id]/guests/[guestId]/route.ts
-lines: 530
+lines: 516
 reason: the held amount this door passes to its own email, and the call that tells the officers after its commit.
 
 file: src/app/api/bookings/[id]/refund-request/route.ts
@@ -27,7 +27,7 @@ lines: 313
 reason: one import, so a member with a refund on hold is told that rather than that they have an appeal waiting.
 
 file: src/lib/booking-guest-removal-service.ts
-lines: 1204
+lines: 1138
 reason: one field on its result, for the route's email.
 
 file: src/lib/email-message-token-contract.ts
@@ -51,7 +51,7 @@ lines: 667
 reason: the decline and the email are in `held-refund-review.ts`. What is left is the test for a held request at each point the route already decides an answer: the amount under the approval's locks, the claim, the audit row and the email.
 
 function: src/app/api/bookings/[id]/guests/[guestId]/route.ts#DELETE
-lines: 459
+lines: 448
 reason: the held amount this door passes to its own email, and the call that tells the officers after its commit.
 
 function: src/components/cancel-booking-button.tsx#CancelBookingButton
@@ -59,11 +59,11 @@ lines: 633
 reason: the preview's held sentence at the two places the dialog says what is refunded.
 
 function: src/lib/booking-batch-modification-service.ts#modifyBookingBatch
-lines: 1738
+lines: 1746
 reason: the held amount this door carries from the shared settlement to its email, and the call that tells the officers after its commit.
 
 function: src/lib/booking-date-modification-service.ts#modifyBookingDates
-lines: 1085
+lines: 1103
 reason: the held amount this door carries to its email.
 
 function: src/lib/booking-guest-acceptance-reprice.ts#repriceBookingAfterGuestAcceptance
@@ -71,7 +71,7 @@ lines: 354
 reason: the held amount this door carries to its email.
 
 function: src/lib/booking-guest-removal-service.ts#removeBookingGuestInTransaction
-lines: 801
+lines: 805
 reason: one field on its result, for the route's email.
 
 function: src/lib/booking-history.ts#buildBookingHistoryItems
@@ -79,7 +79,7 @@ lines: 467
 reason: a title and a detail for a held refund beside the appeal's, in the one loop that builds both rows.
 
 file: src/lib/member-guest-consent-service.ts
-lines: 1461
+lines: 1466
 reason: a declined or expired guest is removed through the guest door's own step, so its result carries what that put on hold, and one call tells the officers after its commit.
 
 function: src/components/edit-booking/price-summary-card.tsx#PriceSummaryCard
