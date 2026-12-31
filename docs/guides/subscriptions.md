@@ -295,6 +295,8 @@ the $115 is owed again. The app checks when Xero reports a change and once a day
   it. If it does not, bill him: the new bill replaces the old debt.
 - **A bill with a payment on it is never cleared this way**, nor one marked paid by
   hand or billed in the app only.
+- **Changing Sam's Xero contact brings the $115 back**, because the other invoice is
+  no longer on his contact. Cancelling his membership does not.
 
 **Age-tier-exempt members are not billed and raise no exception.** When a
 membership type charges *by age tier* and a member's age tier does not require a

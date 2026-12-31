@@ -28,7 +28,7 @@ import { receiptsOfCharges, type ChargeReceipt } from "./subscription-receipt-re
  *   family was then billed again without them. The old bill is out of the books, so nothing records what they paid. How
  *   much that was is not known (the mark carries no amount), so it is named here and never guessed at as held cash.
  * - `CLEARED_WITHOUT_COVER`: a voided charge was taken out of the books because another invoice covered its members, and
- *   this app now knows of none for one of them. The next check of that member brings the debt back, once.
+ *   this app now knows of none for one of them who is still a member. The next check of that member brings the debt back, once.
  * - `REVERSAL_DRIFT`: a charge closed as already paid is still owed, or a live one is reversed.
  * - `DELETED_PAYMENT_STANDS`: a receipt whose Xero payment is known to be deleted.
  * - `APP_ONLY_CHARGE_IN_XERO`: a charge billed in the app only has a Xero link or operation.
@@ -137,7 +137,7 @@ export async function readSubscriptionCensus(tx: Prisma.TransactionClient, input
     for (const charge of page) {
       const fault = (kind: SubscriptionCensusFault, cents: number) => census.faults.push({ kind, chargeId: charge.id, seasonYear: charge.seasonYear, cents });
       const note = (kind: SubscriptionCensusNote, cents: number) => census.information.push({ kind, chargeId: charge.id, seasonYear: charge.seasonYear, cents });
-      if (cleared.includes(charge) && charge.coverage.some((row) => cover.get(row.subscriptionId)!.length === 0)) fault("CLEARED_WITHOUT_COVER", charge.chargedAmountCents);
+      if (cleared.includes(charge) && charge.coverage.some((row) => row.subscription.member.cancelledAt === null && cover.get(row.subscriptionId)!.length === 0)) fault("CLEARED_WITHOUT_COVER", charge.chargedAmountCents);
       if (inXero.has(charge.id)) fault("APP_ONLY_CHARGE_IN_XERO", charge.chargedAmountCents);
       compareCharge(charge, books.get(charge.id)!, { voided, deletedPayments: deleted, since: input.since }, fault, note);
     }

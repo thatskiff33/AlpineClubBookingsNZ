@@ -8,7 +8,7 @@ import { matchesWhere, type WhereInput } from "./support/prisma-where";
  * entries are proved in `member-money-subscription-posting.test.ts`, and the whole
  * journey on PostgreSQL in `subscription-void-cover.realdb.test.ts`.
  */
-type Read = Invoice | "down" | (() => Invoice);
+type Read = Invoice | "down" | "missing" | (() => Invoice);
 const world = vi.hoisted(() => ({
   charges: [] as Record<string, unknown>[], rows: [] as Record<string, unknown>[], links: [] as Record<string, unknown>[],
   xero: new Map<string, unknown>(), connected: true, inTransaction: false, order: [] as string[], sql: [] as string[],
@@ -37,6 +37,7 @@ vi.mock("@/lib/xero-api-client", async (importOriginal) => ({
       world.order.push(`read ${id}`);
       const answer = world.xero.get(id) as Read | undefined;
       if (answer === "down") throw new Error("Xero is down");
+      if (answer === "missing") throw Object.assign(new Error("Not found"), { response: { statusCode: 404 } });
       return { body: { invoices: answer ? [typeof answer === "function" ? answer() : answer] : [] } };
     } } } };
   }),
@@ -101,7 +102,7 @@ describe("whether one invoice covers one member for the season", () => {
 });
 
 describe("whether a whole bill is covered", () => {
-  const on = (candidates: string[], contactId = "sams", markedByHand = false) => ({ rowId: "row", contactId, markedByHand, candidates });
+  const on = (candidates: string[], contactId = "sams", markedByHand = false, left = false) => ({ rowId: "row", contactId, markedByHand, left, candidates });
   const books = { state: "owed" as const, holdsPayment: false };
   const readings = { match, invoices: new Map<string, Invoice | null>([["family", invoice()], ["gone", invoice({ status: Invoice.StatusEnum.VOIDED })], ["unread", null], ["anns", invoice({ contact: { contactID: "anns" } })]]) };
   const judge = (...members: ReturnType<typeof on>[]) => judgeChargeCover({ seasonYear: SEASON, books, members }, readings);
@@ -120,6 +121,13 @@ describe("whether a whole bill is covered", () => {
     expect(judge(on(["linked-since"]))).toBe("unknown");
     expect(judgeChargeCover({ seasonYear: SEASON, books, members: [on(["family"])] }, null)).toBe("unknown");
   });
+  it("does not bring a cleared bill back because one of them left, nor clear one for it", () => {
+    const leaver = on(["gone"], "sams", false, true);
+    const cleared = (...members: ReturnType<typeof on>[]) => judgeChargeCover({ seasonYear: SEASON, books: { ...books, state: "cleared" }, members }, readings);
+    expect([cleared(leaver), cleared(on([], "sams", false, true)), cleared(on(["family"]), leaver)]).toEqual(["unknown", "unknown", "unknown"]);
+    expect(cleared(leaver, on(["gone"]))).toBe("not-covered");
+    expect(judge(leaver)).toBe("not-covered");
+  });
   it("is not asked of a bill that holds a payment, or one a member is marked paid by hand on", () => {
     expect(judgeChargeCover({ seasonYear: SEASON, books: { ...books, holdsPayment: true }, members: [on(["family"])] }, readings)).toBe("kept");
     expect(judge(on(["family"]), on(["anns"], "anns", true))).toBe("kept");
@@ -127,19 +135,19 @@ describe("whether a whole bill is covered", () => {
 });
 
 /** A voided, released bill covering these members, each with a row, a contact and what the row names. */
-type Covered = { row?: string; contact?: string | null; onInvoice?: string | null; marked?: boolean; claimHeld?: boolean; newest?: string };
+type Covered = { row?: string; contact?: string | null; onInvoice?: string | null; marked?: boolean; claimHeld?: boolean; newest?: string; left?: boolean };
 let books: Map<string, { state: "owed" | "cleared"; holdsPayment: boolean }>;
 function voidedBill(id: string, covered: Covered[] = [{}], over: Record<string, unknown> = {}, state: "owed" | "cleared" | null = "owed") {
-  const rows = covered.map(({ row = `${id}-row`, contact = "sams", onInvoice = null, marked, claimHeld, newest = id }) => {
+  const rows = covered.map(({ row = `${id}-row`, contact = "sams", onInvoice = null, marked, claimHeld, newest = id, left }) => {
     world.rows.push({ id: row, xeroInvoiceId: onInvoice });
     return { subscriptionId: row, releasedAt: claimHeld ? null : new Date(0),
-      subscription: { id: row, memberId: `${row}-member`, seasonYear: SEASON, xeroInvoiceId: onInvoice, manuallyMarkedPaidAt: marked ? new Date(0) : null, member: { xeroContactId: contact }, chargeCoverage: [{ chargeId: newest }] } };
+      subscription: { id: row, memberId: `${row}-member`, seasonYear: SEASON, xeroInvoiceId: onInvoice, manuallyMarkedPaidAt: marked ? new Date(0) : null, member: { xeroContactId: contact, cancelledAt: left ? new Date(0) : null }, chargeCoverage: [{ chargeId: newest }] } };
   });
   world.charges.push({ id, status: "VOIDED", appOnly: false, seasonYear: SEASON, xeroInvoiceId: `${id}-own`, xeroInvoiceNumber: "INV-0202", coverage: rows, ...over });
   if (state) books.set(id, { state, holdsPayment: false });
 }
-const otherLink = (localId: string, xeroObjectId: string, active = true) =>
-  world.links.push({ localId, xeroObjectId, active, localModel: "MemberSubscription", xeroObjectType: "SUBSCRIPTION", role: "OTHER_SUBSCRIPTION_INVOICE" });
+const otherLink = (localId: string, xeroObjectId: string, active = true, role = "OTHER_SUBSCRIPTION_INVOICE") =>
+  world.links.push({ localId, xeroObjectId, active, localModel: "MemberSubscription", xeroObjectType: "SUBSCRIPTION", role });
 const cleared = () => clearCoveredVoidedCharge.mock.calls.map((call) => (call[2] as { chargeId: string }).chargeId);
 const restored = () => restoreClearedVoidedCharge.mock.calls.map((call) => (call[2] as { chargeId: string }).chargeId);
 
@@ -186,7 +194,7 @@ describe("settling a voided bill", () => {
   it("a family's one invoice is read once, for all their bills", async () => {
     voidedBill("c", [{ row: "sam", onInvoice: "family" }, { row: "kid", onInvoice: "family" }], {}, "cleared");
     voidedBill("d", [{ row: "tom", onInvoice: "family" }], {}, "cleared");
-    await settleVoidedChargesOfSeason(SEASON);
+    expect(await settleVoidedChargesOfSeason(SEASON)).toBe(true);
     expect(world.order).toEqual(["read family"]);
   });
 
@@ -202,11 +210,16 @@ describe("settling a voided bill", () => {
     expect(restored()).toEqual(["c", "d"]);
   });
 
-  it.each([["the read fails", () => world.xero.set("family", "down")], ["Xero returns nothing", () => world.xero.delete("family")], ["Xero is not connected", () => { world.connected = false; }]])("changes nothing when %s, owed or cleared", async (_name, fault) => {
+  it.each<[string, boolean, () => void]>([
+    ["the read fails", false, () => world.xero.set("family", "down")],
+    ["Xero is not connected", false, () => { world.connected = false; }],
+    ["Xero holds no such invoice", true, () => world.xero.delete("family")],
+    ["Xero answers 404", true, () => world.xero.set("family", "missing")],
+  ])("changes nothing when %s, owed or cleared, and says whether Xero answered: %s", async (_name, answered, fault) => {
     voidedBill("c", [{ row: "sam", onInvoice: "family" }]);
     voidedBill("d", [{ row: "sam2", onInvoice: "family" }], {}, "cleared");
     fault();
-    await settleVoidedChargesOfSeason(SEASON);
+    expect(await settleVoidedChargesOfSeason(SEASON)).toBe(answered);
     expect([cleared(), restored(), database.$transaction.mock.calls]).toEqual([[], [], []]);
     expect(log.error).not.toHaveBeenCalled();
   });
@@ -305,14 +318,15 @@ describe("settling a voided bill", () => {
     voidedBill("bad", [{ row: "a", onInvoice: "family" }]);
     voidedBill("good", [{ row: "b", onInvoice: "family" }]);
     clearCoveredVoidedCharge.mockRejectedValueOnce(new Error("deadlock"));
-    await expect(settleVoidedChargesOfSeason(SEASON)).resolves.toBeUndefined();
+    await expect(settleVoidedChargesOfSeason(SEASON)).resolves.toBe(false);
     expect([cleared(), books.get("bad")?.state, books.get("good")?.state]).toEqual([["bad", "good"], "owed", "cleared"]);
     expect(log.error).toHaveBeenCalledTimes(1);
     database.membershipSubscriptionCharge.findMany.mockRejectedValue(new Error("away"));
     database.xeroObjectLink.findMany.mockRejectedValue(new Error("away"));
     await expect(settleRow()).resolves.toBeUndefined();
+    await expect(settleVoidedChargesOfSeason(SEASON)).resolves.toBe(false);
     await expect(settleVoidedChargesOnInvoice("family")).resolves.toBeUndefined();
-    expect(log.error).toHaveBeenCalledTimes(3);
+    expect(log.error).toHaveBeenCalledTimes(4);
   });
 
   it("a club whose journal is paused changes nothing", async () => {
@@ -335,6 +349,16 @@ describe("what the app's own records may name as cover", () => {
     otherLink("sam", "b");
     expect(await candidates()).toEqual({ sam: ["a", "b"], ann: [] });
   });
+  it("the invoice it was last linked to, though the row was since cleared for an exempt member, until a void retires it", async () => {
+    world.rows.push({ id: "sam", xeroInvoiceId: null }, { id: "ann", xeroInvoiceId: null });
+    otherLink("sam", "a", true, "SUBSCRIPTION_INVOICE");
+    otherLink("ann", "a", false, "SUBSCRIPTION_INVOICE");
+    otherLink("ann", "b", true, "ONLINE_COPY");
+    // Moved off it onto the app's own, which keeps it as an other invoice: still cover.
+    otherLink("sam", "c", false, "SUBSCRIPTION_INVOICE");
+    otherLink("sam", "c");
+    expect(await candidates()).toEqual({ sam: ["a", "c"], ann: [] });
+  });
   it("never one retired for that row, even while the row still names it, though it may still cover another", async () => {
     world.rows.push({ id: "sam", xeroInvoiceId: "a" }, { id: "ann", xeroInvoiceId: "a" });
     otherLink("sam", "a", false);
@@ -355,7 +379,7 @@ describe("what the app's own records may name as cover", () => {
 });
 
 it("the officer reads what to do, whole, with no member named and nothing to retry", () => {
-  const members = [1, 2, 3].map((n) => ({ rowId: `r${n}`, contactId: null, markedByHand: false, candidates: [] }));
+  const members = [1, 2, 3].map((n) => ({ rowId: `r${n}`, contactId: null, markedByHand: false, left: false, candidates: [] }));
   for (const [number, shown] of [["INV-0202", "INV-0202"], ["INV-021234567", "6d1f2a0e-3b7c-4f58-9a41-0c5e8b7d9f12"]] as const) {
     const message = partCoveredMessage({ invoice: { id: "6d1f2a0e-3b7c-4f58-9a41-0c5e8b7d9f12", number }, members });
     expect(redactSensitiveText(message)).toBe(message);

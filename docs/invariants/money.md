@@ -1571,13 +1571,15 @@ has another live or paid invoice for that season, and comes back, once, when one
 them has not (owner decision, 31 Dec 2026, ALP-1396).
 
 - **Cover is read in Xero, never assumed.** The app's records only name candidates
-  (`readCoverCandidates`): the row's invoice and its active other links, less any
-  retired or excluded, recorded for another purpose, or raised for an app charge.
+  (`readCoverCandidates`): the row's invoice and its active links, less any retired or
+  excluded, recorded for another purpose, or raised for an app charge.
   Each must then read as a sales invoice, approved or paid, above zero after credit
   notes, a strong subscription match for the season, on the member's own contact.
   Amounts are never compared.
 - **Doubt changes nothing.** An unreadable invoice, or a member with no contact,
-  neither clears a debt nor brings one back.
+  neither clears a debt nor brings one back. An invoice left on a contact the member
+  no longer has is a completed "no": the debt returns. A cleared debt never returns
+  because a member left.
 - **Never cleared:** a bill holding any payment, applied or held; one a covered
   member is marked paid by hand on; one billed in the app only; one with a claim not
   yet released; one a later charge replaced. A mark after a clear brings the debt

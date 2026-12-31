@@ -91,7 +91,7 @@ vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
 }));
 // ALP-1396: what each look decides is proved in its own suite; here, when the sync asks for one.
-const settleMocks = vi.hoisted(() => ({ row: vi.fn(async (_row: unknown) => undefined), season: vi.fn(async (_seasonYear: number) => undefined) }));
+const settleMocks = vi.hoisted(() => ({ row: vi.fn(async (_row: unknown) => undefined), season: vi.fn(async (_seasonYear: number) => true) }));
 vi.mock("@/lib/subscription-void-cover-settle", () => ({ settleVoidedChargesOfRow: settleMocks.row, settleVoidedChargesOfSeason: settleMocks.season }));
 const cursorMocks = vi.hoisted(() => ({ metadata: vi.fn((): object => ({ retryMemberIds: [] })), upsert: vi.fn(async (_input: { metadata?: object }) => undefined) }));
 vi.mock("@/lib/xero-sync-cursors", () => ({
@@ -580,6 +580,11 @@ describe("a voided bill and the member's other invoices (ALP-1396)", () => {
     await refreshAllMembershipStatuses(YEAR, { yearEndMonth: 3 });
     expect(settleMocks.season).toHaveBeenCalledTimes(1);
     expect(cursorMocks.upsert.mock.calls[1]![0].metadata).toMatchObject({ voidedBillsSettledOn });
+    // A look Xero did not answer is not counted: the next refresh makes it again.
+    cursorMocks.metadata.mockReturnValueOnce({ voidedBillsSettledOn: "2026-06-30" });
+    settleMocks.season.mockResolvedValueOnce(false);
+    await refreshAllMembershipStatuses(YEAR, { yearEndMonth: 3 });
+    expect(cursorMocks.upsert.mock.calls[2]![0].metadata).toMatchObject({ voidedBillsSettledOn: "2026-06-30" });
   });
 });
 

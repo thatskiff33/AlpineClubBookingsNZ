@@ -1162,12 +1162,12 @@ export async function releaseVoidedSubscriptionInvoice(input: {
 
 /**
  * ALP-1396: the first refresh of the club's day looks at every voided bill of the
- * season, for a change in Xero no invoice event told the app about. Returns that day.
+ * season, for a change in Xero no invoice event told the app about. Returns the day
+ * of the last look Xero answered in full, so one it did not is made again.
  */
-async function settleVoidedBillsOnceAClubDay(seasonYear: number, settledOn: string | undefined): Promise<string> {
+async function settleVoidedBillsOnceAClubDay(seasonYear: number, settledOn: string | undefined): Promise<string | undefined> {
   const clubDay = clubToday(await readClubTimeZoneOutsideRequest());
-  if (settledOn !== clubDay) await settleVoidedChargesOfSeason(seasonYear);
-  return clubDay;
+  return settledOn === clubDay || await settleVoidedChargesOfSeason(seasonYear) ? clubDay : settledOn;
 }
 
 /**

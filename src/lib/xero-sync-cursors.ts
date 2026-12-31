@@ -22,7 +22,7 @@ export interface XeroSyncCursorMetadata {
   membershipCount?: number;
   windowStart?: string;
   windowEnd?: string;
-  /** The club day whose first membership refresh looked at the season's voided bills (ALP-1396). */
+  /** The last club day a membership refresh looked at the season's voided bills with every answer from Xero (ALP-1396). */
   voidedBillsSettledOn?: string;
 }
 

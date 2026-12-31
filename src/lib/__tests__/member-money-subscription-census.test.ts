@@ -120,6 +120,8 @@ describe("the subscription census (#4519)", () => {
       expect((await census(cleared({ reversed: false, withdrawn: true }))).faults).toEqual([["CLEARED_WITHOUT_COVER", 11_500]]);
       expect((await census(cleared({ reversed: false }))).faults).toEqual(none);
       expect((await census(cleared({}, [{ released: true, newestCharge: "later" }]))).faults).toEqual(none);
+      // Someone who has left does not get it back, so nothing is wrong.
+      expect((await census(cleared({}, [{ released: true, left: true }]))).faults).toEqual(none);
     });
 
     it("is listed as owed again once the debt is back", async () => {

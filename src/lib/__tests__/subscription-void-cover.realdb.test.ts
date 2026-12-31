@@ -445,6 +445,31 @@ const { balance, live, collected } = fixture;
     expect([await collected(chargeId), await live(chargeId), await balance(sam.id), await censusOf([chargeId])]).toEqual([0, 0, 0, QUIET]);
   });
 
+  it("a member who becomes exempt keeps the debt cleared while the $300 stands, though his row no longer names it", async () => {
+    const { sam, raise } = await billedSam();
+    const { chargeId, own } = await raise();
+    await voidIt(own);
+    const family = await byHand(sam.contact, 300);
+    await webhook(family);
+    const exempt = await db.membershipType.create({ data: { id: `${PREFIX}exempt`, key: `${PREFIX}exempt`, name: "ALP-1396 Exempt", subscriptionBehavior: "NOT_REQUIRED" } });
+    await db.seasonalMembershipAssignment.updateMany({ where: { memberId: sam.id }, data: { membershipTypeId: exempt.id } });
+    await check(sam);
+    expect(await rowOf(sam)).toMatchObject({ status: "NOT_REQUIRED", xeroInvoiceId: null });
+    expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([0, QUIET]);
+    await voidIt(family);
+    expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([11_500, stands(11_500)]);
+  });
+
+  it("a member who has left does not get the debt back when the app credits the invoice that covered him", async () => {
+    const { sam, family, chargeId } = await clearedSam();
+    await db.member.update({ where: { id: sam.id }, data: { cancelledAt: new Date() } });
+    const note = fake.createCreditNote("leaves", sam.contact, 30_000);
+    fake.allocate("leaves-allocation", note.creditNoteID, family, 30_000);
+    await webhook(family);
+    await settle.settleVoidedChargesOfSeason(SEASON);
+    expect([await balance(sam.id), await censusOf([chargeId])]).toEqual([0, QUIET]);
+  });
+
   it("the census names a cleared bill whose cover the app has lost, until the next look", async () => {
     const { sam, family, chargeId } = await clearedSam();
     await db.xeroObjectLink.updateMany({ where: { xeroObjectId: family, localModel: "MemberSubscription" }, data: { active: false } });

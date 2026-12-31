@@ -47,18 +47,19 @@ export function xeroReadFailureMessage(error: unknown, document: HandMadeDocumen
 export const HAND_MADE_DOCUMENT_READ = { maxRetries: 1, maxWaitSec: 5, armTransientBreaker: false } as const;
 
 /**
- * One invoice as Xero holds it now, or null, logged, when it cannot be read. It
- * never throws: each caller has its own answer for "not known". Never in a transaction.
+ * One invoice as Xero holds it now; undefined when Xero answers that it holds none
+ * by that id; null, logged, when Xero did not answer. It never throws: each caller
+ * has its own answer for "not known". Never in a transaction.
  */
-export async function readInvoiceNow({ xero, tenantId }: { xero: XeroClient; tenantId: string }, invoiceId: string, workflow: string): Promise<Invoice | null> {
+export async function readInvoiceNow({ xero, tenantId }: { xero: XeroClient; tenantId: string }, invoiceId: string, workflow: string): Promise<Invoice | null | undefined> {
   try {
     const response = await callXeroApi(() => xero.accountingApi.getInvoice(tenantId, invoiceId), {
       operation: "getInvoice", resourceType: "INVOICE", workflow, context: `${workflow}(${invoiceId})`, ...HAND_MADE_DOCUMENT_READ,
     });
-    return response.body.invoices?.[0] ?? null;
+    return response.body.invoices?.[0];
   } catch (err) {
     logger.warn({ err, invoiceId, workflow }, "Could not read an invoice in Xero");
-    return null;
+    return getXeroErrorStatusCode(err) === 404 ? undefined : null;
   }
 }
 

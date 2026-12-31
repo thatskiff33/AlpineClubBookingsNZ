@@ -10,8 +10,11 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 /** The link role of a live invoice a season row was moved off (`subscription-other-live-invoice.ts`). */
 export const OTHER_SUBSCRIPTION_INVOICE_ROLE = "OTHER_SUBSCRIPTION_INVOICE";
 
-/** Every such link: on a season row, whatever the invoice. */
-export const otherInvoiceLink = { localModel: "MemberSubscription", xeroObjectType: "SUBSCRIPTION", role: OTHER_SUBSCRIPTION_INVOICE_ROLE } as const;
+/** Every link that names an invoice as a season row's subscription. */
+const seasonInvoiceLink = { localModel: "MemberSubscription", xeroObjectType: "SUBSCRIPTION" } as const;
+
+/** Every other-invoice link: on a season row, whatever the invoice. */
+export const otherInvoiceLink = { ...seasonInvoiceLink, role: OTHER_SUBSCRIPTION_INVOICE_ROLE } as const;
 
 type Db = Pick<Prisma.TransactionClient | PrismaClient, "memberSubscription" | "xeroObjectLink" | "membershipSubscriptionCharge">;
 
@@ -27,8 +30,9 @@ export async function invoicesOfAnotherPurpose(db: Pick<Db, "xeroObjectLink">, i
 
 /**
  * The invoices that may cover each season row in place of a voided charge: the one
- * the row names and its active other invoices, less any a void or an officer has
- * retired for that row, any recorded for another purpose, and any the app raised for
+ * the row names or was last linked to (a member who becomes exempt has the row cleared,
+ * though the invoice still stands) and its active other invoices, less any a void or
+ * an officer has retired for that row, any recorded for another purpose, and any the app raised for
  * a charge of its own, a top-up included.
  *
  * An app charge's invoice is judged by who that charge COVERS, never by whose
@@ -45,11 +49,13 @@ export async function readCoverCandidates(db: Db, rowIds: readonly string[]): Pr
   const candidates = new Map<string, string[]>(rowIds.map((id) => [id, []]));
   if (rowIds.length === 0) return candidates;
   const rows = await db.memberSubscription.findMany({ where: { id: { in: [...rowIds] }, xeroInvoiceId: { not: null } }, select: { id: true, xeroInvoiceId: true } });
-  const links = await db.xeroObjectLink.findMany({ where: { ...otherInvoiceLink, localId: { in: [...rowIds] } }, select: { localId: true, xeroObjectId: true, active: true } });
+  const links = await db.xeroObjectLink.findMany({ where: { ...seasonInvoiceLink, role: { in: ["SUBSCRIPTION_INVOICE", OTHER_SUBSCRIPTION_INVOICE_ROLE] }, localId: { in: [...rowIds] } }, select: { localId: true, xeroObjectId: true, role: true, active: true } });
+  // Moving a row to another invoice retires the link it had; only a void or an officer retires an OTHER one.
+  const retired = links.filter((link) => !link.active && link.role === OTHER_SUBSCRIPTION_INVOICE_ROLE);
   const named = [
     ...rows.map((row) => ({ rowId: row.id, invoiceId: row.xeroInvoiceId! })),
-    ...links.map((link) => ({ rowId: link.localId, invoiceId: link.xeroObjectId })),
-  ].filter(({ rowId, invoiceId }) => !links.some((link) => !link.active && link.localId === rowId && link.xeroObjectId === invoiceId));
+    ...links.filter((link) => link.active).map((link) => ({ rowId: link.localId, invoiceId: link.xeroObjectId })),
+  ].filter(({ rowId, invoiceId }) => !retired.some((link) => link.localId === rowId && link.xeroObjectId === invoiceId));
   const invoiceIds = [...new Set(named.map(({ invoiceId }) => invoiceId))];
   if (invoiceIds.length === 0) return candidates;
   const anotherPurpose = await invoicesOfAnotherPurpose(db, invoiceIds);
