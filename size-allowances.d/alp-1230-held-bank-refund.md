@@ -52,7 +52,7 @@ lines: 852
 reason: the held refund's card and words are in `_held-refund-card.tsx`. What is left is the page's choice of card and its one shared confirmation dialog, which has to say which answer it is about to send.
 
 function: src/app/api/admin/refund-requests/[id]/route.ts#PUT
-lines: 666
+lines: 665
 reason: the decline and the email are in `held-refund-review.ts`. What is left is the test for a held request at each point the route already decides an answer: the amount under the approval's locks, the claim, the audit row and the email.
 
 function: src/app/api/bookings/[id]/guests/[guestId]/route.ts#DELETE
