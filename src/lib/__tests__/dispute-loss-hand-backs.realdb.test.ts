@@ -281,11 +281,11 @@ const refundPayable = async (bookingId: string) => (await db.memberMoneyLine.fin
       expect(await bankRefunds()).toBe(0);
       // MUTATION: answering every edit hand-back on a card payment as "no card" (the PR's first fix) posts one here.
       const run = await runBookingLedgerBackPost({ client: db, apply: true, bookingIds: [id] });
-      // PR #5650 review (5c): the back-post visited this booking and planned its lines. The plan holds no bank refund
-      // line, so the money the payment shows refunded stays uncovered (Stripe's side of it is not in this fixture),
-      // and it posts nothing: not a skip.
+      // PR #5650 review (5c): the back-post visited this booking and looked at its hand-back: not a skip. It posts no
+      // bank refund line for it, so the money the payment shows refunded stays unexplained, and Stripe's side of it is
+      // not in this fixture: refused as an unproven card refund (#4521). A line for it would have explained the money.
       expect(run.outcomes).toEqual([expect.objectContaining({
-        bookingId: id, kind: "CANNOT_POST", reason: "CENSUS_WOULD_NOT_PASS", coverage: ["UNPOSTED_LEGACY_REFUND"],
+        bookingId: id, kind: "CANNOT_POST", reason: "LEGACY_REFUND_UNPROVEN", disagreements: [expect.objectContaining({ columnCents: 10_000, ledgerCents: 0 })],
       })]);
       expect(await bankRefunds()).toBe(0);
     },
