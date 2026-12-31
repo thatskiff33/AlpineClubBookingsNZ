@@ -1,0 +1,62 @@
+/**
+ * What a bank transfer's Xero notes show refunded beyond its stored total, and
+ * the total decided again when a refund task closes unpaid (ALP-1230,
+ * `INV-PAY-194`), on a fake store. PostgreSQL:
+ * `bank-refund-beside-its-note.realdb.test.ts`.
+ */
+import { beforeEach, expect, it, vi } from "vitest";
+
+const m = vi.hoisted(() => ({ linked: vi.fn(), recount: vi.fn(), decide: vi.fn() }));
+vi.mock("@/lib/xero-inbound/live-note-link", () => ({ hasLiveNoteLink: m.linked }));
+vi.mock("@/lib/xero-inbound/recounted-refunded-total", () => ({ readRecountedRefundedTotal: m.recount }));
+vi.mock("@/lib/xero-inbound/retire-unlisted-credit-note-allocations", () => ({ decideBankTransferRefundedTotal: m.decide }));
+
+import { countNotesOfClosedHandBack, readUncountedNoteRefundCents } from "@/lib/xero-inbound/uncounted-note-refunds";
+
+let payment: { id: string; source: string; refundedAmountCents: number };
+let status: string;
+const db = {
+  payment: { findUnique: async () => payment },
+  booking: { findUniqueOrThrow: async () => ({ status }) },
+  paymentTransaction: { aggregate: async () => ({ _sum: { refundedAmountCents: 4_000 } }) },
+} as never;
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  payment = { id: "payment-1", source: "INTERNET_BANKING", refundedAmountCents: 46_000 };
+  status = "PAID";
+  m.linked.mockResolvedValue(true);
+  // $40 on the rows, $360 by note and a $100 invoice correction: $500, of which $460 is stored.
+  m.recount.mockResolvedValue({ refundedAmountCents: 50_000 });
+});
+
+it("MUTATION: is what the next recount would add, corrections included, off the rows as they stand", async () => {
+  await expect(readUncountedNoteRefundCents(db, "payment-1")).resolves.toBe(4_000);
+  expect(m.recount).toHaveBeenCalledWith(db, payment, 4_000);
+  payment.refundedAmountCents = 50_000;
+  await expect(readUncountedNoteRefundCents(db, "payment-1")).resolves.toBe(0);
+  payment.refundedAmountCents = 60_000;
+  await expect(readUncountedNoteRefundCents(db, "payment-1")).resolves.toBe(0);
+});
+
+it("is nothing for a card payment or one no live note reaches, and the recount is not read", async () => {
+  m.linked.mockResolvedValue(false);
+  await expect(readUncountedNoteRefundCents(db, "payment-1")).resolves.toBe(0);
+  payment.source = "STRIPE";
+  m.linked.mockResolvedValue(true);
+  await expect(readUncountedNoteRefundCents(db, "payment-1")).resolves.toBe(0);
+  expect(m.recount).not.toHaveBeenCalled();
+});
+
+it("MUTATION: a refund task closed unpaid has a live booking's total decided again, only where a note was waiting on it", async () => {
+  const close = () => countNotesOfClosedHandBack(db, { bookingId: "booking-1", paymentId: "payment-1" });
+  await close();
+  expect(m.decide).toHaveBeenCalledWith(db, { id: "payment-1", invoiceId: null, creditNoteId: null }, true);
+  m.decide.mockClear();
+  payment.refundedAmountCents = 50_000;
+  await close();
+  payment.refundedAmountCents = 46_000;
+  status = "CANCELLED";
+  await close();
+  expect(m.decide).not.toHaveBeenCalled();
+});

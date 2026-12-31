@@ -22,6 +22,7 @@ import {
   GROUP_MIRROR_HAND_BACK_EXCEEDS_CASH_MESSAGE,
   REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_AND_HAND_BACKS_MESSAGE,
   REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE,
+  REVIEW_REFUND_EXCEEDS_CASH_NOTE_TO_CHECK_MESSAGE,
   REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE,
 } from "@/lib/edit-financial-review-refund-refusals";
 import { readOpenCardRefundDebt } from "@/lib/card-plan-held-back";
@@ -29,7 +30,8 @@ import { cardRefundOwedBesideSupersededHeldBack } from "@/lib/open-card-refund-o
 import { sumInternetBankingMintedCentsForBookings } from "@/lib/internet-banking-late-cash-credit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { readSupersededCaptureHeldBack, type SupersededCaptureHeldBackReading } from "@/lib/superseded-capture-hold-back";
-import { type HeldTaskCheck, recordHeldCheckOnTask } from "@/lib/xero-inbound/unproved-note-refund";
+import { type HeldTaskCheck, readHeldBankRefund, recordHeldCheckOnTask } from "@/lib/xero-inbound/unproved-note-refund";
+import { readUncountedNoteRefundCents } from "@/lib/xero-inbound/uncounted-note-refunds";
 import { waitingHeldRefundCents } from "@/lib/xero-inbound/held-refund-answers";
 import { reasonWithHeldCheck } from "@/lib/bank-refund-held-note";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
@@ -330,23 +332,30 @@ export async function refundableCashNetOfOpenHandBacks(
  * `withoutCardDebtCents` is the same figure before the card part,
  * `refundableCents` the figure before either part and `cardRefundOwedCents` the
  * card part itself, so a refusal can say which of the card refund still owed
- * and the open hand-backs it is up against. A refund held for an officer's check
- * (ALP-1230, `INV-PAY-194`) is promised too, and counts with them. Both
+ * and the open hand-backs it is up against. `noteToCheckCents` (ALP-1230,
+ * `INV-PAY-194`) is what the bank transfer's notes take off it: a refund held for an officer's check, what a
+ * credit note nobody has been asked about may have given back, and what the notes
+ * show beyond the stored total. Both
  * callers hold `lock(1)` and then the Payment row (`INV-LOCK-002`): the
  * failed-later card debt is written under the Payment row alone (#4104).
  */
 export async function editHandBackCashCeiling(
-  db: OpenNonCancellationHandBackDb & Pick<PrismaClient, "payment" | "refundRequest">,
+  db: Prisma.TransactionClient,
   paymentId: string | null | undefined,
-): Promise<{ ceilingCents: number; withoutCardDebtCents: number; refundableCents: number; cardRefundOwedCents: number }> {
-  if (!paymentId) return { ceilingCents: 0, withoutCardDebtCents: 0, refundableCents: 0, cardRefundOwedCents: 0 };
-  const handBackCents = (await openNonCancellationHandBackCents(db, paymentId)) + (await waitingHeldRefundCents(db, paymentId));
+): Promise<{ ceilingCents: number; withoutCardDebtCents: number; refundableCents: number; cardRefundOwedCents: number; noteToCheckCents: number }> {
+  if (!paymentId) return { ceilingCents: 0, withoutCardDebtCents: 0, refundableCents: 0, cardRefundOwedCents: 0, noteToCheckCents: 0 };
+  const paidFrom = await db.payment.findUnique({ where: { id: paymentId }, select: { id: true, source: true } });
+  const heldCents = (paidFrom && (await readHeldBankRefund(db, paidFrom))?.leftAloneIfSecondCents) || 0;
+  const openCents = await openNonCancellationHandBackCents(db, paymentId);
+  const handBackCents = openCents + heldCents;
   const { payment, cardRefundOwedCents } = await readOpenCardRefundDebt(db, paymentId);
+  const ceilingCents = getRemainingRefundableCentsNetOf(payment, handBackCents + cardRefundOwedCents);
   return {
-    ceilingCents: getRemainingRefundableCentsNetOf(payment, handBackCents + cardRefundOwedCents),
+    ceilingCents,
     withoutCardDebtCents: getRemainingRefundableCentsNetOf(payment, handBackCents),
     refundableCents: getRemainingRefundableCents(payment),
     cardRefundOwedCents,
+    noteToCheckCents: getRemainingRefundableCentsNetOf(payment, openCents + cardRefundOwedCents) - ceilingCents,
   };
 }
 
@@ -364,16 +373,18 @@ export async function editHandBackCashCeiling(
  * still refuse the amount. Otherwise it keeps the hand-backs' wording.
  */
 export async function assertByHandReviewRefundWithinUnpromisedCash(
-  db: OpenNonCancellationHandBackDb & Pick<PrismaClient, "payment" | "refundRequest">,
+  db: Prisma.TransactionClient,
   paymentId: string,
   amountCents: number,
 ): Promise<void> {
-  const { ceilingCents, withoutCardDebtCents, refundableCents, cardRefundOwedCents } = await editHandBackCashCeiling(db, paymentId);
+  const { ceilingCents, withoutCardDebtCents, refundableCents, cardRefundOwedCents, noteToCheckCents } = await editHandBackCashCeiling(db, paymentId);
   if (amountCents <= ceilingCents) return;
   const cardRefundOwed = cardRefundOwedCents > 0;
   const handBacksLower = withoutCardDebtCents < refundableCents;
   throw new ManualBookingPaymentError(
-    !cardRefundOwed ? REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE
+    // Without the note there would be enough, so the note is what the officer has to settle.
+    amountCents <= ceilingCents + noteToCheckCents ? REVIEW_REFUND_EXCEEDS_CASH_NOTE_TO_CHECK_MESSAGE
+      : !cardRefundOwed ? REVIEW_REFUND_EXCEEDS_UNPROMISED_CASH_MESSAGE
       : handBacksLower ? REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_AND_HAND_BACKS_MESSAGE
       : REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_OWED_MESSAGE,
     400,
@@ -520,10 +531,13 @@ async function openCardRefundDebtCents(
  * (`cardRefundOwedBesideSupersededHeldBack`).
  */
 export async function refundAppealApprovalCeiling(
-  db: RefundAppealCapDb & Pick<Prisma.TransactionClient, "paymentTransaction" | "paymentRecoveryOperation" | "refundRequest">,
+  db: Prisma.TransactionClient,
   payment: { id: string; bookingId: string },
-  /** ALP-1230 (`INV-PAY-194`): the held request being answered, which leaves itself out of what is promised. */
-  { answeringRequestId }: { answeringRequestId?: string } = {},
+  /**
+   * ALP-1230 (`INV-PAY-194`): `answeringRequestId` is the held request being answered, which leaves itself out of what
+   * is promised. `countingNotes`: the caller is about to add the notes' own cents to the total, so they are still free.
+   */
+  { answeringRequestId, countingNotes = false }: { answeringRequestId?: string; countingNotes?: boolean } = {},
 ): Promise<{
   ceilingCents: number;
   handedBack: RefundAppealHandedBack;
@@ -531,7 +545,8 @@ export async function refundAppealApprovalCeiling(
 }> {
   const heldBack = await readSupersededCaptureHeldBack(db, payment.id);
   const handedBack = await refundAppealHandedBackParts(db, payment, heldBack);
-  const heldCents = await waitingHeldRefundCents(db, payment.id, answeringRequestId);
+  // ALP-1230: a refund on hold is promised, and what the notes show beyond the stored total has gone back already.
+  const heldCents = (await waitingHeldRefundCents(db, payment.id, answeringRequestId)) + (countingNotes ? 0 : await readUncountedNoteRefundCents(db, payment.id));
   const fresh = await db.payment.findUnique({
     where: { id: payment.id },
     select: { id: true, source: true, status: true, amountCents: true, refundedAmountCents: true },

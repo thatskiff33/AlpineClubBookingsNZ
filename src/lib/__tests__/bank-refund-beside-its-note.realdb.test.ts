@@ -53,6 +53,7 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
   });
   beforeEach(async () => { b = await paidBooking(); });
   afterEach(async () => {
+    vi.restoreAllMocks();
     raceSession.current = null;
     await prisma.xeroSyncOperation.deleteMany({ where: { status: "PENDING" } });
   });
@@ -249,6 +250,34 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
       }
     });
 
+    it("MUTATION: answered while its email was still owed, it is not emailed at all", async () => {
+      const email = await import("@/lib/email");
+      const send = vi.spyOn(email, "sendAdminBankRefundHeldAlert").mockResolvedValue("undelivered");
+      try {
+        await unclear();
+        await b.cancel();
+        expect(send).toHaveBeenCalledTimes(1);
+        await b.answer({ status: "REJECTED" });
+        const { sendOwedBankRefundHeldAlerts } = await import("@/lib/xero-inbound/unproved-note-refund");
+        const { CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS } = await import("@/lib/xero-inbound/settle-from-cash-notice");
+        const [marker] = await prisma.bookingEvent.findMany({ where: { bookingId: b.id, snapshot: { path: ["kind"], equals: "bank_refund_held" } } });
+        await prisma.bookingEvent.update({ where: { id: marker!.id }, data: { snapshot: { ...(marker!.snapshot as object), alertClaimedAt: new Date(new Date().getTime() - 2 * CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS).toISOString() } } });
+        await sendOwedBankRefundHeldAlerts({ paymentId: b.paymentId }, CLUB_FORMAT_TEST);
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(await b.markers()).toMatchObject([{ alertSentAt: expect.any(String) }]);
+      } finally {
+        send.mockRestore();
+      }
+    });
+
+    it("MUTATION: after a cancel that held nothing, an appeal cannot be paid the note's cents", async () => {
+      await unclear("made");
+      await b.cancel(0);
+      expect(await b.requests()).toEqual([]);
+      const { refundAppealApprovalCeiling } = await import("@/lib/edit-refund-hand-back");
+      expect(await refundAppealApprovalCeiling(prisma, { id: b.paymentId, bookingId: b.id })).toMatchObject({ ceilingCents: 0 });
+    });
+
     describe("two at once, in both orders", () => {
       const HELD_WHOLE = async () => {
         expect(await b.requests()).toEqual([HELD(20_000)]);
@@ -397,26 +426,75 @@ describe.skipIf(!RUN)("a bank transfer refunded beside its credit note (ALP-1230
       });
     });
 
+    it("MUTATION: an edit's refund dismissed unpaid leaves its note a refund of its own, so a cancel gives only what is left", async () => {
+      await b.cutNight();
+      await b.typedNote(30_000);
+      // $200 of the note may be the edit's refund, still on the list.
+      expect(await b.shown()).toMatchObject({ refunded: 10_000 });
+      await b.dismissOpenTask("raised-in-error");
+      expect(await b.shown()).toMatchObject({ refunded: 30_000, status: "PARTIALLY_REFUNDED" });
+      await b.cancel();
+      expect(await b.given()).toEqual({ paid: [], toPay: [], credit: [10_000] });
+    });
+
     describe("on a live booking, at a second edit", () => {
+      it("MUTATION: a note that lands while the edit is saving is the next refund's: this edit pays, and holds nothing", async () => {
+        await b.cutNight();
+        await b.payOpenTask();
+        await b.raiseQueuedNotes();
+        const settlement = await import("@/lib/booking-modify-settlement");
+        const settle = settlement.applyPaymentAdjustments;
+        // After the edit has worked out its refund, before it settles it, on its real transaction.
+        const between = vi.spyOn(settlement, "applyPaymentAdjustments").mockImplementationOnce(async (...args) => {
+          await b.typedNote(20_000, { read: false });
+          return settle(...args);
+        });
+        try {
+          expect(await b.removeGuestByBatch("card")).toMatchObject({ refundAmountCents: 10_000 });
+          expect(between).toHaveBeenCalledTimes(1);
+        } finally {
+          between.mockRestore();
+        }
+        expect(await b.given()).toEqual({ paid: [20_000], toPay: [10_000], credit: [] });
+        expect(await b.requests()).toEqual([]);
+        // The cancel sees it, and holds the $100 that is left.
+        await b.cancel();
+        expect(await b.requests()).toEqual([HELD(10_000)]);
+      });
+
+      it("MUTATION: a review refunded by hand cannot be paid what an unanswered note may have given back", async () => {
+        await unclear("made");
+        const { assertByHandReviewRefundWithinUnpromisedCash, editHandBackCashCeiling } = await import("@/lib/edit-refund-hand-back");
+        expect(await editHandBackCashCeiling(prisma, b.paymentId)).toMatchObject({ ceilingCents: 0, noteToCheckCents: 20_000 });
+        await expect(assertByHandReviewRefundWithinUnpromisedCash(prisma, b.paymentId, 20_000)).rejects.toThrow("A credit note in Xero may show that this money has already gone back");
+      });
+
       it("MUTATION: no other refund by hand can be sized on what waits", async () => {
         await unclear();
         await b.removeGuestByBatch(undefined);
         const { editHandBackCashCeiling, refundAppealApprovalCeiling } = await import("@/lib/edit-refund-hand-back");
-        expect(await editHandBackCashCeiling(prisma, b.paymentId)).toMatchObject({ ceilingCents: 10_000 });
+        expect(await editHandBackCashCeiling(prisma, b.paymentId)).toMatchObject({ ceilingCents: 0 });
         const payment = { id: b.paymentId, bookingId: b.id };
         expect(await refundAppealApprovalCeiling(prisma, payment)).toMatchObject({ ceilingCents: 10_000 });
         expect(await refundAppealApprovalCeiling(prisma, payment, { answeringRequestId: `held_${b.id}_1` })).toMatchObject({ ceilingCents: 20_000 });
       });
 
       it("MUTATION: raised by a cancel after its email went, it is not emailed again", async () => {
+        const send = vi.spyOn(await import("@/lib/email"), "sendAdminBankRefundHeldAlert").mockResolvedValue("sent");
         await unclear();
         await b.removeGuestByBatch(undefined);
         const { sendOwedBankRefundHeldAlerts } = await import("@/lib/xero-inbound/unproved-note-refund");
         await sendOwedBankRefundHeldAlerts({ paymentId: b.paymentId }, CLUB_FORMAT_TEST);
-        const [before] = await b.markers();
-        expect(before!.alertSentAt).not.toBeNull();
+        // The edit's own notice goes after its commit, on whichever claim was first.
+        const [before] = await vi.waitFor(async () => {
+          const markers = await b.markers();
+          expect(markers[0]!.alertSentAt).not.toBeNull();
+          return markers;
+        }, { timeout: 10_000 });
         await b.cancel();
         expect(await b.markers()).toMatchObject([{ alertSentAt: before!.alertSentAt, cents: 20_000, fromEditCents: 10_000 }]);
+        expect(send).toHaveBeenCalledTimes(1);
+        send.mockRestore();
       });
 
       it("MUTATION: the guest door holds it as well", async () => {

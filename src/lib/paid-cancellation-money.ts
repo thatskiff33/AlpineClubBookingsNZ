@@ -26,6 +26,7 @@ import { cancellationKeptCents } from "@/lib/cancellation-kept";
 import type { CancelRefundMethod } from "@/lib/cancel-refund-method";
 import { cardPlanHeldBackCents, type CardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { openNonCancellationHandBackCents, type OpenNonCancellationHandBackDb } from "@/lib/edit-refund-hand-back";
+import { splitHeldRefund } from "@/lib/held-refund-request";
 
 // The kept formula lives in a Prisma-free module (#3854) so the census can use
 // it; re-exported here for readers already holding this module.
@@ -192,9 +193,7 @@ export function paidCancellationMoney({
 /**
  * ALP-1230 (`INV-PAY-194`): THE SAME MONEY WITH PART OF ITS REFUND ON HOLD.
  * `sizeLeavingAlone` is the caller's own sizing with that much of the cash left
- * alone, asked once with only what is already gone or promised and once with
- * everything in doubt, so the held part is exactly the refund the policy would
- * have paid of it. Everything else - the fee, the applied-credit slice, the
+ * alone, and the split is `splitHeldRefund`'s. Everything else - the fee, the applied-credit slice, the
  * base - is the first answer's: what is held is still this refund's, so it must
  * neither charge the fee twice nor free applied credit in its place.
  *
@@ -206,12 +205,8 @@ export function moneyWithHeldRefund(
   held: { spokenForCents: number; heldCents: number; leftAloneIfSecondCents: number } | null,
   sizeLeavingAlone: (cents: number) => PaidCancellationMoney,
 ): { money: PaidCancellationMoney; newlyHeldCents: number; owedIfSecondCents: number } {
-  const spokenForCents = held?.spokenForCents ?? 0;
-  const whole = sizeLeavingAlone(spokenForCents);
-  const owedIfSecondCents = held ? Math.min(whole.refundAmountCents, sizeLeavingAlone(held.leftAloneIfSecondCents).refundAmountCents) : whole.refundAmountCents;
-  if (!held || held.heldCents <= spokenForCents) return { money: whole, newlyHeldCents: 0, owedIfSecondCents };
-  const paidNow = owedIfSecondCents;
-  const newlyHeldCents = Math.max(0, whole.refundAmountCents - paidNow);
+  const whole = sizeLeavingAlone(held?.spokenForCents ?? 0);
+  const { owedIfSecondCents, newlyHeldCents } = splitHeldRefund(held, (cents) => sizeLeavingAlone(cents).refundAmountCents);
   return {
     money: {
       ...whole,

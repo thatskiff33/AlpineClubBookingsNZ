@@ -33,7 +33,7 @@ import { cardPlanHeldBackCents, readCardPlanHeldBack, readCardPlanHeldBackAsAdvi
 import { paidByOrganiser, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { bookingHasCardToRefund } from "@/lib/refundable-card-intent";
 import { paymentDisputedCaptureCents, type CaptureDisputeHold } from "@/lib/stripe-dispute-hold";
-import { type HeldBankRefund, readHeldBankRefund } from "@/lib/xero-inbound/unproved-note-refund";
+import { heldAfterRecount, type HeldBankRefund, readHeldBankRefund } from "@/lib/xero-inbound/unproved-note-refund";
 import { heldForDisputeSettlementCents } from "@/lib/edit-dispute-held-settlement";
 
 export type BookingModificationSettlementOptions = {
@@ -182,19 +182,17 @@ export async function refundableCashForModification(
   return Math.max(0, cashCents - (held?.heldCents ?? 0));
 }
 
-const heldInTransaction = new WeakMap<object, Map<string, Promise<HeldBankRefund | null>>>();
+const heldOfEdit = new WeakMap<ReductionAgainstUnpaidAsk, Promise<HeldBankRefund | null>>();
 
 /**
- * What is held, read ONCE in an edit's transaction. The options, the settlement and the request it files each ask, and
- * a note's first link commits under no lock the edit holds: a note landing between two of those reads would have the
- * edit pay a refund and hold it as well, or do neither. The preview, on the pooled client, reads it each time.
+ * What is held, read ONCE per edit. The options, the settlement and the request it files each ask, and a note's first
+ * link commits under no lock the edit holds: a note landing between two of those reads would have the edit pay a refund
+ * and hold it as well, or do neither. The key is the edit's one `reduction` read, which every door makes for itself and
+ * hands to each of them, so a retried transaction, the next edit and the next preview all read it afresh.
  */
-function heldBankRefundOfEdit(db: ModificationRefundCashDb, payment: NonNullable<LoadedBookingForModify["payment"]>): Promise<HeldBankRefund | null> {
-  if ("$transaction" in db) return readHeldBankRefund(db, payment);
-  const ofPayment = heldInTransaction.get(db) ?? new Map<string, Promise<HeldBankRefund | null>>();
-  heldInTransaction.set(db, ofPayment);
-  const held = ofPayment.get(payment.id) ?? readHeldBankRefund(db, payment);
-  ofPayment.set(payment.id, held);
+function heldBankRefundOfEdit(db: ModificationRefundCashDb, payment: NonNullable<LoadedBookingForModify["payment"]>, reduction: ReductionAgainstUnpaidAsk): Promise<HeldBankRefund | null> {
+  const held = heldOfEdit.get(reduction) ?? readHeldBankRefund(db, payment);
+  heldOfEdit.set(reduction, held);
   return held;
 }
 
@@ -210,11 +208,12 @@ export async function refundableCashBesideHeld(
   let heldBackCents = 0;
   let held: HeldBankRefund | null = null;
   if (payment && cashCents > 0) {
-    held = await heldBankRefundOfEdit(db, payment);
+    held = await heldBankRefundOfEdit(db, payment, reduction);
     const heldBack = await (advice ? readCardPlanHeldBackAsAdvice(db, payment.id) : readCardPlanHeldBack(db, payment.id));
     heldBackCents = cardPlanHeldBackCents(heldBack);
     // Refunded re-read AFTER owed, so a refund recorded in between is held twice, never missed.
     const refundedAmountCents = await readRefundedAfterCardPlanHeldBack(db, payment.id);
+    if (held && refundedAmountCents !== null) held = await heldAfterRecount(db, held, refundedAmountCents);
     if (refundedAmountCents !== null && refundedAmountCents > (payment.refundedAmountCents ?? 0)) {
       cashCents = await refundableCashNetOfOpenHandBacks(db, { ...payment, refundedAmountCents });
     }

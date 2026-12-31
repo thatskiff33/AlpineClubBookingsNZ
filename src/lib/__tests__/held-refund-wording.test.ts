@@ -79,14 +79,14 @@ describe("the officers' words", () => {
   const facts = { amount: "$200.00", notes: [{ number: "CN-1", amount: "$200.00", recordedOn: "3 Jul 2026" }], refundRaisedOn: "1 Jul 2026" };
   it("say which answer does what, or what to do with the task", () => {
     expect(heldRefundNote({ ...facts, held: true })).toMatch(/on hold and has not been paid\. Xero credit note CN-1 for \$200\.00, first seen 3 Jul 2026\..*"Same refund".*"Second refund"/);
-    expect(heldRefundNote({ ...facts, held: false })).toMatch(/on the refund list, with a check to make.*dismiss the task/);
+    expect(heldRefundNote({ ...facts, held: false })).toMatch(/on the refund list, with a check to make.*dismiss it as "Raised in error"/);
   });
 
   it("MUTATION: keep the check on a task whatever the length of its reason", () => {
     const reason = reasonWithHeldCheck("x".repeat(600), { notes: [{ creditNoteNumber: "CN-1" }, { creditNoteNumber: "CN-2" }] }, 500);
     expect(reason).toHaveLength(500);
     expect(reason).toContain("CHECK FIRST: Xero credit note CN-1 and 1 more");
-    expect(reason).toMatch(/dismiss it\.$/);
+    expect(reason).toMatch(/dismiss it as "Raised in error", and the app puts back anything still owed\.$/);
     expect(reasonWithHeldCheck("short", null, 500)).toBe("short");
   });
 });

@@ -112,7 +112,8 @@ export async function readNoteOnlyBesideRows(tx: Tx, paymentId: string): Promise
     const repeatableCents = Math.max(0, Math.min(onRecordCents, everyNoteInDoubt ? onRecordCents : beforeCents) - takenCents);
     const noteCents = note.cents ?? repeatableCents;
     const known = answers.get(note.creditNoteId);
-    const unclearCents = known?.answer === "second" ? 0 : Math.min(noteCents, repeatableCents);
+    // "The same refund" was said of the cents asked about, so it never stretches to more of the note.
+    const unclearCents = known?.answer === "second" ? 0 : Math.min(noteCents, repeatableCents, known?.answer === "same" ? known.cents : Infinity);
     provedCents += Math.max(0, noteCents - unclearCents);
     if (unclearCents === 0) continue;
     takenCents += unclearCents;

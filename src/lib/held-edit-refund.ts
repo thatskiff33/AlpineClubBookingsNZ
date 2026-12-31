@@ -7,13 +7,14 @@
  * the same basis and tier, and files the request in the door's transaction,
  * under the `lock(1)` every door holds.
  */
-import type { Prisma } from "@prisma/client";
+import { PaymentSource, type Prisma } from "@prisma/client";
 import type { ReductionAgainstUnpaidAsk } from "@/lib/additional-ask-reduction";
 import type { ClubFormat } from "@/lib/club-format";
 import { hasCapturedPayment, isSettledBookingStatus } from "@/lib/booking-payment-state";
+import { splitHeldRefund } from "@/lib/held-refund-request";
 import type { CalendarDate } from "@/lib/club-time";
 import { calculateDualRefundAmounts, daysUntilDate, loadCancellationPolicy } from "@/lib/cancellation";
-import { refundableCashBesideHeld, settlementBasisCents } from "@/lib/booking-modify-settlement-options";
+import { type ModificationRefundCashRead, refundableCashBesideHeld, settlementBasisCents } from "@/lib/booking-modify-settlement-options";
 import type { BookingModificationSettlementMethod, LoadedBookingForModify } from "@/lib/booking-modify-validation";
 import logger from "@/lib/logger";
 import { fileHeldBankRefund, type HeldBankRefund, type HeldTaskCheck, heldTaskCheck, sendOwedBankRefundHeldAlerts } from "@/lib/xero-inbound/unproved-note-refund";
@@ -33,27 +34,27 @@ export const NOTHING_HELD: HeldEditRefund = { basisCents: 0, heldForCheckCents: 
 export type HeldEdit<Booking = Pick<LoadedBookingForModify, "status" | "payment">> = { booking: Booking; reduction: ReductionAgainstUnpaidAsk };
 
 /** How much of the reduction's basis is held back, and the basis with any amount left alone. Reads only. */
-export async function heldEditBasis(tx: Prisma.TransactionClient, { booking, reduction }: HeldEdit): Promise<{ basisCents: number; held: HeldBankRefund | null; basisLeavingAlone: (leftAloneCents: number) => number }> {
+export async function heldEditBasis(tx: Prisma.TransactionClient, { booking, reduction }: HeldEdit, read: ModificationRefundCashRead = {}): Promise<{ basisCents: number; held: HeldBankRefund | null; basisLeavingAlone: (leftAloneCents: number) => number }> {
   const netChargeCents = reduction.netChargeLeftCents;
-  if (netChargeCents >= 0 || !booking.payment || !isSettledBookingStatus(booking.status) || !hasCapturedPayment(booking.payment)) return { basisCents: 0, held: null, basisLeavingAlone: () => 0 };
-  const { cashCents, held } = await refundableCashBesideHeld(tx, booking.payment, reduction);
+  if (netChargeCents >= 0 || booking.payment?.source !== PaymentSource.INTERNET_BANKING || !isSettledBookingStatus(booking.status) || !hasCapturedPayment(booking.payment)) return { basisCents: 0, held: null, basisLeavingAlone: () => 0 };
+  const { cashCents, held } = await refundableCashBesideHeld(tx, booking.payment, reduction, read);
   const basisLeavingAlone = (leftAloneCents: number) => settlementBasisCents(booking, netChargeCents, Math.max(0, cashCents - leftAloneCents)) ?? 0;
   // What is already gone or promised is not this edit's to hold.
   return { basisCents: held ? basisLeavingAlone(held.spokenForCents) - basisLeavingAlone(held.heldCents) : 0, held, basisLeavingAlone };
 }
 
-export async function holdEditRefund(
-  tx: Prisma.TransactionClient,
-  { settlementMethod, todayAtClub, untiered, ...edit }: HeldEdit<LoadedBookingForModify> & {
-    /** Undefined where nothing was left to offer a choice about: the request is paid by bank transfer, so the card tier. */
-    settlementMethod: BookingModificationSettlementMethod | undefined;
-    todayAtClub: CalendarDate;
-    /** The edit returns its reduction in full, with no cancellation tier. */
-    untiered: boolean;
-  },
-): Promise<HeldEditRefund> {
-  const { basisCents, held, basisLeavingAlone } = await heldEditBasis(tx, edit);
-  if (!held) return NOTHING_HELD;
+type HeldEditTerms = HeldEdit<Pick<LoadedBookingForModify, "status" | "payment" | "checkIn" | "lodgeId">> & {
+  /** Undefined where nothing was left to offer a choice about: the request is paid by bank transfer, so the card tier. */
+  settlementMethod: BookingModificationSettlementMethod | undefined;
+  todayAtClub: CalendarDate;
+  /** The edit returns its reduction in full, with no cancellation tier. */
+  untiered: boolean;
+};
+
+/** What the policy would pay of the reduction with the held money and without it; null where nothing is held. Reads only. */
+async function sizeHeldEditRefund(tx: Prisma.TransactionClient, { settlementMethod, todayAtClub, untiered, ...edit }: HeldEditTerms, read?: ModificationRefundCashRead) {
+  const { basisCents, held, basisLeavingAlone } = await heldEditBasis(tx, edit, read);
+  if (!held) return null;
   const { checkIn, lodgeId } = edit.booking;
   const policy = untiered ? null : await loadCancellationPolicy(checkIn, lodgeId, tx);
   const refundOfBasis = (basis: number) => {
@@ -61,11 +62,23 @@ export async function holdEditRefund(
     const { cardRefundAmountCents, creditRefundAmountCents } = calculateDualRefundAmounts(basis, daysUntilDate(checkIn, todayAtClub), policy);
     return settlementMethod === "credit" ? creditRefundAmountCents : cardRefundAmountCents;
   };
-  const wholeCents = refundOfBasis(basisLeavingAlone(held.spokenForCents));
-  const owedIfSecondCents = refundOfBasis(basisLeavingAlone(held.leftAloneIfSecondCents));
+  return { basisCents, held, ...splitHeldRefund(held, (leftAloneCents) => refundOfBasis(basisLeavingAlone(leftAloneCents))) };
+}
+
+/** Whether saving this edit would hold some of its refund, for the preview to say: what the policy pays of it, card or credit, never the money before the policy. */
+export async function editRefundPartlyHeld(db: Prisma.TransactionClient, edit: Omit<HeldEditTerms, "settlementMethod">): Promise<boolean> {
+  for (const settlementMethod of ["card", "credit"] as const) {
+    if (((await sizeHeldEditRefund(db, { ...edit, settlementMethod }, { advice: true }))?.newlyHeldCents ?? 0) > 0) return true;
+  }
+  return false;
+}
+
+export async function holdEditRefund(tx: Prisma.TransactionClient, edit: HeldEditTerms): Promise<HeldEditRefund> {
+  const sized = await sizeHeldEditRefund(tx, edit);
+  if (!sized) return NOTHING_HELD;
+  const { basisCents, held, wholeCents, owedIfSecondCents, newlyHeldCents } = sized;
   const refundCheck = heldTaskCheck(held, { payCents: wholeCents, owedIfSecondCents });
   if (basisCents <= 0) return { ...NOTHING_HELD, refundCheck };
-  const newlyHeldCents = wholeCents - owedIfSecondCents;
   const request = await fileHeldBankRefund(tx, held, newlyHeldCents, { fromEdit: true });
   return { basisCents, heldForCheckCents: newlyHeldCents > 0 ? (request?.cents ?? 0) : 0, refundCheck };
 }

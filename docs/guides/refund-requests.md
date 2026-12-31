@@ -216,7 +216,13 @@ nothing is put on hold. The refund task says **CHECK FIRST** and names the credi
 note. If a second refund has already gone, dismiss the task and choose **Raised in
 error**. The app then counts that refund. If the credit note was for less than the
 task, the part still owed comes back on the list as a new task. Any other reason
-says nothing about the credit note, so the app asks again at the next refund.
+says nothing about the credit note, so the app asks again at the next refund. You
+can still give that answer while a card payment on the same booking is disputed.
+
+A refund you enter by hand for a booking change, and a refund a group organiser
+gets when their whole group is cancelled, leave out the credit note's amount. The
+app doesn't ask about it there. The first is refused if it needs that money, and
+the message says to check the credit note.
 
 The app never holds a refund when it is sure: there is no credit note, the credit
 note is older than every other refund on the booking, or it is the one the app

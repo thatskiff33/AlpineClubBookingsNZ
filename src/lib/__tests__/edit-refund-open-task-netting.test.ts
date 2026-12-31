@@ -8,6 +8,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 // ALP-1035: an edit's cash basis reads the card plan's hold-back; these payments have no open card refund row.
+// ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
+vi.mock("@/lib/xero-inbound/unproved-note-refund", async (importOriginal) => (await import("@/lib/__tests__/support/no-note-beside-rows")).nothingHeldForCheck(await importOriginal()));
 vi.mock("@/lib/card-plan-held-back", async (importOriginal) =>
   (await import("./support/card-plan-held-back-double")).supersededOnlyCardPlanHeldBack(await importOriginal()));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));

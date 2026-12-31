@@ -50,7 +50,7 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
       id, paymentId, noteIdOf, syncNote,
 
       /** A note typed into Xero that names no refund, on record before every refund the app raises, or after them. */
-      async typedNote(cents: number, { when = "after", nth = 1, applied = true }: { when?: "before" | "after"; nth?: number; applied?: boolean } = {}) {
+      async typedNote(cents: number, { when = "after", nth = 1, applied = true, read = true }: { when?: "before" | "after"; nth?: number; applied?: boolean; /** False: only its link is committed, and nothing has recounted the payment. */ read?: boolean } = {}) {
         const noteId = noteIdOf(nth);
         await db.xeroObjectLink.create({
           data: {
@@ -59,7 +59,7 @@ export function heldBankRefundBookings(prefix: string, database: () => PrismaCli
             createdAt: new Date(new Date().getTime() + (when === "before" ? -60_000 : 60_000 * nth)), metadata: { amountCents: cents, status: "AUTHORISED" },
           },
         });
-        await syncNote(noteId, cents, { applied });
+        if (read) await syncNote(noteId, cents, { applied });
       },
 
       /** Takes the second night off both guests ($200), or whatever the cash allows, back by bank transfer or as credit. */

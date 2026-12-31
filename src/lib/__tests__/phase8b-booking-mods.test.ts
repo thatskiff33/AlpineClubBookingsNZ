@@ -3,6 +3,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 // the door's rule that a save carries its preview's figures (pinned by
 // `modify-quoted-figures.test.ts`), so their figure-less bodies still reach it.
 // ALP-1230: no credit note stands beside these payments' rows.
+// ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
+vi.mock("@/lib/xero-inbound/uncounted-note-refunds", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noUncountedNoteRefunds());
 vi.mock("@/lib/xero-inbound/note-only-beside-rows", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noNoteBesideRows());
 vi.mock("@/lib/edit-quoted-figures", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/edit-quoted-figures")),

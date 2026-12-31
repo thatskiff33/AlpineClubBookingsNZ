@@ -33,6 +33,7 @@ export function heldRefundNote(facts: HeldRefundNoteFacts): string {
     : `A bank transfer refund of ${facts.amount} is on the refund list, with a check to make before it is paid. ${check} If there was only one refund, pay it. If the bank shows a second refund, do not pay it: dismiss it as "Raised in error". The app counts the second refund, and puts anything still owed back on the list.`;
 }
 
+/** Stored in tasks' reasons and read back by `carriesHeldCheck`: never reword it, or older tasks lose their answer. */
 const HELD_CHECK_MARK = " CHECK FIRST: ";
 
 /** Whether a refund task carries the check, so dismissing it as raised in error says the note was a second refund. */

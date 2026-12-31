@@ -83,6 +83,8 @@ const heldBack = vi.hoisted(() => ({
   })),
   readRefundedAfterCardPlanHeldBack: vi.fn<(db: unknown, paymentId: string) => Promise<number | null>>(async () => null),
 }));
+// ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
+vi.mock("@/lib/xero-inbound/unproved-note-refund", async (importOriginal) => (await import("@/lib/__tests__/support/no-note-beside-rows")).nothingHeldForCheck(await importOriginal()));
 vi.mock("@/lib/card-plan-held-back", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/card-plan-held-back")),
   ...heldBack,

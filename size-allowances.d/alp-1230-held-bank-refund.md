@@ -30,6 +30,10 @@ file: src/lib/booking-guest-removal-service.ts
 lines: 1138
 reason: one field on its result, for the route's email.
 
+file: src/lib/group-cancel.ts
+lines: 1159
+reason: one import, so its refund leaves alone what an unanswered credit note may have given back.
+
 file: src/lib/email-message-token-contract.ts
 lines: 744
 reason: one entry in the map every such template has to be in.

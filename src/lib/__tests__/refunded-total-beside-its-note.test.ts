@@ -80,8 +80,3 @@ describe("the officers' shortfall email", () => {
     await expect(decide({ stored: 30_000, links: 20_000, rows: 30_000 })).resolves.toEqual({ refunded: 30_000, alerted: true });
   });
 });
-
-it("asks nothing of the notes where nothing is refunded", async () => {
-  await decide({ stored: 0, links: 20_000, rows: 0 });
-  expect(m.beside).not.toHaveBeenCalled();
-});

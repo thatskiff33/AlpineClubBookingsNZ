@@ -51,6 +51,8 @@ const mocks = vi.hoisted(() => ({
 }));
 
 const heldMocks = vi.hoisted(() => ({ declineHeldRefund: vi.fn(), emailHeldRefundAnswer: vi.fn(), heldRequestEditCents: vi.fn() }));
+// ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
+vi.mock("@/lib/xero-inbound/uncounted-note-refunds", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noUncountedNoteRefunds());
 vi.mock("@/lib/held-refund-review", () => heldMocks);
 vi.mock("@/lib/require-recent-auth", () => ({
   requireRecentAuth: async () => ({ ok: true }),

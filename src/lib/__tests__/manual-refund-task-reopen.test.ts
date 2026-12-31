@@ -91,6 +91,8 @@ const mocks = vi.hoisted(() => ({
   withdrawRefundObligation: vi.fn(),
 }));
 
+// ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
+vi.mock("@/lib/xero-inbound/uncounted-note-refunds", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noUncountedNoteRefunds());
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/logger", () => ({ default: { error: mocks.logError, warn: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/prisma", () => ({
@@ -941,7 +943,7 @@ describe("reopening a dismissed bank refund void follow-up (ALP-1034, INV-PAY-11
     expect(mocks.lockPaymentForRefundedTotal).toHaveBeenLastCalledWith(tx, "pay-1");
     expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(paymentRowAt);
     const reads = [...mocks.aggregate.mock.invocationCallOrder, ...mocks.paymentRead.mock.invocationCallOrder];
-    expect(reads).toHaveLength(2); // the open hand-backs, then the payment with its card refund rows
+    expect(reads).toHaveLength(3); // how it was paid (ALP-1230), the open hand-backs, then the payment with its card refund rows
     for (const readAt of reads) expect(paymentRowAt).toBeLessThan(readAt);
     expect(mocks.creditAggregate).not.toHaveBeenCalled();
     expect(mocks.heldBackRead).not.toHaveBeenCalled();

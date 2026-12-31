@@ -97,6 +97,8 @@ function emailLogDelegate(store: Map<string, Row>) {
 
 vi.mock("@/lib/prisma", () => {
   const prisma: Record<string, unknown> = {
+    // ALP-1230: the held refund still waits for its answer, so its notice is still owed.
+    refundRequest: { count: async () => 1 },
     emailLog: emailLogDelegate(state.emailLogs),
     unrecognisedStripePayment: {
       findUnique: async ({ where }: { where: { stripePaymentIntentId?: string; id?: string } }) => {

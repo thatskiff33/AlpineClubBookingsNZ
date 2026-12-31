@@ -35,3 +35,19 @@ export const HELD_REFUND_BLOCKS_APPEAL_MESSAGE =
 /** The two answers, as the officer's buttons and their confirmation say them. */
 export const heldRefundSameLabel = (amount: string): string => `Same refund: pay ${amount}`;
 export const HELD_REFUND_SECOND_LABEL = "Second refund: pay nothing";
+
+/**
+ * A REFUND WITH PART OF IT ON HOLD (ALP-1230, `INV-PAY-194`), split one way for the cancel, its preview and an edit
+ * (`INV-SSOT-001`). `refundLeavingAlone` is the caller's own refund with that much of the cash left alone, asked once
+ * with only what is already gone or promised and once with everything in doubt, so what is newly held is exactly what
+ * the policy would have paid of the doubted cash. Where an officer's task pays, nothing is held.
+ */
+export function splitHeldRefund(
+  held: { spokenForCents: number; heldCents: number; leftAloneIfSecondCents: number } | null,
+  refundLeavingAlone: (cents: number) => number,
+): { wholeCents: number; owedIfSecondCents: number; newlyHeldCents: number } {
+  const wholeCents = refundLeavingAlone(held?.spokenForCents ?? 0);
+  const owedIfSecondCents = held ? Math.min(wholeCents, refundLeavingAlone(held.leftAloneIfSecondCents)) : wholeCents;
+  const holds = held !== null && held.heldCents > held.spokenForCents;
+  return { wholeCents, owedIfSecondCents, newlyHeldCents: holds ? wholeCents - owedIfSecondCents : 0 };
+}

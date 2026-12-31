@@ -52,13 +52,14 @@ export type OwedMarkerAlert<Snapshot extends OwedAlertSnapshot> = {
   /** What the alert is, for the log lines. */
   name: string;
   asSnapshot: (value: unknown) => Snapshot | null;
-  send: (marker: { bookingId: string; snapshot: Snapshot; now: Date }) => Promise<AdminAlertRecipientsResult | UnmuteableAdminAlertOutcome>;
+  /** `no-longer-needed` closes the alert unsent: what it asks has been answered. */
+  send: (marker: { bookingId: string; snapshot: Snapshot; now: Date }) => Promise<AdminAlertRecipientsResult | UnmuteableAdminAlertOutcome | "no-longer-needed">;
   /** Failed sends after which no more are tried. */
   maxUndelivered?: number;
 };
 
 /** Whether the send left the alert owed, for either sender's report: an ordinary admin alert's counts, or an unmuteable one's outcome. */
-function reachedNobody(result: AdminAlertRecipientsResult | UnmuteableAdminAlertOutcome): boolean {
+function reachedNobody(result: AdminAlertRecipientsResult | UnmuteableAdminAlertOutcome | "no-longer-needed"): boolean {
   return typeof result === "string" ? result === "undelivered" : adminAlertNeedsResend(result);
 }
 

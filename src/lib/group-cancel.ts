@@ -134,6 +134,7 @@ import { applyLocalRefundAllocation, foldIntoTransactionRefundedAmount, lockPaym
 import { foldMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold";
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { readHeldBankRefund } from "@/lib/xero-inbound/unproved-note-refund";
 import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 
@@ -168,7 +169,7 @@ async function planGroupCancelChildRefund(
     refundedAmountCents: Math.max(payment.refundedAmountCents, refundedAfterCents ?? 0),
     ...(extras ? { changeFeeCents: effectiveOrganiserPaidChangeFeeCents(payment.changeFeeCents, extras) } : {}),
     // #3827 (`INV-PAY-117`): cash an earlier edit or refund request already promised back by hand is not refunded twice.
-    openNonCancellationHandBackCents: await cancelNotOwnedCents(tx, payment.id, heldBack, { organiserCard: false }),
+    openNonCancellationHandBackCents: (await cancelNotOwnedCents(tx, payment.id, heldBack, { organiserCard: false })) + ((await readHeldBankRefund(tx, payment, { officerPays: true }))?.leftAloneIfSecondCents ?? 0), // ALP-1230 (`INV-PAY-194`): nor what an unanswered credit note may have given back
     finalPriceCents: child.finalPriceCents,
   });
   return { basisCents, ...calculateRefundAmount(basisCents, tier.days, tier.policy, "card") };

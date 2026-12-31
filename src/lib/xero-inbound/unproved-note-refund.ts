@@ -39,6 +39,7 @@ import { prisma } from "@/lib/prisma";
 import { readWaitingHeldRequest } from "./held-refund-answers";
 import { readUnnamedRefundNotes } from "./note-only-refunds";
 import { readNoteOnlyBesideRows, type UnclearRefundNote } from "./note-only-beside-rows";
+import { readUncountedNoteRefundCents } from "./uncounted-note-refunds";
 import { type OwedAlertScope, type OwedMarkerAlert, sendOwedMarkerAlerts } from "./owed-marker-alerts";
 
 type Tx = Prisma.TransactionClient;
@@ -51,7 +52,7 @@ export type HeldBankRefund = {
   memberId: string | null;
   /** The held request still waiting, and the refund it promises. */
   waiting: { requestId: string; cents: number } | null;
-  /** Gone or promised already, so no refund is sized on it and nothing new is held for it: the waiting request, and a note proved to be another refund that the stored total has not caught up with. */
+  /** Gone or promised already, so no refund is sized on it and nothing new is held for it: the waiting request, and `uncountedCents`. */
   spokenForCents: number;
   /** The cash this refund leaves alone: the above, and where the app would pay it, what the unanswered notes may have given back. */
   heldCents: number;
@@ -60,6 +61,10 @@ export type HeldBankRefund = {
   /** The notes nobody has answered. */
   notes: UnclearRefundNote[];
   refundRaisedAt: Date | null;
+  /** The part of `spokenForCents` the notes prove and the stored total has not caught up with. */
+  uncountedCents: number;
+  /** The stored total and the rows' refunds as this was read (`heldAfterRecount`). */
+  asRead: { refundedAmountCents: number; rowsCents: number };
 };
 
 /**
@@ -78,11 +83,10 @@ export async function readHeldBankRefund(db: Tx, seen: { id: string; source: Pay
   const leftCents = Math.max(0, payment.amountCents - payment.refundedAmountCents);
   // Nothing is left to refund, so there is nothing to hold or to check.
   if (leftCents === 0) return null;
-  const { rowsCents, provedCents, unclear, refundRaisedAt } = await readNoteOnlyBesideRows(db, paymentId);
+  const { rowsCents, unclear, refundRaisedAt } = await readNoteOnlyBesideRows(db, paymentId);
   const waiting = await readWaitingHeldRequest(db, payment.bookingId);
   const notes = unclear.filter((note) => note.answer !== "same");
-  // A note's link commits before the recount that adds it to the stored total, so what it proves is left alone here too.
-  const uncountedCents = provedCents > 0 ? Math.max(0, rowsCents + provedCents - payment.refundedAmountCents) : 0;
+  const uncountedCents = Math.min(leftCents, await readUncountedNoteRefundCents(db, paymentId));
   const promisedCents = waiting?.cents ?? 0;
   const doubtedCents = Math.max(promisedCents, notes.reduce((sum, note) => sum + note.cents, 0));
   const spokenForCents = Math.min(leftCents, uncountedCents + promisedCents);
@@ -90,7 +94,22 @@ export async function readHeldBankRefund(db: Tx, seen: { id: string; source: Pay
   if (leftAloneIfSecondCents === 0) return null;
   const booking = await db.booking.findUniqueOrThrow({ where: { id: payment.bookingId }, select: { memberId: true, organiserSettled: true } });
   const memberId = officerPays || booking.organiserSettled ? null : booking.memberId;
-  return { bookingId: payment.bookingId, paymentId, memberId, waiting, spokenForCents, heldCents: memberId === null ? spokenForCents : leftAloneIfSecondCents, leftAloneIfSecondCents, notes, refundRaisedAt };
+  return { bookingId: payment.bookingId, paymentId, memberId, waiting, spokenForCents, heldCents: memberId === null ? spokenForCents : leftAloneIfSecondCents, leftAloneIfSecondCents, notes, refundRaisedAt, uncountedCents, asRead: { refundedAmountCents: payment.refundedAmountCents, rowsCents } };
+}
+
+/**
+ * The same reading once the stored total has grown to `refundedAmountCents`. A recount that has since counted a note this
+ * reading found uncounted moved its cents onto the total, so they are left alone there and no longer here. What the rows
+ * grew by is another refund (a card's, by its webhook), never that note's.
+ */
+export async function heldAfterRecount(db: Pick<Tx, "paymentTransaction">, held: HeldBankRefund, refundedAmountCents: number): Promise<HeldBankRefund> {
+  const grownCents = refundedAmountCents - held.asRead.refundedAmountCents;
+  if (held.uncountedCents === 0 || grownCents <= 0) return held;
+  const rows = await db.paymentTransaction.aggregate({ where: { paymentId: held.paymentId }, _sum: { refundedAmountCents: true } });
+  const onRowsCents = Math.max(0, (rows._sum.refundedAmountCents ?? 0) - held.asRead.rowsCents);
+  const caughtUpCents = Math.min(held.uncountedCents, Math.max(0, grownCents - onRowsCents));
+  const less = (cents: number) => Math.max(0, cents - caughtUpCents);
+  return { ...held, spokenForCents: less(held.spokenForCents), heldCents: less(held.heldCents), leftAloneIfSecondCents: less(held.leftAloneIfSecondCents), uncountedCents: held.uncountedCents - caughtUpCents };
 }
 
 const noteSnapshots = (notes: readonly UnclearRefundNote[]): BankRefundHeldEventSnapshot["notes"] =>
@@ -210,12 +229,20 @@ export async function readHeldRequestNotes(
   return { refundRaisedAt: marker.snapshot.refundRaisedAt, notes: marker.snapshot.notes.map((note) => ({ ...note, stillInXero: standing.has(note.creditNoteId) })) };
 }
 
+/** Whether what the marker asks still waits for an officer. */
+async function stillWaits({ refundRequestId, manualRefundTaskId }: BankRefundHeldEventSnapshot): Promise<boolean> {
+  if (refundRequestId) return (await prisma.refundRequest.count({ where: { id: refundRequestId, status: "PENDING" } })) > 0;
+  return manualRefundTaskId !== null && (await prisma.manualRefundTask.count({ where: { id: manualRefundTaskId, status: "OPEN" } })) > 0;
+}
+
 const bankRefundHeldAlert = (format: ClubFormat): OwedMarkerAlert<BankRefundHeldEventSnapshot> => ({
   kind: BANK_REFUND_HELD_EVENT_KIND,
   name: "the notice of a bank transfer refund on hold (ALP-1230)",
   asSnapshot: asBankRefundHeldSnapshot,
   maxUndelivered: CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED,
   send: async ({ bookingId, snapshot }) => {
+    // Answered while its email was still owed: asking again would be wrong, so the notice is closed unsent.
+    if (!(await stillWaits(snapshot))) return "no-longer-needed";
     const booking = await prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { checkIn: true, checkOut: true, ...BOOKING_OWNER_NAME_SELECT } });
     return sendAdminBankRefundHeldAlert({ memberName: bookingOwnerName(booking), checkIn: booking.checkIn, checkOut: booking.checkOut, bookingId, held: snapshot.refundRequestId !== null, cents: snapshot.cents, notes: snapshot.notes, refundRaisedAt: snapshot.refundRaisedAt }, format);
   },

@@ -45,7 +45,7 @@ export async function countSecondRefund(tx: Tx, { bookingId, ...about }: { booki
   const standing = new Map(unnamed.map((note) => [note.linkedNoteId, note]));
   const already = await countedByOtherAnswers(tx, bookingId, marker.id);
   const live = booking.status !== BookingStatus.CANCELLED;
-  let leftToCount = live ? Infinity : (await refundAppealApprovalCeiling(tx, { id: payment.id, bookingId })).ceilingCents;
+  let leftToCount = live ? Infinity : (await refundAppealApprovalCeiling(tx, { id: payment.id, bookingId }, { countingNotes: true })).ceilingCents;
   const counted = new Map<string, number>();
   for (const { creditNoteId, cents } of notes) {
     const note = standing.get(creditNoteId);

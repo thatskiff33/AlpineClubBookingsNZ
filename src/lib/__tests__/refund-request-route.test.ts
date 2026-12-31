@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   cardDebtPaymentFindUnique: vi.fn(),
 }));
 
+// ALP-1230: no credit note to check here; `bank-refund-beside-its-note.realdb.test.ts` proves those.
+vi.mock("@/lib/xero-inbound/uncounted-note-refunds", async () => (await import("@/lib/__tests__/support/no-note-beside-rows")).noUncountedNoteRefunds());
 vi.mock("@/lib/auth", () => ({
   auth: mocks.auth,
 }));
@@ -37,6 +39,8 @@ vi.mock("@/lib/prisma", () => ({
     },
     refundRequest: {
       findFirst: (...args: unknown[]) => mocks.refundRequestFindFirst(...args),
+      // ALP-1230: no refund is on hold.
+      aggregate: async () => ({ _sum: { requestedAmountCents: null } }),
       create: (...args: unknown[]) => mocks.refundRequestCreate(...args),
     },
     manualRefundTask: {

@@ -120,6 +120,13 @@ export const REVIEW_REFUND_EXCEEDS_CASH_CARD_REFUND_AND_HAND_BACKS_MESSAGE =
   "Part of this payment is still owed as a card refund, and other refunds are already promised back by hand. Check the booking's payments, settle or dismiss those refund tasks, or confirm a smaller amount.";
 
 /**
+ * ALP-1230 (`INV-PAY-194`): the same cap, when only a credit note in Xero lowers it below the amount. The note may
+ * already have given this money back, so the officer settles what it is first.
+ */
+export const REVIEW_REFUND_EXCEEDS_CASH_NOTE_TO_CHECK_MESSAGE =
+  "A credit note in Xero may show that this money has already gone back, so refunding it now could pay it twice. Check the club's bank account. If a refund is on hold for this booking, answer it on the Refund requests page first. If the credit note repeats a refund already recorded here, void it in Xero, wait for the app to read it, then try again.";
+
+/**
  * #3949 (`INV-PAY-137`): the cap of a hand-back paid back to the group
  * organiser out of the group's internet-banking payment. The joiner's share of
  * that payment, less what has already gone back on it and the other refunds

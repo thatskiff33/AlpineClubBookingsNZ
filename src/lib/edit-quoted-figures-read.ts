@@ -4,7 +4,7 @@ import { bookingOwner, type BookingOwnerSource } from "@/lib/booking-owner";
 import { previewPaidReductionCreditGiveBackCents } from "@/lib/booking-modify-credit-give-back";
 import { reductionCardBasisCents, type BookingModificationSettlementOptions } from "@/lib/booking-modify-settlement-options";
 import type { LoadedBookingForModify } from "@/lib/booking-modify-validation";
-import { type HeldEdit, heldEditBasis } from "@/lib/held-edit-refund";
+import { heldEditBasis } from "@/lib/held-edit-refund";
 import type { CalendarDate } from "@/lib/club-time";
 import {
   assertEditQuotedFigures,
@@ -13,6 +13,9 @@ import {
   type EditQuotedFigures,
   type EditQuotedPriceFigures,
 } from "@/lib/edit-quoted-figures";
+
+/** What the preview also asks of the same edit (ALP-1230), beside its figures. */
+export { editRefundPartlyHeld } from "@/lib/held-edit-refund";
 
 type GiveBackRead = Parameters<typeof previewPaidReductionCreditGiveBackCents>[0];
 
@@ -35,6 +38,7 @@ export async function readEditQuotedFigures(
     settlementOptions,
     todayAtClub,
     quoted,
+    advice = false,
   }: {
     booking: GiveBackRead["booking"] & BookingOwnerSource & Pick<LoadedBookingForModify, "status" | "payment">;
     price: EditQuotedPriceFigures;
@@ -44,10 +48,12 @@ export async function readEditQuotedFigures(
     todayAtClub: CalendarDate;
     /** The figures the member's preview showed; absent for the preview itself and officer callers. */
     quoted?: EditQuotedFigures;
+    /** The preview, which holds no lock (`ModificationRefundCashRead`); every writer omits it. */
+    advice?: boolean;
   },
 ): Promise<EditQuotedFigures> {
   // ALP-1230: held cash is the bank payment's to return, never applied credit's, here as in the settlement.
-  const { basisCents: heldBasisCents } = await heldEditBasis(db, { booking, reduction });
+  const { basisCents: heldBasisCents } = await heldEditBasis(db, { booking, reduction }, { advice });
   const appliedCreditGiveBackCents = await previewPaidReductionCreditGiveBackCents({
     booking,
     ownerMemberId: bookingOwner(booking).memberId ?? null,
@@ -60,9 +66,6 @@ export async function readEditQuotedFigures(
   assertEditQuotedFigures(quoted, figures);
   return figures;
 }
-
-/** ALP-1230 (`INV-PAY-194`): whether saving this edit would hold some of its refund, for the preview to say. */
-export const editRefundPartlyHeld = async (db: Prisma.TransactionClient, edit: HeldEdit): Promise<boolean> => (await heldEditBasis(db, edit)).basisCents > 0;
 
 /**
  * #5516 (`INV-MOD-064`): an edit's settlement (`applyPaymentAdjustments`), held to the
