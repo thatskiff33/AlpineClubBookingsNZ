@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   subscriptionDeleteMany: vi.fn(),
   subscriptionUpdate: vi.fn(),
   objectLinkUpdateMany: vi.fn(),
+  objectLinkFindMany: vi.fn(),
   transaction: vi.fn(),
   lockSeason: vi.fn(),
   coverageFindMany: vi.fn(),
@@ -41,7 +42,7 @@ vi.mock("@/lib/prisma", () => ({
       createMany: mocks.subscriptionCreateMany,
       deleteMany: mocks.subscriptionDeleteMany,
     },
-    xeroObjectLink: { updateMany: mocks.objectLinkUpdateMany, findMany: vi.fn(async () => []) },
+    xeroObjectLink: { updateMany: mocks.objectLinkUpdateMany, findMany: mocks.objectLinkFindMany },
     membershipSubscriptionChargeCoverage: {
       findMany: mocks.coverageFindMany,
       findFirst: mocks.coverageFindFirst,
@@ -154,6 +155,7 @@ describe("membership charge reconciliation", () => {
       xeroObjectLink: { updateMany: mocks.objectLinkUpdateMany },
     }));
     mocks.memberFindMany.mockResolvedValue([]);
+    mocks.objectLinkFindMany.mockResolvedValue([]);
     mocks.getOnlineInvoice.mockResolvedValue({ body: { onlineInvoices: [{ onlineInvoiceUrl: "https://in.xero.com/invoice-family" }] } });
     mocks.getInvoice.mockResolvedValue({
       body: {
@@ -256,6 +258,26 @@ describe("membership charge reconciliation", () => {
       { cause: "SYSTEM_CHANGE" },
     );
     expect(mocks.settleHostingCoverage).toHaveBeenCalledWith({ limit: 50 });
+  });
+
+  it("a voided invoice also clears a row left on an other invoice already retired for it, and that invoice's link (ALP-1343)", async () => {
+    mocks.subscriptionFindUnique.mockResolvedValue({
+      id: "sub-void", status: "UNPAID", xeroInvoiceId: "invoice-void", xeroInvoiceNumber: "INV-V",
+      xeroOnlineInvoiceUrl: null, paidAt: null, chargeCoverage: [{ charge: { xeroInvoiceId: "invoice-void" } }],
+    });
+    mocks.objectLinkFindMany.mockResolvedValue([{ xeroObjectId: "invoice-family-retired" }]);
+    mocks.getInvoice.mockResolvedValue({
+      body: { invoices: [{ invoiceID: "invoice-void", type: Invoice.TypeEnum.ACCREC, status: Invoice.StatusEnum.VOIDED }] },
+    });
+
+    await checkMembershipStatus("family-member-2", 2026);
+
+    const gone = { in: ["invoice-void", "invoice-family-retired"] };
+    expect(mocks.objectLinkFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ localId: "sub-void", active: false }) }));
+    expect(mocks.subscriptionUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { memberId: "family-member-2", seasonYear: 2026, xeroInvoiceId: gone },
+    }));
+    expect(mocks.objectLinkUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ xeroObjectId: gone, active: true }) }));
   });
 
   it("refreshes a non-recipient family subscription by its immutable charge invoice", async () => {

@@ -161,7 +161,7 @@ function InvoicedMembers({ rows, seasonYear, canEdit, disabled, post }: {
   async function excludeInvoice(memberId: string, name: string, invoice: { id: string; number: string | null }) {
     const accepted = await confirm({
       title: `Exclude ${invoice.number ?? invoice.id} for ${name}?`,
-      description: `Only do this if the invoice is not a subscription for ${seasonYear}. The next run may bill the member or family again. Nothing changes in Xero. This cannot be undone. Mark family as already invoiced can hold the family again, but not ${name}: if their own invoice is voided later, they are billed again.`,
+      description: `Only do this if the invoice is not a subscription for ${seasonYear}. The next run may bill the member or family again. Nothing changes in Xero. This cannot be undone. Mark family as already invoiced can hold the family again, but not a member billed on their own: if that invoice is voided later, they are billed again.`,
       confirmLabel: "Exclude invoice",
     });
     if (accepted) await post({ action: "EXCLUDE_OTHER_INVOICE", seasonYear, memberId, invoiceId: invoice.id });
