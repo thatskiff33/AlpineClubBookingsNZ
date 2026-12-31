@@ -114,8 +114,11 @@ export const XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE = "SUPPLEMENTARY_INVOICE_ST
  * invoice bills more, or less, than the booking is worth. No send failed: the
  * stored message is the app's own instructions, shown whole (ALP-1257).
  * UNMATCHED_CASH (ALP-1198): cash on an invoice an officer named, to check.
+ * REFUND_NOTE_REFUSED (ALP-1294): a refund of a cancelled booking whose credit
+ * note the app would not queue. CARD_MONEY_LEFT_OFF (ALP-1294): card money of a
+ * cancelled booking its invoice was too small to hold.
  */
-export const PRIMARY_INVOICE_REVIEW_CODES = { OVERBILLED: "PRIMARY_INVOICE_OVERBILLED", UNDERBILLED: "PRIMARY_INVOICE_UNDERBILLED", UNMATCHED_CASH: "PRIMARY_INVOICE_UNMATCHED_CASH" } as const;
+export const PRIMARY_INVOICE_REVIEW_CODES = { OVERBILLED: "PRIMARY_INVOICE_OVERBILLED", UNDERBILLED: "PRIMARY_INVOICE_UNDERBILLED", UNMATCHED_CASH: "PRIMARY_INVOICE_UNMATCHED_CASH", REFUND_NOTE_REFUSED: "PRIMARY_INVOICE_REFUND_NOTE_REFUSED", CARD_MONEY_LEFT_OFF: "PRIMARY_INVOICE_CARD_MONEY_LEFT_OFF" } as const;
 
 /**
  * ALP-1343 (`INV-MONEY-059`): the officer's task where a member's season holds

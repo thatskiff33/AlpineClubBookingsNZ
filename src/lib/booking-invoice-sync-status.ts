@@ -71,8 +71,8 @@ import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
  *
  * It is answered by `xero-booking-invoice-evidence.ts`, which is its one home
  * and which states the whole argument. In one line: `failXeroSyncOperation`
- * never writes `xeroObjectId`, so reading the question off that column answers
- * *no* for every first-attempt failure — including the failures that happened
+ * never writes `xeroObjectId`, so reading the question off that column alone answers
+ * *no* for a failure from before ALP-1294 — including the failures that happened
  * AFTER Xero accepted the invoice, where telling an officer no invoice exists
  * walks them into raising a second one. The evidence is what the workflow
  * persisted before it could fail.

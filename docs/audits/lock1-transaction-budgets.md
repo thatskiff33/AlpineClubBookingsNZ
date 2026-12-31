@@ -315,7 +315,7 @@ the opener's callback.
 | `lib/xero-group-settlement-invoice-email.ts` | \$transaction | `runGroupInvoiceEmailFence#1` | direct | 10 s / 10 s (#4919, from main) | exception |
 | `lib/xero-group-settlement-invoices.ts` | \$transaction | `bindCreatedGroupSettlementInvoice#1` | `bindCreatedGroupSettlementInvoice` | defaults | budget |
 | `lib/xero-inbound/invoice-paid-effects.ts` | \$transaction | `syncInternetBankingPaymentsForPaidInvoice#1` | direct | defaults | budget |
-| `lib/xero-primary-invoice-fee-gap.ts` | \$transaction | `persistPrimaryInvoiceLink#1` | direct | defaults (joined in ALP-1198) | budget |
+| `lib/xero-primary-invoice-fee-gap.ts` | \$transaction | `savePrimaryInvoiceLink#1` | direct | defaults (joined in ALP-1198; every save since ALP-1294) | budget |
 | `lib/xero-resolve-booking-invoice.ts` | \$transaction | `nameInvoiceOnRow#1` | direct | none (new in ALP-1198) | budget |
 | `lib/xero-resolve-member-credit-note.ts` | \$transaction | `recordMemberCreditNote#1` | `lockMemberCreditNoteRecord` | none (new in ALP-1198) | budget |
 | `lib/xero-resolve-member-credit-note.ts` | \$transaction | `withdrawMemberCreditNote#1` | `lockMemberCreditNoteRecord` | none (new in ALP-1198) | budget |

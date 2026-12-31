@@ -430,6 +430,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-190` | An officer's answer sends only what a hand-made refund left owed |
 | `INV-PAY-192` | A refund only its Xero note records counts once |
 | `INV-PAY-193` | A payment that finds the lodge full tells member and officers once |
+| `INV-PAY-194` | A cancelled booking is invoiced only for money or credit it settled |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |
@@ -554,6 +555,7 @@ Prefix `INV-MOD`.
 | `INV-MOD-062` | An edit settles only the figures its preview showed |
 | `INV-MOD-063` | An officer's work-party correction prices a started stay whole |
 | `INV-MOD-064` | A reduction settles only the refund and credit split previewed |
+| `INV-MOD-065` | Approving a parked booking that owes nothing books it |
 
 ### Adult-member hosting
 

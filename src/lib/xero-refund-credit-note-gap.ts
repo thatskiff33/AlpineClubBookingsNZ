@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
 import { cardRefundGapCents, heldShareCents, readCardRefundVoidHold, type CardRefundVoidShares } from "@/lib/card-refund-void-hold";
 import { prisma } from "@/lib/prisma";
-import { refundNoteUncoveredCents, resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
+import { refundNoteUncoveredCents, resolveRefundNoteEligibleCash, type RefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
 import { readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents } from "@/lib/xero-resolved-in-xero-fences";
 
 export interface RefundCreditNoteGap {
@@ -71,12 +71,24 @@ export async function readRefundCreditNoteGap(
   payment: { id: string; bookingId: string; refundedAmountCents: number },
   db: Prisma.TransactionClient = prisma,
 ): Promise<RefundCreditNoteGap> {
+  return (await readRefundCreditNoteGapWithEvidence(payment, db)).gap;
+}
+
+export async function readRefundCreditNoteGapWithEvidence(
+  payment: { id: string; bookingId: string; refundedAmountCents: number },
+  db: Prisma.TransactionClient = prisma,
+) {
+  const eligible = await resolveRefundNoteEligibleCash(payment, db);
+  return { eligible, gap: await gapForEligibleCash(payment, eligible, db) };
+}
+
+async function gapForEligibleCash(payment: { id: string }, eligible: RefundNoteEligibleCash, db: Prisma.TransactionClient): Promise<RefundCreditNoteGap> {
   // #2902: cash evidence first — an account-credit-only cancellation resolves
   // to zero cash and is excluded before any coverage is summed, so no gap is
   // ever measured for it. #3635 round-3 R1: the cash a note may answer, so a
   // refund of a late capture Xero never received is not a gap - the self-heal
   // must not raise it a day later.
-  const { eligibleCashCents, lateCaptureExcludedCents, neverReceivedExcludedCents } = await resolveRefundNoteEligibleCash(payment, db);
+  const { eligibleCashCents, lateCaptureExcludedCents, neverReceivedExcludedCents } = eligible;
   // Read either way: what an officer resolved by hand is reported even where
   // no note is owed (`INV-INT-025`).
   const resolved = await readResolvedRefundCreditNoteCoverage(payment.id, db);

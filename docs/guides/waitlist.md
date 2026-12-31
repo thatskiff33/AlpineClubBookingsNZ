@@ -265,6 +265,8 @@ which nights passed, and the dates and price now.
 - **Credit** used on the booking above the new price goes back to the member.
 - **If nothing is left to pay**, the stay is booked when you approve it. If the
   lodge has no bed, nothing changes: free a bed and approve again, or decline.
+  If another booking holds the whole lodge, the message says so: clear that hold
+  and approve again, or decline.
   If you choose to email the member, they get the approval and the confirmation.
 - **If the price would fall and the booking already has an invoice, a bank transfer
   or a payment**, it cannot be approved. Decline it, then make a new booking for

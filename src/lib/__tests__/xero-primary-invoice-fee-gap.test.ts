@@ -1,13 +1,14 @@
+import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 import { PaymentSource } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   payment: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findUniqueOrThrow: vi.fn() },
-  memberCredit: { groupBy: vi.fn() },
+  memberCredit: { groupBy: vi.fn(), findFirst: vi.fn(async () => null) },
   bookingModification: { findMany: vi.fn() },
   xeroSyncOperation: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
   xeroObjectLink: { findFirst: vi.fn(), findMany: vi.fn() },
-  booking: { findUniqueOrThrow: vi.fn() },
+  booking: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() },
   enqueue: vi.fn(),
   review: vi.fn(),
   closeTasks: vi.fn(async () => ({ resolvedTaskId: null as string | null })),
@@ -391,6 +392,7 @@ describe("the primary invoice's change-fee gap (#3955 X4)", () => {
 
   it("MUTATION round 5, finding 2: the credit the cap allows for is the allocation engine's ledger figure, behind the settle's gate", async () => {
     const card = { ...unpaid, status: "SUCCEEDED", amountCents: 8_500, creditAppliedCents: 2_000 };
+    mocks.booking.findUnique.mockResolvedValue({ status: "PAID", payment: null });
     // The mirror says 20.00; the ledger still has 30.00 to allocate.
     mocks.memberCredit.groupBy.mockResolvedValue([{ appliedToBookingId: "booking_1", _sum: { amountCents: -3_000 } }]);
     await expect(cardSettleAppliedCreditCents("booking_1", card)).resolves.toBe(3_000);
@@ -405,6 +407,36 @@ describe("the primary invoice's change-fee gap (#3955 X4)", () => {
     mocks.memberCredit.groupBy.mockClear();
     await expect(cardSettleAppliedCreditCents("booking_1", { ...card, source: PaymentSource.INTERNET_BANKING })).resolves.toBe(0);
     expect(mocks.memberCredit.groupBy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { status: "CANCELLED", captured: false, cents: 0 },
+    { status: "CANCELLED", captured: true, cents: 3_000 },
+    { status: "PAID", captured: false, cents: 3_000 },
+  ])("MUTATION ALP-1294: credit a cancel settled is never counted as about to pay the invoice: $status, captured $captured, is $cents", async ({ status, captured, cents }) => {
+    mocks.memberCredit.groupBy.mockResolvedValue([{ appliedToBookingId: "booking_1", _sum: { amountCents: -3_000 } }]);
+    const payment = { id: "pay_1", bookingId: "booking_1", source: PaymentSource.STRIPE, status: "SUCCEEDED", amountCents: 0, refundedAmountCents: 0, creditAppliedCents: 3_000 };
+    const db = {
+      memberCredit: { groupBy: mocks.memberCredit.groupBy, findFirst: vi.fn(async () => null) },
+      booking: { findUnique: vi.fn(async () => ({ status, payment: { ...payment, transactions: captured ? [{ status: "SUCCEEDED" }] : [], booking: { organiserSettled: false, parentBookingId: null } } })) },
+    } as unknown as NonNullable<Parameters<typeof cardSettleAppliedCreditCents>[2]>;
+    await expect(cardSettleAppliedCreditCents("booking_1", payment, db)).resolves.toBe(cents);
+  });
+
+  it("MUTATION ALP-1294: a link's save that loses every wait for lock(1) says so in plain words, and any other failure stands as it is", async () => {
+    const save = () =>
+      persistPrimaryInvoiceLink({
+        operationId: "op_retry", paymentId: "pay_1", xeroInvoiceNumber: "INV-1", billed: primaryInvoiceBilledFee("inv_1", [guestLine]),
+        built: { worthCents: 20_000, lineTotalCents: 20_000 }, primaryInvoiceCashCents: 0, primaryInvoiceAttemptedCashCents: 0,
+      });
+    const lost = Object.assign(new Error("Transaction API error"), { code: "P2028" });
+    mocks.payment.updateMany.mockRejectedValue(lost);
+    const error = await save().catch((thrown: unknown) => thrown);
+    expect(mocks.payment.updateMany).toHaveBeenCalledTimes(3);
+    expect(error).toMatchObject({ name: "BookingInvoiceNotLinkedError", cause: lost });
+    expect(xeroSyncErrorFields(error)).toEqual({ lastErrorCode: null, lastErrorMessage: expect.stringMatching(/^Invoice INV-1 .*is in Xero for this booking, but the database was busy.*Press Retry in background/) });
+    mocks.payment.updateMany.mockReset().mockRejectedValueOnce(new Error("no such row"));
+    await expect(save()).rejects.toThrow("no such row");
   });
 
   it("round 5, finding 3: only a partial cap whose remainder no gap invoice takes is reported", () => {
@@ -617,7 +649,7 @@ describe("the primary invoice's change-fee gap (#3955 X4)", () => {
       persistPrimaryInvoiceLink({
         operationId: "op_retry", paymentId: "pay_1", xeroInvoiceNumber: "INV-1", billed: primaryInvoiceBilledFee("inv_1", [guestLine]),
         built: { worthCents: 20_000, lineTotalCents: 20_000 }, primaryInvoiceCashCents: 0, primaryInvoiceAttemptedCashCents: 0,
-        namedByOfficer: { stored: {}, foundCancelled: false, raiseTasks },
+        savedWithLink: { stored: {}, foundCancelled: false, raiseTasks },
       });
     const atLink = await save();
     expect(raiseTasks.mock.calls).toEqual([[expect.anything(), atLink]]);

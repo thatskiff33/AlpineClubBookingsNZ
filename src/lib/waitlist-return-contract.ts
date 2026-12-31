@@ -97,10 +97,11 @@ type WaitlistStrandAuditReader = Prisma.TransactionClient | PrismaClient;
  *  3. `adminShiftBookingDates` (same file) — no $0 settle at all, and it
  *     releases a free `PENDING` non-member hold with every price field left as
  *     booked;
- *  4. `admin/bookings/[id]/review/route.ts` — an `AWAITING_REVIEW` approval
- *     with no price check, and `booking-create.ts` deliberately skips the $0
- *     auto-`PAID` settle under `review.blockForReview`, so the booking it
- *     releases provably has no payment row;
+ *  4. `admin/bookings/[id]/review/route.ts` — an `AWAITING_REVIEW` approval of a
+ *     free booking that belongs to a booking request, or of one whose review
+ *     opened without parking it, because a guest left a full lodge. Before ALP-1324 any free
+ *     booking parked for review came out this way, and rows left then remain;
+ *     `approveParkedStay` now books those (`INV-MOD-065`);
  *  5. `cron-group-settlement-reaper.ts` — a price-blind `CONFIRMED ->
  *     PAYMENT_PENDING` revert of an `ORGANISER_PAYS` group child, which is
  *     never billed and never gets a payment row of its own;

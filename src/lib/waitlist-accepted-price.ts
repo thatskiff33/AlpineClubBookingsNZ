@@ -40,7 +40,7 @@ import {
 } from "@/lib/promo-guest-scope";
 import { writeNightsLeft, type WaitlistStayLeft } from "@/lib/waitlist-nights-left";
 
-/** What approving a waitlist stay reads: what an edit reads, and whom each code took something off for. */
+/** What approving a parked stay reads: what an edit reads, whom each code took something off for, and the request it holds beds for. */
 export const WAITLIST_APPROVAL_INCLUDE = {
   ...EDIT_DOOR_BOOKING_INCLUDE,
   promoRedemptions: {
@@ -58,6 +58,7 @@ export const WAITLIST_APPROVAL_INCLUDE = {
       },
     },
   },
+  heldForBookingRequest: { select: { id: true } },
 } satisfies Prisma.BookingInclude;
 
 export type WaitlistApprovalBooking = Prisma.BookingGetPayload<{ include: typeof WAITLIST_APPROVAL_INCLUDE }>;

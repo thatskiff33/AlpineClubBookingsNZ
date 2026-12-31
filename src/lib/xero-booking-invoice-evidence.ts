@@ -9,9 +9,10 @@ import { prisma } from "@/lib/prisma";
  * The obvious answer is `XeroSyncOperation.xeroObjectId`, and it is wrong in the
  * one case that matters. **`failXeroSyncOperation` never writes that column** —
  * it writes the status, the error code, the redacted message, the response
- * payload and the completion time, and nothing else. Only
- * `completeXeroSyncOperation` writes the object id. So on a first-attempt
- * failure the id is null BY CONSTRUCTION, and reading "did the invoice reach
+ * payload and the completion time, and nothing else. Until ALP-1294 only
+ * `completeXeroSyncOperation` wrote the object id; the create now writes it as
+ * soon as Xero answers, but an older row, and one whose write failed, still has
+ * none. So a null id on a failed row proves nothing, and reading "did the invoice reach
  * Xero?" off it answers *no* for every failure — including the failures where
  * the answer is yes.
  *
@@ -56,10 +57,11 @@ import { prisma } from "@/lib/prisma";
  *
  * ## WHAT IT CANNOT ANSWER
  *
- * A throw inside the payment stamp itself leaves no local record at all, and
- * neither does a worker killed between Xero accepting the invoice and that
- * write. There is nothing in this database to read, so `exists` is `false` and
- * the reading is honest rather than certain. The stale-RUNNING states are
+ * A throw inside the payment stamp itself leaves neither record, so `exists` is
+ * `false` and the reading is honest rather than certain. Since ALP-1294 the
+ * operation row then names the invoice (`nameMadeInvoiceOnRow`), which this
+ * module does not read; its Retry links that invoice and raises no other. A
+ * worker killed before even that write leaves nothing to read at all. The stale-RUNNING states are
  * reported as an explicitly UNKNOWN invoice state for exactly this reason
  * (`booking-invoice-sync-status.ts`), which is the case a worker death lands in.
  */

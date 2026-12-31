@@ -768,15 +768,15 @@ describe("#2262 guard 2 — Xero refusals", () => {
     expect(mocks.paymentUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("refuses while an officer has named the booking's invoice and the app has not linked it (ALP-1198)", async () => {
+  it.each(["invoiceNamedByOfficer", "invoiceNamedByApp"])("refuses while the booking's invoice is named and the app has not linked it: %s (ALP-1198, ALP-1294)", async (mark) => {
     // MUTATION: the named-invoice read removed from `assertNoXeroInvoiceEvidence`.
     mocks.xeroSyncOperationFindMany.mockResolvedValue([
-      { id: "op-3", status: "FAILED", xeroObjectId: "inv-1", xeroObjectNumber: "INV-0042", requestPayload: { invoiceNamedByOfficer: true } },
+      { id: "op-3", status: "FAILED", xeroObjectId: "inv-1", xeroObjectNumber: "INV-0042", requestPayload: { [mark]: true } },
     ]);
 
     await expect(settle()).rejects.toMatchObject({
       status: 409,
-      message: expect.stringMatching(/given the number of this booking’s Xero invoice.*Retry that operation/),
+      message: expect.stringMatching(/^This booking’s Xero invoice is already in Xero.*Retry its operation/),
     });
     expect(mocks.xeroSyncOperationFindMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ correlationKey: buildXeroBookingInvoiceCorrelationKey("booking-1") }),

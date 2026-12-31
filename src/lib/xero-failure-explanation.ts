@@ -449,7 +449,9 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
       return done(
         known(
           "INVOICE_WORTH_GAP",
-          code === PRIMARY_INVOICE_REVIEW_CODES.UNMATCHED_CASH ? "A payment on this booking's first Xero invoice needs checking." : `This booking's first Xero invoice bills ${compared} than the booking is worth.`,
+          code === PRIMARY_INVOICE_REVIEW_CODES.UNMATCHED_CASH ? "A payment on this booking's first Xero invoice needs checking."
+          : code === PRIMARY_INVOICE_REVIEW_CODES.REFUND_NOTE_REFUSED ? "A refund of this cancelled booking has no credit note in Xero."
+          : code === PRIMARY_INVOICE_REVIEW_CODES.CARD_MONEY_LEFT_OFF ? "Some of this cancelled booking's card money is not on its first Xero invoice." : `This booking's first Xero invoice bills ${compared} than the booking is worth.`,
           ownMessage(message),
           FOLLOW_OWN_MESSAGE,
         ),

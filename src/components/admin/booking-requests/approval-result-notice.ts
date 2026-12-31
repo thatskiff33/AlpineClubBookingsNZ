@@ -83,7 +83,8 @@ export function bookingReviewNotice(review: {
 /**
  * The nights and price an approval released a waitlist stay for (`INV-CAP-044`):
  * nights can pass while it waits for review. Then whether that booked it, with
- * nothing left to pay, and what credit went back. Empty for every other decision.
+ * nothing left to pay, and what credit went back. Also said of any other parked
+ * booking the approval booked (`INV-MOD-065`). Empty for every other decision.
  */
 export function releasedStaySentence(
   answer: {
@@ -102,7 +103,7 @@ export function releasedStaySentence(
 }
 
 /**
- * #1790 honesty: approve sends the review-approved email and, for a waitlist stay
+ * #1790 honesty: approve sends the review-approved email and, for a parked stay
  * with nothing left to pay, the booking-confirmed one (ALP-1269). Suppressing
  * withholds both, so it means no email at all. Reject also triggers the shared cancellation flow,
  * whose cancellation notice is deliberately always-notify (#1730,
