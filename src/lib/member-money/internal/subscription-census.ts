@@ -37,7 +37,7 @@ import { receiptsOfCharges, type ChargeReceipt } from "./subscription-receipt-re
 export type SubscriptionCensusFault =
   | "CHARGE_WITHOUT_EVENT" | "CHARGE_AMOUNT_DRIFT" | "CHARGE_POSTED_TWICE" | "EVENT_WITHOUT_CHARGE" | "PAID_WITHOUT_PROOF"
   | "PAYMENT_ON_UNSETTLED_CHARGE" | "PAID_CHARGE_BILLED_AGAIN" | "REPLACED_CHARGE_STILL_OWED" | "REVERSAL_DRIFT"
-  | "DELETED_PAYMENT_STANDS" | "APP_ONLY_CHARGE_IN_XERO";
+  | "DELETED_PAYMENT_STANDS" | "APP_ONLY_CHARGE_IN_XERO" | "MARK_WITHOUT_RECEIPT_AFTER_REBILL";
 export type SubscriptionCensusNote = "CASH_HELD" | "PART_MARKED_FAMILY" | "NOBODY_LEFT_TO_PAY" | "VOIDED_DEBT_STANDS";
 export interface SubscriptionCensusFinding<Kind extends string> { kind: Kind; chargeId: string; seasonYear: number | null; cents: number }
 export interface SubscriptionCensus {
@@ -49,7 +49,10 @@ export interface SubscriptionCensus {
 const PAGE = 200;
 const CHARGE_SELECT = {
   id: true, seasonYear: true, status: true, billingBasis: true, appOnly: true, xeroInvoiceId: true, chargedAmountCents: true, createdAt: true,
-  coverage: { select: { subscriptionId: true, releasedAt: true, subscription: { select: { status: true, manuallyMarkedPaidAt: true, member: { select: { cancelledAt: true } } } } } },
+  coverage: { select: { subscriptionId: true, releasedAt: true, subscription: { select: {
+    status: true, manuallyMarkedPaidAt: true, member: { select: { cancelledAt: true } },
+    chargeCoverage: { where: { releasedAt: null }, select: { chargeId: true } },
+  } } } },
   ageUpAdjustment: { select: { xeroInvoiceStatus: true } },
 } as const satisfies Prisma.MembershipSubscriptionChargeSelect;
 type Charge = Prisma.MembershipSubscriptionChargeGetPayload<{ select: typeof CHARGE_SELECT }>;
@@ -164,6 +167,10 @@ function compareCharge(
     return;
   }
   if (charge.status === "VOIDED") {
+    if (books.reversed && !books.receipts.some((receipt) => receipt.kind === "manual") &&
+      charge.coverage.some(({ subscription }) => subscription.manuallyMarkedPaidAt && !subscription.chargeCoverage.length)) {
+      fault("MARK_WITHOUT_RECEIPT_AFTER_REBILL", charge.chargedAmountCents);
+    }
     // A void releases its members, so all it covered say whether it was paid since.
     if (unpaid > 0 && paidBy(charge.coverage)) fault("PAID_WITHOUT_PROOF", unpaid);
     else if (unpaid > 0) note("VOIDED_DEBT_STANDS", unpaid);

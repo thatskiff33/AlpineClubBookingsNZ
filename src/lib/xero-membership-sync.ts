@@ -11,7 +11,7 @@ import { Invoice, type XeroClient } from "xero-node";
 import logger from "@/lib/logger";
 import { prisma } from "./prisma";
 import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
-import { lockChargesCovering, postManualSubscriptionReceiptWhenSettled, reverseManualSubscriptionReceipts } from "@/lib/subscription-journal-postings";
+import { lockChargesCovering, postManualSubscriptionReceiptWhenSettled, reverseManualSubscriptionReceipts, reverseUnsettledSubscriptionReceipts } from "@/lib/subscription-journal-postings";
 import { isVoidedXeroInvoice, recordSubscriptionInvoicePayments } from "@/lib/subscription-xero-receipts";
 import { clubSeasonYear } from "./financial-year";
 import { SEASON_YEAR_MAX, SEASON_YEAR_MIN } from "@/lib/season-year-range";
@@ -459,11 +459,9 @@ async function writeXeroDerivedSubscriptionState(input: {
     clubToday(await readClubTimeZoneOutsideRequest()),
   );
   // #4519: resolved before the transaction for the same reason.
-  const journal = input.status === "NOT_REQUIRED" ? await resolveSubscriptionMoneyPostingContext() : null;
+  const journal = await resolveSubscriptionMoneyPostingContext();
   const outcome = await prisma.$transaction(async (tx) => {
-    const existing = journal
-      ? await tx.memberSubscription.findUnique({ where: { memberId_seasonYear: { memberId: input.memberId, seasonYear: input.seasonYear } }, select: { id: true } })
-      : null;
+    const existing = await tx.memberSubscription.findUnique({ where: { memberId_seasonYear: { memberId: input.memberId, seasonYear: input.seasonYear } }, select: { id: true } });
     // The charges before the row, as a mark by hand takes them.
     const heldChargeIds = existing ? await lockChargesCovering(tx, existing.id) : [];
     const data = {
@@ -514,7 +512,8 @@ async function writeXeroDerivedSubscriptionState(input: {
       }
     }
     // An exempt member may be the last of a family whose others were marked paid by hand.
-    if (journal && existing) await postManualSubscriptionReceiptWhenSettled(tx, journal, { subscriptionId: existing.id, heldChargeIds, marking: false });
+    if (existing && input.status === "NOT_REQUIRED") await postManualSubscriptionReceiptWhenSettled(tx, journal, { subscriptionId: existing.id, heldChargeIds, marking: false });
+    else await reverseUnsettledSubscriptionReceipts(tx, journal, heldChargeIds);
     await enqueueHostingCoverageReevaluationForMember(
       input.memberId,
       tx,
@@ -907,6 +906,7 @@ export async function checkMembershipStatus(
         // Xero's answer replaces the mark, so the cash it recorded comes out too:
         // left in, Xero's own payment for the same money would be counted beside it.
         if (markedByHand) await reverseManualSubscriptionReceipts(tx, journal, { chargeIds, actorMemberId: null });
+        else await reverseUnsettledSubscriptionReceipts(tx, journal, chargeIds);
         // Paid on an invoice of their own, they may be the last of a family whose others were marked by hand.
         if (row.status === "PAID") await postManualSubscriptionReceiptWhenSettled(tx, journal, { subscriptionId: row.id, heldChargeIds: chargeIds, marking: false });
         await enqueueHostingCoverageReevaluationForMember(
@@ -1043,7 +1043,9 @@ export async function releaseVoidedSubscriptionInvoice(input: {
   const goneInvoiceIds = input.voidedInvoiceId
     ? [input.voidedInvoiceId, ...await readRetiredOtherInvoiceIds(input.subscriptionId)]
     : [];
+  const journal = await resolveSubscriptionMoneyPostingContext();
   const outcome = await prisma.$transaction(async (tx) => {
+    const chargeIds = input.subscriptionId ? await lockChargesCovering(tx, input.subscriptionId) : [];
     let coverageReleased = false;
     let chargeVoidedId: string | null = null;
     let qualificationChanged = false;
@@ -1088,6 +1090,7 @@ export async function releaseVoidedSubscriptionInvoice(input: {
       });
       qualificationChanged = subscriptionUpdate.count > 0;
       if (qualificationChanged) {
+        await reverseUnsettledSubscriptionReceipts(tx, journal, chargeIds);
         await enqueueHostingCoverageReevaluationForMember(
           input.memberId,
           tx,

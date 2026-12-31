@@ -369,6 +369,7 @@ describe("membership charge reconciliation", () => {
         paidAt: null,
         chargeCoverage: [{ charge: { xeroInvoiceId: "invoice-family" } }],
       })
+      .mockResolvedValueOnce({ id: "sub-mid" })
       // …after the write fence skips the row, the surviving read shows the
       // manual PAID that a treasurer recorded during the Xero round-trips.
       .mockResolvedValueOnce({

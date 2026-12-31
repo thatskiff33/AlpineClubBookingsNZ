@@ -22,6 +22,8 @@
  * (`INV-LOCK-001`..`003`, `docs/CONCURRENCY_AND_LOCKING.md`).
  */
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
+import { lockChargesCovering, reverseUnsettledSubscriptionReceipts } from "@/lib/subscription-journal-postings";
 import { Invoice, type XeroClient } from "xero-node";
 
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
@@ -221,9 +223,11 @@ export async function excludeOtherSubscriptionInvoice(
 ): Promise<boolean> {
   // `INV-LOCK-004`: the club's day is read before the transaction opens.
   const today = dateOnlyInstantOf(clubToday(await readClubTimeZoneOutsideRequest()));
+  const journal = await resolveSubscriptionMoneyPostingContext();
   const outcome = await prisma.$transaction(async (tx) => {
     const row = await tx.memberSubscription.findUnique({ where: { memberId_seasonYear: { memberId, seasonYear } }, select: { id: true } });
     if (!row) return { excluded: false, cleared: false };
+    const chargeIds = await lockChargesCovering(tx, row.id);
     await lockSeasonRows(tx, [row.id]);
     const retired = await tx.xeroObjectLink.updateMany({
       where: { ...otherLink, localId: row.id, xeroObjectId: invoiceId, active: true },
@@ -231,6 +235,7 @@ export async function excludeOtherSubscriptionInvoice(
     });
     if (retired.count === 0) return { excluded: false, cleared: false };
     const { count } = await tx.memberSubscription.updateMany({ where: { id: row.id, xeroInvoiceId: invoiceId }, data: UNINVOICED_SEASON_ROW });
+    if (count > 0) await reverseUnsettledSubscriptionReceipts(tx, journal, chargeIds);
     await tx.xeroObjectLink.updateMany({
       where: { localModel: otherLink.localModel, localId: row.id, xeroObjectId: invoiceId, role: "SUBSCRIPTION_INVOICE", active: true },
       data: { active: false },

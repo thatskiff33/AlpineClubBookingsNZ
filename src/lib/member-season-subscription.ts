@@ -79,7 +79,7 @@ export async function claimBilledSeasonRows(tx: Pick<Prisma.TransactionClient, "
   let claimed = 0;
   for (const status of [...new Set(billed.map((row) => row.status))].sort()) {
     const { count } = await tx.memberSubscription.updateMany({
-      where: { id: { in: billed.filter((row) => row.status === status).map((row) => row.id) }, status, xeroInvoiceId: null },
+      where: { id: { in: billed.filter((row) => row.status === status).map((row) => row.id) }, status, xeroInvoiceId: null, member: { cancelledAt: null } },
       data: { status: appOnly && status === "NOT_REQUIRED" ? "NOT_INVOICED" : status },
     });
     claimed += count;

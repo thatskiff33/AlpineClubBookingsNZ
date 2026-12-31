@@ -104,6 +104,15 @@ export async function postManualSubscriptionReceiptWhenSettled(tx: Tx, journal: 
   }
 }
 
+export async function reverseUnsettledSubscriptionReceipts(tx: Tx, journal: BookingJournalContext, heldChargeIds: readonly string[]): Promise<void> {
+  if (!heldChargeIds.length) return;
+  const charges = await tx.membershipSubscriptionCharge.findMany({
+    where: { id: { in: [...heldChargeIds] } }, select: SETTLING_CHARGE_SELECT,
+  });
+  const unsettled = charges.filter((charge) => !isChargeClosedAsAlreadyPaid(charge) && !marksThatSettle(charge));
+  await reverseManualSubscriptionReceipts(tx, journal, { chargeIds: unsettled.map((charge) => charge.id), actorMemberId: null });
+}
+
 const SETTLING_CHARGE_SELECT = {
   id: true, status: true, billingBasis: true, xeroInvoiceId: true,
   coverage: { select: { subscriptionId: true, releasedAt: true, subscription: { select: { status: true, xeroInvoiceId: true, manuallyMarkedPaidAt: true, manuallyMarkedPaidByMemberId: true } } } },

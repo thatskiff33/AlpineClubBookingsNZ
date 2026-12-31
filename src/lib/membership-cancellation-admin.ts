@@ -974,7 +974,7 @@ export async function reviewMembershipCancellationParticipant({
       } else if (await cancellationMayLetOffAppOnlyCharge(participant.memberId, seasonYear, tx)) {
         // Billed in the app only since the read above, so `lock(1)` is not held.
         throw new MembershipCancellationAdminError(
-          "This member's subscription was billed while you were approving. Nothing was saved. Refresh and approve again.",
+          "This member's subscription changed while you were approving. Nothing was saved. Refresh and approve again.",
           409,
         );
       }
