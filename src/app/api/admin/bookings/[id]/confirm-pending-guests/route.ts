@@ -42,10 +42,7 @@ import {
   reconcileBedAllocationsForBooking,
   reconcileBedAllocationsForBookingWithLodgeLockHeld,
 } from "@/lib/bed-allocation-lifecycle";
-import {
-  acquireLodgeCapacityLock,
-  checkCapacityForGuestRanges,
-} from "@/lib/capacity";
+import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import {
   enqueueXeroBookingInvoiceOperation,
   kickQueuedXeroOutboxOperationsIfConnected,
@@ -66,7 +63,7 @@ import { chargeCurrencyRefusal, UNSUPPORTED_CHARGE_CURRENCY_ADMIN_MESSAGE as CUR
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import {
-  capacityRefusal,
+  capacityAtConfirm,
   confirmPendingGuestsSchema,
   lockedClaimRefusalBody,
   REQUEST_BEDS_ALREADY_HELD_MESSAGE,
@@ -248,7 +245,7 @@ export async function POST(
         // capacity-holding status (same-booking TOCTOU).
         const locked = await tx.booking.findUnique({
           where: { id: bookingId },
-          include: { guests: { include: { nights: true } }, payment: true },
+          include: { guests: { include: { nights: true } }, payment: true, originBookingRequest: { select: { id: true } } },
         });
         if (!locked || locked.status !== BookingStatus.PENDING) {
           return { error: "Booking is no longer pending" as const, status: 409 };
@@ -264,17 +261,8 @@ export async function POST(
           };
         }
 
-        const { available, nightDetails } = await checkCapacityForGuestRanges(
-          locked.lodgeId,
-          locked.checkIn,
-          locked.checkOut,
-          locked.guests,
-          bookingId,
-          tx
-        );
-
         // Refused before any status advance.
-        const noRoom = capacityRefusal({ available, nightDetails }, allowOverbook);
+        const { fits, refusal: noRoom } = await capacityAtConfirm(tx, locked, allowOverbook);
         if (noRoom) return noRoom;
 
         const claimed = await tx.booking.updateMany({
@@ -285,7 +273,7 @@ export async function POST(
             // Persisted capacity override (#1771): an admin "confirm now" that
             // advances a $0 booking over the ceiling (allowOverbook past the
             // gate) stamps the acting admin. Guarded — never set in-capacity.
-            ...(!available
+            ...(!fits
               ? {
                   capacityOverriddenAt: new Date(),
                   capacityOverriddenByMemberId: session.user.id,
@@ -412,6 +400,7 @@ export async function POST(
           guests: { include: { nights: true } },
           payment: true,
           parentBooking: { include: { payment: true } },
+          originBookingRequest: { select: { id: true } },
         },
       });
       if (!locked || locked.status !== BookingStatus.PENDING) {
@@ -431,16 +420,8 @@ export async function POST(
           status: 409,
         };
       }
-      const { available, nightDetails } = await checkCapacityForGuestRanges(
-        locked.lodgeId,
-        locked.checkIn,
-        locked.checkOut,
-        locked.guests,
-        bookingId,
-        tx
-      );
       // Refused before the CONFIRMED claim and any Stripe charge.
-      const noRoom = capacityRefusal({ available, nightDetails }, allowOverbook);
+      const { fits, refusal: noRoom } = await capacityAtConfirm(tx, locked, allowOverbook);
       if (noRoom) return noRoom;
 
       const claimed = await tx.booking.updateMany({
@@ -453,7 +434,7 @@ export async function POST(
           // past the gate) stamps the acting admin so the later charge's
           // markBookingPaymentSucceeded re-check honours it. Guarded — never
           // set in-capacity.
-          ...(!available
+          ...(!fits
             ? {
                 capacityOverriddenAt: new Date(),
                 capacityOverriddenByMemberId: session.user.id,
