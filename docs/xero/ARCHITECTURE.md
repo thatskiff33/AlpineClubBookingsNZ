@@ -6034,7 +6034,8 @@ These are candidates for future issues, not commitments.
    / #1270):_ the file was split verbatim (behavior preserving, export-parity)
    into cohesive `src/lib/xero-inbound/<concern>.ts` sub-modules with an acyclic
    import graph — `types` (all interfaces + `XeroInboundReplayError`) and
-   `constants` are leaves; the shared helpers `amounts` (money/credit/allocation
+   `constants` are leaves, as is `settled-allocation-change` (what officers are told
+   of a change to settled credit, `INV-PAY-194`); the shared helpers `amounts` (money/credit/allocation
    math + metadata guards, including the still-local `getJsonRecord`),
    `object-links` (link dedupe/derive/find/recover) and `audit` sit above them;
    the per-concern reconcilers `contact`, `payment`, `invoice-paid-effects`
