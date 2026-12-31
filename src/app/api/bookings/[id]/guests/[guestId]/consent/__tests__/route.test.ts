@@ -54,6 +54,8 @@ const h = vi.hoisted(() => ({
   guestUpdateMany: vi.fn(),
   bookingFindUnique: vi.fn(),
   txBookingFindUnique: vi.fn(),
+  txPartyFindUniqueOrThrow: vi.fn(),
+  txBookingUpdateMany: vi.fn(),
   memberFindUnique: vi.fn(),
   transaction: vi.fn(),
   executeRaw: vi.fn(),
@@ -127,6 +129,9 @@ vi.mock("@/lib/adult-member-hosting-review", () => ({
 vi.mock("@/lib/adult-member-hosting-coverage-drain", () => ({
   settleHostingCoverageAfterCommit: h.settleHostingCoverage,
 }));
+// The children's rule itself is real; only the club's stored choice and split halves are doubled.
+vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
+  (await import("@/lib/__tests__/support/adult-supervision-double")).builtInSupervision(await importOriginal()));
 vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
@@ -140,6 +145,29 @@ const TARGET_ID = "member-target";
 const DELEGATE_ID = "member-delegate";
 const STRANGER_ID = "member-stranger";
 const OWNER_ID = "member-owner";
+
+/** The party as the answer reads it: a child's night waits for an officer, and only the invited adult could cover it. */
+const STAY = { stayStart: new Date("2026-09-01T00:00:00.000Z"), stayEnd: new Date("2026-09-02T00:00:00.000Z"), nights: [{ stayDate: new Date("2026-09-01T00:00:00.000Z") }] };
+const WAITING_PARTY = {
+  id: BOOKING_ID,
+  parentBookingId: null,
+  lodgeId: "lodge-1",
+  status: "PAID",
+  checkIn: STAY.stayStart,
+  checkOut: STAY.stayEnd,
+  requiresAdminReview: true,
+  adminReviewReason: "A child stays with no adult.",
+  memberReviewJustification: "Their aunt is asked.",
+  adminReviewStatus: "PENDING",
+  adminReviewNotes: null,
+  adminReviewedById: null,
+  adminReviewedAt: null,
+  adultSupervisionEvidence: null,
+  guests: [
+    { id: GUEST_ID, firstName: "Nadia", lastName: "Ngata", ageTier: "ADULT", consentStatus: "PENDING", ...STAY },
+    { id: "guest-child", firstName: "Kid", lastName: "Example", ageTier: "CHILD", consentStatus: null, ...STAY },
+  ],
+};
 
 /** The ordinary row this endpoint exists to answer: a live, unanswered ask. */
 const PENDING_GUEST = {
@@ -206,6 +234,8 @@ beforeEach(() => {
   h.guestFindUnique.mockResolvedValue({ ...PENDING_GUEST });
   h.guestUpdateMany.mockResolvedValue({ count: 1 });
   h.txBookingFindUnique.mockResolvedValue({ id: BOOKING_ID, lodgeId: "lodge-1" });
+  h.txPartyFindUniqueOrThrow.mockResolvedValue(WAITING_PARTY);
+  h.txBookingUpdateMany.mockResolvedValue({ count: 1 });
   h.getDefaultLodgeId.mockResolvedValue("lodge-default");
   h.acquireLodgeCapacityLock.mockResolvedValue(undefined);
   h.removeBookingGuestInTransaction.mockResolvedValue({
@@ -255,7 +285,11 @@ beforeEach(() => {
     async (cb: (tx: unknown) => Promise<unknown>) =>
       cb({
         $executeRaw: h.executeRaw,
-        booking: { findUnique: h.txBookingFindUnique },
+        booking: {
+          findUnique: h.txBookingFindUnique,
+          findUniqueOrThrow: h.txPartyFindUniqueOrThrow,
+          updateMany: h.txBookingUpdateMany,
+        },
         bookingGuest: { updateMany: h.guestUpdateMany },
       }),
   );
@@ -462,6 +496,10 @@ describe("APPROVE", () => {
       consentRespondedByMemberId: TARGET_ID,
     });
 
+    // `INV-HOST-059`: the review their yes answers is cleared with it.
+    expect(h.txBookingUpdateMany).toHaveBeenCalledTimes(1);
+    expect(h.txBookingUpdateMany.mock.calls[0][0].data).toMatchObject({ requiresAdminReview: false });
+
     // An approval adds a real guest, and only this call site gives them a bed.
     expect(h.reconcileBedAllocationsForBooking).toHaveBeenCalledWith({
       bookingId: BOOKING_ID,
@@ -522,6 +560,9 @@ describe("APPROVE", () => {
     const res = await callRoute(makeRequest({ action: "APPROVE" }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ outcome: "ALREADY_RESOLVED" });
+    // The party was read with a review waiting, and that review is left alone.
+    expect(h.txPartyFindUniqueOrThrow).toHaveBeenCalledTimes(1);
+    expect(h.txBookingUpdateMany).not.toHaveBeenCalled();
     expect(h.sendOutcomeEmail).not.toHaveBeenCalled();
     expect(h.logAudit).not.toHaveBeenCalled();
     expect(h.reconcileBedAllocationsForBooking).not.toHaveBeenCalled();

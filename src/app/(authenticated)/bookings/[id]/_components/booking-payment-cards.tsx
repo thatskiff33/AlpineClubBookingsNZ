@@ -58,7 +58,7 @@ function stayKey(booking: BookingDetailRecord): string {
     booking.checkIn,
     booking.checkOut,
     booking.finalPriceCents,
-    booking.guests.map((guest) => [guest.id, guest.firstName, guest.lastName, guest.ageTier, guest.consentStatus, guest.nights.map((night) => night.stayDate)]),
+    booking.guests.map((guest) => [guest.id, guest.firstName, guest.lastName, guest.ageTier, guest.nights.map((night) => night.stayDate)]),
   ]);
 }
 

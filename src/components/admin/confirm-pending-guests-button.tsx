@@ -255,7 +255,7 @@ export function ConfirmPendingGuestsButton({
       const childNights = uncoveredChildrenAsked(res.status, data);
       if (childNights) {
         // Asked again: the nights changed after the reason was given.
-        if (uncovered && typeof data.error === "string") showActionError(data.error);
+        if (uncovered) showActionError(confirmPendingGuestsRefusalSentence(res.status, data, willCharge));
         setUncovered(childNights);
         setConfirming(false);
         return;
