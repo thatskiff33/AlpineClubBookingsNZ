@@ -2408,7 +2408,8 @@ writes nothing: nulling the id sent the next mint back to the
 `seti_<bookingId>_initial` key, which inside Stripe's 24-hour idempotency window
 replays the ORIGINAL intent's creation.
 
-The booking page's owner-only "Save Payment Method" card shows whenever
+While a hold still has a non-member (`requiresSavedPaymentMethod`), the booking page's
+owner-only "Save Payment Method" card shows whenever
 `savedPaymentMethodForBooking` (`INV-PAY-053`) finds no reusable card on the
 booking's own row or its split parent's — the same const that drives the admin
 button's will-charge wording — so an abandoned replacement, a retired card, or a

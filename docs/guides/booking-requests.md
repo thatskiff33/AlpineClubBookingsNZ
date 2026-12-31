@@ -173,7 +173,8 @@ then Save or Cancel.
    Approving a stopped hold (`PENDING`) with a saved card charges that card at the
    next hold run, within about three hours, if the lodge still has room. To do it now,
    open the booking and press **Confirm pending guests now**. A waiting hold usually
-   keeps no beds, so do not leave it long.
+   keeps no beds, so do not leave it long. If its last non-member has been taken off,
+   neither applies: the member pays on their booking page once you approve.
 
    If an `AWAITING_REVIEW` booking has nothing left to pay, because it is free or
    account credit covers it, approving books it at once. Credit above the price
