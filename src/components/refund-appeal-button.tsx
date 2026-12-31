@@ -304,7 +304,7 @@ export function RefundAppealButton({
         )}
 
         {heldPending && (
-          <p className="text-sm text-muted-foreground">{heldRefundSentence(formatCents(heldPending.requestedAmountCents ?? 0, format))}</p>
+          <p className="text-sm text-muted-foreground">{heldRefundSentence(formatCents(heldPending.requestedAmountCents ?? 0, format), audience === "admin" ? "the member" : "you")}</p>
         )}
         {hasPending && !heldPending && (
           <p className="text-sm text-muted-foreground">

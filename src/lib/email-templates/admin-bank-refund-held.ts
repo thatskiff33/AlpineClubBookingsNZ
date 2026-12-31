@@ -21,7 +21,7 @@ export function adminBankRefundHeldTemplate(data: HeldRefundNoteFacts & {
 }): string {
   return layout(`
     ${heading("Bank Transfer Refund to Check")}
-    ${alertBox(data.held ? "A refund is on hold until you say whether it has already been paid." : "Check the bank account before you pay this refund.", "warning")}
+    ${alertBox(data.held ? "A refund is on hold until you say whether it has already been paid." : "Check the bank account and cash records before you pay this refund.", "warning")}
     ${paragraph(escapeHtml(heldRefundNote(data)))}
     ${infoTable([
       { label: "Member", value: escapeHtml(data.memberName) },

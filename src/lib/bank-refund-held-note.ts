@@ -4,7 +4,7 @@
  * (`email-templates/admin-bank-refund-held.ts`) and the `{{heldRefundNote}}`
  * token (#2268). Pure: the caller passes the club's formatters.
  */
-import { type RefundOnRecordHow, refundsOnRecordParagraph, SECOND_REFUND_QUESTION } from "@/lib/refunds-on-record-words";
+import { type RefundOnRecordHow, refundsOnRecordParagraph } from "@/lib/refunds-on-record-words";
 
 export type HeldRefundNoteFacts = {
   /** Held on the Refund requests page; false where the officer's own refund task carries the check. */
@@ -16,6 +16,8 @@ export type HeldRefundNoteFacts = {
   refundRaisedOn: string | null;
   /** Every refund the app has on record, which the officer compares with the bank. */
   onRecord: ReadonlyArray<{ how: RefundOnRecordHow; phrase: string }>;
+  /** The day that list was read. */
+  onRecordAsAt: string;
 };
 
 /** "Xero credit note CN-12 for $200.00, first seen 3 Jul 2026". */
@@ -31,10 +33,10 @@ export function heldRefundNotesSentence({ notes, refundRaisedOn }: Pick<HeldRefu
 }
 
 export function heldRefundNote(facts: HeldRefundNoteFacts): string {
-  const check = `${heldRefundNotesSentence(facts)} ${refundsOnRecordParagraph(facts.onRecord)}`;
+  const check = `${heldRefundNotesSentence(facts)} ${refundsOnRecordParagraph(facts.onRecord, facts.onRecordAsAt)}`;
   return facts.held
-    ? `A bank transfer refund of ${facts.amount} is on hold and has not been paid. ${check} If it does not, choose "Same refund" on the Refund requests page and the ${facts.amount} goes on the refund list to pay. If it does, choose "Second refund" and nothing more is paid. Neither answer can be undone in the app.`
-    : `A bank transfer refund of ${facts.amount} is on the refund list, with a check to make before it is paid. ${check} If it does not, pay it. If it does, do not pay it: dismiss it as "Raised in error". The app counts the second refund, and puts anything still owed back on the list.`;
+    ? `A bank transfer refund of ${facts.amount} is on hold and has not been paid. ${check} If not, choose "Same refund" on the Refund requests page and the ${facts.amount} goes on the refund list to pay. If so, choose "Second refund" and nothing more is paid. Neither answer can be undone in the app.`
+    : `A bank transfer refund of ${facts.amount} is on the refund list, with a check to make before it is paid. ${check} If not, pay it. If so, do not pay it: dismiss it as "Raised in error". The app counts the second refund, and puts anything still owed back on the list.`;
 }
 
 /** Stored in tasks' reasons and read back by `carriesHeldCheck`: never reword it, or older tasks lose their answer. */
@@ -53,12 +55,13 @@ export const secondRefundCountedMessage = (stillOwed: string | null): string =>
 
 /**
  * The line of a refund task that carries the check itself, after the reason it was raised with. The reason gives way to
- * it at the column's limit, never the other way round.
+ * it at the column's limit, never the other way round, so it is short: the screen shows the list, how to compare and the
+ * whole question beside it.
  */
 export function reasonWithHeldCheck(reason: string, check: { notes: ReadonlyArray<{ creditNoteNumber: string | null }> } | null, maxLength: number): string {
   if (!check) return reason.slice(0, maxLength);
   const [first, ...others] = check.notes.map(({ creditNoteNumber }) => creditNoteNumber ?? "with no number");
   const named = `Xero credit note ${first}${others.length > 0 ? ` and ${others.length} more` : ""}`;
-  const line = `${HELD_CHECK_MARK}${named} may be for a refund already made, or for a second one. Before you pay, compare the bank with the app's list of refunds, below. ${SECOND_REFUND_QUESTION} If it does, do not pay this: dismiss it as "Raised in error", and the app puts back anything still owed.`;
+  const line = `${HELD_CHECK_MARK}${named} may be for a second refund. If the member has had one, by bank or in cash, that is not in the app's list, do not pay this: dismiss it as "Raised in error".`;
   return `${reason.slice(0, maxLength - line.length)}${line}`;
 }

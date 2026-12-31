@@ -23,6 +23,7 @@ import { heldRefundSummary, latestRefundAppealSummary } from "@/lib/refund-appea
 import { savedPaymentMethodForBooking } from "@/lib/saved-payment-method";
 import type { BookingNarrativeState } from "@/lib/booking-narrative";
 import type { BookingDetailRecord } from "./load-booking-detail";
+import type { HeldRefundRecipient } from "@/lib/booking-modified-email-copy";
 import type { BookingDetailViewer } from "./booking-detail-viewer";
 import type { BookingDetailEditAccess } from "./booking-detail-edit-access";
 import type { BookingDetailLinkedParty } from "./booking-detail-linked-party";
@@ -158,6 +159,8 @@ export function resolveBookingDetailPayment({
   // ALP-1230 (`INV-PAY-195`): a refund on hold is neither refunded nor retained until an officer answers.
   const heldRefund = heldRefundSummary(booking.refundRequests);
   const refundOnHoldCents = heldRefund?.status === "PENDING" ? heldRefund.cents : 0;
+  /** An officer reading someone else's booking is never told the money is theirs. */
+  const refundOnHoldTo: HeldRefundRecipient = isBookingOwner ? "you" : booking.memberId === null ? "the organisation" : "the member";
   const retainedAfterCancellationCents = Math.max(0, (retainedCash?.heldCashCents ?? 0) - refundOnHoldCents);
   const handBackOwedAfterCancellationCents = retainedCash?.handBackOwedCents ?? 0;
   // #3924: the note that a refund is still being paid back by hand is for the
@@ -300,6 +303,7 @@ export function resolveBookingDetailPayment({
     originalPaymentCaptured,
     retainedAfterCancellationCents,
     refundOnHoldCents,
+    refundOnHoldTo,
     handBackOwedAfterCancellationCents,
     showHandBackOwedNote,
     showCancellationCreditLines,

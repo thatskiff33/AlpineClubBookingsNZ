@@ -36,7 +36,8 @@ import {
   readPartPaymentAtCancel,
 } from "@/lib/internet-banking-part-payment-at-cancel";
 import { checkRateLimit, rateLimitedResponse, rateLimiters } from "@/lib/rate-limit";
-import { heldRefundSentence } from "@/lib/booking-modified-email-copy";
+import { cancelledCardWhose } from "@/lib/cancel-hand-back-words";
+import { heldRefundRecipientOf, heldRefundSentence } from "@/lib/booking-modified-email-copy";
 import { formatCents } from "@/lib/utils";
 import { readHeldBankRefund } from "@/lib/xero-inbound/unproved-note-refund";
 import { paymentDisputedCaptureCents } from "@/lib/stripe-dispute-hold";
@@ -239,7 +240,7 @@ export async function GET(
       manualRefund: booking.payment.manuallyMarkedPaidAt !== null || refundMethodForced === "organisation_by_hand",
       refundDisputed: disputed && organiserCard === null && !organiserByBank, // #4911: to the treasurer on the credit tier, as a manual settlement is
       refundMethodForced,
-      heldForCheck: heldForCheckCents > 0 ? { cents: heldForCheckCents, note: heldRefundSentence(formatCents(heldForCheckCents, await clubFormatValues()), ownBooking ? "you" : "the member") } : null,
+      heldForCheck: heldForCheckCents > 0 ? { cents: heldForCheckCents, note: heldRefundSentence(formatCents(heldForCheckCents, await clubFormatValues()), heldRefundRecipientOf(cancelledCardWhose(bookingOwner(booking).memberId, session.user.id))) } : null,
     }), CANCEL_PREVIEW_CONNECTION_SHAPE);
   } catch (error) {
     logger.error({ err: error }, "Error generating cancel preview");

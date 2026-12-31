@@ -9,7 +9,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import RefundRequestsPage from "@/app/(admin)/admin/finance/refund-requests/page";
-import { MARK_PAID_FIRST, NOT_BY_BANK_TRANSFER, SECOND_REFUND_QUESTION } from "@/lib/refunds-on-record-words";
+import { HOW_TO_COMPARE, LEAVE_IT_ON_HOLD, MARK_PAID_FIRST, MATCH_HOW_IT_WENT, SECOND_REFUND_QUESTION } from "@/lib/refunds-on-record-words";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
@@ -61,7 +61,7 @@ it("MUTATION: lists the refunds on record, what to do with one not yet paid, and
   expect(await screen.findByText("$200.00 on the refund list since 10 Jun 2026, not yet paid")).toBeInTheDocument();
   expect(screen.getByText("$50.00 as account credit on 12 Jun 2026")).toBeInTheDocument();
   expect(screen.getByText(MARK_PAID_FIRST)).toBeInTheDocument();
-  expect(screen.getByText(NOT_BY_BANK_TRANSFER)).toBeInTheDocument();
+  for (const line of [MATCH_HOW_IT_WENT, HOW_TO_COMPARE, LEAVE_IT_ON_HOLD]) expect(screen.getByText(line)).toBeInTheDocument();
   expect(screen.getByText(SECOND_REFUND_QUESTION)).toBeInTheDocument();
   expect(screen.getByText(/^Yes: choose Second refund/)).toBeInTheDocument();
   expect(screen.getByText(/^No: choose Same refund/)).toBeInTheDocument();

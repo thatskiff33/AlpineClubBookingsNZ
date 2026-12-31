@@ -7,7 +7,7 @@
  */
 import { useClubTime } from "@/components/club-time-provider"
 import type { ClubFormat } from "@/lib/club-format"
-import { beforeSecondRefundQuestion, NO_REFUNDS_ON_RECORD, refundOnRecordPhrase, REFUNDS_ON_RECORD_TITLE, SECOND_REFUND_QUESTION, type RefundOnRecord } from "@/lib/refunds-on-record-words"
+import { beforeSecondRefundQuestion, LEAVE_IT_ON_HOLD, NO_REFUNDS_ON_RECORD, refundOnRecordPhrase, REFUNDS_ON_RECORD_TITLE, SECOND_REFUND_QUESTION, type RefundOnRecord } from "@/lib/refunds-on-record-words"
 import { formatCents } from "@/lib/utils"
 
 export function RefundsOnRecord({ refunds, format }: { refunds: readonly RefundOnRecord[]; format: ClubFormat }) {
@@ -26,6 +26,7 @@ export function RefundsOnRecord({ refunds, format }: { refunds: readonly RefundO
       )}
       {beforeSecondRefundQuestion(refunds).map((line) => <p key={line}>{line}</p>)}
       <p className="font-medium">{SECOND_REFUND_QUESTION}</p>
+      <p>{LEAVE_IT_ON_HOLD}</p>
     </div>
   )
 }

@@ -672,6 +672,7 @@ describe("list_manual_refund_tasks", () => {
     partPaymentReview: true,
     editRefundHandBack: false,
     refundRequestHandBack: false,
+    heldRefundHandBack: false,
     paidToGroupOrganiser: false,
     groupOrganiserHandBack: false,
     journalHandBackDismissRefusal: "Wait for the dispute to close.",
@@ -732,6 +733,9 @@ describe("list_manual_refund_tasks", () => {
       handler: listManualRefundTasks,
     });
     expect(JSON.stringify(connection)).not.toMatch(/viewerCanViewBookings|viewerOwnsBooking/);
+    // ALP-1230: a task to check first carries the list, and the app is told what it is for.
+    expect(connection).toMatchObject({ tasks: [{ refundsOnRecord: TASK.refundsOnRecord }] });
+    expect(findMcpAction("list_manual_refund_tasks")!.summary).toMatch(/`refundsOnRecord` is set.*`how` is `cash`.*for this booking, by bank transfer or in cash, that is not in this list\?/);
     expect(browser).toEqual({
       viewerCanViewBookings: true,
       tasks: [TASK],
@@ -815,6 +819,8 @@ describe("list_refund_requests", () => {
       args: { status: "PENDING", page: 2, pageSize: 10 },
     });
     expect(JSON.stringify(connection)).not.toMatch(/aroha@example\.org|pi_secret_ref|noEmails/);
+    // MUTATION: leave `onRecord` out of the connection's shape and the app has nothing to compare with the bank.
+    expect(connection).toMatchObject({ data: [{ heldRefund: OUTCOME.heldRefund }] });
     // ALP-1230: a refund on hold is not the member's appeal, and the list says what to compare with the bank.
     expect(findMcpAction("list_refund_requests")!.summary).toContain("A request with `heldRefund` set is not a member's appeal");
     expect(findMcpAction("list_refund_requests")!.summary).toContain("`unverifiedAmountCents` has no refund recorded against the appeal");

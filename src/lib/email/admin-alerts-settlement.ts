@@ -257,6 +257,7 @@ export async function sendAdminBankRefundHeldAlert(data: {
     amount: formatMoneyCents(data.cents, format),
     notes: data.notes.map((note) => ({ number: note.creditNoteNumber, amount: formatMoneyCents(note.cents, format), recordedOn: day(note.recordedAt) })),
     refundRaisedOn: day(data.refundRaisedAt),
+    onRecordAsAt: emailClubDate(new Date()),
     onRecord: data.onRecord.map((refund) => ({ how: refund.how, phrase: refundOnRecordPhrase(refund, { amount: (cents) => formatMoneyCents(cents, format), day: (iso) => emailClubDate(new Date(iso)) }) })),
   };
 

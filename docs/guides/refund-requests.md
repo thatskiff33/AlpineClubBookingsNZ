@@ -199,15 +199,21 @@ the club will let them know. They asked for nothing, so it is not an appeal.
    amount, the date, and how it went: in cash, as account credit, to a card, or on
    the refund list and not yet paid. One you marked paid says "by bank transfer or
    in cash", unless you told the app it was cash.
-2. If the bank shows a payment for one that is **not yet paid** in the list, mark
-   that one paid on the refund list first, then come back. It is not a second
+2. If one that is **not yet paid** in the list has in fact been paid, mark that
+   one paid on the refund list first, then come back. It is not a second
    refund, and it must not be paid twice. If one says **by bank transfer or in
    cash**, the app has no record of which, so find out first.
-3. Ask one question: **Does the bank show a refund that is not in this list?** Don't
-   just count the refunds at the bank. Account credit, cash and card refunds are not bank
-   transfers, so a bank transfer for the same amount is not in the list.
+3. Ask one question: **Has the member had a refund for this booking, by bank
+   transfer or in cash, that is not in this list?** Check the club's bank account
+   and its cash records.
+   - Refunds for their other bookings don't count.
+   - One refund can be several transfers, or one transfer several refunds, so
+     compare the amounts. Don't just count the refunds.
+   - Match how each one went. A bank transfer is not the account credit, card
+     refund or cash refund listed for the same amount, so it is not in the list.
+   - If you can't find out, leave it on hold.
 4. Give one of the two answers. Each asks you to confirm and whether to email the
-   member. You can't undo either in the app, so check the bank first.
+   member. You can't undo either in the app, so check first.
    - **No: Same refund: pay $200.00.** The amount goes on the refund list on
      **Admin → Finance → Payments**. Send it, then mark it paid there. It is always
      the whole amount on hold. Dismissing it there later does not reopen the
@@ -223,7 +229,7 @@ credit note has been voided in Xero since, the page says so.
 Where an officer pays the refund anyway (an organisation's booking, a booking the
 group organiser paid for by bank transfer, or a cash payment that is cancelled),
 nothing is put on hold. The refund task says **CHECK FIRST**, names the credit
-note, and shows the same list and question. If the bank shows a refund that is not
+note, and shows the same list and question. If the member has had a refund that is not
 in the list, dismiss the task and choose **Raised in
 error**. The app then counts that refund. If the credit note was for less than the
 task, the part still owed comes back on the list as a new task. Any other reason

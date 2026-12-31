@@ -8,8 +8,9 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
+import { cancellationHandBackReason, disputedCancellationHandBackReason, disputedEditRefundHandBackReason } from "@/lib/manual-refund-task-copy";
 import { heldRefundNote, reasonWithHeldCheck } from "@/lib/bank-refund-held-note";
-import { beforeSecondRefundQuestion, FIND_OUT_HOW_PAID, MARK_PAID_FIRST, NOT_BY_BANK_TRANSFER, SECOND_REFUND_QUESTION } from "@/lib/refunds-on-record-words";
+import { beforeSecondRefundQuestion, FIND_OUT_HOW_PAID, HOW_TO_COMPARE, LEAVE_IT_ON_HOLD, MARK_PAID_FIRST, MATCH_HOW_IT_WENT, refundsOnRecordParagraph, SECOND_REFUND_QUESTION } from "@/lib/refunds-on-record-words";
 import { bookingCancelledRefundSentence, type HeldRefundAnswered, heldRefundSentence } from "@/lib/booking-modified-email-copy";
 import { resolveBookingNarrative, type NarrativeEvent } from "@/lib/booking-narrative";
 import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
@@ -37,7 +38,7 @@ describe("the cancelled email", () => {
 
 describe("the booking page", () => {
   const event = (type: BookingEventType, day: string, extra: Partial<NarrativeEvent>): NarrativeEvent => ({ type, occurredAt: new Date(`2026-05-${day}T00:00:00.000Z`), amountCents: null, reason: null, snapshot: null, ...extra });
-  const told = ({ settled = 0, retained = 20_000, answer, guest = false }: { settled?: number; retained?: number; answer?: "waiting" | HeldRefundAnswered; guest?: boolean } = {}) =>
+  const told = ({ settled = 0, retained = 0, answer, guest = false }: { settled?: number; retained?: number; answer?: "waiting" | HeldRefundAnswered; guest?: boolean } = {}) =>
     resolveBookingNarrative({
       club: bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST),
       cashCover: null,
@@ -49,7 +50,7 @@ describe("the booking page", () => {
       booking: { status: "CANCELLED", finalPriceCents: 20_000, amountOwed: { owedCents: 0, dueCents: 0, appliedCreditCents: 0 }, checkIn: new Date("2026-08-01T00:00:00.000Z"), checkOut: new Date("2026-08-03T00:00:00.000Z"), firstName: "Sam", adminReviewStatus: null, adminReviewNotes: null, adminReviewReason: null },
       events: [
         event(BookingEventType.MEMBER_PAID, "02", { amountCents: 40_000 }),
-        event(BookingEventType.CANCELLED, "05", { amountCents: 20_000, snapshot: { policySummary: "x", refundMethod: "credit", refundPercentage: 100, paidAmountCents: 20_000, settledAmountCents: settled, retainedAmountCents: retained, heldRefund: { refundRequestId: "held_b_1", cents: 20_000, notRetainedCents: 20_000 } } as never }),
+        event(BookingEventType.CANCELLED, "05", { amountCents: 20_000, snapshot: { policySummary: "x", refundMethod: "credit", refundPercentage: 100, paidAmountCents: 20_000, settledAmountCents: settled, retainedAmountCents: retained, heldRefund: { refundRequestId: "held_b_1", cents: 20_000, newlyHeldCents: 20_000 } } as never }),
         ...(settled ? [event(BookingEventType.CREDITED, "05", { amountCents: settled })] : []),
       ],
     }, CLUB_FORMAT_TEST).message;
@@ -61,7 +62,7 @@ describe("the booking page", () => {
   });
 
   it("still says what the policy kept and what was paid beside it", () => {
-    expect(told({ settled: 5_000, retained: 25_000 })).toMatch(/\$50\.00 was added to your account credit on .* and \$50\.00 was retained\. \$200\.00 is on hold/);
+    expect(told({ settled: 5_000, retained: 5_000 })).toMatch(/\$50\.00 was added to your account credit on .* and \$50\.00 was retained\. \$200\.00 is on hold/);
   });
 
   it("MUTATION: says the answer once there is one, and what became of a refund still owed", () => {
@@ -95,32 +96,47 @@ it("MUTATION: is never read as the member's latest appeal", () => {
 });
 
 describe("the officers' words", () => {
-  const facts = { amount: "$200.00", notes: [{ number: "CN-1", amount: "$200.00", recordedOn: "3 Jul 2026" }], refundRaisedOn: "1 Jul 2026", onRecord: [{ how: "by-hand" as const, phrase: "$200.00 by bank transfer or in cash, marked paid 2 Jul 2026" }] };
+  const facts = { amount: "$200.00", notes: [{ number: "CN-1", amount: "$200.00", recordedOn: "3 Jul 2026" }], refundRaisedOn: "1 Jul 2026", onRecordAsAt: "4 Jul 2026", onRecord: [{ how: "by-hand" as const, phrase: "$200.00 by bank transfer or in cash, marked paid 2 Jul 2026" }] };
   it("MUTATION: list the refunds on record, ask the one question, and say which answer does what", () => {
-    const asked = `Refunds the app has on record for this payment: $200.00 by bank transfer or in cash, marked paid 2 Jul 2026. ${FIND_OUT_HOW_PAID} Check the club's bank account. Does the bank show a refund that is not in this list?`;
+    const asked = `Refunds the app has on record for this payment, as at 4 Jul 2026: $200.00 by bank transfer or in cash, marked paid 2 Jul 2026. ${HOW_TO_COMPARE} ${FIND_OUT_HOW_PAID} Check the club's bank account and cash records. Has the member had a refund for this booking, by bank transfer or in cash, that is not in this list? ${LEAVE_IT_ON_HOLD}`;
     const held = heldRefundNote({ ...facts, held: true });
     expect(held).toContain(asked);
-    expect(held).toMatch(/If it does not, choose "Same refund".*If it does, choose "Second refund" and nothing more is paid\. Neither answer can be undone/);
+    expect(held).toMatch(/If not, choose "Same refund".*If so, choose "Second refund" and nothing more is paid\. Neither answer can be undone/);
     const task = heldRefundNote({ ...facts, held: false });
     expect(task).toContain(asked);
-    expect(task).toMatch(/If it does not, pay it\. If it does, do not pay it: dismiss it as "Raised in error"/);
+    expect(task).toMatch(/If not, pay it\. If so, do not pay it: dismiss it as "Raised in error"/);
+    expect(refundsOnRecordParagraph([], "4 Jul 2026")).toMatch(/^As at 4 Jul 2026: The app has no other refund on record/);
     for (const words of [held, task]) expect(words).not.toMatch(/shows? (one|a second) refund|refunded once/);
   });
 
-  it("MUTATION: say to mark an unpaid one paid first, and that credit is no bank transfer, only where one is listed", () => {
-    expect(beforeSecondRefundQuestion([{ how: "note" }, { how: "unknown" }])).toEqual([]);
-    expect(beforeSecondRefundQuestion([{ how: "to-pay" }])).toEqual([MARK_PAID_FIRST]);
-    for (const how of ["credit", "cash", "card"] as const) expect(beforeSecondRefundQuestion([{ how }])).toEqual([NOT_BY_BANK_TRANSFER]);
-    expect(beforeSecondRefundQuestion([{ how: "by-hand" }])).toEqual([FIND_OUT_HOW_PAID]);
-    expect(beforeSecondRefundQuestion([{ how: "card" }, { how: "to-pay" }])).toEqual([MARK_PAID_FIRST, NOT_BY_BANK_TRANSFER]);
+  it("MUTATION: say to mark an unpaid one paid first, and to match how each went, only where one is listed", () => {
+    expect(beforeSecondRefundQuestion([{ how: "note" }, { how: "unknown" }])).toEqual([HOW_TO_COMPARE]);
+    expect(beforeSecondRefundQuestion([{ how: "to-pay" }])).toEqual([HOW_TO_COMPARE, MARK_PAID_FIRST]);
+    for (const how of ["credit", "cash", "card"] as const) expect(beforeSecondRefundQuestion([{ how }])).toEqual([HOW_TO_COMPARE, MATCH_HOW_IT_WENT]);
+    expect(beforeSecondRefundQuestion([{ how: "by-hand" }])).toEqual([HOW_TO_COMPARE, FIND_OUT_HOW_PAID]);
+    expect(beforeSecondRefundQuestion([{ how: "card" }, { how: "to-pay" }])).toEqual([HOW_TO_COMPARE, MARK_PAID_FIRST, MATCH_HOW_IT_WENT]);
+  });
+
+  it("MUTATION: ask about cash and this booking alone, compare amounts, and leave it on hold with no answer", () => {
+    expect(SECOND_REFUND_QUESTION).toMatch(/for this booking, by bank transfer or in cash,/);
+    expect(HOW_TO_COMPARE).toBe("Refunds for their other bookings don't count. One refund can be several transfers, or one transfer several refunds, so compare the amounts.");
+    expect(LEAVE_IT_ON_HOLD).toMatch(/^If you can't find out, leave it on hold/);
+  });
+
+  it("MUTATION: leaves room for what the longest reasons must say: check the dispute first, and who is paid", () => {
+    const [bookingId, notes] = ["cmr1b6yo0005lc7peg7aagwjp", [{ creditNoteNumber: "CN-10042" }, { creditNoteNumber: "CN-10043" }]];
+    const disputes = [{ stripeDisputeId: "dp_1NhQ2eJ4kXvT9sLmB7cRzY0w", status: "NEEDS_RESPONSE" as const }];
+    const taskOf = (reason: string) => reasonWithHeldCheck(reason, { notes }, 500);
+    expect(taskOf(disputedCancellationHandBackReason({ bookingId, refundPercentage: 100, disputes }))).toContain("check the dispute in Stripe before refunding");
+    expect(taskOf(disputedEditRefundHandBackReason({ bookingId, editLabel: "guest removal", disputes }))).toContain("check the dispute in Stripe before refunding any of the difference.");
+    expect(taskOf(cancellationHandBackReason({ bookingId, refundPercentage: 100, payee: "organisation", payeeName: "Taranaki Combined Secondary Schools Outdoor Education Trust" }))).toMatch(/by bank transfer\. CHECK FIRST: /);
   });
 
   it("MUTATION: keep the check on a task whatever the length of its reason", () => {
     const reason = reasonWithHeldCheck("x".repeat(600), { notes: [{ creditNoteNumber: "CN-1" }, { creditNoteNumber: "CN-2" }] }, 500);
     expect(reason).toHaveLength(500);
     expect(reason).toContain("CHECK FIRST: Xero credit note CN-1 and 1 more");
-    expect(reason).toMatch(/dismiss it as "Raised in error", and the app puts back anything still owed\.$/);
-    expect(reason).toContain(SECOND_REFUND_QUESTION);
+    expect(reason).toMatch(/not in the app's list, do not pay this: dismiss it as "Raised in error"\.$/);
     expect(reasonWithHeldCheck("short", null, 500)).toBe("short");
   });
 });

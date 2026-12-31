@@ -59,6 +59,7 @@ export function BookingCancellationOutcome({
     keptAppliedCreditCents,
     retainedAfterCancellationCents,
     refundOnHoldCents,
+    refundOnHoldTo,
     handBackOwedAfterCancellationCents,
     showHandBackOwedNote,
     showCancellationCreditLines,
@@ -90,9 +91,9 @@ export function BookingCancellationOutcome({
               </p>
             </div>
 
-            {/* ALP-1230: said to the owner; a linked guest reads the amount alone, below. */}
+            {/* ALP-1230: said to the owner, or to an officer about them; a linked guest reads the amount alone, below. */}
             {refundOnHoldCents > 0 && showCancellationCreditLines && (
-              <p className="text-sm text-info-11">{heldRefundSentence(money.cents(refundOnHoldCents))}</p>
+              <p className="text-sm text-info-11">{heldRefundSentence(money.cents(refundOnHoldCents), refundOnHoldTo)}</p>
             )}
 
             <div className="grid gap-3 text-sm sm:grid-cols-2">
