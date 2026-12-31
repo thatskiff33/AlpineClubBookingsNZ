@@ -205,7 +205,7 @@ function resolveRemovalReviewUpdate({
     door: {
       approvedNote: "Approved at guest removal by admin.",
       automaticReason: (nights) =>
-        `Automatic: removing ${removedGuestName} left a child on this booking with no adult on ${nights}.`,
+        `removing ${removedGuestName} left a child on this booking with no adult on ${nights}.`,
       parkedKeepsReview: true,
     },
   });

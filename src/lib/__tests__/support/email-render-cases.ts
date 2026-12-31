@@ -216,6 +216,7 @@ import { adminEmailComplaintTemplate } from "@/lib/email-templates/admin-email-c
 import { adminDashboardRefundMatchedTemplate } from "@/lib/email-templates/admin-dashboard-refund-matched";
 import { adminBookingConfirmationUnsentTemplate } from "@/lib/email-templates/admin-booking-confirmation-unsent";
 import { adminBookingMoneyCensusTemplate } from "@/lib/email-templates/admin-booking-money-census";
+import { adminBookingReviewWaitingTemplate } from "@/lib/email-templates/booking-review-waiting";
 import { adminLodgeFullBookingCancelledTemplate, bookingLodgeFullCancelledTemplate } from "@/lib/email-templates/lodge-full-cancelled";
 import { adminBookingNoticeUnsentTemplate } from "@/lib/email-templates/admin-booking-notice-unsent";
 import {
@@ -839,6 +840,10 @@ const GENERATED_CASES: EmailRenderCase[] = [
     adminNewBookingTemplate({ memberName: "memberName-1", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), guestCount: 104, totalCents: 105, status: "status-6" }, CLUB_FORMAT_TEST) },
   { id: "adminNewBookingTemplate:full", fn: "adminNewBookingTemplate", render: () =>
     adminNewBookingTemplate({ memberName: "memberName-1", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), guestCount: 104, totalCents: 105, status: "status-6", reviewReason: "reviewReason-7", memberJustification: "memberJustification-8" }, CLUB_FORMAT_TEST) },
+  { id: "adminBookingReviewWaitingTemplate:hold-stopped", fn: "adminBookingReviewWaitingTemplate", render: () =>
+    adminBookingReviewWaitingTemplate({ cause: "hold-stopped", status: "PENDING", memberName: "memberName-1 <b>", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), guestCount: 104, reviewReason: "reviewReason-5 <b>", memberReason: null, reviewUrl: "https://example.test/admin/booking-requests" }) },
+  { id: "adminBookingReviewWaitingTemplate:member-sent", fn: "adminBookingReviewWaitingTemplate", render: () =>
+    adminBookingReviewWaitingTemplate({ cause: "member-sent", status: "DRAFT", memberName: "memberName-1 <b>", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), guestCount: 104, reviewReason: "reviewReason-5 <b>", memberReason: "memberReason-6 <b>", reviewUrl: "https://example.test/admin/booking-requests" }) },
   { id: "adminMinorsReviewRequiredTemplate:minimal", fn: "adminMinorsReviewRequiredTemplate", render: () =>
     adminMinorsReviewRequiredTemplate({ memberName: "memberName-1", checkIn: new Date("2026-03-03T00:00:00.000Z"), checkOut: new Date("2026-03-04T00:00:00.000Z"), guestCount: 104, reviewReason: "reviewReason-5" }) },
   { id: "adminPartnerShareSweptTemplate:minimal", fn: "adminPartnerShareSweptTemplate", render: () =>

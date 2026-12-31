@@ -15,6 +15,7 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { sendBookingReviewApprovedPaymentLinkEmail } from "@/lib/email/booking-requests";
 import { isWithheldByNoEmails } from "@/lib/email/send-outcome";
 import logger from "@/lib/logger";
+import { isHoldPaidNow } from "@/lib/booking-payment-flow";
 import { revokePaymentLinkById } from "@/lib/payment-link";
 import { isBornExpired, paymentLinkExpiryForCheckIn } from "@/lib/payment-link-expiry";
 import { mintFreshPaymentLink } from "@/lib/payment-link-mint";
@@ -42,11 +43,12 @@ export function reviewNeedsPayment(
  */
 export function reviewPaymentArranged(
   booking: Parameters<typeof savedPaymentMethodForBooking>[0] &
-    { status: string; savedCardClaimAt: Date | null; payment: { source: string } | null },
+    { status: string; hasNonMembers: boolean; organiserSettled: boolean; savedCardClaimAt: Date | null; payment: { source: string } | null },
 ): "invoice" | "card" | null {
   if (booking.payment?.source === "INTERNET_BANKING") return "invoice";
   if (booking.savedCardClaimAt) return "card";
-  return booking.status === "PENDING" && savedPaymentMethodForBooking(booking) ? "card" : null;
+  // ALP-1385: no job charges the card of a hold whose last non-member has gone.
+  return booking.status === "PENDING" && !isHoldPaidNow(booking) && savedPaymentMethodForBooking(booking) ? "card" : null;
 }
 
 async function prepareLink(bookingId: string, lodgeId: string, email: string) {

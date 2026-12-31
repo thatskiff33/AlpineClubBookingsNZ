@@ -21,6 +21,8 @@ import {
   isSupersededChargeNotSettled,
   SUPERSEDED_CHARGE_NOT_SETTLED_MESSAGE,
 } from "@/lib/payment-recovery-contract";
+import { UncoveredNightsQuestion } from "@/components/uncovered-nights-question";
+import { uncoveredChildrenAsked, type UncoveredChildNights } from "@/lib/adult-supervision-question";
 import { useClubFormat } from "@/components/club-format-provider";
 import {
   confirmPendingGuestsRefusalSentence,
@@ -140,6 +142,24 @@ interface ConfirmPendingGuestsButtonProps {
   noEmails?: boolean;
 }
 
+/*
+  #2160: the view-only explanation lives here, once, at the top of the section —
+  announced on arrival and ahead of the controls it explains — instead of on
+  each disabled button below. The `role="status"` wrapper is permanently
+  mounted so the live region is registered in the accessibility tree before its
+  content appears; a region injected already-populated is silently dropped by
+  some screen-reader/browser pairings. It sits OUTSIDE the card so the empty
+  wrapper an edit-capable admin gets costs no layout.
+*/
+function ViewOnlyBanner({ canEdit }: { canEdit: ReturnType<typeof useAdminAreaEditAccess> }) {
+  return (
+    <AdminViewOnlySectionBanner canEdit={canEdit} className="mb-4">
+      Your admin role can view this booking but cannot confirm its pending
+      guests. Bookings edit access is required.
+    </AdminViewOnlySectionBanner>
+  );
+}
+
 export function ConfirmPendingGuestsButton({
   bookingId,
   hasSavedPaymentMethod,
@@ -161,6 +181,10 @@ export function ConfirmPendingGuestsButton({
   // #1769b: the admin's explicit email-choice dialog, shown only when this
   // confirmation would actually send the member a confirmation email.
   const [notifyDialogOpen, setNotifyDialogOpen] = useState(false);
+
+  // `INV-HOST-058`: the nights with no adult the route asked about, and why they are alright.
+  const [uncovered, setUncovered] = useState<UncoveredChildNights[] | null>(null);
+  const [reason, setReason] = useState("");
 
   // Mirror the server's branch order: a zero-dollar booking is confirmed at no
   // charge regardless of a card on file; otherwise a saved card is charged, and
@@ -210,9 +234,10 @@ export function ConfirmPendingGuestsButton({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(
-            notifyMember !== undefined ? { notifyMember } : {}
-          ),
+          body: JSON.stringify({
+            ...(notifyMember !== undefined ? { notifyMember } : {}),
+            ...(uncovered ? { adultSupervisionReason: reason.trim(), adultSupervisionShown: uncovered } : {}),
+          }),
         }
       );
 
@@ -227,6 +252,14 @@ export function ConfirmPendingGuestsButton({
       }
 
       const data = await res.json().catch(() => ({}));
+      const childNights = uncoveredChildrenAsked(res.status, data);
+      if (childNights) {
+        // Asked again: the nights changed after the reason was given.
+        if (uncovered) showActionError(confirmPendingGuestsRefusalSentence(res.status, data, willCharge));
+        setUncovered(childNights);
+        setConfirming(false);
+        return;
+      }
       // #5681: read before the guards below narrow `data` to their own shapes.
       const held: unknown = data.notifyChoiceHeld;
       if (isCancelledRefundRecovery(data)) {
@@ -284,25 +317,9 @@ export function ConfirmPendingGuestsButton({
     }
   }
 
-  /*
-    #2160: the view-only explanation lives here, once, at the top of the section —
-    announced on arrival and ahead of the controls it explains — instead of on
-    each disabled button below. The `role="status"` wrapper is permanently
-    mounted so the live region is registered in the accessibility tree before its
-    content appears; a region injected already-populated is silently dropped by
-    some screen-reader/browser pairings. It sits OUTSIDE the card so the empty
-    wrapper an edit-capable admin gets costs no layout.
-  */
-  const viewOnlyBanner = (
-    <AdminViewOnlySectionBanner canEdit={canEdit} className="mb-4">
-      Your admin role can view this booking but cannot confirm its pending
-      guests. Bookings edit access is required.
-    </AdminViewOnlySectionBanner>
-  );
-
   return (
     <div>
-      {viewOnlyBanner}
+      <ViewOnlyBanner canEdit={canEdit} />
       <Card>
       {confirmDialog}
       <CardHeader>
@@ -341,14 +358,25 @@ export function ConfirmPendingGuestsButton({
             ) : undefined
           }
         />
+        {uncovered && !paymentRecoveryKind ? (
+          <UncoveredNightsQuestion
+            id={`confirm-pending-guests-${bookingId}`}
+            childNights={uncovered}
+            explanation="You can still confirm this booking. Say why it is alright, then confirm again. Your reason and your name are recorded against the booking, and the member can read this reason."
+            reasonLabel="Reason"
+            reason={reason}
+            onReasonChange={setReason}
+            disabled={confirming}
+          />
+        ) : null}
         {!paymentRecoveryKind ? (
           <ViewOnlyActionButton
             canEdit={canEdit}
             describeReason={false}
             onClick={handleConfirm}
-            disabled={confirming}
+            disabled={confirming || (uncovered !== null && !reason.trim())}
           >
-            {confirming ? "Confirming..." : "Confirm pending guests"}
+            {confirming ? "Confirming..." : uncovered ? "Record the reason and confirm" : "Confirm pending guests"}
           </ViewOnlyActionButton>
         ) : null}
       </CardContent>

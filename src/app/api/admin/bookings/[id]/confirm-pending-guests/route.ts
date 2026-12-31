@@ -9,12 +9,9 @@ import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-host
 import { BookingStatus, PaymentStatus } from "@prisma/client";
 
 import { requireAdmin } from "@/lib/session-guards";
-import {
-  TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
-  transactionContendedResponse,
-} from "@/lib/transaction-contended-response";
-import { openReviewBlocksNewPayment, openReviewDoesNotBlockNewPaymentFilter } from "@/lib/booking-review";
-import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE } from "@/lib/open-review-payment-refusal";
+import { transactionContendedResponse } from "@/lib/transaction-contended-response";
+import { approveConfirmGap, reviewAtHeldConfirm } from "@/lib/adult-supervision-confirm";
+import { moveHoldToPaymentOwed } from "@/lib/confirm-pending-payment-owed";
 import { prisma } from "@/lib/prisma";
 import { stripeReferenceId } from "@/lib/stripe-references";
 import { readStripeErrorFields } from "@/lib/stripe-errors";
@@ -39,7 +36,6 @@ import {
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { enqueueOwnHostingCoverageReevaluation } from "@/lib/adult-member-hosting-review";
 import {
-  reconcileBedAllocationsForBooking,
   reconcileBedAllocationsForBookingWithLodgeLockHeld,
 } from "@/lib/bed-allocation-lifecycle";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
@@ -116,6 +112,7 @@ export async function POST(
   // The club's format (#3565), resolved once, before any transaction or
   // lock below — never per amount and never inside a transaction.
   const format = await clubFormatValues();
+  const reviewAnswer = { officer: true, answer: parsedBody.data, format };
 
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
@@ -250,10 +247,9 @@ export async function POST(
         if (!locked || locked.status !== BookingStatus.PENDING) {
           return { error: "Booking is no longer pending" as const, status: 409 };
         }
-        // ALP-1276 (`INV-MOD-013`): an officer decides the review first.
-        if (openReviewBlocksNewPayment(locked)) {
-          return { error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE, status: 409 };
-        }
+        // An open review, or a child's night no officer has decided (`INV-HOST-058`).
+        const review = await reviewAtHeldConfirm(tx, locked, reviewAnswer);
+        if (review.refusal) return review.refusal;
         if (savedCardChargeCents(locked) !== 0) {
           return {
             error: "This booking's amount changed while you were confirming it - refresh and try again." as const,
@@ -284,6 +280,7 @@ export async function POST(
         if (claimed.count === 0) {
           return { error: "Booking is no longer pending" as const, status: 409 };
         }
+        if (review.approval) await approveConfirmGap(tx, locked, { ...review.approval, format, officerId: session.user.id });
 
         await reconcileBedAllocationsForBookingWithLodgeLockHeld({
           bookingId,
@@ -329,32 +326,8 @@ export async function POST(
     if (requestBedsAlreadyHeld(booking, savedPayment)) return NextResponse.json({ error: REQUEST_BEDS_ALREADY_HELD_MESSAGE }, { status: 409 });
     // No saved card: never charge — move to payment-owed; payment is arranged separately.
     if (!savedPayment) {
-      if (openReviewBlocksNewPayment(booking)) return NextResponse.json({ error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE }, { status: 409 });
-      const claimed = await prisma.booking.updateMany({
-        where: { id: bookingId, status: BookingStatus.PENDING, ...openReviewDoesNotBlockNewPaymentFilter() },
-        data: {
-          status: BookingStatus.PAYMENT_PENDING,
-          nonMemberHoldUntil: null,
-        },
-      });
-      if (claimed.count === 0) {
-        return NextResponse.json(
-          { error: "Booking is no longer pending" },
-          { status: 409 }
-        );
-      }
-      try {
-        await reconcileBedAllocationsForBooking({ bookingId, previousRange });
-      } catch (err) {
-        // `INV-LOCK-006`: the move to PAYMENT_PENDING has already committed.
-        const contended = transactionContendedResponse(
-          err,
-          "Admin confirm-pending-guests bed reconcile contended for the lock(1) budget",
-          { message: TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE, context: { bookingId } },
-        );
-        if (contended) return contended;
-        throw err;
-      }
+      const owed = await moveHoldToPaymentOwed({ bookingId, lodgeId: booking.lodgeId, previousRange, officerId: session.user.id, answer: reviewAnswer.answer, format });
+      if ("error" in owed) return NextResponse.json(lockedClaimRefusalBody(owed), { status: owed.status });
       await audit("payment_owed", false);
       return NextResponse.json({
         success: true,
@@ -406,9 +379,8 @@ export async function POST(
       if (!locked || locked.status !== BookingStatus.PENDING) {
         return { error: "Booking is no longer pending" as const, status: 409 };
       }
-      if (openReviewBlocksNewPayment(locked)) {
-        return { error: OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE, status: 409 };
-      }
+      const review = await reviewAtHeldConfirm(tx, locked, reviewAnswer);
+      if (review.refusal) return review.refusal;
       const lockedCard = savedPaymentMethodForBooking({
         payment: locked.payment,
         parentBooking: locked.parentBooking,
@@ -445,6 +417,7 @@ export async function POST(
       if (claimed.count === 0) {
         return { error: "Booking is no longer pending" as const, status: 409 };
       }
+      if (review.approval) await approveConfirmGap(tx, locked, { ...review.approval, format, officerId: session.user.id });
       await reconcileBedAllocationsForBookingWithLodgeLockHeld({
         bookingId,
         db: tx,

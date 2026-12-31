@@ -142,6 +142,7 @@ export const REGISTRY_KEY_RENDERERS: Record<string, string> = {
   "admin-booking-request-pending": "adminBookingRequestPendingTemplate",
   "admin-capacity-warning": "adminCapacityWarningTemplate",
   "admin-lodge-full-booking-cancelled": "adminLodgeFullBookingCancelledTemplate",
+  "admin-booking-review-waiting": "adminBookingReviewWaitingTemplate",
   "admin-minors-review": "adminMinorsReviewRequiredTemplate",
   "admin-new-booking": "adminNewBookingTemplate",
   "admin-owner-substitution": "adminOwnerSubstitutionTemplate",

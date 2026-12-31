@@ -2,6 +2,7 @@ import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
 import { isCurrentMemberAddress, resolveBookingEmailLink } from "@/lib/booking-email-authority";
 import { bookingOwnerEmailContext } from "@/lib/booking-email-contract";
 import { bookingOwner } from "@/lib/booking-owner";
+import { isHoldPaidNow } from "@/lib/booking-payment-flow";
 import type { ClubFormat } from "@/lib/club-format";
 import { bindClubTime } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
@@ -70,7 +71,7 @@ export async function sendReviewApprovedNotice(
       templateName: "booking-review-approved", deliveryAddress: email,
     });
     if (link.bookingUrl) {
-      if (booking.status === "PENDING") return await ordinary(copy.save);
+      if (booking.status === "PENDING") return await ordinary(isHoldPaidNow(booking) ? copy.pay : copy.save);
       return await ordinary(booking.status === "CONFIRMED" ? copy.payConfirmed : copy.pay);
     }
     if (link.noLinkReason === "address_mismatch") return await ordinary(copy.signIn(SUPPORT_EMAIL));

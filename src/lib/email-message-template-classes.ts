@@ -9,6 +9,9 @@ import type { EmailAuditTemplateName } from "@/lib/email-message-audit-defaults"
 export const ADMIN_SYSTEM_TEMPLATE_NAMES = new Set<EmailAuditTemplateName>([
   "admin-membership-application-pending",
   "admin-minors-review",
+  // ALP-1385: an unconfirmed booking waiting for a decision; its own entry, because
+  // the one above says a paid booking changed.
+  "admin-booking-review-waiting",
   "admin-owner-substitution",
   "admin-partner-share-swept",
   "admin-new-booking",

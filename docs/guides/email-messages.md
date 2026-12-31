@@ -872,6 +872,16 @@ ask for a payment that would be refused.
 > before it sends these emails as it always did, with nothing kept for a
 > later run.
 
+> **Upgrade note (ALP-1385).** Officers get one new email, **Admin Booking Review
+> Waiting**, when a booking on hold is stopped before it is confirmed, or a member
+> sends an unpaid booking in, because a child has a night with no adult who has agreed
+> to come. It goes to officers who receive **Booking review required** alerts, says
+> that nothing was charged, names the nights and links to **Approvals**. Keep
+> `{{waitingNote}}`, `{{waitingBedsNote}}`, `{{reviewReason}}` and `{{reviewUrl}}` if
+> you edit the wording: the first two say which of the two happened and what becomes of
+> the beds. If the app is stopped from sending it, it goes on a later run, for up to
+> seven days while the booking still waits.
+
 > **Upgrade note (ALP-1376).** A booking that holds no beds can be paid after the
 > lodge has filled. The booking is then cancelled and the money goes back. A
 > member who paid by card was told only if they were still on the payment page,

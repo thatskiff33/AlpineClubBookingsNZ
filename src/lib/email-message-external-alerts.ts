@@ -44,6 +44,12 @@ import {
   LODGE_FULL_NOTICE_TOKENS,
   LODGE_FULL_NOTICE_TRIGGERS,
 } from "@/lib/email-message-lodge-full-notices";
+import {
+  REVIEW_WAITING_DEFAULTS,
+  REVIEW_WAITING_REQUIRED_TOKENS,
+  REVIEW_WAITING_TOKENS,
+  REVIEW_WAITING_TRIGGERS,
+} from "@/lib/email-message-review-waiting";
 import { owedNoticeAlertSampleValue } from "@/lib/email-message-owed-notice-samples";
 import {
   OWED_NOTICE_ALERT_DEFAULTS,
@@ -66,6 +72,7 @@ export const EXTERNAL_ALERT_DEFAULTS = {
   ...EMAIL_INTERRUPTED_ALERT_DEFAULTS,
   ...DASHBOARD_REFUND_MATCHED_ALERT_DEFAULTS,
   ...LODGE_FULL_NOTICE_DEFAULTS,
+  ...REVIEW_WAITING_DEFAULTS,
 } as const;
 
 /** Tokens an edited body must keep, for the registry's `REQUIRED_TEMPLATE_TOKENS`. */
@@ -76,6 +83,7 @@ export const EXTERNAL_ALERT_REQUIRED_TOKENS = {
   ...EMAIL_INTERRUPTED_ALERT_REQUIRED_TOKENS,
   ...DASHBOARD_REFUND_MATCHED_ALERT_REQUIRED_TOKENS,
   ...LODGE_FULL_NOTICE_REQUIRED_TOKENS,
+  ...REVIEW_WAITING_REQUIRED_TOKENS,
 };
 
 /** When each alert goes and how often, for the registry's `TEMPLATE_TRIGGER_METADATA`. */
@@ -87,6 +95,7 @@ export const EXTERNAL_ALERT_TRIGGERS = {
   ...EMAIL_INTERRUPTED_ALERT_TRIGGER,
   ...DASHBOARD_REFUND_MATCHED_ALERT_TRIGGER,
   ...LODGE_FULL_NOTICE_TRIGGERS,
+  ...REVIEW_WAITING_TRIGGERS,
 };
 
 /** Tokens these alerts add to the registry's approved list. */
@@ -96,6 +105,7 @@ export const EXTERNAL_ALERT_TOKENS = [
   ...EMAIL_INTERRUPTED_ALERT_TOKENS,
   ...DASHBOARD_REFUND_MATCHED_ALERT_TOKENS,
   ...LODGE_FULL_NOTICE_TOKENS,
+  ...REVIEW_WAITING_TOKENS,
 ] as const;
 
 /** The preview sample for one of these alerts' tokens, or undefined for any other token. */

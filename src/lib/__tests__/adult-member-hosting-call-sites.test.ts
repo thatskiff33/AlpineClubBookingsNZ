@@ -1726,7 +1726,7 @@ describe("the same-owner refusal and the escalation seam (#2576 §6, §8, §9)",
     const cron = readRepoCode("src/lib/cron-confirm-pending.ts");
     const cronZero = cron.slice(
       cron.indexOf("if (savedCardChargeCents(booking) === 0)"),
-      cron.indexOf("const savedPayment = savedPaymentMethodForBooking"),
+      cron.indexOf("if (!savedPayment) {"),
     );
     expect(cronZero).toContain("enqueueOwnHostingCoverageReevaluation(");
 

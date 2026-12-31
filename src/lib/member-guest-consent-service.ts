@@ -18,6 +18,7 @@ import {
   type RemoveBookingGuestResult,
 } from "@/lib/booking-guest-removal-service";
 import type { FreedBookingNights } from "@/lib/booking-edit-freed-nights";
+import { loadConsentParty, settleReviewsAfterAgreement } from "@/lib/adult-supervision-consent";
 import { alertBlockedForReview } from "@/lib/blocked-for-review-alert";
 import { startWaitlistPassForFreedNights } from "@/lib/booking-edit-waitlist-pass";
 import { resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
@@ -618,6 +619,8 @@ export async function respondToMemberGuestConsent(params: {
       );
 
       if (action === "APPROVE") {
+        // Before the claim, so the party is read as it was while they were asked.
+        const waiting = await loadConsentParty(tx, bookingId);
         const claimed = await claimConsentTransition(
           tx,
           guestId,
@@ -642,6 +645,7 @@ export async function respondToMemberGuestConsent(params: {
             actorMemberId,
           },
         );
+        await settleReviewsAfterAgreement(tx, waiting, { guestId, actorMemberId, format });
         // #3827 (D-3813-4): the guest is staying now, so the codes the booking
         // carries are re-priced under the ordinary edit rules — under the
         // global and per-lodge locks this transaction already holds.

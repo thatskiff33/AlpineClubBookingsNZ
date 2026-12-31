@@ -190,6 +190,13 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-002",
   },
   {
+    site: "moveHoldToPaymentOwed#1",
+    tier: "GLOBAL",
+    reason:
+      "ALP-1385: the officer's confirm-pending-guests branch with money owing and no card judges the children's rule on the party before PENDING -> PAYMENT_PENDING, so it excludes an edit, a consent answer, the hold job and a cancel of the same booking; then the lodge key, because it reconciles that booking's beds.",
+    invariant: "INV-LOCK-002",
+  },
+  {
     site: "POST /api/admin/bookings/[id]/exclusive-hold#1",
     tier: "GLOBAL",
     reason:

@@ -65,7 +65,7 @@ import { intentCurrencyDiffers } from "@/lib/additional-intent-currency";
 import { handPaidConfirmationToMember, intentAwaitsMember } from "@/lib/paid-booking-confirmation-owed";
 import { staleIntentAction } from "@/lib/stale-intent-action";
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
-import { OPEN_REVIEW_BLOCKS_PAYMENT_BODY, openReviewPaymentRefusal } from "@/lib/open-review-payment-refusal";
+import { openReviewPaymentRefusal } from "@/lib/open-review-payment-refusal";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import {
   TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
@@ -77,6 +77,7 @@ import {
   PaymentIntentConflictError,
   PaymentIntentReviewPendingError,
   noLongerPayableResponse,
+  refuseUndecidedBooking,
   switchedToInternetBankingResponse,
 } from "@/lib/payment-intent-route-errors";
 
@@ -270,14 +271,8 @@ export async function POST(request: NextRequest) {
                 throw new PaymentIntentConflictError();
               }
 
-              // #2266: the review invariant, CHECKED, not just stated — a
-              // review-flagged booking is created in (or edit-parked to)
-              // AWAITING_REVIEW, or left a DRAFT when a guest leaves a full
-              // lodge (ALP-1276), so a DRAFT with an unresolved review must
-              // never advance. Fail closed on any non-APPROVED review state.
-              if (openReviewBlocksNewPayment(freshBooking)) {
-                throw new PaymentIntentReviewPendingError();
-              }
+              // #2266, `INV-HOST-058`: no open review, and no child's night that needs one.
+              await refuseUndecidedBooking(tx, freshBooking, format);
 
               const capacity = await checkCapacityForGuestRanges(
                 bookingLodgeId,
@@ -683,7 +678,7 @@ export async function POST(request: NextRequest) {
       } else if (existingIntent.client_secret && existingIntent.status !== "canceled") {
         // #5470 case (b): the member completes this intent themselves, so an officer's "do not notify" no longer holds for it.
         if (intentAwaitsMember(existingIntent)) {
-          if (!draftTransition) await refuseUnlessMayPay(booking.id); // One being paid is never refused here.
+          if (!draftTransition) await refuseUnlessMayPay(booking.id, format); // One being paid is never refused here.
           await handPaidConfirmationToMember(prisma, { stripePaymentIntentId: existingIntent.id });
         }
         return NextResponse.json({
@@ -705,7 +700,7 @@ export async function POST(request: NextRequest) {
     if (reviewBlocksPayment) return NextResponse.json({ ...openReviewPaymentRefusal(null, supersededCapture), creditElection }, { status: 409 });
     // #99: below the card minimum, refused before the customer lookup or any mint.
     if (localChargeRefusal(format, effectivePriceCents) instanceof BelowStripeMinimumError) return NextResponse.json({ ...BELOW_STRIPE_MINIMUM_MEMBER_BODY, creditElection }, { status: 409 });
-    if (!draftTransition) await refuseUnlessMayPay(booking.id, supersededCapture);
+    if (!draftTransition) await refuseUnlessMayPay(booking.id, format, supersededCapture);
     // Find or create Stripe customer
     // #3369: the Stripe customer is keyed on WHO OWNS the booking. A school's
     // is keyed on its organisation, which is what stops a second customer being
@@ -822,7 +817,8 @@ export async function POST(request: NextRequest) {
         : undefined,
     );
     if (hostingRetry) return hostingRetry;
-    logger.error({ err: error }, "Error creating payment intent");
+    // An expected answer, not logged: its body can name children (`INV-HOST-058`).
+    if (!(error instanceof PaymentIntentReviewPendingError)) logger.error({ err: error }, "Error creating payment intent");
     if (receivedPaymentIntentId) {
       // Stripe is authoritative for capture. Any non-participant error after
       // that fact was observed leaves the browser unable to distinguish a
@@ -858,7 +854,7 @@ export async function POST(request: NextRequest) {
     }
     if (error instanceof PaymentIntentCapacityError) return NextResponse.json(error.body, { status: 409 });
     if (error instanceof PaymentIntentConflictError) return noLongerPayableResponse();
-    if (error instanceof PaymentIntentReviewPendingError) return NextResponse.json(OPEN_REVIEW_BLOCKS_PAYMENT_BODY, { status: 409 });
+    if (error instanceof PaymentIntentReviewPendingError) return NextResponse.json(error.body, { status: 409 });
     // The $0 settlement lost its status-guarded claim: a concurrent cancel got
     // there first and the whole transaction rolled back (including the credit
     // application), so nothing was settled and nothing was spent.

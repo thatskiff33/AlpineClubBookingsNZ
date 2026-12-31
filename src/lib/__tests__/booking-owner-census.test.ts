@@ -658,6 +658,7 @@ const OWNERSHIP_COMPARISON_SITES: readonly string[] = [
   "src/app/api/bookings/[id]/change-requests/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !isAdmin) {#0",
   "src/app/api/bookings/[id]/change-requests/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !isAdmin) {#1",
   "src/app/api/bookings/[id]/confirm-draft/route.ts::bookingOwner(booking).memberId !== null &&#0",
+  "src/app/api/bookings/[id]/confirm-draft/route.ts::const actsForMember = isAdmin && bookingOwner(booking).memberId !== session.user.id;#0",
   "src/app/api/bookings/[id]/confirm-draft/route.ts::if (bookingOwner(booking).memberId !== session.user.id && !isAdmin) {#0",
   "src/app/api/bookings/[id]/confirm-modification-payment/route.ts::bookingOwner(payment.booking).memberId !== session.user.id &&#0",
   "src/app/api/bookings/[id]/confirm-payment/route.ts::bookingOwner(payment.booking).memberId !== session.user.id &&#0",

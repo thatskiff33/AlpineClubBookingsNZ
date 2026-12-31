@@ -187,7 +187,8 @@ export function isSupersededChargeNotSettled(value: unknown): value is typeof SU
   return !!value && typeof value === "object" && (value as Record<string, unknown>).code === SUPERSEDED_CHARGE_NOT_SETTLED_CODE;
 }
 
-const EARLIER_PAYMENT_GOING_BACK =
+/** #4300: said beside any refusal or fresh payment while an earlier, superseded one is being returned. */
+export const EARLIER_PAYMENT_GOING_BACK =
   "Your earlier card payment was for an out-of-date amount, so it will be returned to your card; the club will contact you if it cannot be.";
 
 /**
