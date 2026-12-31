@@ -84,32 +84,33 @@ async function countedByOtherAnswers(tx: Tx, bookingId: string, markerId: string
  * A task that carried the check was dismissed as raised in error: the note was a second refund. Counts it, and raises
  * what is still owed as a task of its own. Answers that amount, or null where the task carried no check.
  */
-export async function answerCheckedTaskAsSecondRefund(tx: Tx, journal: BookingJournalContext, { task, actingMemberId }: {
-  task: { id: string; bookingId: string; paymentId: string | null; kind: ManualRefundTaskKind | null; occurrenceKey: string | null; reviewContext: Prisma.JsonValue; booking: { status: BookingStatus } };
+export async function answerCheckedTaskAsSecondRefund(tx: Tx, journal: BookingJournalContext, { task: { id, bookingId, paymentId }, actingMemberId }: {
+  task: { id: string; bookingId: string; paymentId: string | null };
   actingMemberId: string;
 }): Promise<{ stillOwedCents: number } | null> {
-  const marker = await readHeldMarker(tx, task.bookingId, { manualRefundTaskId: task.id });
-  if (!marker || !task.paymentId) return null;
+  const marker = await readHeldMarker(tx, bookingId, { manualRefundTaskId: id });
+  if (!marker || !paymentId) return null;
   // A task put back on the list after this answer keeps its count.
   if (marker.snapshot.secondRefundCountedAt) return null;
-  await countSecondRefund(tx, { bookingId: task.bookingId, manualRefundTaskId: task.id });
+  await countSecondRefund(tx, { bookingId, manualRefundTaskId: id });
+  const task = await tx.manualRefundTask.findUniqueOrThrow({ where: { id }, select: { kind: true, occurrenceKey: true, reviewContext: true, booking: { select: { status: true } } } });
   const { ceilingCents } = task.booking.status === BookingStatus.CANCELLED
-    ? await refundAppealApprovalCeiling(tx, { id: task.paymentId, bookingId: task.bookingId })
-    : await editHandBackCashCeiling(tx, task.paymentId);
+    ? await refundAppealApprovalCeiling(tx, { id: paymentId, bookingId })
+    : await editHandBackCashCeiling(tx, paymentId);
   const stillOwedCents = Math.min(marker.snapshot.owedIfSecondCents ?? 0, ceilingCents);
   if (stillOwedCents <= 0) return { stillOwedCents: 0 };
   const rest = await tx.manualRefundTask.create({
     data: {
-      bookingId: task.bookingId, paymentId: task.paymentId, amountCents: stillOwedCents, raisedAmountCents: stillOwedCents,
+      bookingId, paymentId, amountCents: stillOwedCents, raisedAmountCents: stillOwedCents,
       kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
       // An edit's stays an edit's; a cancellation's own has no key.
       occurrenceKey: isEditRefundHandBackTask(task) ? `${task.occurrenceKey}:rest` : null,
       ...(task.reviewContext === null ? {} : { reviewContext: task.reviewContext as Prisma.InputJsonValue }),
-      reason: restOfCheckedRefundReason(task.bookingId),
+      reason: restOfCheckedRefundReason(bookingId),
     },
     select: { id: true },
   });
-  await bindOrganiserExtraRefundToHandBack(tx, { bookingId: task.bookingId, handBackTaskId: rest.id, fromTaskId: task.id });
-  await postHandBackObligation(tx, journal, { bookingId: task.bookingId, taskId: rest.id, amountCents: stillOwedCents, origin: "OFFICER", actorMemberId: actingMemberId, debtorRead: "booking-row" });
+  await bindOrganiserExtraRefundToHandBack(tx, { bookingId, handBackTaskId: rest.id, fromTaskId: id });
+  await postHandBackObligation(tx, journal, { bookingId, taskId: rest.id, amountCents: stillOwedCents, origin: "OFFICER", actorMemberId: actingMemberId, debtorRead: "booking-row" });
   return { stillOwedCents };
 }

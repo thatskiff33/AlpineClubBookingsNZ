@@ -4,7 +4,7 @@ import { bookingOwner, type BookingOwnerSource } from "@/lib/booking-owner";
 import { previewPaidReductionCreditGiveBackCents } from "@/lib/booking-modify-credit-give-back";
 import { reductionCardBasisCents, type BookingModificationSettlementOptions } from "@/lib/booking-modify-settlement-options";
 import type { LoadedBookingForModify } from "@/lib/booking-modify-validation";
-import { heldEditBasis } from "@/lib/held-edit-refund";
+import { type HeldEdit, heldEditBasis } from "@/lib/held-edit-refund";
 import type { CalendarDate } from "@/lib/club-time";
 import {
   assertEditQuotedFigures,
@@ -60,6 +60,9 @@ export async function readEditQuotedFigures(
   assertEditQuotedFigures(quoted, figures);
   return figures;
 }
+
+/** ALP-1230 (`INV-PAY-194`): whether saving this edit would hold some of its refund, for the preview to say. */
+export const editRefundPartlyHeld = async (db: Prisma.TransactionClient, edit: HeldEdit): Promise<boolean> => (await heldEditBasis(db, edit)).basisCents > 0;
 
 /**
  * #5516 (`INV-MOD-064`): an edit's settlement (`applyPaymentAdjustments`), held to the

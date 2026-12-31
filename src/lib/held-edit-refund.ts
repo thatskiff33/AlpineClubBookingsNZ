@@ -30,7 +30,7 @@ export type HeldEditRefund = {
 export const NOTHING_HELD: HeldEditRefund = { basisCents: 0, heldForCheckCents: 0, refundCheck: null };
 
 /** The edit's reduction, under the locks its door holds. `reduction` is the door's one read of the unpaid ask. */
-type HeldEdit<Booking = Pick<LoadedBookingForModify, "status" | "payment">> = { booking: Booking; reduction: ReductionAgainstUnpaidAsk };
+export type HeldEdit<Booking = Pick<LoadedBookingForModify, "status" | "payment">> = { booking: Booking; reduction: ReductionAgainstUnpaidAsk };
 
 /** How much of the reduction's basis is held back, and the basis with any amount left alone. Reads only. */
 export async function heldEditBasis(tx: Prisma.TransactionClient, { booking, reduction }: HeldEdit): Promise<{ basisCents: number; held: HeldBankRefund | null; basisLeavingAlone: (leftAloneCents: number) => number }> {
@@ -41,9 +41,6 @@ export async function heldEditBasis(tx: Prisma.TransactionClient, { booking, red
   // What is already gone or promised is not this edit's to hold.
   return { basisCents: held ? basisLeavingAlone(held.spokenForCents) - basisLeavingAlone(held.heldCents) : 0, held, basisLeavingAlone };
 }
-
-/** Whether saving this edit would hold some of its refund, for the preview. */
-export const editRefundPartlyHeld = async (db: Prisma.TransactionClient, edit: HeldEdit): Promise<boolean> => (await heldEditBasis(db, edit)).basisCents > 0;
 
 export async function holdEditRefund(
   tx: Prisma.TransactionClient,

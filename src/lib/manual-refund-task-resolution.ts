@@ -84,8 +84,6 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { assertNoUnfinishedReopen, CLEARED_SET_ASIDE } from "@/lib/manual-refund-task-four-way-state";
 import { queueNeverArrivedReread, rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
 import { recountAfterCardReturn } from "@/lib/xero-inbound/shared-note-recount";
-import { answerCheckedTaskAsSecondRefund } from "@/lib/xero-inbound/count-second-refund";
-import { carriesHeldCheck } from "@/lib/bank-refund-held-note";
 import { finishingUnfinishedReopen } from "@/lib/manual-refund-task-reopen";
 
 /** A lost claim, or (ALP-1047 review) a task whose late-capture marker moved under the completion: one sentence. */
@@ -194,7 +192,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
     // now would leave the cancellation's kept figure wrong. Read under lock(1)
     // (taken above for this kind), which a paid cancel also holds.
     const journalDismissal = withDismissReason(task, await decideJournalHandBackDismissal(tx, task, resolution), resolution, input.dismissReason ?? null); // #4516: under lock(1), the booking row and the Payment row, disputes and the payment's tasks re-read; before the claim. #5355: and the reason
-    if (resolution === "dismissed" && isEditRefundHandBackTask(task) && task.booking.status === BookingStatus.CANCELLED && !journalDismissal.disputeLost && !carriesHeldCheck(task)) { // #4516 (owner, 18 Nov 2026): a lost dispute already sent it back
+    if (resolution === "dismissed" && isEditRefundHandBackTask(task) && task.booking.status === BookingStatus.CANCELLED && !journalDismissal.disputeLost && !journalDismissal.answersHeldCheck) { // #4516 (owner, 18 Nov 2026): a lost dispute already sent it back
       throw new ManualBookingPaymentError(editRefundHandBackDismissAfterCancelMessage(task.booking), 409); // #3949: names the organiser on a group child
     }
     const groupRefusal = groupOrganiserHandBackRefusal(task, resolution, confirmedAmountCents, format); if (groupRefusal) throw new ManualBookingPaymentError(groupRefusal, 409); if (journalDismissal.refusal) throw new ManualBookingPaymentError(journalDismissal.refusal, 409); // #4042; #4516
@@ -371,9 +369,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       },
     });
     if (claimed.count === 0) throw new ManualBookingPaymentError(TASK_CHANGED_WHILE_CLOSING_MESSAGE, 409);
-    await recordHandBackDismissal(tx, journal, { task, dismissal: journalDismissal, neverArrived: neverArrived !== null, actingMemberId }); // #4516 (owner, 15 Nov 2026), #5355: with the claim, so a lost claim leaves the debt
-    // ALP-1230 (`INV-PAY-194`): a task to check first, closed as raised in error: the credit note was a second refund. Counted under this dismissal's own locks.
-    const secondRefund = journalDismissal.outcome === "RAISED_IN_ERROR" && !neverArrived && carriesHeldCheck(task) ? await answerCheckedTaskAsSecondRefund(tx, journal, { task, actingMemberId }) : null;
+    const secondRefund = await recordHandBackDismissal(tx, journal, { task, dismissal: journalDismissal, neverArrived: neverArrived !== null, actingMemberId }); // #4516 (owner, 15 Nov 2026), #5355: with the claim, so a lost claim leaves the debt
     if (neverArrived) await takeNeverArrivedReceiptOut(tx, journal, { task, receipt: neverArrived });
     let handBackFunding: readonly string[] = [];
     if (settlement && settlementRoute) {

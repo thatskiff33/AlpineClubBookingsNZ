@@ -4,6 +4,7 @@ import { isGroupOrganiserHandBackTask, readGroupOrganiserHandBackShares } from "
 import { isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back";
 import { groupSettlementIdOfChild } from "@/lib/group-organiser-paid";
 import { carriesHeldCheck } from "@/lib/bank-refund-held-note";
+import { answerCheckedTaskAsSecondRefund } from "@/lib/xero-inbound/count-second-refund";
 import { isCancellationOwnHandBack, isJournalHandBackTask, isLateCashHandBack, postsHandBackDebt, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
 import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
@@ -166,6 +167,8 @@ export type JournalHandBackDismissal = {
   outcome: ManualRefundTaskDismissalOutcome | null;
   /** #5740: an approved appeal's bank part the member declined, whose debt is withdrawn whole with its goodwill. Decided with `outcome`. */
   declinedAppeal: boolean;
+  /** ALP-1230 (`INV-PAY-194`): "raised in error" on a task to check first, which says its credit note was a second refund. Decided with `outcome`. */
+  answersHeldCheck: boolean;
   reduction: { cents: number; lostDisputeIds: string[] } | null;
   /** Why the reduction is refused, in the officer's words, or null when `reduction` is offered. */
   reductionRefusal: string | null;
@@ -179,7 +182,7 @@ export type JournalHandBackDismissal = {
   markPaidRefusal: string | null;
 };
 const notThisRules: JournalHandBackDismissal = {
-  refusal: null, withdraws: false, disputeLost: false, asksReason: false, outcome: null, declinedAppeal: false, reduction: null, reductionRefusal: NOT_A_DISPUTED_HAND_BACK_REDUCTION_REFUSAL,
+  refusal: null, withdraws: false, disputeLost: false, asksReason: false, outcome: null, declinedAppeal: false, answersHeldCheck: false, reduction: null, reductionRefusal: NOT_A_DISPUTED_HAND_BACK_REDUCTION_REFUSAL,
   unappliedLostCents: 0, markPaidRefusal: null,
 };
 
@@ -332,7 +335,7 @@ export function withDismissReason(task: HandBackFacts & { amountCents: number | 
   const exclusion = reason === "club-keeps" ? clubKeepsExclusion(task) : null;
   if (exclusion) return { ...dismissal, refusal: HAND_BACK_CLUB_KEEPS_NOT_OFFERED[exclusion] };
   const declinedAppeal = reason === "club-keeps" && isRefundRequestHandBackTask(task);
-  return { ...dismissal, withdraws: reason !== "club-keeps" || declinedAppeal, declinedAppeal, outcome: DISMISSAL_OUTCOME_OF_REASON[reason] };
+  return { ...dismissal, withdraws: reason !== "club-keeps" || declinedAppeal, declinedAppeal, answersHeldCheck: reason === "raised-in-error" && carriesHeldCheck(task), outcome: DISMISSAL_OUTCOME_OF_REASON[reason] };
 }
 
 /** #5355: what each reason that closes a task as DISMISSED writes in its `dismissalOutcome`. */
@@ -380,13 +383,20 @@ export async function lockCancellationHandBackBeforeClaim(tx: Prisma.Transaction
  * - #5740 the same answer on an approved appeal's bank part (`declinedAppeal`): its goodwill and its debt are
  *   reversed together, whole, so nothing reaches revenue and nothing is owed. No `part` is named, because a partial
  *   withdrawal can leave the goodwill standing; a debt already paid in part is refused (409) instead.
+ * - ALP-1230 (`INV-PAY-194`) "raised in error" on a task to check first: the same withdrawal, then its credit note is
+ *   counted as a second refund and anything still owed goes back on the list, which is the answer returned.
  */
 export async function recordHandBackDismissal(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {
   task: { id: string; bookingId: string; paymentId: string | null; amountCents: number | null };
-  dismissal: Pick<JournalHandBackDismissal, "withdraws" | "declinedAppeal" | "outcome" | "disputeLost">;
+  dismissal: Pick<JournalHandBackDismissal, "withdraws" | "declinedAppeal" | "outcome" | "disputeLost"> & { answersHeldCheck?: boolean };
   neverArrived: boolean;
   actingMemberId: string;
-}): Promise<void> {
+}): Promise<{ stillOwedCents: number } | null> {
+  await withdrawDismissedDebt(tx, journal, input);
+  return input.dismissal.answersHeldCheck ? answerCheckedTaskAsSecondRefund(tx, journal, input) : null;
+}
+
+async function withdrawDismissedDebt(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: Parameters<typeof recordHandBackDismissal>[2]): Promise<void> {
   const { task, dismissal } = input;
   if (dismissal.outcome === "CLUB_KEEPS" && !dismissal.declinedAppeal) {
     const kept = await postHandBackCloseOut(tx, journal, { bookingId: task.bookingId, taskId: task.id, paymentId: task.paymentId, amountCents: task.amountCents ?? 0,

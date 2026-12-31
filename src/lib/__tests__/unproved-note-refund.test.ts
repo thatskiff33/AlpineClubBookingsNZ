@@ -27,13 +27,15 @@ let payment: { id: string; bookingId: string; source: string; status: string; am
 let waiting: { id: string; requestedAmountCents: number } | null;
 let marker: { id: string; snapshot: Record<string, unknown> } | null;
 const writes = { request: vi.fn(), raise: vi.fn(), event: vi.fn(), eventUpdate: vi.fn(), payment: vi.fn(), task: vi.fn() };
+const CHECKED_TASK = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: null as string | null, reviewContext: null, booking: { status: "CANCELLED" } };
+let checkedTask = CHECKED_TASK;
 let otherMarkers: Array<{ snapshot: Record<string, unknown> }>;
 const tx = {
   booking: { findUniqueOrThrow: async () => payment.booking },
   payment: { findUnique: async () => payment, findUniqueOrThrow: async () => payment, update: writes.payment },
   refundRequest: { findFirst: async () => waiting, count: async () => 1, create: writes.request, updateMany: writes.raise },
   bookingEvent: { create: writes.event, findFirst: async () => marker, findMany: async () => otherMarkers, updateMany: writes.eventUpdate },
-  manualRefundTask: { create: writes.task },
+  manualRefundTask: { create: writes.task, findUniqueOrThrow: async () => checkedTask },
 } as never;
 
 beforeEach(() => {
@@ -159,8 +161,10 @@ describe("declined: the note was a second refund", () => {
 });
 
 describe("a task that carried the check, dismissed as raised in error", () => {
-  const task = { id: "task-1", bookingId: "booking-1", paymentId: "payment-1", kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: null as string | null, reviewContext: null, booking: { status: "CANCELLED" } };
-  const dismiss = (over: Partial<typeof task> = {}) => answerCheckedTaskAsSecondRefund(tx, {} as never, { task: { ...task, ...over } as never, actingMemberId: "officer-1" });
+  const dismiss = (over: Partial<typeof CHECKED_TASK> = {}) => {
+    checkedTask = { ...CHECKED_TASK, ...over };
+    return answerCheckedTaskAsSecondRefund(tx, {} as never, { task: { id: "task-1", bookingId: "booking-1", paymentId: "payment-1" }, actingMemberId: "officer-1" });
+  };
   const checked = (owedIfSecondCents: number, over = {}) => { marker = { id: "marker-1", snapshot: { ...marker!.snapshot, refundRequestId: null, manualRefundTaskId: "task-1", owedIfSecondCents, ...over } }; };
   beforeEach(() => { payment.booking.status = "CANCELLED"; });
 
