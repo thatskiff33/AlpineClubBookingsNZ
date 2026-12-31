@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesWhere } from "./support/prisma-where";
 
 /**
- * ALP-1396 (`INV-MONEY-060`): every decision about a voided bill another invoice may
+ * ALP-1396 (`INV-MONEY-062`): every decision about a voided bill another invoice may
  * cover, over a small in-memory set of rows and a scripted Xero. The journal's own
  * entries are proved in `member-money-subscription-posting.test.ts`, and the whole
  * journey on PostgreSQL in `subscription-void-cover.realdb.test.ts`.

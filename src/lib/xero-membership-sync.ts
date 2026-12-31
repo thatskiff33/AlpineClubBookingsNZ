@@ -29,7 +29,7 @@ import {
   XeroDailyLimitError,
 } from "./xero-api-client";
 import { seasonStartMonthOf } from "@/lib/financial-year";
-import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
+import { clubToday, dateOnlyInstantOf, type CalendarDate } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { UNINVOICED_SEASON_ROW } from "@/lib/member-season-subscription";
 import { buildSubscriptionInvoiceMatchOptions, findSubscriptionInvoice, hasStrongSubscriptionInvoiceMatch, type SubscriptionInvoiceMatchOptions } from "@/lib/xero-subscription-invoice-match";
@@ -568,6 +568,177 @@ async function findSeasonInvoice(candidates: Invoice[], currentInvoiceId: string
   return live && (isStrong(live) || !isStrong(pick)) ? live : pick;
 }
 
+type XeroSession = { xero: XeroClient; tenantId: string };
+
+/**
+ * A charge's own invoice, read whole by its id, or else every invoice of the
+ * season on the member's contact.
+ */
+async function fetchCandidateInvoices(
+  { xero, tenantId }: XeroSession,
+  { memberId, year, yearEndMonth, immutableChargeInvoiceId, xeroContactId }: {
+    memberId: string; year: number; yearEndMonth: number; immutableChargeInvoiceId: string | null; xeroContactId: string | null;
+  },
+): Promise<Invoice[]> {
+  const response = immutableChargeInvoiceId
+    ? await callXeroApi(
+        () =>
+          xero.accountingApi.getInvoice(
+            tenantId,
+            immutableChargeInvoiceId
+          ),
+        {
+          operation: "getInvoice",
+          resourceType: "INVOICE",
+          workflow: "checkMembershipStatus",
+          context: `checkMembershipStatus(${memberId}, immutable charge invoice)`,
+        }
+      )
+    : await callXeroApi(
+        () =>
+          xero.accountingApi.getInvoices(
+            tenantId,
+            undefined, // ifModifiedSince
+            buildMembershipInvoiceWhereClause(
+              year,
+              yearEndMonth,
+              xeroContactId ?? undefined
+            ), // where
+            undefined, // order
+            undefined, // iDs
+            undefined, // invoiceNumbers
+            undefined, // contactIDs
+            undefined, // statuses
+            1, // page
+            false // includeArchived
+          ),
+        {
+          operation: "getInvoices",
+          resourceType: "INVOICE",
+          workflow: "checkMembershipStatus",
+          context: `checkMembershipStatus(${memberId})`,
+        }
+      );
+  return response.body.invoices ?? [];
+}
+
+/** The invoice's public link: the stored one while nothing about the row has changed, else asked of Xero again. Never a reason to fail the check. */
+async function readOnlineInvoiceUrl(
+  { xero, tenantId }: XeroSession,
+  { existing, matchedInvoiceId, matchedInvoiceNumber, status, force, matchedInvoiceChanged }: {
+    existing: { status: string; xeroInvoiceId: string | null; xeroInvoiceNumber: string | null; xeroOnlineInvoiceUrl: string | null; paidAt: Date | null } | null;
+    matchedInvoiceId: string | null; matchedInvoiceNumber: string | null; status: ReturnType<typeof determineSubscriptionStatus>;
+    force: boolean; matchedInvoiceChanged: boolean;
+  },
+): Promise<{ onlineInvoiceUrl: string | null; fetched: boolean }> {
+  const stored = existing?.xeroInvoiceId === matchedInvoiceId ? existing.xeroOnlineInvoiceUrl ?? null : null;
+  const refresh = force || !existing || existing.xeroInvoiceId !== matchedInvoiceId || existing.xeroInvoiceNumber !== matchedInvoiceNumber
+    || existing.status !== status.status || (existing.paidAt?.getTime() ?? null) !== (status.paidAt?.getTime() ?? null)
+    || (matchedInvoiceChanged && !existing.xeroOnlineInvoiceUrl);
+  if (!matchedInvoiceId || !refresh) return { onlineInvoiceUrl: stored, fetched: false };
+  try {
+    const onlineRes = await callXeroApi(() => xero.accountingApi.getOnlineInvoice(tenantId, matchedInvoiceId), {
+      operation: "getOnlineInvoice",
+      resourceType: "ONLINE_INVOICE",
+      workflow: "checkMembershipStatus",
+      context: `getOnlineInvoice(${matchedInvoiceId})`,
+    });
+    // Reading the first online invoice is what says the response carried
+    // one; an empty list leaves the URL as it was, as the length check did (#2800).
+    const first = onlineRes.body.onlineInvoices?.[0];
+    return { onlineInvoiceUrl: first ? first.onlineInvoiceUrl ?? null : stored, fetched: true };
+  } catch {
+    // Non-critical: continue without a new URL.
+    return { onlineInvoiceUrl: stored, fetched: true };
+  }
+}
+
+/** Puts the season row on the invoice Xero shows, which outranks a mark by hand, and settles the journal with it. Returns the row's id. */
+async function linkSeasonInvoice(
+  { xero, tenantId }: XeroSession,
+  { memberId, year, rowId, onOwnCharge, clubDay, linked }: {
+    memberId: string; year: number; rowId: string | null; clubDay: CalendarDate;
+    /** The invoice is the row's own live charge's, so any other live one it was on is kept (`INV-MONEY-059`). */
+    onOwnCharge: boolean;
+    linked: { status: MembershipSubscriptionStatus; paidAt?: Date; xeroInvoiceId: string; xeroInvoiceNumber: string | null; xeroOnlineInvoiceUrl: string | null };
+  },
+): Promise<string> {
+  const rowIds = rowId && onOwnCharge ? [rowId] : [];
+  const voidedInvoiceIds = await readVoidedOtherInvoices({ xero, tenantId }, { rowIds, invoiceId: linked.xeroInvoiceId });
+  // #4519: resolved before the transaction (`INV-LOCK-004`).
+  const journal = await resolveSubscriptionMoneyPostingContext();
+  const subscriptionRecord = await prisma.$transaction(async (tx) => {
+    // The charges before the row, as a mark by hand takes them, so whether a
+    // hand-recorded payment stands here cannot change before it is cleared.
+    const chargeIds = rowId ? await lockChargesCovering(tx, rowId) : [];
+    const markedByHand = chargeIds.length > 0 && (await tx.memberSubscription.count({ where: { memberId, seasonYear: year, manuallyMarkedPaidAt: { not: null } } })) > 0;
+    await recordOtherLiveInvoices(tx, { rowIds, invoice: { id: linked.xeroInvoiceId, number: linked.xeroInvoiceNumber }, seasonYear: year, voidedInvoiceIds });
+    const row = await tx.memberSubscription.upsert({
+      where: {
+        memberId_seasonYear: { memberId, seasonYear: year },
+      },
+      update: { ...linked, manuallyMarkedPaidAt: null, manuallyMarkedPaidByMemberId: null, manualPaymentNote: null },
+      create: { memberId, seasonYear: year, ...linked },
+    });
+    // Xero's answer replaces the mark, so the cash it recorded comes out too:
+    // left in, Xero's own payment for the same money would be counted beside it.
+    if (markedByHand) await reverseManualSubscriptionReceipts(tx, journal, { chargeIds, actorMemberId: null });
+    else await reverseUnsettledSubscriptionReceipts(tx, journal, { heldChargeIds: chargeIds, actorMemberId: null });
+    // Paid on an invoice of their own, they may be the last of a family whose others were marked by hand.
+    if (row.status === "PAID") await postManualSubscriptionReceiptWhenSettled(tx, journal, { subscriptionId: row.id, heldChargeIds: chargeIds, marking: false });
+    await enqueueHostingCoverageReevaluationForMember(
+      memberId,
+      tx,
+      // #3123 — the SAME club day the subscription status above was judged
+      // against, resolved outside this transaction (`INV-LOCK-004`).
+      dateOnlyInstantOf(clubDay),
+      { cause: "SYSTEM_CHANGE" },
+    );
+    return row;
+  });
+  await settleHostingCoverageAfterCommit({ limit: 50 });
+  return subscriptionRecord.id;
+}
+
+/**
+ * #2147 (D2 + required change 1): a VOIDED/DELETED Xero invoice must not keep the member
+ * locked out or un-billable. Before #2147 determineSubscriptionStatus mapped a voided
+ * invoice to UNPAID (read as "locked out"), and the write path re-wrote xeroInvoiceId —
+ * so the D1 dedup predicate (skip when xeroInvoiceId is set) would make a voided member
+ * permanently un-billable. On observing a void we instead atomically (a) null the
+ * subscription's Xero invoice link and set a NOT_INVOICED (un-invoiced, NOT locked-out)
+ * status, (b) mark the covering charge VOIDED, and (c) release its coverage claim
+ * (bumping voidGeneration) so a fresh preview re-bills with a new idempotency key.
+ */
+async function releaseMatchedVoid({ tenantId, invoice, memberId, year, existing }: {
+  tenantId: string; invoice: Invoice; memberId: string; year: number; existing: { id: string; status: string } | null;
+}) {
+  const matchedInvoiceId = invoice.invoiceID ?? null;
+  // #4519: the invoice's deleted payments come out of the journal first. Once
+  // the void is released the season can be billed again, and a bill that
+  // replaces one still holding a payment is not posted.
+  await recordSubscriptionInvoicePayments({ tenantId, invoice });
+  const release = await releaseVoidedSubscriptionInvoice({
+    subscriptionId: existing?.id ?? null,
+    memberId,
+    seasonYear: year,
+    voidedInvoiceId: matchedInvoiceId,
+  });
+  return {
+    matchedInvoiceId,
+    matchedInvoiceNumber: invoice.invoiceNumber ?? null,
+    previousStatus: existing?.status ?? null,
+    nextStatus: "NOT_INVOICED",
+    voided: true,
+    coverageReleased: release.coverageReleased,
+    chargeVoidedId: release.chargeVoidedId,
+  };
+}
+
+/** What a check answers when a mark by hand landed first and was left alone. */
+const survivingCheck = (write: Awaited<ReturnType<typeof writeXeroDerivedSubscriptionState>>): MembershipStatusCheck =>
+  ({ status: write.survivingStatus, paidAt: write.survivingPaidAt ?? undefined, xeroOnlineInvoiceUrl: write.survivingOnlineInvoiceUrl });
+
 async function readMembershipStatus(
   memberId: string,
   year: number,
@@ -635,13 +806,7 @@ async function readMembershipStatus(
       seasonYear: year,
       status: "NOT_REQUIRED",
     });
-    if (!write.written) {
-      return {
-        status: write.survivingStatus,
-        paidAt: write.survivingPaidAt ?? undefined,
-        xeroOnlineInvoiceUrl: write.survivingOnlineInvoiceUrl,
-      };
-    }
+    if (!write.written) return survivingCheck(write);
 
     return { status: "NOT_REQUIRED" };
   }
@@ -722,55 +887,13 @@ async function readMembershipStatus(
     // Hoisting it also stops the settings/mapping read happening twice per
     // member on the matching path.
     const matchOptions = await buildSubscriptionInvoiceMatchOptions(yearEndMonth);
-    const response = immutableChargeInvoiceId
-      ? await callXeroApi(
-          () =>
-            xero.accountingApi.getInvoice(
-              tenantId,
-              immutableChargeInvoiceId
-            ),
-          {
-            operation: "getInvoice",
-            resourceType: "INVOICE",
-            workflow: "checkMembershipStatus",
-            context: `checkMembershipStatus(${memberId}, immutable charge invoice)`,
-          }
-        )
-      : await callXeroApi(
-          () =>
-            xero.accountingApi.getInvoices(
-              tenantId,
-              undefined, // ifModifiedSince
-              buildMembershipInvoiceWhereClause(
-                year,
-                matchOptions.yearEndMonth,
-                member.xeroContactId ?? undefined
-              ), // where
-              undefined, // order
-              undefined, // iDs
-              undefined, // invoiceNumbers
-              undefined, // contactIDs
-              undefined, // statuses
-              1, // page
-              false // includeArchived
-            ),
-          {
-            operation: "getInvoices",
-            resourceType: "INVOICE",
-            workflow: "checkMembershipStatus",
-            context: `checkMembershipStatus(${memberId})`,
-          }
-        );
-
-    const invoices = response.body.invoices ?? [];
+    const invoices = await fetchCandidateInvoices({ xero, tenantId }, { memberId, year, yearEndMonth: matchOptions.yearEndMonth, immutableChargeInvoiceId, xeroContactId: member.xeroContactId });
 
     // Look for subscription invoices matching the season year. Detection
     // criteria (account code, item code, text fallback) are admin-configurable.
     let subscriptionInvoice: Invoice | undefined | null;
     if (immutableChargeInvoiceId) {
-      subscriptionInvoice = invoices.find(
-        (invoice) => invoice.invoiceID === immutableChargeInvoiceId
-      );
+      subscriptionInvoice = invoices.find((invoice) => invoice.invoiceID === immutableChargeInvoiceId);
     } else {
       // #5190 PR 3: an age-up top-up is never the member's season invoice.
       const retired = await readRetiredOtherInvoiceIds(existingSubscription?.id);
@@ -795,13 +918,7 @@ async function readMembershipStatus(
         },
       });
 
-      if (!write.written) {
-        return {
-          status: write.survivingStatus,
-          paidAt: write.survivingPaidAt ?? undefined,
-          xeroOnlineInvoiceUrl: write.survivingOnlineInvoiceUrl,
-        };
-      }
+      if (!write.written) return survivingCheck(write);
 
       return { status: "NOT_INVOICED" };
     }
@@ -809,93 +926,25 @@ async function readMembershipStatus(
     const matchedInvoiceId = subscriptionInvoice.invoiceID ?? null;
     const matchedInvoiceNumber = subscriptionInvoice.invoiceNumber ?? null;
 
-    // #2147 (D2 + required change 1): a VOIDED/DELETED Xero invoice must not keep
-    // the member locked out or un-billable. Before #2147 determineSubscriptionStatus
-    // mapped a voided invoice to UNPAID (read as "locked out"), and the write path
-    // re-wrote xeroInvoiceId — so the D1 dedup predicate (skip when xeroInvoiceId
-    // is set) would make a voided member permanently un-billable. On observing a
-    // void we instead atomically (a) null the subscription's Xero invoice link
-    // and set a NOT_INVOICED (un-invoiced, NOT locked-out) status, (b) mark the
-    // covering charge VOIDED, and (c) release its coverage claim (bumping
-    // voidGeneration) so a fresh preview re-bills with a new idempotency key.
     if (isVoidedXeroInvoice(subscriptionInvoice)) {
-      // #4519: the invoice's deleted payments come out of the journal first. Once
-      // the void is released the season can be billed again, and a bill that
-      // replaces one still holding a payment is not posted.
-      await recordSubscriptionInvoicePayments({ tenantId, invoice: subscriptionInvoice });
-      const release = await releaseVoidedSubscriptionInvoice({
-        subscriptionId: existingSubscription?.id ?? null,
-        memberId,
-        seasonYear: year,
-        voidedInvoiceId: matchedInvoiceId,
-      });
       await completeXeroSyncOperation(operation, {
-        responsePayload: {
-          fetchedInvoices: invoices.length,
-          matchedInvoiceId,
-          matchedInvoiceNumber,
-          previousStatus: existingSubscription?.status ?? null,
-          nextStatus: "NOT_INVOICED",
-          voided: true,
-          coverageReleased: release.coverageReleased,
-          chargeVoidedId: release.chargeVoidedId,
-        },
+        responsePayload: { fetchedInvoices: invoices.length, ...await releaseMatchedVoid({ tenantId, invoice: subscriptionInvoice, memberId, year, existing: existingSubscription }) },
       });
       return { status: "NOT_INVOICED" };
     }
 
     // The club's calendar day, from the PERSISTED club timezone (INV-CONFIG-002)
     // — never the container's. Read once here, outside the pure judgement below.
-    const clubTodayCalendarDate = clubToday(
-      await readClubTimeZoneOutsideRequest(),
-    );
-    const status = determineSubscriptionStatus(
-      subscriptionInvoice,
-      clubTodayCalendarDate,
-    );
+    const clubTodayCalendarDate = clubToday(await readClubTimeZoneOutsideRequest());
+    const status = determineSubscriptionStatus(subscriptionInvoice, clubTodayCalendarDate);
     const matchedInvoiceChanged = Boolean(
       matchedInvoiceId && options?.changedInvoiceIds?.has(matchedInvoiceId)
     );
 
-    let onlineInvoiceUrl =
-      existingSubscription?.xeroInvoiceId === matchedInvoiceId
-        ? existingSubscription.xeroOnlineInvoiceUrl ?? null
-        : null;
-    const shouldRefreshOnlineInvoiceUrl = Boolean(
-      matchedInvoiceId &&
-        (options?.forceRefreshOnlineInvoiceUrl ||
-          !existingSubscription ||
-          existingSubscription.xeroInvoiceId !== matchedInvoiceId ||
-          existingSubscription.xeroInvoiceNumber !== matchedInvoiceNumber ||
-          existingSubscription.status !== status.status ||
-          (existingSubscription.paidAt?.getTime() ?? null) !==
-            (status.paidAt?.getTime() ?? null) ||
-          (matchedInvoiceChanged && !existingSubscription.xeroOnlineInvoiceUrl))
-    );
-
-    if (matchedInvoiceId && shouldRefreshOnlineInvoiceUrl) {
-      try {
-        const onlineRes = await callXeroApi(
-          () =>
-            xero.accountingApi.getOnlineInvoice(tenantId, matchedInvoiceId),
-          {
-            operation: "getOnlineInvoice",
-            resourceType: "ONLINE_INVOICE",
-            workflow: "checkMembershipStatus",
-            context: `getOnlineInvoice(${matchedInvoiceId})`,
-          }
-        );
-        // Reading the first online invoice is what says the response carried
-        // one; an empty list leaves the URL unset, as the length check did
-        // (#2800).
-        const firstOnlineInvoice = onlineRes.body.onlineInvoices?.[0];
-        if (firstOnlineInvoice) {
-          onlineInvoiceUrl = firstOnlineInvoice.onlineInvoiceUrl ?? null;
-        }
-      } catch {
-        // Non-critical — continue without online URL
-      }
-    }
+    const { onlineInvoiceUrl, fetched: onlineInvoiceFetched } = await readOnlineInvoiceUrl({ xero, tenantId }, {
+      existing: existingSubscription, matchedInvoiceId, matchedInvoiceNumber, status,
+      force: options?.forceRefreshOnlineInvoiceUrl === true, matchedInvoiceChanged,
+    });
 
     // Update local MemberSubscription record. When a real Xero invoice links
     // (matchedInvoiceId set), Xero is authoritative even over a manual
@@ -906,48 +955,16 @@ async function readMembershipStatus(
     // for the other non-linking writes.
     let subscriptionRecordId: string | null = null;
     if (matchedInvoiceId) {
-      const clubTodayForFanout = dateOnlyInstantOf(clubTodayCalendarDate);
-      const linked = {
-        status: status.status, paidAt: status.paidAt,
-        xeroInvoiceId: matchedInvoiceId, xeroInvoiceNumber: matchedInvoiceNumber, xeroOnlineInvoiceUrl: onlineInvoiceUrl,
-      };
       // ALP-1343 (`INV-MONEY-059`): a check that began before the invoice worker can save another invoice over the charge's own.
       const reference = existingSubscription?.chargeCoverage?.[0]?.charge.invoiceReference;
-      const rowIds = existingSubscription && (immutableChargeInvoiceId || (reference && reference === subscriptionInvoice.reference)) ? [existingSubscription.id] : [];
-      const voidedInvoiceIds = await readVoidedOtherInvoices({ xero, tenantId }, { rowIds, invoiceId: matchedInvoiceId });
-      // #4519: resolved before the transaction (`INV-LOCK-004`).
-      const journal = await resolveSubscriptionMoneyPostingContext();
-      const subscriptionRecord = await prisma.$transaction(async (tx) => {
-        // The charges before the row, as a mark by hand takes them, so whether a
-        // hand-recorded payment stands here cannot change before it is cleared.
-        const chargeIds = existingSubscription ? await lockChargesCovering(tx, existingSubscription.id) : [];
-        const markedByHand = chargeIds.length > 0 && (await tx.memberSubscription.count({ where: { memberId, seasonYear: year, manuallyMarkedPaidAt: { not: null } } })) > 0;
-        await recordOtherLiveInvoices(tx, { rowIds, invoice: { id: matchedInvoiceId, number: matchedInvoiceNumber }, seasonYear: year, voidedInvoiceIds });
-        const row = await tx.memberSubscription.upsert({
-          where: {
-            memberId_seasonYear: { memberId, seasonYear: year },
-          },
-          update: { ...linked, manuallyMarkedPaidAt: null, manuallyMarkedPaidByMemberId: null, manualPaymentNote: null },
-          create: { memberId, seasonYear: year, ...linked },
-        });
-        // Xero's answer replaces the mark, so the cash it recorded comes out too:
-        // left in, Xero's own payment for the same money would be counted beside it.
-        if (markedByHand) await reverseManualSubscriptionReceipts(tx, journal, { chargeIds, actorMemberId: null });
-        else await reverseUnsettledSubscriptionReceipts(tx, journal, { heldChargeIds: chargeIds, actorMemberId: null });
-        // Paid on an invoice of their own, they may be the last of a family whose others were marked by hand.
-        if (row.status === "PAID") await postManualSubscriptionReceiptWhenSettled(tx, journal, { subscriptionId: row.id, heldChargeIds: chargeIds, marking: false });
-        await enqueueHostingCoverageReevaluationForMember(
-          memberId,
-          tx,
-          // #3123 — the SAME club day the subscription status above was judged
-          // against, resolved outside this transaction (`INV-LOCK-004`).
-          clubTodayForFanout,
-          { cause: "SYSTEM_CHANGE" },
-        );
-        return row;
+      const onOwnCharge = Boolean(immutableChargeInvoiceId || (reference && reference === subscriptionInvoice.reference));
+      subscriptionRecordId = await linkSeasonInvoice({ xero, tenantId }, {
+        memberId, year, rowId: existingSubscription?.id ?? null, onOwnCharge, clubDay: clubTodayCalendarDate,
+        linked: {
+          status: status.status, paidAt: status.paidAt,
+          xeroInvoiceId: matchedInvoiceId, xeroInvoiceNumber: matchedInvoiceNumber, xeroOnlineInvoiceUrl: onlineInvoiceUrl,
+        },
       });
-      subscriptionRecordId = subscriptionRecord.id;
-      await settleHostingCoverageAfterCommit({ limit: 50 });
     } else {
       const write = await writeXeroDerivedSubscriptionState({
         memberId,
@@ -966,11 +983,7 @@ async function readMembershipStatus(
             preservedManualPayment: true,
           },
         });
-        return {
-          status: write.survivingStatus,
-          paidAt: write.survivingPaidAt ?? undefined,
-          xeroOnlineInvoiceUrl: write.survivingOnlineInvoiceUrl,
-        };
+        return survivingCheck(write);
       }
     }
 
@@ -988,14 +1001,12 @@ async function readMembershipStatus(
         previousPaidAt: existingSubscription?.paidAt ?? null,
         nextPaidAt: status.paidAt ?? null,
         onlineInvoiceUrl,
-        onlineInvoiceFetched: shouldRefreshOnlineInvoiceUrl,
+        onlineInvoiceFetched,
       },
       xeroObjectType: matchedInvoiceId ? "SUBSCRIPTION" : null,
       xeroObjectId: matchedInvoiceId,
       xeroObjectNumber: matchedInvoiceNumber,
-      xeroObjectUrl: matchedInvoiceId
-        ? buildXeroInvoiceUrl(matchedInvoiceId)
-        : null,
+      xeroObjectUrl: matchedInvoiceId ? buildXeroInvoiceUrl(matchedInvoiceId) : null,
       extraLinks: matchedInvoiceId && subscriptionRecordId
         ? [
             {
@@ -1006,10 +1017,7 @@ async function readMembershipStatus(
               xeroObjectNumber: matchedInvoiceNumber,
               xeroObjectUrl: buildXeroInvoiceUrl(matchedInvoiceId),
               role: "SUBSCRIPTION_INVOICE",
-              metadata: {
-                seasonYear: year,
-                onlineInvoiceUrl,
-              },
+              metadata: { seasonYear: year, onlineInvoiceUrl },
             },
           ]
         : [],
@@ -1153,6 +1161,16 @@ export async function releaseVoidedSubscriptionInvoice(input: {
 }
 
 /**
+ * ALP-1396: the first refresh of the club's day looks at every voided bill of the
+ * season, for a change in Xero no invoice event told the app about. Returns that day.
+ */
+async function settleVoidedBillsOnceAClubDay(seasonYear: number, settledOn: string | undefined): Promise<string> {
+  const clubDay = clubToday(await readClubTimeZoneOutsideRequest());
+  if (settledOn !== clubDay) await settleVoidedChargesOfSeason(seasonYear);
+  return clubDay;
+}
+
+/**
  * Refresh membership status for all active members. Called by the daily
  * cron job.
  */
@@ -1187,8 +1205,7 @@ export async function refreshAllMembershipStatuses(
   // One resolution for the whole sweep, so the query window and every invoice
   // classified from it agree, and neither depends on what warmed the process
   // cache (#3116).
-  const { start: windowStart, end: windowEnd } =
-    getMembershipSeasonWindow(year, yearEndMonth);
+  const { start: windowStart, end: windowEnd } = getMembershipSeasonWindow(year, yearEndMonth);
 
   const changedInvoices = await listChangedMembershipInvoices({
     xero,
@@ -1361,8 +1378,7 @@ export async function refreshAllMembershipStatuses(
       continue;
     }
 
-    const existingIds =
-      changedInvoiceIdsByContact.get(contactId) ?? new Set<string>();
+    const existingIds = changedInvoiceIdsByContact.get(contactId) ?? new Set<string>();
     existingIds.add(invoiceId);
     changedInvoiceIdsByContact.set(contactId, existingIds);
   }
@@ -1436,11 +1452,7 @@ export async function refreshAllMembershipStatuses(
     await throttle(MEMBERSHIP_SYNC_THROTTLE_MS);
   }
 
-  // ALP-1396: the first refresh of the club's day looks at every voided bill of the
-  // season, for a change in Xero that reached the app through no invoice of a member's.
-  const clubDay = clubToday(await readClubTimeZoneOutsideRequest());
-  if (cursorMetadata.voidedBillsSettledOn !== clubDay) await settleVoidedChargesOfSeason(year);
-
+  const voidedBillsSettledOn = await settleVoidedBillsOnceAClubDay(year, cursorMetadata.voidedBillsSettledOn);
   const completedAt = new Date();
   await upsertXeroSyncCursor({
     resourceType: MEMBERSHIP_SYNC_CURSOR_RESOURCE,
@@ -1453,7 +1465,7 @@ export async function refreshAllMembershipStatuses(
       affectedMemberCount: affectedMembersList.length,
       windowStart: windowStart.toISOString(),
       windowEnd: windowEnd.toISOString(),
-      voidedBillsSettledOn: clubDay,
+      voidedBillsSettledOn,
     },
   });
 

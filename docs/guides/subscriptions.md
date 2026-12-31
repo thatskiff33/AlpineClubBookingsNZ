@@ -275,7 +275,26 @@ audit, never retried), and releases its coverage so the member becomes
 "Unpaid" subscription, so it also stops [locking the member out of
 bookings](subscription-lockout.md) — void an invoice only when you intend to
 re-bill or clear the obligation. The app's money ledger still records the voided
-amount as owed until a new bill replaces it.
+amount as owed until a new bill replaces it, or until it sees that another invoice
+covers the member.
+
+**When a voided duplicate stops being owed.** Sam is on the family's $300 invoice,
+and a $115 one was raised for him by mistake. You void the $115 in Xero. The app
+stops recording it as owed once it can read, in Xero, another approved or paid
+subscription invoice for the season on **Sam's own Xero contact**. If that invoice
+is later voided, credited in full or marked **Not a subscription for this season**,
+the $115 is owed again. The app checks when Xero reports a change and once a day.
+
+- **A family bill needs everyone covered.** If you void a $300 bill for Sam and Ann
+  and only Sam has another invoice, the whole $300 stays owed, and
+  **Xero → Operations** tells you once.
+- **An invoice on a parent's contact does not prove Sam is covered.** The app cannot
+  tell who a hand-made invoice is for, so his $115 stays recorded as owed. **Mark
+  family as already invoiced** does not change that. Check who the invoice covers. If
+  it covers Sam, do not collect the $115, and do not bill him again just to clear
+  it. If it does not, bill him: the new bill replaces the old debt.
+- **A bill with a payment on it is never cleared this way**, nor one marked paid by
+  hand or billed in the app only.
 
 **Age-tier-exempt members are not billed and raise no exception.** When a
 membership type charges *by age tier* and a member's age tier does not require a
@@ -360,6 +379,8 @@ stored exceptions.
 | **Mark as paid (manual)** isn't offered | The row already has a Xero invoice, is already paid, or is not required | Record the payment against the invoice in Xero instead |
 | **Confirm and queue annual batch** says "Billing configuration changed after preview." or "Billing preview changed; refresh and confirm the current preview." | Something the bill depends on changed after the preview was drawn up, such as a fee, a member's family, or a payment or Xero invoice recorded for one of the members, or for a relative in a family being billed, at that moment. Nobody was billed | Press **Refresh preview**, check it, and confirm again |
 | A member is missing from the preview | They are already paid, or already hold a live Xero invoice for the season | Check the collapsed **Already invoiced** panel; record payment against the existing invoice in Xero, or void it there to re-bill |
+| **Xero → Operations** says "A voided family subscription bill is still owed" | Another invoice covers only some of the members the voided bill was for | Check in Xero who the other invoice is for. If it leaves someone out, bill them: the new bill replaces the whole old debt. If it covers everyone, do not collect the old amount. Then choose **Resolve (fixed in Xero)** |
+| The subscription check still lists a voided duplicate as owed (`VOIDED_DEBT_STANDS`) | The app has not found another invoice on the member's own Xero contact that it can read as this season's subscription | See [when a voided duplicate stops being owed](#run-the-annual-billing-batch) |
 | A voided-invoice member still won't re-bill | The paid-status refresh has not run since you voided the invoice in Xero | Run **Incremental Sync** (or the daily refresh), then refresh the preview — the member reappears with a new charge |
 | A per-family fee raised an exception | The club bills individually but the schedule is per-family | Re-base the schedule to per-member/no-invoice in [Fees](fees.md), or switch the family billing mode here |
 | A mixed-basis family is billed again after a member's personal invoice | The personal invoice is a **per-member** charge, so it does not cover the family fee | Expected; if a real invoice already covered the whole family, use **Mark family as already invoiced** on that preview entry |

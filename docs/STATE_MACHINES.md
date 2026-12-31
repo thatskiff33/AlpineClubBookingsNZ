@@ -3634,6 +3634,12 @@ invoice identity persisted locally -> INVOICE_CREATED -> Xero email -> EMAILED
     -> other invoice voided, deleted or excluded by Finance -> link inactive, no longer holds billing; a season row
        still naming that invoice -> NOT_INVOICED
     -> member linked to a different Xero contact, or merged -> no change; it holds until voided or excluded
+  a VOIDED charge, all claims released, no payment, not replaced -> every member it covered read in Xero as holding
+  another live or paid season invoice -> its debt leaves the money journal; the charge stays VOIDED (INV-MONEY-062)
+    -> one of them no longer covered (that invoice voided, credited in full or excluded), or marked paid by hand -> the
+       debt returns, once; Xero unreadable -> no change
+    -> only some of a family covered -> still owed; one REVIEW operation VOIDED_FAMILY_BILL_PART_COVERED per charge, ever
+    -> billed again -> replaced (INV-MONEY-060); never cleared or returned after that
   a webhook before the worker saves the invoice id -> the active charge's reference identifies it for the same check
   an invoice recorded for another purpose, such as a joining fee -> no other link or task
   a membership check that began before that save and links the other invoice after it -> the next check follows the

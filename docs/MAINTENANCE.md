@@ -2585,6 +2585,10 @@ currency is told so.
   sends an invoice, and **Mark as paid (manual)** is refused once it exists: record the
   payment against that invoice in Xero instead.
   If they paid for the whole family, ask a developer.
+- `CLEARED_WITHOUT_COVER`: a voided charge stopped being owed because another invoice
+  covered its members, and the app now knows of none for one of them. Run
+  **Incremental Sync**; the next check of that member, or the day's first refresh,
+  brings the debt back. If it stays, ask a developer.
 - `REVERSAL_DRIFT`: a closed charge is still owed, or a live one is reversed.
 - `DELETED_PAYMENT_STANDS`: Xero deleted a payment the journal still counts.
 - `APP_ONLY_CHARGE_IN_XERO`: a charge billed in the app only has a Xero link or a Xero
@@ -2598,7 +2602,10 @@ currency is told so.
   recorded yet.
 - `NOBODY_LEFT_TO_PAY`: a bill made in the app only is still owed after everyone it
   covers has left.
-- `VOIDED_DEBT_STANDS`: a voided, unpaid charge nobody has billed again.
+- `VOIDED_DEBT_STANDS`: a voided, unpaid charge nobody has billed again, and that the
+  app has not seen another invoice cover. If a hand-made invoice on somebody else's
+  Xero contact covers the member, the amount is not to be collected
+  ([guide](guides/subscriptions.md#run-the-annual-billing-batch)).
 
 Give any fault you cannot explain to a developer. Nothing here is repaired by hand.
 

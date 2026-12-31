@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 /*
- * ALP-1396 (`INV-MONEY-060`): what THIS APP knows about whether another invoice
+ * ALP-1396 (`INV-MONEY-062`): what THIS APP knows about whether another invoice
  * may cover a season row, and whether a voided charge has been replaced. Local
  * reads only, so the money journal's census can share them (`INV-SSOT`). A
  * candidate is never proof: `subscription-void-cover-settle.ts` reads each in Xero.

@@ -1,5 +1,5 @@
 /**
- * A VOIDED SUBSCRIPTION BILL ANOTHER INVOICE COVERS (ALP-1396, `INV-MONEY-060`;
+ * A VOIDED SUBSCRIPTION BILL ANOTHER INVOICE COVERS (ALP-1396, `INV-MONEY-062`;
  * owner decision, 31 Dec 2026). Sam is on the family's $300 invoice and a $115 one
  * was raised for him by mistake. An officer voids the $115 in Xero. A void alone
  * leaves the debt standing (10 Nov 2026), and the $300 stops a new bill replacing

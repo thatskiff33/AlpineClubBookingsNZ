@@ -1,7 +1,7 @@
 /**
  * Real-PostgreSQL proof that a voided duplicate subscription bill stops being owed
  * once another invoice covers everyone on it, and is owed again, once, when that
- * cover goes (ALP-1396, `INV-MONEY-060`; owner decision, 31 Dec 2026).
+ * cover goes (ALP-1396, `INV-MONEY-062`; owner decision, 31 Dec 2026).
  *
  * THE FAULT. Sam is on the family's $300 invoice and the app raises a $115 one for
  * him too. An officer voids the $115 in Xero. The $300 stops a new bill, and only a

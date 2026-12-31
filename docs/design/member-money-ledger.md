@@ -1829,12 +1829,17 @@ Owner decisions on #4519: a new bill for a season whose unpaid invoice was voide
 replaces the old debt (10 Nov 2026); M7 ships whole (18 Nov 2026); and, on
 31 Dec 2026, subscriptions bill in the app only while Xero is off, cash on a
 charge closed as already paid stays held for the member, and a part reduction is
-split in proportion. The rules are `INV-MONEY-060` and `INV-MONEY-061`.
+split in proportion; and a voided bill's debt clears while another live or paid
+invoice covers everyone on it (ALP-1396). The rules are `INV-MONEY-060`,
+`INV-MONEY-061` and `INV-MONEY-062`.
 
 - **Keys.** R18 is named by the charge, R19 by the member, R07 by Xero's payment
   id. R08 uses a reversal chain, so no key holds a clock, and a charge has one live
   hand payment, plus its top-up where a payment beside it was deleted. R20 is named by the cancellation participant or the age-up
   adjustment.
+- **Clear and return.** A covered voided bill's R18 is reversed exactly, and a return
+  reverses that reversal, so the number of journals in the chain says whether the
+  charge stands. A bill partly let off is withdrawn instead, under a chained key.
 - **Receipt and collection are separate events.** A close can then let go of the
   cash without reversing it, and an unmark can still reverse it later.
 - **Reductions.** R20 takes whole components out and charges what is left back
