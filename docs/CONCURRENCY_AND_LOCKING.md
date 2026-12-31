@@ -8217,7 +8217,9 @@ none of them a waitlist confirmation.
 3. `adminShiftBookingDates` — no $0 settle at all, releasing a free `PENDING`
    non-member hold with every price field left as booked.
 4. An admin review approval (`admin/bookings/[id]/review/route.ts`) of a free
-   booking that belongs to a booking request, which it releases without a settle.
+   booking that belongs to a booking request, which it releases without a settle,
+   or of one whose review opened without parking it, because a guest left a full
+   lodge (`reviewParkLacksBeds`): its status stays `PAYMENT_PENDING`.
    Until ALP-1324 it did so for any free booking parked for review, and rows it
    left then are still in the shape; now it books those (`INV-MOD-065`).
 5. The group settlement reaper — a price-blind `CONFIRMED -> PAYMENT_PENDING`

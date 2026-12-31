@@ -10,4 +10,6 @@
   changes. A free waitlist stay that had already finished when an officer
   confirmed it by hand is now booked on approval too.
 
-  Free bookings approved before this release are not changed.
+  Free bookings approved before this release are not changed. A free booking with
+  an unfinished card payment on it, or one that belongs to a booking request, is
+  still approved the old way.

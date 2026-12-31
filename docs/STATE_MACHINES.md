@@ -257,7 +257,10 @@ edit door refuses `AWAITING_REVIEW` (#3500, `INV-MOD-013`); that release path cl
 capacity before it settles (`checkBedsForPayment`: a booking whose beds are
 already its own may pay on a full lodge, #1771, ALP-1288),
 and refuses with a 409 (election intact, nothing charged) when the beds are
-gone. `confirm-draft` only ever settles a $0 booking, where credit has nothing
+gone. A parked booking that owes nothing and has no payment row goes
+`AWAITING_REVIEW -> PAID` on approval instead, its election cleared unspent, or
+stays as it was with a 409 when the nights left have no bed (`INV-MOD-065`; a
+booking request's own booking is left out). `confirm-draft` only ever settles a $0 booking, where credit has nothing
 to pay, so it clears the election without consuming any. Under its locks it asks
 again whether the booking is still a free draft with no open review, and whether
 the beds are still there. A refusal rolls back, so the draft is unchanged, and
@@ -3966,7 +3969,7 @@ WAITLISTED or WAITLIST_OFFERED, force-confirm -> the nights left only; whole onc
 AWAITING_REVIEW from a live waitlist stay, approve -> PAYMENT_PENDING for the nights left, at the price accepted for them
 AWAITING_REVIEW from a live waitlist stay, approve, nothing left to pay -> PAID, or unchanged and refused (409) when there is no bed
 AWAITING_REVIEW from a live waitlist stay, finished, or already invoiced or paid when its price would fall -> unchanged, approval refused (409)
-AWAITING_REVIEW already finished at hand confirmation -> approve whole
+AWAITING_REVIEW already finished at hand confirmation -> approve whole: PAID when it owes nothing, otherwise PAYMENT_PENDING
 ```
 
 Every exit from an offer spreads `CLEARED_WAITLIST_OFFER`
