@@ -48,7 +48,7 @@ import {
 import { stripeReferenceId } from "@/lib/stripe-references";
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { judgeAtConfirm, openConfirmReview } from "@/lib/adult-supervision-confirm";
-import { alertAdminsOfBookingToReview } from "@/lib/booking-create-notices";
+import { deliverReviewWaitingNotice, recordReviewWaitingOwed } from "@/lib/booking-review-waiting-notice";
 import { prisma } from "./prisma";
 import { acquireLodgeCapacityLock } from "./capacity";
 import { bedsLostToCapacityCut, checkBedsForPayment } from "@/lib/payment-bed-check";
@@ -224,7 +224,7 @@ type HoldResolution =
   | { type: "already_processed" }
   // `INV-HOST-058`: this run opened its review. The booking stays PENDING with its
   // hold as it was; nothing failed.
-  | { type: "opened_review"; booking: PendingBooking }
+  | { type: "opened_review"; booking: PendingBooking; owed: OwedNoticeMarker | null }
   // #5407: `owed` is what the transaction recorded as owed, for the delivery to claim.
   | { type: "bumped"; booking: PendingBooking; flagged: boolean; owed: OwedBumpNotice }
   // #5433 PR 4 (CP-1): the confirmation the claim recorded as owed (null when it could not be keyed).
@@ -586,7 +586,7 @@ async function resolveHoldWindowUnderLock(
     const gap = endsUnpaid ? null : await judgeAtConfirm(tx, booking);
     if (gap) {
       await openConfirmReview(tx, booking, { gap, format, reason: null });
-      return { type: "opened_review", booking };
+      return { type: "opened_review", booking, owed: await recordReviewWaitingOwed(tx, { bookingId: booking.id, cause: "hold-stopped" }) };
     }
 
     // Zero-dollar booking: skip Stripe, just confirm with a SUCCEEDED Payment.
@@ -1222,7 +1222,7 @@ export async function confirmPendingBookings(): Promise<CronConfirmResult> {
           { bookingId: resolution.booking.id, job: "confirmPendingBookings" },
           "A child has a night with no adult; the booking waits for an officer's review"
         );
-        await alertAdminsOfBookingToReview(resolution.booking.id, format);
+        await deliverReviewWaitingNotice(resolution.owed);
         continue;
       }
 

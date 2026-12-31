@@ -60,7 +60,8 @@ const OFFICER = `${PREFIX}officer`;
 const LODGE = `${PREFIX}lodge`;
 const BEDS = 20;
 const NIGHT_CENTS = 5_000;
-const CRON_SECRET = "alp1385-cron-secret";
+/** A made-up value, built so that it is never written out as one. */
+const CRON_SECRET = [PREFIX, "job"].join("-");
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const NOW = day("2026-07-01");
 const FRI = "2026-09-04";
@@ -76,6 +77,8 @@ let prisma: PrismaClient;
 let holder: PrismaClient;
 let observer: PrismaClient;
 let cron: typeof import("@/lib/cron-confirm-pending");
+let owedReview: typeof import("@/lib/booking-review-waiting-notice");
+let drain: typeof import("@/lib/owed-notice/drain");
 let consent: typeof import("@/lib/member-guest-consent-service");
 let draftRoute: typeof import("@/app/api/bookings/[id]/confirm-draft/route");
 let payRoute: typeof import("@/app/api/payments/create-payment-intent/route");
@@ -121,6 +124,7 @@ async function clean(): Promise<void> {
   await prisma.booking.updateMany({ where: { id: bookingId }, data: { parentBookingId: null } });
   await prisma.booking.deleteMany({ where: { id: bookingId } });
   await prisma.adultMemberHostingPolicy.deleteMany({ where: { OR: [{ lodgeId: LODGE }, { lodgeId: null }] } });
+  await prisma.notificationPreference.deleteMany({ where: { memberId: OFFICER } });
   await prisma.member.deleteMany({ where: { id: memberId, NOT: { id: OFFICER } } });
 }
 
@@ -215,7 +219,7 @@ const read = (row: Row) => prisma.booking.findUniqueOrThrow({ where: { id: row.i
 const approvalsLogged = (row: Row) =>
   prisma.auditLog.findMany({ where: { targetId: row.id, action: "booking.review.approve" }, select: { actorMemberId: true, details: true } });
 /** The officers' "please look at this booking" emails. */
-const officerEmails = () => prisma.emailLog.count({ where: { templateName: "admin-new-booking", to: `${OFFICER}@example.invalid` } });
+const officerEmails = () => prisma.emailLog.count({ where: { templateName: "admin-booking-review-waiting", to: `${OFFICER}@example.invalid` } });
 const choose = (supervisionMode: "DISABLED" | "ADMIN_REVIEW_REQUIRED") =>
   prisma.adultMemberHostingPolicy.create({ data: { scopeKey: "club-wide", mode: "DISABLED", capacityMode: "NO_HOLD", supervisionMode } });
 
@@ -278,6 +282,8 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
     role = declareEnvironmentRoleForSuite("non-production");
     ({ prisma } = await import("@/lib/prisma"));
     cron = await import("@/lib/cron-confirm-pending");
+    owedReview = await import("@/lib/booking-review-waiting-notice");
+    drain = await import("@/lib/owed-notice/drain");
     consent = await import("@/lib/member-guest-consent-service");
     draftRoute = await import("@/app/api/bookings/[id]/confirm-draft/route");
     payRoute = await import("@/app/api/payments/create-payment-intent/route");
@@ -406,10 +412,19 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       expect(await confirmDraft(priced, body)).toMatchObject({ http: 200, body: { status: "AWAITING_REVIEW" } });
     });
 
-    it("a priced one with nobody left uncovered is told to pay, not sent", async () => {
-      const row = await draft(COVERED);
-      expect(await confirmDraft(row, { adultSupervisionReason: REASON })).toMatchObject({ http: 409, body: { error: expect.stringMatching(/^Every night now has an adult/) } });
-      expect(await read(row)).toMatchObject({ status: "DRAFT", ...NO_REVIEW });
+    it.each([["free", true, /Press Confirm Booking/], ["priced", false, /go on to pay/]] as const)(
+      "a %s one sent once every night has an adult is neither sent nor confirmed", async (_, free, next) => {
+        const row = await draft(COVERED, { free });
+        const before = await read(row);
+        expect(await confirmDraft(row, { adultSupervisionReason: REASON })).toMatchObject({ http: 409, body: { code: "ADULT_SUPERVISION_NIGHTS_COVERED", error: expect.stringMatching(next) } });
+        expect(await read(row)).toEqual(before);
+        expect(await prisma.owedNotice.count({ where: { subjectId: row.id } })).toBe(0);
+      });
+
+    it("an officer whose reason arrives once every night has an adult confirms, as they asked", async () => {
+      const row = await draft(COVERED, { free: true });
+      expect(await confirmDraft(row, APPROVES, "OFFICER")).toMatchObject({ http: 200, body: { status: "PAID" } });
+      expect(await read(row)).toMatchObject({ status: "PAID", ...NO_REVIEW });
     });
   });
 
@@ -427,6 +442,86 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
     it.each([["an adult stays every night", COVERED, false], ["the lodge allows it", GAP, true]] as const)("starts as before when %s", async (_, party, off) => {
       if (off) await choose("DISABLED");
       expect(await pay(await draft(party))).toMatchObject({ http: 200, body: { clientSecret: expect.any(String) } });
+    });
+  });
+
+  describe("a hold that reaches the pay step, its only outsiders gone", () => {
+    const payable = (party: Party) => seed(party, { status: "PENDING", nonMemberHoldUntil: null, hasNonMembers: false });
+
+    it("with a gap is refused with the nights, sent to an officer from there, and paid once approved", async () => {
+      const row = await payable(GAP);
+      const before = await read(row);
+      expect(await pay(row)).toMatchObject(ASKED);
+      expect(await read(row)).toEqual(before);
+      expect(stripe.intents.size).toBe(0);
+      expect(await confirmDraft(row, { adultSupervisionReason: REASON })).toMatchObject({ http: 200, body: { status: "PENDING", sentForReview: true } });
+      expect(await read(row)).toMatchObject({ status: "PENDING", memberReviewJustification: REASON, ...openFor(row, [SAT]) });
+      await vi.waitFor(async () => expect(await officerEmails()).toBe(1));
+      expect(await pay(row)).toMatchObject({ http: 409, body: { error: expect.not.stringMatching(/Edit the booking/) } });
+      await approve(row);
+      expect(await pay(row)).toMatchObject({ http: 200, body: { clientSecret: expect.any(String) } });
+    });
+
+    it("is not handed back a card payment it started before the lodge asked", async () => {
+      await choose("DISABLED");
+      const row = await payable(GAP);
+      expect(await pay(row)).toMatchObject({ http: 200 });
+      await prisma.adultMemberHostingPolicy.deleteMany({ where: { scopeKey: "club-wide" } });
+      expect(await pay(row)).toMatchObject(ASKED);
+    });
+
+    it("starts its card payment as before when an adult stays every night, and has nothing to send", async () => {
+      const row = await payable(COVERED);
+      expect(await confirmDraft(row, { adultSupervisionReason: REASON })).toMatchObject({ http: 409, body: { code: "ADULT_SUPERVISION_NIGHTS_COVERED" } });
+      expect(await pay(row)).toMatchObject({ http: 200, body: { clientSecret: expect.any(String) } });
+    });
+
+    it("cannot be sent with no reason, by an officer, or while its card is only charged later", async () => {
+      const [row, later] = [await payable(GAP), await held(GAP)];
+      const body = { adultSupervisionReason: REASON };
+      for (const refused of [await confirmDraft(row), await confirmDraft(row, APPROVES, "OFFICER"), await confirmDraft(later, body)]) {
+        expect(refused).toMatchObject({ http: 400, body: { error: "Booking is not a draft" } });
+      }
+      expect(await reviewOf(row)).toMatchObject(NO_REVIEW);
+    });
+  });
+
+  describe("the officers' email is owed until sent", () => {
+    const owe = async (row: Row) => {
+      await prisma.booking.update({ where: { id: row.id }, data: { requiresAdminReview: true, adminReviewStatus: "PENDING", adminReviewReason: "Saturday." } });
+      return prisma.$transaction((tx) => owedReview.recordReviewWaitingOwed(tx, { bookingId: row.id, cause: "hold-stopped" }));
+    };
+    const left = (row: Row) => prisma.owedNotice.count({ where: { subjectId: row.id } });
+
+    it("a stop between the commit and the send is made good by the sweep, once", async () => {
+      const row = await held(GAP);
+      await owe(row);
+      vi.setSystemTime(new Date(NOW.getTime() + 31 * 60_000));
+      await drain.drainOwedNotices();
+      expect([await officerEmails(), await left(row)]).toEqual([1, 0]);
+      await drain.drainOwedNotices();
+      expect(await officerEmails()).toBe(1);
+    });
+
+    it("nobody is emailed about a booking decided in the meantime", async () => {
+      const row = await held(GAP);
+      const owed = await owe(row);
+      await prisma.booking.update({ where: { id: row.id }, data: { adminReviewStatus: "APPROVED" } });
+      await owedReview.deliverReviewWaitingNotice(owed);
+      vi.setSystemTime(new Date(NOW.getTime() + 31 * 60_000));
+      await drain.drainOwedNotices();
+      expect([await officerEmails(), await left(row)]).toEqual([0, 0]);
+    });
+
+    it("says the hold was stopped and nothing charged, names the nights and links to Approvals, to an officer who muted new bookings", async () => {
+      await prisma.notificationPreference.create({ data: { memberId: OFFICER, adminNewBooking: false, adminBookingReviewRequired: true } });
+      await held(GAP);
+      await runJob();
+      await vi.waitFor(async () => expect(await officerEmails()).toBe(1));
+      const { subject, htmlBody } = await prisma.emailLog.findFirstOrThrow({ where: { templateName: "admin-booking-review-waiting" } });
+      expect(subject).toBe("Booking review required: Pat Owner");
+      for (const said of ["nothing was charged", "5 Sept", "usually keeps no beds", "/booking-requests?tab=approvals"]) expect(htmlBody).toContain(said);
+      expect(htmlBody).not.toMatch(/New Booking|Automatic:|Young/);
     });
   });
 

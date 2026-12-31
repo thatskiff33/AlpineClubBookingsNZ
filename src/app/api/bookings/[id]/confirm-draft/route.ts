@@ -14,8 +14,9 @@ import {
   acquireLodgeCapacityLock,
   checkCapacityForGuestRanges,
 } from "@/lib/capacity";
-import { draftConfirmationRefusal, pricedDraftRefusal } from "@/lib/draft-confirmation-refusal";
-import { alertAdminsOfBookingToReview } from "@/lib/booking-create-notices";
+import { draftConfirmationRefusal, NightsNowCoveredError, pricedDraftRefusal } from "@/lib/draft-confirmation-refusal";
+import { deliverReviewWaitingNotice, recordReviewWaitingOwed } from "@/lib/booking-review-waiting-notice";
+import type { OwedNoticeMarker } from "@/lib/owed-notice/store";
 import {
   judgeAtConfirm,
   settleDraftGap,
@@ -104,6 +105,9 @@ function refusedConfirmResponse(err: unknown, bookingId: string): NextResponse |
   // `INV-HOST-058`: the nights, so the page can ask for a reason.
   if (err instanceof SupervisionReasonRequiredError) {
     return NextResponse.json(err.question, { status: err.status });
+  }
+  if (err instanceof NightsNowCoveredError) {
+    return NextResponse.json({ error: err.message, code: err.code }, { status: err.status });
   }
   // Below its subclasses above. A worded refusal that rolled the claim back
   // (ALP-1087); anything else stays a 500, which the screen calls unconfirmed.
@@ -208,8 +212,12 @@ export async function POST(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
+  // An officer confirming their own draft is its member, as when they make one.
+  const actsForMember = isAdmin && bookingOwner(booking).memberId !== session.user.id;
+  // A member's reason only ever sends the booking to an officer; it never confirms.
+  const memberSends = Boolean(supervisionReason) && !actsForMember;
   // A priced draft is only ever sent to an officer here, which takes a reason.
-  const refusal = draftConfirmationRefusal(booking) ?? (supervisionReason ? null : pricedDraftRefusal(booking));
+  const refusal = draftConfirmationRefusal(booking, memberSends) ?? (supervisionReason ? null : pricedDraftRefusal(booking));
   if (refusal) {
     return NextResponse.json({ error: refusal.message }, { status: refusal.status });
   }
@@ -327,6 +335,7 @@ export async function POST(
 
   // Check capacity + transition to PAID in transaction
   let outcome: "confirmed" | Awaited<ReturnType<typeof settleDraftGap>>;
+  let reviewOwed: OwedNoticeMarker | null = null;
   try {
   outcome = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -351,7 +360,7 @@ export async function POST(
     if (!freshBooking) {
       throw new ApiError("Booking not found", 404);
     }
-    const freshRefusal = draftConfirmationRefusal(freshBooking);
+    const freshRefusal = draftConfirmationRefusal(freshBooking, memberSends);
     if (freshRefusal) {
       throw freshRefusal;
     }
@@ -377,22 +386,19 @@ export async function POST(
         gap,
         lodgeId: bookingLodgeId,
         answer: supervisionAnswer,
-        // An officer confirming their own draft is its member, as when they make one.
-        officerId: isAdmin && bookingOwner(freshBooking).memberId !== session.user.id ? session.user.id : null,
+        officerId: actsForMember ? session.user.id : null,
         format,
       });
       if (settled === "parked") {
         await reconcileBedAllocationsForBookingWithGlobalLockHeld({ bookingId: id, db: tx, previousRange });
         await reconcileAdultMemberHostingReviewWithSiblings(id, tx, coverageOptions);
       }
+      if (settled !== "approved") reviewOwed = await recordReviewWaitingOwed(tx, { bookingId: id, cause: "member-sent" });
       if (settled !== "approved" || freshBooking.finalPriceCents !== 0) return settled;
     }
+    if (memberSends) throw new NightsNowCoveredError(freshBooking);
     const pricedRefusal = pricedDraftRefusal(freshBooking);
-    if (pricedRefusal) {
-      throw supervisionReason
-        ? new ApiError("Every night now has an adult, so no officer needs to look at this booking. Reload the page and continue to payment.", 409)
-        : pricedRefusal;
-    }
+    if (pricedRefusal) throw supervisionReason ? new NightsNowCoveredError(freshBooking) : pricedRefusal;
     if (!confirmsFree) {
       throw new ApiError("The price of this booking changed. Reload the page and try again.", 409);
     }
@@ -478,10 +484,10 @@ export async function POST(
     return NextResponse.json({ success: true, status: BookingStatus.DRAFT, nightsApproved: true });
   }
   if (outcome !== "confirmed") {
-    void alertAdminsOfBookingToReview(id, format);
+    void deliverReviewWaitingNotice(reviewOwed);
     return NextResponse.json({
       success: true,
-      status: outcome === "parked" ? BookingStatus.AWAITING_REVIEW : BookingStatus.DRAFT,
+      status: outcome === "parked" ? BookingStatus.AWAITING_REVIEW : booking.status,
       sentForReview: true,
     });
   }

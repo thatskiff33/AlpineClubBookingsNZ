@@ -124,7 +124,10 @@ then Save or Cancel.
      before this was fixed, by accepting a waitlist offer with the review still
      open (before the same fix, or a free stay now), when an organiser's unpaid group payment was released, when the only
      adult took themselves off, or declined, while the lodge was full, or when a member saved a
-     draft with a child's night no adult covers while the lodge was full. The card says
+     draft with a child's night no adult covers while the lodge was full. A `PENDING`
+     one can also be a hold that was due and was stopped before it was confirmed,
+     because a child has a night with no adult, and a `DRAFT` or `PENDING` one can be
+     a booking its member sent to you for that reason. The card says
      **No beds are held for this booking.** when that is so. It cannot
      be paid by the member until you decide; an officer can still record a
      payment already received, once the lodge has room. A `DRAFT` that is not paid is removed
@@ -166,6 +169,11 @@ then Save or Cancel.
    earlier payment link, and works until the end of their check-in day. The same
    goes for a confirmed booking that an edit sent to review while its price is
    still owed.
+
+   Approving a stopped hold (`PENDING`) with a saved card charges that card at the
+   next hold run, within about three hours, if the lodge still has room. To do it now,
+   open the booking and press **Confirm pending guests now**. A waiting hold usually
+   keeps no beds, so do not leave it long.
 
    If an `AWAITING_REVIEW` booking has nothing left to pay, because it is free or
    account credit covers it, approving books it at once. Credit above the price

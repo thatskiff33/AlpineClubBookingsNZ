@@ -2,7 +2,7 @@ import { prisma } from "./prisma";
 import { BookingStatus, type Booking, type Prisma } from "@prisma/client";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "./capacity";
 import { bookingOwner } from "@/lib/booking-owner";
-import { alertAdminsOfBookingToReview } from "@/lib/booking-create-notices";
+import { alertAdminsOfWaitlistAcceptToReview } from "@/lib/booking-create-notices";
 import { loadAdultSupervisionMode } from "@/lib/adult-supervision-party";
 import { waitlistConfirmReviewPark, waitlistOfferAsksMembersAgain, waitlistOfferWaitsForReview } from "@/lib/booking-review";
 import { loadMemberGuestReplacementPolicy } from "@/lib/member-guest-add-policy";
@@ -937,7 +937,7 @@ export async function confirmWaitlistOffer(
   auditOfferNightsChanged(bookingId, memberId, result.nightsChanged);
 
   if (result.success) {
-    if (reviewPark) void alertAdminsOfBookingToReview(bookingId, format);
+    if (reviewPark) void alertAdminsOfWaitlistAcceptToReview(bookingId, format);
     logAudit({
       action: "waitlist.offer_confirmed",
       memberId,

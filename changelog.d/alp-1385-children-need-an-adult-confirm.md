@@ -3,11 +3,14 @@
   drafts and bookings on hold were not checked, so one made before the nightly rule
   could still be charged and confirmed with nobody looking at it.
 
-  A member confirming or paying for a saved draft sees which nights have no adult.
-  They can edit the booking, or say why and send it to a Booking Officer. A hold that
-  is due is not charged: it waits in **Approvals**, officers get one email, and it is
-  never cancelled for this. Once an officer approves, the next run charges it as
-  usual. An officer pressing **Confirm pending guests now**, or confirming a draft for
+  A member confirming or paying for a saved draft, or paying for a booking still on
+  hold, sees which nights have no adult. They can edit the booking, or say why and send
+  it to a Booking Officer. A hold that is due is not charged: it waits in
+  **Approvals**, and officers get one email, on their **Booking review required**
+  setting. It is not cancelled for this, but a waiting hold usually keeps no beds, so
+  decide soon: if the lodge fills first it can lose its place. Once an officer approves
+  it, they can press **Confirm pending guests now**, or leave it for the next run,
+  which charges it if the lodge still has room. An officer pressing **Confirm pending guests now**, or confirming a draft for
   a member, sees the nights and gives a reason first; if those nights change before
   the reason arrives, they are shown again.
 

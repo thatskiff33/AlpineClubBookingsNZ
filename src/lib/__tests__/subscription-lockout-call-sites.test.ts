@@ -298,7 +298,7 @@ describe("the payment path is DELIBERATELY ungated (#2779, INV-LOCKOUT-069)", ()
     // priced draft that goes on is being sent to an officer (`INV-HOST-058`),
     // and the gate's own `confirmsFree` lets it past.
     const refusalQuestion = source.indexOf(
-      "const refusal = draftConfirmationRefusal(booking) ?? (supervisionReason ? null : pricedDraftRefusal(booking));",
+      "const refusal = draftConfirmationRefusal(booking, memberSends) ?? (supervisionReason ? null : pricedDraftRefusal(booking));",
     );
     const pricedDraftRefusalReturn = source.indexOf(
       "{ error: refusal.message }, { status: refusal.status }",

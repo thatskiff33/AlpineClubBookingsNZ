@@ -59,4 +59,47 @@ describe("a draft with a child's night and no adult (INV-HOST-058)", () => {
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
     expect(sent(1)[0]).toBe("/api/bookings/b1/confirm-draft");
   });
+
+  const COVERED = { error: "Every night now has an adult.", code: "ADULT_SUPERVISION_NIGHTS_COVERED" };
+  const sendTooLate = async () => {
+    fetchMock.mockResolvedValueOnce(Response.json(COVERED, { status: 409 }));
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "Their aunt is staying." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send to an officer" }));
+    await waitFor(() => expect(screen.getByText(COVERED.error)).toHaveFocus());
+    expect(refresh).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Send to an officer" })).toBeNull();
+  };
+
+  it("sent too late, a free draft goes back to Confirm and says why", async () => {
+    show(<ConfirmDraftButton bookingId="b1" audience="member" />);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Booking" }));
+    await sendTooLate();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Booking" }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(fetchMock.mock.calls[2]![1]).toEqual({ method: "POST" });
+  });
+
+  it("sent too late, a priced one goes back to the card payment and says why", async () => {
+    show(<BookingPaymentSection bookingId="b1" amountCents={5000} paymentMode="payment" />);
+    await sendTooLate();
+    await waitFor(() => expect(sent(2)[0]).toBe("/api/payments/create-payment-intent"));
+  });
+
+  it("moves keyboard focus to the question that replaced a pressed button, not to one that opened with the page", async () => {
+    const { unmount } = show(<ConfirmDraftButton bookingId="b1" audience="member" />);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Booking" }));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Nights with no adult" })).toHaveFocus());
+    unmount();
+
+    fetchMock.mockResolvedValueOnce(Response.json(QUESTION, { status: 409 }));
+    const gated = show(<BookingPaymentSection bookingId="b1" amountCents={5000} paymentMode="payment" showOnMount={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Continue to Payment" }));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Nights with no adult" })).toHaveFocus());
+    gated.unmount();
+
+    fetchMock.mockResolvedValueOnce(Response.json(QUESTION, { status: 409 }));
+    show(<BookingPaymentSection bookingId="b1" amountCents={5000} paymentMode="payment" />);
+    await screen.findByRole("group", { name: "Nights with no adult" });
+    expect(document.body).toHaveFocus();
+  });
 });

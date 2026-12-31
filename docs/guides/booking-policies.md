@@ -248,11 +248,21 @@ non-member guests. A lodge may override one and inherit the others.
 
    **Unpaid bookings are checked again when they are confirmed.** A saved draft
    waits until the member edits it, or says why and sends it to you. A hold that is
-   due stops before the card is charged and waits in **Approvals**; it is not
-   cancelled for that. If you press **Confirm pending guests now**, or confirm a
-   member's draft for them, you see the nights and give a reason first. When an
-   invited adult agrees to come, nights they cover come off the review by themselves,
-   except on a booking still waiting for you before payment.
+   due stops before the card is charged and waits in **Approvals**. It is not
+   cancelled for that, but a waiting hold usually keeps no beds, so decide soon: if
+   the lodge fills first, it can still lose its place. Once you approve it, press
+   **Confirm pending guests now** on the booking, or leave it for the next hold run,
+   which charges its saved card. If you press that button before deciding, you see the
+   nights and give a reason first. Officers get one email about each booking that
+   waits. The member gets no email when their hold is stopped, only the notice on
+   their booking page, so tell them if the decision will take a while.
+
+   Only a Full Admin can confirm another member's free draft, and they are asked for
+   a reason too. No screen confirms a priced draft for a member: they send it to you
+   or pay for it themselves.
+
+   When an invited adult agrees to come, nights they cover come off the review by
+   themselves, except on a booking still waiting for you before payment.
 
    Example: Sam is booked for Friday only, and nine-year-old Mia for Friday to
    Sunday. Saturday and Sunday go to a Booking Officer.

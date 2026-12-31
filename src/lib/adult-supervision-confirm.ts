@@ -81,7 +81,7 @@ export async function openConfirmReview(
     ...(reason ? { memberReviewJustification: reason } : {}),
     door: {
       automaticReason: (nights) =>
-        `Automatic: when this booking was due to be confirmed, a child had no adult who had agreed to come on ${nights}.`,
+        `when this booking was due to be confirmed, a child had no adult who had agreed to come on ${nights}.`,
     },
   });
   await writeSupervisionReview(tx, booking.id, update);
@@ -171,11 +171,12 @@ export async function reviewAtHeldConfirm(
 }
 
 /**
- * A saved draft with a gap (`INV-HOST-058`). An officer acting for the member
+ * A saved draft with a gap, or a hold at its card payment step (`INV-HOST-058`). An officer acting for the member
  * approves it with their reason and the draft goes on; anybody else's reason sends
  * it to an officer. It parks, holding its beds, when the lodge has room for it, and
  * otherwise stays a draft with its review open and its expiry running, as a new
- * draft does (`INV-MOD-013`). With no reason, nothing is written.
+ * draft does (`INV-MOD-013`). A hold waits as the hold job leaves one: still PENDING.
+ * With no reason, nothing is written.
  */
 export async function settleDraftGap(
   tx: Prisma.TransactionClient,
@@ -190,7 +191,7 @@ export async function settleDraftGap(
     /** Set when an officer is acting for the booking's owner. */
     officerId: string | null;
   },
-): Promise<"approved" | "parked" | "waits-as-draft"> {
+): Promise<"approved" | "parked" | "waits"> {
   if (officerId) {
     const { question, reason } = officerApproval(gap, answer, format);
     if (question) throw new SupervisionReasonRequiredError(question);
@@ -200,8 +201,9 @@ export async function settleDraftGap(
   const reason = answer.adultSupervisionReason;
   if (!reason) throw new SupervisionReasonRequiredError(memberConfirmQuestion(gap, format));
   await openConfirmReview(tx, booking, { gap, format, reason });
+  if (booking.status === BookingStatus.PENDING) return "waits";
   if (await reviewParkLacksBeds(tx, { booking, lodgeId, guests: booking.guests, parkForReview: true })) {
-    return "waits-as-draft";
+    return "waits";
   }
   const parked = await tx.booking.updateMany({
     where: { id: booking.id, status: BookingStatus.DRAFT },

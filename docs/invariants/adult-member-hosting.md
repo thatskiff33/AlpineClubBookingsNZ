@@ -1320,26 +1320,26 @@ compliant indefinitely.
 ### INV-HOST-058
 
 - **A booking is judged again when it is confirmed or charged**, under the locks and
-  before any money, link or bed: a saved draft (free, sent to an officer, or at its
-  card payment), a hold the job confirms, and an officer's confirm or saved-card
-  charge. A child's night with no agreed adult that no officer has decided stops it,
-  however old the gap. The rule allowed, or every night covered, and nothing changes.
-- **A draft** answers 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` with the nights. The
-  member edits it or sends it with a reason, a priced one too; it parks with its beds,
-  or stays a draft when the lodge is full (`INV-MOD-013`). An officer acting for the
-  member gives a reason, and that is the approval; their own draft goes as a member's.
-- **The hold job** opens the review and leaves the booking PENDING, its hold unchanged,
-  with one email to officers. A gap never cancels it: the open review holds every
-  later run. The run that ends an unpaid stay after its check-in day does not ask.
-- **An officer's confirm** asks for the reason, and records the approval only once its
-  claim is won, with an audit entry. The reason comes back with the nights it was
-  given for; if they changed, the officer is asked again (`INV-HOST-057`). A caller
-  with the job's secret gets 409 `WAITS_FOR_OFFICER`, new gap or open review: nothing
-  is written, nobody alerted.
-- **What an officer approved is never asked again**, with or without stored nights
-  (`INV-HOST-056`). A booking already awaiting payment, or paid, is not judged here.
-- **Two doors are not covered yet** (ALP-1415): a hold paid by a guest payment link
-  before it is due, and one an officer records as paid.
+  before any money, link or bed: a draft (free, sent to an officer, or at its card
+  payment), a hold the job confirms or its member pays, and an officer's confirm or
+  saved-card charge. A child's night with no agreed adult that no officer has decided
+  stops it, however old the gap.
+- **A member** is answered 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` with the nights,
+  and edits the booking or sends it with a reason. A draft parks with its beds, or stays
+  a draft when the lodge is full (`INV-MOD-013`); a hold stays PENDING. Sending never
+  confirms: with every night covered it is 409 `ADULT_SUPERVISION_NIGHTS_COVERED`.
+- **The hold job** opens the review and leaves the booking PENDING, its hold unchanged.
+  A gap never cancels it, but an ordinary hold keeps no beds meanwhile, so the lodge can
+  fill. The run that ends an unpaid stay after its check-in day does not ask.
+- **Officers get one email**, owed until sent. The member gets none for a stopped hold
+  (no existing email fits); their booking page says it.
+- **An officer's confirm** asks for the reason, given for the nights shown
+  (`INV-HOST-057`), and records the approval with an audit entry once its claim is won.
+  A caller with the job's secret gets 409 `WAITS_FOR_OFFICER`; nothing is written.
+- **What an officer approved is never asked again** (`INV-HOST-056`). A booking already
+  awaiting payment, or paid, is not judged here.
+- **Not covered yet** (ALP-1415): a hold paid by a guest payment link before it is due,
+  and one an officer records as paid.
 
   One helper: `judgeAtConfirm` (`src/lib/adult-supervision-confirm.ts`). Pin:
   `children-need-an-adult-confirm.realdb.test.ts`.
@@ -1350,6 +1350,9 @@ compliant indefinitely.
   on their booking and on the other half of a split one: it clears when every child's
   night now has an adult, else it shrinks to the nights left. Status, price and hold
   stay; a paid booking can check in.
+- **One exception on a split booking:** an old review with no stored nights, on a half
+  whose child the other half now covers, stays for an officer. It is from before the
+  halves were read together, so nothing says which nights it was for.
 - **A booking parked in AWAITING_REVIEW keeps its review**, with no night left on the
   card, because only an officer releases it (`INV-MOD-013`).
 - **A review an officer approved or declined is left as it is.** An approval made from

@@ -48,7 +48,11 @@ vi.mock("@/lib/adult-supervision-party", async (importOriginal) =>
   (await import("./support/adult-supervision-double")).builtInSupervision(await importOriginal()));
 // Whether officers are told a booking waits for them.
 const officersAsked = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock("@/lib/booking-create-notices", () => ({ alertAdminsOfBookingToReview: officersAsked }));
+vi.mock("@/lib/booking-review-waiting-notice", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/booking-review-waiting-notice")),
+  recordReviewWaitingOwed: vi.fn(async (_tx: unknown, owed: unknown) => owed),
+  deliverReviewWaitingNotice: officersAsked,
+}));
 vi.mock("@/lib/superseded-capture-ownership", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/superseded-capture-ownership")),
   readSupersededOwnership: async () => ({
@@ -925,6 +929,7 @@ describe("Cron: Confirm Pending Bookings", () => {
         data: expect.objectContaining({ requiresAdminReview: true, adminReviewStatus: "PENDING" }),
       });
       expect(officersAsked).toHaveBeenCalledTimes(1);
+      expect(officersAsked).toHaveBeenCalledWith({ bookingId: "b1", cause: "hold-stopped" });
       expect(result).toMatchObject({ confirmedBookingIds: [], cancelledBookingIds: [], bumpedBookingIds: [], failedBookingIds: [] });
     });
 

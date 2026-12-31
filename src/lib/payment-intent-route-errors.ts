@@ -53,18 +53,19 @@ export class PaymentIntentReviewPendingError extends Error {
 }
 
 /**
- * The DRAFT arm's review question, before any credit is spent or card payment made:
+ * The review question for a booking this step would confirm (a DRAFT, or one still
+ * PENDING), before any credit is spent or card payment made:
  * a review still open (#2266, fail closed on any non-APPROVED state: a DRAFT left by
  * a guest leaving a full lodge can carry one, ALP-1276), or a child's night with no
  * agreed adult that no officer has decided (`INV-HOST-058`).
  */
-export async function refuseUndecidedDraft(
+export async function refuseUndecidedBooking(
   tx: Parameters<typeof judgeAtConfirm>[0],
-  draft: Parameters<typeof judgeAtConfirm>[1],
+  booking: Parameters<typeof judgeAtConfirm>[1],
   format: ClubDateFormat,
 ): Promise<void> {
-  if (openReviewBlocksNewPayment(draft)) throw new PaymentIntentReviewPendingError();
-  const gap = await judgeAtConfirm(tx, draft);
+  if (openReviewBlocksNewPayment(booking)) throw new PaymentIntentReviewPendingError();
+  const gap = await judgeAtConfirm(tx, booking);
   if (gap) throw new PaymentIntentReviewPendingError(memberConfirmQuestion(gap, format));
 }
 

@@ -436,12 +436,6 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     after: [OWN_COMMIT],
     reason: MARK_PAID_ALERTS,
   },
-  "src/lib/cron-confirm-pending.ts#confirmPendingBookings#alertAdminsOfBookingToReview": {
-    calls: 1,
-    after: ["resolveHoldWindowUnderLock"],
-    reason:
-      "Already recovered (ALP-1385): the hold that opened a review waits in the Approvals queue and its count until an officer decides it. The email is a nudge, best effort like an accepted waitlist offer's.",
-  },
   "src/lib/cron-confirm-pending.ts#confirmPendingBookings#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/cron-group-settlement-reaper.ts#finishReap#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/group-settlement-release.ts#releaseFailedSettleClaim#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
@@ -449,7 +443,7 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
   "src/lib/group-settlement.ts#createGroupSettlementInvoice#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/group-settlement.ts#settleConfirmedChildrenAndNotify#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/internet-banking-payment-cron.ts#releaseExpiredInternetBankingHolds#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
-  "src/lib/waitlist.ts#confirmWaitlistOffer#alertAdminsOfBookingToReview": {
+  "src/lib/waitlist.ts#confirmWaitlistOffer#alertAdminsOfWaitlistAcceptToReview": {
     calls: 1,
     after: ["$transaction"],
     reason:

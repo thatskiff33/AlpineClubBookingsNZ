@@ -5,7 +5,7 @@ The rule itself is in new modules (`adult-supervision-confirm.ts`,
 is each door asking it, inside the transaction and in the order that door needs.
 
 file: src/app/api/bookings/[id]/confirm-draft/route.ts
-lines: 491
+lines: 497
 reason: the judgement sits between the locked re-read and the claim, and its three
   answers are the route's own. Its refusals and its after-commit steps became named
   functions here, which shortened the handler but added their signatures.

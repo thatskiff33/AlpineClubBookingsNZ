@@ -77,7 +77,7 @@ import {
   PaymentIntentConflictError,
   PaymentIntentReviewPendingError,
   noLongerPayableResponse,
-  refuseUndecidedDraft,
+  refuseUndecidedBooking,
   switchedToInternetBankingResponse,
 } from "@/lib/payment-intent-route-errors";
 
@@ -272,7 +272,7 @@ export async function POST(request: NextRequest) {
               }
 
               // #2266, `INV-HOST-058`: no open review, and no child's night that needs one.
-              await refuseUndecidedDraft(tx, freshBooking, format);
+              await refuseUndecidedBooking(tx, freshBooking, format);
 
               const capacity = await checkCapacityForGuestRanges(
                 bookingLodgeId,
@@ -678,7 +678,7 @@ export async function POST(request: NextRequest) {
       } else if (existingIntent.client_secret && existingIntent.status !== "canceled") {
         // #5470 case (b): the member completes this intent themselves, so an officer's "do not notify" no longer holds for it.
         if (intentAwaitsMember(existingIntent)) {
-          if (!draftTransition) await refuseUnlessMayPay(booking.id); // One being paid is never refused here.
+          if (!draftTransition) await refuseUnlessMayPay(booking.id, format); // One being paid is never refused here.
           await handPaidConfirmationToMember(prisma, { stripePaymentIntentId: existingIntent.id });
         }
         return NextResponse.json({
@@ -700,7 +700,7 @@ export async function POST(request: NextRequest) {
     if (reviewBlocksPayment) return NextResponse.json({ ...openReviewPaymentRefusal(null, supersededCapture), creditElection }, { status: 409 });
     // #99: below the card minimum, refused before the customer lookup or any mint.
     if (localChargeRefusal(format, effectivePriceCents) instanceof BelowStripeMinimumError) return NextResponse.json({ ...BELOW_STRIPE_MINIMUM_MEMBER_BODY, creditElection }, { status: 409 });
-    if (!draftTransition) await refuseUnlessMayPay(booking.id, supersededCapture);
+    if (!draftTransition) await refuseUnlessMayPay(booking.id, format, supersededCapture);
     // Find or create Stripe customer
     // #3369: the Stripe customer is keyed on WHO OWNS the booking. A school's
     // is keyed on its organisation, which is what stops a second customer being

@@ -273,9 +273,12 @@ A draft with a child's night no adult covers (`INV-HOST-058`) is refused by
 `confirm-draft` and by the card pay step with the nights. Sent on with the member's
 reason, free or priced, `confirm-draft` moves it `DRAFT -> AWAITING_REVIEW` with its
 beds, or leaves it `DRAFT` with the review open, still expiring, when the lodge is
-full. An officer acting for the member approves with a reason instead: a free draft
-goes on to `PAID` in the same transaction, a priced one stays `DRAFT` for the member
-to pay.
+full. With every night covered by then, a member's reason is refused and nothing
+changes: sending never confirms. A Full Admin acting for the member approves with a
+reason instead: a free draft goes on to `PAID` in the same transaction. The route also
+takes one for a priced draft, which stays `DRAFT` for the member to pay, but no screen
+offers that. A `PENDING` booking with no non-members left is asked the same at the pay
+step, and its owner's reason leaves it `PENDING` with the review open.
 
 Switching to Internet
 Banking consumes the election too, so the Xero invoice is raised for what the
@@ -374,7 +377,8 @@ no saved card: its beds are already held, and the override would release them
 (ALP-1255). Before the hold deadline's charge, free confirm, payment link or longer hold, the
 job asks whether each child's night has an adult (`INV-HOST-058`). If not, it opens a
 review and the booking stays `PENDING` with its deadline as it was; once an officer
-approves, the next run carries on. A gap never ends the hold. The override asks the
+approves, the next run carries on. A gap never ends the hold, but an ordinary one
+keeps no beds while it waits, so a full lodge still can. The override asks the
 officer for a reason instead, on all three of its branches, each under both locks.
 Otherwise the override
 (`/api/admin/bookings/[id]/confirm-pending-guests`) now runs the same
@@ -5860,6 +5864,14 @@ retires one that differs (`email/retry-still-wanted.ts`); the next sweep then
 alerts the officers. The officers' own failed copy is replayed as written: their
 marker clears once the retry job holds that copy, so retiring it could leave them
 told nothing.
+
+An unconfirmed booking that starts to wait for an officer (`INV-HOST-058`) adds one
+(ALP-1385, `booking-review-waiting-notice.ts`): `booking-review-waiting-officers`
+(`admin-booking-review-waiting`, on the "Booking review required" preference). The
+hold job's resolver, or the confirm-draft route when a member sends the booking in,
+records it as its last write; the payload says which, for the wording. Cleared when the
+booking is gone, deleted or cancelled, or its review is no longer `PENDING`; seven days
+at most.
 
 After a send, the member kinds other than the payment link's first attempt
 read their email's row by the told rule, through one helper the paid

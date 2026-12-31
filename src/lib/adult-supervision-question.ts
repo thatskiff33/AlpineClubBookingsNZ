@@ -4,6 +4,12 @@ import type { ClubDateFormat } from "@/lib/club-time";
 /** The code of the 409 a create, copy, confirm or draft payment is answered with until a reason is given. */
 export const ADULT_SUPERVISION_CONFIRM_REQUIRED = "ADULT_SUPERVISION_CONFIRM_REQUIRED";
 
+/**
+ * The code of the 409 a member's "Send to an officer" gets when every child's night
+ * has an adult by then: nothing is sent or confirmed, and they carry on themselves.
+ */
+export const ADULT_SUPERVISION_NIGHTS_COVERED = "ADULT_SUPERVISION_NIGHTS_COVERED";
+
 /** The longest reason for a night with no adult, on every door and every box that asks for one. */
 export const ADULT_SUPERVISION_REASON_MAX = 500;
 
@@ -19,6 +25,11 @@ export function uncoveredChildrenAsked(status: number | null, body: unknown): Un
   return Array.isArray(children)
     ? children.filter((child): child is UncoveredChildNights => typeof child?.name === "string" && Array.isArray(child.nights))
     : [];
+}
+
+/** Whether a reply says no night needs an officer any more. */
+export function supervisionNightsCovered(status: number | null, body: unknown): boolean {
+  return status === 409 && typeof body === "object" && body !== null && (body as { code?: unknown }).code === ADULT_SUPERVISION_NIGHTS_COVERED;
 }
 
 const OFFICER_QUESTION =

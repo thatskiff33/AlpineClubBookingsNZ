@@ -1,7 +1,10 @@
+import { BookingStatus } from "@prisma/client";
+
 import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import { IMMEDIATE_PAYMENT_BOOKING_STATUSES } from "@/lib/booking-status";
+import type { ClubDateFormat } from "@/lib/club-time";
 import { checkCardPaymentOffer } from "@/lib/payment-bed-check";
-import { PaymentIntentCapacityError, PaymentIntentConflictError, PaymentIntentReviewPendingError } from "@/lib/payment-intent-route-errors";
+import { PaymentIntentCapacityError, PaymentIntentConflictError, PaymentIntentReviewPendingError, refuseUndecidedBooking } from "@/lib/payment-intent-route-errors";
 import { prisma } from "@/lib/prisma";
 
 /**
@@ -11,11 +14,15 @@ import { prisma } from "@/lib/prisma";
  * route's own refusals. The payment link has its own in `payment-link-intent.ts`.
  * `earlierPaymentGoingBack`: a superseded capture is being returned (#4300), so
  * a refusal for beds says that too.
+ *
+ * `INV-HOST-058`: paying a hold confirms it, so one still PENDING here (its only
+ * outsiders left, say) is judged for a child's night with no adult, as a draft is.
  */
-export async function refuseUnlessMayPay(bookingId: string, earlierPaymentGoingBack = false): Promise<void> {
+export async function refuseUnlessMayPay(bookingId: string, format: ClubDateFormat, earlierPaymentGoingBack = false): Promise<void> {
   const offer = await prisma.$transaction((tx) =>
-    checkCardPaymentOffer(tx, bookingId, IMMEDIATE_PAYMENT_BOOKING_STATUSES, (freshBooking) => {
-      if (openReviewBlocksNewPayment(freshBooking)) throw new PaymentIntentReviewPendingError();
+    checkCardPaymentOffer(tx, bookingId, IMMEDIATE_PAYMENT_BOOKING_STATUSES, async (freshBooking) => {
+      if (freshBooking.status === BookingStatus.PENDING) await refuseUndecidedBooking(tx, freshBooking, format);
+      else if (openReviewBlocksNewPayment(freshBooking)) throw new PaymentIntentReviewPendingError();
     }));
   if (offer === "notPayable") throw new PaymentIntentConflictError();
   if (offer === "noBeds") throw new PaymentIntentCapacityError(earlierPaymentGoingBack);

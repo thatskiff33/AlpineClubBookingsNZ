@@ -6,7 +6,7 @@ import { bookingWrite } from "@/components/booking-control-refusals";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FocusedActionError } from "@/components/focused-action-error";
-import { DraftReviewRequest } from "@/components/draft-review-request";
+import { DraftReviewRequest, NightsNowCovered } from "@/components/draft-review-request";
 import { sendWrite, type RefusalAudience } from "@/hooks/refused-write";
 import { uncoveredChildrenAsked, type UncoveredChildNights } from "@/lib/adult-supervision-question";
 
@@ -16,6 +16,7 @@ interface ConfirmDraftButtonProps {
   audience: RefusalAudience;
 }
 
+/** Keyed by its page on the party, dates and price, so a question asked before an edit goes. */
 export function ConfirmDraftButton({ bookingId, audience }: ConfirmDraftButtonProps) {
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
@@ -23,10 +24,12 @@ export function ConfirmDraftButton({ bookingId, audience }: ConfirmDraftButtonPr
   const [errorAttention, setErrorAttention] = useState(0);
   /** The nights with no adult the route asked about (`INV-HOST-058`). */
   const [uncovered, setUncovered] = useState<UncoveredChildNights[] | null>(null);
+  const [covered, setCovered] = useState("");
 
   async function handleConfirm() {
     setConfirming(true);
     setError("");
+    setCovered("");
 
     const reply = await sendWrite(
       () => fetch(`/api/bookings/${bookingId}/confirm-draft`, { method: "POST" }),
@@ -53,13 +56,20 @@ export function ConfirmDraftButton({ bookingId, audience }: ConfirmDraftButtonPr
       </CardHeader>
       {uncovered ? (
         <CardContent>
-          <DraftReviewRequest bookingId={bookingId} audience={audience} childNights={uncovered} />
+          <DraftReviewRequest
+            bookingId={bookingId}
+            audience={audience}
+            childNights={uncovered}
+            takesFocus
+            onNightsCovered={(message) => { setUncovered(null); setCovered(message); }}
+          />
         </CardContent>
       ) : (
       <CardContent className="space-y-4">
         <p className="text-sm text-muted-foreground">
           This is a saved draft with no charge. Click below to confirm your booking.
         </p>
+        {covered && <NightsNowCovered message={covered} />}
         <FocusedActionError
           id="confirm-draft-error"
           error={error}
