@@ -1127,6 +1127,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-resolve-refund-note` | "Resolve by hand" on a FAILED payment refund-note create that names no note (#4421, `INV-INT-028`): which rows ask for the Xero note's number (`refundNoteResolveShape`, `resolveCreditNotePrompt`), the note's check (reusing `verifyHandMadeRefundNote`), the `lock(1)`-then-Payment-row claim that records it on the row and as the payment's link (`writeHandMadeRefundNoteLink`), refusing a retry that ran or a note any other create row or link records, and the withdrawal that retires both (alerting if it fails). It also carries the resolve route's refund-note half (`resolveRecordingRefundNote`, `withdrawRecordedNoteOrAlert`, `answerExistingResolveMark`), and `xero-operation-resolve-guards.ts` its other pre-mark checks and plain mark writes, so the route stays a thin handler. Its words live in `bank-refund-void-follow-up-copy.ts`; the operator reason bounds in `xero-operation-resolution.ts`. |
 | `xero-resolve-reversal-invoice` | "Resolve by hand" on a failed card refund's reversal invoice (ALP-1102, `INV-INT-054`): the operations list's question (`readResolveReversalPrompts`), the check of the invoice the officer made (`verifyHandMadeReversalInvoice`, sharing its reading rules with the refund note's in `xero-hand-made-document`), and the `lock(1)`-then-Payment-row claim that links it or records that none was made. The same claim records the invoice made in place of one voided in Xero, on a finished row too (ALP-1160). Its words live in `xero-resolve-reversal-copy.ts`; which rows are still unsaid is `xero-card-refund-reversal-outbox.ts`'s. |
 | `xero-credit-sync-checker` | #2501 detect-and-warn reconciliation of **applied account credit**: compares each booking's stamped `BOOKING_APPLIED` sum (BookingApp's known credit, the same figure the #2483 email nets from) against its live Xero invoice `amountCredited`, and warns admins on drift with the exact per-booking amount. Read-only, idempotent, fail-safe. See "Credit-sync drift checker" below. |
+| `xero-cancelled-credit-told` | ALP-1408 (`INV-PAY-194`): what officers were told of a cancelled booking's credit in Xero. Stores each change's alert as owed, with the position it leaves, in the inbound repair's transaction; sends it after the commit; and tells the drift checker which positions were told. |
 | `xero-cash-credit-conversion`, `xero-cash-credit-backing`, `xero-cash-credit-mismatches`, `xero-cash-credit-deductions`, `xero-cash-credit-earlier-grants`, `xero-cash-credit-grant-deductions`, `xero-cash-credit-overlap-mark`, `xero-cash-credit-named-deduction`, `xero-cash-credit-duplicate-limits` | #5204, #5682: turning a document into credit (the cap, the fresh Xero read, the document key), what each document still backs, the queue's out-of-step flags, an officer's deduction of backed credit, the earlier own-money grants that may be the same money and what was deducted from them, finance's mark that such an overlap was sorted in Xero, a deduction that names the duplicate it is for, and the words for refusing one of those two beside the other. See "Turning a document into credit (#5204)" below. |
 | `own-money-receipt`, `own-money-overpayment-payload`, `xero-own-money-overpayment`, `own-money-receipt-findings` | #5527: a member's own money recorded as a Xero receive overpayment: the waiting-lot rule and the queueing, the outbox payload, the worker that creates or adopts the receipt and stamps the lot, and the unmatched and possible-duplicate checks. See "A member's own money recorded as a receipt (#5527)" below. |
 | `xero-cash-credits` | #5204: the snapshot of unallocated receive overpayments and prepayments (`XeroCashCredit`) and the finance queue read from it. Read-only toward Xero; a refresh reads every page before it writes, and an older read never overwrites a newer one. See "Unallocated overpayments and prepayments (#5204)" below. |
@@ -2645,15 +2646,15 @@ overmint). An organisation's booking is credited by neither arm: both raise one
 hand-back task instead (ALP-1111, below). The late-capacity-failure cancel also restores the booking's applied
 account credit in full, under the per-member credit-ledger lock and only once
 no applied-credit deallocation is unconverged (#3792). The inbound credit-note
-sync leaves settled credit alone even when the cancellation gave back nothing
-(except beside captured card or bank-transfer money, where it still follows
-Xero: ALP-1408).
+sync leaves settled credit alone even when the cancellation gave back nothing,
+whatever else paid for the booking.
 The treasurer can allocate the amount kept across several notes without an
 alert, and a sync that finds nothing changed says nothing (`INV-PAY-194`). A cut
 or removal in Xero, at its own amount, or a rise above the amount kept raises
-`applied-credit-restored-booking-allocation-change` through
-`notifyXeroSyncError`, and records a critical `xero` audit row, which survives
-that alert's one-an-hour throttle (`INV-PAY-019`).
+`applied-credit-restored-booking-allocation-change` and records a critical `xero`
+audit row (`INV-PAY-019`). The alert is stored as owed in the change's own
+transaction and sent once, whatever other Xero errors have used the hourly limit
+(`xero-cancelled-credit-told`, `INV-INT-042`).
 
 ```mermaid
 sequenceDiagram
@@ -4954,9 +4955,25 @@ via `POST /api/cron/xero?task=credit-sync`).
   email.
 - `xeroCreditedCents = round(invoice.amountCredited * 100)` — the credit Xero's
   live invoice actually shows allocated (read via `getInvoice`).
+- **A cancelled booking** keeps its applied rows whatever Xero does afterwards
+  (`INV-PAY-194`). It is compared as any other, except that the notes the inbound
+  sync recorded on it count beside the stamped ones, and the checker is quiet
+  where Xero stands at exactly a position officers were told of
+  (`xero-cancelled-credit-told`) and the allocations the app has recorded total
+  the same. Without that second condition, a removal told, put back, then made
+  again with its event lost would be hidden by the first alert. A position is told only when every alert since
+  Xero last matched the applied credit was sent or waits in the email retry, and
+  the first of them started from the applied credit. A change whose alert is still
+  owed, or was given up after 7 days, is not told, so the checker reports it. The
+  records of what was told are never deleted by age. A cancelled booking with no
+  stamped row had its notes allocated after the cancel, so Xero is compared with
+  the credit the club kept that credit notes may hold, not all that was applied.
+  A partial put-back after a told removal is reported each day until it is put
+  right: the invoice is short, and no alert named that amount.
 
-The scan universe is exactly the stamped-credit population — the only bookings
-for which a Xero-invoice allocation is provably expected. Applied credit that
+The scan universe is the stamped-credit population — the only bookings
+for which a Xero-invoice allocation is provably expected — and any cancelled
+booking with a change officers were not told of, which may have no applied row. Applied credit that
 was never stamped (e.g. card-netted credit that reduces the charge rather than a
 Xero invoice) is deliberately out of scope, because separating it from a stalled
 IB allocation needs the payment source, and the stalled/failed-op class is
