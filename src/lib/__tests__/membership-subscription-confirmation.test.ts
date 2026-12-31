@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   subscriptionCreateMany: vi.fn(),
   subscriptionFind: vi.fn(),
   subscriptionFindMany: vi.fn(),
+  subscriptionUpdateMany: vi.fn(),
   exceptionUpdateMany: vi.fn(),
   exceptionUpsert: vi.fn(),
   operationCount: vi.fn(),
@@ -49,7 +50,7 @@ vi.mock("@/lib/prisma", () => {
     membershipBillingException: { updateMany: mocks.exceptionUpdateMany, upsert: mocks.exceptionUpsert },
     member: { findMany: mocks.memberFindMany },
     membershipType: { findMany: mocks.typeFindMany },
-    memberSubscription: { createMany: mocks.subscriptionCreateMany, findUniqueOrThrow: mocks.subscriptionFind, findMany: mocks.subscriptionFindMany },
+    memberSubscription: { createMany: mocks.subscriptionCreateMany, findUniqueOrThrow: mocks.subscriptionFind, findMany: mocks.subscriptionFindMany, updateMany: mocks.subscriptionUpdateMany },
     xeroSyncOperation: { count: mocks.operationCount, create: mocks.operationCreate },
   };
   mocks.client = client;
@@ -93,6 +94,8 @@ describe("membership subscription confirmation", () => {
     mocks.coverageFindUnique.mockResolvedValue(null);
     mocks.coverageFindFirst.mockResolvedValue(null);
     mocks.subscriptionFindMany.mockResolvedValue([]);
+    // Every billed row is still as the confirm read it (#4519).
+    mocks.subscriptionUpdateMany.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) => ({ count: where.id.in.length }));
     mocks.memberFindMany.mockResolvedValue([{
       id: "member-1", firstName: "Member", lastName: "One", email: "member@example.test",
       role: "USER", seasonalMembershipAssignments: [{ membershipType: {
@@ -174,6 +177,21 @@ describe("membership subscription confirmation", () => {
       setXeroInvoicingEnabled(previewedOff);
       await expect(confirmOf(preview)).rejects.toThrow(/preview changed/i);
       expect(mocks.transaction).not.toHaveBeenCalled();
+    });
+
+    it("refuses the whole confirm when a member it billed was paid or invoiced while it ran", async () => {
+      mocks.subscriptionUpdateMany.mockResolvedValue({ count: 0 });
+      await expect(confirmOf(await previewIn(false))).rejects.toThrow(/preview changed/i);
+      expect(mocks.subscriptionUpdateMany).toHaveBeenCalledExactlyOnceWith({ where: { id: { in: ["subscription-1"] }, status: "NOT_INVOICED", xeroInvoiceId: null }, data: { status: "NOT_INVOICED" } });
+      // Asked last, after the charge: a mark that comes later waits for the commit.
+      expect(mocks.subscriptionUpdateMany.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.chargeUpsert.mock.invocationCallOrder[0]!);
+    });
+
+    it.each([[true, "NOT_INVOICED"], [false, "NOT_REQUIRED"]])("a row that read NOT_REQUIRED becomes payable only when billed in the app only (Xero off: %s)", async (off, status) => {
+      if (off) setXeroInvoicingEnabled(false);
+      mocks.subscriptionFind.mockResolvedValue(seasonRow({ status: "NOT_REQUIRED" }));
+      await confirmOf(await previewIn(off));
+      expect(mocks.subscriptionUpdateMany).toHaveBeenCalledExactlyOnceWith({ where: { id: { in: ["subscription-1"] }, status: "NOT_REQUIRED", xeroInvoiceId: null }, data: { status } });
     });
 
     it("the two modes never share a confirmation token", async () => {

@@ -338,6 +338,15 @@ describe("membership cancellation admin review", () => {
     expect(mocks.letOff.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.tx.member.update.mock.invocationCallOrder[0]!);
   });
 
+  it("asks for a retry when an app-only bill reached the leaver after the first read, and lets nothing off without the lock (#4519)", async () => {
+    mocks.mayLetOff.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await expect(reviewMembershipCancellationParticipant({ requestId: "request-1", participantId: "participant-1", action: "approve", adminMemberId: "admin-1" }))
+      .rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining("was billed while you were approving") });
+    expect(mocks.mayLetOff).toHaveBeenLastCalledWith("member-1", 2026, mocks.tx);
+    expect(mocks.letOff).not.toHaveBeenCalled();
+    expect(mocks.sendApprovedEmail).not.toHaveBeenCalled();
+  });
+
   it("takes no global lock and lets nothing off for a leaver without one (#4519)", async () => {
     await reviewMembershipCancellationParticipant({ requestId: "request-1", participantId: "participant-1", action: "approve", adminMemberId: "admin-1" });
     expect(mocks.tx.$executeRaw.mock.calls.some((call) => (call[0] as unknown as string[]).join("?").includes("pg_advisory_xact_lock(1)"))).toBe(false);

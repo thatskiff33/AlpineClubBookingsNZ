@@ -11,7 +11,7 @@ import { Invoice, type XeroClient } from "xero-node";
 import logger from "@/lib/logger";
 import { prisma } from "./prisma";
 import { resolveSubscriptionMoneyPostingContext } from "@/lib/member-money/doors";
-import { lockChargesCovering, reverseManualSubscriptionReceipts } from "@/lib/subscription-journal-postings";
+import { lockChargesCovering, postManualSubscriptionReceiptWhenSettled, reverseManualSubscriptionReceipts } from "@/lib/subscription-journal-postings";
 import { isVoidedXeroInvoice, recordSubscriptionInvoicePayments } from "@/lib/subscription-xero-receipts";
 import { clubSeasonYear } from "./financial-year";
 import { SEASON_YEAR_MAX, SEASON_YEAR_MIN } from "@/lib/season-year-range";

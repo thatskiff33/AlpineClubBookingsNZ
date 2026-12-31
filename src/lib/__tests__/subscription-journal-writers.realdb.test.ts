@@ -316,7 +316,7 @@ const censusOf = async (chargeIds: string[]) => {
   const clean = { faults: [], information: [] };
   const id = (name: string) => `${PREFIX}${name}`;
 
-  it("a payment deleted and entered again in Xero settles, whichever read comes first (lane point 1)", async () => {
+  it("a payment deleted and entered again in Xero settles, whichever read comes first", async () => {
     const sam = await payingMember();
     await (await bill([sam]))();
     const { chargeId } = await chargeOf(sam);
@@ -330,7 +330,7 @@ const censusOf = async (chargeIds: string[]) => {
     expect(await censusOf([chargeId])).toEqual(clean);
   });
 
-  it("cash marked while a deleted payment still stood is topped up to the whole bill once it is read, and an unmark takes all of it back (lane point 1)", async () => {
+  it("cash marked while a deleted payment still stood is topped up to the whole bill once it is read, and an unmark takes all of it back", async () => {
     const sam = await payingMember();
     await (await bill([sam]))();
     const charge = await chargeOf(sam);
@@ -349,7 +349,7 @@ const censusOf = async (chargeIds: string[]) => {
     expect([await collected(chargeId), await balance(sam)]).toEqual([11_500, 0]);
   });
 
-  it("billing with Xero off makes an exempt-looking season row payable, and a cancellation can let it off (lane point 2)", async () => {
+  it("billing with Xero off makes an exempt-looking season row payable, and a cancellation can let it off", async () => {
     const [sam, ella] = [await payingMember(), await payingMember()];
     await db.memberSubscription.createMany({ data: [sam, ella].map((memberId) => ({ memberId, seasonYear: SEASON, status: "NOT_REQUIRED" as const })) });
     await setXero(false);
@@ -361,7 +361,7 @@ const censusOf = async (chargeIds: string[]) => {
     expect([await live(hers.chargeId), await balance(ella)]).toEqual([0, 0]);
   });
 
-  it("the last of an app-only family to leave lets the bill off even when they became exempt after it (lane point 2)", async () => {
+  it("the last of an app-only family to leave lets the bill off even when they became exempt after it", async () => {
     const [parent, partner] = [await fixture.member(), await fixture.member()];
     const family = await fixture.charge(parent, [30_000], { appOnly: true }, [parent, partner]);
     const chargeId = await posted(family);
@@ -371,7 +371,7 @@ const censusOf = async (chargeIds: string[]) => {
     expect([await live(chargeId), await balance(parent)]).toEqual([0, 0]);
   });
 
-  it("a void proves its invoice's payments deleted, so the bill after it is posted (lane point 3)", async () => {
+  it("a void proves its invoice's payments deleted, so the bill after it is posted", async () => {
     const sam = await payingMember();
     await (await bill([sam]))();
     const old = await chargeOf(sam);
@@ -404,7 +404,7 @@ const censusOf = async (chargeIds: string[]) => {
     return collected(chargeId);
   };
 
-  it("a family's marked cash posts when the rest become exempt or pay on their own invoice, never on this bill's own invoice or with nobody marked (lane points 4 and 9)", async () => {
+  it("a family's marked cash posts when the rest become exempt or pay on their own invoice, never on this bill's own invoice or with nobody marked", async () => {
     const exempt = await partPaidFamily({ appOnly: true });
     await db.memberSubscription.update({ where: { id: exempt.bRow }, data: { status: "NOT_REQUIRED" } });
     expect(await settleRest(exempt.chargeId, exempt.bRow)).toBe(30_000);
@@ -425,7 +425,7 @@ const censusOf = async (chargeIds: string[]) => {
     expect(await settleRest(onThisBill.chargeId, onThisBill.bRow)).toBe(0);
   });
 
-  it("a member marked paid again after a close has the cash recorded as held (lane point 5)", async () => {
+  it("a member marked paid again after a close has the cash recorded as held", async () => {
     const sam = await payingMember();
     await (await bill([sam]))();
     const { chargeId, subscriptionId } = await chargeOf(sam);
@@ -446,7 +446,7 @@ const censusOf = async (chargeIds: string[]) => {
     expect([await balance(sam), await collected((await chargeOf(sam)).chargeId)]).toEqual([0, 11_500]);
   });
 
-  it("a confirm refuses when a member was marked paid while it ran (lane point 6)", async () => {
+  it("a confirm refuses when a member was marked paid while it ran", async () => {
     const sam = await payingMember();
     await db.memberSubscription.create({ data: { memberId: sam, seasonYear: SEASON, status: "NOT_INVOICED" } });
     const confirm = await bill([sam]);
@@ -462,7 +462,7 @@ const censusOf = async (chargeIds: string[]) => {
     expect(await balance(sam)).toBe(0);
   });
 
-  it("a mark that waited behind a confirm is refused, so the bill it missed is paid by the next one (lane point 6)", async () => {
+  it("a mark that waited behind a confirm is refused, so the bill it missed is paid by the next one", async () => {
     const sam = await payingMember();
     const { id: subscriptionId } = await db.memberSubscription.create({ data: { memberId: sam, seasonYear: SEASON, status: "NOT_INVOICED" } });
     const made = await fixture.charge(sam, [11_500]);
@@ -481,7 +481,7 @@ const censusOf = async (chargeIds: string[]) => {
     expect([await balance(sam), await collected(made.facts.chargeId)]).toEqual([0, 11_500]);
   });
 
-  it("a re-bill takes the voided charges before anything a merge waits for, so the two never deadlock (lane point 9)", async () => {
+  it("a re-bill takes the voided charges before anything a merge waits for, so the two never deadlock", async () => {
     const sam = await payingMember();
     await (await bill([sam]))();
     const old = await chargeOf(sam);
@@ -499,6 +499,28 @@ const censusOf = async (chargeIds: string[]) => {
     });
     await confirmed;
     expect([await balance(sam), await live(old.chargeId)]).toEqual([11_500, 0]);
+  });
+
+  it("a former member is kept while an app-only bill is owed or cash is held for them, and only then", async () => {
+    const { formerMemberRetentionBlockers } = await import("@/lib/privacy-retention-selection");
+    const sam = await payingMember();
+    const made = await fixture.charge(sam, [11_500], { appOnly: true });
+    const chargeId = await posted(made);
+    const [subscriptionId] = made.subscriptionIds as [string];
+    expect(await formerMemberRetentionBlockers(db, sam)).toEqual(["open money"]);
+    await mark(subscriptionId, "paid");
+    // A charge billed in the app only stays QUEUED for good, so its status alone must not keep him.
+    expect(await formerMemberRetentionBlockers(db, sam)).toEqual([]);
+    const journal = await doors.resolveSubscriptionMoneyPostingContext();
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+      await doors.lockSubscriptionCharges(tx, [chargeId]);
+      await doors.closeSubscriptionCharge(tx, journal, { chargeId });
+    });
+    await db.membershipSubscriptionCharge.update({ where: { id: chargeId }, data: { status: "NOT_REQUIRED" } });
+    expect(await formerMemberRetentionBlockers(db, sam)).toEqual(["open money"]);
+    await mark(subscriptionId, "unpaid");
+    expect(await formerMemberRetentionBlockers(db, sam)).toEqual([]);
   });
 
   it("a credit note's waiver posts once and never touches a bill from before M7", async () => {

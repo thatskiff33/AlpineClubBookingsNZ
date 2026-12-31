@@ -29,6 +29,11 @@ const mocks = vi.hoisted(() => ({
   settleHostingCoverage: vi.fn().mockResolvedValue(undefined),
 }));
 
+// #4519: which receipts each reverses is proved on PostgreSQL; here, when the sync asks for it.
+const receiptMocks = vi.hoisted(() => ({ record: vi.fn(async (_input: unknown) => undefined), settle: vi.fn(async (..._args: unknown[]) => undefined) }));
+vi.mock("@/lib/subscription-xero-receipts", async (importOriginal) => ({ ...(await importOriginal<object>()), recordSubscriptionInvoicePayments: receiptMocks.record }));
+vi.mock("@/lib/subscription-journal-postings", async (importOriginal) => ({ ...(await importOriginal<object>()), postManualSubscriptionReceiptWhenSettled: receiptMocks.settle }));
+
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     member: { findUnique: mocks.memberFindUnique, findMany: mocks.memberFindMany },
@@ -108,6 +113,8 @@ import { lockSubscriptionCharges, reverseSubscriptionManualReceipt } from "./sup
 
 describe("membership charge reconciliation", () => {
   beforeEach(() => {
+    receiptMocks.record.mockClear();
+    receiptMocks.settle.mockClear();
     vi.clearAllMocks();
     mocks.memberFindUnique.mockResolvedValue({
       id: "family-member-2",
@@ -223,6 +230,9 @@ describe("membership charge reconciliation", () => {
     const result = await checkMembershipStatus("family-member-2", 2026);
 
     expect(result.status).toBe("NOT_INVOICED");
+    // #4519: the invoice's payments come out of the journal before its season can be billed again.
+    expect(receiptMocks.record).toHaveBeenCalledExactlyOnceWith({ tenantId: expect.any(String), invoice: expect.objectContaining({ invoiceID: "invoice-void", status: Invoice.StatusEnum.VOIDED }) });
+    expect(receiptMocks.record.mock.invocationCallOrder[0]).toBeLessThan(mocks.coverageUpdateMany.mock.invocationCallOrder[0]!);
     // Coverage claim released, not deleted.
     expect(mocks.coverageUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: "cov-void", releasedAt: null },
@@ -296,6 +306,22 @@ describe("membership charge reconciliation", () => {
   it("reverses nothing where no payment was recorded by hand (#4519)", async () => {
     await checkMembershipStatus("family-member-2", 2026);
     expect(reverseSubscriptionManualReceipt).not.toHaveBeenCalled();
+  });
+
+  it("keeps a voided bill's season held when its payments could not be taken out (#4519)", async () => {
+    mocks.getInvoice.mockResolvedValue({ body: { invoices: [{ invoiceID: "invoice-family", type: Invoice.TypeEnum.ACCREC, status: Invoice.StatusEnum.VOIDED }] } });
+    receiptMocks.record.mockRejectedValueOnce(new Error("the journal refused"));
+    await expect(checkMembershipStatus("family-member-2", 2026)).rejects.toThrow("the journal refused");
+    expect(mocks.coverageUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.subscriptionUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("asks whether a family's marked cash can now be recorded once this member reads PAID, holding the charges, and not before (#4519)", async () => {
+    await checkMembershipStatus("family-member-2", 2026);
+    expect(receiptMocks.settle).not.toHaveBeenCalled();
+    mocks.subscriptionUpsert.mockResolvedValue({ id: "subscription-2", status: "PAID" });
+    await checkMembershipStatus("family-member-2", 2026);
+    expect(receiptMocks.settle).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.anything(), { subscriptionId: "subscription-2", heldChargeIds: ["charge-1"], marking: false });
   });
 
   it("preserves a manual mark-paid that lands mid-sync instead of blind-writing NOT_INVOICED (#1944)", async () => {
