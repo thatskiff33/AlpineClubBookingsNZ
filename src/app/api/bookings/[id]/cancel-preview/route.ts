@@ -84,7 +84,8 @@ export async function GET(
     // ALP-653 (INV-MCP-006): an AI app connection never carries officer reach.
     const actor = memberOnlySessionUser(request, session.user);
     const officerReach = hasAdminAccess(actor) || hasAdminAreaAccess(actor, { area: "bookings", level: "edit" });
-    if (bookingOwner(booking).memberId !== session.user.id && !officerReach) {
+    const ownBooking = bookingOwner(booking).memberId === session.user.id;
+    if (!ownBooking && !officerReach) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -238,7 +239,7 @@ export async function GET(
       manualRefund: booking.payment.manuallyMarkedPaidAt !== null || refundMethodForced === "organisation_by_hand",
       refundDisputed: disputed && organiserCard === null && !organiserByBank, // #4911: to the treasurer on the credit tier, as a manual settlement is
       refundMethodForced,
-      heldForCheck: heldForCheckCents > 0 ? { cents: heldForCheckCents, note: heldRefundSentence(formatCents(heldForCheckCents, await clubFormatValues()), bookingOwner(booking).memberId === session.user.id ? "you" : "the member") } : null,
+      heldForCheck: heldForCheckCents > 0 ? { cents: heldForCheckCents, note: heldRefundSentence(formatCents(heldForCheckCents, await clubFormatValues()), ownBooking ? "you" : "the member") } : null,
     }), CANCEL_PREVIEW_CONNECTION_SHAPE);
   } catch (error) {
     logger.error({ err: error }, "Error generating cancel preview");

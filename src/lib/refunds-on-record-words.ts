@@ -36,7 +36,7 @@ export const NO_REFUNDS_ON_RECORD = "The app has no other refund on record for t
 export const SECOND_REFUND_QUESTION = "Does the bank show a refund that is not in this list?";
 
 /** What to do before answering it. A listed refund the bank already shows is neither a second refund nor still to be paid. */
-export const MARK_PAID_FIRST = "If the bank shows a payment for one that is not yet paid here, mark that one paid on the refund list first. It is not a second refund, and it must not be paid twice.";
+export const MARK_PAID_FIRST = "If the bank shows a payment for one listed as not yet paid, mark that one paid on the refund list first. It is not a second refund, and it must not be paid twice.";
 export const NOT_BY_BANK_TRANSFER = "Account credit and card refunds are not bank transfers, so a bank transfer for the same amount is not in this list.";
 
 /** The lines between the list and the question, only those that apply. */

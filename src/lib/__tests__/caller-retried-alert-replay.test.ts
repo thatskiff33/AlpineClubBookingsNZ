@@ -95,6 +95,8 @@ function emailLogDelegate(store: Map<string, Row>) {
   };
 }
 
+// ALP-1230: the refunds the notice lists, read through the real doors in `bank-refund-beside-its-note.realdb.test.ts`.
+vi.mock("@/lib/xero-inbound/refunds-on-record", () => ({ readRefundsOnRecord: async () => [] }));
 vi.mock("@/lib/prisma", () => {
   const prisma: Record<string, unknown> = {
     // ALP-1230: the held refund still waits for its answer, so its notice is still owed.
