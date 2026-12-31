@@ -391,7 +391,7 @@ function creditAllocationCents(row: BookingLedgerCensusRow): number {
  * What a transaction's refunded total holds beyond its own recorded refunds:
  * the local allocations (`applyLocalRefundAllocation`) that wrote no refund row.
  */
-function unrecordedRefundedCents(row: BookingLedgerCensusRow, txn: BookingLedgerCensusRow["transactions"][number]): number {
+export function unrecordedRefundedCents(row: BookingLedgerCensusRow, txn: BookingLedgerCensusRow["transactions"][number]): number {
   const recorded = row.refunds
     .filter((refund) => refund.paymentTransactionId === txn.id && isRecordedRefundStatus(refund.status))
     .reduce((sum, refund) => sum + refund.amountCents, 0);
@@ -406,7 +406,7 @@ function unrecordedRefundedCents(row: BookingLedgerCensusRow, txn: BookingLedger
  * allocating row), so the seed is only what no row explains, and never more
  * than the legacy transactions hold.
  */
-function legacySeedCents(row: BookingLedgerCensusRow): number {
+export function legacySeedCents(row: BookingLedgerCensusRow): number {
   const isLegacy = (txn: BookingLedgerCensusRow["transactions"][number]) => LEGACY_BACKFILL_REASONS.includes(txn.reason ?? "");
   const onLegacy = row.transactions.filter(isLegacy).reduce((sum, txn) => sum + unrecordedRefundedCents(row, txn), 0);
   if (onLegacy <= 0) return onLegacy;

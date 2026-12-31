@@ -23,7 +23,7 @@ import { planAgreedAdjustmentLine, planModificationChargeLines } from "@/lib/boo
 import { agreedGiveBackKey } from "@/lib/booking-ledger-posting-keys";
 import { evaluateBookingLedgerIdentities, postConfirmationEditsWithoutLines, type BookingLedgerIdentity } from "@/lib/booking-ledger-projection-census";
 import {
-  BOOKING_LEDGER_ACKNOWLEDGEMENT_FILE,
+  parseBookingLedgerAcknowledgements,
   draftBookingLedgerAcknowledgements,
   summarizeBookingLedgerCensus,
 } from "@/lib/booking-ledger-projection-census-report";
@@ -1917,14 +1917,15 @@ describe("the owner's acknowledgements", () => {
     expect(summary.verdict).toBe("GATE_OPEN");
   });
 
-  it("a mismatched amount is stale and still holds the gate; an entry matching nothing is reported", () => {
+  it("a mismatched amount is stale and still holds the gate; an entry matching nothing holds it too (#4521)", () => {
     const stale = report([defect3791()], [{ bookingId: B, class: "KNOWN_DEFECT_HISTORY", cents: -4_999, reference: "x" }]);
     expect(stale.acknowledged.stale).toEqual([expect.objectContaining({ cents: -4_999, foundCents: [-5_000] })]);
     expect(stale.verdict).toBe("GATE_CLOSED");
     expect(stale.gateClosedBecause).toContain("1 stale acknowledgement(s): the figure moved since it was signed off");
     const nothing = report([cardPaid()], [{ bookingId: "no-such-booking", identity: "CAPTURED", cents: 1, reference: "x" }]);
     expect(nothing.acknowledged.unmatched).toHaveLength(1);
-    expect(nothing.verdict).toBe("GATE_OPEN");
+    expect(nothing.gateClosedBecause).toEqual(["1 acknowledgement(s) that match no finding"]);
+    expect(nothing.verdict).toBe("GATE_CLOSED");
   });
 
   it("a disagreement acknowledged to the cent leaves the disagreements, one entry per identity", () => {
@@ -2053,7 +2054,7 @@ describe("the acknowledgement draft (--write-acknowledgement-draft)", () => {
       ["unpaid", "NOTHING_CAPTURED", -19_000],
       ["in-flight", "IN_FLIGHT_HAND_BACK", 9_500],
     ]);
-    expect(BOOKING_LEDGER_ACKNOWLEDGEMENT_FILE.parse(JSON.parse(JSON.stringify(draft.entries)))).toEqual(draft.entries);
+    expect(parseBookingLedgerAcknowledgements(JSON.stringify(draft.entries))).toEqual(draft.entries);
     expect(draft.entries.every((entry) => entry.reference.startsWith("DRAFT"))).toBe(true);
   });
 

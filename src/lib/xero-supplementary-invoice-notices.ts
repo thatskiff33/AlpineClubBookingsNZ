@@ -18,7 +18,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { bookingOwner } from "@/lib/booking-owner";
 import type { ClubFormat } from "@/lib/club-format";
-import { changeCaptureArms, unattributedCapturesWhere } from "@/lib/additional-capture-receipt-link";
+import { changeCaptureArms, maybeAskedSinceWhere, unattributedCapturesWhere } from "@/lib/additional-capture-receipt-link";
 import { CREDIT_RELEASE_ASK_REASON } from "@/lib/credit-release-ask-keys";
 import { sendBookingChangeInvoiceEmail } from "@/lib/email/booking-change-invoice";
 import { sendGroupOrganiserExtraInvoiceEmail } from "@/lib/email/groups";
@@ -123,9 +123,11 @@ export function changeCardAsksWhere(bookingId: string, bookingModificationId: st
       ...changeCaptureArms(bookingModificationId),
       {
         ...unattributedCapturesWhere(bookingId),
-        ...(changedAt ? { createdAt: { gte: changedAt } } : {}),
-        // Null-safe: a bare NOT on a nullable column would drop the null-reason asks too.
-        AND: [{ OR: [{ reason: null }, { NOT: { reason: CREDIT_RELEASE_ASK_REASON } }] }],
+        AND: [
+          // Null-safe: a bare NOT on a nullable column would drop the null-reason asks too.
+          { OR: [{ reason: null }, { NOT: { reason: CREDIT_RELEASE_ASK_REASON } }] },
+          ...(changedAt ? [maybeAskedSinceWhere(changedAt)] : []),
+        ],
       },
     ],
   };

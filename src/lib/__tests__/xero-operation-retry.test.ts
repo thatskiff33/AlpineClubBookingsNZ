@@ -283,6 +283,8 @@ import { CLUB_NAME } from "@/config/club-identity";
 import { PRIMARY_INVOICE_NOTHING_LEFT_DUE_REASON } from "@/lib/xero-primary-invoice-fee-at-link";
 import { PARTIAL_REPAIR_EMAIL_STILL_FAILED_MESSAGE } from "@/lib/xero-partial-invoice-repair-amount";
 import { XERO_PARTIAL_REPAIR_RUNNING_CODE, XERO_REFUND_NOTE_REPAIR_RUNNING_CODE } from "@/lib/xero-stale-operations";
+import { LEGACY_ADDITIONAL_BACKFILL_REASON } from "@/lib/payment-transaction-status";
+import { matchesWhere, type WhereInput } from "./support/prisma-where";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { cardRefundNoteKeyTag } from "@/lib/card-refund-paid-another-way-cash";
 import { setXeroInvoicingEnabled } from "@/lib/__tests__/helpers/xero-invoicing-guard-mock";
@@ -2244,6 +2246,25 @@ describe("retryXeroSyncOperation", () => {
     expect(mocks.createXeroSupplementaryInvoice).toHaveBeenCalledWith(
       expect.objectContaining({ recordPayment: false })
     );
+  });
+
+  it.each([
+    ["dated with its payment, however lately it was written", false, { reason: LEGACY_ADDITIONAL_BACKFILL_REASON, createdAt: new Date("2026-04-01T00:00:00Z") }],
+    ["asked for with the change, as any other extra is", true, { reason: null, createdAt: new Date("2026-07-01T00:00:01Z") }],
+  ])("a paid extra of the change's own amount, %s, is card evidence for it: %s (#4521)", async (_name, recorded, row) => {
+    mocks.findUniqueOperation.mockResolvedValue(
+      makeOperation({ entityType: "INVOICE", operationType: "CREATE", localModel: "BookingModification", localId: "mod_seeded", requestPayload: {} })
+    );
+    mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 2500, changeFeeCents: 500, createdAt: new Date("2026-07-01T00:00:00Z") });
+    const extra = {
+      id: "extra", payment: { bookingId: "book_123" }, kind: "ADDITIONAL", source: "STRIPE", status: "SUCCEEDED", amountCents: 3000,
+      updatedAt: new Date("2026-07-02T00:00:00Z"), ...row,
+    };
+    mocks.findFirstPaymentTransaction.mockImplementation(async ({ where }: { where: WhereInput }) => (matchesWhere(extra, where) ? { id: extra.id } : null));
+
+    await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" });
+
+    expect(mocks.createXeroSupplementaryInvoice).toHaveBeenCalledWith(expect.objectContaining({ recordPayment: recorded }));
   });
 
   it("MUTATION #3953 round 9: a replay asked to record the payment asks again under the change's lock, and replays unpaid where a capture's receipt records it", async () => {

@@ -23,6 +23,7 @@
  */
 import type { Prisma } from "@prisma/client";
 
+import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import type { PaymentStore } from "@/lib/payment-transactions";
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 
@@ -54,6 +55,42 @@ export class IntentLedgerRowOnAnotherPaymentError extends Error {
     );
     this.name = "IntentLedgerRowOnAnotherPaymentError";
   }
+}
+
+/** A payment's own columns name one intent as its first charge and its extra: one row cannot hold both (#4521). */
+export class LegacyIntentNamedTwiceError extends Error {
+  constructor(readonly paymentIntentId: string, readonly paymentId: string) {
+    super(`Payment ${paymentId} names PaymentIntent ${paymentIntentId} as both its first charge and its extra, so its missing rows cannot be written (#4521)`);
+    this.name = "LegacyIntentNamedTwiceError";
+  }
+}
+
+/** #4521: refuse before an insert that would skip the second of two rows naming one intent, and lose its money. */
+export function refuseIntentNamedTwice(paymentId: string, rows: ReadonlyArray<{ stripePaymentIntentId?: string | null }>): void {
+  const seen = new Set<string>();
+  for (const { stripePaymentIntentId: intent } of rows) {
+    if (!intent) continue;
+    if (seen.has(intent)) throw new LegacyIntentNamedTwiceError(intent, paymentId);
+    seen.add(intent);
+  }
+}
+
+/**
+ * #4521: refuse where an insert that skips an existing row (`skipDuplicates`)
+ * skipped one on another payment. Skipped on this payment, the row is another
+ * writer's of the same intent, and stands.
+ */
+export async function refuseIntentRowsOnAnotherPayment(
+  store: PaymentStore,
+  paymentId: string,
+  rows: ReadonlyArray<{ stripePaymentIntentId?: string | null }>,
+): Promise<void> {
+  const elsewhere = await store.paymentTransaction.findFirst({
+    where: { stripePaymentIntentId: { in: rows.flatMap((row) => row.stripePaymentIntentId ?? []) }, paymentId: { not: paymentId } },
+    orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
+    select: { stripePaymentIntentId: true, paymentId: true },
+  });
+  if (elsewhere?.stripePaymentIntentId) throw new IntentLedgerRowOnAnotherPaymentError(elsewhere.stripePaymentIntentId, paymentId, elsewhere.paymentId);
 }
 
 /**
