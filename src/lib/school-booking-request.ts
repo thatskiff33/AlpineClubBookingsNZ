@@ -1296,12 +1296,12 @@ export async function approveSchoolBookingRequest(input: {
         // before the swap — the hold reserved only the ORIGINAL N spots, and a
         // guestOverride can approve M > N children whose extra beds may already
         // be taken on some nights. A party no bigger than the hold keeps its
-        // beds whoever came in since (ALP-1374). Runs under the same advisory lock as every other capacity
-        // writer, mirroring the fresh-create branch below; the sentinel
-        // aborts the transaction, so the APPROVED status-claim rolls back and
-        // the admin sees the same capacityExceeded outcome with the full
-        // nights listed. (This makes the docstring's "capacity re-checked
-        // against the new list" promise true on this branch.)
+        // beds whoever came in since (ALP-1374). Runs under the same advisory
+        // lock as every other capacity writer; the sentinel aborts the
+        // transaction, so the APPROVED status-claim rolls back and the admin
+        // sees the same capacityExceeded outcome, naming the refused nights.
+        // (This makes the docstring's "capacity re-checked against the new
+        // list" promise true on this branch.)
         const heldCapacity = await checkBedsForHeldParty(tx, bookingLodgeId, held, {
           checkIn: request.checkIn,
           checkOut: request.checkOut,
