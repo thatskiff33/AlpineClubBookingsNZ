@@ -1,15 +1,16 @@
 import type { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { countBeds, lodgeBeds } = vi.hoisted(() => ({ countBeds: vi.fn(), lodgeBeds: vi.fn() }));
+const { countBeds, lodgeBeds, lockLodge } = vi.hoisted(() => ({ countBeds: vi.fn(), lodgeBeds: vi.fn(), lockLodge: vi.fn() }));
 vi.mock("@/lib/lodge-capacity", () => ({ getLodgePartnerSharedCapacityStatus: lodgeBeds }));
-vi.mock("@/lib/capacity", () => ({ checkCapacityForGuestRanges: countBeds }));
+vi.mock("@/lib/capacity", () => ({ acquireLodgeCapacityLock: lockLodge, checkCapacityForGuestRanges: countBeds }));
+vi.mock("@/lib/lodges", () => ({ getDefaultLodgeId: vi.fn() }));
 vi.mock("@/lib/logger", () => ({ default: { info: vi.fn() } }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import { bookingKeepsItsBeds } from "@/lib/booking-status";
 import logger from "@/lib/logger";
-import { bedsLostToCapacityCut, checkBedsForPayment } from "@/lib/payment-bed-check";
+import { bedsLostToCapacityCut, checkBedsForPayment, checkCardPaymentOffer } from "@/lib/payment-bed-check";
 
 // ALP-1288: the one bed check every payment door makes. The doors themselves, on
 // real rows, are in held-booking-pays-when-overbooked.realdb.test.ts.
@@ -62,6 +63,56 @@ describe("checkBedsForPayment", () => {
     countBeds.mockResolvedValue({ available: true, minAvailable: 2, nightDetails: [] });
     await expect(checkBedsForPayment(tx, "lodge-1", booking)).resolves.toMatchObject({ mayPay: true });
     expect(logger.info).not.toHaveBeenCalled();
+  });
+});
+
+// ALP-1378: asked by the payment link and the pay step before a card payment is offered.
+describe("checkCardPaymentOffer", () => {
+  const PAYABLE = ["PENDING", "PAYMENT_PENDING"] as const;
+  const fresh = { ...NO_BEDS, id: "booking-1", checkIn: SET, checkOut: SET, guests: [] };
+  const events: string[] = [];
+  const refuseFirst = vi.fn();
+  /** `booking` is what the database holds once the lock is taken. */
+  const offer = (booking: object | null) => {
+    const findUnique = vi.fn(async ({ select }: { select?: object }) => {
+      events.push(select ? "read the lodge" : "read the booking");
+      return select ? { lodgeId: "lodge-1" } : booking;
+    });
+    return checkCardPaymentOffer({ booking: { findUnique } } as unknown as Prisma.TransactionClient, "booking-1", PAYABLE, refuseFirst);
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    events.length = 0;
+    lockLodge.mockImplementation(async (_tx, lodgeId) => { events.push(`lock ${lodgeId}`); });
+    refuseFirst.mockReset().mockImplementation(() => { events.push("the door's refusals"); });
+    countBeds.mockImplementation(async () => { events.push("count beds"); return { available: false, nightDetails: [] }; });
+  });
+
+  it("locks the lodge, then judges the booking read after it", async () => {
+    await expect(offer(fresh)).resolves.toBe("noBeds");
+    expect(events).toEqual(["read the lodge", "lock lodge-1", "read the booking", "the door's refusals", "count beds"]);
+  });
+
+  it("allows a booking whose beds are its own", async () => {
+    await expect(offer({ ...fresh, adminCapacityHoldAt: SET })).resolves.toBe("mayPay");
+  });
+
+  it("allows any booking while there is room", async () => {
+    countBeds.mockResolvedValue({ available: true, nightDetails: [] });
+    await expect(offer(fresh)).resolves.toBe("mayPay");
+  });
+
+  it.each([["missing", null], ["cancelled", { ...fresh, status: "CANCELLED" }]])("refuses a %s booking before anything else is asked", async (_what, booking) => {
+    await expect(offer(booking)).resolves.toBe("notPayable");
+    expect(refuseFirst).not.toHaveBeenCalled();
+    expect(countBeds).not.toHaveBeenCalled();
+  });
+
+  it("gives the door's own refusal before counting beds", async () => {
+    refuseFirst.mockRejectedValue(new Error("the door says no"));
+    await expect(offer(fresh)).rejects.toThrow("the door says no");
+    expect(countBeds).not.toHaveBeenCalled();
   });
 });
 

@@ -1,12 +1,13 @@
-import type { Prisma } from "@prisma/client";
+import type { BookingStatus, Prisma } from "@prisma/client";
 
 import { countActiveGuestsForNight, getActiveGuestsForNight } from "@/lib/booking-guest-stay-ranges";
 import { buildPendingAdultReservationNightIndex } from "@/lib/booking-request-pending-adult-reservations";
 import { bookingHasCapacityOverride, bookingKeepsItsBeds, capacityHoldingBookingFilter } from "@/lib/booking-status";
-import { checkCapacityForGuestRanges, type CapacityProposedGuest, type NightAvailability } from "@/lib/capacity";
+import { acquireLodgeCapacityLock, checkCapacityForGuestRanges, type CapacityProposedGuest, type NightAvailability } from "@/lib/capacity";
 import { formatDateOnly, parseDateOnly } from "@/lib/date-only";
 import { listConfirmedPartnerPairs } from "@/lib/double-bed-sharing";
 import { getLodgePartnerSharedCapacityStatus } from "@/lib/lodge-capacity";
+import { getDefaultLodgeId } from "@/lib/lodges";
 import logger from "@/lib/logger";
 import { overCapacityNights } from "@/lib/over-capacity-confirmation";
 
@@ -44,6 +45,44 @@ export async function checkBedsForPayment(
     );
   }
   return { mayPay, nightDetails };
+}
+
+/** A booking as a card payment door re-reads it under its lodge's lock. */
+const CARD_OFFER_INCLUDE = {
+  // Per-night sets (#713): a stay with a gap is counted on the nights it has.
+  guests: { include: { nights: true } },
+  originBookingRequest: { select: { id: true } },
+} as const satisfies Prisma.BookingInclude;
+type BookingForCardOffer = Prisma.BookingGetPayload<{ include: typeof CARD_OFFER_INCLUDE }>;
+
+/**
+ * ALP-1378 (`INV-LOCKOUT-042`): may this booking be offered a card payment now?
+ * The payment link and the member's pay step ask it before a first payment,
+ * before handing back one the member has not finished, and before a new one
+ * after a refund. It takes the lodge's capacity lock, then judges only what it
+ * reads after it. `refuseFirst` throws the door's own refusals, which come
+ * before the count of beds.
+ *
+ * It only reads. A "no" leaves a payment already started as it is, so it can be
+ * offered again if beds come back; a page still open can finish it, and the
+ * check when the money arrives decides that. The doors still retire one at the
+ * wrong amount or currency, before they ask.
+ */
+export async function checkCardPaymentOffer(
+  tx: Prisma.TransactionClient,
+  bookingId: string,
+  payableStatuses: readonly BookingStatus[],
+  refuseFirst: (booking: BookingForCardOffer) => void | Promise<void>,
+): Promise<"mayPay" | "notPayable" | "noBeds"> {
+  // Before the lock, only its key is read: a booking never changes lodge.
+  const lockTarget = await tx.booking.findUnique({ where: { id: bookingId }, select: { lodgeId: true } });
+  const lodgeId = lockTarget?.lodgeId ?? (await getDefaultLodgeId(tx));
+  await acquireLodgeCapacityLock(tx, lodgeId);
+
+  const booking = await tx.booking.findUnique({ where: { id: bookingId }, include: CARD_OFFER_INCLUDE });
+  if (!booking || !payableStatuses.includes(booking.status)) return "notPayable";
+  await refuseFirst(booking);
+  return (await checkBedsForPayment(tx, lodgeId, booking)).mayPay ? "mayPay" : "noBeds";
 }
 
 /**
