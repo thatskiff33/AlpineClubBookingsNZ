@@ -62,6 +62,7 @@ type PaymentRow = {
   additionalPaymentIntentId: string | null;
   additionalPaymentStatus: string | null;
   additionalAmountCents: number;
+  createdAt: Date;
 };
 
 /** ALP-1033: an open card refund row another door raised: `on` is the charge its stored plan names, or null for a row saved without a plan. */
@@ -99,6 +100,7 @@ function store(
     additionalPaymentIntentId: null,
     additionalPaymentStatus: null,
     additionalAmountCents: 0,
+    createdAt: new Date(Date.UTC(2026, 3, 1)),
     ...payment,
   };
   const tasks: Record<string, { id: string; status: string; amountCents: number }> = {};
@@ -125,9 +127,9 @@ function store(
     },
     paymentTransaction: {
       findMany: vi.fn(async ({ where }: { where: { status?: { in: string[] } } }) => ordered().filter((txn) => !where.status || where.status.in.includes(txn.status)).map((txn) => ({ ...txn }))),
-      createMany: vi.fn(async ({ data }: { data: Omit<Txn, "id" | "createdAt">[] }) => {
+      createMany: vi.fn(async ({ data }: { data: Omit<Txn, "id">[] }) => {
         for (const row of data) {
-          rows.push({ ...row, id: `txn-backfilled-${rows.length}`, createdAt: new Date(Date.UTC(2026, 6, 1)), insertionSeq: rows.length + 1 } as Txn & { insertionSeq: number });
+          rows.push({ ...row, id: `txn-backfilled-${rows.length}`, insertionSeq: rows.length + 1 } as Txn & { insertionSeq: number });
         }
         return { count: data.length };
       }),
@@ -289,6 +291,17 @@ describe("the cancel preview sizes the card line as the cancel does (#4119)", ()
     // The cancel backfills the same row, then plans the same card part.
     expect(await cancelSide(db, 15_000)).toEqual(preview);
     expect(db.paymentTransaction.createMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("a pre-ledger charge beside a later one: the preview dates and orders them as the cancel's backfill does (#4521)", async () => {
+    const legacy = { stripePaymentIntentId: "pi_legacy", amountCents: 15_000, status: "SUCCEEDED" };
+    const db = store([card(4_000, 0, 9)], legacy);
+    const order = (ledger: ReadonlyArray<Pick<Txn, "stripePaymentIntentId" | "createdAt"> & { insertionSeq?: number }>) =>
+      [...ledger].sort((a, b) => compareLedgerRowsOldestFirst(a as never, b as never)).map((row) => [row.stripePaymentIntentId, row.createdAt]);
+    const { ledger } = await readCancelPreviewCardPlan(db as never, "payment-1");
+    await cancelSide(db, 1_000);
+    expect(order(ledger as never)).toEqual(order(db.rows));
+    expect(order(db.rows).map(([intent]) => intent)).toEqual(["pi_legacy", "pi_9"]);
   });
 
   it("a partly refunded mirror: its unattributed refund is folded onto the oldest captured rows first, as the cancel's claim folds it", async () => {

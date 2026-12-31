@@ -75,15 +75,14 @@ async function readCancelPreviewCardPlanIn(db: PaymentStore, paymentId: string):
     row.refundedAmountCents += taken;
     return taken;
   }, supersededHeldBack.byTransaction);
-  // A backfilled row is the newest (inserted after every stored row, #4132); only the planned total is read here,
-  // and it does not depend on the order.
+  // Dated by `legacyBackfillRows` as the cancel's backfill dates it, and numbered as inserted after every stored row
+  // (#4132, #4521), so both order the charges alike.
   const lastSeq = rows.reduce((max, row) => Math.max(max, row.insertionSeq), 0);
   const ledger = [
     ...rows,
     ...legacyBackfillRows(payment).map((row, index) => ({
       ...row,
       id: `legacy-backfill-${index}`,
-      createdAt: new Date(),
       insertionSeq: lastSeq + 1 + index,
     })),
   ];

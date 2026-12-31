@@ -57,6 +57,24 @@ export class IntentLedgerRowOnAnotherPaymentError extends Error {
   }
 }
 
+/** A payment's own columns name one intent as its first charge and its extra: one row cannot hold both (#4521). */
+export class LegacyIntentNamedTwiceError extends Error {
+  constructor(readonly paymentIntentId: string, readonly paymentId: string) {
+    super(`Payment ${paymentId} names PaymentIntent ${paymentIntentId} as both its first charge and its extra, so its missing rows cannot be written (#4521)`);
+    this.name = "LegacyIntentNamedTwiceError";
+  }
+}
+
+/** #4521: refuse before an insert that would skip the second of two rows naming one intent, and lose its money. */
+export function refuseIntentNamedTwice(paymentId: string, rows: ReadonlyArray<{ stripePaymentIntentId?: string | null }>): void {
+  const seen = new Set<string>();
+  for (const { stripePaymentIntentId: intent } of rows) {
+    if (!intent) continue;
+    if (seen.has(intent)) throw new LegacyIntentNamedTwiceError(intent, paymentId);
+    seen.add(intent);
+  }
+}
+
 /**
  * #4521: refuse where an insert that skips an existing row (`skipDuplicates`)
  * skipped one on another payment. Skipped on this payment, the row is another

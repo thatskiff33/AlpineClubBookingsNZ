@@ -9,6 +9,9 @@ import "server-only";
  * posts them, one booking per transaction, by running the posters production
  * runs — not a second statement of how a line is shaped (`INV-SSOT`):
  *
+ *   old payment  before anything is read: a pre-ledger payment's missing
+ *                transaction rows, through the live seeding writer, and later
+ *                its proven card refunds' rows (#4521, `-legacy.ts`)
  *   settlement   `syncBookingLedgerSettlements` (captures, receipts, cash, refunds)
  *   credit       `syncBookingLedgerCredits` (applied, issued, restored)
  *   hand-back    `postHandBackLedgerLine`, for a completed task the resolver's
@@ -485,7 +488,7 @@ async function backPostBooking(tx: Tx, bookingId: string, { journal, currency, a
 
   const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: BOOKING_SELECT });
   // #4521: a pre-ledger payment's missing rows first, so everything below reads them.
-  const seededRows = booking.payment ? await seedLegacyPaymentRows(tx, booking.payment.id) : [];
+  const seeding = booking.payment ? await seedLegacyPaymentRows(tx, booking.payment.id, currency) : { kind: "seeded" as const, rows: [] };
   const first = (await readBookingLedgerCensusRow(tx, bookingId))!;
   // A group child with no lines that cannot be posted is refused like any
   // other booking: the census plans the same lines and holds the gate on it
@@ -494,6 +497,8 @@ async function backPostBooking(tx: Tx, bookingId: string, { journal, currency, a
   const unrebased = completedReviewsWithoutRebase(first);
   const refuse = (outcome: CannotPost) =>
     new BackPostRollback(unrebased.length === 0 ? outcome : { ...outcome, detail: `${outcome.detail}; completed review(s) ${unrebased.join(", ")} have no re-price on record (they may have needed none)` });
+  if (seeding.kind === "refused") throw refuse({ ...cannotPost(bookingId, seeding.reason, seeding.detail), disagreements: seeding.figures });
+  const seededRows = seeding.rows;
 
   const steps: string[] = [];
   const group = await planGroupChildBackPost(tx, {
@@ -537,7 +542,7 @@ async function backPostBooking(tx: Tx, bookingId: string, { journal, currency, a
   let recordedRefunds: BackPostLegacyRefund[] = [];
   if (booking.payment && legacySeedCents(first) > 0) {
     const legacy = await settleLegacyCardRefunds(tx, (await readBookingLedgerCensusRow(tx, bookingId))!, currency);
-    if (legacy?.kind === "refused") throw refuse({ ...cannotPost(bookingId, legacy.reason, legacy.detail), disagreements: legacy.figures ? [legacy.figures] : [] });
+    if (legacy?.kind === "refused") throw refuse({ ...cannotPost(bookingId, legacy.reason, legacy.detail), disagreements: legacy.figures });
     if (legacy) {
       recordedRefunds = legacy.refunds;
       await syncBookingLedgerSettlements({ paymentId: booking.payment.id, store: tx });

@@ -517,7 +517,7 @@ async function lines(bookingId: string) {
       for (const apply of [false, true]) {
         expect(await runOne(id, apply), `apply ${apply}`).toMatchObject({
           kind: "CANNOT_POST", reason: "LEGACY_REFUND_STARTS_WORK", detail: expect.stringContaining("refund note"),
-          disagreements: [expect.objectContaining({ columnCents: 10_000, ledgerCents: 7_000 })],
+          disagreements: [expect.objectContaining({ columnCents: 10_000, ledgerCents: 7_000 }), expect.objectContaining({ columnCents: 3_000, ledgerCents: 0 })],
         });
       }
       expect(await asked()).toBe(7_000);
@@ -538,8 +538,36 @@ async function lines(bookingId: string) {
       });
       try {
         expect(await runOne(id, true)).toMatchObject({
-          kind: "CANNOT_POST", reason: "LEGACY_REFUND_STARTS_WORK", disagreements: [expect.objectContaining({ columnCents: 10_000, ledgerCents: 0 })],
+          kind: "CANNOT_POST", reason: "LEGACY_REFUND_STARTS_WORK", disagreements: [expect.objectContaining({ columnCents: 10_000, ledgerCents: 0 }), expect.objectContaining({ columnCents: 10_000, ledgerCents: 0 })],
         });
+        expect(await paymentOf(id)).toMatchObject({ transactions: [], refunds: [] });
+      } finally {
+        await prisma.xeroObjectLink.delete({ where: { id: link.id } });
+      }
+    }, 120_000);
+
+    it("nor where its note is already in Xero but the refunded total would then read as short", async () => {
+      const id = `${PREFIX}legacy-short`;
+      await createLegacyRefundedCancellation(prisma, NAMES, id);
+      await storeRefundEvidence(prisma, id, [6_000, 4_000]);
+      await restoreWithoutMarker(id, 3_000);
+      const { auditRefundedTotalShortfalls } = await import("@/lib/refunded-total-shortfall-audit");
+      const short = async () => (await auditRefundedTotalShortfalls({ db: prisma })).findings.filter((finding) => finding.bookingId === id).map((finding) => finding.shortfallCents);
+      const link = await prisma.xeroObjectLink.create({
+        data: {
+          localModel: "Payment", localId: `${id}-payment`, xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${id}-note`, xeroObjectNumber: `CN-${id}`,
+          role: "REFUND_CREDIT_NOTE", active: true, metadata: { amountCents: 10_000, status: "AUTHORISED" },
+        },
+      });
+      try {
+        expect(await short()).toEqual([]);
+        for (const apply of [false, true]) {
+          expect(await runOne(id, apply), `apply ${apply}`).toMatchObject({
+            kind: "CANNOT_POST", reason: "LEGACY_REFUND_STARTS_WORK", detail: expect.stringContaining("refunded total would then read as short"),
+            disagreements: [expect.objectContaining({ columnCents: 3_000, ledgerCents: 0 })],
+          });
+        }
+        expect(await short()).toEqual([]);
         expect(await paymentOf(id)).toMatchObject({ transactions: [], refunds: [] });
       } finally {
         await prisma.xeroObjectLink.delete({ where: { id: link.id } });
@@ -555,6 +583,45 @@ async function lines(bookingId: string) {
       });
       expect(await runOne(id, true)).toMatchObject({ kind: "CANNOT_POST", reason: "LEGACY_REFUND_STARTS_WORK", detail: expect.stringContaining(`pi_${id} was captured after`), disagreements: [] });
       expect(await paymentOf(id)).toMatchObject({ transactions: [], refunds: [] });
+    }, 120_000);
+
+    /** `legacyPaid`, with $50.00 of extras the payment calls collected; `cents` is what Stripe's records say each charge took. */
+    async function legacyPaidWithExtra(name: string, cents: { primary: number; extra: number }): Promise<string> {
+      const id = await legacyPaid(name);
+      await prisma.payment.update({ where: { bookingId: id }, data: { additionalPaymentIntentId: `pi_${id}-extra`, additionalAmountCents: 5_000, additionalPaymentStatus: "SUCCEEDED" } });
+      await prisma.stripeBalanceTransactionEvidence.createMany({
+        data: [["", cents.primary], ["-extra", cents.extra]].map(([suffix, taken]) => ({
+          id: `txn_${id}${suffix}-charge`, type: "charge", reportingCategory: "charge", amountCents: Number(taken), feeCents: 0, netCents: Number(taken), currency: "nzd",
+          feeDetails: [], sourceId: `ch_${id}${suffix}`, paymentIntentId: `pi_${id}${suffix}`, stripeCreatedAt: new Date("2026-05-01T00:00:00.000Z"),
+        })),
+      });
+      return id;
+    }
+    /** The Net Collected warning: a collected extra with no captured row behind it. */
+    async function ledgerGapCents(id: string): Promise<number> {
+      const { summarizeAdditionalLedgerGap } = await import("@/lib/additional-ledger-gap");
+      return summarizeAdditionalLedgerGap([{ id, payment: await paymentOf(id) }]).additionalLedgerGapCents;
+    }
+
+    it("a collected extra that never reached the payment's total is listed, and its warning stays", async () => {
+      const id = await legacyPaidWithExtra("extra-outside-total", { primary: 20_000, extra: 5_000 });
+      expect(await ledgerGapCents(id)).toBe(5_000);
+      for (const apply of [false, true]) {
+        expect(await runOne(id, apply), `apply ${apply}`).toMatchObject({
+          kind: "CANNOT_POST", reason: "LEGACY_CAPTURE_UNPROVEN", disagreements: [expect.objectContaining({ columnCents: 15_000, ledgerCents: 20_000 })],
+        });
+      }
+      expect(await ledgerGapCents(id)).toBe(5_000);
+      expect(await lines(id)).toEqual([]);
+      expect(await paymentOf(id)).toMatchObject({ transactions: [] });
+    }, 120_000);
+
+    it("one inside the total, as Stripe's records show, is seeded and posted, each row dated with its payment", async () => {
+      const id = await legacyPaidWithExtra("extra-inside-total", { primary: 15_000, extra: 5_000 });
+      const { createdAt } = await paymentOf(id);
+      expect(await runOne(id, true)).toMatchObject({ kind: "POSTED", seededRows: [{ kind: "PRIMARY", amountCents: 15_000 }, { kind: "ADDITIONAL", amountCents: 5_000 }] });
+      expect((await paymentOf(id)).transactions.map((row) => row.createdAt)).toEqual([createdAt, createdAt]);
+      expect(about(await census(), id)).toEqual(NOTHING);
     }, 120_000);
 
     it("an unpaid payment's missing row is seeded and said, with no line to post, and once", async () => {

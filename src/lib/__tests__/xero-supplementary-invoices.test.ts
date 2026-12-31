@@ -194,6 +194,7 @@ import { xeroClaim } from "@/lib/__tests__/helpers/xero-claim";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import type { XeroTaxRendering } from "@/lib/xero-tax-rendering";
 import { LineAmountTypes } from "xero-node";
+import { LEGACY_ADDITIONAL_BACKFILL_REASON } from "@/lib/payment-transaction-status";
 import { changeCardAsksWhere } from "@/lib/xero-supplementary-invoice-notices";
 import { CREDIT_RELEASE_ASK_REASON } from "@/lib/credit-release-ask-keys";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
@@ -1794,7 +1795,7 @@ describe("an Internet Banking change's invoice number goes to the member (#5528,
     // Card asks from before captures were stamped with their change name none.
     mocks.paymentTransactionCount.mockImplementation(async ({ where }: { where: { OR: Array<Record<string, unknown>> } }) =>
       where.OR.some((arm) => "bookingModificationId" in arm && arm.bookingModificationId === null
-        && (arm.createdAt as { gte?: Date } | undefined)?.gte?.toISOString() === "2026-07-01T00:00:00.000Z") ? 1 : 0);
+        && JSON.stringify(arm.AND).includes('{"createdAt":{"gte":"2026-07-01T00:00:00.000Z"}}')) ? 1 : 0);
     expect(await create()).toBe("supplementary");
     expect(mocks.sendChangeInvoiceEmail).not.toHaveBeenCalled();
     expect(mocks.completeXeroSyncOperation).toHaveBeenCalled();
@@ -1838,6 +1839,8 @@ describe("an Internet Banking change's invoice number goes to the member (#5528,
     expect(matches(ask({ reason: "edit_price_increase" }), where)).toBe(true);
     expect(matches(ask({ reason: CREDIT_RELEASE_ASK_REASON, bookingModificationId: "change" }), where)).toBe(true);
     expect(matches(ask({ createdAt: new Date("2026-06-30T00:00:00.000Z") }), where)).toBe(false);
+    // #4521: a pre-ledger payment's seeded extra carries the payment's date, which says nothing of when it was asked for.
+    expect(matches(ask({ createdAt: new Date("2026-06-30T00:00:00.000Z"), reason: LEGACY_ADDITIONAL_BACKFILL_REASON }), where)).toBe(true);
   });
 
   it("MUTATION: a booking cancelled while its invoice was queued is not asked to pay it", async () => {

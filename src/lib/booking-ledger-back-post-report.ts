@@ -22,9 +22,11 @@ export const BACK_POST_REFUSALS = [
   "EDIT_NOT_DERIVABLE",
   /** A group settlement's paid children's payments do not add up to what it collected (#3854): no share is guessed. */
   "GROUP_SHARES_DO_NOT_RECONCILE",
+  /** The missing rows would clear the warning about a collected extra, and Stripe's stored records do not show those charges (#4521). */
+  "LEGACY_CAPTURE_UNPROVEN",
   /** A card refund has no refund row, and Stripe's stored records do not prove it to the cent (#4521). */
   "LEGACY_REFUND_UNPROVEN",
-  /** Stripe's records prove it, but recording it would have the app ask for a new Xero refund note or a late-capture record (#4521). */
+  /** Stripe's records prove it, but recording it would have the app ask for a new Xero refund note or a late-capture record, or the refunded total read as short (#4521). */
   "LEGACY_REFUND_STARTS_WORK",
   /** A figure the owner's acknowledgement file signed off has since moved (#4521). */
   "ACKNOWLEDGEMENT_STALE",

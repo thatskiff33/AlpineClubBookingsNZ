@@ -6,11 +6,12 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+import { additionalPaymentEpisodeStartedAt, resolveAdditionalPaymentChase } from "@/lib/additional-payment-chase";
 import { completedReviewsWithoutRebase, judgeBackPost, legacyRefundFollowOn, planLegacyCardRefunds, readLegacyCardRefundPlan, recordLegacyCardRefunds, seedLegacyPaymentRows } from "@/lib/booking-ledger-back-post-legacy";
 import type { BookingLedgerEvaluation, BookingLedgerIdentityResult } from "@/lib/booking-ledger-projection-census";
 import type { BookingLedgerAcknowledgement } from "@/lib/booking-ledger-projection-census-report";
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
-import { IntentLedgerRowOnAnotherPaymentError } from "@/lib/payment-intent-ledger-row-write";
+import { IntentLedgerRowOnAnotherPaymentError, LegacyIntentNamedTwiceError } from "@/lib/payment-intent-ledger-row-write";
 import { LEGACY_PRIMARY_BACKFILL_REASON } from "@/lib/payment-transaction-status";
 import { ensurePaymentTransactionsBackfilled } from "@/lib/payment-transactions";
 import { MemberMoneyMemoryDb } from "./support/member-money-memory-db";
@@ -18,35 +19,105 @@ import { MemberMoneyMemoryDb } from "./support/member-money-memory-db";
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 const PAYMENT = "pay";
+const PAID_AT = new Date("2026-04-01T00:00:00.000Z");
 const REFUNDED_AT = new Date("2026-05-01T00:00:00.000Z");
 
 function legacyPayment(overrides: Record<string, unknown> = {}) {
   const db = new MemberMoneyMemoryDb();
   db.seed("payment", {
     id: PAYMENT, bookingId: "b", source: "STRIPE", status: "REFUNDED", amountCents: 10_000, refundedAmountCents: 10_000,
-    stripePaymentIntentId: "pi_1", additionalAmountCents: 0, ...overrides,
+    stripePaymentIntentId: "pi_1", additionalAmountCents: 0, createdAt: PAID_AT, ...overrides,
   });
   return db;
 }
 
+/** Stripe's stored record of a charge it took. */
+const captured = (intent: string, cents: number, overrides: Record<string, unknown> = {}) => ({
+  id: `txn_${intent}`, type: "charge", amountCents: cents, currency: "nzd", stripeRefundId: null, paymentIntentId: intent, stripeCreatedAt: PAID_AT, ...overrides,
+});
+const seed = (db: MemberMoneyMemoryDb) => seedLegacyPaymentRows(db.tx, PAYMENT, "NZD");
+
 describe("a pre-ledger payment's missing rows, through the live seeding writer", () => {
   it("seeds the primary once, then nothing", async () => {
     const db = legacyPayment();
-    expect(await seedLegacyPaymentRows(db.tx, PAYMENT)).toEqual([{ kind: "PRIMARY", amountCents: 10_000, refundedAmountCents: 10_000 }]);
-    expect(await seedLegacyPaymentRows(db.tx, PAYMENT)).toEqual([]);
+    expect(await seed(db)).toEqual({ kind: "seeded", rows: [{ kind: "PRIMARY", amountCents: 10_000, refundedAmountCents: 10_000 }] });
+    expect(await seed(db)).toEqual({ kind: "seeded", rows: [] });
     expect(db.rows("paymentTransaction")).toHaveLength(1);
   });
 
   it("splits a primary and a paid additional charge, the refund taken from the primary first", async () => {
     const db = legacyPayment({ amountCents: 13_000, refundedAmountCents: 11_000, additionalPaymentIntentId: "pi_2", additionalAmountCents: 3_000, additionalPaymentStatus: "SUCCEEDED" });
-    expect(await seedLegacyPaymentRows(db.tx, PAYMENT)).toEqual([
+    db.seed("stripeBalanceTransactionEvidence", captured("pi_1", 10_000), captured("pi_2", 3_000));
+    expect(await seed(db)).toEqual({ kind: "seeded", rows: [
       { kind: "PRIMARY", amountCents: 10_000, refundedAmountCents: 10_000 },
       { kind: "ADDITIONAL", amountCents: 3_000, refundedAmountCents: 1_000 },
-    ]);
+    ] });
+  });
+
+  it("dates each row with its payment, so an old unpaid extra starts no reminder", async () => {
+    const unpaid = { status: "SUCCEEDED", refundedAmountCents: 0, additionalPaymentIntentId: "pi_2", additionalAmountCents: 5_000, additionalPaymentStatus: "PENDING" };
+    const db = legacyPayment(unpaid);
+    /** The reminder cron's decision, reading the extra's row as it does: automatic chasing began on 1 June. */
+    const reminder = (reminderSentAt: Date | null = null) => {
+      const now = new Date("2026-07-20T00:00:00.000Z");
+      const extra = db.rows("paymentTransaction").find((row) => row.kind === "ADDITIONAL");
+      return resolveAdditionalPaymentChase({
+        now, today: now, checkIn: new Date("2026-07-22T00:00:00.000Z"), checkOut: new Date("2026-07-24T00:00:00.000Z"),
+        episodeStartedAt: additionalPaymentEpisodeStartedAt({ paymentCreatedAt: PAID_AT, latestAdditionalTransactionCreatedAt: extra?.createdAt as Date | undefined }),
+        reminderSentAt, finalReminderSentAt: reminderSentAt, reminderDays: 3, chaseStartsAt: new Date("2026-06-01T00:00:00.000Z"),
+      });
+    };
+    expect(reminder()).toBeNull();
+    // An extra has never reached the total while unpaid, so no warning is cleared and nothing need prove it.
+    expect(await seed(db)).toMatchObject({ kind: "seeded", rows: [{ kind: "PRIMARY" }, { kind: "ADDITIONAL", amountCents: 5_000 }] });
+    expect(db.rows("paymentTransaction").map((row) => row.createdAt)).toEqual([PAID_AT, PAID_AT]);
+    expect(reminder()).toBeNull();
+    expect(reminder(new Date("2026-05-20T00:00:00.000Z"))).toBeNull();
+  });
+
+  describe("a collected extra no row records, which Net Collected warns about", () => {
+    // The card took $200.00, then $50.00 that never reached the payment's $200.00 total.
+    const extra = { status: "SUCCEEDED", amountCents: 20_000, refundedAmountCents: 0, additionalPaymentIntentId: "pi_2", additionalAmountCents: 5_000, additionalPaymentStatus: "SUCCEEDED" };
+    const withCaptures = async (...rows: ReturnType<typeof captured>[]) => {
+      const db = legacyPayment(extra);
+      db.seed("stripeBalanceTransactionEvidence", ...rows);
+      return seed(db);
+    };
+
+    it("is refused where Stripe's records show other charges, with both figures", async () => {
+      expect(await withCaptures(captured("pi_1", 20_000), captured("pi_2", 5_000))).toEqual({
+        kind: "refused", reason: "LEGACY_CAPTURE_UNPROVEN", detail: expect.stringContaining("an officer compares the payment with Stripe"),
+        figures: [{ identity: "PRIMARY charge pi_1 (column is the row it would make, ledger is Stripe's record)", columnCents: 15_000, ledgerCents: 20_000, deltaCents: -5_000 }],
+      });
+    });
+
+    it("is refused where Stripe's records are not stored, and says to fetch them", async () => {
+      expect(await withCaptures(captured("pi_1", 15_000))).toMatchObject({
+        kind: "refused", detail: expect.stringContaining("member-money:stripe-evidence --since"), figures: [{ columnCents: 5_000, ledgerCents: 0 }],
+      });
+    });
+
+    it.each([
+      ["one cent out", captured("pi_2", 4_999)],
+      ["in another currency", captured("pi_2", 5_000, { currency: "aud" })],
+      ["of a refund, not a charge", captured("pi_2", 5_000, { type: "refund" })],
+    ])("is refused on a record %s", async (_name, row) => {
+      expect(await withCaptures(captured("pi_1", 15_000), row)).toMatchObject({ kind: "refused", reason: "LEGACY_CAPTURE_UNPROVEN" });
+    });
+
+    it("is seeded where they show exactly the charges it would make", async () => {
+      expect(await withCaptures(captured("pi_1", 15_000), captured("pi_2", 5_000, { type: "payment" }))).toMatchObject({ kind: "seeded", rows: [{ amountCents: 15_000 }, { amountCents: 5_000 }] });
+    });
+  });
+
+  it("a payment naming one intent as both charges is refused, never seeded with half its money", async () => {
+    const db = legacyPayment({ amountCents: 26_000, refundedAmountCents: 0, additionalPaymentIntentId: "pi_1", additionalAmountCents: 6_000, additionalPaymentStatus: "SUCCEEDED" });
+    await expect(ensurePaymentTransactionsBackfilled(db.tx, PAYMENT)).rejects.toThrow(LegacyIntentNamedTwiceError);
+    expect(db.rows("paymentTransaction")).toEqual([]);
   });
 
   it("seeds nothing for a payment that names no Stripe intent", async () => {
-    expect(await seedLegacyPaymentRows(legacyPayment({ stripePaymentIntentId: null }).tx, PAYMENT)).toEqual([]);
+    expect(await seed(legacyPayment({ stripePaymentIntentId: null }))).toEqual({ kind: "seeded", rows: [] });
   });
 
   /** Another writer's row lands after this payment is read and before its insert. */
@@ -124,13 +195,22 @@ describe("a card refund with no refund row", () => {
 
   it("is not recorded where that would raise a refund note nobody asks for today, or on a late capture", () => {
     const ask = (uncoveredCents: number, noneNeededCents = 0) => ({ uncoveredCents, noneNeededCents });
-    const follow = (before: ReturnType<typeof ask>, after: ReturnType<typeof ask>, lateCaptureIntents: string[] = []) => legacyRefundFollowOn({ before, after, lateCaptureIntents });
+    const follow = (before: ReturnType<typeof ask>, after: ReturnType<typeof ask>, lateCaptureIntents: string[] = []) => legacyRefundFollowOn({ before, after, lateCaptureIntents, shortBeforeCents: 0, shortAfterCents: 0 });
     expect(follow(ask(4_000), ask(4_000))).toBeNull();
     expect(follow(ask(4_000), ask(0))).toBeNull();
     expect(follow(ask(4_000), ask(4_001))).toContain("refund note");
     // An officer already answered "none needed" for all of it.
     expect(follow(ask(0), ask(4_000, 4_000))).toBeNull();
     expect(follow(ask(0), ask(0), ["pi_1"])).toContain("pi_1 was captured after the booking was cancelled");
+  });
+
+  it("is not recorded where the refunded total would then read as short", () => {
+    const none = { uncoveredCents: 0, noneNeededCents: 0 };
+    const short = (shortBeforeCents: number, shortAfterCents: number) => legacyRefundFollowOn({ before: none, after: none, lateCaptureIntents: [], shortBeforeCents, shortAfterCents });
+    expect(short(0, 3_000)).toContain("refunded total would then read as short");
+    expect(short(3_000, 3_001)).toContain("refunded total would then read as short");
+    // Short already for its own reason: recording the refund adds nothing.
+    expect(short(3_000, 3_000)).toBeNull();
   });
 
   it("a refund this charge already records is left alone; one recorded any other way is not proved", () => {
@@ -159,7 +239,7 @@ describe("a card refund with no refund row", () => {
 
   it("reads the stored records of the seeded charge and writes each refund, leaving the refunded total as it was", async () => {
     const db = legacyPayment();
-    await seedLegacyPaymentRows(db.tx, PAYMENT);
+    await seed(db);
     db.seed("stripeBalanceTransactionEvidence", { ...took("a", 6_000), type: "refund" }, { ...took("b", 4_000), type: "payment_refund" }, { ...took("c", -10_000), type: "charge", stripeRefundId: null });
     const found = await readLegacyCardRefundPlan(db.tx, censusRow(db), "NZD");
     expect(found?.kind).toBe("record");
@@ -177,7 +257,7 @@ describe("a card refund with no refund row", () => {
 
   it("finds a failed refund whose record names no charge", async () => {
     const db = legacyPayment();
-    await seedLegacyPaymentRows(db.tx, PAYMENT);
+    await seed(db);
     db.seed("stripeBalanceTransactionEvidence", { ...took("a", 10_000), type: "refund" }, { ...took("a", 0), id: "txn_failed", type: "refund_failure", amountCents: 10_000, paymentIntentId: null });
     expect(await readLegacyCardRefundPlan(db.tx, censusRow(db), "NZD")).toMatchObject({ kind: "unproven", detail: expect.stringContaining("failed") });
   });
