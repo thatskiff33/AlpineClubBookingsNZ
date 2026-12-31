@@ -1974,7 +1974,7 @@ describe("#4347: the account-credit allocation repair posts nothing from a readi
     $executeRaw: vi.fn(async () => 1),
     xeroObjectLink: { findMany: vi.fn() },
     memberCredit: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), aggregate: vi.fn() },
-    payment: { findUnique: vi.fn(), update: vi.fn() },
+    payment: { findUnique: vi.fn(), findFirst: vi.fn(async () => ({ id: "pay-live" })), update: vi.fn() },
     // The deallocation fence, the first read past the gate.
     xeroSyncOperation: { findFirst: vi.fn(async () => { throw new Error("passed the gate"); }), findMany: vi.fn(async () => { throw new Error("passed the gate"); }) },
   };

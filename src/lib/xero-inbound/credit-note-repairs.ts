@@ -656,8 +656,8 @@ async function noteIsSlicedHere(tx: Prisma.TransactionClient, xeroCreditNoteId: 
 async function assertBalanceCoversRise(tx: Prisma.TransactionClient, rise: { creditNoteId: string; bookingId: string; memberId: string; takenCents: number }, laterTargets: readonly NotePaymentTarget[], format: ClubFormat): Promise<void> {
   let balanceCents = await getMemberCreditBalance(rise.memberId, tx);
   for (const { payment, amountCents } of balanceCents < 0 ? laterTargets : []) {
-    if ((await restoredCreditAtCancel(tx, payment.bookingId)) !== null) continue;
-    const slices = await tx.memberCreditNoteAllocation.aggregate({ where: { xeroCreditNoteId: rise.creditNoteId, appliedToBookingId: payment.bookingId, memberCredit: { memberId: rise.memberId } }, _sum: { amountCents: true } });
+    if (bookingOwner(payment.booking).memberId !== rise.memberId || (await restoredCreditAtCancel(tx, payment.bookingId)) !== null) continue;
+    const slices = await tx.memberCreditNoteAllocation.aggregate({ where: { xeroCreditNoteId: rise.creditNoteId, appliedToBookingId: payment.bookingId }, _sum: { amountCents: true } });
     balanceCents += (slices._sum.amountCents ?? 0) - amountCents;
   }
   if (balanceCents >= 0) return;

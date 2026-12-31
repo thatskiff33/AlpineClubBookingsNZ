@@ -308,9 +308,9 @@ describe("provider-aware inbound applied-credit repair", () => {
   // `INV-PAY-196`: every rise on a live booking, whatever its note, is held to the member's balance.
   describe("a rise the member's balance cannot cover", () => {
     /** One sync of a $30 allocation raised to $40, which leaves the member `balanceCents`. */
-    async function raised(balanceCents: number, laterTargets: Array<{ invoiceId: string; amountCents: number }> = []) {
+    async function raised(balanceCents: number, laterTargets: Array<{ invoiceId: string; amountCents: number }> = [], allocated: (args: never) => unknown = async () => ({ _sum: { amountCents: 4000 } })) {
       h.memberBalance.mockResolvedValue(balanceCents);
-      h.allocationAggregate.mockResolvedValue({ _sum: { amountCents: 4000 } });
+      h.allocationAggregate.mockImplementation(allocated as never);
       h.memberCreditAggregate.mockResolvedValueOnce({ _sum: { amountCents: 0 } }).mockResolvedValueOnce({ _sum: { amountCents: -3000 } }).mockResolvedValue({ _sum: { amountCents: -4000 } });
       return repairAccountCreditAllocationBusinessState("cn-1", [{ invoiceId: "invoice-1", amountCents: 4000 }, ...laterTargets]);
     }
@@ -324,19 +324,26 @@ describe("provider-aware inbound applied-credit repair", () => {
       await expect(raised(0)).resolves.toMatchObject({ createdAppliedCredits: 1 });
     });
 
-    it("counts what the same reading then gives back on another live booking, and nothing on a cancelled one", async () => {
+    it("MUTATION: counts what the same reading then gives back on the member's other live booking, and nothing on a cancelled or another member's", async () => {
+      let otherOwner = "member-1";
       h.prisma.payment.findMany.mockImplementation(async ({ where }) =>
-        [where.OR[0].xeroInvoiceId === "invoice-2" ? { id: "payment-2", bookingId: "booking-2", booking: { memberId: "member-1" } } : { id: "payment-1", bookingId: "booking-1", booking: { memberId: "member-1" } }]);
+        [where.OR[0].xeroInvoiceId === "invoice-2" ? { id: "payment-2", bookingId: "booking-2", booking: { memberId: otherOwner } } : { id: "payment-1", bookingId: "booking-1", booking: { memberId: "member-1" } }]);
       const moved = [{ invoiceId: "invoice-2", amountCents: 0 }];
+      const withBookingTwosTenDollars = async ({ where }: { where: { appliedToBookingId: string; xeroCreditNoteId?: string } }) =>
+        ({ _sum: { amountCents: where.appliedToBookingId === "booking-1" ? 4000 : where.xeroCreditNoteId ? 1000 : 0 } });
       h.tx.booking.findUnique.mockImplementation(async ({ where }) => ({ status: where.id === "booking-2" ? "CANCELLED" : "PAID" }));
-      await expect(raised(-1000, moved)).rejects.toThrow("$10.00 short of that");
+      await expect(raised(-1000, moved, withBookingTwosTenDollars)).rejects.toThrow("$10.00 short of that");
       h.tx.booking.findUnique.mockResolvedValue({ status: "PAID" });
+      otherOwner = "member-2";
+      h.memberCreditAggregate.mockReset();
+      await expect(raised(-1000, moved, withBookingTwosTenDollars)).rejects.toThrow("$10.00 short of that");
+      otherOwner = "member-1";
       // Booking 1 goes from $30 to $40, then booking 2 from $10 to nothing.
       const applied = (where: { appliedToBookingId: string; xeroCreditNoteId?: string | null }) => (where.xeroCreditNoteId === null ? 0 : where.appliedToBookingId === "booking-2" ? -1000 : -3000);
       h.memberCreditAggregate.mockReset();
       h.memberCreditAggregate.mockImplementation(async ({ where }) => ({ _sum: { amountCents: applied(where) } }));
       h.memberBalance.mockResolvedValue(-1000);
-      h.allocationAggregate.mockImplementation(async ({ where }) => ({ _sum: { amountCents: where.appliedToBookingId === "booking-1" ? 4000 : where.xeroCreditNoteId ? 1000 : 0 } }));
+      h.allocationAggregate.mockImplementation(withBookingTwosTenDollars);
       await expect(repairAccountCreditAllocationBusinessState("cn-1", [{ invoiceId: "invoice-1", amountCents: 4000 }, ...moved])).resolves.toMatchObject({ matchedPayments: 2 });
     });
 
