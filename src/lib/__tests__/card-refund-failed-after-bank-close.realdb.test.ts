@@ -395,7 +395,7 @@ async function stalledWorkerEndsAfterClose(beforeClose?: (r: Row) => Promise<voi
       clock(60);
       await answer(paid, q, x, r);
       await expectSum(paid, provider, { owed: 23_000, stripe: 21_000, bank: 2_000, listed: 0 });
-      for (const _delivery of ["first", "again"]) {
+      for (let delivery = 1; delivery <= 2; delivery += 1) {
         await fail(paid, provider, [x]);
         await expectSum(paid, provider, { owed: 23_000, stripe: 14_000, bank: 2_000, listed: 7_000 });
         expect(await raisedOwes(paid)).toEqual([["X", [7_000, "F"]]]);
