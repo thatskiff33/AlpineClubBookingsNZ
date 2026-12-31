@@ -39,7 +39,7 @@ export function DraftReviewRequest({
         fetch(`/api/bookings/${bookingId}/confirm-draft`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ adultSupervisionReason: reason.trim() }),
+          body: JSON.stringify({ adultSupervisionReason: reason.trim(), adultSupervisionShown: childNights }),
         }),
       bookingWrite(audience, "confirmDraft"),
     );

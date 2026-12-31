@@ -8,7 +8,8 @@
   is due is not charged: it waits in **Approvals**, officers get one email, and it is
   never cancelled for this. Once an officer approves, the next run charges it as
   usual. An officer pressing **Confirm pending guests now**, or confirming a draft for
-  a member, sees the nights and gives a reason first.
+  a member, sees the nights and gives a reason first; if those nights change before
+  the reason arrives, they are shown again.
 
   When an adult who was invited agrees to come, the nights they cover come off a
   waiting review, on both halves of a split booking, so a paid booking can check in.

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { NextRequest, NextResponse } from "@/lib/member-booking-reply";
 import { ApiError } from "@/lib/api-error";
 import { parseOptionalJsonRequestBody } from "@/lib/api-json";
@@ -16,9 +17,9 @@ import {
 import { draftConfirmationRefusal, pricedDraftRefusal } from "@/lib/draft-confirmation-refusal";
 import { alertAdminsOfBookingToReview } from "@/lib/booking-create-notices";
 import {
-  adultSupervisionReasonSchema,
   judgeAtConfirm,
   settleDraftGap,
+  supervisionAnswerShape,
   SupervisionReasonRequiredError,
 } from "@/lib/adult-supervision-confirm";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
@@ -181,20 +182,18 @@ export async function POST(
 
   const { id } = await params;
 
-  // Two optional fields, absent on an ordinary confirmation (the button sends no
-  // body); a malformed body is a 400 (#5407). #2576 §7: an officer's explicit
-  // confirmation and reason for overriding a same-owner coverage refusal. ALP-1385
-  // (`INV-HOST-058`): why a child may stay a night with no adult.
+  // Optional fields, absent on an ordinary confirmation; a malformed body is a 400 (#5407).
+  // #2576 §7: an officer's reason for overriding a same-owner coverage refusal. `INV-HOST-058`:
+  // why a child may stay a night with no adult, and the nights that was said of.
   const jsonBody = await parseOptionalJsonRequestBody(request, { whenAbsent: null, objectOnly: true });
   if (!jsonBody.ok) return jsonBody.response;
   const hostingOverride = readHostingCoverageOverride(jsonBody.body);
-  const parsedReason = adultSupervisionReasonSchema.safeParse(
-    (jsonBody.body as { adultSupervisionReason?: unknown } | null)?.adultSupervisionReason,
-  );
-  if (!parsedReason.success) {
-    return NextResponse.json({ error: "Invalid input", details: parsedReason.error.flatten() }, { status: 400 });
+  const parsedAnswer = z.object(supervisionAnswerShape).safeParse(jsonBody.body ?? {});
+  if (!parsedAnswer.success) {
+    return NextResponse.json({ error: "Invalid input", details: parsedAnswer.error.flatten() }, { status: 400 });
   }
-  const supervisionReason = parsedReason.data;
+  const supervisionAnswer = parsedAnswer.data;
+  const supervisionReason = supervisionAnswer.adultSupervisionReason;
   // The club's format (#3565), resolved once, before any transaction or
   // lock below — never per amount and never inside a transaction.
   const format = await clubFormatValues();
@@ -377,7 +376,7 @@ export async function POST(
       const settled = await settleDraftGap(tx, freshBooking, {
         gap,
         lodgeId: bookingLodgeId,
-        reason: supervisionReason,
+        answer: supervisionAnswer,
         // An officer confirming their own draft is its member, as when they make one.
         officerId: isAdmin && bookingOwner(freshBooking).memberId !== session.user.id ? session.user.id : null,
         format,

@@ -21,6 +21,8 @@
   - hold job not judged: 7 red; judged by the run that ends an unpaid stay: 1 red; its open-review stop removed: 2 red; officers not emailed: 1 red
   - officer's confirm, refusal ignored: 2 red with nothing to pay, 2 red with a card, 2 red with no card; approval not recorded: 1 red on each
   - saved-card charge, refusal ignored: 2 red; the job's secret read as an officer: 1 red; approval not recorded: 1 red
+  - an officer's reason taken for nights they were not shown: 3 red, one each on the draft, the hold and the saved-card charge
   - a gap already there left alone, as an edit leaves it: 25 red
   - consent, own review not settled: 5 red; a decided review settled again: 2 red on this booking, 2 red on the other half; the other half not settled: 1 red; a parked booking's review cleared: 1 red
+- Second independent review (the Sekreton review gate) of `a948e80c36`: one finding, fixed. An officer's reason approved whatever nights were uncovered when it arrived; it now comes back with the nights they were shown, as an approval from the queue does (`INV-HOST-057`), and other nights are asked about again.
 - Independent review of `1597f6d470` (correctness, invariants, transactions, money, `INV-SSOT`), code read only: five findings. Fixed: an officer's approval at a confirm wrote no audit entry; the reason's length limit had a second copy. Filed as ALP-1415: a guest payment link opened before a hold is due, and "Record as paid", are not judged (the first two are outside this plan and named in `INV-HOST-058`); and an approved night can come back when another night on the same open review is covered, which is part 1's behaviour as `INV-HOST-056` states it.

@@ -10,7 +10,7 @@
  */
 import { BookingStatus } from "@prisma/client";
 
-import { approveConfirmGap, reviewAtHeldConfirm } from "@/lib/adult-supervision-confirm";
+import { approveConfirmGap, reviewAtHeldConfirm, type SupervisionAnswer } from "@/lib/adult-supervision-confirm";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import type { ClubDateFormat } from "@/lib/club-time";
@@ -24,7 +24,7 @@ export async function moveHoldToPaymentOwed({
   lodgeId,
   previousRange,
   officerId,
-  reason,
+  answer,
   format,
 }: {
   bookingId: string;
@@ -32,7 +32,7 @@ export async function moveHoldToPaymentOwed({
   lodgeId: string;
   previousRange: { checkIn: Date; checkOut: Date };
   officerId: string;
-  reason: string | undefined;
+  answer: SupervisionAnswer;
   format: ClubDateFormat;
 }) {
   return prisma.$transaction(async (tx) => {
@@ -43,7 +43,7 @@ export async function moveHoldToPaymentOwed({
       include: { guests: { include: { nights: true } } },
     });
     if (!locked || locked.status !== BookingStatus.PENDING) return NO_LONGER_PENDING;
-    const review = await reviewAtHeldConfirm(tx, locked, { officer: true, reason, format });
+    const review = await reviewAtHeldConfirm(tx, locked, { officer: true, answer, format });
     if (review.refusal) return review.refusal;
 
     const claimed = await tx.booking.updateMany({

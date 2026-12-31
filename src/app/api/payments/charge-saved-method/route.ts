@@ -13,7 +13,7 @@ import {
   reconcileBedAllocationsForBookingWithLodgeLockHeld,
 } from "@/lib/bed-allocation-lifecycle";
 import { getDefaultLodgeId } from "@/lib/lodges";
-import { adultSupervisionReasonSchema, approveConfirmGap, reviewAtHeldConfirm } from "@/lib/adult-supervision-confirm";
+import { approveConfirmGap, reviewAtHeldConfirm, supervisionAnswerShape } from "@/lib/adult-supervision-confirm";
 import { WAITS_FOR_OFFICER_BODY } from "@/lib/open-review-payment-refusal";
 import { prisma } from "@/lib/prisma";
 import { stripeReferenceId } from "@/lib/stripe-references";
@@ -61,8 +61,8 @@ import {
 
 const ChargeSavedMethodSchema = z.object({
   bookingId: z.string().min(1),
-  // `INV-HOST-058`: an officer's reason for a child's night with no adult; the member can read it.
-  adultSupervisionReason: adultSupervisionReasonSchema,
+  // `INV-HOST-058`: an officer's reason for a child's nights with no adult, and the nights they saw.
+  ...supervisionAnswerShape,
 });
 
 /**
@@ -145,7 +145,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Invalid input", details: parsed.error.flatten() }, { status: 400 });
     }
 
-    const { bookingId, adultSupervisionReason: reason } = parsed.data;
+    const { bookingId, ...answer } = parsed.data;
     // Whoever sends the job's secret is the job, signed in or not: it approves nothing.
     const officerId = !isAuthorizedCron && isAdmin ? session?.user?.id : undefined;
 
@@ -215,7 +215,7 @@ export async function POST(request: NextRequest) {
           return { error: "Booking is no longer pending" as const, status: 409 };
         }
         // An open review, or a child's night no officer has decided (`INV-HOST-058`).
-        const review = await reviewAtHeldConfirm(tx, locked, { officer: officerId !== undefined, reason, format });
+        const review = await reviewAtHeldConfirm(tx, locked, { officer: officerId !== undefined, answer, format });
         if (review.refusal) {
           const { status, ...refusal } = review.refusal;
           return { refusal, status };

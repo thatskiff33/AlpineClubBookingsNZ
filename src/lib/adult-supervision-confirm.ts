@@ -23,6 +23,7 @@ import {
   ADULT_SUPERVISION_REASON_MAX,
   adultSupervisionQuestion,
   MEMBER_CONFIRM_QUESTION,
+  OFFICER_NIGHTS_CHANGED_QUESTION,
 } from "@/lib/adult-supervision-question";
 import { ApiError } from "@/lib/api-error";
 import { createAuditLog } from "@/lib/audit";
@@ -37,8 +38,16 @@ import { openReviewBlocksNewPayment } from "@/lib/booking-review";
 import type { ClubDateFormat } from "@/lib/club-time";
 import { OPEN_REVIEW_BLOCKS_PAYMENT_MESSAGE, WAITS_FOR_OFFICER_BODY } from "@/lib/open-review-payment-refusal";
 
-/** The reason as every door reads it from the body, a member's or an officer's. */
-export const adultSupervisionReasonSchema = z.string().trim().min(1).max(ADULT_SUPERVISION_REASON_MAX).optional();
+/**
+ * The answer to the question, as every door reads it from the body. An officer's is
+ * their approval, so it carries back the nights they were shown and covers only those
+ * (`INV-HOST-057`); a member's reason sends the booking on, whatever the nights are now.
+ */
+export const supervisionAnswerShape = {
+  adultSupervisionReason: z.string().trim().min(1).max(ADULT_SUPERVISION_REASON_MAX).optional(),
+  adultSupervisionShown: z.array(z.object({ name: z.string(), nights: z.array(z.string()) })).max(500).optional(),
+};
+export type SupervisionAnswer = z.infer<z.ZodObject<typeof supervisionAnswerShape>>;
 
 type ConfirmingBooking = ReviewedBooking & Parameters<typeof loadSupervisionChange>[1];
 
@@ -48,7 +57,6 @@ export interface ConfirmGap {
   children: Array<{ name: string; nights: string[] }>;
   change: SupervisionChange;
 }
-
 
 /** `booking` is the row as re-read under the caller's locks, with its guests and nights. */
 export async function judgeAtConfirm(
@@ -123,6 +131,17 @@ export class SupervisionReasonRequiredError extends ApiError {
 export const memberConfirmQuestion = (gap: ConfirmGap, format: ClubDateFormat) =>
   adultSupervisionQuestion(gap, format, MEMBER_CONFIRM_QUESTION);
 
+/** The reason an officer approves `gap` with, or what to ask them when their answer does not cover it. */
+function officerApproval(gap: ConfirmGap, answer: SupervisionAnswer, format: ClubDateFormat) {
+  const reason = answer.adultSupervisionReason;
+  if (!reason) return { question: adultSupervisionQuestion(gap, format) };
+  const listed = (children: SupervisionAnswer["adultSupervisionShown"]) =>
+    JSON.stringify(children?.map(({ name, nights }) => [name, nights]));
+  return listed(answer.adultSupervisionShown) === listed(gap.children)
+    ? { reason }
+    : { question: adultSupervisionQuestion(gap, format, OFFICER_NIGHTS_CHANGED_QUESTION) };
+}
+
 /**
  * What the review and the children's rule say to a charge or confirm of a held
  * booking by an officer, or by an outside job (`officer` false). A refusal, or the
@@ -132,7 +151,7 @@ export const memberConfirmQuestion = (gap: ConfirmGap, format: ClubDateFormat) =
 export async function reviewAtHeldConfirm(
   tx: Parameters<typeof judgeAtConfirm>[0],
   booking: ConfirmingBooking,
-  { officer, reason, format }: { officer: boolean; reason: string | undefined; format: ClubDateFormat },
+  { officer, answer, format }: { officer: boolean; answer: SupervisionAnswer; format: ClubDateFormat },
 ) {
   // ALP-1276 (`INV-MOD-013`): an officer decides an open review first.
   if (openReviewBlocksNewPayment(booking)) {
@@ -146,7 +165,8 @@ export async function reviewAtHeldConfirm(
   const gap = await judgeAtConfirm(tx, booking);
   if (!gap) return { approval: null, refusal: null };
   if (!officer) return { approval: null, refusal: { ...WAITS_FOR_OFFICER_BODY, status: 409 } };
-  if (!reason) return { approval: null, refusal: { ...adultSupervisionQuestion(gap, format), status: 409 } };
+  const { question, reason } = officerApproval(gap, answer, format);
+  if (question) return { approval: null, refusal: { ...question, status: 409 } };
   return { approval: { gap, reason }, refusal: null };
 }
 
@@ -164,22 +184,21 @@ export async function settleDraftGap(
     Parameters<typeof reviewParkLacksBeds>[1]["booking"] & {
       guests: Parameters<typeof reviewParkLacksBeds>[1]["guests"];
     },
-  { gap, lodgeId, reason, officerId, format }: Recorded & {
+  { gap, lodgeId, answer, officerId, format }: Recorded & {
     lodgeId: string;
-    reason: string | undefined;
+    answer: SupervisionAnswer;
     /** Set when an officer is acting for the booking's owner. */
     officerId: string | null;
   },
 ): Promise<"approved" | "parked" | "waits-as-draft"> {
-  if (!reason) {
-    throw new SupervisionReasonRequiredError(
-      officerId ? adultSupervisionQuestion(gap, format) : memberConfirmQuestion(gap, format),
-    );
-  }
   if (officerId) {
+    const { question, reason } = officerApproval(gap, answer, format);
+    if (question) throw new SupervisionReasonRequiredError(question);
     await approveConfirmGap(tx, booking, { gap, format, reason, officerId });
     return "approved";
   }
+  const reason = answer.adultSupervisionReason;
+  if (!reason) throw new SupervisionReasonRequiredError(memberConfirmQuestion(gap, format));
   await openConfirmReview(tx, booking, { gap, format, reason });
   if (await reviewParkLacksBeds(tx, { booking, lodgeId, guests: booking.guests, parkForReview: true })) {
     return "waits-as-draft";

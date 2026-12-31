@@ -24,6 +24,10 @@ export function uncoveredChildrenAsked(status: number | null, body: unknown): Un
 const OFFICER_QUESTION =
   "A child on this booking stays with no adult who has agreed to come. Give a reason to record with the booking, then submit again.";
 
+/** The same question again: the nights are no longer the ones the officer's reason was given for. */
+export const OFFICER_NIGHTS_CHANGED_QUESTION =
+  "The nights a child stays with no adult who has agreed to come have changed. Nothing was confirmed or charged. Check the nights, then submit again.";
+
 /** The same question to the member whose draft it is, who edits it or sends it to an officer. */
 export const MEMBER_CONFIRM_QUESTION =
   "A child on this booking stays with no adult who has agreed to come, so it cannot be confirmed yet. Edit the booking so an adult stays every night a child does, or say why and send it to an officer.";

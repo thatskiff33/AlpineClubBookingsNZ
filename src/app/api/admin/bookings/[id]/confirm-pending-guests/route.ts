@@ -112,7 +112,7 @@ export async function POST(
   // The club's format (#3565), resolved once, before any transaction or
   // lock below — never per amount and never inside a transaction.
   const format = await clubFormatValues();
-  const reviewAnswer = { officer: true, reason: parsedBody.data.adultSupervisionReason, format };
+  const reviewAnswer = { officer: true, answer: parsedBody.data, format };
 
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
@@ -326,7 +326,7 @@ export async function POST(
     if (requestBedsAlreadyHeld(booking, savedPayment)) return NextResponse.json({ error: REQUEST_BEDS_ALREADY_HELD_MESSAGE }, { status: 409 });
     // No saved card: never charge — move to payment-owed; payment is arranged separately.
     if (!savedPayment) {
-      const owed = await moveHoldToPaymentOwed({ bookingId, lodgeId: booking.lodgeId, previousRange, officerId: session.user.id, reason: reviewAnswer.reason, format });
+      const owed = await moveHoldToPaymentOwed({ bookingId, lodgeId: booking.lodgeId, previousRange, officerId: session.user.id, answer: reviewAnswer.answer, format });
       if ("error" in owed) return NextResponse.json(lockedClaimRefusalBody(owed), { status: owed.status });
       await audit("payment_owed", false);
       return NextResponse.json({

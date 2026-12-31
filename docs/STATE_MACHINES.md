@@ -277,7 +277,7 @@ full. An officer acting for the member approves with a reason instead: a free dr
 goes on to `PAID` in the same transaction, a priced one stays `DRAFT` for the member
 to pay.
 
- Switching to Internet
+Switching to Internet
 Banking consumes the election too, so the Xero invoice is raised for what the
 member actually owes; when credit covers the whole price there is nothing to
 invoice, so the switch is refused and the booking is settled at $0 on the pay

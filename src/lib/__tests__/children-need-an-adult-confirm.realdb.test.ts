@@ -69,6 +69,8 @@ const after = (iso: string) => new Date(day(iso).getTime() + 86_400_000).toISOSt
 /** The hold ran out yesterday, so the job acts on it now. */
 const HELD = { status: "PENDING", nonMemberHoldUntil: day("2026-06-30") } as const;
 const REASON = "Their aunt has the next room.";
+/** An officer's answer carries back the nights they were shown (`INV-HOST-057`). */
+const APPROVES = { adultSupervisionReason: REASON, adultSupervisionShown: [{ name: "Young Guest1", nights: [SAT] }] };
 
 let prisma: PrismaClient;
 let holder: PrismaClient;
@@ -371,13 +373,13 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
     it("confirmed by an officer for the member: asked for a reason, then approved with it", async () => {
       const row = await draft(GAP, { free: true });
       expect(await confirmDraft(row, {}, "OFFICER")).toMatchObject(ASKED);
-      expect(await confirmDraft(row, { adultSupervisionReason: REASON }, "OFFICER")).toMatchObject({ http: 200, body: { status: "PAID" } });
+      expect(await confirmDraft(row, APPROVES, "OFFICER")).toMatchObject({ http: 200, body: { status: "PAID" } });
       expect(await read(row)).toMatchObject({ status: "PAID", adminReviewStatus: "APPROVED", adminReviewNotes: REASON, adminReviewedById: OFFICER, memberReviewJustification: null });
     });
 
     it("a priced one an officer approves stays a draft the member can then pay", async () => {
       const row = await draft(GAP);
-      expect(await confirmDraft(row, { adultSupervisionReason: REASON }, "OFFICER")).toMatchObject({ http: 200, body: { status: "DRAFT", nightsApproved: true } });
+      expect(await confirmDraft(row, APPROVES, "OFFICER")).toMatchObject({ http: 200, body: { status: "DRAFT", nightsApproved: true } });
       expect(await read(row)).toMatchObject({ status: "DRAFT", adminReviewStatus: "APPROVED", draftExpiresAt: day("2026-07-04") });
       expect(await pay(row)).toMatchObject({ http: 200 });
     });
@@ -392,7 +394,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
     it("an approval is not kept when the lodge turns out to be full", async () => {
       await fillLodge();
       const row = await draft(GAP, { free: true });
-      expect(await confirmDraft(row, { adultSupervisionReason: REASON }, "OFFICER")).toMatchObject({ http: 409, body: { error: "Not enough beds available for your dates." } });
+      expect(await confirmDraft(row, APPROVES, "OFFICER")).toMatchObject({ http: 409, body: { error: "Not enough beds available for your dates." } });
       expect(await read(row)).toMatchObject({ status: "DRAFT", ...NO_REVIEW });
     });
 
@@ -509,7 +511,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       expect(await officerConfirms(row)).toMatchObject(ASKED);
       expect(await read(row)).toEqual(before);
       expect(stripe.charges).toBe(0);
-      expect(await officerConfirms(row, { adultSupervisionReason: REASON })).toMatchObject({ http: 200, body: { status } });
+      expect(await officerConfirms(row, APPROVES)).toMatchObject({ http: 200, body: { status } });
       expect(await read(row)).toMatchObject({ status, adminReviewStatus: "APPROVED", adminReviewNotes: REASON, adminReviewedById: OFFICER });
       expect(await approvalsLogged(row)).toEqual([{ actorMemberId: OFFICER, details: REASON }]);
     });
@@ -517,15 +519,31 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
     it("an approval is not kept when the lodge turns out to be full", async () => {
       await fillLodge();
       const row = await held(GAP);
-      expect(await officerConfirms(row, { adultSupervisionReason: REASON })).toMatchObject({ http: 409, body: { error: "CAPACITY_EXCEEDED" } });
+      expect(await officerConfirms(row, APPROVES)).toMatchObject({ http: 409, body: { error: "CAPACITY_EXCEEDED" } });
       expect(await read(row)).toMatchObject({ status: "PENDING", ...NO_REVIEW });
       expect(await approvalsLogged(row)).toEqual([]);
+    });
+
+    it.each([
+      ["a member's free draft", () => draft(GAP, { free: true }), (row: Row, body: object) => confirmDraft(row, { ...body }, "OFFICER")],
+      ["a hold", () => held(GAP), (row: Row, body: object) => officerConfirms(row, { ...body })],
+      ["a saved-card charge", () => held(GAP), (row: Row, body: object) => charge(row, "OFFICER", { ...body })],
+    ] as const)("a reason given for other nights approves nothing, on %s: the officer is shown the nights again", async (_, make, confirm) => {
+      const row = await make();
+      // The adult has gone since the officer was asked, so Friday is uncovered too.
+      await prisma.bookingGuest.delete({ where: { id: row.guests[0]! } });
+      const before = await read(row);
+      const now = { http: 409, body: { code: "ADULT_SUPERVISION_CONFIRM_REQUIRED", error: expect.stringMatching(/have changed/), adultSupervision: { nights: [FRI, SAT] } } };
+      expect(await confirm(row, APPROVES)).toMatchObject(now);
+      expect(await confirm(row, { adultSupervisionReason: REASON })).toMatchObject(now);
+      expect(await read(row)).toEqual(before);
+      expect(stripe.charges).toBe(0);
     });
 
     it.each([{ free: true, card: false }, { card: true }, { card: false }])("an open review is decided first: %o", async (options) => {
       const row = await held(GAP, options);
       await runJob();
-      expect(await officerConfirms(row, { adultSupervisionReason: REASON })).toMatchObject({ http: 409, body: { error: expect.stringMatching(/^An officer needs to look at this booking/) } });
+      expect(await officerConfirms(row, APPROVES)).toMatchObject({ http: 409, body: { error: expect.stringMatching(/^An officer needs to look at this booking/) } });
       expect(await read(row)).toMatchObject({ status: "PENDING", adminReviewStatus: "PENDING" });
     });
   });
@@ -535,7 +553,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
       const row = await held(GAP);
       expect(await charge(row, "OFFICER")).toMatchObject(ASKED);
       expect(stripe.charges).toBe(0);
-      expect(await charge(row, "OFFICER", { adultSupervisionReason: REASON })).toMatchObject({ http: 200 });
+      expect(await charge(row, "OFFICER", APPROVES)).toMatchObject({ http: 200 });
       expect(await read(row)).toMatchObject({ status: "PAID", adminReviewStatus: "APPROVED", adminReviewNotes: REASON });
     });
 

@@ -236,7 +236,7 @@ export function ConfirmPendingGuestsButton({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             ...(notifyMember !== undefined ? { notifyMember } : {}),
-            ...(uncovered ? { adultSupervisionReason: reason.trim() } : {}),
+            ...(uncovered ? { adultSupervisionReason: reason.trim(), adultSupervisionShown: uncovered } : {}),
           }),
         }
       );
@@ -254,6 +254,8 @@ export function ConfirmPendingGuestsButton({
       const data = await res.json().catch(() => ({}));
       const childNights = uncoveredChildrenAsked(res.status, data);
       if (childNights) {
+        // Asked again: the nights changed after the reason was given.
+        if (uncovered && typeof data.error === "string") showActionError(data.error);
         setUncovered(childNights);
         setConfirming(false);
         return;

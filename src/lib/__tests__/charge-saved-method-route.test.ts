@@ -667,7 +667,7 @@ describe("POST /api/payments/charge-saved-method", () => {
       expect(mockBookingUpdateMany).not.toHaveBeenCalled();
 
       mockChargePaymentMethod.mockResolvedValue({ id: "pi_1", status: "succeeded", amount: 12500, payment_method: "pm_123" });
-      expect((await POST(request({ adultSupervisionReason: "Their aunt is next door." }))).status).toBe(200);
+      expect((await POST(request({ adultSupervisionReason: "Their aunt is next door.", adultSupervisionShown: [{ name: "Kid Example", nights: ["2026-07-10"] }] }))).status).toBe(200);
       expect(mockBookingUpdateMany).toHaveBeenCalledWith({
         where: { id: "booking-1", deletedAt: null },
         data: expect.objectContaining({ adminReviewStatus: "APPROVED", adminReviewNotes: "Their aunt is next door.", adminReviewedById: "admin-1" }),

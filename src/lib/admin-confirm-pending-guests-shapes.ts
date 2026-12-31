@@ -10,7 +10,7 @@ import { BookingStatus, type Prisma } from "@prisma/client";
 import type Stripe from "stripe";
 import { z } from "zod";
 
-import { adultSupervisionReasonSchema } from "@/lib/adult-supervision-confirm";
+import { supervisionAnswerShape } from "@/lib/adult-supervision-confirm";
 import { savedCardChargeCents } from "@/lib/booking-payment-state";
 import { isUnpaidApprovedRequestBooking } from "@/lib/booking-status";
 import { checkCapacityForGuestRanges, type CapacityProposedGuest, type NightAvailability } from "@/lib/capacity";
@@ -27,8 +27,9 @@ export const confirmPendingGuestsSchema = z.object({
   // charged-card outcomes). A non-boolean value is rejected with 400.
   notifyMember: z.boolean().optional(),
   // `INV-HOST-058`: why a child may stay a night with no adult. Sent only after a
-  // 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` named the nights; the member can read it.
-  adultSupervisionReason: adultSupervisionReasonSchema,
+  // 409 `ADULT_SUPERVISION_CONFIRM_REQUIRED` named the nights, with the nights it
+  // named; the member can read the reason.
+  ...supervisionAnswerShape,
 });
 
 /** This 409 carries dates alone; the ONE definition supplies them (#2930). */

@@ -39,7 +39,7 @@ describe("a draft with a child's night and no adult (INV-HOST-058)", () => {
     fireEvent.change(screen.getByRole("textbox"), { target: { value: " Their aunt is staying. " } });
     fireEvent.click(button);
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
-    expect(sent(1)).toEqual(["/api/bookings/b1/confirm-draft", { adultSupervisionReason: "Their aunt is staying." }]);
+    expect(sent(1)).toEqual(["/api/bookings/b1/confirm-draft", { adultSupervisionReason: "Their aunt is staying.", adultSupervisionShown: [{ name: "Kid Example", nights: ["2026-09-05"] }] }]);
   });
 
   it("asks an officer acting for the member to record why, and confirms", async () => {
