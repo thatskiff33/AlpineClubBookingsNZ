@@ -203,9 +203,14 @@ export async function auditRefundedTotalShortfalls(options?: {
  * The audit inside a read-only snapshot the caller already holds - the #3879
  * measurement runs it in its own, beside its other reads.
  */
-export async function auditRefundedTotalShortfallsInSnapshot(db: Prisma.TransactionClient): Promise<RefundedTotalShortfallAuditResult> {
+export async function auditRefundedTotalShortfallsInSnapshot(
+  db: Prisma.TransactionClient,
+  /** One payment alone (`readRefundedTotalShortfallCents`), or every payment. */
+  only?: { paymentId: string; bookingId: string },
+): Promise<RefundedTotalShortfallAuditResult> {
   const payments = await db.payment.findMany({
     where: {
+      ...(only ? { id: only.paymentId } : {}),
       // A payment that has captured money, and so can have a refunded total
       // at all: the aggregate's one captured list (#3635 F3, INV-SSOT).
       status: { in: [...CAPTURED_PAYMENT_STATUS_LIST] },
@@ -226,6 +231,7 @@ export async function auditRefundedTotalShortfallsInSnapshot(db: Prisma.Transact
 
   const refundGroups = await db.paymentRefund.groupBy({
     by: ["paymentId", "status"],
+    ...(only ? { where: { paymentId: only.paymentId } } : {}),
     _sum: { amountCents: true },
   });
   const cardRefundCentsByPayment = new Map<string, number>();
@@ -240,7 +246,7 @@ export async function auditRefundedTotalShortfallsInSnapshot(db: Prisma.Transact
 
   const creditGroups = await db.memberCredit.groupBy({
     by: ["sourceBookingId"],
-    where: { ...ACCOUNT_CREDIT_DISPOSITION_WHERE, sourceBookingId: { not: null } },
+    where: { ...ACCOUNT_CREDIT_DISPOSITION_WHERE, sourceBookingId: only ? only.bookingId : { not: null } },
     _sum: { amountCents: true },
   });
   const accountCreditCentsByBooking = new Map<string, number>();
@@ -252,10 +258,11 @@ export async function auditRefundedTotalShortfallsInSnapshot(db: Prisma.Transact
     );
   }
 
-  const bankCashByPayment = await readCardRefundBankCashByPayment(db, "all");
+  const bankCashByPayment = await readCardRefundBankCashByPayment(db, only ? { paymentId: only.paymentId } : "all");
 
   // ALP-1068: one payment at a time, as the recount decides it, for those a live note link can reach.
-  const canCountCorrection = await loadLiveNoteLinkReach(db);
+  // The links are read only where a payment could count one: a card payment never does.
+  const canCountCorrection = payments.some(isPaidByBankTransfer) ? await loadLiveNoteLinkReach(db) : () => false;
   const correctionsByPayment = new Map<string, Pick<RefundedTotalShortfallRow, "invoiceCorrectionCents" | "recountedCents" | "cancelledRowsCents">>();
   const aboveRecount: RefundedTotalAboveRecount[] = [];
   for (const { transactions, ...payment } of payments) {
@@ -314,6 +321,12 @@ export async function auditRefundedTotalShortfallsInSnapshot(db: Prisma.Transact
       compareOrdinal(a.paymentId, b.paymentId)
   );
   return result;
+}
+
+/** How far short this audit reads one payment today, in the caller's transaction (the ledger back-post, #4521). */
+export async function readRefundedTotalShortfallCents(db: Prisma.TransactionClient, payment: { id: string; bookingId: string }): Promise<number> {
+  const { findings } = await auditRefundedTotalShortfallsInSnapshot(db, { paymentId: payment.id, bookingId: payment.bookingId });
+  return findings[0]?.shortfallCents ?? 0;
 }
 
 export function formatRefundedTotalShortfallReport(

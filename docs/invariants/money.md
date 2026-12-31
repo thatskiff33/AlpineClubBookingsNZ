@@ -708,7 +708,7 @@ verified aggregate) and **`INV-MOD-058`** (an edit's stored lines).
   the gate until the owner's `--acknowledged` file, kept outside the
   repository, names its instance to the cent — `KNOWN_DEFECT_HISTORY` too —
   except `GROUP_SETTLEMENT_OFF_LEDGER` (#3583, while #3854's lines agree) and
-  `REFUND_APPEAL_PAID` (#4075), listed only. A moved figure is stale and still holds. `booking-ledger-projection-census.realdb.test.ts` proves it.
+  `REFUND_APPEAL_PAID` (#4075), listed only. A moved figure, or an unmatched entry, still holds. Proof: `booking-ledger-projection-census.realdb.test.ts`.
 
 ## INV-MONEY-006
 

@@ -3623,7 +3623,11 @@ mispricing a booking.
   it in the race suite, and both are kept.
   Both statements may match nothing (no payment), which reads as nothing to
   lock. Raced against a live date shift and a live card refund in
-  `booking-ledger-back-post.realdb.test.ts`.
+  `booking-ledger-back-post.realdb.test.ts`. Since #4521 it also
+  inserts a pre-ledger payment's missing transaction rows and a proven card
+  refund's row, both under that Payment row. Some live doors seed the same rows
+  without it (`ensurePaymentTransactionsBackfilled`), so the intent's unique key
+  decides: the later insert waits, skips the row and reads the winner's.
 
 #### Kept late-capture task row (#3635)
 

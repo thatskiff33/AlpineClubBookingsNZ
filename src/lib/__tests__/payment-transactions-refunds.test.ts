@@ -260,6 +260,16 @@ function createRefundStore() {
         transactions.push(nextTransaction);
         return { ...nextTransaction };
       }),
+      // ON CONFLICT DO NOTHING on the intent key, as the seeding writer relies on (#4521).
+      createMany: vi.fn(async ({ data }: any) => {
+        let count = 0;
+        for (const row of data) {
+          if (transactions.some((item) => item.stripePaymentIntentId === row.stripePaymentIntentId)) continue;
+          await store.paymentTransaction.create({ data: row });
+          count += 1;
+        }
+        return { count };
+      }),
       findUnique: vi.fn(async ({ where }: any) => {
         const found = transactions.find(
           (item) =>

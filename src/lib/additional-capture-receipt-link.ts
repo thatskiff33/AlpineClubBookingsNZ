@@ -11,6 +11,7 @@ import { prisma } from "@/lib/prisma";
 import { asRecord } from "@/lib/xero-json";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isPrimaryInvoiceGapPayload, readAdditionalCaptureReceiptPayload, XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE } from "@/lib/additional-capture-receipt-payload";
+import { LEGACY_ADDITIONAL_BACKFILL_REASON } from "@/lib/payment-transaction-status";
 import { buildEditFinancialReviewChargeReason } from "@/lib/payment-recovery-keys";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { SUPPLEMENTARY_INVOICE_PAYMENT_ROLE } from "@/lib/xero-inbound/object-links";
@@ -107,6 +108,21 @@ export function unattributedCapturesWhere(bookingId: string): Prisma.PaymentTran
     // Literally - the prefix holds `_`, a LIKE wildcard (`exactPrefix`, #4146).
     OR: [{ reason: null }, { NOT: { reason: exactPrefix(REVIEW_CHARGE_REASON_PREFIX) } }],
   };
+}
+
+/**
+ * An extra's row that may have been asked for since a change was made: its own
+ * date, or, for a pre-ledger payment's seeded extra, when the row was last
+ * written. That row carries its payment's date (`legacyBackfillRows`, #4521),
+ * older than every change, so its own date would rule it out of the change it
+ * was asked for. A change made after the row was last written is not that one.
+ * It says only "may": it can stop the app asking for money again, never prove
+ * that a change was paid, so nothing records cash in Xero by it.
+ */
+export function maybeAskedSinceWhere(changedAt: Date) {
+  return {
+    OR: [{ createdAt: { gte: changedAt } }, { reason: LEGACY_ADDITIONAL_BACKFILL_REASON, updatedAt: { gte: changedAt } }],
+  } satisfies Prisma.PaymentTransactionWhereInput;
 }
 
 /** Whether the booking has such a capture (`unattributedCapturesWhere`). */

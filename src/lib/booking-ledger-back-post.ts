@@ -9,6 +9,9 @@ import "server-only";
  * posts them, one booking per transaction, by running the posters production
  * runs — not a second statement of how a line is shaped (`INV-SSOT`):
  *
+ *   old payment  before anything is read: a pre-ledger payment's missing
+ *                transaction rows, through the live seeding writer, and later
+ *                its proven card refunds' rows (#4521, `-legacy.ts`)
  *   settlement   `syncBookingLedgerSettlements` (captures, receipts, cash, refunds)
  *   credit       `syncBookingLedgerCredits` (applied, issued, restored)
  *   hand-back    `postHandBackLedgerLine`, for a completed task the resolver's
@@ -69,6 +72,8 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { planGroupChildBackPost } from "@/lib/booking-ledger-back-post-group";
+import { BackPostRollback, cannotPost, errorMessage, isLockTimeout, namedClasses, type CannotPost } from "@/lib/booking-ledger-back-post-outcome";
+import { completedReviewsWithoutRebase, judgeBackPost, seedLegacyPaymentRows, settleLegacyCardRefunds } from "@/lib/booking-ledger-back-post-legacy";
 import { handBackHasNoCardRefund, postHandBackLedgerLine } from "@/lib/booking-ledger-hand-back";
 import { postCancellationLedgerLines } from "@/lib/booking-ledger-cancellation-sync";
 import { countBookingJournalEvents, isJournalEraBooking, readJournalSince } from "@/lib/member-money";
@@ -82,10 +87,9 @@ import {
   type ModificationPostingPlan,
 } from "@/lib/booking-ledger-modification-posting";
 import { handBackKey, modificationChangeFeeKey } from "@/lib/booking-ledger-posting-keys";
-import {
-  postConfirmationEditsWithoutLines,
-  type BookingLedgerEvaluation,
-} from "@/lib/booking-ledger-projection-census";
+import { postConfirmationEditsWithoutLines } from "@/lib/booking-ledger-projection-census";
+import { legacySeedCents } from "@/lib/booking-ledger-projection-census-classes";
+import type { BookingLedgerAcknowledgement } from "@/lib/booking-ledger-projection-census-report";
 import type { BookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-row";
 import { cancelledSnapshotKept, evaluateWithJournal, readBookingLedgerCensusRow } from "@/lib/booking-ledger-projection-census-store";
 import { bookingHasConfirmationLines, findPostedChargeLines } from "@/lib/booking-ledger-read";
@@ -106,6 +110,9 @@ import {
 } from "@/lib/booking-modification-lines";
 import {
   backPostTotals,
+  NO_BACK_POST_EXTRAS,
+  type BackPostExtras,
+  type BackPostLegacyRefund,
   type BackPostRefusal,
   type BookingBackPostOutcome,
   type BookingLedgerBackPostRun,
@@ -114,37 +121,17 @@ import { bookingOwner } from "@/lib/booking-owner";
 import { isPaidLikeBookingStatus } from "@/lib/booking-status";
 import { handsBackByHand, settlementRefundedMember } from "@/lib/manual-refund-hand-back-route";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
+import { getClubFormat } from "@/lib/club-format-settings";
 import { acquireLodgeCapacityLock } from "@/lib/lodge-capacity-lock";
 import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
 import { lockMemberCreditLedgers } from "@/lib/member-credit-ledger-lock";
 import { cancellationKeptCents } from "@/lib/cancellation-kept";
 import { bookingsCreditRowsWhere, cancellationCreditRestoreWhere } from "@/lib/member-credit-booking-rows";
 
-type CannotPost = Extract<BookingBackPostOutcome, { kind: "CANNOT_POST" }>;
-
-function cannotPost(bookingId: string, reason: BackPostRefusal, detail: string, evaluation?: BookingLedgerEvaluation): CannotPost {
-  return {
-    bookingId,
-    kind: "CANNOT_POST",
-    reason,
-    detail,
-    disagreements: (evaluation?.identities ?? [])
-      .filter((identity) => identity.status === "DISAGREE")
-      .map(({ identity, columnCents, ledgerCents, deltaCents }) => ({ identity, columnCents, ledgerCents, deltaCents })),
-    coverage: evaluation?.coverage ?? [],
-    integrity: (evaluation?.integrity ?? []).map((finding) => `${finding.kind} on line ${finding.lineId}: ${finding.detail}`),
-  };
-}
-
-/** Thrown to end a booking's transaction without committing it: a refusal, or any dry run. */
-class BackPostRollback extends Error {
-  constructor(readonly outcome: BookingBackPostOutcome) {
-    super("booking ledger back-post: rolled back");
-    this.name = "BackPostRollback";
-  }
-}
-
 type Tx = Prisma.TransactionClient;
+
+/** What every booking of a run is posted and judged with, read once before the first. */
+type RunContext = { journal: BookingJournalContext; currency: string; acknowledgements: readonly BookingLedgerAcknowledgement[] };
 
 // ---------------------------------------------------------------------------
 // Locks: the live posters' own, in canonical order (INV-LOCK-002)
@@ -484,35 +471,35 @@ async function planHistoricChargeLines(
 // One booking
 // ---------------------------------------------------------------------------
 
-function namedClasses(evaluation: BookingLedgerEvaluation): string[] {
-  const names = new Set<string>();
-  for (const identity of evaluation.identities) {
-    if (identity.status === "CLASSIFIED") for (const component of identity.explainedBy) names.add(component.name);
-  }
-  for (const instance of evaluation.bookingInstances) names.add(instance.name);
-  return [...names].sort();
-}
-
 /**
  * Post one booking's history inside the caller's transaction, under its locks,
  * and judge the result. Throws `BackPostRollback` for a refusal; returns the
  * outcome otherwise (the caller rolls a dry run back itself).
  */
-async function backPostBooking(tx: Tx, bookingId: string, journal: BookingJournalContext): Promise<BookingBackPostOutcome> {
-  if (!(await lockBookingForBackPost(tx, bookingId))) return { bookingId, kind: "NOTHING_TO_POST", classes: [] };
+async function backPostBooking(tx: Tx, bookingId: string, { journal, currency, acknowledgements }: RunContext): Promise<BookingBackPostOutcome> {
+  if (!(await lockBookingForBackPost(tx, bookingId))) {
+    const acknowledgementsGone = acknowledgements.filter((entry) => entry.bookingId === bookingId);
+    return { ...NO_BACK_POST_EXTRAS, bookingId, kind: "NOTHING_TO_POST", classes: [], acknowledgementsGone };
+  }
   const lineIds = async () =>
     (await tx.bookingLedgerLine.findMany({ where: { bookingId }, select: { id: true } })).map((line) => line.id);
   const before = new Set(await lineIds());
   const journalBefore = await countBookingJournalEvents(tx, bookingId);
 
-  const first = await readBookingLedgerCensusRow(tx, bookingId);
-  if (!first) return { bookingId, kind: "NOTHING_TO_POST", classes: [] };
+  const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: BOOKING_SELECT });
+  // #4521: a pre-ledger payment's missing rows first, so everything below reads them.
+  const seeding = booking.payment ? await seedLegacyPaymentRows(tx, booking.payment.id, currency) : { kind: "seeded" as const, rows: [] };
+  const first = (await readBookingLedgerCensusRow(tx, bookingId))!;
   // A group child with no lines that cannot be posted is refused like any
   // other booking: the census plans the same lines and holds the gate on it
   // (#3854 F1), so it is never left in `GROUP_SETTLEMENT_OFF_LEDGER`.
-  const refuse = (outcome: CannotPost) => new BackPostRollback(outcome);
+  // Every refusal names the reviews that closed with no re-price on record (#4521 Q4).
+  const unrebased = completedReviewsWithoutRebase(first);
+  const refuse = (outcome: CannotPost) =>
+    new BackPostRollback(unrebased.length === 0 ? outcome : { ...outcome, detail: `${outcome.detail}; completed review(s) ${unrebased.join(", ")} have no re-price on record (they may have needed none)` });
+  if (seeding.kind === "refused") throw refuse({ ...cannotPost(bookingId, seeding.reason, seeding.detail), disagreements: seeding.figures });
+  const seededRows = seeding.rows;
 
-  const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: BOOKING_SELECT });
   const steps: string[] = [];
   const group = await planGroupChildBackPost(tx, {
     census: first,
@@ -550,6 +537,18 @@ async function backPostBooking(tx: Tx, bookingId: string, journal: BookingJourna
     });
   }
 
+  // #4521: a card refund with no row of its own, from Stripe's stored records or not at all. Judged only now, with the
+  // credit and hand-back lines on the ledger: each explains its own cents of the refunded total first (`legacySeedCents`).
+  let recordedRefunds: BackPostLegacyRefund[] = [];
+  if (booking.payment && legacySeedCents(first) > 0) {
+    const legacy = await settleLegacyCardRefunds(tx, (await readBookingLedgerCensusRow(tx, bookingId))!, currency);
+    if (legacy?.kind === "refused") throw refuse({ ...cannotPost(bookingId, legacy.reason, legacy.detail), disagreements: legacy.figures });
+    if (legacy) {
+      recordedRefunds = legacy.refunds;
+      await syncBookingLedgerSettlements({ paymentId: booking.payment.id, store: tx });
+    }
+  }
+
   const charges = await planHistoricChargeLines(tx, booking, first, group !== null);
   if ("kind" in charges) throw refuse(charges);
   await writeBookingLedgerRows(tx, buildBookingLedgerRows([...charges.postings, ...(group?.postings ?? [])]));
@@ -582,20 +581,17 @@ async function backPostBooking(tx: Tx, bookingId: string, journal: BookingJourna
   const after = await readBookingLedgerCensusRow(tx, bookingId);
   // With the journal comparison (#4627): a fill that left the journal behind is refused too.
   const evaluation = evaluateWithJournal(after ?? first);
-  const disagrees = evaluation.identities.some((identity) => identity.status === "DISAGREE");
-  if (disagrees || evaluation.coverage.length > 0 || evaluation.integrity.length > 0) {
-    const what = [
-      ...(disagrees ? ["a disagreement"] : []),
-      ...(evaluation.coverage.length > 0 ? [`coverage ${evaluation.coverage.join(", ")}`] : []),
-      ...(evaluation.integrity.length > 0 ? ["an integrity finding"] : []),
-    ].join(", ");
-    throw refuse(cannotPost(bookingId, "CENSUS_WOULD_NOT_PASS", `the census would report ${what}`, evaluation));
-  }
+  const judgement = judgeBackPost(evaluation, acknowledgements);
+  if (judgement.kind === "refuse") throw refuse(cannotPost(bookingId, judgement.reason, judgement.detail, evaluation, judgement.stale));
+  const extras: BackPostExtras = { seededRows, recordedRefunds, acknowledged: judgement.used, acknowledgementsGone: judgement.gone };
   const inserted = (await lineIds()).filter((id) => !before.has(id)).sort();
   const classes = namedClasses(evaluation);
   const journalBatches = (await countBookingJournalEvents(tx, bookingId)) - journalBefore;
-  if (inserted.length === 0) return journalBatches > 0 ? { bookingId, kind: "JOURNAL_ONLY", journalBatches, steps, classes } : { bookingId, kind: "NOTHING_TO_POST", classes };
-  return { bookingId, kind: "POSTED", lines: inserted.length, lineIds: inserted, journalBatches, steps, classes };
+  if (inserted.length === 0) {
+    if (journalBatches > 0) return { ...extras, bookingId, kind: "JOURNAL_ONLY", journalBatches, steps, classes };
+    return { ...extras, bookingId, kind: seededRows.length > 0 ? "PAYMENT_ROWS_ONLY" : "NOTHING_TO_POST", classes };
+  }
+  return { ...extras, bookingId, kind: "POSTED", lines: inserted.length, lineIds: inserted, journalBatches, steps, classes };
 }
 
 // ---------------------------------------------------------------------------
@@ -613,22 +609,6 @@ async function bookingIdPage(client: Pick<PrismaClient, "booking">, after: strin
   return rows.map((row) => row.id);
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-/**
- * PostgreSQL's `lock_not_available` (SQLSTATE 55P03), read from the error's code
- * fields — through the driver adapter, Prisma reports it as P2010 with
- * `meta.driverAdapterError.cause.originalCode` — never from its message text.
- */
-function isLockTimeout(error: unknown, depth = 0): boolean {
-  if (typeof error !== "object" || error === null || depth > 4) return false;
-  const fields = error as { code?: unknown; originalCode?: unknown; meta?: unknown; driverAdapterError?: unknown; cause?: unknown };
-  if (fields.code === "55P03" || fields.originalCode === "55P03") return true;
-  return [fields.meta, fields.driverAdapterError, fields.cause].some((inner) => isLockTimeout(inner, depth + 1));
-}
-
 /**
  * One booking, in its own transaction. A refusal or a dry run rolls back through
  * `BackPostRollback`; ANY other error rolls the booking back too and is listed
@@ -638,12 +618,12 @@ async function backPostOne(
   client: Pick<PrismaClient, "$transaction">,
   bookingId: string,
   apply: boolean,
-  journal: BookingJournalContext,
+  context: RunContext,
 ): Promise<BookingBackPostOutcome> {
   try {
     return await client.$transaction(
       async (tx) => {
-        const result = await backPostBooking(tx, bookingId, journal);
+        const result = await backPostBooking(tx, bookingId, context);
         // A dry run posts, judges and then rolls everything back.
         if (!apply) throw new BackPostRollback(result.kind === "POSTED" ? { ...result, lineIds: [] } : result);
         return result;
@@ -669,6 +649,8 @@ export async function runBookingLedgerBackPost(args: {
   /** These bookings only, in this order; otherwise every booking by id. */
   bookingIds?: readonly string[] | null;
   limit?: number | null;
+  /** #4521: the owner's acknowledgement file, as the census reads it. */
+  acknowledgements?: readonly BookingLedgerAcknowledgement[];
   /** Called as each booking finishes, so an operator sees progress and a crash loses nothing reported. */
   onOutcome?: (outcome: BookingBackPostOutcome) => void;
 }): Promise<BookingLedgerBackPostRun> {
@@ -676,15 +658,18 @@ export async function runBookingLedgerBackPost(args: {
   const startedAt = new Date().toISOString();
   const outcomes: BookingBackPostOutcome[] = [];
   // #4627: the journal's posting context, once per run, before any booking's transaction.
-  const journal = await resolveBookingMoneyPostingContext();
+  // #4521: with it, the currency a stored Stripe refund must be in.
+  const acknowledgements = args.acknowledgements ?? [];
+  const context: RunContext = { journal: await resolveBookingMoneyPostingContext(), currency: (await getClubFormat()).currencyCode, acknowledgements };
   const one = async (bookingId: string) => {
-    const outcome = await backPostOne(args.client, bookingId, args.apply, journal);
+    const outcome = await backPostOne(args.client, bookingId, args.apply, context);
     outcomes.push(outcome);
     args.onOutcome?.(outcome);
   };
 
-  if (args.bookingIds && args.bookingIds.length > 0) {
-    for (const id of args.bookingIds) await one(id);
+  const named = args.bookingIds && args.bookingIds.length > 0 ? args.bookingIds : null;
+  if (named) {
+    for (const id of named) await one(id);
   } else {
     let after: string | null = null;
     const limit = args.limit ?? Number.POSITIVE_INFINITY;
@@ -696,5 +681,9 @@ export async function runBookingLedgerBackPost(args: {
     }
   }
 
-  return { mode: args.apply ? "apply" : "dry-run", runId, startedAt, finishedAt: new Date().toISOString(), outcomes, totals: backPostTotals(outcomes) };
+  // Only a whole-history run can say a booking an entry names is not there.
+  const seen = new Set(outcomes.map((outcome) => outcome.bookingId));
+  const wholeHistory = named === null && (args.limit ?? null) === null;
+  const acknowledgementsNotFound = wholeHistory ? acknowledgements.filter((entry) => !seen.has(entry.bookingId)) : [];
+  return { mode: args.apply ? "apply" : "dry-run", runId, startedAt, finishedAt: new Date().toISOString(), outcomes, acknowledgementsNotFound, totals: backPostTotals(outcomes) };
 }

@@ -21,7 +21,7 @@ import { markOwnRefundsOnMovedDebts } from "@/lib/card-refund-moved-debt";
 import { readMigrationFinishedAt } from "@/lib/migration-finished-at";
 import { alertCardRefundCapOverflow, readCardRefundCapOverflow, type CardRefundCapOverflow } from "@/lib/card-refund-cap-overflow";
 import logger from "@/lib/logger";
-import { IntentLedgerRowOnAnotherPaymentError, writePaymentIntentTransaction } from "@/lib/payment-intent-ledger-row-write";
+import { IntentLedgerRowOnAnotherPaymentError, refuseIntentNamedTwice, refuseIntentRowsOnAnotherPayment, writePaymentIntentTransaction } from "@/lib/payment-intent-ledger-row-write";
 import { accountCreditDispositionCents } from "@/lib/stripe-cash-refund-evidence";
 import { readPaymentRefundedFloorInputs } from "@/lib/payment-refunded-floor-inputs";
 import type { ClubFormat } from "@/lib/club-format";
@@ -173,11 +173,13 @@ export function isStripeTransaction<
 /**
  * The rows a pre-ledger payment's backfill writes, derived from the payment
  * alone. Pure, so the write (`ensurePaymentTransactionsBackfilled`) and the
- * cancel preview's read-only plan (#4119) see the same legacy charges.
+ * cancel preview's read-only plan (#4119) see the same legacy charges. Dated
+ * with the payment (#4521): the row stands for a charge that old, and an extra
+ * dated today would read as asked for today and be chased by email.
  */
 export function legacyBackfillRows(
   payment: NonNullable<Awaited<ReturnType<typeof loadPaymentWithTransactions>>>
-): Array<Prisma.PaymentTransactionUncheckedCreateInput & Omit<RefundableStripeTransaction, "id" | "createdAt" | "insertionSeq">> {
+): Array<Prisma.PaymentTransactionUncheckedCreateInput & Omit<RefundableStripeTransaction, "id" | "insertionSeq">> {
   const knownIntentIds = new Set(
     payment.transactions.flatMap((transaction) =>
       transaction.stripePaymentIntentId ? [transaction.stripePaymentIntentId] : []
@@ -214,6 +216,7 @@ export function legacyBackfillRows(
       ),
       paymentMethodId: payment.stripePaymentMethodId ?? undefined,
       reason: LEGACY_PRIMARY_BACKFILL_REASON,
+      createdAt: payment.createdAt,
     });
   }
 
@@ -252,6 +255,7 @@ export function legacyBackfillRows(
         additionalRefundedAmountCents
       ),
       reason: LEGACY_ADDITIONAL_BACKFILL_REASON,
+      createdAt: payment.createdAt,
     });
   }
 
@@ -325,6 +329,12 @@ export async function seedUnevidencedCardCapture(
   return id;
 }
 
+/**
+ * THE seeding writer: a pre-ledger payment's missing rows (`legacyBackfillRows`), then the payment as it now
+ * reads. Some callers hold no Payment row lock, so two can seed one payment at once: the insert waits for the
+ * other's and skips a row it made (`ON CONFLICT DO NOTHING`), and the re-read finds the winner's (#4521). An
+ * intent whose row is on ANOTHER payment is still refused, as the unique key always refused it.
+ */
 export async function ensurePaymentTransactionsBackfilled(
   store: PaymentStore,
   paymentId: string
@@ -333,7 +343,9 @@ export async function ensurePaymentTransactionsBackfilled(
   if (!payment) return null;
   const rows = legacyBackfillRows(payment);
   if (rows.length === 0) return payment;
-  await Promise.all(rows.map((data) => store.paymentTransaction.create({ data })));
+  refuseIntentNamedTwice(paymentId, rows);
+  const { count } = await store.paymentTransaction.createMany({ data: rows, skipDuplicates: true });
+  if (count < rows.length) await refuseIntentRowsOnAnotherPayment(store, paymentId, rows);
   return loadPaymentWithTransactions(store, paymentId);
 }
 
