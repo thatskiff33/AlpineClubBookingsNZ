@@ -69,7 +69,7 @@ describe("the season window", () => {
     "keeps an invoice dated the first day of the season, from %s, on every host zone",
     async (label, date) => {
       const { collectSubscriptionInvoiceMatches } = await import(
-        "@/lib/xero-membership-sync"
+        "@/lib/xero-subscription-invoice-match"
       );
 
       for (const hostZone of HOST_ZONES) {
@@ -90,7 +90,7 @@ describe("the season window", () => {
     "excludes the day BEFORE a season, from %s, on every host zone",
     async (label, date) => {
       const { collectSubscriptionInvoiceMatches } = await import(
-        "@/lib/xero-membership-sync"
+        "@/lib/xero-subscription-invoice-match"
       );
       // The same fixture read as the season that ENDS on it: 1 April 2026 is the
       // first day of 2026/27, so it must not be counted into 2025/26.
@@ -111,7 +111,7 @@ describe("the season window", () => {
 
   it("keeps the last day of a season inside it, on every host zone", async () => {
     const { collectSubscriptionInvoiceMatches } = await import(
-      "@/lib/xero-membership-sync"
+      "@/lib/xero-subscription-invoice-match"
     );
 
     for (const hostZone of HOST_ZONES) {
@@ -144,7 +144,7 @@ describe("the season window", () => {
 
     it("puts a January invoice in the SAME calendar year's season for a December year-end", async () => {
       const { collectSubscriptionInvoiceMatches } = await import(
-        "@/lib/xero-membership-sync"
+        "@/lib/xero-subscription-invoice-match"
       );
 
       for (const hostZone of HOST_ZONES) {
@@ -163,7 +163,7 @@ describe("the season window", () => {
 
     it("puts the same invoice in the PREVIOUS season for a March year-end", async () => {
       const { collectSubscriptionInvoiceMatches } = await import(
-        "@/lib/xero-membership-sync"
+        "@/lib/xero-subscription-invoice-match"
       );
 
       // Same invoice, same requested season, different year-end - and the answer
@@ -188,7 +188,7 @@ describe("the season window", () => {
 
   it("drops an invoice whose date Xero sent unreadably, rather than guessing a season", async () => {
     const { collectSubscriptionInvoiceMatches } = await import(
-      "@/lib/xero-membership-sync"
+      "@/lib/xero-subscription-invoice-match"
     );
 
     expect(

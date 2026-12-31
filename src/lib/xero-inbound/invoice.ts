@@ -11,11 +11,8 @@ import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { xeroCalendarDate } from "@/lib/xero-provider-dates";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { callXeroApi, getAuthenticatedXeroClient, type MeteredXeroCallOptions } from "@/lib/xero-api-client";
-import {
-  buildSubscriptionInvoiceMatchOptions,
-  checkMembershipStatus,
-  hasStrongSubscriptionInvoiceMatch,
-} from "@/lib/xero-membership-sync";
+import { checkMembershipStatus } from "@/lib/xero-membership-sync";
+import { buildSubscriptionInvoiceMatchOptions, hasStrongSubscriptionInvoiceMatch } from "@/lib/xero-subscription-invoice-match";
 import { OTHER_SUBSCRIPTION_INVOICE_ROLE, retireVoidedOtherInvoices } from "@/lib/subscription-other-live-invoice";
 import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { retiredCardRefundReversalLink } from "@/lib/xero-card-refund-reversal-outbox";

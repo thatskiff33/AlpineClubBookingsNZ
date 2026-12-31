@@ -499,6 +499,14 @@ vi.mock("@/lib/xero-membership-sync", async (importOriginal) => {
     ...actual,
     checkMembershipStatus: mocks.checkMembershipStatus,
     refreshAllMembershipStatuses: mocks.refreshAllMembershipStatuses,
+  };
+});
+
+vi.mock("@/lib/xero-subscription-invoice-match", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/xero-subscription-invoice-match");
+
+  return {
+    ...actual,
     // #2109 FIX-3: the inbound reconciler resolves match options then gates on a
     // STRONG match. Both are mocked; the default (set in beforeEach) mirrors the
     // legacy account-203 / text detection, and the FIX-3 tests swap in the REAL
@@ -1337,7 +1345,7 @@ describe("processStoredXeroInboundEvents", () => {
   // audit rows and triggers no per-member checkMembershipStatus refresh. Uses
   // the REAL hasStrongSubscriptionInvoiceMatch with union options.
   it("does not treat a union-only inbound invoice as a subscription (no audit rows, no member refresh)", async () => {
-    const { hasStrongSubscriptionInvoiceMatch } = (await vi.importActual("@/lib/xero-membership-sync")) as typeof import("@/lib/xero-membership-sync");
+    const { hasStrongSubscriptionInvoiceMatch } = (await vi.importActual("@/lib/xero-subscription-invoice-match")) as typeof import("@/lib/xero-subscription-invoice-match");
     mocks.hasStrongSubscriptionInvoiceMatch.mockImplementation(
       hasStrongSubscriptionInvoiceMatch,
     );
@@ -1406,7 +1414,7 @@ describe("processStoredXeroInboundEvents", () => {
   // #2109 FIX-3: an account-203 invoice IS a strong match, so it still writes the
   // SUBSCRIPTION_INVOICE audit link and refreshes the member as before.
   it("still treats an account-203 inbound invoice as a subscription (links + member refresh)", async () => {
-    const { hasStrongSubscriptionInvoiceMatch } = (await vi.importActual("@/lib/xero-membership-sync")) as typeof import("@/lib/xero-membership-sync");
+    const { hasStrongSubscriptionInvoiceMatch } = (await vi.importActual("@/lib/xero-subscription-invoice-match")) as typeof import("@/lib/xero-subscription-invoice-match");
     mocks.hasStrongSubscriptionInvoiceMatch.mockImplementation(
       hasStrongSubscriptionInvoiceMatch,
     );
