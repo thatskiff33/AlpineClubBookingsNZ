@@ -1209,7 +1209,7 @@ async function inOrder<First, Second>(first: () => Promise<First>, second: () =>
         await taken(2);
         const payer = await seed(SEPTEMBER, { status: "PAYMENT_PENDING", party: ["ADULT", "ADULT"] });
         const intent = await mintAndCapture(payer);
-        capture(intent);
+        stripe.capture(intent);
         const save = () => saveDraft();
         const settle = () => deliverSucceeded(intent);
         const booking = paymentFirst ? (await inOrder(settle, save))[1] : (await inOrder(save, settle))[0];
