@@ -43,7 +43,7 @@ function centsFallingOn(debts: DebtsTakenTogether, operationId: string): Readonl
   const first = [...open.filter(isHeld), ...open.filter((row) => !isHeld(row))];
   let now = order.map((row) => (row.id !== operationId && isHeld(row) ? { ...row, lastError: null } : row));
   const falls = (row: (typeof order)[number]) =>
-    refundsBeyondDebtsOn({ ...debts, payment: { ...debts.payment, recoveryOperations: now }, operationId: row.id, plan: planToCut(row)?.plan ?? null, listed });
+    refundsBeyondDebtsOn({ ...debts, payment: { ...debts.payment, recoveryOperations: now }, operationId: row.id, plan: planToCut(row)?.plan ?? null, listed }).cents;
   for (const row of first) {
     const on = [...falls(row).keys()];
     if (on.length > 0) now = now.map((each) => (each.id === row.id ? { ...each, lastError: refundsToCheckSentence(on) } : each));

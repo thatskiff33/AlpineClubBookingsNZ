@@ -23,7 +23,8 @@ import {
   type StoredAnswer,
 } from "@/lib/card-refund-dashboard-answer-store";
 import { releasedByAnswerAbout } from "@/lib/card-refund-dead-row-actions";
-import { alsoHeldOn, lastErrorSuggestsStripeMayHaveRefunded, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
+import { alsoHeldOn, heldAgainAfterUndo } from "@/lib/card-refund-hold-refunds";
+import { readHoldWords } from "@/lib/card-refund-hold-words";
 import { otherPiecesOfCut, planWithoutRefund, slicesPaidBy } from "@/lib/card-refund-part-repaid";
 import { writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import {
@@ -118,6 +119,7 @@ export async function answerDashboardRefund(input: {
   if (!viewed) throw new DeadCardRefundActionError(NOT_WAITING, 409);
   const listed = await listPaymentRefunds(viewed.paymentId); // no provider call runs under the locks
   const format = await getClubFormat();
+  const words = await readHoldWords();
   const settled = await prisma.$transaction(async (tx) => {
     if (!dashboardAnswerDelegate(tx)) throw new DeadCardRefundActionError(NOT_WAITING, 409);
     // lock(1) first, then the Payment row (INV-LOCK-001/002), as every dead-row
@@ -152,7 +154,7 @@ export async function answerDashboardRefund(input: {
     if (!again) {
       await recordOfficerAnswer(tx, { ...given, questionId: prior?.id ?? null, memberId: input.actingMemberId });
     }
-    const rows = await settleAnsweredRows(tx, { ...planned, listed, stripeRefundId: input.stripeRefundId, actingMemberId: input.actingMemberId });
+    const rows = await settleAnsweredRows(tx, { ...planned, listed, stripeRefundId: input.stripeRefundId, actingMemberId: input.actingMemberId, words });
     const moved = await recordAnswersOnTheirSlices(tx, given);
     await followDashboardAnswersInJournal(tx, journal, { paymentId: viewed.paymentId, justAnswered: new Set([input.stripeRefundId, ...moved]) });
     return rows;
@@ -204,7 +206,7 @@ async function oweClosedMatchAgain(tx: Prisma.TransactionClient, prior: StoredAn
  * (`planWithoutRefund`), and where that moves another refund's piece, the answer about that refund follows it. A row waiting to be sent
  * goes back on hold.
  */
-async function oweOpenRowAgain(tx: Prisma.TransactionClient, prior: StoredAnswer, operation: AnsweredOperation, format: ClubFormat): Promise<DashboardAnswerExhaustionAlert | null> {
+async function oweOpenRowAgain(tx: Prisma.TransactionClient, prior: StoredAnswer, operation: AnsweredOperation, format: ClubFormat, onlyAsked: boolean): Promise<DashboardAnswerExhaustionAlert | null> {
   const { stripeRefundId } = prior;
   const plan = parseRefundAllocationPlan(operation.allocationPlan) ?? [];
   const undone = paidOneWholeSlice(plan, stripeRefundId)
@@ -223,16 +225,14 @@ async function oweOpenRowAgain(tx: Prisma.TransactionClient, prior: StoredAnswer
     const moved = await dashboardAnswerDelegate(tx)!.updateMany({ where: { stripeRefundId: answer.stripeRefundId, undoneAt: null, paymentRecoveryOperationId: operation.id }, data: { sliceIndex: at[0] } });
     claimed(moved.count === 1);
   }
-  return isUntouchedPrePersistedRow(operation) ? holdRowAgain(tx, prior, operation, format) : null;
+  return isUntouchedPrePersistedRow(operation) ? holdRowAgain(tx, prior, operation, format, onlyAsked) : null;
 }
 
 /** A card refund the app would still send by itself is held again on the refund whose answer let it go, unless the runner had it since it was read. */
-async function holdRowAgain(tx: Prisma.TransactionClient, prior: StoredAnswer, operation: AnsweredOperation, format: ClubFormat): Promise<DashboardAnswerExhaustionAlert> {
+async function holdRowAgain(tx: Prisma.TransactionClient, prior: StoredAnswer, operation: AnsweredOperation, format: ClubFormat, onlyAsked: boolean): Promise<DashboardAnswerExhaustionAlert> {
   const full = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id } });
   if (!full) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
-  // A try that timed out may have reached Stripe: the words that say so stay with the row.
-  const mayHaveGone = lastErrorSuggestsStripeMayHaveRefunded(operation.lastError) ? ` ${STRIPE_MAY_HAVE_REFUNDED_BEFORE}` : "";
-  const message = alsoHeldOn(`The Stripe refund link was undone, so automatic retries stay stopped.${mayHaveGone}`, prior.stripeRefundId);
+  const message = heldAgainAfterUndo(operation.lastError, prior.stripeRefundId, onlyAsked);
   const outcome = await markPaymentRecoveryOperationFailed({
     operation: full,
     message,
@@ -350,14 +350,14 @@ export async function undoDashboardRefundAnswer(input: {
         raised.push(owed.operationId);
         for (const charge of [prior.paymentTransactionId, ...owed.charges]) charges.add(charge);
       } else {
-        const held = await oweOpenRowAgain(tx, prior, row, format);
+        const held = await oweOpenRowAgain(tx, prior, row, format, letGo.get(row.id)?.onlyAsked ?? false);
         if (held) exhaustion.push(held);
       }
     }
     // What the answer put back in the queue without paying any of it waits to hear about the refund again, tried once already or not:
     // it is owed whole under the key it was asked for by, so nothing is sent twice.
     for (const row of released) {
-      if (isPaymentRecoveryOperationInFlight(row)) exhaustion.push(await holdRowAgain(tx, prior, row, format));
+      if (isPaymentRecoveryOperationInFlight(row)) exhaustion.push(await holdRowAgain(tx, prior, row, format, letGo.get(row.id)?.onlyAsked ?? false));
     }
     const undone = await table.updateMany({ where: { id: prior.id, undoneAt: null }, data: { undoneAt: new Date() } });
     claimed(undone.count === 1);

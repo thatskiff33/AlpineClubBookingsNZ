@@ -103,6 +103,8 @@ function txFor(rows: ReturnType<typeof operation>[], answers: unknown[] = []) {
       }),
     },
     $executeRaw: vi.fn(async () => 1),
+    // No migration history: every refund counts as new.
+    $queryRaw: vi.fn(async () => [{ present: false }]),
   };
   return { tx, created, updates, audits, owed, findMany, findUnique, recorded };
 }

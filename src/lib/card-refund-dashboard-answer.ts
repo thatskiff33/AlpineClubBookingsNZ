@@ -43,6 +43,8 @@ export type DashboardDebtView = {
   raisedAtMs: number;
   amountCents: number;
   slices: readonly DashboardDebtSlice[];
+  /** The refund whose match with this debt was undone, where an Undo raised the row (`undoneRefundOf`): it can be said to have paid it again. */
+  undoneRefundId?: string;
   /** The row owes debts a person pays back, perhaps several in one sum (`isRowRaisedForAPerson`). */
   raisedForAPerson?: true;
 };
@@ -93,10 +95,10 @@ function sliceRaisedByRefund(
 
 /** Whether a refund could be a debt's at all: the one test every reader below asks. */
 export function debtCouldBePaidBy(
-  debt: { raisedAtMs: number; slices: readonly Pick<DashboardDebtSlice, "owedSinceMs" | "amountCents">[] },
-  refund: Pick<DashboardRefundView, "createdSeconds" | "amountCents">,
+  debt: Pick<DashboardDebtView, "raisedAtMs" | "undoneRefundId"> & { slices: readonly Pick<DashboardDebtSlice, "owedSinceMs" | "amountCents">[] },
+  refund: Pick<DashboardRefundView, "id" | "createdSeconds" | "amountCents">,
 ): boolean {
-  return debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds) || debt.slices.some((slice) => sliceRaisedByRefund(debt, slice, refund));
+  return debt.undoneRefundId === refund.id || debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds) || debt.slices.some((slice) => sliceRaisedByRefund(debt, slice, refund));
 }
 
 /** The owed attribution's slice rule (`sliceTakes`): this charge, exactly the refund's amount, unmarked. */
