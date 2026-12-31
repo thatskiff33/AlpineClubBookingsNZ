@@ -92,9 +92,8 @@ async function organiserPayment(paymentIntent: Stripe.PaymentIntent) {
  * then record its cash, the debt to give it back and the reservation this refund answers, all in one short transaction.
  *
  * - `group-paid`: the payment paid its group, so nothing is owed back and nothing is posted: a settle landed since the apply
- *   was asked again, or the group's receipt names it though the settlement has since moved to another payment. A settlement
- *   posts one receipt, for the first payment the journal recorded for it, so any other that was refunded and replaced is not
- *   recognised here.
+ *   was asked again, or one of the group's receipts names it though the settlement has since moved to another payment (each
+ *   payment has its own, ALP-1367).
  * - `refused`: the journal holds no room for this refund, so it is already reserved or made, or staff have refunded the
  *   payment by hand, which is recorded here. Logged and audited here; the caller tells the officers and asks Stripe for nothing.
  *

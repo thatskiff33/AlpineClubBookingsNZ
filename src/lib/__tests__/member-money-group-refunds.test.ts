@@ -200,8 +200,9 @@ describe("ALP-1367: refunds of a settlement paid twice by card", () => {
     card("a", "re_a", 6_000, "pi_group");
     card("b", "re_b", 4_000, "pi_group");
     card("c", "re_c", 2_250, "pi_second");
-    // The mirror line of a refund is the same money as its card row.
-    g.db.seed("bookingLedgerLine", { id: "c-mirror", bookingId: "c", side: "SETTLEMENT", kind: "CARD_REFUND", anchorKind: "GROUP_SETTLEMENT", anchorId: SETTLEMENT, amountCents: -2_250, postedAt: AT, postingKey: "c-mirror" });
+    // The mirror line of a refund is the same money as its card row, and is only its own joiner's payment's.
+    for (const [child, cents] of [["a", 6_000], ["b", 4_000], ["c", 2_250]] as const) g.db.seed("bookingLedgerLine", { id: `${child}-mirror`, bookingId: child, side: "SETTLEMENT", kind: "CARD_REFUND",
+      anchorKind: "GROUP_SETTLEMENT", anchorId: SETTLEMENT, amountCents: -cents, postedAt: AT, postingKey: `${child}-mirror` });
     // 12,250 back in all: more than the second payment's 4,500, and more than neither payment's own.
     expect(await g.findings()).toEqual([]);
     card("c", "re_c2", 2_500, "pi_second");

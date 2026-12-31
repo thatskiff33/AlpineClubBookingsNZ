@@ -1427,9 +1427,13 @@ Pins: `booking-ledger-group-settlement.realdb.test.ts`, `organiser-extra-doors.r
 
 **Related: `INV-MONEY-048`, `INV-MONEY-049`, `INV-MONEY-057`, `INV-PAY-114`.**
 
-What goes back out of a group organiser's one payment is owed on the JOINER's
+What goes back out of a group organiser's payment is owed on the JOINER's
 booking, by the joiner's owner, and funded only from that joiner's own credit on
-the group's receipt (#4518). Each card refund a joiner's edit, cancellation or
+that payment's receipt (#4518). A settlement refunded in full can be paid again by
+card, and each payment has its own receipt, once (ALP-1367). A receipt is found by
+the payment its own cash line names, never by the one the settlement points at now.
+If a posted receipt does not say which payment it was, no later one posts and the
+group census lists the gap. Each card refund a joiner's edit, cancellation or
 approved appeal owes posts its R05 with its recovery row. Each sender then
 reserves it, under the key it is about to send, before Stripe is asked: a broken
 cap sends nothing, and the edit or cancellation stands. R12 and R13 follow
@@ -1449,11 +1453,14 @@ have a receipt, so its cash counts once. If a refund already answered them,
 both stand and the census names the payment.
 
 The refunds of one group payment never exceed it, and no joiner is counted
-twice; the censuses check both, except refunds paid another way. Stripe requests,
+twice; the censuses check both, except refunds paid another way. The booking
+refund census also lists a succeeded card refund, a group's or not, whose cents
+differ from its R12. It only reads. Stripe requests,
 Xero documents, shares and members' emails are unchanged.
 
 Pins: `member-money-group-refunds.realdb.test.ts`,
-`member-money-group-refunds.test.ts`, `member-money-group-hand-backs.test.ts`,
+`member-money-group-refunds.test.ts`, `member-money-group-receipts.test.ts`,
+`member-money-refunds.test.ts`, `member-money-group-hand-backs.test.ts`,
 `member-money-superseded-group-refund.test.ts`,
 `organiser-child-refund-obligation.test.ts`,
 `card-refund-obligation-census.test.ts`.
