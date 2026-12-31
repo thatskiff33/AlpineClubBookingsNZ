@@ -6987,7 +6987,9 @@ PENDING|FAILED -> same (an open, claimed row that counted the refund is
                        on the plan, status, attempts and nextRetryAt read)
 DEAD -> SUCCEEDED     ("Paid another way": finance:edit, lock(1), then the
                        Payment row; refused (409) when the owed figure moved,
-                       or (#4492) a failed-later row is on the payment, a
+                       or (#4492) a failed-later row is on the payment
+                       (not one that is closed, for a row stopped only to ask
+                       that its payment is or was too short to send, ALP-1242), a
                        plan-less superseded row's sizing refund has not gone
                        back to the card, or that row's charge was already
                        returned by a superseded card-send with less left than
@@ -7252,7 +7254,13 @@ row for an officer; there is no amount matching, no adoption of such a refund
 and no debt close. The payment's other captured charges are read the same way,
 and last of all the payment's debts are taken together: where refunds that have
 gone out come to more than the other debts they were for, and what is left over
-falls on this row, it stops for an officer too (ALP-1129, `INV-PAY-186`). A held
+falls on this row, it stops for an officer too (ALP-1129, `INV-PAY-186`). So it does
+for a refund made by hand in Stripe that fits no debt and that nobody has explained
+(ALP-1242): the row goes `PROCESSING -> FAILED` with its attempts spent and an open
+question about that refund, in one write, and leaves `FAILED` by the officer's answer
+(`FAILED -> PENDING` or `SUCCEEDED`, `INV-PAY-190`), with no time limit. Refunds Stripe
+made before that release was installed do not count, nor, for a cancellation's own
+refund, one recorded before the cancellation. A held
 row keeps the names of the refunds it was held on when "Paid another way" closes
 it, so what they paid of it holds no later debt. The hold and its reason are
 one write, so a worker that stops leaves the row either held or untouched. A charge

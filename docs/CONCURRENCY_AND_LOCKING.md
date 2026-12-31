@@ -10801,6 +10801,30 @@ audit entry follow the commit. It takes no advisory key (`INV-LOCK-001`), only t
 order the mark above uses, Payment row then recovery row (`INV-LOCK-002`), and adds
 no Tier-2 site (`INV-LOCK-003`).
 
+The same transaction writes an open question about each refund made by hand that
+the row is held on and that has no live answer or question (`askAboutHandMadeRefunds`,
+ALP-1242), before the row's own write. Every writer of a payment's dashboard answers
+holds the Payment row, so none can add a second live record between the read and the
+insert; the table's one-live-record index is the backstop. A lost claim rolls the
+questions back with the hold, so no question stands with nothing held on it. An
+officer's answer that leaves a row held works out why (`heldOnBy`) and writes its words
+and questions through the same functions (`holdOnRefundsBeyondDebts`), under `lock(1)` and then the Payment row.
+
+A row the runner stopped only to ask about (`stoppedOnlyToAsk`) is one it was about to
+send, so the answer sends it even beside a refund Stripe failed. That is read from the
+row's words, which each rewrite under the Payment row keeps; the re-arm's audit entry
+keeps it for an Undo, because a try replaces the words. It ends where those words have
+sent an officer to pay the member: another hold says so, or an answer found that the app
+cannot send the row, which adds that to its words by the same compare-and-set. Where the
+payment only holds too little, or a failure leaves that and nothing to ask, what is added
+is that an officer was told to pay it (`toldToPayByBank`): "Paid another way" closes the
+row under its own locks, and no re-arm sends it, whatever comes back to the payment. A
+replaced payment's refund closes by bank only whole, so it keeps its words instead and can
+be tried again once the payment has room.
+The club's money and date format and the marker migration's finish are plain reads: the
+first before the transaction opens (`INV-LOCK-004`), the second inside it, of
+`_prisma_migrations`, taking no lock another writer waits on.
+
 A refund can have paid a debt twice on any of the payment's charges, so the
 preflight first lists and records the captured charges the plan does not refund,
 each as above and outside every transaction: one extra Stripe request a charge.
@@ -10825,7 +10849,8 @@ answer already given, and asks for itself when it runs.
 
 Two rows of one payment read in turn. A row already held on a refund keeps it,
 from the moment the hold commits. Otherwise the first row to ask is held,
-whole. The refund is never left for another waiting row: a door may send that row,
+whole. That is so of a refund made by hand that fits no debt too (ALP-1242): the
+row held keeps the cents it needs, and only what is over holds another. The refund is never left for another waiting row: a door may send that row,
 or the app may give up on it, without this reading. The one exception is a refund
 the owed figure already places on another open row that nobody can be sending: it
 is that row's. This hold therefore puts no cent of a refund on two rows, whichever

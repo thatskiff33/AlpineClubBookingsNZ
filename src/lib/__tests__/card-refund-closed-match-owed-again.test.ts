@@ -47,6 +47,8 @@ function harness({ row = operation(), others = [] as Array<ReturnType<typeof ope
   const writes = { plans: [] as unknown[], raised: [] as Array<Record<string, unknown>>, questions: [] as unknown[], audits: [] as Array<{ metadata: Record<string, unknown> }> };
   const tx = {
     $executeRaw: vi.fn(async () => 1),
+    // No migration history: every refund counts as new.
+    $queryRaw: vi.fn(async () => [{ present: false }]),
     payment: { findUnique: vi.fn(async () => payment) },
     paymentRecoveryOperation: {
       findMany: vi.fn(async () => [row, ...others]),

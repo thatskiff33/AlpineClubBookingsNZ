@@ -17,7 +17,7 @@ import {
   DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING,
   DEAD_CARD_REFUND_CLOSED,
 } from "@/lib/card-refund-dead-row";
-import { releasedByAnswersAbout } from "@/lib/card-refund-hold-refunds";
+import { releasedByAnswersAbout, stoppedOnlyToAsk } from "@/lib/card-refund-hold-refunds";
 import { sliceResendsAFailure } from "@/lib/card-refund-dashboard-answer-store";
 import { auditNothingLeftOwed, nothingLeftOwedData } from "@/lib/card-refund-nothing-left-owed";
 import { markSlice } from "@/lib/card-refund-plan-write";
@@ -287,7 +287,7 @@ export async function rearmDeadCardRefundRow(
         previousAttempts: operation.attempts,
         previousStatus: operation.status,
         previousLastError: operation.lastError?.slice(0, 500) ?? null,
-        ...(input.releasedBy ? { releasedByStripeRefundIds: [...input.releasedBy] } : {}),
+        ...(input.releasedBy ? { releasedByStripeRefundIds: [...input.releasedBy], stoppedOnlyToAsk: stoppedOnlyToAsk(operation) } : {}),
       },
     },
     tx,
@@ -298,18 +298,20 @@ export async function rearmDeadCardRefundRow(
 /**
  * ALP-1203 (`INV-PAY-190`): which of these rows an officer's answer about this refund last put back in the queue. Read from the audit
  * entry the re-arm writes in its own transaction: the row's own words go as soon as the runner takes it, and a row waiting to be tried
- * again must still be found. A row put back again since, for another reason, is not this answer's.
+ * again must still be found. A row put back again since, for another reason, is not this answer's. With each, whether the app had stopped it
+ * only to ask (`stoppedOnlyToAsk`, ALP-1242), which an Undo holds it for again; an entry an older release wrote does not say so.
  */
-export async function releasedByAnswerAbout(tx: Prisma.TransactionClient, operationIds: readonly string[], stripeRefundId: string): Promise<Set<string>> {
+export async function releasedByAnswerAbout(tx: Prisma.TransactionClient, operationIds: readonly string[], stripeRefundId: string): Promise<Map<string, { onlyAsked: boolean }>> {
   const entries = await tx.auditLog.findMany({
     where: { action: TRY_CARD_AGAIN_ACTION, entityType: "PaymentRecoveryOperation", entityId: { in: [...operationIds] } },
     select: { entityId: true, metadata: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
-  const last = new Map(entries.map(({ entityId, metadata }) => [entityId, metadata as { releasedByStripeRefundIds?: unknown } | null]));
-  return new Set(operationIds.filter((id) => {
-    const names = last.get(id)?.releasedByStripeRefundIds;
-    return Array.isArray(names) && names.includes(stripeRefundId);
+  const last = new Map(entries.map(({ entityId, metadata }) => [entityId, metadata as { releasedByStripeRefundIds?: unknown; stoppedOnlyToAsk?: unknown } | null]));
+  return new Map(operationIds.flatMap((id) => {
+    const entry = last.get(id);
+    const names = entry?.releasedByStripeRefundIds;
+    return Array.isArray(names) && names.includes(stripeRefundId) ? [[id, { onlyAsked: entry?.stoppedOnlyToAsk === true }] as const] : [];
   }));
 }
 

@@ -28,7 +28,7 @@ import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { markSlice, writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DeadCardRefundActionError } from "@/lib/card-refund-dead-row";
-import { cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
+import { undoneRefundOf } from "@/lib/card-refund-raised-debts";
 import { oweDashboardRefundMatchedAlerts } from "@/lib/dashboard-refund-match-alert";
 import {
   CARD_REFUND_OPERATION_WHERE,
@@ -145,6 +145,7 @@ export function debtView(operation: Pick<OpenRow, "id" | "amountCents" | "alloca
       ...(slice.madeRefundId ? { markedRefundId: slice.madeRefundId } : {}),
       ...(slice.owedSince ? { owedSinceMs: Date.parse(slice.owedSince) } : {}),
     })),
+    ...(undoneRefundOf(operation) ? { undoneRefundId: undoneRefundOf(operation) } : {}),
     ...(isRowRaisedForAPerson(operation.idempotencyKey) ? { raisedForAPerson: true as const } : {}),
   };
 }
@@ -408,6 +409,25 @@ async function writeDecisions(
 }
 
 /**
+ * ALP-1242 (`INV-PAY-176`): an open question about each of these refunds that nobody has answered or been asked about, in the transaction
+ * that holds a card refund on them. Every one was made by hand. The caller holds the Payment row, as every writer of this payment's answers
+ * does, so no second live record can come between the read and the write. One that counts always has its card payment (`isCountedCardRefund`).
+ */
+export async function askAboutHandMadeRefunds(
+  tx: Prisma.TransactionClient,
+  payment: { id: string; refunds: readonly { stripeRefundId: string; paymentTransactionId: string | null; amountCents: number }[] },
+  stripeRefundIds: readonly string[],
+): Promise<void> {
+  const table = dashboardAnswerDelegate(tx);
+  if (!table || stripeRefundIds.length === 0) return;
+  const live = new Set((await loadAnswers(tx, payment.id)).map((answer) => answer.stripeRefundId));
+  for (const { stripeRefundId, paymentTransactionId, amountCents } of payment.refunds) {
+    if (!stripeRefundIds.includes(stripeRefundId) || live.has(stripeRefundId) || paymentTransactionId === null) continue;
+    await table.create({ data: { paymentId: payment.id, paymentTransactionId, stripeRefundId, amountCents, answered: false, source: "automatic" } });
+  }
+}
+
+/**
  * An officer's answer (`INV-PAY-190`): the refund paid the debt named, or, with none, none of them. It answers the open question, or
  * makes the record where a hold named a refund nobody had asked about. A debt is recorded with no slice until the refund's cents have
  * fallen on one (`recordAnswersOnTheirSlices`); the audit entry keeps the debt the officer picked.
@@ -515,12 +535,7 @@ export async function withListedDashboardRefunds<T extends { operationId: string
       debt: debtView(operation),
     })),
   );
-  // A part close's rest keeps its slice's `undoneRefundId`, but the close raised that row, not the Undo.
-  const undone = new Map(
-    operations
-      .filter((operation) => cardRefundStillOwedSource(operation.idempotencyKey)?.kind === "undone-answer")
-      .map((operation) => [operation.id, parseRefundAllocationPlan(operation.allocationPlan)?.find((slice) => slice.undoneRefundId)?.undoneRefundId]),
-  );
+  const undone = new Map(operations.map((operation) => [operation.id, undoneRefundOf(operation)]));
   return rows.map((row) => {
     const dashboardRefunds = choices.get(row.operationId);
     const undoneRefundId = undone.get(row.operationId);
@@ -548,7 +563,7 @@ export async function dashboardRefundChoicesByOperation(
       const createdSeconds = refundSeconds.get(answer.stripeRefundId);
       // No stored Stripe time: still offer the question, so "paid none" stays
       // available. Naming a debt is refused until that time is known.
-      const inTime = createdSeconds === undefined || debtCouldBePaidBy(row.debt, { createdSeconds, amountCents: answer.amountCents });
+      const inTime = createdSeconds === undefined || debtCouldBePaidBy(row.debt, { id: answer.stripeRefundId, createdSeconds, amountCents: answer.amountCents });
       if (!answer.answered) {
         if (inTime) choices.push({ ...shown, state: "ask" });
       } else if (namesThis) choices.push({ ...shown, state: "answered" });
