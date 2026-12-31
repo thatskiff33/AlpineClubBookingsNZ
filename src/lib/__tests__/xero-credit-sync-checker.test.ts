@@ -24,7 +24,13 @@ import {
   type CreditSyncDriftReportEmail,
 } from "@/lib/email-templates/admin-xero-reports";
 import type { ClubFormat } from "@/lib/club-format";
+import { oweCancelledCreditChange } from "@/lib/xero-cancelled-credit-told";
+import { createAlertCooldownFake } from "./helpers/alert-cooldown-fake";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+
+/** What is owed and what was told of cancelled bookings (ALP-1408). */
+const cooldown = createAlertCooldownFake();
+beforeEach(() => cooldown.reset());
 
 interface FakeDbState {
   cronJobRun: unknown;
@@ -48,7 +54,14 @@ interface FakeDbState {
     id: string;
     member: { firstName: string; lastName: string };
     payment: { id: string | null; xeroInvoiceId: string | null } | null;
+    status?: string;
   }>;
+  /** ALP-1408: the note allocations recorded on the (one) cancelled booking, in cents by note. */
+  slices?: Record<string, number>;
+  /** ALP-1408: what the cancellation gave back, one value a read; the last repeats. */
+  restoredCents?: number[];
+  /** ALP-1408: what an overpayment holds of the applied credit. */
+  overpaymentCents?: number;
   inFlightOpBookingPaymentIds: Set<string>;
 }
 
@@ -61,7 +74,13 @@ function makeDb(state: FakeDbState) {
       // Population query: one row per (booking, stamped credit-note id). The
       // checker keeps the credit-note ids so it can restrict the Xero-side sum
       // to the member's own notes (Finding #2501-1).
-      findMany: vi.fn(async () => {
+      findMany: vi.fn(async ({ where }: { where: { OR?: unknown } }) => {
+        // The cancellation's restore rows (`cancellationCreditRestoreWhere`).
+        if (where.OR) {
+          const [now = 0, ...later] = state.restoredCents ?? [];
+          if (later.length > 0) state.restoredCents = later;
+          return now ? [{ amountCents: now }] : [];
+        }
         const rows: Array<{
           appliedToBookingId: string;
           xeroCreditNoteId: string;
@@ -93,7 +112,14 @@ function makeDb(state: FakeDbState) {
     },
     booking: {
       findMany: vi.fn(async () => state.bookings),
+      findUnique: vi.fn(async () => state.bookings[0]),
     },
+    memberCreditNoteAllocation: {
+      findMany: vi.fn(async () => Object.entries(state.slices ?? {}).map(([xeroCreditNoteId, amountCents]) => ({ xeroCreditNoteId, amountCents }))),
+      aggregate: vi.fn(async () => ({ _sum: { amountCents: Object.values(state.slices ?? {}).reduce((sum, cents) => sum + cents, 0) } })),
+    },
+    memberCreditCashAllocation: { aggregate: vi.fn(async () => ({ _sum: { heldCents: state.overpaymentCents ?? 0 } })) },
+    alertCooldown: cooldown.delegate,
     xeroSyncOperation: {
       findFirst: vi.fn(async ({ where }: { where: { localId: string } }) =>
         state.inFlightOpBookingPaymentIds.has(where.localId) ? { id: "op_1" } : null
@@ -332,6 +358,102 @@ describe("reconcileXeroCreditSync", () => {
       localCents: 5000,
       xeroCents: 8000,
       deltaCents: 3000,
+    });
+  });
+
+  // ALP-1408: a cancelled booking's applied rows stay as they are whatever Xero does, and only being TOLD quiets the check.
+  describe("a cancelled booking is compared with its applied rows, and is quiet only where officers were told", () => {
+    type Alert = "sent" | "owed";
+    /** The changes the inbound sync recorded, in order: from and to, and what became of each one's alert. */
+    async function recorded(changes: Array<{ from: number; to: number; alert: Alert }>, appliedCents: number) {
+      for (const { from, to, alert } of changes) {
+        const { changeId } = await oweCancelledCreditChange(cooldown.store, { bookingId: "bk_1", appliedCents, beforeCents: from, allocatedCents: to, creditNoteId: "cn_1", errorMessage: "changed" });
+        if (alert === "sent") cooldown.rows.set(`cancelled-booking-credit-change:bk_1:${changeId}`, { key: `cancelled-booking-credit-change:bk_1:${changeId}`, lastAlertedAt: new Date(), awaitingSendSince: null, replayAlert: null });
+      }
+    }
+    async function check(notes: CreditSyncInvoiceRead["notes"], { changes = [], applied = 5_000, ...state }: Partial<FakeDbState> & { status?: string; invoiceId?: string | null; applied?: number; changes?: Parameters<typeof recorded>[0] } = {}) {
+      await recorded(changes, applied);
+      const db = makeDb({
+        cronJobRun: null,
+        stampedCreditNoteIdsByBooking: applied ? { bk_1: ["cn_1"] } : {},
+        netCentsByBooking: applied ? { bk_1: applied } : {},
+        bookings: [{ ...bookingRow("bk_1", state.invoiceId === undefined ? "inv_1" : state.invoiceId), status: state.status ?? "CANCELLED" }],
+        inFlightOpBookingPaymentIds: new Set(),
+        ...state,
+      });
+      const result = await reconcileXeroCreditSync(CLUB_FORMAT_TEST, {
+        db,
+        minRecheckIntervalMs: 0,
+        readInvoiceCreditAllocation: async () => invoiceRead(notes.reduce((sum, note) => sum + note.appliedCents, 0), notes),
+        sendAlert,
+      });
+      return { drift: sendAlert.mock.calls.flatMap(([report]) => report.drifts.map((drift) => `${drift.kind} ${drift.deltaCents}`)), checked: result.checkedBookings };
+    }
+
+    it.each([
+      { name: "a removal officers were told of", changes: [{ from: 5_000, to: 0, alert: "sent" as const }], notes: [], drift: [] },
+      { name: "a removal recorded, its alert still owed", changes: [{ from: 5_000, to: 0, alert: "owed" as const }], notes: [], drift: ["missing_in_xero 5000"] },
+      { name: "a removal nobody recorded", changes: [], notes: [], drift: ["missing_in_xero 5000"] },
+      { name: "a cut to 30 dollars nobody was told of, then a told removal", changes: [{ from: 3_000, to: 0, alert: "sent" as const }], notes: [], drift: ["missing_in_xero 5000"] },
+      { name: "a further cut after a told one", changes: [{ from: 5_000, to: 3_000, alert: "sent" as const }], notes: [stampedNote(1_000)], drift: ["missing_in_xero 4000"] },
+      { name: "a told removal put back", changes: [{ from: 5_000, to: 0, alert: "sent" as const }], notes: [stampedNote(5_000)], drift: [] },
+      { name: "a told removal put back, then removed again and never synced", changes: [{ from: 5_000, to: 0, alert: "sent" as const }], slices: { cn_1: 5_000 } as Record<string, number>, notes: [], drift: ["missing_in_xero 5000"] },
+      { name: "a told rise on a second note, which stamped no applied row", changes: [{ from: 5_000, to: 8_000, alert: "sent" as const }], slices: { cn_1: 5_000, cn_2: 3_000 } as Record<string, number>, notes: [stampedNote(5_000), stampedNote(3_000, "cn_2")], drift: [] },
+    ])("$name: $drift", async ({ changes, slices, notes, drift }) => {
+      expect(await check(notes, { changes, slices })).toEqual({ drift, checked: 1 });
+    });
+
+    it("80 dollars applied and 50 in Xero is still reported once the booking is cancelled", async () => {
+      expect(await check([stampedNote(5_000)], { applied: 8_000, slices: { cn_1: 5_000 } })).toEqual({ drift: ["missing_in_xero 3000"], checked: 1 });
+    });
+
+    it("a live booking is never quieted by what was told", async () => {
+      expect(await check([], { status: "PAID", changes: [{ from: 5_000, to: 0, alert: "sent" }] })).toEqual({ drift: ["missing_in_xero 5000"], checked: 1 });
+    });
+
+    it("a give-back that finishes while the check runs is no drift: the applied rows are read again after Xero", async () => {
+      expect(await check([stampedNote(3_000)], { netCentsByBookingFresh: { bk_1: 3_000 }, slices: { cn_1: 3_000 } })).toEqual({ drift: [], checked: 1 });
+    });
+
+    it.each([
+      { name: "its alert is owed: reported", alert: "owed" as const, drift: ["excess_in_xero 5000"], checked: 1 },
+      { name: "its alert was sent: not even read", alert: "sent" as const, drift: [], checked: 0 },
+    ])("a booking that used no credit of its own, which has no applied row to be found by; $name", async ({ alert, drift, checked }) => {
+      expect(await check([stampedNote(5_000)], { applied: 0, slices: { cn_1: 5_000 }, changes: [{ from: 0, to: 5_000, alert }] })).toEqual({ drift, checked });
+    });
+
+    describe("200 dollars applied and no stamped row: its notes were allocated after the cancel, so only what the club kept is expected", () => {
+      const after = (cents: number, state: Parameters<typeof check>[1] = {}) =>
+        check([stampedNote(cents)], { applied: 20_000, stampedCreditNoteIdsByBooking: {}, slices: { cn_1: cents }, restoredCents: [10_000], changes: [{ from: 0, to: cents, alert: "owed" }], ...state });
+
+      it.each([
+        { name: "the 100 kept", cents: 10_000, drift: [] },
+        { name: "a dollar more", cents: 10_100, drift: ["excess_in_xero 100"] },
+        { name: "40 dollars less", cents: 6_000, drift: ["missing_in_xero 4000"] },
+        { name: "with nothing returned, 100 of the 200", cents: 10_000, restoredCents: [0], drift: ["missing_in_xero 10000"] },
+        { name: "with more returned than applied, never below nothing", cents: 100, restoredCents: [30_000], drift: ["excess_in_xero 100"] },
+        { name: "with 30 dollars of the kept 100 held by an overpayment, 70", cents: 7_000, overpaymentCents: 3_000, drift: [] },
+        { name: "a credit restored while the check runs, read again after Xero", cents: 10_000, restoredCents: [0, 10_000], drift: [] },
+      ])("$name: $drift", async ({ cents, drift, ...state }) => {
+        expect(await after(cents, state)).toEqual({ drift, checked: 1 });
+      });
+
+      it("where the position was told, the applied credit in full is what the record is matched on", async () => {
+        const told = await after(0, { slices: {}, changes: [{ from: 0, to: 5_000, alert: "owed" }, { from: 20_000, to: 0, alert: "sent" }] });
+        expect(told).toEqual({ drift: [], checked: 1 });
+      });
+
+      it("a booking with a stamped row was allocated before the cancel, so all 200 is still expected", async () => {
+        expect(await after(10_000, { stampedCreditNoteIdsByBooking: { bk_1: ["cn_1"] } })).toEqual({ drift: ["missing_in_xero 10000"], checked: 1 });
+      });
+
+      it("with no invoice left, the kept 100 is what has none", async () => {
+        expect(await after(0, { invoiceId: null })).toEqual({ drift: ["no_invoice 10000"], checked: 1 });
+      });
+    });
+
+    it("the same booking with no invoice left expects nothing in Xero, so nothing is out of step", async () => {
+      expect(await check([], { applied: 0, invoiceId: null, changes: [{ from: 0, to: 5_000, alert: "owed" }] })).toEqual({ drift: [], checked: 1 });
     });
   });
 

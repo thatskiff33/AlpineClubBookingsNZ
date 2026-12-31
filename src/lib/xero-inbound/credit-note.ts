@@ -14,10 +14,11 @@ import { recountAfterCreditNoteReading } from "./credit-note-reading-recount";
 import { dedupeXeroObjectLinks, getDerivedInboundAllocationRole, isDeletedXeroPaymentStatus } from "./object-links";
 import { creditNotePaymentsForAbsence, retireDeletedPaymentLinksAbsentFromPayload } from "./deleted-payment-links";
 import { writeXeroInboundAuditLogs } from "./audit";
-import { type XeroAuditLocalLink } from "./types";
+import type { AccountCreditAllocationRepairResult, AccountCreditAllocationTarget, XeroAuditLocalLink } from "./types";
 import { repairAccountCreditAllocationBusinessState, resolveAccountCreditPaymentsFromMemberCredits, resolveAppliedCreditPaymentsFromLocalProvenance } from "./credit-note-repairs";
 import { writeCreditNoteLinks } from "./modification-note-status-write";
 import { creditNoteReadingLinks, refundLinksForUncoveredPayments, refundPaymentsOfReading } from "./credit-note-reading-links";
+import { allocationsPutBackInXero } from "./cancelled-booking-credit";
 import type { BankTransferFloorAlert } from "./credit-note-bank-transfer-floor";
 import { accountCreditNoteHeld, accountCreditNoteRaisedFor, stampCancellationCreditXeroNote } from "@/lib/xero-account-credit-note-stamp";
 import { accountCreditNoteReadingIsCurrent } from "@/lib/xero-account-credit-note-reading";
@@ -56,6 +57,15 @@ async function readXeroCreditNote(creditNoteId: string) {
   const creditNote = response.body.creditNotes?.[0];
   if (!creditNote?.creditNoteID) throw new XeroCreditNoteNotFoundError(creditNoteId);
   return { xero, tenantId, creditNote: creditNote as typeof creditNote & { creditNoteID: string } };
+}
+
+/** The applied-credit repair of what the reading allocates; `readingMetadata` is refused when the account-credit row has moved past it (#4347). */
+async function repairAllocationsOfReading({ creditNoteId, noteIsMatched, allocationTargets, readingMetadata }: { creditNoteId: string; noteIsMatched: boolean; allocationTargets: AccountCreditAllocationTarget[]; readingMetadata: unknown }): Promise<AccountCreditAllocationRepairResult> {
+  if (noteIsMatched) return repairAccountCreditAllocationBusinessState(creditNoteId, allocationTargets, readingMetadata);
+  // ALP-1408: a cancelled booking's allocation, ended and then put back in Xero, is found by its ended link.
+  const putBack = await allocationsPutBackInXero(creditNoteId, allocationTargets);
+  if (putBack.length > 0) return repairAccountCreditAllocationBusinessState(creditNoteId, putBack, readingMetadata, { cancelledBookingsOnly: true });
+  return { matchedPayments: 0, createdAppliedCredits: 0, updatedAppliedCredits: 0, updatedAppliedPayments: 0, skippedAllocations: 0 };
 }
 
 export async function reconcileXeroCreditNote(creditNoteId: string) {
@@ -288,20 +298,10 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
       role: "REFUND_CREDIT_NOTE",
     }));
 
-  const accountCreditAllocationRepair =
-    accountCreditPayments.length > 0 || appliedCreditPayments.length > 0
-      ? await repairAccountCreditAllocationBusinessState(
-          creditNote.creditNoteID,
-          allocationTargets,
-          readingMetadata, // #4347: refused when the account-credit row has moved past it
-        )
-      : {
-          matchedPayments: 0,
-          createdAppliedCredits: 0,
-          updatedAppliedCredits: 0,
-          updatedAppliedPayments: 0,
-          skippedAllocations: 0,
-        };
+  const accountCreditAllocationRepair = await repairAllocationsOfReading({
+    creditNoteId: creditNote.creditNoteID, allocationTargets, readingMetadata,
+    noteIsMatched: accountCreditPayments.length > 0 || appliedCreditPayments.length > 0,
+  });
 
   // #4288: read again here, after the recount, for the same reason.
   const refundPaymentSourceLinks = await withoutVoidedRefundNoteRows(resolvedCreditNoteLinks);

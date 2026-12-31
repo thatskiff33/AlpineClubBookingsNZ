@@ -43,6 +43,16 @@
  * state as drift. The STAMPED credit-note ids select the population AND scope the
  * Xero-side comparison to the member-account allocation.
  *
+ * A CANCELLED BOOKING (ALP-1408, `INV-PAY-194`) keeps its BOOKING_APPLIED rows
+ * whatever Xero does afterwards, and the inbound sync tells officers of the
+ * change. It is compared as any other, and is quiet only where Xero stands at
+ * exactly a position they were TOLD of (`xero-cancelled-credit-told.ts`) and the
+ * app has recorded that same total: a change recorded but not told, its alert
+ * still owed or given up on, is drift, and so is one the sync never recorded.
+ * A cancelled booking with an untold change is scanned even with no stamped row.
+ * Its notes were then allocated after the cancel, so what is expected in Xero is
+ * the credit the club KEPT, not all that was applied.
+ *
  * DISCIPLINE (Critical — Xero + money):
  *  - READ-ONLY. It NEVER mutates financial state to "fix" drift: the owner asked
  *    for a warning, not an auto-correct. An auto-correct here would risk masking
@@ -70,7 +80,7 @@
  * already surfaced by the Xero reconciliation report. See the report for the
  * carried-forward follow-ups.
  */
-import { CreditType } from "@prisma/client";
+import { CreditType, type BookingStatus } from "@prisma/client";
 import { prisma } from "./prisma";
 import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
@@ -78,6 +88,9 @@ import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { callXeroApi, getAuthenticatedXeroClient } from "./xero-api-client";
 import { XERO_CRON_JOB_NAMES } from "./xero-cron-jobs";
 import { sendAdminCreditSyncDriftAlert } from "@/lib/email";
+import { CANCELLED_BOOKING_STATUS } from "@/lib/member-credit-booking-rows";
+import { creditPositionWasTold, listBookingsWithUntoldCreditChange } from "@/lib/xero-cancelled-credit-told";
+import { keptCreditNotesMayHoldCents, restoredCreditAtCancel } from "@/lib/xero-inbound/cancelled-booking-credit";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import type { ClubFormat } from "@/lib/club-format";
 import {
@@ -244,6 +257,77 @@ async function readBookingNetAppliedCredit(
   return Math.max(0, -(agg._sum.amountCents ?? 0));
 }
 
+/**
+ * The credit expected on the booking's invoice, of the `appliedCents` its rows
+ * hold: all of it, except on a cancelled booking with no stamped row (ALP-1408).
+ * Its notes were allocated after the cancel, which leaves only what the club
+ * kept to allocate, so expecting the rest would ask for too much, for good.
+ */
+async function readExpectedCredit(
+  db: typeof prisma,
+  bookingId: string,
+  stampedNoteIds: ReadonlySet<string> | undefined,
+  appliedCents: number
+): Promise<number> {
+  if (stampedNoteIds) return appliedCents;
+  const restoredCents = await restoredCreditAtCancel(db, bookingId);
+  return restoredCents === null ? appliedCents : keptCreditNotesMayHoldCents(db, bookingId, { appliedCents, restoredCents });
+}
+
+/**
+ * The member-account credit on a booking's live invoice, note by note.
+ *
+ * Finding #2501-1: compare ONLY the member-account credit allocation. Xero's
+ * invoice.amountCredited is the total of EVERY credit note allocated to the
+ * invoice — including a downward-reprice modification credit note
+ * (createXeroCreditNoteForModification), which is NOT a MemberCredit
+ * BOOKING_APPLIED row and so never enters `localCents`. Comparing against it
+ * would report a permanent false `excess_in_xero` on every credit-using booking
+ * later trimmed downward. Instead, sum the per-note applied amounts RESTRICTED to
+ * the credit notes BookingApp itself stamped for this booking. A cancelled
+ * booking's notes are also those the inbound sync recorded on it (ALP-1408): one
+ * an officer allocated after the cancel stamps no applied row, and the position
+ * officers were told of counts it. `recordedCents` is what those records total.
+ */
+async function readMemberCreditOnInvoice(
+  db: typeof prisma,
+  booking: { id: string; status: BookingStatus },
+  read: CreditSyncInvoiceRead,
+  stampedNoteIds: ReadonlySet<string> | undefined
+): Promise<{ stampedNotes: CreditSyncInvoiceNote[]; xeroCents: number; recordedCents: number }> {
+  const recorded =
+    booking.status === CANCELLED_BOOKING_STATUS
+      ? await db.memberCreditNoteAllocation.findMany({
+          where: { appliedToBookingId: booking.id },
+          select: { xeroCreditNoteId: true, amountCents: true },
+        })
+      : [];
+  const memberNoteIds = new Set([...(stampedNoteIds ?? []), ...recorded.map((slice) => slice.xeroCreditNoteId)]);
+  const stampedNotes = read.notes.filter(
+    (note) => note.creditNoteId !== null && memberNoteIds.has(note.creditNoteId)
+  );
+  return {
+    stampedNotes,
+    xeroCents: stampedNotes.reduce((sum, note) => sum + note.appliedCents, 0),
+    recordedCents: recorded.reduce((sum, slice) => sum + slice.amountCents, 0),
+  };
+}
+
+/**
+ * Whether officers were told of a cancelled booking's difference (ALP-1408): of
+ * exactly this position, and the app has recorded it as it stands. A later
+ * change the sync never recorded can bring Xero back to a position told before.
+ */
+async function differenceWasTold(
+  db: typeof prisma,
+  booking: { id: string; status: BookingStatus },
+  at: { appliedCents: number; xeroCents: number; recordedCents: number },
+  now: Date
+): Promise<boolean> {
+  if (booking.status !== CANCELLED_BOOKING_STATUS || at.recordedCents !== at.xeroCents) return false;
+  return creditPositionWasTold(db, booking.id, { appliedCents: at.appliedCents, allocatedCents: at.xeroCents }, now);
+}
+
 function isCompletePassSummary(summary: unknown): boolean {
   return (
     !!summary &&
@@ -341,7 +425,10 @@ export async function reconcileXeroCreditSync(
     ids.add(row.xeroCreditNoteId);
   }
 
-  const populationIds = [...stampedCreditNoteIdsByBooking.keys()].sort(); // deterministic order
+  // ALP-1408: a cancelled booking that used no credit has no stamped row, so an
+  // alert about it that was lost would have nothing behind it.
+  const untoldIds = new Set(await listBookingsWithUntoldCreditChange(db, now));
+  const populationIds = [...new Set([...stampedCreditNoteIdsByBooking.keys(), ...untoldIds])].sort(); // deterministic order
 
   if (populationIds.length === 0) {
     logger.info({ scannedBookings: 0 }, "Credit sync check: no stamped applied credit to reconcile");
@@ -381,7 +468,7 @@ export async function reconcileXeroCreditSync(
   // Only bookings that CURRENTLY hold applied credit expected on a Xero invoice.
   // A fully-clamped booking (net 0) is not drift-relevant here; its stuck
   // deallocation, if any, surfaces as a FAILED op in the reconciliation report.
-  const bookingIds = cappedIds.filter((id) => (localByBooking.get(id) ?? 0) > 0);
+  const bookingIds = cappedIds.filter((id) => (localByBooking.get(id) ?? 0) > 0 || untoldIds.has(id));
 
   const scannedBookings = bookingIds.length;
   if (scannedBookings === 0) {
@@ -393,6 +480,7 @@ export async function reconcileXeroCreditSync(
     where: { id: { in: bookingIds } },
     select: {
       id: true,
+      status: true,
       member: { select: { firstName: true, lastName: true } },
       // #3369: the owner may be an Organisation; bookingOwner() reads both.
       organisation: { select: { name: true, email: true } },
@@ -407,7 +495,6 @@ export async function reconcileXeroCreditSync(
   let completePass = !truncated;
 
   for (const bookingId of bookingIds) {
-    const localCents = localByBooking.get(bookingId) ?? 0;
     const booking = bookingById.get(bookingId);
     if (!booking) {
       // Booking hard-deleted since the groupBy; nothing to reconcile against.
@@ -416,6 +503,8 @@ export async function reconcileXeroCreditSync(
       continue;
     }
 
+    const stampedNoteIds = stampedCreditNoteIdsByBooking.get(bookingId);
+    const localCents = await readExpectedCredit(db, bookingId, stampedNoteIds, localByBooking.get(bookingId) ?? 0);
     const memberName =
       `${bookingOwner(booking).member.firstName} ${bookingOwner(booking).member.lastName}`.trim() || "Member";
     const paymentId = booking.payment?.id ?? null;
@@ -424,6 +513,7 @@ export async function reconcileXeroCreditSync(
     // Finding: applied credit believed on a Xero invoice, but none is linked.
     if (!invoiceId) {
       checkedBookings += 1;
+      if (localCents === 0) continue; // an untold change's booking that expects no credit
       drifts.push({
         kind: "no_invoice",
         bookingId,
@@ -472,19 +562,7 @@ export async function reconcileXeroCreditSync(
       continue;
     }
 
-    // Finding #2501-1: compare ONLY the member-account credit allocation. Xero's
-    // invoice.amountCredited is the total of EVERY credit note allocated to the
-    // invoice — including a downward-reprice modification credit note
-    // (createXeroCreditNoteForModification), which is NOT a MemberCredit
-    // BOOKING_APPLIED row and so never enters `localCents`. Comparing against it
-    // would report a permanent false `excess_in_xero` on every credit-using
-    // booking later trimmed downward. Instead, sum the per-note applied amounts
-    // RESTRICTED to the credit notes BookingApp itself stamped for this booking.
-    const stampedNoteIds = stampedCreditNoteIdsByBooking.get(bookingId);
-    const stampedNotes = read.notes.filter(
-      (note) => note.creditNoteId !== null && !!stampedNoteIds?.has(note.creditNoteId)
-    );
-    const xeroCents = stampedNotes.reduce((sum, note) => sum + note.appliedCents, 0);
+    const { stampedNotes, xeroCents, recordedCents } = await readMemberCreditOnInvoice(db, booking, read, stampedNoteIds);
 
     if (xeroCents === localCents) {
       checkedBookings += 1;
@@ -502,9 +580,14 @@ export async function reconcileXeroCreditSync(
       completePass = false;
       continue;
     }
-    const freshLocalCents = await readBookingNetAppliedCredit(db, bookingId);
+    const freshAppliedCents = await readBookingNetAppliedCredit(db, bookingId);
+    const freshLocalCents = await readExpectedCredit(db, bookingId, stampedNoteIds, freshAppliedCents);
     if (freshLocalCents === xeroCents) {
       // Snapshot skew, not drift: the fresh local net now matches Xero.
+      checkedBookings += 1;
+      continue;
+    }
+    if (await differenceWasTold(db, booking, { appliedCents: freshAppliedCents, xeroCents, recordedCents }, now)) {
       checkedBookings += 1;
       continue;
     }
