@@ -1389,6 +1389,17 @@ async function clean() {
         expect(await ledger()).toBe(0);
       });
 
+      it("refuses one while another booking holds the whole lodge, and says that is why", async () => {
+        await parkUnmarked();
+        await setCapacity(LODGE_A, 5);
+        await booking(PAT, { status: "PAID", checkIn: "2026-09-03" });
+        await prisma.booking.update({ where: { id: PAT }, data: { wholeLodgeHold: true } });
+        expect(await approve()).toMatchObject({ status: 409, body: { error: expect.stringMatching(/another booking holds the whole lodge.*nothing was changed\. clear that hold/i) } });
+        expect(await stored(SAM)).toEqual({ status: "AWAITING_REVIEW", ...FREE });
+        await prisma.booking.update({ where: { id: PAT }, data: { wholeLodgeHold: false } });
+        expect(await approve()).toMatchObject({ status: 200, body: { booked: true } });
+      });
+
       it("books one its credit covers, and gives the rest back", async () => {
         await parkUnmarked({ free: false });
         await applyCredit(18000);

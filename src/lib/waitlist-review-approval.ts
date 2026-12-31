@@ -225,12 +225,16 @@ async function refuseWithoutBeds(
   stay: StayNights,
 ): Promise<void> {
   if (bookingHasCapacityOverride(current)) return;
-  const { available } = await checkCapacityForGuestRanges(
+  const { available, nightDetails } = await checkCapacityForGuestRanges(
     current.lodgeId, stay.checkIn, stay.checkOut, stay.guests, current.id, tx,
   );
   if (!available) {
+    // Freeing a bed cannot help on a night another booking holds the whole lodge.
+    const [cause, remedy] = nightDetails.some((night) => night.wholeLodgeHeld)
+      ? ["another booking holds the whole lodge on at least one of its nights", "Clear that hold"]
+      : ["the lodge has no bed for it", "Free a bed"];
     throw refusal(
-      "There is nothing left to pay, so approving books this stay now, and the lodge has no bed for it. Nothing was changed. Free a bed and approve again, or decline the booking.",
+      `There is nothing left to pay, so approving books this stay now, and ${cause}. Nothing was changed. ${remedy} and approve again, or decline the booking.`,
     );
   }
 }

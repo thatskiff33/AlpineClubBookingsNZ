@@ -24,5 +24,6 @@ Mutation evidence (ALP-1324), each guard taken out once and `waitlist-review-app
 - something still to pay not leaving it out: 2 red
 - the bed check removed: 4 red; beds asked for on every night, a finished stay included: 2 red
 - a lost PAID claim ignored: 1 red
+- another booking's whole-lodge hold not named as the cause of a refusal: 1 red, and 1 red in `waitlist-nights-left.realdb.test.ts`
 
 Before the fix, seven of the ten new cases failed on PostgreSQL in `waitlist-nights-left.realdb.test.ts` and `children-need-an-adult.realdb.test.ts`: the bookings were left PAYMENT_PENDING with no payment row.

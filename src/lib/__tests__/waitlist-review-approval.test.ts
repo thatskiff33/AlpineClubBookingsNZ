@@ -145,14 +145,14 @@ describe("approving a waitlist stay", () => {
     });
 
     it("is refused when the lodge has no bed for it", async () => {
-      mock.capacity.mockResolvedValue({ available: false });
-      await expect(approve()).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/no bed.*Nothing was changed/) });
+      mock.capacity.mockResolvedValue({ available: false, nightDetails: [{ wholeLodgeHeld: false }] });
+      await expect(approve()).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/no bed.*Nothing was changed\. Free a bed/) });
       expect(updateMany).not.toHaveBeenCalled();
       expect(mock.ledger).not.toHaveBeenCalled();
     });
 
     it("is booked over capacity when an officer let it in over capacity", async () => {
-      mock.capacity.mockResolvedValue({ available: false });
+      mock.capacity.mockResolvedValue({ available: false, nightDetails: [{ wholeLodgeHeld: false }] });
       expect(await approve({ capacityOverriddenAt: day(1) })).toMatchObject({ settled: true });
     });
 
@@ -221,14 +221,20 @@ describe("approving a stay not held from the waitlist", () => {
 
   it("asks for no bed once the stay has finished", async () => {
     at(4);
-    mock.capacity.mockResolvedValue({ available: false });
+    mock.capacity.mockResolvedValue({ available: false, nightDetails: [{ wholeLodgeHeld: false }] });
     expect(await free()).toMatchObject({ settled: true });
     expect(mock.capacity).not.toHaveBeenCalled();
   });
 
   it("is refused when the lodge has no bed for it", async () => {
-    mock.capacity.mockResolvedValue({ available: false });
-    await expect(free()).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/no bed.*Nothing was changed/) });
+    mock.capacity.mockResolvedValue({ available: false, nightDetails: [{ wholeLodgeHeld: false }] });
+    await expect(free()).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/no bed.*Nothing was changed\. Free a bed/) });
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it("names a whole-lodge hold as the cause, where freeing a bed would not help", async () => {
+    mock.capacity.mockResolvedValue({ available: false, nightDetails: [{ wholeLodgeHeld: false }, { wholeLodgeHeld: true }] });
+    await expect(free()).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/another booking holds the whole lodge.*Nothing was changed\. Clear that hold/) });
     expect(updateMany).not.toHaveBeenCalled();
   });
 
