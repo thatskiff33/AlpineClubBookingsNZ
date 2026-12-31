@@ -643,18 +643,28 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
       { name: "it came after the cancel, so it has an invoice of its own", gapCents: 5_000, late: true, told: 0 },
       { name: "the shortfall has its invoice", gapCents: 5_000, queueOperationId: "gap", told: 0 },
       { name: "the shortfall has its task", gapCents: 5_000, reviewOperationId: "task", told: 0 },
-      { name: "the booking is not cancelled", gapCents: 5_000, bookingStatus: "PAID", told: 0 },
+      { name: "the booking is not cancelled", gapCents: 5_000, bookingStatus: "PAID" as const, told: 0 },
       { name: "the invoice did not fall short", gapCents: 0, told: 0 },
     ])("MUTATION: what the treasurer is told of a shortfall never billed: $name", async ({ gapCents, partCents, late, bookingStatus = "CANCELLED", queueOperationId = null, reviewOperationId = null, told }) => {
-      await firstInvoiceFailedAfterItsShortfall({ refused: true });
-      await h.prisma.xeroSyncOperation.deleteMany({ where: { ...h.ours(), queueType: { in: ["SUPPLEMENTARY_INVOICE", "ADDITIONAL_CAPTURE_RECEIPT"] } } });
-      await cancelHalfBack();
-      const { id, requestPayload } = await invoiceRow();
-      const stored = requestPayload as { primaryInvoiceBilledFee: object };
-      if (partCents) await h.prisma.xeroSyncOperation.update({ where: { id }, data: { requestPayload: { ...stored, primaryInvoiceBilledFee: { ...stored.primaryInvoiceBilledFee, partiallyRecordedCaptureAtLink: { paymentIntentId: CHANGE, cents: partCents } } } } });
+      const { persistPrimaryInvoiceLink } = await import("@/lib/xero-primary-invoice-fee-gap");
+      await paidByCard(50);
+      const { queueOperationId: operationId } = await queueInvoice();
+      await changePaid();
+      const xeroInvoiceId = "race-1294-shortfall";
+      const billedTotalCents = 20_000 + (partCents ?? 0);
+      await persistPrimaryInvoiceLink({
+        operationId: operationId!, paymentId: h.PAYMENT, xeroInvoiceNumber: null,
+        billed: { xeroInvoiceId, billedTotalCents, billedChangeFeeCents: 0 },
+        built: {
+          worthCents: 25_000, lineTotalCents: billedTotalCents,
+          capturesAtBuild: [{ paymentIntentId: INTENT, netCents: 20_000 }, { paymentIntentId: CHANGE, netCents: 5_000 }],
+        },
+        primaryInvoiceCashCents: billedTotalCents, primaryInvoiceAttemptedCashCents: billedTotalCents,
+      });
+      await h.prisma.booking.update({ where: { id: h.BOOKING }, data: { status: bookingStatus } });
       if (late) await h.prisma.paymentRecoveryOperation.create({ data: { type: "CANCEL_PAYMENT_INTENT", status: "SUCCEEDED", bookingId: h.BOOKING, paymentId: h.PAYMENT, paymentIntentId: CHANGE, amountCents: 5_000, idempotencyKey: `race-1294-cancel-${CHANGE}` } });
       const { tellOfShortfallNotBilled } = await import("@/lib/xero-cancelled-booking-invoice");
-      await tellOfShortfallNotBilled({ gapCents, queueOperationId, reviewOperationId }, { bookingId: h.BOOKING, bookingStatus, paymentId: h.PAYMENT, xeroInvoiceId: (await linkedInvoice())! });
+      await tellOfShortfallNotBilled({ gapCents, queueOperationId, reviewOperationId }, { bookingId: h.BOOKING, bookingStatus, paymentId: h.PAYMENT, xeroInvoiceId });
       expect((await tasks()).map((task) => (task.requestPayload as { cardMoneyLeftOffCents?: number }).cardMoneyLeftOffCents)).toEqual(told ? [told] : []);
     });
 
