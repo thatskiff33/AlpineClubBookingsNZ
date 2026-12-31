@@ -3601,6 +3601,10 @@ Neither outcome is eligible to grant another credit.
 ```text
 annual preview (read-only) -> explicit unchanged-token confirmation -> QUEUED
 new-member approval -> configured plan -> QUEUED
+either of them while Xero is off -> QUEUED with appOnly set: billed in the app only, no outbox row, never invoiced
+  then or later (INV-INT-040, #4519); shown as owed, part marked or paid from the members it covers, not from its status
+appOnly charge -> the last member it covers is cancelled, with none of them marked paid -> VOIDED in the approval, its
+  claims released and each voidGeneration bumped (INV-MONEY-060); with one marked paid it stays owed for an officer
 new-member approval -> incomplete plan -> OPEN billing exception (approval stays APPROVED)
 QUEUED -> outbox claim -> invoice create OR exact existing-invoice adoption
 invoice identity persisted locally -> INVOICE_CREATED -> Xero email -> EMAILED

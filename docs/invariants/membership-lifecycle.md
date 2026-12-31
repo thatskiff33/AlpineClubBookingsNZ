@@ -64,6 +64,9 @@ member leaves it when `cancelledAt` is set and nothing in the app writes
 `cancelledAt: null` (see the reactivation constraint below) — so an approval
 decided on "the leaver is last" cannot be falsified before the outbox drains.
 
+A charge billed in the app only has no invoice to credit. The approval lets it off
+itself, under the same last-member rule (`INV-MONEY-060`).
+
 ## INV-LIFE-003
 
 **At most one cancellation ever credits a given subscription invoice.** Several
