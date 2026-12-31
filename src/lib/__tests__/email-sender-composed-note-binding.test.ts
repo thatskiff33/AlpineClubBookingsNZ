@@ -648,6 +648,34 @@ describe("#2320 review — senders supply the composed notes their defaults rend
     expect(part).toContain("so check $100.00 of this money.");
     expect(part).toContain("If money has arrived that nobody has returned, return it and raise its Xero credit note by hand. Leave that task closed: the amounts are different. This is sent once for this amount.");
     expect(part).not.toContain("back on the list");
+
+    // ALP-1245: a refund the app knows only from its note is named, so nobody returns the money again.
+    expect(await rendered({ invoiceCashCents: 25000, receiptCents: 20000, refundedByNoteCents: 30000 })).toContain("That leaves $50.00 to check. $300.00 has already been refunded on this payment, which the app knows only from its Xero credit notes. Take that into account before you return anything, so the same money does not go back twice. The app can't tell how much was paid before the cancellation");
+    expect(first).not.toContain("already been refunded");
+
+    // ALP-1245, the third reason: a refund only its Xero credit note records took the money, or may have.
+    const took = await rendered({ invoiceCashCents: 35000, newMoneyCents: 5000, noteRefund: { reason: "above-cash", raisedCents: 5000 } });
+    expect(took).toContain("now shows $350.00 of bank transfer money. The app left $50.00 of it off the refund list, because refunds it knows only from their Xero credit notes already gave back at least that much. A new refund task covers another $50.00 on this invoice. Check the credit notes in Xero, any account credit given for this booking and the bank statement. If $50.00 has not gone back, return it by hand and raise its Xero credit note by hand. If it has, do nothing. This is sent once for this amount.");
+    // A task was raised, so it never says that none was.
+    expect(took).not.toContain("raised no refund task");
+    const unproved = await rendered({ invoiceCashCents: 25000, newMoneyCents: 12000, sharedInvoice: true, noteRefund: { reason: "voided", raisedCents: 0 } });
+    expect(unproved).toContain("The app left $120.00 of it off the refund list, because a Xero credit note for a refund on this payment has been voided. The app can't tell whether that money already went back. The same report raised no refund task. Another booking is on this invoice too");
+    expect(unproved).toContain("Amount to check: $120.00");
+    expect(unproved).not.toContain("An earlier email");
+    const again = await rendered({ invoiceCashCents: 25000, newMoneyCents: 17000, noteRefund: { reason: "voided", raisedCents: 0, mayOverlapEarlier: true } });
+    expect(again).toContain("An earlier email about this booking may have asked about some of the same money. Take off anything already returned because of it.");
+    // Refund tasks the figure counts, or that were closed unpaid, are named: the notes alone would mislead.
+    const besideTasks = await rendered({ invoiceCashCents: 28000, newMoneyCents: 3000, noteRefund: { reason: "above-cash", raisedCents: 0, tasks: { openCents: 8000, paidCents: 5000, closedUnpaidCents: 17000 } } });
+    expect(besideTasks).toContain("This booking also has refund tasks: $80.00 still to be paid, $50.00 paid back, $170.00 closed without being paid here. Check what each one really sent back.");
+    expect(besideTasks).toContain("because refunds it knows only from their Xero credit notes, added to this booking's refund tasks, already cover it.");
+    expect(took).not.toContain("also has refund tasks");
+    // Only the tasks there are: never "$0.00 paid back".
+    const oneTask = await rendered({ invoiceCashCents: 28000, newMoneyCents: 3000, noteRefund: { reason: "above-cash", raisedCents: 0, tasks: { openCents: 8000, paidCents: 0, closedUnpaidCents: 0 } } });
+    expect(oneTask).toContain("This booking also has refund tasks: $80.00 still to be paid. Check what each one really sent back.");
+    expect(oneTask).not.toContain("$0.00");
+    expect(await rendered({ invoiceCashCents: 35000, newMoneyCents: 5000, noteRefundDoubt: "voided", noteRefund: { reason: "above-cash", raisedCents: 0 } })).toContain("has been voided. The app can't tell whether that refund should come off this money");
+    // ALP-1245: where the receipts prove nothing, a refund nobody can prove is named too.
+    expect(await rendered({ invoiceCashCents: 25000, receiptCents: 20000, noteRefundDoubt: "voided" })).toContain("a Xero credit note for a refund on this payment has been voided. The app can't tell whether that refund should come off this money");
   });
 
   it("admin-late-capture-refunded-outside-app: {{outsideAppRefundNote}} says what the app did not do (#4170)", async () => {

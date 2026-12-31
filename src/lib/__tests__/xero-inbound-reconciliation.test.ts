@@ -149,6 +149,8 @@ vi.mock("@/lib/booking-ledger-confirmation-sync", () => confirmationLedger);
 // ALP-1068: the fold beside an organisation's hand-back runs on PostgreSQL (`recounted-refunded-total.realdb.test.ts`); this store has no payment rows to fold.
 const handBackFold = vi.hoisted(() => ({ foldCorrectionBesideHandBack: vi.fn(async () => {}), refundedCentsNoRowShows: vi.fn(async () => 0) }));
 vi.mock("@/lib/xero-inbound/organisation-hand-back-fold", () => handBackFold);
+// No refund here is known only from its Xero note (ALP-1245): `later-cash-note-only-refund.realdb.test.ts` has those.
+vi.mock("@/lib/xero-inbound/note-only-refunds", () => ({ readNoteOnlyRefunds: async () => ({ cents: 0, doubt: null }) }));
 
 // #4516 (M4b): the receipt hook runs on PostgreSQL (`member-money-receipts.realdb.test.ts`), not on this fake store.
 const receiptDoors = vi.hoisted(() => ({ postBookingReceipts: vi.fn(async () => 0), postHandBackObligation: vi.fn(async () => null) }));
