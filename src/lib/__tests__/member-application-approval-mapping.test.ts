@@ -57,6 +57,12 @@ vi.mock("@/lib/email", () => emailMock);
 vi.mock("@/lib/xero-token-store", () => ({ isXeroConnected: xeroMock.isXeroConnected }));
 vi.mock("@/lib/xero-contacts", () => ({ findOrCreateXeroContact: xeroMock.findOrCreateXeroContact }));
 vi.mock("@/lib/xero-operation-outbox", () => xeroOutboxMock);
+// #4519: what the fee comes to and what it posts are proved in `subscription-journal-writers.realdb.test.ts`.
+const joiningFeeMock = vi.hoisted(() => ({
+  resolveJoiningFeeCharge: vi.fn(async (_memberId: string, _options: unknown) => ({ kind: "owed", feeAmountCents: 2_300, category: "ADULT" })),
+  postJoiningFeeCharge: vi.fn(async (_tx: unknown, _journal: unknown, _input: unknown) => undefined),
+}));
+vi.mock("@/lib/joining-fee-charge", () => joiningFeeMock);
 vi.mock("@/lib/membership-subscription-billing", () => billingMock);
 vi.mock("@/lib/audit", () => auditMock);
 vi.mock("@/lib/induction", () => ({ createMemberInduction: vi.fn() }));
@@ -559,6 +565,8 @@ describe("explicit fee CREATE for a mapped applicant", () => {
       "member-x",
       expect.objectContaining({ createdByMemberId: "admin-1", store: tx }),
     );
+    // #4519: the debt is recorded against the same member, not the application.
+    expect(joiningFeeMock.postJoiningFeeCharge).toHaveBeenCalledExactlyOnceWith(tx, expect.anything(), expect.objectContaining({ memberId: "member-x", actorMemberId: "admin-1" }));
   });
 });
 
