@@ -26,4 +26,7 @@ Mutation evidence (ALP-1374), each change undone once and the named tests seen r
 - A held school party checked against the lodge's total bed count first, as before: three PostgreSQL cases, the ones where the bed count was cut.
 - Suite taken off the kept-change list: `held-request-approval-realdb-wiring.test.ts`.
 
-All but the last two were run on a suite of 22 cases. The three bed-count cases for changed school numbers were added after an independent review of `050d90a371` (capacity, locks and `INV-SSOT`). It found that gap and two errors in the docs, all fixed here, and no fault in the comparison or the locks.
+The bed-count mutation was run on the suite's final 25 cases, the others on the 22 it had
+before. The three added cases came from an independent review of `050d90a371` (capacity, locks
+and `INV-SSOT`), which found that gap and two errors in the docs, all fixed here, and no fault
+in the comparison or the locks. The fix itself was checked by those cases, not reviewed again.
