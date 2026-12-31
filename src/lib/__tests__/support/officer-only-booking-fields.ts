@@ -19,6 +19,7 @@ export const OFFICER_ONLY_BOOKING_VALUES = {
   noEmailsAt: AT,
   noEmailsByMemberId: OFFICER,
   noEmailsBy: PERSON,
+  adultSupervisionEvidence: { reason: REASON },
   adultMemberHostingReview: { reason: REASON },
   adultMemberHostingReviewStatus: "APPROVED",
   adultMemberHostingReviewReason: REASON,
