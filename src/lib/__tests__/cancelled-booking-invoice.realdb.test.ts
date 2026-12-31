@@ -732,7 +732,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
         await nothingMoved(afterCancel - 10_000, 5_000);
       });
 
-      it.each([0, 50])("MUTATION: $200 cut to $150 in Xero, %i%% back: told once as a $50 cut, and a second $50 cut is told and recorded too", async (back) => {
+      it.each([0, 50])("MUTATION: 200 dollars cut to 150 in Xero, %i%% back: told once as a 50 dollar cut, and a second such cut is told and recorded too", async (back) => {
         const invoice = await allocatedThenCancelled(back);
         const note = allocationsOf(invoice)[0]!.creditNoteID;
         reallocate(note, invoice, 15_000);
@@ -743,7 +743,7 @@ let h: ReturnType<typeof unansweredCreatesHarness>;
         await nothingMoved(back * 200);
       });
 
-      it("MUTATION: two notes, $120 and $80, removed one after the other: each is told at its own amount", async () => {
+      it("MUTATION: two notes, 120 and 80 dollars, removed one after the other: each is told at its own amount", async () => {
         const invoice = await allocatedThenCancelled(0, [12_000, 8_000]);
         const [first, second] = [12_000, 8_000].map((cents) => allocationsOf(invoice).find((allocation) => allocation.amountCents === cents)!.creditNoteID);
         reallocate(first!, invoice, 0);

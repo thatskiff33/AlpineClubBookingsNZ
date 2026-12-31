@@ -415,7 +415,7 @@ describe("provider-aware inbound applied-credit repair", () => {
       expect(await sync("cn-1", appliedCents)).toEqual([]);
     });
 
-    it.each([0, 10_000])("$200 cut to $150 is told as a $50 cut, once, and an equal second cut has its own record (%i cents back)", async (restoredCents) => {
+    it.each([0, 10_000])("200 dollars cut to 150 is told as a 50 dollar cut, once, and an equal second cut has its own record (%i cents back)", async (restoredCents) => {
       cancelled({ appliedCents: 20_000, restoredCents, allocated: { "cn-1": 20_000 } });
       expect(await sync("cn-1", 15_000)).toEqual(["reduced $50.00"]);
       expect(await sync("cn-1", 15_000)).toEqual([]);
@@ -429,7 +429,7 @@ describe("provider-aware inbound applied-credit repair", () => {
       expect(await sync("cn-2", 0)).toEqual([]);
     });
 
-    it.each([[["cn-1", 12_000], ["cn-2", 8_000]], [["cn-2", 8_000], ["cn-1", 12_000]]] as const)("the treasurer allocates the $200 kept across two notes, in either order, then a replay: no alert (%j, %j)", async (...notes) => {
+    it.each([[["cn-1", 12_000], ["cn-2", 8_000]], [["cn-2", 8_000], ["cn-1", 12_000]]] as const)("the treasurer allocates the 200 dollars kept across two notes, in either order, then a replay: no alert (%j, %j)", async (...notes) => {
       cancelled({ appliedCents: 20_000, restoredCents: 0, marked: false });
       for (const [note, cents] of [...notes, ...notes]) expect(await sync(note, cents)).toEqual([]);
     });
