@@ -1634,8 +1634,9 @@ names it, reversed or not. What a receipt is of comes from its own cash line: th
 intent, or the Xero invoice. A later payment posts only when every earlier receipt proves
 it was for another one. Bank cash that names no invoice proves it was no card payment, but
 may be any bank payment. Refunds, hand-backs, fees and the group census all use the receipt
-of the payment that paid for that joiner. A later payment the provider gives no date for is
-dated when it settles, never by the settlement's paid date, which is still the earlier one's.
+of the payment that paid for that joiner. A payment the provider gives no date for is dated
+when it settles, whichever key it takes, never by the settlement's paid date, which is then
+empty or an earlier payment's.
 
 An invoice voided and raised again has no receipt until one is paid, and then only for the
 one paid. Nothing follows a bank payment today: a hand-back leaves the settlement paid, so

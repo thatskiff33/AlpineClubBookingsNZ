@@ -45,8 +45,8 @@ export async function postGroupSettlementReceipt(tx: Prisma.TransactionClient, c
   settlement: GroupSettlementForPosting, shares: readonly BookingLedgerPosting[], receiptDate?: CalendarDate | Date | null): Promise<void> {
   if (isBookingJournalInactive(context)) return;
   await assertGlobalLockHeld(tx, "Post group settlement receipt");
-  const fact = await tx.groupBookingSettlement.findUniqueOrThrow({ where: { id: settlement.id }, select: { paidAt: true,
-    stripePaymentIntentId: true, xeroInvoiceId: true, groupBooking: { select: { organiserBookingId: true } } } });
+  const fact = await tx.groupBookingSettlement.findUniqueOrThrow({ where: { id: settlement.id }, select: { stripePaymentIntentId: true,
+    xeroInvoiceId: true, groupBooking: { select: { organiserBookingId: true } } } });
   // M6b: an earlier delivery may have recorded this same payment as settling nothing. It is owed back to nobody now, even
   // when the checks below leave the group without a receipt.
   if (fact.stripePaymentIntentId) {
@@ -66,10 +66,9 @@ export async function postGroupSettlementReceipt(tx: Prisma.TransactionClient, c
   if (charges !== lines.length) return;
   const evidence = { settlementId: settlement.id, organiserBookingId: fact.groupBooking.organiserBookingId,
     [CAPTURE_EVIDENCE_KEYS.receipt]: fact.stripePaymentIntentId, [GROUP_RECEIPT_INVOICE_EVIDENCE_KEY]: fact.xeroInvoiceId };
-  // The live settle writes paidAt after this door; Xero's civil payment date travels with the call. Beside an earlier
-  // receipt, paidAt is still that payment's, so a later one the provider gives no date for takes the settle's own.
-  const recordedAt = eventKey === memberMoneyEventKeys.groupReceipt(settlement.id) ? fact.paidAt : null;
-  const at = typeof receiptDate === "string" ? new Date(startOfClubDay(receiptDate, context.zone)) : receiptDate ?? recordedAt;
+  // The provider's payment date travels with the call. Without one the receipt takes the settle's own time, never the
+  // settlement's paidAt: the live settle, the one caller, writes that after this door, so here it is an earlier payment's.
+  const at = typeof receiptDate === "string" ? new Date(startOfClubDay(receiptDate, context.zone)) : receiptDate ?? null;
   const clock = at ? receiptFactContext(context, at) : context;
   const source = { kind: "PROVIDER_FACT" as const, id: settlement.id, version: eventKey };
   const instrument = CAPTURE_KIND_RECEIPTS[kind];

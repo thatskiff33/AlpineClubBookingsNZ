@@ -32,9 +32,9 @@ describe("M6a group settlement receipt", () => {
     expect(g.db.writes.length).toBe(writes);
   });
 
-  it("puts a card settlement through Stripe clearing, dated by the capture the settlement recorded", async () => {
+  it("puts a card settlement through Stripe clearing, dated by the capture instant the settle was given", async () => {
     const g = await setup({ a: { cents: 5_000, kind: "CARD_CAPTURE" } });
-    await g.settle();
+    await g.settle(new Date("2026-06-20T01:00:00.000Z"));
     const receipt = keys.groupReceipt(SETTLEMENT);
     expect(g.legs(receipt)).toEqual([["MEMBER_RECEIVABLE", "CREDIT", 5_000, "member-a", "a"], ["STRIPE_CLEARING", "DEBIT", 5_000, null, null]]);
     expect((g.event(receipt)!.effectiveAt as Date).toISOString()).toBe("2026-06-20T01:00:00.000Z");
@@ -225,10 +225,16 @@ describe("ALP-1367, ALP-1418: a settlement paid again", () => {
     });
 
     it("MUTATION: a later payment with no provider date is dated when it settles, never the earlier payment's day", async () => {
-      const g = await cardGroup();
+      const g = await setup({ a: { cents: 6_000, kind: "CARD_CAPTURE" } });
+      await g.settle("2026-06-18" as never);
       await g.payAgain({ c: { cents: 4_500 } }, { intent: null });
-      expect(day(g.event(FIRST)!.effectiveDate)).toBe("2026-06-20");
+      expect(day(g.event(FIRST)!.effectiveDate)).toBe("2026-06-18");
       expect(g.event(BANK_SECOND)!.effectiveAt).toEqual(new Date("2026-07-01T00:00:00.000Z"));
+      // An earlier payment with no receipt leaves the settlement's own key to the later one, and still not its date.
+      const unrecorded = await setup({ a: { cents: 6_000, kind: "CARD_CAPTURE" } });
+      await unrecorded.payAgain({ c: { cents: 4_500 } }, { intent: null });
+      expect(receipts(unrecorded)).toEqual([FIRST]);
+      expect(unrecorded.event(FIRST)!.effectiveAt).toEqual(new Date("2026-07-01T00:00:00.000Z"));
     });
 
     it("a bank payment settled before this change is listed, and the next payment still has its own receipt", async () => {
@@ -255,6 +261,24 @@ describe("ALP-1367, ALP-1418: a settlement paid again", () => {
       cashOf(g, FIRST).amountCents = 10_000;
       cashOf(g, FIRST).evidence = { xeroInvoiceId: "invoice-second" };
       expect(await g.findings()).toContainEqual(["GROUP_CAPTURE_COUNTED_TWICE", null, "invoice-second", 4_500]);
+    });
+
+    it("MUTATION: a bank receipt naming no invoice is never the current card payment's, though it stands alone", async () => {
+      const g = await bankGroup();
+      cashOf(g, FIRST).evidence = {};
+      // Moved to a card payment nobody has made yet.
+      Object.assign(g.db.rows("groupBookingSettlement")[0]!, { source: "STRIPE", status: "PENDING", stripePaymentIntentId: "pi_unpaid", xeroInvoiceId: null, amountCents: 4_500 });
+      expect(await g.census()).toEqual([]);
+    });
+
+    it("MUTATION: a bank receipt naming no invoice is not matched to a settlement whose invoice is not raised yet", async () => {
+      const g = await bankGroup();
+      cashOf(g, FIRST).evidence = {};
+      await g.payAgain({ c: { cents: 4_500 } });
+      expect(receipts(g)).toEqual([FIRST, SECOND]);
+      // Moved to a bank transfer: the app clears the card payment first, and Xero names the invoice later.
+      Object.assign(g.db.rows("groupBookingSettlement")[0]!, { source: "INTERNET_BANKING", status: "PENDING", stripePaymentIntentId: null, xeroInvoiceId: null, amountCents: 3_000 });
+      expect(await g.census()).toEqual([]);
     });
   });
 

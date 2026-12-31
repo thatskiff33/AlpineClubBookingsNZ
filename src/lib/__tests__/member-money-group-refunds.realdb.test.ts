@@ -23,6 +23,7 @@ import {
   groupHistoryStripe,
   runGroupChildRefund,
   settleGroupHistory,
+  stripGroupLines,
   type GroupHistory,
 } from "./support/booking-ledger-group-history";
 import { cleanHistories, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
@@ -357,14 +358,21 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
       }
     }
 
-    /** A group of two paid by card, both cancelled at 100%: the card payment has gone back whole and the group is open. */
-    async function refundedCardGroup(key: string, code: string) {
-      vi.setSystemTime(new Date("2026-07-01T00:00:00.000Z"));
+    /**
+     * A group of two paid by card, both cancelled at 100%: the card payment has gone back whole and the group is open.
+     * With `beforeLedger`, paid on that day and left as a group paid before the ledger is: no share line and no receipt.
+     */
+    async function refundedCardGroup(key: string, code: string, beforeLedger?: string) {
+      vi.setSystemTime(new Date(beforeLedger ?? "2026-07-01T00:00:00.000Z"));
       const group = groupHistory(PREFIX, key, "STRIPE", 2);
       const stripe = groupHistoryStripe();
       stripeRaceHooks.refund = async (input) => stripe.processRefund(input);
       await createGroupHistory(db, names, group, code);
       await settleGroupHistory(group);
+      if (beforeLedger) {
+        await stripGroupLines(db, group);
+        vi.setSystemTime(new Date("2026-07-01T00:00:00.000Z"));
+      }
       for (const id of group.children) await cancelJoiner(id);
       expect(await db.groupBookingSettlement.findUniqueOrThrow({ where: { id: group.settlement } })).toMatchObject({ status: "REFUNDED", stripePaymentIntentId: group.pi });
       expect(await db.groupBooking.findUniqueOrThrow({ where: { id: group.group } })).toMatchObject({ status: "OPEN" });
@@ -445,6 +453,22 @@ const supersededRefund = (g: GroupHistory, id: string, status = "succeeded") =>
         expect(await db.groupBookingSettlement.findUniqueOrThrow({ where: { id: group.settlement } })).toMatchObject({ status: "SUCCEEDED", source: "INTERNET_BANKING" });
         const { createGroupSettlementIntent } = await import("@/lib/group-settlement");
         for (const method of ["stripe", "internet_banking"] as const) expect(await createGroupSettlementIntent("M6BAGAIN", names.memberId, method)).toMatchObject({ outcome: "already_settled" });
+      });
+    });
+
+    it("MUTATION: ALP-1418: after a card payment the ledger never recorded, a bank transfer with no date takes the settlement's own key and its own day", async () => {
+      await withBankTransfer(async (bank) => {
+        const group = await refundedCardGroup("unrecorded", "M6BBEFORE", "2026-05-20T00:00:00.000Z");
+        expect(await receiptsOf(group)).toEqual([]);
+        const joiner = await join("M6BBEFORE", JOINER);
+        const invoice = await bank.invoice(group, "M6BBEFORE", GROUP_CHILD_CENTS);
+        // The card payment's paid date is still the settlement's when the bank transfer settles it.
+        expect((await db.groupBookingSettlement.findUniqueOrThrow({ where: { id: group.settlement } })).paidAt?.toISOString().slice(0, 10)).toBe("2026-05-20");
+        vi.setSystemTime(new Date("2026-07-05T00:00:00.000Z"));
+        expect(await bank.reported(invoice, GROUP_CHILD_CENTS, "PAID", "")).toMatchObject({ settledChildBookings: 1 });
+        expect(await receiptsOf(group)).toEqual([
+          { eventKey: `group-receipt:${group.settlement}`, day: "2026-07-05", cash: [["BANK", GROUP_CHILD_CENTS]], credits: [[joiner, GROUP_CHILD_CENTS]] }]);
+        expect(await handBack(joiner)).toMatchObject({ funded: BACK, paid: BACK, reserved: 0 });
       });
     });
   });
