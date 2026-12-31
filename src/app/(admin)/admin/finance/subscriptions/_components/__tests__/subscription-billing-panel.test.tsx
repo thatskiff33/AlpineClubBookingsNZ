@@ -234,11 +234,16 @@ describe("subscription billing panel", () => {
     const covering = (status: string) => [{ memberName: "Sam", releasedAt: null, subscription: { status } }];
     vi.stubGlobal("fetch", vi.fn(() => successResponse({ ...body, charges: [
       { ...charge, id: "owed", coverage: covering("NOT_INVOICED") }, { ...charge, id: "paid", coverage: covering("PAID") },
+      { ...charge, id: "part", coverage: [...covering("PAID"), ...covering("NOT_INVOICED")] },
+      { ...charge, id: "exempt", coverage: covering("NOT_REQUIRED") },
+      { ...charge, id: "left", status: "VOIDED", coverage: [{ memberName: "Sam", releasedAt: "2026-07-01T00:00:00.000Z", subscription: { status: "NOT_INVOICED" } }] },
       { ...charge, id: "closed", appOnly: false, status: "NOT_REQUIRED", billingBasis: "PER_MEMBER", recipientName: "Sam Smith", heldCents: 11_500, coverage: [] },
     ] } as never)));
     render(<SubscriptionBillingPanel seasonYear={2026} />);
-    expect(await screen.findByText("In the app: owed")).toBeTruthy();
+    expect(await screen.findAllByText("In the app: owed")).toHaveLength(2);
     expect(screen.getByText("In the app: paid")).toBeTruthy();
+    expect(screen.getByText("In the app: owed, some members marked paid")).toBeTruthy();
+    expect(screen.getByText("In the app: let off")).toBeTruthy();
     expect(screen.getByText(/\$115\.00 held for Sam Smith/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });

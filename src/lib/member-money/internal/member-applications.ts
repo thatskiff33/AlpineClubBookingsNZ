@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { exactPrefix } from "../../prisma-exact-prefix";
 import { capProblem } from "./cap-problems";
 import {
   applicationRoleOf,
@@ -93,7 +94,7 @@ async function readMemberApplicationState(db: Db, batch: BuiltBatch): Promise<Ap
   const roots = [...new Set(batch.applications.map((a) => refundFamilyKey(a.obligationKey)))];
   const lineIds = batch.applications.flatMap((a) => "lineId" in a.source ? [a.source.lineId] : []);
   const named = await db.memberMoneyObligation.findMany({
-    where: { OR: roots.flatMap((root) => [{ obligationKey: root }, { obligationKey: { startsWith: memberMoneyApplicationKeys.successorPrefix(root) } }]) },
+    where: { OR: roots.flatMap((root) => [{ obligationKey: root }, { obligationKey: exactPrefix(memberMoneyApplicationKeys.successorPrefix(root)) }]) },
     select: OBLIGATION_SELECT,
   });
   const namedIds = named.map((o) => o.id);

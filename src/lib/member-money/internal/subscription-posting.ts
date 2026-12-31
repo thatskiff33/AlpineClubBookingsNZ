@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { clubCalendarDateOf, requireInstant, startOfClubDay, type CalendarDate } from "../../club-time";
 import logger from "../../logger";
+import { exactPrefix } from "../../prisma-exact-prefix";
 import { receiptFactContext } from "./booking-receipts";
 import { eventPosted, receivableBalances } from "./booking-journal-read";
 import { liveComponentSplit } from "./components";
@@ -107,7 +108,7 @@ async function openBooks(tx: Db, chargeId: string): Promise<ChargeBooks | null> 
   });
   const prefix = subscriptionComponentPrefix(chargeId);
   const legs = await tx.memberMoneyLine.findMany({
-    where: { account: "SUBSCRIPTION_REVENUE", chargeIdentity: { startsWith: prefix } },
+    where: { account: "SUBSCRIPTION_REVENUE", chargeIdentity: exactPrefix(prefix) },
     select: { journalId: true, account: true, chargeIdentity: true, side: true, amountCents: true, grossCents: true, netCents: true, taxCents: true, taxCode: true, bookingId: true, lodgeId: true },
   });
   const live = components.flatMap(({ id }): LiveSubscriptionComponent[] => {
@@ -117,7 +118,7 @@ async function openBooks(tx: Db, chargeId: string): Promise<ChargeBooks | null> 
   });
   const root = subscriptionChargeObligationKey(chargeId);
   const obligations = await tx.memberMoneyObligation.findMany({
-    where: { OR: [{ obligationKey: root }, { obligationKey: { startsWith: memberMoneyApplicationKeys.successorPrefix(root) } }] },
+    where: { OR: [{ obligationKey: root }, { obligationKey: exactPrefix(memberMoneyApplicationKeys.successorPrefix(root)) }] },
     select: { obligationKey: true, memberId: true },
   });
   const tip = obligations.find((o) => !obligations.some((other) => memberMoneyApplicationKeys.succeeds(other.obligationKey, o.obligationKey)));

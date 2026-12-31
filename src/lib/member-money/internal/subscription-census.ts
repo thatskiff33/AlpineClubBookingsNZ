@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { exactPrefix } from "../../prisma-exact-prefix";
 import { isChargeClosedAsAlreadyPaid, isSubscriptionSettled } from "../../subscription-charge-already-paid";
 import { eventKeyPrefixOf, memberMoneyEventKeys } from "./keys";
 import { subscriptionComponentPrefix } from "./subscription-charges";
@@ -80,7 +81,7 @@ async function booksOf(tx: Prisma.TransactionClient, chargeIds: readonly string[
   const posted = [...books].filter(([, book]) => book.postedCents !== null).map(([id]) => id);
   if (posted.length > 0) {
     const legs = await tx.memberMoneyLine.findMany({
-      where: { account: "SUBSCRIPTION_REVENUE", OR: posted.map((id) => ({ chargeIdentity: { startsWith: subscriptionComponentPrefix(id) } })) },
+      where: { account: "SUBSCRIPTION_REVENUE", OR: posted.map((id) => ({ chargeIdentity: exactPrefix(subscriptionComponentPrefix(id)) })) },
       select: { chargeIdentity: true, side: true, grossCents: true, amountCents: true },
     });
     for (const leg of legs) {
@@ -204,7 +205,7 @@ async function eventsWithoutCharge(tx: Prisma.TransactionClient): Promise<Subscr
   const found: SubscriptionCensusFinding<SubscriptionCensusFault>[] = [];
   for (let cursor: string | undefined; ;) {
     const links = await tx.memberMoneySourceLink.findMany({
-      where: { sourceKind: "SUBSCRIPTION", OR: [{ journal: { event: { eventKey: { startsWith: prefix } } } }, { journal: { event: { kind: "RECEIPT" } } }] },
+      where: { sourceKind: "SUBSCRIPTION", OR: [{ journal: { event: { eventKey: exactPrefix(prefix) } } }, { journal: { event: { kind: "RECEIPT" } } }] },
       orderBy: { id: "asc" }, take: PAGE, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       select: { id: true, sourceId: true, journal: { select: { lines: { where: { account: "MEMBER_RECEIVABLE" }, select: { amountCents: true } } } } },
     });
