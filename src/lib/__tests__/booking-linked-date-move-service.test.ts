@@ -345,6 +345,8 @@ function installTransaction() {
       return 1;
     }),
     booking: { findUnique: h.bookingFindUnique },
+    // None of these bookings has a child, so the order is the one they were read in.
+    bookingGuest: { findMany: async () => [] },
   };
   h.txClient = tx as unknown as Record<string, unknown>;
   h.transaction.mockImplementation(

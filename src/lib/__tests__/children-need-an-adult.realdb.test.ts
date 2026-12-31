@@ -717,11 +717,11 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
 
     describe("where the booking that comes along is one half of a split booking", () => {
       /** A visiting adult no member hosts but the owner, and the teenager they look after, on the two halves. */
-      async function split(teenagerIsMember: boolean, { first = "teenager", visits = [FRI, SAT] } = {}) {
+      async function split(teenagerIsMember: boolean, { first = "teenager", visits = [FRI, SAT], alsoVisiting = [] as Array<[Tier, string[]]>, teen: teenSeed = {} as Seed } = {}) {
         const a = await seed([["ADULT", [FRI, SAT]]]);
         await isMember(a.people[0]!, a.ownerId);
-        const teen = await seed([["YOUTH", [FRI, SAT]]], { ownerId: a.ownerId, order: first === "teenager" ? "1" : "2" });
-        const visitor = await seed([["ADULT", visits]], { ownerId: a.ownerId, parentId: teen.id, order: first === "teenager" ? "2" : "1" });
+        const teen = await seed([["YOUTH", [FRI, SAT]]], { ownerId: a.ownerId, order: first === "teenager" ? "1" : "2", ...teenSeed });
+        const visitor = await seed([["ADULT", visits], ...alsoVisiting], { ownerId: a.ownerId, parentId: teen.id, order: first === "teenager" ? "2" : "1" });
         if (teenagerIsMember) {
           const { id } = await prisma.member.create({ data: {
             email: `${PREFIX}${randomUUID()}@example.invalid`, passwordHash: "not-a-password", firstName: "Young", lastName: "Guest0", ageTier: "YOUTH", role: Role.USER, dateOfBirth: day("2011-01-01"),
@@ -757,12 +757,20 @@ async function approve(row: { id: string }, body: Record<string, unknown>) {
         expect(await review(teen)).toMatchObject({ requiresAdminReview: false });
       });
 
+      it.each(["teenager", "visitor"])("never parks an unpaid half the finished move still covers, the %s's first in order", async (first) => {
+        const { a, teen } = await split(false, { first, teen: { status: "PAYMENT_PENDING", paid: false } });
+        const offer = await save(a, MOVED);
+        expect(offer.body.error).not.toMatch(/officer must approve/i);
+        expect(await save(a, { ...MOVED, ...accepting(offer.body) })).toMatchObject({ http: 200 });
+        expect(await review(teen)).toMatchObject({ status: "PAYMENT_PENDING", requiresAdminReview: false });
+      });
+
       it.each(["teenager", "visitor"])("names a half that came along once, as itself, when it is still left short, the %s's moved first", async (first) => {
-        const { a, teen } = await split(false, { first, visits: [FRI] });
+        const { a, teen } = await split(false, { first, visits: [FRI], alsoVisiting: [["YOUTH", [FRI]]] });
         const offer = await save(a, MOVED);
         expect(offer, JSON.stringify(offer.body)).toMatchObject({ http: 409, body: { linkedMoveAvailable: true } });
         const named = offer.body.linkedBookings.filter((row: Record<string, unknown>) => row.reviewNights || row.otherPart);
-        expect(named).toMatchObject([{ bookingId: teen.id, reviewNights: expect.arrayContaining([later(SAT)]), otherPart: null }]);
+        expect(named).toMatchObject([{ bookingId: teen.id, reviewNights: [later(SAT)], otherPart: null }]);
         expect(offer.body.error.match(/An officer must approve/g)).toHaveLength(1);
       });
     });

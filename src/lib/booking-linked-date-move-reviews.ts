@@ -1,7 +1,28 @@
 import type { Prisma } from "@prisma/client";
 
+import { isSupervisedChild, nightsOf } from "@/lib/adult-supervision";
+import { parseSupervisionEvidence } from "@/lib/adult-supervision-evidence";
 import type { BatchModificationResponse } from "@/lib/booking-batch-modification-service";
 import type { LinkedMoveReview } from "@/lib/hosting-coverage-linked-move-client";
+
+/**
+ * The bookings a linked move drags along, in the order it moves them: those with no
+ * child first. Of two halves of a split booking, the one whose adult covers the
+ * other's child is then already there when the child's is judged, so an unpaid one is
+ * never parked for a gap the finished move does not have.
+ */
+export async function coverMovesFirst<Row extends { bookingId: string }>(
+  tx: Pick<Prisma.TransactionClient, "bookingGuest">,
+  rows: readonly Row[],
+): Promise<Row[]> {
+  if (rows.length < 2) return [...rows];
+  const guests = await tx.bookingGuest.findMany({
+    where: { bookingId: { in: rows.map(({ bookingId }) => bookingId) } },
+    select: { bookingId: true, ageTier: true },
+  });
+  const withChild = new Set(guests.filter(isSupervisedChild).map(({ bookingId }) => bookingId));
+  return [...rows.filter((row) => !withChild.has(row.bookingId)), ...rows.filter((row) => withChild.has(row.bookingId))];
+}
 
 /**
  * What the bookings a linked move drags along leave for an officer (`INV-HOST-057`),
@@ -9,8 +30,9 @@ import type { LinkedMoveReview } from "@/lib/hosting-coverage-linked-move-client
  * one that stays where it is.
  *
  * Read once every booking has moved. Two halves moving together are judged one after
- * the other, so the first can open a review that the second one's move closes: only a
- * review still open is named, and a half that moved too is named as itself.
+ * the other, so the first can open a review that the second one's move closes or
+ * narrows: only nights a review still records are named, and a half that moved too is
+ * named as itself.
  */
 export async function linkedMoveReviewsLeft(
   tx: Pick<Prisma.TransactionClient, "booking">,
@@ -22,21 +44,25 @@ export async function linkedMoveReviewsLeft(
   const movedIds = new Set(moved.map(({ bookingId }) => bookingId));
   const named = moved.filter(({ result }) => result.openedNights.length + result.otherHalvesOpened.length > 0);
   if (named.length === 0) return new Map();
-  const open = new Set(
-    (
-      await tx.booking.findMany({
-        where: {
-          id: { in: named.flatMap(({ bookingId, result }) => [bookingId, ...result.otherHalvesOpened.map((half) => half.bookingId)]) },
-          requiresAdminReview: true,
-        },
-        select: { id: true },
-      })
-    ).map(({ id }) => id),
+  const rows = await tx.booking.findMany({
+    where: {
+      id: { in: named.flatMap(({ bookingId, result }) => [bookingId, ...result.otherHalvesOpened.map((half) => half.bookingId)]) },
+      requiresAdminReview: true,
+    },
+    select: { id: true, adultSupervisionEvidence: true },
+  });
+  const recorded = new Map(
+    rows.map((row) => [row.id, new Set(nightsOf(parseSupervisionEvidence(row.adultSupervisionEvidence)?.uncovered ?? []))]),
   );
+  const stillOpen = (bookingId: string, nights: readonly string[]) =>
+    nights.filter((night) => recorded.get(bookingId)?.has(night));
   return new Map(
     named.flatMap(({ bookingId, result }): Array<[string, LinkedMoveReview]> => {
-      const reviewNights = open.has(bookingId) ? result.openedNights : [];
-      const halves = result.otherHalvesOpened.filter((half) => open.has(half.bookingId) && !movedIds.has(half.bookingId));
+      const reviewNights = stillOpen(bookingId, result.openedNights);
+      const halves = result.otherHalvesOpened
+        .filter((half) => !movedIds.has(half.bookingId))
+        .map((half) => ({ ...half, nights: stillOpen(half.bookingId, half.nights) }))
+        .filter((half) => half.nights.length > 0);
       if (reviewNights.length + halves.length === 0) return [];
       const otherPart =
         halves.length > 0

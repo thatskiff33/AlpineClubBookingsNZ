@@ -4,7 +4,7 @@ import {
   reconcileAdultMemberHostingReviewWithSiblings,
 } from "@/lib/adult-member-hosting-review";
 import { bookingOwner } from "@/lib/booking-owner";
-import { linkedMoveReviewsLeft } from "@/lib/booking-linked-date-move-reviews";
+import { coverMovesFirst, linkedMoveReviewsLeft } from "@/lib/booking-linked-date-move-reviews";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { EditPriceChangedError } from "@/lib/edit-quoted-figures";
 import {
@@ -289,7 +289,7 @@ async function runLinkedDateMove(
         dependent,
       );
 
-    for (const dependent of stranded) {
+    for (const dependent of await coverMovesFirst(tx, stranded)) {
       const target = targetOf(dependent);
       const dependentPaidBy = await tx.booking.findUnique({ where: { id: dependent.bookingId }, select: ORGANISER_PAID_SELECT });
       if (dependentPaidBy && paidByOrganiser(dependentPaidBy)) organiserPaidIds.add(dependent.bookingId);

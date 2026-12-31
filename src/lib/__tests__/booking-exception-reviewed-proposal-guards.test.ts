@@ -144,7 +144,8 @@ describe("no guest-authorisation gate keys on the raw role any more", () => {
     // answer: the planner calls `resolveModifyReviewUpdate` deep inside its plan,
     // so the wiring is pinned here rather than behaviourally.
     expect(source).toMatch(
-      /resolveModifyReviewUpdate\(\{[\s\S]{0,600}?role: guestAuthorizationRole,/,
+      // ALP-1353: a dragged booking, or an officer taking themselves off, is judged as a member; else the derived role.
+      /resolveModifyReviewUpdate\(\{[\s\S]{0,600}?role: linkedMoveDependent \? "USER" : supervisionReviewRole\(guestAuthorizationRole, actorId, removedGuests\),/,
     );
 
     // And no `skipAuthorization: role === "ADMIN"` survives anywhere.
