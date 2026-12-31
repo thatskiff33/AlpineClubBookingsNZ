@@ -125,7 +125,6 @@ export interface AgeUpPlanMember {
   subscriptions: Array<{ createdAt: Date }>;
 }
 
-/** A warning for the preview to raise; the billing module adds the code and fingerprint. */
 /** What the main loop does with an aged-into-owing member. */
 export type PartSeasonCharge = {
   /** The tier the part-season fee is priced at. */
@@ -493,7 +492,7 @@ export function createAgeUpPlanner(input: {
         if (kind === "CREDIT" && seasonCharge?.appOnly && row?.status !== "PAID") {
           // #4519: no Xero invoice to credit, and nothing paid to give back yet.
           warnShared(member, type, event, "their season subscription was billed in the app only and is not paid",
-            "Mark it paid first. The credit is then worked out in the next preview.");
+            "Once they have paid, mark it paid. The credit is then worked out in the next preview.");
           continue;
         }
         warnIfJoinedDateUnsure(member, type, event, true);

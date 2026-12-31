@@ -584,7 +584,7 @@ export function SubscriptionBillingPanel({ seasonYear }: { seasonYear: number })
               <Alert variant="warning"><div className="space-y-1"><p className="font-medium">Billing exceptions — no invoice created</p>{otherExceptions.map((item) => <p key={item.fingerprint}>{item.message}</p>)}</div></Alert>
             ) : null}
             {previewWarnings.length > 0 ? (
-              <Alert variant="warning"><div className="space-y-1"><p className="font-medium">Check before confirming — these charges will be invoiced</p>{previewWarnings.map((item) => <p key={item.fingerprint}>{item.message}</p>)}</div></Alert>
+              <Alert variant="warning"><div className="space-y-1"><p className="font-medium">Check before confirming — these charges will be {xeroInvoicingOff ? "billed in the app only" : "invoiced"}</p>{previewWarnings.map((item) => <p key={item.fingerprint}>{item.message}</p>)}</div></Alert>
             ) : null}
             {data.charges.length > 0 ? (
               <div className="space-y-2">

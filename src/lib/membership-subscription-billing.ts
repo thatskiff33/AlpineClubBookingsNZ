@@ -337,7 +337,7 @@ export async function buildSubscriptionBillingPreview(input: {
         seasonYear: input.seasonYear,
         billingBasis: "PER_FAMILY",
         familyGroupId: { not: null },
-        // #2147: a VOIDED family charge (its Xero invoice was voided/deleted, or let off #4519 —
+        // #2147: a VOIDED family charge (its Xero invoice was voided/deleted, or it was an app-only bill let off, #4519 —
         // nobody paid it) has released its coverage and must NOT keep the
         // family un-billable forever, so it is left out here. A NOT_REQUIRED
         // one (an officer closed it as already paid, #4098) IS read: it keeps

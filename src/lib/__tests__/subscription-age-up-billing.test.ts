@@ -611,7 +611,7 @@ describe("a member who moves to a cheaper tier, or out of owing: the credit (INV
     stored = [row];
     const unpaid = planner({ xeroInvoicingOff: true });
     expect(await unpaid.plan([turnsEighteen()])).toEqual([]);
-    expect(unpaid.warnings.map((warning) => warning.message)).toEqual([expect.stringMatching(/billed in the app only and is not paid\. Mark it paid first\./)]);
+    expect(unpaid.warnings.map((warning) => warning.message)).toEqual([expect.stringMatching(/billed in the app only and is not paid\. Once they have paid, mark it paid\./)]);
     expect(unpaid.warnings[0]!.message).not.toContain("in Xero");
     stored = [{ ...row, status: "PAID" }];
     expect(await planner().plan([turnsEighteen()])).toMatchObject([{ kind: "CREDIT", amountCents: 2_500 }]);

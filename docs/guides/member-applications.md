@@ -80,7 +80,7 @@ or replace a nominator. Money is in integer cents (shown in the club's currency)
 4. In the amber **joining fee** block choose **Raise joining fee invoice** (with
    an optional **Amount override** and **Narration override**) or **Do not
    raise invoice** (with a required reason). The choice also decides whether the
-   fee is recorded as owed, so choose **Raise joining fee invoice** even with Xero off. A mapped applicant defaults to
+   fee is recorded as owed, so when a fee is due choose **Raise joining fee invoice**, even with Xero off. A mapped applicant defaults to
    *skip*.
 5. Click **Approve**. Because the applicant's email is on file, a dialog asks
    **Approve without emailing** or **Approve and email applicant** — the

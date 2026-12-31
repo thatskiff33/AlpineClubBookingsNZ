@@ -2,6 +2,7 @@ import { formatAgeTierName } from "@/lib/age-tier-name";
 import type { AgeUpEvent } from "@/lib/policies/subscription";
 
 /** What the age-up planner (`subscription-age-up-billing.ts`) tells an officer about an age-up it cannot settle or is unsure of. */
+/** A warning for the preview to raise; the billing module adds the code and fingerprint. */
 export interface AgeUpWarning {
   /**
    * `settle-in-xero`: nothing is raised for the age-up; `check-joined-date`:
